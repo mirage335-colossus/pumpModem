@@ -1,5 +1,6 @@
 #include "../satellite_clock_evidence.hpp"
 #include "satellite_panel.hpp"
+#include "datapump/matrix/fm.hpp"
 #include "ao7_diversity.hpp"
 #include "../satellite_ft_activity.hpp"
 #include "../satellite_views.hpp"
@@ -42,6 +43,10 @@ constexpr double c=299792.458; // km/s
 constexpr double day=86400;
 constexpr double audio_hz=matrix::grid_center_hz;
 using legacy::satellite_ft_audio_hz;
+double matrix_downlink_center(const Mode& mode,double offset) {
+    if(mode.matrix_fm_audio())return mode.downlink_hz+matrix::fm::sideband_center_hz;
+    return mode.downlink_hz+(mode.inverting?-offset:offset);
+}
 MatrixScaleSearch search_bounds(double center,double radius,const matrix::Profile* profile,bool forecast) {
     MatrixScaleSearch band{center,radius,center-radius,center+radius,forecast};
     if(profile) {
@@ -1776,7 +1781,8 @@ double SatellitePanel::scale_hz() const {
         if(operation=="beacon")return m.selected_beacon_hz();
         if(operation=="listen")return listening_center_hz(m)-lower_relay_shift_hz(m);
     }
-    return m.receive_only()?m.downlink_hz:m.downlink_hz+(m.inverting?-1.:1.)*offset(*i);
+    if(m.matrix_fm_audio()&&(transfer_||operation=="track"))return matrix_downlink_center(m,0.);
+    return m.receive_only()?m.downlink_hz:matrix_downlink_center(m,offset(*i));
 }
 ScaleWindows SatellitePanel::scale_windows() const {
     ScaleWindows view;
@@ -2241,6 +2247,9 @@ void SatellitePanel::update_relay_model(double utc) {
 std::optional<Qo100Station> SatellitePanel::tracking_converter() const {
     if(!channel_||!active_||catalog()[*active_].norad!=43700)return {};
     return settings().qo100;
+}
+bool SatellitePanel::tracking_fm_audio() const {
+    return channel_&&active_&&catalog()[*active_].matrix_fm_audio();
 }
 bool SatellitePanel::automatic_pass_rx() const {
     return channel_&&active_&&(!transfer_||interim_rx_)&&!simulating_&&!geo_only()&&
@@ -2909,7 +2918,9 @@ std::string SatellitePanel::channel_summary(SatellitePlacement placement) {
     if(m.matrix_fm()) {
         info<<"Single user · verify current mode, permission and clear channel before TX.\n";
         if(m.matrix_fm_audio()) {
-            info<<"FM-D + 67.0 Hz CTCSS up · USB-D upper sideband down.\n";
+            info<<"FM-D + 67.0 Hz CTCSS up · USB-D upper sideband down.\n"
+                <<matrix::fm::sideband_center_hz<<" Hz reference · RX dial "<<-matrix::fm::translation_hz
+                <<" Hz below carrier · "<<matrix::fm::audio_center_hz<<" Hz audio · 2.2 kHz SSB.\n";
             if(m.norad==27607)info<<"SO-50 timer · pin SO-50 and select arm tone if needed · 74.4 Hz for 2 s opens 10 min.\n";
         } else info<<"Experimental USB-D both ways · transparent Mode 1 only, no regeneration.\n";
         if(placement.kind!=SatellitePlacementKind::invalid)
@@ -3204,6 +3215,12 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
              <<profile.cells_per_tone<<(profile.cells_per_tone==1?" cell":" cells");
             if(profile.coded_mfsk)s<<" · MFSK "<<profile.mfsk_looks<<(profile.mfsk_looks==1?" look":" looks");
             if(profile.coded_mfsk)s<<" · span up to "<<profile.mfsk_interleave_depth()<<" words";
+            if(profile.fm_compact) {
+                const auto tones=satellite_tone_range(profile);
+                s<<"\nFM-D · "<<profile.position_count()<<" tones · carrier +"
+                 <<compact(matrix::fm::sideband_center_hz+tones.low_hz)<<" to +"
+                 <<compact(matrix::fm::sideband_center_hz+tones.high_hz)<<" Hz";
+            }
             if(t->link.shared_cn0_db_hz)s<<" · shared "<<compact(*t->link.shared_cn0_db_hz)<<" dB-Hz";
             s<<'\n';
             show_interleave_fallback(s,t->link);
@@ -3494,7 +3511,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             // The bar is in the catalog frame. Keep its needle on the
             // selected carrier through Doppler, IF conversion and trim.
             needle_hz_=scan?scan_rf/q-(beacon_tile_||m.beacon_only?0.:rx_trim):
-                beacon?down:listen?center+extra:down-rx_trim;
+                beacon?down:listen?center+extra:
+                operation=="track"&&m.matrix_fm_audio()?matrix_downlink_center(m,x):down-rx_trim;
             if(!preview)rx_dial_=plan.rx_dial_hz;
             if(matrix_dial) {
                 s<<m.name<<" RX "
@@ -3724,7 +3742,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                              <<" · margin "<<number(quote.plan.margin_db,1)<<" dB ("
                              <<number(*quote.plan.uninterrupted_margin_db,1)<<" dB clear)\n";
                         }
-                        matrix_search_=search_bounds(m.downlink_hz+(m.matrix_fm_audio()?satellite_audio_hz(up):0.)+(m.inverting?-x:x),
+                        matrix_search_=search_bounds(matrix_downlink_center(m,x),
                             quote.plan.search.carrier_radius_hz,&profile,true);
                         if(simulate&&budget.health.relay&&
                            std::abs(budget.health.frequency_hz+legs.pulling_hz)>quote.plan.search.carrier_radius_hz)
@@ -3797,7 +3815,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             if(channel_&&operation=="track"&&accepted_channel_==channel_&&matrix_radius_hz) {
                 // Show just the current acquisition step, even when the
                 // controller will retune over a wider range later.
-                matrix_search_=search_bounds(m.downlink_hz+(m.matrix_fm_audio()?satellite_audio_hz(up):0.)+(m.inverting?-x:x)+window.offset_hz,
+                matrix_search_=search_bounds(matrix_downlink_center(m,x)+window.offset_hz,
                                              *matrix_radius_hz,applied_profile,false);
                 s<<"\nMatrix carrier search ±"<<number(*matrix_radius_hz,2)<<" Hz";
                 if(guard>*matrix_radius_hz)s<<" · site error alone may exceed search";

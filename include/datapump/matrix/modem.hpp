@@ -298,6 +298,10 @@ struct Profile {
     // retain the original 6.25-symbol/s wire format.
     bool coded_mfsk = false;
     unsigned mfsk_looks = 10;
+    // Fixed-channel satellite FM-D. Both alphabets start 500 Hz below
+    // the common IQ reference. The lower half needs no extra RF retune.
+    bool fm_compact = false;
+    constexpr bool fm_half_khz() const { return fm_compact && waveform == Waveform::mid_15_31; }
     constexpr unsigned mfsk_base_look_samples() const {
         return waveform == Waveform::mid_15_31 ? 256u : mfsk_look_samples;
     }
@@ -639,11 +643,13 @@ struct Profile {
     }
     constexpr std::uint32_t spacing_interval_samples() const { return cell_samples / position_stride(); }
     constexpr std::size_t position_begin() const {
+        if (fm_compact && coded_mfsk) return grid_positions / 2 - 32;
         if (waveform != Waveform::standard)
             return grid_positions / 2 - position_count() / 2 * position_stride();
         return position_pool == PositionPool::hf_guarded_128 ? 164 : 0;
     }
     constexpr std::size_t position_count() const {
+        if (fm_compact && coded_mfsk) return 16;
         const bool narrow = position_pool == PositionPool::hf_wide_offset;
         switch (waveform) {
         case Waveform::standard: return position_pool == PositionPool::hf_guarded_128 ? 128 : grid_positions;

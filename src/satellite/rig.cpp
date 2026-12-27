@@ -595,9 +595,10 @@ struct Rig::Impl {
                 if (value.size() != 1 || value[0] > 0x40 || (value[0] & 15) > 9) {
                     error = "Invalid IC-7100 IF bandwidth"; return false;
                 }
-                // CI-V 1A 03 uses BCD. The full 3.6 kHz SSB-D width
-                // accommodates the outer Matrix carrier hypotheses.
-                setting.applied = {std::max<std::uint8_t>(value[0], plan.wide_rx ? 0x40 : 0x34)};
+                // CI-V 1A 03 uses BCD. Compact Matrix FM-D is budgeted
+                // at 2.2 kHz. Other wide Matrix searches need 3.6 kHz.
+                setting.applied = {matrix_fm_data ? std::uint8_t{0x26} :
+                    std::max<std::uint8_t>(value[0], plan.wide_rx ? 0x40 : 0x34)};
             } else if (id == 0x85 || id == 0x86 || id == 0x89) {
                 if (value.size() != 2 || value[0] > 2 || (value[1] >> 4) > 9 ||
                     (value[1] & 15) > 9 || (value[0] == 2 && value[1] > 0x55)) {
@@ -949,7 +950,9 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const std::uint8_t split = plan.receive_only || console ? 0 : 1;
     const Bytes rx_mode{std::uint8_t(plan.wide_rx ? 1 : fm ? 5 : am ? 2 : plan.profile == RigProfile::console_lsb ? 0 : 1),
                         std::uint8_t(data || rx_data), 1};
-    const Bytes tx_mode{std::uint8_t(fm ? 5 : plan.tx_lsb ? 0 : 1), std::uint8_t(data), 1};
+    // FM-D FIL2 requests narrow deviation for the compact Matrix exciter.
+    const Bytes tx_mode{std::uint8_t(fm ? 5 : plan.tx_lsb ? 0 : 1), std::uint8_t(data),
+                        std::uint8_t(matrix_fm_data ? 2 : 1)};
     // A change of power group can recall a different radio mode.
     // Reassert and verify the mode on that transition. Doppler crossing
     // a decimal digit boundary in the same group needs only a dial update.

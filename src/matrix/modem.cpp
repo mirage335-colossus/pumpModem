@@ -150,7 +150,8 @@ std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::st
         append_u32(context, profile.fhss.dwell_ms);
     }
     if (profile.coded_mfsk) {
-        context.push_back(0xc1);
+        // Distinct public placement domain. No extra bits on the air.
+        context.push_back(profile.fm_half_khz() ? 0xc3 : profile.fm_compact ? 0xc2 : 0xc1);
         if (profile.mfsk_looks != 10) append_u32(context, profile.mfsk_looks);
     }
     return context;
@@ -619,6 +620,9 @@ void Profile::validate() const {
         throw std::invalid_argument("Matrix wide-offset position pools require a supported rolling waveform without hopping");
     if (wide_if_capture && (!wide_offset_pool() || iq_rate() != 8000))
         throw std::invalid_argument("Matrix wide IF capture requires the 8 kHz wide-offset tone pool");
+    if (fm_compact && (!coded_mfsk || fhss.enabled() ||
+        (waveform != Waveform::mid_15_31 && waveform != Waveform::mid_15_62)))
+        throw std::invalid_argument("Compact FM-D requires fixed-channel 31.25 or 62.5 Hz coded MFSK");
     if (coded_mfsk && (position_pool != PositionPool::hf_wide_352 || wide_audio_capture() || hopping ||
                        (waveform != Waveform::mid_15_31 && waveform != Waveform::mid_15_62 && waveform != Waveform::wide_125) ||
                        cells_per_tone != 1 || (waveform == Waveform::mid_15_31 ?

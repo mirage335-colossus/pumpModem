@@ -87,11 +87,23 @@ struct Search {
                           (mfsk_offset_windows && spread_bins > mfsk_inner_bins)) ? 6u : 1u;
     }
     static constexpr unsigned mfsk_inner_bins=4;
+    // Five overlapping local windows retain the same centers. The
+    // 500 Hz FM-D grid needs one more bin for motion at their seams.
+    static constexpr unsigned mfsk_local_bins(const Profile& p) {
+        return p.fm_half_khz() ? 5u : mfsk_inner_bins;
+    }
     static constexpr int mfsk_center(unsigned side,unsigned window) {
         if(window<2||side<=mfsk_inner_bins)return 0;
         const int edge=int(side-mfsk_inner_bins);
         const int shift=window<4?(edge+1)/2:edge;
         return window&1?shift:-shift;
+    }
+    // Capture is sized before Auto compares the local windows. The outer
+    // window can reach one bin past the full-radius score on the 500 Hz grid.
+    unsigned mfsk_edge_bins(const Profile& p,bool reserve_local=false) const {
+        if(!spread)return 0;
+        if(spread_bins<=mfsk_inner_bins||(!reserve_local&&mfsk_windows()==1))return spread_bins;
+        return std::max(spread_bins,unsigned(mfsk_center(spread_bins,5))+mfsk_local_bins(p));
     }
     bool wide_offset_flat_spread = false; // Equal weights on the wide-offset aperture.
     // Optional per-section flat apertures for moving paths, in tone order.

@@ -1,0 +1,39 @@
+Theoretical RF fractions, 2100 Hz drive, 2500 Hz limit, 300 to 2750 Hz voice path
+Hz      shaped   optimized sine   zero-mean ceiling
+ 400.0  0.69669  sine 0.33857  bound 0.74316
+ 462.5  0.66056  sine 0.33857  bound 0.71214
+ 525.0  0.63121  sine 0.33857  bound 0.68301
+ 587.5  0.59557  sine 0.33857  bound 0.65564
+ 650.0  0.56964  sine 0.33857  bound 0.62988
+ 712.5  0.52967  sine 0.33857  bound 0.60561
+ 775.0  0.50536  sine 0.33857  bound 0.58272
+ 837.5  0.48393  sine 0.33857  bound 0.56110
+ 900.0  0.46328  sine 0.33857  bound 0.54066
+ 962.5  0.41677  sine 0.33857  bound 0.52132
+1025.0  0.39455  sine 0.33857  bound 0.50299
+1087.5  0.37453  sine 0.33857  bound 0.48562
+1150.0  0.35692  sine 0.33685  bound 0.46913
+1212.5  0.34149  sine 0.33048  bound 0.45347
+1275.0  0.32687  sine 0.32068  bound 0.43858
+1337.5  0.31192  sine 0.30850  bound 0.42441
+1400.0  0.29476  sine 0.29476  bound 0.41091
+1462.5  0.28006  sine 0.28006  bound 0.39805
+1525.0  0.26486  sine 0.26486  bound 0.38579
+1587.5  0.24950  sine 0.24950  bound 0.37408
+1650.0  0.23423  sine 0.23423  bound 0.36290
+1712.5  0.21922  sine 0.21922  bound 0.35221
+1775.0  0.20461  sine 0.20461  bound 0.34199
+1837.5  0.19049  sine 0.19049  bound 0.33220
+1900.0  0.17693  sine 0.17693  bound 0.32283
+1962.5  0.16397  sine 0.16397  bound 0.31385
+2025.0  0.15164  sine 0.15164  bound 0.30524
+2087.5  0.13996  sine 0.13996  bound 0.29698
+2150.0  0.12894  sine 0.12894  bound 0.28905
+2212.5  0.11856  sine 0.11856  bound 0.28143
+2275.0  0.10884  sine 0.10884  bound 0.27412
+2337.5  0.09974  sine 0.09974  bound 0.26708
+Mean 0.333915  sine 0.262052  ceiling 0.447442
+1000 Hz, 16 positions: mean 0.469573  sine 0.334958  ceiling 0.563089
+1000 Hz, 32 positions: mean 0.463531  sine 0.334315  ceiling 0.557824
+500 Hz, 16 positions: mean 0.561171  sine 0.338566  ceiling 0.640234
+500 Hz, 32 positions: mean 0.557707  sine 0.338566  ceiling 0.637046

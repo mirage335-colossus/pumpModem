@@ -85,6 +85,7 @@ struct LinkInputs {
     // 31.25 Hz alphabet using 32 ms looks. Keep established Console plans
     // until their separate operating configurations have been qualified.
     bool allow_dense_mfsk = false;
+    bool fm_compact = false; // opt-in FM audio repeater, never inferred from RF
     // Additional RF path segments can require a larger oscillator envelope
     // than the local physical shift. This reference only enlarges that
     // envelope. It never changes the nominal carrier or audio translation.

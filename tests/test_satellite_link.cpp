@@ -3,6 +3,7 @@
 #include "../src/gui/matrix/satellite_transfer.hpp"
 #include "../src/matrix/playback_tuning.hpp"
 #include "datapump/matrix/message.hpp"
+#include "datapump/matrix/fm.hpp"
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
@@ -161,8 +162,8 @@ void acquisition() {
         }
         check(!at(0).holding&&at(0).offset_hz==0,"clock regression retained a stale lock");
         const auto cmd=satellite_dials(m,0,{},-4.2);
-        check(std::abs(cmd.continuous_rx_hz-((m.downlink_hz+base)*(1.+4.2/299792.458)-
-                   (m.matrix_fm_audio()?0.:satellite_audio_hz(m.uplink_hz))))<1e-5&&std::round(cmd.continuous_rx_hz)==cmd.rx_hz,
+        check(std::abs(cmd.continuous_rx_hz-((m.downlink_hz+base)*(1.+4.2/299792.458)+
+                   (m.matrix_fm_audio()?matrix::fm::translation_hz:-satellite_audio_hz(m.uplink_hz))))<1e-5&&std::round(cmd.continuous_rx_hz)==cmd.rx_hz,
               "PCM trajectory and physical RX dial disagree");
     }
     const auto tile=[&](double t,bool learned=false,double length=4.) {
@@ -413,9 +414,17 @@ void matrix_channels() {
         if(m.matrix_fm()) {
             check(x==0.&&!channel.reason.empty()&&satellite_channel_in_passband(m,0.,{})&&
                   !satellite_channel_in_passband(m,1.,{}),"FM relay moved off its single carrier");
-            const auto profile=shared_satellite_plan(m.uplink_hz,55,13,{},satellite_page_depth).profile;
+            const auto profile=shared_satellite_plan(m.uplink_hz,55,13,{},satellite_page_depth,m.matrix_fm_audio()).profile;
+            if(m.matrix_fm_audio()) {
+                const auto ordinary=shared_satellite_plan(m.uplink_hz,55,13,{},satellite_page_depth);
+                const auto again=shared_satellite_plan(m.uplink_hz,55,13,{},satellite_page_depth,true);
+                check(ordinary.fits&&!ordinary.profile.fm_compact&&again.fits&&again.profile.fm_compact&&
+                      satellite_placement(m,0.,{},ordinary.profile).kind==K::invalid,
+                      "Compact FM-D and ordinary plans at the same RF collided or allowed the wrong alphabet");
+            }
             const auto tones=satellite_placement(m,0.,{},profile);
-            const auto center=m.downlink_hz+(m.matrix_fm_audio()?satellite_audio_hz(m.uplink_hz):0.);
+            const auto center=m.downlink_hz+(m.matrix_fm_audio()?
+                satellite_audio_hz(m.uplink_hz)+matrix::fm::translation_hz:0.);
             check(tones.kind==K::inside&&tones.high_hz>tones.low_hz&&
                   tones.low_hz>center-1200&&tones.high_hz<center+1200,
                   "FM one-sided receive projection missed its Matrix frequency");
@@ -486,23 +495,65 @@ void fm_repeater_budget() {
               relay.uplink_hz>0&&relay.downlink_hz>0&&relay.bandwidth_hz==0,
               "FM relay lost its separate Matrix classification");
         const auto audio=satellite_audio_hz(relay.uplink_hz);
-        check(audio==1650.&&satellite_dials(relay,0.,{},7.7).supported,
+        check(audio==1650.&&matrix::fm::sideband_center_hz==900.&&matrix::fm::translation_hz==-750.&&satellite_dials(relay,0.,{},7.7).supported,
               "FM relay audio IF or station tuning unavailable");
         const auto d=satellite_dials(relay,0.,{},7.7);
         const double q=1.-7.7/299792.458;
-        check(d.rx_hz==std::round(relay.downlink_hz*q-(relay.matrix_fm_audio()?0.:audio))&&
+        check(d.rx_hz==std::round(relay.downlink_hz*q+(relay.matrix_fm_audio()?matrix::fm::translation_hz:-audio))&&
               d.tx_hz==std::round(relay.uplink_hz/q-(relay.matrix_fm_audio()?0.:audio)),
-              "FM carrier dial did not preserve the intended relay-side audio placement");
+              "FM-D receive dial missed the translated sideband or moved the fixed uplink carrier");
         SatelliteSettings s{40.,0.,13.};
         s.fm_max_watts=50.;
         const auto ordinary=satellite_link(relay,reference,reference,s);
         check(ordinary.relay.fm_repeater&&ordinary.relay.fm_downlink_eirp_watts==(id==25544?5.:.25)&&
-              ordinary.relay.fm_loss_db==(relay.matrix_fm_audio()?11.:3.)&&
+              ordinary.relay.fm_loss_db==(relay.matrix_fm_audio()?matrix::fm::sideband_loss_db:3.)&&
               ordinary.relay.fm_capture_margin_db>=0&&std::isfinite(ordinary.cn0_db_hz)&&
               ordinary.plan.fits&&
               std::abs(ordinary.relay.with_rx_improvement(5.)-ordinary.cn0_db_hz-5.)<1.e-8&&
               std::isfinite(ordinary.relay.downlink_headroom_db(30.)),
               "captured FM estimate failed to produce a downlink plan");
+        check(ordinary.inputs.fm_compact==relay.matrix_fm_audio()&&
+              ordinary.plan.profile.fm_compact==relay.matrix_fm_audio(),
+              "FM capture did not distinguish translated audio and transparent SSB");
+        auto bank_settings=s;
+        bank_settings.fill_pass=true;
+        for(bool shared:{false,true}) {
+            if(shared)bank_settings.shared_cn0_db_hz=55.;
+            const auto plans=pass_receive_plans(relay,relay.uplink_hz,bank_settings);
+            check(!plans.empty(),"FM relay has no public receive calendar");
+            double work=0.;
+            bool long_word=false, short_page=false;
+            for(const auto& plan:plans) {
+                work+=plan.estimated_receiver_work;
+                long_word|=plan.word_seconds>=20.;
+                short_page|=plan.word_seconds*satellite_page_depth<=30.;
+                const auto& profile=plan.profile;
+                check(profile.fm_compact==relay.matrix_fm_audio()&&profile.coded_mfsk&&
+                      profile.mfsk_interleave_depth()>=satellite_page_depth,
+                      "Automatic or shared FM calendar lost its public alphabet or 50-bit interleaving");
+                if(!profile.fm_compact)continue;
+                const auto range=satellite_tone_range(profile);
+                if(plan.word_seconds*satellite_page_depth<=30.)
+                    check(profile.fm_half_khz()&&profile.tone_spacing_hz()==31.25&&
+                          range.low_hz==-500.&&range.high_hz==-31.25&&
+                          plan.search.carrier_radius_hz>=290.&&plan.search.spread_bins==19&&
+                          plan.search.mfsk_windows()==6&&plan.search.mfsk_local_bins(profile)==5&&
+                          plan.search.mfsk_edge_bins(profile)==20&&
+                          double(plan.search.carrier_radius_hz)+plan.search.wide_offset_guard_hz>=362.5,
+                          "Brief FM-D page lost its low half-grid or guarded carrier search");
+                if(plan.word_seconds>=20.)
+                    check(!profile.fm_half_khz()&&profile.tone_spacing_hz()==62.5,
+                          "Long FM-D calendar lost the wider motion-tolerant grid");
+                const auto edge=std::max(-range.low_hz,range.high_hz);
+                check(profile.position_count()==16&&
+                      profile.tone_spacing_hz()*profile.position_count()==(profile.fm_half_khz()?500.:1000.)&&
+                      edge+plan.search.carrier_radius_hz+profile.tone_spacing_hz()<=1100.&&
+                      matrix::fm::sideband_center_hz+range.low_hz>=400.,
+                      "FM-D public tone grid plus carrier search does not fit a 2.2 kHz SSB receiver");
+            }
+            check(work<=1.&&(!relay.matrix_fm_audio()||(long_word&&short_page)),
+                  "FM bank exceeded the RX budget or lost the long word or brief 50-bit calendar");
+        }
         const double uplink_loss=satellite::path_loss_db(relay.uplink_hz,reference.range_km,reference.elevation_deg)+
             satellite::noise_detail::atmospheric_loss_db(relay.uplink_hz,reference.elevation_deg);
         const double expected_rx_dbm=10.*std::log10(40.)-uplink_loss+30.;

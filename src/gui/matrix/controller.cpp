@@ -843,6 +843,7 @@ struct Controller::Impl {
         double indoor_loss_db;
         datapump::matrix::Interruption interruption;
         bool automatic_pass_rx;
+        bool fm_compact;
         bool operator==(const SatelliteLink&) const = default;
     };
     std::optional<SatelliteLink> satellite_attempt;
@@ -1685,7 +1686,8 @@ struct Controller::Impl {
     datapump::matrix::Profile console_profile() const {
         auto configured=configured_profile();
         if(applied_link&&satellite_attempt&&
-           applied_link->profile.absolute_carrier_hz==satellite_attempt->carrier) {
+           applied_link->profile.absolute_carrier_hz==satellite_attempt->carrier&&
+           applied_link->profile.fm_compact==satellite_attempt->fm_compact) {
             // Use the whole tracking profile, including the MFSK alphabet,
             // even when the Console previously used guarded HF positions.
             auto p=applied_link->profile;
@@ -1695,7 +1697,7 @@ struct Controller::Impl {
         if(!wide_offset_active()&&!sub9_active()) {
             if(applied_link) {
                 const auto& applied=applied_link->profile;
-                if(applied.coded_mfsk&&configured.waveform==applied.waveform&&
+                if(applied.coded_mfsk&&!applied.fm_compact&&configured.waveform==applied.waveform&&
                     configured.copies==applied.copies&&configured.cells_per_tone==applied.cells_per_tone&&
                     configured.position_pool==applied.position_pool&&configured.hopping==applied.hopping) {
                     // The fields do not describe the whole coded geometry.
@@ -1900,6 +1902,7 @@ struct Controller::Impl {
            inputs.carrier_hz==satellite_attempt->carrier) {
             apply_satellite_rf_reference(inputs);
             inputs.interruption=satellite_attempt->interruption;
+            inputs.fm_compact=satellite_attempt->fm_compact;
         }
         return inputs;
     }
@@ -2020,15 +2023,15 @@ struct Controller::Impl {
             if(!satellite_attempt->shared_cn0&&inputs.interruption.minimum_word_seconds==0.) {
                 auto automatic=inputs;
                 automatic.mfsk_min_depth=minimum_depth;
-                return minimum_depth>inputs.mfsk_min_depth?
+                return automatic.fm_compact||minimum_depth>inputs.mfsk_min_depth?
                     satellite_profile_plan(automatic,base):datapump::matrix::plan_link(automatic,base);
             }
             // A shared C/N₀ or an agreed word duration defines a public
             // waveform independent of the receiver's own path estimate.
             auto plan=satellite_attempt->shared_cn0?
                 shared_satellite_plan(*inputs.carrier_hz,*satellite_attempt->shared_cn0,inputs.reserve_db,
-                                      inputs.interruption,minimum_depth):
-                pass_word_plan(*inputs.carrier_hz,inputs.interruption,minimum_depth);
+                                      inputs.interruption,minimum_depth,inputs.fm_compact):
+                pass_word_plan(*inputs.carrier_hz,inputs.interruption,minimum_depth,inputs.fm_compact);
             plan.profile.epoch=base.epoch;
             plan.profile.fec_channel=base.fec_channel;
             return plan;
@@ -4633,7 +4636,7 @@ void Controller::update_satellite(bool visible) {
             p.fields[index(Field::satellite_shared_cn0)].selected=="auto"?std::optional<double>{}:
                 choice(Field::satellite_shared_cn0),
             p.fields[index(Field::satellite_orbit)].selected=="geo"?0.:choice(Field::satellite_indoor_loss),
-            p.satellites.tracking_interruption(),p.satellites.automatic_pass_rx()};
+            p.satellites.tracking_interruption(),p.satellites.automatic_pass_rx(),p.satellites.tracking_fm_audio()};
     }
     if(request==p.satellite_attempt&&(!p.satellite_carrier||desired))return;
     // Preserve continuous live acquisition. A changing slant range still
@@ -6205,6 +6208,10 @@ void Controller::activate_impl(Command command,bool scheduled) {
             search=pass->link.plan.search;
             search.clock_sync=Impl::arrival_guidance(impl_->accepted_link_settings);
         } else profile=impl_->profile();
+        const bool compact=pass?impl_->satellites.fm_audio():
+            impl_->on_satellite&&impl_->satellites.tracking_fm_audio();
+        if(profile.fm_compact!=compact)
+            throw std::invalid_argument("Matrix profile does not match the active satellite receive grid.");
         profile.validate();
         if(!pass&&!datapump::matrix::spread_compatible(profile,impl_->accepted_link_settings.spread.value_or("none")))
             throw std::invalid_argument("Active Matrix waveform is incompatible with the accepted Doppler / delay declaration.");

@@ -37,10 +37,39 @@ satellite message.
 These are spacecraft carrier frequencies. Doppler shifts the actual dials.
 For ISS and SO-50 the IC-7100 uses split USB-D receive and FM-D transmit.
 Choose **PTT → Auto** or **CI-V** for controlled Matrix messages. The radio
-generates the access tone. The asymmetric
-exciter shapes the DATA audio. The receiver looks above the FM carrier,
-centered at 1650 Hz audio. The SO-131 experiment instead offsets both USB
-dials to put the Matrix center on the nominal RF pair.
+generates the access tone. Tune a manual USB receiver **750 Hz below
+the Doppler-corrected FM downlink carrier**. Use a 2.2 kHz passband
+containing the tones and their tuning allowance. Auto includes the offset.
+The IC-7100 profile selects 2.2 kHz USB-D receive and FM-D FIL2 transmit
+([Icom FM filter settings](https://www.icomamerica.com/api/download.php?fl=JTJGdXBsb2FkcyUyRnN1cHBvcnQlMkZtYW51YWwlMkZJQy03MTAwX0VOR19GTV81LnBkZg%3D%3D&post_id=2288#page=86)).
+The uplink dial still tracks the FM carrier.
+
+| Matrix FM-D grid | Wanted RF above the relay carrier | USB receiver audio |
+|---|---:|---:|
+| 500 Hz, 16 positions, 31.25 Hz apart | 400–868.75 Hz | 1150–1618.75 Hz |
+| 1 kHz, 16 positions, 62.5 Hz apart | 400–1337.5 Hz | 1150–2087.5 Hz |
+
+For a typical 50-bit page Auto uses the 500 Hz grid at 31.25 baud. Its
+lower frequencies concentrate more power in the wanted sideband. Longer
+interleaves may need the 1 kHz grid to accommodate frequency drift. The
+blind receiver checks both schedules on one dial. The **900 Hz RF reference**
+becomes 1650 Hz audio. The 500 Hz grid uses only the lower half of the
+1 kHz allocation. The receiver can hear the
+residual FM carrier at 750 Hz. The decoder uses only the wanted positive
+sideband. A wider IF is unnecessary. The total transmitted FM signal
+occupies more spectrum than the wanted tones.
+
+Use matching versions at both ends. This experimental FM-D change affects
+tone placement and the keyed schedule. Retuning a receiver with the older
+full grid cannot make it decode the new grid. The ciphertext has no added
+header, pilot, length, or completion symbol. The ordinary Console, linear
+satellites and SO-131 retain their existing grids. SO-131 still offsets
+both USB dials to put the Matrix center on the nominal RF pair.
+
+The nominal playback level of 84% reserves room for the access tone in the
+[deviation model](channel-models.md#matrix-satellite-fm-and-limiting-relays).
+Radio USB gain, filtering, microphone processing and the repeater all affect
+actual deviation. A power meter alone cannot verify it.
 
 **Check channel availability and operator permission before transmitting.**
 The [AMSAT FM list](https://www.amsat.org/live-fm-satellites/) and

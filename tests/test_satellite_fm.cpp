@@ -6,8 +6,11 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
+#include <random>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -30,15 +33,21 @@ struct Replay {
     bool premature=false;
 };
 
-matrix::LinkPlan plan(double carrier) {
-    auto result=shared_satellite_plan(carrier,55.,13.,{},satellite_page_depth);
+matrix::LinkPlan plan(double carrier,bool compact=true,matrix::Interruption interruption={}) {
+    auto result=shared_satellite_plan(carrier,55.,13.,interruption,satellite_page_depth,compact);
+    std::cout<<"Calendar "<<result.profile.position_count()<<" x "<<result.profile.tone_spacing_hz()
+             <<" Hz, "<<result.profile.mfsk_looks<<" looks, "<<result.profile.copies<<" copies, "
+             <<result.word_seconds*page.size()<<" s, search ±"<<result.search.carrier_radius_hz
+             <<" Hz, work "<<result.estimated_receiver_work<<", "<<result.limit<<std::endl;
+    check(result.profile.fm_compact==compact,"FM-D planning lost the requested geometry");
     check(result.fits,"No supported five-word satellite waveform");
     check(result.profile.coded_mfsk&&result.profile.mfsk_interleave_depth()>=satellite_page_depth,
           "Satellite page lost its automatic 50-bit interleave capacity");
     return result;
 }
 
-Replay decode(const matrix::LinkPlan& link,const matrix::Simulation& sim) {
+Replay decode(const matrix::LinkPlan& link,const matrix::Simulation& sim,
+              std::span<const std::uint16_t,5> words=page) {
     const auto& profile=link.profile;
     auto search=link.search;
     search.compute=matrix::Compute::cpu;
@@ -51,7 +60,7 @@ Replay decode(const matrix::LinkPlan& link,const matrix::Simulation& sim) {
     matrix::Observe scope;
     if(sim.relay_cycle || sim.fm_relay->loss_db>0.)
         scope=[&](const auto& row){tx_end=row.first_sample+row.sample_count;};
-    const auto processing=matrix::simulate(profile,Crypto::amateur(),search,page,sim,
+    const auto processing=matrix::simulate(profile,Crypto::amateur(),search,words,sim,
         [&](matrix::SessionUpdate update) {
             for(const auto& receipt:update.receipts) {
                 if(receipt.decision==matrix::Decision::data) {
@@ -86,10 +95,17 @@ matrix::Simulation flat_path() {
 
 Replay replay(const matrix::LinkPlan& link,matrix::FmPath path,double uplink_cn0,
               double downlink_cn0,bool access=true,bool faded_opening=false,
-              double error=100.,double scale=1.) {
+              double error=100.,double scale=1.,double voice_low_hz=300.,
+              double voice_high_hz=2750.,bool asymmetric=true,
+              std::uint64_t seed=0x534f313331ULL,std::span<const std::uint16_t,5> words=page,
+              double ssb_half_width_hz=matrix::fm::ssb_half_width_hz,double downlink_offset_hz=0.,
+              double drift_hz_s=0.) {
     check(link.fits,"FM replay has no usable waveform");
     const auto& profile=link.profile;
     auto sim=flat_path();
+    sim.seed=seed;
+    sim.carrier_hz=downlink_offset_hz;
+    sim.drift_hz_per_second=drift_hz_s;
     sim.scheduled_data_utc=scheduled_utc;
     sim.path_gains_from_data=true;
     sim.block_en0_db=downlink_cn0+
@@ -101,7 +117,10 @@ Replay replay(const matrix::LinkPlan& link,matrix::FmPath path,double uplink_cn0
         .uplink_error_hz=path==matrix::FmPath::audio?error:0.,
         .deviation_scale=scale,
         .access=access,
-        .asymmetric=true
+        .asymmetric=asymmetric,
+        .voice_low_hz=voice_low_hz,
+        .voice_high_hz=voice_high_hz,
+        .ssb_half_width_hz=ssb_half_width_hz
     };
     if(faded_opening) {
         // A brief, severe obstruction at the start of the scheduled pass.
@@ -112,7 +131,7 @@ Replay replay(const matrix::LinkPlan& link,matrix::FmPath path,double uplink_cn0
         sim.path_gains={{{0.,seconds},-24.}};
     }
 
-    return decode(link,sim);
+    return decode(link,sim,words);
 }
 
 void expect_complete(std::string_view label,const matrix::LinkPlan& link,matrix::FmPath path,
@@ -123,6 +142,121 @@ void expect_complete(std::string_view label,const matrix::LinkPlan& link,matrix:
         for(auto word:got.decoded) std::cerr<<' '<<word;
         std::cerr<<", complete="<<got.completed<<", premature="<<got.premature<<'\n';
         throw std::runtime_error("Satellite FM path did not decode the full page and close after quiet slots");
+    }
+}
+
+void expect_holdout(std::string_view label,const matrix::LinkPlan& link,double scale,
+                    double voice_low_hz,double voice_high_hz,bool faded_opening) {
+    // These deliberately move both sides of the FM relay away from its nominal
+    // calibration. They still use the ordinary keyed-phase Matrix receiver.
+    const auto got=replay(link,matrix::FmPath::audio,68.,55.,true,faded_opening,
+                          100.,scale,voice_low_hz,voice_high_hz);
+    if(got.premature||got.completed!=1||!std::ranges::equal(got.decoded,page)) {
+        std::cerr<<label<<": decoded";
+        for(auto word:got.decoded) std::cerr<<' '<<word;
+        std::cerr<<", complete="<<got.completed<<", premature="<<got.premature<<'\n';
+        throw std::runtime_error("Off-design FM relay failed the exact five-word page holdout");
+    }
+}
+
+bool parse_integer(std::string_view text,int& value) {
+    const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),value);
+    return error==std::errc{}&&end==text.data()+text.size();
+}
+
+// Hold payload, cadence, airtime, blind widths and the local-window count
+// constant. The denser grid has a longer FFT look and finer frequency bins.
+matrix::LinkPlan compact_grid(matrix::LinkPlan plan,bool half_khz) {
+    constexpr double carrier=145'990'000.;
+    auto& p=plan.profile;
+    p.waveform=half_khz?matrix::Waveform::mid_15_31:matrix::Waveform::mid_15_62;
+    p.fm_compact=true;
+    p.mfsk_looks=half_khz?1:2;
+    p.copies=5;
+    p.mfsk_blind_limit=5;
+    p.validate();
+    matrix::LinkInputs in;
+    in.carrier_hz=carrier;
+    in.shift_hz=carrier-satellite_audio_hz(carrier);
+    in.nominal_rf_shift_hz=in.shift_hz;
+    in.shift_oscillator="ic-7100";
+    in.spread="hf-best";
+    in.allow_dense_mfsk=in.fm_compact=true;
+    in.interruption={1.,0.,0.,5.};
+    apply_satellite_rf_reference(in);
+    plan.word_seconds=p.mean_word_seconds();
+    plan.search=matrix::plan_search_for_profile(in,p);
+    plan.search.mfsk_offset_windows=true;
+    check(p.position_count()==16&&p.mfsk_interleave_depth()==5&&
+          plan.search.carrier_radius_hz>=290.&&plan.search.mfsk_windows()==6&&
+          (!half_khz||plan.search.spread_bins==19),"Missing compact FM-D coverage");
+    return plan;
+}
+
+void sensitivity_comparison(int first_cn0,int last_cn0,int trials,int half_width,
+                            bool matched_only,bool half_only) {
+    check(half_width>=1100&&half_width<=1650,"SSB half width must be 1100..1650 Hz");
+    check(first_cn0>=20&&last_cn0<=80&&last_cn0>=first_cn0&&
+          last_cn0-first_cn0<=24&&trials>=1&&trials<=10,
+          "Sensitivity request must be 20..80 dB-Hz, span at most 24 dB, and use 1..10 trials");
+    // The 5 s public word floor gives a 25.6 s page with exactly the
+    // same visit timing for both alphabets. Use each native RX search.
+    const matrix::Interruption interruption{1.,0.,0.,5.};
+    const auto link=compact_grid(plan(145'990'000.,true,interruption),false);
+    const auto narrow=compact_grid(link,true);
+    const auto full=plan(145'990'000.,false,interruption);
+    check(narrow.profile.tone_samples()==link.profile.tone_samples()&&
+          full.profile.tone_samples()==link.profile.tone_samples()&&
+          full.profile.copies==link.profile.copies&&full.word_seconds==link.word_seconds,
+          "Expected a common airtime and cadence for the full and compact controls");
+    // One additional control separates tone placement from the planner's
+    // choice of local frequency windows and blind interleave widths.
+    auto matched=link;
+    matched.profile.fm_compact=false;
+    matched.profile.validate();
+    struct Totals {
+        unsigned exact=0,receipts=0,closures=0,premature=0;
+        double seconds=0.;
+    };
+    const auto run=[&](const matrix::LinkPlan& geometry,bool use_asymmetry,int cn0,int trial,Totals& totals) {
+        const auto start=std::chrono::steady_clock::now();
+        // The paired seed fixes the words and sampled relay uplink noise.
+        // Matrix background noise at the receiving station is fresh per run.
+        const auto seed=0x464d504147450000ULL+cn0*32U+trial;
+        std::mt19937_64 bits(seed ^ 0x4d46534bULL);
+        auto words=page;
+        for (auto& value:words) value=static_cast<std::uint16_t>(bits()&1023);
+        const auto got=replay(geometry,matrix::FmPath::audio,68.,cn0,true,false,
+                              100.,1.,300.,2750.,use_asymmetry,seed,words,half_width);
+        totals.seconds+=std::chrono::duration<double>(
+            std::chrono::steady_clock::now()-start).count();
+        totals.receipts+=static_cast<unsigned>(got.decoded.size());
+        totals.closures+=got.completed;
+        totals.premature+=got.premature?1U:0U;
+        const bool exact=!got.premature&&got.completed==1&&std::ranges::equal(got.decoded,words);
+        totals.exact+=exact;
+    };
+
+    std::cout<<"FM-D ±"<<half_width<<" Hz · matched pages and uplink noise · fresh downlink noise\n"
+             <<(half_only?"C/N0 | 500 Hz asymmetric":matched_only?"C/N0 | full asymmetric with compact search":
+                              "C/N0 | full asymmetric | compact sine | compact asymmetric")
+             <<" (each exact/"<<trials<<" receipts closure premature elapsed_s)\n";
+    for(int cn0=first_cn0;cn0<=last_cn0;++cn0) {
+        std::array<Totals,3> results{};
+        for(int trial=0;trial<trials;++trial) {
+            if (matched_only||half_only) {
+                run(half_only?narrow:matched,true,cn0,trial,results[0]);
+                continue;
+            }
+            run(full,true,cn0,trial,results[0]);
+            run(link,false,cn0,trial,results[1]);
+            run(link,true,cn0,trial,results[2]);
+        }
+        std::cout<<cn0;
+        for (const auto& result:std::span(results).first(matched_only||half_only?1:results.size()))
+            std::cout<<" | "<<result.exact<<'/'<<trials<<' '<<result.receipts<<' '
+                     <<result.closures<<' '<<result.premature<<' '<<result.seconds;
+        std::cout<<std::endl;
     }
 }
 
@@ -154,19 +288,38 @@ void pass_replay() {
         SatelliteOpportunity op{static_cast<std::size_t>(found-catalog().begin()),*pass,0.,{}};
         op.prefer_current=true;
         SatelliteSettings settings;
-        // The weaker SO-50 downlink needs RX gain to preserve the full
-        // 13 dB reserve for a short page. Keep the uplink omnidirectional.
-        if(id==27607)settings.peer_gain_db=6.;
+        // Cross-check SO-50 at both 0 and 6 dBi receive gain. Keep the
+        // uplink omnidirectional and price the full 13 dB reserve.
         settings.automatic_power=true;
         settings.fill_pass=true;
         settings.orbit_scenario=OrbitScenario::exact;
         std::cout<<found->name<<std::flush;
+        if(id==27607) {
+            const auto omni=plan_transfer(orbit,op,site,site,settings,now,page.size(),
+                matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
+            check(omni&&omni->link.plan.profile.fm_half_khz()&&
+                  omni->link.relay.fm_loss_db==matrix::fm::half_khz_loss_db&&
+                  omni->link.plan.margin_db>=settings.margin_db,
+                  "SO-50 overhead 0 dBi RX lost the full page or its requested reserve");
+            std::cout<<" · 0 dBi RX "<<omni->link.cn0_db_hz<<" dB-Hz · "
+                     <<omni->end_utc-omni->start_utc<<" s · testing +6 dBi";
+            auto weak=flat_path();
+            apply_transfer(weak,*omni);
+            const auto received=decode(omni->link.plan,weak);
+            check(!received.premature&&received.completed==1&&std::ranges::equal(received.decoded,page),
+                  "Admitted SO-50 omnidirectional page did not decode");
+            settings.peer_gain_db=6.;
+        }
         const auto t=plan_transfer(orbit,op,site,site,settings,now,page.size(),
             matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
         check(t&&t->link.effective_watts==50.&&t->link.plan.profile.mfsk_interleave_depth()>=page.size(),
               "No five-word FM simulation plan at the station ceiling");
         auto sim=flat_path();
         apply_transfer(sim,*t);
+        check(sim.fm_relay&&t->link.plan.profile.fm_compact==found->matrix_fm_audio()&&
+              (!found->matrix_fm_audio()||(t->link.plan.profile.fm_half_khz()&&
+               sim.fm_relay->ssb_half_width_hz==1100.&&sim.fm_relay->loss_db==matrix::fm::half_khz_loss_db)),
+              "Scheduled replay did not use the expected SSB geometry");
         if(id==101101) {
             check(sim.relay_cycle.has_value(),"Missing SO-131 squelch renewal");
             // Exercise the adverse timing case, with the whole renewal at the opening.
@@ -188,18 +341,58 @@ void pass_replay() {
     }
 }
 
+void expect_edge(const matrix::LinkPlan& link, double offset) {
+    const auto got=replay(link,matrix::FmPath::audio,68.,52.,true,false,
+                          100.,1.,300.,2750.,true,0x534f313331ULL,page,
+                          matrix::fm::ssb_half_width_hz,offset,
+                          link.profile.fm_half_khz()?std::copysign(1.15,-offset):0.);
+    check(!got.premature&&got.completed==1&&std::ranges::equal(got.decoded,page),
+          "Compact FM-D page at the edge of the declared carrier search did not close correctly");
+}
+
+void dense_replay(const matrix::LinkPlan& link) {
+    const auto dense=compact_grid(link,true);
+    for(double hz:{-290.,62.5,-179.6875,290.})expect_edge(dense,hz);
+}
+
+// Acquisition near threshold is stochastic. Report complete pages without
+// making a small-sample success rate a pass/fail condition for the suite.
+void motion_comparison(bool obstructed) {
+    const auto link=plan(145'990'000.,true,{1.,0.,0.,5.});
+    std::cout<<(obstructed?"25 dB-Hz, reduced drive, narrower voice path and 24 dB opening fade":
+                           "24 dB-Hz, nominal drive and voice path")<<'\n';
+    for(const bool narrow:{true,false}) {
+        const auto candidate=compact_grid(link,narrow);
+        for(const double offset:{62.5,-62.5,179.6875,-179.6875,290.,-290.,14.8,-14.8}) {
+            const auto got=replay(candidate,matrix::FmPath::audio,68.,obstructed?25.:24.,true,obstructed,
+                100.,obstructed?.8:1.,obstructed?350.:300.,obstructed?2400.:2750.,
+                true,0x534f313331ULL,page,matrix::fm::ssb_half_width_hz,
+                offset,std::copysign(1.15,-offset));
+            std::cout<<(narrow?500:1000)<<" Hz · offset "<<offset<<" Hz · "<<got.decoded.size()
+                     <<" words · premature "<<got.premature<<" · exact "
+                     <<(!got.premature&&got.completed==1&&std::ranges::equal(got.decoded,page))<<std::endl;
+        }
+    }
+}
+
 void fm_paths() {
     // V/u FM repeaters (e.g. ISS/SO-50) return conventional audio FM. Their
     // asymmetric audio excitation must survive the limiter/discriminator and
     // be decoded by the ordinary keyed-phase SSB Matrix receiver.
     const auto audio=plan(145'990'000.);
     const auto& profile=audio.profile;
+    expect_edge(audio,290.);
+    dense_replay(audio);
     check(matrix::fm::source_workspace_bytes(profile,page.size(),matrix::FmPath::audio)>
         matrix::simulation_source_workspace_bytes(profile,page.size())+
         page.size()*profile.max_word_samples()*sizeof(matrix::Sample),
         "FM source quote omitted buffered samples or relay scratch");
     expect_complete("FM audio relay",audio,matrix::FmPath::audio,68.,52.);
     expect_complete("FM audio with opening fade",audio,matrix::FmPath::audio,68.,52.,true);
+    expect_holdout("FM lower deviation / narrower voice path with opening fade",
+                   audio,.80,350.,2400.,true);
+    expect_holdout("FM higher deviation / wider voice path",
+                   audio,1.10,250.,3050.,false);
 
     const double threshold=audio.cn0_db_hz-audio.margin_db+13.;
     expect_complete("FM capture boundary",audio,matrix::FmPath::audio,
@@ -207,7 +400,7 @@ void fm_paths() {
 
     // SO-131 is modeled as an experimental phase-preserving limiting path;
     // it remains a separate, explicitly selected relay assumption.
-    const auto limiter=plan(145'925'000.);
+    const auto limiter=plan(145'925'000.,false);
     expect_complete("SO-131 limiter",limiter,matrix::FmPath::limiter,68.,52.);
     expect_complete("SO-131 limiter with opening fade",limiter,matrix::FmPath::limiter,68.,52.,true);
 
@@ -221,8 +414,24 @@ void fm_paths() {
 }
 } // namespace
 
-int main() {
+int main(int argc,char** argv) {
     try {
+        if(argc==2&&(std::string_view(argv[1])=="--motion"||std::string_view(argv[1])=="--obstructed")) {
+            motion_comparison(std::string_view(argv[1])=="--obstructed");
+            return 0;
+        }
+        constexpr auto usage="Usage: test_satellite_fm [--motion | --obstructed | {--sensitivity|--matched-search|--half-khz} FIRST_CN0_DBHZ LAST_CN0_DBHZ TRIALS [USB_HALF_WIDTH_HZ]]";
+        const bool matched=argc>=2&&std::string_view(argv[1])=="--matched-search";
+        const bool half=argc>=2&&std::string_view(argv[1])=="--half-khz";
+        if((argc==5||argc==6)&&(matched||half||std::string_view(argv[1])=="--sensitivity")) {
+            int first=0,last=0,trials=0,half_width=1100;
+            check(parse_integer(argv[2],first)&&parse_integer(argv[3],last)&&
+                  parse_integer(argv[4],trials)&&(argc==5||parse_integer(argv[5],half_width)),
+                  usage);
+            sensitivity_comparison(first,last,trials,half_width,matched,half);
+            return 0;
+        }
+        check(argc==1,usage);
         fm_paths();
         pass_replay();
         std::cout<<"Satellite FM replay and closure checks passed\n";

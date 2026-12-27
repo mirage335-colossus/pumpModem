@@ -1,4 +1,5 @@
 #include "datapump/satellite/station_time.hpp"
+#include "datapump/matrix/fm.hpp"
 #include "datapump/satellite/geoid.hpp"
 #include "datapump/satellite/terrain.hpp"
 #include "../src/gui/application.hpp"
@@ -1105,6 +1106,8 @@ void row_diagnostics() {
         if(i<11) {
             check(status.find("FM-D + 67.0 Hz CTCSS up · USB-D upper sideband down")!=std::string::npos,
                   "FM-D audio channel instructions missing "+status);
+            check(status.find("900 Hz reference · RX dial 750 Hz below carrier · 1650 Hz audio · 2.2 kHz SSB")!=std::string::npos,
+                  "FM-D did not explain the translated return placement "+status);
         } else {
             check(status.find("Experimental USB-D both ways · transparent Mode 1 only")!=std::string::npos,
                   "SO-131 Mode 1 instructions missing "+status);
@@ -2187,10 +2190,20 @@ void panel_fm_schedule() {
         check(panel.pending()&&panel.pending()->index==i&&panel.pending()->payload_words==5&&
               panel.pending()->quiet==matrix::satellite_quiet_slots&&
               panel.pending()->link.plan.profile.coded_mfsk&&
+              panel.pending()->link.plan.profile.fm_compact==catalog()[i].matrix_fm_audio()&&
               panel.pending()->link.plan.profile.mfsk_interleave_depth()>=satellite_page_depth&&
               panel.pending()->link.effective_watts==50.&&
               get(F::satellite_tx_plan).text.starts_with("Sim TX "),
               "FM reservation lost the 50-bit waveform or full station power "+get(F::satellite_tx_plan).text+" "+get(F::satellite_status).text);
+        if(catalog()[i].matrix_fm_audio()) {
+            const auto windows=panel.scale_windows();
+            const double expected=catalog()[i].downlink_hz+satellite_audio_hz(catalog()[i].uplink_hz)+
+                                  matrix::fm::translation_hz;
+            check(windows.matrix&&std::abs(windows.matrix->center_hz-expected)<1.&&
+                  std::abs(panel.scale_hz()-expected)<1.&&windows.matrix->low_hz>=expected-1100.&&
+                  windows.matrix->high_hz<=expected+1100.,
+                  "FM-D Matrix needle or compact search overlay missed the translated RF sideband");
+        }
         const auto& status=get(F::satellite_status).text;
         check(status.find("Single user · verify current mode, permission and clear channel before TX.")!=std::string::npos&&
               status.find("FM category · one channel · verify access and permission")!=std::string::npos&&

@@ -1,5 +1,6 @@
 #include "../src/gui/matrix/satellite_transfer.hpp"
 #include "../src/matrix/tone_observation.hpp"
+#include "datapump/matrix/fm.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/traffic.hpp"
 #include "datapump/satellite/region.hpp"
@@ -1184,6 +1185,27 @@ void fm_transfer() {
         require(live&&live->pass_target_seconds==transfer->pass_target_seconds&&
                 live_path_fits(orbit,*live,{},station,station,0,choice,live->start_utc),
                 "FM live launch recheck lost the same public window or captured path");
+        auto wrong_grid=*live;
+        wrong_grid.link.plan.profile.fm_compact=!found->matrix_fm_audio();
+        require(!live_path_fits(orbit,wrong_grid,{},station,station,0,choice,live->start_utc),
+                "FM live launch accepted an alphabet that the receiver will not search");
+        if(found->matrix_fm_audio()) {
+            const auto page=plan_transfer(orbit,op,station,station,choice,now,5,
+                matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional);
+            require(page&&page->link.plan.profile.fm_half_khz()&&
+                    page->link.relay.fm_loss_db==matrix::fm::half_khz_loss_db&&
+                    live_path_fits(orbit,*page,{},station,station,0,choice,page->start_utc),
+                    "FM live launch did not recheck the 500 Hz page and its own projection loss");
+        }
+        const auto bank=pass_receive_plans(*found,found->uplink_hz,choice);
+        const auto& tx=live->link.plan.profile;
+        require(tx.fm_compact==found->matrix_fm_audio()&&
+                std::ranges::any_of(bank,[&](const auto& plan) {
+                    const auto& rx=plan.profile;
+                    return rx.fm_compact==tx.fm_compact&&rx.waveform==tx.waveform&&
+                           rx.position_count()==tx.position_count()&&rx.copies==tx.copies&&
+                           rx.mfsk_looks==tx.mfsk_looks&&rx.mfsk_interleave_depth()==tx.mfsk_interleave_depth();
+                }),"FM live reservation was absent from the peer's blind calendar bank");
         const auto path=matrix_uplink(orbit,station,{},*live,0.);
         if(found->matrix_fm_audio())
             require(!path.fixed_dial_hz&&path.dial_adjustment_hz==0&&path.audio_offsets_hz==
@@ -1204,6 +1226,7 @@ void fm_transfer() {
         apply_transfer(sim,hooked);
         require(sim.fm_relay&&sim.fm_relay->path==(found->matrix_fm_audio()?
                     matrix::FmPath::audio:matrix::FmPath::limiter)&&
+                sim.fm_relay->ssb_half_width_hz==(found->matrix_fm_audio()?1100.:1600.)&&
                 sim.fm_relay->uplink_error_hz==123.25&&
                 sim.fm_relay->uplink_cn0_db_hz==transfer->link.relay.uplink_cn0_db_hz&&
                 sim.fm_relay->loss_db==transfer->link.relay.fm_loss_db,
@@ -1545,7 +1568,12 @@ void geo_transfer() {
 #include "matrix_ao7_diversity.hpp"
 int main(int argc, char** argv) try {
     if(argc==2&&std::string_view(argv[1])=="--pass-replay"){replay_pass(44881);replay_pass(44909);return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--replay-fm-pass"){
+        for(bool weak:{false,true})for(int id:{25544,27607})replay_fm_pass(id,weak);
+        return 0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--timing-pass"){measure_pass_bank();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--timing-fm-pass"){measure_pass_bank(25544);measure_pass_bank(27607);return 0;}
     check_matrix_pass_bank();
     check_ao7_diversity();
     check_pass_durations();

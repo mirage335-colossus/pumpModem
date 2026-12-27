@@ -1198,33 +1198,264 @@ fresh. These are individual checks, not measured delivery probabilities.
 
 | Modeled path | RX gain | Useful forecast C/N₀ | Scheduled DATA | Result |
 |---|---:|---:|---:|---|
-| ISS FM audio | 0 dBi | 53.22 dB-Hz | 25.6 s | Complete, also with a 10 s interior blackout |
-| SO-50 FM audio | 6 dBi | 43.77 dB-Hz | 25.6 s | Complete with timer assumed active |
+| ISS FM audio | 0 dBi | 57.72 dB-Hz | 25.6 s | Complete, also with a 10 s interior blackout |
+| SO-50 FM audio | 0 dBi | 42.27 dB-Hz | 25.6 s | Complete with timer assumed active |
+| SO-50 FM audio | 6 dBi | 48.27 dB-Hz | 25.6 s | Complete with timer assumed active |
 | SO-131 limiting Mode 1 | 0 dBi | 46.98 dB-Hz | 25.6 s | Complete with the first 2 s erased for renewal |
 
-SO-50 at **0 dBi RX** in the same geometry did not admit the full page
-with the requested reserve. Raising uplink power once captured cannot repair
-that modeled shortfall. This is a meaningful limitation for omnidirectional
-and indoor paging. A separate fixed-waveform replay passed at the 53 dB-Hz
+The earlier full-grid SO-50 model at **0 dBi RX** did not admit the page
+with the requested reserve. The compact model admitted and recovered it
+in this overhead geometry. Low passes, indoor loss and contention may
+still exhaust the margin. Extra uplink power after capture cannot repair
+the downlink. A separate fixed-waveform replay passed at the 53 dB-Hz
 uplink threshold with the quoted downlink reserve. Both transports recovered
 through a 24 dB opening fade covering one tenth of DATA. Missing access,
 52.9 dB-Hz uplink, a 3501 Hz tuning error or zero FM deviation produced
-neither a page nor a false closure. The first 1550 Hz audio-center trial
-lost the guarded receiver aperture. The 1650 Hz setting restored matching
-32-tone calendars. The TX scope test excludes the relay's subsequent hang.
+neither a page nor a false closure. The earlier full grid lost the guarded
+receiver aperture at 1550 Hz audio. Both grids use 1650 Hz audio now.
+The TX scope test excludes the relay's subsequent hang.
 
-`matrix_fm_exciter` compares 1024 keyed projections, 32 symbol intervals at
-each of 32 tone positions, using the sampled discriminator, voice filtering,
-remodulation and upper-sideband extraction with negligible uplink noise.
-At 0.7 playback amplitude the asymmetric and symmetric mean first-sideband
-power fractions were 0.1211 and 0.1173. The average of the per-tone dB
-differences was +0.106 dB. The weakest position retained only 0.0403 of
-total power in either case. Charging 11 dB in Auto allows about 1.8 dB
-beyond the measured **mean** loss. It does not bound each edge tone.
-Using the instantaneous phase-warp coefficients at both endpoints reduced
-a keyed word's cumulative phase discrepancy from 0.713 to 0.580 rad.
-The asymmetry offers a modest advantage in this particular model. It does
-not reproduce the energy concentration of a linear SSB channel.
+### Compact FM-D in a 2.2 kHz SSB receiver
+
+The two compact grids use the existing 128- or 256-sample looks at 8 kHz
+and the corresponding 256- or 512-point FFT. No new coherent sidebands,
+metadata, additional pilots or receiver-directed transmissions are involved.
+The ordinary frequency search still spans approximately ±292 Hz. The
+controller, pass cache, receiver and final transmit check distinguish these
+grids from the ordinary linear-transponder waveform.
+
+An initial work estimate priced up to seven blind layouts before ensuring
+there was room for two public pass calendars. This left just one schedule.
+Quoting five words first, then allowing extra widths within spare capacity,
+restored both the long and the short calendars. In the ISS fixture the
+20.48 second word uses 1 kHz and costs 0.355 of the relative planning
+budget. The 5.12 second word uses 500 Hz and costs 0.562, compared with
+0.560 for its 1 kHz predecessor and 0.141 for the original 2 kHz grid.
+The two active schedules together cost 0.917 of the budget.
+
+On the narrow grid, a single sum over ±292 Hz can light all 16 positions.
+Auto refuses to use that score to predict a margin. It keeps the wide sum
+and all five existing local scores. The latter are centered at 0, ±8 and
+±15 half-bins of 15.625 Hz. A four-bin radius left no motion allowance
+at the widest seam. Five bins leave 15.625 Hz for drift in either direction
+from the midpoint of a page. The outermost tap now reaches 20 bins, so
+the capture allowance including the 50 Hz filter guard is 362.5 Hz.
+Longer interleaves that cannot fit this drift bound keep the 1 kHz grid.
+The CI-V fixture checks the temporary 2.2 kHz receive width and FM-D FIL2
+transmit mode, including restoration on exit.
+
+The native `matrix_fm_exciter` test passes 32 keyed intervals of 64 ms at
+each position through the nonlinear model, including the 2.2 kHz FIR and
+residual carrier. Power is the fraction of total downlink RF projected
+onto the desired line during settled intervals. Coherent power squares
+the complex average after removing keyed phase and filter delay.
+
+| Grid | Shaped mean | Sine mean | Weakest shaped projection | Coherent power | Phase concentration |
+|---|---:|---:|---:|---:|---:|
+| 16 × 31.25 Hz | 53.76% | 32.40% | 44.12% | 53.49% | 0.9991 |
+| 16 × 62.5 Hz | 45.01% | 32.07% | 29.57% | 44.25% | 0.9988 |
+| Earlier 32 × 31.25 Hz control | 44.43% | 32.01% | 28.81% | 43.74% | 0.9995 |
+
+The 500 Hz design gains 0.77 dB over the shaped 1 kHz grid and 2.20 dB
+over the optimized sine on the same 500 Hz grid. The
+[steady-state calculation](../_ref/satellite/Astra-6.3/calculations/matrix-fm-sideband.txt)
+estimates 56.12% and 46.96% for the two 16-position grids before sampled
+nonlinear effects. The separate full-interval check projects all 160
+visits of a five-copy word at 32 ms per tone, including transitions and
+the filter tail. The actual keyed sequences gave 52.49% versus 45.91%
+mean power and 52.26% versus 45.27% coherent power. Each schedule samples
+its own sequence of positions, so their occupancies need not be uniform.
+
+The initial 500 Hz schedule missed the 0 dBi SO-50 reserve check when
+charged the 1 kHz projection loss. Auto now credits 0.75 dB only for
+the fixed 500 Hz schedule, including the launch recheck. It budgets
+6.50 dB instead of 7.25 dB against total downlink RF. Both include
+about 3.7 dB beyond the settled mean loss for uncertain relay filtering
+and gain. No credit is taken for additional uplink power after capture.
+
+Without low-frequency headroom, a 400 Hz tone at 110% nominal drive
+through a 250–3050 Hz voice path retained 58.33% in individual projections
+but only 0.54% after coherent integration. A drive taper recovered 46.58%
+coherent power under that stress, 64.04% at nominal settings and 45.89%
+at 80% drive with 350–2400 Hz filtering. Reducing every harmonic's
+peak constraint uniformly instead cost up to 0.36 dB against a sine on
+some of the full grid's upper lanes. The compact taper preserves full
+drive on those higher frequencies.
+
+**Equal-airtime page comparison.** Run
+`build/dev/test_satellite_fm --sensitivity 22 27 8`,
+`build/dev/test_satellite_fm --matched-search 22 27 8` and
+`build/dev/test_satellite_fm --half-khz 22 27 8` to repeat the
+five comparisons. Each column uses eight 50-bit pages per level, with
+the same bits and uplink seeds across columns, independent fresh downlink
+noise, 68 dB-Hz uplink, 100 Hz uplink error, a flat downlink, nominal
+voice filtering and 2.2 kHz USB. Each page uses five copies and 25.6
+seconds of DATA. Each visit uses one 32 ms look on the 500 Hz grid and
+two 16 ms looks on the other grids. Count only five exact words in
+order and a single completion after five physical quiet slots. The level
+is total downlink RF C/N₀ before sideband selection.
+
+| dB-Hz | Full shaped, original search | Full shaped, matched search | 1 kHz sine | 1 kHz shaped | 500 Hz shaped |
+|---:|---:|---:|---:|---:|---:|
+| 22 | 0/8 | 0/8 | 0/8 | 0/8 | 6/8 |
+| 23 | 0/8 | 0/8 | 0/8 | 0/8 | 8/8 |
+| 24 | 0/8 | 1/8 | 0/8 | 7/8 | 8/8 |
+| 25 | 0/8 | 3/8 | 1/8 | 8/8 | 8/8 |
+| 26 | 0/8 | 8/8 | 8/8 | 8/8 | 8/8 |
+| 27 | 1/8 | 8/8 | 8/8 | 8/8 | 8/8 |
+
+The full 32 × 62.5 Hz grid uses its previous 1400 Hz RF center.
+The original search used one broad window and up to seven interleaved
+words. The matched control keeps the full grid and gives it the compact
+receiver's six windows and five-word limit. That change alone recovered
+many more pages. At 24 and 25 dB-Hz the 1 kHz grid improved these results
+again. Its sine control isolates the contribution of shaping on that grid.
+The 500 Hz grid also changes the integration time and the local moving
+windows. Its advantage at 22–23 dB-Hz cannot be attributed to RF power
+alone. These samples cannot establish a universal sensitivity gain.
+
+Premature completions count as failures. There was one each at 22, 23
+and 24 dB-Hz for 1 kHz shaped, one at 24 for 1 kHz sine, and one each
+at 24 and 25 for the full matched control. Neither 500 Hz miss produced
+a word or a closure. Per eight pages the 1 kHz shaped runs took 34–69
+seconds and the 500 Hz runs took 42–58 seconds for 204.8 seconds of DATA
+plus quiet time. These two-worker CPU runs included signal generation
+and shared the host with other tests.
+
+**Motion and obstruction.** `build/dev/test_satellite_fm --motion` sweeps
+eight starting offsets (both signs of 14.8, 62.5, 179.6875 and 290 Hz),
+with a 1.15 Hz/s slope toward and possibly through zero. Static offsets
+shift the SSB filter response. The simulation adds time-varying drift
+after the filter. Both grids use the same 50 bits at each offset.
+At 24 dB-Hz the initial sweep recovered 8/8 pages at 500 Hz and 6/8
+at 1 kHz. With `--obstructed` at 25 dB-Hz the drive scale drops to
+0.8, the voice path narrows to 350–2400 Hz and a 24 dB fade covers
+the first 2.56 seconds of DATA. The result was 8/8 versus 2/8.
+No premature completion occurred in either sweep. Repeats draw fresh
+downlink noise. These exercises use the individual schedule for each grid.
+
+**Blind acquisition and cost.** `build/dev/test_satellite_transfer --replay-fm-pass`
+recovered the exact five words and their UTC addresses on ISS and SO-50.
+It checks five physical quiet slots and one completion. The CPU receiver
+searched both schedules without a DATA start hint. The generated page at
+37 dB-Hz total downlink had a 230 ms clock error, one of two opposite
+62.5 Hz carrier offsets and a noise prefix of 8731 samples. Both paths
+also passed at 25 dB-Hz with the first 8000 DATA samples replaced by
+noise, a one-second missed opening. These are fixed-seed replays.
+
+The `test_matrix_audio --private-long` fixture compares simulated FM drive
+with the mock audio device sample by sample across a word boundary. It
+checks both grids with five-word and 513-word inputs, stopping playback
+after two complete words and part of the third.
+
+`build/dev/test_satellite_transfer --timing-fm-pass` used dated noise with
+the detector, tone scope and carrier tracking enabled on both schedules.
+The development build used the default workspace and 24 CPU workers on
+the 12-thread Ryzen 5 PRO 5650U with 15 GiB RAM. It processed the 819200
+sample history plus 16384 samples of input, then five 8192-sample intervals
+at 8 kHz. Both schedules advanced the full 40960 samples after fill, with
+zero gaps, exhausted searches or GPU assignments. Post-fill wall seconds
+per input second were 0.173 for ISS and 0.176 for SO-50. The corresponding
+two-schedule 1 kHz control gave 0.218 and 0.239. This short shared-host
+measurement checks for backlog over those intervals. It does not establish
+a speedup, sustained load capacity, false-alarm rate or GPU performance.
+
+**Alternative 500 Hz grids.** Eight 62.5 Hz positions leave fewer choices
+for distinguishing competing words. For 32 positions the theoretical
+steady projection at 15.625 Hz spacing is 55.77%, versus 56.12% for 16.
+Orthogonal complex-tone integration would require 64 ms per visit and
+38 half-bins each way at the same padding and carrier uncertainty. A
+25.6 second page would hold only two complete copies per word, while
+three copies take 30.72 seconds. Keeping 32 ms would instead place
+about 41% of the energy of one rectangular tone in the neighboring
+projection, from the squared sinc at half a cycle. Retain the 16-position
+solution until a longer contact or a tighter carrier estimate justifies
+testing a different aperture. There is no measured 32-position benchmark
+for the 500 Hz allocation.
+
+### Earlier full-grid FM-D conversion
+
+The original 0.7-amplitude exciter at the 1650 Hz RF offset retained
+0.1211 of total RF power on average, versus 0.1173 for its sine control.
+The mean per-tone advantage was 0.106 dB. The weakest projection retained
+0.0403. Its weak second harmonic vanished on 20 of the 32 lanes, and its
+modulation-index cap preceded another reduction at playback. Applying
+coefficients independently at both phase endpoints improved cumulative
+phase error from 0.713 to 0.580 rad, but hard clipping still lost phase.
+The original 11 dB planning loss gave 53.22 and 43.77 dB-Hz in the ISS
+and SO-50 rows above.
+
+The first revision used 84% nominal playback and a 1400 Hz RF offset
+with a compensating USB dial change. The [steady-tone calculation](../_ref/satellite/Astra-6.3/calculations/matrix-fm-sideband.cpp)
+optimizes the complex harmonics on the transmit side. Its linearized
+projection estimate is 33.39%, versus 26.21% for a sine with the same
+available peak deviation, fundamental phase compensation and first-order
+Bessel optimum where achievable. The [bound](channel-models.md#matrix-satellite-fm-and-limiting-relays)
+is conditional on the modulation constraints.
+
+The native `matrix_fm_exciter` test measures 32 keyed intervals at each
+of the 32 positions. It projects the middle of each through the nonlinear
+discriminator, voice filters, remodulation and 2.4 kHz USB extraction at
+negligible uplink noise. Power is relative to the total constant-envelope
+downlink, including everything outside the SSB filter.
+
+| Measured quantity | Asymmetric | Optimized sine |
+|---|---:|---:|
+| Mean first-sideband RF power | 31.95% | 25.09% |
+| 400 Hz lane mean | 63.92% | 31.06% |
+| 2337.5 Hz lane mean | 9.60% | 9.60% |
+| Weakest keyed projection | 9.57% | 9.57% |
+
+The ratio of mean powers gives **1.05 dB** for shaping alone. The mean
+of individual dB differences is **0.708 dB**. The combined gain over the
+original asymmetric exciter is **4.21 dB**. After removing the known keyed
+phase and channelizer delay, the normalized coherent sum had magnitude
+0.9979 relative to the sum of magnitudes. Coherent power was 29.68%.
+An isolated keyed word accumulated less than one microradian net phase.
+The 64- and 16-position grids retained mean powers of 31.58% and 33.04%
+with a 3.2 kHz USB filter admitting the residual FM carrier. That version
+reserved 8.5 dB, about 3.54 dB over the 32-position mean loss. It gave
+55.72 and 46.27 dB-Hz for the ISS and SO-50 geometries above.
+
+`test_matrix_audio --private-long` compares the first two complete words of
+both a five-word prepared message and a 513-word streamed fixture with
+unit-envelope relay excitation. This guards against applying playback
+amplitude again at the first streamed word change. The sampled
+`satellite_fm` test also recovered the page at 68 dB-Hz uplink and 55 dB-Hz
+total downlink under both 80% deviation with a 350–2400 Hz voice path and a
+24 dB opening fade, and 110% deviation with a 250–3050 Hz path.
+These are individual stress checks. That revision used a 3.2 kHz SSB
+projection including the carrier for scheduled replays.
+
+A preliminary single-page sweep from 28 through 43 dB-Hz located the
+transition. The separate comparison below uses ten new deterministic
+50-bit pages per point at 29 through 33 dB-Hz. The two arms use identical
+page bits, transmit calendar, peak drive allowance, dial translation,
+ordinary CPU historical receiver and uplink noise seeds. Each run draws
+fresh downlink background noise independently. Repeating the same seeds
+can therefore give different results near threshold. Both use flat paths, 68 dB-Hz uplink, 100 Hz
+uplink tuning error and nominal voice filters. Each success requires
+five exact words in order, five physical quiet slots and one completion.
+The historical run used 7.68 s per page and the same pages and uplink
+seeds at both bandwidths. The current comparison uses a longer shared
+calendar and a separate compact control.
+
+| Total downlink C/N₀ | 2.4 kHz sine | 2.4 kHz asymmetric | 3.2 kHz sine | 3.2 kHz asymmetric |
+|---|---:|---:|---:|---:|
+| 29 dB-Hz | 0/10 | 0/10 | 0/10 | 0/10 |
+| 30 dB-Hz | 0/10 | 3/10 | 0/10 | 3/10 |
+| 31 dB-Hz | 0/10 | 9/10 | 1/10 | 6/10 |
+| 32 dB-Hz | 7/10 | 10/10 | 7/10 | 10/10 |
+| 33 dB-Hz | 10/10 | 10/10 | 10/10 | 10/10 |
+
+At 2.4 kHz, shaping recovered **32/50** pages versus **17/50** with the
+sine. It won 15 paired trials and lost none. With the carrier inside the
+3.2 kHz passband it recovered **29/50** versus **18/50**, winning 12 and
+losing one. No premature closures occurred. These counts describe a narrow
+transition region on a fixed simulated channel. They cannot establish a
+universal sensitivity gain or on-air delivery probability.
+
+### FM control and routing
 
 `satellite_panel_fm`, `satellite_link`, `satellite_transfer`,
 `satellite_rig` and `satellite_monitor` cover opt-in and cancellation,
@@ -1235,6 +1466,23 @@ an incomplete tuning-bar pairing and a Legacy QO-100 selection regression.
 The corrected fixtures include the Alpha-5 identity and the shared
 frequency pairing now comes from the catalog. Legacy again admits its
 deliberately receive-only GEO plan.
+
+The first compact-grid smoke check failed in `satellite_transfer` with
+no common public calendars and in `satellite_monitor` with an
+unacknowledged FM split. The receiver now includes the compact calendars
+in its public schedule. The monitor fixture emulates the 2.2 kHz CI-V
+readback and verifies that the previous value returns after release.
+
+The intermediate 1 kHz Matrix run passed 70/70 checks. With the 500 Hz
+schedule, `./build.sh test matrix --jobs 4` passed 69/70. The
+`satellite_panel_application` test reached its 60 s deadline while other
+tests ran. It passed in 32.57 s with
+`ctest --test-dir build/dev --rerun-failed --output-on-failure -j1`
+and the same deadline. The expanded two-grid playback check passed in
+the separate `--private-long` run. The full `./build.sh test contract --jobs 3`
+run passed 28/28. The development GUI was relinked. Regenerating the
+theoretical table and all 32 coefficient rows reproduced the saved table
+and the native exciter constants exactly.
 
 The Linux `satellite_live_fm` regression initially failed on SO-50.
 Excluding FM-D from the linear PEP workflow had also disabled paired

@@ -25,6 +25,7 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     struct Quote {
         double dbm,loss,reserve,carrier;
         unsigned mfsk_min_depth;
+        bool fm_compact;
         std::optional<double> residual,slew;
         std::optional<double> rf_reference;
         matrix::Interruption interruption;
@@ -37,7 +38,7 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
            q.carrier==*in.carrier_hz&&q.residual==in.receive_tuned_rf_error_hz&&
            q.slew==in.carrier_slew_hz_per_second&&q.rf_reference==in.rf_reference_hz&&
            q.interruption==in.interruption&&q.waveform==waveform&&
-           q.mfsk_min_depth==in.mfsk_min_depth)return q.plan;
+           q.mfsk_min_depth==in.mfsk_min_depth&&q.fm_compact==in.fm_compact)return q.plan;
     matrix::Profile base;
     base.address_mode=matrix::AddressMode::utc;
     auto plan=satellite_profile_plan(in,base,waveform);
@@ -46,8 +47,24 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     // its history view without discarding the last sweep on every tick.
     if(quotes.size()>=512)quotes.pop_front();
     quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,in.mfsk_min_depth,
-        in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,in.rf_reference_hz,in.interruption,waveform,plan});
+        in.fm_compact,in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,in.rf_reference_hz,in.interruption,waveform,plan});
     return plan;
+}
+// Only a fixed public calendar establishes the narrower waveform before
+// link admission. Do not credit its extra power to an uncommitted estimate
+// or to the 1 kHz long-word calendar on the same radio channel.
+double fm_projection_loss(const satellite::Mode& mode,const SatelliteSettings& settings) {
+    if(!mode.matrix_fm_audio())return 3.;
+    if(settings.minimum_word_seconds>0.) {
+        auto gap=matrix_interruption(mode,settings.gap_seconds);
+        gap.minimum_word_seconds=settings.minimum_word_seconds;
+        const unsigned depth=settings.fill_pass?satellite_page_depth:1;
+        const auto plan=settings.shared_cn0_db_hz?
+            shared_satellite_plan(mode.uplink_hz,*settings.shared_cn0_db_hz,settings.margin_db,gap,depth,true):
+            pass_word_plan(mode.uplink_hz,gap,depth,true);
+        if(plan.fits&&plan.profile.fm_half_khz())return matrix::fm::half_khz_loss_db;
+    }
+    return matrix::fm::sideband_loss_db;
 }
 satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::Position& up,
                                   const satellite::Position& down,SatelliteSettings settings,double watts) {
@@ -59,7 +76,7 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
         // downlink are separately priced: excess uplink power cannot improve
         // received audio once the repeater has opened its limiter/squelch.
         const double eirp_watts=mode.norad==25544?5.:.25;
-        const double fm_loss_db=mode.matrix_fm_audio()?matrix::fm::sideband_loss_db:3.;
+        const double fm_loss_db=fm_projection_loss(mode,settings);
         const auto invalid=[] { return satellite::RelayBudget{}; };
         if(!settings.health.relay||!(settings.health.available>0&&settings.health.available<=1&&
              std::isfinite(settings.health.fade_db))||
@@ -113,7 +130,7 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
     const satellite::RelaySignal signal{10*std::log10(watts)+tx,satellite::transponder(mode)};
     return satellite::relay_budget(mode,up,down,signal,rx,settings.noise,settings.health,settings.relay_model);
 }
-matrix::LinkInputs satellite_inputs(double carrier,double reserve) {
+matrix::LinkInputs satellite_inputs(double carrier,double reserve,bool fm_compact) {
     matrix::LinkInputs in;
     in.reserve_db=reserve;
     in.carrier_hz=carrier;
@@ -122,6 +139,7 @@ matrix::LinkInputs satellite_inputs(double carrier,double reserve) {
     in.shift_oscillator="ic-7100";
     in.spread="hf-best";
     in.allow_dense_mfsk=true;
+    in.fm_compact=fm_compact;
     apply_satellite_rf_reference(in);
     return in;
 }
@@ -129,12 +147,12 @@ void quote_plan(SatelliteLink& quote) {
     const auto& in=quote.inputs;
     if(quote.shared_cn0_db_hz)
         quote.plan=shared_satellite_plan(*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db,in.interruption,
-                                      in.mfsk_min_depth);
+                                      in.mfsk_min_depth,in.fm_compact);
     else if(in.interruption.minimum_word_seconds>0) {
         // The public reference selects a calendar only. Charge every dB
         // of the actual (conservatively rounded) path before admitting TX.
         auto& plan=quote.plan;
-        plan=pass_word_plan(*in.carrier_hz,in.interruption,in.mfsk_min_depth);
+        plan=pass_word_plan(*in.carrier_hz,in.interruption,in.mfsk_min_depth,in.fm_compact);
         if(plan.fits) {
             plan.received_dbm=in.transmit_dbm-in.path_loss_db;
             const double actual=plan.received_dbm-in.noise_dbm_hz;
@@ -155,7 +173,8 @@ void quote_plan(SatelliteLink& quote) {
     quote.ten_seconds=0;
     if(!quote.plan.fits)return;
     const auto& candidate=quote.plan.profile;
-    if(quote.relay.fm_repeater&&(!candidate.coded_mfsk||candidate.hopping||candidate.fhss.enabled()||
+    if(quote.relay.fm_repeater&&(candidate.fm_compact!=in.fm_compact||
+        !candidate.coded_mfsk||candidate.hopping||candidate.fhss.enabled()||
         candidate.iq_rate_hz()!=8000||std::abs(candidate.transmit_audio_center_hz()-matrix::fm::audio_center_hz)>.5)) {
         quote.plan.fits=false;
         quote.plan.limit="FM requires fixed-channel Matrix FSK in the upper sideband.";
@@ -177,6 +196,27 @@ void quote_plan(SatelliteLink& quote) {
 matrix::LinkPlan satellite_profile_plan(const matrix::LinkInputs& in,const matrix::Profile& base,
                                         std::optional<matrix::Waveform> waveform) {
     auto plan=matrix::plan_link(in,base,waveform);
+    // The FM-D receive band and its public interleaving depth are hard
+    // requirements. A wider fallback would be invisible to the peer.
+    if(in.fm_compact) {
+        if(!plan.fits)return plan;
+        const auto& p=plan.profile;
+        if(!p.fm_compact||!p.coded_mfsk||p.mfsk_interleave_depth()<in.mfsk_min_depth) {
+            plan.fits=false;
+            plan.limit="No compatible compact FM-D interleave plan.";
+            return plan;
+        }
+        // Keep the entire declared carrier search, including the receiver
+        // filter guard. Never trim the search to fit a narrower IF.
+        const auto tones=satellite_tone_range(p);
+        const double guard=std::max(p.tone_spacing_hz(),double(plan.search.wide_offset_guard_hz));
+        const double edge=std::max(-tones.low_hz,tones.high_hz)+plan.search.carrier_radius_hz+guard;
+        if(!(edge<=matrix::fm::ssb_half_width_hz)) {
+            plan.fits=false;
+            plan.limit="FM-D tones and carrier search exceed the 2.2 kHz SSB passband.";
+        }
+        return plan;
+    }
     if(in.mfsk_min_depth<=1||(plan.fits&&plan.profile.coded_mfsk&&
        plan.profile.mfsk_interleave_depth()>=in.mfsk_min_depth))return plan;
 
@@ -281,10 +321,10 @@ satellite::SpacecraftState planning_health(const satellite::Orbit& orbit,const s
     return health;
 }
 matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve,
-                                    matrix::Interruption interruption,unsigned minimum_depth) {
+                                    matrix::Interruption interruption,unsigned minimum_depth,bool fm_compact) {
     if(!(cn0>=20&&cn0<=55&&cn0==std::floor(cn0)))
         throw std::invalid_argument("Invalid shared C/N₀.");
-    auto in=satellite_inputs(carrier,reserve);
+    auto in=satellite_inputs(carrier,reserve,fm_compact);
     in.mfsk_min_depth=minimum_depth;
     in.interruption=interruption;
     // A canonical pair avoids step rounding or local wattage selecting
@@ -294,11 +334,11 @@ matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve,
     in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-cn0;
     return cached_plan(in);
 }
-matrix::LinkPlan pass_word_plan(double carrier,matrix::Interruption interruption,unsigned minimum_depth) {
+matrix::LinkPlan pass_word_plan(double carrier,matrix::Interruption interruption,unsigned minimum_depth,bool fm_compact) {
     if(!(interruption.minimum_word_seconds>0))throw std::invalid_argument("Missing pass word duration.");
     // Quote the calendar at a public reference. The sender checks its
     // actual reserve separately and the receiver needs no peer wattage.
-    return shared_satellite_plan(carrier,55.,13.,interruption,minimum_depth);
+    return shared_satellite_plan(carrier,55.,13.,interruption,minimum_depth,fm_compact);
 }
 double pass_data_target(const satellite::Mode& mode) {
     if(mode.matrix_fm())return 25.; // Brief experimental FM fallback, selected per spacecraft.
@@ -362,13 +402,14 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
         if(floor<2*interruption.gap_seconds)break;
         interruption.minimum_word_seconds=floor;
         auto plan=settings.shared_cn0_db_hz?
-            shared_satellite_plan(carrier,*settings.shared_cn0_db_hz,settings.margin_db,interruption,satellite_page_depth):
-            pass_word_plan(carrier,interruption,satellite_page_depth);
+            shared_satellite_plan(carrier,*settings.shared_cn0_db_hz,settings.margin_db,interruption,
+                                  satellite_page_depth,mode.matrix_fm_audio()):
+            pass_word_plan(carrier,interruption,satellite_page_depth,mode.matrix_fm_audio());
         if(!plan.fits||!(plan.estimated_receiver_work<=1.))continue;
         if(std::ranges::any_of(calendars,[&](const auto& other) {
             const auto& a=other.plan.profile;
             const auto& b=plan.profile;
-            return a.waveform==b.waveform&&a.mfsk_looks==b.mfsk_looks&&a.copies==b.copies&&
+            return a.fm_compact==b.fm_compact&&a.waveform==b.waveform&&a.mfsk_looks==b.mfsk_looks&&a.copies==b.copies&&
                    a.mfsk_interleave_depth()==b.mfsk_interleave_depth();
         }))continue;
         plan.search.quiet_slots=matrix::satellite_quiet_slots;
@@ -438,13 +479,15 @@ SatellitePlacement satellite_placement(const satellite::Mode& mode,double offset
         const SatelliteSettings& settings,const matrix::Profile& profile) {
     if(mode.matrix_fm()) {
         if(!satellite_channel_in_passband(mode,offset,settings)||profile.fhss.enabled()||profile.hopping||
-           !profile.coded_mfsk||!profile.tone_samples())return {};
+           profile.fm_compact!=mode.matrix_fm_audio()||!profile.coded_mfsk||!profile.tone_samples())return {};
         const auto tones=satellite_tone_range(profile);
         // This is a one-sided receive projection, not an assertion about the
         // FM transmitter's occupied RF bandwidth. The SSB listener sees the
-        // recovered Matrix audio above the FM downlink carrier. Keep the
-        // carrier and its actual audio center explicit in the plotted range.
-        const double center=mode.downlink_hz+(mode.matrix_fm_audio()?profile.transmit_audio_center_hz():0.);
+        // recovered Matrix audio above the FM downlink carrier. FM-D moves
+        // the emitted tone below the ordinary Matrix audio center; keep that
+        // RF-side translation explicit in the plotted range.
+        const double center=mode.downlink_hz+(mode.matrix_fm_audio()?
+            profile.transmit_audio_center_hz()+matrix::fm::translation_hz:0.);
         return {SatellitePlacementKind::inside,center+tones.low_hz,center+tones.high_hz};
     }
     if(mode.matrix_receive_only()||!(mode.uplink_hz>0&&mode.bandwidth_hz>0)||
@@ -501,11 +544,15 @@ SatelliteDials satellite_dials(const satellite::Mode& mode,double offset,const S
                     (chain?chain->rx_lo_hz:0.);
     const double tx=(mode.uplink_hz+offset+matrix_tx_trim_hz(mode,settings))/q-(chain?chain->tx_lo_hz:0.);
     const auto center=satellite_audio_hz(mode.uplink_hz+offset);
-    const double rx_dial=std::round(rx-(mode.matrix_fm_audio()?0.:center));
+    // Tune below the fixed FM downlink carrier by the same translation
+    // used at the exciter. The returned upper sideband then falls on the
+    // ordinary Matrix decoder grid without moving the uplink carrier.
+    const double rx_frequency=rx+(mode.matrix_fm_audio()?matrix::fm::translation_hz:-center);
+    const double rx_dial=std::round(rx_frequency);
     const double tx_dial=mode.matrix_receive_only()?0.:
         std::round(tx+(mode.matrix_fm_audio()?0.:(mode.inverting?1:-1)*center));
     return {rx_dial,tx_dial,q>0&&std::isfinite(q)&&satellite::civ_dial_hz(rx_dial)&&
-            (mode.matrix_receive_only()||satellite::civ_dial_hz(tx_dial)),rx-(mode.matrix_fm_audio()?0.:center)};
+            (mode.matrix_receive_only()||satellite::civ_dial_hz(tx_dial)),rx_frequency};
 }
 double satellite_drive_watts(const satellite::Mode& mode,const satellite::Position& up,
                              const SatelliteSettings& settings,double offset,satellite::UplinkTarget target) {
@@ -578,7 +625,7 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
         return result;
     }
     auto& in=result.inputs;
-    in=satellite_inputs(mode.uplink_hz+offset,settings.margin_db);
+    in=satellite_inputs(mode.uplink_hz+offset,settings.margin_db,mode.matrix_fm_audio());
     if(settings.fill_pass||(mode.norad==43700&&settings.qo100))in.mfsk_min_depth=satellite_page_depth;
     in.interruption=matrix_interruption(mode,settings.gap_seconds);
     if(!mode.geostationary())in.interruption.minimum_word_seconds=settings.minimum_word_seconds;
@@ -689,7 +736,7 @@ SatelliteLink detail::sensitivity_quote(SatelliteLink quote,double rx_improvemen
     return quote;
 }
 std::optional<double> satellite_15hz_seconds(const SatelliteLink& quote) {
-    if(quote.shared_cn0_db_hz||quote.inputs.interruption!=matrix::Interruption{}||!quote.plan.fits||
+    if(quote.relay.fm_repeater||quote.shared_cn0_db_hz||quote.inputs.interruption!=matrix::Interruption{}||!quote.plan.fits||
        quote.plan.profile.tone_spacing_hz()<=15.625||!quote.inputs.carrier_hz)return {};
     matrix::LinkPlan plan;
     try {

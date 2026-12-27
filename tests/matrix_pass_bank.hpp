@@ -5,6 +5,7 @@
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/workspace.hpp"
 #include "../src/matrix/tone_observation.hpp"
+#include "../src/matrix/fm_relay.hpp"
 
 #include <array>
 #include <chrono>
@@ -447,7 +448,106 @@ void replay_pass(int norad) {
     std::cout<<mode.name<<" payload=173 five quiet slots, zero gaps"<<std::endl;
 }
 
-void measure_pass_bank() {
+// Exercise the actual FM exciter, repeater and SSB front end. Unlike the
+// individual-calendar simulations, the receiver must find the page among
+// all public calendars, with no instruction about when DATA begins.
+void replay_fm_pass(int norad,bool weak) {
+    using namespace std::chrono_literals;
+    const auto mode=std::ranges::find(catalog(),norad,&Mode::norad);
+    require(mode!=catalog().end()&&mode->matrix_fm_audio(),"Missing FM-D replay target");
+    const auto el=builtin_elements().at(norad);
+    const Orbit orbit(el.line1,el.line2);
+    constexpr double now=1797742800.;
+    const auto position=orbit.at(now,{});
+    require(position.has_value(),"Missing FM-D subpoint");
+    const Site site{position->latitude_deg,position->longitude_deg,0};
+    const auto pass=next_excellent_pass(predict_common_passes(orbit,site,site,now-420.,1500.),now-420.,25);
+    require(pass.has_value(),"Missing FM-D overhead pass");
+    SatelliteOpportunity op{std::size_t(mode-catalog().begin()),*pass,0.,{}};
+    op.prefer_current=true;
+    SatelliteSettings tx;
+    tx.automatic_power=tx.fill_pass=true;
+    tx.orbit_scenario=OrbitScenario::exact;
+    constexpr std::array<std::uint16_t,5> words{173,841,39,388,415};
+    const auto transfer=plan_transfer(orbit,op,site,site,tx,now,words.size(),
+        matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
+    require(transfer&&transfer->link.plan.profile.fm_half_khz(),"No scheduled 500 Hz FM-D page");
+    const auto& p=transfer->link.plan.profile;
+    const auto& search=transfer->link.plan.search;
+    const auto rate=p.iq_rate();
+    const auto start=transfer->opening;
+    const auto first=matrix::utc_transmit_word_address(p,start,0);
+    const auto key=Crypto::amateur();
+    matrix::Simulation sim;
+    apply_transfer(sim,*transfer);
+    require(sim.fm_relay&&sim.fm_relay->path==matrix::FmPath::audio,"Expected FM-D remodulation");
+    // Price against total RF, before sideband loss. Put the carrier
+    // halfway between adjacent local search centers, on opposite sides
+    // for ISS and SO-50. The FIR sees the shift before decimation.
+    const double cn0=weak?25.:37.;
+    const std::size_t missed=weak?rate:0; // One second of noise in place of the opening.
+    sim.fm_relay->loss_db=0.;
+    sim.seed=norad;
+    sim.carrier_hz=(norad==25544?.5:-.5)*matrix::Search::mfsk_center(search.spread_bins,3)*
+        p.mfsk_frequency_bin_hz();
+    const auto data=p.word_offset(first,words.size());
+    std::vector<matrix::Sample> iq(data+120*rate/1000);
+    matrix::detail::render_fm_relay(iq,p,key,first,matrix::utc_opening_address(start,p),words,sim,{});
+
+    SatelliteSettings rx{2,0,5};
+    rx.fill_pass=true;
+    auto plans=pass_receive_plans(*mode,mode->uplink_hz,rx);
+    require(plans.size()>1,"Blind FM-D replay needs alternative calendars");
+    std::vector<matrix::ReceiveAlternative> others;
+    for(auto& plan:plans) {
+        plan.search.compute=matrix::Compute::cpu;
+        plan.search.keep_detector=plan.search.keep_tone_scope=plan.search.satellite_carrier_tracking=true;
+        if(&plan!=&plans.front())others.push_back({plan.profile,plan.search});
+    }
+    matrix::ReceiveBank bank(plans.front().profile,key,plans.front().search,others);
+    constexpr std::size_t prefix=8731;
+    bank.set_capture_utc(start-std::chrono::nanoseconds(prefix*p.iq_sample_period_ns())+230ms);
+    std::mt19937 rng(norad+1);
+    std::normal_distribution<float> noise(0.f,float(std::sqrt(.5*rate*std::pow(10.,-.1*cn0))));
+    std::array<matrix::Sample,2048> block;
+    const auto tail=p.receive_tail_slots(words.size(),matrix::satellite_quiet_slots);
+    const auto limit=prefix+data+tail*p.block_samples()+2*rate;
+    unsigned decoded=0,quiet=0,completed=0;
+    std::cout<<mode->name<<" blind calendars="<<plans.size()<<" DATA_s="<<double(data)/rate
+             <<" positions="<<p.position_count()<<" spacing_hz="<<p.tone_spacing_hz()
+             <<" offset_hz="<<sim.carrier_hz<<" cn0_db_hz="<<cn0<<" missed_samples="<<missed<<std::endl;
+    for(std::size_t sent=0;sent<limit&&!completed;sent+=block.size()) {
+        auto chunk=std::span(block).first(std::min<std::size_t>(limit-sent,block.size()));
+        for(std::size_t k=0;k<chunk.size();++k) {
+            auto& sample=chunk[k];
+            sample={noise(rng),noise(rng)};
+            if(sent+k<prefix+missed)continue;
+            const auto n=sent+k-prefix;
+            if(n<iq.size())sample+=iq[n]*std::polar(1.f,float(std::remainder(
+                2*std::numbers::pi*sim.carrier_hz*n/rate,2*std::numbers::pi)));
+        }
+        for(const auto& r:bank.push(chunk)) {
+            if(r.decision==matrix::Decision::data) {
+                require(!quiet&&!completed&&decoded<words.size()&&r.payload==words[decoded]&&
+                        r.ordinal==matrix::utc_transmit_word_address(p,start,decoded),
+                        "Wrong word, order or UTC address in blind FM-D reception");
+                ++decoded;
+            } else if(r.decision==matrix::Decision::quiet)++quiet;
+            else if(r.decision==matrix::Decision::complete) {
+                require(decoded==words.size()&&quiet+1==matrix::satellite_quiet_slots,"Premature FM-D closure");
+                ++completed;
+            }
+        }
+    }
+    const auto stats=bank.processing();
+    require(completed==1&&!stats.input_gaps&&!stats.acquisition_exhausted&&!stats.total_gpu_assignments(),
+            "Blind FM-D bank failed to complete one page on CPU");
+    std::cout<<mode->name<<" five exact words, five quiet slots, zero gaps"<<std::endl;
+}
+
+// By default exercise the highest quoted public bank. The FM check times
+// each radio path separately on the CPU, with the same dated noise stream.
+void measure_pass_bank(int fm_norad=0) {
     using namespace std::chrono_literals;
     using namespace datapump;
     SatelliteSettings budget;
@@ -456,6 +556,7 @@ void measure_pass_bank() {
     std::vector<matrix::LinkPlan> selected;
     std::string name;
     for(const auto& m:catalog()) {
+        if(fm_norad&&(!m.matrix_fm_audio()||m.norad!=fm_norad))continue;
         auto plans=pass_receive_plans(m,m.uplink_hz+matrix_channel(m).offset_hz,budget);
         double work=0.;
         for(const auto& p:plans)work+=p.estimated_receiver_work;
@@ -465,9 +566,15 @@ void measure_pass_bank() {
         name=m.name;
     }
     require(selected.size()>1,"No automatic bank selected");
+    require(highest_work<=1.,"Pass bank exceeds the public search budget");
     std::vector<matrix::ReceiveAlternative> others;
     std::size_t fill=0;
     for(auto& p:selected) {
+        if(fm_norad) {
+            require(p.profile.fm_compact&&p.profile.mfsk_interleave_depth()>=satellite_page_depth,
+                    "FM timing lost the public grid or five-word interleaving");
+            p.search.compute=matrix::Compute::cpu;
+        }
         p.search.keep_detector=p.search.keep_tone_scope=true;
         p.search.satellite_carrier_tracking=true;
         fill=std::max(fill,p.profile.mfsk_history_span());
@@ -480,7 +587,14 @@ void measure_pass_bank() {
     std::normal_distribution<float> noise(0,.70710678f);
     std::array<matrix::Sample,2048> block;
     std::cout<<"Auto pass "<<name<<" work="<<highest_work<<" calendars="<<selected.size()<<" fill="<<fill<<std::endl;
+    if(fm_norad)for(const auto& p:selected)
+        std::cout<<"word_s="<<p.word_seconds<<" positions="<<p.profile.position_count()
+                 <<" spacing_hz="<<p.profile.tone_spacing_hz()<<" windows="<<p.search.mfsk_windows()
+                 <<" search_hz="<<p.search.carrier_radius_hz<<std::endl;
     std::array<std::uint64_t,1+matrix::ReceiveBank::max_alternatives> last{},baseline{};
+    const double rate=selected.front().profile.iq_rate_hz();
+    double post_fill_seconds=0.;
+    std::size_t post_fill_samples=0;
     for(unsigned window=0;window<=5;++window) {
         const auto count=window?8192u:fill+16384;
         double elapsed=0.;
@@ -497,7 +611,13 @@ void measure_pass_bank() {
         require(!after.input_gaps&&!after.acquisition_exhausted&&!after.scoring_audit_failures&&
                 after.received-before.received==count,
                 "Incomplete public calendar service");
-        std::cout<<"interval="<<window<<" samples="<<count<<" s/s="<<elapsed*8000/count<<" workers="<<after.workers
+        if(fm_norad)require(after.total_gpu_assignments()==0,"FM CPU timing dispatched accelerator work");
+        if(window) {
+            post_fill_seconds+=elapsed;
+            post_fill_samples+=count;
+        }
+        std::cout<<"interval="<<window<<" samples="<<count<<" s/s="<<elapsed*rate/count
+                 <<" elapsed_s="<<elapsed<<" workers="<<after.workers
                  <<" cpu="<<after.cpu.units-before.cpu.units<<" gpu="<<after.gpu.units-before.gpu.units
                  <<" audits="<<after.scoring_audits-before.scoring_audits<<" scored=";
         for(std::size_t i=0;i<selected.size();++i) {
@@ -511,5 +631,10 @@ void measure_pass_bank() {
         }
         std::cout<<std::endl;
     }
+    std::cout<<"post_fill_samples="<<post_fill_samples<<" elapsed_s="<<post_fill_seconds
+             <<" s/s="<<post_fill_seconds*rate/post_fill_samples<<" scored=";
+    for(std::size_t i=0;i<selected.size();++i)
+        std::cout<<(i?",":"")<<last[i]-baseline[i];
+    std::cout<<std::endl;
 }
 } // namespace

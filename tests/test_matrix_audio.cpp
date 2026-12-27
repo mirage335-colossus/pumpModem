@@ -8,6 +8,7 @@
 #include "datapump/matrix/radio.hpp"
 #include "datapump/resampler.hpp"
 #include "../src/matrix/tone_observation.hpp"
+#include "../src/matrix/fm_exciter.hpp"
 #include "../src/search_fft.hpp"
 
 #include <algorithm>
@@ -1315,6 +1316,42 @@ void require_private_streamed_playback() {
             throw std::runtime_error("Matrix streamed private playback changed keyed word samples");
     }
     transmitted.resize(before);
+
+    // FM-D playback must match the simulator's unit-envelope exciter
+    // even when new words are prepared inside the device callback.
+    const auto old_rate=fixture_iq_rate;
+    TransmitPower tx;
+    tx.fm_audio=true;
+    const auto compare_fm=[&](const Profile& fm_profile,std::size_t n) {
+        const auto fm_frames=fm_profile.audio_samples(fm_profile.block_samples());
+        fixture_iq_rate=fm_profile.iq_rate();
+        const auto message=std::span(words).first(n);
+        noise_playback.emplace(2*fm_frames+4096);
+        transmit(fm_profile,key,0,message,"fixture",fm::playback_amplitude,
+                 noise_playback->stop.get_token(),{}, {}, {},1.,0,{}, {},tx);
+        noise_playback.reset();
+        if(transmitted.size()!=before+1 || transmitted.back().size()<2*fm_frames)
+            throw std::runtime_error("Matrix FM-D playback missed a test word");
+        matrix::detail::TransmissionWordContext reference(fm_profile,key,0,{},message);
+        matrix::detail::FmExciter exciter;
+        std::vector<float> expected(fm_frames);
+        for(std::size_t i=0;i<2;++i) {
+            const auto word=reference.prepare(i);
+            const AudioWaveform wave(fm_profile,word.schedule,word.payload,1.f,i*fm_frames,word.adjacent);
+            if(exciter.render(wave,expected,0,fm::playback_amplitude)!=fm_frames ||
+               !std::equal(expected.begin(),expected.end(),transmitted.back().begin()+i*fm_frames,same))
+                throw std::runtime_error("Matrix FM-D live and relay deviation differ");
+        }
+        transmitted.resize(before);
+    };
+    for(const auto& fm_profile : {Profile{.copies=1,.waveform=Waveform::mid_15_62,
+            .audio_carrier_hz=fm::audio_center_hz,.coded_mfsk=true,.mfsk_looks=4,.fm_compact=true},
+        Profile{.copies=5,.waveform=Waveform::mid_15_31,
+            .audio_carrier_hz=fm::audio_center_hz,.coded_mfsk=true,.mfsk_looks=1,.fm_compact=true}}) {
+        compare_fm(fm_profile,5);
+        compare_fm(fm_profile,words.size());
+    }
+    fixture_iq_rate=old_rate;
 }
 
 void require_private_streamed_utc_reservation() {

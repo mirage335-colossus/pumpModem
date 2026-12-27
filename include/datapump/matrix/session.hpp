@@ -255,6 +255,11 @@ struct FmRelay {
     double deviation_scale = 1;
     bool access = true; // Correct access tone and timer / active relay mode.
     bool asymmetric = true; // Equal-output sinusoidal FM comparison.
+    double voice_low_hz = 300;   // Relay discriminator to modulator, -3 dB corners
+    double voice_high_hz = 2750;
+    // Ordinary SSB projection after mixing, including the residual FM
+    // carrier when in band. Additional width is a simulation control.
+    double ssb_half_width_hz = 1100;
 };
 
 struct Simulation {

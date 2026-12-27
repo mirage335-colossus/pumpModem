@@ -141,6 +141,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
     // A moving path changes the received level, never the simulated knob.
     settings.automatic_power=false;
     settings.watts=transfer.link.effective_watts;
+    settings.minimum_word_seconds=transfer.link.inputs.interruption.minimum_word_seconds;
     const auto& mode=catalog()[op.index];
     if(mode.matrix_fm()) {
         // FM limiters set the downlink output after capture; there is no
@@ -864,7 +865,9 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
        !std::isfinite(utc)||!std::isfinite(transfer.start_utc)||!std::isfinite(transfer.latest_end_utc)||
        utc<transfer.start_utc||utc>transfer.latest_end_utc)return false;
     const auto& mode=catalog()[transfer.index];
-    if(orbit.norad()!=mode.norad||!transfer.link.inputs.carrier_hz)return false;
+    if(orbit.norad()!=mode.norad||!transfer.link.inputs.carrier_hz||
+       transfer.link.inputs.fm_compact!=mode.matrix_fm_audio()||
+       transfer.link.plan.profile.fm_compact!=mode.matrix_fm_audio())return false;
     auto expected=matrix_interruption(mode,budget.gap_seconds);
     if(!mode.geostationary())expected.minimum_word_seconds=budget.minimum_word_seconds;
     if(budget.fill_pass&&!budget.minimum_word_seconds&&pass_data_target(mode)>0&&budget.gap_seconds!=0.) {
@@ -877,11 +880,12 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
         // Re-check the public peer geometry before touching the radio.
         const double carrier=*transfer.link.inputs.carrier_hz;
         const auto peer=budget.shared_cn0_db_hz?
-            shared_satellite_plan(carrier,*budget.shared_cn0_db_hz,budget.margin_db,expected,satellite_page_depth):
-            pass_word_plan(carrier,expected,satellite_page_depth);
+            shared_satellite_plan(carrier,*budget.shared_cn0_db_hz,budget.margin_db,expected,
+                                  satellite_page_depth,mode.matrix_fm_audio()):
+            pass_word_plan(carrier,expected,satellite_page_depth,mode.matrix_fm_audio());
         const auto& tx=transfer.link.plan.profile;
         const auto& rx=peer.profile;
-        if(!peer.fits||!tx.coded_mfsk||tx.mfsk_message_words||tx.waveform!=rx.waveform||
+        if(!peer.fits||!tx.coded_mfsk||tx.mfsk_message_words||tx.fm_compact!=rx.fm_compact||tx.waveform!=rx.waveform||
            tx.copies!=rx.copies||tx.mfsk_looks!=rx.mfsk_looks||
            tx.mfsk_interleave_depth()!=rx.mfsk_interleave_depth())return false;
     } else if(transfer.pass_target_seconds)return false;
@@ -899,6 +903,7 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
     }
     budget.automatic_power=false;
     budget.watts=transfer.link.effective_watts;
+    budget.minimum_word_seconds=expected.minimum_word_seconds;
     budget.courtesy=transfer.link.courtesy;
     budget.health={};
     budget.relay_model={};
@@ -974,7 +979,8 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
         throw std::invalid_argument("Invalid satellite relay or opening.");
     const auto& mode=catalog()[transfer.index];
     if(mode.matrix_fm()) {
-        if(!transfer.link.relay.fm_repeater||
+        if(!transfer.link.relay.fm_repeater||transfer.link.inputs.fm_compact!=mode.matrix_fm_audio()||
+           transfer.link.plan.profile.fm_compact!=mode.matrix_fm_audio()||
            !std::isfinite(transfer.link.relay.uplink_cn0_db_hz)||
            !std::isfinite(transfer.link.relay.fm_loss_db)||
            !std::isfinite(transfer.uplink_error_hz))
@@ -983,7 +989,10 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
             .path=mode.matrix_fm_audio()?matrix::FmPath::audio:matrix::FmPath::limiter,
             .uplink_cn0_db_hz=transfer.link.relay.uplink_cn0_db_hz,
             .loss_db=transfer.link.relay.fm_loss_db,
-            .uplink_error_hz=transfer.uplink_error_hz};
+            .uplink_error_hz=transfer.uplink_error_hz,
+            // FM-D reception must work in a 2.2 kHz SSB passband. SO-131
+            // uses the ordinary, untranslated USB-D waveform on both legs.
+            .ssb_half_width_hz=mode.matrix_fm_audio()?matrix::fm::ssb_half_width_hz:1600.};
     } else sim.fm_relay.reset();
     sim.relay_cycle.reset();
     const auto cycle=relay_cycle(mode);

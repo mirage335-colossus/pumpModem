@@ -153,6 +153,8 @@ public:
     bool receiving_before_preflight() const {return interim_rx_;}
     std::optional<double> channel() const {return channel_;}
     std::optional<Qo100Station> tracking_converter() const;
+    // The active listening pass can differ from a future reservation.
+    bool tracking_fm_audio() const;
     matrix::Interruption tracking_interruption() const;
     bool automatic_pass_rx() const;
     std::vector<matrix::LinkPlan> receive_plans() const;

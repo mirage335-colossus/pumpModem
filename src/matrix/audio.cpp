@@ -1935,6 +1935,8 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
     audio::validate_option_values(options);
     if (!std::isfinite(amplitude) || amplitude <= 0 || amplitude > 1)
         throw Error("Matrix transmit amplitude must be in (0, 1]");
+    if (profile.fm_compact != courtesy.fm_audio)
+        throw Error("Compact Matrix FM-D and its FM exciter must be used together.");
     if (courtesy.fm_audio &&
         (noise || calibrated || carrier || !profile.coded_mfsk || profile.hopping ||
          profile.fhss.enabled() || profile.guarded_hops() || profile.transmit_audio_center_hz() != fm::audio_center_hz ||
@@ -2003,7 +2005,9 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
                 utc_opening_time(*opening,profile)-courtesy.window->earliest).count();
         }
         playback_carrier.reset();
-        data_gain = amplitude;
+        // For FM, amplitude controls the deviation at the exciter output.
+        // Keep a unit analytic envelope for both prepared and streamed words.
+        data_gain = courtesy.fm_audio ? 1. : amplitude;
         if (carrier) {
             const auto when = opening_address ? utc_opening_time(*opening_address, profile) :
                 std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());

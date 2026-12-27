@@ -305,24 +305,46 @@ are an experimental fallback. A recovered symbol must survive the selected
 physical path and the ordinary Matrix receiver. Seeing energy near the
 expected beat frequency is insufficient.
 
-* **ISS FM and SO-50.** At 48 kHz, the exciter derives instantaneous keyed
-  phase from both quadratures of the canonical Matrix DATA waveform. It
-  differentiates a phase function with a fundamental and a second harmonic.
-  The second harmonic tapers out between 1150 and 1350 Hz. Each endpoint
-  uses its own modulation indices so keyed transitions and playback buffer
-  boundaries preserve the same phase trajectory. The steady-tone design
-  uses a 2300 Hz reference limit and clamps transitions at 2500 Hz before
-  applying the same 0.7 amplitude as live playback. Actual RF deviation
-  depends on the radio, input level and filtering.
-* **Sampled relay.** The model adds 67 Hz access modulation and noisy
-  complex uplink samples, filters at IF, limits through phase detection,
+* **ISS FM and SO-50.** The 48 kHz exciter takes the canonical keyed
+  Matrix quadratures at unit amplitude and shifts the compact grid down
+  750 Hz. Keeping the low sideband offsets gives the voice channel room
+  for harmonics and improves the weakest tones. Each grid has 16 positions
+  starting 400 Hz above the FM carrier. The 500 Hz grid uses 31.25 Hz
+  spacing and 32 ms looks. The 1 kHz grid uses 62.5 Hz spacing and 16 ms
+  looks. Both use the existing FFTs. The downlink
+  receiver projects one line per candidate. The 32 keyed visits per
+  copy, interleaving, adaptive joins and keyed phases remain in force.
+  It interpolates a bounded phase trajectory for each instantaneous tone.
+  The [offline design calculation](../_ref/satellite/Astra-6.3/calculations/matrix-fm-sideband.cpp)
+  optimizes the in-phase projection on the desired first sideband through
+  the linearized IF and voice filters. The [per-tone estimates](../_ref/satellite/Astra-6.3/calculations/matrix-fm-sideband.txt)
+  assume a steady, periodic signal. The fit uses up to six harmonics
+  through 2750 Hz at the design knots, with interpolation between knots.
+  Above 1375 Hz only the phase-compensated fundamental fits the design
+  bandwidth. There is no online optimizer or on-air signaling.
+* **Drive and transitions.** A two-sided slope limit on phase precedes
+  differentiation. It leaves settled phases intact and prevents short
+  clipped glides from accumulating phase error. Each callback reconstructs
+  the local context from the same keyed waveform. Playback applies its
+  amplitude once. At the assumed 2500 Hz full-scale deviation, 84% allows
+  2100 Hz for DATA and 400 Hz for 67 Hz access modulation. The model limits
+  their sum before adding tuning error. To prevent asymmetric clipping from
+  integrating into a phase error, the compact design scales the phase
+  trajectory by 0.93 at 400 Hz, rising linearly to unity near 1178 Hz.
+  Actual deviation depends on gain and filtering at the station.
+* **Sampled relay.** The model adds complex noise, filters the uplink at IF,
   discriminates, filters the audio at 300 and 2750 Hz and remodulates a
-  constant-envelope carrier. It extracts the upper sideband around 1650 Hz
-  with a 433-tap FIR before decimating to 8 kHz. This is a roughly 2.4 kHz
-  receive window. The FM emission itself is wider. The link quote reserves
-  11 dB for sideband selection and implementation loss. Sampled remodulation
-  starts from total output power and determines the actual retained fraction
-  once. It never normalizes individual symbols to unit received power.
+  unit-envelope carrier. A 433-tap FIR centered 900 Hz above the FM carrier
+  extracts the wanted sideband before decimation to 8 kHz. Its 2.2 kHz
+  passband also admits the residual carrier at nominal tuning. A manual
+  static offset shifts the filter response. Time-varying propagation and
+  oscillator effects are applied downstream. The FM emission itself is
+  wider. A confirmed 500 Hz pass schedule budgets 6.50 dB against total
+  downlink RF power. The 1 kHz grid and estimates made before a schedule
+  is chosen budget 7.25 dB. Both include about 3.7 dB beyond the
+  [nominal mean projection loss](validation.md#compact-fm-d-in-a-22-khz-ssb-receiver).
+  The simulation restores the budgeted loss once and measures the physical
+  loss from IQ. It never normalizes tones to their received strength.
 * **SO-131 / UNNE-1B.** The experimental Mode 1 model adds uplink noise and
   limits the direct RF envelope while preserving its phase. It retains a
   3 dB implementation allowance. A two-second gap at each UTC minute
@@ -345,6 +367,24 @@ expected beat frequency is insufficient.
   bounded at two hours. The chosen receiver scoring backend remains in
   effect. Transmitter scope rows end with DATA even if the simulated FM
   carrier hangs for another 120 ms.
+
+**Why a single sideband cannot usually carry 80% here.** For a periodic
+steady tone, let the instantaneous RF deviation $d(t)=\phi'(t)/(2\pi)$
+have zero mean and magnitude at most $D$. Put
+$z(t)=\exp(i\phi(t)-2\pi i f t)$ for target offset $f>0$.
+Averaging its derivative over a period gives
+$\langle d z\rangle=f\langle z\rangle$. Since $D+d$ is nonnegative,
+$(D+f)|\langle z\rangle|=|\langle(D+d)z\rangle|\le D$.
+Thus the fraction in that line is at most $(D/(D+f))^2$. With
+2500 Hz deviation, even an ideal reset would need an offset below 296 Hz
+for 80%. The equal-weight ceiling over the 16 positions is 64.02% for
+500 Hz and 56.31% for 1 kHz. With 32 positions starting at the same
+400 Hz, the respective ceilings are 63.70% and 55.78%. The earlier 32
+offsets from 400 to 2337.5 Hz have a 44.74% ceiling.
+It does not bound the sum over multiple lines or the success rate of a decoder.
+[Johnson et al.](https://arxiv.org/abs/0909.1834) achieved high optical
+serrodyne efficiency with a broadband sawtooth drive. A voice repeater
+attenuates the harmonics needed for such a fast phase reset.
 
 The fixture omits station-specific equalization, real squelch decoding,
 capture against a second modulated carrier, AGC history and a measured

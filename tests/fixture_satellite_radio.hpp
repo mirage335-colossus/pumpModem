@@ -109,7 +109,9 @@ public:
             r.insert(r.end(),tx.begin(),tx.end());
         }
         else if(c==Bytes{0x1a,3})r={0x1a,3,radio->filter_width};
-        else if(c==Bytes{0x1a,3,0x40}||c==Bytes{0x1a,3,0x34}){radio->filter_width=c[2];r={0xfb};}
+        else if(c==Bytes{0x1a,3,0x40}||c==Bytes{0x1a,3,0x34}||c==Bytes{0x1a,3,0x26}) {
+            radio->filter_width=c[2];r={0xfb};
+        }
         else if(c.size()==4&&c[0]==0x1a&&c[1]==5) {
             r=c;
             if(c.back()==0x89&&radio->muted_usb_mod)r.insert(r.end(),{0,0});

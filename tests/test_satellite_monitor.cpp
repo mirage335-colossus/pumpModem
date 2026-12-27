@@ -248,6 +248,8 @@ void matrix_fm_data_monitor() {
         std::chrono::system_clock::now().time_since_epoch()).count();};
     using Bytes=FakeRadio::Bytes;
     const auto radio=std::make_shared<FakeRadio>();
+    const auto saved_filter=radio->filter_width;
+    const auto saved_modes=radio->mode;
     auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<LocalRadio>(radio);});
     const RigPlan plan{436795000,145850000,false,false,25.,RigProfile::matrix_fm_data,670,true};
     monitor->tune(0,plan,0,true,0,"fake-local",0,now(),plan.rx_dial_hz);
@@ -264,12 +266,16 @@ void matrix_fm_data_monitor() {
     check(monitor->key_transmit(TransmitKeying::civ),"Matrix FM split did not CI-V key");
     {
         std::lock_guard lock(radio->mutex);
+        check(radio->mode[0]==Bytes{1,1,1}&&radio->filter_width==0x26&&radio->mode[1]==Bytes{5,1,2},
+              "Matrix FM split lost its 2.2 kHz USB-D receive or narrow FM-D transmit filter");
         check(radio->split&&radio->tones[1].encode&&
               radio->tones[1].frequencies[0]==Bytes{0,0x06,0x70},
               "Matrix FM uplink lost split or its 67 Hz access tone");
     }
     monitor->transmitting(false);
     monitor->stop();
+    check(radio->filter_width==saved_filter&&radio->mode==saved_modes,
+          "Matrix FM release did not restore the receiver width and VFO modes");
 
     // This profile is transmit-capable only as the explicitly configured
     // Matrix path. Receive-only surveys use another profile. Forcing the FM

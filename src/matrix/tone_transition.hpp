@@ -174,16 +174,17 @@ inline std::complex<double> mfsk_rotation(int before, int after, std::size_t ton
 inline double mfsk_glide_power(const Profile& profile) {
     if (!profile.coded_mfsk || !profile.smooth_tones()) return 1.;
     static const auto loss = [] {
-        std::array<std::array<double, 3>, 3> values{};
+        std::array<std::array<double, 3>, 5> values{};
         for (unsigned grid = 0; grid < values.size(); ++grid) {
-            const int stride = 2 << grid;
-            const int count = 128 / stride;
-            constexpr int start = -first_bin - 64;
+            const int stride = 2 << (grid % 3);
+            const int span = grid < 3 ? 128 : grid == 3 ? 32 : 64;
+            const int count = span / stride;
+            const int start = -first_bin - (grid < 3 ? 64 : 32);
             for (unsigned k = 0; k < values[grid].size(); ++k) {
                 const auto n = 128u << k;
                 double sum = 0.;
-                for (int a = start; a < start + 128; a += stride)
-                    for (int b = start; b < start + 128; b += stride)
+                for (int a = start; a < start + span; a += stride)
+                    for (int b = start; b < start + span; b += stride)
                         for (int q = -2; q <= 2; ++q) {
                             const double weight = std::abs(q) == 2 ? .125 : .25;
                             const auto half = mfsk_transition_half(a,b,n,q);
@@ -200,7 +201,7 @@ inline double mfsk_glide_power(const Profile& profile) {
     const auto n = profile.tone_samples();
     const auto grid = profile.position_stride() == 2 ? 0 : profile.position_stride() == 4 ? 1 : 2;
     const auto k = n >= mfsk_glide::long_samples ? 2 : n >= mfsk_glide::medium_samples ? 1 : 0;
-    const auto amplitude = 1. - loss[grid][k] / n;
+    const auto amplitude = 1. - loss[grid + (profile.fm_compact ? 3 : 0)][k] / n;
     return amplitude * amplitude;
 }
 

@@ -627,9 +627,10 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
         }
         const auto rows = tones * profile.position_count() / words + symbols;
         const auto projections = profile.iq_rate_hz() / profile.mfsk_projection_step();
-        // Share the FFT. Each additional aperture sums nine power bins
+        // Share the FFT. Each additional aperture sums its actual power bins
         // per position, in the same word-normalized units as row deposits.
-        const double extra = (search.mfsk_windows() - 1) * 9. * profile.position_count() / words;
+        const double extra = (search.mfsk_windows() - 1) * (2. * Search::mfsk_local_bins(profile) + 1.) *
+            profile.position_count() / words;
         const auto fft_cost = profile.mfsk_base_look_samples() == 256 ? 2.25 : 1.;
         return {(searches * rows + (projection_weight * fft_cost + extra) * projections) / reference, searches * words};
     }
@@ -1869,7 +1870,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
                 mfsk_wide_response(profile, search, 3, channel.doppler_hz, diffusion))
                 search.spread_bins = 2;
             search.wide_offset_guard_hz = upward_float_bound(wide_offset_filter_guard_hz +
-                std::max(channel.doppler_hz, search.spread_bins * profile.mfsk_frequency_bin_hz() - search.carrier_radius_hz));
+                std::max(channel.doppler_hz, search.mfsk_edge_bins(profile,true) * profile.mfsk_frequency_bin_hz() - search.carrier_radius_hz));
             if (!wide_offset_capture(profile, search).fits(profile))
                 throw std::invalid_argument("Matrix MFSK exceeds the guarded SSB or I/Q passband.");
             if (inputs.fhss.enabled()) search.mfsk_fhss_doppler_hz = upward_float_bound(channel.doppler_hz);
@@ -2136,6 +2137,7 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
     const auto rf = rf_motion(inputs, references.motion);
     const auto channel = spread(inputs.spread);
     p.coded_mfsk = true;
+    p.fm_compact = inputs.fm_compact;
     p.mfsk_message_words = inputs.mfsk_message_words;
     p.waveform = channel.doppler_hz <= 31.25 ? Waveform::mid_15_62 : Waveform::wide_125;
     p.cells_per_tone = 1;
@@ -2182,6 +2184,7 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             (channel.id != "none" && channel.id != "hf-best"))) continue;
         p = original;
         p.waveform = waveform;
+        if (p.fm_compact && waveform == Waveform::wide_125) continue;
         if (radius > Profile::mfsk_max_side_bins * p.mfsk_frequency_bin_hz()) continue;
         if (!p.audio_carrier_hz && !p.nominal_shift_hz &&
             (radius > p.mfsk_frequency_bin_hz() || inputs.carrier_slew_hz_per_second))
@@ -2264,13 +2267,15 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                     const auto side = aperture.spread_bins;
                     const double half_gap = .5 * Search::mfsk_center(side, 3) * bin;
                     const double edge = aperture.carrier_radius_hz - Search::mfsk_center(side, 5) * bin;
-                    // Leave half a bin at the aperture edge. The finite-look
-                    // response below accounts for leakage and intra-look motion.
-                    const double bound = (Search::mfsk_inner_bins - .5) * bin;
+                    // At 500 Hz, charge the finite-look response all the
+                    // way to the outer bin. Include the worst seam and
+                    // the declared slew across the whole interleave.
+                    const auto inner = Search::mfsk_local_bins(p);
+                    const double bound = (inner - (p.fm_half_khz() ? 0. : .5)) * bin;
                     drift_room = bound - std::max(half_gap, edge);
                     if (drift_room < 0) break;
                     aperture.carrier_radius_hz = upward_float_bound(bound);
-                    aperture.spread_bins = Search::mfsk_inner_bins;
+                    aperture.spread_bins = inner;
                     plan.search.mfsk_offset_windows = true;
                 }
                 const double response = aperture.spread_bins > 1 ?
@@ -2287,6 +2292,7 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                 // Allow a factor of two for the second moment of diffuse power.
                 const auto side = aperture.spread ? aperture.spread_bins : 0u;
                 const double illuminated = 1. + std::floor(2. * side * p.mfsk_frequency_bin_hz() / p.tone_spacing_hz());
+                if (illuminated >= p.position_count()) continue;
                 // The FHSS dwell is configured only after the initial margin
                 // check. Hopped DATA always uses one layout.
                 // A one-copy fixed-frequency profile now also searches
@@ -2311,7 +2317,12 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         p.copies = next_copy++;
                         const auto compact = length <= 2 ? std::clamp(p.copies, 4u, 7u) :
                             length == 10 && p.copies >= 25 ? 4u : 7u;
-                        p.mfsk_blind_limit = p.mfsk_page_search ? inputs.mfsk_min_depth :
+                        // FM-D has fewer distinct positions and may need
+                        // all six moving-carrier windows. Price a complete
+                        // five-word page first, then expand only with spare
+                        // bank capacity. Never price seven as a prerequisite.
+                        p.mfsk_blind_limit = inputs.fm_compact ? std::max(5u, inputs.mfsk_min_depth) :
+                            p.mfsk_page_search ? inputs.mfsk_min_depth :
                             std::max(inputs.mfsk_min_depth, compact);
                     }
                     if (p.tone_count() > p.mfsk_word_limit() / p.tone_samples() ||
@@ -2496,8 +2507,12 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             // At the last gap-limited rate no faster calendar can cover
             // the rest of the train. Prefer wider qualified layouts here.
             const auto width = last && plan.estimated_receiver_work <= 2. / 3. ? depth : 1u;
+            // For equivalent pass calendars prefer the lower, more efficient
+            // sideband when it fits the same receiver allocation. Long
+            // interleaves still need the wider grid for frequency motion.
             return std::tuple{plan.word_seconds > std::max(shortest * 1.10, shortest + .512001),
-                              depth == 1, -int(width), plan.estimated_receiver_work, plan.word_seconds};
+                              depth == 1, -int(width), !plan.profile.fm_half_khz(),
+                              plan.estimated_receiver_work, plan.word_seconds};
         });
     }
     // Prefer a striped calendar within one tenth of the shortest
@@ -2661,12 +2676,14 @@ LinkPlan prefer_cell_rate(LinkPlan baseline, const LinkInputs& inputs, Profile c
 static LinkPlan plan_link_once(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
     profile.fhss = {};
     profile.coded_mfsk = false;
+    profile.fm_compact = false;
     profile.mfsk_message_words = 0;
     profile.mfsk_page_search = false;
     profile.mfsk_looks = 10;
     std::vector<LinkPlan> short_plans;
     auto plan = plan_fixed_if(inputs, profile, waveform, short_plans);
-    if (inputs.mfsk_message_words || inputs.mfsk_min_depth > 1 || inputs.interruption.gap_seconds > 0. || inputs.interruption.minimum_word_seconds > 0.) {
+    if (inputs.fm_compact || inputs.mfsk_message_words || inputs.mfsk_min_depth > 1 ||
+        inputs.interruption.gap_seconds > 0. || inputs.interruption.minimum_word_seconds > 0.) {
         // An uninterrupted winner is not an eligible airtime or workspace
         // reference. Use the ordinary no-baseline MFSK work limit and
         // never fall back to an unprotected short word.
@@ -2722,6 +2739,9 @@ static LinkPlan plan_link_once(const LinkInputs& inputs, Profile profile, std::o
 }
 
 LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
+    if (inputs.fm_compact && (waveform || inputs.fhss.enabled() || profile.fhss.enabled() ||
+        profile.hopping || profile.address_mode != AddressMode::utc))
+        throw std::invalid_argument("Compact FM-D requires Auto waveform, UTC and fixed RF.");
     if (!inputs.mfsk_min_depth || inputs.mfsk_min_depth > Profile::mfsk_max_depth)
         throw std::invalid_argument("Invalid minimum Matrix interleaving depth.");
     if (inputs.mfsk_message_words && (inputs.mfsk_message_words < 2 ||

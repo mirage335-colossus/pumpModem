@@ -73,6 +73,7 @@ class MfskBankData {
         float mean{}, variance{};
     };
     const unsigned positions_, step_, side_bins_, looks_, hop_, phases_, stride_;
+    const unsigned low_bins_, local_bins_, edge_bins_;
     const bool coherent_, fhss_;
     const unsigned windows_;
     const std::size_t rows_;
@@ -292,7 +293,7 @@ class MfskBankData {
         // configured carrier search. Only received power selects the blend.
         constexpr unsigned pilot_bin = bins * 1250 / 8000, auxiliary_bin = bins * 1500 / 8000;
         static_assert(pilot_bin * frequency_bin == 1250. && auxiliary_bin * frequency_bin == 1500.);
-        const unsigned edge = positions_ / 2 * step_ + side_bins_;
+        const unsigned edge = edge_bins_;
         // The extra center trial ends at bin 36 or closer. Only that
         // trial can use the fit when the full search overlaps a pilot.
         if (edge + 3 <= pilot_bin || centered) {
@@ -377,7 +378,7 @@ class MfskBankData {
         auto& old = previous_[window * depth + slot];
         auto& sums = sums_[window * phases_ + next_ % phases_];
         auto& phasors = phasors_[next_ % phases_];
-        const auto side = window ? Search::mfsk_inner_bins : side_bins_;
+        const auto side = window ? local_bins_ : side_bins_;
         const auto shift = Search::mfsk_center(side_bins_,window);
         // Short 32/64-position coherent symbols on a fixed dial only.
         // A different dwell or RF return need not share this background.
@@ -388,7 +389,7 @@ class MfskBankData {
         for (unsigned i = 0; i < positions_; ++i) {
             // In each base look, half-grid side projections protect
             // against the entire moving carrier envelope, even on RF return.
-            const auto k = ((i - positions_ / 2) * step_ + shift) & (bins - 1);
+            const auto k = (i * step_ - low_bins_ + shift) & (bins - 1);
             if (floor && floor->colored) {
                 const float value = floor->peak(k, side);
                 row.power[i] = value;
@@ -499,6 +500,9 @@ public:
         : positions_(unsigned(p.position_count())), step_(unsigned(p.tone_spacing_hz() / frequency_bin)),
           side_bins_(search.spread ? search.spread_bins : 0), looks_(p.mfsk_looks),
           hop_(p.mfsk_projection_step()), phases_(look / hop_), stride_(p.mfsk_history_step() / hop_),
+          low_bins_(unsigned(-p.position_hz(p.position_begin()) / frequency_bin)),
+          local_bins_(Search::mfsk_local_bins(p)),
+          edge_bins_(low_bins_ + search.mfsk_edge_bins(p)),
           coherent_(search.mfsk_coherent_symbol),
           fhss_(p.fhss.enabled()), windows_(search.mfsk_windows()),
           rows_(history_samples(p) / p.mfsk_history_step() + 1),
@@ -508,7 +512,7 @@ public:
           frequency_(MfskFrequency::eligible(p, search) ? std::make_unique<MfskFrequency>(p, search) : nullptr),
           predicted_(frequency_ ? p.tone_count() : 0), previous_(windows_ * looks_ * phases_),
           complex_history_(coherent_ ? previous_.size() : 0), sums_(windows_ * phases_),
-          satellite_floor_(use_floor(p, search) ? std::make_unique<SatelliteFloor>(positions_ / 2 * step_ + side_bins_, looks_) : nullptr) {}
+          satellite_floor_(use_floor(p, search) ? std::make_unique<SatelliteFloor>(edge_bins_, looks_) : nullptr) {}
 
     void tracking_span(double seconds) {
         if (frequency_) frequency_->set_span(seconds);
@@ -847,7 +851,7 @@ public:
                 if (offset - omitted + look > input.size()) return false;
                 const auto fft = transform(input.subspan(offset - omitted), stop, start + offset);
                 for (unsigned i = 0; i < positions_; ++i) {
-                    const auto k = (i - positions_ / 2) * step_ + center;
+                    const auto k = i * step_ - low_bins_ + center;
                     for (int d = -side; d <= side; ++d)
                         power[i] += std::norm(fft[(k + d) & (bins - 1)]);
                 }
@@ -885,7 +889,7 @@ public:
         const auto scale = 1. / (1. + ppm * 1.e-6);
         for (const auto& tone : code.tones) {
             const auto i = tone.position[code.labels[tone.symbol][word]];
-            const auto k = ((i - positions_ / 2) * step_) & (bins - 1);
+            const auto k = (i * step_ - low_bins_) & (bins - 1);
             // Exclude both symbol edges when interior looks are available.
             const unsigned edge = looks_ > 2 ? 1 : 0;
             for (unsigned j = edge; j + edge < looks_; ++j) {
@@ -954,8 +958,13 @@ class MfskBank {
             b.q_max = std::max(b.q_max, z.imag());
         }
     }
+    // Both FM-D calendars have 16 positions. Only the 500 Hz grid
+    // needs the 256-sample look, so select by FFT length.
+    static bool uses_large_bank(const Profile& p) {
+        return p.mfsk_base_look_samples() > Profile::mfsk_look_samples;
+    }
     static auto make(const Profile& p, const Search& s) {
-        if (p.position_count() > 32)
+        if (uses_large_bank(p))
             return std::variant<Small, Large>(std::in_place_type<Large>, p, s);
         return std::variant<Small, Large>(std::in_place_type<Small>, p, s);
     }
@@ -963,11 +972,11 @@ public:
     using Result = MfskResult;
     using BatchProjector = Small::BatchProjector;
     static constexpr auto maximum_device_looks = Small::maximum_device_looks;
-    static auto history_samples(const Profile& p) { return p.position_count() > 32 ? Large::history_samples(p) : Small::history_samples(p); }
+    static auto history_samples(const Profile& p) { return uses_large_bank(p) ? Large::history_samples(p) : Small::history_samples(p); }
     static bool retain_iq(const Profile& p, const Search& s) { return Small::retain_iq(p, s); }
-    static std::size_t input_capacity(const Profile& p, const Search& s) { return p.position_count() > 32 ? Large::input_capacity(p, s) : Small::input_capacity(p, s); }
+    static std::size_t input_capacity(const Profile& p, const Search& s) { return uses_large_bank(p) ? Large::input_capacity(p, s) : Small::input_capacity(p, s); }
     static std::uint64_t workspace(const Profile& p, const Search& s) {
-        return sizeof(MfskBank) + scope_tiles(p, s) * sizeof(Bin) + (p.position_count() > 32 ?
+        return sizeof(MfskBank) + scope_tiles(p, s) * sizeof(Bin) + (uses_large_bank(p) ?
             Large::workspace(p, s) - sizeof(Large) : Small::workspace(p, s) - sizeof(Small));
     }
     MfskBank(const Profile& p, const Search& s) : data_(make(p, s)), scope_(scope_tiles(p, s)) {}

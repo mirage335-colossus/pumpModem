@@ -690,7 +690,7 @@ void matrix_fm_profile() {
     const auto saved_tones=f->tones;
     const auto saved_power=f->power;
     check(rig.tune(plan).empty()&&f->split==1&&f->mode[0]==Bytes({1,1,1})&&
-          f->mode[1]==Bytes({5,1,1})&&f->tones[1].enabled==0x42&&
+          f->audio.at(3)==Bytes{0x26}&&f->mode[1]==Bytes({5,1,2})&&f->tones[1].enabled==0x42&&
           f->tones[1].repeater==Bytes({0,0x06,0x70})&&f->audio[0x91]==Bytes{3}&&
           rig.usb_mod_level()&&rig.rf_power_level()&&!f->keyed,
           "Matrix FM did not prepare USB-D receive and toned FM-D split without keying");

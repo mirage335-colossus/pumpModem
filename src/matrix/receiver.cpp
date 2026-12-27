@@ -6299,7 +6299,7 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
             std::max(std::abs(first), std::abs(last)) + guard > profile.capture_iq_edge_hz())
             throw Error("Matrix wide-offset reception exceeds its qualified real-audio or I/Q capture span.");
         if (profile.coded_mfsk && (!search.spread ||
-            guard < search.spread_bins * profile.mfsk_frequency_bin_hz() + 50.))
+            guard < search.mfsk_edge_bins(profile) * profile.mfsk_frequency_bin_hz() + 50.))
             throw Error("Coded MFSK spectral window exceeds the guarded receive band.");
     } else if (search.wide_offset_guard_hz != 0.f || search.carrier_slew_hz_per_second) {
         throw Error("Matrix wide-offset search requires its guarded tone pool.");

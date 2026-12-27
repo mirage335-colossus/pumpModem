@@ -2347,7 +2347,7 @@ std::uint64_t fm::source_workspace_bytes(const Profile& profile,std::size_t coun
     // Two quadrature buffers and a phase buffer, including boundary
     // context. Allow for capacity growth on the second render call.
     const auto scratch=audio ? sizeof(detail::FmRepeater)+sizeof(detail::FmExciter)+sizeof(AudioWaveform)+
-        block*sizeof(float)+2*(block+3)*(2*sizeof(float)+sizeof(double))+
+        block*sizeof(float)+2*(block+detail::FmExciter::extra_frames)*(2*sizeof(float)+sizeof(double))+
         std::uint64_t(profile.tone_count())*sizeof(DataTone) : sizeof(std::mt19937_64);
     const auto bytes=extent*sizeof(Sample)+scratch;
     if (bytes>std::numeric_limits<std::uint64_t>::max()-base)
@@ -2447,12 +2447,18 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto& endurance = settings.false_admission;
     if (settings.fm_relay) {
         const auto& r = *settings.fm_relay;
-        if (!profile.coded_mfsk || profile.hopping || profile.fhss.enabled() || iq_rate != 8000 ||
+        if ((profile.fm_compact && (r.path != FmPath::audio ||
+             profile.transmit_audio_center_hz() != fm::audio_center_hz)) ||
+            !profile.coded_mfsk || profile.hopping || profile.fhss.enabled() || iq_rate != 8000 ||
             settings.helper || settings.carrier || settings.cover_power_ratio || settings.wrong_key_overlap_db ||
             settings.courtesy != AveragePower::full || endurance ||
             (r.path != FmPath::audio && r.path != FmPath::limiter) ||
+            (r.path == FmPath::audio && profile.transmit_audio_center_hz() != fm::audio_center_hz) ||
             !(r.uplink_cn0_db_hz >= -100 && r.uplink_cn0_db_hz <= 160 &&
               std::abs(r.uplink_error_hz) <= 1.e6 && r.deviation_scale >= 0 && r.deviation_scale <= 2 &&
+              r.voice_low_hz >= 100 && r.voice_low_hz <= 600 &&
+              r.voice_high_hz >= 1800 && r.voice_high_hz <= 4000 &&
+              r.ssb_half_width_hz >= 1100 && r.ssb_half_width_hz <= 1650 &&
               r.loss_db >= 0 && r.loss_db <= 30 && profile.transmit_audio_center_hz() >= 1400 &&
               profile.transmit_audio_center_hz() <= 1850))
             throw std::invalid_argument("Invalid Matrix FM satellite relay or waveform");
