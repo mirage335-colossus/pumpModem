@@ -85,6 +85,10 @@ struct LinkInputs {
     // envelope. It never changes the nominal carrier or audio translation.
     std::optional<double> rf_reference_hz{};
     Interruption interruption{};
+    // Local operator agreement. Zero keeps blind, variable-length reception.
+    unsigned mfsk_message_words = 0;
+    // Minimum usable group capacity, before pricing any optional expansion.
+    unsigned mfsk_min_depth = 1;
 
     // Resolve the same nominal channel for manual and planned waveforms.
     void apply_channel(Profile&) const;

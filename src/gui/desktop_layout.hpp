@@ -138,7 +138,7 @@ enum class Slot {
     legacy_map_reports, legacy_map_time, legacy_map_frequency, legacy_ten_mhz_reference,
     legacy_map_ft_time, legacy_map_ft_frequency, legacy_map_gnss, legacy_ft_satellites, legacy_ft_cal_scan,
     legacy_gnss_write, legacy_gnss_status, legacy_gnss_apply, legacy_gnss_park,
-    automatic_file_saving, satellite_auto_clock, simple_mode,
+    automatic_file_saving, satellite_auto_clock, simple_mode, matrix_mfsk_message_words,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -796,8 +796,8 @@ private:
             out[matrix_visualization_controls[i]]={matrix_control_x,matrix_view_y,control_width,matrix_control_height};
             matrix_control_x+=control_width+matrix_control_gap;
         }
-        constexpr std::array matrix_playback_controls{Slot::matrix_playback,Slot::matrix_replay,Slot::matrix_quiet_slots};
-        constexpr std::array matrix_playback_widths{102,68,84};
+        constexpr std::array matrix_playback_controls{Slot::matrix_playback,Slot::matrix_replay,Slot::matrix_quiet_slots,Slot::matrix_mfsk_message_words};
+        constexpr std::array matrix_playback_widths{102,68,84,140};
         matrix_control_x=matrix_inset;
         for(std::size_t i=0;i<matrix_playback_controls.size();++i) {
             const int control_width=matrix_playback_widths[i];

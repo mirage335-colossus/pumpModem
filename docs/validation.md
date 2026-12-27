@@ -58,6 +58,293 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix whole-message interleaving, 27 December 2026 UTC
+
+The aim is to spread a localized outage over every DATA word while keeping
+the native receiver within its declared work and history budgets. Use
+[matching MFSK layouts](matrix-modem.md#cross-word-interleaving-for-coded-mfsk).
+The [Fable review](../_ref/interleaving-matrixModem/Fable-5.2/90-possible-implementations.md)
+explains the cost of discovering the length of a packed train. The
+[Terra review](../_ref/interleaving-matrixModem/Terra-6.1/04-architecture-and-validation.md)
+separates exposure, acquisition and recovery. We used two approaches.
+A blind search covers short widths with a common FFT history. For a
+prearranged span a single full-width layout removes the opening width search,
+while the slope count still grows with aperture. Neither approach
+eliminates the need to acquire the first logical lane. A shorter anchor
+or an early partial-power veto could discard the only surviving evidence
+in the second half of the train.
+
+[Guillén i Fàbregas and Caire](https://www.eurecom.fr/en/publication/1425)
+derive a rate–diversity bound for finite alphabets on independent fading
+blocks. A stripe need not experience an independent fade. A single outage
+spanning half a group can intersect at most `16 × copies + 1` stripes.
+Each contains one tone per lane and only the two ends can be partial.
+Even discarding every touched tone leaves at least 47 of 96 visits per
+lane for three copies. That bounds exposure, without assuming loss
+independence, correct timing acquisition or a probability of decoding.
+Dispersed losses that target one lane can still erase that lane.
+
+The [2026 diversity alignment preprint](https://arxiv.org/abs/2601.22470)
+finds that mapping matters for the particular 5G LDPC graph and iterative
+decoder. The [2025 noncoherent SIMO study](https://arxiv.org/abs/2509.16376)
+combines a different modulation, multiple receive antennas and an outer
+code. Neither establishes a diversity guarantee for Matrix. The
+[2024 noncoherent FSK study](https://ieeexplore.ieee.org/abstract/document/10436069)
+examines frequency uncertainty and soft metrics in non-fading channels.
+[Streaming burst codes](https://arxiv.org/abs/2405.06621) address packet
+erasures under specified window and delay constraints. Revisit cross-word
+parity if measurements show frequent loss of *all* visits of a lane despite
+striping. It needs a separately tested dimension, rate and weak-signal
+decoder. The present permutation preserves the original tones, duration,
+ciphertext and lack of any transmitted length or end marker.
+
+### Equal-airtime outer-code comparison
+
+A bounded, configured-opening experiment compared eight ten-bit words
+with six copies each to twelve words with four copies each. Both took
+24.576 s at 62.5 Bd. The alternative packed the same eight words into
+ten bytes and added five repair bytes with the existing GF(256) Reed–Solomon
+codec, then repacked into twelve words. The [erasure model in RFC 5510](https://www.rfc-editor.org/rfc/rfc5510.html)
+requires known symbol positions. Only uncertain words after acquisition
+provided erasure positions. Their overlapping bytes were treated as erased.
+No payload knowledge was used to identify them.
+
+For each row the entries count exact deliveries with one closure and
+no duplicate decisions out of two trials per energy (seeds 471103 and
+471104). The native CPU receiver used two workers, zero carrier offset,
+a known UTC start, one look, and one physical quiet slot. Signal energy
+per 128 samples before loss was 1, 2, 4 and 8 in unit complex noise.
+The targeted losses erase the physical visits of just one logical word.
+
+| Lost signal | Eight words, six copies | Twelve words, four copies and repair |
+|---|---|---|
+| None | 2, 2, 2, 2 | 2, 2, 2, 2 |
+| Middle half | 0, 2, 2, 2 | 0, 1, 2, 2 |
+| Every visit to word four | 0, 0, 0, 0 | 2, 2, 2, 2 |
+| Every visit to word one | 0, 0, 0, 0 | 0, 0, 0, 0 |
+
+An initial targeted-loss calculation mistakenly normalized after the
+loss, boosting surviving power by a factor of N/(N−1). The table uses
+a full rerun with gain computed before loss. The delivery counts agreed.
+Parity recovered an interior word but could not supply an opening, and
+the smaller inner repetition count cost one marginal result. This is a
+diagnostic comparison, not an operational code or reliability estimate.
+A full fixed-capacity schedule would also turn eight words into 358
+word periods at the two-hour geometry, a 44.75-fold airtime cost. Instead
+a repeated span retains the short variable-length Auto option, trades
+additional receive lookahead for compact tails, and requires neither
+filler, packet length nor a return channel.
+
+### Interruption and timing evidence
+
+* The native layout checks cover every remainder of every manual span
+  through 1,024 words. The receiver checks spans 5, 18, 23 and 37 at
+  the exact span, one beyond, and one below, at and above twice the span.
+  In particular, 35 words at span 18 require 18+15+2. The earlier terminal
+  rule incorrectly treated 15 as the end. A separate erasure of the
+  opening lane of the second full span must yield uncertainty rather
+  than a false closing gap. The continuous search quotes one opening,
+  with a separate threshold and cost for the tracked width and lane menu.
+* At revision `12095c4c` the eight-word opening-half holdout failed with
+  the shorter groups. The first extension used affine visit orders. In
+  the 1024-lane test a translated lane 512 matched 19 of 32 opening visits
+  in one round. With the revised permutations the maximum there was two.
+  `test_matrix_interleave` checks slot uniqueness and one visit per lane
+  per stripe for every width through 1024 in round one. It checks
+  pairwise shifts for all blind widths through 32 over 16 rounds. For widths 33, 89, 358,
+  512 and 1024 it compares all later lanes with the opening over four
+  rounds. The respective new bounds are five and three matches, excluding
+  the legacy widths already checked over 256 rounds.
+* `test_matrix_interleave --message-fades` tests 8, 9, 16 and 28 words
+  with blind width acquisition and 8, 33, 89 and 358 with a prearranged
+  width. Each loses the opening, middle, ending or four separated eighths,
+  totaling half its airtime. These are synthetic 62.5 Bd, 32-position,
+  three-copy, one-look, fixed RF cases with unit complex noise power and
+  eight units of energy per intact 128-sample look. Capture starts before
+  DATA, with a 173-sample arrival inside 240 samples of blind search.
+  All 32 runs delivered all 2,196 addressed words in order and closed once
+  after five real quiet slots. An additional eight-word ten-look opening
+  blackout passed with the complete trailing tracking aperture. The original
+  fixed 512-sample guard truncated the final continuation check. The receiver
+  did not mistake end of input for completion. Two noise streams produced zero
+  DATA and closures. This is neither a field measurement nor a false-alarm
+  rate. The 1024 endpoint has geometry and admission checks only.
+  A separate native simulation with 33 agreed words, five copies at
+  31.25 Bd and 43 dB block energy to noise density recovered all words
+  and physical completion through a 2 s on / 5 s off relay for both
+  −75 and +75 ppm, searching over ±100 ppm.
+* `test_matrix_interleave --message-hours` checks a longer, explicitly
+  agreed layout using synthetic private test keys. The public simulation
+  limit is 64 text bytes, so a 358-word episode is outside its contract.
+  At 40 copies and 62.5 Bd the 358 words lasted 7,331.84 s. All 358
+  arrived in order with one completion, five scored quiet slots and no
+  input gaps under a 3,665.92 s central blackout. The native model used
+  36 dB block energy to noise density, +75 ppm, a 40 ms arrival in
+  a 100 ms onset window, zero carrier error and a 125-slope grid over
+  ±100 ppm. This is one synthetic replay, with a bounded opening.
+  It does not measure continuous blind processing of hours of noise.
+* `test_satellite_interruptions --long-pass` uses the default RS-44
+  30.72 s calendar. The maximum group grew from seven to fourteen
+  words. All thirteen payload words and one closure were recovered
+  in each 399.36 s replay at 37 dB-Hz, +37 Hz and a 199.68 s blackout
+  at the beginning, middle or end. The receiver searched the selected
+  calendar with a one-second onset window. The independent scheduling
+  check in `test_satellite_transfer` also rejects an obsolete seven-word
+  width at the same opening and word rate. The short FO-29 simulation
+  directly exercises the five-word preference. Its 126-word train passed
+  final preflight with the public five-lane calendar. The four-lane
+  alternative at the same 2.048 seconds per word was rejected. This
+  compares calendar geometry only and makes no claim of permission to
+  operate. AO-73 chose five lanes in both quotes and was unsuitable as
+  a discriminating fixture. A London–Amsterdam QO-100 simulation also
+  checks the preferred capacity or explicit fallback. The initial change
+  raised an exception on the tracked QO-100 reference and left stale
+  settings on screen. A candidate outside the guarded SSB or IQ aperture
+  now returns a failed quote. An optional preference can then be retried
+  with the original RF uncertainty and receiver limits.
+* Extra trials can cost short messages. In a JO-97 replay with a
+  one-second dropout, two copies at 31.25 Bd and a positive jump of
+  80% of the carrier radius, four and five widths delivered both
+  words. Six through nine missed the opening. The mirrored negative
+  jump passed at all six widths. The threshold rose from 8.866 to
+  8.957 across that sweep. Satellite plans without a public duration
+  therefore retain the compact layout search. The optional frequency
+  retry now checks the active span and resets when that span changes.
+  Charging the longest possible group instead had disabled the retry
+  for a shorter group on the same carrier.
+* `test_matrix_interleave --message-margin` keeps the original noise
+  in place through the blackout. Each of seeds 471121 and 471122 uses the
+  same eight-word, 40-copy 163.84 s agreed waveform at four energy levels,
+  with a clean control and three locations of a half-train gap. At 0.25
+  energy per look nothing opened. At 0.5 both controls delivered and all
+  six interrupted cases missed. At 1 and 2 all 16 delivered. No wrong
+  word was accepted. These coarse steps bracket a transition, without
+  establishing a universal 3 dB penalty. Both this and the preceding test
+  use a centered carrier with no sample-clock drift. Neither tests late
+  attachment after part of the waveform was never captured.
+* A paired late-capture replay addresses [Fable's distinction between
+  elapsed and absent recording time](../_ref/interleaving-matrixModem/Fable-5.2/90-possible-implementations.md).
+  With an agreed width of eight, retaining the noise-only first half
+  delivered 8/8. Dropping it and just dating the remaining samples
+  delivered 0/8. With the same suffix, marking the known missing sample
+  count at startup now delivers 8/8 and one closure after real quiet.
+  The same check passed with the first three quarters absent, for both
+  one and ten looks. Matching noise-only suffixes did not open.
+  The projection ring starts at the first full observed look. Empty
+  and partially accumulated rows contribute zero to the sum, variance
+  and log moment generating function. This result requires a known
+  capture timeline. It is not blind acquisition of an unknown opening.
+* Widening the search also lost a marginal unshifted, nine-copy
+  coherent-symbol replay (seed 15891 at reserve). For blind widths
+  greater than seven, reserve the former width-one trial allowance
+  and distribute the remainder over the other layouts. If there are
+  `B` baseline slopes, `W` windows, `F` former trial factor and
+  `T` total window/slope/layout trials, the new non-singleton charge is
+  `ceil((T − W B) F / (B (F − W)))`. This preserves the union budget.
+  The planner charges the larger factor. The original replay passes
+  without changing its seed, energy, onset, clock or quiet requirement.
+* `test_matrix_interleave --check-gpu` ran the Vulkan scorer on AMD Radeon
+  Graphics (RADV RENOIR) with CPU projection. Forced GPU and CPU receipts
+  agreed on seven and nine words with one and six windows, with 598 host
+  audits and no discrepancy. The large ring test checked 24 peaks per ring.
+  Automatic routing used CPU during these short trials. This does not
+  measure GPU speed or qualify all widths, devices or precision choices.
+
+### Work and service limits
+
+`test_matrix_interleave --timing` used a Release build, GCC 14.2, Ryzen
+5 PRO 5650U with 12 logical CPUs, 24 software workers and 14.9 GiB RAM.
+For each case one noise stream filled the history, then two contiguous
+8,192-sample pushes at 8 kHz tested steady progress with all six windows,
+100 ppm clock search, UTC onset search, detector and scope enabled.
+Below are elapsed push seconds per second of input excluding initial
+fill. These short probes can expose a backlog. They do not establish
+sustained performance or predict other computers. The CPU comparison
+uses the same synthetic stream and four raw profiles as the original
+`12095c4c` probe, outside the link planner.
+
+| Copies | Positions | Radius Hz | Old → new maximum width | Original | Wider layouts with AVX2 loads |
+|---:|---:|---:|---:|---:|---:|
+| 7 | 32 | 291.16 | 7 → 18 | 0.200 | 0.812 |
+| 40 | 32 | 291.16 | 7 → 7 | 1.226 | 1.200 |
+| 66 | 32 | 291.16 | 4 → 4 | 0.753 | 0.706 |
+| 33 | 64 | 144.28 | 7 → 7 | 0.644 | 0.616 |
+
+The 40-copy CPU profile accumulated 0.410 seconds of outstanding work
+in 2.048 seconds. The seven-copy case trades much of its spare time for
+more possible DATA lengths. A second candidate packed the accumulators
+more tightly, changed prefetch and vectorized winner selection. It gave
+0.862, 1.246, 0.782 and 0.514 s/s respectively. The favorable 64-position
+sample did not transfer to the three 32-position cases. We retained
+only the full-vector loads from the six-window row representation. No
+sample justifies dropping a clock trial or reducing the worker budget.
+
+The 40-copy case also ran through `test_matrix_interleave --timing-auto
+--compare-widths` on the physical Radeon (RADV RENOIR) and the same CPU.
+Each layout received five successive 8,192-sample intervals after filling
+its own history. Every interval advanced by all 8,192 samples. Both used
+six RF windows, ±100 ppm, a blind opening, 24 workers, the ordinary
+assignment rebalancer and the same per-word tones and rate.
+
+| Layout | Layout and clock trials | CPU work units | Vulkan work units | Seconds per input second | End backlog |
+|---|---:|---:|---:|---:|---:|
+| Blind widths 1–7 | 25 | 1,105,336,320 | 3,090,432 | 1.203 | 1.039 s |
+| Agreed 8 | 5 | 230,602,752 | 319,488 | 0.257 | 0 s |
+
+The device did a small part of scoring and 128 projected rows per
+measured stream. All 190 host audits including initial fill agreed.
+A repeat measured 1.135 s/s and 0.246 s/s respectively, ending with
+0.690 s and zero debt. In that repeat the GPU scored 2,820,096 and
+4,288,512 units. All 206 audits passed. These probes cover blind openings. They do not measure
+the additional tracked boundary checks for a repeated span.
+The gain came primarily from fewer searches. This changes the operating
+agreement and time to first decision. It is not a device speedup or a
+solution for arbitrary-length reception. These are complete noise-search
+intervals, separate from the message and closure replays above.
+
+`test_matrix_interleave --timing --hours` uses a different two-hour
+profile selected by the HF planner at 40 dBm, 197 dB loss, 14.074 MHz,
+HF best and the free-running / IC-7100 clocks. It has 358 agreed words,
+four copies, ten looks, 63 clock slopes, a 14.32 Hz radius and one
+window. The receiver fills its complete 58,654,720-sample history plus
+clock and acquisition support with unit complex noise. It then processes
+five 8,960-sample intervals (1.12 s, seven whole onset groups each).
+Each interval advanced by all 8,960 samples on the same 24-worker CPU,
+with detector and scope enabled. The planner's relative work estimate
+was 0.736. The measured processing cost fell from 0.741 to 0.128 s/s,
+both without debt. The change caches the four IQ extrema of each
+256-sample tile and scans only partial edges directly. It increased
+the host workspace quote including worker stacks from 1,042,392,344
+to 1,046,068,296 bytes. It changes no search or DATA evidence.
+An isolated repeat on the final build measured 0.147 s/s and no debt
+at the same geometry. These five intervals test steady noise search
+after fill, separately from delivery, thermal endurance and the 40-copy replay.
+
+`test_matrix_interleave --timing --boundary` separately exercises the
+tracked cost. The same HF link inputs with a 23-word agreement selected
+20.48 s per word. It sent 46 words in two complete spans. A final 471.04 s
+of noise was available to check the entire continuation menu, including
+later-lane guards (661 lane and clock combinations), with an extra second
+of sampling for the tracking aperture. Two actual quiet slots were required.
+Across 1,414.12 s of synthetic input the 24-worker native CPU receiver
+delivered all 46 in order with one closure and no gaps. Receiver pushes
+took 0.350 s through first delivery, 1.087 s through the second group,
+and 0.855 s for the end check. No 4,096-sample push accumulated service
+debt. This was a loaded-host check while other tests ran. It includes
+detector and scope, excludes generation of the test samples and uses a
+100 ms opening window, a centered carrier, no drift, and strong signal
+in unit complex noise. It tests a full-span boundary. It cannot qualify
+unbounded start search, every tail length or sustained device capacity.
+An isolated repeat took 0.271 s, 0.846 s and 0.697 s respectively with
+the same 46 words, single closure and zero peak or end debt.
+
+The development build passed all 28 contract checks. In the broad Matrix
+run, 59 of 61 passed. The two QO-100 regressions above were corrected
+and both passed on the rebuilt application libraries. Targeted transfer,
+interruption and Matrix GUI reruns also passed. All 61 cases passed
+across these runs. These are development checks, without on-air testing
+or release qualification.
+
 ## Matrix tone interleaving and satellite fades, 26 December 2026
 
 Use matching builds for [multiword transmissions](matrix-modem.md#cross-word-interleaving-for-coded-mfsk).

@@ -1,5 +1,8 @@
 #include "datapump/crypto.hpp"
+#include "datapump/execution_resources.hpp"
 #include "datapump/matrix/receiver.hpp"
+#include "datapump/matrix/link_plan.hpp"
+#include "datapump/matrix/workspace.hpp"
 #include "datapump/matrix/session.hpp"
 #include "matrix/coded_mfsk.hpp"
 #include "matrix/scoring.hpp"
@@ -40,6 +43,17 @@ constexpr std::array<double, 7> excess{.79583785, 1.4075675, .89385874, 0., .148
 // access formula. Only split a full group if a smaller group must follow.
 MfskGroup expected_group(const Profile& p, std::size_t words, std::size_t index) {
     const auto limit = p.mfsk_interleave_depth();
+    if (p.mfsk_message_words) {
+        for (std::size_t first = 0; first < words;) {
+            const auto left = words - first;
+            unsigned width = unsigned(std::min<std::size_t>(limit, left));
+            if (width < limit) {
+                while (!p.mfsk_tail_width(width) || (left > 2 && width + 1 == left)) --width;
+            }
+            if (index < first + width) return {first, width};
+            first += width;
+        }
+    }
     for (std::size_t first = 0; first < words;) {
         const auto left = words - first;
         const unsigned depth = left >= 2 * limit || (limit == 2 && left > limit) ? limit :
@@ -71,6 +85,17 @@ std::vector<Sample> transmit(const Profile& p, const Crypto& key, std::span<cons
         for (std::size_t c = 0; c < p.copies; ++c) {
             for (std::size_t t = 0; t < symbols; ++t) {
                 constexpr unsigned bases[] = {0,0,6,7,9,12,16,21};
+                if (depth > 7) {
+                    const auto u = i - first;
+                    const auto within = Profile::mfsk_visit(depth, t, unsigned(u));
+                    const auto stripe = c * symbols + within;
+                    auto step = 1 + Profile::mfsk_rotation(unsigned(stripe) ^ 0x9e3779b9u, depth - 1);
+                    while (std::gcd(step, depth) != 1) ++step;
+                    const auto slot = (u * step + Profile::mfsk_rotation(stripe, depth)) % depth;
+                    expected[first * p.tone_count() + stripe * depth + slot] =
+                        selected_tone(schedule.tones[c * symbols + t], payloads[i] ^ schedule.word_mask);
+                    continue;
+                }
                 const auto stride = i == first ? depth : bases[depth] + i - first;
                 const auto within = depth == 7 && i == first ? symbols - 1 - t :
                                     t == symbols - 1 ? t : stride * t % (symbols - 1);
@@ -392,11 +417,11 @@ void check_missing_group(const Profile& p, const Crypto& key) {
           "Missing or extra receiver decisions across a complete group outage");
 }
 
-void check_periodic_relay(const Crypto& key) {
+void check_periodic_relay(const Crypto& key, bool agreed = false) {
     // A separate blind acquisition exercises the normal simulation renderer
     // and real UTC timing search. TO-108 can relay only two seconds in seven.
     // At 31.25 Bd a fixed stride would revisit a lane every 7.168 seconds.
-    const Profile p{.copies = 14, .address_mode = AddressMode::utc, .waveform = Waveform::mid_15_62,
+    Profile p{.copies = 14, .address_mode = AddressMode::utc, .waveform = Waveform::mid_15_62,
                     .audio_carrier_hz = 1650., .rf_shift_hz = 435278350., .absolute_carrier_hz = 435280000.,
                     .coded_mfsk = true, .mfsk_looks = 2};
     Search search{.quiet_slots = satellite_quiet_slots, .carrier_radius_hz = 0, .workers = 2,
@@ -406,8 +431,18 @@ void check_periodic_relay(const Crypto& key) {
                    .carrier_hz = 0., .drift_hz_per_second = 0., .clock_ppm = 0., .arrival_seconds = .04,
                    .delay_ms = 0., .spread_hz = 0., .scheduled_data_utc = opening};
     constexpr std::array<std::uint16_t, 9> data{1000, 253, 47, 615, 980, 250, 319, 792, 315};
+    // Exercise an agreed layout beyond the blind width limit using the
+    // production clock resampler, periodic gate and both signs of slip.
+    std::array<std::uint16_t, 33> longer{};
+    if (agreed) {
+        p.mfsk_message_words = longer.size();
+        p.copies = 5;
+        for (unsigned i=0; i<longer.size(); ++i) longer[i] = (173u + i*137u) & 1023u;
+    }
     for (double phase : {2.5, 5.75, 3.25}) {
-        const auto payloads = std::span(data).first(phase == 3.25 ? data.size() : message.size());
+        if (agreed && phase == 3.25) break;
+        const auto payloads = agreed ? std::span<const std::uint16_t>(longer) :
+            std::span(data).first(phase == 3.25 ? data.size() : message.size());
         search.clock_trial_ppm = 100;
         sim.clock_ppm = phase == 2.5 ? -75. : 75.;
         sim.courtesy = phase == 2.5 ? AveragePower::voice : AveragePower::full;
@@ -442,12 +477,12 @@ void check_periodic_relay(const Crypto& key) {
 // displacement, separately for every round of the longest short profile.
 void check_lane_ambiguity() {
     constexpr Profile p{.copies=256,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=1};
-    constexpr int span = Profile::mfsk_max_depth * symbols;
+    constexpr int span = 7 * symbols;
     for (unsigned round = 0; round < p.copies; ++round) {
         std::array<std::array<int,symbols>,28> offsets{};
         std::array<unsigned,28> widths{};
         unsigned count = 0;
-        for (unsigned depth = 1; depth <= Profile::mfsk_max_depth; ++depth) {
+        for (unsigned depth = 1; depth <= 7; ++depth) {
             for (unsigned lane = 0; lane < depth; ++lane) {
                 widths[count] = depth;
                 auto& row = offsets[count];
@@ -493,7 +528,7 @@ void check_clock_work() {
     check(clock.energy_cutoff_for(p, true) > layouts,
           "Acquisition ignored the extra clocks in a long block with a one-clock short layout");
     p.copies = 1;
-    check(p.mfsk_interleave_depth() == 4 && p.mfsk_search_count(100) == 4,
+    check(p.mfsk_interleave_depth() == 32 && p.mfsk_search_count(100) == 32,
           "Single-copy acquisition omitted possible tone-striped layouts");
     p.mfsk_looks = 160;
     p.copies = 173;
@@ -515,10 +550,11 @@ void check_clock_work() {
     }
 }
 
-void measure_blind(unsigned copies, Waveform waveform, Compute compute, unsigned periods = 2) {
+void measure_blind(unsigned copies, Waveform waveform, Compute compute, unsigned periods = 2,
+                   unsigned agreed = 0) {
     const Profile p{.copies = copies, .address_mode = AddressMode::utc, .waveform = waveform,
                     .audio_carrier_hz = 1650., .rf_shift_hz = 145979350., .absolute_carrier_hz = 145981000.,
-                    .coded_mfsk = true, .mfsk_looks = 1};
+                    .coded_mfsk = true, .mfsk_looks = 1, .mfsk_message_words = agreed};
     Search s;
     s.clock_trial_ppm = 100;
     guarded_search(p, s);
@@ -606,7 +642,7 @@ void check_scoring(bool devices, std::span<const std::uint16_t> data) {
 
 void check_scoring(bool devices) {
     constexpr std::array<std::uint16_t, 9> balanced{1000, 253, 47, 615, 980, 250, 319, 792, 315};
-    check_scoring(devices, balanced); // Four words followed by five.
+    check_scoring(devices, balanced); // A complete nine-lane span.
     check_scoring(devices, message);  // Full seven-way acquisition.
 }
 
@@ -625,7 +661,7 @@ void check_interleaving() {
     constexpr std::array<std::uint16_t, 15> tail{
         1000, 253, 47, 615, 980, 250, 319, 792, 315, 0, 139, 93, 10, 1023, 35};
     auto hf = p;
-    hf.copies = 8;
+    hf.copies = 20; // Keep the 7+4+5 continuation and whole-group loss regression.
     check_missing_group(hf, key);
     // A strong in-place first copy used to admit the short-tail hypothesis.
     // Exercise it at both the configured opening and the second boundary.
@@ -642,6 +678,7 @@ void check_interleaving() {
         }
         receive(hf, key, strong, two_groups, 15317, satellite_quiet_slots, Trial::erased_lane);
     }
+    hf.copies = 8;
     hf.rf_shift_hz = 14'074'000.;
     hf.absolute_carrier_hz = hf.rf_shift_hz + *hf.audio_carrier_hz;
     const auto w = hf.block_samples();
@@ -655,7 +692,7 @@ void check_interleaving() {
         receive(hf, key, outage, payloads, n == 13 ? 34777 : 0, 2);
     }
     // Keep the earlier interior two-fade holdout as well as the terminal
-    // outage cases. The first and last groups have distinct depths (6+7).
+    // outage cases. All thirteen lanes now span both outages.
     const auto thirteen = std::span(tail).first(13);
     auto interior = transmit(hf, key, thirteen);
     std::fill_n(interior.begin() + 3 * w, w, Sample{});
@@ -686,6 +723,7 @@ void check_interleaving() {
     }
     check_periodic_relay(key);
 }
+#include "matrix_message_fades.hpp"
 #include "matrix_long_interleave.hpp"
 #include "matrix_interleave_large_ring.hpp"
 } // namespace
@@ -693,7 +731,44 @@ void check_interleaving() {
 int main(int argc, char** argv) {
     try {
         const bool stress = argc == 3 && std::string_view(argv[2]) == "--stress";
-        if (const auto compute = datapump::matrix::test::timing_compute(argc - int(stress), argv)) {
+        const bool compare = argc == 3 && std::string_view(argv[2]) == "--compare-widths";
+        const bool hours = argc == 3 && std::string_view(argv[2]) == "--hours";
+        const bool boundary = argc == 3 && std::string_view(argv[2]) == "--boundary";
+        if (const auto compute = datapump::matrix::test::timing_compute(argc - int(stress || compare || hours || boundary), argv)) {
+            if (hours || boundary) {
+                LinkInputs in{.transmit_dbm=40., .path_loss_db=197., .shift_hz=14074000.,
+                    .baseband_oscillator="crystal", .shift_oscillator="ic-7100", .spread="hf-best"};
+                in.mfsk_message_words = boundary ? 23 : 358;
+                const auto plan = plan_link(in, Profile{.address_mode=AddressMode::utc});
+                check(plan.fits && plan.profile.mfsk_message_words == in.mfsk_message_words &&
+                      (boundary || plan.word_seconds * in.mfsk_message_words >= 7200.),
+                      "Long blind timing fixture lost its admitted span");
+                auto search = plan.search;
+                search.compute = *compute;
+                search.keep_detector = search.keep_tone_scope = true;
+                search.workspace_bytes = workspace_budget_bytes();
+                check_operation_workspace(plan.profile, search);
+                const auto workers = search.workers ? search.workers :
+                    2 * datapump::execution::host_resources(false).hardware_threads;
+                const WorkspaceUse host{.workers=workers, .worker_stack_bytes=datapump::execution::worker_stack_bytes()};
+                if (boundary) {
+                    time_repeated_span(plan.profile, search, workers);
+                    return 0;
+                }
+                std::cout << "hours_words=" << in.mfsk_message_words << " work=" << plan.estimated_receiver_work
+                          << " seconds=" << plan.word_seconds * in.mfsk_message_words
+                          << " history_samples=" << plan.profile.mfsk_history_span()
+                          << " host_workspace=" << estimate_workspace_bytes(plan.profile, search, host) << std::endl;
+                datapump::matrix::test::measure_blind(plan.profile, search, *compute, 5);
+                return 0;
+            }
+            if (compare) {
+                // Same clock, RF, six search windows and physical onset
+                // uncertainty. Only prior knowledge of the layout changes.
+                for (unsigned agreed : {0u, 8u})
+                    measure_blind(40, Waveform::mid_15_62, *compute, 5, agreed);
+                return 0;
+            }
             if (stress) {
                 measure_blind(66, Waveform::mid_15_62, *compute, 10);
                 return 0;
@@ -705,6 +780,20 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--check-gpu") {
             check_scoring(true);
             check_large_ring();
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--message-hours") {
+            check_message_hours();
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--message-margin") {
+            check_message_margin();
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--message-fades") {
+            check_message_fades();
+            check_message_fades(true);
+            check_periodic_relay(Crypto::amateur(), true);
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--fade-sweep") {
@@ -719,9 +808,12 @@ int main(int argc, char** argv) {
             check_pass_fades();
             return 0;
         }
-        check(argc == 1, "Expected no arguments, --check-gpu, --fade-sweep, --long-fades, --pass-fades, --timing, --timing-auto or --timing-gpu");
+        check(argc == 1, "Expected no arguments, --check-gpu, --message-fades, --message-hours, --message-margin, --fade-sweep, --long-fades, --pass-fades, --timing, --timing-auto or --timing-gpu");
         check_lane_ambiguity();
         check_clock_work();
+        check_wide_layouts();
+        check_mfsk_scope_bins();
+        check_agreed_span();
         check_interleave_survival();
         check_scoring(false);
         check_interleaving();

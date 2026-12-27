@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iostream>
 #include <numeric>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -35,7 +36,8 @@ struct Replay {
 
 bool continuous_replay = false;
 
-Replay run(const matrix::LinkPlan& plan,matrix::Simulation sim) {
+Replay run(const matrix::LinkPlan& plan,matrix::Simulation sim,
+           std::span<const std::uint16_t> data=payloads) {
     check(plan.fits,"No Matrix waveform for replay");
     const auto& p=plan.profile;
     auto search=plan.search;
@@ -61,13 +63,13 @@ Replay run(const matrix::LinkPlan& plan,matrix::Simulation sim) {
         sim.path_gains_from_data=true;
     }
     Replay result;
-    const auto processing=matrix::simulate(p,Crypto::amateur(),search,payloads,sim,[&](matrix::SessionUpdate update) {
+    const auto processing=matrix::simulate(p,Crypto::amateur(),search,data,sim,[&](matrix::SessionUpdate update) {
         for(const auto& r:update.receipts) {
             if(r.decision==matrix::Decision::data) {
                 if(result.completions)result.premature=true;
                 result.decoded.push_back(r.payload.value());
             } else if(r.decision==matrix::Decision::complete) {
-                if(result.decoded.size()!=payloads.size())result.premature=true;
+                if(result.decoded.size()!=data.size())result.premature=true;
                 ++result.completions;
             }
         }
@@ -78,8 +80,14 @@ Replay run(const matrix::LinkPlan& plan,matrix::Simulation sim) {
 
 void expect_complete(const matrix::LinkPlan& plan,matrix::Simulation sim) {
     const auto result=run(plan,std::move(sim));
-    check(!result.premature&&result.completions==1&&std::ranges::equal(result.decoded,payloads),
-          "Interrupted replay failed to recover both words and close");
+    if (result.premature || result.completions!=1 || !std::ranges::equal(result.decoded,payloads)) {
+        std::cerr<<"Interrupted replay at "<<plan.cn0_db_hz<<" dB-Hz, "<<plan.profile.copies
+                 <<" copies, "<<plan.profile.mfsk_looks<<" looks, maximum width "
+                 <<plan.profile.mfsk_interleave_depth()<<", decoded";
+        for (auto word:result.decoded) std::cerr<<' '<<word;
+        std::cerr<<", closures "<<result.completions<<", premature "<<result.premature<<'\n';
+        throw std::runtime_error("Interrupted replay failed to recover both words and close");
+    }
 }
 
 void check_cycle_bound(const matrix::LinkPlan& plan) {
@@ -196,6 +204,7 @@ void scheduled_cycle() {
     const auto peer=shared_satellite_plan(relay.uplink_hz+offset,45,8,matrix_interruption(relay));
     const auto& tx=transfer->link.plan;
     check(tx.profile.copies==peer.profile.copies&&tx.profile.mfsk_looks==peer.profile.mfsk_looks&&
+          tx.profile.mfsk_interleave_depth()==peer.profile.mfsk_interleave_depth()&&
           tx.profile.waveform==peer.profile.waveform,"Peer and sender disagree on interrupted waveform");
     matrix::Simulation sim;
     sim.seed=44881;
@@ -203,6 +212,31 @@ void scheduled_cycle() {
     apply_transfer(sim,*transfer);
     check(sim.relay_cycle&&sim.oscillators&&sim.scheduled_data_utc,"Missing scheduled channel effects");
     expect_complete(peer,sim);
+}
+
+void long_pass_message() {
+    const auto& rs=mode(44909);
+    SatelliteSettings settings{40,12,13};
+    settings.fill_pass=true;
+    const auto plans=pass_receive_plans(rs,rs.uplink_hz+matrix_channel(rs).offset_hz,settings);
+    constexpr std::array<std::uint16_t,13> words{173,841,39,388,415,899,901,92,68,121,812,1,1023};
+    const auto choice=std::ranges::find_if(plans,[&](const auto& plan) {
+        return plan.profile.mfsk_group(words.size(),0).depth==words.size() &&
+               plan.word_seconds*words.size()<=pass_data_target(rs);
+    });
+    check(choice!=plans.end(),"No full-width thirteen-word RS-44 calendar");
+    auto plan=*choice;
+    plan.cn0_db_hz=37.;
+    const double half=plan.word_seconds*words.size()/2;
+    for(double start:{0.,half/2,half}) {
+        matrix::Simulation sim;
+        sim.path_gains={{{start,half},std::nullopt}};
+        sim.path_frequencies={{0.,37.},{2.*half,37.}};
+        const auto result=run(plan,sim,words);
+        check(!result.premature&&result.completions==1&&std::ranges::equal(result.decoded,words),
+              "RS-44 lost DATA or closure during a half-pass fade");
+        std::cout<<"RS-44 "<<words.size()<<" words, blackout "<<start<<" + "<<half<<" s passed\n";
+    }
 }
 
 void step() {
@@ -289,6 +323,10 @@ void severe_satellite_paths(double extra_loss_db=0.) {
 
 int main(int argc, char** argv) {
     try {
+        if(argc==2 && std::string_view(argv[1])=="--long-pass") {
+            long_pass_message();
+            return 0;
+        }
         if(argc==2 && std::string_view(argv[1])=="--loss-sweep") {
             for(double db:{3.,6.,10.,15.,20.}) {
                 severe_satellite_paths(db);
@@ -327,7 +365,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         continuous_replay=argc==2&&std::string_view(argv[1])=="--continuous-replay";
-        check(argc==1||continuous_replay,"Expected no arguments, --loss-sweep, --calendars, --continuous-replay, --timing, --timing-auto or --timing-gpu");
+        check(argc==1||continuous_replay,"Expected no arguments, --long-pass, --loss-sweep, --calendars, --continuous-replay, --timing, --timing-auto or --timing-gpu");
         const auto baseline=shared_satellite_plan(mode(44909).uplink_hz,48,8,{});
         expect_complete(baseline,{});
         cycle();

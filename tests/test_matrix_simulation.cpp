@@ -2516,7 +2516,7 @@ void cb_ssb_without_pilots(bool hopping, bool beacon) {
     const auto fast=hopping ? p.fsk_rate_hz()==62.5 && p.mean_word_seconds()<=2.561 &&
                               p.mfsk_interleave_depth()==1 :
                               p.fsk_rate_hz()==31.25 && p.mean_word_seconds()<=5.121 &&
-                              p.mfsk_interleave_depth()==5;
+                              p.mfsk_interleave_depth()==7;
     require(plan.fits && p.coded_mfsk && fast && plan.estimated_receiver_work<=1. &&
             p.fhss.enabled()==hopping && s.carrier_radius_hz>=560. && s.carrier_radius_hz<=593.75 &&
             s.spread_bins*Profile::mfsk_bin_hz>=s.carrier_radius_hz && s.mfsk_windows()>1 &&
@@ -8616,10 +8616,10 @@ void guarded_mfsk_reception() {
     const auto plan = plan_link(link, Profile{.address_mode = AddressMode::utc});
     const auto& p = plan.profile;
     auto search = plan_search_for_profile(link, p);
-    // Cover seven interleaving widths, charging their acquisition trials.
+    // Cover nine interleaving widths, charging their acquisition trials.
     // One extra 5.12 s round over the old three-layout plan is sufficient.
     require(plan.fits && p.coded_mfsk && search.spread_bins == 2 && p.fsk_rate_hz() == 6.25 &&
-            p.copies == 13 && p.mfsk_interleave_depth() == 7 && plan.word_seconds <= 66.561 &&
+            p.copies == 13 && p.mfsk_interleave_depth() == 9 && plan.word_seconds <= 66.561 &&
             plan.margin_db >= link.reserve_db && plan.estimated_receiver_work <= 1.,
             "50 MHz Auto lost the five-bin MFSK plan");
     search.acquisition_window_samples = unsigned(.48 * p.iq_rate());
@@ -8870,6 +8870,10 @@ void matrix_satellite_carrier_tracking() {
     const auto key = datapump::Crypto::amateur();
     unsigned rescued = 0;
     for (const unsigned seed : {1u, 2u, 3u, 4u}) for (const int cn0 : {15, 18, 19, 20, 21, 24, 27}) {
+        // A three-word group is terminal under the wider search, but
+        // could be followed by four more words with a six-lane ceiling.
+        // Check both physical stopping points on paired noise samples.
+        profile.mfsk_blind_limit = seed <= 2 ? Profile::mfsk_max_depth : 6u;
         Receiver tracked(profile, key, aided), baseline(profile, key, ordinary);
         std::mt19937_64 random(seed);
         std::normal_distribution<double> noise;
@@ -8933,9 +8937,10 @@ void matrix_satellite_carrier_tracking() {
                 require(y.decision == Decision::data || y.decision == Decision::uncertain,
                         "Broad search treated an erased lane as quiet");
             } else {
+                const auto through = seed <= 2 ? (depth + 1) * block : iq.size();
                 require(x.decision == Decision::complete && y.decision == Decision::complete &&
-                        !x.satellite_tracking_bins && x.scored_through == iq.size() && y.scored_through == iq.size(),
-                        "Satellite retry admitted noise or closed without checking all widths");
+                        !x.satellite_tracking_bins && x.scored_through == through && y.scored_through == through,
+                        "Satellite retry admitted noise or ignored the physical continuation bound");
             }
         }
     }

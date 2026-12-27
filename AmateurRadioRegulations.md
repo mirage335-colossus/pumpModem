@@ -182,9 +182,26 @@ Every several or so minutes, and at the end, transmitting a callsign may be a re
 
 However, hours or weeks may be needed per few characters of weak-signal transmission.
 
-Best practice compromise may be to send a distinctive high-power callsign announcement alongside a weak-signal experimental transmission, so nearby public observers will not be confused.
+Aux only and Helper Carrier are hoped to support regular, rapid, high power, callsign transmission, which may be helpful.
 
-Aux only and Helper Carrier are hoped to support such regular, rapid, high power, callsign transmission.
+A reasonable compromise in the spirit and possibly the letter of the regulations, depending on which regulatory authority and possibly depending on transmission format, etc, may be one of the following:
+
+a) Send two transmissions simultaneously, one the intended message, the other a callsign. This defiitely fulfills sending a callsign at the required rate (once every so many minutes), and definitely fulfills sending to all receivers with equal received signal strength. **Best overall transmission duration and power efficiency. Suffers poor spectral efficiency, debatable bandwidth use, and/or much greater interference, etc.**
+
+b) Send callsign after a reasonably minimally short desired message. Regulatory language does not explicitly prescribe abandoning transmission of any message at all (much less the transmission time of a single bit) to immediately send a callsign, and moreover, this is much closer to a best effort to afford all with equal received signal strength an opportunity to read the callsign - which the regulatory language does explicitly ask for. **Best message transmission duration and best overall power efficiency.**
+
+c) Send a distinctive high-power callsign announcement alongside a weak-signal experimental transmission, so nearby public observers will not be confused. Common practice already may give lower priority to casual callsign readability, but this is at best less than ideal. **Arguably useful to transmit as amateur radio while also sending an in some way separate low power non-amateur transmission.**
+
+d) Use some other transmission, such as Sub-9kHz, instead of Amateur Radio. **May still be helpful to send a distinctive high-power callsign announcement as amateur radio transmission.**
+
+Although option (a) seems most adherent to the letter of the regulations, in practice this to the spirit of the regulations, including harm to experimental purposes, and is the least recommended approach. Specialized equipment or prohibitive computing may be necessitated, as for many situations, especially at UHF and microwave frequency, ~2.2kHz bandwidth is already insufficient (eg. GPS DO frequency mismatch). Requiring more than nominal SSB bandwidth would also be significantly pointlessly less transparent. Earth Moon Earth and Troposcatter are significant weak-signal use cases for which this could be bad.
+
+Although option (b) would seem most adherent to the spirit of the regulations, for many use cases, such as higher frequency HF at which 2.2kHz bandwidth is already narrowed by oscillator mismatch, or Sub-9kHz, with both cases necessitating extreme transmit times, the resulting extended transit time needed could be outright impossible due to oscillator drift before much more than a single bit message could be sent.
+
+Although option (c) would seem most transparent to identifying sources of contention or interference, particularly to nearby radio operators who would notice a weak-signal transmission, this adds, albeit narrowband, relatively high-power potential interference to what previously was not.
+
+
+To the extent I take a position on this: radio operators should at least use available time and knowledge to attempt a reasonable best effort to meet transparency desired by regulators, so pragmatic questions can be considered properly.
 
 
 

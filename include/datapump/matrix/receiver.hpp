@@ -174,7 +174,8 @@ struct Search {
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.
-    float energy_cutoff_for(const Profile&, bool acquiring) const;
+    // At a tracked boundary the default includes continuation probes.
+    float energy_cutoff_for(const Profile&, bool acquiring, bool layout_known = false) const;
     // Charge the whole public family once, before layout and clock trials.
     void reserve_satellite_calendars();
 };
@@ -524,6 +525,9 @@ public:
     void discontinuity();
     // Advance across one physical gap of this many unavailable IQ samples.
     // UTC reception must date the next observed sample before consuming it.
+    // For an agreed MFSK span, an initial gap leaving at least one
+    // nominal stripe retains the earlier opening search with erased projections.
+    // Pass only known elapsed time, never an inferred end or a quiet tail.
     std::optional<Receipt> skip_input(std::size_t samples);
     Processing processing() const;
 

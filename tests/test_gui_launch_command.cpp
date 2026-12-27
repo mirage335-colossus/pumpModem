@@ -62,6 +62,21 @@ void matrix_link_commands() {
     check(no_call.helper_power_w==.1&&no_call.helper_callsign==""&&no_call.aux_only=="Off"&&
           parse_matrix_link(format_matrix_link(no_call))==no_call,
           "Matrix Helper empty callsign or power was lost");
+    const auto exact_span=parse_matrix_link("--waveform auto --mfsk-message-words 384");
+    check(exact_span.mfsk_message_words==384&&
+          parse_matrix_link(format_matrix_link(exact_span))==exact_span&&
+          format_matrix_link(exact_span).find("--mfsk-message-words 384")!=std::string::npos,
+          "Exact MFSK DATA span did not round trip through the link command");
+    const auto automatic_span=parse_matrix_link("--mfsk-message-words auto");
+    check(automatic_span.mfsk_message_words==0&&
+          parse_matrix_link(format_matrix_link(automatic_span))==automatic_span,
+          "Auto MFSK DATA span did not round trip through the link command");
+    check(parse_matrix_link("--mfsk-message-words 1024").mfsk_message_words==
+          datapump::matrix::Profile::mfsk_max_message_words,
+          "Maximum supported MFSK DATA span was rejected");
+    for(const auto bad:{"--mfsk-message-words 1","--mfsk-message-words 1025",
+            "--mfsk-message-words -2","--mfsk-message-words 2 --mfsk-message-words 3"})
+        rejects([&]{(void)parse_matrix_link(bad);},"Invalid exact MFSK DATA span accepted");
     for(const auto bad:{"--helper-power -1","--helper-ratio-limit 30","--helper-interval never",
                          "--aux-only 1W","--helper-callsign '12345678901234567'",
                          "--helper-callsign 'line\nbreak'","--helper-power 0 --helper-power 1",

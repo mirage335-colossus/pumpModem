@@ -264,7 +264,8 @@ bool link_declaration(Field field) {
         (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error)||
         (field>=Field::matrix_link_loss&&field<=Field::matrix_link_carrier_slew)||
         field==Field::matrix_link_tuned_rf_error||field==Field::matrix_link_if_frequency||
-        field==Field::matrix_link_if_oscillator||field==Field::matrix_link_capture||field==Field::matrix_link_doppler;
+        field==Field::matrix_link_if_oscillator||field==Field::matrix_link_capture||field==Field::matrix_link_doppler||
+        field==Field::matrix_mfsk_message_words;
 }
 bool conditional_carrier_motion(const datapump::matrix::LinkPlan& plan) {
     return plan.search.long_carrier_wander_hz>0.f&&!plan.search.carrier_slew_hz_per_second;
@@ -286,7 +287,7 @@ bool satellite_link_field(Field f) {
     case Field::matrix_link_preset:case Field::matrix_link_command:
     case Field::matrix_link_environment:case Field::matrix_link_rf_environment:
     case Field::matrix_link_carrier_slew:case Field::matrix_link_tuned_rf_error:
-    case Field::matrix_profile:return true;
+    case Field::matrix_profile:case Field::matrix_mfsk_message_words:return true;
     default:return false;
     }
 }
@@ -482,6 +483,7 @@ struct Controller::Impl {
         transmit_waterfall.set_view(WaterfallView::fft_power);
         choice(fields[index(Field::matrix_quiet_slots)],std::to_string(datapump::matrix::default_quiet_slots),
                {{"1","1"},{"2","2"}});
+        fields[index(Field::matrix_mfsk_message_words)].text="Auto";
         auto& lead_in=fields[index(Field::matrix_preamble_repeats)];
         choice(lead_in,"auto",{{"auto","Auto"},{"0","Off"}});
         lead_in.display_text="Auto · Off";
@@ -1643,6 +1645,18 @@ struct Controller::Impl {
         return result;
     }
 
+    unsigned mfsk_message_words() const {
+        const auto& value=fields[index(Field::matrix_mfsk_message_words)].text;
+        if(value.empty()||value=="Auto"||value=="auto"||value=="0")return 0;
+        unsigned words=0;
+        const auto parsed=std::from_chars(value.data(),value.data()+value.size(),words);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||words<2||
+           words>datapump::matrix::Profile::mfsk_max_message_words)
+            throw std::invalid_argument("MFSK span must be Auto or an integer from 2 to "+
+                std::to_string(datapump::matrix::Profile::mfsk_max_message_words));
+        return words;
+    }
+
     datapump::matrix::Profile configured_profile() const {
         auto result=configured_waveform();
         result.address_mode=datapump::matrix::AddressMode::utc;
@@ -1749,6 +1763,7 @@ struct Controller::Impl {
             return number(field,label);
         };
         const auto if_frequency=optional_number(Field::matrix_link_if_frequency,"Off","Radio IF");
+        const auto mfsk_words=mfsk_message_words();
         const auto& capture=fields[index(Field::matrix_link_capture)].selected;
         launch_command::MatrixLinkPatch settings{.transmit_power=launch_command::MatrixPower{number(Field::matrix_radio_fsk,"TX power"),
                 fields[index(Field::matrix_radio_fsk_unit)].selected},
@@ -1759,7 +1774,9 @@ struct Controller::Impl {
             .baseband_oscillator=fields[index(Field::matrix_link_baseband)].selected,
             .shift_oscillator=fields[index(Field::matrix_link_shift_oscillator)].selected,
             .spread=fields[index(Field::matrix_link_spread)].selected,
-            .waveform=fields[index(Field::matrix_profile)].selected,.carrier_motion=motion,
+            .waveform=fields[index(Field::matrix_profile)].selected,
+            .mfsk_message_words=mfsk_words?std::optional{mfsk_words}:std::nullopt,
+            .carrier_motion=motion,
             .carrier=launch_command::parse_matrix_carrier(fields[index(Field::matrix_link_carrier)].text),
             .receive_tuned_rf_error_hz=optional_number(Field::matrix_link_tuned_rf_error,"Auto","Tuned RX error"),
             .if_frequency_hz=if_frequency,
@@ -1841,6 +1858,7 @@ struct Controller::Impl {
             .noise_dbm_hz=*settings.noise_dbm_hz,.reserve_db=*settings.reserve_db,.shift_hz=effective_rf_shift(settings),
             .baseband_oscillator=*settings.baseband_oscillator,.shift_oscillator=*settings.shift_oscillator,
             .spread=*settings.spread};
+        inputs.mfsk_message_words=settings.mfsk_message_words.value_or(0);
         inputs.nominal_rf_shift_hz=settings.shift_hz;
         inputs.fec_channel=datapump::matrix::FecChannel::parse(settings.fec_channel.value_or("0"));
         inputs.fhss=hop_settings(settings.fhss.value_or("off"),settings.fhss_dwell.value_or("auto"),
@@ -1977,20 +1995,34 @@ struct Controller::Impl {
     }
     datapump::matrix::LinkPlan plan_from_inputs(const datapump::matrix::LinkInputs& inputs,
                     const launch_command::MatrixLinkPatch& settings,datapump::matrix::Profile profile) const {
+        if(inputs.mfsk_message_words) {
+            if(satellite_attempt&&inputs.carrier_hz==satellite_attempt->carrier)
+                throw std::invalid_argument("Manual MFSK spans are not available for Satellite scheduling");
+            if(settings.waveform&&*settings.waveform!="auto")
+                throw std::invalid_argument("Manual MFSK spans require the Auto waveform choice");
+        }
         if(satellite_attempt&&inputs.carrier_hz==satellite_attempt->carrier) {
+            const unsigned minimum_depth=satellite_attempt->automatic_pass_rx||
+                (satellite_attempt->converter&&(!settings.waveform||*settings.waveform=="auto"))?
+                    satellite_page_depth:inputs.mfsk_min_depth;
             // Start with the same UTC geometry as the satellite planner.
             // Console pool, hold and hopping settings can exclude MFSK.
             datapump::matrix::Profile base;
             base.address_mode=datapump::matrix::AddressMode::utc;
             base.epoch=profile.epoch;
             base.fec_channel=inputs.fec_channel.value_or(profile.fec_channel);
-            if(!satellite_attempt->shared_cn0&&inputs.interruption.minimum_word_seconds==0.)
-                return datapump::matrix::plan_link(inputs,base);
+            if(!satellite_attempt->shared_cn0&&inputs.interruption.minimum_word_seconds==0.) {
+                auto automatic=inputs;
+                automatic.mfsk_min_depth=minimum_depth;
+                return minimum_depth>inputs.mfsk_min_depth?
+                    satellite_profile_plan(automatic,base):datapump::matrix::plan_link(automatic,base);
+            }
             // A shared C/N₀ or an agreed word duration defines a public
             // waveform independent of the receiver's own path estimate.
             auto plan=satellite_attempt->shared_cn0?
-                shared_satellite_plan(*inputs.carrier_hz,*satellite_attempt->shared_cn0,inputs.reserve_db,inputs.interruption):
-                pass_word_plan(*inputs.carrier_hz,inputs.interruption);
+                shared_satellite_plan(*inputs.carrier_hz,*satellite_attempt->shared_cn0,inputs.reserve_db,
+                                      inputs.interruption,minimum_depth):
+                pass_word_plan(*inputs.carrier_hz,inputs.interruption,minimum_depth);
             plan.profile.epoch=base.epoch;
             plan.profile.fec_channel=base.fec_channel;
             return plan;
@@ -2176,7 +2208,7 @@ struct Controller::Impl {
                     display<<plan.profile.tone_count()<<" symbols · "
                         <<launch_command::format_number(symbol_ms)<<" ms each · ";
                     if(const auto depth=plan.profile.mfsk_interleave_depth();depth>1)
-                        display<<"up to "<<depth<<"-word interleaving · ";
+                        display<<(plan.profile.mfsk_message_words?"Agreed ":"up to ")<<depth<<"-word interleaving · ";
                     if(plan.search.mfsk_coherent_symbol)
                         display<<launch_command::format_number(symbol_ms)<<" ms full-symbol coherent integration · ";
                     else if(plan.profile.mfsk_looks==1)
@@ -2593,16 +2625,22 @@ struct Controller::Impl {
             try {
                 const auto geometry=profile();
                 const auto word_seconds=geometry.mean_word_seconds();
-                const auto signal=word_seconds*(draft_count+lead_in_slots);
+                const auto data_words=draft_count;
+                const auto signal=word_seconds*(data_words+lead_in_slots);
                 const bool helper=!on_satellite&&fields[index(Field::matrix_helper_live_tx)].selected=="on";
                 const auto lead=helper?std::stod(fields[index(Field::matrix_helper_lead)].text):0.;
                 const auto tail=helper?std::stod(fields[index(Field::matrix_helper_tail)].text):0.;
                 if(std::isfinite(lead)&&std::isfinite(tail)&&lead>=0&&tail>=0) {
                     label<<"TX ~";
                     write_airtime(label,signal+lead+tail);
+                    if(geometry.mfsk_message_words) {
+                        label<<" · "<<geometry.mfsk_message_words<<"-word span";
+                        if(draft_count<geometry.mfsk_message_words)
+                            label<<" (short draft · use Auto or a smaller span)";
+                    }
                     label<<" · quiet ";
                     write_airtime(label,word_seconds*quiet_slots);
-                    const auto listen=geometry.receive_tail_slots(draft_count,quiet_slots);
+                    const auto listen=geometry.receive_tail_slots(data_words,quiet_slots);
                     if(listen>quiet_slots) {
                         label<<" · RX check ";
                         write_airtime(label,word_seconds*listen);
@@ -4087,6 +4125,7 @@ void Controller::load_link_draft(const launch_command::MatrixLinkPatch& patch) {
         // A complete link command starts with the default receive chain.
         // Partial edits below preserve the other settings.
         settings.carrier.reset();
+        settings.mfsk_message_words.reset();
         settings.carrier_motion.reset();
         settings.doppler.reset();
         settings.clock_sync.reset();
@@ -4117,6 +4156,7 @@ void Controller::load_link_draft(const launch_command::MatrixLinkPatch& patch) {
     merge(&Patch::shift_oscillator);
     merge(&Patch::spread);
     merge(&Patch::waveform);
+    merge(&Patch::mfsk_message_words);
     merge(&Patch::carrier_motion);
     merge(&Patch::carrier);
     merge(&Patch::doppler);
@@ -4220,6 +4260,8 @@ void Controller::load_link_draft(const launch_command::MatrixLinkPatch& patch) {
     impl_->fields[index(Field::matrix_link_shift_oscillator)].selected=*settings.shift_oscillator;
     impl_->fields[index(Field::matrix_link_spread)].selected=*settings.spread;
     impl_->fields[index(Field::matrix_profile)].selected=settings.waveform.value_or("auto");
+    impl_->fields[index(Field::matrix_mfsk_message_words)].text=settings.mfsk_message_words.value_or(0)?
+        std::to_string(*settings.mfsk_message_words):"Auto";
     impl_->link_command_edited=false;
     // An explicit validated FHSS choice (including a successful Apply list)
     // resolves a previously rejected list selection when the plan is applied.
@@ -4621,6 +4663,7 @@ void Controller::update_satellite(bool visible) {
         next.carrier=launch_command::MatrixCarrier{*desired};
         next.spread="hf-best";next.shift_oscillator=ic7100.shift;
         next.waveform="auto";next.carrier_motion=launch_command::MatrixCarrierMotion{};
+        next.mfsk_message_words=0;
         next.doppler.reset();next.fhss.reset();next.fhss_list.reset();next.fhss_dwell.reset();
         next.fhss_lower.reset();next.fhss_upper.reset();
         next.receive_tuned_rf_error_hz.reset();next.if_frequency_hz.reset();next.if_oscillator.reset();
@@ -5392,6 +5435,7 @@ void Controller::edit(Field field,std::string value) {
     }
     impl_->refresh_link_draft(field,true);
     if(field==Field::matrix_shift)impl_->update_helper_fields();
+    if(field==Field::matrix_mfsk_message_words)impl_->refresh_operation_status();
     if(field==Field::matrix_shift||field==Field::matrix_epoch)restart_live();
 }
 void Controller::preset_transmit_power(std::string value) {
@@ -6455,6 +6499,21 @@ void Controller::activate_impl(Command command,bool scheduled) {
             words=impl_->compose_transmission(inter_message_quiet_slots);
         }
     } catch(const std::exception& error) {report_error(error.what());return;}
+    if(profile.mfsk_message_words) {
+        if(!profile.coded_mfsk||profile.fhss.enabled()) {
+            report_error("Agreed MFSK spans require fixed-frequency coded MFSK");return;
+        }
+        if(noise) {report_error("Agreed MFSK spans cannot be used for noise transmission");return;}
+        if(!pass&&impl_->preamble_repeats()) {
+            report_error("Agreed MFSK spans require Lead-in repeats Off");return;
+        }
+        const auto data_words=static_cast<unsigned>(words.size()-
+            std::ranges::count(words,datapump::matrix::quiet_transmit_slot));
+        if((transmit||source=="simulation")&&data_words<profile.mfsk_message_words) {
+            report_error("Draft has "+std::to_string(data_words)+" DATA words. Fill the first "+
+                std::to_string(profile.mfsk_message_words)+"-word span or agree on Auto or a shorter span.");return;
+        }
+    }
     std::vector<Impl::ExpectedSimulationWord> expected_words;
     std::vector<std::uint64_t> expected_closures;
     if(source=="simulation"&&command==Command::matrix_start) {

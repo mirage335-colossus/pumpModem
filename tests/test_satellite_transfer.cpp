@@ -1396,6 +1396,12 @@ void geo_transfer() {
     const auto simulated=plan_transfer(orbit,op,london,amsterdam,settings,now,1,2);
     require(simulated&&simulated->link.plan.fits&&simulated->end_utc>simulated->start_utc,
             "verified QO-100 failed to schedule a complete train");
+    const auto& geo=simulated->link;
+    require(geo.inputs.mfsk_min_depth==5&&
+            ((geo.plan.profile.coded_mfsk&&geo.plan.profile.mfsk_interleave_depth()>=5)||
+             geo.plan.preferred_rate_note.find("5 words unavailable")!=std::string::npos||
+             geo.plan.preferred_rate_note.find("5-word satellite preference")!=std::string::npos),
+            "QO-100 lost its five-word preference or fallback explanation");
     const double watts=simulated->link.effective_watts;
     require(watts>0&&watts<=4&&std::abs(watts*2-std::round(watts*2))<1e-8,
             "QO-100 exciter power is outside IC-7100 steps or cap");

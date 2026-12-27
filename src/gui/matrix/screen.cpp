@@ -163,7 +163,7 @@ bool satellite_field(Field field) {
            field==Field::satellite_pass_use||field==Field::satellite_tx_plan||field==Field::satellite_queued_message;
 }
 bool owns(Field field) {
-    return satellite_field(field)||
+    return satellite_field(field)||field==Field::matrix_mfsk_message_words||
            (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
@@ -654,6 +654,9 @@ const std::vector<Control>& screen() {
                                "Replay the most recent simulation at the selected speed."),
         console_bottom_control(Kind::choice,Field::matrix_quiet_slots,Command::none,Slot::matrix_quiet_slots,"Quiet slots",
                                "Choose one or two scored quiet slots before a message is finalized. The first quiet slot is shown as a preview."),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_mfsk_message_words,Command::none,Page::console,3,
+                    "MFSK span (words)","Auto accepts any length. For a faster blind search, agree on a span of 2–1024 ten-bit words. Fill the first span. Longer messages repeat it and pack the remainder. Requires fixed RF, Auto waveform and no lead-in repeats. Listening for continuation can take another span.");
+            c.slot=Slot::matrix_mfsk_message_words;c.byte_limit=4;return c;}(),
         console_bottom_control(Kind::label,Field::matrix_console_status,Command::none,Slot::matrix_status,""),
         console_bottom_control(Kind::choice,Field::matrix_volume,Command::none,Slot::matrix_volume,"TX Volume",
             "Output gain for the next Live transmission. 100% preserves the existing Matrix audio level. Above 100% can clip. Independent of declared link power and Simulation."),

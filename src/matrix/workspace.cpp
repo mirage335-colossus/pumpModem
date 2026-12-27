@@ -126,7 +126,7 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
     if (profile.coded_mfsk) {
         // Rebase one bank while retaining every other acquisition layout.
         const auto code = add(sizeof(detail::MfskCode), multiply(tones, sizeof(detail::MfskCode::Placement)));
-        const auto banks = profile.mfsk_interleave_depth() + 1u;
+        const auto banks = profile.mfsk_layout_count() + 1u;
         auto bytes = add(receiver_base_bytes, multiply(banks * addresses, code));
         bytes = add(bytes, detail::MfskBank::workspace(profile, search));
         bytes = add(bytes, multiply(detail::MfskBank::input_capacity(profile, search), sizeof(Sample)));

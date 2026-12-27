@@ -18,6 +18,61 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
+PROMINENT
+Fixed Interleave Span and Backlog Processing Scheduling for Matrix Modem FSK
+================================================================================
+
+These prompts have already been used. It is restated here because this is believed to represent the single defining feature of particularly sensitive signal-processing, with this answer defining the bare minimum flexibility to achieve the desired general purpose result for much more than just modems, and thus necessary to preserve for future development to not fail.
+
+-
+
+Throughout the development, please thoroughly research and contemplate, consulting more academic literature as appropriate, including recent academic literature which may add more nuanced or contradictory information - especially please regularly make good use of the findings already presented at _ref/ .
+
+Much research has recently been gathered particularly regarding possible structural changes to interleaving, at _ref/interleaving-MatrixModem/ .
+
+Please regularly continue, cross-check, and reconcile, implementation findings, more research, etc.
+
+
+Preferably, as fundamental mathematical necessity increases statistical evidence required, as computation correspondingly gets closer to real-time computational ceiling of the processor, such use cases remain supported with minimal capabilities gaps. Especially as needed evidence approaches the usable sensitivity or deteriorated conditions floor, tradeoffs, etc, including computational ceiling, etc, should, as graciously close as practical, approach the smooth trends predicted by corresponding theoretical limits, to the point of the most challenging situation remaining as feasible as practical, rather than abruptly falling into early pitfalls.\
+
+Please contemplate side chat `01a2a5cb-5aa7-77a1-ae78-026897fbbca2` and side chat `01a2b414-e4ab-7c43-a1cc-84928a319509` .
+
+In particular, I am very concerned that the interleaving structure chosen is not adequate to maximize tolerance for interruption and maximize computational ceiling.
+
+Message wide recovery is desired.
+
+Nevertheless, it is important transmitted Matrix Modem FSK remain pure ciphertext - that should not change.
+
+There is no situation in which less than complete interruption tolerance across a transmitted message is acceptable rather than at best a terrible necessary extremely unfortunate compromise.
+
+
+Please implement comprehensive improvements, test very thoroughly, etc.
+
+-
+
+Improving the blind message search time is best.
+
+Both operators inputting an interleave span, instead of leaving the interleave span up to automatic configuration, may be reasonable. However, it should be possible to send messages longer than one interleave span, without further configuration - and satellite pages can exploit that quiet time signiifying end of message can happen after the satellite has passed.
+
+The default for non-satellite messages may be variable duration, with satellite messages using an interleave span of at least 50bits to accommodate worst-case callsign length plus a few extra bits.
+
+Non-satellite Matrix Modem FSK especially should avoid accumulating backlog. The satellite case affords the possibility of usually clearing backlog between satellite passes. Sub-9kHz, weak HF, and other use cases needing days to weeks or longer, can have much lower SNR which is beaten by continious reception over durations much longer than a satellite pass, it can be more difficult to receive after interruption, and reducing transmission to an on/off schedule for receiver backlog processing could make all this much, much worse.
+
+Bidirectional communication, or additional on-air fields, etc, are especially undesirable. Bidirectional communication is prohibited for Data Pump.
+
+-
+
+The most concerning case is 50bit messages. It is often necessary to transmit at least several bits of information, plus a compressed callsign.
+
+Most of all, there should be no situation in which it is not possible to recover a 50bit message from any part being nearly equally obscured, as close as practical to the margins in decibels requested.
+
+
+
+
+
+
+
+
 Matrix Modem FSK Interleaving Tolerance
 ==================================================
 

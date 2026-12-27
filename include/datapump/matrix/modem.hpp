@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <complex>
 #include <cstddef>
@@ -285,7 +286,7 @@ struct Profile {
     // allowance fit within the ordinary ±1650 Hz IQ capture.
     static constexpr unsigned mfsk_max_side_bins = 19;
     static_assert(mfsk_max_side_bins * mfsk_bin_hz + 1050. <= wide_offset_iq_edge_hz);
-    static constexpr unsigned mfsk_clock_trials = 11;
+    static constexpr unsigned mfsk_clock_trials = 129;
     static constexpr unsigned mfsk_single_clock_trials = 9;
     // One keyed placement spans whole FFT looks. The 62.5/125 Hz
     // lattices use 16 ms, the 31.25 Hz lattice 32 ms. Ten 16 ms looks
@@ -300,29 +301,32 @@ struct Profile {
         return mfsk_looks == 1 ? mfsk_base_look_samples() / 4 :
                mfsk_looks <= 10 ? mfsk_base_look_samples() / 2 : mfsk_base_look_samples();
     }
-    // Keep the dense blind search within seven 20.48 s words at a
-    // 4 ms hop. Long placements have fewer starts per second. Allow up
-    // to four 256 s words at an 8 ms hop, still bounding total visits
-    // by the short geometry. Never choose wire order from local resources.
-    // RF hopping already distributes visits over the scheduled dwells.
-    static constexpr unsigned mfsk_max_depth = 7;
+    // A shared, repeatable opening span. A nonzero value replaces
+    // blind width discovery. It never comes from a received field.
+    unsigned mfsk_message_words = 0;
+    static constexpr unsigned mfsk_max_depth = 32;
+    static constexpr unsigned mfsk_max_message_words = 1024;
+    // The declared link planner can narrow the public search to meet
+    // its work, margin and memory budgets. Never infer this from live load.
+    unsigned mfsk_blind_limit = mfsk_max_depth;
     static constexpr std::size_t mfsk_group_rows = 35'840;
     constexpr unsigned mfsk_interleave_depth() const {
         if (!coded_mfsk || fhss.enabled() || !copies || !max_word_samples()) return 1;
+        if (mfsk_message_words) return mfsk_message_words;
         const auto hop = mfsk_projection_step();
         const auto budget = mfsk_looks < 10 ? mfsk_group_rows * hop :
             std::min<std::size_t>(128'000 * hop, 1024 * iq_rate());
-        // Fast short words dominate the number of blind starts per
-        // second. Keep at least four lanes available even for one copy,
-        // and spend the extra layouts on longer trains.
-        // At 6.25 Bd the denser clock history of ≥25 rounds would
-        // otherwise exceed the UHF replay budget. Four lanes at
-        // 50 copies retain 1024 s of time diversity.
-        const auto lanes = mfsk_looks <= 2 ? std::clamp(copies, 4u, mfsk_max_depth) :
-            mfsk_looks == 10 && copies >= 25 ? 4u : mfsk_max_depth;
-        const auto by_visits = ((mfsk_looks < 10 ? 280u : 200u) * symbols) / tone_count();
+        // Reuse the projected history on short, lightly repeated words.
+        // Bound the sum of cold layout scores, rather than capping every
+        // message at seven words regardless of the cost of one word.
+        const auto by_visits = (mfsk_looks < 10 ? 280u : 200u) / copies;
+        const auto by_work = mfsk_looks == 10 && copies >= 25 ? 4u :
+            std::clamp(128u / copies, 7u, mfsk_max_depth);
         return unsigned(std::max<std::size_t>(1, std::min<std::size_t>(
-            {lanes, by_visits, budget / max_word_samples()})));
+            {mfsk_blind_limit, by_work, by_visits, budget / max_word_samples()})));
+    }
+    constexpr unsigned mfsk_layout_count() const {
+        return mfsk_message_words ? 1 : mfsk_interleave_depth();
     }
     // Local transmit geometry only. Split an incomplete last group and
     // its predecessor evenly, so 8 words at depth 7 become 4+4, not 7+1.
@@ -331,6 +335,20 @@ struct Profile {
         const auto d = mfsk_interleave_depth();
         if (word >= data_words || d == 1) return {word, 1};
         if (data_words <= d) return {0, unsigned(data_words)};
+        if (mfsk_message_words) {
+            // Repeat complete spans. Split a short remainder only if it
+            // exceeds the compact tracked menu. Avoid a final singleton
+            // when there is another legal split of that remainder.
+            const auto end = data_words - data_words % d;
+            if (word < end) return {word - word % d, d};
+            for (auto first = end; first < data_words;) {
+                const auto left = unsigned(data_words - first);
+                auto width = left;
+                while (!mfsk_tail_width(width) || (left > 2 && left - width == 1)) --width;
+                if (word < first + width) return {first, width};
+                first += width;
+            }
+        }
         const auto tail = unsigned(data_words % d);
         const auto start = data_words - tail - d;
         if (!tail || word < start) return {word - word % d, d};
@@ -340,10 +358,21 @@ struct Profile {
     }
     // A later word's UTC address can be in the first lane's blind menu.
     // With identical visit orders a one-tone shift aligns most of that
-    // word to lane zero. Give every (width,lane) a distinct permutation.
+    // word to lane zero. Vary both visit order and physical displacement.
     static constexpr unsigned mfsk_visit(unsigned depth, unsigned visit, unsigned lane = 0) {
-        static_assert(symbols == 32 && mfsk_max_depth == 7);
-        if (!lane && depth == mfsk_max_depth) return symbols - 1 - visit;
+        static_assert(symbols == 32);
+        if (depth > 7) {
+            // Index every lane independently, including lanes 512 apart.
+            // Two fixed permutations keep a change of lane from becoming
+            // a constant shift of the entire sequence of visits.
+            constexpr unsigned char a[symbols] = {7,2,18,11,3,26,31,8,13,24,27,25,9,12,20,29,
+                21,4,10,15,6,5,17,19,30,0,16,14,28,1,22,23};
+            constexpr unsigned char b[symbols] = {15,27,8,17,13,26,28,4,7,10,22,6,16,31,21,19,
+                2,29,3,0,23,9,18,12,24,20,25,30,11,14,1,5};
+            const auto id = (depth * 137u + lane * 73u) & 1023u;
+            return b[(a[(visit + id) & 31u] + (id >> 5)) & 31u];
+        }
+        if (!lane && depth == 7) return symbols - 1 - visit;
         // Lane zero uses strides 1..6. The other lanes use 7..27 in
         // triangular order. Each is invertible modulo the prime 31.
         const auto stride = lane ? 6 + (depth - 1) * (depth - 2) / 2 + lane : depth;
@@ -363,7 +392,13 @@ struct Profile {
         if (depth == 1) return tone;
         const auto visit = unsigned(tone % symbols);
         const auto stripe = tone - visit + mfsk_visit(depth, visit, unsigned(lane));
-        return stripe * depth + (lane + mfsk_rotation(std::uint32_t(stripe), depth)) % depth;
+        const auto rotation = mfsk_rotation(std::uint32_t(stripe), depth);
+        if (depth <= 7) return stripe * depth + (lane + rotation) % depth;
+        // A rotation alone keeps neighbors adjacent on every stripe. A
+        // changing invertible stride also breaks that fixed displacement.
+        auto stride = 1 + mfsk_rotation(std::uint32_t(stripe) ^ 0x9e3779b9u, depth - 1);
+        while (std::gcd(stride, depth) != 1) ++stride;
+        return stripe * depth + (stride * lane + rotation) % depth;
     }
     constexpr std::size_t mfsk_history_span() const {
         return max_word_samples() * mfsk_interleave_depth();
@@ -371,14 +406,28 @@ struct Profile {
     // A fully erased group may precede a second, surviving group.
     // Following k missed slots, only whole blocks and possibly the
     // shorter half of a balanced pair can precede another group.
+    // At most 16 small widths plus two per octave and the full span.
+    // This bounds all-lane recovery checks to linear work in the span.
+    constexpr bool mfsk_tail_width(unsigned d) const {
+        return !mfsk_message_words || d == mfsk_message_words || d <= 16 ||
+               std::has_single_bit(d) || (d % 3 == 0 && std::has_single_bit(d / 3));
+    }
+    constexpr bool mfsk_terminal_width(unsigned width) const {
+        // At span 18 or above, a remainder of 17 is packed as 15+2
+        // to avoid a singleton. Even that 15-lane group can continue.
+        if (mfsk_message_words) return width < (mfsk_message_words > 17 ? 15u : mfsk_message_words);
+        return width < (mfsk_interleave_depth() + 1) / 2;
+    }
     constexpr unsigned mfsk_following_depth(unsigned missed) const {
+        if (mfsk_message_words) return missed % mfsk_message_words ? 1 : mfsk_message_words;
         const auto d = mfsk_interleave_depth();
         const auto left = missed % d;
         if (!left) return d;
         return left >= (d + 1) / 2 && left >= 2 ? left + 1 : 1;
     }
     constexpr unsigned receive_quiet_span(unsigned quiet) const {
-        if (!quiet) return 0;
+        if (!quiet) return quiet;
+        if (mfsk_message_words) return quiet + (mfsk_message_words - quiet % mfsk_message_words) % mfsk_message_words;
         const auto last = quiet - 1;
         const auto d = mfsk_interleave_depth();
         // The latest full boundary and the final possible balanced
@@ -386,8 +435,10 @@ struct Profile {
         return std::max(last - last % d + d, last + mfsk_following_depth(last));
     }
     constexpr unsigned receive_tail_slots(std::size_t data_words, unsigned quiet) const {
-        return data_words && mfsk_group(data_words, data_words - 1).depth > 1 ?
-            receive_quiet_span(quiet) : quiet;
+        if (!data_words) return quiet;
+        const auto final = mfsk_group(data_words, data_words - 1);
+        return final.depth == 1 || mfsk_terminal_width(final.depth)
+            ? quiet : receive_quiet_span(quiet);
     }
     // Size the clock grid by slip across the actual aperture. The blind
     // start search absorbs a constant timing offset. With endpoints and
@@ -397,17 +448,33 @@ struct Profile {
         const auto radius = max_word_samples() * depth * ppm / ((1.e6 - ppm) * mfsk_projection_step());
         if (mfsk_interleave_depth() == 1) return radius <= .125 ? 1u : mfsk_single_clock_trials;
         if (radius <= .5) return 1;
-        for (unsigned n = 3; n < mfsk_clock_trials; n += 2)
+        const unsigned limit = mfsk_message_words ? mfsk_clock_trials : 11u;
+        for (unsigned n = 3; n < limit; n += 2)
             if (radius <= 1.5 * (n - 1)) return n;
-        return mfsk_clock_trials;
+        return limit;
+    }
+    constexpr bool mfsk_clock_grid_fits(double ppm) const {
+        return !mfsk_message_words || mfsk_history_span() * ppm <=
+            1.5 * (mfsk_clock_trials - 1) * (1.e6 - ppm) * mfsk_projection_step();
     }
     constexpr unsigned mfsk_slopes(double ppm, bool group = true) const {
         return mfsk_slopes_for(ppm, group ? mfsk_interleave_depth() : 1);
     }
     constexpr unsigned mfsk_search_count(double ppm) const {
+        if (mfsk_message_words) return mfsk_slopes_for(ppm, mfsk_message_words);
         unsigned count = 0;
         for (unsigned d = 1; d <= mfsk_interleave_depth(); ++d) count += mfsk_slopes_for(ppm, d);
         return count;
+    }
+
+    // The cold receiver searches just the agreed opening. At a tracked
+    // boundary a missing first lane can require checking every later
+    // lane of every permitted continuation before quiet can be scored.
+    constexpr unsigned mfsk_tail_trials(double ppm) const {
+        unsigned trials = 0;
+        for (unsigned d = 1; d <= mfsk_message_words; ++d)
+            if (mfsk_tail_width(d)) trials += d * mfsk_slopes_for(ppm, d);
+        return trials;
     }
 
     ChannelAddress channel_address() const;

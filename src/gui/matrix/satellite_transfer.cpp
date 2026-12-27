@@ -821,6 +821,17 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
         const auto options=pass_word_options(mode,*transfer.link.inputs.carrier_hz,budget);
         expected.minimum_word_seconds=transfer.link.inputs.interruption.minimum_word_seconds;
         if(std::ranges::find(options,expected.minimum_word_seconds)==options.end())return false;
+        // A matching airtime floor alone does not identify a layout.
+        // Re-check the public peer geometry before touching the radio.
+        const double carrier=*transfer.link.inputs.carrier_hz;
+        const auto peer=budget.shared_cn0_db_hz?
+            shared_satellite_plan(carrier,*budget.shared_cn0_db_hz,budget.margin_db,expected,satellite_page_depth):
+            pass_word_plan(carrier,expected,satellite_page_depth);
+        const auto& tx=transfer.link.plan.profile;
+        const auto& rx=peer.profile;
+        if(!peer.fits||!tx.coded_mfsk||tx.mfsk_message_words||tx.waveform!=rx.waveform||
+           tx.copies!=rx.copies||tx.mfsk_looks!=rx.mfsk_looks||
+           tx.mfsk_interleave_depth()!=rx.mfsk_interleave_depth())return false;
     } else if(transfer.pass_target_seconds)return false;
     if(transfer.link.inputs.interruption!=expected)return false;
     if(!live_illumination_covers(orbit,mode,utc,transfer.latest_end_utc,adjustment))return false;

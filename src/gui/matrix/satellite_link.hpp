@@ -86,12 +86,19 @@ satellite::SpacecraftState planning_health(const satellite::Orbit&,const satelli
                                           double utc,const SatelliteSettings&);
 // Select a common UTC profile independently of either station's power,
 // antenna or current geometry. This alone does not establish a usable link.
+// A short page should fit one stripe group. This is the capacity of
+// the search, never a requirement to transmit filler or a length.
+inline constexpr unsigned satellite_page_depth=5; // 50 DATA bits
 matrix::LinkPlan shared_satellite_plan(double nominal_uplink_hz,double cn0_db_hz,double reserve_db,
-                                      matrix::Interruption interruption);
+                                      matrix::Interruption interruption,unsigned minimum_depth=1);
+// Apply a public interleave preference with a priced shorter MFSK or
+// existing waveform fallback when that preference is not available.
+matrix::LinkPlan satellite_profile_plan(const matrix::LinkInputs&,const matrix::Profile&,
+                                        std::optional<matrix::Waveform> waveform={});
 // Public LEO calendars. The peer can reproduce any of them without knowing
 // the sender's location, power, message size or remaining visibility.
 inline constexpr std::array pass_word_floors{2,5,10,15,20,30,45,60,90,120,150,180,225,270,300,360,420,480,540,600,750,900};
-matrix::LinkPlan pass_word_plan(double carrier_hz,matrix::Interruption);
+matrix::LinkPlan pass_word_plan(double carrier_hz,matrix::Interruption,unsigned minimum_depth=1);
 double pass_data_target(const satellite::Mode&);
 // Extra allowance on both edges for a peer using week-old elements. Add
 // this to the local pass uncertainty, even with a fresh local correction.

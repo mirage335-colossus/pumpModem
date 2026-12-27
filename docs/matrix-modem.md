@@ -1952,26 +1952,112 @@ power, noise, delay and Doppler history of the link. [Nonstationary diffuse limi
 
 **Use builds that support the same coded-MFSK layout search at both ends.**
 Fixed-frequency coded MFSK stripes tones across adjacent words whenever its
-public geometry admits more than one lane. The receiver searches the
-single-word layout as well as legal striped widths. FHSS and other
+public geometry admits more than one lane. In Auto the receiver
+searches the single-word layout as well as legal striped widths. FHSS and other
 waveforms retain their own visit ordering. This is a wire-order change for
 new multiword coded-MFSK transmissions. Older receivers that only try the
 contiguous word layout cannot decode a new striped group. A current receiver
-can still consider width one for an older contiguous recording.
+in Auto can still consider width one for an older contiguous recording.
+A manual span requires matching settings even when both builds are current.
 
-The maximum group width is at most seven. It is limited by copy count,
-available tones, and a public placement-history budget. For 16 ms, one-look
-tones, the budget is 35,840 four-millisecond search rows, or seven 20.48 s
-words. All profiles below ten looks keep the 35,840-row cap. Ten or
-more looks allow 128,000 rows and up to 1,024 s per group. The hop depends
-on tone spacing and look count. One- and two-look words cap lanes from four
-through seven according to copy count. Ten-look words with at least 25
-copies have a four-lane cap. A group can use at most 280 rounds below
-ten looks or 200 rounds otherwise. A single long word always fits its own
-layout. These limits come from the public profile, independent of local
-receiver hardware and message contents.
+**Console → MFSK span (words)** defaults to **Auto**. For a variable-size
+message the transmitter spreads each logical word across the entire train
+whenever it fits in one group. For example a three-copy, one-look profile
+with 32 available lanes can spread an eight-word message over all eight
+word periods. A single uninterrupted half-message loss then removes the
+same number of whole stripes from every lane when the loss is aligned to
+stripe boundaries. A loss starting between stripes can touch two partial
+stripes as well. Even perfect spreading still loses half the signal energy
+(3.01 dB) when half the airtime disappears. Noise in the lost interval and
+uncertainty about the opening can cost more.
 
-The sender fills groups from the beginning. If the last group would be
+**Manual span.** To reduce the cost of continuously searching for an
+unknown start, both stations can agree on the same opening width, from
+2 to 1024 ten-bit DATA words. Enter it on Console or use
+`--mfsk-message-words N` in the link command. An older complete command
+without the option returns to Auto. Use Auto waveform, fixed RF and
+no lead-in repeats or noise. The first span must be full. For a shorter
+draft use Auto or agree on a smaller span. A receiver needs no local
+draft. Existing payload limits still apply, including the 64-byte public
+text limit. The setting does not carry over to Satellite.
+
+A message can exceed the span. An agreement of five words admits 5,
+6, 10 or 13 words as 5, 5+1, 5+5 or 5+5+3 respectively. Transmitters
+repeat the complete span and send a packed remainder with no interior
+gaps, filler or transmitted length. The tracked receiver tests short
+continuations only after acquisition. All widths through 16 are legal
+in a remainder, then two widths per octave (powers of two and three
+times a power of two). The full width is always legal. Larger remainders
+split at these widths, avoiding an unnecessary last singleton when
+possible. This bounds the sum of lanes to check at a possible end.
+While tracking, the receiver checks later lanes for surviving energy
+before treating a missed first lane as quiet. It cannot reconstruct a
+completely erased word from its neighbors.
+
+Boundary decisions charge the full menu of widths, clock slopes, RF
+windows and later-lane checks. A final singleton recheck retains that
+charge. It cannot admit previously rejected evidence at the cheaper
+locked threshold. Only the agreed full width is searched continuously
+for a new opening. For admission, the planner compares that continuous
+work with the tracked work per second of each possible prefix of the
+menu, allowing a second pass over the chosen lanes. The higher estimate
+counts. Slip and periodic outage checks include the smaller tail layouts.
+
+After a full span the receiver needs up to another span of observation
+to rule out a continuation before committing quiet. For example, a
+358-word agreement at 20.48 s per word needs about two hours of capture
+after the final full span. The transmitter adds no RF for this check.
+This delay and the need to fill the opening are costs of choosing a
+large manual span. A shorter agreement is useful for urgent pages.
+All modes require scored physical quiet. Transport end, an input gap
+and the known span cannot establish completion.
+
+For a recording with a **known missing beginning**, a native UTC receiver
+using an agreed span can call `skip_input` before the first sample and
+then date the first retained sample. The opening remains searchable up to
+the point at which less than one nominal stripe remains. Unobserved tone
+apertures contribute no score or variance. No samples are inserted and
+the missing part supplies no quiet. This requires knowing the elapsed
+gap relative to the intended capture start. Starting a radio on an
+unknown transmission does not provide that information. A later break
+in capture still discards the uncommitted acquisition state.
+
+A longer agreed group increases acquisition latency, clock drift and the
+size of the spectral history. Planning charges that history, the actual
+slope grid and the declared search aperture. The implementation rejects
+a span that exceeds the 32-bit sample placement range or needs more than
+129 clock hypotheses. A permitted count alone does not guarantee a link or
+enough local DSP workspace. At 100 ppm and a 4 ms projection hop, for
+example, 358 words of 20.48 s need 125 slopes. The receiver never reads
+a count from the signal or allocates history according to received content.
+
+**Automatic width.** Both ends compute the same layout from the agreed
+link settings. Auto first prices the compact width at each candidate
+cadence, then searches for the widest affordable group there. It rechecks
+clock trials, search threshold, signal reserve, slew, relay interruptions,
+relative receiver work and memory. With a pass bank it budgets expansion
+against one seventh of the work allowance. The fastest calendar near a
+known interruption floor can use two thirds where halving the word
+would leave less than twice the design gap. The bank still has to fit as
+a whole. A satellite link without a public duration keeps the compact
+calendar. This avoids changing the grouping with small differences in
+predicted path loss or selected transmit power. Keep both
+ends on the same profile including the displayed width. Live worker count,
+GPU availability, current load and private draft size never set this limit.
+
+The Auto search supports at most 32 widths. Below ten looks the maximum
+history is 35,840 projection rows, with at most 280 rounds. A second bound
+limits the width to 128 divided by copies, rounded down and clamped to
+7–32. Ten or more looks retain at most 128,000 rows, 1,024 s and
+200 rounds. Ten-look words with at least 25 copies cap at four.
+These are engineering limits on multiword groups. A long single word
+keeps its own history. Auto always considers width one
+and every intermediate width through the planned maximum. Above seven
+widths the singleton keeps its previous share of the acquisition budget.
+The planner prices the remaining layouts against the rest, so widening
+the search need not sacrifice a marginal one-word signal.
+
+In Auto the sender fills groups from the beginning. If the last group would be
 short, it splits the last two groups as evenly as possible. For a maximum
 of seven, a six-word message uses one group of six, eight uses 4+4, thirteen
 uses 6+7 and sixteen uses 7+4+5. A single DATA word has no neighboring word
@@ -1981,19 +2067,22 @@ necessarily leaves one singleton.
 Each word keeps its keyed UTC address and mask. Within each 32-visit round, a
 public permutation selects the stripe index. A deterministic mixer rotates
 lane order within the stripe. Each stripe carries one tone from each lane.
-Each combination of width and lane has its own visit order. This matters
+The order varies by width and lane. This matters
 because a blind UTC search may consider a later lane's address at the
 opening. With a shared order, sliding by just one tone could pass the
 later word as the first and lose the true opening. Lane zero at width
-seven reverses all visits. The other combinations use distinct strides
-from 1 through 27 modulo 31 and leave visit 31 last. A multiword group stripes its tone
-visits across lanes without changing its payload or adding symbols.
+seven reverses all visits. The remaining combinations through width seven
+use distinct strides from 1 through 27 modulo 31 and leave visit 31 last.
+Larger groups compose two fixed 32-entry permutations with two lane-dependent
+shifts. Within each stripe a changing stride coprime to the width and a
+rotation assign each lane exactly one physical slot. This avoids regularly
+spacing all neighboring lanes together during periodic fades.
 
 **The transmission remains ciphertext only.** There is no added length,
 lane identifier, header, padding, final symbol or automatic reply. The
 number of transmitted tones, RF duration and configured power stay the
-same for a given waveform and message. Only the sender uses the local
-message length to choose groups. The receiver searches the possible
+same for a given waveform and message. In Auto only the sender uses the
+local message length to choose groups. The receiver searches the possible
 widths using one spectral history. It uses physical visit times for clock
 and carrier correction, then releases results in logical address order.
 The waterfall uses those same physical placements for replay.
@@ -2010,9 +2099,12 @@ capture end and a timeout never supply quiet.
 With a maximum width of seven and 20.48 s words, ruling out continuation
 can require seven word periods (143.36 s) on Console or nine (184.32 s)
 on Matrix Satellite. Only one or two and five respectively count toward
-the configured quiet requirement. These bounds apply when the whole message uses seven-lane
-groups; shorter groups require less lookahead. This wait adds no RF airtime. A single
-word can finish after the ordinary quiet count. If an entire transmission
+the configured quiet requirement. A shorter final group can require the
+same lookahead if another group could legally follow it. This wait adds
+no RF airtime. A single
+word or an automatic opening group too short to be the first
+half of any balanced pair can finish after the ordinary quiet count.
+If an entire transmission
 or all evidence of its end is lost, interleaving cannot guarantee delivery.
 
 The [RS-44 field study](../_ref/satellite/Astra-6.3/measurements/rs44-matrix-20261224/README.md)

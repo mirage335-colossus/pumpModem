@@ -11,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -220,7 +221,7 @@ class MfskBankData {
         return s.satellite_carrier_tracking && !p.fhss.enabled() && !s.mfsk_coherent_symbol &&
                s.mfsk_windows() > 1 && p.mfsk_looks >= 20;
     }
-    std::uint64_t origin_{}, next_{};
+    std::uint64_t origin_{}, next_{}, first_complete_{};
     std::shared_ptr<const MfskHistoryStamp> generation_ = std::make_shared<MfskHistoryStamp>();
     std::vector<Sample> device_apertures_;
 
@@ -336,6 +337,12 @@ class MfskBankData {
                 out.mean[w] = row.mean;
                 out.variance[w] = row.variance;
             }
+        }
+        // A partial opening can warm the rolling sums but cannot supply
+        // even one score until the entire tone aperture is observed.
+        if (next_ < first_complete_) {
+            if (windows_ == 1) history_[next_ % rows_] = {};
+            else multi_[next_ % rows_] = {};
         }
         ++next_;
     }
@@ -470,6 +477,10 @@ public:
           complex_history_(coherent_ ? previous_.size() : 0), sums_(windows_ * phases_),
           satellite_floor_(use_floor(p, search) ? std::make_unique<SatelliteFloor>(positions_ / 2 * step_ + side_bins_, looks_) : nullptr) {}
 
+    void tracking_span(double seconds) {
+        if (frequency_) frequency_->set_span(seconds);
+    }
+
     void forget_frequency() {
         if (frequency_) frequency_->reset();
     }
@@ -487,11 +498,23 @@ public:
         background_ = {};
         if (satellite_floor_) satellite_floor_->reset();
         origin_ = first;
-        next_ = 0;
+        next_ = first_complete_ = 0;
         std::ranges::fill(previous_, Spectrum{});
         std::ranges::fill(sums_, std::array<double, capacity>{});
         std::ranges::fill(complex_history_, Coefficients{});
         phasors_ = {};
+    }
+
+    // Fresh bank only. The value-initialized rows are neutral elements
+    // for score, variance and log MGF, including on the device. Never
+    // process a synthetic IQ sample or count a missing row as quiet.
+    void omit_prefix(std::uint64_t samples) {
+        origin_ = 0;
+        next_ = (samples + hop_ - 1) / hop_;
+        first_complete_ = next_ + (looks_ - 1) * phases_;
+        if (first_complete_ >= rows_) throw Error("Missing prefix exceeds the MFSK history.");
+        if (windows_ == 1) std::fill_n(history_.begin(), next_, Row{});
+        else std::fill_n(multi_.begin(), next_, MultiRow{});
     }
 
     std::size_t pending_looks(std::uint64_t first, std::size_t samples) const {
@@ -623,7 +646,6 @@ private:
         // Keep the shared spectral ring packed at six floats per position.
         // Only the score scratch on this worker uses eight-wide vectors.
         static_assert(window_count == 6);
-        const auto mask = _mm256_setr_epi32(-1, -1, -1, -1, -1, -1, 0, 0);
         __m256 sums[symbols][capacity]{};
         WindowTrial trial{};
         for (const auto& tone : code.tones) {
@@ -636,10 +658,24 @@ private:
                 for (unsigned i = 0; i < sizeof(MultiRow); i += 64)
                     __builtin_prefetch(bytes.data() + i, 0, 3);
             }
-            const auto mean = _mm256_maskload_ps(row.mean.data(), mask);
+            // MultiRow stores each six-float lane directly beside the next
+            // lane (the final power lane is followed by mean, then variance).
+            // Read an eight-float span and use only its first six lanes. The
+            // two spare vector lanes never participate in winner selection.
+            // This replaces a masked load for every mean and tone position.
+            static_assert(sizeof(MultiRow) == (capacity + 2) * sizeof(Lane));
+            const auto load = [&](unsigned position, __m256& result) {
+                // Address the complete row representation. The copy never
+                // reads outside it, including at the final mean position.
+                const auto* bytes = reinterpret_cast<const std::byte*>(&row);
+                std::memcpy(&result, bytes + position * sizeof(Lane), sizeof(result));
+            };
+            __m256 mean;
+            load(capacity, mean);
             auto& sum = sums[tone.symbol];
             for (unsigned i = 0; i < positions_; ++i) {
-                const auto power = _mm256_maskload_ps(row.power[tone.position[i]].data(), mask);
+                __m256 power;
+                load(tone.position[i], power);
                 sum[i] = _mm256_add_ps(sum[i], _mm256_sub_ps(power, mean));
             }
             for (unsigned w = 0; w < window_count; ++w) trial.variance[w] += row.variance[w];
@@ -837,6 +873,25 @@ class MfskBank {
     using Small = MfskBankData<32, 128>;
     using Large = MfskBankData<64, 256>;
     std::variant<Small, Large> data_;
+    // The detector shows the extrema of the entire aperture. Scanning
+    // hours of raw IQ four times per second can dominate blind scoring.
+    // Summarize complete tiles once. Bin edges still use the exact IQ.
+    using Bin = Receipt::ScopeBin;
+    static constexpr std::size_t tile = 256;
+    std::vector<Bin> scope_;
+    std::uint64_t scope_end_ = 0;
+    static std::size_t scope_tiles(const Profile& p, const Search& s) {
+        return s.keep_detector && p.mfsk_history_span() >= 512 * tile ?
+            input_capacity(p, s) / tile + 2 : 0;
+    }
+    static void extend(Bin& b, std::span<const Sample> iq) {
+        for (const auto z : iq) {
+            b.i_min = std::min(b.i_min, z.real());
+            b.i_max = std::max(b.i_max, z.real());
+            b.q_min = std::min(b.q_min, z.imag());
+            b.q_max = std::max(b.q_max, z.imag());
+        }
+    }
     static auto make(const Profile& p, const Search& s) {
         if (p.position_count() > 32)
             return std::variant<Small, Large>(std::in_place_type<Large>, p, s);
@@ -848,12 +903,46 @@ public:
     static constexpr auto maximum_device_looks = Small::maximum_device_looks;
     static auto history_samples(const Profile& p) { return p.position_count() > 32 ? Large::history_samples(p) : Small::history_samples(p); }
     static auto retain_iq(const Search& s) { return Small::retain_iq(s); }
-    static auto input_capacity(const Profile& p, const Search& s) { return p.position_count() > 32 ? Large::input_capacity(p, s) : Small::input_capacity(p, s); }
+    static std::size_t input_capacity(const Profile& p, const Search& s) { return p.position_count() > 32 ? Large::input_capacity(p, s) : Small::input_capacity(p, s); }
     static std::uint64_t workspace(const Profile& p, const Search& s) {
-        return sizeof(MfskBank) + (p.position_count() > 32 ?
+        return sizeof(MfskBank) + scope_tiles(p, s) * sizeof(Bin) + (p.position_count() > 32 ?
             Large::workspace(p, s) - sizeof(Large) : Small::workspace(p, s) - sizeof(Small));
     }
-    MfskBank(const Profile& p, const Search& s) : data_(make(p, s)) {}
+    MfskBank(const Profile& p, const Search& s) : data_(make(p, s)), scope_(scope_tiles(p, s)) {}
+    // Only validated, contiguous physical samples enter the ring. Across
+    // a gap, no query can contain the incomplete tile spanning the gap.
+    void observe_scope(std::uint64_t first, std::span<const Sample> iq) {
+        if (scope_.empty()) return;
+        while (!iq.empty()) {
+            auto& b = scope_[(first / tile) % scope_.size()];
+            if (first % tile == 0 || scope_end_ != first) b = {};
+            const auto count = std::min<std::size_t>(tile - first % tile, iq.size());
+            extend(b, iq.first(count));
+            iq = iq.subspan(count);
+            first += count;
+            scope_end_ = first;
+        }
+    }
+    Bin scope_bin(std::uint64_t first, std::span<const Sample> iq) const {
+        Bin b;
+        if (!scope_.empty() && first <= scope_end_ && scope_end_ - first <= (scope_.size() - 1) * tile) {
+            const auto lead = std::min<std::size_t>((tile - first % tile) % tile, iq.size());
+            extend(b, iq.first(lead));
+            iq = iq.subspan(lead);
+            auto pos = ((first + lead) / tile) % scope_.size();
+            while (iq.size() >= tile) {
+                const auto& entry = scope_[pos];
+                b.i_min = std::min(b.i_min, entry.i_min);
+                b.i_max = std::max(b.i_max, entry.i_max);
+                b.q_min = std::min(b.q_min, entry.q_min);
+                b.q_max = std::max(b.q_max, entry.q_max);
+                if (++pos == scope_.size()) pos = 0;
+                iq = iq.subspan(tile);
+            }
+        }
+        extend(b, iq);
+        return b;
+    }
     MfskBatch batch() const {
         return std::visit([](const auto& d) { return d.batch(); }, data_);
     }
@@ -864,9 +953,11 @@ public:
                          std::span<const MfskPeak> peaks) const {
         return std::visit([&](const auto& d) { return d.device_result(code, start, ppm, cutoff, peaks); }, data_);
     }
+    void tracking_span(double seconds) { std::visit([&](auto& d) { d.tracking_span(seconds); }, data_); }
     void forget_frequency() { std::visit([](auto& d) { d.forget_frequency(); }, data_); }
     std::uint64_t origin() const { return std::visit([](const auto& d) { return d.origin(); }, data_); }
     unsigned tracking_bins() const { return std::visit([](const auto& d) { return d.tracking_bins(); }, data_); }
+    void omit_prefix(std::uint64_t samples) { std::visit([&](auto& d) { d.omit_prefix(samples); }, data_); }
     void reset(std::uint64_t first) { std::visit([&](auto& d) { d.reset(first); }, data_); }
     std::size_t pending_looks(std::uint64_t first, std::size_t samples) const {
         return std::visit([&](const auto& d) { return d.pending_looks(first, samples); }, data_);

@@ -19,9 +19,11 @@ namespace {
 matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::Waveform> waveform={}) {
     // A full Auto search costs roughly a millisecond on the desktop. Forecasts
     // and moving readouts revisit the same conservative bins many times. Only
-    // these budget inputs, residual limits and the requested waveform vary.
+    // these budget inputs, residual limits, minimum layout and requested
+    // waveform vary.
     struct Quote {
         double dbm,loss,reserve,carrier;
+        unsigned mfsk_min_depth;
         std::optional<double> residual,slew;
         std::optional<double> rf_reference;
         matrix::Interruption interruption;
@@ -33,15 +35,16 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
         if(q.dbm==in.transmit_dbm&&q.loss==in.path_loss_db&&q.reserve==in.reserve_db&&
            q.carrier==*in.carrier_hz&&q.residual==in.receive_tuned_rf_error_hz&&
            q.slew==in.carrier_slew_hz_per_second&&q.rf_reference==in.rf_reference_hz&&
-           q.interruption==in.interruption&&q.waveform==waveform)return q.plan;
+           q.interruption==in.interruption&&q.waveform==waveform&&
+           q.mfsk_min_depth==in.mfsk_min_depth)return q.plan;
     matrix::Profile base;
     base.address_mode=matrix::AddressMode::utc;
-    auto plan=matrix::plan_link(in,base,waveform);
+    auto plan=satellite_profile_plan(in,base,waveform);
     // Full-range Auto visits many more distinct drive/loss combinations
     // across the relays. Keep enough exact quotes for a moving map and
     // its history view without discarding the last sweep on every tick.
     if(quotes.size()>=512)quotes.pop_front();
-    quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,
+    quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,in.mfsk_min_depth,
         in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,in.rf_reference_hz,in.interruption,waveform,plan});
     return plan;
 }
@@ -77,12 +80,13 @@ matrix::LinkInputs satellite_inputs(double carrier,double reserve) {
 void quote_plan(SatelliteLink& quote) {
     const auto& in=quote.inputs;
     if(quote.shared_cn0_db_hz)
-        quote.plan=shared_satellite_plan(*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db,in.interruption);
+        quote.plan=shared_satellite_plan(*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db,in.interruption,
+                                      in.mfsk_min_depth);
     else if(in.interruption.minimum_word_seconds>0) {
         // The public reference selects a calendar only. Charge every dB
         // of the actual (conservatively rounded) path before admitting TX.
         auto& plan=quote.plan;
-        plan=pass_word_plan(*in.carrier_hz,in.interruption);
+        plan=pass_word_plan(*in.carrier_hz,in.interruption,in.mfsk_min_depth);
         if(plan.fits) {
             plan.received_dbm=in.transmit_dbm-in.path_loss_db;
             const double actual=plan.received_dbm-in.noise_dbm_hz;
@@ -114,6 +118,26 @@ void quote_plan(SatelliteLink& quote) {
     const auto repeats=p.wide_eme_capture&&p.eme_rolling_waveform()?quote.plan.recommended_lead_in_repeats:0;
     quote.ten_seconds=satellite_airtime(p,1,repeats);
 }
+}
+matrix::LinkPlan satellite_profile_plan(const matrix::LinkInputs& in,const matrix::Profile& base,
+                                        std::optional<matrix::Waveform> waveform) {
+    auto plan=matrix::plan_link(in,base,waveform);
+    if(in.mfsk_min_depth<=1||(plan.fits&&plan.profile.coded_mfsk&&
+       plan.profile.mfsk_interleave_depth()>=in.mfsk_min_depth))return plan;
+
+    auto fallback=in;
+    fallback.mfsk_min_depth=1;
+    auto priced=matrix::plan_link(fallback,base,waveform);
+    if(!priced.fits)return plan;
+    const auto minimum=std::to_string(in.mfsk_min_depth);
+    if(!priced.preferred_rate_note.empty())priced.preferred_rate_note+=' ';
+    if(priced.profile.coded_mfsk)
+        priced.preferred_rate_note+="Satellite interleave minimum "+minimum+
+            " words unavailable. Using a "+std::to_string(priced.profile.mfsk_interleave_depth())+"-word fallback.";
+    else
+        priced.preferred_rate_note+="No coded MFSK profile meets the "+minimum+
+            "-word satellite preference. Using the best available waveform.";
+    return priced;
 }
 MatrixChannel matrix_channel(const satellite::Mode& mode) {
     // Engineering choices for a roughly 2.2 kHz signal. See the frequency
@@ -190,10 +214,12 @@ satellite::SpacecraftState planning_health(const satellite::Orbit& orbit,const s
     if(matrix_interruption(mode,settings.gap_seconds).gap_seconds>0)health.fade_db=0.;
     return health;
 }
-matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve,matrix::Interruption interruption) {
+matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve,
+                                    matrix::Interruption interruption,unsigned minimum_depth) {
     if(!(cn0>=20&&cn0<=55&&cn0==std::floor(cn0)))
         throw std::invalid_argument("Invalid shared C/N₀.");
     auto in=satellite_inputs(carrier,reserve);
+    in.mfsk_min_depth=minimum_depth;
     in.interruption=interruption;
     // A canonical pair avoids step rounding or local wattage selecting
     // different rates at the same declared reference. Never send this
@@ -202,14 +228,11 @@ matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve,
     in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-cn0;
     return cached_plan(in);
 }
-matrix::LinkPlan pass_word_plan(double carrier,matrix::Interruption interruption) {
-    // With a duration constraint, first find the shortest admissible
-    // geometry at a fixed high reference. Both ends make the same choice.
-    // An explicitly shared C/N0 continues to take precedence.
+matrix::LinkPlan pass_word_plan(double carrier,matrix::Interruption interruption,unsigned minimum_depth) {
     if(!(interruption.minimum_word_seconds>0))throw std::invalid_argument("Missing pass word duration.");
-    // A listener's local reserve cannot alter the public set. quote_plan
-    // checks the sender's requested reserve against the actual path.
-    return shared_satellite_plan(carrier,55.,13.,interruption);
+    // Quote the calendar at a public reference. The sender checks its
+    // actual reserve separately and the receiver needs no peer wattage.
+    return shared_satellite_plan(carrier,55.,13.,interruption,minimum_depth);
 }
 double pass_data_target(const satellite::Mode& mode) {
     if(mode.receive_only()||mode.geostationary())return 0;
@@ -272,13 +295,14 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
         if(floor<2*interruption.gap_seconds)break;
         interruption.minimum_word_seconds=floor;
         auto plan=settings.shared_cn0_db_hz?
-            shared_satellite_plan(carrier,*settings.shared_cn0_db_hz,settings.margin_db,interruption):
-            pass_word_plan(carrier,interruption);
+            shared_satellite_plan(carrier,*settings.shared_cn0_db_hz,settings.margin_db,interruption,satellite_page_depth):
+            pass_word_plan(carrier,interruption,satellite_page_depth);
         if(!plan.fits||!(plan.estimated_receiver_work<=1.))continue;
         if(std::ranges::any_of(calendars,[&](const auto& other) {
             const auto& a=other.plan.profile;
             const auto& b=plan.profile;
-            return a.waveform==b.waveform&&a.mfsk_looks==b.mfsk_looks&&a.copies==b.copies;
+            return a.waveform==b.waveform&&a.mfsk_looks==b.mfsk_looks&&a.copies==b.copies&&
+                   a.mfsk_interleave_depth()==b.mfsk_interleave_depth();
         }))continue;
         plan.search.quiet_slots=matrix::satellite_quiet_slots;
         calendars.push_back({floor,std::move(plan)});
@@ -456,6 +480,7 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
     }
     auto& in=result.inputs;
     in=satellite_inputs(mode.uplink_hz+offset,settings.margin_db);
+    if(settings.fill_pass||(mode.norad==43700&&settings.qo100))in.mfsk_min_depth=satellite_page_depth;
     in.interruption=matrix_interruption(mode,settings.gap_seconds);
     if(!mode.geostationary())in.interruption.minimum_word_seconds=settings.minimum_word_seconds;
     if(!mode.geostationary())result.shared_cn0_db_hz=settings.shared_cn0_db_hz;
@@ -566,7 +591,9 @@ std::optional<double> satellite_15hz_seconds(const SatelliteLink& quote) {
        quote.plan.profile.tone_spacing_hz()<=15.625||!quote.inputs.carrier_hz)return {};
     matrix::LinkPlan plan;
     try {
-        plan=cached_plan(quote.inputs,matrix::Waveform::mid_15);
+        auto inputs=quote.inputs;
+        inputs.mfsk_min_depth=1;
+        plan=cached_plan(inputs,matrix::Waveform::mid_15);
     } catch(const std::invalid_argument&) {
         // An unavailable comparison must never interrupt the active survey.
         return {};

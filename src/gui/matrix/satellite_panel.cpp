@@ -104,6 +104,12 @@ std::string compact(double x) {
     if(text.ends_with('.'))text.pop_back();
     return text;
 }
+void show_interleave_fallback(std::ostream& out,const SatelliteLink& link) {
+    const auto& p=link.plan.profile;
+    if(link.plan.fits&&link.inputs.mfsk_min_depth>1&&
+       (!p.coded_mfsk||p.mfsk_interleave_depth()<link.inputs.mfsk_min_depth))
+        out<<link.plan.preferred_rate_note<<'\n';
+}
 std::string drive_text(double watts) {
     if(watts>0&&watts<.001)return compact(watts*1e6)+" µW";
     if(watts>0&&watts<1)return compact(watts*1e3)+" mW";
@@ -2172,6 +2178,7 @@ void SatellitePanel::update_relay_model(double utc) {
     if(quote.plan.fits)out<<"10 bits "<<number(quote.ten_seconds,1)<<" s · margin "
         <<number(quote.plan.margin_db+(quote.shared_cn0_db_hz?quote.cn0_db_hz-quote.plan.cn0_db_hz:0.),1)<<" dB\n";
     else out<<"Matrix no fit · "<<quote.plan.limit<<'\n';
+    show_interleave_fallback(out,quote);
     out<<evidence.str()<<"Conditional estimates. Local FT4 receptions do not determine absolute relay gain.";
     text=out.str();
 }
@@ -3112,8 +3119,10 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
              <<" Hz spacing · "<<profile.copies<<(profile.copies==1?" copy × ":" copies × ")
              <<profile.cells_per_tone<<(profile.cells_per_tone==1?" cell":" cells");
             if(profile.coded_mfsk)s<<" · MFSK "<<profile.mfsk_looks<<(profile.mfsk_looks==1?" look":" looks");
+            if(profile.coded_mfsk)s<<" · span up to "<<profile.mfsk_interleave_depth()<<" words";
             if(t->link.shared_cn0_db_hz)s<<" · shared "<<compact(*t->link.shared_cn0_db_hz)<<" dB-Hz";
             s<<'\n';
+            show_interleave_fallback(s,t->link);
             if(live_context_&&!live_context_->uplink.audio_offsets_hz.empty()) {
                 const auto& path=live_context_->uplink;
                 const auto [lo,hi]=std::ranges::minmax(path.audio_offsets_hz);
@@ -3607,6 +3616,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                              <<compact((profile.position_count()-1)*profile.tone_spacing_hz())<<" Hz span\n"
                              <<"Carrier search ±"<<number(quote.plan.search.carrier_radius_hz,1)<<" Hz · 10b "
                              <<number(quote.ten_seconds,1)<<" s\n";
+                            if(profile.coded_mfsk)s<<"Interleaving · up to "
+                                <<profile.mfsk_interleave_depth()<<" words\n";
+                            show_interleave_fallback(s,quote);
                             if(const auto other=satellite_15hz_seconds(quote))
                                 s<<"15.625 Hz alternative · 10b "<<number(*other,1)<<" s\n";
                         }

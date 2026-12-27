@@ -57,9 +57,11 @@ public:
             return false;
         if (!fixed && (p.mfsk_base_look_samples() != Profile::mfsk_look_samples ||
                        !p.fhss.enabled() || !s.mfsk_fhss_doppler_hz)) return false;
-        // Do not reserve a retry bank if even a perfect measurement
-        // would expire before the end of the following word.
-        const double seconds = p.mfsk_history_span() / p.iq_rate_hz();
+        // Allocate the optional retry if even the shortest legal layout
+        // can benefit. A long blind-search horizon must not suppress
+        // tracking across a short group. The actual width is charged in
+        // finish(), and a change of width invalidates the forecast.
+        const double seconds = p.max_word_samples() * std::max(1u, p.mfsk_message_words) / p.iq_rate_hz();
         const double bin = p.mfsk_frequency_bin_hz();
         return (fixed ? bin : *s.mfsk_fhss_doppler_hz) + 2. * seconds * *s.carrier_slew_hz_per_second <
             (s.spread_bins - 1) * bin;
@@ -89,6 +91,12 @@ public:
         spectra_ = {};
         previous_ = {};
         forecast_side_ = 0;
+    }
+
+    void set_span(double seconds) {
+        if (!fixed_ || seconds == duration_) return;
+        reset();
+        duration_ = seconds;
     }
 
     void observe(double dial, std::span<const Sample> fft, unsigned center) {

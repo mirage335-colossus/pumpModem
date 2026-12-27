@@ -628,6 +628,12 @@ void Profile::validate() const {
     if (copies == 0 || copies > (coded_mfsk ? 256u : 64u))
         throw std::invalid_argument(coded_mfsk ? "Coded Matrix MFSK supports 1–256 copies" :
                                                   "Matrix copies must be from 1 through 64");
+    if (!mfsk_blind_limit || mfsk_blind_limit > mfsk_max_depth)
+        throw std::invalid_argument("Invalid Matrix MFSK blind width.");
+    if (mfsk_message_words && (!coded_mfsk || fhss.enabled() || mfsk_message_words < 2 ||
+        mfsk_message_words > mfsk_max_message_words ||
+        max_word_samples() > std::numeric_limits<std::uint32_t>::max() / mfsk_message_words))
+        throw std::invalid_argument("Agreed Matrix span exceeds the fixed MFSK placement domain.");
     if (fhss.enabled()) {
         if (coded_mfsk && waveform == Waveform::mid_15_31)
             throw std::invalid_argument("64-position coded Matrix MFSK requires RF hopping off.");

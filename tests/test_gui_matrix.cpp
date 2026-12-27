@@ -1439,9 +1439,13 @@ void interleaved_waterfall_uses_physical_tone_times() {
         }
         return receipt;
     };
-    // Lane 3 owns the last tone in the final rotated stripe. Lane 4
-    // is committed later but its last physical visit is earlier.
-    const auto earlier=make_lane(3),later=make_lane(4);
+    // Find the last physical visit independently of lane commit order.
+    unsigned owner=0;
+    while(owner<profile.mfsk_interleave_depth()&&
+          std::ranges::none_of(make_lane(owner)->scope_tones,[&](const auto& tone){return tone.end_sample==end;}))
+        ++owner;
+    check(owner+1<profile.mfsk_interleave_depth(),"Expected a later commit with an earlier visit");
+    const auto earlier=make_lane(owner),later=make_lane(owner+1);
     const auto last=std::ranges::max_element(earlier->scope_tones,{},&ScopeTone::end_sample);
     check(last!=earlier->scope_tones.end()&&last->end_sample==end&&!later->scope_tones.empty()&&
           std::ranges::max_element(later->scope_tones,{},&ScopeTone::end_sample)->end_sample<end,
@@ -5972,7 +5976,7 @@ void matrix_console_applies_link_presets() {
           "Returning to Select preset changed the accepted link");
     const auto& eme_estimate=app.field(F::matrix_link_plan).text;
     check(eme_estimate.find("62.5 Hz rate / 62.5 Hz spacing")!=std::string::npos&&
-          eme_estimate.find("32 symbols · 16 ms each · up to 4-word interleaving · 16 ms coherent integration · 0.51 s per 10-bit word")!=std::string::npos&&
+          eme_estimate.find("32 symbols · 16 ms each · up to 5-word interleaving · 16 ms coherent integration · 0.51 s per 10-bit word")!=std::string::npos&&
           eme_estimate.find("requested 3.00 dB")!=std::string::npos&&
           app.field(F::matrix_console_status).text.starts_with("FSK 62.5 Hz rate / 62.5 Hz spacing"),
           "EME Auto did not select the shorter rate while preserving its requested reserve");
@@ -5983,6 +5987,20 @@ void matrix_console_applies_link_presets() {
     check(app.control(observer).label=="Observer/RX ≈0.0012×"&&
           eme_estimate.find("first-tone search")!=std::string::npos,
           "EME did not show its first-tone observer estimate");
+    app.edit(F::matrix_mfsk_message_words,"9");
+    settle();
+    check(app.field(F::matrix_link_plan).text.find("Agreed 9-word interleaving")!=std::string::npos&&
+          launch_command::parse_matrix_link(app.field(F::matrix_link_command).text).mfsk_message_words==9,
+          "Matrix Console did not apply the agreed full-message layout");
+    app.toggle(F::developer_mode,true);
+    check(app.control(load).visible && app.control(load).enabled, "Missing Matrix link reload");
+    app.edit(F::matrix_link_command,applied);
+    app.activate(load);
+    settle();
+    app.toggle(F::developer_mode,false);
+    check(app.field(F::matrix_mfsk_message_words).text=="Auto"&&
+          app.field(F::matrix_link_plan).text.find("up to 5-word interleaving")!=std::string::npos,
+          "Ordinary link reload retained a previous agreement");
     app.select(F::matrix_fhss,"fake-eu");
     settle();
     check(app.control(observer).label=="Observer/RX ≈0.04637×"&&

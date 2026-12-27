@@ -123,7 +123,12 @@ public:
                             std::optional<std::uint64_t> opening_address,
                             std::span<const std::uint16_t> payloads, bool noise = false)
         : profile_(profile), key_(key), first_ordinal_(first_ordinal), opening_(opening_address),
-          payloads_(payloads), noise_(noise) {}
+          payloads_(payloads), noise_(noise) {
+        if (profile.mfsk_message_words &&
+            (noise || payloads.size() < profile.mfsk_message_words ||
+             std::ranges::find(payloads, quiet_transmit_slot) != payloads.end()))
+            throw std::invalid_argument("Matrix DATA must fill the first interleaving span and contain no internal quiet.");
+    }
 
     TransmissionWord prepare(std::size_t word) {
         if (!noise_ && (word >= payloads_.size() || payloads_[word] == quiet_transmit_slot))

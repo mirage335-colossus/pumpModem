@@ -546,12 +546,29 @@ Matrix Satellite waits for **five consecutively scored quiet slots** before
 closing a message. The Console retains its own one- or two-slot setting.
 Leave the receiver running after the pass. A 20.48 s word needs another
 102.4 s of quiet observations. With [balanced groups](matrix-modem.md#cross-word-interleaving-for-coded-mfsk)
-of up to seven words, the receiver can need up to 184.32 s of capture
+on a seven-lane profile, the receiver can need up to 184.32 s of capture
 after DATA to rule out a continuation hidden by four erased words. Auto holds
 the active receive channel for this check, subject to a bounded timeout
 and operator changes. A timeout, missing audio or loss of visibility alone
 cannot complete the message. A brief fade can still erase DATA, so a
 resumed message with a missing word remains incomplete.
+
+The public pass calendars keep variable-length blind acquisition.
+The Console's manual MFSK span does not carry over to Satellite.
+Default pass-filling plans and Auto QO-100 plans prefer room for at
+least **five ten-bit DATA words** in one group. This is a search
+capacity, so a shorter page sends only its own words. A long, slow
+one-word calendar may exhaust the pass or the history budget before
+five words would fit. The planner checks the smaller alternative
+against the same receiver and margin limits and shows the fallback
+in the plan. Explicit waveform and duration overrides remain distinct.
+The forecast and scheduled train show the maximum group width.
+Both ends recompute the public widths, including the clock and work cost
+of each candidate. Without a public duration the compact
+calendar stays fixed at a given rate and copy count, even if extra power
+becomes available. A message longer than a profile's width still crosses
+group boundaries. Losing a whole group remains unrecoverable by striping
+alone. Check the planned group sizes when assessing a long outage.
 
 The transmitter releases PTT at the end of playback and waits through
 the quiet interval before another send. These slots consume no relay time.

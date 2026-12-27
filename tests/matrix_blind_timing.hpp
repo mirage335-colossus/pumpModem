@@ -62,6 +62,12 @@ inline void measure_blind(const Profile& p, Search s, Compute compute, unsigned 
         const auto gpu = after.gpu.units - before.gpu.units;
         const auto& prev = before.scoring_contention;
         const auto& now = after.scoring_contention;
+        if (after.acquisition_exhausted || after.input_gaps || after.received - before.received != samples ||
+            (window && scored != samples) || !(cpu || gpu))
+            std::cerr << "Blind progress interval=" << window << " in=" << after.received
+                      << " scored=" << after.scored_through << " advanced=" << scored << " cpu=" << cpu
+                      << " gpu=" << gpu << " gaps=" << after.input_gaps << " exhausted=" << after.acquisition_exhausted
+                      << std::endl;
         check(!after.acquisition_exhausted && !after.input_gaps && after.received - before.received == samples &&
               (!window || scored == samples) && (cpu || gpu),
               "Blind timing did not exercise complete continuous scoring");
@@ -71,6 +77,8 @@ inline void measure_blind(const Profile& p, Search s, Compute compute, unsigned 
         check(!after.scoring_audit_failures, "Device scoring failed a host comparison");
         std::cout << "copies=" << p.copies << " positions=" << p.position_count()
                   << " looks=" << p.mfsk_looks << " radius_hz=" << s.carrier_radius_hz
+                  << " max_width=" << p.mfsk_interleave_depth() << " layouts=" << p.mfsk_layout_count()
+                  << " layout_clock_trials=" << p.mfsk_search_count(s.clock_trial_ppm)
                   << " workers=" << after.workers << " windows=" << s.mfsk_windows()
                   << " interval=" << window << " samples=" << samples << " scored=" << scored
                   << " compute=" << compute_label(compute)
@@ -96,11 +104,17 @@ inline void measure_blind(const Profile& p, Search s, Compute compute, unsigned 
                   << " seconds_per_input_second=" << elapsed * p.iq_rate_hz() / samples << std::endl;
         return elapsed;
     };
-    feed(p.mfsk_history_span() + 8192, 0);
-    const double period = 8192. / p.iq_rate_hz();
+    // Score groups advance by one whole tone. A partial group at an
+    // interval boundary must not look like (or conceal) receiver debt.
+    const auto tone = p.tone_samples();
+    const auto interval = ((8192 + tone - 1) / tone) * tone;
+    const auto slip = std::size_t(std::ceil(p.mfsk_history_span() * s.clock_trial_ppm /
+                                           (1.e6 - s.clock_trial_ppm)));
+    feed(p.mfsk_history_span() + std::max(interval, slip + 3 * tone), 0);
+    const double period = double(interval) / p.iq_rate_hz();
     double total = 0., backlog = 0., peak = 0.;
     for (unsigned i = 1; i <= periods; ++i) {
-        const double elapsed = feed(8192, i);
+        const double elapsed = feed(interval, i);
         total += elapsed;
         backlog = std::max(0., backlog + elapsed - period);
         peak = std::max(peak, backlog);

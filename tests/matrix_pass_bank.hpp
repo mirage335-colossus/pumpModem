@@ -128,8 +128,16 @@ void check_pass_durations() {
             const auto& plan=rx[i];
             const auto& sent=tx.at(i);
             require(sent.profile.waveform==plan.profile.waveform&&sent.profile.copies==plan.profile.copies&&
-                    sent.profile.mfsk_looks==plan.profile.mfsk_looks&&sent.word_seconds==plan.word_seconds,
+                    sent.profile.mfsk_looks==plan.profile.mfsk_looks&&sent.word_seconds==plan.word_seconds&&
+                    sent.profile.mfsk_interleave_depth()==plan.profile.mfsk_interleave_depth(),
                     "Independent reserve changed the Auto calendar");
+            const auto depth=plan.profile.mfsk_interleave_depth();
+            const bool fell_back=plan.preferred_rate_note.find("Satellite interleave minimum 5 words unavailable")!=
+                std::string::npos;
+            require((depth>=5&&!fell_back)||(depth<5&&fell_back),
+                    "Satellite plan silently missed its five-word interleave floor");
+            require(plan.profile.receive_quiet_span(matrix::satellite_quiet_slots)>=matrix::satellite_quiet_slots,
+                    "Satellite interleave plan shortened the scored quiet tail");
             auto single=plan.search;
             single.acquisition_energy_cutoff.reset();
             const auto base=single.energy_cutoff_for(plan.profile,true);
@@ -148,6 +156,10 @@ void check_pass_durations() {
                     !plan.search.configured_start,"Peer calendar lost physical capture or blind UTC geometry");
         }
         require(total<=1.000001,"Public pass calendars collectively exceed the search budget");
+        require(std::ranges::all_of(rx,[&](const matrix::LinkPlan& plan) {
+            return plan.profile.mfsk_interleave_depth()>=5||
+                plan.preferred_rate_note.find("5 words unavailable")!=std::string::npos;
+        }),"Default pass calendar omitted the five-word interleave preference without a fallback note");
         if(mode.norad==43803) {
             // The 18-byte attachment in the GUI regression takes 93 words.
             // One long placement per symbol would leave it unprotected.
@@ -156,7 +168,8 @@ void check_pass_durations() {
             const auto choices=pass_receive_plans(mode,carrier,long_message);
             require(std::ranges::any_of(choices,[&](const matrix::LinkPlan& plan) {
                 return plan.word_seconds*93<1.25*pass_data_target(mode)&&
-                       plan.profile.mfsk_interleave_depth()>=2;
+                       (plan.profile.mfsk_interleave_depth()>=5||
+                        plan.preferred_rate_note.find("5 words unavailable")!=std::string::npos);
             }),"Long JO-97 attachment lacks an interleaved half-pass waveform");
         }
     }
@@ -171,6 +184,33 @@ void check_pass_durations() {
     op.launch_slack_seconds=15;
     const auto carrier=mode.uplink_hz+op.offset;
     const auto receive=pass_receive_plans(mode,carrier,distant);
+    // The short FO-29 calendar would choose four lanes without the
+    // satellite preference. Verify the last preflight uses the same
+    // five-lane layout as the independent listening station.
+    {
+        const auto target=std::ranges::find(catalog(),24278,&Mode::norad);
+        require(target!=catalog().end(),"Missing FO-29 calendar");
+        const auto el=builtin_elements().at(target->norad);
+        const Orbit fo(el.line1,el.line2);
+        const auto t=fo.epoch_utc();
+        const auto window=next_excellent_pass(predict_common_passes(fo,station,peer,t),t,40);
+        require(window.has_value(),"Missing FO-29 common pass");
+        const double offset=matrix_channel(*target).offset_hz;
+        SatelliteOpportunity sat{std::size_t(target-catalog().begin()),*window,offset,{}};
+        sat.launch_slack_seconds=15;
+        const auto fit=plan_transfer(fo,sat,station,peer,budget,t,126,matrix::satellite_quiet_slots,
+                                     {},SatelliteSchedule::conditional);
+        require(fit&&fit->link.plan.profile.mfsk_interleave_depth()==5&&
+                live_path_fits(fo,*fit,{},station,peer,0,budget,fit->start_utc),
+                "FO-29 five-lane calendar rejected by launch preflight");
+        const auto four=pass_word_plan(target->uplink_hz+offset,fit->link.inputs.interruption);
+        require(four.fits&&four.profile.mfsk_interleave_depth()==4&&
+                four.word_seconds==fit->link.plan.word_seconds,"Missing four-lane FO-29 comparison");
+        auto stale=*fit;
+        stale.link.plan.profile=four.profile;
+        require(!live_path_fits(fo,stale,{},station,peer,0,budget,stale.start_utc),
+                "FO-29 admitted the shorter interleaver at launch");
+    }
     for(auto n:{1u,3u,7u,13u}) {
         auto fit=plan_transfer(orbit,op,station,peer,budget,now,n,matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional);
         require(fit&&fit->pass_target_seconds==480&&fit->payload_words==n&&fit->min_margin_db>=budget.margin_db&&
@@ -181,9 +221,18 @@ void check_pass_durations() {
             const auto& p=fit->link.plan.profile;
             return plan.profile.copies==p.copies&&plan.profile.mfsk_looks==p.mfsk_looks&&
                 plan.profile.waveform==p.waveform&&plan.profile.address_step()==p.address_step()&&
+                plan.profile.mfsk_interleave_depth()==p.mfsk_interleave_depth()&&
                 plan.search.carrier_radius_hz==fit->link.plan.search.carrier_radius_hz;
         }),"Scheduled DATA has no independent peer search");
         require(live_path_fits(orbit,*fit,{},station,peer,0,budget,fit->start_utc),"Automatic profile failed final live check");
+        if(n==13) {
+            require(fit->link.plan.profile.mfsk_group(n,0).depth==n,
+                    "RS-44 split a thirteen-word message across the pass");
+            auto stale=*fit;
+            stale.link.plan.profile.mfsk_blind_limit=7;
+            require(!live_path_fits(orbit,stale,{},station,peer,0,budget,stale.start_utc),
+                    "Final pass check ignored a stale width at the same cadence");
+        }
         auto changed=budget;
         changed.fill_pass=false;
         require(!live_path_fits(orbit,*fit,{},station,peer,0,changed,fit->start_utc),"Changed calendar allowed a stale launch");

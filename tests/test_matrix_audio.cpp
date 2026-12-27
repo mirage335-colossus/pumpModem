@@ -1354,7 +1354,7 @@ void require_interleaved_stream_reservation() {
         .waveform = Waveform::mid_15_62, .audio_carrier_hz = 1650.,
         .coded_mfsk = true, .mfsk_looks = 1};
     constexpr auto depth = profile.mfsk_interleave_depth();
-    static_assert(depth == 7 && profile.utc_slot() % profile.utc_opening_period() == 0ns);
+    static_assert(depth == 16 && profile.utc_slot() % profile.utc_opening_period() == 0ns);
     const auto frames = profile.audio_samples(profile.block_samples());
     const std::vector<std::uint16_t> payloads(513, 173);
     const auto before = transmitted.size();
@@ -2323,7 +2323,7 @@ void require_extended_calibrated_transmit() {
         // Walk the first physical word independently from the compact
         // placement cache. It contains contributions from every lane.
         const auto depth = selected.mfsk_group(words.size(), 0).depth;
-        if (selected.copies != 2 || depth != (selected.mfsk_looks <= 2 ? 4u : 7u))
+        if (selected.copies != 2 || depth != 32u)
             throw std::runtime_error("Calibrated PCM check lost its tone-level interleaving");
         const auto destination = words.front() ^ coded_schedule.word_mask;
         for (unsigned lane = 0; lane < depth; ++lane) {
@@ -2331,9 +2331,12 @@ void require_extended_calibrated_transmit() {
             const auto masked = words[lane] ^ source.word_mask;
             for (unsigned i = 0; i < symbols; ++i) {
                 constexpr unsigned bases[] = {0,0,6,7,9,12,16,21};
-                const auto stride = lane ? bases[depth] + lane : depth;
-                const auto visit = depth == 7 && !lane ? symbols - 1 - i : i == 31 ? i : stride * i % 31;
-                const auto index = depth * visit + (lane + Profile::mfsk_rotation(visit, depth)) % depth;
+                const auto stride = depth > 7 ? 0u : lane ? bases[depth] + lane : depth;
+                const auto visit = depth > 7 ? Profile::mfsk_visit(depth, i, lane) :
+                    depth == 7 && !lane ? symbols - 1 - i : i == 31 ? i : stride * i % 31;
+                auto step = depth > 7 ? 1 + Profile::mfsk_rotation(visit ^ 0x9e3779b9u, depth - 1) : 1;
+                while (std::gcd(step, depth) != 1) ++step;
+                const auto index = depth * visit + (step * lane + Profile::mfsk_rotation(visit, depth)) % depth;
                 if (index >= coded_schedule.tones.size()) continue;
                 auto& placed = coded_schedule.tones[index];
                 placed.position[destination] = source.tones[i].position[masked];

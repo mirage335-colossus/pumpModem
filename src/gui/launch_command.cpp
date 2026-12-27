@@ -294,6 +294,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
             flag=="--aux-only"||
             flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
             flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||flag=="--carrier"||flag=="--doppler"||
+            flag=="--mfsk-message-words"||
             flag=="--fec-channel"||flag=="--fhss"||flag=="--fhss-dwell"||flag=="--fhss-list"||
             flag=="--fhss-lower"||flag=="--fhss-upper"||
             flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment"||
@@ -386,6 +387,18 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         else if(flag=="--waveform") {
             if(value!="auto") (void)matrix::parse_waveform(value);
             result.waveform=value;
+        } else if(flag=="--mfsk-message-words") {
+            if(result.mfsk_message_words)invalid("Repeated Matrix link option: --mfsk-message-words.");
+            if(value=="auto"||value=="0")result.mfsk_message_words=0;
+            else {
+                unsigned words=0;
+                const auto parsed=std::from_chars(value.data(),value.data()+value.size(),words);
+                if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||words<2||
+                   words>matrix::Profile::mfsk_max_message_words)
+                    invalid("--mfsk-message-words must be auto or an integer from 2 to "+
+                        std::to_string(matrix::Profile::mfsk_max_message_words)+".");
+                result.mfsk_message_words=words;
+            }
         }
         else if(flag=="--oscillator") {
             if(value=="off")result.baseband_oscillator="off";
@@ -428,6 +441,8 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.shift_oscillator)add("--rf-oscillator",*settings.shift_oscillator);
     if(settings.spread)add("--spread-preset",*settings.spread);
     if(settings.waveform)add("--waveform",*settings.waveform);
+    if(settings.mfsk_message_words)add("--mfsk-message-words",*settings.mfsk_message_words?
+        std::to_string(*settings.mfsk_message_words):"auto");
     if(settings.shift_hz)add("--shift",numeric(*settings.shift_hz));
     if(settings.doppler)add("--doppler",tuning::parse_doppler(*settings.doppler).canonical);
     if(settings.carrier)add("--carrier",settings.carrier->hz?numeric(*settings.carrier->hz):"auto");

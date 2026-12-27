@@ -33,6 +33,8 @@ struct MatrixLinkPatch {
     std::optional<double> helper_power_w, helper_ratio_limit_db;
     std::optional<std::string> helper_callsign, aux_only;
     std::optional<std::string> baseband_oscillator, shift_oscillator, spread, waveform;
+    // Zero explicitly selects the ordinary variable-length receive policy.
+    std::optional<unsigned> mfsk_message_words;
     // Omitted FHSS fields preserve the current selection and list.
     std::optional<std::string> fhss, fhss_dwell, fhss_list;
     // Omission preserves the current offset. An explicit Auto resets Upper.
