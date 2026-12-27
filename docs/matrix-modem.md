@@ -155,8 +155,11 @@ At 62.5 Hz with one copy and no hopping, each ten-bit word takes 0.512 s.
 Even 1 MiB **after compression** takes about 4.97 days for the payload alone
 (838,861 words), before the filename, any lead-in and scored quiet.
 For long direct playback, Matrix reserves UTC addresses as it prepares
-the audio. Cancelling protects addresses already reserved, including the
-current word, without locking out the entire unsent tail.
+the audio. A physical block can expose any word in the current interleave
+group. Just before a group boundary, the transition also uses the first
+transmitted tone of the next group. Stripe rotation can put a later
+word first. Cancelling protects addresses through that word and leaves
+the unused tail available.
 
 After the configured scored quiet interval, Matrix checks the single XZ
 stream incrementally. After **Checking XZ**, **Attachment** shows the filtered
@@ -862,8 +865,9 @@ The HF preset's 140 dB loss is a much stronger path.
 
 The table records approximate **modeled** powers for a ten-bit
 DATA word before the balanced interleaver. Its additional blind searches
-can change a rate boundary. For example, the current 140 dB regression
-needs 61.44 s at 3.3 mW and 56.32 s at 3.5 mW with a 3 dB reserve.
+can change a rate boundary. With adaptive keyed transitions the 140 dB
+regression needs 71.68 s at 3.3 mW and 61.44 s at 3.5 mW with a 3 dB
+reserve. An earlier planner used 61.44 s and 56.32 s respectively.
 The earlier native UTC Auto sweep used 0.1 dB steps from −10 through
 +27 dBm at 140 dB loss and scaled the same budgets by the difference in
 net loss, noise and reserve. Allow one further word duration for each
@@ -2090,9 +2094,14 @@ four-lane layout, then allow a fifth within those limits. A declared
 five-word minimum prices at least five from the start. A shared satellite
 calendar retains its declared width policy.
 
-Fixed-frequency Console Auto prefers a whole 50-bit group within 10% of
-the shortest qualified coded word. If this still splits the page, UTC
-Auto separately prices **all five blind widths** with a longer history.
+Fixed-frequency UTC Console Auto prices a whole 50-bit group even when
+an ordinary one-copy word already runs at 62.5 symbols/s. A coded plan
+at equal airtime and energy can replace that reference. Five-way or
+wider protection can cost up to twice a preferred ordinary word's time
+and energy. The 2.048 s Auto launch limit still applies. Within 10% of
+the shortest qualified coded word, Auto prefers a whole page. If the
+first search misses one, UTC Auto prices **all five blind widths** with
+a longer history, even if the first search found no coded plan.
 It compares all supported tone durations and favors the fastest symbol
 rate within 10% of the shortest qualified five-word plan. Longer tones
 can reduce the number of clock hypotheses and shorten a word despite
@@ -2106,8 +2115,9 @@ less than sending a short unprotected layout twice. Both stations must
 use the same planner version and link settings. The receiver continues
 to accept one-word messages and longer trains without a length hint.
 
-Where that search fails admission, the original narrower plan remains
-usable. Check the displayed group depth before relying on a whole-page
+If five lanes fail admission, Auto tries four, three and two above the
+currently qualified depth. It keeps the narrower plan if necessary and
+reports the limit. Check that depth before relying on a whole-page
 fade margin. On very long links an agreed span of five can still fit
 because it searches only one opening width. It requires at least five
 words and sufficient local workspace. A long single word always keeps
@@ -2834,12 +2844,18 @@ same geometry. The simulation report distinguishes
 
 <a id="tone-transitions-and-occupied-spectrum"></a>
 
-**Tone transitions and occupied spectrum.** Coded MFSK slews frequency
-over a short interval centered on a change of tone. Integrating the
-quintic smoothstep frequency curve joins both original phases exactly,
-with a constant envelope and no extension of either symbol. The default
-width is 1.5 ms. Where the link has enough margin, the transmitter uses
-the longest applicable width below.
+**Tone transitions and occupied spectrum.** Console and Satellite Matrix
+use the same per-tone keyed quarter-turns. They travel with each logical
+tone through interleaving. The transmitted neighbors determine each
+smooth join, including repeated frequencies with different phases and
+joins between words. An integrated quintic frequency change and a signed
+shortest phase rotation meet both endpoint phases at constant envelope
+without extending a symbol. No extra fields, known preamble, length,
+response or termination signal are sent. Keep both peers on the same
+planner version. The chosen timing, copies and layout can change.
+
+All radios use adaptive transitions. The frequency change starts at
+1.5 ms and uses the longest applicable width below.
 
 | Tone duration | Frequency change | Width |
 | --- | --- | --- |
@@ -2847,25 +2863,21 @@ the longest applicable width below.
 | At least 64 ms | At least 1 kHz | 6 ms |
 | At least 64 ms | At least 500 Hz with either tone ≥750 Hz from grid center | 6 ms |
 
-Longer transitions reduce energy near the filter skirts but spend less
-time on the exact tone. Auto prices the additional loss over 1.5 ms from
-the mean in-phase projection for uniform independent neighboring tones
-on the selected grid. If the remaining margin cannot cover it, Auto
-quotes the pass using 1.5 ms. Admission assumes no benefit from a
-radio's filter or power amplifier. A [verified full-drive IC-7100
-uplink](matrix-satellite.md#peak-limited-ic-7100-playback) can still
-prefer the adaptive shape for playback on the tested grid.
-The width is local to the transmitter. DATA bits, phase at the ends of
-the transition, interleaving, UTC calendar and receiver search stay the
-same. See the [paired trials and their limits](validation.md#matrix-transmit-energy).
-
-Short manual profiles keep their 1.5 ms frequency transition. Where two
-independently keyed phases differ, the shortest rotation also changes
-instantaneous frequency. Measure the distance in Hz from the midpoint
+Where two keyed phases differ, the rotation also changes instantaneous
+frequency. Measure the distance in Hz from the midpoint
 of the two tones to the ±1,400 Hz edge in the direction of rotation.
-The transition in seconds is 1.5 divided by that distance for a
-quarter-turn and 2 divided by it for a half-turn. This reserves the
-longest changes for rotations toward a nearby band edge.
+Allow 1.5 divided by that distance in seconds for a quarter-turn and
+2 divided by it for a half-turn. Coded MFSK rounds up to a supported
+width satisfying both guards. Uncoded SSB profiles use the continuous
+rotation duration, extended as necessary for the 3 and 6 ms jumps.
+
+Longer transitions spend less time on the exact tone. For coded MFSK
+Auto charges the full modeled projection loss before accepting a plan,
+including after cyclic outages. The model averages the in-phase response
+over ordered tone pairs on the selected grid and all 16 phase pairs.
+It credits no unmeasured transmitter gain. Playback keeps the quoted
+shape regardless of radio, drive or spare reserve. See the
+[paired trials and their limits](validation.md#matrix-transmit-energy).
 
 At 62.5 symbols/s a fixed 3 ms trial with alternating half-turns on the
 lowest manual tone gave only 24.1 dB of integrated attenuation. A 6 ms
@@ -2882,7 +2894,12 @@ inside each end, capped at one sixteenth of a tone for manual profiles.
 Guarded hops retain the existing RF ramps and silence.
 A simulated obstruction mutes the affected samples after waveform
 generation. The neighboring tones still follow the transmitted phase.
-Sub9 and long rolling holds retain their existing timing and waveform.
+Long SSB holds retain their repeated interior cell. Only the actual
+tone boundaries need adaptive phase and frequency corrections. Never
+replay the transition on every cell of a long hold. Calibrated playback
+uses the same corrected samples for the power estimate and output.
+Sub9 changes keyed phase at each placement. One IQ sample already
+spans 390.625 ms, so millisecond SSB ramps cannot be represented there.
 
 `test_matrix_audio --hf-fsk-spectrum` measures two-word bursts of
 generated DATA with at least one second of zero padding at each end
@@ -2890,7 +2907,7 @@ and no analysis window. It compares integrated power outside ±1.4 kHz
 with power inside, and separately compares the strongest outside and
 inside 6.25 Hz bands. It also checks energy beyond ±2 kHz where sampled.
 IQ uses both frequency signs and real audio uses the positive half.
-The 154 IQ and PCM checks cover all three coded grids at one, two,
+The 202 IQ and PCM checks cover all three coded grids at one, two,
 four and ten looks and the nine non-Sub9 manual grids at one cell per tone.
 They exercise keyed DATA, extreme frequency and phase changes, 400 ms
 FHSS guards where hopping is supported and 113-frame PCM chunks.
@@ -2898,7 +2915,7 @@ The reference is the DATA center on one RF setting. The test does
 not collapse a hopping radio's total
 RF span into that interval.
 
-In matched 8.192 s, 62.5-symbol/s coded bursts, integrated out-of-band
+In the earlier common-phase 8.192 s, 62.5-symbol/s coded bursts, integrated out-of-band
 power relative to in-band power changed as follows.
 
 | Generated DATA | Abrupt changes | Shaped changes |
@@ -2918,13 +2935,13 @@ manual IQ check at 62.5 symbols/s (four starting positions, 14 ending
 positions and four relative phases), the worst integrated ratio was
 −27.43 dB, with −40.43 dB beyond ±2 kHz.
 
-As a separate check on unchanged rolling holds, 21 partial-word 48 kHz
+Before the extension to rolling holds, 21 partial-word 48 kHz
 audio excerpts covered keyed tones, alternating edges with half-turns
 and repeated half-turns at the lower edge. These used the wide-offset
 pool at 62.5 Hz spacing (16, 32 and 64 cells at 32 kHz IQ, 48 at
 8 kHz) and 125 Hz spacing (32 and 64 cells at 32 kHz IQ, 32 at 8 kHz).
 The worst integrated ratio was −31.80 dB over a 2.048 s excerpt.
-Abrupt phase changes can remain audible on these slower holds.
+Those excerpts used abrupt changes at hold boundaries.
 
 The 26 dB design target follows the bandwidth definition in
 [47 CFR 97.3(a)(8)](https://www.law.cornell.edu/cfr/text/47/97.3)
@@ -3124,20 +3141,26 @@ winning evidence. The result must exceed half the squared cutoff.
 This check can only lower the score. Neither the model nor these
 bounded trials establish a miss or false-admission probability.
 
-**Examples across link budgets.** With crystal baseband, IC-7100 and
+**Examples across link budgets.** The following comparisons cover
+an earlier planner. With crystal baseband, IC-7100 and
 3 dB reserve, the 4 W, 144 MHz HF Best case at 130 dB loss and
 −174 dBm/Hz uses 64 independently keyed 16 ms tones. Fake FCC
 selects 40 s dwells and averages 1.028 s per word, down from 41.124 s.
 
 At 2 mW, 14 MHz, FT8 Disturbed, 130 dB loss, −137 dBm/Hz and
 10 dB reserve with the same oscillators and no hopping, each placement
-takes 1.28 s. The 209 copies (6,688 placements) take 8,560.64 s per
+took 1.28 s. The 209 copies (6,688 placements) took 8,560.64 s per
 word, compared with 245.76 s per selection and 15,728.64 s per word
 on the earlier rolling plan. Reducing path loss to 120, 114, 108 and
 103 dB selects 6.25, 15.625, 31.25 and 62.5 symbols/s respectively.
-A GPSDO-XO shift at the original loss now selects 926.72 s at 6.25
+A GPSDO-XO shift at the original loss selected 926.72 s at 6.25
 symbols/s. The absolute 1 Hz gate previously forced 5,816.32 s,
 about 6.47 dB above the 1,310.72 s unrestricted reference.
+
+With keyed adaptive transitions and the extended Console search, the
+2 mW IC-7100 example at 130 dB now uses 105 copies of 32 placements
+lasting 2.56 s each. A word takes 8,601.6 s. Three words can share an
+interleave group here. A five-word message requires two groups.
 
 A bounded UTC planner comparison against the preceding fixed 160 ms
 coded selector varied C/N₀ after reserve from −10 to 90 dB-Hz in
@@ -3170,25 +3193,24 @@ service or field performance.
 **HF Console example.** At 2 mW, 140 dB loss, −146 dBm/Hz, crystal
 baseband, IC-7100 at 30 MHz, HF Worst and 3 dB requested reserve,
 fixed-frequency Auto now searches widths one through five. A ten-bit
-word has 54 rounds of 32 symbols at 1.5625 Hz with 62.5 Hz spacing.
-That gives 1,728 placements at 640 ms each. The previous 250 rounds
-at 160 ms fit only a singleton. With Fake FCC
-and Auto dwell, 124 symbols fit each 20 s dwell and a word uses 8,160.
-The list reaches 30.4975 MHz. At 0.4, 1 and 2 s dwells the 6.25 Hz
-candidate falls just below reserve even at 256 copies. At 4 s its search
-exceeds the work budget. These four dwells select 3.125 Hz instead.
+word has 55 rounds of 32 symbols at 1.5625 Hz with 62.5 Hz spacing.
+That gives 1,760 placements at 640 ms each. The previous 250 rounds
+at 160 ms fit only a singleton. With Fake FCC and Auto dwell, 62 symbols
+fit each 20 s dwell and a word uses 3,616 placements at 3.125 Hz.
+The list reaches 30.4975 MHz. The 0.4, 1, 2 and 4 s dwells also select
+3.125 Hz, with 114, 116, 114 and 113 rounds respectively.
 
 | RF setting | Mean scheduled seconds per word | Modeled margin | Observer seconds from emission | Observer/RX |
 |---|---:|---:|---:|---:|
-| Off | 1,105.92 | 3.002 dB | 850.55 | 0.769× |
-| Fake FCC, 20 s | 1,316.13 | 3.008 dB | 170,785 | 129.76× |
-| Fake FCC, 0.4 s | 1,446.40 | 3.018 dB | 216,432 | 149.64× |
+| Off | 1,126.40 | 3.028 dB | 850.55 | 0.755× |
+| Fake FCC, 20 s | 1,166.45 | 3.017 dB | 170,785 | 146.41× |
+| Fake FCC, 0.4 s | 1,459.20 | 3.005 dB | 216,432 | 148.32× |
 
 The [observer model](#observerrx-time) selects wideband energy here.
 Its sufficient observation time can exceed the duration of a single
 message. The retired alternating-pair waveform took 6,553.6 s and
 13.1072 J with hopping off. Its predictable pair structure gave a
-modeled 161 s observation time. The five-width plan uses 2.212 J per word with
+modeled 161 s observation time. The five-width plan uses 2.253 J per word with
 hopping off and restores the approximately 851 s estimate of the slower
 independent-visit control. These are detector-specific comparisons.
 A public amateur key permits an observer to run the receiver as well.
@@ -3196,9 +3218,9 @@ A public amateur key permits an observer to run the receiver as well.
 **VHF and UHF Console examples.** Both use 40 W, 200 dB path loss,
 −174 dBm/Hz, 3 dB reserve, crystal baseband, IC-7100 RF and HF Best.
 The 32 positions are spaced by 62.5 Hz. Fixed-frequency UTC Auto uses
-seven copies at VHF and 31 at UHF. With 160 ms tones the ten-bit words
-take 35.84 s and 158.72 s respectively, with reserves of 3.181 and
-3.054 dB. Their maximum blind widths are 18 and five.
+20 copies at 144 MHz and 32 at 450 MHz. With 64 ms and 160 ms tones
+the ten-bit words take 40.96 s and 163.84 s respectively, with reserves
+of 3.184 and 3.098 dB. Their maximum blind widths are seven and five.
 
 The earlier comparison below used a narrower layout search. Times are
 mean scheduled seconds per ten-bit DATA word. The reference uses the
@@ -4454,6 +4476,11 @@ detector and one endpoint before observing any samples. The target is a
 **sufficient time for 90% detection**, with at most 1% false alarm over the
 chosen search. An observer may detect earlier. A longer bound alone cannot
 establish a privacy improvement.
+
+The estimate does not test spectral lines from repeated phase relationships.
+The [paired waveform test](validation.md#keyed-transitions-and-blind-console-pages)
+separately measures the energy on exact symbol harmonics. Keep this
+diagnostic separate from the time estimate and from field detectability.
 
 On the [FHSS calendar](#matrix-rf-hopping), a train can start at an RF
 boundary or inside a dwell. The first-tone estimate checks both the

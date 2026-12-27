@@ -150,11 +150,16 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
         // Samples on guarded hop ramps have no adjacent DATA tone.
         const auto end = onset + profile.tone_samples();
         if (sample >= onset && sample < end) {
-            const auto n = profile.adaptive_glide_samples();
+            const auto turn = [&](std::size_t a) {
+                return int(schedule.tones[a + 1].phase_quarters) - int(schedule.tones[a].phase_quarters);
+            };
+            const auto n = profile.tone_samples();
             if (slot && !up && sample - onset < detail::mfsk_max_transition_samples)
-                value *= Sample(detail::mfsk_rotation(position(slot - 1), position(slot), n, unsigned(sample - onset)));
+                value *= Sample(detail::mfsk_rotation(position(slot - 1), position(slot), n, turn(slot - 1),
+                                                      true, unsigned(sample - onset)));
             if (slot + 1 < profile.tone_count() && !down && end - sample < detail::mfsk_max_transition_samples)
-                value *= Sample(detail::mfsk_rotation(position(slot), position(slot + 1), n, unsigned(end - sample)));
+                value *= Sample(detail::mfsk_rotation(position(slot), position(slot + 1), n, turn(slot),
+                                                      false, unsigned(end - sample)));
         }
         return value;
     };
@@ -178,6 +183,20 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
         } else {
             std::copy_n(composite.begin() + static_cast<std::ptrdiff_t>(stored_sample),
                         available, spectrum.begin());
+        }
+        if (long_hold && profile.smooth_tones()) {
+            const auto slot = source_row / profile.cells_per_tone;
+            const auto cell = source_row % profile.cells_per_tone;
+            const auto at = [&](std::size_t i) {
+                return selected_tone(schedule.tones[i], word ^ schedule.word_mask);
+            };
+            const auto radius = detail::transition_support(profile);
+            if (slot && cell == 0)
+                for (unsigned i = 0; i < radius; ++i)
+                    spectrum[i] *= Sample(detail::rolling_rotation(profile, at(slot - 1), at(slot), true, i));
+            if (slot + 1 < profile.tone_count() && cell + 1 == profile.cells_per_tone)
+                for (unsigned i = 1; i < radius; ++i)
+                    spectrum[cell_samples - i] *= Sample(detail::rolling_rotation(profile, at(slot), at(slot + 1), false, i));
         }
         if (long_hold && profile.fhss.enabled()) {
             for (std::size_t i = 0; i < available; ++i)

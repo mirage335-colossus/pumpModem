@@ -381,13 +381,11 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         double lowest=link.cn0_db_hz;
         double min_cn0=std::numeric_limits<double>::infinity(),min_carrier=min_cn0,min_demand=min_cn0;
         double downlink_headroom=min_cn0,required_carrier=-min_cn0;
-        // A shared reference is an additional hard condition. The Auto
-        // waveform can spend its surplus margin down to the operator reserve.
-        // Charge the ramp before inverting the two-leg C/N0 budget.
+        // A shared reference is an additional hard condition. Charge the
+        // ramp before inverting the two-leg C/N0 budget.
         const double edge_retained=mode.norad==7530 ? ao7_edge_ramp_energy_fraction(duration) : 1.;
         if(!(edge_retained>0.))return {};
         const double edge_loss_db=-10.*std::log10(edge_retained);
-        link.plan.preserve_mfsk_reserve(link.inputs.reserve_db+edge_loss_db);
         const double required=edge_loss_db+link.shared_cn0_db_hz.value_or(
             link.plan.cn0_db_hz-link.plan.margin_db+settings.margin_db);
         const int steps=area_steps(duration+slack);

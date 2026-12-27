@@ -1301,26 +1301,25 @@ See the [paired 70 cm readings](../_ref/satellite/Astra-6.3/measurements/ic7100-
 
 <a id="peak-limited-ic-7100-playback"></a>
 
-**Peak-limited IC-7100 playback.** The planner can select a 1.5 ms
-transition on a marginal pass. At
-playback, the paired IC-7100 can instead use the smoother 3 and 6 ms
-transitions on large jumps. This requires the verified −8 dB setup
-above, 100% TX Volume, full envelope, ordinary 0.7 sample amplitude,
-32 positions at 62.5 Hz spacing and symbols of at least 64 ms. The
-choice is made once after verification, before generating audio.
-An AO-7 ramp, calibrated drive, Helper, attenuation, or a different
-mixer target leaves the planned waveform alone.
+**Adaptive playback.** Satellite and Console use the same
+[keyed transitions](matrix-modem.md#tone-transitions-and-occupied-spectrum)
+on every coded grid. The planner charges the modeled projection loss
+before checking the reserve, including on a marginal pass. Neither a
+receiver setting nor the transmitter's mixer, ramp, meter or selected
+volume switches the pulse at launch. No radio currently has an
+exception. The earlier IC-7100 test found higher median PO and lower
+ALC for smoother frequency changes. It used the previous common-phase
+waveform. The [new filter trials](validation.md#matrix-transmit-energy)
+show the benefit depends on audio placement. The planner assumes no
+extra RF power.
 
-The radio indicated higher median PO and lower ALC in the paired
-comparison. A modeled peak limit also favored smoother transitions.
-The operator can see the additional predicted loss at equal drive
-during and after playback. The **0.15 dB** ceiling is a limit on that
-tradeoff. On a linear transmitter the achieved margin could be lower
-than the quoted one by that amount. No meter value enters the
-decision. The software adds no assumed RF gain to the budget and
-cannot use this preference to admit a pass, change power, shorten a
-message or change the receiver's search. A preview or simulation
-without a verified physical output uses the original quote.
+JO-97 has no assumed regular interruption. With a positive gap set for
+JO-97, Auto budgets for a restart anywhere within the carrier search.
+It requires the full search width to carry acquisition, since either
+half alone may be too short to detect in a local frequency window.
+This can cost additional copies or a slower plan. Gaps representing
+only an amplitude fade retain the ordinary window comparison. A return
+outside the declared search still requires retuning.
 
 **TX Doppler** reports how a scheduled, uncalibrated, CI-V keyed
 LEO message places its tones. The split dial compensates a change

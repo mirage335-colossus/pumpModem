@@ -60,6 +60,7 @@ struct Ray {
 };
 struct Push {
     double first_sample, arrival, delay, support_end, inverse_rate;
+    double transition_limit;
     std::uint32_t count, source_extent, tone_samples, phase_enabled;
     float noise_scale;
     std::uint32_t model;
@@ -82,10 +83,10 @@ static_assert(sizeof(SimulationVulkanBlock) == 72 && offsetof(SimulationVulkanBl
 // the full block array, including on a short final submission.
 static_assert(maximum_blocks == 256 && ray_count == 4);
 constexpr auto carrier_offset = ray_count * sizeof(Ray) + maximum_blocks * sizeof(SimulationVulkanBlock);
-static_assert(sizeof(Push) == 80 && offsetof(Push, count) == 40 && offsetof(Push, static_direct) == 64);
-static_assert(sizeof(WidePush) == 104 && offsetof(WidePush, source_extent) == 80);
-static_assert(sizeof(RestartPush<Push>) == 96 && offsetof(RestartPush<Push>, source_phase_first) == 80);
-static_assert(sizeof(RestartPush<WidePush>) == 120 && offsetof(RestartPush<WidePush>, source_phase_first) == 104);
+static_assert(sizeof(Push) == 88 && offsetof(Push, count) == 48 && offsetof(Push, static_direct) == 72);
+static_assert(sizeof(WidePush) == 112 && offsetof(WidePush, source_extent) == 88);
+static_assert(sizeof(RestartPush<Push>) == 104 && offsetof(RestartPush<Push>, source_phase_first) == 88);
+static_assert(sizeof(RestartPush<WidePush>) == 128 && offsetof(RestartPush<WidePush>, source_phase_first) == 112);
 static_assert(sizeof(SimulationSourcePhase) == 3 * sizeof(double));
 static_assert(sizeof(Sample) == 8);
 static_assert(cell_samples == 512 && grid_positions == 352 && first_bin == -176 &&
@@ -109,6 +110,30 @@ std::vector<std::uint32_t> pack_source(const SimulationVulkanSource& source) {
     return result;
 }
 
+double rolling_transition_limit(const SimulationVulkanSource& source, double rate) {
+    if (!source.rolling_glides) return 0.;
+    const double scale = rate / 8000.;
+    double limit = 0.;
+    for (std::size_t i = 1; i < source.tones.size(); ++i) {
+        const auto before = source.tones[i - 1], after = source.tones[i];
+        if (before == simulation_muted_tone || after == simulation_muted_tone) continue;
+        const int a = int(before & 511u), b = int(after & 511u);
+        const double edge = std::max(std::abs(a + first_bin), std::abs(b + first_bin)) * scale;
+        const double step = std::abs(a - b) * scale;
+        const double half = frequency_half(step, edge, double(source.tone_samples) / scale);
+        double width = 2. * half * scale;
+        const int quarters = shortest_turn(int((after >> 9) & 3u) - int((before >> 9) & 3u));
+        if (quarters) {
+            const double midpoint = (.5 * (a + b) + first_bin) * rate / cell_samples;
+            const double guard = 1400. - (quarters > 0 ? midpoint : -midpoint);
+            const double rotation = (std::abs(quarters) == 1 ? 1.5 : 2.) * rate / guard;
+            width = half == mfsk_transition_samples ? rotation : std::max(rotation, width);
+        }
+        limit = std::max(limit, .5 * width);
+    }
+    return limit;
+}
+
 const vk::Spirv& shader_binary() {
     static const auto binary = compile_vulkan_shader(simulation_vulkan_shader);
     return binary;
@@ -121,25 +146,25 @@ const vk::Spirv& wide_shader_binary() {
 }
 
 const vk::Spirv& data_shader_binary(bool wide_source, bool source_outages, bool restart_phase, bool carrier,
-                                   bool smooth_tones, bool mfsk_adaptive_glide) {
-    if (carrier || smooth_tones) {
+                                   bool smooth_tones, bool rolling_glides) {
+    if (carrier || smooth_tones || rolling_glides) {
         // Compile each source combination once, with the beacon evaluated
         // before delayed-path and oscillator effects.
         static std::mutex mutex;
         static std::map<unsigned,vk::Spirv> binaries;
         const unsigned mode=unsigned(wide_source)+2*unsigned(source_outages)+4*unsigned(restart_phase)+
-            8*unsigned(carrier)+16*unsigned(smooth_tones)+32*unsigned(smooth_tones && mfsk_adaptive_glide);
+            8*unsigned(carrier)+16*unsigned(smooth_tones)+32*unsigned(rolling_glides);
         std::lock_guard lock(mutex);
         if (auto it=binaries.find(mode);it!=binaries.end()) return it->second;
         std::string defines="#version 450\n";
         if(carrier)defines+="#define MATRIX_SOURCE_CARRIER\n";
+        if(rolling_glides)defines+="#define MATRIX_ROLLING_GLIDES\n";
         if(smooth_tones) {
             defines+="#define MATRIX_SMOOTH_TONES\n#define MATRIX_TRANSITION_SAMPLES "+
                 std::to_string(mfsk_transition_samples)+"\n#define MATRIX_MAX_TRANSITION_SAMPLES "+
                 std::to_string(mfsk_max_transition_samples)+"\n#define MATRIX_EDGE_SAMPLES "+
                 std::to_string(mfsk_edge_samples)+"\n";
-            if (mfsk_adaptive_glide)
-                defines+="#define MATRIX_ADAPTIVE_GLIDE\n#define MATRIX_GLIDE_LONG_SAMPLES "+
+            defines+="#define MATRIX_GLIDE_LONG_SAMPLES "+
                     std::to_string(mfsk_glide::long_samples)+"\n#define MATRIX_GLIDE_MEDIUM_SAMPLES "+
                     std::to_string(mfsk_glide::medium_samples)+"\n#define MATRIX_GLIDE_LARGE_STEP "+
                     std::to_string(mfsk_glide::large_step)+"\n#define MATRIX_GLIDE_EDGE_STEP "+
@@ -196,13 +221,15 @@ struct SimulationVulkanDevice::Impl {
     const SimulationVulkanChannel channel;
     const std::uint64_t extent, tone_samples;
     const bool wide_source, restart_phase;
+    const double transition_limit;
     SimulationAdapterWork::Memory memory;
 
     Impl(const MatrixVulkanAdapter& adapter, const SimulationVulkanSource& source,
          const SimulationVulkanChannel& settings, bool source_outages)
         : shared(renderer_device(adapter)), context(shared, vk::DescriptorPoolShape{2, 12}), channel(settings),
           extent(source.extent), tone_samples(source.tone_samples),
-          wide_source(extent > UINT32_MAX - fractional_support_samples), restart_phase(source.restart_phase) {
+          wide_source(extent > UINT32_MAX - fractional_support_samples), restart_phase(source.restart_phase),
+          transition_limit(rolling_transition_limit(source, settings.iq_rate)) {
         if (!context.try_admit(workspace))
             throw vk::MappedMemoryPressure("Matrix Vulkan simulation workspace is busy");
         const auto push_bytes = wide_source
@@ -218,7 +245,7 @@ struct SimulationVulkanDevice::Impl {
         }
         pipeline = std::make_unique<vk::Pipeline>(context,
             data_shader_binary(wide_source, source_outages, restart_phase, bool(carrier), source.smooth_tones,
-                               source.mfsk_adaptive_glide),
+                               source.rolling_glides),
                                                   6, push_bytes);
         quiet_pipeline = std::make_unique<vk::Pipeline>(context, noise_shader_binary(), 6, sizeof(Push));
         auto source_data = pack_source(source);
@@ -372,6 +399,7 @@ struct SimulationVulkanDevice::Impl {
 
         const Push push{.first_sample = static_cast<double>(batch.first_sample), .arrival = channel.arrival,
             .delay = channel.delay_samples, .support_end = channel.support_end, .inverse_rate = 1. / channel.iq_rate,
+            .transition_limit = transition_limit,
             .count = static_cast<std::uint32_t>(count),
             .source_extent = wide_source ? 0 : static_cast<std::uint32_t>(extent),
             .tone_samples = wide_source ? 0 : static_cast<std::uint32_t>(tone_samples),
@@ -458,6 +486,7 @@ std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
             throw Error("Matrix Vulkan simulation native layout is unavailable");
         bool source_outages = false;
         if (!source.extent || source.extent > simulation_vulkan_maximum_source_samples || !source.tone_samples ||
+            (source.rolling_glides && !source.smooth_tones) ||
             source.extent % source.tone_samples || source.tones.size() != source.extent / source.tone_samples ||
             source.tones.size() > (1u << 20) || source.phases.size() != cell_samples ||
             source.response.size() != grid_positions || std::ranges::any_of(source.tones, [&](auto tone) {

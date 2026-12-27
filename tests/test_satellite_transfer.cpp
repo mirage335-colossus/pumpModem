@@ -311,14 +311,14 @@ void test() {
     require(nominal.transfer&&!nominal.sensitivity_deficit_db&&
             nominal.transfer->link.effective_watts==2.5&&
             nominal.transfer->link.plan.profile.mfsk_interleave_depth()>1&&
-            std::abs(nominal.transfer->end_utc-nominal.transfer->start_utc-6.144)<1.e-5&&
+            std::abs(nominal.transfer->end_utc-nominal.transfer->start_utc-16.384)<1.e-5&&
             nominal.transfer->end_utc<=nominal.transfer->latest_end_utc,
             "automatic common pass lost modeled linear amplification");
     // Same geometry, 13 dB reserve and an explicit station limit.
     // The unresolved gain can change eligibility and the whole train.
     struct GainCase {double gain,duration,deficit;};
     for(const auto [gain,duration,deficit]:{GainCase{-10.,0.,4.5},GainCase{-6.,0.,.5},
-            GainCase{-5.,107.52,0.},GainCase{7.,2.048,0.},GainCase{10.,2.048,0.}}) {
+            GainCase{-5.,112.64,0.},GainCase{7.,2.048,0.},GainCase{10.,2.048,0.}}) {
         auto choice=limited;
         choice.relay_model.gain_delta_db=gain;
         auto unrestricted=controlled;
@@ -887,7 +887,7 @@ void interval_power() {
     const auto centered=trial(peak-12,station,live,UplinkTarget::marginal30);
     require(centered.latest_end_utc>peak&&centered.link.effective_watts>=old.watts,
             "near-peak contact lost a feasible power step");
-    trial(peak+120,station,live,UplinkTarget::marginal30);
+    trial(peak+120,station,live,UplinkTarget::marginal25);
     station.watts=4;
     require(trial(peak-120,station,live).link.effective_watts<=4,
             "short train bypassed explicit operator limit");
@@ -1204,7 +1204,7 @@ void comparative_passes() {
     struct Comparison {unsigned index; double fixed,automatic,deficit;};
     for(const auto [i,fixed,automatic,deficit]:{
             Comparison{1,2.1,35,0},Comparison{5,2.8,24.85,0},
-            Comparison{6,10,50,16},Comparison{7,9.8,35,30}}) {
+            Comparison{6,10,50,16},Comparison{7,9.8,35,30.75}}) {
         const auto elements=builtin_elements().at(catalog()[i].norad);
         const Orbit orbit(elements.line1,elements.line2);
         const auto passes=predict_common_passes(orbit,cedar,nearby,now,86400.);

@@ -60,6 +60,209 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Matrix transmit energy
 
+### Keyed transitions and blind Console pages
+
+27 December 2026 UTC, native Linux, changes from `9602649f`.
+Console and Satellite Matrix now use the same per-placement keyed
+phases and adaptive coded transitions. The earlier playback override
+and margin-dependent short pulse are retired. Plan both ends again
+with the same version. Symbol counts are unchanged for a fixed
+profile, but Auto can choose different profiles to pay the complete
+modeled projection cost, provide stronger interleaving and keep the
+UTC opening wait within bounds.
+
+`test_matrix_interleave --glide` checks all ordered frequency pairs,
+all quarter-turn differences and both halves of the join against a
+separate polynomial evaluation. Across three grids and five durations
+per grid the largest modeled loss relative to flat tones was 0.15746 dB.
+The five-word, 1,280-tone, 64 ms fixture used the same placements and
+duration for a common phase control and the keyed waveform. Folding
+the unwindowed burst at one symbol period gave 2.511% and 0.0755% of
+total energy respectively on exact symbol harmonics, a 33.3-fold
+reduction. This measures one source of spectral concentration.
+It does not measure interception probability or establish a general
+low probability of intercept.
+
+In a separate paired test **both arms had keyed phases**. At the same
+filtered peak, the synthetic 300–2700 Hz passband with 100 Hz skirts
+gave the following mean power ratios. The control uses a 1.5 ms pulse
+at every join and is confined to the test.
+
+| Hold / center | Control | Adaptive | Change |
+|---|---:|---:|---:|
+| 64 ms / 1650 Hz | 0.6040 | 0.6772 | +0.497 dB |
+| 160 ms / 1531 Hz | 0.6776 | 0.8500 | +0.984 dB |
+| 160 ms / 1775 Hz | 0.3908 | 0.3911 | +0.003 dB |
+
+At 1775 Hz the top tone reaches 2712.5 Hz. Little improvement remains
+there. No measured or assumed transmitter gain enters the budget.
+The adaptive five-word waveform recovered through a middle-half fade,
+and through 2 s on / 5 s off with and without the modeled filter at
+the test energies. The [earlier hardware trials](#earlier-common-phase-trials)
+used a different phase schedule. This revision had no on-air test.
+
+`test_matrix_wire_vectors --console-interleave-census` covers each
+integer loss from 140 to 212 dB at 14.074 MHz, 10 W, −174 dBm/Hz,
+3 dB reserve, crystal baseband and IC-7100 shift. All 292 quotes fit.
+The original planner survey found 48 cases where an equally fast or
+faster five-word alternative fit but Auto selected fewer lanes.
+The new census repeats the comparison against a separate request for
+a minimum depth of five, using the current projection model in both.
+
+| Channel | Previous survey, full page | Keyed adaptive Auto, full page | Missed equal or lower cost now |
+|---|---:|---:|---:|
+| HF Best | 70/73 | 71/73 | 0 |
+| HF Typical (midlatitude moderate) | 68/73 | 71/73 | 0 |
+| HF Moderate | 26/73 | 70/73 | 0 |
+| HF Worst | 70/73 | 70/73 | 0 |
+| Total | 234/292 | 282/292 | 0 |
+
+For the remaining ten quotes the explicit five-word plan failed
+admission. The census prints `page=unavailable` for these. Eight
+supported two to four lanes. HF Moderate and Worst at 212 dB each
+retained one. The counts describe planner coverage, not delivery rates.
+
+`test_matrix_interleave --late-console` starts capture halfway through
+each of three previously unstriped pages, plus 17 samples, with no
+configured start or length. It uses each Auto plan's search, nominal
+word energy, 73 ppm clock error, +7 Hz and complex white noise with
+seed 616173. Each received all five original words and one physical
+closure, without input gaps. The spread presets price the plans.
+The replay uses controlled offsets and noise, without a fading model.
+
+| Plan / loss | Max width | Seconds per word | Margin | Missing start |
+|---|---:|---:|---:|---:|
+| HF Moderate / 180 dB | 23 | 1.024 | 9.03 dB | 2.562 s |
+| Midlatitude moderate / 185 dB | 11 | 1.024 | 4.35 dB | 2.562 s |
+| HF Best / 193 dB | 18 | 6.144 | 3.51 dB | 15.361 s |
+
+The 5.120 s competitor in the last case waits up to 2.560 s for
+an opening, exceeding the 2.048 s Auto limit. The first two cases
+cost no additional DATA time. On the Ryzen 5 PRO 5650U with 24
+software workers these three bounded runs ended with zero queue
+debt. They cannot establish sustained performance on other searches.
+
+At 203 dB Auto now selects 25 copies of 20 looks and seven clock
+slopes. The 256 s words put 1,280 s of DATA on air. The 205 dB
+case uses 29 copies of 40 looks and 15 slopes, giving 593.92 s
+per word. Both have five blind widths. The receiver needs samples
+beyond the nominal end of the quiet search for timing and clock fits.
+With a fixed one-second guard the 205 dB test recovered all five
+words but stopped before closure. Continuing the same noisy input
+gave physical completion 1.6465 s past that nominal end. The replay
+now budgets both timing neighborhoods, clock slip and interpolation
+support, as the channel simulator does. This adds no transmitted time.
+The final `--late-deep` replay received all five words in order and
+one physical completion in both cases, without input gaps. The 203 dB
+run missed 639.955 s and used 135.25 s for 1,921.12 s of input. The
+205 dB run missed 1,484.69 s and used 288.94 s for 4,456.70 s of input.
+Peak queue debt was 0.324 and 0.697 s respectively. Other tests ran
+concurrently. These bounded observations include waiting for CPU time.
+
+The calibrated rolling check compared the bounded cell renderer with
+every PCM frame and reconstructed peak of a four-word train including
+a quiet slot. The UTC cancellation check covers partial playback and
+the exact join of two groups. Widths 5 and 16 use lanes 2 and 4 first
+respectively. The reservation must cover the actual leading address
+of the next group and release the unused suffix.
+
+On the Ryzen 5 PRO 5650U's Radeon (RADV RENOIR), native Vulkan
+simulation matched the CPU reference across coded transitions and
+rolling 3.2, 8, 16 and 32 kHz IQ, including a 32 kHz placement past
+the 32-bit index boundary. The renderer used FP32 samples and FP64
+phase coordinates. Four GPU late-join trials recovered five words
+and one closure each. CPU pass tests also recovered all seven
+single-word cases, including a 120 s blackout and both alignments
+of a 2 s on / 5 s off gate on the 225.28 s word. These are correctness
+checks only.
+
+Repeating the [50-bit paired sweep](#five-word-pages) with keyed phase
+changes gave the following complete deliveries. Each column uses two
+noise seeds with blind and agreed layouts. The same draws recur across
+energy levels and fade positions.
+
+| Energy per look | Clear | First half faded | Middle half faded | Last half faded | First half never captured |
+|---:|---:|---:|---:|---:|---:|
+| 1 and 1.189 each | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| 1.414 and 1.682 each | 4/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| 2 | 4/4 | 0/4 | 0/4 | 0/4 | 1/4 |
+| 2.378 | 4/4 | 0/4 | 0/4 | 0/4 | 4/4 |
+| 2.828 | 4/4 | 1/4 | 0/4 | 1/4 | 4/4 |
+| 3.364, 4 and 8 each | 4/4 | 4/4 | 4/4 | 4/4 | 4/4 |
+
+Across 200 trials no wrong word passed. One partial late join at energy
+2 returned three correct words and two uncertain words. The first
+4/4 point was 3.76 dB above clear for all three fade positions and
+2.26 dB above clear for late capture. A recorded fade includes noise
+that an absent recording omits. The grid spacing is 0.753 dB. These
+small paired samples cannot establish a field threshold.
+
+**Marginal carrier replay.** At +276 Hz residual, 8 dB-Hz, seed 84,
+the 122.88 s RS-44 example missed with the original receiver-coordinate
+noise samples, both with and without satellite carrier conditioning.
+Changing phase per placement changes the signal relative to a particular
+noise draw. A paired control rotates that same circular Gaussian noise by
+each tone's phase relative to the first. This preserves the old relative
+noise across the flat part of each tone without changing its distribution
+or power. Both paths then recovered the original word and closing quiet
+with an identical score of 7.20842. The test keeps both comparisons.
+At ±280 Hz and 12 dB-Hz both paths recovered in receiver-coordinate
+noise with identical scores for each sign. These few trials cannot
+establish a change in overall sensitivity.
+
+An interrupted replay intermittently lost both words at 48 dB-Hz.
+The initial log lacked a relay label. A targeted JO-97 test with
+a one-second interruption and a restart at 80% of the carrier radius
+found the two-copy local score within 0.02 of its 8.866 threshold.
+A midpoint saturation guard alone cleared that draw but still left
+little margin in weaker tests. JO-97 with a configured gap now prices
+the full-width score. At 37 dB-Hz, one second of ordinary fading cost
+3.072 s per word, versus 7.680 s allowing a frequency restart. The
+replanned two-word trials at 48 dB-Hz and at 37 dB-Hz with another
+8 dB of loss recovered both words and physical closure for both jump
+directions. The weaker two first-lane scores were 16.07 and 15.59
+against 8.827. This is a plausible failure mechanism. It cannot identify
+the original random draw or promise recovery of every restart.
+
+**Planner and playback regressions.** At 50 MHz, HF Worst with
+10.3 dBm, 140 dB loss and −146 dBm/Hz, the nine-width UTC plan now
+uses 14 rounds of 32 tones at 6.25 Hz. This adds one 5.12 s round,
+giving 71.68 s and a 3.174 dB modeled reserve. Replay recovered with
+both signs of the declared clock and RF error limits and with the
+oscillator model active. A separate 30 MHz Fake FCC replay at the
+requested reserve recovered its 3.125 Hz, 113-round word, detector
+display and closing quiet. The [Console examples](matrix-modem.md#preferred-fsk-rates-in-auto)
+give current scheduled durations for the preset links.
+
+The shared contract group passed 28/28, including offline boundaries.
+All 63 Matrix tests passed across the group run and focused reruns.
+The parallel group run ended after 61 results, with 54 passes. The
+nine remaining checks passed after fixture updates and standalone
+reruns, including the rebuilt full GUI test in 151.20 s. Running
+separately resolved satellite panel and interruption deadlines and
+a receiver assignment failure under load. The GPSDO replay took
+128.7 s during contention. Its subprocess deadline is now 180 s,
+with the same DATA, timing and closure assertions. The playback fixture
+now uses an independent key for a separate trial so that two test
+transmitters cannot reuse the same reserved UTC opening. The live
+reservation check remains in force. The complete native simulator
+passed in 358.34 s after updating the expected keyed transition and
+Auto profiles.
+
+The GUI's short HF trial now selects a 4,096-sample coded word.
+At 8 kHz the 0.37 s arrival offset places the end of the signal
+in the second 4,096-sample block. The streamed simulator generates
+8,191 Gaussian phase increments and continues observing the remaining
+quiet after it stops drawing phase. A separate fixed 62.5 Hz
+non-streamed replay still checks one increment per captured sample
+after the first. Both checks require DATA and physical completion.
+
+### Earlier common-phase trials
+
+The following measurements and configuration choices describe the
+previous implementation through `9602649f`. The 1.5 ms fallback,
+conditional drive override and associated pricing below are historical.
+
 27 December 2026 UTC, native Linux, relative to `366989ee`. The
 [70 cm station record](../_ref/satellite/Astra-6.3/measurements/ic7100-drive-20261227/README.md)
 contains the raw CI-V samples, hashes, filter assumptions and controls.
@@ -350,6 +553,10 @@ at closure. Its separate queue and memory allowance still apply. The
 single-calendar debt figures do not measure this arbitration.
 
 ### Pricing a whole page
+
+This earlier study predates the [keyed transition
+revision](#keyed-transitions-and-blind-console-pages). The historical
+rates, copies and width limits below describe the earlier planner.
 
 At the same HF settings, the old multiword history limits and the ordinary
 10% airtime preference left avoidable holes. At 203 dB loss a 49-copy

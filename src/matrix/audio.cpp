@@ -152,14 +152,23 @@ struct StreamReservationOwner {
 // A physical block can expose all the logical addresses in its group.
 // A smooth boundary also uses the next DATA tone in the last samples of
 // this block, even if playback is cancelled before the next callback. At
-// a group edge that tone belongs to lane zero of the following group.
+// a group edge stripe rotation can put a later lane on air first.
 std::size_t streamed_reservation_words(const Profile& profile,
         std::span<const std::uint16_t> payloads, std::size_t word) {
     const auto group = detail::interleaved_group(profile, payloads, word);
     const auto end = group ? group->first + group->depth : word + 1;
     const bool glide = profile.smooth_tones() && payloads[word] != quiet_transmit_slot &&
         word + 1 < payloads.size() && payloads[word + 1] != quiet_transmit_slot;
-    return std::max(end, word + 1 + glide);
+    if (!glide || word + 1 < end) return end;
+    const auto next = detail::interleaved_group(profile, payloads, end);
+    if (!next) return end + 1;
+    // Only the first round can contain the first physical placement.
+    // Use the actual mapper for small, deep and rebalanced tail groups.
+    for (unsigned lane = 0; lane < next->depth; ++lane)
+        for (int visit = 0; visit < symbols; ++visit)
+            if (!profile.mfsk_interleaved_tone(lane, visit, next->depth))
+                return next->first + lane + 1;
+    throw Error("Matrix interleaved group has no initial tone");
 }
 
 Bytes transmit_reservation_fingerprint(const Crypto& key) {
@@ -2147,21 +2156,9 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
                 low_edge < 175 || format.usable_passband_hz < high_edge)
                 throw Error("Selected audio device cannot pass the configured Matrix transmit band");
             gate.ready(profile, 0, stop, payloads.size(), noise);
-            // Only the verified physical chain can justify exchanging a
-            // small amount of on-bin energy for a lower filtered peak.
-            // Freeze the local choice before generating the first word.
-            if (courtesy.prefer_peak_limited_glide && courtesy.ready && courtesy.window &&
-                use_utc && !noise && !calibrated && !carrier && profile.coded_mfsk &&
-                !profile.mfsk_adaptive_glide && !profile.hopping && !profile.fhss.enabled() &&
-                courtesy.current() == AveragePower::full && !courtesy.edge_ramp_seconds &&
-                amplitude == .7f && playback_gain == 1.) {
-                auto shaped = profile;
-                shaped.mfsk_adaptive_glide = true;
-                const auto cost = 10. * std::log10(detail::mfsk_glide_power(profile) /
-                                                    detail::mfsk_glide_power(shaped));
-                if (cost > 0. && courtesy.prefer_peak_limited_glide(profile, cost))
-                    profile.mfsk_adaptive_glide = true;
-            }
+            // Adaptive coded-FSK transitions are part of the waveform for
+            // every transmitter. Do not condition them on radio identity,
+            // drive setting or a margin-dependent callback.
             if (use_utc)
                 schedule_utc_transmission(profile, noise ? nullptr : &key, noise ? 1 : payloads.size(), 0, stop,
                                           prepare, reservation_owner, courtesy.window ? &*courtesy.window : nullptr);
@@ -2192,12 +2189,40 @@ struct RadioMeasures {
     double reconstructed_pep_watts = 0;
 };
 
+// Reuse one flat cell per (position, phase) and rotate only the
+// samples near physical tone joins. Measurement uses exactly the same
+// lookup as playback with the stationary interior shortened.
+struct RollingCells {
+    std::vector<std::uint16_t> ids;
+    std::vector<DataTone> tones;
+    DataTone previous{}, next{};
+    unsigned support = 0;
+
+    Sample sample(const Profile& profile, std::span<const Sample> iq, std::size_t index,
+                  std::size_t duration) const {
+        const auto slot = index / duration;
+        const auto id = ids[slot];
+        if (!id) return {};
+        const auto flat = iq[std::size_t(id) * cell_samples + index % cell_samples];
+        const auto local = index % duration;
+        if (local >= support && duration - local >= support) return flat;
+        const bool following = local < support;
+        const auto other = following ? (slot ? tones[ids[slot - 1]] : previous) :
+            (slot + 1 < ids.size() ? tones[ids[slot + 1]] : next);
+        if (other.position == grid_positions) return flat; // quiet or a finite train edge
+        const auto here = tones[id];
+        return flat * Sample(detail::rolling_rotation(profile, following ? other : here, following ? here : other,
+                                                      following, unsigned(following ? local : duration - local)));
+    }
+};
+
 template<class Read, class Visit>
 void for_each_upsampled(std::size_t source_size, std::uint32_t iq_rate, std::stop_token stop, Read&& read, Visit&& visit) {
     audio::Resampler real(iq_rate, audio_sample_rate);
     audio::Resampler imag(iq_rate, audio_sample_rate);
-    std::size_t consumed_real = 0, consumed_imag = 0;
+    std::size_t consumed = 0;
     std::uint64_t output_index = 0;
+    std::array<float, 4096> real_input{}, imag_input{};
     std::array<float, 4096> real_output{}, imag_output{};
     bool real_finished = false, imag_finished = false;
     while (!real_finished || !imag_finished) {
@@ -2205,25 +2230,18 @@ void for_each_upsampled(std::size_t source_size, std::uint32_t iq_rate, std::sto
         execution::checkpoint();
         // Complex interpolation is performed by the shared streaming audio
         // converter, separately on I and Q, with identical finite boundaries.
-        std::vector<float> real_input, imag_input;
-        if (consumed_real < source_size) {
-            const auto count = std::min<std::size_t>(4096, source_size - consumed_real);
-            real_input.resize(count);
-            for (std::size_t i = 0; i < count; ++i) real_input[i] = read(consumed_real + i).real();
+        const auto count = std::min(real_input.size(), source_size - consumed);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto value = read(consumed + i);
+            real_input[i] = value.real();
+            imag_input[i] = value.imag();
         }
-        if (consumed_imag < source_size) {
-            const auto count = std::min<std::size_t>(4096, source_size - consumed_imag);
-            imag_input.resize(count);
-            for (std::size_t i = 0; i < count; ++i) imag_input[i] = read(consumed_imag + i).imag();
-        }
-        const bool real_end = consumed_real + real_input.size() == source_size;
-        const bool imag_end = consumed_imag + imag_input.size() == source_size;
-        const auto rp = real.process(real_input, real_output, real_end);
-        const auto ip = imag.process(imag_input, imag_output, imag_end);
+        const bool end = consumed + count == source_size;
+        const auto rp = real.process(std::span(real_input).first(count), real_output, end);
+        const auto ip = imag.process(std::span(imag_input).first(count), imag_output, end);
         if (rp.consumed != ip.consumed || rp.produced != ip.produced)
             throw Error("Matrix radio interpolation lost I/Q alignment");
-        consumed_real += rp.consumed;
-        consumed_imag += ip.consumed;
+        consumed += rp.consumed;
         real_finished = real.finished();
         imag_finished = imag.finished();
         for (std::size_t i = 0; i < rp.produced; ++i)
@@ -2234,26 +2252,23 @@ void for_each_upsampled(std::size_t source_size, std::uint32_t iq_rate, std::sto
 }
 
 RadioMeasures measure_radio_waveform(std::span<const Sample> source, const Profile& profile, std::stop_token stop,
-                                     std::size_t measured_tone_cells, std::span<const std::uint16_t> long_cell_ids) {
+                                     std::size_t measured_tone_cells, const RollingCells& cells) {
     if (source.empty()) throw Error("Matrix radio waveform is empty");
     RadioMeasures measures;
     long double power_sum = 0;
-    for (const auto sample : source) {
-        const auto power = std::norm(std::complex<double>(sample)) / 2;
-        if (!std::isfinite(power)) throw Error("Matrix radio waveform contains a nonfinite sample");
-        measures.sampled_peak_watts = std::max(measures.sampled_peak_watts, power);
-    }
     const bool long_hold = profile.long_tone_energy();
-    const auto measured_samples = long_hold ? long_cell_ids.size() * measured_tone_cells * cell_samples : source.size();
-    const auto total_samples = long_hold ? long_cell_ids.size() * profile.cells_per_tone * cell_samples : source.size();
+    const auto measured_samples = long_hold ? cells.ids.size() * measured_tone_cells * cell_samples : source.size();
+    const auto total_samples = long_hold ? cells.ids.size() * profile.cells_per_tone * cell_samples : source.size();
     const auto cell_frames = profile.audio_samples(cell_samples);
     const auto tone_frames = measured_tone_cells * cell_frames;
     const auto stationary_cell_start = (measured_tone_cells / 2) * cell_frames;
     const auto read = [&](std::size_t index) {
-        if (long_hold)
-            index = std::size_t(long_cell_ids[index / (measured_tone_cells * cell_samples)]) * cell_samples +
-                index % cell_samples;
-        return source[index];
+        const auto sample = long_hold ? cells.sample(profile, source, index, measured_tone_cells * cell_samples)
+                                      : source[index];
+        const auto power = std::norm(std::complex<double>(sample)) / 2;
+        if (!std::isfinite(power)) throw Error("Matrix radio waveform contains a nonfinite sample");
+        measures.sampled_peak_watts = std::max(measures.sampled_peak_watts, power);
+        return sample;
     };
     for_each_upsampled(measured_samples, profile.iq_rate(), stop, read, [&](Sample sample, std::uint64_t frame) {
         const auto power = std::norm(std::complex<double>(sample)) / 2;
@@ -2385,8 +2400,8 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             throw Error(report.status);
         }
         // Each coded symbol is a constant-envelope tone. The supported grid
-        // spacing makes an integer number of baseband cycles in each symbol,
-        // so adjacent symbols retain phase without materializing the word.
+        // spacing makes an integer number of baseband cycles in each symbol.
+        // The keyed glide rotates phase without changing that envelope.
         // Count real RF gate ramps in mean power while the known envelope
         // bounds PEP at the configured FSK power.
         const auto active = profile.block_samples();
@@ -2449,7 +2464,8 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     std::size_t measured_tone_cells = 1;
     if (long_hold) {
         const auto support = audio::Resampler::source_support_seconds(profile.iq_rate(), audio_sample_rate, false);
-        const auto halo_cells = static_cast<std::size_t>(std::ceil(support * profile.iq_rate() / cell_samples));
+        const auto halo_cells = static_cast<std::size_t>(std::ceil(
+            (support * profile.iq_rate() + detail::transition_support(profile)) / cell_samples));
         if ((std::size_t(audio_sample_rate) * cell_samples) % profile.iq_rate() ||
             halo_cells >= profile.cells_per_tone / 2)
             throw Error("Extended Matrix DATA cannot use bounded reconstruction at this IQ rate.");
@@ -2461,7 +2477,8 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     constexpr std::size_t max_cells = 1 + 4 * grid_positions;
     static_assert(max_cells <= std::numeric_limits<std::uint16_t>::max());
     const auto stored_data_samples = long_hold ? std::min(max_cells, 1 + long_cell_count) * cell_samples : data_sample_count;
-    if (long_hold ? stored_data_samples * sizeof(Sample) + long_cell_count * sizeof(std::uint16_t) >
+    if (long_hold ? stored_data_samples * sizeof(Sample) + long_cell_count * sizeof(std::uint16_t) +
+                        stored_data_samples / cell_samples * sizeof(DataTone) >
                         calibrated_iq_sample_limit * sizeof(Sample)
                   : stored_data_samples > std::max(calibrated_iq_sample_limit, profile.max_word_samples()))
         throw Error("Calibrated Matrix transmission exceeds its 8388608-sample DATA workspace bound.");
@@ -2485,7 +2502,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             std::uint8_t phase;
         };
         std::vector<Sample> iq;
-        std::vector<std::uint16_t> long_cell_ids;
+        RollingCells cells;
         std::vector<EnvelopeWord> envelopes;
         std::uint64_t samples = 0;
     };
@@ -2519,12 +2536,6 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             throw Error(result.status);
         }
     };
-    const auto payload = [&](std::size_t word) {
-        return noise ? detail::noise_word(key, first_word + word) : payloads[word];
-    };
-    const auto schedule_for = [&](std::size_t word) {
-        return detail::transmission_word_schedule(profile, key, prepared_address, first_word + word, prepared_opening);
-    };
     const auto remember_envelope = [&](std::size_t i, std::uint64_t address, const Schedule& schedule) {
         if (courtesy.enabled()) {
             next.envelopes.push_back({lead + static_cast<std::size_t>(profile.word_offset(address, i)),
@@ -2532,7 +2543,6 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         }
     };
     auto& iq = next.iq;
-    auto& long_cell_ids = next.long_cell_ids;
     const auto fill_regular = [&](std::uint64_t address) {
         auto data = std::span(iq).subspan(lead, data_sample_count);
         detail::TransmissionWordContext tone_context(profile, key, prepared_address, prepared_opening, payloads, noise);
@@ -2582,6 +2592,12 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         for (auto& sample : iq) sample *= physical_scale;
     };
     const auto fill_long = [&]() {
+        auto& cells = next.cells;
+        cells.ids.assign(long_cell_count, 0);
+        cells.tones.assign(stored_data_samples / cell_samples, DataTone{});
+        cells.previous = cells.next = DataTone{};
+        cells.support = detail::transition_support(profile);
+        detail::TransmissionWordContext tone_context(profile, key, prepared_address, prepared_opening, payloads, noise);
         std::array<std::uint16_t, max_cells> ids{};
         std::uint16_t next_id = 1;
         for (std::size_t word = 0; word < payloads.size(); ++word) {
@@ -2589,20 +2605,24 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             // The zero-initialized cells leave both the RF envelope and the
             // radio reconstruction measurement quiet at this address.
             if (payloads[word] == quiet_transmit_slot) continue;
-            const auto schedule = schedule_for(word);
+            const auto placed = tone_context.prepare(first_word + word);
+            const auto& schedule = placed.schedule;
+            if (!word) cells.previous = placed.adjacent.previous_tone;
+            if (word + 1 == payloads.size()) cells.next = placed.adjacent.next_tone;
             remember_envelope(word, prepared_address + first_word * profile.address_step(), schedule);
-            const auto data = payload(word);
+            const auto data = placed.payload;
             for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
                 const auto& scheduled_tone = schedule.tones[tone];
                 const auto position = scheduled_tone.position[data ^ schedule.word_mask];
                 auto& id = ids[4 * position + scheduled_tone.phase_quarters];
                 if (!id) {
                     id = next_id++;
+                    cells.tones[id] = {position, scheduled_tone.phase_quarters};
                     auto cell = std::span(iq).subspan(std::size_t(id) * cell_samples).first<cell_samples>();
                     detail::long_tone_cell(schedule, data, tone, cell);
                     for (auto& sample : cell) sample *= physical_scale;
                 }
-                long_cell_ids[word * profile.tone_count() + tone] = id;
+                cells.ids[word * profile.tone_count() + tone] = id;
             }
         }
     };
@@ -2623,12 +2643,11 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         next.envelopes.clear();
         if (courtesy.enabled()) next.envelopes.reserve(payloads.size());
         iq.assign(power.helper ? helper_iq.size() : long_hold ? stored_data_samples : data_sample_count, Sample{});
-        long_cell_ids.assign(long_cell_count, 0);
         if (long_hold) fill_long();
         else fill_regular(address);
         next.samples = long_hold ? data_sample_count : iq.size();
 
-        const auto measured = measure_radio_waveform(iq, profile, stop, measured_tone_cells, long_cell_ids);
+        const auto measured = measure_radio_waveform(iq, profile, stop, measured_tone_cells, next.cells);
         result.composite_mean_watts = measured.mean_watts;
         result.sampled_peak_watts = measured.sampled_peak_watts;
         result.reconstructed_pep_watts = measured.reconstructed_pep_watts;
@@ -2733,12 +2752,10 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
                 }
                 for (std::size_t i = 0; i < count; ++i) {
                     const auto index = source_index + i;
-                    const auto stored = long_hold
-                        ? std::size_t(current.long_cell_ids[index / profile.tone_samples()]) * cell_samples +
-                            index % cell_samples
-                        : index;
-                    real_input[i] = current.iq[stored].real();
-                    imag_input[i] = current.iq[stored].imag();
+                    const auto value = long_hold ? current.cells.sample(profile, current.iq, index, profile.tone_samples())
+                                                 : current.iq[index];
+                    real_input[i] = value.real();
+                    imag_input[i] = value.imag();
                 }
                 playback.refresh();
                 if (playback.active()) {

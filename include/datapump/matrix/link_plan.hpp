@@ -32,6 +32,9 @@ struct Interruption {
     // Optional UTC coded MFSK airtime floor for each word, independent of
     // the physical losses above. Zero preserves ordinary rate selection.
     double minimum_word_seconds = 0;
+    // A single dropout can end on another carrier inside the declared
+    // search. Price the full acquisition window across both segments.
+    bool frequency_restart = false;
     bool operator==(const Interruption&) const = default;
     double surviving_fraction(double word_seconds, double tone_seconds) const;
 };
@@ -157,10 +160,9 @@ struct LinkPlan {
     // Auto can admit a short-symbol search even if the held receiver
     // cannot provide any time/energy comparison at this carrier slew.
     std::string preferred_rate_note;
-    // Optional TX shaping charged against spare projection energy. A pass
-    // may subsequently replace its reference path or debit an edge taper.
+    // Mean on-bin projection cost of the transmitted keyed transitions.
+    // Included once in required_en0_db, without assuming any RF gain.
     double mfsk_glide_loss_db = 0;
-    void preserve_mfsk_reserve(double minimum_margin_db);
 };
 
 // Returns a theoretical energy estimate and a receiver search proposal ranked

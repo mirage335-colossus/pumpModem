@@ -1008,10 +1008,10 @@ void row_diagnostics() {
     check(line(0).ends_with("10b 1.5s")&&line(1).ends_with("10b 1.0s"),
           "Auto failed to use the full radio range "+line(0)+" / "+line(1));
     panel.select(F::satellite_power,"2");panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 2.0s"),
+    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 2.6s"),
           "low station cap failed to select a slower complete train "+line(0)+" / "+line(1));
     panel.select(F::satellite_health,"reference");panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 2.0s"),
+    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 2.6s"),
           "wrong automatic duration or sensitivity shortfall "+line(0)+" / "+line(1));
     // At 2 W the first common pass needs 31 dB of downlink credit on
     // the quarter-dB assessment grid, including the blind layout search.

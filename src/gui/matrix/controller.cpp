@@ -1695,7 +1695,7 @@ struct Controller::Impl {
                     configured.copies==applied.copies&&configured.cells_per_tone==applied.cells_per_tone&&
                     configured.position_pool==applied.position_pool&&configured.hopping==applied.hopping) {
                     // The fields do not describe the whole coded geometry.
-                    // Retain the planned glide and interleave limits together.
+                    // Retain the planned transition and interleave limits together.
                     auto p=applied;
                     p.epoch=configured.epoch;
                     return p;

@@ -309,14 +309,6 @@ inline bool ic7100_strong_drive_profile(std::optional<unsigned> usb_mod) {
     return usb_mod&&*usb_mod==44;
 }
 enum class Ic7100DriveTarget { none, fallback_minus_12_db, uhf_full_power_minus_8_db };
-// Only the tested 32-tone, 62.5 Hz grid and 64 ms symbols. Longer
-// holds use the same joins with a smaller fractional on-tone loss. The
-// 0.15 dB bound is an engineering tradeoff, not a conversion of PO to dB.
-inline bool ic7100_prefer_glide(Ic7100DriveTarget verified,std::size_t positions,
-                                std::size_t samples,double cost_db) {
-    return verified==Ic7100DriveTarget::uhf_full_power_minus_8_db&&positions==32&&
-           samples>=512&&cost_db>0.&&cost_db<=.15;
-}
 inline int ic7100_drive_target_db(Ic7100DriveTarget target) {
     return target==Ic7100DriveTarget::fallback_minus_12_db?-12:
         target==Ic7100DriveTarget::uhf_full_power_minus_8_db?-8:0;

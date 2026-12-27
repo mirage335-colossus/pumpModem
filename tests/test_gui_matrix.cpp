@@ -3113,8 +3113,8 @@ void matrix_console_preserves_planned_pulse() {
         "--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 144000000 --carrier auto");
-    // The same seven-copy calendar can cover either reserve. Only the
-    // smaller reserve leaves enough headroom for the longest glides.
+    // The same seven-copy calendar is retained at either reserve. Adaptive
+    // transitions are part of every coded waveform.
     for(double reserve:{3.15,3.,3.15}) {
         settings.reserve_db=reserve;
         controller.load_link_settings(settings);
@@ -3127,7 +3127,7 @@ void matrix_console_preserves_planned_pulse() {
         controller.poll();
         const auto caption=controller.bitmap_caption(ui::Bitmap::matrix_tx_preview);
         if(!controller.field(F::matrix_status).text.starts_with("Expected TX preview generated")||
-           caption.find(reserve==3.?"Glide limit 6.0 ms":"Glide limit 1.5 ms")==std::string::npos)
+           caption.find("Adaptive transitions up to 6.0 ms")==std::string::npos)
             throw std::runtime_error("Console changed the planned pulse at "+std::to_string(reserve)+
                 " dB · "+controller.field(F::matrix_status).text+" · "+caption+" · "+controller.field(F::matrix_link_plan).text);
     }
@@ -5759,19 +5759,24 @@ void matrix_console_applies_link_presets() {
         const auto inspect=[&] {
             const auto& status=app.field(F::matrix_console_status).text;
             const auto& plan=app.field(F::matrix_link_plan).text;
-            check(app.field(F::matrix_link_status).text.starts_with("Accepted")&&
-                  launch_command::parse_matrix_link(app.field(F::matrix_link_command).text)==requested&&
-                  app.field(F::matrix_profile).selected=="auto"&&
-                  status.starts_with("FSK "+launch_command::format_number(rate)+" Hz rate / ")&&
-                  app.field(F::matrix_hold).display_text==launch_command::format_number(tone_seconds)+
-                      " s MFSK tone (Auto)"&&
-                  app.field(F::matrix_copies).display_text==std::to_string(copies)+" (Auto)"&&
-                  plan.find("symbols · ")!=std::string::npos&&plan.find(" ms each · ")!=std::string::npos&&
-                  (plan.find("coherent integration · ")!=std::string::npos||
-                   plan.find("coherent looks combined by power · ")!=std::string::npos)&&
-                  plan.find("per 10-bit word · ")!=std::string::npos,
-                  (std::string("Matrix Console ")+std::string(label)+
-                      " did not accept and display the expected Auto MFSK geometry").c_str());
+            const bool accepted=app.field(F::matrix_link_status).text.starts_with("Accepted")&&
+                launch_command::parse_matrix_link(app.field(F::matrix_link_command).text)==requested&&
+                app.field(F::matrix_profile).selected=="auto"&&
+                status.starts_with("FSK "+launch_command::format_number(rate)+" Hz rate / ")&&
+                app.field(F::matrix_hold).display_text==launch_command::format_number(tone_seconds)+
+                    " s MFSK tone (Auto)"&&
+                app.field(F::matrix_copies).display_text==std::to_string(copies)+" (Auto)"&&
+                plan.find("symbols · ")!=std::string::npos&&plan.find(" ms each · ")!=std::string::npos&&
+                (plan.find("coherent integration · ")!=std::string::npos||
+                 plan.find("coherent looks combined by power · ")!=std::string::npos)&&
+                plan.find("per 10-bit word · ")!=std::string::npos;
+            if(!accepted)
+                throw std::runtime_error(std::string("Matrix Console ")+std::string(label)+
+                    " expected rate="+launch_command::format_number(rate)+" copies="+std::to_string(copies)+
+                    " hold="+launch_command::format_number(tone_seconds)+" actual status="+
+                    app.field(F::matrix_link_status).text+" profile="+app.field(F::matrix_profile).selected+
+                    " console="+status+" hold="+app.field(F::matrix_hold).display_text+
+                    " copies="+app.field(F::matrix_copies).display_text+" plan="+plan);
         };
         app.edit(command,std::string(input));
         app.activate(load);
@@ -5823,7 +5828,7 @@ void matrix_console_applies_link_presets() {
         "strong VHF command");
     check_auto_command("--modem matrix --tx-power 2mW --path-loss-db 130 --noise-dbm-hz -137 --extra-margin-db 10 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed --waveform auto "
-        "--shift 1.4e+07 --carrier auto --oscillator-environment auto",.78125,209,1.28,
+        "--shift 1.4e+07 --carrier auto --oscillator-environment auto",.390625,105,2.56,
         "weak HF command");
 
     const auto rolling=matrix::plan_link({.transmit_dbm=10.*std::log10(13.),.path_loss_db=120.,
@@ -5920,15 +5925,18 @@ void matrix_console_applies_link_presets() {
         "--oscillator crystal --rf-oscillator crystal --spread-preset none --waveform auto "
         "--shift 0 --carrier auto --oscillator-environment auto");
     const auto& acoustic_estimate=app.field(F::matrix_link_plan).text;
-    check(acoustic_estimate.find("62.5 Hz rate / 62.5 Hz spacing")!=std::string::npos&&
-          acoustic_estimate.find("1 copies · 1 cells per tone · 0.51 s per 10-bit word")!=std::string::npos&&
+    check(acoustic_estimate.find("32 symbols · 16 ms each · up to 5-word interleaving · ")!=std::string::npos&&
+          acoustic_estimate.find("0.51 s per 10-bit word")!=std::string::npos&&
           acoustic_estimate.find("requested 60.00 dB")!=std::string::npos&&
           app.field(F::matrix_profile).selected=="auto"&&
-          app.field(F::matrix_console_status).text.starts_with("FSK 62.5 Hz rate / 62.5 Hz spacing"),
-          "Acoustic Auto preset did not resolve to 62.5 Hz or retain its requested reserve");
+          app.field(F::matrix_console_status).text.starts_with("FSK 62.5 Hz rate / 62.5 Hz spacing")&&
+          app.field(F::matrix_copies).display_text=="1 (Auto)"&&
+          app.field(F::matrix_hold).display_text=="0.016 s MFSK tone (Auto)",
+          (std::string("Acoustic Auto preset changed its rate, one-copy geometry or reserve: ")+acoustic_estimate+
+           " · "+app.field(F::matrix_console_status).text).c_str());
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "Switching from Sub9 did not reset its absolute carrier for Acoustic");
-    check_observer("first-tone search","0.03125 ms from DATA start",.0000610351562,true);
+    check_observer("first-tone search","0.125 ms from DATA start",.000244140625,true);
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
     check_observer("first-tone search","60.79 ms from DATA start",.0607932252*1245./640.);
@@ -5942,17 +5950,17 @@ void matrix_console_applies_link_presets() {
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "The HF preset did not keep an automatic absolute carrier");
     check(app.field(F::matrix_hold).display_text=="0.64 s MFSK tone (Auto)"&&
-          app.field(F::matrix_copies).display_text=="54 (Auto)"&&
+          app.field(F::matrix_copies).display_text=="55 (Auto)"&&
           app.field(F::matrix_console_status).text.starts_with("FSK 1.5625 Hz rate / 62.5 Hz spacing"),
           "The HF preset lost independent MFSK or conflated rate and tone spacing");
-    check_observer("wideband radiometer","850.5 s from DATA start",850.547177357/1105.92);
+    check_observer("wideband radiometer","850.5 s from DATA start",850.547177357/1126.4);
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
     check(app.field(F::matrix_fhss_status).text.find("20 s dwell")!=std::string::npos&&
-          app.field(F::matrix_console_status).text.starts_with("FSK 6.25 Hz rate / 62.5 Hz spacing")&&
-          app.field(F::matrix_copies).display_text=="255 (Auto)",
+          app.field(F::matrix_console_status).text.starts_with("FSK 3.125 Hz rate / 62.5 Hz spacing")&&
+          app.field(F::matrix_copies).display_text=="113 (Auto)",
           "HF Fake FCC changed the MFSK symbol cadence or the resolved copy count");
-    check_observer("wideband radiometer","1.708e+05 s from DATA start",129.76);
+    check_observer("wideband radiometer","1.708e+05 s from DATA start",170784.6024/1166.45);
     app.select(F::matrix_fhss,"off");
     settle();
     check_preset("uhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
@@ -5964,9 +5972,9 @@ void matrix_console_applies_link_presets() {
     // the receiver's seconds per word differ between these two presets.
     constexpr double wideband_seconds=25.1728798;
     constexpr double seconds_per_copy=32.*.16;
-    check(app.field(F::matrix_copies).display_text=="31 (Auto)",
-          "UHF Auto lost the five-lane 31-copy MFSK plan");
-    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(31*seconds_per_copy));
+    check(app.field(F::matrix_copies).display_text=="32 (Auto)",
+          "UHF Auto lost the five-word 32-copy MFSK plan");
+    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(32*seconds_per_copy));
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
     check_automatic_mfsk("UHF with FCC FHSS",6.25,.16);
@@ -5989,27 +5997,27 @@ void matrix_console_applies_link_presets() {
     check_preset("vhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 1.44e+08 --carrier auto --oscillator-environment auto",true);
-    // Accounting for all eligible interleaving layouts needs a seventh
-    // copy for the requested reserve, giving 35.84 seconds per word.
-    check_automatic_mfsk("VHF",6.25,.16);
-    check(app.field(F::matrix_copies).display_text=="7 (Auto)",
-          "VHF Auto lost the seven-copy MFSK plan");
-    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(7*seconds_per_copy));
+    // Adaptive transitions leave enough margin for the full seven-word
+    // interleave at 15.625 Hz without dropping copies.
+    check_automatic_mfsk("VHF",15.625,.064);
+    check(app.field(F::matrix_copies).display_text=="20 (Auto)",
+          "VHF Auto lost the twenty-copy MFSK plan");
+    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(20*32*.064));
     auto vhf_command=app.field(F::matrix_link_command).text;
     app.edit(F::matrix_link_command,vhf_command);
     app.activate(load);
     settle(true);
-    check_automatic_mfsk("VHF after command reload",6.25,.16);
+    check_automatic_mfsk("VHF after command reload",15.625,.064);
     app.select(F::matrix_fhss,"fake-eu");
     settle(true);
-    check_automatic_mfsk("VHF with EU FHSS",15.625,.064);
-    check_observer("wideband radiometer","1132 s from DATA start",36.56);
+    check_automatic_mfsk("VHF with EU FHSS",6.25,.16);
+    check_observer("tone power search","37.76 s from DATA start",1.21933);
     const auto vhf_eu_ratio=app.control(observer).label;
     check(app.field(F::matrix_link_plan).text.find("200 RF channels")!=std::string::npos,
           "VHF EU hopping omitted its RF channel count");
     app.select(F::matrix_fhss,"fake-fcc");
     settle(true);
-    check_automatic_mfsk("VHF with FCC FHSS",15.625,.064);
+    check_automatic_mfsk("VHF with FCC FHSS",6.25,.16);
     check(app.control(observer).label==vhf_eu_ratio&&
           app.field(F::matrix_link_plan).text.find("200 RF channels")!=std::string::npos&&
           app.field(F::matrix_fhss_status).text.find("20 s dwell")!=std::string::npos,
@@ -6383,8 +6391,28 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     check(last_progress==100&&cpu_assignments>0&&gpu_assignments==0&&
           rendered_samples==received_samples&&rendered_samples>test.plan.profile.block_samples(),
           "Completed CPU suite simulation did not publish its actual work totals");
-    check(!test.plan.profile.long_tone_energy()&&test.plan.declared_oscillators.phase_rad_sqrt_s>0.&&
-          phase_increments==received_samples-1,
+    // Auto streams a 4096-sample coded word. The 0.37 s arrival offset
+    // places the last delayed sample in the second 4096-sample block.
+    // Preparation stops drawing phase at the next all-quiet block.
+    check(test.plan.profile.coded_mfsk&&test.plan.profile.block_samples()==4096&&
+          test.plan.declared_oscillators.phase_rad_sqrt_s>0.&&received_samples>8192&&
+          phase_increments==8192-1,
+          "Coded Auto replay did not account for both active phase blocks before trailing quiet");
+    // Keep the non-streamed accounting check even though Auto now
+    // protects this link with a five-word coded interleaver.
+    auto ordinary=test;
+    ordinary.plan=matrix::plan_link(inputs,geometry,matrix::Waveform::fast_62);
+    ordinary.plan.search.workers=1;
+    std::uint64_t ordinary_received=0, ordinary_increments=0;
+    const auto short_result=matrix_ui::simulate_suite_case(ordinary,matrix::Compute::cpu,0x65a733f24b180027ull,
+        matrix::UtcTime{1'800'000'000s},[&](unsigned,const matrix::Processing& processing) {
+            ordinary_received=processing.received;
+            if(processing.simulation_work)ordinary_increments=processing.simulation_work->phase_increments;
+        },{});
+    check(short_result.passed,short_result.detail.c_str());
+    check(ordinary.plan.fits&&!ordinary.plan.profile.long_tone_energy()&&!ordinary.plan.profile.coded_mfsk&&
+          ordinary.plan.declared_oscillators.phase_rad_sqrt_s>0.&&ordinary_received>ordinary.plan.profile.block_samples()&&
+          ordinary_increments==ordinary_received-1,
           "A short replay with phase diffusion did not account for each increment after its initial sample");
     const auto& oscillator=result.oscillators;
     const auto within=[](double low,double high,double bound) {
@@ -8880,6 +8908,11 @@ int main(int argc,char* argv[]) {
             matrix_console_applies_link_presets();
             matrix_console_applies_rf_and_doppler_presets();
             std::cout << "Matrix EME Console checks passed\n";
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--link-presets") {
+            matrix_console_applies_link_presets();
+            std::cout << "Matrix Console link preset checks passed\n";
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--eme-lead-in") {

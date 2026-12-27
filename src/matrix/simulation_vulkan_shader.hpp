@@ -48,7 +48,7 @@ layout(std430, binding = 4) readonly buffer Knots { float knots[]; };
 layout(std430, binding = 5) buffer Output { uint status; vec2 samples[]; };
 
 layout(push_constant, std430) uniform Settings {
-    double first_sample, arrival, delay, support_end, inverse_rate;
+    double first_sample, arrival, delay, support_end, inverse_rate, transition_limit;
     uint count, source_extent, tone_samples, phase_enabled;
     float noise_scale;
     uint model;
@@ -120,25 +120,62 @@ uint source_tone_count() {
 #endif
 }
 
-uint transition_half(uint before, uint after) {
-#ifndef MATRIX_ADAPTIVE_GLIDE
-    return uint(MATRIX_TRANSITION_SAMPLES);
+double transition_width(uint before, uint after) {
+#ifdef MATRIX_ROLLING_GLIDES
+    const double rate = 1.0lf / p.inverse_rate;
+    const double scale = rate / 8000.0lf;
+    const int previous = int(before & 511u);
+    const int following = int(after & 511u);
+    const double edge = double(max(abs(previous + first_bin), abs(following + first_bin))) * scale;
+    const double step = double(abs(following - previous)) * scale;
+    const double normalized_duration = source_tone_samples() / scale;
+    const double half_width = normalized_duration >= double(MATRIX_GLIDE_LONG_SAMPLES) &&
+        (step >= double(MATRIX_GLIDE_LARGE_STEP) ||
+         (step >= double(MATRIX_GLIDE_EDGE_STEP) && edge >= double(MATRIX_GLIDE_EDGE_BIN)))
+        ? double(MATRIX_MAX_TRANSITION_SAMPLES)
+        : (normalized_duration >= double(MATRIX_GLIDE_MEDIUM_SAMPLES) &&
+           step >= double(MATRIX_GLIDE_MEDIUM_STEP))
+            ? 2.0lf * double(MATRIX_TRANSITION_SAMPLES) : double(MATRIX_TRANSITION_SAMPLES);
+    double width = 2.0lf * half_width * scale;
+    int quarters = int((after >> 9) & 3u) - int((before >> 9) & 3u);
+    if (quarters > 2) quarters -= 4;
+    if (quarters < -2) quarters += 4;
+    if (quarters != 0) {
+        const double midpoint = (0.5lf * double(previous + following) + double(first_bin)) * rate / 512.0lf;
+        const double guard = 1400.0lf - (quarters > 0 ? midpoint : -midpoint);
+        const double rotation = (abs(quarters) == 1 ? 1.5lf : 2.0lf) * rate / guard;
+        width = half_width == double(MATRIX_TRANSITION_SAMPLES) ? rotation : max(rotation, width);
+    }
+    return width;
 #else
     // Keep this GPU decision in IQ-sample units and feed its policy from the
-    // shared C++ constants. The phase law below remains the same quintic;
-    // only its support widens on longer, larger/skirt-adjacent tone jumps.
+    // shared C++ constants. Width also has to fit the keyed quarter-turn
+    // phase adjustment without exceeding the audio guard band.
     const int previous = int(before & 511u);
     const int following = int(after & 511u);
     const int step = abs(following - previous);
     const int edge = max(abs(previous + first_bin), abs(following + first_bin));
     const double duration = source_tone_samples();
+    uint radius = uint(MATRIX_TRANSITION_SAMPLES);
     if (duration >= double(MATRIX_GLIDE_LONG_SAMPLES) &&
         (step >= MATRIX_GLIDE_LARGE_STEP ||
          (step >= MATRIX_GLIDE_EDGE_STEP && edge >= MATRIX_GLIDE_EDGE_BIN)))
-        return uint(MATRIX_MAX_TRANSITION_SAMPLES);
-    if (duration >= double(MATRIX_GLIDE_MEDIUM_SAMPLES) && step >= MATRIX_GLIDE_MEDIUM_STEP)
-        return 2u * uint(MATRIX_TRANSITION_SAMPLES);
-    return uint(MATRIX_TRANSITION_SAMPLES);
+        radius = uint(MATRIX_MAX_TRANSITION_SAMPLES);
+    else if (duration >= double(MATRIX_GLIDE_MEDIUM_SAMPLES) && step >= MATRIX_GLIDE_MEDIUM_STEP)
+        radius = 2u * uint(MATRIX_TRANSITION_SAMPLES);
+
+    int quarters = int((after >> 9) & 3u) - int((before >> 9) & 3u);
+    if (quarters > 2) quarters -= 4;
+    if (quarters < -2) quarters += 4;
+    if (quarters != 0) {
+        const double midpoint = (0.5lf * double(previous + following) + double(first_bin)) * 15.625lf;
+        const double guard = 1400.0lf - (quarters > 0 ? midpoint : -midpoint);
+        const double needed = abs(quarters) == 1 ? 6000.0lf : 8000.0lf;
+        if (double(radius) * guard < needed)
+            radius = double(2u * uint(MATRIX_TRANSITION_SAMPLES)) * guard >= needed
+                ? 2u * uint(MATRIX_TRANSITION_SAMPLES) : uint(MATRIX_MAX_TRANSITION_SAMPLES);
+    }
+    return 2.0lf * double(radius);
 #endif
 }
 
@@ -146,25 +183,36 @@ bool smooth_interior(uint slot, double within_tone) {
     const double left = double(interpolation_left);
     const double right = double(interpolation_taps - interpolation_left - 1);
     const double edge = double(MATRIX_EDGE_SAMPLES);
-    // The outer taper bounds every glide. Avoid fetching both neighbours
-    // and computing their exact widths for samples in the flat interior.
+    // Avoid fetching both neighbours and computing their exact widths for
+    // samples in the flat interior. Rolling joins use a source-wide bound.
     const double remaining = source_tone_samples() - within_tone;
+#ifdef MATRIX_ROLLING_GLIDES
+    if (within_tone >= left + p.transition_limit && remaining > right + p.transition_limit) return true;
+#else
     if (within_tone >= left + edge && remaining > right + edge) return true;
+#endif
     const uint tone = constants[tone_start + slot];
     const uint previous = slot > 0u ? constants[tone_start + slot - 1u] : muted_tone;
     const uint next = slot + 1u < source_tone_count() ? constants[tone_start + slot + 1u] : muted_tone;
-    const double left_transition = previous == muted_tone ? 0.0lf : double(transition_half(previous, tone));
-    const double right_transition = next == muted_tone ? 0.0lf : double(transition_half(tone, next));
+    const double left_transition = previous == muted_tone ? 0.0lf : 0.5lf * transition_width(previous, tone);
+    const double right_transition = next == muted_tone ? 0.0lf : 0.5lf * transition_width(tone, next);
     if (within_tone < left + left_transition || remaining <= right + right_transition) return false;
     if (within_tone < left + edge && previous == muted_tone) return false;
     if (remaining <= right + edge && next == muted_tone) return false;
     return true;
 }
 
-double transition_integral(double distance, uint width) {
-    const double samples = double(width);
-    double u = (samples - distance) / (2.0lf * samples);
-    return 2.0lf * samples * u*u*u*u * (2.5lf + u * (u - 3.0lf));
+double transition_phase(uint before, uint after, bool following, double distance, double width) {
+    const double u = 0.5lf - distance / width;
+    if (u <= 0.0lf) return 0.0lf;
+    const double area = u*u*u*u * (2.5lf + u * (u - 3.0lf));
+    const double turn = u*u*u * (10.0lf + u * (6.0lf*u - 15.0lf));
+    const double delta = double(int(after & 511u) - int(before & 511u));
+    int quarters = int((after >> 9) & 3u) - int((before >> 9) & 3u);
+    if (quarters > 2) quarters -= 4;
+    if (quarters < -2) quarters += 4;
+    const double phase_turn = (following ? -0.25lf : 0.25lf) * double(quarters) * turn;
+    return tau * (delta * 15.625lf * width / 8000.0lf * area + phase_turn);
 }
 #endif
 
@@ -254,28 +302,35 @@ vec2 integer_sample(double coordinate) {
     uint tone = constants[tone_start + slot];
     if ((tone & outage_flag) != 0u) return vec2(0.0);
     double remaining = source_tone_samples() - within_tone;
+#ifdef MATRIX_ROLLING_GLIDES
+    if (within_tone >= p.transition_limit && remaining > p.transition_limit)
+        return oscillator(tone, index);
+#else
     if (within_tone >= double(MATRIX_EDGE_SAMPLES) && remaining > double(MATRIX_EDGE_SAMPLES))
         return oscillator(tone, index);
+#endif
     uint previous = slot > 0u ? constants[tone_start + slot - 1u] : muted_tone;
     uint next = slot + 1u < source_tone_count() ? constants[tone_start + slot + 1u] : muted_tone;
     double correction = 0.0lf;
     if (previous != muted_tone) {
-        const uint width = transition_half(previous, tone);
-        if (within_tone < double(width))
-            correction = double(int(tone & 511u) - int(previous & 511u)) * transition_integral(within_tone, width);
+        const double width = transition_width(previous, tone);
+        if (within_tone < 0.5lf * width)
+            correction += transition_phase(previous, tone, true, within_tone, width);
     }
     if (next != muted_tone) {
-        const uint width = transition_half(tone, next);
-        if (remaining <= double(width))
-            correction = double(int(next & 511u) - int(tone & 511u)) * transition_integral(remaining, width);
+        const double width = transition_width(tone, next);
+        if (remaining <= 0.5lf * width)
+            correction += transition_phase(tone, next, false, remaining, width);
     }
     double gain = 1.0lf;
+#ifndef MATRIX_ROLLING_GLIDES
     if (previous == muted_tone && within_tone < double(MATRIX_EDGE_SAMPLES))
         gain = 0.5lf - 0.5lf * cos(float(0.5lf*tau*within_tone/double(MATRIX_EDGE_SAMPLES - 1)));
     if (next == muted_tone && remaining <= double(MATRIX_EDGE_SAMPLES))
         gain *= 0.5lf - 0.5lf * cos(float(0.5lf*tau*(remaining - 1.0lf)/double(MATRIX_EDGE_SAMPLES - 1)));
+#endif
     vec2 result = oscillator(tone, index);
-    if (correction != 0.0lf) result = multiply(result, cis(tau * correction / double(source_cell_samples)));
+    if (correction != 0.0lf) result = multiply(result, cis(correction));
     return float(gain) * result;
 #elif defined(MATRIX_SOURCE_OUTAGES)
     uint tone = tone_at(index);

@@ -78,10 +78,15 @@ Replay run(const matrix::LinkPlan& plan,matrix::Simulation sim,
     return result;
 }
 
-void expect_complete(const matrix::LinkPlan& plan,matrix::Simulation sim) {
+void expect_complete(std::string_view scenario,const matrix::LinkPlan& plan,matrix::Simulation sim) {
+    const auto phase=sim.relay_cycle;
+    const double shift=sim.path_frequencies.empty()?0.:sim.path_frequencies.back().hz;
     const auto result=run(plan,std::move(sim));
     if (result.premature || result.completions!=1 || !std::ranges::equal(result.decoded,payloads)) {
-        std::cerr<<"Interrupted replay at "<<plan.cn0_db_hz<<" dB-Hz, "<<plan.profile.copies
+        std::cerr<<scenario;
+        if(phase)std::cerr<<", gate phase "<<phase->phase_seconds<<" s";
+        if(shift)std::cerr<<", final offset "<<shift<<" Hz";
+        std::cerr<<", "<<plan.cn0_db_hz<<" dB-Hz, "<<plan.profile.copies
                  <<" copies, "<<plan.profile.mfsk_looks<<" looks, maximum width "
                  <<plan.profile.mfsk_interleave_depth()<<", decoded";
         for (auto word:result.decoded) std::cerr<<' '<<word;
@@ -128,17 +133,17 @@ void cycle() {
     for(const double phase:{0.,2.5,5.75}) {
         matrix::Simulation sim;
         sim.relay_cycle=matrix::SimulationRelayCycle{7,2,phase};
-        expect_complete(plan,sim);
+        expect_complete("TO-108 periodic gate",plan,sim);
     }
     auto unprotected=shared_satellite_plan(relay.uplink_hz,48,8,{});
     check(unprotected.fits&&unprotected.word_seconds<5,"Expected short unprotected reference");
-    expect_complete(unprotected,{});
+    expect_complete("TO-108 without interruptions",unprotected,{});
     matrix::Simulation erased;
     erased.relay_cycle=matrix::SimulationRelayCycle{7,2,2};
     const auto failed=run(unprotected,erased);
     check(failed.decoded.empty()&&!failed.completions,"Periodic gate failed to erase short words");
     const auto weak=shared_satellite_plan(relay.uplink_hz,40,13,matrix_interruption(relay));
-    expect_complete(weak,erased);
+    expect_complete("TO-108 weak periodic gate",weak,erased);
     for(const auto invalid:{matrix::SimulationRelayCycle{0,2,0},matrix::SimulationRelayCycle{7,7,0},
                             matrix::SimulationRelayCycle{7,2,7}}) {
         matrix::Simulation sim;
@@ -156,9 +161,9 @@ void fading() {
           "RS-44 lost fade protection for groups or individual words");
     matrix::Simulation sim;
     sim.path_gains={{{3,10},-20.}};
-    expect_complete(plan,sim);
+    expect_complete("RS-44 early fade",plan,sim);
     sim.path_gains={{{plan.word_seconds-5,10},-20.}};
-    expect_complete(plan,sim);
+    expect_complete("RS-44 central fade",plan,sim);
     // A prolonged complete outage can still erase the entire message.
     // This is deliberately more severe than a finite-depth 20 dB fade.
     sim.path_gains={{{0,60},std::nullopt}};
@@ -167,10 +172,10 @@ void fading() {
     const auto longer=shared_satellite_plan(relay.uplink_hz,48,8,matrix_interruption(relay,20.));
     check(longer.word_seconds>=40,"Long fade override failed");
     sim.path_gains={{{3,20},-20.}};
-    expect_complete(longer,sim);
+    expect_complete("RS-44 extended fade",longer,sim);
     const auto& ao=mode(39444);
     sim.path_gains={{{.25,1},std::nullopt}};
-    expect_complete(shared_satellite_plan(ao.uplink_hz,48,8,matrix_interruption(ao)),sim);
+    expect_complete("AO-73 early dropout",shared_satellite_plan(ao.uplink_hz,48,8,matrix_interruption(ao)),sim);
 }
 
 void scheduled_cycle() {
@@ -211,7 +216,7 @@ void scheduled_cycle() {
     matrix::apply_declared_simulation(sim,tx);
     apply_transfer(sim,*transfer);
     check(sim.relay_cycle&&sim.oscillators&&sim.scheduled_data_utc,"Missing scheduled channel effects");
-    expect_complete(peer,sim);
+    expect_complete("TO-108 scheduled path",peer,sim);
 }
 
 void long_pass_message() {
@@ -241,17 +246,30 @@ void long_pass_message() {
 
 void step() {
     const auto& relay=mode(43803);
-    const auto plan=shared_satellite_plan(relay.uplink_hz,48,8,matrix_interruption(relay,1.));
-    const double jump=.8*plan.search.carrier_radius_hz;
-    check(jump>0&&jump<plan.search.carrier_radius_hz,"JO-97 jump left the declared acquisition range");
-    // Both signs occur after a brief dropout, within one keyed train and
-    // inside the acquisition radius advertised by this plan.
-    const double at=plan.word_seconds-.5;
-    for(const double sign:{-1.,1.}) {
-        matrix::Simulation sim;
-        sim.path_gains={{{at,1.},std::nullopt}};
-        sim.path_frequencies={{0,0},{at+.49,0},{at+.51,sign*jump}};
-        expect_complete(plan,sim);
+    const auto gap=matrix_interruption(relay,1.);
+    // Exercise both the high-level saturation limit and a weaker path
+    // consuming all 8 dB of requested reserve without replanning the word.
+    for(const auto [rated,received]:{std::pair{48.,48.},std::pair{37.,29.}}) {
+        auto plan=shared_satellite_plan(relay.uplink_hz,rated,8,gap);
+        const double jump=.8*plan.search.carrier_radius_hz;
+        check(jump>0&&jump<plan.search.carrier_radius_hz,"JO-97 jump left the declared acquisition range");
+        // A local frequency window sees only one side of this jump.
+        // Check the full-aperture saturation ceiling independently of
+        // the fresh noise draw and of the other windows' scores.
+        const auto& p=plan.profile;
+        const double n=p.tone_count()*gap.surviving_fraction(plan.word_seconds,p.tone_samples()/p.iq_rate_hz());
+        const double cutoff=plan.search.energy_cutoff_for(p,true);
+        const double k=1.+std::floor(2.*plan.search.spread_bins*p.mfsk_frequency_bin_hz()/p.tone_spacing_hz());
+        check(plan.fits&&plan.margin_db>=8.&&n*(p.position_count()-k)/(2.*k)>cutoff*cutoff,
+              "JO-97 restart misses full-width reserve or saturates below acquisition");
+        plan.cn0_db_hz=received;
+        const double at=plan.word_seconds-.5;
+        for(const double sign:{-1.,1.}) {
+            matrix::Simulation sim;
+            sim.path_gains={{{at,1.},std::nullopt}};
+            sim.path_frequencies={{0,0},{at+.49,0},{at+.51,sign*jump}};
+            expect_complete("JO-97 mid-train restart",plan,sim);
+        }
     }
 }
 
@@ -367,7 +385,7 @@ int main(int argc, char** argv) {
         continuous_replay=argc==2&&std::string_view(argv[1])=="--continuous-replay";
         check(argc==1||continuous_replay,"Expected no arguments, --long-pass, --loss-sweep, --calendars, --continuous-replay, --timing, --timing-auto or --timing-gpu");
         const auto baseline=shared_satellite_plan(mode(44909).uplink_hz,48,8,{});
-        expect_complete(baseline,{});
+        expect_complete("RS-44 without interruptions",baseline,{});
         cycle();
         scheduled_cycle();
         fading();

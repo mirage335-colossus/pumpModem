@@ -2136,7 +2136,7 @@ std::string Waterfall::transmit_preview_caption() const {
     std::ostringstream text;
     text<<"Expected emitted composite · TX preview only";
     if(preview.coded_glide_limit_ms>0.)
-        text<<" · Glide limit "<<number(preview.coded_glide_limit_ms,1)<<" ms";
+        text<<" · Adaptive transitions up to "<<number(preview.coded_glide_limit_ms,1)<<" ms";
     text<<" · AWGN reference "
         <<number(preview.noise_reference_db,1)<<" dB · "<<number(preview.first_hz,1)
         <<" to "<<number(preview.first_hz+(matrix::preview_columns-1)*preview.bin_spacing_hz,1)

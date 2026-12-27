@@ -649,13 +649,6 @@ bool SatellitePanel::automatic_ptt(bool noise) const {
     return field(F::satellite_rig).selected=="auto"&&
            (choice=="civ"||(!noise&&choice=="auto"));
 }
-std::string SatellitePanel::DrivePlayback::glide_notice() const {
-    if(!extra_projection_loss_db)return {};
-    std::ostringstream text;
-    text<<"\nIC-7100 adaptive glide · "<<std::fixed<<std::setprecision(3)<<*extra_projection_loss_db
-        <<" dB extra tone loss at equal drive · peak benefit unmeasured";
-    return text.str();
-}
 matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive) {
     auto power=live_courtesy_?matrix::TransmitPower(live_courtesy_->level):matrix::TransmitPower(manual_courtesy());
     if(!noise&&active_&&*active_<catalog().size()&&catalog()[*active_].norad==7530)
@@ -692,13 +685,6 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
                     return (!envelope||envelope->load(std::memory_order_relaxed)==matrix::AveragePower::full)&&
                            !actual.description.empty()&&ic7100_playback(device)==actual;
                 });
-            };
-            if(strong_eligible)power.prefer_peak_limited_glide=[drive](const matrix::Profile& p,double loss) {
-                std::lock_guard lock(drive->mutex);
-                if(drive->finished||!drive->prepared||
-                   !ic7100_prefer_glide(drive->target,p.position_count(),p.tone_samples(),loss))return false;
-                drive->extra_projection_loss_db=loss;
-                return true;
             };
             power.finish=[owner=monitor_,drive]() noexcept {
                 try {
@@ -804,7 +790,7 @@ std::string SatellitePanel::end_transmit() {
         if(drive_) {
             std::lock_guard lock(drive_->mutex);
             if(drive_->prepared)drive_notice_="Prepared TX USB playback · "+drive_->prepared->description+
-                " · RF watts unmeasured"+drive_->glide_notice();
+                " · RF watts unmeasured";
             if(!drive_->finished) {
                 if(!drive_->lease.restore())drive_->fault="Check IC-7100 PCM level. Mixer restoration failed.";
                 drive_->finished=true;
@@ -3145,11 +3131,6 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             if(profile.coded_mfsk)s<<" · span up to "<<profile.mfsk_interleave_depth()<<" words";
             if(t->link.shared_cn0_db_hz)s<<" · shared "<<compact(*t->link.shared_cn0_db_hz)<<" dB-Hz";
             s<<'\n';
-            if(!drive_&&native_mixer_&&automatic_ptt()&&usb_mixer_.strong_drive&&
-               profile.coded_mfsk&&!profile.mfsk_adaptive_glide&&profile.position_count()==32&&
-               profile.tone_samples()>=512&&routine_linear_relay(catalog()[t->index])&&
-               !t->affected&&std::abs(t->link.effective_watts-35.)<1.e-6)
-                s<<"1.5 ms planned · verified full IC-7100 UHF drive may use adaptive glides\n";
             show_interleave_fallback(s,t->link);
             if(live_context_&&!live_context_->uplink.audio_offsets_hz.empty()) {
                 const auto& path=live_context_->uplink;
@@ -3850,7 +3831,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 s<<(usb_mixer_.muted?"\nPlayback muted · ":"\nPlayback · ")<<(usb_mixer_.description.empty()?"mixer level unavailable":usb_mixer_.description);
                 if(drive_) {
                     std::lock_guard lock(drive_->mutex);
-                    if(drive_->prepared)s<<"\nTX USB playback · "<<drive_->prepared->description<<drive_->glide_notice();
+                    if(drive_->prepared)s<<"\nTX USB playback · "<<drive_->prepared->description;
                 } else if(!drive_notice_.empty())s<<'\n'<<drive_notice_;
             }
             else s<<'\n'<<usb_->error;

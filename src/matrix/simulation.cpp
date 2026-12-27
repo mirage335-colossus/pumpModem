@@ -864,11 +864,11 @@ private:
     std::complex<double> transition_rotation(std::uint32_t before, std::uint32_t after,
                                              bool following, unsigned distance) const {
         const auto delta = int(after & tone_position_mask) - int(before & tone_position_mask);
-        if (profile_.coded_mfsk) return detail::mfsk_rotation(before & tone_position_mask, after & tone_position_mask,
-                                                              profile_.adaptive_glide_samples(), distance);
         const auto quarters = int((after >> tone_phase_shift) & 3u) - int((before >> tone_phase_shift) & 3u);
-        const detail::ToneGlide glide(before & tone_position_mask, after & tone_position_mask, quarters,
-                                      profile_.bin_spacing_hz(), profile_.iq_rate());
+        if (profile_.coded_mfsk) return detail::mfsk_rotation(before & tone_position_mask, after & tone_position_mask,
+                                                              profile_.tone_samples(), quarters, following, distance);
+        const detail::ToneGlide glide(profile_, before & tone_position_mask, after & tone_position_mask, quarters,
+                                      profile_.iq_rate());
         return std::polar(1., detail::glide_phase(delta, glide, following, distance,
                                                  profile_.bin_spacing_hz(), profile_.iq_rate()));
     }
@@ -958,9 +958,9 @@ private:
         }
         const auto tone = tone_at(coordinate);
         if (tone_is_silent(tone)) return {};
-        if (profile_.smooth_tones())
-            return shaped_oscillator(tone, coordinate / tone_samples_, coordinate % tone_samples_, true, true, true);
-        const auto value = oscillator(tone, coordinate);
+        const auto value = profile_.smooth_tones()
+            ? shaped_oscillator(tone, coordinate / tone_samples_, coordinate % tone_samples_, true, true, true)
+            : oscillator(tone, coordinate);
         return profile_.fhss.enabled() ? value * double(profile_.fhss_gain(coordinate % profile_.block_samples())) : value;
     }
 
@@ -3326,8 +3326,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto capacity = std::min({maximum_gpu_lanes, max_lanes, search.vulkan_adapter_limit});
     const auto open_renderer = [&](const detail::MatrixVulkanAdapter& adapter, std::string& error, bool& busy) {
         auto device_source = source.long_source->device_source();
-        device_source.smooth_tones = profile.coded_mfsk;
-        device_source.mfsk_adaptive_glide = profile.mfsk_adaptive_glide;
+        device_source.rolling_glides = profile.long_tone_energy() && profile.smooth_tones();
+        device_source.smooth_tones = profile.coded_mfsk || device_source.rolling_glides;
         device_source.restart_phase = data_restarts.has_value();
         device_source.carrier = source.carrier.get();
         device_source.carrier_first_sample = source.data_start;

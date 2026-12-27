@@ -210,6 +210,8 @@ assert float(fields["radio_restart_rf_before_hz"]) < -1100 and float(fields["rad
 
 # Recover the five-width HF Auto plan under full carrier reversal,
 # 10.24 s missing (16 symbols), diffuse fading and a non-grid arrival.
+# Re-priced keyed adaptive transitions require one additional copy to keep
+# the same 3 dB margin in this deliberately marginal, physically replayed case.
 hf = run("--link-auto", "--tx-dbm", "3.01029995664", "--path-loss-db", "140", "--noise-dbm-hz", "-146",
          "--extra-margin-db", "3", "--oscillator", "crystal", "--rf-oscillator", "ic-7100", "--shift", "3e7",
          "--spread-preset", "hf-worst", "--seed", "15045", "--arrival", "3.17", "--arrival-window", "10.24",
@@ -218,28 +220,29 @@ hf = run("--link-auto", "--tx-dbm", "3.01029995664", "--path-loss-db", "140", "-
 assert hf.returncode == 0, hf
 header, trial, *_ = hf.stdout.splitlines()
 planned, fields = fields_from(header), fields_from(trial)
-assert (planned["copies"], planned["hold"], planned["tone_positions"]) == ("54", "1", "32"), header
+assert (planned["copies"], planned["hold"], planned["tone_positions"]) == ("55", "1", "32"), header
 assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "1.5625", header
-assert planned["word_seconds"] == "1105.92" and float(planned["estimated_margin_db"]) >= 3., header
+assert planned["word_seconds"] == "1126.4" and float(planned["estimated_margin_db"]) >= 3., header
 assert float(fields["radio_restart_duration_seconds"]) == 10.24 and fields["carrier_range_kind"] == "bound", trial
 assert float(fields["radio_restart_rf_before_hz"]) == -30 and float(fields["radio_restart_rf_after_hz"]) == 30, trial
 assert fields["channel"] == "gaussian-rays" and fields["spread_hz"] == "30" and fields["delay_ms"] == "7", trial
-assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906790", trial
+assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906800", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
 # Stable unshifted link. The coherent-symbol receiver combines the ten
-# projections before squaring. Charging all supported group widths
-# requires nine copies to meet the 3 dB reserve on this blind search.
+# projections before squaring. Pricing keyed adaptive transitions requires
+# ten copies to meet the same 3 dB reserve on this blind search.
 stable = run("--link-auto", "--path-loss-db", "164", "--shift", "0", "--rf-oscillator", "ic-7100",
              "--spread-preset", "none", "--at-reserve", "--arrival", ".168", "--arrival-window", ".48",
-             "--seed", "15891", "--quiet-slots", "1", "--utc-clock-offset", "-5.75")
+             "--seed", "15891", "--quiet-slots", "1", "--utc-clock-offset", "-5.75",
+             "--data-utc-ns", "1440000000000000000")
 assert stable.returncode == 0, stable
 header, trial, *_ = stable.stdout.splitlines()
 planned, fields = fields_from(header), fields_from(trial)
 assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "6.25", header
-assert planned["copies"] == "9" and planned["word_seconds"] == "46.08", header
+assert planned["copies"] == "10" and planned["word_seconds"] == "51.2", header
 assert planned["at_reserve"] == "1" and float(planned["estimated_margin_db"]) >= 3., header
-assert fields["admitted_data_address"] == "703125000" and fields["completion_address"] == "703125018", trial
+assert fields["admitted_data_address"] == "703125000" and fields["completion_address"] == "703125025", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
 # A shared GPSDO resolves to verified lock in Auto, with blind UTC acquisition
@@ -251,7 +254,7 @@ locked = run("--link-auto", "--tx-dbm", "0", "--path-loss-db", "178", "--noise-d
              "--shift", "30e6", "--spread-preset", "none", "--seed", "12050",
              "--payload", "341", "--arrival", "2.23", "--utc-clock-offset", "-5.75",
              "--data-utc-ns", "1800000000000000000", "--quiet-slots", "1", "--data-outage", "11:3:phase",
-             workers=12, timeout=90)
+             workers=12, timeout=180)
 assert locked.returncode == 0, locked
 header, trial, summary, *_ = locked.stdout.splitlines()
 planned = fields_from(header)

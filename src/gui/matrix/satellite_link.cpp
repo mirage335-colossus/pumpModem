@@ -96,7 +96,6 @@ void quote_plan(SatelliteLink& quote) {
             plan.margin_db+=correction;
             if(plan.uninterrupted_margin_db)*plan.uninterrupted_margin_db+=correction;
             plan.tx_joules_per_bit*=quote.effective_watts; // reference transmitter is 1 W
-            plan.preserve_mfsk_reserve(in.reserve_db);
             if(!(plan.margin_db>=in.reserve_db)) {
                 plan.fits=false;
                 plan.margin_shortfall_db=in.reserve_db-plan.margin_db;
@@ -207,7 +206,9 @@ matrix::Interruption matrix_interruption(const satellite::Mode& mode,std::option
     const auto cycle=satellite::relay_cycle(mode);
     const auto off=cycle.period_seconds-cycle.on_seconds;
     const double seconds=gap.value_or(mode.norad==44909?10.:mode.norad==39444?1.:off);
-    return {std::max(seconds,off),cycle.period_seconds,cycle.on_seconds};
+    // JO-97 has exhibited frequency jumps after a reset. An explicitly
+    // requested gap includes that risk. Auto assumes no scheduled outage.
+    return {std::max(seconds,off),cycle.period_seconds,cycle.on_seconds,0.,mode.norad==43803&&seconds>0.};
 }
 satellite::SpacecraftState planning_health(const satellite::Orbit& orbit,const satellite::Mode& mode,
                                           double utc,const SatelliteSettings& settings) {

@@ -1738,17 +1738,6 @@ double Interruption::surviving_fraction(double word, double tone) const {
     return std::max(0., std::floor(usable / tone) * tone / word);
 }
 
-void LinkPlan::preserve_mfsk_reserve(double minimum_margin_db) {
-    if (!(mfsk_glide_loss_db > 0.) || margin_db >= minimum_margin_db) return;
-    // Drop exactly the previously priced increment. This changes neither
-    // the public calendar nor any actual path, outage or ramp loss.
-    profile.mfsk_adaptive_glide = false;
-    required_en0_db -= mfsk_glide_loss_db;
-    margin_db += mfsk_glide_loss_db;
-    if (uninterrupted_margin_db) *uninterrupted_margin_db += mfsk_glide_loss_db;
-    mfsk_glide_loss_db = 0.;
-}
-
 double interruption_energy_limit(double uninterrupted_margin_db) {
     if (!(uninterrupted_margin_db > 0.)) return 0.;
     return -std::expm1(-uninterrupted_margin_db * (std::log(10.) / 10.)) / 3.;
@@ -2156,6 +2145,8 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
     const auto memory_limit = baseline.fits ? (p.mfsk_page_search ? 3u : 2u) * reference_workspace(baseline) :
         std::numeric_limits<std::uint64_t>::max();
     const bool preferred = baseline.fits && baseline.profile.fsk_rate_hz() >= 6.25;
+    const bool console_page = p.address_mode == AddressMode::utc && !inputs.fhss.enabled() &&
+        !inputs.allow_dense_mfsk && !inputs.mfsk_message_words;
     std::vector<LinkPlan> candidates;
     baseline.preferred_rate_note = "Short MFSK cannot meet the requested reserve within the supported symbol count.";
     const auto original = p;
@@ -2222,7 +2213,11 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             // Quote a local score only if ONE window covers the entire word
             // at every possible midpoint and declared slew. Charge all six
             // trials to the threshold, workspace and complete work estimate.
-            const bool compare = inputs.rf_reference_hz && !inputs.fhss.enabled() &&
+            // After a frequency restart the segments can land in disjoint
+            // local windows. Use the full-offset score for the entire quote,
+            // including its noise, mean-subtraction and saturation costs.
+            const bool compare = !inputs.interruption.frequency_restart &&
+                inputs.rf_reference_hz && !inputs.fhss.enabled() &&
                 base.search.spread && base.search.spread_bins > Search::mfsk_inner_bins &&
                 base.search.carrier_slew_hz_per_second && !coherent && p.address_mode == AddressMode::utc;
             for (const bool local : {false, true}) {
@@ -2250,6 +2245,9 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                     mfsk_narrow_response(p, coherent ? p.tone_samples() : p.mfsk_base_look_samples(),
                         plan.carrier_error_hz, plan.doppler_hz, references.phase_rad_sqrt_s, plan.search.spread);
                 if (!(response > 0.)) continue;
+                // Charge the actual shaping before admitting a calendar. Do
+                // not switch the pulse when a later pass quote is marginal.
+                plan.mfsk_glide_loss_db = -10. * std::log10(detail::mfsk_glide_power(p));
                 // At high power the desired signal itself contributes to the
                 // row variance. With k of P positions illuminated, the squared
                 // score of N uniform placements saturates near N*(P-k)/k.
@@ -2280,9 +2278,11 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         p.copies = next_copy++;
                         const auto compact = length <= 2 ? std::clamp(p.copies, 4u, 7u) :
                             length == 10 && p.copies >= 25 ? 4u : 7u;
-                        p.mfsk_blind_limit = p.mfsk_page_search ? 5u : std::max(inputs.mfsk_min_depth, compact);
+                        p.mfsk_blind_limit = p.mfsk_page_search ? inputs.mfsk_min_depth :
+                            std::max(inputs.mfsk_min_depth, compact);
                     }
                     if (minimum > 0. && p.mean_word_seconds() < minimum) continue;
+                    if (console_page && p.utc_opening_period() > max_automatic_utc_opening_period) continue;
                     if (p.mfsk_interleave_depth() < inputs.mfsk_min_depth) continue;
                     if (!p.mfsk_clock_grid_fits(plan.search.clock_trial_ppm)) {
                         baseline.preferred_rate_note = "MFSK span exceeds the supported clock grid.";
@@ -2349,7 +2349,7 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                     const auto partial = std::fmod((1. - support) * length, 1.);
                     const double gain = coherent ? support * support :
                         support - partial * (1. - partial) / length;
-                    plan.required_en0_db = ideal - 10. * std::log10(gain);
+                    plan.required_en0_db = ideal - 10. * std::log10(gain) + plan.mfsk_glide_loss_db;
                     plan.margin_db = plan.block_en0_db - plan.required_en0_db;
                     if (plan.margin_db < inputs.reserve_db) continue;
                     plan.profile = p;
@@ -2378,16 +2378,10 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         retained = std::min(retained, periodic_interleave_survival(p, inputs.interruption));
                         if (retained * p.tone_count() <= minimum_tones) continue;
                         ideal = required_with_loss(retained);
-                        plan.required_en0_db = ideal - 10. * std::log10(gain);
+                        plan.required_en0_db = ideal - 10. * std::log10(gain) + plan.mfsk_glide_loss_db;
                         plan.margin_db = plan.block_en0_db - plan.required_en0_db;
                         if (plan.margin_db < inputs.reserve_db) continue;
                     }
-                    // Decide after the final outage quote. Never change the
-                    // wire calendar to pay for optional transmitter shaping.
-                    const auto glide = detail::choose_mfsk_glide(plan.profile, plan.margin_db - inputs.reserve_db);
-                    plan.mfsk_glide_loss_db = glide;
-                    plan.required_en0_db += glide;
-                    plan.margin_db -= glide;
                     if (retained < 1.) {
                         plan.uninterrupted_margin_db = plan.margin_db + (ideal - continuous);
                         plan.modeled_outage_fraction = 1. - retained;
@@ -2404,7 +2398,12 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                             baseline.preferred_rate_note = "Short MFSK would exceed the DATA time or energy budget.";
                             break;
                         }
-                        if (preferred && cost >= 1.) break;
+                        // A rate preference must not veto an equally fast
+                        // striped page. Allow at most the price of a second
+                        // copy for five-way protection, with all receiver
+                        // limits and the original reserve still enforced.
+                        if (preferred && cost >= 1. && (!console_page || cost > 2. ||
+                            (cost > 1. && p.mfsk_interleave_depth() < 5))) break;
                         if (cost > preferred_cost_ratio)
                             plan.preferred_rate_note = "Shorter tones exceed the 6 dB goal but fit the 9 dB time and energy allowance.";
                     } else {
@@ -2435,7 +2434,7 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
     if (candidates.empty()) return {};
     if (p.mfsk_page_search) {
         // Retain shorter tone visits for fade diversity whenever close
-        // to the fastest whole page. Every candidate has all five widths.
+        // to the fastest whole page. Every candidate covers all requested widths.
         const double shortest = std::ranges::min_element(candidates, {}, &LinkPlan::word_seconds)->word_seconds;
         return *std::ranges::min_element(candidates, {}, [shortest](const LinkPlan& plan) {
             return std::tuple{plan.word_seconds > shortest * 1.10, -plan.profile.fsk_rate_hz(),
@@ -2537,33 +2536,46 @@ LinkPlan prefer_cell_rate(LinkPlan baseline, const LinkInputs& inputs, Profile c
         }
         if (!eligible.empty()) baseline = std::move(select_ordinary_plan(eligible));
     }
-    if (baseline.fits && baseline.profile.fsk_rate_hz() >= 62.5 && baseline.profile.copies == 1)
+    const bool page_eligible = !inputs.allow_dense_mfsk && !inputs.fhss.enabled() &&
+        configured.address_mode == AddressMode::utc && !configured.hopping &&
+        configured.position_pool == PositionPool::hf_wide_352 && !inputs.experimental_daily_carrier &&
+        !inputs.wide_eme_capture && !configured.wide_audio_capture() &&
+        !baseline.requires_automatic_tuning && !baseline.profile.wide_audio_capture();
+    if (!page_eligible && baseline.fits && baseline.profile.fsk_rate_hz() >= 62.5 && baseline.profile.copies == 1)
         return baseline;
     try {
-        if (auto coded = prefer_mfsk(baseline, inputs, configured)) {
-            // At long word durations the ordinary history cap can split
-            // a page even when a slower cadence makes five blind widths
-            // affordable. Requote with the same margin and full clock
-            // search, independently of the sender's actual text.
-            if (coded->profile.mfsk_interleave_depth() < 5 && !inputs.allow_dense_mfsk &&
-                !inputs.fhss.enabled() && configured.address_mode == AddressMode::utc) {
-                auto page = inputs;
-                page.mfsk_min_depth = 5;
-                configured.mfsk_page_search = true;
+        auto coded = prefer_mfsk(baseline, inputs, configured);
+        auto& compact = coded ? *coded : baseline;
+        if (page_eligible && compact.profile.mfsk_interleave_depth() < 5) {
+            // Requote even when a preferred ordinary waveform beat the
+            // initial coded search. On very deep links a whole page may
+            // exceed the clock grid. Try the widest shorter span before
+            // falling back to an unstriped word. Never truncate slopes.
+            configured.mfsk_page_search = true;
+            auto page = inputs;
+            for (unsigned width = 5; width > compact.profile.mfsk_interleave_depth(); --width) {
+                page.mfsk_min_depth = width;
                 auto reference = baseline;
                 try {
-                    // Keep the reference energy and page workspace checks.
-                    // A whole page can justify up to the airtime of
-                    // sending the compact layout twice, never extra work
-                    // beyond the complete blind-search budget.
                     if (auto full = prefer_mfsk(reference, page, configured);
-                        full && full->word_seconds <= 2. * coded->word_seconds) return *full;
+                        full && (!compact.fits || (full->word_seconds <= 2. * compact.word_seconds &&
+                            full->tx_joules_per_bit <= 2. * compact.tx_joules_per_bit))) {
+                        compact = std::move(*full);
+                        break;
+                    }
                 } catch (const std::invalid_argument&) {
-                    // An unsupported larger geometry leaves the compact quote intact.
+                    // The next smaller span may still fit the complete grid.
+                    continue;
                 }
             }
-            return *coded;
+            if (compact.fits && compact.profile.mfsk_interleave_depth() < 5) {
+                compact.preferred_rate_note = "50-bit interleaving unavailable within the link, clock, "
+                    "airtime and receiver limits. Auto uses up to " +
+                    std::to_string(compact.profile.mfsk_interleave_depth()) + " word(s) per group.";
+            }
+            return compact;
         }
+        if (coded) return *coded;
     } catch (const std::invalid_argument& error) {
         baseline.preferred_rate_note = std::string("Short MFSK unavailable. ") + error.what();
     }
@@ -2643,10 +2655,11 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         inputs.mfsk_message_words > Profile::mfsk_max_message_words || waveform ||
         inputs.fhss.enabled() || profile.fhss.enabled() || profile.hopping))
         throw std::invalid_argument("An agreed Matrix span requires Auto waveform, fixed RF and 2–1024 DATA words.");
-    const auto [gap, period, on, minimum] = inputs.interruption;
+    const auto [gap, period, on, minimum, frequency_restart] = inputs.interruption;
     if (inputs.interruption != Interruption{} &&
         (!(minimum >= 0. && minimum <= 1800.) ||
          !(gap >= 0. && gap <= 86400.) ||
+         (frequency_restart && (!(gap > 0.) || period != 0.)) ||
          !((period == 0. && on == 0.) || (gap > 0. && period > on && on > 0. && period <= 86400.)) ||
          (minimum > 0. && (profile.hopping || profile.fhss.enabled())) ||
          waveform || inputs.fhss.enabled() || profile.address_mode != AddressMode::utc))

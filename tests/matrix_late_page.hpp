@@ -232,12 +232,21 @@ void late_page_plans() {
         }
         p = page; // Replanning a live profile must reset the extended search.
     }
-    // The next step exceeds the full declared clock grid. Keep the
-    // original working receiver instead of silently truncating slopes.
-    in.path_loss_db = 211.;
-    const auto limited = plan_link(in, p);
-    check(limited.fits && !limited.profile.mfsk_page_search && limited.margin_db >= in.reserve_db,
-          "An unaffordable extended search displaced the compact fallback");
+    // The longest pages exceed the full clock grid. Retain every
+    // affordable width and state the reduction explicitly.
+    for (auto [spread, loss, depth] : {std::tuple{"hf-moderate", 210., 4u},
+                                       std::tuple{"hf-best", 211., 3u},
+                                       std::tuple{"hf-best", 212., 2u}}) {
+        in.spread = spread;
+        in.path_loss_db = loss;
+        const auto limited = plan_link(in, p);
+        check(limited.fits && limited.profile.mfsk_page_search && limited.margin_db >= in.reserve_db &&
+              limited.estimated_receiver_work <= 1. && limited.profile.mfsk_layout_count() == depth &&
+              limited.profile.mfsk_clock_grid_fits(limited.search.clock_trial_ppm) &&
+              limited.preferred_rate_note.find("50-bit interleaving unavailable") != std::string::npos,
+              "Auto lost a partial blind page or truncated the clock search");
+    }
+    in.spread = "hf-best";
     in.path_loss_db = 210.;
     in.mfsk_min_depth = 5;
     const auto required = plan_link(in, p);
@@ -260,15 +269,20 @@ void late_page_plans() {
 
 // A complete planned HF receiver, including the clock search and all
 // alternative widths. Keep the physical noise gain fixed when cropping.
-void late_link_check(bool train = false, bool extended = false) {
-    const LinkInputs in{.transmit_dbm = 40., .path_loss_db = extended ? 203. : 202., .shift_hz = 14074000.,
-                        .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100", .spread = "hf-best"};
+void late_link_check(bool train = false, bool extended = false, double loss_db = 0.,
+                     std::string_view spread = "hf-best") {
+    const LinkInputs in{.transmit_dbm = 40., .path_loss_db = loss_db ? loss_db : extended ? 203. : 202.,
+                        .shift_hz = 14074000., .baseband_oscillator = "crystal",
+                        .shift_oscillator = "ic-7100", .spread = spread};
     const auto plan = plan_link(in, Profile{.address_mode = AddressMode::utc});
     const auto p = plan.profile;
     check(plan.fits && p.mfsk_interleave_depth() >= 5 && !p.mfsk_message_words &&
-          p.copies >= 25 && p.mfsk_looks == 10 && plan.margin_db >= in.reserve_db,
-          "Auto did not price five lanes on the long ten-look link");
-    check(p.mfsk_page_search == extended && (!extended || p.mfsk_slopes(plan.search.clock_trial_ppm) > 11),
+          plan.margin_db >= in.reserve_db && plan.estimated_receiver_work <= 1.,
+          "Auto did not price five accessible lanes");
+    if (!loss_db)
+        check(p.copies >= 25 && p.mfsk_looks == (extended ? 20u : 10u), "Expected long HF link");
+    check(p.mfsk_page_search == extended &&
+          (!extended || p.mfsk_slopes(plan.search.clock_trial_ppm) >= (loss_db ? 13u : 7u)),
           "Long-link replay missed its planned clock search");
     auto search = plan.search;
     check(!search.configured_start && !search.acquisition_window_samples, "Long link needs a blind search");
@@ -280,18 +294,27 @@ void late_link_check(bool train = false, bool extended = false) {
     const auto initial = utc_data_start_at_or_after(opening, p);
     const auto tx = transmit(p, key, words, initial);
     const auto period = std::chrono::nanoseconds(p.iq_sample_period_ns());
-    const auto scale = 1. + 73.e-6;
+    constexpr double clock_ppm = 73.;
+    const auto scale = 1. + clock_ppm * 1.e-6;
     const auto size = std::size_t(std::ceil(tx.size() / scale));
     const auto cut = std::size_t(std::ceil(5 * p.block_samples() / scale)) / 2 + 17;
     const auto tail = p.receive_tail_slots(words.size(), search.quiet_slots) * p.block_samples();
-    const auto end = size + tail + p.iq_rate();
+    // Match the blind simulator's timing and clock lookahead. A fixed
+    // extra second cuts off the 40-look 205 dB quiet aperture. Record
+    // continuing channel noise throughout, with no synthetic EOF decision.
+    const auto fit = p.tone_samples() + search.tracking_radius_steps(p) * p.acquisition_step_samples();
+    const auto slip = clock_ppm + std::max(search.clock_trial_ppm, search.clock_tolerance_ppm);
+    const auto guard = 2 * fit + 2 * detail::fractional_support_samples + std::size_t(std::ceil(
+        std::max(4u, p.mfsk_interleave_depth() + 1u) * p.max_word_samples() * slip * 1.001e-6));
+    const auto end = size + tail + std::max<std::size_t>(guard, p.iq_rate());
     std::mt19937 random(616173);
     std::normal_distribution<float> noise(0.f, .70710678f);
     double total_power = 0.;
     for (auto z : tx) total_power += std::norm(z);
     const auto gain = float(std::sqrt(words.size() * std::pow(10., plan.block_en0_db / 10.) / total_power));
     Receiver receiver(p, key, search);
-    std::cout << "late_hf word_s=" << plan.word_seconds << " work=" << plan.estimated_receiver_work
+    std::cout << "late_hf " << spread << " loss=" << in.path_loss_db << " depth=" << p.mfsk_interleave_depth()
+              << " word_s=" << plan.word_seconds << " work=" << plan.estimated_receiver_work
               << " margin_dB=" << plan.margin_db << " missing_s=" << double(cut) / p.iq_rate_hz()
               << " clock_slopes=" << p.mfsk_slopes(search.clock_trial_ppm) << std::endl;
     unsigned data = 0, quiet = 0, complete = 0;

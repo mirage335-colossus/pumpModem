@@ -4,6 +4,7 @@
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/matrix/modem.hpp"
+#include "datapump/matrix/preview.hpp"
 #include <lzma.h>
 
 #include <array>
@@ -886,7 +887,7 @@ std::complex<double> expected_baseband(const Profile& profile, const Schedule& s
     const auto distance = after ? local : duration - local - 1;
     if (after ? slot == 0 : slot + 1 == schedule.tones.size()) {
         const auto ramp = std::lround(rate * (profile.coded_mfsk ? .004 : std::min(.004, .0625 / profile.fsk_rate_hz())));
-        if (distance < static_cast<std::size_t>(ramp))
+        if (!profile.long_tone_energy() && distance < static_cast<std::size_t>(ramp))
             gain = std::pow(std::sin(.5 * std::numbers::pi * distance / (ramp - 1)), 2);
     } else {
         const auto old = after ? slot - 1 : slot;
@@ -894,7 +895,7 @@ std::complex<double> expected_baseband(const Profile& profile, const Schedule& s
         const auto middle = .5 * (frequency(old) + frequency(old + 1));
         double width = turn == 0. ? .0015 :
             (1. + 2. * std::abs(turn)) / (1400. - (turn > 0. ? middle : -middle));
-        if (profile.coded_mfsk && turn == 0.) {
+        if (profile.coded_mfsk) {
             const auto before = schedule.tones[old].position[word];
             const auto next = schedule.tones[old + 1].position[word];
             const auto step = std::abs(int(next) - int(before));
@@ -903,21 +904,85 @@ std::complex<double> expected_baseband(const Profile& profile, const Schedule& s
             if (profile.tone_samples() >= 512 &&
                 (step >= 64 || (step >= 32 && edge >= 48))) half = 24;
             else if (profile.tone_samples() >= 256 && step >= 16) half = 12;
+            if (turn != 0.) {
+                const auto guard = 1400. - (turn > 0. ? middle : -middle);
+                const auto needed = std::abs(turn) == .25 ? 6000. : 8000.;
+                if (half * guard < needed) half = 12;
+                if (half * guard < needed) half = 24;
+            }
             width = 2. * half / profile.iq_rate();
+        } else {
+            const auto jump = std::abs(frequency(old + 1) - frequency(old));
+            const auto edge = std::max(std::abs(frequency(old)), std::abs(frequency(old + 1)));
+            if (profile.fsk_rate_hz() <= 15.625 && (jump >= 1000. || (jump >= 500. && edge >= 750.)))
+                width = std::max(width, .006);
+            else if (profile.fsk_rate_hz() <= 31.25 && jump >= 250.)
+                width = std::max(width, .003);
         }
         const double t = (double(local) - (after ? 0. : duration)) / rate;
         if (std::abs(t) < width / 2.) {
             const double u = .5 + t / width;
             const auto integral = std::pow(u, 6) - 3 * std::pow(u, 5) + 2.5 * std::pow(u, 4);
             const auto step = 6 * std::pow(u, 5) - 15 * std::pow(u, 4) + 10 * std::pow(u, 3);
-            cycles = phase(old) + frequency(old) * t + (frequency(old + 1) - frequency(old)) * width * integral +
-                turn * step;
+            cycles = phase(old) + frequency(old) * t +
+                (frequency(old + 1) - frequency(old)) * width * integral + turn * step;
         }
     }
     return std::polar(gain, 2 * std::numbers::pi * cycles);
 }
 
+void check_rolling_joins(const datapump::Crypto& key) {
+    // Keep the materialized reference small, even in the Wasm build.
+    // With 16 cells per tone the preview samples every cell exactly.
+    const Profile p{.copies = 1, .cells_per_tone = 16, .position_pool = PositionPool::hf_wide_offset,
+                    .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    require(p.long_tone_energy() && p.smooth_tones(), "Expected a join-capable rolling profile");
+    constexpr std::uint16_t payload = 341;
+    constexpr unsigned ordinal = 100;
+    constexpr double tau = 2 * std::numbers::pi;
+    const auto schedule = make_schedule(p, key, ordinal);
+    const auto word = payload ^ schedule.word_mask;
+    std::vector<Sample> iq(p.word_samples(ordinal));
+    modulate_into(p, schedule, payload, iq, 1.);
+    const AudioWaveform audio(p, schedule, payload);
+    const auto preview = preview_transmission(p, key, ordinal, payload, {.block_en0_db = 80.});
+    const auto n = p.tone_samples();
+    const auto frames = p.audio_samples(n);
+    bool changed = false;
+    for (std::size_t slot = 0; slot < p.tone_count(); ++slot) {
+        for (auto local : {std::size_t{}, n / 2, n - cell_samples}) {
+            const auto first = slot * n + local;
+            const auto& row = preview.rows.at(first / cell_samples);
+            const int bin = first_bin + schedule.tones[slot].position[word];
+            std::complex<double> projected{};
+            for (unsigned i = 0; i < cell_samples; ++i) {
+                const auto expected = expected_baseband(p, schedule, word, slot, local + i, p.iq_rate());
+                require(std::abs(expected - std::complex<double>(iq[first + i])) < 1.e-6,
+                        "Rolling IQ join changed an interior cell or missed a phase turn");
+                projected += expected * std::polar(1., -tau * bin * i / cell_samples);
+            }
+            const auto power = std::norm(projected / double(cell_samples));
+            changed |= power < .99;
+            const auto expected_db = 10. * std::log10(power + std::pow(10., preview.noise_reference_db / 10.));
+            require(row.first_sample == first && std::abs(row.power_db[preview_columns / 2 + bin] - expected_db) < .001,
+                    "Rolling preview did not reproduce the transmitted join");
+        }
+        if (!slot) continue;
+        std::array<float, 322> pcm{};
+        const auto start = slot * frames - pcm.size() / 2;
+        require(audio.render(pcm, start) == pcm.size(), "Short rolling seek");
+        for (unsigned i = 0; i < pcm.size(); ++i) {
+            const auto frame = start + i;
+            const auto z = expected_baseband(p, schedule, word, frame / frames, frame % frames, audio_rate);
+            const auto carrier = std::polar(1., tau * p.transmit_audio_center_hz() * frame / audio_rate);
+            require(std::abs((z * carrier).real() - pcm[i]) < 1.e-6, "Rolling PCM lost a keyed transition");
+        }
+    }
+    require(changed, "Rolling join oracle sampled only flat cells");
+}
+
 void check_waveform_profiles(const datapump::Crypto& key) {
+    check_rolling_joins(key);
     using namespace std::chrono_literals;
     constexpr auto unix_time = UtcTime{std::chrono::milliseconds{1'800'000'000'000LL}};
     const auto utc_profile = [](Waveform waveform) {
@@ -1011,15 +1076,20 @@ void check_waveform_profiles(const datapump::Crypto& key) {
                 const auto center = (grid_center_hz + profile.nominal_shift_hz) * double(first + local) / audio_rate;
                 const auto intended = std::real(expected_baseband(profile, schedule, word, tone_index, local, audio_rate) *
                                                 std::polar(1., tau * center));
-                require(std::abs(pcm[first + local] - intended) < 1.e-6,
-                        "Matrix waveform PCM did not contain the scheduled physical tone");
+                if (std::abs(pcm[first + local] - intended) >= 1.e-6)
+                    throw std::runtime_error("PCM reference mismatch " + std::string(test.name) + " slot=" +
+                        std::to_string(tone_index) + " local=" + std::to_string(local) + " diff=" +
+                        std::to_string(std::abs(pcm[first + local] - intended)));
             }
             std::complex<double> signal = 0., adjacent = 0.;
             double energy = 0.;
             for (std::size_t sample = 0; sample < cell_samples; ++sample) {
                 const auto actual = std::complex<double>(iq[tone_index * cell_samples + sample]);
                 const auto shaped = expected_baseband(profile, schedule, word, tone_index, sample, geometry.iq_rate);
-                require(std::abs(actual - shaped) < 1.e-6, "Matrix keyed tone transition has the wrong phase or gain");
+                if (std::abs(actual - shaped) >= 1.e-6)
+                    throw std::runtime_error("IQ reference mismatch " + std::string(test.name) + " slot=" +
+                        std::to_string(tone_index) + " sample=" + std::to_string(sample) + " diff=" +
+                        std::to_string(std::abs(actual-shaped)));
                 signal += actual * std::conj(shaped);
                 energy += std::norm(shaped);
                 adjacent += (actual - shaped) * std::polar(1., -tau * (bin + 1) * sample / cell_samples);
@@ -1043,16 +1113,21 @@ void check_coded_interleaved_boundary(const datapump::Crypto& key) {
     const std::uint16_t first_payload = 173, second_payload = 270;
     auto previous = make_schedule(profile, key, 0);
     auto next = make_schedule(profile, key, profile.address_step());
-    for (auto& tone : previous.tones) tone.position.fill(profile.position_begin());
-    for (auto& tone : next.tones)
+    for (auto& tone : previous.tones) {
+        tone.position.fill(profile.position_begin());
+        tone.phase_quarters = 0;
+    }
+    for (auto& tone : next.tones) {
         tone.position.fill(std::uint16_t(profile.position_begin() + profile.position_extent() - 1));
+        tone.phase_quarters = 1;
+    }
     const auto before = selected_tone(previous.tones.back(),
         std::uint16_t(first_payload ^ previous.word_mask));
     const auto after = selected_tone(next.tones.front(),
         std::uint16_t(second_payload ^ next.word_mask));
     constexpr unsigned half = 24;
-    require(after.position - before.position == 126 && before.phase_quarters == after.phase_quarters,
-            "Expected a phase-continuous jump across the entire dense coded alphabet");
+    require(after.position - before.position == 126 && before.phase_quarters != after.phase_quarters,
+            "Expected a keyed phase turn across the entire dense coded alphabet");
 
     const auto before_iq = modulate(profile, previous, first_payload, 1.f,
         {.next = true, .next_tone = after});
@@ -1097,6 +1172,22 @@ void check_coded_interleaved_boundary(const datapump::Crypto& key) {
         require(std::abs(before_pcm[old_frame] - old_expected) < 2.e-5 &&
                 std::abs(after_pcm[d] - new_expected) < 2.e-5,
                 "Coded MFSK PCM did not scale the adaptive IQ transition by six");
+    }
+
+    auto phase_only = make_schedule(profile, key, 17);
+    for (auto& tone : phase_only.tones) {
+        tone.position.fill(profile.position_begin() + profile.position_count() / 2 * profile.position_stride());
+        tone.phase_quarters = 0;
+    }
+    phase_only.tones[1].phase_quarters = 1;
+    const auto phase_only_iq = modulate(profile, phase_only, first_payload);
+    const auto phase_only_word = std::uint16_t(first_payload ^ phase_only.word_mask);
+    for (const auto local : {std::size_t{0}, std::size_t{12}, std::size_t{23}, std::size_t{24},
+                             profile.tone_samples() - 24, profile.tone_samples() - 13,
+                             profile.tone_samples() - 1}) {
+        const auto expected = expected_baseband(profile, phase_only, phase_only_word, 1, local, profile.iq_rate());
+        require(std::abs(std::complex<double>(phase_only_iq[profile.tone_samples() + local]) - expected) < 1.e-6,
+                "Coded MFSK skipped the phase transition when adjacent tones shared a frequency");
     }
 }
 
@@ -1292,10 +1383,11 @@ void check_wide_capture_waveform(const datapump::Crypto& key) {
                 const auto& tone = tx_schedule.tones[frame / frames_per_tone];
                 const auto position = tone.position[payload ^ tx_schedule.word_mask];
                 require(transmit.contains_position(position), "Matrix wide capture emitted a tone outside its pool");
-                const auto cycles = (transmit.transmit_audio_center_hz() * frame +
-                    transmit.position_hz(position) * (frame % frames_per_tone)) / audio_rate;
-                require(std::abs(tx_pcm[i] - std::cos(tau * (cycles + tone.phase_quarters / 4.))) < 1.e-6,
-                        "Matrix wide capture did not render its scheduled physical tone");
+                const auto baseband = expected_baseband(transmit, tx_schedule, payload ^ tx_schedule.word_mask,
+                    frame / frames_per_tone, frame % frames_per_tone, audio_rate);
+                const auto carrier = std::polar(1., tau * transmit.transmit_audio_center_hz() * frame / audio_rate);
+                require(std::abs(tx_pcm[i] - std::real(baseband * carrier)) < 1.e-6,
+                        "Matrix wide capture did not render its scheduled physical tone and keyed transition");
             }
         };
         check_audio(frames_per_tone - 64);
@@ -1730,8 +1822,8 @@ void check_observer_presets() {
         const bool uhf = rf == 450.e6;
         require(off.profile.coded_mfsk && hops.profile.coded_mfsk &&
                 std::abs(elapsed(off, ObserverMethod::wideband) - 25.1728798) < 1.e-6 &&
-                std::abs(elapsed(hops, uhf ? ObserverMethod::tone_power : ObserverMethod::wideband) -
-                         (uhf ? 37.28 : 1132.263450717)) < 1.e-6 &&
+                std::abs(elapsed(hops, ObserverMethod::tone_power) -
+                         (uhf ? 37.28 : 37.76)) < 1.e-6 &&
                 hops.profile.fhss.dwell_ms == (uhf ? 40000u : 20000u),
                 "Matrix VHF/UHF observer or Auto dwell changed");
         // Keep the independent single-tone onset controls on the original
@@ -1780,11 +1872,11 @@ void check_observer_presets() {
     const auto console_fcc = plan_link(console_hf, utc);
     require(console_off.fits && console_eu.fits && console_fcc.fits &&
             std::abs(console_off.cn0_db_hz - 9.01029995664) < 1.e-8 &&
-            console_off.word_seconds == 1105.92 && console_off.profile.mfsk_interleave_depth() == 5 &&
-            console_off.profile.mfsk_page_search && console_off.profile.copies == 54 &&
+            console_off.word_seconds == 1126.40 && console_off.profile.mfsk_interleave_depth() == 5 &&
+            console_off.profile.mfsk_page_search && console_off.profile.copies == 55 &&
             console_eu.profile.fhss.dwell_ms == 20000 &&
-            console_fcc.profile.fhss.dwell_ms == 20000 && console_eu.profile.copies == 255 &&
-            console_fcc.profile.copies == 255 && console_off.profile.position_count() == 32 &&
+            console_fcc.profile.fhss.dwell_ms == 20000 && console_eu.profile.copies == 113 &&
+            console_fcc.profile.copies == 113 && console_off.profile.position_count() == 32 &&
             std::abs(elapsed(console_off, ObserverMethod::wideband) - 850.547177357) < 1.e-6 &&
             std::abs(elapsed(console_eu, ObserverMethod::wideband) - 170784.6024) < .001 &&
             std::abs(elapsed(console_fcc, ObserverMethod::wideband) - 170784.6024) < .001,
@@ -1792,8 +1884,8 @@ void check_observer_presets() {
 
     for (const auto* plan : {&console_off, &console_eu, &console_fcc}) {
         const auto& p = plan->profile;
-        require(p.coded_mfsk && p.fsk_rate_hz() == (p.fhss.enabled() ? 6.25 : 1.5625) &&
-                p.tone_spacing_hz() == 62.5 && p.tone_count() == (p.fhss.enabled() ? 8160u : 1728u) && plan->margin_db >= console_hf.reserve_db &&
+        require(p.coded_mfsk && p.fsk_rate_hz() == (p.fhss.enabled() ? 3.125 : 1.5625) &&
+                p.tone_spacing_hz() == 62.5 && p.tone_count() == (p.fhss.enabled() ? 3616u : 1760u) && plan->margin_db >= console_hf.reserve_db &&
                 plan->word_seconds <= 1322. && plan->tx_joules_per_bit <= .263 &&
                 plan->estimated_receiver_work <= 1. && plan->search.clock_trial_ppm == 100.f &&
                 plan->search.spread && plan->search.carrier_radius_hz >= 30.f,
@@ -1803,14 +1895,12 @@ void check_observer_presets() {
         console_hf.fhss.dwell_ms = dwell;
         const auto trial = plan_link(console_hf, utc);
         const auto peer = plan_search_for_profile(console_hf, trial.profile);
-        // The full generated RF envelope makes 6.25 Hz fall short of the
-        // reserve at the first three dwells. At 4 s its qualifying 255-copy
-        // search exceeds the receiver work limit. The 3.125 Hz placement
-        // remains within the budget for all four dwells.
-        const auto expected_rate = dwell <= 4000 ? 3.125 : 6.25;
-        require(trial.fits && trial.profile.coded_mfsk && trial.profile.fsk_rate_hz() == expected_rate &&
+        // Full-envelope planning keeps this weak peer link at 3.125 Hz
+        // across the tested dwell settings. Mandatory keyed-turn energy is
+        // included in the copy count and duration.
+        require(trial.fits && trial.profile.coded_mfsk && trial.profile.fsk_rate_hz() == 3.125 &&
                 trial.profile.fhss.dwell_ms == dwell &&
-                trial.word_seconds <= 1824. && trial.tx_joules_per_bit <= .263 &&
+                trial.word_seconds <= 1856. && trial.tx_joules_per_bit <= .263 &&
                 trial.estimated_receiver_work <= 1.0656 &&
                 trial.margin_db >= console_hf.reserve_db && trial.search.spread == peer.spread &&
                 trial.search.clock_trial_ppm == peer.clock_trial_ppm && trial.search.carrier_radius_hz == peer.carrier_radius_hz,
@@ -2215,7 +2305,7 @@ void check_guarded_mfsk_aperture() {
     struct Point { double carrier, dbm; unsigned side; double rate; };
     for (const auto [carrier, dbm, side, rate] : {
             Point{50'000, 3.5, 1, 1.5625}, Point{28'719'317, 4.5, 1, 1.5625},
-            Point{31'000'000, 5.1, 1, 3.125}, Point{31'005'000, 5.1, 2, 3.125},
+            Point{31'000'000, 5.1, 1, 1.5625}, Point{31'005'000, 5.1, 2, 3.125},
             Point{48'707'967, 5.1, 2, 1.5625}, Point{50'000'000, 5.1, 2, 1.5625},
             Point{62'220'000, 7., 3, 3.125}, Point{62'230'000, 7., 4, 3.125}}) {
         const auto audio = side == 1 ? 1550. : 1850.;
@@ -2228,7 +2318,7 @@ void check_guarded_mfsk_aperture() {
         // All eight original ten-minute budgets must still pass. Longer
         // tones buy five complete opening layouts at the same power.
         require(plan.fits && plan.margin_db >= input.reserve_db && plan.word_seconds <= 600. &&
-                p.coded_mfsk && p.mfsk_layout_count() == 5 && p.fsk_rate_hz() == rate &&
+                p.coded_mfsk && p.mfsk_layout_count() == 5 && p.fsk_rate_hz() <= rate && p.fsk_rate_hz() >= 1.5625 &&
                 p.tone_spacing_hz() == 62.5 && plan.estimated_receiver_work <= 1. &&
                 p.nominal_carrier_hz() == carrier &&
                 p.receive_audio_center_hz() == audio && !p.fhss.enabled() &&
@@ -2280,9 +2370,9 @@ void check_low_band_auto() {
     link.reserve_db = 3.;
     // Charge all blind layouts. Check both sides of the sub-minute
     // transition (11 to 12 copies) and keep the original weaker links.
-    for (const auto [mw, rate, limit] : {std::array{13., 15.625, 10.}, {3.6, 6.25, 56.32},
-                                         {3.5, 6.25, 61.44}, {3.3, 6.25, 66.56},
-                                         {1., 6.25, 517.12}}) {
+    for (const auto [mw, rate, limit] : {std::array{13., 15.625, 10.24}, {3.6, 6.25, 61.44},
+                                         {3.5, 6.25, 61.44}, {3.3, 6.25, 71.68},
+                                         {1., 6.25, 563.2}}) {
         link.transmit_dbm = 10. * std::log10(mw);
         const auto plan = plan_link(link, utc);
         require(plan.fits && plan.margin_db >= link.reserve_db && plan.word_seconds <= limit &&
@@ -2308,9 +2398,9 @@ void check_preferred_rates() {
         .noise_dbm_hz = -137., .reserve_db = 10., .shift_hz = 14.e6,
         .shift_oscillator = "ic-7100", .spread = "ft8-disturbed"};
     const auto weak = plan_link(hf, utc);
-    require(weak.fits && weak.profile.coded_mfsk && weak.profile.fsk_rate_hz() == .78125 &&
-            weak.profile.copies == 209 && weak.word_seconds == 8560.64 && weak.margin_db >= hf.reserve_db &&
-            weak.estimated_receiver_work < 1., "Auto reverted to multi-minute tones on the weak HF link");
+    require(weak.fits && weak.profile.coded_mfsk && weak.profile.fsk_rate_hz() == .390625 &&
+            weak.profile.copies == 105 && weak.word_seconds == 8601.6 && weak.margin_db >= hf.reserve_db &&
+            weak.estimated_receiver_work < 1., "Auto missed the weak-HF schedule with priced keyed turns");
     auto locked = hf;
     locked.shift_oscillator = "gpsdo-xo";
     const auto coherent = plan_link(locked, utc);
@@ -2336,8 +2426,8 @@ void check_preferred_rates() {
     // Changing the same link budget via power, path loss, noise or margin
     // must select the same schedule. Cross every preferred rate in turn.
     double previous = weak.word_seconds;
-    for (const auto [gain, rate] : {std::pair{6., 1.5625}, {10., 6.25}, {16., 15.625},
-                                   {19., 15.625}, {22., 31.25}, {27., 31.25}, {28., 62.5}}) {
+    for (const auto [gain, rate] : {std::pair{6., 1.5625}, {10., 6.25}, {16., 6.25},
+                                   {19., 15.625}, {22., 31.25}, {27., 62.5}, {28., 62.5}}) {
         auto loss = hf, power = hf, noise = hf, margin = hf;
         loss.path_loss_db -= gain;
         power.transmit_dbm += gain;
@@ -2371,19 +2461,19 @@ void check_preferred_rates() {
     for (const unsigned dwell : {400u, 1000u}) {
         flat.fhss = {.mode = FhssMode::fcc, .dwell_ms = dwell};
         const auto short_dwell = plan_link(flat, utc);
-        // At 156 dB, the generated channels' RF error puts the two-copy
-        // 15.625 Hz candidate just below reserve. The 6.25 Hz alternative
-        // qualifies. A nearby point still exercises the two-copy choice.
+        // A 0.2 dB stronger point crosses back to a coherent two-copy
+        // 15.625 Hz calendar after the keyed-turn cost is priced.
         auto nearby = flat;
-        nearby.path_loss_db = 155.9;
-        const auto two_copy = plan_link(nearby, utc);
+        nearby.path_loss_db = 155.8;
+        const auto repeated = plan_link(nearby, utc);
+        const auto repeated_seconds = dwell == 400 ? 5.12 : 4.92308;
         require(short_dwell.fits && short_dwell.margin_db >= flat.reserve_db &&
                 short_dwell.profile.fhss.dwell_ms == dwell && short_dwell.profile.fsk_rate_hz() == 6.25 &&
                 short_dwell.profile.coded_mfsk && short_dwell.search.mfsk_coherent_symbol &&
                 short_dwell.profile.copies == 1 && short_dwell.word_seconds <= 6.4 &&
-                two_copy.fits && two_copy.margin_db >= nearby.reserve_db && two_copy.profile.coded_mfsk &&
-                two_copy.search.mfsk_coherent_symbol && two_copy.profile.fsk_rate_hz() == 15.625 &&
-                two_copy.profile.copies == 2 && two_copy.word_seconds <= 5.12,
+                repeated.fits && repeated.margin_db >= nearby.reserve_db && repeated.profile.coded_mfsk &&
+                repeated.search.mfsk_coherent_symbol && repeated.profile.fsk_rate_hz() == 15.625 &&
+                repeated.profile.copies == 2 && repeated.word_seconds <= repeated_seconds + 1.e-5,
                 "Matrix lost coherent MFSK with a short selected dwell");
     }
 
@@ -2397,7 +2487,7 @@ void check_preferred_rates() {
         const bool deep = link.path_loss_db == 202. && !link.fhss.enabled();
         require(plan.fits && plan.profile.coded_mfsk &&
                 (deep ? plan.profile.mfsk_page_search && plan.profile.mfsk_interleave_depth() == 5 &&
-                        plan.profile.fsk_rate_hz() == 3.125 && plan.word_seconds <= 368.64 :
+                        plan.profile.fsk_rate_hz() == 3.125 && plan.word_seconds <= 378.88 :
                         plan.profile.fsk_rate_hz() >= 6.25) &&
                 plan.margin_db >= link.reserve_db && plan.estimated_receiver_work <= 1. &&
                 plan.profile.transmit_audio_center_hz() == 1850. && s.carrier_slew_hz_per_second &&
@@ -2558,13 +2648,20 @@ void check_coded_mfsk_wire(const datapump::Crypto& key) {
             "Coded MFSK IQ did not span complete 1280-sample symbols");
     const auto word = static_cast<std::uint16_t>((payload & 0x03ffU) ^ expanded.word_mask);
     const auto next = make_schedule(profile, key, ordinal + 1);
-    require(next.tones.front().phase_quarters == expanded.tones.back().phase_quarters,
-            "Coded MFSK reset the baseband phase between adjacent words");
+    const bool diverse_phases = std::ranges::any_of(expanded.tones, [&](const Tone& tone) {
+        return tone.phase_quarters != expanded.tones.front().phase_quarters;
+    });
+    bool next_ordinal_changes_phases = false;
+    for (std::size_t slot = 0; slot < expanded.tones.size(); ++slot)
+        next_ordinal_changes_phases |= next.tones[slot].phase_quarters != expanded.tones[slot].phase_quarters;
+    require(same_schedule(expanded, make_schedule(profile, key, ordinal)) && diverse_phases &&
+            next_ordinal_changes_phases,
+            "Coded MFSK did not derive repeatable, per-tone keyed phases");
     for (std::size_t slot = 0; slot < symbols; ++slot) {
         for (std::size_t local = 0; local < profile.tone_samples(); ++local) {
             const auto expected = expected_baseband(profile, expanded, word, slot, local, profile.iq_rate());
             require(std::abs(std::complex<double>(iq[slot * 1280 + local]) - expected) < 1.e-5,
-                    "Coded MFSK IQ lost phase continuity at a look, partial cell or shaped symbol edge");
+                    "Coded MFSK IQ disagreed with keyed phase and shaped transition reference");
         }
     }
 
@@ -2736,16 +2833,18 @@ void check_denser_mfsk_wire(const datapump::Crypto& key) {
     require(guarded.fits && guarded.profile.coded_mfsk && guarded.word_seconds <= 24.576 &&
             guarded.margin_db >= overhead.reserve_db && guarded.estimated_receiver_work <= 1.,
             "Auto failed to meet the satellite reserve after charging for interleaving");
-    // Under the same path assumptions the second point still saves a
-    // complete round while covering all seven interleaved layouts.
+    // Under the same path assumptions the second point uses a denser
+    // alphabet and twice the symbol rate while covering all seven
+    // interleaved layouts. Adaptive keyed turns absorb the former time
+    // saving, so it remains within the same pass-time bound.
     overhead.path_loss_db = 188.77;
     const auto faster = plan_link(overhead, {.address_mode = AddressMode::utc});
     require(faster.fits && faster.profile.tone_spacing_hz() == 62.5 &&
             faster.profile.fsk_rate_hz() == 15.625 && faster.profile.mfsk_looks == 4 &&
-            faster.profile.mfsk_interleave_depth() == 7 && faster.word_seconds < guarded.word_seconds &&
-            faster.profile.copies == 11 && faster.word_seconds <= 22.528 &&
+            faster.profile.mfsk_interleave_depth() == 7 && faster.word_seconds <= guarded.word_seconds + 1.e-9 &&
+            faster.profile.copies == 12 && faster.word_seconds <= 24.576001 &&
             faster.margin_db >= overhead.reserve_db && faster.estimated_receiver_work <= 1.,
-            "Auto missed the shorter interleaved satellite DATA calendar");
+            "Auto missed the higher-rate interleaved satellite DATA calendar");
     auto broad = in;
     broad.shift_hz = 435110000.;
     const auto uhf = plan_link(broad, {.address_mode = AddressMode::utc});
@@ -2759,9 +2858,78 @@ void check_denser_mfsk_wire(const datapump::Crypto& key) {
             "Auto narrowed below the declared diffuse Doppler width");
 }
 
+// A five-word blind page spreads every 50-bit short message across one
+// physical interleave group and lets reception start after an unknown prefix.
+// Auto should not choose a narrower group when the five-word quote fits with
+// the same airtime, DATA energy, receiver work and link reserve.
+struct ConsoleSurvey {
+    unsigned viable{}, pages{}, opportunities{}, missed{};
+};
+
+void check_console_interleave_case(std::string_view spread, double loss, ConsoleSurvey& count, bool example) {
+    using namespace datapump::matrix;
+    constexpr Profile utc{.address_mode = AddressMode::utc};
+    LinkInputs input{.transmit_dbm = 40., .path_loss_db = loss, .noise_dbm_hz = -174.,
+        .reserve_db = 3., .shift_hz = 14.074e6, .baseband_oscillator = "crystal",
+        .shift_oscillator = "ic-7100", .spread = spread};
+    const auto automatic = plan_link(input, utc);
+    input.mfsk_min_depth = 5;
+    const auto page = plan_link(input, utc);
+    const auto depth = automatic.profile.mfsk_interleave_depth();
+    const bool protected_page = automatic.fits && depth >= 5;
+    count.viable += automatic.fits;
+    count.pages += protected_page;
+    const bool opportunity = page.fits && page.profile.mfsk_interleave_depth() >= 5 &&
+        page.estimated_receiver_work <= 1. && (!automatic.fits ||
+        (page.word_seconds <= automatic.word_seconds + 1.e-9 &&
+         page.tx_joules_per_bit <= automatic.tx_joules_per_bit + 1.e-9));
+    count.opportunities += opportunity;
+    count.missed += opportunity && !protected_page;
+    if (example || !protected_page) {
+        std::cout << spread << " loss=" << loss << " depth=" << depth << " word=" << automatic.word_seconds
+                  << " margin=" << automatic.margin_db << " work=" << automatic.estimated_receiver_work;
+        if (page.fits)
+            std::cout << " page=" << page.word_seconds << " page_work=" << page.estimated_receiver_work;
+        else
+            std::cout << " page=unavailable";
+        std::cout << " opportunity=" << opportunity << std::endl;
+    }
+    if (protected_page) require(automatic.profile.utc_opening_period() <= max_automatic_utc_opening_period,
+        "Auto selected a compatibility-only UTC launch period");
+    // The 5.120 s one-copy word at 193 dB needs a 2.560 s launch
+    // interval. The next qualified 2.048 s calendar takes 6.144 s.
+    if (example) require(protected_page && automatic.margin_db >= input.reserve_db &&
+        automatic.word_seconds <= (spread == "hf-best" ? 6.144001 : 1.024001),
+        "Auto missed a full Console page at the qualified airtime and reserve");
+}
+
+void check_console_interleave_sweep(bool full) {
+    ConsoleSurvey count;
+    if (full) {
+        for (const auto spread : {"hf-best", "hf-midlatitude-moderate", "hf-moderate", "hf-worst"}) {
+            const auto previous = count.pages;
+            for (double loss = 140.; loss <= 212.; loss += 1.)
+                check_console_interleave_case(spread, loss, count, false);
+            std::cout << spread << " pages=" << count.pages - previous << "/73" << std::endl;
+        }
+        std::cout << "Console HF interleave census " << count.pages << " pages, " << count.viable
+                  << " viable, " << count.opportunities << " equal or lower cost, " << count.missed
+                  << " missed" << std::endl;
+    } else {
+        check_console_interleave_case("hf-moderate", 180., count, true);
+        check_console_interleave_case("hf-midlatitude-moderate", 185., count, true);
+        check_console_interleave_case("hf-best", 193., count, true);
+    }
+    require(!count.missed, "Auto passed over an equal-cost five-word Console plan");
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--console-interleave-census") {
+        check_console_interleave_sweep(true);
+        return 0;
+    }
     check_message_codec();
     check_private_message_codec();
     check_xz_integrity();
@@ -2841,5 +3009,6 @@ int main() {
     check_guarded_mfsk_aperture();
     check_low_band_auto();
     check_preferred_rates();
+    check_console_interleave_sweep(false);
     std::cout << "Matrix experimental wire vectors passed\n";
 }

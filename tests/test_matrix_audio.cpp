@@ -11,6 +11,7 @@
 #include "../src/search_fft.hpp"
 
 #include <algorithm>
+#include <ranges>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -893,15 +894,14 @@ void require_scheduled_transmit_window() {
     playback_schedule_lead = saved_lead;
 }
 
-void require_scheduled_audio_translation(bool ao7 = false, std::optional<bool> verified_drive = {},
-                                         double volume = 1.) {
+void require_scheduled_audio_translation(bool ao7 = false, unsigned looks = 1, double volume = 1.) {
     using namespace datapump;
     using namespace datapump::matrix;
     using namespace std::chrono;
     const Profile profile{.copies=1,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_62,
         .audio_carrier_hz=1775.,.absolute_carrier_hz=435104000.,.coded_mfsk=true,
-        .mfsk_looks=verified_drive?4u:1u,.mfsk_adaptive_glide=!verified_drive.has_value()};
-    const float amplitude=verified_drive?.7f:.4f;
+        .mfsk_looks=looks};
+    const float amplitude=.4f;
     const auto old_rate=std::exchange(fixture_iq_rate,profile.iq_rate());
     const auto old_lead=std::exchange(playback_schedule_lead,.5);
     const auto before=transmitted.size(), epochs=playback_epochs.size();
@@ -915,22 +915,10 @@ void require_scheduled_audio_translation(bool ao7 = false, std::optional<bool> v
     tx.ready=[&](std::stop_token){++ready;return true;};
     tx.heartbeat=[] {return true;};
     tx.finish=[&]{++finished;};
-    unsigned choices=0;
-    if(verified_drive)tx.prefer_peak_limited_glide=[&](const Profile& planned,double loss) {
-        if(ready!=1||finished||planned.mfsk_adaptive_glide||!(loss>.13&&loss<.14))
-            throw std::runtime_error("Peak-limited glide evaluated before readiness or with the wrong tone cost");
-        ++choices;
-        return *verified_drive;
-    };
     const auto send=[&] {
         transmit(profile,key,0,words,"fixture",amplitude,std::stop_token{}, {}, {}, {},volume,0,{}, {},tx);
     };
     send();
-    const bool eligible=verified_drive.has_value()&&!ao7&&volume==1.;
-    if(choices!=unsigned(eligible)||(verified_drive&&profile.mfsk_adaptive_glide))
-        throw std::runtime_error("Drive preference escaped its playback or changed the public plan");
-    auto rendered=profile;
-    if(eligible&&*verified_drive)rendered.mfsk_adaptive_glide=true;
     const auto start=scheduled_data_time(profile);
     const double delay=duration<double>(start-tx.window->earliest).count();
     const auto frames=profile.audio_samples(profile.block_samples());
@@ -942,7 +930,7 @@ void require_scheduled_audio_translation(bool ao7 = false, std::optional<bool> v
         utc_opening_address(start,profile),words);
     for(unsigned i=0;i<2;++i) {
         const auto word=reference.prepare(i);
-        const AudioWaveform wave(rendered,word.schedule,word.payload,amplitude,profile.smooth_tones()?i*frames:0,
+        const AudioWaveform wave(profile,word.schedule,word.payload,amplitude,profile.smooth_tones()?i*frames:0,
                                  word.adjacent);
         for(std::size_t j=0;j<frames;++j) {
             const double t=delay+double(i*frames+j)/audio_rate;
@@ -970,11 +958,11 @@ void require_scheduled_audio_translation(bool ao7 = false, std::optional<bool> v
     playback_schedule_lead=old_lead;
 }
 
-void require_scheduled_glide_selection() {
-    require_scheduled_audio_translation(false,true);
-    require_scheduled_audio_translation(false,false);
-    require_scheduled_audio_translation(false,true,.5);
-    require_scheduled_audio_translation(true,true);
+void require_scheduled_adaptive_transitions() {
+    require_scheduled_audio_translation(false,4);
+    require_scheduled_audio_translation(false,1);
+    require_scheduled_audio_translation(false,4,.5);
+    require_scheduled_audio_translation(true,4);
 }
 
 void require_playback_interlock() {
@@ -1368,15 +1356,19 @@ void require_private_streamed_utc_reservation() {
     transmitted.resize(before);
 }
 
-void require_interleaved_stream_reservation() {
+void check_interleaved_stream_reservation(unsigned limit, unsigned first_lane) {
     using namespace std::chrono;
     using namespace datapump;
     using namespace datapump::matrix;
-    constexpr Profile profile{.copies = 8, .address_mode = AddressMode::utc,
+    const Profile profile{.copies = 8, .address_mode = AddressMode::utc,
         .waveform = Waveform::mid_15_62, .audio_carrier_hz = 1650.,
-        .coded_mfsk = true, .mfsk_looks = 1};
-    constexpr auto depth = profile.mfsk_interleave_depth();
-    static_assert(depth == 16 && profile.utc_slot() % profile.utc_opening_period() == 0ns);
+        .coded_mfsk = true, .mfsk_looks = 1, .mfsk_blind_limit = limit};
+    const auto depth = profile.mfsk_interleave_depth();
+    if (depth != limit || profile.utc_slot() % profile.utc_opening_period() != 0ns ||
+        std::ranges::none_of(std::views::iota(0, symbols), [&](int i) {
+            return profile.mfsk_interleaved_tone(first_lane, i, depth) == 0;
+        }))
+        throw std::runtime_error("Interleaved UTC fixture lost its rotated opening lane");
     const auto frames = profile.audio_samples(profile.block_samples());
     const std::vector<std::uint16_t> payloads(513, 173);
     const auto before = transmitted.size();
@@ -1392,7 +1384,7 @@ void require_interleaved_stream_reservation() {
         if (transmitted.size() != before + 1 || transmitted.back().size() != stop_at)
             throw std::runtime_error("Interleaved playback did not stop at the requested PCM boundary");
         const auto start = scheduled_data_time(profile);
-        const auto reserved_words = depth + boundary;
+        const auto reserved_words = depth + (boundary ? first_lane + 1 : 0);
         const auto lead = duration<double>(profile.utc_opening_period()).count() / 2;
         const auto openings = playback_epochs.size();
         request_playback_data_time(start + (reserved_words - 1) * profile.utc_slot(), lead);
@@ -1414,6 +1406,11 @@ void require_interleaved_stream_reservation() {
         transmitted.resize(before);
     }
     playback_schedule_lead = .5;
+}
+
+void require_interleaved_stream_reservation() {
+    check_interleaved_stream_reservation(16, 4);
+    check_interleaved_stream_reservation(5, 2);
 }
 
 void require_fast_utc_audio() {
@@ -2050,8 +2047,14 @@ void require_fhss_adjacent_data() {
                 const auto new_bin = first_bin + int(newer.position[words[word] ^ schedules[word].word_mask]);
                 const auto quarters = std::remainder(double(int(newer.phase_quarters) - int(older.phase_quarters)), 4.);
                 const auto middle = .5 * (old_bin + new_bin) * profile.bin_spacing_hz();
-                const double width = quarters ? (1. + std::abs(quarters) / 2.) * audio_rate /
+                double width = quarters ? (1. + std::abs(quarters) / 2.) * audio_rate /
                     (1400. - (quarters > 0. ? middle : -middle)) : .0015 * audio_rate;
+                const auto jump = std::abs(new_bin - old_bin) * profile.bin_spacing_hz();
+                const auto edge = std::max(std::abs(old_bin), std::abs(new_bin)) * profile.bin_spacing_hz();
+                if (profile.fsk_rate_hz() <= 15.625 && (jump >= 1000. || (jump >= 500. && edge >= 750.)))
+                    width = std::max(width, .006 * audio_rate);
+                else if (profile.fsk_rate_hz() <= 31.25 && jump >= 250.)
+                    width = std::max(width, .003 * audio_rate);
                 for (std::size_t i = frame - 32; i < frame + 32; ++i) {
                     // Integrate the smooth frequency law across the entire
                     // transition, independently of either rendering half.
@@ -2266,9 +2269,66 @@ void require_fhss_audio() {
         throw std::runtime_error("Matrix used an ungated calibration for rolling FHSS playback");
 }
 
+// Compare the bounded, cell-reusing calibrated generator and its shortened
+// power measurement with a fully materialized, continuously interpolated
+// timeline. Include both a word join and a scheduled physical absence.
+void require_rolling_calibrated_joins() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .cells_per_tone = wide_eme_coarse_hold,
+        .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc,
+        .waveform = Waveform::fast_62, .wide_eme_capture = true};
+    // The EME train fixture can still own this UTC interval. Its mock
+    // provider finishes immediately, so use an independent key domain.
+    const auto key = Crypto::temporary();
+    const std::array<std::uint16_t, 4> train{0x12e, 0x2d1, quiet_transmit_slot, 0x221};
+    const RadioPower power{.fsk_watts = .04, .calibrated_pep_watts = 1.};
+    RadioDriveReport report;
+    transmit(profile, key, 0, train, "fixture", power, report, {}, {}, {}, {}, 1., 1);
+    const auto opening = scheduled_data_time(profile);
+    const auto block = profile.block_samples();
+    std::vector<Sample> iq(block * train.size());
+    for (std::size_t word = 0; word < train.size(); ++word) {
+        if (train[word] == quiet_transmit_slot) continue;
+        const auto schedule = expected_utc_schedule(profile, key, opening, word);
+        const auto adjacent = expected_train_neighbors(profile, key, train, word, 0, opening);
+        modulate_into(profile, schedule, train[word], std::span(iq).subspan(block * word, block), 1.f, adjacent);
+    }
+    const auto scale = static_cast<float>(std::sqrt(2.) * std::sqrt(power.fsk_watts));
+    std::vector<float> input_i(iq.size()), input_q(iq.size());
+    for (std::size_t i = 0; i < iq.size(); ++i) {
+        input_i[i] = iq[i].real() * scale;
+        input_q[i] = iq[i].imag() * scale;
+    }
+    std::vector<float> real(profile.audio_samples(iq.size())), imag(real.size());
+    audio::Resampler ref_i(profile.iq_rate(), rate), ref_q(profile.iq_rate(), rate);
+    const auto& pcm = transmitted.back();
+    if (!report.supported || !profile.smooth_tones() || !profile.long_tone_energy() ||
+        pcm.size() != real.size() || ref_i.process(input_i, real, true).produced != real.size() ||
+        ref_q.process(input_q, imag, true).produced != imag.size())
+        throw std::runtime_error("Matrix rolling calibration fixture lost its PCM timeline");
+    const auto step = 2 * std::numbers::pi * profile.transmit_audio_center_hz() / rate;
+    const auto drive = std::sqrt(.5) / std::sqrt(power.calibrated_pep_watts);
+    double peak = 0, energy = 0;
+    for (std::size_t i = 0; i < real.size(); ++i) {
+        const auto expected = (real[i] * std::cos(step * i) - imag[i] * std::sin(step * i)) * drive;
+        if (std::abs(pcm[i] - expected) > 1.e-6)
+            throw std::runtime_error("Matrix calibrated rolling join differs at PCM frame " + std::to_string(i));
+        const auto watts = .5 * (double(real[i]) * real[i] + double(imag[i]) * imag[i]);
+        energy += watts;
+        peak = std::max(peak, watts);
+    }
+    if (std::abs(report.sampled_peak_watts - power.fsk_watts) > 1.e-6 ||
+        std::abs(report.reconstructed_pep_watts - peak) > 1.e-6 ||
+        std::abs(report.composite_mean_watts - energy / pcm.size()) > 1.e-6)
+        throw std::runtime_error("Matrix bounded rolling preflight disagrees with full reconstructed IQ");
+    transmitted.pop_back();
+}
+
 void require_extended_calibrated_transmit() {
     using namespace datapump;
     using namespace datapump::matrix;
+    require_rolling_calibrated_joins();
     const Profile profile{.copies = 1, .cells_per_tone = 16000};
     const auto key = Crypto::amateur();
     constexpr std::uint64_t ordinal = 17;
@@ -3178,25 +3238,22 @@ void check_coded_preview(datapump::matrix::Profile p, const datapump::Crypto& ke
     namespace fft = datapump::modem::detail::search_fft;
     constexpr std::uint16_t word = 173;
     const fft::FloatPlan plan(preview_columns);
-    for (bool adaptive : {false, true}) {
-        p.mfsk_adaptive_glide = adaptive;
-        const auto iq = modulate(p, make_schedule(p, key, 0), word);
-        const auto preview = preview_transmission(p, key, 0, word);
-        if (preview.rows.empty()) throw std::runtime_error("Missing coded preview");
-        const auto noise = std::pow(10., preview.noise_reference_db / 10.);
-        for (const auto& row : preview.rows) {
-            std::array<Sample, preview_columns> bins{};
-            const auto first = std::size_t(row.first_sample);
-            if (first >= iq.size()) throw std::runtime_error("Coded preview extends past the DATA word");
-            std::copy_n(iq.begin() + first, std::min(iq.size() - first, bins.size()), bins.begin());
-            fft::fft(bins, false, plan);
-            for (unsigned j = 0; j < bins.size(); ++j) {
-                const auto z = bins[(j + bins.size()/2) % bins.size()];
-                const auto expected = 10. * std::log10(noise + std::norm(std::complex<double>(z)) /
-                                                       (cell_samples * cell_samples));
-                if (!(std::abs(row.power_db[j] - expected) < .001))
-                    throw std::runtime_error("Coded preview differs from shaped IQ at sample " + std::to_string(first));
-            }
+    const auto iq = modulate(p, make_schedule(p, key, 0), word);
+    const auto preview = preview_transmission(p, key, 0, word);
+    if (preview.rows.empty()) throw std::runtime_error("Missing coded preview");
+    const auto noise = std::pow(10., preview.noise_reference_db / 10.);
+    for (const auto& row : preview.rows) {
+        std::array<Sample, preview_columns> bins{};
+        const auto first = std::size_t(row.first_sample);
+        if (first >= iq.size()) throw std::runtime_error("Coded preview extends past the DATA word");
+        std::copy_n(iq.begin() + first, std::min(iq.size() - first, bins.size()), bins.begin());
+        fft::fft(bins, false, plan);
+        for (unsigned j = 0; j < bins.size(); ++j) {
+            const auto z = bins[(j + bins.size()/2) % bins.size()];
+            const auto expected = 10. * std::log10(noise + std::norm(std::complex<double>(z)) /
+                                                   (cell_samples * cell_samples));
+            if (!(std::abs(row.power_db[j] - expected) < .001))
+                throw std::runtime_error("Coded preview differs from shaped IQ at sample " + std::to_string(first));
         }
     }
 }
@@ -3213,7 +3270,6 @@ void require_hf_fsk_spectrum() {
     for (const auto& base : profiles) for (unsigned pattern : {0u, 1u, 2u, 3u, 4u}) {
         // Keyed, outer alternating, hopped, constant-phase outer alternating,
         // and half-turn keying on a single edge frequency.
-        if (base.coded_mfsk && pattern >= 3) continue;
         if (base.coded_mfsk && base.waveform == Waveform::mid_15_31 && pattern == 2) continue; // fixed RF only
         auto profile = base;
         if (pattern == 2) {
@@ -3229,8 +3285,7 @@ void require_hf_fsk_spectrum() {
             if (pattern == 1 || pattern >= 3) for (unsigned tone = 0; tone < schedule.tones.size(); ++tone) {
                 schedule.tones[tone].position.fill(std::uint16_t(profile.position_begin() +
                     (pattern != 4 && tone % 2 ? profile.position_extent() - 1 : 0)));
-                if (!profile.coded_mfsk)
-                    schedule.tones[tone].phase_quarters = pattern != 3 && tone % 2 ? 2 : 0;
+                schedule.tones[tone].phase_quarters = pattern != 3 && tone % 2 ? 2 : 0;
             }
         }
         for (unsigned word = 0; word < 2; ++word) {
@@ -3357,7 +3412,7 @@ int main(int argc, char* argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--average-power") {
             require_scheduled_audio_translation();
             require_scheduled_audio_translation(true);
-            require_scheduled_glide_selection();
+            require_scheduled_adaptive_transitions();
             require_average_power_courtesy();
             require_live_average_power();
             require_playback_interlock();
@@ -3911,7 +3966,7 @@ int main(int argc, char* argv[]) {
         require_scheduled_transmit_window();
         require_scheduled_audio_translation();
         require_scheduled_audio_translation(true);
-        require_scheduled_glide_selection();
+        require_scheduled_adaptive_transitions();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;
     } catch (const std::exception& error) {

@@ -309,20 +309,14 @@ struct Profile {
     // The declared link planner can narrow the public search to meet
     // its work, margin and memory budgets. Never infer this from live load.
     unsigned mfsk_blind_limit = mfsk_max_depth;
-    // The planner can price a longer history specifically for blind
-    // 1..5-word pages. No minimum message length or forced padding.
+    // The planner can price longer history for up to five blind widths.
+    // A deep link may qualify fewer. Never force a minimum message length.
     bool mfsk_page_search = false;
-    // Transmit shaping only. This is never a keyed input, receiver
-    // hypothesis, placement change or extra on-air indication.
-    bool mfsk_adaptive_glide = true;
-    constexpr std::size_t adaptive_glide_samples() const {
-        return coded_mfsk && mfsk_adaptive_glide ? tone_samples() : 0;
-    }
     static constexpr std::size_t mfsk_group_rows = 35'840;
     constexpr unsigned mfsk_interleave_depth() const {
         if (!coded_mfsk || fhss.enabled() || !copies || !max_word_samples()) return 1;
         if (mfsk_message_words) return mfsk_message_words;
-        if (mfsk_page_search) return 5;
+        if (mfsk_page_search) return std::min(5u, mfsk_blind_limit);
         const auto hop = mfsk_projection_step();
         const auto budget = mfsk_looks < 10 ? mfsk_group_rows * hop :
             std::min<std::size_t>(128'000 * hop, 1024 * iq_rate());
@@ -822,7 +816,9 @@ struct Profile {
         return (wide_offset_pool() ? cells_per_tone >= wide_offset_long_tone_holds.front() : cells_per_tone > 64) ||
             (cells_per_tone == wide_eme_coarse_hold && eme_rolling_waveform());
     }
-    constexpr bool smooth_tones() const { return !sub9() && !long_tone_energy(); }
+    // Sub9 has 390.625 ms between IQ samples. All SSB grids, including
+    // rolling holds, can resolve the adaptive millisecond joins.
+    constexpr bool smooth_tones() const { return !sub9(); }
     constexpr unsigned long_checkpoint_factor() const {
         // Dedicated EME waveforms retain each rolling checkpoint.
         if (eme_rolling_waveform()) return 1;

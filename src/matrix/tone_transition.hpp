@@ -12,7 +12,7 @@ namespace datapump::matrix::detail {
 
 // Half-widths in 8 kHz IQ samples. Reserve longer glides for jumps
 // likely to excite the transmitter filter, especially near its skirts.
-// The fastest supported tones keep their original 1.5 ms transition.
+// Even the fastest tones can need a longer turn near a filter skirt.
 inline constexpr unsigned mfsk_transition_samples = 6;
 inline constexpr unsigned mfsk_max_transition_samples = 24;
 inline constexpr unsigned mfsk_edge_samples = 32;
@@ -21,14 +21,33 @@ inline constexpr unsigned long_samples = 512, medium_samples = 256;
 inline constexpr int large_step = 64, edge_step = 32, medium_step = 16, edge_bin = 48;
 } // namespace mfsk_glide
 
-inline constexpr unsigned mfsk_transition_half(int before, int after, std::size_t tone_samples) {
+inline constexpr int shortest_turn(int quarters) {
+    return quarters > 2 ? quarters - 4 : quarters < -2 ? quarters + 4 : quarters;
+}
+
+// Compare physical durations and frequencies on the 8 kHz DATA grid.
+// Manual profiles use other sample rates, including 3.2, 16 and 32 kHz.
+inline constexpr unsigned frequency_half(double step, double edge, double samples) {
     using namespace mfsk_glide;
+    if (samples >= long_samples && (step >= large_step || (step >= edge_step && edge >= edge_bin)))
+        return mfsk_max_transition_samples;
+    return samples >= medium_samples && step >= medium_step ? 2 * mfsk_transition_samples : mfsk_transition_samples;
+}
+
+inline constexpr unsigned mfsk_transition_half(int before, int after, std::size_t tone_samples, int quarters = 0) {
     const int step = std::max(before, after) - std::min(before, after);
     const int edge = std::max(std::max(before, after) + first_bin, -std::min(before, after) - first_bin);
-    if (tone_samples >= long_samples && (step >= large_step || (step >= edge_step && edge >= edge_bin)))
-        return mfsk_max_transition_samples;
-    if (tone_samples >= medium_samples && step >= medium_step) return 2 * mfsk_transition_samples;
-    return mfsk_transition_samples;
+    unsigned half = frequency_half(step, edge, tone_samples);
+    const int turn = shortest_turn(quarters);
+    if (turn) {
+        // Round the directional band guard up to a cached width. Even
+        // at -1 kHz the largest half-turn needs only 20 IQ samples.
+        const double midpoint = (.5 * (before + after) + first_bin) * (8000. / cell_samples);
+        const double guard = 1400. - (turn > 0 ? midpoint : -midpoint);
+        const double needed = (turn == 1 || turn == -1) ? 6000. : 8000.;
+        while (half < mfsk_max_transition_samples && half * guard < needed) half *= 2;
+    }
+    return half;
 }
 
 // A phase rotation adds a signed frequency offset centered on the
@@ -40,31 +59,42 @@ struct ToneGlide {
     double width;
     int quarters;
 
-    ToneGlide(int before, int after, int turn, double bin_hz, unsigned rate,
-              std::size_t coded_tone_samples = 0)
-        : width(2. * mfsk_transition_half(before, after, coded_tone_samples) * rate / 8000.), quarters(turn) {
-        if (quarters > 2) quarters -= 4;
-        if (quarters < -2) quarters += 4;
+    ToneGlide(const Profile& p, int before, int after, int turn, unsigned rate)
+        : quarters(shortest_turn(turn)) {
+        if (p.coded_mfsk) {
+            width = 2. * mfsk_transition_half(before, after, p.tone_samples(), turn) * rate / 8000.;
+            return;
+        }
+        const double scale = p.iq_rate_hz() / 8000.;
+        const double edge = std::max(std::abs(before + first_bin), std::abs(after + first_bin));
+        const auto half = frequency_half(std::abs(before - after) * scale, edge * scale, p.tone_samples() / scale);
+        width = 2. * half * rate / 8000.;
         if (quarters) {
-            const auto midpoint = (.5 * (before + after) + first_bin) * bin_hz;
+            const auto midpoint = (.5 * (before + after) + first_bin) * p.bin_spacing_hz();
             const auto guard = 1400. - (quarters > 0 ? midpoint : -midpoint);
-            width = (std::abs(quarters) == 1 ? 1.5 : 2.) * rate / guard;
+            const double rotation = (std::abs(quarters) == 1 ? 1.5 : 2.) * rate / guard;
+            // Keep short turns on the fastest coherent grids. Longer
+            // filter-sensitive jumps must satisfy both width requirements.
+            width = half == mfsk_transition_samples ? rotation : std::max(rotation, width);
         }
     }
 };
 
 inline unsigned transition_support(const Profile& profile) {
     if (!profile.smooth_tones()) return 0;
-    if (profile.coded_mfsk) {
-        const int first = int(profile.position_begin());
-        return mfsk_transition_half(first, first + int(profile.position_extent()) - 1, profile.adaptive_glide_samples());
-    }
+    if (profile.coded_mfsk) return mfsk_max_transition_samples;
     const auto edge = std::max(std::abs(profile.position_hz(profile.position_begin())),
                                std::abs(profile.position_hz(profile.position_begin() + profile.position_extent() - 1)));
-    return static_cast<unsigned>(std::ceil(profile.iq_rate() / (1400. - edge)));
+    const auto half = frequency_half(2. * edge / 15.625, edge / 15.625,
+                                     profile.tone_samples() * 8000. / profile.iq_rate_hz());
+    return static_cast<unsigned>(std::ceil(std::max(profile.iq_rate() / (1400. - edge),
+                                                    half * profile.iq_rate_hz() / 8000.)));
 }
 
 inline unsigned train_edge_samples(const Profile& profile, unsigned rate) {
+    // Rolling cells keep their original RF envelope. Only a boundary
+    // between two physical DATA tones receives a phase correction.
+    if (profile.long_tone_energy()) return 0;
     // Preserve the short manual coherent aperture on rapid keying.
     const auto seconds = profile.coded_mfsk ? double(mfsk_edge_samples) / 8000. :
         std::min(.004, 1. / (16. * profile.fsk_rate_hz()));
@@ -88,36 +118,61 @@ inline double glide_phase(int position_delta, const ToneGlide& glide, bool after
                                     (after ? -.25 : .25) * glide.quarters * turn);
 }
 
-inline std::complex<double> mfsk_rotation(int before, int after, std::size_t tone_samples, unsigned distance) {
-    const auto half = mfsk_transition_half(before, after, tone_samples);
+// The repeating interior cell remains unmodified. Only callers near
+// a join need the two selected neighboring tones, even on a long seek.
+inline std::complex<double> rolling_rotation(const Profile& p, DataTone before, DataTone after,
+                                             bool following, unsigned distance) {
+    if (!p.smooth_tones() || !p.contains_position(before.position) || !p.contains_position(after.position))
+        return {1., 0.};
+    const int delta = int(after.position) - before.position;
+    const int turn = int(after.phase_quarters) - before.phase_quarters;
+    if (!delta && !turn) return {1., 0.};
+    const ToneGlide glide(p, before.position, after.position, turn, p.iq_rate());
+    return std::polar(1., glide_phase(delta, glide, following, distance, p.bin_spacing_hz(), p.iq_rate()));
+}
+
+// Keep the frequency and rotation tables separable. No per-sample
+// trigonometry or per-schedule allocation in the simulation hot path.
+inline std::complex<double> mfsk_rotation(int before, int after, std::size_t tone_samples, int quarters,
+                                          bool following, unsigned distance) {
+    const auto half = mfsk_transition_half(before, after, tone_samples, quarters);
     const int delta = after - before;
-    if (!delta || distance >= half) return {1., 0.};
-    // Include the dense grid's two-bin steps all the way to 126 bins.
+    if ((!delta && !quarters) || distance >= half) return {1., 0.};
     static const auto table = [] {
-        using Rotations = std::array<std::array<std::complex<double>, mfsk_max_transition_samples>, 64>;
+        using Row = std::array<std::complex<double>, mfsk_max_transition_samples>;
+        struct Rotations { std::array<Row, 64> frequency; std::array<Row, 2> phase; };
         std::array<Rotations, 3> values{};
         for (unsigned k = 0; k < values.size(); ++k) {
             const unsigned radius = mfsk_transition_samples << k;
             const double width = 2. * radius;
-            for (unsigned i = 0; i < values[k].size(); ++i)
-                for (unsigned d = 0; d < radius; ++d)
-                    values[k][i][d] = std::polar(1., 2. * std::numbers::pi * 2. * i * width / cell_samples *
-                        glide_area((radius - d) / width));
+            for (unsigned d = 0; d < radius; ++d) {
+                const double u = (radius - d) / width;
+                for (unsigned i = 0; i < values[k].frequency.size(); ++i)
+                    values[k].frequency[i][d] = std::polar(1., 2. * std::numbers::pi * 2. * i * width / cell_samples *
+                        glide_area(u));
+                for (unsigned q = 1; q <= 2; ++q)
+                    values[k].phase[q - 1][d] = std::polar(1., .5 * std::numbers::pi * q *
+                        u * u * u * (10. + u * (6. * u - 15.)));
+            }
         }
         return values;
     }();
-    const auto value = table[half / (2 * mfsk_transition_samples)][std::abs(delta) / 2][distance];
-    return delta > 0 ? value : std::conj(value);
+    const auto& rotations = table[half / (2 * mfsk_transition_samples)];
+    auto value = rotations.frequency[std::abs(delta) / 2][distance];
+    if (delta < 0) value = std::conj(value);
+    const int turn = shortest_turn(quarters);
+    if (turn) {
+        const auto phase = rotations.phase[std::abs(turn) - 1][distance];
+        value *= (turn > 0) != following ? phase : std::conj(phase);
+    }
+    return value;
 }
 
-// Expected in-phase projection for independent uniform neighbours. Count
-// the boundary once and the other samples on both sides. Squaring the
-// mean amplitude conservatively prices the mean on-bin power, including
-// when a receiver sums powers of shorter looks. No credit for RF drive.
+// Mean in-phase projection for independent neighbors and keyed phases.
+// The 16 phase pairs give weights 4,4,4,2,2 to 0,+1,-1,+2,-2.
+// Count the boundary once. Do not assume symmetric loss across the join.
 inline double mfsk_glide_power(const Profile& profile) {
     if (!profile.coded_mfsk || !profile.smooth_tones()) return 1.;
-    // The total deficit in samples depends only on grid and width class.
-    // Cache this small table once, outside the planner's candidate loops.
     static const auto loss = [] {
         std::array<std::array<double, 3>, 3> values{};
         for (unsigned grid = 0; grid < values.size(); ++grid) {
@@ -129,8 +184,14 @@ inline double mfsk_glide_power(const Profile& profile) {
                 double sum = 0.;
                 for (int a = start; a < start + 128; a += stride)
                     for (int b = start; b < start + 128; b += stride)
-                        for (unsigned d = 0; d < mfsk_transition_half(a,b,n); ++d)
-                            sum += (d ? 2. : 1.) * (1. - mfsk_rotation(a,b,n,d).real());
+                        for (int q = -2; q <= 2; ++q) {
+                            const double weight = std::abs(q) == 2 ? .125 : .25;
+                            const auto half = mfsk_transition_half(a,b,n,q);
+                            for (unsigned d = 0; d < half; ++d) {
+                                sum += weight * (1. - mfsk_rotation(a,b,n,q,true,d).real());
+                                if (d) sum += weight * (1. - mfsk_rotation(a,b,n,q,false,d).real());
+                            }
+                        }
                 values[grid][k] = sum / (count * count);
             }
         }
@@ -138,22 +199,9 @@ inline double mfsk_glide_power(const Profile& profile) {
     }();
     const auto n = profile.tone_samples();
     const auto grid = profile.position_stride() == 2 ? 0 : profile.position_stride() == 4 ? 1 : 2;
-    const auto adaptive = profile.adaptive_glide_samples();
-    const auto k = adaptive >= mfsk_glide::long_samples ? 2 : adaptive >= mfsk_glide::medium_samples ? 1 : 0;
+    const auto k = n >= mfsk_glide::long_samples ? 2 : n >= mfsk_glide::medium_samples ? 1 : 0;
     const auto amplitude = 1. - loss[grid][k] / n;
     return amplitude * amplitude;
-}
-
-// Keep the reference calendar and detector intact even at a marginal
-// link. Pay only the incremental cost over the established 1.5 ms pulse.
-inline double choose_mfsk_glide(Profile& p, double spare_db) {
-    if (!p.adaptive_glide_samples()) return 0.;
-    const double shaped = mfsk_glide_power(p);
-    p.mfsk_adaptive_glide = false;
-    const double cost = 10. * std::log10(mfsk_glide_power(p) / shaped);
-    if (!(spare_db >= cost)) return 0.;
-    p.mfsk_adaptive_glide = true;
-    return cost;
 }
 
 inline double mfsk_edge_gain(unsigned distance) {

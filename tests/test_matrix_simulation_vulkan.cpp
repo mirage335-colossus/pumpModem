@@ -38,35 +38,48 @@ constexpr std::uint64_t index_rollover = std::uint64_t{1} << 32;
 // Keep this oracle independent of the production width selector. It encodes
 // the stated IQ-sample policy directly so the GPU path is checked against
 // an analytical expectation, including both duration and edge thresholds.
-unsigned expected_glide_half(int before, int after, std::uint64_t tone_samples, bool adaptive = true) {
-    if (!adaptive) return mfsk_transition_samples;
+unsigned expected_glide_half(int before, int after, std::uint64_t tone_samples, int quarters = 0) {
     const int step = std::abs(after - before);
     const int edge = std::max(std::abs(before + first_bin), std::abs(after + first_bin));
+    unsigned half = mfsk_transition_samples;
     if (tone_samples >= mfsk_glide::long_samples &&
         (step >= mfsk_glide::large_step ||
          (step >= mfsk_glide::edge_step && edge >= mfsk_glide::edge_bin)))
-        return mfsk_max_transition_samples;
-    if (tone_samples >= mfsk_glide::medium_samples && step >= mfsk_glide::medium_step)
-        return 2 * mfsk_transition_samples;
-    return mfsk_transition_samples;
+        half = mfsk_max_transition_samples;
+    else if (tone_samples >= mfsk_glide::medium_samples && step >= mfsk_glide::medium_step)
+        half = 2 * mfsk_transition_samples;
+    if (quarters > 2) quarters -= 4;
+    if (quarters < -2) quarters += 4;
+    if (quarters) {
+        const double midpoint = (.5 * (before + after) + first_bin) * 15.625;
+        const double guard = 1400. - (quarters > 0 ? midpoint : -midpoint);
+        const double needed = std::abs(quarters) == 1 ? 6000. : 8000.;
+        if (half * guard < needed)
+            half = 2 * mfsk_transition_samples * guard >= needed
+                ? 2 * mfsk_transition_samples : mfsk_max_transition_samples;
+    }
+    return half;
 }
 
 struct ToneFixture {
     std::uint64_t tone_samples, extent;
-    bool smooth_tones, adaptive_glide;
+    bool smooth_tones, rolling_glides;
+    double sample_rate;
     std::array<Complex, cell_samples> phases;
     std::vector<std::uint32_t> tones;
     std::vector<std::array<Complex, interpolation_phases>> response{grid_positions};
 
     ToneFixture(std::uint64_t tone_length, std::size_t count, bool smooth = false,
-                unsigned smooth_first = 112, unsigned smooth_last = 236, bool adaptive = true)
-        : tone_samples(tone_length), extent(tone_length * count), smooth_tones(smooth), adaptive_glide(adaptive),
+                unsigned smooth_first = 112, unsigned smooth_last = 236, unsigned phase_step = 0,
+                bool rolling = false, double rate = 8000.)
+        : tone_samples(tone_length), extent(tone_length * count), smooth_tones(smooth), rolling_glides(rolling),
+          sample_rate(rate),
           tones(count) {
         for (std::size_t i = 0; i < phases.size(); ++i)
             phases[i] = std::polar(1., tau * static_cast<double>(i) / phases.size());
         const unsigned first = smooth ? smooth_first : position_a, last = smooth ? smooth_last : position_b;
         for (std::size_t i = 0; i < tones.size(); ++i)
-            tones[i] = (i % 2 ? last : first) | (std::uint32_t(smooth ? 1 : (3 * i + 1) % 4) << 9);
+            tones[i] = (i % 2 ? last : first) | (std::uint32_t(smooth ? (i * phase_step) & 3u : (3 * i + 1) % 4) << 9);
         const auto& taps = interpolation_table();
         for (auto position : {first, last}) {
             const auto bin = first_bin + int(position);
@@ -82,7 +95,7 @@ struct ToneFixture {
     SimulationVulkanSource source() const {
         SimulationVulkanSource value{extent, tone_samples, tones, phases, response};
         value.smooth_tones = smooth_tones;
-        value.mfsk_adaptive_glide = adaptive_glide;
+        value.rolling_glides = rolling_glides;
         return value;
     }
 
@@ -104,24 +117,58 @@ struct ToneFixture {
         const auto integrated_step = [](double u) {
             return std::pow(u, 6) - 3. * std::pow(u, 5) + 2.5 * std::pow(u, 4);
         };
-        const double left_width = previous == simulation_muted_tone ? 0. :
-            expected_glide_half(int(previous & 511u), int(tone & 511u), tone_samples, adaptive_glide);
-        const double right_width = next == simulation_muted_tone ? 0. :
-            expected_glide_half(int(tone & 511u), int(next & 511u), tone_samples, adaptive_glide);
+        const auto normalize_turn = [](int turn) { return turn > 2 ? turn - 4 : turn < -2 ? turn + 4 : turn; };
+        const int left_turn = previous == simulation_muted_tone ? 0 : normalize_turn(
+            int((tone >> 9) & 3u) - int((previous >> 9) & 3u));
+        const int right_turn = next == simulation_muted_tone ? 0 : normalize_turn(
+            int((next >> 9) & 3u) - int((tone >> 9) & 3u));
+        const auto rolling_width = [&](std::uint32_t before, std::uint32_t after, int turn) {
+            const int a = int(before & 511u), b = int(after & 511u);
+            const double scale = sample_rate / 8000.;
+            const double edge = std::max(std::abs(a + first_bin), std::abs(b + first_bin)) * scale;
+            const double step = std::abs(a - b) * scale;
+            const double duration = double(tone_samples) / scale;
+            const double half = duration >= mfsk_glide::long_samples &&
+                (step >= mfsk_glide::large_step ||
+                 (step >= mfsk_glide::edge_step && edge >= mfsk_glide::edge_bin))
+                ? mfsk_max_transition_samples
+                : duration >= mfsk_glide::medium_samples && step >= mfsk_glide::medium_step
+                    ? 2. * mfsk_transition_samples : double(mfsk_transition_samples);
+            double width = 2. * half * scale;
+            if (turn) {
+                const double midpoint = (.5 * (a + b) + first_bin) * sample_rate / cell_samples;
+                const double guard = 1400. - (turn > 0 ? midpoint : -midpoint);
+                const double rotation = (std::abs(turn) == 1 ? 1.5 : 2.) * sample_rate / guard;
+                width = half == mfsk_transition_samples ? rotation : std::max(rotation, width);
+            }
+            return width;
+        };
+        const double left_width = previous == simulation_muted_tone ? 0. : rolling_glides
+            ? rolling_width(previous, tone, left_turn)
+            : 2. * expected_glide_half(int(previous & 511u), int(tone & 511u), tone_samples, left_turn);
+        const double right_width = next == simulation_muted_tone ? 0. : rolling_glides
+            ? rolling_width(tone, next, right_turn)
+            : 2. * expected_glide_half(int(tone & 511u), int(next & 511u), tone_samples, right_turn);
         double phase_area = 0.;
-        if (local < left_width && previous != simulation_muted_tone) {
+        if (local < .5 * left_width && previous != simulation_muted_tone) {
             const double width = left_width;
             const double delta = int(tone & 511u) - int(previous & 511u);
-            phase_area = delta * (2. * width * integrated_step((local + width) / (2. * width)) - local);
-        } else if (remaining < right_width && next != simulation_muted_tone) {
+            const double u = .5 - local / width;
+            const double turn = u*u*u*(10. + u*(6.*u-15.));
+            phase_area = delta * width * integrated_step(u) - .25 * left_turn * turn * cell_samples;
+        }
+        if (remaining <= .5 * right_width && next != simulation_muted_tone) {
             const double width = right_width;
             const double delta = int(next & 511u) - int(tone & 511u);
-            phase_area = delta * 2. * width * integrated_step((width - remaining) / (2. * width));
+            const double u = .5 - remaining / width;
+            const double turn = u*u*u*(10. + u*(6.*u-15.));
+            phase_area += delta * width * integrated_step(u) +
+                .25 * right_turn * turn * cell_samples;
         }
         value *= std::polar(1., tau * phase_area / cell_samples);
-        if (previous == simulation_muted_tone && local < mfsk_edge_samples)
+        if (!rolling_glides && previous == simulation_muted_tone && local < mfsk_edge_samples)
             value *= .5 - .5 * std::cos(std::numbers::pi * local / (mfsk_edge_samples - 1));
-        if (next == simulation_muted_tone && remaining <= mfsk_edge_samples)
+        if (!rolling_glides && next == simulation_muted_tone && remaining <= mfsk_edge_samples)
             value *= .5 - .5 * std::cos(std::numbers::pi * (remaining - 1.) / (mfsk_edge_samples - 1));
         return value;
     }
@@ -660,23 +707,28 @@ int main(int argc, char** argv) {
         // Staged source phase resets occur on 512-sample cells. Here the
         // reset is inside the two short quiet tones covering samples 384–640.
         compare_capture(*adapter,smooth_short,1.,false,cell_samples,&helper,8000,&key);
-        // Exercise each adaptive-width branch independently of the production
-        // selector: long/high-step, medium/high-step, a duration-ineligible
-        // large step, and the long-tone low-step edge criterion.
+        // Exercise each adaptive-width branch, including keyed phase-turn
+        // support at the same-frequency boundary.
         if (expected_glide_half(112,236,128) != 6 || expected_glide_half(112,127,256) != 6 ||
             expected_glide_half(112,128,256) != 12 || expected_glide_half(112,236,256) != 12 ||
             expected_glide_half(112,236,512) != 24 || expected_glide_half(112,120,512) != 6 ||
             expected_glide_half(144,207,512) != 12 || expected_glide_half(144,208,512) != 24 ||
-            expected_glide_half(129,161,512) != 12 || expected_glide_half(128,160,512) != 24)
-            throw std::runtime_error("Vulkan adaptive-glide fixtures do not cover the specified width boundaries");
-        if (expected_glide_half(112,236,512,false) != mfsk_transition_samples)
-            throw std::runtime_error("Vulkan fixed-glide fixture does not preserve the 6-sample half-width");
+            expected_glide_half(129,161,512) != 12 || expected_glide_half(128,160,512) != 24 ||
+            expected_glide_half(112,112,128,2) != 6 || expected_glide_half(112,112,128,-2) != 24)
+            throw std::runtime_error("Vulkan adaptive phase-glide fixtures do not cover the specified width boundaries");
         ToneFixture smooth_medium(256,32,true);
         compare_capture(*adapter,smooth_medium,0.,false,0,nullptr,8000);
-        // Tight-margin mode must retain the historical 6-sample half even
-        // when adaptive mode would choose the maximum 24-sample support.
-        ToneFixture smooth_fixed_large_step(512,32,true,112,236,false);
-        compare_capture(*adapter,smooth_fixed_large_step,0.,false,0,nullptr,8000);
+        ToneFixture smooth_phase_quarter(128,32,true,112,236,1);
+        compare_capture(*adapter,smooth_phase_quarter,0.,false,0,nullptr,8000);
+        ToneFixture smooth_phase_half(128,32,true,112,236,2);
+        compare_capture(*adapter,smooth_phase_half,0.,false,0,nullptr,8000);
+        ToneFixture smooth_same_frequency(128,32,true,112,236,2);
+        for (auto& tone : smooth_same_frequency.tones) tone = 112u | (tone & (3u << 9));
+        compare_capture(*adapter,smooth_same_frequency,0.,false,0,nullptr,8000);
+        for (const double rate : {3200., 8000., 16000., 32000.}) {
+            ToneFixture rolling(4096,12,true,165,187,1,true,rate);
+            compare_capture(*adapter,rolling,0.,false,0,nullptr,rate);
+        }
         ToneFixture smooth_medium_small_step(256,32,true,112,120);
         compare_capture(*adapter,smooth_medium_small_step,0.,false,0,nullptr,8000);
         ToneFixture smooth_large_step_boundary(512,32,true,144,208);
@@ -702,6 +754,8 @@ int main(int argc, char** argv) {
             smooth_wide.tones[1]|=simulation_outage_flag;
             smooth_wide.tones[2]=simulation_muted_tone;
             compare_capture(*adapter,smooth_wide,0.,false,0,&helper,8000);
+            ToneFixture rolling_wide(index_rollover+3*cell_samples,4,true,165,187,1,true,32000.);
+            compare_capture(*adapter,rolling_wide,0.,false,0,nullptr,32000.);
         }
         compare_mapping_recovery(*adapter, tones);
         compare_shared_renderers(*adapter, tones);

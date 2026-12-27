@@ -377,8 +377,7 @@ void shape_tone(const Profile& profile, DataNeighbors adjacent, std::size_t inde
         const int quarters = int(new_tone.phase_quarters) - int(old_tone.phase_quarters);
         if (!delta && !quarters) return;
         const auto boundary = after ? onset : onset + duration;
-        const detail::ToneGlide glide(old_tone.position, new_tone.position, quarters, profile.bin_spacing_hz(), rate,
-                                      profile.adaptive_glide_samples());
+        const detail::ToneGlide glide(profile, old_tone.position, new_tone.position, quarters, rate);
         const auto support = static_cast<std::size_t>(std::ceil(glide.width / 2.));
         const auto begin = std::max(first, after ? boundary : boundary - support);
         const auto stop = std::min(end, after ? boundary + support : boundary);
@@ -396,7 +395,7 @@ void shape_tone(const Profile& profile, DataNeighbors adjacent, std::size_t inde
 template<class Value>
 void fade_unguarded(const Profile& profile, std::span<Value> samples, std::size_t first,
                     std::size_t length, unsigned rate, DataNeighbors adjacent) {
-    if (profile.smooth_tones())
+    if (profile.smooth_tones() && !profile.long_tone_energy())
         apply_train_fades(samples, first, length, detail::train_edge_samples(profile, rate),
                           {!adjacent.previous, !adjacent.next});
 }
@@ -631,9 +630,9 @@ void Profile::validate() const {
                                                   "Matrix copies must be from 1 through 64");
     if (!mfsk_blind_limit || mfsk_blind_limit > mfsk_max_depth)
         throw std::invalid_argument("Invalid Matrix MFSK blind width.");
-    if (mfsk_page_search && (!coded_mfsk || mfsk_message_words || mfsk_blind_limit < 5 ||
+    if (mfsk_page_search && (!coded_mfsk || mfsk_message_words || mfsk_blind_limit < 2 ||
         fhss.enabled() || max_word_samples() > std::numeric_limits<std::uint32_t>::max() / 5))
-        throw std::invalid_argument("Invalid five-lane Matrix MFSK page search.");
+        throw std::invalid_argument("Invalid extended Matrix MFSK page search.");
     if (mfsk_message_words && (!coded_mfsk || fhss.enabled() || mfsk_message_words < 2 ||
         mfsk_message_words > mfsk_max_message_words ||
         max_word_samples() > std::numeric_limits<std::uint32_t>::max() / mfsk_message_words))
@@ -909,16 +908,6 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         schedule.hop_shift_bins[hop] = static_cast<std::int8_t>(static_cast<int>(shift.uniform(13)) - 6);
     }
 
-    // Every frequency completes an integer number of cycles in a coded
-    // symbol. Choose the initial phase once for the channel, independent
-    // of the DATA ordinal, so queued words can share a dwell seamlessly.
-    std::uint8_t stream_phase = 0;
-    if (profile.coded_mfsk && !mfsk_code) {
-        const Schedule anchor{};
-        const ScheduleContext initial{profile, anchor, source.version, source.channel};
-        RandomStream phase(key, initial, phase_domain);
-        stream_phase = static_cast<std::uint8_t>(phase.byte() & 3U);
-    }
     const auto group_tones = profile.tones_per_hop();
     std::size_t rf_start = 0;
     std::uint16_t previous_channel = 0;
@@ -935,8 +924,8 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         const auto symbol = static_cast<std::size_t>(order[tone_index]);
         tone.symbol = static_cast<std::uint8_t>(symbol);
         if (hops) {
-            // Coded MFSK keeps one keyed starting phase across the train.
-            // Only a new RF setting ends the common carrier phase.
+            // Carrier evolution across a dwell is independent of the
+            // keyed quarter-turn at each physical tone.
             if (group_tones && tone_index % group_tones) {
                 tone.fhss_channel = previous_channel;
                 tone.phase_group_offset = previous_phase_group_offset;
@@ -953,8 +942,8 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         }
         const auto slot = std::uint32_t(tone_index) | (std::uint32_t(tone.fhss_channel) << 16);
         const auto& placement_key = hops ? hops->key : key;
-        if (profile.coded_mfsk) tone.phase_quarters = stream_phase;
-        else {
+        // The compact energy-only receiver never needs phase draws.
+        if (!mfsk_code) {
             RandomStream phase(placement_key, source, phase_domain, slot);
             tone.phase_quarters = static_cast<std::uint8_t>(phase.byte() & 3U);
         }
@@ -1151,6 +1140,11 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
         detail::long_tone_cell(schedule, payload, tone_index, destination.first<cell_samples>(), amplitude);
         for (std::size_t offset = cell_samples; offset < destination.size(); offset += cell_samples)
             std::copy_n(destination.begin(), cell_samples, destination.begin() + offset);
+        // Shape after copying. Shaping the template would repeat one
+        // transition on every cell of a possibly multi-hour hold.
+        shape_tone(profile, adjacent, tone_index, tone_index * tone_samples, tone_samples,
+                   false, false, profile.iq_rate(), 0, output.size(), select,
+                   [&](std::size_t sample, double phase) { output[sample] *= Sample(std::polar(1., phase)); });
     }
     if (profile.fhss.enabled() && profile.long_tone_energy()) {
         for (std::size_t sample = 0; sample < output.size(); ++sample)

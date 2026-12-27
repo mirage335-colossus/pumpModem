@@ -1122,7 +1122,7 @@ void planning() {
     check(quote.plan.fits&&quote.plan.margin_db>=13&&quote.plan.cn0_db_hz<=quote.cn0_db_hz&&
           quote.cn0_db_hz-quote.plan.cn0_db_hz<1,"conservative equivalent C/N0");
     // The public calendar at 55 dB-Hz has spare energy. A ground station
-    // with less headroom must still be able to send the same DATA train.
+    // with less headroom must see the true cost of the same DATA train.
     SatelliteSettings pass{40};
     pass.minimum_word_seconds=480;
     pass.fill_pass=true;
@@ -1131,18 +1131,15 @@ void planning() {
     check(shaped.fits&&extra>0.&&shaped.uninterrupted_margin_db,"Missing priced pass transition");
     pass.margin_db=shaped.margin_db+.5*extra;
     auto marginal=satellite_link(rs,high,high,pass).plan;
-    check(marginal.fits&&!marginal.profile.mfsk_adaptive_glide&&marginal.mfsk_glide_loss_db==0.&&
-          marginal.margin_db>=pass.margin_db&&marginal.uninterrupted_margin_db&&
-          std::abs(*marginal.uninterrupted_margin_db-*shaped.uninterrupted_margin_db-extra)<1.e-8&&
-          std::abs(marginal.required_en0_db-shaped.required_en0_db+extra)<1.e-8&&
+    check(!marginal.fits&&marginal.mfsk_glide_loss_db==extra&&
+          marginal.margin_db<pass.margin_db&&marginal.uninterrupted_margin_db&&
+          std::abs(marginal.margin_shortfall_db-.5*extra)<1.e-8&&
+          std::abs(*marginal.uninterrupted_margin_db-*shaped.uninterrupted_margin_db)<1.e-8&&
+          std::abs(marginal.required_en0_db-shaped.required_en0_db)<1.e-8&&
           marginal.word_seconds==shaped.word_seconds&&marginal.profile.copies==shaped.profile.copies&&
           marginal.profile.address_step()==shaped.profile.address_step()&&
           marginal.profile.mfsk_interleave_depth()==shaped.profile.mfsk_interleave_depth(),
-          "A marginal actual path lost the public calendar to optional shaping");
-    pass.margin_db=shaped.margin_db+2.*extra;
-    marginal.preserve_mfsk_reserve(pass.margin_db);
-    check(marginal.margin_db<pass.margin_db&&!satellite_link(rs,high,high,pass).plan.fits,
-          "Optional shaping recovered more than its own energy cost");
+          "A marginal actual path silently changed shaping, cost or public calendar");
     const auto strong=continuous_link(rs,high,high,{4,6},500);
     // Around this operating point Auto improves throughput both by
     // increasing symbol rate and by dropping redundant copies.
@@ -1151,7 +1148,7 @@ void planning() {
           strong.plan.profile.fsk_rate_hz()>slower.plan.profile.fsk_rate_hz()&&
           strong.plan.profile.copies<slower.plan.profile.copies&&
           strong.ten_seconds<slower.ten_seconds&&
-          strong.plan.profile.copies<quote.plan.profile.copies&&strong.ten_seconds<quote.ten_seconds,
+          strong.plan.profile.fsk_rate_hz()>quote.plan.profile.fsk_rate_hz()&&strong.ten_seconds<quote.ten_seconds,
           "Auto did not respond to the improved satellite path");
     check(strong.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"offset omitted from profile");
     const auto shifted=continuous_link(rs,high,high,{4},500);
@@ -1226,24 +1223,24 @@ void waveform_tradeoff() {
     };
     const auto link=continuous_link(rs,tx,rx,{1,0,18});
     const auto control=narrow(link.inputs);
-    check(control.fits&&control.profile.position_count()==64&&control.profile.copies==14&&
-          control.profile.mfsk_interleave_depth()==7&&control.profile.tone_spacing_hz()==31.25&&
-          control.profile.fsk_rate_hz()==3.125&&std::abs(satellite_airtime(control.profile,1)-143.36)<.001,
+    check(control.fits&&control.profile.position_count()==64&&control.profile.copies==15&&
+          control.profile.mfsk_interleave_depth()==6&&control.profile.tone_spacing_hz()==31.25&&
+          control.profile.fsk_rate_hz()==3.125&&std::abs(satellite_airtime(control.profile,1)-153.6)<.001,
           "lost the denser narrow-reference control");
     const auto& p=link.plan.profile;
-    check(link.plan.fits&&p.coded_mfsk&&p.position_count()==32&&p.copies==70&&
+    check(link.plan.fits&&p.coded_mfsk&&p.position_count()==32&&p.copies==71&&
           p.mfsk_interleave_depth()==2&&p.tone_spacing_hz()==62.5&&
-          p.fsk_rate_hz()==6.25&&std::abs(link.ten_seconds-358.4)<.001&&link.plan.search.mfsk_windows()==1&&
+          p.fsk_rate_hz()==6.25&&std::abs(link.ten_seconds-363.52)<.001&&link.plan.search.mfsk_windows()==1&&
           std::abs(link.cn0_db_hz-31.063544)<.001&&link.plan.margin_db>=18,
           "overlong word was given unjustified narrow-window gain");
-    // The six-window 15.36 s candidate now charges all three layouts.
-    // Its 18.90 dB reserve suffices at 18.5 dB, but not at 19 dB.
+    // The constrained receive reference can choose the same airtime through
+    // four repeated ten-look visits while retaining seven-word interleaving.
     const auto stronger=continuous_link(rs,tx,rx,{1,3,18.5});
     const auto& fast=stronger.plan.profile;
     const auto previous=narrow(stronger.inputs);
     check(previous.fits&&previous.margin_db>=18.5&&previous.profile.position_count()==32&&
-          previous.profile.copies==10&&previous.profile.mfsk_interleave_depth()==7&&
-          previous.profile.mfsk_looks==4&&previous.search.mfsk_windows()==1&&
+          previous.profile.copies==4&&previous.profile.mfsk_interleave_depth()==7&&
+          previous.profile.mfsk_looks==10&&previous.search.mfsk_windows()==1&&
           std::abs(satellite_airtime(previous.profile,1)-20.48)<.001&&
           stronger.plan.fits&&stronger.plan.margin_db>=18.5&&stronger.plan.margin_db<19&&
           stronger.plan.profile.coded_mfsk&&stronger.plan.profile.position_count()==32&&
@@ -1251,12 +1248,12 @@ void waveform_tradeoff() {
           stronger.plan.profile.mfsk_interleave_depth()==7&&stronger.plan.search.mfsk_windows()==1&&
           stronger.plan.profile.fsk_rate_hz()==6.25&&std::abs(stronger.ten_seconds-46.08)<.001,
           "lost the interleaved RS-44 forecast");
-    // Four copies at width four span 81.92 s. Their worst allowed
-    // drift no longer fits a single inner window over the whole group.
+    // The full oscillator reference and longer acquisition aperture need
+    // more redundant visits than the uplink-only reference in this case.
     const auto guarded=continuous_link(rs,tx,rx,{1,3,19});
     const auto uplink_only=narrow(guarded.inputs);
-    check(uplink_only.fits&&uplink_only.margin_db>=19&&uplink_only.profile.position_count()==32&&
-          uplink_only.profile.copies==12&&uplink_only.profile.mfsk_interleave_depth()==7&&
+    check(uplink_only.fits&&uplink_only.margin_db>=19&&uplink_only.profile.position_count()==64&&
+          uplink_only.profile.copies==6&&uplink_only.profile.mfsk_interleave_depth()==7&&
           uplink_only.profile.mfsk_looks==4&&
           std::abs(satellite_airtime(uplink_only.profile,1)-24.576)<.001&&
           guarded.plan.fits&&guarded.plan.margin_db>=19&&guarded.plan.profile.coded_mfsk&&
@@ -1291,10 +1288,23 @@ void relay_interruptions() {
           matrix_interruption(ao)==matrix::Interruption{1,0,0}&&
           matrix_interruption(jo)==matrix::Interruption{}&&
           matrix_interruption(ao7)==matrix::Interruption{}&&
-          matrix_interruption(jo,5.)==matrix::Interruption{5,0,0}&&
+          matrix_interruption(jo,5.)==matrix::Interruption{5,0,0,0,true}&&
+          matrix_interruption(jo,0.)==matrix::Interruption{}&&
           matrix_interruption(mode(43700),5.)==matrix::Interruption{}&&
           matrix_interruption(mode(62391),5.)==matrix::Interruption{},
           "Relay-specific interruption assumptions leaked to another mode");
+    // Same carrier and gap, only the possibility of a frequency jump changes.
+    // An amplitude-only quote must not bypass full-width restart pricing.
+    auto restart=matrix_interruption(jo,1.);
+    auto fade=restart;
+    fade.frequency_restart=false;
+    const auto local=shared_satellite_plan(jo.uplink_hz,37,8,fade);
+    const auto wide=shared_satellite_plan(jo.uplink_hz,37,8,restart);
+    const auto repeated=shared_satellite_plan(jo.uplink_hz,37,8,fade);
+    check(local.fits&&wide.fits&&wide.margin_db>=8&&local.search.mfsk_offset_windows&&
+          !wide.search.mfsk_offset_windows&&wide.word_seconds>local.word_seconds&&
+          repeated.word_seconds==local.word_seconds&&repeated.margin_db==local.margin_db,
+          "An isolated restart reused a local-window fade quote or missed its reserve");
     // The RS-44 and AO-7 A uplinks overlap. Their selected relay policies
     // must remain distinct even at the same absolute carrier.
     check(std::abs(rs.uplink_hz-ao7.uplink_hz)<(rs.bandwidth_hz+ao7.bandwidth_hz)/2&&
@@ -1325,7 +1335,8 @@ void relay_interruptions() {
     matrix::LinkInputs in;
     in.carrier_hz=to.uplink_hz;
     for(const auto invalid:{matrix::Interruption{5,2,7},matrix::Interruption{-1,0,0},
-                            matrix::Interruption{0,7,2},
+                            matrix::Interruption{0,7,2},matrix::Interruption{0,0,0,0,true},
+                            matrix::Interruption{5,7,2,0,true},
                             matrix::Interruption{std::numeric_limits<double>::quiet_NaN(),0,0}}) {
         in.interruption=invalid;
         bool rejected=false;

@@ -20,6 +20,7 @@
 #include "../src/matrix/fhss_loss.hpp"
 #include "../src/matrix/message_train.hpp"
 #include "matrix/long_power.hpp"
+#include "matrix/tone_transition.hpp"
 #include "matrix/pilot_front_end.hpp"
 #include "matrix/receive_if.hpp"
 #include "matrix/restart_scoring.hpp"
@@ -1230,24 +1231,35 @@ void automatic_flat_word_respects_reserve_and_search_work() {
         .reserve_db = 20., .shift_oscillator = "crystal", .spread = "none",
         .oscillator_environment = OscillatorEnvironment::verified_lock};
     constexpr Profile utc{.address_mode = AddressMode::utc};
+    const auto ordinary = plan_link(acoustic, utc, Waveform::fast_62);
+    require(ordinary.fits && ordinary.profile.waveform == Waveform::fast_62 && ordinary.profile.copies == 1 &&
+                ordinary.profile.cells_per_tone == 1 && ordinary.word_seconds == .512 &&
+                ordinary.margin_db >= acoustic.reserve_db && ordinary.search.clock_trial_ppm == 0. &&
+                ordinary.declared_clock_error_ppm == 100. && ordinary.estimated_receiver_work <= 1.,
+            "Matrix lost the ordinary half-second flat reference");
     const auto fast = plan_link(acoustic, utc);
-    require(fast.fits && fast.profile.waveform == Waveform::fast_62 && fast.profile.copies == 1 &&
-                fast.profile.cells_per_tone == 1 && fast.word_seconds == .512 && fast.margin_db >= acoustic.reserve_db &&
-                fast.search.clock_trial_ppm == 0. && fast.declared_clock_error_ppm == 100. &&
-                fast.estimated_receiver_work <= 1.,
-            "Matrix failed to select the half-second flat word within the receive and energy budgets");
+    require(fast.fits && fast.profile.coded_mfsk && fast.profile.mfsk_interleave_depth() >= 5 &&
+                fast.profile.copies == 1 && fast.profile.cells_per_tone == 1 &&
+                fast.word_seconds == ordinary.word_seconds && fast.tx_joules_per_bit <= ordinary.tx_joules_per_bit &&
+                fast.margin_db >= ordinary.margin_db && fast.search.clock_trial_ppm == 100. &&
+                fast.declared_clock_error_ppm == 100. && fast.estimated_receiver_work <= ordinary.estimated_receiver_work,
+            "Matrix missed equal-airtime flat page interleaving within the receive and energy budgets");
 
     constexpr Profile previous{.copies = 4, .address_mode = AddressMode::utc, .waveform = Waveform::wide_125};
     const auto peer = plan_link(acoustic, previous);
-    require(peer.fits && peer.profile.waveform == fast.profile.waveform && peer.word_seconds == fast.word_seconds &&
+    require(peer.fits && peer.profile.coded_mfsk && peer.profile.waveform == fast.profile.waveform &&
+                peer.profile.mfsk_interleave_depth() == fast.profile.mfsk_interleave_depth() &&
+                peer.word_seconds == fast.word_seconds &&
                 peer.profile.utc_opening_period() == fast.profile.utc_opening_period() &&
                 peer.profile.utc_key_slot() == fast.profile.utc_key_slot(),
             "Matrix peers disagreed on the automatic fast flat waveform or its UTC calendar");
 
     auto boundary = acoustic;
-    boundary.path_loss_db += fast.margin_db - acoustic.reserve_db + .1;
+    boundary.path_loss_db += ordinary.margin_db - acoustic.reserve_db + .1;
+    const auto ordinary_limited = plan_link(boundary, utc, Waveform::fast_62);
     const auto alternate = plan_link(boundary, utc);
-    require(alternate.fits && alternate.profile.coded_mfsk && alternate.margin_db >= acoustic.reserve_db &&
+    require(ordinary_limited.word_seconds > ordinary.word_seconds &&
+                alternate.fits && alternate.profile.coded_mfsk && alternate.margin_db >= acoustic.reserve_db &&
                 alternate.word_seconds == fast.word_seconds,
             "Matrix lost the independent MFSK alternative when the ordinary half-second word ran out of reserve");
     boundary.path_loss_db += alternate.margin_db - acoustic.reserve_db + .1;
@@ -2403,7 +2415,8 @@ void console_carrier_observed_after_channel() {
 }
 
 void console_beacon_simulation(bool pilots, std::int64_t unix_seconds, std::string_view text,
-                               std::string_view hopping_oscillator={}) {
+                               std::string_view hopping_oscillator={},
+                               std::optional<datapump::matrix::Waveform> waveform={}) {
     using namespace datapump;
     using namespace datapump::matrix;
     const bool hopping_pilots=!hopping_oscillator.empty();
@@ -2419,7 +2432,7 @@ void console_beacon_simulation(bool pilots, std::int64_t unix_seconds, std::stri
         link.shift_oscillator=hopping_oscillator;
         link.fhss={.mode=FhssMode::fcc,.dwell_ms=400};
     }
-    const auto plan=plan_link(link,Profile{.address_mode=AddressMode::utc});
+    const auto plan=plan_link(link,Profile{.address_mode=AddressMode::utc},waveform);
     const auto& profile=plan.profile;
     auto search=plan.search;
     search.track_helper=pilots;
@@ -2435,7 +2448,10 @@ void console_beacon_simulation(bool pilots, std::int64_t unix_seconds, std::stri
     apply_declared_simulation(simulation,plan);
     simulation.scheduled_data_utc=UtcTime{std::chrono::seconds{unix_seconds}};
     simulation.carrier=carrier;
-    if(pilots)require(profile.iq_rate()==(wide_search?8000:32000) && profile.coded_mfsk==wide_search &&
+    const bool blind_page=pilots && !hopping_pilots && !waveform;
+    const bool coded=wide_search || blind_page;
+    if(pilots)require(profile.iq_rate()==(coded?8000:32000) && profile.coded_mfsk==coded &&
+            (!blind_page || (profile.mfsk_interleave_depth()>=5 && profile.mean_word_seconds()==.512)) &&
             simulation.channel==Channel::flat &&
             simulation.oscillators && simulation.oscillators->clock_bound_ppm>0 &&
             simulation.oscillators->phase_rad_sqrt_s>0 && simulation.oscillators->wander,
@@ -2444,14 +2460,22 @@ void console_beacon_simulation(bool pilots, std::int64_t unix_seconds, std::stri
         std::span(reinterpret_cast<const std::uint8_t*>(text.data()),text.size()));
     std::vector<std::uint16_t> decoded;
     std::uint64_t last_data_end=0, completed_through=0;
+    double group_clock_ppm=0.;
     unsigned completions=0, callsigns=0;
     const auto processing=simulate(profile,Crypto::amateur(),search,payloads,simulation,
         [&](SessionUpdate update) {
             for(const auto& receipt:update.receipts) {
                 if(receipt.decision==Decision::data) {
+                    // The receiver dates all lanes from the first lane's
+                    // clock, rounding successive boundaries cumulatively.
+                    const auto lane=decoded.size()-profile.mfsk_group(payloads.size(),decoded.size()).first;
+                    if(!lane)group_clock_ppm=receipt.clock_ppm;
+                    const auto boundary=[&](std::size_t i) {
+                        return std::uint64_t(std::llround(i*profile.word_samples(receipt.ordinal)/
+                            (1.+group_clock_ppm*1.e-6)));
+                    };
+                    const auto fitted=boundary(lane+1)-boundary(lane);
                     decoded.push_back(receipt.payload.value());
-                    const auto fitted=std::uint64_t(std::llround(profile.word_samples(receipt.ordinal)/
-                        (1.+receipt.clock_ppm*1.e-6)));
                     require(receipt.word_end_sample>receipt.first_sample &&
                             receipt.word_end_sample-receipt.first_sample==fitted,
                             "Matrix beacon DATA receipt lost its fitted physical word duration");
@@ -2511,12 +2535,13 @@ void cb_ssb_without_pilots(bool hopping, bool beacon) {
     const auto& p=plan.profile;
     auto s=plan.search;
     // FHSS searches one layout. At fixed RF, the extra candidate widths
-    // raise the six-window cutoff beyond the four-copy saturation bound,
-    // and five copies at 62.5 Bd exceed the receiver's work budget.
+    // raise the six-window cutoff beyond the four-copy saturation bound.
+    // Five copies at 62.5 Bd exceed the receiver's work budget. At
+    // 31.25 Bd five copies need a 2.560 s launch grid, so use six.
     const auto fast=hopping ? p.fsk_rate_hz()==62.5 && p.mean_word_seconds()<=2.561 &&
                               p.mfsk_interleave_depth()==1 :
-                              p.fsk_rate_hz()==31.25 && p.mean_word_seconds()<=5.121 &&
-                              p.mfsk_interleave_depth()==7;
+                              p.fsk_rate_hz()==31.25 && p.mean_word_seconds()<=6.144 &&
+                              p.mfsk_interleave_depth()>=6 && p.utc_opening_period()<=max_automatic_utc_opening_period;
     require(plan.fits && p.coded_mfsk && fast && plan.estimated_receiver_work<=1. &&
             p.fhss.enabled()==hopping && s.carrier_radius_hz>=560. && s.carrier_radius_hz<=593.75 &&
             s.spread_bins*Profile::mfsk_bin_hz>=s.carrier_radius_hz && s.mfsk_windows()>1 &&
@@ -2569,11 +2594,16 @@ void cb_ssb_without_pilots(bool hopping, bool beacon) {
 void console_beacon_simulations() {
     constexpr std::string_view text="the quick brown fox jumps over the lazy dog";
     console_beacon_simulation(false,1'800'000'000,text);
-    console_beacon_simulation(true,1'800'000'000,text);
-    // Different UTC addresses change both the keyed DATA tones and the
-    // APSK symbols. A raw arrival fit used to split this message in three.
-    console_beacon_simulation(true,1'797'460'502,text);
-    console_beacon_simulation(true,1'800'000'000,"fox");
+    // Preserve the 32 kHz pilot-rich timing regression alongside the
+    // equal-airtime 8 kHz interleaved profile now preferred by Auto.
+    using Choice=std::optional<datapump::matrix::Waveform>;
+    for(const auto waveform:{Choice{},Choice{datapump::matrix::Waveform::fast_62}}) {
+        console_beacon_simulation(true,1'800'000'000,text,{},waveform);
+        // Different UTC addresses change both the keyed DATA tones and the
+        // APSK symbols. A raw arrival fit used to split this message in three.
+        console_beacon_simulation(true,1'797'460'502,text,{},waveform);
+        console_beacon_simulation(true,1'800'000'000,"fox",{},waveform);
+    }
     console_beacon_simulation(true,1'800'000'000,"fox","ic-7100");
     console_beacon_simulation(true,1'800'000'000,"a","cb-ssb");
     for(bool hopping:{false,true})
@@ -3199,8 +3229,22 @@ void simulation_interleaved_transmit_source() {
                 const auto slot = visits % profile.tone_count();
                 std::array<Sample, cell_samples> expected;
                 detail::long_tone_cell(schedules[word], payloads[word], slot, expected);
+                // The scope samples the first cell, including the real
+                // preceding join even when it crosses a word boundary.
+                const auto tone_at = [&](std::size_t visit) {
+                    const auto w = visit / profile.tone_count();
+                    return selected_tone(schedules[w].tones[visit % profile.tone_count()],
+                                         payloads[w] ^ schedules[w].word_mask);
+                };
+                const auto support = visits ? detail::transition_support(profile) : 0u;
+                for (unsigned i = 0; i < support; ++i) {
+                    const auto rotation = detail::rolling_rotation(profile, tone_at(visits - 1),
+                                                                   tone_at(visits), true, i);
+                    exact &= std::abs(row.iq[i] - expected[i] * Sample(rotation)) < 2.e-6f;
+                }
                 exact &= row.first_sample == visits * profile.tone_samples() &&
-                    row.sample_count == cell_samples && row.iq == expected &&
+                    row.sample_count == cell_samples &&
+                    std::equal(expected.begin() + support, expected.end(), row.iq.begin() + support) &&
                     row.snapshot_step_samples == profile.tone_samples() && !row.gap_before && !row.noise_reference_db;
                 if (++visits == expected_rows) stop.request_stop();
             }, [&](ScopeTone tone) {
@@ -8616,10 +8660,10 @@ void guarded_mfsk_reception() {
     const auto plan = plan_link(link, Profile{.address_mode = AddressMode::utc});
     const auto& p = plan.profile;
     auto search = plan_search_for_profile(link, p);
-    // Cover nine interleaving widths, charging their acquisition trials.
-    // One extra 5.12 s round over the old three-layout plan is sufficient.
+    // Cover nine interleaving widths, charging acquisition trials and
+    // the coherent projection cost of keyed adaptive transitions.
     require(plan.fits && p.coded_mfsk && search.spread_bins == 2 && p.fsk_rate_hz() == 6.25 &&
-            p.copies == 13 && p.mfsk_interleave_depth() == 9 && plan.word_seconds <= 66.561 &&
+            p.copies == 14 && p.mfsk_interleave_depth() == 9 && plan.word_seconds == 71.68 &&
             plan.margin_db >= link.reserve_db && plan.estimated_receiver_work <= 1.,
             "50 MHz Auto lost the five-bin MFSK plan");
     search.acquisition_window_samples = unsigned(.48 * p.iq_rate());
@@ -8649,7 +8693,8 @@ void coded_mfsk_hf_reception() {
         .fhss = {.mode = FhssMode::fcc}};
     const auto plan = plan_link(hf, Profile{.address_mode = AddressMode::utc});
     const auto& p = plan.profile;
-    require(plan.fits && p.coded_mfsk && p.fsk_rate_hz() == 6.25 && p.fhss.dwell_ms == 20000,
+    require(plan.fits && p.coded_mfsk && p.fsk_rate_hz() == 3.125 && p.copies == 113 &&
+            p.fhss.dwell_ms == 20000 && plan.margin_db >= hf.reserve_db && plan.estimated_receiver_work <= 1.,
             "HF Auto lost independent symbols or the requested Fake FCC channel");
     auto search = plan_search_for_profile(hf, p);
     search.compute = Compute::cpu;
@@ -8987,7 +9032,8 @@ void matrix_satellite_carrier_tracking() {
         float score = 0;
     };
     const auto long_replay = [&](double residual_hz, int cn0_db_hz, double interferer_hz,
-                                 bool signal, unsigned seed, bool satellite, unsigned quiet_slots = 1) {
+                                 bool signal, unsigned seed, bool satellite, unsigned quiet_slots = 1,
+                                 bool relative_noise = false) {
         auto selected = long_search;
         selected.satellite_carrier_tracking = satellite;
         selected.quiet_slots = quiet_slots;
@@ -9003,12 +9049,18 @@ void matrix_satellite_carrier_tracking() {
                                  : long_profile.mfsk_interleave_depth();
         const auto sample_count = (1 + tail) * block;
         std::vector<Sample> iq(sample_count);
+        std::vector<unsigned> turns;
         if (signal) {
             constexpr std::uint16_t payload = 341;
             const std::array<std::uint16_t, 1> data{payload};
             const auto key = datapump::Crypto::amateur();
             detail::TransmissionWordContext tx(long_profile, key, selected.first_ordinal, std::nullopt, data);
             const auto frame = tx.prepare(0);
+            if (relative_noise) {
+                const auto first = frame.schedule.tones.front().phase_quarters;
+                for (const auto& tone : frame.schedule.tones)
+                    turns.push_back((4 + tone.phase_quarters - first) % 4);
+            }
             modulate_into(long_profile, frame.schedule, frame.payload,
                           std::span(iq).first(block), 1.f, frame.adjacent);
         }
@@ -9032,8 +9084,15 @@ void matrix_satellite_carrier_tracking() {
                                     double(i) / long_profile.iq_rate_hz();
             const auto line = interferer_hz == 0. ? Sample{} :
                 std::polar(float(noise_scale * 1.5), float(line_phase));
-            iq[i] = tx * carrier + line + Sample{float(noise(random) * noise_scale),
-                                                 float(noise(random) * noise_scale)};
+            Sample background{float(noise(random) * noise_scale), float(noise(random) * noise_scale)};
+            if (relative_noise && i < block) {
+                // Circular AWGN stays circular under fixed rotations. Keep
+                // the seeded noise relative to the original first phase
+                // throughout the flat portions of these keyed placements.
+                constexpr Sample rotations[] = {{1,0}, {0,1}, {-1,0}, {0,-1}};
+                background *= rotations[turns[i / long_profile.tone_samples()]];
+            }
+            iq[i] = tx * carrier + line + background;
         }
         Receiver receiver(long_profile, datapump::Crypto::amateur(), selected);
         receiver.set_capture_utc(utc_opening_time(selected.first_ordinal, long_profile.utc_opening_period()));
@@ -9056,9 +9115,10 @@ void matrix_satellite_carrier_tracking() {
         return outcome;
     };
 
-    const auto compare_long = [&](double residual, int cn0, double interferer, unsigned seed) {
-        const auto ordinary = long_replay(residual, cn0, interferer, true, seed, false);
-        const auto tracked = long_replay(residual, cn0, interferer, true, seed, true);
+    const auto compare_long = [&](double residual, int cn0, double interferer, unsigned seed,
+                                  bool relative_noise = false) {
+        const auto ordinary = long_replay(residual, cn0, interferer, true, seed, false, 1, relative_noise);
+        const auto tracked = long_replay(residual, cn0, interferer, true, seed, true, 1, relative_noise);
         std::cout << "Long satellite residual " << residual << " Hz C/N0 " << cn0
                   << " dB-Hz interferer " << interferer << " Hz"
                   << " baseline=" << ordinary.score << " satellite=" << tracked.score << '\n';
@@ -9075,9 +9135,15 @@ void matrix_satellite_carrier_tracking() {
     compare_long(-280., 24, -650., 75);
     compare_long(-280., 12, 0., 81);
     compare_long(280., 12, 0., 82);
-    // Near the clean acquisition threshold a blanket whitening pass
-    // used to displace the ordinary score. Keep this exact paired check.
-    compare_long(276., 8, 0., 84);
+    // The +276 Hz control is just above the clean acquisition threshold
+    // in the original signal-relative noise. Retain that paired check and
+    // compare ordinary and conditioned results in fixed receiver noise too.
+    compare_long(276., 8, 0., 84, true);
+    const auto raw = long_replay(276., 8, 0., true, 84, false);
+    const auto conditioned = long_replay(276., 8, 0., true, 84, true);
+    require(raw.payload == conditioned.payload && raw.score == conditioned.score &&
+            raw.complete == conditioned.complete && raw.quiet == conditioned.quiet,
+            "Satellite conditioning changed the marginal fixed-noise result");
     const auto five_quiet = long_replay(0., 24, 0., true, 76, true, 5);
     require(five_quiet.payload == 341 && five_quiet.complete && five_quiet.quiet == 5,
             "Long satellite receiver did not retain its five quiet-slot completion rule");

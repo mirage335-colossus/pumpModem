@@ -64,14 +64,6 @@ int main() {
         strong.tx_dial_hz=435.1e6;
         strong.applied_watts=35.;
         check(ic7100_matrix_strong_drive_allowed(strong),"Auto at actual full UHF power was excluded");
-        const auto peak=Ic7100DriveTarget::uhf_full_power_minus_8_db;
-        check(ic7100_prefer_glide(peak,32,512,.135)&&ic7100_prefer_glide(peak,32,1280,.054)&&
-              !ic7100_prefer_glide(peak,32,256,.04)&&!ic7100_prefer_glide(peak,16,512,.13)&&
-              !ic7100_prefer_glide(peak,64,512,.13)&&!ic7100_prefer_glide(peak,32,512,.151)&&
-              !ic7100_prefer_glide(peak,32,512,std::numeric_limits<double>::quiet_NaN())&&
-              !ic7100_prefer_glide(Ic7100DriveTarget::none,32,512,.135)&&
-              !ic7100_prefer_glide(Ic7100DriveTarget::fallback_minus_12_db,32,512,.135),
-              "Peak-limited pulse needs a verified matching drive, grid, duration and bounded loss");
         strong.coded_mfsk=false;
         check(!ic7100_matrix_strong_drive_allowed(strong),"uncoded format received stronger drive");
         strong.coded_mfsk=true;

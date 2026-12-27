@@ -406,8 +406,6 @@ private:
         Ic7100PcmLease lease;
         std::optional<Ic7100Playback> prepared;
         Ic7100DriveTarget target=Ic7100DriveTarget::none;
-        std::optional<double> extra_projection_loss_db;
-        std::string glide_notice() const;
         bool finished=false;
         std::string fault;
     };
