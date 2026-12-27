@@ -1,0 +1,54 @@
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+artificially injected 25 dB-Hz ref
+case FW-check.cf32 input 25 phase 0.63 filter 0
+seconds=432.00000 receipts=0 data=0 complete=0 gaps=0
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+artificially injected 25 dB-Hz ref
+case FW-check.cf32 input 25 phase 0.63 filter 1
+1798348763.23500 DATA addr=878099982 score=9.36936 cutoff=9.05708 carrier=281.25000 payload=505
+1798348796.00300 DATA addr=878099998 score=8.33354 cutoff=7.12593 carrier=281.25000 payload=972
+1798348828.77100 DATA addr=878100014 score=9.73955 cutoff=7.12593 carrier=281.25000 payload=1006
+1798348861.53900 DATA addr=878100030 score=8.82857 cutoff=7.12593 carrier=281.25000 payload=767
+1798348894.30700 QUIET addr=878100046 score=3.67966 cutoff=7.12593 carrier=0.00000
+1798348927.07500 QUIET addr=878100062 score=3.70220 cutoff=7.12593 carrier=0.00000
+1798348959.84300 QUIET addr=878100078 score=3.48947 cutoff=7.12593 carrier=0.00000
+1798348992.61100 QUIET addr=878100094 score=3.55886 cutoff=7.12593 carrier=0.00000
+1798349025.37900 COMPLETE addr=878100110 score=3.87521 cutoff=7.12593 carrier=0.00000
+rendered: ab3pi
+seconds=432.00000 receipts=9 data=4 complete=1 gaps=0
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+artificially injected 25 dB-Hz ref
+case FW-check.cf32 input 25 phase 2.5 filter 0
+seconds=432.00000 receipts=0 data=0 complete=0 gaps=0
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+artificially injected 25 dB-Hz ref
+case FW-check.cf32 input 25 phase 2.5 filter 1
+1798348763.24300 DATA addr=878099982 score=9.18890 cutoff=9.05708 carrier=281.25000 payload=505
+1798348796.00775 DATA addr=878099998 score=7.48438 cutoff=7.12593 carrier=281.25000 payload=972
+1798348828.77250 DATA addr=878100014 score=8.93641 cutoff=7.12593 carrier=281.25000 payload=1006
+1798348861.53713 DATA addr=878100030 score=9.19618 cutoff=7.12593 carrier=281.25000 payload=767
+1798348894.30188 QUIET addr=878100046 score=3.67794 cutoff=7.12593 carrier=0.00000
+1798348927.06663 QUIET addr=878100062 score=3.70220 cutoff=7.12593 carrier=0.00000
+1798348959.83137 QUIET addr=878100078 score=3.11567 cutoff=7.12593 carrier=0.00000
+1798348992.59612 QUIET addr=878100094 score=3.55886 cutoff=7.12593 carrier=0.00000
+1798349025.36087 COMPLETE addr=878100110 score=3.44262 cutoff=7.12593 carrier=0.00000
+rendered: ab3pi
+seconds=432.00000 receipts=9 data=4 complete=1 gaps=0
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+artificially injected 25 dB-Hz ref
+case FW-check.cf32 input 25 phase 5.75 filter 0
+seconds=432.00000 receipts=0 data=0 complete=0 gaps=0
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+artificially injected 25 dB-Hz ref
+case FW-check.cf32 input 25 phase 5.75 filter 1
+1798348763.24300 DATA addr=878099982 score=9.37677 cutoff=9.05708 carrier=281.25000 payload=505
+1798348796.00775 DATA addr=878099998 score=8.67481 cutoff=7.12593 carrier=281.25000 payload=972
+1798348828.77250 DATA addr=878100014 score=8.91003 cutoff=7.12593 carrier=281.25000 payload=1006
+1798348861.53713 DATA addr=878100030 score=8.82571 cutoff=7.12593 carrier=281.25000 payload=767
+1798348894.30188 QUIET addr=878100046 score=3.67966 cutoff=7.12593 carrier=0.00000
+1798348927.06663 QUIET addr=878100062 score=3.70220 cutoff=7.12593 carrier=0.00000
+1798348959.83137 QUIET addr=878100078 score=3.11567 cutoff=7.12593 carrier=0.00000
+1798348992.59612 QUIET addr=878100094 score=3.55886 cutoff=7.12593 carrier=0.00000
+1798349025.36087 COMPLETE addr=878100110 score=3.44262 cutoff=7.12593 carrier=0.00000
+rendered: ab3pi
+seconds=432.00000 receipts=9 data=4 complete=1 gaps=0

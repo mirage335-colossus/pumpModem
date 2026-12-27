@@ -1,0 +1,5 @@
+*.wav binary
+*.orbit text eol=lf
+*.log text eol=lf
+*.txt text eol=lf
+*.md text eol=lf

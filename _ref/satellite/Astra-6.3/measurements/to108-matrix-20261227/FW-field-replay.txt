@@ -1,0 +1,6 @@
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+case FW-check.cf32 input 0 phase 0 filter 0
+seconds=432.00000 receipts=0 data=0 complete=0 gaps=0
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+case FW-check.cf32 input 0 phase 0 filter 1
+seconds=432.00000 receipts=0 data=0 complete=0 gaps=0

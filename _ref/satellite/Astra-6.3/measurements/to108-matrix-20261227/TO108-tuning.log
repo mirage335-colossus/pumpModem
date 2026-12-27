@@ -1,0 +1,67 @@
+TO-108 / CAS-6 (NORAD 44881), 2026-12-27 UTC (26 December CST).
+One supervised Cedar Park IC-7100 uplink. Public Amateur FEC 0, text ab3pi.
+Nominal spacecraft uplink 435275000 Hz LSB-D, inverting to 145930000 Hz USB.
+Matrix FSK, 15.625 Bd, 62.5 Hz spacing, 16 copies, 4 interleaved 10-bit words,
+32.768 seconds per word, 2048 tones, 131.072 seconds total. Word values
+505 972 1006 767. Native 57.344-second TO-108 profile with copies set to 16.
+Working audio center 1775 - 244 = 1531 Hz. CW ID AB3PI followed DATA.
+Nominal UHF setting 35 W, CI-V RF 255, USB MOD 44, PCM 116/128 during drive.
+No calibrated output power measurement. Raw peak Po 148, ALC 113 including ID.
+117 meter reads, 669 tuning steps, longest observed update interval 0.460309 s.
+Prior preparation windows ended without keying. The following is the actual attempt.
+Unix seconds UTC / event / reported TX dial Hz / peak Po and ALC to that point
+1798348761.478770 PTT_verified
+1798348761.478822 dial 435277782 0 8
+1798348763.136101 Matrix_PCM_start
+1798348776.552418 dial 435278501 120 96
+1798348791.698261 dial 435279195 137 103
+1798348806.818987 dial 435279850 137 108
+1798348821.967693 dial 435280464 137 113
+1798348837.122932 dial 435281032 137 113
+1798348852.251697 dial 435281551 137 113
+1798348867.424847 dial 435282025 137 113
+1798348882.543999 dial 435282452 137 113
+1798348894.235386 Matrix_drained_CW_ID_next
+1798348897.652356 dial 435282836 148 113
+1798348897.851947 RX_confirmed
+Radio and mixer restoration confirmed.
+
+Orbital elements used for all sites
+1 44881U 19093C   26360.61036852  .00000564  00000-0  69220-4 0  9993
+2 44881  97.7335  67.9468 0013620 167.6042 192.5512 14.86755171380000
+FW Fort Worth, sdr2.hamencounters.com, signed 16-bit LE mono.
+NM Alamogordo, KD5OH, www.kd5oh.net, OpenWebRX IMA ADPCM with SYNC blocks.
+Originals requested at 12000 Hz, 90 to 4800 Hz USB, nominal center 2400 Hz.
+Prior to 1798348560 NM targeted 145910000 Hz and FW 145890000 Hz.
+Both used separate local Doppler predictions for 145930000 Hz during the test.
+*.tsv contains local packet arrival Unix ms, cumulative byte count, requested dial Hz.
+*.log dial rows give local Unix ms, dial in Hz and cumulative bytes when commanded.
+*.orbit contains Unix second, predicted beacon and downlink Hz, elevation degrees,
+and radial velocity km/s. Timing estimates do not include calibrated network latency.
+*-check.cf32 is 8000 complex samples/s little-endian float I,Q from Unix 1798348758.
+It covers 432 s, with Doppler correction from the dial logs and site predictions.
+NM also uses interpolated four-second timestamp medians to estimate timing drift.
+*-listen.wav mono, 8000 Hz, nominally centered at 2000 Hz, first 148 s of that replay.
+These are actual SDR recordings. No artificial signal has been added to saved samples.
+NM-raw.cf32 retains a second replay without packet timing correction.
+Start Unix 1798348753 on the unadjusted sample clock. Its approximate time correction
+at DATA start was +4.05 s. The source audio and packet timestamps remain authoritative.
+
+Replay settings and checks
+Native acquisition 9 s, +/-435.54 Hz each center, 5 trailing quiet slots.
+No DATA in either 432 s replay with or without the experimental prefilter.
+Additional center offsets -1580, -810, +810, +1580 Hz (356 s replay with filter)
+also gave no DATA. No convincing known-pattern match for ab3pi or for the CW ID.
+No observed pass-specific relay gain can be inferred from these negative results.
+Control copies were injected only in RAM after timing and Doppler correction.
+Assumed 25 dB-Hz in the on-state relative to mean normalized capture power divided
+by 3780 Hz. This is a test level, not measured RF sensitivity. 2 s on, 5 s off.
+At +281.25 Hz, +96 ms, phases 0.63, 2.50, 5.75 s, both sites, all six controls
+gave the correct complete text with filtering, zero without it.
+At -187.5 Hz with +0.1 Hz/s drift, +163 ms, phases 1.41 and 4.35 s, one of four
+completed with filtering (NM, phase 1.41), zero without. Multiple parameters changed.
+Experimental conditioning used a 256-point sine-window STFT, 128-sample step,
+56-frame blocks, median bin power P, median of the central 81 P values R,
+per-bin gain sqrt(R/max(0.35R,P)), magnitude capped at 6 sqrt(R), overlap-add.
+No live samples were overwritten. These are replay results, not on-air decodes.
+Removing the imposed +0.1 Hz/s drift in a separate replay left the same 1/4 result.

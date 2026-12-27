@@ -1,0 +1,26 @@
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+artificially injected 25 dB-Hz ref
+case NM-check.cf32 input 25 phase 1.41 filter 0
+seconds=432.00000 receipts=0 data=0 complete=0 gaps=0
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+artificially injected 25 dB-Hz ref
+case NM-check.cf32 input 25 phase 1.41 filter 1
+1798348763.28300 DATA addr=878099982 score=9.97569 cutoff=9.05708 carrier=-187.50000 payload=505
+1798348796.05425 DATA addr=878099998 score=9.27282 cutoff=7.12593 carrier=-187.50000 payload=972
+1798348828.82550 DATA addr=878100014 score=10.35043 cutoff=7.12593 carrier=-187.50000 payload=1006
+1798348861.59687 DATA addr=878100030 score=9.91772 cutoff=7.12593 carrier=-187.50000 payload=767
+1798348894.36812 QUIET addr=878100046 score=3.42891 cutoff=7.12593 carrier=0.00000
+1798348927.13937 QUIET addr=878100062 score=3.95351 cutoff=7.12593 carrier=0.00000
+1798348959.91062 QUIET addr=878100078 score=3.16535 cutoff=7.12593 carrier=0.00000
+1798348992.68187 QUIET addr=878100094 score=4.37361 cutoff=7.12593 carrier=0.00000
+1798349025.45312 COMPLETE addr=878100110 score=3.65275 cutoff=7.12593 carrier=0.00000
+rendered: ab3pi
+seconds=432.00000 receipts=9 data=4 complete=1 gaps=0
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+artificially injected 25 dB-Hz ref
+case NM-check.cf32 input 25 phase 4.35 filter 0
+seconds=432.00000 receipts=0 data=0 complete=0 gaps=0
+start 1798348758.00000 nominal 435275000.00000 word 32.76800 FSK 15.62500 / 62.50000 Hz copies 16 interleave 7 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+artificially injected 25 dB-Hz ref
+case NM-check.cf32 input 25 phase 4.35 filter 1
+seconds=432.00000 receipts=0 data=0 complete=0 gaps=0

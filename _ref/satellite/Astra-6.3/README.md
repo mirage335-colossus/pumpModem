@@ -31,6 +31,12 @@ power and frequency plans. It separates long-term guidance from the
 The [Matrix channel study](matrix-channels.md) lists the common frequency
 pairs, occupied-bandwidth checks, operating reports and coexistence limits.
 
+**TO-108 Matrix FSK, 27 December UTC.** The [two SDR recordings and replay](measurements/to108-matrix-20261227/README.md)
+preserve a failed low-elevation attempt at the IC-7100's maximum UHF setting.
+Neither site recovered a word. The study separates the operator's rapidly
+varying Po indication from the logged peaks and the power of the regenerated
+audio. Only injected controls yielded the message.
+
 **RS-44 Matrix FSK, 26 December UTC.** The [three-site recordings and replay](measurements/rs44-matrix-20261226/README.md)
 show how New Mexico yielded all four words of `ab3pi` after frequency
 correction and interference filtering. New York supplied the last quiet

@@ -59,6 +59,7 @@ conclusions above unchanged.
 | [22 Dec, first RS-44 pass](rs44-legacy-field.md) | 82 tracked FT4 events included repeated senders. Seven FT4 and one FT8 local plays had zero Po. Two more requests failed before PTT. A subsequent terrestrial comparison isolated a useful playback setting. |
 | [22 Dec, RS-44 return](rs44-auto-field.md) | 40 inbound FT4 transcript lines represented 11 texts and four apparent senders. All 17 local FT4 plays had positive Po. The three nominal 30 W CQs came **after** the nine public reports from one receiver. They tell us little about what it could hear at that time. |
 | [22 Dec, TO-108 and JO-97](jo97-to108-field.md) | 3 and 26 individually requested FT4 plays respectively had verified PTT, completed local audio and a return to listening. The raw Po indication rose with the settings. No inbound FT message was decoded. The [29 rows](measurements/jo97-to108-20261222/calls.csv) preserve local timing and dial samples. Only regenerated, clean audio was tested independently at all four tone positions. |
+| [27 Dec UTC, TO-108 Matrix](measurements/to108-matrix-20261227/README.md) | One 131.072 s interleaved transmission at nominal 35 W produced zero decoded words at both sites. The operator saw rapid Po variation. Running peaks cannot establish mean RF power. Keep this as a failed operating point with unknown relay availability. |
 
 These counts have different meanings. A tracked event, a replay match,
 a transcript line, a unique grid, a public spot and a completed contact
