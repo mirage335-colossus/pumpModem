@@ -112,6 +112,8 @@ set(_aliases
   "matrix_vulkan_core_plan=test_matrix_vulkan_core"
   "matrix_long_interleave=test_matrix_interleave"
   "matrix_late_page=test_matrix_interleave"
+  "matrix_long_hf_page=test_matrix_interleave"
+  "matrix_hf_interleave_census=test_matrix_wire_vectors"
   "matrix_message_fades=test_matrix_interleave"
   "matrix_interleave_vulkan=test_matrix_interleave"
   "matrix_live_projection_vulkan=test_matrix_simulation"

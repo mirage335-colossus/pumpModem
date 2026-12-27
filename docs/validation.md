@@ -58,6 +58,121 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix HF pages
+
+27 December 2026 UTC, native Linux, changes from `6a27b95a`.
+The [Console planner](matrix-modem.md#cross-word-interleaving-for-coded-mfsk)
+now retains five-word coverage on **292/292** of the original HF cases.
+The [earlier 282/292 result](#keyed-transitions-and-blind-console-pages)
+is a comparison point. The ten previously split pages all passed the
+clock, layout, exposure, reserve and modeled work checks. No additional
+length, synchronization, feedback or completion signal was introduced.
+See also the [interleaving design comparison](../_ref/interleaving-matrixModem/Fable-5.2/85-interleaver-constructions-and-receiver-cost.md).
+
+`test_matrix_wire_vectors --console-interleave-census` also prices 140–225 dB
+loss in 1 dB steps at nine dial frequencies from 3.573 through 29.999 MHz.
+It uses 10 W, −174 dBm/Hz noise density, 3 dB reserve, a free-running
+crystal baseband and IC-7100 shift with the four HF spread presets below.
+On the 64-bit build, 2,950 of 3,096 quotes fit and every one interleaved
+all five 10-bit words together. The remaining 146 did not qualify.
+These are link estimates. A longer message can occupy several balanced
+groups. Losing an entire group can still lose data.
+
+At 14 MHz, 218 dB loss and HF Typical, the GPSDO-XO shift with crystal
+baseband can use a 1,400 Hz Auto center and 138 copies of 120 looks.
+This covers five words in place of four. The same test preserves an
+explicit 1,550 Hz center. At 1.9 MHz the low-power regression separately
+prices coherent short visits and a slower five-word plan. A different
+case with a shared GPSDO-XO, 30 MHz shift and no spread exercises
+coherent windows beyond 65,535 samples, where squaring the FFT length
+in 32-bit arithmetic could wrap. The original rolling receiver and its
+loss boundaries remain checked on the compact calendar bank.
+
+The 14 MHz CB-SSB checks at 198 dB expose why relative price limits
+were inadequate. With spread Off or HF Best, a 196.608 s one-word
+plan previously displaced five-way alternatives taking 1,474.56 and
+1,740.8 s per word respectively. Both full searches fit the nominal
+work budget (0.843 and 0.734) despite needing more than three compact
+histories. Auto now protects all five words, including HF Moderate
+and HF Worst at this point. The plan flags the extra airtime.
+
+Two bounded native CPU acquisition checks used those Off and HF Best
+plans with the same strong synthetic signal conditions. Public Amateur
+words 713, 82, 1001, 419 and 267, +317 Hz carrier error, zero clock
+error, Gaussian noise σ = 0.07 per axis (seed 616173), no injected
+fading. Two workers on a Ryzen 5 PRO 5650U, 15 GiB system RAM, six
+windows covering ±560.284 Hz and 15 width-five clock hypotheses.
+Only the final 128.002 and 256.002 s of DATA reached the receiver.
+Both recovered all words and UTC ordinals, with no gaps or accumulated
+debt at 8,192 IQ samples per callback. Capture dating and push took
+17.27 s for 130.048 s and 43.11 s for 259.072 s respectively.
+Two-worker workspace estimates with detector were 498 and 561 MiB.
+These runs ended at acquisition. They do not measure quiet closure,
+sensitivity at the quoted loss or sustained multi-day capacity.
+
+`test_matrix_interleave --late-hf` checks the compact history against
+unit tones, including ring wrap, reset and omitted samples. It checks
+the multi-day placement table and both signs of 100 ppm with a virtual
+prefix. In a separate clean 5,120-look control a half-tone lead used
+to yield the correct payload 8.192 s early. The whole-tone UTC menu
+now recovers the exact sample and address. When capture began 8½ tones
+into that word, the receiver also decoded the payload and measured the
+missing interval exactly (5,570,560 IQ samples or 696.32 s).
+The 10,240-look case checks
+the full 94-address span without synthesizing weeks of IQ.
+
+The 320-look replay removed the first 368.738 s of 819.2 s, added
++73 ppm, +7 Hz and complex white noise (seed 616173), then required
+all five words and exactly one completion after two physical quiet
+slots. With unit mean noise power the fixed replay passed at 0.5
+and 0.25 signal energy per 16 ms look and failed at 0.125. The
+regression uses 0.25. This is a single realization, not a sensitivity
+threshold. A 100-look three-copy CPU control at −95 ppm also passed
+with 345.758 s missing. The local Radeon (RADV Renoir) Vulkan
+`--late-gpu` check exercised 82,386,944 GPU scoring units in the
+320-look case, with no scoring audit failure. This checks the device
+path, not accelerator speed or hardware coverage.
+
+The GUI loss sweep formerly jumped from a compact estimate directly
+to 178.6 dB on the flat, 1 mW, 30 MHz IC-7100 case. It now checks
+the next tenth and searches back toward the last rejected quote.
+With −174 dBm/Hz noise and 3 dB reserve, 180.7 dB still fits a full
+page (254 copies of 10,240 looks). At 180.8 dB only two lanes fit,
+and requiring five fails the reserve check. At 180.9 dB no plan
+qualifies. The memory-pressure regression exercises three full-page
+cases at 178.6 dB, including delayed allocation and cancellation.
+These extreme durations are arithmetic checks, with no assumption
+that an HF channel stays constant for weeks.
+
+Recomputing the same long-tone covariance sums during the loss sweep
+prevented the GPSDO suite from launching within its 15 s test window.
+The planner now retains 32 exact responses per thread, keyed by sample
+count, rate, carrier radius, spread, phase diffusion, position count and
+projection width. The 13 GPSDO plans took 16.46 s before and 1.34 s
+after on this host, with unchanged loss endpoints for all 52 HF plans.
+These are individual planning runs with other tests active. They do
+not measure receiver throughput.
+
+The larger sample domain does not widen the radio passband. For
+example, 100 ppm of combined RF error at 7 MHz exceeds the coded
+bank's ±593.75 Hz limit. On a 64-bit host, imposing the 32-bit PCM
+counter bound on the planner reduced HF Worst at 212 dB to four
+lanes. The 111-copy 320-look page needs more than 2³² playback frames.
+This limit check did not exercise a native 32-bit receiver. The
+Console identifies reduced protection, including when an operator
+chooses an incompatible manual waveform or frequency hopping.
+
+The Matrix group passed 64 of 65 tests on its initial run. The GUI
+memory fixture had assumed the older rolling waveform. It now checks
+admission under pressure with full HF pages, with separate coverage
+for the original rolling case. After that fix and the planning changes
+above, the full serial `gui_matrix` test passed in 165.81 s. An
+intermediate run alongside other simulations missed the acoustic
+progress deadline. The deadline is unchanged. The final build also
+passed the wire vectors, HF census, long-page replay and oscillator
+planning checks. The 65 passing results include targeted reruns.
+All 28 shared contract tests passed on the final build.
+
 ## Matrix transmit energy
 
 ### Keyed transitions and blind Console pages
@@ -118,7 +233,7 @@ a minimum depth of five, using the current projection model in both.
 | Total | 234/292 | 282/292 | 0 |
 
 For the remaining ten quotes the explicit five-word plan failed
-admission. The census prints `page=unavailable` for these. Eight
+admission at that revision. The census then printed `page=unavailable`. Eight
 supported two to four lanes. HF Moderate and Worst at 212 dB each
 retained one. The counts describe planner coverage, not delivery rates.
 

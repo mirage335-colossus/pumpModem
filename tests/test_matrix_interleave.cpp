@@ -19,6 +19,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <numbers>
 #include <random>
@@ -907,6 +908,8 @@ void check_interleaving() {
 }
 #include "matrix_message_fades.hpp"
 #include "matrix_late_page.hpp"
+#include "matrix_deep_replay.hpp"
+#include "matrix_deep_history.hpp"
 #include "matrix_long_interleave.hpp"
 #include "matrix_interleave_large_ring.hpp"
 } // namespace
@@ -976,6 +979,14 @@ int main(int argc, char** argv) {
             late_link_check(false, false, 193., "hf-best");
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--late-hf") {
+            deep_history_check();
+            deep_offset_check();
+            deep_onset_check();
+            deep_hf_interleave_replay();
+            deep_hf_interleave_replay(Compute::cpu, 100, 3, -95., 8.);
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--late-deep") {
             late_link_check(false, true);
             // Auto now uses a slower rate at 203 dB. Exercise the wider
@@ -996,6 +1007,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--late-gpu") {
+            deep_hf_interleave_replay(Compute::gpu);
             late_page_checks(false, Compute::gpu);
             return 0;
         }
@@ -1030,7 +1042,7 @@ int main(int argc, char** argv) {
             check_pass_fades();
             return 0;
         }
-        check(argc == 1, "Expected no arguments, --glide, --check-gpu, --late-page, --late-console, --late-margin, --late-pass, --late-link, --late-deep, --late-train, --late-gpu, --message-fades, --message-hours, --message-margin, --fade-sweep, --long-fades, --pass-fades, --timing, --timing-auto or --timing-gpu");
+        check(argc == 1, "Expected no arguments, --glide, --check-gpu, --late-page, --late-console, --late-margin, --late-pass, --late-link, --late-hf, --late-deep, --late-train, --late-gpu, --message-fades, --message-hours, --message-margin, --fade-sweep, --long-fades, --pass-fades, --timing, --timing-auto or --timing-gpu");
         check_glide_energy();
         check_glide_reception();
         check_lane_ambiguity();

@@ -2,6 +2,7 @@
 
 #include "datapump/matrix/session.hpp"
 
+#include <cmath>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -92,6 +93,13 @@ struct LinkInputs {
     unsigned mfsk_message_words = 0;
     // Minimum usable group capacity, before pricing any optional expansion.
     unsigned mfsk_min_depth = 1;
+    // Include the Console's 30 MHz HF reference preset and the 160 m band.
+    static bool hf_frequency(double hz) {
+        return std::abs(hz) >= 1.8e6 && std::abs(hz) <= 30.e6;
+    }
+    bool hf_console() const {
+        return hf_frequency(carrier_hz.value_or(shift_hz)) && !rf_reference_hz;
+    }
 
     // Resolve the same nominal channel for manual and planned waveforms.
     void apply_channel(Profile&) const;

@@ -2374,7 +2374,11 @@ void check_low_band_auto() {
                                          {3.5, 6.25, 61.44}, {3.3, 6.25, 71.68},
                                          {1., 6.25, 563.2}}) {
         link.transmit_dbm = 10. * std::log10(mw);
-        const auto plan = plan_link(link, utc);
+        // Keep testing the compact coherent receiver independently. The
+        // 1 mW blind page needs a longer power-integrated exposure.
+        auto compact = link;
+        compact.allow_dense_mfsk = true;
+        const auto plan = plan_link(compact, utc);
         require(plan.fits && plan.margin_db >= link.reserve_db && plan.word_seconds <= limit &&
                 plan.profile.coded_mfsk && plan.profile.fsk_rate_hz() == rate && plan.carrier_error_hz > 2. &&
                 plan.search.mfsk_coherent_symbol && plan_search_for_profile(link, plan.profile).mfsk_coherent_symbol &&
@@ -2384,10 +2388,18 @@ void check_low_band_auto() {
         longer.mfsk_looks = 20;
         require(!plan_search_for_profile(link, longer).mfsk_coherent_symbol,
                 "Coherent MFSK exceeded half a cycle of carrier error");
+        const auto page = plan_link(link, utc);
+        require(page.fits && page.profile.mfsk_interleave_depth() >= 5 &&
+                page.margin_db >= link.reserve_db && page.estimated_receiver_work <= 1. &&
+                (mw == 1. ? page.word_seconds <= 1638.4 && !page.search.mfsk_coherent_symbol &&
+                            page.preferred_rate_note.find("compact airtime") != std::string::npos :
+                            page.word_seconds <= limit && page.profile.fsk_rate_hz() == rate &&
+                            page.search.mfsk_coherent_symbol),
+                "160 m Auto lost full interleaving, its reserve or the short coherent option");
         auto distant = link;
         distant.transmit_dbm += 19.;
         distant.path_loss_db += 19.;
-        require(plan_link(distant, utc).word_seconds == plan.word_seconds,
+        require(plan_link(distant, utc).word_seconds == page.word_seconds,
                 "Equivalent low-band power and loss changes altered the DATA schedule");
     }
 }
@@ -2399,7 +2411,8 @@ void check_preferred_rates() {
         .shift_oscillator = "ic-7100", .spread = "ft8-disturbed"};
     const auto weak = plan_link(hf, utc);
     require(weak.fits && weak.profile.coded_mfsk && weak.profile.fsk_rate_hz() == .390625 &&
-            weak.profile.copies == 105 && weak.word_seconds == 8601.6 && weak.margin_db >= hf.reserve_db &&
+            weak.profile.mfsk_layout_count() == 5 && weak.profile.copies == 108 &&
+            weak.word_seconds == 8847.36 && weak.margin_db >= hf.reserve_db &&
             weak.estimated_receiver_work < 1., "Auto missed the weak-HF schedule with priced keyed turns");
     auto locked = hf;
     locked.shift_oscillator = "gpsdo-xo";
@@ -2409,6 +2422,29 @@ void check_preferred_rates() {
             coherent.profile.mfsk_layout_count() == 5 && coherent.estimated_receiver_work <= 1. &&
             coherent.preferred_rate_note.empty(),
             "Auto lost preferred coherent symbols on the narrow HF link");
+    const LinkInputs disciplined{.transmit_dbm = 40., .path_loss_db = 218., .shift_hz = 14.e6,
+        .shift_oscillator = "gpsdo-xo", .spread = "hf-midlatitude-moderate"};
+    const auto lower = plan_link(disciplined, utc);
+    auto exact = disciplined;
+    exact.carrier_hz = 14.e6 + grid_center_hz;
+    const auto retained = plan_link(exact, utc);
+    require(lower.fits && lower.profile.mfsk_group(5, 0).depth == 5 && lower.search.mfsk_coherent_symbol &&
+            lower.profile.transmit_audio_center_hz() == 1400. && lower.margin_db >= disciplined.reserve_db &&
+            lower.estimated_receiver_work <= 1. && lower.word_seconds <= 8500. &&
+            retained.fits && retained.profile.nominal_carrier_hz() == *exact.carrier_hz &&
+            (retained.profile.mfsk_interleave_depth() >= 5 || !retained.preferred_rate_note.empty()),
+            "HF Auto lost the lower coherent center, or overrode a fixed RF channel");
+    // The six carrier windows cost more than three compact histories.
+    // Usable full protection takes precedence over relative cost targets.
+    for (const auto spread : {"none", "hf-best", "hf-moderate", "hf-worst"}) {
+        const LinkInputs wide{.transmit_dbm = 40., .path_loss_db = 198., .shift_hz = 14.e6,
+            .shift_oscillator = "cb-ssb", .spread = spread};
+        const auto full = plan_link(wide, utc);
+        require(full.fits && full.profile.mfsk_group(5, 0).depth == 5 && full.search.mfsk_windows() == 6 &&
+                full.margin_db >= wide.reserve_db && full.estimated_receiver_work <= 1. &&
+                full.preferred_rate_note.find("compact airtime") != std::string::npos,
+                "Full HF page lost coverage or concealed its cost on the broad CB-SSB search");
+    }
     auto marginal = hf;
     marginal.shift_hz = 1.9e6;
     marginal.path_loss_db = 129.8;
@@ -2903,6 +2939,34 @@ void check_console_interleave_case(std::string_view spread, double loss, Console
         "Auto missed a full Console page at the qualified airtime and reserve");
 }
 
+void check_hf_auto_bands() {
+    constexpr Profile utc{.address_mode = AddressMode::utc};
+    unsigned viable = 0, rejected = 0;
+    for (double dial : {3.573e6, 7.074e6, 10.136e6, 14.074e6, 18.100e6,
+                        21.074e6, 24.915e6, 28.074e6, 29.999e6})
+        for (auto spread : {"hf-best", "hf-midlatitude-moderate", "hf-moderate", "hf-worst"})
+            for (double loss = 140.; loss <= 225.; ++loss) {
+                const LinkInputs in{.transmit_dbm = 40., .path_loss_db = loss, .noise_dbm_hz = -174.,
+                    .reserve_db = 3., .shift_hz = dial, .baseband_oscillator = "crystal",
+                    .shift_oscillator = "ic-7100", .spread = spread};
+                const auto quote = plan_link(in, utc);
+                if (!quote.fits) {
+                    ++rejected;
+                    continue;
+                }
+                const auto& p = quote.profile;
+                ++viable;
+                if (p.mfsk_group(5, 0).depth != 5 || quote.margin_db < in.reserve_db ||
+                    !p.mfsk_clock_grid_fits(quote.search.clock_trial_ppm) ||
+                    p.utc_opening_period() > max_automatic_utc_opening_period) {
+                    std::cerr << "HF dial " << dial << " Hz " << spread << " loss=" << loss << '\n';
+                    throw std::runtime_error("A viable HF page lost interleaving, clock coverage, reserve or launch cadence");
+                }
+            }
+    std::cout << "HF full pages=" << viable << " rejected=" << rejected << std::endl;
+    require(viable >= 2950 && viable + rejected == 3096, "HF survey lost viable plans");
+}
+
 void check_console_interleave_sweep(bool full) {
     ConsoleSurvey count;
     if (full) {
@@ -2915,6 +2979,9 @@ void check_console_interleave_sweep(bool full) {
         std::cout << "Console HF interleave census " << count.pages << " pages, " << count.viable
                   << " viable, " << count.opportunities << " equal or lower cost, " << count.missed
                   << " missed" << std::endl;
+        require(count.viable == 292 && count.pages >= (sizeof(std::size_t) >= 8 ? 292u : 291u),
+                "HF Auto lost a viable full-page plan");
+        if constexpr (sizeof(std::size_t) >= 8) check_hf_auto_bands();
     } else {
         check_console_interleave_case("hf-moderate", 180., count, true);
         check_console_interleave_case("hf-midlatitude-moderate", 185., count, true);

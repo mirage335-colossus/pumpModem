@@ -176,6 +176,9 @@ struct UtcArrivalWindow {
 inline constexpr unsigned max_utc_candidates = 32;
 // A 40.96 s aperture step on each side plus the two 6 s clock guards.
 inline constexpr unsigned max_long_utc_candidates = 46;
+// A 163.84 s MFSK tone plus one 16.384 s step and the two 6 s guards
+// span at most 94 points of the 2.048 s calendar.
+inline constexpr unsigned max_mfsk_utc_candidates = 94;
 inline constexpr unsigned max_utc_opening_candidates = 8;
 inline constexpr unsigned max_utc_menu = max_utc_candidates + max_utc_opening_candidates;
 
@@ -277,7 +280,9 @@ struct Profile {
     FecChannel fec_channel{};
     Fhss fhss{};
     static constexpr unsigned mfsk_look_samples = 128;
-    static constexpr std::array mfsk_lengths{1u, 2u, 4u, 10u, 20u, 40u, 80u, 160u};
+    static constexpr std::array mfsk_lengths{1u, 2u, 4u, 10u, 20u, 40u, 80u, 100u, 120u, 160u,
+                                             320u, 640u, 1280u, 2560u, 5120u, 10240u};
+    static constexpr unsigned mfsk_regular_looks = 160;
     static constexpr std::array mfsk_dense_lengths{1u, 2u, 4u, 5u, 10u, 20u, 40u, 80u, 160u};
     // At 8 kHz each short look is padded to twice its length for the FFT.
     static constexpr double mfsk_bin_hz = 8000. / (2 * mfsk_look_samples);
@@ -300,6 +305,31 @@ struct Profile {
     constexpr unsigned mfsk_projection_step() const {
         return mfsk_looks == 1 ? mfsk_base_look_samples() / 4 :
                mfsk_looks <= 10 ? mfsk_base_look_samples() / 2 : mfsk_base_look_samples();
+    }
+    // Only the completed sliding sums are spaced farther apart. Every
+    // disjoint FFT look still enters the rolling sum. Keep 80 possible
+    // boundaries per long tone, including every acquisition grid point.
+    constexpr unsigned mfsk_history_step() const {
+        return mfsk_projection_step() * (mfsk_looks > mfsk_regular_looks ? mfsk_looks / 80 : 1u);
+    }
+    constexpr bool mfsk_spectral_history() const {
+        return coded_mfsk && (mfsk_looks > mfsk_regular_looks || (mfsk_page_search && mfsk_looks >= 80));
+    }
+    // The streamed source and the placement bank address samples, but
+    // accelerators only address the compact ring of accumulated spectra.
+    // Bound the full page and leave headroom for PCM and capture overlap.
+    constexpr std::uint64_t mfsk_word_limit() const {
+        if (mfsk_looks <= mfsk_regular_looks) return 1ULL << 27;
+        return sizeof(std::size_t) >= 8 ?
+            256ULL * symbols * mfsk_lengths.back() * mfsk_look_samples : 1ULL << 29;
+    }
+    constexpr std::uint64_t mfsk_span_limit() const {
+        // A validated full group must also fit the 48 kHz PCM cursor
+        // used by live audio (six frames per 8 kHz IQ sample).
+        if constexpr (sizeof(std::size_t) < 8)
+            return std::numeric_limits<std::size_t>::max() / (audio_rate / 8000);
+        if (mfsk_looks <= mfsk_regular_looks) return std::numeric_limits<std::uint32_t>::max();
+        return 5 * mfsk_word_limit();
     }
     // A shared, repeatable opening span. A nonzero value replaces
     // blind width discovery. It never comes from a received field.
@@ -446,22 +476,28 @@ struct Profile {
         return final.depth == 1 || mfsk_terminal_width(final.depth)
             ? quiet : receive_quiet_span(quiet);
     }
-    // Size the clock grid by slip across the actual aperture. The blind
-    // start search absorbs a constant timing offset. With endpoints and
-    // zero included the centered residual is at most 3/4 of a projection
-    // step up to the grid limit. Keep the original single-layout grid.
+    // The start search absorbs a constant timing offset. At the midpoint
+    // between clock trials the worst centered slip is half this interval.
+    // Long symbols still integrate every 16 ms look. Price clock slip
+    // against the whole symbol, independently of the FFT row spacing.
+    constexpr double mfsk_clock_interval() const {
+        if (mfsk_spectral_history())
+            return std::max(1.5 * mfsk_projection_step(), tone_samples() / 24.);
+        return 1.5 * mfsk_projection_step();
+    }
     constexpr unsigned mfsk_slopes_for(double ppm, unsigned depth) const {
         const auto radius = max_word_samples() * depth * ppm / ((1.e6 - ppm) * mfsk_projection_step());
         if (mfsk_interleave_depth() == 1) return radius <= .125 ? 1u : mfsk_single_clock_trials;
         if (radius <= .5) return 1;
         const unsigned limit = mfsk_message_words || mfsk_page_search ? mfsk_clock_trials : 11u;
+        const auto stride = mfsk_clock_interval() / mfsk_projection_step();
         for (unsigned n = 3; n < limit; n += 2)
-            if (radius <= 1.5 * (n - 1)) return n;
+            if (radius <= stride * (n - 1)) return n;
         return limit;
     }
     constexpr bool mfsk_clock_grid_fits(double ppm) const {
         return (!mfsk_message_words && !mfsk_page_search) || mfsk_history_span() * ppm <=
-            1.5 * (mfsk_clock_trials - 1) * (1.e6 - ppm) * mfsk_projection_step();
+            (mfsk_clock_trials - 1) * (1.e6 - ppm) * mfsk_clock_interval();
     }
     constexpr unsigned mfsk_slopes(double ppm, bool group = true) const {
         return mfsk_slopes_for(ppm, group ? mfsk_interleave_depth() : 1);
@@ -860,6 +896,17 @@ struct Profile {
     // interval for sizing. Use the profile overloads below for UTC dates.
     constexpr std::chrono::nanoseconds utc_opening_period() const { return utc_calendar().period; }
     constexpr std::chrono::nanoseconds utc_key_slot() const { return utc_calendar().slot; }
+    constexpr unsigned utc_candidate_limit() const {
+        // Compare every start within one tone before committing. Charge
+        // the wider address menu only for holds that actually need it.
+        if (coded_mfsk && mfsk_looks > mfsk_regular_looks) {
+            const auto span = std::chrono::nanoseconds(iq_sample_period_ns() *
+                (tone_samples() + acquisition_step_samples())) + 2 * utc_search_radius;
+            return std::max(max_utc_candidates, 1u + unsigned(span / utc_key_slot()));
+        }
+        return long_checkpoint_factor() == max_long_checkpoint_factor ?
+            max_long_utc_candidates : max_utc_candidates;
+    }
     constexpr std::uint64_t address_step() const {
         if (address_mode != AddressMode::utc || !utc_uniform_calendar()) return 1;
         if (packed()) return dwell_layout().stride;
@@ -937,7 +984,7 @@ struct MfskCode {
         std::array<std::uint8_t, 64> position{};
         std::uint8_t symbol{};
         std::uint16_t fhss_channel{};
-        std::uint32_t offset{};
+        std::size_t offset{};
     };
     std::array<std::array<std::uint8_t, words>, symbols> labels{};
     std::vector<Placement> tones;

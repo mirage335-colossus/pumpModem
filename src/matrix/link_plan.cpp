@@ -1619,6 +1619,24 @@ LinkPlan interleave_rolling_plan(LinkPlan baseline, const LinkInputs& inputs) {
 // finite FFT window and account for correlated half-bin powers.
 double mfsk_narrow_response(const Profile& p, unsigned n, double radius, double doppler,
                             double phase, bool broad) {
+    // The same long coherent aperture is priced for multiple interleave
+    // widths, copy counts and link losses. Reuse the exact finite sum
+    // without rounding a radius or substituting a nearby spread model.
+    struct Aperture {
+        unsigned samples;
+        double rate, radius, doppler, phase;
+        std::size_t positions;
+        bool broad;
+        bool operator==(const Aperture&) const = default;
+    };
+    struct Entry { Aperture aperture; double response; };
+    static thread_local std::array<Entry, 32> recent{};
+    static thread_local std::size_t next = 0;
+    const Aperture key{n, p.iq_rate_hz(), radius, doppler, phase, p.position_count(), broad};
+    const bool expensive = n >= 4096;
+    if (expensive)
+        for (const auto& entry : recent)
+            if (entry.aperture == key) return entry.response;
     constexpr auto pi = std::numbers::pi;
     const auto width = broad ? 3. : 1.;
     double response = width / n;
@@ -1627,14 +1645,16 @@ double mfsk_narrow_response(const Profile& p, unsigned n, double radius, double 
         const double x = pi * doppler * t;
         const auto covariance = std::exp(-.5 * (x * x + phase * phase * t));
         const auto bins = broad ? 1. + 2. * std::cos(pi * lag / n) : 1.;
-        response += 2. * (n - lag) / (n * n) * covariance * bins *
+        response += 2. * (n - lag) / (double(n) * n) * covariance * bins *
             std::cos(2. * pi * radius * t);
     }
     const auto overlap = 1. / (n * std::sin(pi / (2. * n)));
     const auto deviation = broad ? std::sqrt(width + 4. * overlap * overlap) : 1.;
     // Subtract an upper bound on the signal in the mean over positions.
     // The outer projections are shared with the adjoining tone at 62.5 Hz.
-    return (response - width / p.position_count()) / deviation;
+    const auto contrast = (response - width / p.position_count()) / deviation;
+    if (expensive) recent[next++ % recent.size()] = {key, contrast};
+    return contrast;
 }
 
 double mfsk_required(double cutoff, double looks) {
@@ -1821,7 +1841,9 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
             throw std::invalid_argument("Matrix short MFSK exceeds the clock or carrier coverage.");
         Search search;
         if (inputs.interruption.minimum_word_seconds > 0.) search.reserve_satellite_calendars();
-        search.keep_tone_scope = true;
+        // Preserve the spectral detector without buffering a multi-day IQ
+        // recording solely for the optional per-tone phase display.
+        search.keep_tone_scope = !profile.mfsk_spectral_history();
         search.clock_trial_ppm = upward_float_bound(baseband.clock_error_ppm);
         search.carrier_radius_hz = upward_float_bound(carrier_error);
         search.spread = carrier_error + channel.doppler_hz > profile.mfsk_frequency_bin_hz() / 2.;
@@ -1979,7 +2001,7 @@ double apply_dwell(LinkPlan& plan, const LinkInputs& inputs) {
 }
 
 constexpr double preferred_cost_ratio = 3.9810717055349722; // 6 dB target
-constexpr double extended_cost_ratio = 7.943282347242816; // 9 dB, only to escape longer holds
+constexpr double extended_cost_ratio = 7.943282347242816; // 9 dB for faster tones
 
 constexpr bool within_preferred_cost(double duration, double energy, double reference_time, double reference_energy) {
     return duration <= preferred_cost_ratio * reference_time && energy <= preferred_cost_ratio * reference_energy;
@@ -2139,14 +2161,16 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
     const auto work_limit = p.mfsk_page_search || inputs.interruption.minimum_word_seconds > 0. ?
         short_compact_word_work_limit : baseline.fits ? std::max(short_compact_word_work_limit,
         comparable_receive_work * baseline.estimated_receiver_work) : short_compact_word_work_limit;
-    // A blind page holds five words of spectra at once. Permit one
-    // additional reference workspace for its extended history only.
-    // Never derive the public width from either peer's available RAM.
-    const auto memory_limit = baseline.fits ? (p.mfsk_page_search ? 3u : 2u) * reference_workspace(baseline) :
-        std::numeric_limits<std::uint64_t>::max();
     const bool preferred = baseline.fits && baseline.profile.fsk_rate_hz() >= 6.25;
     const bool console_page = p.address_mode == AddressMode::utc && !inputs.fhss.enabled() &&
         !inputs.allow_dense_mfsk && !inputs.mfsk_message_words;
+    const bool hf_page = console_page && p.mfsk_page_search && inputs.mfsk_min_depth == 5 && inputs.hf_console();
+    // A compact calendar is not an equivalent service for a full HF page.
+    // Keep the complete work budget and price the actual workspace at
+    // admission. Local RAM must never change the public calendar.
+    const auto memory_limit = baseline.fits && !hf_page ?
+        (p.mfsk_page_search ? 3u : 2u) * reference_workspace(baseline) :
+        std::numeric_limits<std::uint64_t>::max();
     std::vector<LinkPlan> candidates;
     baseline.preferred_rate_note = "Short MFSK cannot meet the requested reserve within the supported symbol count.";
     const auto original = p;
@@ -2166,6 +2190,15 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
         const auto lengths = waveform == Waveform::mid_15_31 ?
             std::span<const unsigned>(Profile::mfsk_dense_lengths) : std::span<const unsigned>(Profile::mfsk_lengths);
         for (const auto length : lengths) {
+            // Bridge the last coherent holds when 80 looks exceed the
+            // blind search budget but 160 exceed the carrier tolerance.
+            if ((length == 100 || length == 120) && !p.mfsk_page_search) continue;
+            // Preserve the qualified shorter visits when they can carry
+            // the full span. Longer holds are an escape for otherwise
+            // unsearchable pages, never a reason to shorten the group.
+            if (length > Profile::mfsk_regular_looks &&
+                ((!p.mfsk_page_search && !p.mfsk_message_words) ||
+                 ((length == 320 || length == 2560) && candidates.size() > preceding))) break;
             // Keep the preferred rates whenever one is viable. For an
             // extended page compare all holds. Lower slope and timing
             // costs can shorten the whole word despite a slower cadence.
@@ -2281,6 +2314,10 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         p.mfsk_blind_limit = p.mfsk_page_search ? inputs.mfsk_min_depth :
                             std::max(inputs.mfsk_min_depth, compact);
                     }
+                    if (p.tone_count() > p.mfsk_word_limit() / p.tone_samples() ||
+                        ((p.mfsk_page_search || p.mfsk_message_words) && p.tone_count() >
+                            p.mfsk_span_limit() / p.tone_samples() / (p.mfsk_message_words ? p.mfsk_message_words : 5)))
+                        break;
                     if (minimum > 0. && p.mean_word_seconds() < minimum) continue;
                     if (console_page && p.utc_opening_period() > max_automatic_utc_opening_period) continue;
                     if (p.mfsk_interleave_depth() < inputs.mfsk_min_depth) continue;
@@ -2339,7 +2376,10 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         const auto residual = slopes == 1 ? ppm : ppm / (slopes - 1.);
                         slip = std::max(slip, .5 * p.max_word_samples() * depth * residual / (1.e6 - ppm));
                     }
-                    const auto lost = slip + .5 * (p.acquisition_step_samples() + p.mfsk_projection_step()) +
+                    // A virtual opening can round twice, once for the
+                    // missing interval and once for each tone placement.
+                    const auto lost = slip + .5 * p.acquisition_step_samples() +
+                        (p.mfsk_spectral_history() ? 1. : .5) * p.mfsk_history_step() +
                         p.iq_rate_hz() * plan.delay_ms / 1000.;
                     const auto support = 1. - lost / p.tone_samples() -
                         (p.packed() ? p.ramp_samples() / p.data_energy_samples() : 0.);
@@ -2393,19 +2433,20 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                     if (baseline.fits) {
                         const auto cost = std::max(plan.word_seconds / baseline.word_seconds,
                             plan.tx_joules_per_bit / baseline.tx_joules_per_bit);
-                        if (cost > extended_cost_ratio || (cost > preferred_cost_ratio &&
-                            p.fsk_rate_hz() < 2. * baseline.profile.fsk_rate_hz())) {
+                        if (!hf_page && (cost > extended_cost_ratio || (cost > preferred_cost_ratio &&
+                            p.fsk_rate_hz() < 2. * baseline.profile.fsk_rate_hz()))) {
                             baseline.preferred_rate_note = "Short MFSK would exceed the DATA time or energy budget.";
                             break;
                         }
                         // A rate preference must not veto an equally fast
-                        // striped page. Allow at most the price of a second
-                        // copy for five-way protection, with all receiver
-                        // limits and the original reserve still enforced.
-                        if (preferred && cost >= 1. && (!console_page || cost > 2. ||
+                        // striped page. Full HF pages take precedence even
+                        // when shorter unprotected schedules are available.
+                        if (!hf_page && preferred && cost >= 1. && (!console_page || cost > 2. ||
                             (cost > 1. && p.mfsk_interleave_depth() < 5))) break;
                         if (cost > preferred_cost_ratio)
-                            plan.preferred_rate_note = "Shorter tones exceed the 6 dB goal but fit the 9 dB time and energy allowance.";
+                            plan.preferred_rate_note = cost > extended_cost_ratio ?
+                                "Five-word HF interleaving exceeds the usual 9 dB time and energy allowance." :
+                                "Shorter tones exceed the 6 dB goal but fit the 9 dB time and energy allowance.";
                     } else {
                         plan.preferred_rate_note = "No viable reference waveform for a DATA time and energy comparison.";
                     }
@@ -2435,9 +2476,12 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
     if (p.mfsk_page_search) {
         // Retain shorter tone visits for fade diversity whenever close
         // to the fastest whole page. Every candidate covers all requested widths.
-        const double shortest = std::ranges::min_element(candidates, {}, &LinkPlan::word_seconds)->word_seconds;
-        return *std::ranges::min_element(candidates, {}, [shortest](const LinkPlan& plan) {
-            return std::tuple{plan.word_seconds > shortest * 1.10, -plan.profile.fsk_rate_hz(),
+        const auto& fastest = *std::ranges::min_element(candidates, {}, &LinkPlan::word_seconds);
+        return *std::ranges::min_element(candidates, {}, [&fastest](const LinkPlan& plan) {
+            // If faster visits more than double the receiver work, allow
+            // only half the usual airtime premium for that extra diversity.
+            const double allowance = plan.estimated_receiver_work > 2. * fastest.estimated_receiver_work ? 1.05 : 1.10;
+            return std::tuple{plan.word_seconds > fastest.word_seconds * allowance, -plan.profile.fsk_rate_hz(),
                               plan.word_seconds, plan.estimated_receiver_work};
         });
     }
@@ -2553,13 +2597,42 @@ LinkPlan prefer_cell_rate(LinkPlan baseline, const LinkInputs& inputs, Profile c
             // falling back to an unstriped word. Never truncate slopes.
             configured.mfsk_page_search = true;
             auto page = inputs;
+            const auto hf = inputs.hf_console();
             for (unsigned width = 5; width > compact.profile.mfsk_interleave_depth(); --width) {
                 page.mfsk_min_depth = width;
                 auto reference = baseline;
+                const bool full_hf = hf && width == 5;
                 try {
-                    if (auto full = prefer_mfsk(reference, page, configured);
-                        full && (!compact.fits || (full->word_seconds <= 2. * compact.word_seconds &&
-                            full->tx_joules_per_bit <= 2. * compact.tx_joules_per_bit))) {
+                    const auto eligible = [&](const std::optional<LinkPlan>& full) {
+                        return full && (full_hf || !compact.fits || (full->word_seconds <= 2. * compact.word_seconds &&
+                            full->tx_joules_per_bit <= 2. * compact.tx_joules_per_bit));
+                    };
+                    auto full = prefer_mfsk(reference, page, configured);
+                    if (full_hf && (!full || !full->search.mfsk_coherent_symbol) &&
+                        !inputs.carrier_hz && !configured.nominal_shift_hz &&
+                        !configured.audio_carrier_hz && compact.search.carrier_radius_hz < 1.) {
+                        // A disciplined RF reference can leave the free-running
+                        // audio clock as the main limit on coherent accumulation.
+                        // At 1,400 Hz the lowest DATA tone is still 400 Hz.
+                        // Requote every bound before accepting this Auto center.
+                        auto lower = configured;
+                        lower.nominal_shift_hz = 1400 - grid_center_hz;
+                        reference = baseline;
+                        try {
+                            auto alternate = prefer_mfsk(reference, page, lower);
+                            if (alternate && (!full || (alternate->search.mfsk_coherent_symbol &&
+                                alternate->word_seconds < full->word_seconds)))
+                                full = std::move(alternate);
+                        } catch (const std::invalid_argument&) {
+                            // A tuning constraint on the alternative must
+                            // not discard a viable page at the normal center.
+                        }
+                    }
+                    if (eligible(full)) {
+                        if (full_hf && compact.fits && full->word_seconds > 2. * compact.word_seconds)
+                            full->preferred_rate_note = "Five-word HF interleaving uses " +
+                                std::to_string(unsigned(std::floor(full->word_seconds / compact.word_seconds))) +
+                                "× or more of the compact airtime.";
                         compact = std::move(*full);
                         break;
                     }

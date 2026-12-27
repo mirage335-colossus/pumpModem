@@ -120,9 +120,7 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
     const auto samples = std::uint64_t{profile.max_word_samples()};
     const auto bins = std::uint64_t{2 * cell_samples};
     const auto rolling = profile.long_tone_energy();
-    const auto deepest = profile.long_checkpoint_factor() == max_long_checkpoint_factor;
-    const auto addresses = profile.utc_exact_calendar() ?
-        (deepest ? max_long_utc_candidates : max_utc_candidates) : max_utc_menu;
+    const auto addresses = profile.utc_exact_calendar() ? profile.utc_candidate_limit() : max_utc_menu;
     if (profile.coded_mfsk) {
         // Rebase one bank while retaining every other acquisition layout.
         const auto code = add(sizeof(detail::MfskCode), multiply(tones, sizeof(detail::MfskCode::Placement)));

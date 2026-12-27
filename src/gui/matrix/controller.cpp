@@ -2171,6 +2171,16 @@ struct Controller::Impl {
                 display<<"Declared oscillator allowance ±"<<plan.carrier_error_hz<<" Hz\n";
             if(plan.word_seconds>0) {
                 display<<waveform_description(plan.profile)<<'\n';
+                if(plan.fits && !satellite_attempt) {
+                    const auto depth=plan.profile.mfsk_interleave_depth();
+                    if(inputs.hf_console() && depth<5)
+                        display<<"HF · 50-bit pages span multiple groups · "
+                               <<(plan.profile.fhss.enabled()||plan.profile.hopping?"hopping enabled":
+                                  plan.profile.mfsk_message_words?"manual span":
+                                  settings.waveform.value_or("auto")!="auto"?"manual waveform":"limited interleaving")<<'\n';
+                    if(plan.profile.mfsk_spectral_history())
+                        display<<"Long HF hold · spectral detector · raw IQ and phase display off\n";
+                }
                 if(plan.profile.wide_offset_pool()||plan.search.wide_offset_guard_hz>0) {
                     const bool wide_capture=plan.profile.wide_if_capture||plan.profile.wide_eme_capture;
                     const auto tx_center=plan.profile.transmit_audio_center_hz();
@@ -2194,7 +2204,7 @@ struct Controller::Impl {
                         display<<"Verify the radio passes the full receive band. The sound-card format only describes the audio device.\n";
                     }
                 }
-                if(plan.profile.sub9()||inputs.carrier_hz) {
+                if(plan.profile.sub9()||inputs.carrier_hz||plan.profile.nominal_shift_hz<0) {
                     const auto audio=plan.profile.transmit_audio_center_hz();
                     display<<"Carrier "<<launch_command::format_number(audio+inputs.shift_hz)<<" Hz · "
                         <<launch_command::format_number(audio)<<" Hz audio\n";
@@ -2495,6 +2505,10 @@ struct Controller::Impl {
         } else {
             console<<"FSK "<<waveform_description(link.profile);
         }
+        if(datapump::matrix::LinkInputs::hf_frequency(
+               link.profile.absolute_carrier_hz.value_or(link.profile.rf_shift_hz)) &&
+           link.profile.mfsk_interleave_depth()<5)
+            console<<separator<<"Reduced HF interleaving ("<<link.profile.mfsk_interleave_depth()<<"/5 words)";
         const bool suspended=satellite_no_hops()&&accepted_link_settings.fhss.has_value();
         if(suspended)console<<separator<<"FHSS off for satellite";
         else if(link.profile.fhss.enabled())console<<separator<<link.profile.fhss.shifts_hz.size()<<" RF channels";

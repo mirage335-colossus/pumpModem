@@ -224,7 +224,7 @@ void late_page_plans() {
         unsigned slopes = 0;
         for (unsigned d = 1; d <= 5; ++d) slopes += page.mfsk_slopes_for(ppm, d);
         check(page.mfsk_search_count(ppm) == slopes, "Missing a blind width or clock trial");
-        if (loss == 209) {
+        if (loss == 210) {
             const auto allowance = Profile::mfsk_single_clock_trials;
             check(page.mfsk_slopes(ppm, false) > allowance && plan.search.energy_cutoff_for(page, true) >=
                   detail::carrier_trajectory_cutoff(compact_acquisition_energy_cutoff, (slopes - 1) / allowance),
@@ -232,19 +232,69 @@ void late_page_plans() {
         }
         p = page; // Replanning a live profile must reset the extended search.
     }
-    // The longest pages exceed the full clock grid. Retain every
-    // affordable width and state the reduction explicitly.
-    for (auto [spread, loss, depth] : {std::tuple{"hf-moderate", 210., 4u},
-                                       std::tuple{"hf-best", 211., 3u},
-                                       std::tuple{"hf-best", 212., 2u}}) {
+    // Formerly the last ten viable survey cases lost five-word coverage
+    // when the long clock aperture exceeded the 129-slope grid. Full span
+    // search must retain the whole declared oscillator interval at 100 ppm.
+    for (auto [spread, loss] : {std::tuple{"hf-moderate", 210.},
+                                std::tuple{"hf-moderate", 211.},
+                                std::tuple{"hf-moderate", 212.},
+                                std::tuple{"hf-worst", 210.},
+                                std::tuple{"hf-worst", 211.},
+                                std::tuple{"hf-worst", 212.},
+                                std::tuple{"hf-best", 211.},
+                                std::tuple{"hf-best", 212.},
+                                std::tuple{"hf-midlatitude-moderate", 211.},
+                                std::tuple{"hf-midlatitude-moderate", 212.}}) {
         in.spread = spread;
         in.path_loss_db = loss;
-        const auto limited = plan_link(in, p);
-        check(limited.fits && limited.profile.mfsk_page_search && limited.margin_db >= in.reserve_db &&
-              limited.estimated_receiver_work <= 1. && limited.profile.mfsk_layout_count() == depth &&
-              limited.profile.mfsk_clock_grid_fits(limited.search.clock_trial_ppm) &&
-              limited.preferred_rate_note.find("50-bit interleaving unavailable") != std::string::npos,
-              "Auto lost a partial blind page or truncated the clock search");
+        const auto full = plan_link(in, p);
+        const auto& page = full.profile;
+        if constexpr (sizeof(std::size_t) < 8) {
+            // The 111-copy 320-look page at this endpoint exceeds
+            // 2^32 audio frames. Never truncate it or hide a fallback.
+            if (loss == 212. && in.spread == "hf-worst" && page.mfsk_interleave_depth() < 5) {
+                check(full.fits && page.mfsk_interleave_depth() == 4 &&
+                      page.audio_samples_fit(page.mfsk_history_span()) && !full.preferred_rate_note.empty(),
+                      "32-bit playback limit silently lost HF protection");
+                continue;
+            }
+        }
+        check(full.fits && page.coded_mfsk && page.mfsk_page_search && !page.mfsk_message_words &&
+              page.mfsk_interleave_depth() == 5 && page.mfsk_layout_count() == 5 &&
+              full.margin_db >= in.reserve_db && full.estimated_receiver_work <= 1. &&
+              page.max_word_samples() <= page.mfsk_span_limit() / 5 &&
+              page.mfsk_clock_grid_fits(100.) && page.mfsk_slopes_for(100., 5) > 1,
+              "Auto failed to keep all five blind HF lanes inside the declared 100 ppm clock range");
+        check_page_exposure(page);
+        unsigned trials = 0;
+        for (unsigned d = 1; d <= 5; ++d) {
+            trials += page.mfsk_slopes_for(100., d);
+            check(page.mfsk_tail_width(d), "Full HF page omitted a partial interleave width");
+        }
+        check(page.mfsk_search_count(100.) == trials,
+              "Full HF page dropped a width or declared clock hypothesis");
+        const auto slopes = page.mfsk_slopes_for(100., 5);
+        const auto residual = slopes > 1 ? 100. / (slopes - 1.) : 100.;
+        const auto half_span_slip = .5 * page.max_word_samples() * 5 * residual /
+                                    (1.e6 - 100.);
+        check(half_span_slip <= .025 * page.tone_samples(),
+              "Full HF page clock spacing leaves excessive per-tone residual slip");
+
+        // One through five words share one bounded group. Longer trains keep
+        // every balanced group between two and five words, including tails.
+        for (std::size_t count = 1; count <= 12; ++count) {
+            std::size_t first = 0;
+            while (first < count) {
+                const auto group = page.mfsk_group(count, first);
+                check(group.first == first && group.depth >= (count <= 5 ? count : 2) &&
+                      group.depth <= 5 && first + group.depth <= count,
+                      "Full HF interleaving produced an uncovered or underfilled balanced group");
+                for (std::size_t word = first; word < first + group.depth; ++word)
+                    check(page.mfsk_group(count, word) == group,
+                          "Full HF interleaving split words within a balanced group");
+                first += group.depth;
+            }
+        }
     }
     in.spread = "hf-best";
     in.path_loss_db = 210.;
@@ -262,7 +312,7 @@ void late_page_plans() {
     Profile wide{.copies = 256, .address_mode = AddressMode::utc, .waveform = Waveform::mid_15_62,
                  .coded_mfsk = true, .mfsk_looks = 160, .mfsk_page_search = true};
     Search s{.spread_bins = Profile::mfsk_max_side_bins};
-    check(!wide.mfsk_clock_grid_fits(100.) && s.mfsk_windows() == 6 &&
+    check(wide.mfsk_clock_grid_fits(100.) && !wide.mfsk_clock_grid_fits(200.) && s.mfsk_windows() == 6 &&
           detail::MfskBank::workspace(wide, s) > (std::uint64_t{1} << 32),
           "A deep page truncated its clock search or overflowed its spectral ring quote");
 }

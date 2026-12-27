@@ -4806,7 +4806,8 @@ void matrix_console_applies_only_supported_plans() {
           })&&
           app.field(F::matrix_link_plan).text.find("RF oscillator · ")!=std::string::npos&&
           app.field(F::matrix_link_plan).text.find("±30.0000 Hz at the RF shift")!=std::string::npos&&
-          app.field(F::matrix_link_plan).text.find("±0.2834 Hz at the audio-band edge")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("±0.2487 Hz at the audio-band edge")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("spectral detector")!=std::string::npos&&
           ic7100_command.find("--oscillator-environment auto")!=std::string::npos&&
           ic7100_command.find("--carrier-slew-hz-per-second")==std::string::npos,
           "Matrix did not keep the crystal and radio allowances separate in the 175 dB Auto plan");
@@ -5104,9 +5105,9 @@ void matrix_console_applies_only_supported_plans() {
             " --rf-oscillator baseband-clock --spread-preset "+spread+" --waveform auto --shift 3e7 --oscillator-environment verified-lock");
         app.activate(load);
         settle();
-        // At 170 dB the 8 kHz case now fits coded MFSK. Four dB deeper
-        // still exercises the rolling receiver with the same channel.
-        const bool coded=loss==170;
+        // Both 8 kHz cases fit a full page. The 3.2 kHz cases exercise
+        // the rolling diffuse receiver with a disciplined reference.
+        const bool coded=iq_rate==8000;
         const auto projection=coded?"CPU MFSK short-look power":"CPU rolling diffuse projection";
         check(plan.fits&&plan.profile.coded_mfsk==coded&&plan.search.long_diffuse_projection!=coded&&
               app.field(F::matrix_link_status).text=="Accepted"&&
@@ -5114,7 +5115,8 @@ void matrix_console_applies_only_supported_plans() {
               app.field(F::matrix_hold).selected==std::to_string(plan.profile.cells_per_tone)&&
               app.field(F::matrix_copies).selected==std::to_string(plan.profile.copies)&&
               app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(plan.profile))&&
-              app.field(F::matrix_link_plan).text.find(coded?"640 ms each":"3.0 mHz declared carrier envelope")!=std::string::npos&&
+              app.field(F::matrix_link_plan).text.find(coded?(loss==170?"640 ms each":"5120 ms each"):
+                  "3.0 mHz declared carrier envelope")!=std::string::npos&&
               app.field(F::matrix_link_plan).text.find("Verified GPSDO lock requires ±0.1 ppb pairwise offset")!=std::string::npos&&
               app.field(F::matrix_link_command).text.find("--oscillator-environment verified-lock")!=std::string::npos,
               "Matrix did not apply the loaded GPSDO long link plan");
@@ -5253,9 +5255,17 @@ void matrix_console_applies_only_supported_plans() {
             "--rf-oscillator baseband-clock --shift 3e+07 --spread-preset none --waveform auto --oscillator-environment verified-lock");
         app.activate(load);
         settle();
-        check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_copies).selected=="32"&&
-              app.field(F::matrix_hold).selected=="12800",
-            "Matrix did not apply the shorter visits at the GPSDO flat-channel boundary");
+        check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_copies).selected=="35"&&
+              app.field(F::matrix_hold).display_text=="81.92 s MFSK tone (Auto)"&&
+              app.field(F::matrix_link_plan).text.find("5-word interleaving")!=std::string::npos,
+            "Matrix did not apply the full coherent HF page at the GPSDO flat-channel boundary");
+        // Enter the fixed 6.25 Hz waveform at a loss its short hold
+        // can meet. Then split a long hold and restore the deep loss.
+        app.edit(command,"--path-loss-db 100 --waveform 6.25");
+        app.activate(load);
+        settle();
+        app.select(F::matrix_copies,"1");
+        app.select(F::matrix_hold,"409600");
         app.select(F::matrix_copies,"4");
         check(app.field(F::matrix_copies).selected=="4"&&app.field(F::matrix_hold).selected=="102400",
             "Matrix lost the manual four-visit schedule when leaving Auto");
@@ -5264,7 +5274,9 @@ void matrix_console_applies_only_supported_plans() {
         app.edit(F::matrix_link_loss,"195.5");
         settle();
         check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_hold).selected==visit&&
-              app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(deep_profile)),
+              app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(deep_profile))&&
+              app.field(F::matrix_console_status).text.find("Reduced HF interleaving (1/5 words)")!=std::string::npos&&
+              app.field(F::matrix_link_plan).text.find("manual waveform")!=std::string::npos,
               "Matrix Console did not keep the explicit deep hold while applying its declared loss");
     }
     app.close();
@@ -5828,7 +5840,7 @@ void matrix_console_applies_link_presets() {
         "strong VHF command");
     check_auto_command("--modem matrix --tx-power 2mW --path-loss-db 130 --noise-dbm-hz -137 --extra-margin-db 10 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed --waveform auto "
-        "--shift 1.4e+07 --carrier auto --oscillator-environment auto",.390625,105,2.56,
+        "--shift 1.4e+07 --carrier auto --oscillator-environment auto",.390625,108,2.56,
         "weak HF command");
 
     const auto rolling=matrix::plan_link({.transmit_dbm=10.*std::log10(13.),.path_loss_db=120.,
@@ -5864,11 +5876,20 @@ void matrix_console_applies_link_presets() {
     app.edit(command,"--shift 1.9e6 --fhss off");
     app.activate(load);
     settle();
-    for(const auto field:{F::matrix_copies,F::matrix_hold}) {
-        const auto& state=app.field(field);
-        check(std::ranges::any_of(state.options,[&](const auto& option) {
+    if constexpr(sizeof(std::size_t)>=8) {
+        const auto& state=app.field(F::matrix_copies);
+        check(state.selected=="179"&&std::ranges::any_of(state.options,[&](const auto& option) {
                   return option.id==state.selected&&!option.enabled&&option.label==state.display_text;
-              }),"Matrix lost the 160 m Auto-only visit geometry outside the manual menus");
+              })&&app.field(F::matrix_hold).display_text=="163.84 s MFSK tone (Auto)"&&
+              app.field(F::matrix_link_plan).text.find("5-word interleaving")!=std::string::npos,
+              "Matrix lost the 160 m full-page hold or its Auto-only copy count");
+    } else {
+        for(const auto field:{F::matrix_copies,F::matrix_hold}) {
+            const auto& state=app.field(field);
+            check(std::ranges::any_of(state.options,[&](const auto& option) {
+                      return option.id==state.selected&&!option.enabled&&option.label==state.display_text;
+                  }),"Matrix lost the 32-bit rolling visit geometry outside the manual menus");
+        }
     }
 
     app.toggle(F::developer_mode,false);
@@ -5958,6 +5979,8 @@ void matrix_console_applies_link_presets() {
     settle();
     check(app.field(F::matrix_fhss_status).text.find("20 s dwell")!=std::string::npos&&
           app.field(F::matrix_console_status).text.starts_with("FSK 3.125 Hz rate / 62.5 Hz spacing")&&
+          app.field(F::matrix_console_status).text.find("Reduced HF interleaving (1/5 words)")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("hopping enabled")!=std::string::npos&&
           app.field(F::matrix_copies).display_text=="113 (Auto)",
           "HF Fake FCC changed the MFSK symbol cadence or the resolved copy count");
     check_observer("wideband radiometer","1.708e+05 s from DATA start",170784.6024/1166.45);
@@ -6661,13 +6684,25 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
     const auto available=host.available_memory_bytes.value_or(0);
     if(host.hardware_threads<3||available<4096*mib)return;
 
-    const auto planned=plan_spread_test_suite(SpreadTestSuite::hf);
+    auto planned=plan_spread_test_suite(SpreadTestSuite::hf);
     check(planned.size()>=3,"HF suite memory fixture needs three planned cases");
-    // Use accepted weak-signal configurations with the original long holds.
+    // Pin the pressure fixture inside the five-word envelope. The suite
+    // separately checks the last viable tenth, where depth can be lower.
     // A quick strong-signal case could finish before we observe the cap lift.
     const auto cases=std::span(planned).first(3);
+    if constexpr(sizeof(std::size_t)>=8) {
+        for(auto& test:cases) {
+            test.path_loss_db=178.6;
+            const auto inputs=spread_test_suite_link_inputs(test.suite,test.spread_id,test.path_loss_db);
+            test.plan=matrix::plan_link(inputs,{.address_mode=matrix::AddressMode::utc});
+            test.observer=matrix::estimate_data_observer(test.plan,test.replay_cn0_db_hz());
+        }
+    }
     check(std::ranges::all_of(cases,[](const auto& test) {
-        return test.plan.fits&&test.plan.profile.long_tone_energy();
+        const auto& p=test.plan.profile;
+        return test.plan.fits&&test.plan.word_seconds>=3600.&&
+            (sizeof(std::size_t)>=8 ? p.mfsk_group(5,0).depth==5&&p.mfsk_spectral_history() :
+                                      p.long_tone_energy()||p.mfsk_spectral_history());
     }),"HF suite memory fixture did not select the long DATA profiles");
     const auto first_case_minimum=suite_case_memory(cases.front(),2,execution::worker_stack_bytes(),0,0);
     constexpr auto workspace_percent=matrix::default_workspace_percent;
@@ -6724,7 +6759,7 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
                     (row.receive_assignments[0]||row.receive_assignments[1]||
                      row.render_assignments[0]||row.render_assignments[1]);
             };
-            if(!unrelated_gpu&&!initial_case) {
+            if(!unrelated_gpu&&!restored_headroom) {
                 if(active==1&&status.wait_reason==SuiteWaitReason::ram) {
                     saw_ram_wait=true;
                     if(!pressure_started)pressure_started=std::chrono::steady_clock::now();
@@ -6733,9 +6768,12 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
                 }
                 started_extra_under_pressure|=active>1;
                 const auto running=std::ranges::find_if(rows,making_progress);
-                if(running!=rows.end())initial_case=static_cast<std::size_t>(running-rows.begin());
+                if(!initial_case&&running!=rows.end())initial_case=static_cast<std::size_t>(running-rows.begin());
             }
-            if(!unrelated_gpu&&pressure_started&&
+            // A large spectral bank can take longer than 500 ms to
+            // initialize. Keep the simulated pressure until it has
+            // actually started work, even on a loaded machine.
+            if(!unrelated_gpu&&initial_case&&pressure_started&&
                std::chrono::steady_clock::now()-*pressure_started>=500ms)restored_headroom=true;
             if((unrelated_gpu||(initial_case&&making_progress(rows[*initial_case])))&&
                std::ranges::count_if(rows,making_progress)>1) {
@@ -7775,6 +7813,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         auto gpsdo=cases[spread_count];
         auto precise=matrix_ui::spread_test_suite_link_inputs(Suite::hf_gpsdo,"none",194.);
         precise.oscillator_environment=matrix::OscillatorEnvironment::verified_lock;
+        // Exercise the established >2^32-sample rolling workspace here.
+        // The full-page Console plan uses a shorter coherent waveform.
+        precise.allow_dense_mfsk=true;
         gpsdo.plan=matrix::plan_link(precise,geometry);
         const auto cpu_memory=matrix_ui::suite_case_memory(gpsdo,2,0,0,0);
         const auto scoring_memory=matrix_ui::suite_case_memory(gpsdo,2,0,0,2);

@@ -337,9 +337,11 @@ inline std::optional<SuiteCase> plan_suite_case(SpreadTestSuite suite, std::stri
         if (stop.stop_requested()) return {};
         auto path_loss_db = fixed_loss.value_or(double(loss) / tenths_per_db);
         auto plan = quote(path_loss_db);
-        if (vhf_uhf && plan.fits && !plan.requires_automatic_tuning) {
-            // A rejected Auto quote can describe coarse tuning even when
-            // direct capture fits at a higher loss than it quotes.
+        if (!fixed_loss && plan.fits && !plan.requires_automatic_tuning) {
+            // A rejected quote can price the compact waveform or coarse
+            // tuning. An extended HF page or direct capture can still fit
+            // above the implied boundary. Check the next tenth, then
+            // bisect the remaining interval up to the last rejection.
             auto trial = loss + 1;
             while (rejected_loss - loss > 1) {
                 execution::checkpoint();
@@ -365,8 +367,8 @@ inline std::optional<SuiteCase> plan_suite_case(SpreadTestSuite suite, std::stri
             test.observer = matrix::estimate_data_observer(test.plan, test.replay_cn0_db_hz());
             return test;
         }
-        // A rejection considers all eligible profiles. Lowering loss
-        // adds that relief to their margins. Allow for roundoff at a tenth.
+        // Use the quoted shortfall to find a feasible lower bound.
+        // Recheck the interval above it before accepting the result.
         const auto shortfall = std::clamp(tenths_per_db * plan.margin_shortfall_db, 0., double(loss));
         constexpr double roundoff_tenths = 1.e-8;
         rejected_loss = loss;

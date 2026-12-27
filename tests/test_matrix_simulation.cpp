@@ -5305,6 +5305,22 @@ void interleaved_weak_link_boundary() {
 
     LinkInputs link{.path_loss_db = 193.9, .shift_hz = 30.e6,
         .baseband_oscillator = "gpsdo-xo", .shift_oscillator = "baseband-clock", .spread = "none"};
+    // Exercise the extended coherent aperture on both sides of the
+    // rolling reference's limit. At these holds the FFT window energy
+    // denominator exceeds the unsigned 32-bit range.
+    for (const auto loss : {193.9, 194., 194.08, 194.1, 195.5}) {
+        auto input = link;
+        input.path_loss_db = loss;
+        const auto full = plan_link(input, {.address_mode = AddressMode::utc});
+        require(full.fits && full.search.mfsk_coherent_symbol && full.profile.tone_samples() > 65535 &&
+                full.profile.mfsk_group(5, 0).depth == 5 && full.margin_db >= input.reserve_db &&
+                full.margin_db < input.reserve_db + .2 && full.estimated_receiver_work <= 1. &&
+                full.word_seconds < visits.mean_word_seconds(),
+                "Matrix lost a deep coherent page or mispriced the long aperture");
+    }
+    // Keep the original rolling-boundary test on the compact calendar
+    // bank, which does not perform the extended Console page search.
+    link.allow_dense_mfsk = true;
     const auto established = plan_link(link, {.address_mode = AddressMode::utc});
     link.path_loss_db = 194.;
     const auto boundary = plan_link(link, {.address_mode = AddressMode::utc});
@@ -5444,6 +5460,9 @@ void declared_spread_weak_link_planning() {
         .baseband_oscillator = "gpsdo-xo", .shift_oscillator = "baseband-clock",
         .oscillator_environment = OscillatorEnvironment::verified_lock};
     const Profile geometry{.address_mode = AddressMode::utc};
+    // Keep the rolling calendar and phase-model checks below, even
+    // where the extended Console search can now protect a full page.
+    link.allow_dense_mfsk = true;
     for (const auto label : {"sub9-best", "sub9-moderate", "sub9-worst", "hf-best",
                              "hf-midlatitude-moderate", "ft8-disturbed", "acoustic-worst"}) {
         link.spread = label;
@@ -5465,6 +5484,13 @@ void declared_spread_weak_link_planning() {
                 below_reserve.profile.waveform == waveform && below_reserve.margin_shortfall_db > 0.,
                 "Matrix omitted the compatible broad profile when estimating an infeasible 190 dB link");
         link.path_loss_db = 174.;
+        auto blind = link;
+        blind.allow_dense_mfsk = false;
+        const auto full = plan_link(blind, geometry);
+        require(full.fits && full.margin_db >= blind.reserve_db &&
+                (full.profile.mfsk_interleave_depth() >= 5 ||
+                 (full.search.long_diffuse_projection && !full.preferred_rate_note.empty())),
+                "Auto lost the protected diffuse HF link or hid its reduced depth");
         const auto plan = plan_link(link, geometry);
         require(plan.fits && plan.profile.iq_rate() == 8000 && plan.profile.waveform == waveform &&
                 plan.profile.long_tone_energy() && plan.search.long_diffuse_projection &&
@@ -7109,7 +7135,13 @@ void environmental_carrier_planning() {
     if constexpr (sizeof(std::size_t) > sizeof(std::uint32_t)) {
         auto deep = ic7100;
         deep.path_loss_db = 175.;
-        const auto plan = plan_link(deep, geometry);
+        const auto automatic = plan_link(deep, geometry);
+        require(automatic.fits && automatic.profile.mfsk_interleave_depth() >= 5 &&
+                automatic.margin_db >= deep.reserve_db && automatic.estimated_receiver_work <= 1.,
+                "Matrix Auto missed the deep five-word IC-7100 schedule");
+        // Auto now beats the rolling lattice on this link. Still exercise
+        // the original rolling geometry and every carrier-trajectory check.
+        const auto plan = plan_link(deep, geometry, Waveform::mid_15);
         const auto bank = detail::wide_offset_carrier_trajectories(plan.profile, plan.search);
         const auto zero_path = std::ranges::any_of(bank.paths, [](const auto& path) {
             return path.first_shift <= 0 && path.last_shift >= 0 &&

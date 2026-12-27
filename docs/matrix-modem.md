@@ -868,6 +868,10 @@ DATA word before the balanced interleaver. Its additional blind searches
 can change a rate boundary. With adaptive keyed transitions the 140 dB
 regression needs 71.68 s at 3.3 mW and 61.44 s at 3.5 mW with a 3 dB
 reserve. An earlier planner used 61.44 s and 56.32 s respectively.
+At 1 mW and 140 dB, the compact coherent control takes 517.12 s per
+word but cannot protect a whole page. Fixed HF Auto instead spends
+1,638.4 s per word on 40 copies with 1.28 s tones. This is about
+3.17 times the airtime. The plan flags the added cost.
 The earlier native UTC Auto sweep used 0.1 dB steps from −10 through
 +27 dBm at 140 dB loss and scaled the same budgets by the difference in
 net loss, noise and reserve. Allow one further word duration for each
@@ -2064,9 +2068,11 @@ toward physical quiet. See the [late-join checks](validation.md#matrix-late-acqu
 
 A longer agreed group increases acquisition latency, clock drift and the
 size of the spectral history. Planning charges that history, the actual
-slope grid and the declared search aperture. The implementation rejects
-a span that exceeds the 32-bit sample placement range or needs more than
-129 clock hypotheses. A permitted count alone does not guarantee a link or
+slope grid and the declared search aperture. Ordinary holds use the
+original 32-bit span limit. Extended HF holds use native-width sample
+positions and a compact spectral ring. Both reject spans beyond the
+supported placement range or requiring more than 129 clock hypotheses
+per width. A permitted count alone does not guarantee a link or
 enough local DSP workspace. At 100 ppm and a 4 ms projection hop, for
 example, 358 words of 20.48 s need 125 slopes. The receiver never reads
 a count from the signal or allocates history according to received content.
@@ -2097,27 +2103,42 @@ calendar retains its declared width policy.
 Fixed-frequency UTC Console Auto prices a whole 50-bit group even when
 an ordinary one-copy word already runs at 62.5 symbols/s. A coded plan
 at equal airtime and energy can replace that reference. Five-way or
-wider protection can cost up to twice a preferred ordinary word's time
-and energy. The 2.048 s Auto launch limit still applies. Within 10% of
+wider protection normally costs at most twice a preferred ordinary
+word's time and energy. The fixed HF exception is described below.
+The 2.048 s Auto launch limit still applies. Within 10% of
 the shortest qualified coded word, Auto prefers a whole page. If the
 first search misses one, UTC Auto prices **all five blind widths** with
 a longer history, even if the first search found no coded plan.
-It compares all supported tone durations and favors the fastest symbol
-rate within 10% of the shortest qualified five-word plan. Longer tones
+Within each set of candidate durations it favors the fastest symbol
+rate within 10% of the shortest qualified five-word plan. When that
+rate would more than double receiver work, the premium is 5%. Longer tones
 can reduce the number of clock hypotheses and shorten a word despite
 a slower symbol rate. The search can use up to 129 clock slopes per
 width. Extra trials increase the decision threshold. This alternative must fit
-the full nominal work budget, the usual reference energy checks and at
-most twice the compact airtime. It can spend up to three reference
-workspaces on the five-word history. The receiver still enforces the
-operator's actual memory limit before starting. Five lanes can then cost
-less than sending a short unprotected layout twice. Both stations must
-use the same planner version and link settings. The receiver continues
+the full nominal work budget. On fixed HF Console Auto links (including
+160 m, from 1.8 MHz through the 30 MHz HF preset), a feasible five-word
+page takes precedence over the compact plan's relative airtime, energy
+and memory targets. Check the plan before sending. It flags more than
+twice the compact airtime. Other blind alternatives retain the twofold
+compact limit and at most three reference workspaces for the extended
+history. The receiver enforces the operator's actual memory limit
+before starting. Changing available RAM cannot silently change the
+on-air schedule. Both stations must
+use the same planner version and link settings. If the RF reference
+is stable enough for a sub-hertz search and the normal center cannot
+support a coherent five-word page, Auto also prices a 1,400 Hz audio
+center. It can restore a missing page or shorten a power-only plan
+by enabling coherent integration.
+This reduces the contribution from a free-running audio clock. It moves
+the RF center 150 Hz below the usual 1,550 Hz setting. A specified
+carrier or explicit center takes precedence. The receiver continues
 to accept one-word messages and longer trains without a length hint.
 
 If five lanes fail admission, Auto tries four, three and two above the
 currently qualified depth. It keeps the narrower plan if necessary and
-reports the limit. Check that depth before relying on a whole-page
+reports the limit. Explicit waveforms and frequency hopping keep their
+own geometry. The HF Console reports reduced protection when these
+settings split a 50-bit page. Check that depth before relying on a whole-page
 fade margin. On very long links an agreed span of five can still fit
 because it searches only one opening width. It requires at least five
 words and sufficient local workspace. A long single word always keeps
@@ -2806,7 +2827,8 @@ Compare mean scheduled DATA time and integrated RF energy per ten bits
 at the same power. The target for each is **6 dB** (3.981 times the
 viable reference). Coded MFSK may go up to **9 dB** (7.943 times)
 when it at least halves tone residence. The link estimate calls out
-this extra allowance. Packed words include ramp energy and physical
+this extra allowance. For fixed HF Auto the five-word protection
+exception above can exceed both relative targets. Packed words include ramp energy and physical
 retune guards. Rolling energy integrates squared gain. The reserve
 calculation excludes untransmitted signal. A failed reference cannot
 veto an otherwise viable coded plan by its quoted duration. The
@@ -2815,14 +2837,43 @@ estimate flags the missing comparison in this case.
 Estimated acquisition work must fit the nominal fast-link budget or
 stay within 15% of a more demanding viable reference. One-lane DSP
 workspace without diagnostic plots must fit twice that reference.
-The [extended five-width Console quote](#cross-word-interleaving-for-coded-mfsk)
-alone can use three times the reference to retain the longer history.
-Without a viable reference the nominal work budget applies. Live
+The [extended Console search](#cross-word-interleaving-for-coded-mfsk)
+can use three times the reference to retain the longer history. A
+full fixed HF page uses the nominal work budget and actual workspace
+admission in place of relative cost ceilings. Without a viable
+reference the nominal work budget applies. Live
 admission separately charges workers, source buffers, detector and
-tone scope. The coded word is bounded to 2²⁷ IQ samples. When neither
+tone scope. The ordinary coded word is bounded to 2²⁷ IQ samples. When neither
 the detector nor guarded carrier diagnostics need the original IQ,
 the receiver keeps spectral history and only the raw overlap needed
 for the next projection.
+
+**Extended HF holds.** A blind page can also use 100 and 120 looks
+between the 80- and 160-look choices. When the shorter holds cannot
+carry the span, the planner tries 320, 640 and 1,280 looks, then
+2,560, 5,120 and 10,240. Each look still contributes a full 16 ms
+FFT. Above 160 the bank stores 80 completed sliding sums per tone,
+so doubling the hold doubles the exposure without doubling the stored
+rows. At 80 looks and above, extended blind Auto uses the spectral
+detector without retaining a page of raw IQ for phase plots. The
+longest supported 64-bit placement is 256 copies of 32 tones of
+10,240 looks each, up to five such words per span. On 32-bit builds
+the longer holds are limited to 2²⁹ samples per word and a complete
+span must fit the 32-bit 48 kHz playback counter.
+These are representation limits. They do not establish receiver capacity.
+
+The long-page clock grid covers the entire declared error. The planner
+prices centered slip, acquisition spacing, rounding to stored rows,
+delay and the keyed transition loss. The long spectral search uses
+the larger of 1.5 projection steps and 1/24 of a symbol. For a missed opening the
+receiver applies each trial clock to the unobserved interval as well.
+For example, a 100 ppm difference over one day moves the inferred start
+by 8.64 seconds. The receiver compares a whole tone of candidate
+starts before choosing an opening. For 81.92 s and 163.84 s tones,
+it budgets 50 and 94 UTC addresses respectively, including the timing
+guards. A partial match in an earlier part of the tone cannot commit
+before the competing starts in that group have been scored.
+See the [HF checks and limits](validation.md#matrix-hf-pages).
 
 **Coded MFSK.** Each symbol carries one independently permuted
 label on 64 positions spaced by 31.25 Hz, 32 spaced by 62.5 Hz or 16
@@ -3157,10 +3208,11 @@ A GPSDO-XO shift at the original loss selected 926.72 s at 6.25
 symbols/s. The absolute 1 Hz gate previously forced 5,816.32 s,
 about 6.47 dB above the 1,310.72 s unrestricted reference.
 
-With keyed adaptive transitions and the extended Console search, the
-2 mW IC-7100 example at 130 dB now uses 105 copies of 32 placements
-lasting 2.56 s each. A word takes 8,601.6 s. Three words can share an
-interleave group here. A five-word message requires two groups.
+With keyed adaptive transitions the 2 mW IC-7100 example at 130 dB
+previously used 105 copies of 32 placements lasting 2.56 s each,
+8,601.6 s per word and at most three words per group. Extended HF Auto
+uses 108 copies with 2.56 s placements. This costs 8,847.36 s per word
+and keeps all five words together at the requested 10 dB reserve.
 
 A bounded UTC planner comparison against the preceding fixed 160 ms
 coded selector varied C/N₀ after reserve from −10 to 90 dB-Hz in
@@ -4909,8 +4961,11 @@ The earlier 52-case runs used the experimental daily carrier family for
 independent RF clocks and tight locked-reference allowances for GPSDO.
 The earlier 130-case run used the Indoor operation bounds for every
 oscillator and tested RF interruptions. GPSDO Auto now selects the locked
-envelope. Matched native plan-only checks used None, 1 mW, 30 MHz,
-−174 dBm/Hz and a 3 dB reserve.
+envelope. The following historical planner comparison used None,
+1 mW, 30 MHz, −174 dBm/Hz and a 3 dB reserve. It predates extended
+HF pages. At the GPSDO XO 194 dB test point, current fixed HF Auto
+uses 35 rounds with 81.92 s tones (91,750.4 s per ten bits). This
+is a planning estimate for the specified stable channel.
 
 | Equipment | Auto quote | Conditional comparison |
 | --- | --- | --- |
@@ -6724,9 +6779,10 @@ separate limits on extending stationary-model results to long real links.
 [Low-SNR fading](https://arxiv.org/abs/0712.2872) ·
 [Measured HF Doppler variation](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full)
 
-The planner previously considered its supported interleaved holds only
-after a single visit met reserve. It now checks those alternatives on
-the rejection path within the same work bound. At the 0.1 dB suite grid,
+The rolling planner previously considered its supported interleaved holds
+only after a single visit met reserve. It now checks those alternatives
+on the rejection path within the same work bound. The following historical
+rolling limits predate extended HF pages. At the 0.1 dB suite grid,
 GPSDO None, Sub9 Best and Sub9 Moderate rise from 193.9 to **194.0 dB**,
 and HF Best rises from 193.7 to **193.8 dB**. All 52 selected quotes accept
 and reject the immediate 0.1 dB harder neighbor. These are planning

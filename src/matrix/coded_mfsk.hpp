@@ -36,11 +36,25 @@ namespace datapump::matrix::detail {
 // Resolve an exact half-look tie to the earlier row, including RF dwells
 // spanning 62.5 looks. Clock trial folding must use the same boundary.
 inline std::uint64_t mfsk_row_index(std::uint64_t sample, double scale,
-                                    std::uint32_t offset, unsigned hop) {
+                                    std::size_t offset, unsigned hop) {
     const auto first = sample >> std::countr_zero(hop);
     const auto t = double(sample & (hop - 1)) / hop + (scale / hop) * offset;
     const auto whole = std::uint64_t(t);
     return first + whole + (t > double(whole) + .5);
+}
+
+// A UTC onset before capture is dated at the nominal sample rate. Apply
+// the trial clock to that missing interval too. A 100 ppm error over a
+// day is already 8.64 s, outside the ordinary six-second UTC guard.
+// Move whole history rows so trials at successive starts still share
+// GPU index tables. The physical ring never precedes its virtual origin.
+inline std::uint64_t mfsk_prefix_start(std::uint64_t start, std::uint64_t first,
+                                       std::uint64_t origin, double ppm, unsigned step) {
+    if (start < origin) return origin;
+    if (start >= first || !ppm) return start;
+    const auto shift = std::llround((first - start) * ppm / ((1.e6 + ppm) * step));
+    if (shift < 0) return start - std::min<std::uint64_t>(-shift, (start - origin) / step) * step;
+    return start + std::min<std::uint64_t>(shift, (first - start) / step) * step;
 }
 
 // Each placement gets one or more 16 ms or 32 ms coherent looks.
@@ -58,7 +72,7 @@ class MfskBankData {
         Spectrum power{};
         float mean{}, variance{};
     };
-    const unsigned positions_, step_, side_bins_, looks_, hop_, phases_;
+    const unsigned positions_, step_, side_bins_, looks_, hop_, phases_, stride_;
     const bool coherent_, fhss_;
     const unsigned windows_;
     const std::size_t rows_;
@@ -325,15 +339,22 @@ class MfskBankData {
     void project(std::span<const Sample> samples, std::stop_token stop, std::span<const Sample> raw = {}) {
         std::optional<Transform> centered;
         const auto coefficients = transform(samples, stop, {}, raw, windows_ > 1 ? &centered : nullptr);
+        // next_ counts FFT looks. Publish a row at each *end* of a
+        // stride so row zero is the sum ending at look stride_ - 1.
+        // Never touch the oldest retained row before its replacement.
+        const bool publish = (next_ + 1) % stride_ == 0;
+        const auto slot = (next_ / stride_) % rows_;
         if (windows_ == 1) {
-            accumulate(0, coefficients, history_[next_ % rows_]);
+            Row scratch;
+            accumulate(0, coefficients, publish ? history_[slot] : scratch);
         } else {
-            auto& out = multi_[next_ % rows_];
+            auto& out = multi_[slot];
             Row row;
             if (satellite_floor_)
                 satellite_floor_->observe(coefficients, next_);
             for (unsigned w = 0; w < window_count; ++w) {
                 accumulate(w, w == 1 && centered ? *centered : coefficients, row);
+                if (!publish) continue;
                 for (unsigned i = 0; i < positions_; ++i) out.power[i][w] = row.power[i];
                 out.mean[w] = row.mean;
                 out.variance[w] = row.variance;
@@ -341,9 +362,9 @@ class MfskBankData {
         }
         // A partial opening can warm the rolling sums but cannot supply
         // even one score until the entire tone aperture is observed.
-        if (next_ < first_complete_) {
-            if (windows_ == 1) history_[next_ % rows_] = {};
-            else multi_[next_ % rows_] = {};
+        if (publish && next_ < first_complete_) {
+            if (windows_ == 1) history_[slot] = {};
+            else multi_[slot] = {};
         }
         ++next_;
     }
@@ -408,11 +429,12 @@ class MfskBankData {
     auto evidence_index(std::uint64_t start, double scale) const {
         // Only the current and preceding turns of the ring are retained.
         // Reduce the write cursor once instead of dividing per placement.
-        const auto cycle = next_ - next_ % rows_;
+        const auto written = next_ / stride_;
+        const auto cycle = written - written % rows_;
+        const auto last = ((looks_ - 1) * phases_) / stride_;
         return [=, this](const auto& tone) {
-            const auto end = mfsk_row_index(start - origin_, scale, tone.offset, hop_) +
-                             (looks_ - 1) * phases_;
-            if (end >= next_ || next_ - end > rows_)
+            const auto end = mfsk_row_index(start - origin_, scale, tone.offset, hop_ * stride_) + last;
+            if (end >= written || written - end > rows_)
                 throw Error("Matrix MFSK score outside the projected input history.");
             return end < cycle ? rows_ - (cycle - end) : end - cycle;
         };
@@ -443,20 +465,26 @@ public:
         return span + 1024 * look + 4 * p.tone_samples() + span / 2500;
     }
 
-    static bool retain_iq(const Search& s) { return s.keep_detector || s.wide_offset_guard_hz > 0; }
+    static bool retain_iq(const Profile& p, const Search& s) {
+        // The long HF detector uses the same spectral evidence as the
+        // scorer. Raw IQ is only needed for phase scopes or carrier fits.
+        if (p.mfsk_spectral_history() && !s.keep_tone_scope && !s.satellite_carrier_tracking)
+            return false;
+        return s.keep_detector || s.wide_offset_guard_hz > 0;
+    }
     static bool retain_erasures(const Profile& p, const Search& s) {
         return p.fhss.enabled() && s.wide_offset_guard_hz > 0;
     }
     static std::size_t input_capacity(const Profile& p, const Search& s) {
         // Without scope or a carrier diagnostic only the overlap for
         // the next FFT and one maximum ingest chunk need raw samples.
-        return retain_iq(s) ? history_samples(p) : 131072 + look;
+        return retain_iq(p, s) ? history_samples(p) : 131072 + look;
     }
 
     static std::uint64_t workspace(const Profile& p, const Search& s) {
         // The spectral ring can exceed 4 GiB on a wide, hours-long
         // aperture. Quote in 64 bits even when size_t is 32 bits.
-        const std::uint64_t rows = history_samples(p) / p.mfsk_projection_step() + 1;
+        const std::uint64_t rows = history_samples(p) / p.mfsk_history_step() + 1;
         return sizeof(MfskBankData) +
             (use_floor(p, s) ? sizeof(SatelliteFloor) + p.mfsk_looks * bins * sizeof(float) : 0) +
             (s.compute != Compute::cpu && s.projection_compute != StageCompute::cpu ?
@@ -470,9 +498,10 @@ public:
     MfskBankData(const Profile& p, const Search& search)
         : positions_(unsigned(p.position_count())), step_(unsigned(p.tone_spacing_hz() / frequency_bin)),
           side_bins_(search.spread ? search.spread_bins : 0), looks_(p.mfsk_looks),
-          hop_(p.mfsk_projection_step()), phases_(look / hop_), coherent_(search.mfsk_coherent_symbol),
+          hop_(p.mfsk_projection_step()), phases_(look / hop_), stride_(p.mfsk_history_step() / hop_),
+          coherent_(search.mfsk_coherent_symbol),
           fhss_(p.fhss.enabled()), windows_(search.mfsk_windows()),
-          rows_(history_samples(p) / hop_ + 1),
+          rows_(history_samples(p) / p.mfsk_history_step() + 1),
           level_period_(fhss_ ? phases_ * (std::min(p.dwell_samples(), p.max_word_samples()) / look) : 0),
           history_(windows_ == 1 ? rows_ : 0), multi_(windows_ == 1 ? 0 : rows_),
           erased_(retain_erasures(p, search) ? rows_ : 0),
@@ -505,8 +534,10 @@ public:
         // real projections can dirty rows. Charging the whole (possibly
         // hours-long) missing history on every gap makes dropouts costly.
         const auto clear_written = [&](auto& ring) {
-            const auto written = std::min<std::uint64_t>(rows_, next_ - std::min(next_, first_complete_));
-            const auto at = (next_ - written) % rows_;
+            const auto count_rows = next_ / stride_;
+            const auto written = std::min<std::uint64_t>(rows_,
+                count_rows - std::min(next_, first_complete_) / stride_);
+            const auto at = (count_rows - written) % rows_;
             const auto count = std::min<std::uint64_t>(written, rows_ - at);
             using Value = typename std::remove_reference_t<decltype(ring)>::value_type;
             std::fill_n(ring.begin() + at, count, Value{});
@@ -529,7 +560,7 @@ public:
         origin_ = first;
         next_ = (samples + hop_ - 1) / hop_;
         first_complete_ = next_ + (looks_ - 1) * phases_;
-        if (first_complete_ >= rows_) throw Error("Missing prefix exceeds the MFSK history.");
+        if (first_complete_ / stride_ >= rows_) throw Error("Missing prefix exceeds the MFSK history.");
     }
 
     std::size_t pending_looks(std::uint64_t first, std::size_t samples) const {
@@ -574,7 +605,7 @@ public:
     MfskBatch batch() const {
         static_assert(sizeof(Row) == (capacity + 2) * sizeof(float));
         return {windows_ == 1 ? std::as_bytes(std::span(history_)) : std::as_bytes(std::span(multi_)),
-                generation_, next_, capacity, positions_, windows_, {}, {}, {}, {}};
+                generation_, next_ / stride_, capacity, positions_, windows_, {}, {}, {}, {}};
     }
     void indices(const MfskCode& code, std::uint64_t start, float ppm, std::span<std::uint32_t> out) const {
         if (out.size() != code.tones.size()) throw Error("Invalid MFSK device index count.");
@@ -611,9 +642,9 @@ public:
         std::size_t skip = 0;
         const auto first = origin_ + (first_complete_ > (looks_ - 1) * phases_ ?
             (first_complete_ - (looks_ - 1) * phases_) * hop_ : 0);
-        if (!fhss_ && start < first && first - start > hop_) {
+        if (!fhss_ && start < first && first - start > hop_ * stride_) {
             const auto round = double(code.layout_width) * symbols * looks_ * look * scale;
-            skip = std::min(code.tones.size(), std::size_t((first - start - hop_) / round) * symbols);
+            skip = std::min(code.tones.size(), std::size_t((first - start - hop_ * stride_) / round) * symbols);
         }
         if (windows_ == 1)
             return score_rows(code, cutoff, [&](const auto& tone) -> const Row& { return history_[index(tone)]; }, skip);
@@ -912,7 +943,7 @@ class MfskBank {
     std::vector<Bin> scope_;
     std::uint64_t scope_end_ = 0;
     static std::size_t scope_tiles(const Profile& p, const Search& s) {
-        return s.keep_detector && p.mfsk_history_span() >= 512 * tile ?
+        return s.keep_detector && retain_iq(p, s) && p.mfsk_history_span() >= 512 * tile ?
             input_capacity(p, s) / tile + 2 : 0;
     }
     static void extend(Bin& b, std::span<const Sample> iq) {
@@ -933,7 +964,7 @@ public:
     using BatchProjector = Small::BatchProjector;
     static constexpr auto maximum_device_looks = Small::maximum_device_looks;
     static auto history_samples(const Profile& p) { return p.position_count() > 32 ? Large::history_samples(p) : Small::history_samples(p); }
-    static auto retain_iq(const Search& s) { return Small::retain_iq(s); }
+    static bool retain_iq(const Profile& p, const Search& s) { return Small::retain_iq(p, s); }
     static std::size_t input_capacity(const Profile& p, const Search& s) { return p.position_count() > 32 ? Large::input_capacity(p, s) : Small::input_capacity(p, s); }
     static std::uint64_t workspace(const Profile& p, const Search& s) {
         return sizeof(MfskBank) + scope_tiles(p, s) * sizeof(Bin) + (p.position_count() > 32 ?

@@ -568,7 +568,7 @@ UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime las
 
 UtcAddressRange utc_candidate_word_points(UtcTime first_capture_start, UtcTime last_capture_start,
                                           std::chrono::nanoseconds slot, unsigned candidate_limit, UtcArrivalWindow arrival) {
-    if (!candidate_limit || candidate_limit > max_long_utc_candidates)
+    if (!candidate_limit || candidate_limit > max_mfsk_utc_candidates)
         throw std::invalid_argument("Matrix UTC word point limit exceeds the supported menu.");
     return utc_candidate_points(first_capture_start, last_capture_start, slot, candidate_limit, arrival);
 }
@@ -625,17 +625,22 @@ void Profile::validate() const {
                            std::ranges::find(mfsk_dense_lengths, mfsk_looks) == mfsk_dense_lengths.end() :
                            std::ranges::find(mfsk_lengths, mfsk_looks) == mfsk_lengths.end())))
         throw std::invalid_argument("Coded Matrix MFSK requires the 8 kHz HF-wide profile and a supported symbol duration");
+    if (coded_mfsk && mfsk_looks > mfsk_regular_looks &&
+        (fhss.enabled() || !(mfsk_page_search || mfsk_message_words)))
+        throw std::invalid_argument("Long coded Matrix holds require a fixed-frequency interleave span");
     if (copies == 0 || copies > (coded_mfsk ? 256u : 64u))
         throw std::invalid_argument(coded_mfsk ? "Coded Matrix MFSK supports 1–256 copies" :
                                                   "Matrix copies must be from 1 through 64");
     if (!mfsk_blind_limit || mfsk_blind_limit > mfsk_max_depth)
         throw std::invalid_argument("Invalid Matrix MFSK blind width.");
+    if (coded_mfsk && tone_count() > mfsk_word_limit() / tone_samples())
+        throw std::invalid_argument("Matrix block exceeds the configured waveform bound");
     if (mfsk_page_search && (!coded_mfsk || mfsk_message_words || mfsk_blind_limit < 2 ||
-        fhss.enabled() || max_word_samples() > std::numeric_limits<std::uint32_t>::max() / 5))
+        fhss.enabled() || max_word_samples() > mfsk_span_limit() / 5))
         throw std::invalid_argument("Invalid extended Matrix MFSK page search.");
     if (mfsk_message_words && (!coded_mfsk || fhss.enabled() || mfsk_message_words < 2 ||
         mfsk_message_words > mfsk_max_message_words ||
-        max_word_samples() > std::numeric_limits<std::uint32_t>::max() / mfsk_message_words))
+        max_word_samples() > mfsk_span_limit() / mfsk_message_words))
         throw std::invalid_argument("Agreed Matrix span exceeds the fixed MFSK placement domain.");
     if (fhss.enabled()) {
         if (coded_mfsk && waveform == Waveform::mid_15_31)
@@ -696,8 +701,9 @@ void Profile::validate() const {
         throw std::invalid_argument("Matrix FSK allocation exceeds the non-aliased audio band");
     }
     // Coded DATA uses the streaming source and a compact placement bank.
-    // Bound IQ history and keep even the padded PCM word indexable on 32 bits.
-    const auto sample_limit = coded_mfsk ? (std::size_t{1} << 27) : std::size_t(symbols) * 64 * cell_samples * 32;
+    // Include the actual padded RF calendar in the final limit.
+    const auto sample_limit = coded_mfsk ? mfsk_word_limit() :
+        std::size_t(symbols) * 64 * cell_samples * 32;
     if (!long_hold && max_word_samples() > sample_limit) {
         throw std::invalid_argument("Matrix block exceeds the configured waveform bound");
     }
@@ -935,7 +941,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
                 if (group_tones) {
                     if (!tone_index || tone.fhss_channel != previous_channel)
                         rf_start = onset;
-                    // Even the longest validated coded word fits 32 bits.
+                    // Hopped words stay inside the original 32-bit domain.
                     tone.phase_group_offset = static_cast<std::uint32_t>(onset - rf_start);
                 }
             }
@@ -966,10 +972,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
             auto& placement = mfsk_code->tones[tone_index];
             placement.symbol = tone.symbol;
             placement.fhss_channel = tone.fhss_channel;
-            const auto offset = profile.tone_offset(tone_index, ordinal);
-            if (offset > std::numeric_limits<std::uint32_t>::max())
-                throw std::overflow_error("Coded MFSK symbol offset exceeds its compact representation");
-            placement.offset = static_cast<std::uint32_t>(offset);
+            placement.offset = profile.tone_offset(tone_index, ordinal);
             for (std::size_t label = 0; label < map_size; ++label) {
                 const auto physical = (position_map[label] - profile.position_begin()) / profile.position_stride();
                 placement.position[label] = static_cast<std::uint8_t>(physical);

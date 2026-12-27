@@ -841,6 +841,7 @@ struct Receiver::Impl {
     // Reserve nonnegative coordinates for candidate UTC openings before
     // capture. This is a translation, never input or elapsed quiet time.
     std::uint64_t bias = 0;
+    std::uint64_t partial_capture_start = 0;
     std::uint64_t received = 0, origin = 0, next = 0, acquisition_origin = 0, ordinal;
 
     void start_partial_search() {
@@ -851,6 +852,7 @@ struct Receiver::Impl {
             return received + left_support - d * (block - profile.tone_samples());
         };
         mfsk->omit_prefix(bias, received - bias);
+        partial_capture_start = received;
         next = back(width);
         if (!profile.mfsk_message_words)
             for (unsigned d = 1; d <= profile.mfsk_interleave_depth(); ++d) cursors[d - 1] = back(d);
@@ -912,8 +914,7 @@ struct Receiver::Impl {
           tones(static_cast<unsigned>(p.tone_count())), block(p.block_samples()),
           key_quantum(p.utc_key_slot()), address_stride(p.address_step()), exact_calendar(p.utc_exact_calendar()),
           bucket_calendar(p.address_mode == AddressMode::utc && p.utc_uniform_calendar() && !exact_calendar),
-          exact_address_limit(p.long_checkpoint_factor() == max_long_checkpoint_factor ?
-              max_long_utc_candidates : max_utc_candidates),
+          exact_address_limit(p.utc_candidate_limit()),
           fit_radius((p.long_tone_energy() || p.sub9()) ? p.acquisition_step_samples() : p.tone_samples()),
           clock_support(s.clock_trial_ppm ? detail::fractional_support_samples + 1 +
               std::uint64_t(std::ceil((p.coded_mfsk ? p.mfsk_history_span() :
@@ -923,7 +924,7 @@ struct Receiver::Impl {
           track_steps(s.tracking_radius_steps(p)),
           // Compare a whole tone of adjacent onset hypotheses before committing
           // the short SSB word. Early partial overlaps can also score as DATA.
-          group_starts(p.short_ssb_rolling_waveform() || p.coded_mfsk ? unsigned(p.tone_samples() / p.acquisition_step_samples()) :
+          group_starts(p.coded_mfsk || p.short_ssb_rolling_waveform() ? unsigned(p.tone_samples() / p.acquisition_step_samples()) :
               p.long_tone_energy() ? 1u : p.sub9() ? sub9_starts_per_group :
                   std::min(max_starts, std::max(1u, 1024u / tones))),
           aperture_step(s.fine_phase_search ? 1u : p.acquisition_step_samples()),
@@ -4792,7 +4793,7 @@ struct Receiver::Impl {
         if (forced) throw Error("Matrix MFSK Vulkan projection is unavailable in this build.");
 #endif
         const auto looks = mfsk->update(first,input,stop,projector);
-        if (!mfsk->retain_iq(search) && input.size() > profile.mfsk_base_look_samples())
+        if (!mfsk->retain_iq(profile, search) && input.size() > profile.mfsk_base_look_samples())
             input.erase(input.begin(), input.end() - profile.mfsk_base_look_samples());
         if (looks) {
             const auto elapsed = seconds(projection);
@@ -4823,7 +4824,7 @@ struct Receiver::Impl {
             code.layout_width = width;
             code.layout_lane = lane;
             for (std::size_t i = 0; i < code.tones.size(); ++i)
-                code.tones[i].offset = static_cast<std::uint32_t>(offset(i));
+                code.tones[i].offset = offset(i);
         }
     }
 
@@ -4831,12 +4832,15 @@ struct Receiver::Impl {
         const auto limit = search.clock_trial_ppm;
         const auto trials = profile.mfsk_slopes_for(limit, width);
         if (trials == 1) return {.count = 1};
-        const auto hop = profile.mfsk_projection_step();
+        const auto hop = profile.mfsk_history_step();
         // Blind, non-hopping starts in one batch have identical phase and
         // lane zero. Every address uses the same physical offsets. Coalesce
         // clocks only when *every* visit selects exactly the same FFT row.
         // Keep the full menu for aligned tracking and carrier refinement.
-        const bool merge = !aligned && profile.mfsk_interleave_depth() > 1 && aperture_step % hop == 0;
+        // During a late entry the clock also shifts the estimated onset.
+        // Two clocks with identical relative rows can then differ in UTC.
+        const bool merge = !aligned && profile.mfsk_interleave_depth() > 1 && aperture_step % hop == 0 &&
+            !(profile.mfsk_spectral_history() && start < partial_capture_start);
         const unsigned phase = (start - mfsk->origin()) % hop;
         auto& cache = blind_clocks[layout_index(width)];
         if (merge && cache.count && cache.phase == phase) return cache;
@@ -4897,7 +4901,7 @@ struct Receiver::Impl {
         // At an integral projection hop, the same sampling-clock trial
         // shifts every visit by exactly the same number of spectral rows.
         // Hopping schedules may have address-specific physical gaps.
-        const auto hop = profile.mfsk_projection_step();
+        const auto hop = profile.mfsk_history_step();
         const bool shared_rows = !profile.fhss.enabled() && !profile.dwell_layout().tones &&
                                  aperture_step % hop == 0;
         std::vector<detail::MfskAddress> addresses(candidates.size());
@@ -5067,9 +5071,13 @@ struct Receiver::Impl {
             const auto first = start + g * count * aperture_step;
             for (const auto [row, address] : start_addresses(first, count, 0, true)) {
                 const auto arrival = first + row * std::uint64_t(aperture_step);
-                for (unsigned s = 0; s < slopes; ++s)
-                    candidates.push_back(Peak{arrival, address, 0, 0, 0., 0.f, cutoff, search.spread,
+                for (unsigned s = 0; s < slopes; ++s) {
+                    const auto onset = !aligned && profile.mfsk_spectral_history() ?
+                        detail::mfsk_prefix_start(arrival, partial_capture_start, mfsk->origin(),
+                                                  clocks.ppm[s], profile.mfsk_history_step()) : arrival;
+                    candidates.push_back(Peak{onset, address, 0, 0, 0., 0.f, cutoff, search.spread,
                         0., {clocks.ppm[s], 0.f}});
+                }
             }
             ends[g] = candidates.size();
         }
@@ -5415,7 +5423,7 @@ struct Receiver::Impl {
         const auto remove = static_cast<std::size_t>(oldest - origin - retain);
         // Move a long coded word in batches, never once per short start.
         if (mfsk && remove < 4u * profile.iq_rate()) return;
-        if (!mfsk || mfsk->retain_iq(search))
+        if (!mfsk || mfsk->retain_iq(profile, search))
             input.erase(input.begin(), input.begin() + remove);
         origin += remove;
         std::erase_if(prefetched_spectra, [&](const auto& entry) {
@@ -5593,7 +5601,9 @@ struct Receiver::Impl {
         // Four float extrema per bin keep the optional per-receipt payload at
         // or below the former 1,024 complex-sample excerpt (8 KiB).
         constexpr std::size_t max_scope_bins = 512;
-        const auto available_end=origin+input.size();
+        // A compact HF bank retains only the FFT overlap in input.
+        // It is not a recording at the logical group origin.
+        const auto available_end = mfsk && !mfsk->retain_iq(profile, search) ? origin : origin + input.size();
         const auto scope_start=std::max(receipt.first_sample,origin);
         const auto requested_end=receipt.first_sample+word_support(receipt.ordinal);
         const auto scope_end=std::min({requested_end,receipt.scored_through,available_end});
@@ -5714,7 +5724,7 @@ struct Receiver::Impl {
         if (profile.fhss.enabled()) receipt.fhss_tracking_bins = winner.mfsk_tracking_bins;
         else receipt.satellite_tracking_bins = winner.mfsk_tracking_bins;
         if (mfsk && !admitted) mfsk->forget_frequency();
-        if (admitted && mfsk && search.wide_offset_guard_hz > 0) {
+        if (admitted && mfsk && search.wide_offset_guard_hz > 0 && mfsk->retain_iq(profile, search)) {
             const auto first = std::max(peak.start, origin);
             receipt.carrier_hz = mfsk->carrier(profile, mfsk_codes[peak.schedule], peak.word,
                 std::span(input).subspan(first - origin), peak.start, peak.affine.clock_ppm, stop,
@@ -5881,7 +5891,7 @@ struct Receiver::Impl {
         if (long_power) return 1;
         if (mfsk) {
             if (aligned || count != group_starts || !search.coarse_group_batching ||
-                (count * aperture_step) % profile.mfsk_projection_step()) return 1;
+                (count * aperture_step) % profile.mfsk_history_step()) return 1;
             // Batch only input already in the ring. Never wait for more
             // samples or enlarge the calendar to fill a device tile.
             const auto last = next + (count - 1) * aperture_step;
@@ -6201,6 +6211,7 @@ struct Receiver::Impl {
         tracked_capture_anchor.reset();
         long_capture_history.clear();
         if (mfsk) mfsk->reset(received);
+        partial_capture_start = 0;
         if (long_power) long_power->reset(received);
         if (long_scope) long_scope->reset(received);
         next = received + left_support;
