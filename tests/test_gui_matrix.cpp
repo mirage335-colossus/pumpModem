@@ -3103,6 +3103,37 @@ void replay_retains_scored_tones_beyond_detector_ring() {
           "Matrix retained a stale decoded MFSK excerpt in the next simulation");
 }
 
+void matrix_console_preserves_planned_pulse() {
+    using F=ui::Field;
+    using namespace std::chrono_literals;
+    matrix_ui::Controller controller([] {return false;}, [] {return std::optional{Crypto::amateur()};},true);
+    controller.selected(true);
+    controller.edit(F::matrix_message_text,"test");
+    auto settings=launch_command::parse_matrix_link(
+        "--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
+        "--shift 144000000 --carrier auto");
+    // The same seven-copy calendar can cover either reserve. Only the
+    // smaller reserve leaves enough headroom for the longest glides.
+    for(double reserve:{3.15,3.,3.15}) {
+        settings.reserve_db=reserve;
+        controller.load_link_settings(settings);
+        controller.activate(ui::Command::matrix_preview);
+        const auto until=std::chrono::steady_clock::now()+5s;
+        while(controller.active()&&std::chrono::steady_clock::now()<until) {
+            controller.poll();
+            std::this_thread::sleep_for(5ms);
+        }
+        controller.poll();
+        const auto caption=controller.bitmap_caption(ui::Bitmap::matrix_tx_preview);
+        if(!controller.field(F::matrix_status).text.starts_with("Expected TX preview generated")||
+           caption.find(reserve==3.?"Glide limit 6.0 ms":"Glide limit 1.5 ms")==std::string::npos)
+            throw std::runtime_error("Console changed the planned pulse at "+std::to_string(reserve)+
+                " dB · "+controller.field(F::matrix_status).text+" · "+caption+" · "+controller.field(F::matrix_link_plan).text);
+    }
+    controller.close();
+}
+
 void matrix_transmit_rejects_invalid_configuration() {
     using F=ui::Field;
     using C=ui::Command;
@@ -5098,8 +5129,10 @@ void matrix_console_applies_only_supported_plans() {
             app.tick();
             std::this_thread::sleep_for(10ms);
         }
-        check(app.field(F::matrix_processing).text.find(projection)!=std::string::npos,
-              "Matrix did not run the declared diffuse projection from the Console");
+        if(app.field(F::matrix_processing).text.find(projection)==std::string::npos)
+            throw std::runtime_error("Matrix did not run "+std::string(projection)+" at "+
+                std::to_string(loss)+" dB · "+app.field(F::matrix_status).text+" · "+
+                app.field(F::matrix_processing).text);
         cancel_run();
     }
     const std::string tcxo_link="--tx-power 1mW --path-loss-db 154 --oscillator gpsdo-tcxo "
@@ -8785,6 +8818,14 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 
 int main(int argc,char* argv[]) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--glide") {
+            matrix_console_preserves_planned_pulse();
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--console-plans") {
+            matrix_console_applies_only_supported_plans();
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--pass-use") {
             matrix_pass_use_controls();
             return 0;
@@ -8908,6 +8949,7 @@ int main(int argc,char* argv[]) {
         automatic_scope_tracks_visible_tones();
         replay_retains_scored_tones_beyond_detector_ring();
         live_is_the_default();
+        matrix_console_preserves_planned_pulse();
         matrix_transmit_rejects_invalid_configuration();
         matrix_console_key_workflow();
         matrix_private_message_history();

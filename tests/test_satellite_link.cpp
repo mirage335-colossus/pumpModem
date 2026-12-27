@@ -1121,6 +1121,28 @@ void planning() {
           quote.inputs.shift_oscillator=="ic-7100"&&quote.inputs.spread=="hf-best","satellite declarations");
     check(quote.plan.fits&&quote.plan.margin_db>=13&&quote.plan.cn0_db_hz<=quote.cn0_db_hz&&
           quote.cn0_db_hz-quote.plan.cn0_db_hz<1,"conservative equivalent C/N0");
+    // The public calendar at 55 dB-Hz has spare energy. A ground station
+    // with less headroom must still be able to send the same DATA train.
+    SatelliteSettings pass{40};
+    pass.minimum_word_seconds=480;
+    pass.fill_pass=true;
+    const auto shaped=satellite_link(rs,high,high,pass).plan;
+    const auto extra=shaped.mfsk_glide_loss_db;
+    check(shaped.fits&&extra>0.&&shaped.uninterrupted_margin_db,"Missing priced pass transition");
+    pass.margin_db=shaped.margin_db+.5*extra;
+    auto marginal=satellite_link(rs,high,high,pass).plan;
+    check(marginal.fits&&!marginal.profile.mfsk_adaptive_glide&&marginal.mfsk_glide_loss_db==0.&&
+          marginal.margin_db>=pass.margin_db&&marginal.uninterrupted_margin_db&&
+          std::abs(*marginal.uninterrupted_margin_db-*shaped.uninterrupted_margin_db-extra)<1.e-8&&
+          std::abs(marginal.required_en0_db-shaped.required_en0_db+extra)<1.e-8&&
+          marginal.word_seconds==shaped.word_seconds&&marginal.profile.copies==shaped.profile.copies&&
+          marginal.profile.address_step()==shaped.profile.address_step()&&
+          marginal.profile.mfsk_interleave_depth()==shaped.profile.mfsk_interleave_depth(),
+          "A marginal actual path lost the public calendar to optional shaping");
+    pass.margin_db=shaped.margin_db+2.*extra;
+    marginal.preserve_mfsk_reserve(pass.margin_db);
+    check(marginal.margin_db<pass.margin_db&&!satellite_link(rs,high,high,pass).plan.fits,
+          "Optional shaping recovered more than its own energy cost");
     const auto strong=continuous_link(rs,high,high,{4,6},500);
     // Around this operating point Auto improves throughput both by
     // increasing symbol rate and by dropping redundant copies.

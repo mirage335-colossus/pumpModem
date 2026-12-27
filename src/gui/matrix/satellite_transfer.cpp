@@ -387,6 +387,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         const double edge_retained=mode.norad==7530 ? ao7_edge_ramp_energy_fraction(duration) : 1.;
         if(!(edge_retained>0.))return {};
         const double edge_loss_db=-10.*std::log10(edge_retained);
+        link.plan.preserve_mfsk_reserve(link.inputs.reserve_db+edge_loss_db);
         const double required=edge_loss_db+link.shared_cn0_db_hz.value_or(
             link.plan.cn0_db_hz-link.plan.margin_db+settings.margin_db);
         const int steps=area_steps(duration+slack);

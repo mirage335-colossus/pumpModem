@@ -120,23 +120,51 @@ uint source_tone_count() {
 #endif
 }
 
+uint transition_half(uint before, uint after) {
+#ifndef MATRIX_ADAPTIVE_GLIDE
+    return uint(MATRIX_TRANSITION_SAMPLES);
+#else
+    // Keep this GPU decision in IQ-sample units and feed its policy from the
+    // shared C++ constants. The phase law below remains the same quintic;
+    // only its support widens on longer, larger/skirt-adjacent tone jumps.
+    const int previous = int(before & 511u);
+    const int following = int(after & 511u);
+    const int step = abs(following - previous);
+    const int edge = max(abs(previous + first_bin), abs(following + first_bin));
+    const double duration = source_tone_samples();
+    if (duration >= double(MATRIX_GLIDE_LONG_SAMPLES) &&
+        (step >= MATRIX_GLIDE_LARGE_STEP ||
+         (step >= MATRIX_GLIDE_EDGE_STEP && edge >= MATRIX_GLIDE_EDGE_BIN)))
+        return uint(MATRIX_MAX_TRANSITION_SAMPLES);
+    if (duration >= double(MATRIX_GLIDE_MEDIUM_SAMPLES) && step >= MATRIX_GLIDE_MEDIUM_STEP)
+        return 2u * uint(MATRIX_TRANSITION_SAMPLES);
+    return uint(MATRIX_TRANSITION_SAMPLES);
+#endif
+}
+
 bool smooth_interior(uint slot, double within_tone) {
     const double left = double(interpolation_left);
     const double right = double(interpolation_taps - interpolation_left - 1);
-    const double transition = double(MATRIX_TRANSITION_SAMPLES);
     const double edge = double(MATRIX_EDGE_SAMPLES);
-    double remaining = source_tone_samples() - within_tone;
-    if (within_tone < left + transition || remaining <= right + transition) return false;
-    if (within_tone < left + edge &&
-        (slot == 0u || constants[tone_start + slot - 1u] == muted_tone)) return false;
-    if (remaining <= right + edge &&
-        (slot + 1u == source_tone_count() || constants[tone_start + slot + 1u] == muted_tone)) return false;
+    // The outer taper bounds every glide. Avoid fetching both neighbours
+    // and computing their exact widths for samples in the flat interior.
+    const double remaining = source_tone_samples() - within_tone;
+    if (within_tone >= left + edge && remaining > right + edge) return true;
+    const uint tone = constants[tone_start + slot];
+    const uint previous = slot > 0u ? constants[tone_start + slot - 1u] : muted_tone;
+    const uint next = slot + 1u < source_tone_count() ? constants[tone_start + slot + 1u] : muted_tone;
+    const double left_transition = previous == muted_tone ? 0.0lf : double(transition_half(previous, tone));
+    const double right_transition = next == muted_tone ? 0.0lf : double(transition_half(tone, next));
+    if (within_tone < left + left_transition || remaining <= right + right_transition) return false;
+    if (within_tone < left + edge && previous == muted_tone) return false;
+    if (remaining <= right + edge && next == muted_tone) return false;
     return true;
 }
 
-double transition_integral(double distance) {
-    double u = (double(MATRIX_TRANSITION_SAMPLES) - distance) / (2.0lf * double(MATRIX_TRANSITION_SAMPLES));
-    return 2.0lf * double(MATRIX_TRANSITION_SAMPLES) * u*u*u*u * (2.5lf + u * (u - 3.0lf));
+double transition_integral(double distance, uint width) {
+    const double samples = double(width);
+    double u = (samples - distance) / (2.0lf * samples);
+    return 2.0lf * samples * u*u*u*u * (2.5lf + u * (u - 3.0lf));
 }
 #endif
 
@@ -231,10 +259,16 @@ vec2 integer_sample(double coordinate) {
     uint previous = slot > 0u ? constants[tone_start + slot - 1u] : muted_tone;
     uint next = slot + 1u < source_tone_count() ? constants[tone_start + slot + 1u] : muted_tone;
     double correction = 0.0lf;
-    if (within_tone < double(MATRIX_TRANSITION_SAMPLES) && previous != muted_tone)
-        correction = double(int(tone & 511u) - int(previous & 511u)) * transition_integral(within_tone);
-    else if (remaining <= double(MATRIX_TRANSITION_SAMPLES) && next != muted_tone)
-        correction = double(int(next & 511u) - int(tone & 511u)) * transition_integral(remaining);
+    if (previous != muted_tone) {
+        const uint width = transition_half(previous, tone);
+        if (within_tone < double(width))
+            correction = double(int(tone & 511u) - int(previous & 511u)) * transition_integral(within_tone, width);
+    }
+    if (next != muted_tone) {
+        const uint width = transition_half(tone, next);
+        if (remaining <= double(width))
+            correction = double(int(next & 511u) - int(tone & 511u)) * transition_integral(remaining, width);
+    }
     double gain = 1.0lf;
     if (previous == muted_tone && within_tone < double(MATRIX_EDGE_SAMPLES))
         gain = 0.5lf - 0.5lf * cos(float(0.5lf*tau*within_tone/double(MATRIX_EDGE_SAMPLES - 1)));

@@ -893,12 +893,15 @@ void require_scheduled_transmit_window() {
     playback_schedule_lead = saved_lead;
 }
 
-void require_scheduled_audio_translation(bool ao7 = false) {
+void require_scheduled_audio_translation(bool ao7 = false, std::optional<bool> verified_drive = {},
+                                         double volume = 1.) {
     using namespace datapump;
     using namespace datapump::matrix;
     using namespace std::chrono;
     const Profile profile{.copies=1,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_62,
-        .audio_carrier_hz=1775.,.absolute_carrier_hz=435104000.,.coded_mfsk=true,.mfsk_looks=1};
+        .audio_carrier_hz=1775.,.absolute_carrier_hz=435104000.,.coded_mfsk=true,
+        .mfsk_looks=verified_drive?4u:1u,.mfsk_adaptive_glide=!verified_drive.has_value()};
+    const float amplitude=verified_drive?.7f:.4f;
     const auto old_rate=std::exchange(fixture_iq_rate,profile.iq_rate());
     const auto old_lead=std::exchange(playback_schedule_lead,.5);
     const auto before=transmitted.size(), epochs=playback_epochs.size();
@@ -912,10 +915,22 @@ void require_scheduled_audio_translation(bool ao7 = false) {
     tx.ready=[&](std::stop_token){++ready;return true;};
     tx.heartbeat=[] {return true;};
     tx.finish=[&]{++finished;};
+    unsigned choices=0;
+    if(verified_drive)tx.prefer_peak_limited_glide=[&](const Profile& planned,double loss) {
+        if(ready!=1||finished||planned.mfsk_adaptive_glide||!(loss>.13&&loss<.14))
+            throw std::runtime_error("Peak-limited glide evaluated before readiness or with the wrong tone cost");
+        ++choices;
+        return *verified_drive;
+    };
     const auto send=[&] {
-        transmit(profile,key,0,words,"fixture",.4f,std::stop_token{}, {}, {}, {},1.,0,{}, {},tx);
+        transmit(profile,key,0,words,"fixture",amplitude,std::stop_token{}, {}, {}, {},volume,0,{}, {},tx);
     };
     send();
+    const bool eligible=verified_drive.has_value()&&!ao7&&volume==1.;
+    if(choices!=unsigned(eligible)||(verified_drive&&profile.mfsk_adaptive_glide))
+        throw std::runtime_error("Drive preference escaped its playback or changed the public plan");
+    auto rendered=profile;
+    if(eligible&&*verified_drive)rendered.mfsk_adaptive_glide=true;
     const auto start=scheduled_data_time(profile);
     const double delay=duration<double>(start-tx.window->earliest).count();
     const auto frames=profile.audio_samples(profile.block_samples());
@@ -927,7 +942,7 @@ void require_scheduled_audio_translation(bool ao7 = false) {
         utc_opening_address(start,profile),words);
     for(unsigned i=0;i<2;++i) {
         const auto word=reference.prepare(i);
-        const AudioWaveform wave(profile,word.schedule,word.payload,.4f,profile.smooth_tones()?i*frames:0,
+        const AudioWaveform wave(rendered,word.schedule,word.payload,amplitude,profile.smooth_tones()?i*frames:0,
                                  word.adjacent);
         for(std::size_t j=0;j<frames;++j) {
             const double t=delay+double(i*frames+j)/audio_rate;
@@ -953,6 +968,13 @@ void require_scheduled_audio_translation(bool ao7 = false) {
     playback_epochs.resize(epochs);
     fixture_iq_rate=old_rate;
     playback_schedule_lead=old_lead;
+}
+
+void require_scheduled_glide_selection() {
+    require_scheduled_audio_translation(false,true);
+    require_scheduled_audio_translation(false,false);
+    require_scheduled_audio_translation(false,true,.5);
+    require_scheduled_audio_translation(true,true);
 }
 
 void require_playback_interlock() {
@@ -3149,12 +3171,42 @@ FskEmission fsk_emission(std::span<const std::complex<double>> signal, unsigned 
             10 * std::log10(far / inside)};
 }
 
+// The preview renders selected FFT rows without storing a whole long train.
+// Compare those rows to the actual finite IQ burst, including joins and ramps.
+void check_coded_preview(datapump::matrix::Profile p, const datapump::Crypto& key) {
+    using namespace datapump::matrix;
+    namespace fft = datapump::modem::detail::search_fft;
+    constexpr std::uint16_t word = 173;
+    const fft::FloatPlan plan(preview_columns);
+    for (bool adaptive : {false, true}) {
+        p.mfsk_adaptive_glide = adaptive;
+        const auto iq = modulate(p, make_schedule(p, key, 0), word);
+        const auto preview = preview_transmission(p, key, 0, word);
+        if (preview.rows.empty()) throw std::runtime_error("Missing coded preview");
+        const auto noise = std::pow(10., preview.noise_reference_db / 10.);
+        for (const auto& row : preview.rows) {
+            std::array<Sample, preview_columns> bins{};
+            const auto first = std::size_t(row.first_sample);
+            if (first >= iq.size()) throw std::runtime_error("Coded preview extends past the DATA word");
+            std::copy_n(iq.begin() + first, std::min(iq.size() - first, bins.size()), bins.begin());
+            fft::fft(bins, false, plan);
+            for (unsigned j = 0; j < bins.size(); ++j) {
+                const auto z = bins[(j + bins.size()/2) % bins.size()];
+                const auto expected = 10. * std::log10(noise + std::norm(std::complex<double>(z)) /
+                                                       (cell_samples * cell_samples));
+                if (!(std::abs(row.power_db[j] - expected) < .001))
+                    throw std::runtime_error("Coded preview differs from shaped IQ at sample " + std::to_string(first));
+            }
+        }
+    }
+}
+
 void require_hf_fsk_spectrum() {
     using namespace datapump::matrix;
     const auto key = datapump::Crypto::amateur();
     std::vector<Profile> profiles;
-    for (const auto grid : {Waveform::mid_15_62, Waveform::wide_125})
-        for (const auto looks : {1u, 10u})
+    for (const auto grid : {Waveform::mid_15_31, Waveform::mid_15_62, Waveform::wide_125})
+        for (const auto looks : {1u, 2u, 4u, 10u})
             profiles.push_back({.copies = 1, .waveform = grid, .coded_mfsk = true, .mfsk_looks = looks});
     for (const auto grid : supported_waveforms)
         if (grid != Waveform::sub9) profiles.push_back({.copies = 1, .waveform = grid});
@@ -3162,11 +3214,13 @@ void require_hf_fsk_spectrum() {
         // Keyed, outer alternating, hopped, constant-phase outer alternating,
         // and half-turn keying on a single edge frequency.
         if (base.coded_mfsk && pattern >= 3) continue;
+        if (base.coded_mfsk && base.waveform == Waveform::mid_15_31 && pattern == 2) continue; // fixed RF only
         auto profile = base;
         if (pattern == 2) {
             profile.rf_shift_hz = 14e6;
             configure_fhss(profile, Fhss{.mode = FhssMode::fcc, .dwell_ms = 400});
         }
+        if (profile.coded_mfsk && pattern != 1) check_coded_preview(profile, key);
         std::vector<std::complex<double>> iq, pcm;
         std::array<Schedule, 2> schedules;
         for (unsigned word = 0; word < 2; ++word) {
@@ -3188,6 +3242,31 @@ void require_hf_fsk_spectrum() {
             if (word + 1 < schedules.size()) neighbors.next_tone = selected_tone(schedules[word + 1].tones.front(),
                 std::uint16_t(173 + (word + 1) * 97) ^ schedules[word + 1].word_mask);
             const auto waveform = modulate(profile, schedule, payload, 1.f, neighbors);
+            if (word == 1 && pattern == 1 && profile.coded_mfsk && profile.tone_samples() == 512) {
+                const auto previous_payload = std::uint16_t(173);
+                const auto before = selected_tone(schedules[0].tones.back(),
+                    std::uint16_t(previous_payload ^ schedules[0].word_mask));
+                const auto after = selected_tone(schedule.tones.front(),
+                    std::uint16_t(payload ^ schedule.word_mask));
+                const auto step = std::abs(int(after.position) - int(before.position));
+                const auto edge = std::max(std::abs(int(before.position) + first_bin),
+                                           std::abs(int(after.position) + first_bin));
+                if (step < 32 || edge < 48)
+                    throw std::runtime_error("64 ms coded MFSK cross-word fixture missed the adaptive transition case");
+                // The physically adjacent DATA words must glide without a
+                // fade or amplitude dip at the interleaved word boundary.
+                for (std::size_t d = 0; d < 24; ++d) {
+                    if (std::abs(std::abs(iq[iq.size() - 1 - d]) - 1.f) > 1.e-6f ||
+                        std::abs(std::abs(waveform[d]) - 1.f) > 1.e-6f)
+                        throw std::runtime_error("64 ms coded MFSK cross-word glide lost its constant envelope");
+                }
+                const auto isolated = modulate(profile, schedule, payload, 1.f, {.previous=true, .previous_tone=after});
+                bool shaped = false;
+                for (std::size_t d = 0; d < 24; ++d)
+                    shaped |= std::abs(waveform[d] - isolated[d]) > 1.e-3f;
+                if (!shaped)
+                    throw std::runtime_error("64 ms coded MFSK did not shape its physical cross-word transition");
+            }
             for (const auto value : waveform) iq.emplace_back(value);
             AudioWaveform audio(profile, schedule, payload, 1.f, pcm.size(), neighbors);
             std::vector<float> whole(audio.size_samples()), chunks(whole.size());
@@ -3278,6 +3357,7 @@ int main(int argc, char* argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--average-power") {
             require_scheduled_audio_translation();
             require_scheduled_audio_translation(true);
+            require_scheduled_glide_selection();
             require_average_power_courtesy();
             require_live_average_power();
             require_playback_interlock();
@@ -3831,6 +3911,7 @@ int main(int argc, char* argv[]) {
         require_scheduled_transmit_window();
         require_scheduled_audio_translation();
         require_scheduled_audio_translation(true);
+        require_scheduled_glide_selection();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;
     } catch (const std::exception& error) {

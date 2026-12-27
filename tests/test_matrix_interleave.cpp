@@ -11,9 +11,12 @@
 #include "matrix_blind_timing.hpp"
 #include "matrix_interleave_survival.hpp"
 #include "matrix/tone_observation.hpp"
+#include "matrix/tone_transition.hpp"
+#include "search_fft.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -222,7 +225,7 @@ struct Blackout {
 // the order from the on-air signal with no advance knowledge of message size.
 void receive(const Profile& p, const Crypto& key, std::span<const Sample> tx,
              std::span<const std::uint16_t> expected, unsigned seed, unsigned quiet_slots,
-             Trial trial = Trial::steady, Blackout blackout = {}) {
+             Trial trial = Trial::steady, Blackout blackout = {}, double energy_per_look = 1.) {
     const auto block = p.block_samples();
     Search search{.first_ordinal = utc_transmit_word_address(p, opening, 0), .ordinal_count = 1,
                   .quiet_slots = quiet_slots, .carrier_radius_hz = 0, .workers = 2,
@@ -240,7 +243,7 @@ void receive(const Profile& p, const Crypto& key, std::span<const Sample> tx,
     std::mt19937 random(seed);
     const bool normalized = trial == Trial::rs44 || trial == Trial::unit_look_energy || blackout.samples;
     std::normal_distribution<float> gaussian(0, normalized ? .70710678f : .1f);
-    const float steady_gain = normalized ? float(std::sqrt(1. / (128. * power))) : 1.f;
+    const float steady_gain = normalized ? float(std::sqrt(energy_per_look / (128. * power))) : 1.f;
     std::vector<Sample> capture(tx.size() + p.receive_tail_slots(expected.size(), quiet_slots) * block + 2048);
     for (std::size_t i = 0; i < capture.size(); ++i) {
         capture[i] = {gaussian(random), gaussian(random)};
@@ -285,6 +288,130 @@ void receive(const Profile& p, const Crypto& key, std::span<const Sample> tx,
     }
     check(next_word == expected.size() && completions == 1 && rx.processing().input_gaps == 0,
           "Interleaved reception did not finish exactly once without gaps");
+}
+
+// Cross-check every pair including the dense grid's odd multiples of
+// 31.25 Hz. Integrate the two halves independently of the CPU phase table.
+void check_glide_energy() {
+    for (auto wave : {Waveform::mid_15_31, Waveform::mid_15_62, Waveform::wide_125}) {
+        Profile p{.waveform=wave, .coded_mfsk=true};
+        for (unsigned looks : {1u, 2u, 4u, 10u, 160u}) {
+            p.mfsk_looks = looks;
+            const auto n = p.tone_samples();
+            double loss = 0.;
+            const int first = int(p.position_begin());
+            const int last = first + int(p.position_extent()) - 1;
+            for (int a = first; a <= last; a += int(p.position_stride()))
+                for (int b = first; b <= last; b += int(p.position_stride())) {
+                    const double jump = p.position_hz(b) - p.position_hz(a);
+                    const double edge = std::max(std::abs(p.position_hz(a)), std::abs(p.position_hz(b)));
+                    const double ms = n >= 512 && (std::abs(jump) >= 1000. ||
+                        (std::abs(jump) >= 500. && edge >= 750.)) ? 6. :
+                        n >= 256 && std::abs(jump) >= 250. ? 3. : 1.5;
+                    for (int d = -24; d < 24; ++d) {
+                        const double u = std::max(0., .5 - std::abs(d) / (8. * ms));
+                        const double area = std::pow(u, 6) - 3. * std::pow(u, 5) + 2.5 * std::pow(u, 4);
+                        const auto z = std::polar(1., 2. * std::numbers::pi * jump * ms * .001 * area);
+                        check(std::abs(detail::mfsk_rotation(a, b, n, std::abs(d)) - z) < 1.e-12,
+                              "Coded simulation changed the expected transition phase");
+                        loss += 1. - z.real();
+                    }
+                }
+            const double expected = std::pow(1. - loss / (n * p.position_count() * p.position_count()), 2);
+            check(std::abs(detail::mfsk_glide_power(p) - expected) < 1.e-12,
+                  "Planner omitted or mispriced the coherent glide loss");
+            auto limited = p;
+            const auto charged = detail::choose_mfsk_glide(limited, 0.);
+            check(charged == 0. && detail::transition_support(limited) == 6,
+                  "A marginal profile spent its reserve on adaptive glides");
+            auto ample = p;
+            const auto cost = detail::choose_mfsk_glide(ample, 1.);
+            check(ample.mfsk_adaptive_glide && cost >= 0. && cost < .15 &&
+                  std::abs(cost - 10. * std::log10(detail::mfsk_glide_power(limited) / expected)) < 1.e-10,
+                  "Auto did not debit the added overlap loss against spare margin");
+            std::cout << "glide positions=" << p.position_count() << " samples=" << n
+                      << " loss_db=" << -10. * std::log10(expected) << '\n';
+        }
+    }
+}
+
+// Hypothetical SSB transmit filter, 100 Hz half-cosine skirts at 300
+// and 2700 Hz. Keep the actual complex waveform for the receiver. Return
+// the mean power allowed by a shared peak limit, before erasing samples.
+double filter_at_equal_peak(std::vector<Sample>& x, const Profile& p) {
+    namespace fft = datapump::modem::detail::search_fft;
+    const auto count = x.size();
+    x.resize(std::bit_ceil(count + 2 * p.iq_rate()));
+    const fft::FloatPlan plan(x.size());
+    fft::fft(x, false, plan);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        const auto bin = i < x.size()/2 ? double(i) : double(i) - x.size();
+        const double hz = p.transmit_audio_center_hz() + bin * p.iq_rate() / x.size();
+        const double edge = std::min(hz - 300., 2700. - hz);
+        x[i] *= float(.5 + .5 * std::sin(std::numbers::pi * std::clamp(edge / 100., -.5, .5)));
+    }
+    fft::fft(x, true, plan);
+    double peak = 0., sum = 0.;
+    for (const auto z : x) peak = std::max(peak, double(std::norm(z)));
+    x.resize(count);
+    for (const auto z : x) sum += std::norm(z);
+    return sum / count / peak;
+}
+
+void check_glide_reception() {
+    Profile p{.copies=8, .address_mode=AddressMode::utc, .waveform=Waveform::mid_15_62,
+              .audio_carrier_hz=1650., .rf_shift_hz=435278350., .absolute_carrier_hz=435280000.,
+              .coded_mfsk=true, .mfsk_looks=4};
+    const auto key = Crypto::amateur();
+    constexpr std::array<std::uint16_t, 5> words{713, 82, 1001, 419, 267};
+    auto adaptive = transmit(p, key, words);
+    p.mfsk_adaptive_glide = false;
+    auto original = transmit(p, key, words);
+    check(original.size() == adaptive.size() && original != adaptive, "Missing alternate pulse shape");
+    for (std::size_t i = 0; i < adaptive.size(); ++i) {
+        const auto d = i % p.tone_samples();
+        if (d >= 24 && d + 24 <= p.tone_samples())
+            check(original[i] == adaptive[i], "Adaptive pulse changed the flat keyed tone");
+    }
+    // Receive with the opposite shaping choice. No extra search or
+    // signalled mode is needed. Test a half-page fade and a cycling relay.
+    receive(p, key, adaptive, words, 501, satellite_quiet_slots, Trial::unit_look_energy,
+            {adaptive.size()/4, adaptive.size()/2, 0});
+    receive(p, key, adaptive, words, 501, satellite_quiet_slots, Trial::unit_look_energy,
+            {0, 40000, 56000}, 1.8);
+    p.mfsk_adaptive_glide = true;
+    receive(p, key, original, words, 501, satellite_quiet_slots, Trial::unit_look_energy,
+            {0, 40000, 56000}, 1.8);
+    const auto before = filter_at_equal_peak(original, p);
+    const auto after = filter_at_equal_peak(adaptive, p);
+    const double gain = 10. * std::log10(after / before);
+    check(before > 0. && after <= 1. && gain > .5,
+          "The peak-limited reference filter lost its adaptive transmit benefit");
+    std::cout << "glide filtered mean/peak gain_db=" << gain << '\n';
+    p.mfsk_adaptive_glide = false;
+    receive(p, key, adaptive, words, 501, satellite_quiet_slots, Trial::unit_look_energy,
+            {0, 40000, 56000}, 1.8 * after);
+
+    // Check the longer-hold extension independently of the measured clip.
+    // Use a different UTC train at the translated and untranslated centers.
+    p.copies = 2;
+    p.mfsk_looks = 10;
+    const auto later = utc_data_start_at_or_after(opening + 61s, p);
+    for (const auto center : {1531., 1775.}) {
+        p.audio_carrier_hz = center;
+        p.rf_shift_hz = *p.absolute_carrier_hz - center;
+        p.mfsk_adaptive_glide = false;
+        auto fixed = transmit(p, key, words, later);
+        const auto fixed_power = detail::mfsk_glide_power(p);
+        p.mfsk_adaptive_glide = true;
+        auto shaped = transmit(p, key, words, later);
+        const auto cost = 10. * std::log10(fixed_power / detail::mfsk_glide_power(p));
+        const auto headroom = 10. * std::log10(filter_at_equal_peak(shaped, p) / filter_at_equal_peak(fixed, p));
+        check(cost > 0. && cost < .06 && headroom > cost,
+              "Longer holds lost the modeled peak-limited benefit");
+        std::cout << "glide 160 ms center=" << center << " headroom_db=" << headroom
+                  << " incremental_cost_db=" << cost << '\n';
+    }
 }
 
 // Bounded configured-opening checks, separate from both blind throughput
@@ -837,6 +964,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         check(argc == 1, "Expected no arguments, --check-gpu, --late-page, --late-margin, --late-pass, --late-link, --late-deep, --late-train, --late-gpu, --message-fades, --message-hours, --message-margin, --fade-sweep, --long-fades, --pass-fades, --timing, --timing-auto or --timing-gpu");
+        check_glide_energy();
+        check_glide_reception();
         check_lane_ambiguity();
         check_clock_work();
         check_wide_layouts();

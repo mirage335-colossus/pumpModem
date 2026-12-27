@@ -96,6 +96,7 @@ void quote_plan(SatelliteLink& quote) {
             plan.margin_db+=correction;
             if(plan.uninterrupted_margin_db)*plan.uninterrupted_margin_db+=correction;
             plan.tx_joules_per_bit*=quote.effective_watts; // reference transmitter is 1 W
+            plan.preserve_mfsk_reserve(in.reserve_db);
             if(!(plan.margin_db>=in.reserve_db)) {
                 plan.fits=false;
                 plan.margin_shortfall_db=in.reserve_db-plan.margin_db;

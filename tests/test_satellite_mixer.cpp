@@ -35,8 +35,15 @@ int main() {
                 check(!ic7100_pcm_target(0,128,format,-12800,step,raw,{1},-12),
                       "unrecognized, attenuated deliberately, or already stronger playback changed");
             check(!ic7100_pcm_target(0,128,format,-12800,step,{105,105},{1,0},-12)&&
-                  !ic7100_pcm_target(0,127,format,-12800,step,{105,105},{1},-12),
+                  !ic7100_pcm_target(0,127,format,-12800,step,{105,105},{1},-12)&&
+                  !ic7100_pcm_target(0,128,format,-12800,step,{116,116},{1,1},-12),
                   "mute or unknown codec range changed");
+            for(long raw:{116,119,120})
+                check(ic7100_pcm_target(0,128,format,-12800,step,{raw,raw},{1,1},-8,true)==120,
+                      "recognized −12 through −8 dB pair must be eligible for UHF reference");
+            check(!ic7100_pcm_target(0,128,format,-12800,step,{121,121},{1,1},-8,true)&&
+                  !ic7100_pcm_target(0,128,format,-12800,step,{105,105},{1,0},-8,true),
+                  "stronger operator setting or mismatched pair must not be changed");
         }
         check(!ic7100_weak_drive_profile({})&&!ic7100_weak_drive_profile(0)&&ic7100_weak_drive_profile(44)&&
               !ic7100_weak_drive_profile(45),"USB drive guard");
@@ -44,28 +51,78 @@ int main() {
             .requested=true,.native=true,.automatic_radio=true,.selected_watts=40,
             .routine_relay=true,.automatic_ptt=true,.full_envelope=true,.exposed=false,
             .scheduled=true,.fixed_channel=true};
+        for(double gain:{.0001,.5,.95,1.})
+            check(ic7100_matrix_drive_requested(true,false,gain),
+                  "software attenuation also removed the prepared mixer reference");
+        for(double gain:{-1.,0.,1.05,1.75,std::numeric_limits<double>::quiet_NaN()})
+            check(!ic7100_matrix_drive_requested(true,false,gain),"mute or boost requested mixer change");
+        check(!ic7100_matrix_drive_requested(false,false,.5)&&!ic7100_matrix_drive_requested(true,true,.5),
+              "manual or calibrated playback requested mixer change");
         check(ic7100_matrix_drive_allowed(allowed),"ordinary scheduled native drive was excluded");
+        auto strong=allowed;
+        strong.coded_mfsk=true;
+        strong.tx_dial_hz=435.1e6;
+        strong.applied_watts=35.;
+        check(ic7100_matrix_strong_drive_allowed(strong),"Auto at actual full UHF power was excluded");
+        const auto peak=Ic7100DriveTarget::uhf_full_power_minus_8_db;
+        check(ic7100_prefer_glide(peak,32,512,.135)&&ic7100_prefer_glide(peak,32,1280,.054)&&
+              !ic7100_prefer_glide(peak,32,256,.04)&&!ic7100_prefer_glide(peak,16,512,.13)&&
+              !ic7100_prefer_glide(peak,64,512,.13)&&!ic7100_prefer_glide(peak,32,512,.151)&&
+              !ic7100_prefer_glide(peak,32,512,std::numeric_limits<double>::quiet_NaN())&&
+              !ic7100_prefer_glide(Ic7100DriveTarget::none,32,512,.135)&&
+              !ic7100_prefer_glide(Ic7100DriveTarget::fallback_minus_12_db,32,512,.135),
+              "Peak-limited pulse needs a verified matching drive, grid, duration and bounded loss");
+        strong.coded_mfsk=false;
+        check(!ic7100_matrix_strong_drive_allowed(strong),"uncoded format received stronger drive");
+        strong.coded_mfsk=true;
+        for(double hz:{145.9e6,1.2e9,std::numeric_limits<double>::quiet_NaN()}) {
+            auto denied=strong;
+            denied.tx_dial_hz=hz;
+            check(!ic7100_matrix_strong_drive_allowed(denied),"unexpected frequency received stronger drive");
+        }
+        for(double watts:{0.,20.,34.99,40.,std::numeric_limits<double>::quiet_NaN()}) {
+            auto denied=strong;
+            denied.applied_watts=watts;
+            check(!ic7100_matrix_strong_drive_allowed(denied),"non-full UHF power received stronger drive");
+        }
         for(auto member:{&Ic7100MatrixDrivePolicy::requested,&Ic7100MatrixDrivePolicy::native,
                          &Ic7100MatrixDrivePolicy::automatic_radio,&Ic7100MatrixDrivePolicy::routine_relay,
                          &Ic7100MatrixDrivePolicy::automatic_ptt,&Ic7100MatrixDrivePolicy::full_envelope,
                          &Ic7100MatrixDrivePolicy::scheduled,&Ic7100MatrixDrivePolicy::fixed_channel}) {
-            auto denied=allowed;
+            auto denied=strong;
             denied.*member=false;
-            check(!ic7100_matrix_drive_allowed(denied),"missing drive condition accepted");
+            check(!ic7100_matrix_drive_allowed(denied)&&!ic7100_matrix_strong_drive_allowed(denied),"missing drive condition accepted");
         }
-        auto denied=allowed;
+        auto denied=strong;
         denied.exposed=true;
-        check(!ic7100_matrix_drive_allowed(denied),"exposed relay accepted");
-        denied=allowed;
+        check(!ic7100_matrix_drive_allowed(denied)&&!ic7100_matrix_strong_drive_allowed(denied),"exposed relay accepted");
+        denied=strong;
         for(double watts:{0.,.002,1.,4.,std::numeric_limits<double>::quiet_NaN(),
                           std::numeric_limits<double>::infinity()}) {
             denied.selected_watts=watts;
-            check(!ic7100_matrix_drive_allowed(denied),"explicit or invalid watt limit accepted");
+            check(!ic7100_matrix_drive_allowed(denied)&&!ic7100_matrix_strong_drive_allowed(denied),"explicit or invalid watt limit accepted");
         }
         Ic7100PcmLease inert;
         check(inert.restore()&&inert.restore(),"empty mixer release");
         const auto ready=ic7100_pcm_description(0,128,1,-12800,100,{105,105},{1});
+        const auto at_minus12=ic7100_pcm_description(0,128,1,-12800,100,{116,116},{1});
+        const auto at_minus9=ic7100_pcm_description(0,128,1,-12800,100,{119,119},{1});
+        const auto at_minus8=ic7100_pcm_description(0,128,1,-12800,100,{120,120},{1});
         const auto higher=ic7100_pcm_description(0,128,1,-12800,100,{121,121},{1});
+        check(ready.weak_drive&&ready.strong_drive&&at_minus12.strong_drive&&at_minus9.strong_drive&&
+              at_minus8.strong_drive&&!higher.strong_drive,"paired PCM reference recognition boundaries");
+        check(ic7100_drive_target(ready,44,true,true)==Ic7100DriveTarget::uhf_full_power_minus_8_db&&
+              ic7100_drive_target(at_minus12,44,true,true)==Ic7100DriveTarget::uhf_full_power_minus_8_db&&
+              ic7100_drive_target(at_minus9,44,true,true)==Ic7100DriveTarget::uhf_full_power_minus_8_db&&
+              ic7100_drive_target(at_minus8,44,true,true)==Ic7100DriveTarget::uhf_full_power_minus_8_db,
+              "USB MOD 44 eligible UHF cases choose −8 dB target");
+        check(ic7100_drive_target(ready,43,true,true)==Ic7100DriveTarget::fallback_minus_12_db&&
+              ic7100_drive_target(ready,45,true,true)==Ic7100DriveTarget::none&&
+              ic7100_drive_target(ready,44,true,false)==Ic7100DriveTarget::fallback_minus_12_db&&
+              ic7100_drive_target(at_minus9,44,true,false)==Ic7100DriveTarget::none&&
+              ic7100_drive_target(higher,44,true,true)==Ic7100DriveTarget::none&&
+              ic7100_drive_target(ready,44,false,true)==Ic7100DriveTarget::none,
+              "fallback and stronger-target exclusions");
         check(!higher.weak_drive&&ic7100_prepare_drive({},inert,higher,44,true)==higher&&
               ic7100_prepare_drive({},inert,ready,45,true)==ready&&
               ic7100_prepare_drive({},inert,ready,44,false)==ready,

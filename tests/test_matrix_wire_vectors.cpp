@@ -892,8 +892,19 @@ std::complex<double> expected_baseband(const Profile& profile, const Schedule& s
         const auto old = after ? slot - 1 : slot;
         const auto turn = std::remainder(phase(old + 1) - phase(old), 1.);
         const auto middle = .5 * (frequency(old) + frequency(old + 1));
-        const double width = turn == 0. ? .0015 :
+        double width = turn == 0. ? .0015 :
             (1. + 2. * std::abs(turn)) / (1400. - (turn > 0. ? middle : -middle));
+        if (profile.coded_mfsk && turn == 0.) {
+            const auto before = schedule.tones[old].position[word];
+            const auto next = schedule.tones[old + 1].position[word];
+            const auto step = std::abs(int(next) - int(before));
+            const auto edge = std::max(std::abs(int(before) + first_bin), std::abs(int(next) + first_bin));
+            unsigned half = 6;
+            if (profile.tone_samples() >= 512 &&
+                (step >= 64 || (step >= 32 && edge >= 48))) half = 24;
+            else if (profile.tone_samples() >= 256 && step >= 16) half = 12;
+            width = 2. * half / profile.iq_rate();
+        }
         const double t = (double(local) - (after ? 0. : duration)) / rate;
         if (std::abs(t) < width / 2.) {
             const double u = .5 + t / width;
@@ -1017,6 +1028,75 @@ void check_waveform_profiles(const datapump::Crypto& key) {
                     std::abs(adjacent / double(cell_samples)) < 1.e-4,
                     "Matrix waveform I/Q did not agree with its scheduled frequency bin and phase");
         }
+    }
+}
+
+void check_coded_interleaved_boundary(const datapump::Crypto& key) {
+    // Two 32 ms looks give 15.625 baud. This fixture makes the word
+    // boundary itself a full-span transition so the first and last coded
+    // symbols exercise the adaptive policy across separate DATA blocks.
+    const Profile profile{.copies = 1, .waveform = Waveform::mid_15_31,
+                          .coded_mfsk = true, .mfsk_looks = 2};
+    require(profile.iq_rate() == 8000 && profile.fsk_rate_hz() == 15.625 &&
+            profile.tone_spacing_hz() == 31.25 && profile.tone_samples() == 512,
+            "Coded MFSK 64 ms cross-word fixture has the wrong physical geometry");
+    const std::uint16_t first_payload = 173, second_payload = 270;
+    auto previous = make_schedule(profile, key, 0);
+    auto next = make_schedule(profile, key, profile.address_step());
+    for (auto& tone : previous.tones) tone.position.fill(profile.position_begin());
+    for (auto& tone : next.tones)
+        tone.position.fill(std::uint16_t(profile.position_begin() + profile.position_extent() - 1));
+    const auto before = selected_tone(previous.tones.back(),
+        std::uint16_t(first_payload ^ previous.word_mask));
+    const auto after = selected_tone(next.tones.front(),
+        std::uint16_t(second_payload ^ next.word_mask));
+    constexpr unsigned half = 24;
+    require(after.position - before.position == 126 && before.phase_quarters == after.phase_quarters,
+            "Expected a phase-continuous jump across the entire dense coded alphabet");
+
+    const auto before_iq = modulate(profile, previous, first_payload, 1.f,
+        {.next = true, .next_tone = after});
+    const auto after_iq = modulate(profile, next, second_payload, 1.f,
+        {.previous = true, .previous_tone = before});
+    AudioWaveform before_audio(profile, previous, first_payload, 1.f, 0,
+        {.next = true, .next_tone = after});
+    AudioWaveform after_audio(profile, next, second_payload, 1.f, before_audio.size_samples(),
+        {.previous = true, .previous_tone = before});
+    std::vector<float> before_pcm(before_audio.size_samples()), after_pcm(after_audio.size_samples());
+    before_audio.render(before_pcm, 0);
+    after_audio.render(after_pcm, 0);
+    Schedule joined;
+    Tone old_tone{}, new_tone{};
+    old_tone.position.fill(before.position);
+    new_tone.position.fill(after.position);
+    old_tone.phase_quarters = before.phase_quarters;
+    new_tone.phase_quarters = after.phase_quarters;
+    joined.tones = {old_tone, new_tone};
+    const auto support = half + 2; // includes both the edge and the first flat sample
+    for (std::size_t d = 0; d < support; ++d) {
+        const auto old_local = profile.tone_samples() - d - 1;
+        const auto old_expected = expected_baseband(profile, joined, 0, 0, old_local, profile.iq_rate());
+        const auto new_expected = expected_baseband(profile, joined, 0, 1, d, profile.iq_rate());
+        require(std::abs(std::complex<double>(before_iq[before_iq.size() - 1 - d]) - old_expected) < 1.e-6 &&
+                std::abs(std::complex<double>(after_iq[d]) - new_expected) < 1.e-6,
+                "Coded MFSK 64 ms interleaved cross-word boundary disagreed with independent phase reference");
+        require(std::abs(std::abs(before_iq[before_iq.size() - 1 - d]) - 1.f) < 1.e-6f &&
+                std::abs(std::abs(after_iq[d]) - 1.f) < 1.e-6f,
+                "Coded MFSK 64 ms interleaved cross-word boundary lost constant amplitude");
+    }
+    for (std::size_t d = 0; d < half * 6 + 2; ++d) {
+        const auto old_local = profile.audio_samples(profile.tone_samples()) - d - 1;
+        const auto old_frame = before_pcm.size() - 1 - d;
+        const auto new_frame = before_pcm.size() + d;
+        const auto old_baseband = expected_baseband(profile, joined, 0, 0, old_local, audio_rate);
+        const auto new_baseband = expected_baseband(profile, joined, 0, 1, d, audio_rate);
+        const auto old_expected = std::real(old_baseband * std::polar(1., 2. * std::numbers::pi *
+            profile.transmit_audio_center_hz() * old_frame / audio_rate));
+        const auto new_expected = std::real(new_baseband * std::polar(1., 2. * std::numbers::pi *
+            profile.transmit_audio_center_hz() * new_frame / audio_rate));
+        require(std::abs(before_pcm[old_frame] - old_expected) < 2.e-5 &&
+                std::abs(after_pcm[d] - new_expected) < 2.e-5,
+                "Coded MFSK PCM did not scale the adaptive IQ transition by six");
     }
 }
 
@@ -2747,6 +2827,7 @@ int main() {
     check_utc_compatible_periods(key);
     check_long_tone_visits(key);
     check_waveform_profiles(key);
+    check_coded_interleaved_boundary(key);
     check_channel_address(key);
     check_named_channels(key);
     check_wide_capture_waveform(key);

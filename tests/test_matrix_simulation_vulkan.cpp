@@ -35,18 +35,36 @@ constexpr double iq_rate = 3200.;
 constexpr unsigned position_a = 7, position_b = grid_positions - 4;
 constexpr std::uint64_t index_rollover = std::uint64_t{1} << 32;
 
+// Keep this oracle independent of the production width selector. It encodes
+// the stated IQ-sample policy directly so the GPU path is checked against
+// an analytical expectation, including both duration and edge thresholds.
+unsigned expected_glide_half(int before, int after, std::uint64_t tone_samples, bool adaptive = true) {
+    if (!adaptive) return mfsk_transition_samples;
+    const int step = std::abs(after - before);
+    const int edge = std::max(std::abs(before + first_bin), std::abs(after + first_bin));
+    if (tone_samples >= mfsk_glide::long_samples &&
+        (step >= mfsk_glide::large_step ||
+         (step >= mfsk_glide::edge_step && edge >= mfsk_glide::edge_bin)))
+        return mfsk_max_transition_samples;
+    if (tone_samples >= mfsk_glide::medium_samples && step >= mfsk_glide::medium_step)
+        return 2 * mfsk_transition_samples;
+    return mfsk_transition_samples;
+}
+
 struct ToneFixture {
     std::uint64_t tone_samples, extent;
-    bool smooth_tones;
+    bool smooth_tones, adaptive_glide;
     std::array<Complex, cell_samples> phases;
     std::vector<std::uint32_t> tones;
     std::vector<std::array<Complex, interpolation_phases>> response{grid_positions};
 
-    ToneFixture(std::uint64_t tone_length, std::size_t count, bool smooth = false)
-        : tone_samples(tone_length), extent(tone_length * count), smooth_tones(smooth), tones(count) {
+    ToneFixture(std::uint64_t tone_length, std::size_t count, bool smooth = false,
+                unsigned smooth_first = 112, unsigned smooth_last = 236, bool adaptive = true)
+        : tone_samples(tone_length), extent(tone_length * count), smooth_tones(smooth), adaptive_glide(adaptive),
+          tones(count) {
         for (std::size_t i = 0; i < phases.size(); ++i)
             phases[i] = std::polar(1., tau * static_cast<double>(i) / phases.size());
-        const unsigned first = smooth ? 112 : position_a, last = smooth ? 236 : position_b;
+        const unsigned first = smooth ? smooth_first : position_a, last = smooth ? smooth_last : position_b;
         for (std::size_t i = 0; i < tones.size(); ++i)
             tones[i] = (i % 2 ? last : first) | (std::uint32_t(smooth ? 1 : (3 * i + 1) % 4) << 9);
         const auto& taps = interpolation_table();
@@ -64,6 +82,7 @@ struct ToneFixture {
     SimulationVulkanSource source() const {
         SimulationVulkanSource value{extent, tone_samples, tones, phases, response};
         value.smooth_tones = smooth_tones;
+        value.mfsk_adaptive_glide = adaptive_glide;
         return value;
     }
 
@@ -85,12 +104,17 @@ struct ToneFixture {
         const auto integrated_step = [](double u) {
             return std::pow(u, 6) - 3. * std::pow(u, 5) + 2.5 * std::pow(u, 4);
         };
-        constexpr double width = mfsk_transition_samples;
+        const double left_width = previous == simulation_muted_tone ? 0. :
+            expected_glide_half(int(previous & 511u), int(tone & 511u), tone_samples, adaptive_glide);
+        const double right_width = next == simulation_muted_tone ? 0. :
+            expected_glide_half(int(tone & 511u), int(next & 511u), tone_samples, adaptive_glide);
         double phase_area = 0.;
-        if (local < width && previous != simulation_muted_tone) {
+        if (local < left_width && previous != simulation_muted_tone) {
+            const double width = left_width;
             const double delta = int(tone & 511u) - int(previous & 511u);
             phase_area = delta * (2. * width * integrated_step((local + width) / (2. * width)) - local);
-        } else if (remaining < width && next != simulation_muted_tone) {
+        } else if (remaining < right_width && next != simulation_muted_tone) {
+            const double width = right_width;
             const double delta = int(next & 511u) - int(tone & 511u);
             phase_area = delta * 2. * width * integrated_step((width - remaining) / (2. * width));
         }
@@ -636,6 +660,35 @@ int main(int argc, char** argv) {
         // Staged source phase resets occur on 512-sample cells. Here the
         // reset is inside the two short quiet tones covering samples 384–640.
         compare_capture(*adapter,smooth_short,1.,false,cell_samples,&helper,8000,&key);
+        // Exercise each adaptive-width branch independently of the production
+        // selector: long/high-step, medium/high-step, a duration-ineligible
+        // large step, and the long-tone low-step edge criterion.
+        if (expected_glide_half(112,236,128) != 6 || expected_glide_half(112,127,256) != 6 ||
+            expected_glide_half(112,128,256) != 12 || expected_glide_half(112,236,256) != 12 ||
+            expected_glide_half(112,236,512) != 24 || expected_glide_half(112,120,512) != 6 ||
+            expected_glide_half(144,207,512) != 12 || expected_glide_half(144,208,512) != 24 ||
+            expected_glide_half(129,161,512) != 12 || expected_glide_half(128,160,512) != 24)
+            throw std::runtime_error("Vulkan adaptive-glide fixtures do not cover the specified width boundaries");
+        if (expected_glide_half(112,236,512,false) != mfsk_transition_samples)
+            throw std::runtime_error("Vulkan fixed-glide fixture does not preserve the 6-sample half-width");
+        ToneFixture smooth_medium(256,32,true);
+        compare_capture(*adapter,smooth_medium,0.,false,0,nullptr,8000);
+        // Tight-margin mode must retain the historical 6-sample half even
+        // when adaptive mode would choose the maximum 24-sample support.
+        ToneFixture smooth_fixed_large_step(512,32,true,112,236,false);
+        compare_capture(*adapter,smooth_fixed_large_step,0.,false,0,nullptr,8000);
+        ToneFixture smooth_medium_small_step(256,32,true,112,120);
+        compare_capture(*adapter,smooth_medium_small_step,0.,false,0,nullptr,8000);
+        ToneFixture smooth_large_step_boundary(512,32,true,144,208);
+        compare_capture(*adapter,smooth_large_step_boundary,0.,false,0,nullptr,8000);
+        ToneFixture smooth_long_edge(512,32,true,100,132);
+        compare_capture(*adapter,smooth_long_edge,0.,false,0,nullptr,8000);
+        ToneFixture smooth_edge_boundary(512,32,true,128,160);
+        compare_capture(*adapter,smooth_edge_boundary,0.,false,0,nullptr,8000);
+        ToneFixture smooth_below_edge_boundary(512,32,true,129,161);
+        compare_capture(*adapter,smooth_below_edge_boundary,0.,false,0,nullptr,8000);
+        ToneFixture smooth_long_low_edge(512,32,true,144,176);
+        compare_capture(*adapter,smooth_long_low_edge,0.,false,0,nullptr,8000);
         ToneFixture smooth_slow(1280,32,true);
         compare_capture(*adapter,smooth_slow,0.,true,0,&helper,8000);
         helper.aux_only="Off";

@@ -157,6 +157,10 @@ struct LinkPlan {
     // Auto can admit a short-symbol search even if the held receiver
     // cannot provide any time/energy comparison at this carrier slew.
     std::string preferred_rate_note;
+    // Optional TX shaping charged against spare projection energy. A pass
+    // may subsequently replace its reference path or debit an edge taper.
+    double mfsk_glide_loss_db = 0;
+    void preserve_mfsk_reserve(double minimum_margin_db);
 };
 
 // Returns a theoretical energy estimate and a receiver search proposal ranked

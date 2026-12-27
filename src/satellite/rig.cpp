@@ -806,7 +806,7 @@ std::string Rig::finish_transmit(bool manual) {
     return error;
 }
 
-TransmitMeters Rig::transmit_meters(std::chrono::milliseconds budget) {
+TransmitMeters Rig::transmit_meters(std::chrono::milliseconds budget,bool extended) {
     auto& r=*impl_;
     TransmitMeters result;
     if(!r.opened||!r.configured||r.uncertain||budget.count()<=0)return result;
@@ -822,6 +822,14 @@ TransmitMeters Rig::transmit_meters(std::chrono::milliseconds budget) {
     try {
         result.forward=read(0x11);
         result.alc=read(0x13);
+        // The 19,200 baud IC-7100 typically takes about 20 ms per query.
+        // Leave room for the reply, with the same absolute deadline for all
+        // four readings. Prefer Vd if only one more exchange is plausible.
+        if(extended) {
+            constexpr auto room=std::chrono::milliseconds(25);
+            if(end-Clock::now()>=room)result.vd=read(0x15);
+            if(end-Clock::now()>=room)result.swr=read(0x12);
+        }
     } catch(...) {} // Diagnostics must not change the transmitter lifecycle.
     return result;
 }

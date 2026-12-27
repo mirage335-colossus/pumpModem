@@ -26,6 +26,7 @@ struct TransmitPreview {
     double first_hz = 0;
     double iq_rate = sample_rate;
     double bin_spacing_hz = spacing_hz;
+    double coded_glide_limit_ms = 0;
 };
 
 struct TransmitPreviewOptions {

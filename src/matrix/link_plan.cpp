@@ -6,6 +6,7 @@
 #include "datapump/tuning.hpp"
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/long_diffuse.hpp"
+#include "matrix/tone_transition.hpp"
 #include "illustrative_fhss.hpp"
 
 #include <algorithm>
@@ -1737,6 +1738,17 @@ double Interruption::surviving_fraction(double word, double tone) const {
     return std::max(0., std::floor(usable / tone) * tone / word);
 }
 
+void LinkPlan::preserve_mfsk_reserve(double minimum_margin_db) {
+    if (!(mfsk_glide_loss_db > 0.) || margin_db >= minimum_margin_db) return;
+    // Drop exactly the previously priced increment. This changes neither
+    // the public calendar nor any actual path, outage or ramp loss.
+    profile.mfsk_adaptive_glide = false;
+    required_en0_db -= mfsk_glide_loss_db;
+    margin_db += mfsk_glide_loss_db;
+    if (uninterrupted_margin_db) *uninterrupted_margin_db += mfsk_glide_loss_db;
+    mfsk_glide_loss_db = 0.;
+}
+
 double interruption_energy_limit(double uninterrupted_margin_db) {
     if (!(uninterrupted_margin_db > 0.)) return 0.;
     return -std::expm1(-uninterrupted_margin_db * (std::log(10.) / 10.)) / 3.;
@@ -2370,6 +2382,12 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         plan.margin_db = plan.block_en0_db - plan.required_en0_db;
                         if (plan.margin_db < inputs.reserve_db) continue;
                     }
+                    // Decide after the final outage quote. Never change the
+                    // wire calendar to pay for optional transmitter shaping.
+                    const auto glide = detail::choose_mfsk_glide(plan.profile, plan.margin_db - inputs.reserve_db);
+                    plan.mfsk_glide_loss_db = glide;
+                    plan.required_en0_db += glide;
+                    plan.margin_db -= glide;
                     if (retained < 1.) {
                         plan.uninterrupted_margin_db = plan.margin_db + (ideal - continuous);
                         plan.modeled_outage_fraction = 1. - retained;

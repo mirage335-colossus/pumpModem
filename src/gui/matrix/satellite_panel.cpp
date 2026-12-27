@@ -649,6 +649,13 @@ bool SatellitePanel::automatic_ptt(bool noise) const {
     return field(F::satellite_rig).selected=="auto"&&
            (choice=="civ"||(!noise&&choice=="auto"));
 }
+std::string SatellitePanel::DrivePlayback::glide_notice() const {
+    if(!extra_projection_loss_db)return {};
+    std::ostringstream text;
+    text<<"\nIC-7100 adaptive glide · "<<std::fixed<<std::setprecision(3)<<*extra_projection_loss_db
+        <<" dB extra tone loss at equal drive · peak benefit unmeasured";
+    return text.str();
+}
 matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive) {
     auto power=live_courtesy_?matrix::TransmitPower(live_courtesy_->level):matrix::TransmitPower(manual_courtesy());
     if(!noise&&active_&&*active_<catalog().size()&&catalog()[*active_].norad==7530)
@@ -658,21 +665,25 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
         // a receiver, simulation, preview, manual-dials or Console stream.
         const auto key=automatic_ptt(noise)?TransmitKeying::civ:TransmitKeying::manual;
         if(allow_drive&&drive_eligible_&&!noise&&key==TransmitKeying::civ&&usb_&&*usb_&&
-           usb_mixer_.weak_drive&&!usb_mixer_.muted&&power.current()==matrix::AveragePower::full) {
+           (usb_mixer_.weak_drive||(strong_drive_eligible_&&usb_mixer_.strong_drive))&&
+           !usb_mixer_.muted&&power.current()==matrix::AveragePower::full) {
             drive_=std::make_shared<DrivePlayback>();
             const auto drive=drive_;
             const auto device=*usb_;
             const auto original=usb_mixer_;
             const auto envelope=power.automatic;
-            power.ready=[owner=monitor_,key,drive,device,original,envelope](std::stop_token stop) {
+            const bool strong_eligible=strong_drive_eligible_;
+            power.ready=[owner=monitor_,key,drive,device,original,envelope,strong_eligible](std::stop_token stop) {
                 if(stop.stop_requested()||ic7100_playback(device)!=original||
                    (envelope&&envelope->load(std::memory_order_relaxed)!=matrix::AveragePower::full))return false;
                 Ic7100Playback actual;
                 {
                     std::lock_guard lock(drive->mutex);
                     if(drive->finished)return false;
-                    actual=ic7100_prepare_drive(device,drive->lease,original,owner->usb_mod_level(),true);
-                    if(actual!=original)drive->borrowed=actual;
+                    const auto usb_mod=owner->usb_mod_level();
+                    actual=ic7100_prepare_drive(device,drive->lease,original,usb_mod,true,strong_eligible);
+                    drive->target=ic7100_drive_target(original,usb_mod,true,strong_eligible);
+                    if(drive->target!=Ic7100DriveTarget::none)drive->prepared=actual;
                 }
                 // The native mixer read verifies the USB generation before
                 // and after access. Recheck at the serial worker's last PTT
@@ -681,6 +692,13 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
                     return (!envelope||envelope->load(std::memory_order_relaxed)==matrix::AveragePower::full)&&
                            !actual.description.empty()&&ic7100_playback(device)==actual;
                 });
+            };
+            if(strong_eligible)power.prefer_peak_limited_glide=[drive](const matrix::Profile& p,double loss) {
+                std::lock_guard lock(drive->mutex);
+                if(drive->finished||!drive->prepared||
+                   !ic7100_prefer_glide(drive->target,p.position_count(),p.tone_samples(),loss))return false;
+                drive->extra_projection_loss_db=loss;
+                return true;
             };
             power.finish=[owner=monitor_,drive]() noexcept {
                 try {
@@ -734,6 +752,7 @@ void SatellitePanel::update_transmit_power(double utc) {
 }
 bool SatellitePanel::begin_transmit(double applied_watts,const matrix::Profile& profile) {
     drive_eligible_=false;
+    strong_drive_eligible_=false;
     drive_notice_.clear();
     if(!transmit_configured(applied_watts))return false;
     if(usb_&&*usb_&&(usb_mixer_.muted||read_playback(*usb_)!=usb_mixer_))return false;
@@ -750,7 +769,7 @@ bool SatellitePanel::begin_transmit(double applied_watts,const matrix::Profile& 
         update_transmit_power(last_tick_);
     }
     if(field(F::satellite_rig).selected=="auto") {
-        if(!monitor_->begin_transmit(*active_,*watts_)) {live_courtesy_.reset();return false;}
+        if(!monitor_->begin_transmit(*active_,*watts_,true)) {live_courtesy_.reset();return false;}
         transmitting_watts_=watts_;
     }
     if(active_&&predictions_.site&&native_mixer_&&live_transfer()) {
@@ -763,12 +782,15 @@ bool SatellitePanel::begin_transmit(double applied_watts,const matrix::Profile& 
                 *predictions_.site,predictions_.radius_miles,transfer_->start_utc,transfer_->latest_end_utc,
                 correction(mode.norad,transfer_->start_utc),&adjustments(),
                 matrix_courtesy_spectrum(mode,offset(*active_),settings(),profile)).has_value());
-        drive_eligible_=ic7100_matrix_drive_allowed({
+        const Ic7100MatrixDrivePolicy policy{
             .requested=true,.native=native_mixer_,.automatic_radio=field(F::satellite_rig).selected=="auto",
             .selected_watts=settings().watts,.routine_relay=routine_linear_relay(mode),
             .automatic_ptt=automatic_ptt(false),.full_envelope=full,.exposed=exposed,
             .scheduled=scheduled,.fixed_channel=profile.address_mode==matrix::AddressMode::utc&&
-                !profile.hopping&&!profile.fhss.enabled()});
+                !profile.hopping&&!profile.fhss.enabled(),
+            .coded_mfsk=profile.coded_mfsk,.tx_dial_hz=tx_dial_,.applied_watts=applied_watts};
+        drive_eligible_=ic7100_matrix_drive_allowed(policy);
+        strong_drive_eligible_=ic7100_matrix_strong_drive_allowed(policy);
     }
     return true;
 }
@@ -781,7 +803,8 @@ std::string SatellitePanel::end_transmit() {
         fault=monitor_->transmit_error();
         if(drive_) {
             std::lock_guard lock(drive_->mutex);
-            if(drive_->borrowed)drive_notice_="Last TX USB playback · "+drive_->borrowed->description;
+            if(drive_->prepared)drive_notice_="Prepared TX USB playback · "+drive_->prepared->description+
+                " · RF watts unmeasured"+drive_->glide_notice();
             if(!drive_->finished) {
                 if(!drive_->lease.restore())drive_->fault="Check IC-7100 PCM level. Mixer restoration failed.";
                 drive_->finished=true;
@@ -793,7 +816,7 @@ std::string SatellitePanel::end_transmit() {
         }
         if(!fault.empty())handoff_warning_=fault;
     }
-    drive_.reset();drive_eligible_=false;usb_check_={};
+    drive_.reset();drive_eligible_=false;strong_drive_eligible_=false;usb_check_={};
     transmitting_watts_.reset();
     dirty_=true;
     return fault;
@@ -3122,6 +3145,11 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             if(profile.coded_mfsk)s<<" · span up to "<<profile.mfsk_interleave_depth()<<" words";
             if(t->link.shared_cn0_db_hz)s<<" · shared "<<compact(*t->link.shared_cn0_db_hz)<<" dB-Hz";
             s<<'\n';
+            if(!drive_&&native_mixer_&&automatic_ptt()&&usb_mixer_.strong_drive&&
+               profile.coded_mfsk&&!profile.mfsk_adaptive_glide&&profile.position_count()==32&&
+               profile.tone_samples()>=512&&routine_linear_relay(catalog()[t->index])&&
+               !t->affected&&std::abs(t->link.effective_watts-35.)<1.e-6)
+                s<<"1.5 ms planned · verified full IC-7100 UHF drive may use adaptive glides\n";
             show_interleave_fallback(s,t->link);
             if(live_context_&&!live_context_->uplink.audio_offsets_hz.empty()) {
                 const auto& path=live_context_->uplink;
@@ -3822,7 +3850,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 s<<(usb_mixer_.muted?"\nPlayback muted · ":"\nPlayback · ")<<(usb_mixer_.description.empty()?"mixer level unavailable":usb_mixer_.description);
                 if(drive_) {
                     std::lock_guard lock(drive_->mutex);
-                    if(drive_->borrowed)s<<"\nTX USB playback · "<<drive_->borrowed->description;
+                    if(drive_->prepared)s<<"\nTX USB playback · "<<drive_->prepared->description<<drive_->glide_notice();
                 } else if(!drive_notice_.empty())s<<'\n'<<drive_notice_;
             }
             else s<<'\n'<<usb_->error;

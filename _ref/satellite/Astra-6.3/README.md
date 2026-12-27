@@ -37,6 +37,12 @@ Neither site recovered a word. The study separates the operator's rapidly
 varying Po indication from the logged peaks and the power of the regenerated
 audio. Only injected controls yielded the message.
 
+**IC-7100 drive and phase-transition checks, 27 December UTC.** The
+[supervised terrestrial measurements](measurements/ic7100-drive-20261227/README.md)
+retain sequential CI-V Po/ALC/SWR samples, a short frequency sweep, and
+synthetic phase-glide calculations. Raw meter readings do not establish RF
+watts, and the synthetic filter is not a radio measurement.
+
 **RS-44 Matrix FSK, 26 December UTC.** The [three-site recordings and replay](measurements/rs44-matrix-20261226/README.md)
 show how New Mexico yielded all four words of `ab3pi` after frequency
 correction and interference filtering. New York supplied the last quiet

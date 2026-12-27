@@ -5,6 +5,7 @@
 #include "datapump/types.hpp"
 
 #include "matrix/cover.hpp"
+#include "matrix/tone_transition.hpp"
 #include "search_fft.hpp"
 
 #include <algorithm>
@@ -105,15 +106,19 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     result.rows.resize(row_count);
     result.first_hz = profile.transmit_audio_center_hz() - profile.iq_rate_hz() / 2.0;
     result.iq_rate = profile.iq_rate_hz();
+    if (coded_mfsk)
+        result.coded_glide_limit_ms = 2000. * detail::transition_support(profile) / result.iq_rate;
     result.bin_spacing_hz = profile.bin_spacing_hz();
     result.noise_reference_db = 10 * std::log10(noise_power);
     const FloatPlan plan(preview_columns, stop);
     std::array<std::complex<float>, preview_columns> spectrum{};
     const auto layout = profile.dwell_layout();
     const auto fades = profile.train_fades(ordinal, {});
+    const auto position = [&](std::size_t slot) { return schedule.tones[slot].position[word ^ schedule.word_mask]; };
     const auto coded_sample = [&](std::size_t sample) -> Sample {
         auto slot = sample / profile.tone_samples();
         float gain = 1.f;
+        bool up = false, down = false;
         if (profile.guarded_hops()) {
             const auto group = layout.locate(ordinal, sample).group;
             const auto edge = profile.group_envelope(group, ordinal);
@@ -123,6 +128,8 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
             const auto last = std::min<std::size_t>(first + layout.tones, profile.tone_count()) - 1;
             slot = sample < onset ? first : std::min<std::size_t>(
                 last, first + (sample - onset) / profile.tone_samples());
+            up = slot == first && edge.ramp_up;
+            down = slot == last && edge.ramp_down;
             const auto ramp = profile.ramp_samples();
             const auto fade = [ramp](std::size_t i) {
                 return float(.5 - .5 * std::cos(std::numbers::pi * double(i) / (ramp - 1)));
@@ -131,12 +138,25 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
             if (edge.ramp_down && edge.end - sample <= ramp) gain = fade(edge.end - 1 - sample);
             if (fades.previous && sample < ramp) gain *= fade(sample);
             if (fades.next && data_samples - sample <= ramp) gain *= fade(data_samples - 1 - sample);
-        }
+        } else if (sample < detail::mfsk_edge_samples || data_samples - sample <= detail::mfsk_edge_samples)
+            gain = float(detail::mfsk_edge_gain(unsigned(std::min(sample, data_samples - 1 - sample))));
         const auto& tone = schedule.tones[slot];
-        const auto bin = int(tone.position[word ^ schedule.word_mask]) + first_bin;
+        const auto bin = int(position(slot)) + first_bin;
+        const auto onset = profile.tone_offset(slot, ordinal);
         const auto phase = tone.phase_quarters * (cell_samples / 4u) +
-            unsigned(bin) * unsigned(sample - profile.tone_offset(slot, ordinal));
-        return Sample(detail::iq_grid_phases()[phase & (cell_samples - 1u)]) * gain;
+            unsigned(bin) * unsigned(sample - onset);
+        auto value = Sample(detail::iq_grid_phases()[phase & (cell_samples - 1u)]) * gain;
+        // Use the simulator's bounded phase lookup at the physical join.
+        // Samples on guarded hop ramps have no adjacent DATA tone.
+        const auto end = onset + profile.tone_samples();
+        if (sample >= onset && sample < end) {
+            const auto n = profile.adaptive_glide_samples();
+            if (slot && !up && sample - onset < detail::mfsk_max_transition_samples)
+                value *= Sample(detail::mfsk_rotation(position(slot - 1), position(slot), n, unsigned(sample - onset)));
+            if (slot + 1 < profile.tone_count() && !down && end - sample < detail::mfsk_max_transition_samples)
+                value *= Sample(detail::mfsk_rotation(position(slot), position(slot + 1), n, unsigned(end - sample)));
+        }
+        return value;
     };
     const double row_stride = row_count == total_rows ? 1.0 :
         static_cast<double>(total_rows) / row_count;

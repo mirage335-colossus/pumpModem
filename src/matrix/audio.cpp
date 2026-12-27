@@ -1905,7 +1905,7 @@ public:
     }
 };
 
-void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
+void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
                      std::span<const std::uint16_t> payloads, std::string_view device,
                      float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
                      const PlaybackProgress& observe_progress, double playback_gain,
@@ -2147,6 +2147,21 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                 low_edge < 175 || format.usable_passband_hz < high_edge)
                 throw Error("Selected audio device cannot pass the configured Matrix transmit band");
             gate.ready(profile, 0, stop, payloads.size(), noise);
+            // Only the verified physical chain can justify exchanging a
+            // small amount of on-bin energy for a lower filtered peak.
+            // Freeze the local choice before generating the first word.
+            if (courtesy.prefer_peak_limited_glide && courtesy.ready && courtesy.window &&
+                use_utc && !noise && !calibrated && !carrier && profile.coded_mfsk &&
+                !profile.mfsk_adaptive_glide && !profile.hopping && !profile.fhss.enabled() &&
+                courtesy.current() == AveragePower::full && !courtesy.edge_ramp_seconds &&
+                amplitude == .7f && playback_gain == 1.) {
+                auto shaped = profile;
+                shaped.mfsk_adaptive_glide = true;
+                const auto cost = 10. * std::log10(detail::mfsk_glide_power(profile) /
+                                                    detail::mfsk_glide_power(shaped));
+                if (cost > 0. && courtesy.prefer_peak_limited_glide(profile, cost))
+                    profile.mfsk_adaptive_glide = true;
+            }
             if (use_utc)
                 schedule_utc_transmission(profile, noise ? nullptr : &key, noise ? 1 : payloads.size(), 0, stop,
                                           prepare, reservation_owner, courtesy.window ? &*courtesy.window : nullptr);

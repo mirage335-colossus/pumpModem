@@ -377,7 +377,8 @@ void shape_tone(const Profile& profile, DataNeighbors adjacent, std::size_t inde
         const int quarters = int(new_tone.phase_quarters) - int(old_tone.phase_quarters);
         if (!delta && !quarters) return;
         const auto boundary = after ? onset : onset + duration;
-        const detail::ToneGlide glide(old_tone.position, new_tone.position, quarters, profile.bin_spacing_hz(), rate);
+        const detail::ToneGlide glide(old_tone.position, new_tone.position, quarters, profile.bin_spacing_hz(), rate,
+                                      profile.adaptive_glide_samples());
         const auto support = static_cast<std::size_t>(std::ceil(glide.width / 2.));
         const auto begin = std::max(first, after ? boundary : boundary - support);
         const auto stop = std::min(end, after ? boundary + support : boundary);

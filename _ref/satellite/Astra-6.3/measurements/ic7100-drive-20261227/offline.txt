@@ -1,0 +1,45 @@
+505 972 1006 767 
+Hz 1218.5 593.5 1906 1406 968.5 2281 2281 2031 1218.5 1781 2406 1843.5 2218.5 2468.5 843.5 1781 1593.5 2218.5 1281 843.5 1218.5 781 656 1656 2218.5 843.5 1968.5 1718.5 2343.5 1281 1593.5 2218.5 2031 1468.5 1343.5 1906 1843.5 2218.5 2343.5 531 968.5 1156 1718.5 1843.5 656 781 2343.5
+Public Amateur native test, RMS 0.494906
+width 1.500 lo 100.000 outside dBc -51.195 envelope min,0.1%,99.9%,max -0.513 -0.145 0.153 0.296  peak locations 2.496s+0.296 0.128s+0.275 0.896s+0.215 2.560s+0.194 0.064s+0.192 2.944s+0.176
+width 1.500 lo 300.000 outside dBc -43.328 envelope min,0.1%,99.9%,max -0.944 -0.394 0.335 0.943  peak locations 2.496s+0.943 0.896s+0.768 0.128s+0.552 2.944s+0.501 2.560s+0.473 0.064s+0.387
+series 0.387 0.552 0.034 0.050 0.343 0.000 0.123 0.095 0.033 0.363 0.348 0.105 0.367 0.768 0.149 0.006 0.148 0.202 0.078 0.070 0.108 0.119 0.319 0.136 0.312 0.201 0.022 0.264 0.353 0.011 0.147 0.074 0.060 0.002 0.040 0.005 0.106 0.119 0.943 0.473 0.025 0.034 0.006 0.370 0.120 0.501
+width 1.500 lo 500.000 outside dBc -30.272 envelope min,0.1%,99.9%,max -3.687 -1.941 1.409 3.567  peak locations 2.496s+3.567 0.896s+3.061 2.560s+2.302 0.832s+1.954 0.128s+1.589 2.944s+1.477
+505 972 1006 767 
+Public Amateur native test, RMS 0.495
+width 6.000 lo 100.000 outside dBc -71.649 envelope min,0.1%,99.9%,max -0.033 -0.015 0.014 0.031  peak locations 2.496s+0.031 0.896s+0.027 0.128s+0.012 2.944s+0.010 2.816s+0.006 1.856s+0.006
+width 6.000 lo 300.000 outside dBc -55.929 envelope min,0.1%,99.9%,max -0.205 -0.092 0.089 0.178  peak locations 2.496s+0.178 0.896s+0.174 0.128s+0.081 2.560s+0.065 2.944s+0.055 0.064s+0.042
+series 0.042 0.081 0.000 0.001 0.024 0.000 0.004 0.002 0.000 0.041 0.037 0.003 0.039 0.174 0.006 0.000 0.006 0.010 0.002 0.002 0.004 0.004 0.033 0.006 0.017 0.008 0.000 0.021 0.035 0.000 0.006 0.002 0.001 0.000 0.001 0.000 0.003 0.004 0.178 0.065 0.000 0.000 0.000 0.040 0.004 0.055
+width 6.000 lo 500.000 outside dBc -33.372 envelope min,0.1%,99.9%,max -1.851 -1.621 1.234 1.904  peak locations 2.496s+1.904 0.896s+1.853 2.560s+1.473 0.832s+1.271 0.128s+0.675 0.064s+0.515
+505 972 1006 767 
+Public Amateur native test, RMS 0.495
+width 12.000 lo 100.000 outside dBc -85.611 envelope min,0.1%,99.9%,max -0.003 -0.001 0.001 0.003  peak locations 2.496s+0.003 0.896s+0.003 0.128s+0.001 2.944s+0.001 1.856s+0.001 0.064s+0.001
+width 12.000 lo 300.000 outside dBc -66.625 envelope min,0.1%,99.9%,max -0.054 -0.029 0.031 0.049  peak locations 2.496s+0.049 0.896s+0.043 0.128s+0.014 2.560s+0.012 2.944s+0.007 0.832s+0.006
+series 0.006 0.014 0.000 0.000 0.003 0.000 0.000 0.000 0.000 0.006 0.005 0.000 0.006 0.043 0.001 0.000 0.001 0.001 0.000 0.000 0.000 0.000 0.004 0.001 0.001 0.001 0.000 0.002 0.005 0.000 0.001 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.049 0.012 0.000 0.000 0.000 0.005 0.000 0.007
+width 12.000 lo 500.000 outside dBc -35.844 envelope min,0.1%,99.9%,max -1.504 -1.428 0.978 1.484  peak locations 2.496s+1.484 0.896s+1.416 2.560s+1.062 0.832s+0.895 0.128s+0.356 0.064s+0.248
+
+505 972 1006 767 
+Public Amateur native test, RMS 0.494966
+width 1.5000 word 0 mean bin loss 0.0044 p95 0.0125 worst 0.0271 filtered envelope min/max dB -1.3435 1.1194 RMS dev percent 0.4901
+width 1.5000 word 1 mean bin loss 0.0046 p95 0.0140 worst 0.0273 filtered envelope min/max dB -1.2779 1.2507 RMS dev percent 0.4768
+width 1.5000 word 2 mean bin loss 0.0045 p95 0.0119 worst 0.0254 filtered envelope min/max dB -1.3308 1.1161 RMS dev percent 0.5016
+width 1.5000 word 3 mean bin loss 0.0043 p95 0.0131 worst 0.0307 filtered envelope min/max dB -1.1711 1.0116 RMS dev percent 0.4493
+505 972 1006 767 
+Public Amateur native test, RMS 0.4950
+width 6.0000 word 0 mean bin loss 0.1746 p95 0.4028 worst 0.4701 filtered envelope min/max dB -0.2667 0.2316 RMS dev percent 0.1181
+width 6.0000 word 1 mean bin loss 0.1792 p95 0.4136 worst 0.4742 filtered envelope min/max dB -0.2669 0.2326 RMS dev percent 0.1164
+width 6.0000 word 2 mean bin loss 0.1800 p95 0.3802 worst 0.4687 filtered envelope min/max dB -0.2666 0.2315 RMS dev percent 0.1202
+width 6.0000 word 3 mean bin loss 0.1698 p95 0.4047 worst 0.4708 filtered envelope min/max dB -0.2303 0.1796 RMS dev percent 0.1060
+505 972 1006 767 
+Public Amateur native test, RMS 0.4950
+width 12.0000 word 0 mean bin loss 0.5943 p95 0.9491 worst 1.0589 filtered envelope min/max dB -0.0643 0.0527 RMS dev percent 0.0310
+width 12.0000 word 1 mean bin loss 0.5985 p95 0.9456 worst 1.0674 filtered envelope min/max dB -0.0645 0.0528 RMS dev percent 0.0312
+width 12.0000 word 2 mean bin loss 0.6012 p95 0.9461 worst 1.0118 filtered envelope min/max dB -0.0643 0.0527 RMS dev percent 0.0312
+width 12.0000 word 3 mean bin loss 0.5695 p95 0.9495 worst 1.0537 filtered envelope min/max dB -0.0576 0.0511 RMS dev percent 0.0277
+505 972 1006 767 
+Public Amateur native test, RMS 0.4950
+width 0.0000 word 0 mean bin loss 0.2009 p95 0.7198 worst 0.7934 filtered envelope min/max dB -0.1678 0.1585 RMS dev percent 0.0855
+width 0.0000 word 1 mean bin loss 0.1933 p95 0.6930 worst 0.8032 filtered envelope min/max dB -0.1825 0.1665 RMS dev percent 0.0847
+width 0.0000 word 2 mean bin loss 0.2142 p95 0.7539 worst 0.8186 filtered envelope min/max dB -0.1825 0.1706 RMS dev percent 0.0885
+width 0.0000 word 3 mean bin loss 0.1713 p95 0.6148 worst 0.8053 filtered envelope min/max dB -0.1649 0.1583 RMS dev percent 0.0861
+

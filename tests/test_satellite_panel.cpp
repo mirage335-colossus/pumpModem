@@ -2855,13 +2855,14 @@ int main(int argc,char** argv) {
     try {
         const std::string_view group=argc==2?argv[1]:"";
         const bool all=argc==1;
-        if(!all&&group!="--radio"&&group!="--maps"&&group!="--application")
+        if(!all&&group!="--radio"&&group!="--passes"&&group!="--maps"&&group!="--application")
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
             plan_rollover();power_menu();tuning_scale();receiver_controls();courtesy();ao7_paired_schedule();scheduled_contact(false,true);console_power_handoff();
             places();station_height();gnss_station_application();geo_availability();geo_equipment();geo_contact(false);
-            geo_contact(true);scheduled_contact(false);scheduled_contact(true);
+            geo_contact(true);
         }
+        if(all||group=="--passes") {scheduled_contact(false);scheduled_contact(true);}
         if(all||group=="--maps") {
             moving_globe();model();row_diagnostics();map_coverage_history();global_map_coverage();
             transient_map_coverage();accelerated_map();

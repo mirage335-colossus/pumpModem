@@ -121,21 +121,32 @@ const vk::Spirv& wide_shader_binary() {
 }
 
 const vk::Spirv& data_shader_binary(bool wide_source, bool source_outages, bool restart_phase, bool carrier,
-                                   bool smooth_tones) {
+                                   bool smooth_tones, bool mfsk_adaptive_glide) {
     if (carrier || smooth_tones) {
         // Compile each source combination once, with the beacon evaluated
         // before delayed-path and oscillator effects.
         static std::mutex mutex;
         static std::map<unsigned,vk::Spirv> binaries;
         const unsigned mode=unsigned(wide_source)+2*unsigned(source_outages)+4*unsigned(restart_phase)+
-            8*unsigned(carrier)+16*unsigned(smooth_tones);
+            8*unsigned(carrier)+16*unsigned(smooth_tones)+32*unsigned(smooth_tones && mfsk_adaptive_glide);
         std::lock_guard lock(mutex);
         if (auto it=binaries.find(mode);it!=binaries.end()) return it->second;
         std::string defines="#version 450\n";
         if(carrier)defines+="#define MATRIX_SOURCE_CARRIER\n";
-        if(smooth_tones)defines+="#define MATRIX_SMOOTH_TONES\n#define MATRIX_TRANSITION_SAMPLES "+
-            std::to_string(mfsk_transition_samples)+"\n#define MATRIX_EDGE_SAMPLES "+
-            std::to_string(mfsk_edge_samples)+"\n";
+        if(smooth_tones) {
+            defines+="#define MATRIX_SMOOTH_TONES\n#define MATRIX_TRANSITION_SAMPLES "+
+                std::to_string(mfsk_transition_samples)+"\n#define MATRIX_MAX_TRANSITION_SAMPLES "+
+                std::to_string(mfsk_max_transition_samples)+"\n#define MATRIX_EDGE_SAMPLES "+
+                std::to_string(mfsk_edge_samples)+"\n";
+            if (mfsk_adaptive_glide)
+                defines+="#define MATRIX_ADAPTIVE_GLIDE\n#define MATRIX_GLIDE_LONG_SAMPLES "+
+                    std::to_string(mfsk_glide::long_samples)+"\n#define MATRIX_GLIDE_MEDIUM_SAMPLES "+
+                    std::to_string(mfsk_glide::medium_samples)+"\n#define MATRIX_GLIDE_LARGE_STEP "+
+                    std::to_string(mfsk_glide::large_step)+"\n#define MATRIX_GLIDE_EDGE_STEP "+
+                    std::to_string(mfsk_glide::edge_step)+"\n#define MATRIX_GLIDE_MEDIUM_STEP "+
+                    std::to_string(mfsk_glide::medium_step)+"\n#define MATRIX_GLIDE_EDGE_BIN "+
+                    std::to_string(mfsk_glide::edge_bin)+"\n";
+        }
         if(wide_source)defines+="#define MATRIX_WIDE_SOURCE\n";
         if(source_outages)defines+="#define MATRIX_SOURCE_OUTAGES\n";
         if(restart_phase)defines+="#define MATRIX_SOURCE_RESTART_PHASE\n";
@@ -206,7 +217,8 @@ struct SimulationVulkanDevice::Impl {
             carrier_staging.reserve(20+20*simulation_vulkan_maximum_carrier_records+4*carrier_quiet.size());
         }
         pipeline = std::make_unique<vk::Pipeline>(context,
-            data_shader_binary(wide_source, source_outages, restart_phase, bool(carrier), source.smooth_tones),
+            data_shader_binary(wide_source, source_outages, restart_phase, bool(carrier), source.smooth_tones,
+                               source.mfsk_adaptive_glide),
                                                   6, push_bytes);
         quiet_pipeline = std::make_unique<vk::Pipeline>(context, noise_shader_binary(), 6, sizeof(Push));
         auto source_data = pack_source(source);

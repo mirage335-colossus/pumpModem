@@ -58,6 +58,163 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix transmit energy
+
+27 December 2026 UTC, native Linux, relative to `366989ee`. The
+[70 cm station record](../_ref/satellite/Astra-6.3/measurements/ic7100-drive-20261227/README.md)
+contains the raw CI-V samples, hashes, filter assumptions and controls.
+At 438.75625 MHz, nominal 35 W, USB MOD 44, −8 dB PCM and the same 0.7
+digital peak, changing the frequency transitions raised median raw PO
+from 172 to 187 and lowered median ALC from 55 to 46. Both blocks had
+45 paired samples and peak raw SWR 50. The −12 dB equivalent comparison
+gave PO 155 to 158 and ALC 22 to 14. These were brief, sequential,
+identified terrestrial tests. They do not measure RF watts or received
+SNR and do not characterize the whole antenna response near 435 MHz.
+The 446.150 MHz reverse-order run was incomplete. The operator turned
+the vehicle key to charge the laptop and the temporary test utility
+stopped on its own meter threshold. The radio did not shut down. The
+application has no such threshold. A mock keyed transmitter reports
+SWR 255 and Vd 0 without a power or PTT change.
+
+**Paired native reception.** The five-word fixture in
+`test_matrix_interleave` used Public Amateur words 713, 82, 1001, 419
+and 267 at UTC opening 1798078283776 ms, 32 positions, 62.5 Hz spacing,
+64 ms tones, eight copies and 81.92 s of DATA. The CPU receiver knew
+the UTC opening and nominal carrier. It had to deliver all five words
+in order and close exactly once on five quiet slots. Apply the same
+unit-power complex Gaussian noise, seeds 501–505, at 0.35, 0.63, 1 and
+1.8 units of signal energy per intact 128-sample look. Erase samples
+after setting the level. Entries count successful messages out of 20
+per column, including deliberately subthreshold cases.
+
+| Transmit condition | Clear | Middle half absent | First 5 s of every 7 s absent |
+| --- | ---: | ---: | ---: |
+| Fixed 1.5 ms, equal input | 20 | 13 | 6 |
+| Adaptive, equal input | 19 | 12 | 5 |
+| Adaptive with 0.134576 dB available above the reference | 20 | 13 | 6 |
+| Fixed 1.5 ms, filtered at equal peak | 15 | 9 | 4 |
+| Adaptive, filtered at equal peak | 17 | 10 | 5 |
+
+The last two rows apply the same idealized 300–2700 Hz filter with
+100 Hz half-cosine skirts to 8 kHz complex DATA centered at 1650 Hz
+in audio. A full-record FFT gave mean-to-peak power of −1.551 and
+−0.720 dB respectively. Preserve the complex filtered samples and
+scale the energy of each look by its train's mean-to-peak ratio.
+The zero-padded native FFT regression reproduced the 0.831 dB
+mean-to-peak improvement and recovered a filtered page through the
+cycling gap. The filter is
+hypothetical. The paired sweep tests sensitivity to the limiting
+assumption and supplies no general delivery rate. Misses include
+incomplete reception, incorrect or missing words and early quiet.
+
+**Choosing a pulse on a marginal IC-7100 uplink.** At equal input,
+forcing adaptive transitions lost three of 60 complete messages in
+this sweep. At equal filtered peak the adaptive arm gained four of
+60. The paired PO and ALC readings also favor trying smoother jumps
+at high drive. They give no reliable conversion to watts or received
+dB. A receiver using the published reference can still decode either
+shape without an extra search.
+
+For an already admitted scheduled transmission, the
+[IC-7100 playback preference](matrix-satellite.md#peak-limited-ic-7100-playback)
+can use adaptive transitions even when the generic plan left no
+spare margin for them. Verification of the actual paired −8 dB
+mixer setting and USB MOD 44 comes first. Only native full-volume,
+full-envelope 35 W UHF operation on the 32-tone grid with at least
+64 ms per tone qualifies. The **0.15 dB** maximum additional loss
+is an engineering choice. At 64 ms the modeled increment over the
+1.5 ms reference is about 0.135 dB. On a linear output this cost
+could consume some of the requested reserve. No gain is credited
+to admission and no meter value participates in the choice.
+
+The separate 160 ms check used the same five words with two copies,
+starting at the first permitted UTC opening at least 61 seconds later.
+With the same modeled 300–2700 Hz filter, mean-to-peak headroom
+improved by 0.714 dB at 1531 Hz and 0.889 dB at 1775 Hz. The predicted
+additional tone cost was 0.054 dB. Extension from 64 ms to longer
+holds rests on the common transition law and modeled behavior.
+The hardware comparison covered only 64 ms. Neither the RF gain
+nor a remote delivery improvement has been measured.
+
+The native audio fixture compares every generated sample of two
+Doppler-corrected UTC words with the selected shape. It checks
+acceptance only after readiness, refusal by the drive callback, 50%
+volume and the AO-7 ramp. The input profile stays unchanged.
+The mixer fixture separately rejects other drive targets, grids,
+shorter symbols and out-of-range or nonfinite costs.
+
+**Planning and implementation checks.** Every ordered tone pair was
+checked on the 16, 32 and 64 position grids. The largest modeled
+projection loss among the sampled durations was 0.145 dB. The charge
+is only the increment over the established 1.5 ms pulse. Charging all
+candidates before calendar selection changed preset detectors, the
+50 MHz plan and satellite power and timing choices. That version
+was rejected. The corrected planner prices the selected geometry,
+reverting to the reference pulse where needed, including after pricing
+the actual pass path and AO-7 ramps. The peer keeps the same receiver
+hypotheses. The first expanded spectrum fixture included an unsupported
+dense-grid hop. The corrected check exercises all supported combinations
+with the original limits. See [tone transitions](matrix-modem.md#tone-transitions-and-occupied-spectrum)
+and [satellite drive](matrix-satellite.md).
+
+On the Ryzen 5 PRO 5650U Linux host, the Radeon Vulkan simulation
+checks ran on RADV RENOIR (1002:1638), including fixed and adaptive
+transitions, adjacent dense tones, restarts and outages. The GPU
+produced complex float samples with double-precision phase arithmetic.
+The Helper prefix check stops on the first progress report showing
+device rendering. It observed 3,145,728 rendered samples in three
+batches before the progress change below, then 1,048,576 in one batch.
+Both runs used the CPU and GPU for reception. These are waveform and
+routing checks. No GPU speedup or hardware RF response is inferred.
+
+The initial Console reconstruction could drop the planner's 1.5 ms
+fallback. It now keeps the applied coded profile, including its
+interleave span and search limit. The previous preview drew flat tones
+through the joins. `test_gui_matrix --glide` checks the emitted preview
+at 144 MHz, 40 W and 200 dB loss. Switching the requested reserve from
+3.15 to 3.0 and back to 3.15 dB changes the limit from 1.5 to 6 and
+back to 1.5 ms. `test_matrix_audio --hf-fsk-spectrum` checks the
+preview bins against the actual finite IQ waveform for both widths,
+all three grids, four look counts and supported hopping cases. It also
+checks 154 IQ and PCM emission cases. `--coded-audio` passed separately.
+The mixer test covers 50% playback with the prepared reference retained,
+as well as manual, calibrated, boosted and invalid levels.
+
+All 62 original Matrix checks passed across the group and
+targeted reruns. The first group reported seven failures. Besides
+the rejected pricing and unsupported hopping fixture above, the
+satellite panel exceeded its simulated playback deadline during
+concurrent work. All three panel groups subsequently passed together
+without changing the deadline. All 28 shared contract checks passed,
+including the offline boundary.
+
+After the Console profile repair, the 170 dB coded MFSK case twice
+showed zero samples at its five-second GUI deadline. A dated input
+slab can cover a minute of signal. The simulator now reports the first
+4,096 samples after actual receiver ingestion, before delivering the
+rest of the slab. The channel renderer, IF processing and UTC refresh
+boundaries stay in place. Automatic tuning and endurance measurements
+retain their own reporting cadence. The focused Console plans check
+passed at the original deadline.
+
+The combined radio panel group also exceeded its 60-second CTest
+limit twice. An instrumented run of the same cases completed all
+assertions in 72.33 s. Radio controls, the reduced-envelope pass and
+GEO cases took 34.82 s. The remaining manual and Auto RS-44 passes
+took 37.51 s. They now run as a separate serial group,
+`satellite_panel_passes`. Both groups retain the 60-second limit
+and every individual replay keeps its 20-second deadline. Running
+`test_satellite_panel` without arguments still exercises all cases
+in order. With the extra registration, the Matrix group has 63 checks.
+The five-test rerun passed the native simulation, both serial groups,
+the full Matrix GUI and duplex. After adding the verified-drive
+preference, all seven affected checks passed on the relinked build
+in 380 s. They covered Matrix audio and interleaving, the mixer,
+both serial groups, the full GUI and duplex. The focused average-power,
+coded-audio, spectrum and Console glide checks also passed. These
+checks establish functionality. They do not measure sustained real-time
+capacity.
+
 ## Matrix late acquisition
 
 The [interleaving review](../_ref/interleaving-matrixModem/Fable-5.2/10-the-requirement-and-the-present-structure.md)

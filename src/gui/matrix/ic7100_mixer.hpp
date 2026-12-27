@@ -62,11 +62,13 @@ inline std::optional<double> ic7100_pcm_gain_db(long raw, long min, long max,
 // Do not infer a safe setting from an arbitrary mixer range.
 inline std::optional<long> ic7100_pcm_target(long min,long max,unsigned type,int db_min,
                                             unsigned step,const std::vector<long>& raw,
-                                            const std::vector<long>& switches,int target_db) {
+                                            const std::vector<long>& switches,int target_db,
+                                            bool allow_at_target=false) {
     const bool scale=type==1&&(step==100||step==0x10064);
     const bool range=(type==4||type==5)&&step==0;
     if(min!=0||max!=128||db_min!=-12800||(!scale&&!range)||target_db>0||target_db< -30||
-       raw.size()!=2||raw[0]!=raw[1]||raw[0]<98||raw[0]>=128+target_db||
+       raw.size()!=2||raw[0]!=raw[1]||raw[0]<98||
+       (allow_at_target?raw[0]>128+target_db:raw[0]>=128+target_db)||
        switches.empty()||switches.size()>2||
        !std::all_of(switches.begin(),switches.end(),[](long v){return v==1;}))return {};
     return 128+target_db;
@@ -78,6 +80,9 @@ struct Ic7100Playback {
     // channel because the radio's internal mono mix is not known.
     bool muted = false;
     bool weak_drive = false;
+    // The stronger UHF reference recognizes a documented paired IC-7100
+    // codec setting through −8 dB, including a setting already at −8 dB.
+    bool strong_drive = false;
     bool operator==(const Ic7100Playback&) const = default;
 };
 
@@ -89,12 +94,25 @@ struct Ic7100MatrixDrivePolicy {
     double selected_watts=0;
     bool routine_relay=false, automatic_ptt=false, full_envelope=false;
     bool exposed=false, scheduled=false, fixed_channel=false;
+    bool coded_mfsk=false;
+    double tx_dial_hz=0, applied_watts=0;
 };
+// TX Volume attenuates the samples relative to one prepared mixer level.
+// Never compound a user-selected digital boost with a mixer increase.
+inline bool ic7100_matrix_drive_requested(bool scheduled,bool calibrated,double playback_gain) {
+    return scheduled&&!calibrated&&playback_gain>0.&&playback_gain<=1.;
+}
 inline bool ic7100_matrix_drive_allowed(const Ic7100MatrixDrivePolicy& p) {
     return p.requested&&p.native&&p.automatic_radio&&std::isfinite(p.selected_watts)&&
         p.selected_watts>satellite::satellite_power_limit_threshold_watts&&
         p.routine_relay&&p.automatic_ptt&&p.full_envelope&&
         !p.exposed&&p.scheduled&&p.fixed_channel;
+}
+inline bool ic7100_matrix_strong_drive_allowed(const Ic7100MatrixDrivePolicy& p) {
+    // Auto is a menu value (40), not the actual RF command. Only the
+    // applied power and the active uplink identify the measured case.
+    return ic7100_matrix_drive_allowed(p)&&p.coded_mfsk&&
+        p.tx_dial_hz>=420.e6&&p.tx_dial_hz<=450.e6&&std::abs(p.applied_watts-35.)<1.e-6;
 }
 
 // The description includes both channels, the switch and the actual dB
@@ -121,7 +139,8 @@ inline Ic7100Playback ic7100_pcm_description(long min, long max, unsigned type, 
         out << ", " << (enabled ? "on" : "off") << ")";
     }
     return {out.str(), muted,
-            ic7100_pcm_target(min,max,type,db_min,db_value,raw,switches,-12).has_value()};
+            ic7100_pcm_target(min,max,type,db_min,db_value,raw,switches,-12).has_value(),
+            ic7100_pcm_target(min,max,type,db_min,db_value,raw,switches,-8,true).has_value()};
 }
 
 // Borrow only the paired codec's PCM playback control. Keep its original fd
@@ -278,18 +297,46 @@ inline Ic7100Playback ic7100_playback(const Ic7100Usb& usb) {
     return ic7100_pcm_access(usb,nullptr,0);
 }
 
-// At USB MOD 44, raising the paired codec from −23 to −12 dB produced
-// nonzero forward indication at a fixed RF setting. This is a lower bound
-// on playback gain for the tested weak-drive case, never an RF servo.
-// Keep higher operator levels and unknown or muted configurations intact.
+// At USB MOD 44, a supervised full-power UHF comparison on this IC-7100
+// supports a separate −8 dB paired-codec reference. It is a PCM mixer target,
+// not an RF-power measurement or servo. The existing −12 dB path remains the
+// fallback for previously eligible cases. Unknown, muted, or already stronger
+// operator mixer settings remain untouched.
 inline bool ic7100_weak_drive_profile(std::optional<unsigned> usb_mod) {
     return usb_mod&&*usb_mod>0&&*usb_mod<=44;
 }
+inline bool ic7100_strong_drive_profile(std::optional<unsigned> usb_mod) {
+    return usb_mod&&*usb_mod==44;
+}
+enum class Ic7100DriveTarget { none, fallback_minus_12_db, uhf_full_power_minus_8_db };
+// Only the tested 32-tone, 62.5 Hz grid and 64 ms symbols. Longer
+// holds use the same joins with a smaller fractional on-tone loss. The
+// 0.15 dB bound is an engineering tradeoff, not a conversion of PO to dB.
+inline bool ic7100_prefer_glide(Ic7100DriveTarget verified,std::size_t positions,
+                                std::size_t samples,double cost_db) {
+    return verified==Ic7100DriveTarget::uhf_full_power_minus_8_db&&positions==32&&
+           samples>=512&&cost_db>0.&&cost_db<=.15;
+}
+inline int ic7100_drive_target_db(Ic7100DriveTarget target) {
+    return target==Ic7100DriveTarget::fallback_minus_12_db?-12:
+        target==Ic7100DriveTarget::uhf_full_power_minus_8_db?-8:0;
+}
+inline Ic7100DriveTarget ic7100_drive_target(const Ic7100Playback& current,
+        std::optional<unsigned> usb_mod,bool native_mixer,bool strong_eligible) {
+    if(!native_mixer||current.muted||current.description.empty())return Ic7100DriveTarget::none;
+    if(strong_eligible&&ic7100_strong_drive_profile(usb_mod)&&current.strong_drive)
+        return Ic7100DriveTarget::uhf_full_power_minus_8_db;
+    return current.weak_drive&&ic7100_weak_drive_profile(usb_mod)?
+        Ic7100DriveTarget::fallback_minus_12_db:Ic7100DriveTarget::none;
+}
 inline Ic7100Playback ic7100_prepare_drive(const Ic7100Usb& usb,Ic7100PcmLease& lease,
-        Ic7100Playback current,std::optional<unsigned> usb_mod,bool native_mixer) {
+        Ic7100Playback current,std::optional<unsigned> usb_mod,bool native_mixer,
+        bool strong_eligible=false) {
     if(current.muted)throw std::runtime_error("IC-7100 USB playback is muted");
-    if(!native_mixer||!current.weak_drive||current.description.empty()||!ic7100_weak_drive_profile(usb_mod))return current;
-    auto set=ic7100_pcm_access(usb,&lease,-12,&current);
+    const auto target=ic7100_drive_target(current,usb_mod,native_mixer,strong_eligible);
+    if(target==Ic7100DriveTarget::none)return current;
+    const int target_db=ic7100_drive_target_db(target);
+    auto set=ic7100_pcm_access(usb,&lease,target_db,&current);
     if(set.description.empty()||set.muted||ic7100_playback(usb)!=set) {
         if(!lease.restore())throw std::runtime_error("Check IC-7100 PCM level. Mixer restoration failed.");
         throw std::runtime_error("Cannot verify paired IC-7100 playback level");

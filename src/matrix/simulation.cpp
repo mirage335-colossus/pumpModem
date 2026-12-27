@@ -864,7 +864,8 @@ private:
     std::complex<double> transition_rotation(std::uint32_t before, std::uint32_t after,
                                              bool following, unsigned distance) const {
         const auto delta = int(after & tone_position_mask) - int(before & tone_position_mask);
-        if (profile_.coded_mfsk) return detail::mfsk_rotation(delta, distance);
+        if (profile_.coded_mfsk) return detail::mfsk_rotation(before & tone_position_mask, after & tone_position_mask,
+                                                              profile_.adaptive_glide_samples(), distance);
         const auto quarters = int((after >> tone_phase_shift) & 3u) - int((before >> tone_phase_shift) & 3u);
         const detail::ToneGlide glide(before & tone_position_mask, after & tone_position_mask, quarters,
                                       profile_.bin_spacing_hz(), profile_.iq_rate());
@@ -3326,6 +3327,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto open_renderer = [&](const detail::MatrixVulkanAdapter& adapter, std::string& error, bool& busy) {
         auto device_source = source.long_source->device_source();
         device_source.smooth_tones = profile.coded_mfsk;
+        device_source.mfsk_adaptive_glide = profile.mfsk_adaptive_glide;
         device_source.restart_phase = data_restarts.has_value();
         device_source.carrier = source.carrier.get();
         device_source.carrier_first_sample = source.data_start;
@@ -3683,7 +3685,20 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 work.receiver_seconds += elapsed(started);
             }
             if (stop.stop_requested()) break;
-            consume(absolute, packet, first, prepared);
+            // An entire dated slab can include a minute of blind MFSK
+            // acquisition. Publish a real first input and the active
+            // projection before the wider interleave search starts.
+            // Keep rendering, IF state and clock anchors on their original
+            // boundaries. Tuning and endurance own their feedback cadence.
+            if (!absolute && profile.coded_mfsk && !tuner && !endurance && size > render_block_samples) {
+                next_progress = Clock::now();
+                consume(absolute, packet.first(render_block_samples), first, prepared);
+                if (stop.stop_requested()) break;
+                consume(absolute + render_block_samples, packet.subspan(render_block_samples),
+                        first + render_block_samples, prepared);
+            } else {
+                consume(absolute, packet, first, prepared);
+            }
             first += size;
         }
         if (phase_ready) std::swap(current_phase, next_phase);

@@ -37,7 +37,7 @@ struct FakeRadio {
     unsigned key_delay_ms=0;
     unsigned vox_queries=0, throw_vox_query=0;
     bool muted_usb_mod=false, held_ptt=false, unsupported_po=false, unsupported_alc=false;
-    Bytes po_meter{0,0}, alc_meter{0,0x38};
+    Bytes po_meter{0,0}, alc_meter{0,0x38}, swr_meter{0,0x42}, vd_meter{0,0x83};
 };
 class LocalRadio final:public CivTransport {
     std::shared_ptr<FakeRadio> radio;
@@ -79,6 +79,10 @@ public:
                 r=c;const auto& value=c[1]==0x11?radio->po_meter:radio->alc_meter;
                 r.insert(r.end(),value.begin(),value.end());
             }
+        }
+        else if(c==Bytes{0x15,0x12}||c==Bytes{0x15,0x15}) {
+            r=c;const auto& value=c[1]==0x12?radio->swr_meter:radio->vd_meter;
+            r.insert(r.end(),value.begin(),value.end());
         }
         else if(c==Bytes{0x16,0x46})r={0x16,0x46,radio->vox};
         else if(c==Bytes{0x16,0x46,0}||c==Bytes{0x16,0x46,1}){radio->vox=c[2];r={0xfb};}

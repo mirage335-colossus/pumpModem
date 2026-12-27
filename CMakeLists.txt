@@ -467,9 +467,10 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
       # Keep the 60 s bound on each independent area. The all-in-one
       # executable is also useful for checking cross-page state in order.
       add_test(NAME satellite_panel COMMAND test_satellite_panel --radio)
-      # The scheduled full-pass replay includes all pre-capture openings.
-      # Keep its existing wall-clock checks independent of competing DSP.
-      set_tests_properties(satellite_panel PROPERTIES RUN_SERIAL TRUE)
+      # Each full-pass replay includes all pre-capture openings. Separate
+      # manual and Auto passes from the radio, courtesy and GEO checks.
+      add_test(NAME satellite_panel_passes COMMAND test_satellite_panel --passes)
+      set_tests_properties(satellite_panel satellite_panel_passes PROPERTIES RUN_SERIAL TRUE TIMEOUT 60)
       add_test(NAME satellite_panel_maps COMMAND test_satellite_panel --maps)
       add_test(NAME satellite_panel_application COMMAND test_satellite_panel --application)
       set_tests_properties(satellite_panel_maps satellite_panel_application PROPERTIES TIMEOUT 60)
@@ -532,7 +533,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_gui_matrix_duplex PRIVATE datapump_gui_application datapump_matrix datapump)
   add_test(NAME gui_matrix_duplex COMMAND test_gui_matrix_duplex)
   set_tests_properties(gui_matrix_duplex PROPERTIES LABELS matrix TIMEOUT 90)
-  set_tests_properties(satellite_panel satellite_panel_maps satellite_panel_application satellite_transceiver gui_matrix_duplex PROPERTIES ENVIRONMENT
+  set_tests_properties(satellite_panel satellite_panel_passes satellite_panel_maps satellite_panel_application satellite_transceiver gui_matrix_duplex PROPERTIES ENVIRONMENT
     "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data;HOME=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data;LOCALAPPDATA=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data")
   set_tests_properties(gui_legacy PROPERTIES LABELS "gui")
   add_executable(test_gui_legacy_rig tests/test_gui_legacy_rig.cpp)

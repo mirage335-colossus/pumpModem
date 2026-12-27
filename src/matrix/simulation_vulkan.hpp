@@ -50,6 +50,9 @@ struct SimulationVulkanSource {
     std::span<const std::pair<std::uint64_t, std::uint64_t>> carrier_quiet = {};
     // Coded MFSK uses continuous-frequency transitions and finite-train fades.
     bool smooth_tones = false;
+    // Tight-margin plans can opt down to the original 1.5 ms phase glide.
+    // Keep adaptive support enabled for simulations unless the profile opts out.
+    bool mfsk_adaptive_glide = true;
 };
 
 struct SimulationVulkanChannel {

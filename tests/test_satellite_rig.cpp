@@ -48,7 +48,8 @@ public:
     bool ignore_tones=false;
     bool ignore_audio = false, ignore_if_select = false, wrong_tx = false, lost_key_ack = false, held_ptt = false;
     bool lose_on_read=false, lose_on_dial_write=false, lost=false;
-    Bytes po_meter{0,0}, alc_meter{0,0x38};
+    Bytes po_meter{0,0}, alc_meter{0,0x38}, swr_meter{0,0}, vd_meter{0,0x81};
+    std::vector<Deadline> meter_deadlines;
     bool unsupported_po=false, unsupported_alc=false, slow_meters=false;
     std::uint8_t rit = 0;
     int opens = 0;
@@ -80,14 +81,18 @@ public:
         const Bytes broadcast{0xfe,0xfe,0x00,0x88,0x00,0x01,0xfd};
         input.insert(input.end(), broadcast.begin(), broadcast.end());
         if (timeout) return true;
-        if(cmd.size()==2&&cmd[0]==0x15&&slow_meters) {
-            std::this_thread::sleep_until(deadline);return true;
+        if(cmd.size()==2&&cmd[0]==0x15) {
+            meter_deadlines.push_back(deadline);
+            if(slow_meters) {std::this_thread::sleep_until(deadline);return true;}
         }
         Bytes reply;
         auto ack = [&] { reply = {0xfb}; };
         if(cmd==Bytes{0x15,0x11}||cmd==Bytes{0x15,0x13}) {
             if(cmd[1]==0x11?unsupported_po:unsupported_alc)reply={0xfa};
             else {reply=cmd;const auto& value=cmd[1]==0x11?po_meter:alc_meter;reply.insert(reply.end(),value.begin(),value.end());}
+        } else if(cmd==Bytes{0x15,0x12}||cmd==Bytes{0x15,0x15}) {
+            reply=cmd;const auto& value=cmd[1]==0x12?swr_meter:vd_meter;
+            reply.insert(reply.end(),value.begin(),value.end());
         } else if (cmd == Bytes{0x1c,3}) {
             reply=cmd;
             const auto& tx=freq[(split==1)!=wrong_tx?1:0];
@@ -687,7 +692,23 @@ void explicit_keying() {
             check(result.empty()&&keys(*f)==1&&f->keyed==1&&rig.transmit_state(active).empty()&&active,
                   "explicit verified PTT did not key");
             auto meters=rig.transmit_meters();
-            check(meters.forward==0&&meters.alc==38,"raw meters lost zero or valid ALC");
+            check(meters.forward==0&&meters.alc==38&&!meters.vd&&!meters.swr&&f->meter_deadlines.size()==2,
+                  "standard raw meters lost zero or valid ALC or requested extended readings");
+            f->meter_deadlines.clear();
+            meters=rig.transmit_meters(std::chrono::milliseconds(100),true);
+            check(meters.forward==0&&meters.alc==38&&meters.swr==0&&meters.vd==81&&f->keyed,
+                  "extended readings lost zero SWR or supply voltage");
+            check(f->meter_deadlines.size()==4&&std::all_of(f->meter_deadlines.begin(),f->meter_deadlines.end(),
+                  [&](auto deadline){return deadline==f->meter_deadlines.front();}),
+                  "extended meter reads did not share one deadline");
+            f->meter_deadlines.clear();
+            meters=rig.transmit_meters(std::chrono::milliseconds(20),true);
+            check(meters.forward==0&&meters.alc==38&&!meters.vd&&!meters.swr&&f->meter_deadlines.size()==2,
+                  "extended readings did not yield to the primary meters on a short budget");
+            f->swr_meter={0,0x8a};f->vd_meter={2,0x56};
+            meters=rig.transmit_meters(std::chrono::milliseconds(100),true);
+            check(meters.forward==0&&meters.alc==38&&!meters.swr&&!meters.vd&&f->keyed,
+                  "invalid BCD or out-of-range extended meter accepted");
             f->unsupported_alc=true;
             meters=rig.transmit_meters();
             check(meters.forward==0&&!meters.alc,"partial unsupported meter lost independent value");
@@ -700,8 +721,9 @@ void explicit_keying() {
             check(!meters.forward&&!meters.alc,"partial or out-of-range meter accepted");
             f->slow_meters=true;
             const auto before=std::chrono::steady_clock::now();
-            meters=rig.transmit_meters(std::chrono::milliseconds(25));
-            check(!meters.forward&&!meters.alc&&std::chrono::steady_clock::now()-before<std::chrono::milliseconds(250),
+            meters=rig.transmit_meters(std::chrono::milliseconds(25),true);
+            check(!meters.forward&&!meters.alc&&!meters.swr&&!meters.vd&&
+                  std::chrono::steady_clock::now()-before<std::chrono::milliseconds(250),
                   "optional meters exceeded their shared short budget");
             f->slow_meters=false;
             check(rig.finish_transmit().empty()&&!f->keyed,"PTT did not return RX");

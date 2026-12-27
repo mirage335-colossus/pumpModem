@@ -198,8 +198,11 @@ selector starts in **Auto**. The diagnostic follows the active receive,
 transmit or simulation waveform, including during replay. Otherwise it shows
 the geometry ready for the next operation. **TX Volume** at the far right
 adjusts playback gain for the next live transmission. The default **100%** preserves the original sound-card
-output level. This setting leaves the system mixer, received audio, simulated
-levels and link-planner power unchanged. Higher values can clip ordinary output.
+output level. The Console leaves the system mixer alone. For eligible
+[Satellite Matrix playback](matrix-satellite.md), values through 100%
+scale the samples at the same temporary IC-7100 mixer reference.
+TX Volume leaves received audio, simulated levels and link-planner power
+unchanged. Higher values can clip ordinary output.
 The embedded counts report completed work over the last ten seconds.
 **J** includes simulation rendering, projection and scoring assignments.
 Live rolling projection uses **C** for cells. The traces show Data Pump's process CPU utilization
@@ -2829,11 +2832,34 @@ keyed schedule domain. Ten looks retain the original schedule for the
 same geometry. The simulation report distinguishes
 `coded_mfsk`, `fsk_rate_hz` and `tone_positions` from the base lattice.
 
+<a id="tone-transitions-and-occupied-spectrum"></a>
+
 **Tone transitions and occupied spectrum.** Coded MFSK slews frequency
-over 1.5 ms centered on a change of tone. The frequency follows the
-quintic smoothstep curve. Integrating that curve joins both original
-phases exactly, with a constant envelope and no extension of either
-symbol. The same rule applies to short manual profiles. Where two
+over a short interval centered on a change of tone. Integrating the
+quintic smoothstep frequency curve joins both original phases exactly,
+with a constant envelope and no extension of either symbol. The default
+width is 1.5 ms. Where the link has enough margin, the transmitter uses
+the longest applicable width below.
+
+| Tone duration | Frequency change | Width |
+| --- | --- | --- |
+| At least 32 ms | At least 250 Hz | 3 ms |
+| At least 64 ms | At least 1 kHz | 6 ms |
+| At least 64 ms | At least 500 Hz with either tone ≥750 Hz from grid center | 6 ms |
+
+Longer transitions reduce energy near the filter skirts but spend less
+time on the exact tone. Auto prices the additional loss over 1.5 ms from
+the mean in-phase projection for uniform independent neighboring tones
+on the selected grid. If the remaining margin cannot cover it, Auto
+quotes the pass using 1.5 ms. Admission assumes no benefit from a
+radio's filter or power amplifier. A [verified full-drive IC-7100
+uplink](matrix-satellite.md#peak-limited-ic-7100-playback) can still
+prefer the adaptive shape for playback on the tested grid.
+The width is local to the transmitter. DATA bits, phase at the ends of
+the transition, interleaving, UTC calendar and receiver search stay the
+same. See the [paired trials and their limits](validation.md#matrix-transmit-energy).
+
+Short manual profiles keep their 1.5 ms frequency transition. Where two
 independently keyed phases differ, the shortest rotation also changes
 instantaneous frequency. Measure the distance in Hz from the midpoint
 of the two tones to the ±1,400 Hz edge in the direction of rotation.
@@ -2864,11 +2890,12 @@ and no analysis window. It compares integrated power outside ±1.4 kHz
 with power inside, and separately compares the strongest outside and
 inside 6.25 Hz bands. It also checks energy beyond ±2 kHz where sampled.
 IQ uses both frequency signs and real audio uses the positive half.
-The 114 IQ and PCM checks cover both coded grids at 6.25 and 62.5
-symbols/s and the nine non-Sub9 manual grids at one cell per tone.
+The 154 IQ and PCM checks cover all three coded grids at one, two,
+four and ten looks and the nine non-Sub9 manual grids at one cell per tone.
 They exercise keyed DATA, extreme frequency and phase changes, 400 ms
-FHSS guards and 113-frame PCM chunks. The reference is the DATA center
-on one RF setting. The test does not collapse a hopping radio's total
+FHSS guards where hopping is supported and 113-frame PCM chunks.
+The reference is the DATA center on one RF setting. The test does
+not collapse a hopping radio's total
 RF span into that interval.
 
 In matched 8.192 s, 62.5-symbol/s coded bursts, integrated out-of-band
@@ -5995,6 +6022,10 @@ raw candidate for inspection.
 The separate emitted-composite preview shows the expected TX spectrum with the
 configured DATA noise reference and source time. It uses the native waveform,
 including the selected cover and Helper, before the propagation channel.
+For coded MFSK, **Glide limit** gives the longest transition the applied
+profile permits. Shorter jumps can use less. The preview computes the
+requested FFT rows with the same phase law and edge tapers as the transmitter,
+without allocating an entire long word. It does not model the radio filter.
 
 ### Console Helper Carrier
 

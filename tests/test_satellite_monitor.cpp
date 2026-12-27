@@ -254,20 +254,35 @@ void explicit_transmission() {
         const auto radio=std::make_shared<FakeRadio>();
         Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
         monitor.tune(0,plan,0,true,0,"fake-local");
-        check(monitor.begin_transmit(0,.5)&&monitor.key_transmit(TransmitKeying::civ),"meter preflight");
+        check(monitor.begin_transmit(0,.5,true)&&monitor.key_transmit(TransmitKeying::civ),"meter preflight");
         await([&]{monitor.transmit_heartbeat();return !monitor.meter_status().empty();},"raw meters unavailable");
         const auto first=monitor.meter_peaks();
         check(first.forward==0&&first.alc==38,"raw zero PO or nonzero ALC missing from meter snapshot");
+        check(first.swr==42&&first.vd==83,"initial SWR or supply voltage missing");
         check(monitor.meter_status().find("PO 0/255 (n=1)")!=std::string::npos&&
               monitor.meter_status().find("ALC 38/255 (n=1)")!=std::string::npos,"raw meter readout");
+        std::array<Bytes,2> keyed_power;
         {
             std::lock_guard lock(radio->mutex);
+            keyed_power=radio->power;
             radio->po_meter={0,5};radio->unsupported_alc=true;
+            // Even extreme readings are observations only. Firmware and the
+            // operator retain control of the physical equipment.
+            radio->swr_meter={2,0x55};radio->vd_meter={0,0};
         }
         await([&]{monitor.transmit_heartbeat();return monitor.meter_status().find("PO 5/255")!=std::string::npos;},
               "independent raw meter peak not updated",400);
+        check(monitor.transmit_heartbeat()&&monitor.transmit_error().empty(),"meter value interrupted playback");
+        {
+            std::lock_guard lock(radio->mutex);
+            check(radio->keyed&&radio->power==keyed_power,"diagnostics changed PTT or RF power");
+        }
         monitor.transmitting(false);
         const auto last=monitor.meter_peaks();
+        check(last.swr==255&&last.vd==0&&
+              monitor.meter_status().find("SWR max 255/255 (n=2)")!=std::string::npos&&
+              monitor.meter_status().find("Vd min 0/255 (n=2)")!=std::string::npos,
+              "failed to retain maximum SWR and minimum supply on return to RX");
         check(monitor.meter_status().find("PO 5/255 (n=2)")!=std::string::npos&&
               monitor.meter_status().find("ALC 38/255 (n=1)")!=std::string::npos,
               "missing ALC response counted as an observation");
@@ -275,11 +290,14 @@ void explicit_transmission() {
               monitor.meter_status().find("ALC 38/255")!=std::string::npos,
               "normal finish lost raw peaks or reported fault");
         check(monitor.begin_transmit(0,.5)&&monitor.meter_status().empty(),"new preflight retained prior raw peaks");
-        check(!monitor.meter_peaks().forward&&!monitor.meter_peaks().alc,"new preflight retained raw snapshot");
+        check(!monitor.meter_peaks().forward&&!monitor.meter_peaks().alc&&
+              !monitor.meter_peaks().swr&&!monitor.meter_peaks().vd,"new preflight retained raw snapshot");
         check(monitor.key_transmit(TransmitKeying::civ),"second meter playback");
         await([&]{monitor.transmit_heartbeat();return monitor.meter_peaks().forward==5;},"second PO peak missing");
         monitor.transmitting(false);
         check(!monitor.meter_peaks().alc,"unsupported ALC was reported as zero or inherited from last playback");
+        check(!monitor.meter_peaks().swr&&!monitor.meter_peaks().vd,
+              "standard playback inherited or requested extended meters");
         monitor.tune(0,plan,0,true,0,"replacement-device");
         check(!monitor.meter_peaks().forward&&!monitor.meter_peaks().alc,"meter peaks crossed equipment change");
     }

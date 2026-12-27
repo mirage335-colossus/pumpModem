@@ -55,7 +55,7 @@ struct RigPlan {
     bool operator_ptt = false;
 };
 struct TransmitMeters {
-    std::optional<unsigned> forward, alc;
+    std::optional<unsigned> forward, alc, swr, vd;
 };
 
 // Byte transport for the IC-7100 CI-V protocol. The interface also permits
@@ -102,7 +102,9 @@ public:
     // Always remove our own CI-V PTT. manual=true also requests RX after an
     // explicitly opted-in manual-key session. Held external PTT may prevent it.
     std::string finish_transmit(bool manual = false);
-    TransmitMeters transmit_meters(std::chrono::milliseconds budget = std::chrono::milliseconds(100));
+    // Optional SWR and supply readings use only the remaining PO/ALC budget.
+    TransmitMeters transmit_meters(std::chrono::milliseconds budget = std::chrono::milliseconds(100),
+                                   bool extended = false);
     // Last checked DATA USB modulation level on a configured playback plan.
     std::optional<unsigned> usb_mod_level() const;
     // Last verified TX-band RF POWER control value (0-255). This is a

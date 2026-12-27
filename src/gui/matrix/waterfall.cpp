@@ -2134,7 +2134,10 @@ std::string Waterfall::transmit_preview_caption() const {
     const auto last=preview.rows.back().first_sample;
     const auto duration=(last-first+matrix::preview_columns)/static_cast<double>(preview.iq_rate);
     std::ostringstream text;
-    text<<"Expected emitted composite · TX preview only · AWGN reference "
+    text<<"Expected emitted composite · TX preview only";
+    if(preview.coded_glide_limit_ms>0.)
+        text<<" · Glide limit "<<number(preview.coded_glide_limit_ms,1)<<" ms";
+    text<<" · AWGN reference "
         <<number(preview.noise_reference_db,1)<<" dB · "<<number(preview.first_hz,1)
         <<" to "<<number(preview.first_hz+(matrix::preview_columns-1)*preview.bin_spacing_hz,1)
         <<" Hz · "<<number(duration,2)<<" s · "<<matrix::preview_columns<<"-sample FFT · "<<preview.iq_rate<<" IQ samples/s";

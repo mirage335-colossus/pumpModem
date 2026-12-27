@@ -1691,12 +1691,14 @@ struct Controller::Impl {
         if(!wide_offset_active()&&!sub9_active()) {
             if(applied_link) {
                 const auto& applied=applied_link->profile;
-                configured.coded_mfsk=applied.coded_mfsk&&configured.waveform==applied.waveform&&
+                if(applied.coded_mfsk&&configured.waveform==applied.waveform&&
                     configured.copies==applied.copies&&configured.cells_per_tone==applied.cells_per_tone&&
-                    configured.position_pool==applied.position_pool&&configured.hopping==applied.hopping;
-                if(configured.coded_mfsk) {
-                    configured.mfsk_looks=applied.mfsk_looks;
-                    configured.nominal_shift_hz=applied.nominal_shift_hz;
+                    configured.position_pool==applied.position_pool&&configured.hopping==applied.hopping) {
+                    // The fields do not describe the whole coded geometry.
+                    // Retain the planned glide and interleave limits together.
+                    auto p=applied;
+                    p.epoch=configured.epoch;
+                    return p;
                 }
                 configured.audio_carrier_hz=applied.audio_carrier_hz;
                 configured.rf_shift_hz=applied.rf_shift_hz;
@@ -6686,7 +6688,8 @@ void Controller::activate_impl(Command command,bool scheduled) {
         impl_->fields[index(Field::matrix_radio_readout)].text=noise?
             "Checking and transmitting calibrated random DATA…":"Checking and transmitting the calibrated composite…";
     auto courtesy=transmit&&impl_->on_satellite?
-        impl_->satellites.transmit_power(noise,scheduled&&!radio_power&&playback_gain==1.):
+        impl_->satellites.transmit_power(noise,
+            ic7100_matrix_drive_requested(scheduled,radio_power.has_value(),playback_gain)):
         datapump::matrix::TransmitPower{};
     if(scheduled) {
         const auto deadline=datapump::matrix::UtcTime{std::chrono::floor<std::chrono::nanoseconds>(

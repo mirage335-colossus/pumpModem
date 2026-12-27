@@ -397,14 +397,17 @@ private:
     bool dirty_=true,initialized_=false,monitoring_=false,baseline_valid_=false;
     bool automatic_file_saving_=false;
     bool height_edited_=false,location_edited_=false;
-    bool native_mixer_=false,drive_eligible_=false;
+    bool native_mixer_=false,drive_eligible_=false,strong_drive_eligible_=false;
     std::shared_ptr<satellite::Monitor> monitor_;
     // One lease belongs to one physical playback, including failed preflight.
     // The worker prepares/releases it and the GUI reads its status under lock.
     struct DrivePlayback {
         std::mutex mutex;
         Ic7100PcmLease lease;
-        std::optional<Ic7100Playback> borrowed;
+        std::optional<Ic7100Playback> prepared;
+        Ic7100DriveTarget target=Ic7100DriveTarget::none;
+        std::optional<double> extra_projection_loss_db;
+        std::string glide_notice() const;
         bool finished=false;
         std::string fault;
     };

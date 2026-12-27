@@ -78,7 +78,7 @@ public:
     // Keep power and VFO assignment fixed while tuning through local TX.
     // begin_transmit waits for in-flight configuration and atomically checks
     // the acknowledged active mode and ceiling. It never keys the radio.
-    bool begin_transmit(std::size_t mode_index, double maximum_watts);
+    bool begin_transmit(std::size_t mode_index, double maximum_watts, bool extended_meters = false);
     // A separate preflight for one fixed USB-D or LSB-D Console dial.
     // Neither sets nor restores an operator's RF power.
     bool begin_console_transmit(std::size_t mode_index);
@@ -96,6 +96,7 @@ public:
     // Cleared by the next explicit transmission preflight or session reset.
     std::string transmit_error() const;
     // Optional raw, uncalibrated PO/ALC peaks from sparse bounded polling.
+    // Extended readings include maximum SWR and minimum supply voltage (Vd).
     // Zero is an actual meter reading. An absent value means no usable
     // response. Results survive a normal return to RX until the next
     // verified send or equipment handoff and never change drive decisions.
@@ -118,7 +119,7 @@ public:
     std::vector<SpectrumRow> spectrum() const;
     std::string status() const;
 private:
-    bool verify_transmit(std::size_t mode_index, std::optional<double> maximum_watts);
+    bool verify_transmit(std::size_t mode_index, std::optional<double> maximum_watts, bool extended_meters);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -1265,26 +1265,62 @@ radio or a held physical PTT can prevent release. **Monitor the radio and
 be ready to stop TX independently.** A successful playback does not
 establish an RF level, linear operation, relay reception or delivery.
 
-Where available, raw PO and ALC peaks are sparse CI-V samples. Each
+Where available, raw PO and ALC peaks, peak SWR and minimum Vd
+(supply voltage indication) are sparse CI-V samples. Each
 **n** counts successful readings of that meter for this transmission.
 Tuning takes priority, so a short burst may have very few samples.
 Missing readings do not count as zero. A zero PO
 reading at low drive can accompany nonzero ALC. Neither is a calibrated
-power measurement. The software never increases drive from these readings.
+power measurement. SWR and Vd use only time left in the same 100 ms
+meter budget after PO and ALC. All readings are for the operator alone.
+Their values and availability never select a pass, limit drive, change
+RF power, inhibit PTT or stop playback. The separate PTT check detects
+an actual return to receive.
 See the [attended test and mixer readings](../_ref/satellite/Astra-6.3/ic7100-field-log.md).
 
 **Check USB drive independently of RF POWER.** A full RF setting can
 coexist with low playback volume. On native Linux, a scheduled Auto
-message on RS-44, JO-97 or TO-108 can temporarily bring the paired
-IC-7100 PCM control to −12 dB. This applies only at full TX Volume with
+message on RS-44, JO-97 or TO-108 can temporarily raise the paired
+IC-7100 PCM control. This applies at positive TX Volume up to 100% with
 uncalibrated audio, automatic CI-V keying, full envelope, no predicted
 sensitive overlap and no explicit station power ceiling. It requires
-USB MOD 1–44 of 255 and equal, unmuted channels on the recognized
-1 dB scale reading −30 dB through −13 dB. The app checks the pairing
+equal, unmuted channels on the recognized 1 dB scale, initially at
+least −30 dB. The usual target is −12 dB with USB MOD 1–44 of 255.
+For fixed-channel coded MFSK at an actual **35 W setting** with a
+420–450 MHz TX dial and USB MOD exactly 44, the target is **−8 dB**.
+Auto's menu value alone cannot establish the power setting. Reducing
+TX Volume to 50% halves the digital amplitude at the same mixer reference.
+Above 100% the program leaves the mixer alone to avoid combining two
+boosts. Existing levels at or above the target are left alone.
+The app checks the pairing
 and mixer again before PTT and restores its own change on release.
 It leaves a subsequent operator change alone. Check the mixer after
-a disconnect or restoration warning. An 11 dB increase from −23 dB
-is an audio adjustment. RF output and linearity still need measurement.
+a disconnect or restoration warning. The change from −23 dB to −8 dB
+is a 15 dB audio adjustment. RF output and linearity still need measurement.
+See the [paired 70 cm readings](../_ref/satellite/Astra-6.3/measurements/ic7100-drive-20261227/README.md).
+
+<a id="peak-limited-ic-7100-playback"></a>
+
+**Peak-limited IC-7100 playback.** The planner can select a 1.5 ms
+transition on a marginal pass. At
+playback, the paired IC-7100 can instead use the smoother 3 and 6 ms
+transitions on large jumps. This requires the verified −8 dB setup
+above, 100% TX Volume, full envelope, ordinary 0.7 sample amplitude,
+32 positions at 62.5 Hz spacing and symbols of at least 64 ms. The
+choice is made once after verification, before generating audio.
+An AO-7 ramp, calibrated drive, Helper, attenuation, or a different
+mixer target leaves the planned waveform alone.
+
+The radio indicated higher median PO and lower ALC in the paired
+comparison. A modeled peak limit also favored smoother transitions.
+The operator can see the additional predicted loss at equal drive
+during and after playback. The **0.15 dB** ceiling is a limit on that
+tradeoff. On a linear transmitter the achieved margin could be lower
+than the quoted one by that amount. No meter value enters the
+decision. The software adds no assumed RF gain to the budget and
+cannot use this preference to admit a pass, change power, shorten a
+message or change the receiver's search. A preview or simulation
+without a verified physical output uses the original quote.
 
 **TX Doppler** reports how a scheduled, uncalibrated, CI-V keyed
 LEO message places its tones. The split dial compensates a change

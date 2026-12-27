@@ -77,6 +77,11 @@ struct TransmitPower {
     std::function<bool()> heartbeat;
     std::function<void()> finish;
     std::optional<TransmitWindow> window;
+    // Optional local pulse preference for a verified peak-limited drive.
+    // Called at most once, after ready and before preparing any UTC DATA.
+    // The argument in dB is the extra projected tone loss at equal input.
+    // This does not revise admission, RF power or the receiver calendar.
+    std::function<bool(const Profile&, double)> prefer_peak_limited_glide;
     TransmitPower(AveragePower level = AveragePower::full) : fixed(level) {}
     explicit TransmitPower(std::shared_ptr<const std::atomic<AveragePower>> live)
         : fixed(AveragePower::full), automatic(std::move(live)) {}

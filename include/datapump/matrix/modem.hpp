@@ -312,6 +312,12 @@ struct Profile {
     // The planner can price a longer history specifically for blind
     // 1..5-word pages. No minimum message length or forced padding.
     bool mfsk_page_search = false;
+    // Transmit shaping only. This is never a keyed input, receiver
+    // hypothesis, placement change or extra on-air indication.
+    bool mfsk_adaptive_glide = true;
+    constexpr std::size_t adaptive_glide_samples() const {
+        return coded_mfsk && mfsk_adaptive_glide ? tone_samples() : 0;
+    }
     static constexpr std::size_t mfsk_group_rows = 35'840;
     constexpr unsigned mfsk_interleave_depth() const {
         if (!coded_mfsk || fhss.enabled() || !copies || !max_word_samples()) return 1;

@@ -112,7 +112,8 @@ struct Monitor::Impl {
     Steady::time_point lease{}, manual_deadline{}, next_key_check{};
     Steady::time_point next_meter_check{};
     TransmitMeters peaks;
-    std::uint64_t po_samples=0,alc_samples=0;
+    std::uint64_t po_samples=0,alc_samples=0,swr_samples=0,vd_samples=0;
+    bool extended_meters=false;
     std::uint64_t meter_session=0;
     std::size_t mode=0;
     RigPlan desired{}, applied{};
@@ -155,10 +156,11 @@ struct Monitor::Impl {
         head=count=0;
         results.clear();
     }
-    void clear_meters() {
+    void clear_meters(bool extended=false) {
         ++meter_session;
         peaks={};
-        po_samples=alc_samples=0;
+        po_samples=alc_samples=swr_samples=vd_samples=0;
+        extended_meters=extended;
     }
     bool acknowledged_power(std::size_t index,double watts) const {
         return std::isfinite(watts)&&watts>0&&requested&&automatic&&ready&&
@@ -467,8 +469,9 @@ struct Monitor::Impl {
                 if(keyed&&!finish_requested&&!tx_fault&&transmitting&&same(desired,applied)&&
                    Steady::now()>=next_meter_check&&lease-Steady::now()>std::chrono::milliseconds(200)) {
                     const auto session=meter_session;
+                    const bool extended=extended_meters;
                     radio_busy=true;lock.unlock();
-                    const auto meters=rig->transmit_meters();
+                    const auto meters=rig->transmit_meters(std::chrono::milliseconds(100),extended);
                     lock.lock();radio_busy=false;
                     // A late response must not populate the next radio's meters.
                     if(session==meter_session) {
@@ -479,6 +482,14 @@ struct Monitor::Impl {
                         if(meters.alc) {
                             peaks.alc=std::max(peaks.alc.value_or(0),*meters.alc);
                             ++alc_samples;
+                        }
+                        if(meters.swr) {
+                            peaks.swr=std::max(peaks.swr.value_or(0),*meters.swr);
+                            ++swr_samples;
+                        }
+                        if(meters.vd) {
+                            peaks.vd=std::min(peaks.vd.value_or(255),*meters.vd);
+                            ++vd_samples;
                         }
                     }
                     next_meter_check=Steady::now()+std::chrono::seconds(1);
@@ -803,13 +814,13 @@ RadioRelease Monitor::stop(bool restore_radio) {
     s.wake.wait(lock,[&]{return !s.radio_owned||s.radio_failed||s.closing;});
     return s.release_result;
 }
-bool Monitor::begin_transmit(std::size_t mode,double watts) {
-    return verify_transmit(mode,watts);
+bool Monitor::begin_transmit(std::size_t mode,double watts,bool extended_meters) {
+    return verify_transmit(mode,watts,extended_meters);
 }
 bool Monitor::begin_console_transmit(std::size_t mode) {
-    return verify_transmit(mode,{});
+    return verify_transmit(mode,{},false);
 }
-bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts) {
+bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts,bool extended_meters) {
     auto& s=*impl_;
     std::lock_guard control(s.control);
     std::unique_lock lock(s.mutex);
@@ -836,7 +847,7 @@ bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts) {
         !s.radio_failed&&!s.detector_failed&&!s.tx_fault&&!s.external_ptt&&s.mode==mode&&
         s.usb_mod.value_or(0)&&eligible(s.applied)&&same(s.desired,s.applied);
     if(!verified)s.transmitting=false;
-    else s.clear_meters();
+    else s.clear_meters(extended_meters);
     return verified;
 }
 bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::function<bool()> current) {
@@ -849,7 +860,7 @@ bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::funct
         (!console_data(s.applied.profile)||keying!=TransmitKeying::civ||!same(s.desired,s.applied)))||
        s.key_actions||s.tx_fault||s.radio_failed||s.detector_failed||s.closing)return false;
     const auto ticket=++s.key_ticket;
-    s.clear_meters();
+    s.clear_meters(s.extended_meters);
     s.key_stop=stop;s.current_pass=std::move(current);
     s.manual_key=keying==TransmitKeying::manual;
     s.manual_checked=false;
@@ -900,14 +911,25 @@ std::string Monitor::meter_status() const {
     const auto& s=*impl_;
     std::lock_guard lock(s.mutex);
     const auto& peaks=s.peaks;
-    if(!peaks.forward&&!peaks.alc)return {};
-    std::string result="Raw peaks · ";
-    if(peaks.forward)result+="PO "+std::to_string(*peaks.forward)+"/255 (n="+std::to_string(s.po_samples)+")";
-    if(peaks.alc) {
-        if(peaks.forward)result+=" · ";
-        result+="ALC "+std::to_string(*peaks.alc)+"/255 (n="+std::to_string(s.alc_samples)+")";
+    std::string result;
+    const auto add=[&](const char* label,std::optional<unsigned> value,std::uint64_t count) {
+        if(!value)return;
+        result+=" · ";
+        result+=label+std::to_string(*value)+"/255 (n="+std::to_string(count)+")";
+    };
+    if(peaks.forward||peaks.alc) {
+        result="Raw peaks";
+        add("PO ",peaks.forward,s.po_samples);
+        add("ALC ",peaks.alc,s.alc_samples);
     }
-    return result+" · uncalibrated";
+    if(peaks.swr||peaks.vd) {
+        if(!result.empty())result+='\n';
+        result+="Raw";
+        add("SWR max ",peaks.swr,s.swr_samples);
+        add("Vd min ",peaks.vd,s.vd_samples);
+    }
+    if(!result.empty())result+=" · uncalibrated";
+    return result;
 }
 void Monitor::transmitting(bool active) {
     auto& s=*impl_;
@@ -915,7 +937,10 @@ void Monitor::transmitting(bool active) {
     std::unique_lock lock(s.mutex);
     if(active&&(s.external_ptt||s.desired.receive_only||s.applied.receive_only||s.desired.operator_ptt||s.applied.operator_ptt||
        (s.automatic&&s.usb_mod==0)||s.desired.profile!=RigProfile::data||s.applied.profile!=RigProfile::data))return;
-    if(active&&!s.transmitting)s.matrix.reset();
+    if(active&&!s.transmitting) {
+        s.matrix.reset();
+        s.extended_meters=false;
+    }
     s.transmitting=active;
     std::uint64_t finish=0;
     if(!active&&s.key_actions) {
@@ -1040,7 +1065,7 @@ Monitor::FtCorrector Monitor::ft_corrector(std::weak_ptr<Monitor>,std::size_t) {
 bool Monitor::tuned(std::size_t) const {return false;}
 bool Monitor::physical_ptt() const {return false;}
 RadioRelease Monitor::stop(bool) {return RadioRelease::no_session;}
-bool Monitor::begin_transmit(std::size_t,double) {return false;}
+bool Monitor::begin_transmit(std::size_t,double,bool) {return false;}
 bool Monitor::begin_console_transmit(std::size_t) {return false;}
 bool Monitor::key_transmit(TransmitKeying,std::stop_token,std::function<bool()>) {return false;}
 bool Monitor::transmit_heartbeat() {return false;}
