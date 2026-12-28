@@ -7,6 +7,9 @@ The [Sun and Moon calculations](planetarium-bodies.md),
 [bright star references](planetarium-stars.md) support first-person
 antenna pointing from the local station.
 
+The [SONATE-2 vertical-antenna study](sonate-vertical-coverage.md) separates
+packet reception from full-page airtime and models the two radio paths.
+
 The [Satellite Recovery experiments](recovery-workbench.md) connect
 blind scans and fragment association to local revisit forecasts and
 held-out beacon and FT4 measurements.

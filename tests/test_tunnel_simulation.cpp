@@ -1,4 +1,6 @@
 #include "datapump/tunnel/simulation.hpp"
+#include "datapump/tunnel/sonate.hpp"
+#include "datapump/tunnel/mission.hpp"
 #include "datapump/tunnel/symbols.hpp"
 #include "datapump/tunnel/stream.hpp"
 
@@ -206,12 +208,187 @@ void continuous_scenarios() {
     check(first.samples!=simulate_downlink(input,config).samples,
           "successive replies reused the same receiver-noise draws");
     configure_relay_channel(config,"sonate-2");
-    check(std::abs(config.relay_power_dbm-26.98970004336)<1e-9&&
-          config.fade_period_seconds==36&&config.outage_fraction>0,
-          "SONATE scenario lost its declared power or distinct synthetic fade");
+    check(std::abs(config.relay_power_dbm-sonate_output_dbm)<1e-9&&
+          config.fade_period_seconds==0&&config.outage_period_seconds==120&&
+          std::abs(config.outage_fraction-1./120)<1e-12,
+          "SONATE generic fixture modeled an unsupported rotation or lost its greeting interval");
     configure_relay_channel(config,"iss-vhf");
     check(config.relay_power_dbm==30&&config.fade_period_seconds==90,
           "ISS scenario silently used the SONATE stress");
+}
+void sonate_physical_exchange() {
+    const datapump::satellite::Site cedar{30.5052,-97.8203,240};
+    Mission mission;
+    mission.station(cedar);
+    const auto orbit=mission.orbit(59112);
+    check(orbit.has_value(),"Bundled SONATE-2 orbit missing from Tunnel mission");
+    const auto forecast=mission.forecast("sonate-2",orbit->epoch_utc(),10,86400);
+    check(!forecast.passes.empty(),"Bundled SONATE-2 orbit had no forecast pass at its epoch");
+    const auto& pass=forecast.passes.front();
+    const auto geometry=sonate_geometry(*orbit,{},cedar,cedar,pass.peak_utc);
+    check(std::ranges::all_of(geometry.up,[](const auto& p){return p.elevation_deg>=10;})&&
+          std::ranges::all_of(geometry.down,[](const auto& p){return p.elevation_deg>=10;}),
+          "SONATE geometry did not sample the predicted usable pass");
+
+    DownlinkConfig link;
+    link.front_end=FrontEnd::usb;
+    link.spread=Spread::none;
+    link.add_noise=false;
+    SonateScenario scenario;
+    scenario.uplink_midpoint_dbm=-160;
+    scenario.spin_deg_s=0;
+    scenario.vertical_tecu=0;
+    scenario.greeting_seconds=0;
+    scenario.busy_fraction=0;
+    // Select a clear attitude for the isolated loss checks. Epochs change
+    // with the embedded elements, so do not require a particular pose.
+    for(;scenario.seed<64;++scenario.seed) {
+        const auto probe=sonate_exchange(geometry,scenario,link);
+        if(probe.status==SonateStatus::repeated&&probe.uplink_dbm>-120&&
+           std::abs(probe.eirp_dbm-sonate_output_dbm)<3)break;
+    }
+    check(scenario.seed<64,"No usable SONATE orientation");
+    const auto first=sonate_exchange(geometry,scenario,link);
+    const auto second=sonate_exchange(geometry,scenario,link);
+    check(first.status==SonateStatus::repeated&&first.channel.front_end==FrontEnd::usb&&
+          first.channel.spread==Spread::none&&first.channel.scenario_time_seconds==geometry.start_utc+geometry.up_seconds&&
+          first.eirp_dbm==second.eirp_dbm&&first.cn0_db_hz==second.cn0_db_hz&&
+          first.uplink_dbm==second.uplink_dbm,
+          "Seeded SONATE exchange was not repeatable or discarded receiver configuration");
+    check(std::abs(first.eirp_dbm-sonate_output_dbm)<=3.0,
+          "SONATE conducted output was confused with an unsupported high-gain EIRP");
+
+    auto inactive=scenario;
+    inactive.active=false;
+    check(sonate_exchange(geometry,inactive,link).status==SonateStatus::inactive,
+          "Inactive SONATE amateur payload repeated an uplink");
+    auto busy=scenario;
+    busy.busy_fraction=1;
+    check(sonate_exchange(geometry,busy,link).status==SonateStatus::busy,
+          "Fully occupied SONATE digipeater unexpectedly repeated a packet");
+
+    // At equal packet acceptance, ground TX power must not set the spacecraft
+    // output. The two wattages differ by exactly 10 dB.
+    auto accepted=scenario;
+    accepted.uplink_midpoint_dbm=-160;
+    accepted.tx_watts=50;
+    const auto fifty=sonate_exchange(geometry,accepted,link);
+    accepted.tx_watts=5;
+    const auto five=sonate_exchange(geometry,accepted,link);
+    check(fifty.status==SonateStatus::repeated&&five.status==SonateStatus::repeated&&
+          std::abs((fifty.uplink_dbm-five.uplink_dbm)-10)<1e-8&&
+          fifty.eirp_dbm==five.eirp_dbm&&fifty.cn0_db_hz==five.cn0_db_hz,
+          "Ground transmit power incorrectly altered SONATE's fixed-power downlink");
+    // The acceptance curve is probabilistic. Compare the same draw for
+    // each power, and require a strict gain somewhere in the ensemble.
+    bool gained=false;
+    accepted.uplink_midpoint_dbm=-107;
+    for(accepted.seed=1;accepted.seed<=128;++accepted.seed) {
+        accepted.tx_watts=50;
+        const bool strong=sonate_exchange(geometry,accepted,link).status==SonateStatus::repeated;
+        accepted.tx_watts=5;
+        const bool weak=sonate_exchange(geometry,accepted,link).status==SonateStatus::repeated;
+        check(!weak||strong,"Higher power reduced SONATE packet acceptance");
+        gained|=strong&&!weak;
+    }
+    check(gained,"SONATE uplink ignored its configured packet threshold");
+
+    auto indoor=link;
+    indoor.indoor_loss_db=12;
+    const auto obstructed=sonate_exchange(geometry,scenario,indoor);
+    check(obstructed.status==SonateStatus::repeated&&
+          std::abs(obstructed.cn0_db_hz-first.cn0_db_hz+12)<1e-8&&
+          obstructed.eirp_dbm==first.eirp_dbm,
+          "Ground indoor attenuation did not affect only the return link");
+    auto gain=link;
+    gain.antenna_gain_db=6;
+    const auto directional=sonate_exchange(geometry,scenario,gain);
+    check(directional.status==SonateStatus::repeated&&
+          std::abs(directional.cn0_db_hz-first.cn0_db_hz-6)<1e-8,
+          "Ground receive gain did not apply to the return link");
+
+    // Isolate the receiving ground vertical's elevation pattern while
+    // retaining the propagated orbit and range. Search a small bounded seed
+    // set so the comparison cannot accidentally select a spacecraft null at
+    // the broadside reference elevation.
+    auto overhead=geometry;
+    auto broadside=geometry;
+    for(auto& p:overhead.down)p.elevation_deg=90;
+    for(auto& p:broadside.down)p.elevation_deg=0;
+    SonateExchange zenith, low_angle;
+    bool isolated_null=false;
+    for(std::uint64_t seed=1;seed<=64&&!isolated_null;++seed) {
+        auto orientation=scenario;
+        orientation.seed=seed;
+        orientation.uplink_midpoint_dbm=-160;
+        zenith=sonate_exchange(overhead,orientation,link);
+        low_angle=sonate_exchange(broadside,orientation,link);
+        isolated_null=zenith.status==SonateStatus::repeated&&
+                      low_angle.status==SonateStatus::repeated&&
+                      zenith.cn0_db_hz<low_angle.cn0_db_hz-80;
+    }
+    check(isolated_null,
+          "Ground vertical antenna zenith null was not represented");
+
+    // The signed field is not an energy-only fade: a coherent receiver must
+    // retain the phase reversal. Use a geometry with effectively constant
+    // pose through the packet and find two deterministic attitudes on either
+    // side of the pattern. A clean audio projection must reverse polarity.
+    const auto short_geometry=sonate_geometry(*orbit,{},cedar,cedar,pass.peak_utc,
+                                               .001,.001,.001);
+    SonateExchange positive,negative;
+    bool have_signed_pair=false;
+    for(std::uint64_t seed=1;seed<=128&&!have_signed_pair;++seed) {
+        auto orientation=scenario;
+        orientation.seed=seed;
+        orientation.uplink_midpoint_dbm=-160;
+        const auto candidate=sonate_exchange(short_geometry,orientation,link);
+        const bool all_positive=std::ranges::all_of(candidate.channel.reply_field,
+                                                     [](double v){return v>1e-6;});
+        const bool all_negative=std::ranges::all_of(candidate.channel.reply_field,
+                                                     [](double v){return v<-1e-6;});
+        if(all_positive)positive=candidate;
+        if(all_negative)negative=candidate;
+        have_signed_pair=positive.status==SonateStatus::repeated&&
+                         negative.status==SonateStatus::repeated&&
+                         std::ranges::all_of(positive.channel.reply_field,
+                                             [](double v){return v>1e-6;})&&
+                         std::ranges::all_of(negative.channel.reply_field,
+                                             [](double v){return v<-1e-6;});
+    }
+    check(have_signed_pair,"Could not produce deterministic signed SONATE field cases");
+    auto positive_link=positive.channel;
+    auto negative_link=negative.channel;
+    positive_link.add_noise=negative_link.add_noise=false;
+    positive_link.spread=negative_link.spread=Spread::none;
+    positive_link.front_end=negative_link.front_end=FrontEnd::audio;
+    const auto positive_audio=simulate_downlink(tone(),positive_link);
+    const auto negative_audio=simulate_downlink(tone(),negative_link);
+    double signed_correlation=0,positive_energy=0,negative_energy=0;
+    for(std::size_t i=0;i<std::min(positive_audio.samples.size(),negative_audio.samples.size());++i) {
+        signed_correlation+=positive_audio.samples[i]*negative_audio.samples[i];
+        positive_energy+=positive_audio.samples[i]*positive_audio.samples[i];
+        negative_energy+=negative_audio.samples[i]*negative_audio.samples[i];
+    }
+    check(signed_correlation<0&&positive_energy>0&&negative_energy>0,
+          "Clean no-noise downlink discarded signed field phase reversal");
+
+    auto spin=scenario;
+    spin.spin_deg_s=5;
+    const auto tumbling=sonate_exchange(geometry,spin,link);
+    check(std::abs(tumbling.cn0_db_hz-first.cn0_db_hz)>.01,
+          "Separate post-launch spin scenario did not vary the measured field");
+
+    auto below=geometry;
+    below.down[1].elevation_deg=-1;
+    check(sonate_exchange(below,scenario,link).status==SonateStatus::horizon,
+          "Below-horizon SONATE return path was accepted");
+    auto invalid=scenario;
+    invalid.tx_watts=0;
+    rejected([&]{sonate_exchange(geometry,invalid,link);},
+             "SONATE model accepted a nonpositive ground transmitter power");
+    rejected([&]{sonate_geometry(*orbit,{},cedar,cedar,pass.peak_utc,0,1,.35);},
+             "SONATE geometry accepted a zero-duration packet");
 }
 void budgets_and_unavailable_grid() {
     constexpr std::array<std::size_t,8> page_widths{80,40,40,20,10,8,4,2};
@@ -567,6 +744,7 @@ int main() {
         rf_front_ends();
         gaussian_channel_and_limits();
         continuous_scenarios();
+        sonate_physical_exchange();
         budgets_and_unavailable_grid();
         accumulated_erasure_projections();
         interrupted_repeat_pass_case();

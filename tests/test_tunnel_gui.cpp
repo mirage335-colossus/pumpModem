@@ -785,10 +785,37 @@ void run(bool all) {
           !app.enabled(C::tunnel_transmit)&&!app.enabled(C::tunnel_transmit_noise)&&
           app.field(F::tunnel_status).text.find("Live audio unavailable")!=std::string::npos,
           "Hardware-disabled session changed the Live audio default or enabled the radio");
+    check(app.field(F::tunnel_volume).disabled_text.empty(),"Simulation deviation leaked into live controls");
     app.select(F::tunnel_source,"simulation");
     check(app.field(F::tunnel_source).selected=="simulation"&&app.field(F::tunnel_spread).visible,
           "Explicit local simulation unavailable");
     map_and_row(app);
+    app.select(F::tunnel_target,"sonate-2");
+    app.select(F::tunnel_sim_pass,"sonate-tumble");
+    check(app.field(F::tunnel_sim_pass).selected=="sonate-tumble"&&
+          app.field(F::tunnel_rate).text.find("conditional on activation")!=std::string::npos&&
+          app.field(F::tunnel_rate).text.find("5°/s tumble stress")!=std::string::npos,
+          "Predicted SONATE-2 tumble preview omitted its conditional assumptions");
+    check(!app.field(F::tunnel_volume).enabled&&
+          app.field(F::tunnel_volume).disabled_text.find("nominal AFSK deviation")!=std::string::npos&&
+          app.field(F::tunnel_power).enabled,
+          "SONATE simulation conflated audio drive and uplink power");
+    check(!app.field(F::tunnel_downlink_loss).enabled&&
+          app.field(F::tunnel_downlink_loss).disabled_text.find("geometric loss")!=std::string::npos,
+          "Predicted SONATE-2 exposed the unrelated manual path-loss control");
+    app.select(F::tunnel_sim_pass,"sonate-clear");
+    check(app.field(F::tunnel_rate).text.find("above 5°")!=std::string::npos&&
+          app.field(F::tunnel_rate).text.find("5°/s tumble stress")!=std::string::npos,
+          "SONATE clear-horizon stress lost its attitude or mask");
+    app.select(F::tunnel_sim_pass,"0");
+    check(app.field(F::tunnel_rate).text.find("steady attitude")!=std::string::npos&&
+          app.field(F::tunnel_rate).text.find("5°/s tumble stress")==std::string::npos,
+          "Predicted SONATE-2 default was not the steady-attitude model");
+    app.select(F::tunnel_target,"iss-vhf");
+    check(app.field(F::tunnel_sim_pass).selected=="0"&&app.field(F::tunnel_downlink_loss).enabled&&
+          app.field(F::tunnel_downlink_loss).disabled_text.empty(),
+          "SONATE-specific simulation controls leaked to another relay");
+    app.select(F::tunnel_target,"auto");
     app.select(F::tunnel_source,"live");
     check(app.field(F::tunnel_source).selected=="simulation","Simulation claimed radio");
     app.select(F::tunnel_target,"ao-129");

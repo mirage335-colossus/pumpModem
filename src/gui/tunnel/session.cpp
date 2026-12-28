@@ -7,6 +7,7 @@
 #include "datapump/satellite/storage.hpp"
 #include "datapump/tunnel/transmit.hpp"
 #include "datapump/tunnel/tracking.hpp"
+#include "datapump/tunnel/sonate.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -310,8 +311,9 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
         // Ten degrees represents a routine low-elevation vegetation/roof mask.
         // The 5 degree live threshold remains a geometry floor and is not a TX grant.
         if(predictions) {
-            geometry=pass_geometry(s,*predictions,relay,ready,forecast_seconds,10);
             unmasked_geometry=pass_geometry(s,*predictions,relay,ready,forecast_seconds,5);
+            geometry=s.simulation_clear_horizon?unmasked_geometry:
+                pass_geometry(s,*predictions,relay,ready,forecast_seconds,10);
         }
         passes=geometry;
     }
@@ -345,6 +347,7 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
             c.predicted_geometry=predicted;
             c.predicted_overlap_seconds=pass.end_utc-pass.start_utc;
             c.predicted_pass_start_utc=pass.start_utc;
+            c.predicted_peak_deg=pass.peak_elevation_deg;
             c.edge_obstructed_seconds=masked_seconds(pass,unmasked_geometry);
             auto usable=pass;
             if(s.live && predictions && !fixed && c.train.page) {
@@ -955,6 +958,16 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     if(s.live)job.data.clear();
     const auto total=noise?1:tx.total();
     std::size_t sent=noise?0:tx.next,blocked=0;
+    std::array<std::size_t,6> sonate_skips{};
+    const bool sonate_geometry=!s.live&&!noise&&selected.predicted_geometry&&relay->id=="sonate-2";
+    double weakest=1e6,strongest=-1e6;
+    SonateScenario scenario;
+    if(sonate_geometry) {
+        scenario.seed=s.downlink.seed;
+        scenario.spin_deg_s=s.simulation_sonate_tumble?5.:0.;
+        scenario.tx_watts=50.*s.power_percent/100.;
+        scenario.tx_gain_dbi=s.downlink.antenna_gain_db;
+    }
     while(!stop.stop_requested()&&sent<total) {
         if(s.live&&plan.page_exchanges) {
             // Early rig turnaround must not squeeze the whole page into
@@ -972,7 +985,9 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         }
         const auto payload=noise?noise_payload(divider):tx.payload();
         auto up=transmit(call,relay->digipeater_path,payload);
-        for(auto& sample:up)sample=float(std::clamp(sample*s.volume,-1.,1.));
+        // Simulation uses packet duration at nominal deviation. The
+        // radio-specific relationship between drive and deviation is unknown.
+        if(s.live)for(auto& sample:up)sample=float(std::clamp(sample*s.volume,-1.,1.));
         events.status(std::string(s.live?"Live":"Simulation")+" · "+std::string(relay->name)+
             " · "+std::to_string(sent+1)+"/"+std::to_string(total)+" · "+
             std::to_string(divider)+"× · simplex");
@@ -1005,16 +1020,36 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             ++blocked;
             ++tx.next;
         } else {
-            // The relay regenerates the waveform. No packet parser, even
-            // for simulation. Alter path bit and flag padding on the return.
+            // The relay regenerates the waveform. Alter the path bit and
+            // flag padding on the return. Only a captured packet gets a reply.
             auto down=transmit(call,relay->digipeater_path,payload,{true,18,4});
-            // Start inside the visibility interval. Every synthetic
-            // outage starts at phase zero, including at initial epoch.
-            channel.scenario_time_seconds=17.+sent*exchange+up.size()/48000.;
-            auto output=simulate_downlink(down,channel,stop);
-            if(stop.stop_requested())break;
-            receive(output.samples,true);
-            gap();
+            auto reply=channel;
+            bool repeated=true;
+            if(sonate_geometry) {
+                const auto at=selected.exchange_start(sent)+1.;
+                auto orbit=mission.tracking_orbit(relay->norad,at);
+                if(!orbit)orbit=mission.orbit(relay->norad);
+                if(!orbit)throw Error("No local SONATE-2 orbit for the predicted simulation.");
+                const auto adjustment=mission.correction(relay->norad,at).value_or(satellite::Adjustment{});
+                const auto geometry=tunnel::sonate_geometry(*orbit,adjustment,s.site,s.destination.value_or(s.site),
+                    at,double(up.size())/sample_rate,double(down.size())/sample_rate,reply.reply_delay_seconds);
+                const auto result=sonate_exchange(geometry,scenario,channel);
+                repeated=result.status==SonateStatus::repeated;
+                if(repeated) {
+                    reply=result.channel;
+                    weakest=std::min(weakest,result.cn0_db_hz);
+                    strongest=std::max(strongest,result.cn0_db_hz);
+                } else ++sonate_skips.at(static_cast<std::size_t>(result.status));
+            } else {
+                // Synthetic outage phases start at time zero.
+                reply.scenario_time_seconds=17.+sent*exchange+up.size()/48000.;
+            }
+            if(repeated) {
+                auto output=simulate_downlink(down,reply,stop);
+                if(stop.stop_requested())break;
+                receive(output.samples,true);
+                gap();
+            }
             if(!noise)++tx.next;
         }
         ++sent;
@@ -1029,8 +1064,17 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         return;
     }
     if(!noise)tx={};
-    events.status(std::string(s.live?"TX playback complete · delivery unconfirmed":
+    auto summary=std::string(s.live?"TX playback complete · delivery unconfirmed":
         noise?"Simulation complete":simulated_deliveries?"Simulation complete · peer decoded":"Simulation complete · no peer decode")+" · "+std::to_string(divider)+"× · "+std::to_string(sent)+" exchanges · "+
-        (blocked?std::to_string(blocked)+" blocked · ":"")+std::to_string(stripes_seen())+" stripes observed");
+        (blocked?std::to_string(blocked)+" blocked · ":"")+std::to_string(stripes_seen())+" stripes observed";
+    if(sonate_geometry) {
+        const auto skips=[&](SonateStatus status){return std::to_string(sonate_skips.at(static_cast<std::size_t>(status)));};
+        summary+=" · SONATE-2 losses · "+skips(SonateStatus::greeting)+" greeting, "+
+            skips(SonateStatus::busy)+" busy, "+skips(SonateStatus::weak_uplink)+" weak uplink, "+
+            skips(SonateStatus::horizon)+" below horizon";
+        if(weakest<=strongest)summary+=" · reply C/N₀ "+std::to_string(std::lround(weakest))+
+            " to "+std::to_string(std::lround(strongest))+" dB-Hz";
+    }
+    events.status(std::move(summary));
 }
 }

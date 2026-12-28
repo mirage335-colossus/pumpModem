@@ -58,6 +58,25 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Satellite Tunnel on SONATE-2, 28 December 2026 UTC
+
+The [vertical-antenna study](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
+includes propagating both links, a bounded packet capture model, half-duplex
+interruptions and USB-D waveform trials. The 224 active-service trials
+delivered 209 pages across deliberately different geometries and stresses.
+This pooled count is a test inventory, not an operating probability.
+The shortest 50× boundary with a 5° mask and 10.23° peak delivered
+30/32 50-bit pages. The 24.18° peak over 10° delivered 32/32. At 5° the
+two misses had 17 and 8 detected stripes, with 11 and 24 failed uplinks.
+The ordinary group also exercises a fully inactive service, full predicted
+GUI worker simulation and signed-field nulls. The controls and studies
+do not qualify present service, measured antenna patterns or real hardware.
+
+The native Linux Release build passed 23 Tunnel tests and 28 shared
+contract tests. After separating live audio drive from the simulation's
+nominal AFSK deviation, the GUI rebuilt and the SONATE-2, GUI, radio and
+simulation regressions all passed again.
+
 ## Matrix HF pages
 
 27 December 2026 UTC, native Linux, changes from `6a27b95a`.

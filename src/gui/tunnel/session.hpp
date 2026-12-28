@@ -36,6 +36,9 @@ struct Settings {
     SweepPolicy sweep_policy=SweepPolicy::automatic;
     // Zero selects orbit-predicted geometry; nonzero is an explicit fixture pass.
     unsigned simulation_seconds=0;
+    // Optional severe attitude stress for the predicted SONATE-2 simulation.
+    // It is never applied to live radio operation.
+    bool simulation_sonate_tumble=false, simulation_clear_horizon=false;
     unsigned blocked_percent=0; // expected loss at each end of the pass
 };
 // The planning byte count denotes the corresponding page class only for
@@ -155,7 +158,7 @@ struct Schedule {
     double predicted_overlap_seconds=0;
     // Time excluded by the low-elevation mask before additional packet losses.
     double edge_obstructed_seconds=0;
-    double predicted_pass_start_utc=0;
+    double predicted_pass_start_utc=0, predicted_peak_deg=0;
     bool predicted_geometry=false;
     std::size_t exchanges() const;
     double exchange_start(std::size_t index) const {return window.open+index*train.exchange;}

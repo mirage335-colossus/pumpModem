@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -43,10 +44,13 @@ struct DownlinkConfig {
     // a promise that a particular radio exposes this bandwidth.
     FrontEnd front_end=FrontEnd::audio;
     double deviation_hz=2000,rf_offset_hz=550,rf_drift_hz_s=0;
+    // Signed field at reply start, midpoint and end. A null crossing can
+    // reverse the carrier phase. Zero duration disables this envelope.
+    std::array<double,3> reply_field{1.,1.,1.};
+    double reply_field_seconds=0;
 };
-// Applies distinct illustrative attitude/shadow stress and output-power
-// assumptions. These are declared synthetic scenarios, not measured satellite
-// attitude histories, current activation states or calibrated RF thresholds.
+// Scalar scenarios for loss sweeps and fixed-duration tests. For SONATE-2
+// predicted passes use sonate_exchange() instead.
 void configure_relay_channel(DownlinkConfig&,std::string_view relay_id);
 struct LinkBudget {
     double received_power_dbm=0, cn0_db_hz=0, planning_cn0_db_hz=0;

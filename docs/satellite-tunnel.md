@@ -991,7 +991,8 @@ Slow turnaround cannot extend the approved closing time.
 
 The default **Predicted pass** searches the next 24 hours using local
 orbital elements and the selected sites. The simulation masks elevations
-below 10° to approximate vegetation or rooftops. The preview shows the
+below 10° to approximate vegetation or rooftops. **Clear horizon · 5°**
+uses the less obstructed interval. The preview shows peak elevation,
 remaining overlap and the time lost compared with a 5° horizon. This is a
 simple engineering assumption. It cannot predict specific trees, obstacles
 or local RF conditions. A fixed duration replaces this geometry for
@@ -1115,12 +1116,55 @@ The GUI generates an FM waveform for 5× and slower. It adds complex RF
 noise before the USB filter. The 1×–3× profiles use equivalent post-FM
 audio with an illustrative transition near 40 dB-Hz. HF Best applies
 0.1 Hz / 0.5 ms spread, while None removes those rays. Both models allow
-deterministic example fades and outages. SONATE-2 uses 0.5 W, a 36 s fade and a 6% outage every
-157 s. ISS uses an assumed 1 W, a 90 s fade and a 4% outage every 180 s.
-These are simulation inputs. Spacecraft attitude, discriminator behavior,
-local interference, RF output, relay timing and actual service are unmeasured.
+controlled fading and interruptions. ISS uses an assumed 1 W, a 90 s fade
+and a 4% outage every 180 s. The SONATE-2 manual loss grid and fixed
+durations assume successful ingress, 0.5 W and a one-second interruption
+every two minutes. The grid uses predicted geometry for time available
+only. Earlier results with a 36 s fade and a 6% outage every 157 s describe
+the former synthetic stress case. Neither period was measured on SONATE-2.
 The waterfall uses the CPU. The CPU/GPU plots report resource activity.
 This implementation has no qualified GPU demodulator.
+
+### SONATE-2 coverage
+
+Select **Simulation → SONATE-2 → Predicted pass** and enable **Show simulated RX**.
+Choose **None** for a single radio path or **HF Best** for the existing
+two-path stress. Compare **Clear horizon · 5°** with the 10° default.
+The two **Tumble** options add 5°/s rotation at the corresponding masks.
+The [flight report](https://www.dglr.de/publikationen/2024/630218.pdf)
+describes that rate after launch and subsequent attitude control. Ordinary
+predicted passes use an orientation fixed in inertial space during the pass.
+
+The [operator](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/)
+specifies a 500 mW half-duplex digipeater, activated separately from the
+other payloads. All forecasts assume that it is active. Check its status
+independently. Simulation uses the selected sites, orbit, common visibility
+and ground antenna gain. It calculates the two paths separately and disables
+manual **Downlink loss**. **Max** models 50 W into a ground vertical and
+smaller percentages scale that power. **TX Volume** affects live audio
+only. Simulations assume nominal uplink AFSK deviation, since actual
+deviation depends on the transmitter and audio chain. Indoor loss
+applies only to the receiving station. The calculated power radiated toward the receiver varies
+with spacecraft orientation. Raising uplink power can help packet capture
+but cannot raise the power of a regenerated reply.
+
+The simulator checks for overlap with a greeting or other traffic, and
+models the chance that the complete uplink survives. It accounts for
+the ground vertical's overhead null and changing polarization on both legs.
+Only surviving returns enter the regular receiver. The final status gives
+the causes of lost exchanges and the range of modeled midpoint C/N₀ for
+actual replies. These estimates do not change live transmit permissions,
+power, timing or retries.
+
+For a **50×** short page, look for at least **267.2 s** of common visibility.
+In the [Cedar Park coverage study](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
+this took roughly an **11° peak** over a clear 5° horizon or a **25° peak**
+above a 10° tree line. Those are rounded planning estimates for that orbit.
+A **100×** page needed 400.8 s, which no pass in that week supplied above
+10°. A different receiver site, altitude, local obstruction, additional
+margin or pass timing can change the result. Use the actual time window.
+
+### Developer checks
 
 Run the native checks with `./build.sh test tunnel`.
 `build/dev/test_tunnel_gui --all` additionally runs the developer grid.
@@ -1233,7 +1277,7 @@ and GUI service. Actual filters,
 oscillator errors, clipping, interference and relay regeneration still
 need physical validation.
 
-The predicted-pass check in `test_tunnel_gui --all` uses 30.5052° N,
+The earlier predicted-pass check in `test_tunnel_gui --all` used 30.5052° N,
 97.8203° W and starts at the bundled ISS epoch. With the tested elements,
 the first 10° intervals were 395 s for ISS and 299 s for SONATE-2. The
 mask excluded about 110 s and 100 s respectively compared with 5°.

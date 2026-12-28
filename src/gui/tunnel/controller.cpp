@@ -106,7 +106,7 @@ struct Controller::Impl {
     // The live worker owns its operational mission. It passes move-only
     // snapshots through the bounded mailbox; the UI never reads worker state.
     std::optional<tunnel::Mission> operational_mission;
-    bool live_preview_valid=false, noise_preview_valid=false;
+    bool live_preview_valid=false, noise_preview_valid=false, auto_sonate=false;
     double altitude=0;
     Clock::time_point redraw{},reload{};
     BitmapSource sky,expanded_sky,scale;
@@ -178,6 +178,10 @@ struct Controller::Impl {
         auto& duration=f(F::tunnel_sim_pass);
         choices(duration,"0",numbers({240,270,300,360,400,415,450,510,600}," s"));
         duration.options.insert(duration.options.begin(),{"0","Predicted pass"});
+        duration.options.insert(duration.options.begin()+1,{
+            {"clear","Clear horizon · 5°"},
+            {"sonate-tumble","Tumble · 10° mask",false},
+            {"sonate-clear","Tumble · 5° mask",false}});
         choices(f(F::tunnel_blocked_edges),"0",numbers({0,5,10,15,20,25},"%"));
         choices(f(F::tunnel_power),"100",numbers({100,75,50,25,10,5,2,1},"%"));
         f(F::tunnel_power).options.front().label="Max";
@@ -250,7 +254,10 @@ struct Controller::Impl {
         else if(policy=="double")s.sweep_policy=SweepPolicy::twice;
         else if(policy=="triple")s.sweep_policy=SweepPolicy::three_times;
         else {s.sweep_policy=SweepPolicy::pass_budget;s.pass_percent=value(F::tunnel_pass_use);}
-        s.simulation_seconds=s.live?0:value(F::tunnel_sim_pass);
+        const auto simulated_pass=f(F::tunnel_sim_pass).selected;
+        s.simulation_sonate_tumble=!s.live&&simulated_pass.starts_with("sonate-");
+        s.simulation_clear_horizon=!s.live&&(simulated_pass=="clear"||simulated_pass=="sonate-clear");
+        s.simulation_seconds=s.live||s.simulation_sonate_tumble||s.simulation_clear_horizon?0:value(F::tunnel_sim_pass);
         s.blocked_percent=s.live?0:value(F::tunnel_blocked_edges);
         s.save_predictions=save_predictions;
         s.probes=f(F::tunnel_probes).checked;
@@ -276,6 +283,15 @@ struct Controller::Impl {
         if(!valid_station_callsign(f(F::tunnel_callsign).text))return "Enter a valid station callsign for APRS probes.";
         if(divider()&&divider()<5)return "Choose Auto or 5× or slower for sideband monitoring.";
         return {};
+    }
+    void update_loss_control() {
+        const auto& target=f(F::tunnel_target).selected;
+        const auto& simulated=f(F::tunnel_sim_pass).selected;
+        const bool geometry=!live()&&(target=="sonate-2"||(target=="auto"&&auto_sonate))&&
+            (simulated=="0"||simulated=="clear"||simulated.starts_with("sonate-"));
+        auto& loss=f(F::tunnel_downlink_loss);
+        loss.enabled=configurable()&&!pending&&!paused()&&!geometry;
+        loss.disabled_text=geometry?"Predicted SONATE-2 uses geometric loss on both RF legs":"";
     }
     void refresh() {
         for(const auto& c:screen())if(c.field!=F::count&&!c.read_only&&c.kind!=ui::Kind::list)
@@ -311,6 +327,16 @@ struct Controller::Impl {
             f(id).visible=!live();
             f(id).enabled=!live()&&idle;
         }
+        auto& volume=f(F::tunnel_volume);
+        volume.enabled=idle&&live();
+        volume.disabled_text=live()?"":"Simulation assumes nominal AFSK deviation";
+        auto& sim_pass=f(F::tunnel_sim_pass);
+        const bool sonate_selected=f(F::tunnel_target).selected=="sonate-2";
+        for(auto& option:sim_pass.options)
+            if(option.id.starts_with("sonate-"))option.enabled=!live()&&sonate_selected;
+        if(!sonate_selected&&sim_pass.selected.starts_with("sonate-"))
+            sim_pass.selected=sim_pass.selected=="sonate-clear"?"clear":"0";
+        update_loss_control();
         if(!live()&&operation==C::tunnel_transmit)
             f(F::tunnel_simulated_rx).enabled=true;
         f(F::tunnel_monitor_echo).visible=live()&&!manual;
@@ -363,6 +389,8 @@ struct Controller::Impl {
                 view=&*operational_mission;
             const auto size=attachment.empty()?planning_bytes(s,draft_bytes(f(F::tunnel_message).text),false):attachment.size();
             const auto* target=choose(*view,s,now,size,!attachment.empty(),operation==C::tunnel_transmit_noise);
+            auto_sonate=target&&target->id=="sonate-2";
+            update_loss_control();
             sky=map(*view,target?target->id:"",now,s.destination);
             expanded_sky=map(*view,target?target->id:"",now,s.destination,true);
             map_label=s.destination?"Planning for both stations":"Planning for local coverage";
@@ -428,10 +456,18 @@ struct Controller::Impl {
                 } else {
                     if(s.simulation_seconds)
                         line<<(plan.repetitions?" · fits ":" · exceeds ")<<s.simulation_seconds<<" s";
-                    else if(!plan.repetitions)line<<" · no fit above 10° in 24 h";
-                    else line<<" · "<<tx.predicted_overlap_seconds<<" s above 10° · "
-                             <<tx.edge_obstructed_seconds<<" s masked · "<<time_label(tx.predicted_pass_start_utc);
-                    if(tunnel::planning_margin_db(budget(s,*target),tx.divider)<0)line<<" · below reserve";
+                    else {
+                        const auto mask=s.simulation_clear_horizon?5:10;
+                        if(!plan.repetitions)line<<" · no fit above "<<mask<<"° in 24 h";
+                        else line<<" · "<<tx.predicted_overlap_seconds<<" s above "<<mask<<"° · "
+                                 <<tx.edge_obstructed_seconds<<" s masked · "<<time_label(tx.predicted_pass_start_utc)
+                                 <<" · peak "<<tx.predicted_peak_deg<<"°";
+                    }
+                    if(target->id=="sonate-2"&&!s.simulation_seconds)
+                        line<<" · conditional on activation · 500 mW conducted · "
+                            <<(s.simulation_sonate_tumble?"5°/s tumble stress":"steady attitude")
+                            <<" · geometric uplink/downlink";
+                    else if(tunnel::planning_margin_db(budget(s,*target),tx.divider)<0)line<<" · below reserve";
                 }
                 label=line.str();
                 if(!tunnel::sideband_reception(tx.divider))modes=" · RX/TX FM-D";
@@ -698,7 +734,8 @@ struct Controller::Impl {
                             append_log("Skipped "+std::string(r.id)+" · no checked orbit prediction available for predicted-pass simulation.\n");
                             continue;
                         }
-                        const auto geometry=pass_geometry(relay_settings,*pass_predictions,r,pass_anchor_utc);
+                        const auto mask=relay_settings.simulation_clear_horizon?5:10;
+                        const auto geometry=pass_geometry(relay_settings,*pass_predictions,r,pass_anchor_utc,86400,mask);
                         if(geometry.empty()) {
                             ++skipped;
                             append_log("Skipped "+std::string(r.id)+" · no predicted common pass in the current forecast.\n");
@@ -713,9 +750,11 @@ struct Controller::Impl {
                             std::lround(duration),1L,7200L));
                         append_log("Predicted geometry · "+std::string(r.id)+" · "+
                             std::to_string(relay_settings.simulation_seconds)+
-                            " s at 10° mask · "+std::to_string(natural_loss)+
+                            " s at "+std::to_string(mask)+"° mask · "+std::to_string(natural_loss)+
                             " s lost versus 5° mask\n");
                     }
+                    if(r.id=="sonate-2")
+                        append_log("SONATE-2 loss grid assumes uplink success. Use Simulation with a predicted pass for both RF paths and attitude.\n");
                     tunnel::SuiteOptions opt;
                     opt.relay_id=r.id;opt.channel=relay_settings.downlink;
                     opt.spreads={relay_settings.downlink.spread};opt.pass_seconds=relay_settings.simulation_seconds;

@@ -1,6 +1,7 @@
 #include "datapump/tunnel/simulation.hpp"
 
 #include "datapump/tunnel/mission.hpp"
+#include "datapump/tunnel/sonate.hpp"
 #include "datapump/tunnel/receiver.hpp"
 #include "datapump/tunnel/stream.hpp"
 #include "datapump/tunnel/transmit.hpp"
@@ -79,6 +80,15 @@ void validate(const DownlinkConfig& config) {
     finite_range(config.rf_offset_hz,config.front_end==FrontEnd::if12?-4500.:-1500.,
                  config.front_end==FrontEnd::if12?4500.:1500.,"RF carrier offset");
     finite_range(config.rf_drift_hz_s,-200,200,"RF drift");
+    finite_range(config.reply_field_seconds,0,120,"reply field interval");
+    for(double sample:config.reply_field)finite_range(sample,-10,10,"reply field");
+}
+double field_at(const DownlinkConfig& config,double seconds) {
+    if(!config.reply_field_seconds)return 1.;
+    const auto t=std::clamp(2.*(seconds-config.scenario_time_seconds-
+        config.reply_delay_seconds)/config.reply_field_seconds,0.,2.);
+    const unsigned first=t>=1.;
+    return std::lerp(config.reply_field[first],config.reply_field[first+1],t-first);
 }
 double scenario_power(const DownlinkConfig& config,double seconds,bool include_cliff=true) {
     double power=1;
@@ -90,6 +100,8 @@ double scenario_power(const DownlinkConfig& config,double seconds,bool include_c
     if(config.outage_period_seconds>0&&config.outage_fraction>0&&
        std::fmod(seconds,config.outage_period_seconds)<
            config.outage_period_seconds*config.outage_fraction)return 0;
+    const auto field=field_at(config,seconds);
+    power*=field*field;
     if(include_cliff&&config.front_end==FrontEnd::audio&&config.synthetic_fm_cliff) {
         const double cn0=config.relay_power_dbm-config.loss_db+config.antenna_gain_db-
             config.indoor_loss_db-config.noise_density_dbm_hz+10*std::log10(std::max(power,1e-30));
@@ -103,7 +115,7 @@ DownlinkConfig relay_config(const Relay& target,const SuiteOptions& options) {
     auto result=options.channel;
     if(options.synthetic_relay_scenarios)configure_relay_channel(result,target.id);
     if(options.use_relay_power_model)
-        result.relay_power_dbm=target.id=="sonate-2"?10*std::log10(500.):30.;
+        result.relay_power_dbm=target.id=="sonate-2"?sonate_output_dbm:30.;
     else result.relay_power_dbm=options.channel.relay_power_dbm;
     return result;
 }
@@ -249,7 +261,7 @@ ChannelOutput simulate_rf_front_end(std::span<const float> input,const DownlinkC
         report.minimum_scenario_power=std::min(report.minimum_scenario_power,power);
         report.maximum_scenario_power=std::max(report.maximum_scenario_power,power);
         report.outage_samples+=power==0;
-        received[n]*=static_cast<float>(std::sqrt(power));
+        received[n]*=static_cast<float>(std::copysign(std::sqrt(power),field_at(config,at)));
     }
 
     if(config.add_noise) {
@@ -509,10 +521,13 @@ void add_cases(SuiteReport& report,const Relay& relay,unsigned divider,double lo
 void configure_relay_channel(DownlinkConfig& config,std::string_view id) {
     const auto* target=relay(id);
     if(!target)throw std::invalid_argument("Unknown Tunnel relay scenario");
-    config.relay_power_dbm=id=="sonate-2"?10*std::log10(500.):30.;
+    config.relay_power_dbm=id=="sonate-2"?sonate_output_dbm:30.;
+    config.reply_field_seconds=0;
     if(id=="sonate-2") {
-        config.fade_period_seconds=36;config.fade_min_power=.03;
-        config.outage_period_seconds=157;config.outage_fraction=.06;
+        // The greeting cadence is published, its duration is assumed.
+        // There is no measured recurring 36 s attitude fade.
+        config.fade_period_seconds=0;config.fade_min_power=1;
+        config.outage_period_seconds=120;config.outage_fraction=1./120;
     } else {
         config.fade_period_seconds=90;config.fade_min_power=.25;
         config.outage_period_seconds=180;config.outage_fraction=.04;
@@ -630,7 +645,7 @@ ChannelOutput simulate_downlink(std::span<const float> input,const DownlinkConfi
         report.minimum_scenario_power=std::min(report.minimum_scenario_power,power);
         report.maximum_scenario_power=std::max(report.maximum_scenario_power,power);
         report.outage_samples+=scenario_power(config,at,false)==0;
-        result.samples[i]*=static_cast<float>(std::sqrt(power));
+        result.samples[i]*=static_cast<float>(std::copysign(std::sqrt(power),field_at(config,at)));
         if(config.add_noise)result.samples[i]+=static_cast<float>(sigma*normal(random));
         energy+=double(result.samples[i])*result.samples[i];
     }

@@ -131,10 +131,11 @@ const Screen& definitions() {
         add(files,{520,642,352,33});
         button(Command::tunnel_save,regular_page,{520,680,148,28},"Save selected…");
         field(Kind::choice,Field::tunnel_sim_pass,regular_page,{676,696,196,28},"Simulated pass",
-              "Predicted pass uses common coverage above a 10° tree line. Choose a fixed duration to reproduce a test.");
+              "Predicted pass assumes a 10° tree line. Clear horizon uses 5°. SONATE-2 assumes an active 500 mW relay, ground verticals and a 50 W uplink at Max. Tumble adds 5°/s rotation. Fixed durations use the manual loss.");
         field(Kind::choice,Field::tunnel_blocked_edges,regular_page,{888,690,146,28},"Blocked each end",
               "Extra simulated loss at each horizon. Auto favors 50× when the clear interval is too short for 100× and both meet reserve. Simulation also removes those replies.");
-        field(Kind::choice,Field::tunnel_volume,regular_page,{1046,690,146,28},"TX Volume");
+        field(Kind::choice,Field::tunnel_volume,regular_page,{1046,690,146,28},"TX Volume",
+              "Live audio drive only. Simulation assumes nominal uplink AFSK deviation. TX power controls the modeled SONATE-2 uplink.");
         add(plot(Bitmap::tunnel_cpu,Field::tunnel_cpu_plot,regular_page,"CPU utilization",
                  "Receiver CPU assignment and utilization."),{888,560,146,108});
         add(plot(Bitmap::tunnel_gpu,Field::tunnel_gpu_plot,regular_page,"GPU utilization",

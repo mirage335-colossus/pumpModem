@@ -485,6 +485,9 @@ Use `./build.sh test tunnel` for native payload, receiver, security, interrupted
 stream, planning, simulated radio, observation and GUI tests. The group
 includes recorded WWV replay, probe gating, narrow and wide Doppler
 measurements and [offline endurance checks](satellite-tunnel.md#offline-maintenance-checks).
+For SONATE-2, `build/dev/test_tunnel_sonate --survey` reports coverage by
+elevation and complete-page feasibility. The [study](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
+gives individual USB-D waveform replay commands and their distinct limits.
 The Matrix group also covers the shared catalog, GP precision, mixed-frequency
 fitting, and exchange of checked trajectories between modems. To run just
 those checks after building their test targets, use
