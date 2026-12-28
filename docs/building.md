@@ -623,6 +623,29 @@ modem benchmarks. Keep maintained outcomes concise in
 current work or a specific raw record is required to interpret it; record its
 provenance, limitations and cleanup reason. Do not accumulate historical runs.
 
+### Matrix HF recording checks
+
+With `BUILD_TESTING=ON`, CMake offers a separate offline replay target
+when it can locate libsndfile and double-precision FFTW3. Only this
+test links those libraries. Keep the [recorded HF fixtures](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/replay.md)
+in place or supply `--archive PATH` before the mode.
+
+```sh
+cmake --build build/dev --target test_matrix_hf_recordings test_matrix_interference
+build/dev/test_matrix_hf_recordings --all
+build/dev/test_matrix_interference --long-continuous
+build/dev/test_matrix_interference --long-continuous-hours
+```
+
+Use `--air` for the 25 captured calls, `--if` for strong through weak
+injections into two recorded backgrounds, or `--margin` for the short
+Maryland call and its noise and traffic mixtures. `--all` includes
+negative controls and measurements beyond the required reception range.
+The last line separates deliveries from failed checks. The long synthetic
+tests exercise a blocked opening and a change of interference source.
+The hours case synthesizes 13,223 seconds of input and can take several
+minutes to generate. These tests do not open audio devices or transmit.
+
 ### Matrix Modem accelerators
 
 Matrix uses the native Vulkan/VkFFT build dependencies below. The independent

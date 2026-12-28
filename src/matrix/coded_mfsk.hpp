@@ -62,6 +62,8 @@ inline std::uint64_t mfsk_prefix_start(std::uint64_t start, std::uint64_t first,
 // Retain the sliding spectral evidence once, irrespective of how many
 // arrivals, RF calendars, clock slopes or payloads will use the samples.
 struct MfskResult { unsigned word; float score; unsigned window = 0; };
+// Diagnostic selector outside the six ordinary frequency windows.
+inline constexpr unsigned mfsk_center_hold = 6;
 
 template<unsigned capacity, unsigned look>
 class MfskBankData {
@@ -75,7 +77,7 @@ class MfskBankData {
     };
     const unsigned positions_, step_, side_bins_, looks_, hop_, phases_, stride_;
     const unsigned low_bins_, local_bins_, edge_bins_;
-    const bool coherent_, fhss_, weight_interference_;
+    const bool coherent_, fhss_, weight_interference_, center_hold_;
     SpectralGuard guard_;
     std::unique_ptr<LongToneGuard> long_guard_;
     const double variance_limit_;
@@ -434,10 +436,15 @@ class MfskBankData {
             // The physical bins complete whole cycles in a Matrix look,
             // so successive complex coefficients already share a phase origin.
             const modem::detail::FskLookSum history{sums[i], phasors[i]};
-            history.accumulate(value, coefficients[k], coherent_, old[i],
-                               coherent_ ? complex_history_[slot][i] : Sample{});
+            const bool phasor = coherent_ || center_hold_;
+            history.accumulate(value, coefficients[k], phasor, old[i],
+                               phasor ? complex_history_[slot][i] : Sample{});
             old[i] = value;
-            if (coherent_) complex_history_[slot][i] = coefficients[k];
+            if (phasor) complex_history_[slot][i] = coefficients[k];
+            // Compact alphabets leave enough unused physical positions
+            // in the existing ring for one coherent sum per position.
+            // Never include them in the ordinary spread score or moments.
+            if (center_hold_) row.power[positions_ + i] = float(history.power(true));
             double power = history.power(coherent_);
             if (floor) power = floor->peak(k, side);
             if (learn) observed[i] = static_cast<float>(power);
@@ -473,8 +480,13 @@ class MfskBankData {
         // is enough history to distinguish it from a held DATA tone.
         // Bound the *whole row's* leverage, preserving every ordering
         // and the exact conditional moments used by CPU and device.
-        if (!clean_grid && row.variance > variance_limit_) {
-            const auto scale = float(std::sqrt(variance_limit_ / row.variance));
+        // Until there is an independent long-hold background, use
+        // the refined row's three single-bin noise RMS as the ceiling.
+        // An obstructed opening can otherwise dominate a later page.
+        const auto limit = long_guard_ && long_guard_->warming() ?
+            9. * look * look * looks_ : variance_limit_;
+        if (!clean_grid && row.variance > limit) {
+            const auto scale = float(std::sqrt(limit / row.variance));
             for (unsigned i = 0; i < positions_; ++i) row.power[i] *= scale;
             row.mean *= scale;
             row.variance *= scale * scale;
@@ -495,9 +507,23 @@ class MfskBankData {
         };
     }
 
-    // Only diagnostics and the exact tail check for a crossing need to
-    // recover a single physical row from the guarded layout.
+    // Recover the moments of a secondary view only when needed.
     Row window_row(std::size_t index, unsigned w) const {
+        if (w == mfsk_center_hold) {
+            if (!center_hold_) throw Error("Unavailable MFSK center hold.");
+            const auto& stored = history_[index].power;
+            Row row;
+            double sum = 0., squares = 0.;
+            for (unsigned i = 0; i < positions_; ++i) {
+                const double v = row.power[i] = stored[positions_ + i];
+                sum += v;
+                squares += v * v;
+            }
+            const double mean = sum / positions_;
+            row.mean = float(mean);
+            row.variance = float(std::max(0., squares / positions_ - mean * mean));
+            return row;
+        }
         if (windows_ == 1) return history_[index];
         const auto& m = multi_[index];
         Row row;
@@ -547,6 +573,8 @@ public:
             (s.mfsk_windows() * sizeof(Row) + (retain_erasures(p, s) ? sizeof(std::uint8_t) : 0)) +
             s.mfsk_windows() * (look / p.mfsk_projection_step()) * sizeof(std::array<double, capacity>) +
             (MfskFrequency::eligible(p, s) ? sizeof(MfskFrequency) + p.tone_count() * sizeof(Row) : 0) +
+            // One complex look per phase and history slot covers either
+            // coherent mode, including a center check of a spread search.
             p.tone_samples() / p.mfsk_projection_step() * (s.mfsk_windows() * sizeof(Spectrum) + sizeof(Coefficients));
     }
 
@@ -560,6 +588,8 @@ public:
           coherent_(search.mfsk_coherent_symbol),
           fhss_(p.fhss.enabled()),
           weight_interference_(!coherent_ && side_bins_ && LineGuard::eligible(p, search)),
+          center_hold_(!coherent_ && !fhss_ && !search.configured_start && search.mfsk_windows() == 1 && side_bins_ == 1 &&
+                       2 * positions_ <= capacity && looks_ >= 2 && looks_ <= 10),
           long_guard_(LongToneGuard::eligible(p, search) ? std::make_unique<LongToneGuard>(p) : nullptr),
           // The long guard can also encounter strong lines before its
           // delayed background is ready, even with a single centre bin.
@@ -579,7 +609,7 @@ public:
           erased_(retain_erasures(p, search) ? rows_ : 0),
           frequency_(MfskFrequency::eligible(p, search) ? std::make_unique<MfskFrequency>(p, search) : nullptr),
           predicted_(frequency_ ? p.tone_count() : 0), previous_(windows_ * looks_ * phases_),
-          complex_history_(coherent_ ? previous_.size() : 0), sums_(windows_ * phases_),
+          complex_history_(coherent_ || center_hold_ ? previous_.size() : 0), sums_(windows_ * phases_),
           satellite_floor_(uses_satellite_floor(p, search) ? std::make_unique<SatelliteFloor>(edge_bins_, looks_) : nullptr) {}
 
     void tracking_span(double seconds) {
@@ -594,6 +624,23 @@ public:
 
     unsigned tracking_bins() const {
         return frequency_ && frequency_->side() ? 2 * frequency_->side() + 1 : 0;
+    }
+
+    bool center_hold() const { return center_hold_; }
+
+    // Verify only a word already proposed by the broad search, at the
+    // same address, clock and onset. Every placement contributes its
+    // entire conditional null distribution to the bright-row test.
+    Result verify_center(const MfskCode& code, std::uint64_t start, float ppm, unsigned word, float cutoff) const {
+        const auto index = evidence_index(start, 1. / (1. + ppm * 1.e-6));
+        const auto get = [&](const auto& tone) { return window_row(index(tone), mfsk_center_hold); };
+        double score = 0., variance = 0.;
+        for (const auto& tone : code.tones) {
+            const auto row = get(tone);
+            score += row.power[tone.position[code.labels[tone.symbol][word]]] - row.mean;
+            variance += row.variance;
+        }
+        return finish(code, cutoff, word, float(score), variance, get);
     }
 
     void reset(std::uint64_t first) {
@@ -1098,6 +1145,10 @@ public:
     void forget_frequency() { std::visit([](auto& d) { d.forget_frequency(); }, data_); }
     std::uint64_t origin() const { return std::visit([](const auto& d) { return d.origin(); }, data_); }
     unsigned tracking_bins() const { return std::visit([](const auto& d) { return d.tracking_bins(); }, data_); }
+    bool center_hold() const { return std::visit([](const auto& d) { return d.center_hold(); }, data_); }
+    Result verify_center(const MfskCode& code, std::uint64_t start, float ppm, unsigned word, float cutoff) const {
+        return std::visit([&](const auto& d) { return d.verify_center(code, start, ppm, word, cutoff); }, data_);
+    }
     void omit_prefix(std::uint64_t samples, std::uint64_t first = 0) {
         std::visit([&](auto& d) { d.omit_prefix(samples, first); }, data_);
     }

@@ -168,16 +168,17 @@ void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
         }
         float weighted;
         if (crowded) {
-            // A moving source leaves clean observations between hits.
-            // Reduce their contrast by the RMS history, but judge each
-            // burst relative to the common background. Let very large
-            // bursts lose influence, but retain a bounded positive
-            // contribution above the local floor. Reducing that to
-            // zero can make a strong word harder to hear than a weak
-            // one over the same recorded HF interference.
+            // A transient or moving line loses influence quickly. After
+            // IQ notching, though, a wanted keyed tone can carry most
+            // of this look. A flat low cap made such a tone less useful
+            // than its sidelobes on real HF. Raise only the local cap,
+            // using the tapered bin's fraction of the unit-RMS look.
+            // Keep both the per-frequency history and the crash weight.
             const float r = v / 6.f, r2 = r*r;
             const float contrast = (v-1.f) / ((1.f + r2*r2)*std::sqrt(floor));
-            const float strong = std::min(1.25f, v/floor - 1.f) / floor;
+            const float fraction = reduced[i] / (samples * samples);
+            const float cap = 1.25f + 2.75f * std::clamp((fraction - .10f) / .30f, 0.f, 1.f);
+            const float strong = std::min(cap, v/floor - 1.f) / floor;
             weighted = 1.f + (v > 1.f ? std::max(contrast, strong) : contrast);
         } else {
             float x = v / floor;
@@ -304,7 +305,7 @@ void LongToneGuard::learn() {
             mean_[i] += (pending_[i] - mean_[i]) / observations_;
     for (unsigned i = 0; i < width; ++i) pending_[i] = float(sums_[i]);
     observations_ = std::min(8u, observations_ + 1);
-    if (observations_ < 3) return;
+    if (warming()) return;
     auto ordered = mean_;
     auto mid = ordered.begin() + width/2;
     std::nth_element(ordered.begin(), mid, ordered.begin()+width);
@@ -325,6 +326,7 @@ bool LongToneGuard::refine(std::span<float> power, bool include_edges) const {
     const unsigned skip = include_edges ? 0 : (bands_-1)/4;
     std::array<float, positions> refined;
     double sum = 0., squares = 0.;
+    float highest = -8.f, second = -8.f;
     for (unsigned i = 0; i < count_; ++i) {
         float best = -8.f;
         for (unsigned j = skip; j < bands_-skip; ++j) {
@@ -337,6 +339,8 @@ bool LongToneGuard::refine(std::span<float> power, bool include_edges) const {
             best = std::max(best, weight * std::clamp(contrast, -8.f, 8.f));
         }
         refined[i] = best;
+        second = std::max(second, std::min(highest, best));
+        highest = std::max(highest, best);
         sum += best;
         squares += double(best) * best;
     }
@@ -347,10 +351,13 @@ bool LongToneGuard::refine(std::span<float> power, bool include_edges) const {
     // A broadband step can saturate the entire refined view. Preserve
     // the ordinary row, including its evidence that the slot is occupied.
     if (!(variance > 1.e-8)) return false;
-    // Keep the same relative weight against untrained rows for both
-    // search widths. Both use the same inner frequency samples.
-    // A unit contrast gets three ordinary single-bin noise RMS.
-    const float gain = float(3. * length_ * root / std::max(1., variance));
+    // Crowded or blocked holds often have several equally plausible
+    // positions. Give them less leverage than a distinct single tone.
+    // The gap is in background RMS units, measured across physical
+    // positions before consulting any permutation. Keep at least 1/4
+    // weight, including through fades and at ambiguous frequency edges.
+    const float confidence = .25f + .75f * std::min(1.f, (highest - second) * .25f);
+    const float gain = float(confidence * 3. * length_ * root / std::max(1., variance));
     for (unsigned i = 0; i < count_; ++i) power[i] = (refined[i] + 8.f) * gain;
     return true;
 }

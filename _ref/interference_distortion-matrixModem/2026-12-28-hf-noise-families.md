@@ -260,3 +260,53 @@ row moments and its existing decision criteria.
 
 See [native receiver trials](../../docs/validation.md#long-hf-interference-and-drifting-sub9-lines)
 for the geometry, real recording controls and device scope.
+
+## Blocked openings and real HF
+
+The [field replay](measurements/cedar-park-hf-20261228/replay.md)
+exposed two different ways of losing a real signal. In the first 40 m
+window the +6 dB injection completed with IQ conditioning alone and
+with spectral conditioning alone. Together the earlier stages lost it.
+After IQ conditioning a dominant keyed lobe could greatly exceed the
+typical background. Flattening all very strong bins to almost the same
+weight then cost too much contrast. Bypassing the entire spectral guard
+when one bin carried a quarter of the energy gave up the −24 dB
+reception. Raising the crowded cap everywhere from 1.25 to 4 lost a
++30 dB simulated voice plus FSK case. Scaling it for each **tapered**
+bin separately between 10% and 40% of full coherent power retained both
+extremes. This selection is empirical. The [analysis of noncoherent
+MFSK interference by Hamdi and Pap](https://doi.org/10.1109/TCOMM.2010.08.080391)
+likewise distinguishes spectral placement and interference shape.
+Its error probabilities do not describe the keyed historical search.
+
+On the longer Maryland call the normal search found the correct word
+among its weak proposals. A supplied timing and a narrower detector
+changed two variables at once. A limited coherent centre check on
+blind proposals isolated the gain without using the expected message
+or a particular timing. See [recorded results](../../docs/validation.md#blind-reception-on-recorded-hf).
+
+Long integrations have a separate problem. A blocked opening and a
+change of interferers can each leave many plausible positions in a
+hold. Giving each of those rows the same leverage as an isolated peak
+cost complete pages. The difference between the top two orthogonal
+FSK energies has precedent as an erasure criterion in [Kim and Kim,
+ICC 2003](https://doi.org/10.1109/ICC.2003.1204484). Compare also
+[the 2018 study of reliability measures without channel state
+information](https://doi.org/10.1155/2018/7318043). Those coding and
+channel assumptions differ. Here the statistic uses background-scaled
+position maxima and applies one bounded soft weight to the entire row.
+This preserves weak evidence, conditional moments, public hypotheses
+and the physical quiet rule. The 1/4 floor and four-unit range are
+engineering choices. There is no implied transfer of a coding gain.
+
+In the [continuous two-source trials](../../docs/validation.md#continuous-interference-through-a-blocked-opening),
+clipping individual coherent groups at eight times a median-derived
+noise mean, changing the cap on individual contrast, and pooling
+adjacent frequency samples each left both 320-look development pages
+unrecovered in separate trials. Estimating preferred residual frequencies
+across holds also recovered pages when combined with reliability
+weighting, at the cost of additional state and vulnerability to persistent
+lines. Restricting untrained row leverage and using the peak gap worked
+without a residual-frequency prior. A more aggressive weighting trial
+failed the slot/closure check. Retest timing and absence whenever changing
+the weight, even if the highest word score improves.

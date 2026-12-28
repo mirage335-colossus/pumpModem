@@ -372,6 +372,17 @@ if(NOT DATAPUMP_BUILD_WASM)
     target_include_directories(test_matrix_interference PRIVATE src)
     add_test(NAME matrix_interference COMMAND test_matrix_interference)
     add_test(NAME matrix_interference_compound COMMAND test_matrix_interference --compound)
+    # Explicit offline field replay only. Neither capture support library
+    # belongs to the application or the regular synthetic test suite.
+    find_library(DATAPUMP_HF_SNDFILE NAMES sndfile libsndfile.so.1)
+    find_library(DATAPUMP_HF_FFTW3 NAMES fftw3 libfftw3.so.3)
+    if(DATAPUMP_HF_SNDFILE AND DATAPUMP_HF_FFTW3)
+      add_executable(test_matrix_hf_recordings EXCLUDE_FROM_ALL tests/test_matrix_hf_recordings.cpp)
+      target_link_libraries(test_matrix_hf_recordings PRIVATE datapump_matrix
+        "${DATAPUMP_HF_SNDFILE}" "${DATAPUMP_HF_FFTW3}")
+      target_compile_definitions(test_matrix_hf_recordings PRIVATE
+        HF_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228")
+    endif()
     add_executable(test_matrix_interleave tests/test_matrix_interleave.cpp)
     target_link_libraries(test_matrix_interleave PRIVATE datapump_matrix)
     target_include_directories(test_matrix_interleave PRIVATE src)

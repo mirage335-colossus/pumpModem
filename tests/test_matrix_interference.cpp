@@ -1,6 +1,7 @@
 #include "matrix/interference.hpp"
 #include "matrix_interference_channel.hpp"
 #include "matrix_interference_hf.hpp"
+#include "matrix_interference_center.hpp"
 #include "matrix_interference_composite.hpp"
 #include "matrix_interference_long.hpp"
 #include "matrix_interference_terrestrial.hpp"
@@ -63,6 +64,20 @@ void spectral_history() {
             if (i>edge && i<size-edge)
                 require(view[i]==input[i],"Spectral rejection touched an unused frequency");
         }
+        // Vary one new keyed peak on a fixed crowded background. The
+        // taper sees opposite-phase neighbours. The learned lines and
+        // background must not get the new peak's extra headroom.
+        const auto probe = [&](float fraction) {
+            auto bins = input;
+            bins[22] *= (size/2) * std::sqrt(fraction / std::norm(input[22]));
+            guard.weight(bins,edge,4,100.f,false);
+            require(bins[10]==view[10] && bins[4]==view[4],
+                    "A new peak changed suppression of unrelated bins");
+            return std::norm(bins[22]);
+        };
+        const float weak=probe(.08f), rising=probe(.25f), dominant=probe(.5f);
+        require(weak<rising && rising<dominant && dominant>2*weak && dominant<=2.25f*weak,
+                "Crowded history erased or over-weighted a dominant keyed tone");
     }
 }
 
@@ -348,6 +363,14 @@ int main(int argc, char** argv) try {
     if(option=="--repeat-composite") { hf_trials::composite(hf_trials::CompositeSet::replication); return 0; }
     if(option=="--front-end") { hf_trials::composite(hf_trials::CompositeSet::front_end); return 0; }
     if(option=="--long-uncertain") { hf_trials::long_uncertain_mixed(); return 0; }
+    if(option=="--long-continuous") { hf_trials::long_continuous(); return 0; }
+    if(option=="--long-continuous-hours") {
+        using namespace hf_trials;
+        check(long_interference(9.,true,true,LongScene{.looks=2560,.seed=52,.interference_db=30.,
+                                                       .continuous=true}),
+              "Lost the hours-scale HF page under continuous interference");
+        return 0;
+    }
     if(option=="--long-mixed") {
         using namespace hf_trials;
         for(unsigned seed:{0u,1u,2u,21u,22u})
@@ -418,6 +441,7 @@ int main(int argc, char** argv) try {
     check_interference_channel();
     satellite_routing();
     spectral_history();
+    hf_trials::center_hold_checks();
     strong_short_tones();
     long_tone_history();
     sub9_phase_confirmation();

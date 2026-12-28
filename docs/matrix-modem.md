@@ -4823,11 +4823,12 @@ recover a word even when the time-domain filter changed no samples.
 
 Keep both weak and strong wanted signals in field regressions. In the
 [Cedar Park HF replays](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/README.md),
-suppression recovered weak injections in crowded 40 m recordings and lost
-some stronger ones. A separate 30 m call needed extra start-time trials.
+the earlier suppressor recovered weak injections in crowded 40 m recordings
+and lost some stronger ones. A separate 30 m call needed extra start-time
+trials. Both cases now have [blind receiver checks](validation.md#blind-reception-on-recorded-hf).
 The [archived inputs and controls](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/replay.md)
 let developers check timing, interference treatment and physical completion
-separately. Preserve the original samples for these unresolved cases.
+separately. Preserve the original samples for repeatable comparisons.
 
 Eligible noncoherent coded spread searches also weight the energy of
 each physical FFT bin before forming the shared sliding history. A
@@ -4857,14 +4858,34 @@ rotating it. The median and lower quartile together limit how far
 interference can push up the local noise estimate. A moving peak loses
 influence quickly while the bin retains useful evidence once the peak
 has moved on. A strong observation above its own historical background
-still contributes bounded positive contrast. Dropping that contribution
-lost strong messages on recorded HF audio.
+still contributes bounded positive contrast. After persistent frequencies
+are attenuated in IQ, one keyed tone can dominate the rest of the look.
+For each bin individually, the cap on that contrast rises from 1.25 to
+4 as the tapered power rises from 10% to 40% of the full coherent
+single-tone power. The history penalty still applies. A bright peak
+cannot raise the cap for neighbouring interference.
 
 This works on the existing CPU or device projection before any rolling
 sum. The additional scratch is at most 256 float powers on the stack
 and one running activity value per guard. There is no additional FFT,
 keyed search, candidate list or retained IQ stream. See the
 [implementation trials](validation.md#crowded-hf-spectra-and-sub9).
+
+Blind timing also needs a narrow check when a stable tone falls near
+the centre of a spread search. On fixed channels with 2–10 looks, one
+padded bin on either side, one window and enough unused positions in
+the row, the receiver keeps a second energy for each position. It adds
+the complex centre coefficients **within one hold** before squaring.
+It never adds phase across keyed changes. The broad search still tests
+all words and starts. If it misses, the receiver can check the two
+strongest distinct timing, address and clock proposals with positive
+evidence. Each check uses just the proposed word and the same physical rows.
+The cutoff includes a full extra alphabet penalty for selecting on the
+same audio. The actual row distribution still limits the score, and
+quiet completion still requires real samples. This operates independently
+of the interference switch. It adds no second FFT or IQ replay. The
+sliding complex buffer uses the existing workspace allowance. A full
+row, configured start, hopping or wider search keeps its original path.
 
 At 20 or more looks per tone the integration already averages many
 ordinary fluctuations. The short-term weighting then requires stronger
@@ -4891,9 +4912,16 @@ delaying updates by one hold so a candidate never trains on itself.
 After two reference holds, repeated excess in at least two frequency
 cells can activate the finer estimate. These cells can belong to the
 same source. It limits each position's contrast against its own history
-and gives less weight to ambiguous edges. It keeps the ordinary row
-during startup, on an unremarkable background or when saturation leaves
-no useful contrast. A retune clears the estimate.
+and gives less weight to ambiguous edges. A refined hold with two
+nearly tied positions contributes less than one with a distinct peak.
+The whole row gets between one quarter and full weight as the gap
+between the strongest and next position grows to four background RMS
+units. Every placement retains the same ordering. The scorer computes
+the moments of the resulting row. The ordinary estimator remains in
+use during startup, on an unremarkable background and if saturation
+leaves no useful contrast. During startup its row standard deviation
+is bounded at three single-bin noise RMS to limit the influence of a
+blocked opening. A retune clears the estimate.
 
 The same host code processes CPU and accelerator projections once for
 all clock, key, opening and interleave hypotheses. This adds a bounded

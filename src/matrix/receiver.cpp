@@ -5089,9 +5089,45 @@ struct Receiver::Impl {
         }
         score_mfsk_round(candidates, slopes, stop);
         std::size_t i = 0;
-        for (std::size_t g = 0; g < groups.size(); ++g)
+        for (std::size_t g = 0; g < groups.size(); ++g) {
+            const auto begin = i;
             for (; i < ends[g]; ++i)
                 if (candidates[i].score > groups[g].energy.score) groups[g].energy = candidates[i];
+            // A dispersed aperture buys frequency coverage, but loses
+            // sensitivity when most of a hold is phase-stable on grid.
+            // Keep the public broad search first. On a miss verify at
+            // most two ranked proposals with the same keyed positions.
+            // A weak broad score cannot bound a phase-coherent sum.
+            auto& best = groups[g].energy;
+            if (!mfsk->center_hold() || !(best.score > 0.f) || ratio(best) > 1.f) continue;
+            const auto started = Clock::now();
+            const Peak* second = nullptr;
+            for (const auto& p : std::span(candidates).subspan(begin, i - begin)) {
+                if (!(p.score > 0.f) || (p.start == best.start && p.schedule == best.schedule &&
+                    p.affine == best.affine)) continue;
+                if (!second || p.score > second->score) second = &p;
+            }
+            // The proposal is selected on the same audio. Charge the
+            // full word alphabet even though just one word is verified
+            // per start. Never add the two correlated scores.
+            const auto retry_cutoff = detail::carrier_trajectory_cutoff(
+                std::max({cutoff, compact_acquisition_energy_cutoff, search.energy_cutoff_for(profile, true)}),
+                words - 1);
+            const auto first = best;
+            for (const Peak* p : {&first, second}) {
+                if (!p) continue;
+                const auto checked = mfsk->verify_center(mfsk_codes[p->schedule], p->start,
+                    p->affine.clock_ppm, p->word, retry_cutoff);
+                if (checked.score > retry_cutoff && checked.score > best.score) {
+                    best = *p;
+                    best.score = checked.score;
+                    best.cutoff = retry_cutoff;
+                    best.spread = false;
+                    best.mfsk_window = detail::mfsk_center_hold;
+                }
+            }
+            record(stats.cpu, started, second ? 2 : 1);
+        }
         if (!aligned) return groups.front();
         // A prior cannot veto a broad decision. Only try the predicted
         // continuation timing and the strongest ordinary timing after a

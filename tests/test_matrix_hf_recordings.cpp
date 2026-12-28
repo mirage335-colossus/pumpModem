@@ -1,0 +1,283 @@
+// Optional offline receiver regression. See the Cedar Park HF archive's replay.md.
+// The receiver sees recorded IQ and a public search profile, never a reference
+// word, transmitted sequence, or measured start. Only the IF test injects DATA.
+#include "datapump/crypto.hpp"
+#include "datapump/matrix/receiver.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <span>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// Allow a test host with only the versioned runtime libraries installed.
+#if __has_include(<sndfile.h>)
+#include <sndfile.h>
+#else
+extern "C" {
+struct SNDFILE_tag;
+using SNDFILE = SNDFILE_tag;
+using sf_count_t = std::int64_t;
+struct SF_INFO { sf_count_t frames; int samplerate, channels, format, sections, seekable; };
+SNDFILE* sf_open(const char*, int, SF_INFO*);
+int sf_close(SNDFILE*);
+sf_count_t sf_seek(SNDFILE*, sf_count_t, int);
+sf_count_t sf_read_double(SNDFILE*, double*, sf_count_t);
+}
+constexpr int SFM_READ = 0x10;
+#endif
+
+#if __has_include(<fftw3.h>)
+#include <fftw3.h>
+#else
+extern "C" {
+using fftw_complex = double[2];
+using fftw_plan = struct fftw_plan_s*;
+fftw_plan fftw_plan_dft_r2c_1d(int, double*, fftw_complex*, unsigned);
+fftw_plan fftw_plan_dft_1d(int, fftw_complex*, fftw_complex*, int, unsigned);
+void fftw_execute(fftw_plan);
+void fftw_destroy_plan(fftw_plan);
+}
+constexpr unsigned FFTW_ESTIMATE = 1u << 6;
+constexpr int FFTW_BACKWARD = 1;
+#endif
+
+namespace {
+using namespace datapump::matrix;
+using IQ = std::vector<std::complex<double>>;
+std::filesystem::path archive = HF_ARCHIVE;
+constexpr int rate = 8000;
+
+void transform(fftw_plan plan) {
+    if (!plan) throw std::runtime_error("FFT planning failed");
+    fftw_execute(plan);
+    fftw_destroy_plan(plan);
+}
+
+// Reproduce the archived whole-slice conversion before casting to complex
+// float. The remote receiver rate can differ from the FLAC header by a
+// fraction of a Hz. The nearest spectral bin and edge taper both matter.
+IQ translate(std::vector<double> audio, double hz, int center, int seconds) {
+    const int n = int(audio.size()), m = rate * seconds;
+    IQ spectrum(n / 2 + 1), iq(m);
+    transform(fftw_plan_dft_r2c_1d(n, audio.data(), reinterpret_cast<fftw_complex*>(spectrum.data()),
+                                   FFTW_ESTIMATE));
+    for (int i = -1450 * seconds; i <= 1450 * seconds; ++i) {
+        const double offset = double(i) / seconds;
+        const int bin = int(std::nearbyint((center + offset) * n / hz));
+        const double taper = std::clamp((1450 - std::abs(offset)) * .01, 0., 1.);
+        iq[(i + m) % m] = spectrum.at(bin) * (2. / n * taper);
+    }
+    auto* bins = reinterpret_cast<fftw_complex*>(iq.data());
+    transform(fftw_plan_dft_1d(m, bins, bins, FFTW_BACKWARD, FFTW_ESTIMATE));
+    return iq;
+}
+
+IQ read(const std::string& file, int first, int count, double hz, int center, int seconds) {
+    SF_INFO info{};
+    std::unique_ptr<SNDFILE, decltype(&sf_close)> f(
+        sf_open((archive / file).string().c_str(), SFM_READ, &info), sf_close);
+    if (!f || info.channels != 1 || !(hz >= 8000 && hz <= 48000) ||
+        info.samplerate != std::lround(hz) ||
+        seconds < 1 || seconds > 170 || count < 1 || count > 4'000'000 ||
+        first < 0 || info.frames - first < count || sf_seek(f.get(), first, SEEK_SET) != first)
+        throw std::runtime_error("Missing or invalid HF recording " + file);
+    std::vector<double> audio(count);
+    if (sf_read_double(f.get(), audio.data(), count) != count)
+        throw std::runtime_error("Short HF recording " + file);
+    return translate(std::move(audio), hz, center, seconds);
+}
+
+IQ traffic(int start, int seconds) {
+    return read("if/110451.127-7075500.flac", start * 48000, seconds * 48000, 48000, 12050, seconds);
+}
+
+double rms(std::span<const std::complex<double>> x) {
+    double power = 0;
+    for (auto z : x) power += std::norm(z);
+    if (!(power > 0)) throw std::runtime_error("Empty HF control");
+    return std::sqrt(power / x.size());
+}
+
+Profile profile(char run) {
+    return {.copies = run == 'B' || run >= 'E' ? 8u : 4u,
+            .waveform = run == 'A' ? Waveform::mid_15_62 : Waveform::mid_15_31,
+            .audio_carrier_hz = 1550., .coded_mfsk = true,
+            .mfsk_looks = run == 'A' ? 4u : run == 'B' ? 2u : 10u,
+            .fm_compact = run != 'A', .mfsk_blind_limit = 1};
+}
+
+enum class Expect { complete, absent, measure };
+struct Trials {
+    unsigned runs = 0, delivered = 0, failed = 0;
+
+    void check(const std::string& name, char run, const IQ& input, Expect expected) {
+        const std::vector<Sample> samples(input.begin(), input.end());
+        for (bool guard : {false, true}) {
+            Search s;
+            s.compute = Compute::cpu;
+            s.workers = 2;
+            s.first_ordinal = 0;
+            s.ordinal_count = 1;
+            s.quiet_slots = 1;
+            s.carrier_radius_hz = 15;
+            s.keep_detector = false;
+            s.suppress_interference = guard;
+            s.configured_start = false;
+            s.acquisition_window_samples = 32000;
+            const auto p = profile(run);
+            Receiver rx(p, datapump::Crypto::amateur(), s);
+            bool data = false, closed = false, invalid = false;
+            std::uint64_t end = 0;
+            std::cout << name << (guard ? " guarded" : " raw");
+            for (std::size_t i = 0; i < samples.size(); i += 800) {
+                for (const auto& r : rx.push(std::span(samples).subspan(i, 800))) {
+                    if (r.decision == Decision::data) {
+                        invalid |= data || closed || r.ordinal != 0 || r.payload != 1004;
+                        data = true;
+                        end = r.scored_through;
+                        std::cout << " data " << r.score << '@' << end;
+                    } else if (r.decision == Decision::complete) {
+                        invalid |= !data || closed || r.scored_through <= end ||
+                                   i + 800 < 2 * p.block_samples();
+                        closed = true;
+                        std::cout << " complete " << r.score << '@' << r.scored_through;
+                    }
+                }
+            }
+            // A lone DATA decision, a gap or EOF can never satisfy a trial.
+            invalid |= data != closed || rx.processing().input_gaps != 0;
+            invalid |= expected == Expect::absent && data;
+            invalid |= expected == Expect::complete && guard && !closed;
+            ++runs;
+            delivered += closed && !invalid;
+            failed += invalid;
+            std::cout << (invalid ? " FAIL" : data ? "" : " no data") << '\n';
+        }
+    }
+};
+
+void injection(Trials& trials) {
+    // The archived float word is used only to construct post-capture mixtures.
+    std::ifstream file(archive / "tx/injection-A.f32le", std::ios::binary);
+    std::vector<double> padded(9 * 48000);
+    for (int i = 0; i < 393216; ++i) {
+        unsigned char b[4];
+        if (!file.read(reinterpret_cast<char*>(b), 4)) throw std::runtime_error("Missing IF reference");
+        padded[i] = std::bit_cast<float>(b[0] | b[1] << 8 | b[2] << 16 | std::uint32_t(b[3]) << 24);
+    }
+    if (file.peek() != EOF) throw std::runtime_error("Oversized IF reference");
+    auto word = translate(std::move(padded), 48000, 1550, 9);
+    word.resize(65536);
+    for (int start : {0, 19}) {
+        const std::string label = "IF" + std::to_string(start) + " ";
+        const auto noise = traffic(start, 22);
+        trials.check(label + "only", 'A', noise, Expect::absent);
+        const double scale = rms(std::span(noise).subspan(rate, word.size())) / rms(word);
+        for (int db = 6; db >= -36; db -= 3) {
+            auto mix = noise;
+            const double gain = std::pow(10., db / 20.) * scale;
+            for (std::size_t i = 0; i < word.size(); ++i) mix[rate + i] += gain * word[i];
+            trials.check(label + std::to_string(db), 'A', mix,
+                         db >= (start ? -27 : -24) ? Expect::complete : Expect::measure);
+        }
+    }
+}
+
+void margin(Trials& trials, const IQ& signal, const std::map<std::string, double>& rates) {
+    const double level = rms(signal);
+    for (int start : {0, 73, 114}) {
+        const std::string file = start ? "air/C-MD.flac" : "air/B-MD.flac";
+        const double hz = rates.at(file);
+        const auto noise = read(file, std::lround(start * hz), std::lround(39 * hz), hz, 1550, 39);
+        const double scale = level / rms(noise);
+        const auto label = "noise " + std::to_string(start) + " ";
+        trials.check(label + "only", 'B', noise, Expect::absent);
+        for (double db : {.5, 1., 1.5}) {
+            const double a = std::pow(10., -db / 20.), b = std::sqrt(1 - a * a) * scale;
+            auto mix = signal;
+            for (std::size_t i = 0; i < mix.size(); ++i) mix[i] = a * signal[i] + b * noise[i];
+            trials.check(label + std::to_string(db), 'B', mix, Expect::complete);
+        }
+    }
+    const auto background = traffic(0, 42);
+    for (int start : {0, 1, 2, 3}) {
+        const auto label = "traffic " + std::to_string(start) + " ";
+        const auto noise = std::span(background).subspan(start * rate, signal.size());
+        const double scale = rms(noise);
+        IQ mix(signal.size());
+        for (std::size_t i = 0; i < mix.size(); ++i) mix[i] = .02 * noise[i] / scale;
+        trials.check(label + "only", 'B', mix, Expect::absent);
+        for (int db : {-18, -15, -12}) {
+            const double b = std::pow(10., db / 20.) / scale;
+            for (std::size_t i = 0; i < mix.size(); ++i) mix[i] = .02 * (signal[i] / level + b * noise[i]);
+            trials.check(label + std::to_string(db), 'B', mix, Expect::complete);
+        }
+    }
+}
+
+void air(Trials& trials, bool all_air, bool check_margin) {
+    std::ifstream recordings(archive / "recordings.tsv"), windows(archive / "timing/windows.tsv");
+    std::string line, name, mode;
+    std::map<std::string, double> rates;
+    std::getline(recordings, line);
+    while (std::getline(recordings, line)) {
+        std::istringstream row(line);
+        double dial, hz;
+        if (row >> name >> mode >> dial >> hz) rates.emplace(name, hz);
+    }
+    std::getline(windows, line);
+    int count = 0;
+    IQ b;
+    bool saw_c = false;
+    while (std::getline(windows, line)) {
+        std::istringstream row(line);
+        double delay;
+        int start, n, seconds;
+        if (!(row >> name >> delay >> start >> n >> seconds)) throw std::runtime_error("Bad HF window");
+        if (!all_air && name != "B-MD") continue;
+        const auto path = "air/" + name + ".flac";
+        auto x = read(path, start, n, rates.at(path), 1550, seconds);
+        const bool required = name == "B-MD" || name == "C-MD";
+        trials.check(name, name.front(), x, required ? Expect::complete : Expect::measure);
+        if (name == "B-MD") b = std::move(x);
+        if (name == "C-MD") saw_c = true;
+        ++count;
+    }
+    if (b.size() != 39 * rate || (all_air && !saw_c) || count != (all_air ? 25 : 1))
+        throw std::runtime_error("Incomplete capture manifest");
+    if (check_margin) margin(trials, b, rates);
+}
+} // namespace
+
+int main(int argc, char** argv) try {
+    int arg = 1;
+    if (argc >= 3 && std::string_view(argv[1]) == "--archive") {
+        archive = argv[2];
+        arg = 3;
+    }
+    const std::string_view mode = arg == argc ? "--all" : argv[arg];
+    if (argc > arg + 1 || (mode != "--all" && mode != "--air" && mode != "--margin" && mode != "--if"))
+        throw std::runtime_error("Usage: test_matrix_hf_recordings [--archive PATH] [--all|--air|--margin|--if]");
+    Trials trials;
+    if (mode == "--if" || mode == "--all") injection(trials);
+    if (mode != "--if") air(trials, mode != "--margin", mode != "--air");
+    std::cout << trials.runs << " trials, " << trials.delivered << " delivered, " << trials.failed << " failed\n";
+    return trials.failed ? 1 : 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

@@ -8,6 +8,7 @@
 #include "matrix/projection_device.hpp"
 #include "matrix/simulation_interference.hpp"
 #include "matrix_interference_composite.hpp"
+#include "matrix_interference_center.hpp"
 #include "search_fft.hpp"
 
 #include <algorithm>
@@ -881,6 +882,7 @@ int main(int argc, char** argv) {
         if (check == Check::mfsk) {
             check_mfsk_projection(*index);
             check_mfsk_receiver_projection();
+            hf_trials::center_hold_checks(true);
             return 0;
         }
         if (check == Check::long_diffuse) {

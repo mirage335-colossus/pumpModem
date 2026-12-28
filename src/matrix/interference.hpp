@@ -54,6 +54,7 @@ public:
     static std::size_t workspace(const Profile& p, const Search& s);
     explicit LongToneGuard(const Profile& p);
     void reset();
+    bool warming() const { return observations_ < 3; }
     void observe(std::span<const Sample> fft, unsigned low, unsigned step,
                  std::uint64_t next, std::uint64_t first_complete);
     bool refine(std::span<float> power, bool include_edges) const;

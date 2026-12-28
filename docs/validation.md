@@ -565,6 +565,128 @@ build/dev/test_matrix_simulation --sub9-interference
 build/dev/test_matrix_vulkan_coherent --mfsk
 ~~~
 
+### Blind reception on recorded HF
+
+The [native replay](../tests/test_matrix_hf_recordings.cpp) uses the
+[December 28 archive](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/replay.md)
+and the original recording conversion and two-worker CPU search settings.
+The receiver gets a four-second start search, ordinal zero, the Public
+Amateur configuration and the appropriate profile. The test checks
+word 1004 (`ab3pi`) only after reception, and requires physical quiet
+completion. The historical
+control uses the library at the archive revision `680cb998`.
+
+| Guarded receiver, matched inputs | Earlier complete | Revised complete |
+|---|---:|---:|
+| Off-air captures, 25 combinations of site and transmission | 1/25 | 2/25 |
+| IF0, +6 through −24 dB in 3 dB steps | 7/11 | 11/11 |
+| IF19, +6 through −27 dB in 3 dB steps | 6/12 | 12/12 |
+| B-MD with 0.5, 1 or 1.5 dB added noise loss, three controls | 2/9 | 9/9 |
+| B-MD with −18, −15 or −12 dB of crowded traffic, four offsets | 6/12 | 12/12 |
+
+B-MD retained its original score of 10.1661. C-MD previously needed
+extra configured starts and a different frequency aperture. In a first
+trial the blind spread search proposed the right word at 5.60 and
+summing the complex amplitudes within each tone brought it to 12.4852.
+Removing the preliminary threshold described below found an earlier
+proposal at 11.0125 against a charged cutoff of 9.28. It produced DATA
+at sample 345344 and completed at sample 674048. A diagnostic
+with eight shifted openings and four input chunk sizes recovered C-MD
+in all 32 trials. Truncation after DATA gave no completion. Six wrong
+key or address controls and eight noise trials gave no DATA. Neither
+D-MD nor F-OR decoded. Correlations with known transmissions do not
+establish message reception.
+
+The full recording run made 170 checks across both suppression settings.
+It produced 80 complete calls, zero wrong or incomplete deliveries,
+zero input gaps and no DATA on background-only controls. The other
+checks include weak misses, bypass and negative controls. IF0 and IF19
+overlap by three seconds. The mixtures reuse receivers, calls and noise
+and add the wanted signal or interference digitally after recording.
+These counts measure regressions on known examples. They cannot establish
+RF overload tolerance, a general sensitivity gain or a false-alarm rate.
+
+The separate synthetic centre checks compare split and bulk pushes
+with detector retention on and off. On the local AMD Radeon Graphics
+(RADV RENOIR), `test_matrix_vulkan_coherent --mfsk` executed 1096,
+1345, 1096 and 2692 Vulkan projections on the 16-position 62.5,
+31.25, 125 and 62.5 Hz grids at 4, 5, 4 and 10 looks respectively.
+DATA, onset, scoring boundary and
+completion agreed with CPU, with absolute score differences below
+0.001. The projections ran on the GPU and the bounded candidate
+recheck ran on the host.
+After a discontinuity halfway through a different strong word, the
+CPU recovered each weak word with the original score and relative onset.
+
+A preliminary score threshold of five dropped a ten-look proposal
+at 4.74 that reached 10.21 on coherent verification. Using rank alone
+for positive proposals retained all 309 prior completions and added 21
+across 642 synthetic trials. Four or five looks improved from 225/414
+to 226/414 and ten looks from 84/228 to 104/228. These were repeated
+amplitude sweeps on the three grids with six or four noise seeds,
+respectively, starting at 10279. They included 30 noise-only trials.
+The change added 6159 single-word checks across all trials. Six
+successful ten-look cases chose an earlier start with the same word.
+
+In a separate no-signal cost check, 32 seeds per grid at ten looks,
+run twice in opposite comparison order, produced no DATA. Both versions
+searched 10,027,008 word hypotheses and added 12 versus 2112 centre
+checks over 192 receiver pushes each. Total push times were 3.91 and
+3.87 s on the same CPU under concurrent load, with medians of 16.4 and
+16.9 ms. These timings only bound work on this small single-worker
+search. They do not demonstrate a speedup.
+
+The development build passed all 28 contract checks and 72 Matrix
+checks with the preliminary threshold. After removing it, the default
+and compound interference checks, the 170 archival trials, the shifted
+Maryland replays and the Radeon MFSK checks above passed again. The
+final receiver also passed the new ten-look and dropout regressions.
+
+### Continuous interference through a blocked opening
+
+The [long-page check](../tests/matrix_interference_long.hpp) erases
+the first ten of 32 tones from **every** interleaved word. The radio
+still hears noise and interference during that 31.25% opening. The
+mixed source, 30 dB above mean DATA, switches at mid-page with no
+clean break and stays on through quiet. Path gain varies as the sum
+of a fixed 0.8 and a rotating 0.6 phasor. Sample clock error varies
+from 65 to 95 ppm. The carrier swings by ±1.5 Hz around +9.5 or
+−11.75 Hz. The receiver has UTC, a 1.25 s search including the
+unknown 375 ms arrival, ±14.1 Hz, one side bin and 100 ppm. It
+gets no word count, erasure mask or fade history.
+
+| Five-word page, continuous +30 dB Mixed | Earlier | Revised |
+|---|---:|---:|
+| 819.2 s, 320 looks, 12 dB-Hz, seeds 50 and 51 | 0/2 | 2/2 |
+| Same, additional seeds 53 and 54 | untested | 2/2 |
+| 6553.6 s, 2560 looks, 9 dB-Hz, seed 52 | 0/1 | 1/1 |
+| Same at 12 dB-Hz | 0/1 | 1/1 |
+
+Each success delivered all five words in order followed by two
+scored physical quiet slots, with zero input gaps. The hours case
+lost 2048 seconds of wanted signal. With two workers on a Ryzen 5
+PRO 5650U, receiver pushes took 15.95 and 12.82 s respectively
+for 13,223.3 s of input, excluding waveform and channel synthesis.
+The measurement covers
+processing time under concurrent test load. It does not measure
+the time to accumulate the signal live. Absence and a different key on
+seed 50 at 15 dB-Hz produced no DATA. Removing Mixed restored
+both earlier 12 dB-Hz cases and the earlier 9 dB-Hz hours case.
+The earlier receiver also passed seeds 50 and 51 at 15 dB-Hz
+with Mixed. At 320 looks and 9 dB-Hz the revised receiver missed
+both seeds 50 and 51 even when Mixed was removed. The first three
+seeds informed development. These
+examples do not establish a sensitivity transition, a physical
+channel limit or multi-day operation.
+
+The [implementation notes](../_ref/interference_distortion-matrixModem/2026-12-28-hf-noise-families.md#blocked-openings-and-real-hf)
+record unsuccessful variants. The short four-look family checks
+gave 113/120 on the earlier holdout and 116/120 on replication.
+The combined-source repeats delivered 24/24 at +10 dB, 21/24 at
++20 dB and 21/24 at +30 dB. With the separate clipping fixture
+the +30 dB count was only 1/6. A digital filter cannot restore
+all information lost before sampling.
+
 ### Recorded satellite backgrounds
 
 The [replay harness](../_ref/interference_distortion-matrixModem/Opus-5.6/measurements/decoder_threshold.cpp)

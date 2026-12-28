@@ -9,7 +9,7 @@ enum class PageInput { wanted, absent, other_key };
 struct LongScene {
     unsigned looks=320, seed=0;
     double interference_db=10., offset_hz=9.5;
-    bool changing=false, auto_search=false;
+    bool changing=false, auto_search=false, continuous=false;
     PageInput input=PageInput::wanted;
 };
 
@@ -24,6 +24,10 @@ inline bool long_interference(double cn0=19., bool compare=false, bool uncertain
     constexpr double uncertain_clock_error_ppm=80.;
     const auto scene=trial.value_or(LongScene{});
     const auto uncertain_carrier_error_hz=scene.offset_hz;
+    const bool changing=scene.changing || scene.continuous;
+    const bool clean_break=changing && !scene.continuous;
+    const double clock_swing_ppm=scene.continuous ? 15. : 0.;
+    const double carrier_swing_hz=scene.continuous ? 1.5 : 0.;
     constexpr double uncertain_arrival_seconds=.375;
     constexpr unsigned quiet_slots=2;
     const Profile p{.copies=1,.address_mode=AddressMode::utc,
@@ -47,8 +51,8 @@ inline bool long_interference(double cn0=19., bool compare=false, bool uncertain
     check((p.mfsk_spectral_history() || (trial && scene.looks<=160)) &&
           p.mfsk_group(payload.size(),0).depth==payload.size() &&
           (scene.looks<=160 || p.mfsk_slopes(s.clock_trial_ppm)>1) && s.suppress_interference &&
-          (!uncertain || (s.clock_trial_ppm>=uncertain_clock_error_ppm &&
-                         s.carrier_radius_hz>=std::abs(uncertain_carrier_error_hz))),
+          (!uncertain || (s.clock_trial_ppm>=uncertain_clock_error_ppm+clock_swing_ppm &&
+                         s.carrier_radius_hz>=std::abs(uncertain_carrier_error_hz)+carrier_swing_hz)),
           "Long HF test requires five interleaved words, clock/carrier search and interference rejection");
     const auto key=datapump::Crypto::amateur();
     const auto start=utc_data_start_at_or_after(UtcTime{1798078283776ms},p);
@@ -58,6 +62,11 @@ inline bool long_interference(double cn0=19., bool compare=false, bool uncertain
     // Keep only the wanted waveform. Stream the noise, mixed source
     // and the entire physical tail into one receiver at a time.
     std::vector<Sample> data(payload.size()*block);
+    // In the continuous case erase ten complete stripes from the start.
+    // Each lane loses 10 of 32 tones without any gap in the captured IQ.
+    const auto erased=scene.continuous ? 10*payload.size()*p.tone_samples() : block/12;
+    if(scene.continuous)check(uncertain && 32*erased==10*data.size(),
+          "Continuous long HF test must erase 31.25% of the page");
     for(std::size_t i=0;i<payload.size();++i) {
         const auto word=tx.prepare(i);
         modulate_into(p,word.schedule,word.payload,std::span(data).subspan(i*block,block),
@@ -106,29 +115,36 @@ inline bool long_interference(double cn0=19., bool compare=false, bool uncertain
                 slice[j]=Sample{noise(rng),noise(rng)};
                 if(uncertain) {
                     if(n>=arrival && scene.input!=PageInput::absent) {
-                        const double source=double(n-arrival)*(1.+uncertain_clock_error_ppm*1.e-6);
+                        constexpr double tau=6.2831853071795864769;
+                        const double t=double(n-arrival)/rate;
+                        // Integrate oscillator variation in time and phase.
+                        // No phase resets, gap indications or clock hints.
+                        double source=double(n-arrival)*(1.+uncertain_clock_error_ppm*1.e-6);
+                        if(scene.continuous)
+                            source+=rate*clock_swing_ppm*1.e-6*(240./tau)*(1.-std::cos(tau*t/240.));
                         const auto left=std::size_t(source);
-                        if(left<data.size() && left>=block/12) {
+                        if(left<data.size() && left>=erased) {
                             const auto right=std::min(left+1,data.size()-1);
                             const float fraction=float(source-double(left));
                             const Sample interpolated=data[left]*(1.f-fraction)+data[right]*fraction;
-                            constexpr double tau=6.2831853071795864769;
-                            const double phase=tau*uncertain_carrier_error_hz*double(n-arrival)/rate+
+                            double phase=tau*uncertain_carrier_error_hz*double(n-arrival)/rate+
                                                .17320508075688773;
+                            if(scene.continuous)
+                                phase+=carrier_swing_hz*271.*(1.-std::cos(tau*t/271.));
                             Sample path{1,0};
-                            if(scene.changing) {
-                                const double t=double(n)/rate;
-                                const double angle=tau*.37*t+.5*std::sin(.077*t);
+                            if(changing) {
+                                const double capture_time=double(n)/rate;
+                                const double angle=tau*.37*capture_time+.5*std::sin(.077*capture_time);
                                 path={.8f+.6f*float(std::cos(angle)),.6f*float(std::sin(angle))};
                             }
                             slice[j]+=interpolated*Sample{float(std::cos(phase)),float(std::sin(phase))}*path;
                         }
                     }
                 } else if(n<data.size())slice[j]+=data[n];
-                // A clean interval separates two unrelated sources.
-                // Keep the second source on throughout physical quiet.
-                if(interfered && (!scene.changing || n<data.size()*2/5 || n>=data.size()/2)) {
-                    const auto& source=scene.changing && n>=data.size()/2 ? later : mixed;
+                // The continuous case switches sources with no clean interval.
+                // Both changing cases retain the second source through quiet.
+                if(interfered && (!clean_break || n<data.size()*2/5 || n>=data.size()/2)) {
+                    const auto& source=changing && n>=data.size()/2 ? later : mixed;
                     slice[j]+=rms*static_cast<Sample>(source.sample(n));
                 }
             }
@@ -163,13 +179,14 @@ inline bool long_interference(double cn0=19., bool compare=false, bool uncertain
         const auto stats=rx.processing();
         std::cout<<(uncertain?"long_hf_uncertain":"long_hf")<<" filtered="<<enabled
                  <<" mixed_db="<<(interfered?level:0.)<<" seed="<<scene.seed
-                 <<" changing="<<scene.changing<<" input="<<int(scene.input)
+                 <<" changing="<<changing<<" continuous="<<scene.continuous<<" input="<<int(scene.input)
                  <<" spread="<<search.spread<<" radius_hz="<<search.carrier_radius_hz
                  <<" cn0_db_hz="<<cn0;
         if(uncertain)std::cout<<" clock_ppm="<<uncertain_clock_error_ppm
                  <<" carrier_hz="<<uncertain_carrier_error_hz
                  <<" arrival_ms="<<uncertain_arrival_seconds*1000.
-                 <<" erased_opening_fraction=0.0833333";
+                 <<" erased_page_fraction="<<double(erased)/data.size()
+                 <<" clock_swing_ppm="<<clock_swing_ppm<<" carrier_swing_hz="<<carrier_swing_hz;
         std::cout<<" looks="<<p.mfsk_looks<<" data_s="<<data.size()/rate
                  <<" input_s="<<end/rate<<" decoded="<<decoded<<" quiet_slots="<<quiet+closed
                  <<" closures="<<closed<<" workers="<<stats.workers<<" push_s="<<push_seconds
@@ -195,6 +212,19 @@ inline bool long_interference(double cn0=19., bool compare=false, bool uncertain
 // long diagnostic; it changes only the bounded blind acquisition/channel case.
 inline void long_uncertain_mixed(double cn0=12.) {
     long_interference(cn0,true,true);
+}
+
+// The same capture under a different key and without wanted energy must
+// produce no receipts. The mixed source changes even during a blind search.
+inline void long_continuous() {
+    for(unsigned seed:{50u,51u})
+        check(long_interference(12.,true,true,LongScene{.seed=seed,.interference_db=30.,
+              .offset_hz=seed%2 ? -11.75 : 9.5,.continuous=true}),
+              "Lost a long HF page with a missing beginning and continuous interference");
+    for(auto input:{PageInput::absent,PageInput::other_key})
+        check(!long_interference(15.,true,true,LongScene{.seed=50,.interference_db=30.,
+              .continuous=true,.input=input}),
+              "False long HF page with continuous interference");
 }
 
 } // namespace hf_trials
