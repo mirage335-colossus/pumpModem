@@ -3570,6 +3570,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 if(m.matrix_fm()) {
                     budget.courtesy=matrix::AveragePower::full;
                     s<<"FM category · one channel · verify access and permission\n";
+                    if(m.norad==101101)
+                        s<<"SO-131 · experimental direct FSK · Mode 1 phase transfer unverified\n"
+                         <<"Flat reference only · vertical nulls possible near zenith\n";
                 } else {
                     auto affected=scheduled&&(planned||simulate)?scheduled->affected:automatic_courtesy()?
                         exposure(unknown_rf?std::nullopt:active_,x,station,predictions_.radius_miles,utc):
@@ -3870,14 +3873,23 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     s<<" · beyond RX search";
                 s<<'\n';
                 const auto& path=scheduled->fm_path;
-                if(m.norad==27607&&path.samples.size()>1) {
+                if((m.norad==27607||m.norad==101101)&&path.samples.size()>1) {
                     unsigned missing=0,longest=0,run=0;
                     for(std::size_t j=0;j+1<path.samples.size();++j) {
                         const auto& sample=path.samples[j];
-                        if(sample.uplink_cn0_db_hz<matrix::fm::capture_cn0_db_hz||!sample.downlink_amplitude) {
+                        const bool renewing=m.norad==101101&&
+                            std::fmod(scheduled->start_utc+j*path.interval,60.)<matrix::fm::renewal_seconds;
+                        if(renewing||sample.uplink_cn0_db_hz<matrix::fm::capture_cn0_db_hz||!sample.downlink_amplitude) {
                             ++missing;
                             longest=std::max(longest,++run);
                         } else run=0;
+                    }
+                    if(m.norad==101101) {
+                        const auto c=So131Conditions::rotating(scheduled->start_utc,
+                            budget.scenario==SpacecraftScenario::stressed);
+                        s<<"SO-131 model · "<<drive_text(c.output_watts)<<" PA · "
+                         <<drive_text(c.output_watts*1.5*std::pow(10.,-.1*c.loss_db))<<" peak EIRP · "
+                         <<number(c.turn_seconds)<<" s rotation\n";
                     }
                     s<<"Simulated whip rotation · vertical antennas\n"
                      <<"Relay loss "<<number(missing*path.interval,1)<<" s · longest gap "

@@ -118,9 +118,31 @@ public:
 // discriminator cannot use the tone schedule and only sees PCM. Store
 // the resulting one-sided capture for the ordinary random-access path.
 inline constexpr std::size_t fm_block_frames=1536;
+// Both relay models consume the same path clock: sample_seconds is the
+// spacing between path observations, while cursor is an IQ sample index.
+// Amplitude zeroes remain step outages; nonzero signed values interpolate
+// as a field so a fade can pass through a phase-reversing null.
+inline FmSample fm_path_at(const FmRelay& fm, bool sampled, std::size_t cursor,
+                               double iq_rate_hz) {
+    if (!sampled) return {fm.uplink_cn0_db_hz,1.};
+    const double scaled=std::min(double(fm.samples.size()-1),
+        cursor/(iq_rate_hz*fm.sample_seconds));
+    const auto i=static_cast<std::size_t>(scaled);
+    const auto& a=fm.samples[i];
+    const auto& b=fm.samples[std::min(i+1,fm.samples.size()-1)];
+    const double cn0=std::lerp(a.uplink_cn0_db_hz,b.uplink_cn0_db_hz,scaled-i);
+    if (!a.downlink_amplitude || !b.downlink_amplitude)
+        return {cn0,a.downlink_amplitude};
+    return {cn0,std::lerp(a.downlink_amplitude,b.downlink_amplitude,scaled-i)};
+}
+
 inline void validate_fm_samples(const FmRelay& fm) {
+    if (!(std::isfinite(fm.discriminator_highpass_hz)&&fm.discriminator_highpass_hz>=0.&&
+          fm.discriminator_highpass_hz<=500.) ||
+        (fm.discriminator_highpass_hz>0.&&fm.path!=FmPath::limiter))
+        throw std::invalid_argument("Invalid direct-FSK discriminator high-pass model");
     if(fm.samples.empty())return;
-    if(fm.path!=FmPath::audio||fm.samples.size()>fm_sample_limit||
+    if((fm.path!=FmPath::audio&&fm.path!=FmPath::limiter)||fm.samples.size()>fm_sample_limit||
        !(std::isfinite(fm.sample_seconds)&&fm.sample_seconds>=1./48000.))
         throw std::invalid_argument("Invalid sampled FM relay path geometry");
     for(const auto& s:fm.samples)
@@ -145,12 +167,62 @@ inline void render_fm_relay(std::span<Sample> samples, const Profile& p, const C
         // planner's allowance for unmodeled limiter implementation loss.
         std::mt19937_64 engine(sim.seed);
         std::normal_distribution<float> noise(0,std::sqrt(.5*p.iq_rate_hz()*std::pow(10.,-.1*fm.uplink_cn0_db_hz)));
+        const bool ac_coupled=fm.discriminator_highpass_hz>0.;
+        const double highpass_alpha=ac_coupled?
+            std::exp(-2.*std::numbers::pi*fm.discriminator_highpass_hz/p.iq_rate_hz()):0.;
+        Sample previous{};
+        bool have_previous=false;
+        double previous_step=0.,filtered_step=0.,remodulated_phase=0.;
         std::size_t n=0;
         for (auto& z:samples) {
             if (!(n++%4096) && stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
-            if (z==Sample{}) continue;
+            const auto path=fm_path_at(fm,sampled,n-1,p.iq_rate_hz());
+            if (sampled) {
+                // Capture gates the uplink before limiting. Downlink fades
+                // are applied after the limiter, preserving signed field
+                // reversals and exact zero-output intervals.
+                if (path.uplink_cn0_db_hz<matrix::fm::capture_cn0_db_hz) {
+                    z=Sample{};
+                    if (ac_coupled) {
+                        previous={};
+                        have_previous=false;
+                        previous_step=filtered_step=remodulated_phase=0.;
+                    }
+                    continue;
+                }
+                noise.param(std::normal_distribution<float>::param_type(0.,
+                    std::sqrt(.5*p.iq_rate_hz()*std::pow(10.,-.1*path.uplink_cn0_db_hz))));
+            }
+            if (z==Sample{}) {
+                if (ac_coupled) {
+                    previous={};
+                    have_previous=false;
+                    previous_step=filtered_step=remodulated_phase=0.;
+                }
+                continue;
+            }
             z+=Sample(noise(engine),noise(engine));
             z/=std::max(1.e-6f,std::abs(z));
+            if (ac_coupled) {
+                // Direct FSK is observed as instantaneous frequency, passed
+                // through a one-pole AC-coupled voice path, then re-integrated.
+                // State spans every keyed symbol; only a true input outage
+                // resets phase acquisition.
+                if (!have_previous) {
+                    remodulated_phase=std::arg(z);
+                    previous_step=filtered_step=0.;
+                    previous=z;
+                    have_previous=true;
+                } else {
+                    const double step=std::arg(z*std::conj(previous));
+                    filtered_step=highpass_alpha*(filtered_step+step-previous_step);
+                    remodulated_phase+=filtered_step;
+                    previous_step=step;
+                    previous=z;
+                }
+                z=Sample(std::polar(1.,remodulated_phase));
+            }
+            if (sampled) z*=static_cast<float>(path.downlink_amplitude);
         }
         return;
     }
@@ -161,18 +233,13 @@ inline void render_fm_relay(std::span<Sample> samples, const Profile& p, const C
     FmRepeater radio(fm,p,sim.seed,sim.oscillators ? 0. : sim.carrier_hz);
     const auto path_at=[&](std::size_t cursor) {
         if(!sampled)return 1.;
-        const double scaled=std::min(double(fm.samples.size()-1),cursor/(p.iq_rate_hz()*fm.sample_seconds));
-        const auto i=static_cast<std::size_t>(scaled);
-        const auto& a=fm.samples[i];
-        const auto& b=fm.samples[std::min(i+1,fm.samples.size()-1)];
-        const double cn0=std::lerp(a.uplink_cn0_db_hz,b.uplink_cn0_db_hz,scaled-i);
-        radio.uplink(cn0);
+        const auto path=fm_path_at(fm,true,cursor,p.iq_rate_hz());
+        radio.uplink(path.uplink_cn0_db_hz);
         // Below capture the wanted RF disappears, even during hang.
         // Keep scheduled outages as steps. Signed field nulls interpolate
         // through zero and reverse phase before the downlink SSB filter.
-        if(cn0<fm::capture_cn0_db_hz)return 0.;
-        if(!a.downlink_amplitude||!b.downlink_amplitude)return a.downlink_amplitude;
-        return std::lerp(a.downlink_amplitude,b.downlink_amplitude,scaled-i);
+        if(path.uplink_cn0_db_hz<fm::capture_cn0_db_hz)return 0.;
+        return path.downlink_amplitude;
     };
     FmExciter exciter(fm.asymmetric,p.fm_compact);
     TransmissionWordContext train(p,key,first,opening,words);

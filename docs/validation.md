@@ -1234,6 +1234,138 @@ neither a page nor a false closure. The earlier full grid lost the guarded
 receiver aperture at 1550 Hz audio. Both grids use 1650 Hz audio now.
 The TX scope test excludes the relay's subsequent hang.
 
+### SO-131 omnidirectional page coverage
+
+28 December 2026, native CPU simulation. **About 20° throughout a
+25.6 s page** is a useful first planning estimate for a clear, active
+phase-preserving relay with the assumed 100 mW PA. Prefer a pass with
+room for the whole page around 30°–50°. There is no demonstrated
+all-weather or indoor threshold. No antenna tilt, diversity, measured
+spacecraft EIRP, or reception on actual hardware is implicit. See
+[operator evidence, field model and transfer uncertainty](../_ref/satellite/Astra-6.3/so131-vertical-coverage.md).
+
+**Geometry and reserve.** Native SGP4 from the built-in full-precision
+GP, varying orbital phase, bearing and start on the public UTC calendar.
+The independent variable is the lower of the receiver's two endpoint
+elevations over DATA. Both terminals are at the same site except for
+the remote comparison. Two outdoor 0 dBi net broadside verticals, 50 W
+VHF uplink, typical noise, no timing or Doppler prediction error in the
+geometry. Clear sweeps mix parallel and perpendicular spacecraft elements,
+fixed attitude and 12, 36 and 120 s rotation, and 5 and 20 TECU, with the
+minute renewal gate. Variable and Stressed use the
+[production scenario settings](channel-models.md#matrix-satellite-fm-and-limiting-relays)
+and include traffic and telemetry collisions.
+
+For comparison with the earlier SO-50 study, count a useful RF interval
+if at least half the page is captured with at least 25 dB-Hz available
+after the 3 dB allowance. Look for 80% of the cases meeting that rule.
+This is an engineering screen. It neither implies an 80% decoding
+probability nor excludes decoding with less energy. Trials reuse the
+same deterministic prefix across angles. Refinements supersede smaller
+samples rather than adding independent evidence.
+
+| Scenario | Screen over 1°–80°, every degree, 120 cases per angle |
+|---|---|
+| Clear, 100 mW, 3 dB loss | 19°–54° met the rule |
+| Same with 250 mW PA | 13°–65° |
+| Same with 25 mW PA | No angle, best 78/120 |
+| Same with 10 dB extra building loss | No angle, best 37/120 |
+| Same with a separate transmitter at 35° minimum | 21°–55° at receiver |
+| Same with 6 dB more required for capture | First crossing at 26°, some gaps |
+| Variable | No angle, best 95/120 |
+| Stressed | No angle, best 27/120 |
+
+Refining the clear transition with 480 and 960 cases gave **20°** in both
+runs. At 19° and 20° the larger run gave 765/960 and 787/960. These
+counts are close to the threshold. Precision to one degree is unjustified.
+The 480-case Variable refinement just reached 384/480 at 36°. The
+960-case repeat peaked at 755/960 there, under the rule. The overhead
+control centered on the subpoint gave 0/240. Increasing elevation need
+not increase useful energy.
+
+**Actual blind reception.** Render the 32-position, 62.5 Hz grid with
+keyed joins, five interleaved words, 25.6 s DATA, uplink noise, limiter
+and signed rotating fields. Inject receiver noise, ±65 Hz residual,
+8,731 samples of lead and 230 ms clock error. Search the ordinary public
+calendar bank. Require the five words in order at their exact UTC
+addresses and physical completion after five quiet slots. No preset
+receiver start, payload hint, data-dependent gain normalization or
+scheduler override in the application. The diagnostic alone can force
+a trial below the planner's requested reserve.
+
+| Controlled reception case | Complete pages |
+|---|---:|
+| Clear 1°, 5°, 20°, 40° | 6/12, 9/12, 11/12, 11/12 |
+| Variable 10°, 30° | 11/12, 11/12 |
+| Stressed 30° | 4/8 |
+| Clear with 10 dB building loss at 30° | 5/8 |
+| Separate uplink at 35°, receiver at 30° | 7/8 |
+| Centered overhead | 1/4 |
+| Clear 20°, extend renewal loss from 2 s to 6 s | 5/6 |
+| Clear 20°, one 10-bit `ab3pi` word over 20.48 s | 4/5 |
+| First four clear 40° cases, limiter vs 300 Hz AC coupling | 3/4 vs 0/4 |
+
+The simulator originally kept only the downlink field sign. Propagating
+both signs through the direct limiter changed the 5° result from 10/12
+to 9/12 and the indoor result from 6/8 to 5/8. At a common station
+with aligned spacecraft elements and zero
+Faraday rotation the two sign changes cancel. An independent opposite
+uplink projection at fixed downlink must still invert the received field.
+Both cases have regression checks. The RF exposure counts use squared
+amplitude and are unchanged.
+
+These are deliberately small matched waveform checks. The high-pass
+counterexample changes only the relay transfer. A receiver hearing
+a strong carrier through a real Mode 1 repeater could still have no
+usable elevation for direct Matrix FSK.
+
+**Scheduled Cedar Park replay.** From the GP epoch, search seven days
+at 30.5052° N, 97.8203° W, 240 m, a 5° horizon, exact sites, Auto 50 W
+limit and a 13 dB reserve. The conditional scheduler admitted 14 of 24
+passes outdoors and none with 10 dB additional receive loss. Active
+service is assumed for the calculation irrespective of weekday. The
+admitted outdoor trains had a lowest minimum elevation of 20.9° and
+a median minimum of 42.1°. The Variable replay used the same 14
+opportunities, including actual scheduled UTC openings, one continuous
+attitude model and periodic gaps. **13/14** completed. The miss was on
+the 87.4° peak pass, with DATA above 77.9°. These counts concern one
+orbit fixture, site and orientation sequence. They are not station
+availability statistics.
+
+**Regression checks.** The dev GUI self-check and 28/28 contract tests
+passed. An initial transfer check used a callsign example that now
+compresses to two words. The replacement still requires five words
+and the transfer test passed. The Matrix group passed 68/70 on its
+first run. The exciter test rejected any sampled limiter path. It now
+checks that the direct limiter remains silent without incident IQ,
+accepts valid RF samples and rejects malformed input. The application
+panel also exceeded its 60 s deadline under load. Both passed on the
+serial CTest rerun in 4.91 and 32.06 s respectively, with the deadline
+unchanged.
+
+Reproduce from the dev build with the following commands.
+
+```sh
+trial=build/dev/test_satellite_transfer
+"$trial" --so131-passes
+"$trial" --so131-replay
+for c in clear high low indoor remote capture variable stressed; do
+    "$trial" --so131-coverage "screen-$c" 120 1 80
+done
+"$trial" --so131-coverage screen-clear 480 12 30
+"$trial" --so131-coverage screen-variable 480 20 48
+"$trial" --so131-coverage screen-clear 960 16 25
+"$trial" --so131-coverage screen-variable 960 30 43
+"$trial" --so131-coverage screen-zenith 240 80 80
+for e in 1 5 20 40; do "$trial" --so131-coverage clear 12 "$e" "$e"; done
+for e in 10 30; do "$trial" --so131-coverage variable 12 "$e" "$e"; done
+for c in stressed indoor remote; do "$trial" --so131-coverage "$c" 8 30 30; done
+"$trial" --so131-coverage zenith 4 80 80
+"$trial" --so131-coverage voice 4 40 40
+"$trial" --so131-coverage renewal 6 20 20
+"$trial" --so131-coverage short 5 20 20
+```
+
 ### SO-50 omnidirectional page coverage
 
 **Conditional planning guide.** For a 50-bit Matrix page, start evaluating

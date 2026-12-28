@@ -345,12 +345,26 @@ expected beat frequency is insufficient.
   [nominal mean projection loss](validation.md#compact-fm-d-in-a-22-khz-ssb-receiver).
   The simulation restores the budgeted loss once and measures the physical
   loss from IQ. It never normalizes tones to their received strength.
-* **SO-131 / UNNE-1B.** The experimental Mode 1 model adds uplink noise and
-  limits the direct RF envelope while preserving its phase. It retains a
-  3 dB implementation allowance. A two-second gap at each UTC minute
-  boundary models uncertain squelch renewal. This delay is an engineering
-  assumption. A relay that regenerates packet bits or demodulates the
-  signal differently can fail this experiment.
+* **SO-131 / UNNE-1B.** The experimental Mode 1 model adds uplink noise,
+  limits the direct RF envelope while preserving its phase, and retains
+  a 3 dB implementation allowance. The flat 250 mW EIRP forecast is an
+  engineering reference. Variable uses a 100 mW transmitter with 3 dB
+  loss, orthogonal elements, 24 s rotation and 5 TECU. Stressed uses
+  25 mW, 5 dB loss, parallel elements, 120 s rotation and 20 TECU.
+  Peak modeled EIRPs are 75 and 12 mW respectively. The actual watts,
+  alignment and spin are unknown. Use the same signed field equations
+  as SO-50 at SO-131's own frequencies. Both RF legs can reverse the
+  sign of the direct signal. Neither the SO-50 access timer
+  nor its separate receiver threshold applies here.
+* **SO-131 interruptions.** A 2 s gap at each UTC minute models uncertain
+  squelch renewal. Variable overlays one telemetry collision a minute,
+  including the published 3.28 s ephemeris every third minute. Stressed
+  models 2.24 s in each 30 s debug slot. The assumed phase, loss of
+  service and payload mix are illustrative. Real transmissions may defer.
+  A separate native replay tests discriminator AC coupling before
+  re-modulation. The direct waveform can fail even with ample energy.
+  See [operator sources, timing and antenna assumptions](../_ref/satellite/Astra-6.3/so131-vertical-coverage.md)
+  and [complete blind page results](validation.md#so-131-omnidirectional-page-coverage).
 * **Access and fading.** The reference assumes the appropriate operating
   mode and access timer are active. The sampled gate requires access, at
   least 53 dB-Hz uplink C/N₀ and at most 3500 Hz residual uplink error.
@@ -358,7 +372,7 @@ expected beat frequency is insufficient.
   specifications. A muted audio interval leaves RF on. A blocked relay
   removes the wanted downlink entirely. Typical and stressed cases add
   synthetic 10-second contention intervals and SO-131 telemetry gaps.
-  ISS and SO-131 retain synthetic receive fades reaching up to 8 dB
+  ISS retains synthetic receive fades reaching up to 8 dB
   in Variable and 20 dB in Stressed. The simulator
   still applies the configured propagation, downlink frequency trajectory,
   receiver noise and physical quiet-slot completion.

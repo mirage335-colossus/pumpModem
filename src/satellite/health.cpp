@@ -1,4 +1,5 @@
 #include "datapump/satellite/health.hpp"
+#include "datapump/satellite/so131.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/traffic.hpp"
@@ -228,9 +229,11 @@ bool fm_occupied(const Mode& m,double t,SpacecraftScenario s) {
 }
 bool fm_telemetry(const Mode& m,double t,SpacecraftScenario s) {
     if(m.norad!=101101||s==SpacecraftScenario::reference)return false;
-    const auto slot=static_cast<std::int64_t>(std::floor(t/10.));
-    const auto sample=fm_mix(static_cast<std::uint64_t>(slot)^0xa0761d6478bd642fULL);
-    return sample%100<(s==SpacecraftScenario::typical?3u:12u);
+    // Model a telemetry collision, with an assumed slot phase independent
+    // of squelch renewal. A real busy slot may instead defer the packet.
+    const bool stress=s==SpacecraftScenario::stressed;
+    const double slot=so131_slot_start(t,stress);
+    return t<slot+so131_telemetry_duration(slot,stress);
 }
 }
 SpacecraftState matrix_spacecraft_state(const Orbit& o,const Mode& m,double t,
@@ -246,9 +249,9 @@ SpacecraftState matrix_spacecraft_state(const Orbit& o,const Mode& m,double t,
     h.sunlight=sunlight_fraction(*position,t);
     h.dynamic=scenario!=SpacecraftScenario::reference;
     h.available=1.;
-    // SO-50 has a two-leg antenna model at the actual sites in the
+    // SO-50 and SO-131 have a two-leg antenna model at the actual sites in the
     // sampled FM path. Do not additionally charge a generic fade here.
-    if(h.dynamic&&m.norad!=27607) {
+    if(h.dynamic&&m.norad!=27607&&m.norad!=101101) {
         // This models receive-path variation and satellite orientation as a
         // broad envelope only. No entry has a measured fade curve here.
         const double phase=2.*std::numbers::pi*(t/83. + double(m.norad%97)/97.);
@@ -273,11 +276,15 @@ bool matrix_spacecraft_covers(const Orbit& o,const Mode& m,double t,double durat
     if(!m.matrix_fm())return spacecraft_covers(o,m,t,duration,scenario,view);
     if(!(duration>0&&duration<=day&&std::isfinite(t))||
        !matrix_spacecraft_state(o,m,t,scenario,view).relay)return false;
-    // The synthetic occupancy and telemetry controls change only at ten-
-    // second slot boundaries. Check each transition and the final instant.
+    // Check the start of any telemetry outage, each occupancy boundary
+    // and the final instant. Power alone does not promise open squelch.
     if(view==RelayView::powered)
         return matrix_spacecraft_state(o,m,t+duration,scenario,RelayView::powered).relay;
     const double end=t+duration;
+    if(m.norad==101101&&scenario!=SpacecraftScenario::reference) {
+        const bool stress=scenario==SpacecraftScenario::stressed;
+        if(so131_slot_start(t,stress)+so131_telemetry_period(stress)<=end)return false;
+    }
     for(double edge=(std::floor(t/10.)+1.)*10.;edge<end;edge+=10.)
         if(!matrix_spacecraft_state(o,m,edge,scenario,view).relay)return false;
     return matrix_spacecraft_state(o,m,end,scenario,view).relay;

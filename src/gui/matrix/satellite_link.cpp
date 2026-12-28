@@ -3,6 +3,7 @@
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/so50.hpp"
+#include "datapump/satellite/so131.hpp"
 #include "datapump/satellite/orbit_error.hpp"
 #include "datapump/satellite/qo100_bandplan.hpp"
 #include "datapump/satellite/courtesy.hpp"
@@ -79,7 +80,7 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
         // SO-50's flat reference assumes net 0 dBi. Only the physical
         // simulation knows the instantaneous projected antenna fields.
         const double eirp_watts=mode.norad==25544?5.:
-            mode.norad==27607?satellite::so50_transmitter_watts:.25;
+            mode.norad==27607?satellite::so50_transmitter_watts:satellite::so131_reference_watts;
         const double fm_loss_db=fm_projection_loss(mode,settings);
         const auto invalid=[] { return satellite::RelayBudget{}; };
         if(!settings.health.relay||!(settings.health.available>0&&settings.health.available<=1&&

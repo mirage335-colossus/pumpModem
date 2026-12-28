@@ -121,6 +121,22 @@ describe two outdoor verticals and an already active repeater. The live
 schedule can require a substantially higher elevation to retain the
 requested margin.
 
+**SO-131 with vertical antennas.** Try to keep both ends of a 50-bit page
+above roughly **20°**, preferably around **30°–50°** on a clear pass.
+This is a [simulation result](validation.md#so-131-omnidirectional-page-coverage)
+for a 50 W uplink and two outdoor 0 dBi verticals. A vertical can have
+a deep null directly overhead. A clear horizon, access and adequate
+time on the relay all matter. Indoor loss, slower rotation or another
+user occupying the channel can defeat a good-looking pass. There is
+no universal elevation cutoff or measured SO-131 EIRP in Data Pump.
+
+Choose **Variable** or **Stressed** to see modeled transmitter power,
+peak EIRP, rotation and lost relay time. **Reference** keeps the flat
+comparison. In every case direct USB-D assumes the active repeater
+preserves FSK phase. In a test with an AC-coupled voice path the same
+pages failed even at 40°. Verify compatibility independently. The
+live planner retains its existing reserve, visibility and access checks.
+
 ## Work on the Satellite tab
 
 Select **Satellite Matrix** immediately below **Matrix Modem** in the modem

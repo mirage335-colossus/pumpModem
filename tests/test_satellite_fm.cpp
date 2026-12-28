@@ -2,6 +2,7 @@
 #include "datapump/crypto.hpp"
 #include "datapump/matrix/fm.hpp"
 #include "datapump/satellite/simulation.hpp"
+#include "../src/matrix/fm_relay.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <numbers>
 #include <random>
 #include <span>
 #include <stdexcept>
@@ -375,6 +377,38 @@ void motion_comparison(bool obstructed) {
     }
 }
 
+void sampled_limiter_path() {
+    const auto link=plan(145'925'000.,false);
+    auto sim=flat_path();
+    auto relay=matrix::FmRelay{.path=matrix::FmPath::limiter};
+    relay.sample_seconds=.1;
+    relay.samples={{160.,1.},{160.,1.},{160.,1.},{53.,1.},{53.,1.},{53.,1.},
+                   {160.,-1.},{160.,-1.},{160.,0.},{160.,0.},{52.,1.},{52.,1.}};
+    sim.fm_relay=relay;
+    std::vector<matrix::Sample> iq(9600,matrix::Sample{1.f,0.f});
+    matrix::detail::render_fm_relay(iq,link.profile,Crypto::amateur(),0,std::nullopt,page,sim,{});
+    const auto coherence=[&](std::size_t first,std::size_t last) {
+        double sum=0.;
+        for(auto i=first;i<last;++i)sum+=iq[i].real();
+        return sum/double(last-first);
+    };
+    check(coherence(0,1600)>coherence(2400,4000)+.002,
+          "Sampled limiter did not increase uplink noise during the low-C/N0 interval");
+    check(iq[0].real()>.99f,"Sampled limiter lost its initial downlink amplitude");
+    check(iq[4800].real()<-.99f,"Sampled limiter lost a signed downlink field reversal");
+    check(iq[6400]==matrix::Sample{},"Sampled limiter did not preserve a zero downlink interval");
+    check(iq[8000]==matrix::Sample{},"Sampled limiter did not gate an uplink below capture");
+
+    auto ac=flat_path();
+    ac.fm_relay=matrix::FmRelay{.path=matrix::FmPath::limiter,.discriminator_highpass_hz=300.};
+    std::vector<matrix::Sample> tone(3800);
+    for(std::size_t i=0;i<tone.size();++i)
+        tone[i]=std::polar(1.f,static_cast<float>(2.*std::numbers::pi*20.*i/link.profile.iq_rate_hz()));
+    matrix::detail::render_fm_relay(tone,link.profile,Crypto::amateur(),0,std::nullopt,page,ac,{});
+    check(std::abs(std::arg(tone.back()))<.2,
+          "Optional discriminator AC coupling did not suppress a steady low-frequency offset");
+}
+
 void fm_paths() {
     // V/u FM repeaters (e.g. ISS/SO-50) return conventional audio FM. Their
     // asymmetric audio excitation must survive the limiter/discriminator and
@@ -403,6 +437,7 @@ void fm_paths() {
     const auto limiter=plan(145'925'000.,false);
     expect_complete("SO-131 limiter",limiter,matrix::FmPath::limiter,68.,52.);
     expect_complete("SO-131 limiter with opening fade",limiter,matrix::FmPath::limiter,68.,52.,true);
+    sampled_limiter_path();
 
     // Cold squelch / missing access tone and failure to capture the uplink
     // must not leak DATA or fabricate physical message completion.

@@ -6,31 +6,40 @@
 #include <charconv>
 
 namespace {
-struct So50Trial {
+struct VerticalPageTrial {
     Orbit orbit;
     matrix::LinkPlan plan;
     matrix::UtcTime opening;
     double start, duration;
     Site center;
-    explicit So50Trial(const Mode& mode,const Elements& el)
-        :orbit(el.line1,el.line2),
-         plan(pass_word_plan(mode.uplink_hz,{1.,0.,0.,5.},satellite_page_depth,true)) {
-        require(plan.fits&&plan.profile.fm_half_khz(),"SO-50 page calendar unavailable");
+    unsigned words;
+    explicit VerticalPageTrial(const Mode& mode,const Elements& el,unsigned count=5)
+        :orbit(mode.norad==27607?Orbit(el.line1,el.line2):Orbit(el)),words(count) {
+        SatelliteSettings settings;
+        settings.fill_pass=true;
+        const auto plans=pass_receive_plans(mode,mode.uplink_hz,settings);
+        require(!plans.empty(),"No public page calendar");
+        plan=*std::ranges::min_element(plans,{},[&](const auto& item) {
+            const double seconds=item.word_seconds*words;
+            return std::pair{std::abs(seconds-pass_data_target(mode)),-seconds};
+        });
+        require(plan.fits&&plan.profile.coded_mfsk&&
+                (mode.norad!=27607||plan.profile.fm_half_khz()),"Missing FM page calendar");
         // A high-altitude segment of the fixture orbit. Use true SGP4
         // motion and angular rates throughout the page, including at peak.
         double peak=orbit.epoch_utc();
         for(double t=peak;t<orbit.epoch_utc()+orbit.period_seconds();t+=5.)
             if(orbit.at(t,{})->altitude_km>orbit.at(peak,{})->altitude_km)peak=t;
         at(peak);
+        if(mode.norad==27607)require(std::abs(duration-25.6)<.001,"Unexpected SO-50 page duration");
     }
     void at(double midpoint) {
         const auto& p=plan.profile;
-        const auto approximate=matrix::UtcTime{std::chrono::seconds{static_cast<long long>(midpoint-12.8)}};
+        const auto approximate=matrix::UtcTime{std::chrono::seconds{static_cast<long long>(midpoint-plan.word_seconds*words*.5)}};
         opening=matrix::utc_data_start_at_or_after(approximate,p);
         start=std::chrono::duration<double>(opening.time_since_epoch()).count();
-        duration=satellite_airtime(p,5,0,matrix::satellite_quiet_slots,
+        duration=satellite_airtime(p,words,0,matrix::satellite_quiet_slots,
                                    matrix::utc_transmit_word_address(p,opening,0));
-        require(std::abs(duration-25.6)<.001,"Unexpected SO-50 page duration");
         const auto mid=orbit.at(start+.5*duration,{}).value();
         center={mid.latitude_deg,mid.longitude_deg,0.};
     }
@@ -53,7 +62,7 @@ struct So50Trial {
 void check_so50_path() {
     const auto found=std::ranges::find(catalog(),27607,&Mode::norad);
     require(found!=catalog().end(),"Missing SO-50");
-    const So50Trial t(*found,builtin_elements().at(27607));
+    const VerticalPageTrial t(*found,builtin_elements().at(27607));
     const auto station=t.site(20.,.4),peer=t.site(10.,1.8);
     const auto up=t.orbit.at(t.start,station).value(),down=t.orbit.at(t.start,peer).value();
     const So50Attitude body(34);
@@ -103,7 +112,7 @@ void check_so50_path() {
 void so50_coverage(std::string_view condition,unsigned count,int first_elevation,int last_elevation) {
     const auto found=std::ranges::find(catalog(),27607,&Mode::norad);
     require(found!=catalog().end(),"Missing SO-50");
-    So50Trial trial(*found,builtin_elements().at(27607));
+    VerticalPageTrial trial(*found,builtin_elements().at(27607));
     constexpr std::array<std::string_view,12> cases{"clear","half","indoor","remote","gap","busy","zenith",
                                                   "screen","orbit","iono","variable","stressed"};
     const bool combined=condition=="variable"||condition=="stressed";
@@ -191,10 +200,10 @@ void so50_coverage(std::string_view condition,unsigned count,int first_elevation
         if(condition=="zenith")break;
     }
 }
-int so50_argument(std::string_view input) {
+int coverage_argument(std::string_view input) {
     int value=0;
     const auto [end,ec]=std::from_chars(input.data(),input.data()+input.size(),value);
-    require(ec==std::errc{}&&end==input.data()+input.size(),"Expected integer SO-50 trial parameter");
+    require(ec==std::errc{}&&end==input.data()+input.size(),"Expected integer coverage trial parameter");
     return value;
 }
 } // namespace

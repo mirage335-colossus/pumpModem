@@ -174,16 +174,47 @@ void matrix_fm_envelopes() {
             typical_fades+=ordinary.fade_db<-.01;
             stress_fades+=severe.fade_db<ordinary.fade_db-.01;
             busy+=!ordinary.relay;
-            telemetry+=severe.service==Service::telemetry;
+            // Probe within the 30-second telemetry opportunities rather
+            // than aliasing a two-second packet with a ten-second grid.
+            telemetry+=matrix_spacecraft_state(orbit,m,std::floor(t/10.)*10.+5.,stressed,
+                RelayView::instantaneous).service==Service::telemetry;
             check(matrix_spacecraft_state(orbit,m,t,stressed,RelayView::powered).relay,
                   "reservation included synthetic FM competition");
         }
         check(busy>0&&busy<340,"FM engineering scenarios lost single-channel occupancy");
-        if(m.norad==27607)
-            check(!typical_fades&&!stress_fades,"SO-50 duplicate fade on top of sampled antenna pattern");
+        if(m.norad==27607||m.norad==101101)
+            check(!typical_fades&&!stress_fades,"Duplicate fade on top of sampled antenna pattern");
         else check(typical_fades>0&&stress_fades>0,"FM engineering scenarios lost smooth fades");
         check((telemetry>0)==(m.norad==101101),
               "FM telemetry interruptions should apply only to SO-131");
+        if(m.norad==101101) {
+            const double start=std::floor(epoch/180.)*180.+15.;
+            for(auto scenario:{typical,stressed}) {
+                const auto packet=[&](double t) {
+                    return matrix_spacecraft_state(orbit,m,t,scenario,
+                        RelayView::instantaneous).service==Service::telemetry;
+                };
+                const double length=scenario==typical?3.28:2.24;
+                check(!packet(start-.01)&&packet(start)&&packet(start+length-.01)&&
+                      !packet(start+length+.01)&&packet(start+180.)&&
+                      packet(start+30.)==(scenario==stressed)&&packet(start+61.95)&&
+                      packet(start+61.97)==(scenario==stressed),"SO-131 telemetry timing changed");
+                bool isolated=false;
+                for(int j=0;j<16;++j) {
+                    const double t=start+j*180.;
+                    const auto on=[&](double at) {
+                        return matrix_spacecraft_state(orbit,m,at,scenario,RelayView::instantaneous).relay;
+                    };
+                    if(!on(t-1.)||!on(t+4.))continue;
+                    check(!matrix_spacecraft_covers(orbit,m,t-1.,5.,scenario,RelayView::instantaneous)&&
+                          matrix_spacecraft_covers(orbit,m,t-1.,5.,scenario,RelayView::powered),
+                          "SO-131 missed a short interior interruption");
+                    isolated=true;
+                    break;
+                }
+                check(isolated,"Missing isolated SO-131 packet");
+            }
+        }
         check(matrix_spacecraft_covers(orbit,m,epoch+1,15,typical,RelayView::powered),
               "powered FM reservation followed the transient competition schedule");
     }

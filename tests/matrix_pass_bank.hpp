@@ -116,7 +116,8 @@ void check_matrix_pass_bank() {
     page_search.workspace_bytes = matrix::workspace_budget_bytes();
     const std::array page_alternatives{matrix::ReceiveAlternative{secondary_page, page_search}};
     matrix::ReceiveBank page_bank(primary_page, key, page_search, page_alternatives);
-    const Bytes text{'a', 'b', '3', 'p', 'i', ' ', '1'};
+    // The dedicated ab3pi token is now too short for this five-word fixture.
+    const Bytes text{'a', 'b', '3', 'p', 'j', ' ', '1', ' ', 'g', 'o'};
     const auto first_page = matrix::encode_message(matrix::MessageKind::text, text);
     require(first_page.size() == 5, "Expected a 50-bit callsign page");
     std::vector<std::uint16_t> delivered;
@@ -448,26 +449,40 @@ void replay_pass(int norad) {
     std::cout<<mode.name<<" payload=173 five quiet slots, zero gaps"<<std::endl;
 }
 
-// Receive a complete five-word FM page through the ordinary blind CPU bank.
+// Receive a complete FM or direct limiter page through the ordinary blind CPU bank.
 // The relay trace in sim, when present, is rendered by the same exciter and
 // repeater as the scheduled transfer simulation. DATA start, carrier, and
 // the uplink/downlink traces remain independent of the receiver's calendar.
 bool blind_fm_page(const Mode& mode,const matrix::LinkPlan& plan,matrix::UtcTime start,
                    matrix::Simulation sim,double cn0,std::size_t missed,
-                   std::uint32_t noise_seed,bool verbose=false) {
+                   std::uint32_t noise_seed,bool verbose=false,unsigned word_count=5) {
     using namespace std::chrono_literals;
-    constexpr std::array<std::uint16_t,5> words{173,841,39,388,415};
-    require(mode.matrix_fm_audio(),"Missing FM-D replay target");
+    constexpr std::array<std::uint16_t,5> payload{173,841,39,388,415};
+    require(word_count&&word_count<=payload.size(),"Invalid FM page length");
+    const auto short_page=matrix::encode_message(matrix::MessageKind::text,Bytes{'a','b','3','p','i'});
+    require(short_page.size()==1,"10-bit callsign no longer fits one word");
+    const auto words=word_count==1?std::span<const std::uint16_t>(short_page):
+                                  std::span(payload).first(word_count);
     const auto& p=plan.profile;
-    require(p.fm_compact&&p.coded_mfsk,"Blind FM-D replay needs compact coded MFSK");
-    require(sim.fm_relay&&sim.fm_relay->path==matrix::FmPath::audio,
-            "Expected FM-D remodulation");
+    require(mode.matrix_fm()&&p.fm_compact==mode.matrix_fm_audio()&&p.coded_mfsk,
+            "Blind replay needs the satellite's coded MFSK calendar");
+    require(sim.fm_relay&&sim.fm_relay->path==(mode.matrix_fm_audio()?
+                matrix::FmPath::audio:matrix::FmPath::limiter),"Wrong repeater for this calendar");
     const auto rate=p.iq_rate();
     const auto first=matrix::utc_transmit_word_address(p,start,0);
     const auto key=Crypto::amateur();
     sim.fm_relay->loss_db=0.;
     const auto data=p.word_offset(first,words.size());
     std::vector<matrix::Sample> iq(data+120*rate/1000);
+    if(!mode.matrix_fm_audio()) {
+        matrix::detail::TransmissionWordContext tx(p,key,first,matrix::utc_opening_address(start,p),words);
+        for(unsigned i=0;i<words.size();++i) {
+            const auto word=tx.prepare(i);
+            const auto offset=p.word_offset(first,i);
+            matrix::modulate_into(p,word.schedule,word.payload,
+                std::span(iq).subspan(offset,p.word_offset(first,i+1)-offset),1.f,word.adjacent);
+        }
+    }
     matrix::detail::render_fm_relay(iq,p,key,first,matrix::utc_opening_address(start,p),words,sim,{});
 
     SatelliteSettings rx{2,0,5};
@@ -519,7 +534,7 @@ bool blind_fm_page(const Mode& mode,const matrix::LinkPlan& plan,matrix::UtcTime
     require(!stats.input_gaps&&!stats.acquisition_exhausted&&!stats.total_gpu_assignments(),
             "Blind FM-D bank had gaps, exhausted acquisition, or used a GPU");
     valid=valid&&completed==1;
-    if(verbose)std::cout<<mode.name<<(valid?" five exact words, five quiet slots, zero gaps":" blind FM-D page failed")<<std::endl;
+    if(verbose)std::cout<<mode.name<<(valid?" exact words, five quiet slots, zero gaps":" blind FM-D page failed")<<std::endl;
     return valid;
 }
 

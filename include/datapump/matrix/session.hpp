@@ -249,6 +249,9 @@ enum class FmPath { audio, limiter };
 // Amplitude is a linear voltage factor applied to the relay output.
 inline constexpr std::size_t fm_sample_limit=4097;
 struct FmSample {
+    // Sampled relay envelope. Both audio and direct limiting paths consume
+    // these values on the same IQ-clock timeline; signed downlink amplitude
+    // models phase reversals and zero models a complete outage.
     double uplink_cn0_db_hz = 65;
     double downlink_amplitude = 1;
 };
@@ -268,9 +271,12 @@ struct FmRelay {
     // carrier when in band. Additional width is a simulation control.
     double ssb_half_width_hz = 1100;
     // Optional bounded time-varying path samples. The first sample is at
-    // DATA time zero. Values are held after the last sample.
+    // DATA time zero; values interpolate between samples and hold afterward.
     double sample_seconds = 0;
     std::vector<FmSample> samples{};
+    // Optional AC coupling after a direct-FSK limiter's discriminator and
+    // before it remodulates. Zero keeps the phase-preserving limiter model.
+    double discriminator_highpass_hz = 0.;
 };
 
 struct Simulation {

@@ -1236,19 +1236,19 @@ void fm_transfer() {
                 "SO-131 renewal interruption missing or applied to another repeater");
         require(sim.fm_relay->samples.empty()&&live->fm_path.samples.empty(),
                 "A synthetic antenna realization leaked into a reference or live plan");
-        if(id==27607) {
+        if(id==27607||id==101101) {
             for(auto scenario:{SpacecraftScenario::typical,SpacecraftScenario::stressed}) {
                 auto variable=choice;
                 variable.scenario=scenario;
                 const auto dynamic=plan_transfer(orbit,op,station,station,variable,now,5,
                     matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
                 require(dynamic&&dynamic->gains.empty()&&dynamic->fm_path.samples.size()>100,
-                        "SO-50 simulation missed the physical channel or duplicated its fades");
+                        "FM simulation missed the physical channel or duplicated its fades");
                 matrix::Simulation path;
                 apply_transfer(path,*dynamic);
                 require(path.fm_relay&&path.fm_relay->samples.size()==dynamic->fm_path.samples.size()&&
                         path.fm_relay->sample_seconds>0.&&path.fm_relay->sample_seconds<=.125&&
-                        path.path_gains.empty(),"SO-50 trace did not reach the FM discriminator");
+                        path.path_gains.empty(),"Physical path did not reach the FM relay");
                 const auto [low,high]=std::ranges::minmax_element(path.fm_relay->samples,{},
                     &matrix::FmSample::uplink_cn0_db_hz);
                 require(high->uplink_cn0_db_hz-low->uplink_cn0_db_hz>3.,"Missing zenith fade on the uplink");
@@ -1586,10 +1586,18 @@ void geo_transfer() {
 }
 #include "matrix_pass_bank.hpp"
 #include "matrix_so50_coverage.hpp"
+#include "matrix_so131_passes.hpp"
+#include "matrix_so131_coverage.hpp"
 #include "matrix_ao7_diversity.hpp"
 int main(int argc, char** argv) try {
+    if(argc==2&&std::string_view(argv[1])=="--so131-passes"){so131_passes(false);return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--so131-replay"){so131_passes(true);return 0;}
+    if(argc==6&&std::string_view(argv[1])=="--so131-coverage"){
+        so131_coverage(argv[2],coverage_argument(argv[3]),coverage_argument(argv[4]),coverage_argument(argv[5]));
+        return 0;
+    }
     if(argc==6&&std::string_view(argv[1])=="--so50-coverage"){
-        so50_coverage(argv[2],so50_argument(argv[3]),so50_argument(argv[4]),so50_argument(argv[5]));
+        so50_coverage(argv[2],coverage_argument(argv[3]),coverage_argument(argv[4]),coverage_argument(argv[5]));
         return 0;
     }
     if(argc==2&&std::string_view(argv[1])=="--pass-replay"){replay_pass(44881);replay_pass(44909);return 0;}
@@ -1601,6 +1609,7 @@ int main(int argc, char** argv) try {
     if(argc==2&&std::string_view(argv[1])=="--timing-fm-pass"){measure_pass_bank(25544);measure_pass_bank(27607);return 0;}
     check_matrix_pass_bank();
     check_so50_path();
+    check_so131_path();
     check_ao7_diversity();
     check_pass_durations();
     test();reception_area();marginal_power();interval_power();shared_profile();declared_relay_reception();comparative_passes();conditional_schedule();ao7_illumination();physical_scenarios();fm_transfer();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}

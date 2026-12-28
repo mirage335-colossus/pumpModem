@@ -66,7 +66,21 @@ void sampled_relay(const datapump::matrix::Profile& p,const datapump::Crypto& ke
     require(invalid(),"Missing FM trace cadence accepted");
     fm.sample_seconds=.125;
     fm.path=FmPath::limiter;
-    require(invalid(),"FM audio trace leaked into a direct limiter");
+    // Both models consume RF path samples. Only the audio repeater
+    // synthesizes its input from the word schedule. A direct limiter
+    // with no incident IQ must stay silent even with an open path.
+    require(!invalid(),"Valid sampled limiter rejected");
+    const auto silent=render(fm);
+    require(std::ranges::all_of(silent,[](auto z){return z==Sample{};}),
+            "FM audio synthesis leaked into a direct limiter");
+    fm.samples.front().uplink_cn0_db_hz=std::numeric_limits<double>::infinity();
+    require(invalid(),"Nonfinite limiter C/N0 accepted");
+    fm.samples.front().uplink_cn0_db_hz=65.;
+    fm.discriminator_highpass_hz=501.;
+    require(invalid(),"Out-of-range limiter discriminator accepted");
+    fm.discriminator_highpass_hz=300.;
+    fm.path=FmPath::audio;
+    require(invalid(),"Direct limiter response leaked into FM audio");
 }
 
 std::vector<std::complex<double>> relay_sideband(

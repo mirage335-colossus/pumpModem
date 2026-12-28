@@ -1,8 +1,10 @@
 #pragma once
 #include "satellite_link.hpp"
+#include "datapump/matrix/fm.hpp"
 #include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/courtesy.hpp"
 #include "datapump/satellite/so50.hpp"
+#include "datapump/satellite/so131.hpp"
 
 namespace datapump::gui::matrix_ui {
 // Full physical uplink allocation, expressed relative to the selected
@@ -43,6 +45,19 @@ struct So50Conditions {
     double vertical_tecu=0.; // Below-spacecraft electron column. Zero isolates the antenna pattern.
     static So50Conditions rotating(double utc,bool stressed,std::uint64_t seed=27607);
 };
+// SO-131 has no published PA level, relative antenna alignment, loss,
+// spin rate or capture threshold. Keep these independently testable.
+struct So131Conditions {
+    std::uint64_t seed;
+    double turn_seconds;
+    double output_watts=.1;
+    double separation_deg=90.;
+    double loss_db=3.;
+    double initial_turns=0.;
+    double vertical_tecu=5.;
+    double capture_db_hz=matrix::fm::capture_cn0_db_hz;
+    static So131Conditions rotating(double utc,bool stressed,std::uint64_t seed=101101);
+};
 struct FmPathSamples {
     double interval=0;
     std::vector<matrix::FmSample> samples{};
@@ -50,6 +65,9 @@ struct FmPathSamples {
 FmPathSamples so50_path(const satellite::Orbit&,const satellite::Mode&,
     satellite::Site station,satellite::Site peer,SatelliteSettings,
     double start,double duration,double reference_cn0,So50Conditions);
+FmPathSamples so131_path(const satellite::Orbit&,const satellite::Mode&,
+    satellite::Site station,satellite::Site peer,SatelliteSettings,
+    double start,double duration,double reference_cn0,So131Conditions);
 struct SatelliteTransfer {
     std::size_t index;
     SatelliteLink link;
