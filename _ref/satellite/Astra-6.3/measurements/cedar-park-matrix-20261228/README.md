@@ -56,6 +56,12 @@ present before DATA and persisted after it. Their medians differ by
 Two products of a common interference source, unrelated stations and
 receiver artifacts remain possible. No source was identified.
 
+The [paired interference study](interference.md) holds the second JO-97
+input, timing and tuning constant across seven treatments. It includes
+the past-only background estimate, a ground-frequency rejection test,
+the windows where the line crosses the wanted tones and comparisons
+with other satellite and terrestrial recordings.
+
 | Pass | Median before / during / after DATA (Hz) | Middle 50% during DATA (Hz) | Predicted change over sampled DATA |
 |---|---|---|---:|
 | [JO-97](analysis/JO97-stripe.tsv) | 145870365 / 145870365 / 145870365 | 145870359–145870369 | −1,014 Hz |

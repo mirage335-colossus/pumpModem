@@ -43,6 +43,9 @@ compares the individual meter reads with an offline audio render.
 The [SO-131 chirp measurements](measurements/cedar-park-matrix-20261228/SO-131-chirps.md)
 compare drift during each tone with the jumps between tones and test a
 simple relaxation model on the later part of the recording.
+The [Matrix interference study](measurements/cedar-park-matrix-20261228/interference.md)
+connects seven matched JO-97 replays and a time-resolved comparison of
+the interference and wanted tones to other satellite and HF controls.
 
 **TO-108 Matrix FSK, 27 December UTC.** The [two SDR recordings and replay](measurements/to108-matrix-20261227/README.md)
 preserve a failed low-elevation attempt at the IC-7100's maximum UHF setting.

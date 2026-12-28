@@ -1,6 +1,8 @@
 16e0ba8202cf5b09828132acf0693baf3ec16dca36ad49bbc7e6691cb795f984  ./.gitattributes
-95d1fab95123bcfe0f1a8a9ff6bdc22bf23ddb6410c0f976fb10883cdbb41132  ./README.md
+d35db2f46ca8e34590619a3b6bc77e179f39cf066ae456701118ce93c4aaeb13  ./README.md
 b84e7f332408038d3368224b9a41f7db96d39980f69e3904d500b9743f658e3c  ./SO-131-chirps.md
+55ba7dcd04b82c811b757137b841f879c0b4a5ebda7e90ef6d667091559845fd  ./analysis/JO97-filter-replays.txt
+f8725e11110199772c505ac723b678215d421ecb9e5b877b61f5c0a004336a2f  ./analysis/JO97-filter-windows.tsv
 2cc630af3bf916d78c1511a859d2a9dd56ac4ad70b6c22220daea818ed2c5265  ./analysis/JO97-stripe.tsv
 93bc161d959aeb37460ade317bb6ea593c591e4a21dc519fe6d33c8e0e6a2cdd  ./analysis/SO-131-offline-results.txt
 1a823a9db245239a40e1b32418fe9ddefda872021647d20af44721bec422d13b  ./analysis/SO-131-replay-inputs.tsv
@@ -67,6 +69,7 @@ bf12ac859481f1fbf343fead4a60db4908af31b196b4ff4ef177e564c2cf7b01  ./captures/pro
 9fa78a9229a5d301455ad51105e286202d3aad14da5c2a7a69d05f8b5432c448  ./figures/Matrix-downlinks.png
 cae9c7ead90b82526f4f6e374f85c45edddf72c2c5b9ff03eb704ea73e46920d  ./figures/SO-131-downlinks.png
 c9e8baae008625cbcdd4835323d773196d6316cce43e91cb79d3ba84df5a575b  ./figures/carriers-and-power.png
+f3337f2b12e02e831f60c0483334bb553e13abe35637109f75ff2541c5f3f175  ./interference.md
 0af68271e9c5f684ade827fbdde45f025abe6c95be8952d98b9474b571bf73ea  ./orbits/2026-12-28-03_35-OMM.kvn
 a15449beeedeca9df9214d19d41093948d117175d8f606c7efeec7e92d07fb85  ./orbits/2026-12-28-03_35-TLE.tle
 50756f9e5664fe169c6a35b343ef1179d658e23e6bc96a9c71f2fa9dac27da94  ./orbits/AR101101.tsv.pred

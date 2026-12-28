@@ -2210,6 +2210,17 @@ A decode can come from another relay or a terrestrial
 station. A power rise can be interference or a receiver artifact. Neither
 establishes a unique spacecraft identity or permission to transmit.
 
+### Interference in recorded Matrix passes
+
+In the [JO-97 comparison](../_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/interference.md),
+a line stable in ground RF swept across the Doppler-corrected tone grid.
+On the same 400 s recording the ordinary receiver missed DATA. Weighting
+the spectrum using earlier observations or rejecting that measured line
+recovered the full message offline. Both used assisted alignment.
+The study includes tone crossings, missed messages, HF controls and
+SO-131 sweeps that carried wanted information. These experiments do
+not establish a universal notch frequency or a live link margin.
+
 ### RS-44 acquisition replay
 
 The [26 December capture](../_ref/satellite/Astra-6.3/measurements/rs44-matrix-20261226/README.md)
