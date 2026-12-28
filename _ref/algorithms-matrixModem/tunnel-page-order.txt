@@ -83,3 +83,59 @@ prefix burst bounds for 28,22,21,20 encrypted symbols
 79 41 42 42 42
 80 41 47 47 47
 Shortened binary opening, full rank 64800 of 125970
+
+Exact emission-position evaluation: previous emission order
+positions 3 7 10 13 16 23 26 30 35 38 42 45 51 55 59 63 65 71 73 79
+periodic checks 2562; 50-bit minimum (8 init + 22 body) failures 4, minimum spare init -1, body 3
+16-byte form (8 init + 28 body) failures 31/2562, minimum spare init -1, body -3
+2/9 subset failures 0/189, minimum spare init 0, body 0
+single contiguous erasure limits (all burst offsets), n 60..80: n / 50-bit / 16-byte
+60 27 22
+61 27 23
+62 27 24
+63 27 26
+64 31 26
+65 31 27
+66 35 27
+67 35 29
+68 35 30
+69 35 31
+70 35 32
+71 35 33
+72 38 33
+73 38 35
+74 42 35
+75 42 36
+76 42 37
+77 42 39
+78 42 40
+79 42 41
+80 47 41
+
+Exact emission-position evaluation: revised emission order
+positions 2 7 10 13 16 24 27 30 35 38 41 44 51 56 58 62 66 71 74 78
+periodic checks 2562; 50-bit minimum (8 init + 22 body) failures 0, minimum spare init 0, body 4
+16-byte form (8 init + 28 body) failures 19/2562, minimum spare init 0, body -2
+2/9 subset failures 0/189, minimum spare init 0, body 0
+single contiguous erasure limits (all burst offsets), n 60..80: n / 50-bit / 16-byte
+60 27 22
+61 27 23
+62 27 24
+63 31 24
+64 31 26
+65 31 27
+66 31 29
+67 34 29
+68 34 30
+69 34 31
+70 34 32
+71 34 33
+72 37 33
+73 37 35
+74 37 36
+75 42 36
+76 42 37
+77 42 38
+78 42 40
+79 47 40
+80 47 41

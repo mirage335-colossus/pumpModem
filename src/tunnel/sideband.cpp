@@ -119,7 +119,7 @@ std::vector<SidebandHit> acquire_sideband(std::span<const float> pcm,unsigned di
             if(e>best&&std::ranges::none_of(peaks,[&](Carrier c){return std::abs(i-c.bin)*step<1.5;}))
                 {best=e;chosen=i;}
         }
-        if(best<18*power.back())break;
+        if(best<carrier_threshold*power.back())break;
         keep(chosen);
     }
     keep(nominal);
@@ -148,6 +148,15 @@ std::vector<SidebandHit> acquire_sideband(std::span<const float> pcm,unsigned di
         for(const auto& peak:peaks) {
             if(stop.stop_requested())return {};
             score_at(peak.bin);
+            // The full-frame line and the shorter leading pilot can peak
+            // in different bins during a Doppler slope. Pool their timing
+            // peaks within the existing bounded sideband candidate bank.
+            if(coded_page(divider,search.page)&&search.intensive&&
+               std::norm(spectrum[bin(peak.bin)])>=carrier_threshold*power.back()) {
+                const int delta=std::max(1,int(std::round(pilot_shoulder_hz/step)));
+                for(int k:{peak.bin-delta,peak.bin+delta})
+                    if(k>=lo&&k<=hi)score_at(k);
+            }
         }
         if(!search.intensive||std::ranges::any_of(hits,[](auto h){return h.score>.065;})||
            std::ranges::any_of(incomplete,[](auto h){return h.score>.065;}))continue;

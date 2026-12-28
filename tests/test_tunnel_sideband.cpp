@@ -12,6 +12,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <fstream>
 #include <iostream>
 #include <numbers>
 #include <random>
@@ -151,19 +152,28 @@ void monitor() {
     std::mt19937_64 random(182082);
     std::normal_distribution<float> noise(0,.01f);
     std::array<float,12000> block{};
-    const auto begin=Clock::now();
-    for(unsigned i=0;i<48;++i) {
-        for(auto& sample:block)sample=noise(random);
-        Receiver::consume_group(group,block);
+    // A strong line exactly where Auto expects the carrier exercises
+    // the line-corroborated gates, unlike an out-of-band steady tone.
+    for(bool line:{false,true}) {
+        const auto begin=Clock::now();
+        std::size_t tick=0;
+        for(unsigned i=0;i<48;++i) {
+            for(auto& sample:block) {
+                sample=noise(random);
+                if(line)sample+=.01f*std::sin(2*std::numbers::pi*ssb_carrier_hz*tick++/sample_rate);
+            }
+            Receiver::consume_group(group,block);
+        }
+        std::size_t candidates=0;
+        for(auto& rx:receivers) {
+            rx.finish_capture();candidates+=rx.stripes_received();
+            check(rx.take_messages().empty(),"Unmodulated input delivered a message");
+        }
+        const auto wall=std::chrono::duration<double>(Clock::now()-begin).count();
+        std::cout<<"Auto 4-profile RX: 12 s "<<(line?"carrier + noise":"noise")
+                 <<", wall "<<wall<<" s, stripes="<<candidates<<'\n';
+        check(!candidates,"Unmodulated input generated candidate stripes");
     }
-    std::size_t candidates=0;
-    for(auto& rx:receivers) {
-        rx.finish_capture();candidates+=rx.stripes_received();
-        check(rx.take_messages().empty(),"Noise delivered a message");
-    }
-    const auto wall=std::chrono::duration<double>(Clock::now()-begin).count();
-    std::cout<<"Auto 4-profile RX: 12 s noise, wall "<<wall<<" s, stripes="<<candidates<<'\n';
-    check(!candidates,"Unmodulated noise generated candidate stripes");
     std::vector<float> active;
     for(unsigned i=0;i<6;++i) {
         unsigned d=i%2?50:100;
@@ -298,23 +308,34 @@ void late_repair_delivery() {
 }
 // A finite pass with the same encrypted page, visibility and downlink
 // conditions for both Auto choices. Never supply arrival or content hints.
-void obstructed_pass(double cn0,unsigned capacity=short_page_bits) {
-    const std::string_view text=capacity==nano_page_bits?"ab3pi":capacity==micro_page_bits?"ab3pj":"ab3pj 1 go";
+void obstructed_pass(double cn0,unsigned capacity=short_page_bits,const char* fixture=nullptr,
+                     unsigned period=6,unsigned noise_trial=0) {
+    const std::string_view text=capacity==nano_page_bits?"ab3pi":capacity==18?"ab3pi 1":
+        capacity==micro_page_bits?"ab3pj":capacity==tiny_page_bits?"ab3pj 1":"ab3pj 1 go";
     const std::vector<std::uint8_t> source(text.begin(),text.end());
     const auto bits=text_layout(source).dictionary_bits;
     check(bits==capacity,"unexpected obstructed pass dictionary size");
-    const auto record=seal_page(Keys{},"0",source,1766700000);
+    Record record{};
+    if(fixture) {
+        // Use the same public test record as test_tunnel_sensitivity. It
+        // drives only the transmitter. Acquisition receives no side data.
+        std::ifstream input(fixture,std::ios::binary);
+        input.read(reinterpret_cast<char*>(record.data()),record.size());
+        check(input&&input.peek()==std::char_traits<char>::eof(),"wrong RF fixture size");
+        const auto message=open_page(Keys{},"0",record);
+        check(message&&message->bytes==source,"wrong RF fixture page");
+    } else record=seal_page(Keys{},"0",source,1766700000);
     bool complete=true;
     for(unsigned d:{50u,100u}) {
         Sender sender(record,d,d==50?2:1,0,true);
         Receiver receiver(Keys{},"0",d,Search{.page=true,.ssb=true});
         unsigned heard=0,delivered=0;
-        // A 60-exchange pass loses six at each horizon and every sixth
+        // A 60-exchange pass loses six at each horizon and every fourth or sixth
         // remaining reply. Frequency and phase vary between regenerations.
         for(unsigned i=6;i<54;++i) {
-            if(i%6==2)continue;
+            if(i%period==2)continue;
             auto config=sideband(2000,400+5*i,cn0);
-            config.seed+=i*101;config.scenario_time_seconds=i*6.68;
+            config.seed+=i*101+10007ULL*noise_trial;config.scenario_time_seconds=i*6.68;
             config.rf_drift_hz_s=i%2?1.:-1.;
             const auto capture=regenerate(sender.payload_at(i),config,.37*(i%13),true);
             receiver.consume(capture);receiver.finish_capture();
@@ -325,8 +346,8 @@ void obstructed_pass(double cn0,unsigned capacity=short_page_bits) {
                 ++delivered;
             }
         }
-        check(heard==40&&delivered<=1,"interrupted pass accounting or duplicate delivery");
-        std::cout<<"USB-D "<<cn0<<" dB-Hz "<<d<<"x: "<<bits<<" bits, 60 exchanges, 40 visible, "
+        check(heard==48-48/period&&delivered<=1,"interrupted pass accounting or duplicate delivery");
+        std::cout<<"USB-D "<<cn0<<" dB-Hz "<<d<<"x: "<<bits<<" bits, 60 exchanges, "<<heard<<" visible, "
                  <<receiver.stripes_received()<<" detections, "<<delivered<<" delivered"<<std::endl;
         complete&=delivered==1;
     }
@@ -379,7 +400,10 @@ void page_delivery(double cn0=52,bool shortest=false,bool compact=false) {
 }
 
 int main(int argc,char** argv) try {
-    if(argc==1){smoke();drift();monitor();page_delivery(33,true);late_repair_delivery();page_delivery(33,true,true);}
+    if(argc==1) {
+        smoke();drift();monitor();page_delivery(33,true);late_repair_delivery();page_delivery(33,true,true);
+        obstructed_pass(30,nano_page_bits,nullptr,4);
+    }
     else if(argc==2&&std::string_view(argv[1])=="--compare")for(double cn0:{48.,40.,36.,33.,30.,27.})compare(cn0);
     else if(argc==2&&std::string_view(argv[1])=="--page")page_delivery();
     else if(argc==2&&std::string_view(argv[1])=="--stress")stress();
@@ -387,12 +411,21 @@ int main(int argc,char** argv) try {
     else if(argc==2&&std::string_view(argv[1])=="--edge-pass")obstructed_pass(24);
     else if(argc==2&&std::string_view(argv[1])=="--micro-pass")obstructed_pass(24,micro_page_bits);
     else if(argc==2&&std::string_view(argv[1])=="--nano-pass")obstructed_pass(24,nano_page_bits);
+    else if(argc==2&&std::string_view(argv[1])=="--periodic-pass")obstructed_pass(30,nano_page_bits,nullptr,4);
+    else if((argc==5||argc==6)&&std::string_view(argv[1])=="--rf-pass") {
+        const auto cn0=std::stod(argv[2]);
+        check(cn0>=10&&cn0<=60,"RF C/N0 outside test range");
+        const auto trial=argc==6?std::stoul(argv[5]):0UL;
+        check(trial<=1000000,"RF trial outside test range");
+        std::cout<<"RF noise trial "<<trial<<'\n';
+        obstructed_pass(cn0,std::stoul(argv[3]),argv[4],6,static_cast<unsigned>(trial));
+    }
     else if(argc==2&&std::string_view(argv[1])=="--weak")page_delivery(33);
     else if(argc==2&&std::string_view(argv[1])=="--monitor")monitor();
     else if(argc==2&&std::string_view(argv[1])=="--short")page_delivery(33,true);
     else if(argc==2&&std::string_view(argv[1])=="--50-bit")page_delivery(33,true,true);
     else if(argc==2&&std::string_view(argv[1])=="--drift")drift();
-    else throw std::invalid_argument("usage: test_tunnel_sideband [--compare|--page|--pass|--edge-pass|--micro-pass|--nano-pass|--weak|--stress|--monitor|--short|--50-bit|--drift]");
+    else throw std::invalid_argument("usage: test_tunnel_sideband [--compare|--page|--pass|--edge-pass|--micro-pass|--nano-pass|--periodic-pass|--rf-pass CN0 BITS FIXTURE [TRIAL]|--weak|--stress|--monitor|--short|--50-bit|--drift]");
     std::cout<<"Tunnel USB-D sideband checks passed\n";
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';return 1;

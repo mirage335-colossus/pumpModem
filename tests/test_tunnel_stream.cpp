@@ -368,6 +368,28 @@ void shortest_page_join_late() {
           "shortest page evidence or assembly limit changed");
 }
 
+void periodic_page_horizons() {
+    for(std::string_view text:{"ab3pi","ab3pi 1","ab3pj","ab3pj 1","ab3pj 1 go"}) {
+        const Bytes source(text.begin(),text.end());
+        const auto stripes=fixture(seal_page(Keys{},"0",source,1766700000),100,0,true);
+        for(unsigned phase=0;phase<4;++phase) {
+            Receiver rx(Keys{},"0",100,Search{.page=true}),wrong(Keys{},"1",100,Search{.page=true});
+            unsigned delivered=0;
+            for(unsigned i=6;i<54;++i) {
+                if(i%4==phase)continue;
+                const auto& stripe=stripes[transmission_stripe(100,i,true).ordinal];
+                check(!wrong.push_stripe(stripe),"interrupted page accepted on the wrong channel");
+                if(const auto message=rx.push_stripe(stripe)) {
+                    ++delivered;
+                    check(message->bytes==source&&message->utc==1766700000&&!message->save_allowed(),
+                          "interrupted page contents or reporting rights changed");
+                }
+            }
+            check(rx.stripes_received()==36&&delivered==1,"60-exchange page lost to one-in-four interruption");
+        }
+    }
+}
+
 void borderline_initialization(bool damaged_body) {
     const Bytes text{'a','b','3','p','i'};
     auto stripes=fixture(seal_page(Keys{},"0",text,1766700000),100,0,true);
@@ -557,6 +579,7 @@ int main() {
         page_soft_erasures();
         compact_soft_budget();
         shortest_page_join_late();
+        periodic_page_horizons();
         borderline_initialization(false);
         borderline_initialization(true);
         preserve_correctable_opening();

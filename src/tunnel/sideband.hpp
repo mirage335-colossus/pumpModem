@@ -5,6 +5,7 @@ namespace datapump::tunnel::detail {
 // Complex upper FM sideband, translated to its modulation frequencies.
 // A 6 kHz complex stream has five samples per native Bell 202 interval.
 inline constexpr unsigned decimation=8;
+inline constexpr double carrier_threshold=18.,pilot_shoulder_hz=1.5;
 using IQ=std::complex<float>;
 struct SidebandHit {
     std::size_t first;

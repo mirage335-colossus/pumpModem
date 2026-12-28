@@ -49,7 +49,7 @@ const Templates& templates(bool mark) {
     static const Templates low(false),high(true);
     return mark?high:low;
 }
-struct Candidate {std::size_t start;bool mark;float score;};
+struct Candidate {std::size_t start;bool mark;float score;bool carrier_peak=false;};
 struct Projection {
     std::vector<Powers> rows;
     std::vector<double> row_energy;
@@ -265,6 +265,8 @@ struct Ordinal {
     double frequency=0;
     Complex body_phase{1,0};
     float amplitude=0;
+    std::array<Complex,payload_header_characters(100,true)> header{};
+    unsigned known=0;
 };
 Ordinal identity(const Projection& p,unsigned divider,bool page,bool mark,double radius,
                  std::span<const float> pilot,std::stop_token stop) {
@@ -274,10 +276,10 @@ Ordinal identity(const Projection& p,unsigned divider,bool page,bool mark,double
     const auto& bank=templates(mark);
     Ordinal result;
     if(p.energy<1e-16)return result;
-    // At 100x a single lost identity can lose an entire symbol. Carry the
-    // training phase into the identity bank, including fractional rotations
-    // at each audio frequency. Subtract the pilot-only likelihood so a loud
-    // pilot alone cannot make a guessed identity look reliable.
+    // Carry training phase into the identity bank. For a coded page,
+    // compare whole headers across frequency first, then subtract the
+    // strongest pilot-only score from both winners. Subtracting a different
+    // pilot at every bin can reward a false identity at a pilot null.
     std::array<Complex,sync_length(100,true)> training{};
     const auto trained=pilot.size()/samples_per_character;
     if(trained) {
@@ -293,6 +295,10 @@ Ordinal identity(const Projection& p,unsigned divider,bool page,bool mark,double
             training[i]=matched*phase;
         }
     }
+    const bool coded=coded_page(divider,page);
+    float peak_reference=0;
+    const auto normalization=(identity_length(divider,page)+(trained?2*(trained-3):0))*
+                             samples_per_character*p.energy;
     // Half-Hz sampling is sufficient for the protected identity bank.
     const int steps=static_cast<int>(std::ceil(radius*2));
     for(int step=-steps;step<=steps;++step) {
@@ -300,6 +306,7 @@ Ordinal identity(const Projection& p,unsigned divider,bool page,bool mark,double
         Complex reference{};
         for(unsigned i=0;i<trained;++i)
             reference+=training[i]*std::polar(1.f,float(tau*f*(trained-i)*samples_per_character/sample_rate));
+        if(coded)peak_reference=std::max(peak_reference,std::norm(reference));
         std::array<Complex,identity_length(100)> shifted{};
         for(unsigned j=0;j<shifted.size();++j)
             shifted[j]=std::polar(1.f,static_cast<float>(-tau*f*j*samples_per_character/sample_rate));
@@ -309,8 +316,7 @@ Ordinal identity(const Projection& p,unsigned divider,bool page,bool mark,double
             Complex sum{};
             for(unsigned j=0;j<identity_length(divider,page);++j)
                 sum+=p.rows[j][code.letters[j]]*code.phase[j]*shifted[j];
-            const auto score=static_cast<float>(2.*(std::norm(sum+reference)-std::norm(reference))/
-                ((identity_length(divider,page)+(trained?2*(trained-3):0))*samples_per_character*p.energy));
+            const auto score=static_cast<float>(2.*(std::norm(sum+reference)-(coded?0.f:std::norm(reference)))/normalization);
             if(score>result.score) {
                 // Adjacent frequency hypotheses for the same identity
                 // are refinements, never independent competing codewords.
@@ -326,11 +332,15 @@ Ordinal identity(const Projection& p,unsigned divider,bool page,bool mark,double
             } else if((ordinal!=result.ordinal||slot!=result.slot)&&score>result.second)result.second=score;
         }
     }
-    if(coded_page(divider,page)&&result.score>0) {
-        // The identity gate above discounts pilot-only energy. That is
-        // useful for admission, but can bias the carrier fit away from its
-        // actual peak. Refit only the winning identity with the entire
-        // known header, retaining the independent admission score.
+    if(coded) {
+        const auto floor=static_cast<float>(2.*peak_reference/normalization);
+        result.score=std::max(0.f,result.score-floor);
+        result.second=std::max(0.f,result.second-floor);
+    }
+    if(coded&&result.score>0) {
+        // Refine the winning header to eighth-Hz spacing. Preserve the
+        // per-character projections in reverse time order relative to
+        // the end of training for joint header/body motion scoring.
         const auto& code=codes[result.ordinal];
         const auto count=identity_length(divider,true);
         constexpr double dt=double(samples_per_character)/sample_rate;
@@ -355,6 +365,16 @@ Ordinal identity(const Projection& p,unsigned divider,bool page,bool mark,double
                 peak=std::norm(sum);
                 result.frequency=f;
                 result.body_phase=sum*(end/std::sqrt(peak));
+                auto offset=std::conj(sum)/std::sqrt(peak);
+                result.known=0;
+                for(unsigned j=count;j-- >0;) {
+                    offset*=step;
+                    result.header[result.known++]=p.rows[j][code.letters[j]]*code.phase[j]*offset;
+                }
+                for(unsigned j=trained;j-- >3;) {
+                    offset*=step;
+                    result.header[result.known++]=training[j]*offset;
+                }
             }
         }
     }
@@ -413,6 +433,9 @@ Data page_data(const Projection& p,unsigned divider,bool mark,const Ordinal& cod
     const int curves=search.ssb&&search.intensive?6:0;
     const auto scale=static_cast<float>(std::sqrt(lanes*.5/p.energy));
     std::vector<Lane> scores(lanes);
+    float best_metric=-std::numeric_limits<float>::infinity();
+    std::array<float,2> rival{};
+    rival.fill(best_metric);
     for(int path=0;path<=curves;++path) {
         const double slew=double((path+1)/2)*(path%2?-1.:1.);
         for(int bin=-steps;bin<=steps;++bin) {
@@ -459,20 +482,37 @@ Data page_data(const Projection& p,unsigned divider,bool mark,const Ordinal& cod
             }
             if(metric<=0)continue;
             const float score=float(2.*metric*metric/(samples_per_character*count*p.energy));
-            if(score<=best.score)continue;
+            // A body alias must also explain the observed header.
+            // Keep the independent body score for admission below.
+            for(unsigned j=0;j<code.known;++j) {
+                const auto t=anchor-dt*(j+1);
+                metric+=(code.header[j]*std::polar(1.f,float(-tau*((f-code.frequency)*t+.5*slew*t*t)))).real();
+            }
+            for(std::size_t i=0;i<lanes/2;++i) {
+                const auto& pair=pairs[i];
+                // A frequency or slope alternate competes for confidence
+                // only where it changes this particular 16-bit symbol.
+                const bool same=!best.bytes.empty()&&best.bytes[2*i]==pair.a&&best.bytes[2*i+1]==pair.b;
+                if(metric>best_metric) {
+                    if(!same)rival[i]=best_metric;
+                    rival[i]=std::max(rival[i],metric-(pair.score-pair.next));
+                } else rival[i]=std::max(rival[i],same?metric-(pair.score-pair.next):metric);
+            }
+            if(metric<=best_metric)continue;
+            best_metric=metric;
             best.score=score;best.frequency=f;best.confidence=0;
             best.bytes.resize(lanes);best.quality.resize(lanes);
             for(std::size_t i=0;i<lanes/2;++i) {
                 const auto& pair=pairs[i];
                 best.bytes[2*i]=static_cast<std::uint8_t>(pair.a);
                 best.bytes[2*i+1]=static_cast<std::uint8_t>(pair.b);
-                // Relative evidence for the whole outer symbol. Keep the
-                // comparison soft across packets until integrity succeeds.
-                const float q=-std::expm1(-std::max(0.f,(pair.score-pair.next)*scale));
-                best.quality[2*i]=best.quality[2*i+1]=q;
-                best.confidence+=q*2/lanes;
             }
         }
+    }
+    for(std::size_t i=0;i<best.bytes.size()/2;++i) {
+        const float q=-std::expm1(-std::max(0.f,(best_metric-rival[i])*scale));
+        best.quality[2*i]=best.quality[2*i+1]=q;
+        best.confidence+=q*2/lanes;
     }
     return best;
 }
@@ -647,14 +687,16 @@ std::optional<Stripe> decode(std::span<const float> pcm,unsigned divider,Candida
         return identity(head,divider,search.page,c.mark,search.frequency_radius_hz,pilot,stop);
     };
     auto code=header_at(c.start);
-    // A weak 50x pilot can miss by one decimated sample. Refine timing
-    // on the identity only and run the expensive body solve just once.
-    if(coded&&search.ssb&&divider==50&&search.intensive&&c.score<.04f) {
+    // Test two nearby weak-pilot alignments using only the header. Keep
+    // the expensive body search to one per candidate, even at 100x.
+    if(coded&&search.intensive&&c.score<.04f&&(search.ssb||
+       code.score>=.25f*search.minimum_ordinal*ordinal_characters/identity_length(divider,true))) {
         const auto center=c.start;
         const auto extent=payload_bytes(divider,true)*samples_per_character;
+        const auto shift=search.ssb?detail::decimation:6u;
         for(int direction:{-1,1}) {
-            if(direction<0&&center<detail::decimation)continue;
-            const auto start=direction<0?center-detail::decimation:center+detail::decimation;
+            if(direction<0&&center<shift)continue;
+            const auto start=direction<0?center-shift:center+shift;
             if(start>pcm.size()-extent||stop.stop_requested())continue;
             const auto alt=header_at(start);
             if(alt.score>code.score){code=alt;c.start=start;}
@@ -667,7 +709,7 @@ std::optional<Stripe> decode(std::span<const float> pcm,unsigned divider,Candida
     // A strong short prefix needs independent identity support. Both
     // 50x sweeps now have their own pilot and identity family, disjoint
     // from the 100x and bulk routes. Use the same test on both sweeps.
-    if(search.ssb&&code.score<.4f*c.score)return {};
+    if(search.ssb&&code.score<(c.carrier_peak?.26f:.4f)*c.score)return {};
     const auto bytes=stripe_bytes(divider,search.page),letters=data_characters(divider,search.page);
     const auto body=project(pcm,c.start+payload_header_characters(divider,search.page)*samples_per_character,
                             letters*data_repetitions(divider,search.page),c.mark,divider>=5,search.ssb&&!coded);
@@ -680,7 +722,7 @@ std::optional<Stripe> decode(std::span<const float> pcm,unsigned divider,Candida
     // Require a clear margin over competing whole-symbol hypotheses
     // before admitting such a stripe. Strong headers retain soft data.
     if(coded&&search.ssb&&(code.score<.025f*ordinal_characters/identity_length(divider,true)||
-       code.score<1.45f*code.second)&&result.confidence<.80f)return {};
+       code.score<1.45f*code.second)&&result.confidence<(c.carrier_peak?.6f:.80f))return {};
     if(coded&&!search.ssb) {
         // A weak pilot or identity requires corroborating coded body evidence.
         const auto combined=(c.score*sync_length(divider,true)+code.score*identity_length(divider,true)+
@@ -689,6 +731,20 @@ std::optional<Stripe> decode(std::span<const float> pcm,unsigned divider,Candida
     }
     Stripe stripe{code.ordinal,code.slot,result.bytes,c.start,c.start+payload_bytes(divider,search.page)*samples_per_character,
                   result.confidence,c.score,code.score,result.frequency,deep,search.frequency_radius_hz,result.quality};
+    if(coded) {
+        // Even a well-resolved body is unreliable at the wrong address.
+        // This is a relative gap in independent sample units, not odds.
+        const float units=search.ssb?float(samples_per_character/detail::decimation)/2:samples_per_character/2.f;
+        const float gap=(code.score-code.second)*identity_length(divider,true)*units;
+        // A spurious alignment can win its own small identity bank.
+        // Downweight it when the pilot and identity together have
+        // little energy. Saturate at 16 matched units per component
+        // (geometric mean), so strong stripes retain the codeword gap.
+        const float pilot_power=c.score*sync_length(divider,true)*units;
+        const float ordinal_power=code.score*identity_length(divider,true)*units;
+        const float support=-std::expm1(-.45f*gap)*std::min(1.f,pilot_power*ordinal_power/256.f);
+        for(auto& q:stripe.byte_confidence)q*=support;
+    }
     const auto count=identity_extent(divider,search.page)/bytes;
     if(divider==5&&stripe.ordinal>=count) {
         stripe.ordinal-=static_cast<unsigned>(count);
@@ -732,9 +788,18 @@ std::optional<Stripe> usb_detect(std::span<const float> pcm,unsigned divider,con
         // Bulk tests up to 2,400 identities across four record slots,
         // against at most 80 for a page. Require stronger independent
         // evidence before crediting a weak match to the larger bank.
-        const float identity_floor=coded_page(divider,search.page)?.011f:search.page?.025f:.040f;
+        // A nearby carrier peak corroborates weak modulation. Keep the
+        // original gates when the USB filter excluded the carrier.
+        bool line=false;
+        if(coded_page(divider,search.page)) {
+            const int center=int(std::lround((h.carrier-1800)*full/sample_rate));
+            const int count=int(std::ceil(detail::pilot_shoulder_hz*full/sample_rate));
+            for(int j=center-count;j<=center+count;++j)
+                line|=std::norm(history.spectrum[j&(n-1)])>=detail::carrier_threshold*history.power.back();
+        }
+        const float identity_floor=coded_page(divider,search.page)?(line?.008f:.011f):search.page?.025f:.040f;
         refined.minimum_ordinal=std::max(search.minimum_ordinal,identity_floor);
-        auto stripe=decode(real,divider,{h.first*detail::decimation,h.mark,h.score},refined,stop);
+        auto stripe=decode(real,divider,{h.first*detail::decimation,h.mark,h.score,line},refined,stop);
         if(!stripe)continue;
         stripe->frequency_offset_hz+=h.carrier-ssb_carrier_hz;
         if(!best||stripe->sync_score*stripe->ordinal_score>best->sync_score*best->ordinal_score)

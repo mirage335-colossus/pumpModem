@@ -256,6 +256,7 @@ void budgets_and_unavailable_grid() {
 void accumulated_erasure_projections() {
     // Every supported prefix, including the shortest 100x transmission
     // and the partial second 50x sweep. Test unequal local horizons too.
+    unsigned slow_masks=0;
     for(unsigned d:{50u,100u})for(unsigned n=d==50?40:60;n<=80;++n) {
         for(unsigned rise=0;rise<=n/10;++rise)for(unsigned set=0;set<=n/10;++set) {
             std::vector<std::uint8_t> intervals(n,1);
@@ -322,6 +323,21 @@ void accumulated_erasure_projections() {
                       "a one-in-six fade left no repair margin for the initialization");
             }
         }
+        if(d==100) {
+            // All 2,562 masks in the ordering study, not only the
+            // one-in-six and two-in-nine design cases. In particular,
+            // 60 exchanges with phase 2 of 4 used to leave only 7 rows.
+            for(unsigned lost:{1u,2u})for(unsigned period=4*lost;period<=12;++period)
+                for(unsigned phase=0;phase<period;++phase) {
+                    for(unsigned i=0;i<n;++i)
+                        visible[i]=i>=n/10&&i<n-n/10&&(i+phase)%period>=lost;
+                    const auto result=project_record_erasures(d,visible,true);
+                    check(result.compact_page_feasible&&result.tiny_page_feasible&&
+                          result.micro_page_feasible&&result.nano_page_feasible,
+                          "100x edge and periodic loss left a hole in a 10–50 bit page");
+                    ++slow_masks;
+                }
+        }
         if(d==100)for(unsigned phase=0;phase<9;++phase) {
             for(unsigned i=0;i<n;++i)
                 visible[i]=i>=n/10&&i<n-n/10&&(i+phase)%9>=2;
@@ -329,6 +345,7 @@ void accumulated_erasure_projections() {
                   "periodic loss aligned with indispensable data at both blocked horizons");
         }
     }
+    check(slow_masks==2562,"incomplete 100x periodic outage coverage");
     std::vector<std::uint8_t> rise_loss(48,1);
     std::fill_n(rise_loss.begin(),8,0);
     check(project_record_erasures(50,rise_loss,true).observed_record_bytes==page_record_bytes,

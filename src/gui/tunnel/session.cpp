@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -158,9 +159,14 @@ std::vector<satellite::Pass> pass_geometry(const Settings& s,const tunnel::Missi
     return satellite::predict_passes(*orbit,s.site,ready,horizon,adjustment,minimum);
 }
 
+static bool prefer_page(const Settings& s,unsigned divider) {
+    return (!divider||divider>=5)&&(s.sweep_policy==SweepPolicy::automatic||
+           (s.sweep_policy==SweepPolicy::pass_budget&&s.pass_percent));
+}
+
 std::size_t planning_bytes(const Settings& s,std::span<const std::uint8_t> text,bool file) {
     const bool page=s.sweep_policy==SweepPolicy::page||
-        (s.sweep_policy==SweepPolicy::automatic&&(!s.divider||s.divider>=5));
+        prefer_page(s,s.divider);
     if(file)return text.size();
     const auto layout=tunnel::text_layout(text);
     // Round a partial byte up to its actual protection class. Keep the
@@ -178,8 +184,7 @@ std::size_t planning_bytes(const Settings& s,std::span<const std::uint8_t> text,
 Train train_for(const Settings& s,unsigned divider,std::size_t bytes,bool file) {
     using namespace tunnel;
     const bool compact=!file&&!s.keys.signing&&bytes<=page_source_bytes;
-    const bool page=s.sweep_policy==SweepPolicy::page||
-        (s.sweep_policy==SweepPolicy::automatic&&divider>=5&&compact);
+    const bool page=s.sweep_policy==SweepPolicy::page||(prefer_page(s,divider)&&compact);
     if(page&&!compact)throw Error("Page requires unsigned text up to 16 bytes or a compact 50-bit message. Choose Auto or a bulk sweep policy.");
     const auto cell=source_cell_size(divider);
     const auto records=page?1:(std::max<std::size_t>(1,bytes)+(s.keys.signing?200:0)+cell-1)/cell;
@@ -190,9 +195,11 @@ Train train_for(const Settings& s,unsigned divider,std::size_t bytes,bool file) 
         if(page)sweeps=divider==100?1:divider<=5?3:2;
         else sweeps=divider==1||divider>=25?1:2;
         break;
+    case SweepPolicy::pass_budget:
+        if(page)sweeps=divider==100?1:2;
+        break;
     case SweepPolicy::twice:sweeps=2;break;
     case SweepPolicy::three_times:sweeps=3;break;
-    case SweepPolicy::pass_budget:break;
     }
     const auto stripes=records*stripes_per_record(divider,page);
     const auto minimum=page&&divider==100?minimum_slow_page_exchanges:page&&divider==50?stripes:0;
@@ -201,10 +208,13 @@ Train train_for(const Settings& s,unsigned divider,std::size_t bytes,bool file) 
 
 Window complete_window(std::span<const satellite::Pass> passes,double now,unsigned percent,const Train& t) {
     for(const auto& pass:passes) {
+        const double duration=pass.end_utc-pass.start_utc;
+        if(!std::isfinite(duration)||duration<=0||percent>100)continue;
+        const double allowance=percent?duration*percent*.01:duration;
         if(t.minimum_stripes) {
-            // Spend spare exchanges on remaining 100× symbols or a
-            // partial second 50× sweep. No receiver feedback is involved.
+            // Fit whole exchanges, including a partial incremental sweep.
             for(auto count=t.stripes*t.sweeps;count>=t.minimum_stripes;--count) {
+                if(t.exchange*count>allowance+1e-6)continue;
                 auto plan=window(pass,now,0,t.exchange*count);
                 if(plan.repetitions) {
                     plan.repetitions=(count+t.stripes-1)/t.stripes;
@@ -217,6 +227,7 @@ Window complete_window(std::span<const satellite::Pass> passes,double now,unsign
         // Keep every page in the first usable pass. Spend spare time on
         // whole additional sweeps, never sacrifice a complete first sweep.
         for(unsigned n=std::max(1u,t.sweeps);n>0;--n) {
+            if(t.page&&t.seconds(n)>allowance+1e-6)continue;
             auto plan=window(pass,now,percent,t.seconds(n));
             if(plan.repetitions) {
                 if(t.sweeps)plan.repetitions=n;
@@ -409,8 +420,18 @@ Bytes Outgoing::payload() const {
     const auto base=4*(next/(4*per));
     const auto active=std::min<std::size_t>(4,records.size()-base);
     const auto index=next-base*per;
-    const unsigned slot=static_cast<unsigned>(index%active);
-    return tunnel::Sender(records[base+slot],divider,repetitions,slot,page).payload_at(index/active);
+    const auto cycle=index/active;
+    // Deterministically dephase record slots at each stripe/repetition cycle.
+    // A fixed round-robin order can make a periodic outage erase one slot
+    // forever; a mixed cycle hash spreads such erasures without adding a
+    // periodic slot pattern. Keep each record's cycle/ordinal unchanged, and
+    // also handle the final group with fewer than four records.
+    auto rotation=static_cast<std::uint64_t>(cycle)+0x9e3779b97f4a7c15ULL;
+    rotation=(rotation^(rotation>>30))*0xbf58476d1ce4e5b9ULL;
+    rotation=(rotation^(rotation>>27))*0x94d049bb133111ebULL;
+    rotation^=rotation>>31;
+    const unsigned slot=static_cast<unsigned>((index%active+rotation%active)%active);
+    return tunnel::Sender(records[base+slot],divider,repetitions,slot,page).payload_at(cycle);
 }
 tunnel::Receiver& Memory::listen_to(const Settings& s,const tunnel::Relay& relay,unsigned d,bool page) {
     auto& rx=listeners[std::string(relay.id)+"/"+std::to_string(d)+(page?"/page":"/bulk")];

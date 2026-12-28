@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -295,6 +296,76 @@ void interrupted_send() {
     }
     check(completed==1,"Interrupted multi-record transfer incomplete or duplicated");
 }
+void dephased_record_schedule() {
+    using tunnel_ui::Outgoing;
+    Outgoing tx;
+    tx.divider=5;
+    tx.repetitions=10;
+    tx.records.resize(5);
+    for(std::size_t r=0;r<tx.records.size();++r)
+        for(std::size_t b=0;b<tx.records[r].size();++b)
+            tx.records[r][b]=static_cast<std::uint8_t>(r*29+b*7);
+
+    const auto per=tunnel::stripes_per_record(tx.divider,false)*tx.repetitions;
+    std::array<unsigned,5> survived{};
+    std::array<unsigned,5> erased{};
+    std::array<unsigned,5> fixed_order_survived{};
+    std::array<std::array<unsigned,4>,4> erased_phase{};
+    std::array<bool,4> seen{};
+    for(std::size_t i=0;tx.pending();++i) {
+        const auto payload=tx.payload();
+        const auto base=4*(i/(4*per));
+        const auto active=std::min<std::size_t>(4,tx.records.size()-base);
+        const auto local=i-base*per;
+        const auto cycle=local/active;
+        if(local%active==0)seen.fill(false);
+        // Identify each emitted packet independently of the slot scheduler.
+        unsigned slot=0;
+        for(;slot<active;++slot) {
+            const auto expected=tunnel::Sender(tx.records[base+slot],tx.divider,
+                                                tx.repetitions,slot,false).payload_at(cycle);
+            if(payload==expected)break;
+        }
+        check(slot<active&&!seen[slot],"Dephasing repeated a slot or changed its stripe");
+        seen[slot]=true;
+        // Model a synchronous outage that erases every fourth exchange. The
+        // former fixed order always erased slot 3 in each full group.
+        if(i%4==3) {
+            ++erased[base+slot];
+            if(base==0)++erased_phase[slot][cycle%4];
+        }
+        else {
+            ++survived[base+slot];
+            ++fixed_order_survived[base+(local%active)];
+        }
+        ++tx.next;
+    }
+    for(unsigned slot=0;slot<4;++slot)
+        check(survived[slot]>0&&erased[slot]>0,
+              "Periodic outage still targets one multi-record slot permanently");
+    check(fixed_order_survived[3]==0,
+          "Every-fourth erasure no longer demonstrates the fixed-order failure");
+    for(const auto& phases:erased_phase)
+        check(std::ranges::all_of(phases,[](unsigned n){return n>0;}),
+              "Periodic outage still creates a fixed ordinal phase hole");
+    check(survived[4]>0,"Partial final record group lost every exchange");
+
+    // A single record (including a page) keeps the exact prior payload order.
+    for(const bool page:{false,true}) {
+        Outgoing one;
+        one.records.emplace_back();
+        one.divider=5;
+        one.repetitions=2;
+        one.page=page;
+        one.page_exchanges=tunnel::stripes_per_record(one.divider,page)*one.repetitions;
+        for(std::size_t i=0;i<one.total();++i) {
+            one.next=i;
+            check(one.payload()==tunnel::Sender(one.records.front(),one.divider,
+                  one.repetitions,0,page).payload_at(i),
+                  "Single-record/page payload order changed");
+        }
+    }
+}
 void pass_planning() {
     using namespace tunnel_ui;
     Settings s;
@@ -325,6 +396,38 @@ void pass_planning() {
     check(!complete_window(passes,1670,0,page).repetitions,"Partial 100x page escaped admission");
     const auto shorter=complete_window(passes,1630,0,page);
     check(shorter.page_exchanges==65&&shorter.repetitions==1,"Short pass did not keep all affordable protection");
+    s.sweep_policy=SweepPolicy::pass_budget;
+    s.pass_percent=75;
+    s.divider=100;
+    const Bytes heartbeat{'a','b','3','p','i'};
+    const auto heartbeat_bytes=planning_bytes(s,heartbeat,false);
+    const auto explicit_page=train_for(s,100,heartbeat_bytes,false);
+    const std::array<satellite::Pass,1> long_pass{{{0,600,300,80}}};
+    const auto percent_plan=schedule(s,relay,long_pass,0,heartbeat_bytes,false);
+    check(explicit_page.page&&explicit_page.minimum_stripes==datapump::tunnel::minimum_slow_page_exchanges&&
+          heartbeat_bytes==2&&percent_plan.exchanges()==67&&
+          percent_plan.window.close-percent_plan.window.open<=450.001,
+          "Explicit pass percentage bypassed the compact 100x page or exceeded its budget");
+    s.pass_percent=50;
+    check(!schedule(s,relay,long_pass,0,heartbeat_bytes,false).window.repetitions,
+          "100x compact page exceeded a 50% pass-use ceiling");
+    s.divider=50;
+    const auto paired_page=train_for(s,50,heartbeat_bytes,false);
+    const auto paired_budget=schedule(s,relay,long_pass,0,heartbeat_bytes,false);
+    check(paired_page.page&&paired_budget.exchanges()==44&&
+          paired_budget.window.close-paired_budget.window.open<=300.001,
+          "Explicit pass percentage did not use the compact 50x page within budget");
+    s.divider=0;
+    check(!train_for(s,50,planning_bytes(s,Bytes(100,'a'),false),false).page&&
+          !train_for(s,50,heartbeat_bytes,true).page,
+          "Explicit pass percentage forced bulk text or files into short-page coding");
+    s.pass_percent=0;
+    check(!train_for(s,50,heartbeat_bytes,false).page,"Shortest lost its explicit bulk sweep");
+    s.sweep_policy=SweepPolicy::twice;
+    check(!train_for(s,50,heartbeat_bytes,false).page,
+          "Explicit bulk sweep choice was overridden by compact page coding");
+    s.sweep_policy=SweepPolicy::automatic;
+    s.pass_percent=0;
     const auto first=schedule(s,relay,passes,3,16,false);
     check(first.divider==50&&first.exchanges()==57&&first.window.open>=600&&first.window.close<=987,
           "Auto skipped a usable earlier 50x page or failed to add a partial second sweep");
@@ -649,6 +752,7 @@ void run(bool all) {
     }
     pass_planning();
     interrupted_send();
+    dephased_record_schedule();
     const satellite::Pass pass{100,700,400,90};
     const auto plan=tunnel_ui::window(pass,0,25,60);
     check(plan.open==325&&plan.close==475&&plan.repetitions==2,"Pass did not center whole sweeps");

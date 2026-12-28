@@ -62,6 +62,21 @@ TransmissionStripe transmission_stripe(unsigned divider,std::size_t index,bool p
     // or encrypted repair symbol. The fixed ordinal alone identifies it.
     if(page&&divider==50)
         return {static_cast<unsigned>(index%(2*stripes)),false};
+    if(page&&divider==100) {
+        // Swap adjacent emission times, never the bytes belonging to an
+        // ordinal. Receivers on the previous schedule can still use every
+        // observation, even when the start or end of a pass is missing.
+        // See _ref/algorithms-matrixModem/tunnel-page-order.cpp.
+        constexpr auto order=[] {
+            std::array<unsigned,page_record_bytes/2> result{};
+            std::iota(result.begin(),result.end(),0u);
+            for(unsigned i:{2,23,26,41,44,55,58,62,65,73,78})
+                std::swap(result[i],result[i+1]);
+            return result;
+        }();
+        const auto shift=((pass%stripes)*sweep_rotation(stripes))%stripes;
+        return {order[(index%stripes+shift)%stripes],false};
+    }
     const auto rotation=((pass%stripes)*sweep_rotation(stripes))%stripes;
     const auto ordinal=divider==100&&!page?slow_sweep_ordinal(index%stripes,pass):(index%stripes+rotation)%stripes;
     return {static_cast<unsigned>(ordinal),divider==5&&pass%2};
