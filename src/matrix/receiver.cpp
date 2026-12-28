@@ -691,6 +691,10 @@ struct Receiver::Impl {
     const std::optional<double> cpu_capacity = execution::resource_usage().cpu_capacity;
     detail::EnergySearch energy_search;
     std::unique_ptr<detail::LineGuard> line_guard;
+    // The standard flat-tone scope promises the actual sample peaks and
+    // phase. Keep its optional, short history in lockstep with input.
+    // Rolling scopes store excerpts. Never duplicate a coded HF bank.
+    std::optional<std::vector<Sample>> flat_scope;
     std::vector<Sample> rolling_iq;
     std::unique_ptr<detail::LongPower> long_power;
     std::optional<LongScopeCapture> long_scope;
@@ -946,6 +950,7 @@ struct Receiver::Impl {
         if (!shared_input && detail::LineGuard::eligible(p, s)) {
             line_guard = std::make_unique<detail::LineGuard>(p, s, p.tone_samples());
             if (p.long_tone_energy()) rolling_iq.reserve(detail::LongPower::maximum_batch_samples);
+            else if (!p.coded_mfsk && s.keep_detector && s.keep_tone_scope) flat_scope.emplace();
         }
         width = std::max(1u, profile.mfsk_message_words);
         cursors.fill(next);
@@ -5426,6 +5431,7 @@ struct Receiver::Impl {
         if (mfsk && remove < 4u * profile.iq_rate()) return;
         if (!mfsk || mfsk->retain_iq(profile, search))
             input.erase(input.begin(), input.begin() + remove);
+        if (flat_scope) flat_scope->erase(flat_scope->begin(), flat_scope->begin() + remove);
         origin += remove;
         std::erase_if(prefetched_spectra, [&](const auto& entry) {
             if (entry.first >= origin) return false;
@@ -5473,7 +5479,8 @@ struct Receiver::Impl {
                 tone.excerpt_carrier_hz = receipt.scope_carrier_hz;
             }
             const auto observed_offset = tone.first_sample - peak.start;
-            const auto data = aperture(tone.first_sample, tone.end_sample - tone.first_sample);
+            const auto data = std::span<const Sample>(flat_scope ? *flat_scope : input)
+                .subspan(tone.first_sample - origin, tone.end_sample - tone.first_sample);
             projected[slot] = detail::project_scope_tone(tone, data, {.samples_after_onset = observed_offset - onset,
                 .samples_since_word = static_cast<double>(observed_offset), .clock_scale = clock_scale,
                 .carrier_hz = physical_frequency(peak.frequency), .drift_hz_per_second = physical_drift(peak.affine.drift),
@@ -5614,7 +5621,7 @@ struct Receiver::Impl {
         if(receipt.scope_sample_count) {
             const auto bin_count=static_cast<std::size_t>(std::min<std::uint64_t>(max_scope_bins,receipt.scope_sample_count));
             receipt.scope_iq.resize(bin_count);
-            const auto* scope=input.data()+(scope_start-origin);
+            const auto* scope=(flat_scope ? *flat_scope : input).data()+(scope_start-origin);
             for(std::size_t bin=0;bin<bin_count;++bin) {
                 const auto first=bin*receipt.scope_sample_count/bin_count;
                 const auto last=(bin+1)*receipt.scope_sample_count/bin_count;
@@ -6192,6 +6199,7 @@ struct Receiver::Impl {
             oldest_aperture() - acquisition_origin > *search.acquisition_window_samples;
         if (stats.acquisition_exhausted) {
             input.clear();
+            if (flat_scope) flat_scope->clear();
             origin = received;
             projection_start.reset();
             retire_prefetch();
@@ -6203,6 +6211,7 @@ struct Receiver::Impl {
         // A physical discontinuity clears the sample lock. UTC reacquires
         // from newly dated input; explicit ordinal mode retains its next address.
         input.clear();
+        if (flat_scope) flat_scope->clear();
         projection_start.reset();
         retire_prefetch();
         clock_starts = 0;
@@ -6402,15 +6411,18 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
                 if (impl_->long_power) {
                     if (!impl_->stats.acquisition_exhausted) {
                         std::span<const Sample> iq(first, last);
+                        // The rolling scope records what arrived (including
+                        // impulse times). Only the scorer gets the cleaned IQ.
+                        if (impl_->long_scope) impl_->long_scope->push(start, iq);
                         if (impl_->line_guard) {
                             impl_->rolling_iq.assign(first, last);
                             impl_->line_guard->condition(impl_->rolling_iq, stop);
                             iq = impl_->rolling_iq;
                         }
-                        if (impl_->long_scope) impl_->long_scope->push(start, iq);
                         impl_->accumulate_rolling_power(iq, stop);
                     }
                 } else {
+                    if (impl_->flat_scope) impl_->flat_scope->insert(impl_->flat_scope->end(), first, last);
                     impl_->input.insert(impl_->input.end(), first, last);
                     auto added = std::span(impl_->input).last(last - first);
                     if (impl_->line_guard) impl_->line_guard->condition(added, stop);

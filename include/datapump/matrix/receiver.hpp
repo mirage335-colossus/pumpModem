@@ -433,6 +433,8 @@ struct HelperTuningReport {
 struct InterferenceReport {
     std::uint64_t frames = 0, conditioned_samples = 0;
     unsigned max_lines = 0;
+    // Counts can overlap when a burst arrives during a swept or fixed line.
+    std::uint64_t transient_samples = 0, swept_samples = 0;
 };
 
 struct Processing {

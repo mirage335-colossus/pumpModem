@@ -96,7 +96,7 @@ enum class Slot {
     matrix_carrier_callsign, matrix_aux_only, matrix_carrier_status,
     matrix_suite_carrier_1, matrix_suite_carrier_2, matrix_suite_carrier_3,
     matrix_suite_carrier_4, matrix_suite_carrier_5, matrix_suite_carrier_6, matrix_suite_carrier_7,
-    matrix_suite_interference_8, matrix_suite_interference_9,
+    matrix_suite_interference_8, matrix_suite_interference_9, matrix_suite_interference_family,
     matrix_suite_fhss_7, matrix_suite_dwell_7, matrix_suite_loss_7, matrix_suite_ssb_filter,
     matrix_attach_file, matrix_save_file, matrix_previous_text_page, matrix_next_text_page, matrix_toggle_signal_text, matrix_file_draft,
     legacy_callsign, legacy_signature, legacy_receive_keys, reserved_legacy_history,
@@ -542,9 +542,11 @@ private:
                     matrix_fhss_suite_y+int(row)*run_row_step,
                     fhss_suite_column_width,unslotted_height};
         constexpr int matrix_interference_y=matrix_fhss_suite_y+int(fhss_suite_rows.size())*run_row_step;
-        const int interference_width=std::max(0,(matrix_suite_width-matrix_suite_gap)/2);
+        const int interference_width=std::max(0,(matrix_suite_width-2*matrix_suite_gap)/3);
         out[Slot::matrix_suite_interference_8]={matrix_suite_x,matrix_interference_y,interference_width,unslotted_height};
         out[Slot::matrix_suite_interference_9]={matrix_suite_x+interference_width+matrix_suite_gap,
+            matrix_interference_y,interference_width,unslotted_height};
+        out[Slot::matrix_suite_interference_family]={matrix_suite_x+2*(interference_width+matrix_suite_gap),
             matrix_interference_y,interference_width,unslotted_height};
         constexpr int matrix_suite_toolbar_y=matrix_interference_y+run_row_step-label_height;
         const int toolbar_width=std::max(0,matrix_suite_width-int(suite_toolbar.size()-1)*matrix_suite_gap);

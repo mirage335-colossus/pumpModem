@@ -213,16 +213,28 @@ using SuiteInterferenceRuns = std::array<std::string,2>;
 inline const SuiteInterferenceRuns default_suite_interference{"skip","skip"};
 inline constexpr std::array<std::string_view,6> suite_interference_choices{
     "skip","3dB","10dB","20dB","30dB","40dB"};
+inline constexpr std::array<std::string_view,6> suite_interference_family_choices{
+    "mixed","whistle","am_harmonics","comb","lightning","ignition"};
 
 inline std::optional<matrix::SimulationInterference> suite_interference_from_choice(
-        std::string_view choice, std::size_t run) {
-    if(choice=="skip")return {};
+        std::string_view choice, std::size_t run, std::string_view family="mixed") {
     const auto found=std::ranges::find(suite_interference_choices,choice);
-    if(found==suite_interference_choices.end()||run<8||run>9)
+    const auto selected_family=std::ranges::find(suite_interference_family_choices,family);
+    if(found==suite_interference_choices.end()||run<8||run>9||selected_family==suite_interference_family_choices.end())
         throw std::invalid_argument("Unknown Matrix suite interference choice");
+    if(choice=="skip")return {};
     const auto db=std::stoi(std::string(choice.substr(0,choice.size()-2)));
+    auto kind=matrix::InterferenceKind::carriers;
+    if(run==9) {
+        if(family=="whistle")kind=matrix::InterferenceKind::whistle;
+        else if(family=="am_harmonics")kind=matrix::InterferenceKind::am_harmonics;
+        else if(family=="comb")kind=matrix::InterferenceKind::comb;
+        else if(family=="lightning")kind=matrix::InterferenceKind::lightning;
+        else if(family=="ignition")kind=matrix::InterferenceKind::ignition;
+        else kind=matrix::InterferenceKind::mixed;
+    }
     return matrix::SimulationInterference{
-        .kind=run==8?matrix::InterferenceKind::carriers:matrix::InterferenceKind::mixed,
+        .kind=kind,
         .power_db=double(db)};
 }
 
@@ -397,7 +409,8 @@ template<class Choice>
 inline std::vector<SuiteCase> expand_suite_runs(std::span<const SuiteCase> planned,
         const std::array<Choice,3>& choices,const SuiteFhssRuns& hopping={},
         const SuiteCarrierRuns& carriers=default_suite_carriers,std::stop_token stop={},
-        const SuiteInterferenceRuns& interference=default_suite_interference) {
+        const SuiteInterferenceRuns& interference=default_suite_interference,
+        std::string_view interference_family="mixed") {
     std::vector<SuiteCase> expanded;
     for(const auto& base:planned) {
         if(base.admission_test) {
@@ -446,7 +459,7 @@ inline std::vector<SuiteCase> expand_suite_runs(std::span<const SuiteCase> plann
         }
         for(std::size_t index=0;index<interference.size();++index) {
             const auto run=std::size_t{8}+index;
-            auto effect=suite_interference_from_choice(interference[index],run);
+            auto effect=suite_interference_from_choice(interference[index],run,interference_family);
             if(!effect)continue;
             execution::checkpoint();
             if(stop.stop_requested())return {};

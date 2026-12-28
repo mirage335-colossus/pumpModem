@@ -130,6 +130,127 @@ closed once. Processing the 303.61 s input in 4096-sample chunks took
 buffered. The input includes a long quiet tail, and the receiver can
 exhaust its opening search. This is a single bounded acquisition check.
 
+### Additional interference families
+
+The [HF family survey](../_ref/interference_distortion-matrixModem/2026-12-28-hf-noise-families.md)
+relates the receiver to the literature and records discarded approaches.
+The [paired trials](../tests/matrix_interference_hf.hpp) use the 8 kHz,
+four-look setup above and the [new channel fixtures](channel-models.md#matrix-receiver-interference).
+All three arms use the same noise, waveform, interference and physical
+quiet intervals. The previous arm uses the receiver filter from
+`fb633d10` with the new test inputs and report layout. The off arm
+also disables row weighting. A hit requires exact DATA and completion.
+The independent variable is aggregate interference power relative to
+unfaded DATA, not relative to the background.
+
+Run the following from the repository root after building Matrix.
+
+~~~sh
+build/dev/test_matrix_interference --families
+build/dev/test_matrix_interference --validate-families
+build/dev/test_matrix_interference --holdout
+build/dev/test_matrix_interference --compound
+build/dev/test_matrix_interference --no-page
+~~~
+
+The first three commands print family, C/N₀ in dB-Hz, interference in
+dB, untreated and treated success masks (bit zero for the first seed),
+maximum line count, swept and transient sample counts, and summed receiver
+push seconds off and on. The first uses two development seeds at 23 dB-Hz.
+The validation series uses four other seeds at 19, 23 and 27 dB-Hz,
+each at +3, +10, +20, +30 and +40 dB. Half lose the first twelfth of DATA.
+These comparisons informed development. The last two columns use four
+previously unseen seeds at 21 dB-Hz and the same five interference levels.
+
+| Input | Off / 60 | Previous / 60 | Revised / 60 | Previous / 20 holdout | Revised / 20 holdout |
+|---|---:|---:|---:|---:|---:|
+| Swept whistle | 12 | 12 | 53 | 4 | 13 |
+| Dense comb | 24 | 24 | 60 | 8 | 20 |
+| AM harmonics | 23 | 23 | 42 | 8 | 18 |
+| Lightning | 55 | 56 | 57 | 20 | 20 |
+| Ignition | 33 | 33 | 59 | 9 | 18 |
+| Original mixed | 18 | 26 | 26 | 8 | 8 |
+
+Across the five additional families, the previous and revised receivers
+completed 148 and 271 of 300 validation cases and 49 and 89 of 100
+holdout cases respectively. The original mixed case is separate.
+The revised receiver lost one previous success, lightning at 19 dB-Hz
+and +20 dB. It gained two lightning cases at +30 and +40 dB. There
+were no lost previous successes on the holdout. A weaker whistle could
+still be disruptive without standing out enough to track. At 21 dB-Hz,
+none of four +10 dB whistles completed, while all four +40 dB whistles
+did. Close sidebands and the original high-power mixture remain difficult.
+At +30 and +40 dB no original mixed case completed. Repeated seeds and
+one geometry limit inference. These counts are not independent delivery
+probabilities. The sweep above retained its four totals and two losses.
+The blind no-DATA and wrong-key controls for each family produced no
+DATA or completion. The quick regression checks clean keyed words,
+held tones, input partitioning, a gain step, reset, the true 1560 Hz
+whistle excursion and satellite motion inside and outside the allowed
+carrier interval.
+
+The compound test reuses the five-word blind HF page above. Besides the
+missing opening it loses 5% in the middle, and interference continues
+through quiet. A +30 dB comb with +20 dB ignition and a +30 dB whistle
+with +20 dB crashes each gave zero untreated words. Both revised paths
+recovered five words in order and closed once. The same sweep and crashes
+without DATA never closed. Each input lasted 303.61 s. On a Ryzen 5 PRO
+5650U with 14 GiB visible RAM and two CPU receiver workers, measured push
+times off/on were 0.89/1.70, 0.86/1.04 and 0.83/0.94 seconds respectively
+on the final receiver. Successful paths ended with 336 buffered samples.
+These timings exclude input synthesis and construction, include a long
+quiet tail, and cover different amounts of successful receiver work.
+They do not establish sustained capacity, accelerated performance or
+an analog sensitivity threshold.
+
+An additional fixed-calendar regression opens on clean DATA, then
+combines a +30 dB comb with +20 dB ignition throughout words three and
+four. All five words arrived in order, including the clean fifth word.
+The first quiet decision and completion required their respective physical
+tail slots. A rolling long-tone regression caught a missing impulse in
+the scope when diagnostics used the filtered samples. The receiver now
+captures that excerpt before conditioning. In a paired satellite trial
+a noisy keyed transition in the ordinary receiver triggered sweep removal
+after just 0.562 short bins (about 70 Hz). This changed the opening
+score even before a satellite retry. The short tracker now protects the
+entire configured carrier interval in both receivers. The regression
+checks identical opening scores and payloads on the same input.
+The revised receiver preserved both openings for all 28 paired trials,
+and satellite tracking recovered ten additional weak words.
+
+The standard flat-tone scope also needed unfiltered IQ. A final
+diagnostic check found altered coherent samples in a word with an
+inverted half-tone, a mute, a one-sample impulse, a short burst and a
+sustained level change. The optional scope now preserves that input
+separately from scoring, with an allowance in the workspace estimate.
+Run `build/dev/test_matrix_simulation --tone-scope` for the original
+flat and rolling checks. A four-word continuation also verifies impulse
+positions, phase and absolute sample coordinates through uneven chunks,
+trimming and a discontinuity before the last word. A separate guard test
+verifies that half a second of zeros between steady tones produces no
+limiter events.
+
+For a matched comparison of unsuccessful acquisition, `--no-page`
+repeats the 303.61 s sweep-and-crashes background without DATA. Two
+runs each in previous/revised/revised/previous order took
+0.933/1.038/0.962/0.984 s of receiver push time for the same broad
+search with treatment enabled. All four ended with zero backlog,
+zero words and zero closures. An earlier version before the wider
+motion guard took 0.955/1.264/1.265/0.941 s in the same order under
+different processor load. The final ranges overlap. Acquisition can
+exhaust its search interval and concurrent local work affects these
+wall times. These bounded measurements do not establish maximum
+real-time throughput or a precise cost difference.
+
+The first whistle prototype passed the excursion in Hz to an integrator
+expecting radians per second, shrinking the excursion by a factor of 2π.
+Both comparison arms were rerun with the corrected frequency excursion.
+A more permissive motion trigger also changed a
+clean word. Requiring sustained directed movement and enough fresh local
+power fixed the clean checks. A version switching to dense rejection for
+any six confirmed lines reduced the original mixed +20 dB sweep to 0/64.
+Checking for many independently prominent peaks restored 14/64.
+
 ### Recorded satellite backgrounds
 
 The [replay harness](../_ref/interference_distortion-matrixModem/Opus-5.6/measurements/decoder_threshold.cpp)
@@ -149,7 +270,11 @@ There were no wrong DATA words. Cascading the line detector with the
 20-look satellite background estimator initially raised the two recorded
 long-tone thresholds to 23.0 and 21.5 dB-Hz. Feeding that estimator
 original IQ restored both. The shorter four-look profile benefits from
-the new detector.
+the new detector. A first fast-sweep trigger worsened the New Mexico
+short-profile median to 21.5 dB-Hz. Disabling just the sweep detector
+restored 20.0. Requiring travel outside the satellite residual envelope
+also restored 20.0 with the detector enabled. Replaying all three
+backgrounds reproduced the table, and the JO-97 scores below also held.
 
 On the [400 s JO-97 recording](matrix-satellite.md#interference-in-recorded-matrix-passes),
 the original one-window search missed the transmission. Without any
@@ -189,6 +314,18 @@ stopped at configuration validation. With a qualified center and guard,
 and the filter reset checks. The suite layout check now covers both
 scrolled controls and the constrained Console status width. The shared
 contract group passed 28/28. These totals include targeted reruns.
+
+For the additional interference families the initial Matrix group ran
+70/71 successfully. The failing `matrix_simulation` stopped at the
+rolling scope, then on successive reruns exposed the differing satellite
+opening scores and the flat-scope discrepancy described above. After the
+repairs the entire simulation executable passed. The additional
+continuation check passed separately with `--tone-scope`. Ten targeted
+CTest checks passed, covering interference (including the new compound
+test), audio and Sub9, long and late pages, wire vectors, frequency,
+replay and GUI layout. The GUI self-check, suite planning and 28 shared
+contract tests passed. These are targeted post-repair results. The
+expanded Matrix group was not rerun as a whole.
 
 ## Satellite Tunnel on SONATE-2, 28 December 2026 UTC
 

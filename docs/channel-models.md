@@ -45,11 +45,30 @@ independent. The renderer includes generation time in its costs.
 The reference is unit mean-square nominal received DATA before fading.
 The aggregate target is `10^(dB/10)` times that power. Run 8 divides
 it equally among one to three carriers, sampling aligned, fractional
-and band-edge locations. Run 9 allocates 30% to a fixed tone, 20% to
+and band-edge locations. Run 9 **Mixed** allocates 30% to a fixed tone, 20% to
 a slowly wandering tone, 20% to a gated tone, 15% to twelve comb teeth
 and 15% to pulsed noise. The burst and gate contributions account for
 their duty and edge envelopes. A short observation can see more or less
 than the long-time target due to beating, gating and input selectivity.
+The other Run 9 choices isolate individual challenges. At 8 kHz IQ
+the **Swept whistle** follows a sinusoidal frequency excursion of ±780 Hz
+about a random center, with a 1–6 second period. **AM harmonics** puts
+54% of the power in two prominent modulated components with a common
+35–180 Hz modulation rate, independent phases and 45–75% depth. The
+remaining 46% goes to 18 weaker lines. This represents a received
+spectrum from nonlinear mixing, without simulating the physical contact.
+**Dense comb** uses 24 independently phased, equally spaced tones with
+a randomized spacing of about 25–61 Hz.
+
+**Lightning** clusters three damped impulses in each 80–200 ms interval.
+Each hit has its own phase and ringing frequency within ±950 Hz, with
+a decay constant of 0.35–1.5 ms and a tail cutoff at eight time constants.
+**Ignition** produces 0.2–0.8 ms rectangular pulses every 6–20 ms with
+±12% timing jitter. The rates and widths are drawn per realization.
+The impulse power scales with event energy or duty. Lower sample rates
+bound frequencies and set minimum pulse widths. At very low rates these
+are discrete stress inputs with limited physical meaning.
+
 The seed recreates the interference, not every random noise draw.
 These are controlled stress cases. The mixtures and levels do not
 represent a measured distribution of HF or satellite conditions.

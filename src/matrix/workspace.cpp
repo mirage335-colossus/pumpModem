@@ -242,6 +242,10 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
     } else {
         // Source word, synthesized receive IQ, and conservative staging.
         bytes = add(bytes, multiply(multiply(3, samples), sizeof(Sample)));
+        // The optional standard tone scope preserves original impulses.
+        // Include staging and two maximum fixed-calendar input chunks.
+        if (search.keep_detector && search.keep_tone_scope && detail::LineGuard::eligible(profile, search))
+            bytes = add(bytes, multiply(add(multiply(3, samples), 2 * 131072), sizeof(Sample)));
         if (!search.configured_start && !search.fine_phase_search && detail::ManualGuardProjection::supports(profile)) {
             // One conditioned arrival-fit window shared by all frequency trials.
             bytes = add(bytes, multiply(add(samples, 2 * profile.tone_samples()), sizeof(Sample)));

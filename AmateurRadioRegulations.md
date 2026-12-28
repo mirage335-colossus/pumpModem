@@ -367,6 +367,19 @@ Some vibe coded comment or variable name describing binary 0/1 patterns very sim
 
 
 
+## Spread-Spectrum regarding Satellites and AO-7
+
+AO-7 has two transponders, and without both sending and receiving automatically (which is best avoided given the primary purpose of Data Pump), it is not practical possible to know which is in use, and it may not be practical to discover which is in use with omnidirectional antennas anyway.
+
+Arguably, transmitting fully redundant information on each frequency, such that any intended receiver can listen to just one frequency, receiving the entire message, callsign, etc, is not necessarily FHSS, and instead something else such as merely redundant transmissions. The same information is retransmitted, rather than just bandwidth expanded, serves a useful purpose other than bandwidth expansion, and does not require any 'despreading' - multiple receivers are as likely to receive the same amount of transmitted energy as any receiver with any way of knowing which frequency to listen to.
+
+That aligns very well with apparent transparency concerns about Spread Spectrum, more so than FHSS.
+
+
+Avoiding FHSS was made an explicit goal of the development of the satellite capabilities of Data Pump.
+
+
+
 ## Reference
 
 https://www.govinfo.gov/content/pkg/FR-1985-06-04/pdf/FR-1985-06-04.pdf?utm_source=chatgpt.com#page=41

@@ -7011,22 +7011,31 @@ void matrix_suite_interference_runs() {
     const auto defaults=expand_suite_runs(baseline,skip_overlaps,{},
         default_suite_carriers,{},default_suite_interference);
     check(defaults.empty(),"Default interference suite unexpectedly added work");
-    for(const auto& choice:suite_interference_choices) {
-        const SuiteInterferenceRuns configured{std::string(choice),std::string(choice)};
-        const auto expanded=expand_suite_runs(baseline,skip_overlaps,{},
-            default_suite_carriers,{},configured);
-        if(choice=="skip") {
-            check(expanded.empty(),"Skipped Matrix interference runs added work");
-            continue;
-        }
-        check(expanded.size()==2,"Matrix carrier/mixed interference choices were not both planned");
-        for(std::size_t i=0;i<expanded.size();++i) {
-            const auto& test=expanded[i];
-            check(test.run==8+i&&test.interference.has_value()&&
-                  test.interference->kind==(i?matrix::InterferenceKind::mixed:matrix::InterferenceKind::carriers)&&
-                  test.interference->power_db==double(std::stoi(std::string(choice.substr(0,choice.size()-2))) )&&
-                  !test.fhss.channels.enabled()&&!test.carrier&&!test.overlap_db,
-                  "Matrix interference run changed its strength or inherited an unrelated run option");
+    check(suite_interference_family_choices.front()=="mixed"&&
+          suite_interference_from_choice("20dB",9)->kind==matrix::InterferenceKind::mixed,
+          "Run 9 interference family must default to Mixed");
+    constexpr std::array expected_kinds{matrix::InterferenceKind::mixed,matrix::InterferenceKind::whistle,
+        matrix::InterferenceKind::am_harmonics,matrix::InterferenceKind::comb,
+        matrix::InterferenceKind::lightning,matrix::InterferenceKind::ignition};
+    for(std::size_t family_index=0;family_index<suite_interference_family_choices.size();++family_index) {
+        const auto family=suite_interference_family_choices[family_index];
+        for(const auto& choice:suite_interference_choices) {
+            const SuiteInterferenceRuns configured{std::string(choice),std::string(choice)};
+            const auto expanded=expand_suite_runs(baseline,skip_overlaps,{},
+                default_suite_carriers,{},configured,family);
+            if(choice=="skip") {
+                check(expanded.empty(),"Skipped Matrix interference runs added work");
+                continue;
+            }
+            check(expanded.size()==2,"Matrix carrier and selected interference runs were not both planned");
+            for(std::size_t i=0;i<expanded.size();++i) {
+                const auto& test=expanded[i];
+                check(test.run==8+i&&test.interference.has_value()&&
+                      test.interference->kind==(i?expected_kinds[family_index]:matrix::InterferenceKind::carriers)&&
+                      test.interference->power_db==double(std::stoi(std::string(choice.substr(0,choice.size()-2))))&&
+                      !test.fhss.channels.enabled()&&!test.carrier&&!test.overlap_db,
+                      "Matrix interference run changed its strength, family, or unrelated run options");
+            }
         }
     }
     auto malformed=default_suite_interference;
@@ -7035,6 +7044,10 @@ void matrix_suite_interference_runs() {
     try {static_cast<void>(expand_suite_runs(baseline,skip_overlaps,{},
         default_suite_carriers,{},malformed));} catch(const std::invalid_argument&) {rejected=true;}
     check(rejected,"Unknown Matrix interference strength accepted");
+    rejected=false;
+    try {static_cast<void>(suite_interference_from_choice("20dB",9,"bogus"));}
+    catch(const std::invalid_argument&) {rejected=true;}
+    check(rejected,"Unknown Matrix interference family accepted");
     rejected=false;
     try {static_cast<void>(suite_interference_from_choice("20dB",10));}
     catch(const std::invalid_argument&) {rejected=true;}

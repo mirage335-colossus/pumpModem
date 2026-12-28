@@ -1234,6 +1234,9 @@ ReceiveBank::ReceiveBank(const Profile& profile, const Crypto& key, const Search
         longest = std::max(longest, p.tone_samples());
         common.carrier_radius_hz = std::max(common.carrier_radius_hz, s.carrier_radius_hz);
         common.satellite_carrier_tracking |= s.satellite_carrier_tracking;
+        if (s.carrier_slew_hz_per_second)
+            common.carrier_slew_hz_per_second = std::max(common.carrier_slew_hz_per_second.value_or(0.f),
+                                                        *s.carrier_slew_hz_per_second);
     }
     if (narrowest && (!mixed || impl_->history.size() * sizeof(Sample) <= *budget - total)) {
         if (mixed) impl_->raw_history.resize(impl_->history.size());

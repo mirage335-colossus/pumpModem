@@ -110,6 +110,7 @@ set(_aliases
   "matrix_simulation_replay=matrix_simulation"
   "matrix_audio_sub9=test_matrix_audio"
   "matrix_vulkan_core_plan=test_matrix_vulkan_core"
+  "matrix_interference_compound=test_matrix_interference"
   "matrix_long_interleave=test_matrix_interleave"
   "matrix_late_page=test_matrix_interleave"
   "matrix_long_hf_page=test_matrix_interleave"

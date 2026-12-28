@@ -198,7 +198,7 @@ struct SimulationImpulse {
     double excess_db = 0; // Added broadband power relative to the background.
 };
 
-enum class InterferenceKind { carriers, mixed };
+enum class InterferenceKind { carriers, mixed, whistle, am_harmonics, comb, lightning, ignition };
 
 struct SimulationInterference {
     InterferenceKind kind = InterferenceKind::carriers;

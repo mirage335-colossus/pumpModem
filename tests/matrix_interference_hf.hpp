@@ -35,6 +35,7 @@ struct Outcome {
     std::uint64_t backlog=0;
     std::uint64_t conditioned_samples=0;
     unsigned max_lines=0;
+    std::uint64_t pulses=0, swept=0;
     std::vector<Receipt> receipts;
 };
 inline Outcome receive(std::span<const Sample> iq,bool suppress,bool blind=false,bool wrong_key=false) {
@@ -64,6 +65,8 @@ inline Outcome receive(std::span<const Sample> iq,bool suppress,bool blind=false
     out.backlog=rx.processing().backlog_samples;
     out.conditioned_samples=rx.processing().interference.conditioned_samples;
     out.max_lines=rx.processing().interference.max_lines;
+    out.pulses=rx.processing().interference.transient_samples;
+    out.swept=rx.processing().interference.swept_samples;
     constexpr std::uint16_t expected=0x3ec;
     for(const auto& r:out.receipts) {
         out.any_data|=r.decision==Decision::data;
@@ -169,9 +172,115 @@ inline void sweep() {
                  <<" lost="<<lost<<" raw_s="<<raw_sec<<" guarded_s="<<sec<<std::endl;
     }
 }
+inline constexpr std::array disturbances{
+    std::pair{InterferenceKind::whistle,"whistle"},
+    std::pair{InterferenceKind::comb,"comb"},
+    std::pair{InterferenceKind::am_harmonics,"am"},
+    std::pair{InterferenceKind::lightning,"lightning"},
+    std::pair{InterferenceKind::ignition,"ignition"},
+    std::pair{InterferenceKind::mixed,"mixed"},
+};
+
+// Preserve the noise, onset, payload and line placement when comparing
+// treatments. The separate validation seeds span three wanted levels.
+enum class Series { quick, validation, holdout };
+inline void families(Series series) {
+    const int trials=series==Series::quick?2:4;
+    const auto first=series==Series::holdout?0x7d1803ull:
+                     series==Series::validation?0x58a923ull:0x45c021ull;
+    for(const auto& [kind,name]:disturbances) {
+        for(int cn0 : {19,21,23,27}) {
+            if((cn0==21)!=(series==Series::holdout))continue;
+            if(series==Series::quick && cn0!=23)continue;
+            for(int db:{3,10,20,30,40}) {
+                unsigned raw=0,treated=0,peaks=0;
+                double sec=0.,untreated=0.;
+                std::uint64_t swept=0,pulses=0;
+                for(int i=0;i<trials;++i) {
+                    const auto seed=first+i;
+                    const auto iq=fixture(true,db,kind,i%2,seed,Pattern::randomized,false,cn0);
+                    const auto a=receive(iq,false), b=receive(iq,true);
+                    raw|=unsigned(a.exact_data&&a.complete)<<i;
+                    treated|=unsigned(b.exact_data&&b.complete)<<i;
+                    swept+=b.swept;
+                    pulses+=b.pulses;
+                    peaks=std::max(peaks,b.max_lines);
+                    sec+=b.seconds;
+                    untreated+=a.seconds;
+                }
+                std::cout<<name<<" "<<cn0<<" "<<db<<" "<<raw<<" "<<treated<<" "
+                         <<peaks<<" "<<swept<<" "<<pulses<<" "<<untreated<<" "<<sec<<std::endl;
+            }
+        }
+        for(bool wrong:{false,true}) {
+            const auto iq=fixture(wrong,30,kind,false,0x971cc,Pattern::randomized,true);
+            for(bool enabled:{false,true}) {
+                const auto result=receive(iq,enabled,true,wrong);
+                check(!result.any_data && !result.complete,"Interference admitted a false message");
+            }
+        }
+    }
+}
+// Admit DATA before injecting two full occupied slots of interference.
+// No delayed closure or vanished middle words may hide behind a successful
+// acquisition at the end. Genuine quiet starts only after the fifth word.
+inline void occupied_slots() {
+    const auto key=datapump::Crypto::amateur();
+    Profile p{.copies=4,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=4};
+    p.mfsk_blind_limit=1;
+    const auto block=p.block_samples();
+    const Search s{.first_ordinal=1,.ordinal_count=1,.quiet_slots=2,.carrier_radius_hz=0,
+                   .workers=2,.compute=Compute::cpu,.keep_detector=false,.configured_start=true};
+    constexpr std::array<std::uint16_t,5> payload{83,39,832,12,291};
+    std::vector<Sample> iq((payload.size()+2)*block+p.tone_samples()*2);
+    for(unsigned j=0;j<payload.size();++j)
+        modulate_into(p,make_schedule(p,key,1+j),payload[j],std::span(iq).subspan(j*block,block));
+    double power=0;
+    for(auto z:iq) power+=std::norm(z);
+    power/=block*payload.size();
+    const detail::SimulationInterferenceSource comb({InterferenceKind::comb,30.},0x37822,
+                                                     p.iq_rate_hz(),p.tone_spacing_hz());
+    const detail::SimulationInterferenceSource pulses({InterferenceKind::ignition,20.},0x95331,
+                                                       p.iq_rate_hz(),p.tone_spacing_hz());
+    std::mt19937 rng(44691);
+    std::normal_distribution<float> noise(0.f,float(std::sqrt(.5*p.iq_rate_hz()*power*.001)));
+    for(std::size_t i=0;i<iq.size();++i) {
+        iq[i]+=Sample{noise(rng),noise(rng)};
+        if(i>=2*block && i<4*block)
+            iq[i]+=Sample(std::sqrt(power)*(comb.sample(i)+pulses.sample(i)));
+    }
+    Receiver rx(p,key,s);
+    unsigned next=0,quiet=0,closed=0;
+    for(std::size_t offset=0;offset<iq.size();) {
+        const auto n=std::min<std::size_t>({2048,iq.size()-offset,block-offset%block});
+        if(offset==2*block) check(next>0,"No DATA admitted before interference");
+        const auto receipts=rx.push(std::span(iq).subspan(offset,n));
+        offset+=n;
+        for(const auto& r:receipts) {
+            if(r.decision==Decision::data) {
+                check(!quiet && !closed && next<payload.size() && r.ordinal==next+1 &&
+                      r.payload==payload[next],"Lost DATA around two occupied slots");
+                ++next;
+            } else if(r.decision==Decision::quiet && !closed) {
+                check(next==payload.size() && offset>=(payload.size()+1)*block,
+                      "Interference manufactured a quiet slot");
+                ++quiet;
+            } else if(r.decision==Decision::complete) {
+                check(next==payload.size() && quiet==1 && !closed && offset>=(payload.size()+2)*block,
+                      "Premature closure in occupied slots");
+                ++closed;
+            }
+        }
+    }
+    const auto report=rx.processing().interference;
+    check(next==payload.size() && closed==1 && report.max_lines>8 && report.transient_samples,
+          "DATA did not continue through two slots of compound interference");
+}
+
 // Unknown onset, word count and carrier. Use the ordinary interleaver,
 // rebalancer and incremental receive path through physical quiet.
-inline void blind_page() {
+enum class Background { carrier, comb_and_ignition, sweep_and_crashes, no_page };
+inline void blind_page(Background background=Background::carrier) {
     using namespace std::chrono_literals;
     const auto key=datapump::Crypto::amateur();
     const Profile p{.copies=4,.address_mode=AddressMode::utc,
@@ -195,11 +304,19 @@ inline void blind_page() {
     const double rate=p.iq_rate_hz();
     std::mt19937 engine(0x2b139);
     std::normal_distribution<float> noise(0.f,float(std::sqrt(.5*rate*mean*std::pow(10.,-3.))));
+    const bool comb=background==Background::comb_and_ignition;
+    const detail::SimulationInterferenceSource ridge(
+        {comb?InterferenceKind::comb:InterferenceKind::whistle,30.},0x37822,rate,p.tone_spacing_hz());
+    const detail::SimulationInterferenceSource pulses(
+        {comb?InterferenceKind::ignition:InterferenceKind::lightning,20.},0x95331,rate,p.tone_spacing_hz());
     for(std::size_t i=0;i<iq.size();++i) {
         const double phase=2.*std::numbers::pi*i/rate;
-        if(i<lead+length/12)iq[i]={};
-        iq[i]=iq[i]*Sample(std::polar(1.,172.4*phase))+Sample{noise(engine),noise(engine)}
-            +Sample(std::polar(std::sqrt(1000.*mean),-538.7*phase));
+        if(i<lead+length/12 || background==Background::no_page ||
+           (background!=Background::carrier && i>=lead+length/2 && i<lead+length/2+length/20))iq[i]={};
+        const Sample interference=background==Background::carrier ?
+            Sample(std::polar(std::sqrt(1000.*mean),-538.7*phase)):
+            Sample(std::sqrt(mean)*(ridge.sample(i)+pulses.sample(i)));
+        iq[i]=iq[i]*Sample(std::polar(1.,172.4*phase))+Sample{noise(engine),noise(engine)}+interference;
     }
     Search s{.quiet_slots=2,.carrier_radius_hz=291.16f,.wide_offset_guard_hz=105.f,
              .workers=2,.compute=Compute::cpu,.keep_detector=false,.spread=true,.spread_bins=11};
@@ -230,10 +347,12 @@ inline void blind_page() {
             input=input.subspan(batch.size());
         }
         const auto service=std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count();
-        std::cout<<"HF page filtered="<<enabled<<" words="<<count<<" closures="<<closures
+        std::cout<<"HF page case="<<int(background)<<" filtered="<<enabled<<" words="<<count<<" closures="<<closures
                  <<" service="<<service<<" input="<<iq.size()/rate
                  <<" backlog="<<rx.processing().backlog_samples<<std::endl;
-        if(enabled)check(closures==1,"Blind HF page failed beside +30 dB interference");
+        if(background==Background::no_page)
+            check(count==0 && closures==0,"Acquisition without a page delivered DATA or closed");
+        else if(enabled)check(closures==1,"Blind HF page failed beside +30 dB interference");
     }
 }
 inline void run(bool extended) {

@@ -21,7 +21,8 @@ inline bool uses_satellite_floor(const Profile& p, const Search& s) {
 }
 
 // Detector-only windowing. No delay, no padding and no reconstructed samples
-// at either end of a capture. The next frame uses only preceding raw IQ.
+// at either end of a capture. All decisions use the same preceding stream
+// regardless of read boundaries. No state here is per search hypothesis.
 class LineGuard {
     struct Peak { float bin{}, power{}, skirt{}; };
     struct Track {
@@ -33,16 +34,38 @@ class LineGuard {
         std::array<Stage, 2> stages{};
     };
     static constexpr unsigned capacity = 8;
+    static constexpr unsigned dense_capacity = 32;
+    struct Tooth {
+        Track filter{};
+        int index{};
+        Sample phase{};
+    };
+    struct Sweep {
+        Track filter{};
+        Sample step{1,0};
+        float bin{}, velocity{}, start{};
+        unsigned coherent{}, moving{}, coast{};
+    };
     const unsigned size_, edge_, confirm_;
-    const float spacing_, max_step_, width_budget_, excursion_;
+    const unsigned fine_, tile_, dense_confirm_;
+    const float min_motion_, spacing_, max_step_, width_budget_, min_travel_, excursion_;
     modem::detail::search_fft::FloatPlan plan_;
     std::vector<Sample> frame_;
     std::vector<float> window_, power_, trend_, sorted_;
     std::array<Track, capacity> tracks_{};
+    std::array<Tooth,dense_capacity> teeth_{};
+    Sweep sweep_{};
+    std::vector<Sample> fine_frame_, short_frame_, previous_;
+    std::vector<float> hann_, magnitudes_;
+    unsigned fine_used_{}, dense_count_{}, credit_{};
+    float pulse_level_{};
     unsigned used_{};
     InterferenceReport report_{};
 
     void analyze(std::stop_token stop);
+    void analyze_dense(std::stop_token stop);
+    void analyze_motion(std::stop_token stop);
+    static void reject(Track& line, std::span<Sample> block, float fade, Sample step = {1,0});
     void tune(Track& t, float width);
 public:
     static bool eligible(const Profile& p, const Search& s);

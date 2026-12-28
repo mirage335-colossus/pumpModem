@@ -33,6 +33,10 @@ power and frequency plans. It separates long-term guidance from the
 
 The [Matrix channel study](matrix-channels.md) lists the common frequency
 pairs, occupied-bandwidth checks, operating reports and coexistence limits.
+The [satellite frequency stability survey](satellite-frequency-stability.md)
+compares historical tuning offsets with within-pass drift, sudden steps and
+tone distortion for every Matrix catalog entry. It includes station and
+beacon cross-checks and identifies which uncertainties remain unmeasured.
 
 **Cedar Park Matrix FSK, 28 December UTC.** The [live recordings and
 replay](measurements/cedar-park-matrix-20261228/README.md) document JO-97

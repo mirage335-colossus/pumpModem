@@ -4753,22 +4753,60 @@ uses the existing Auto catalogue and schedules one replay per enabled run for ea
 
 ### Automatic interference suppression
 
-On an eligible fixed dial, the receiver watches the incoming complex
-samples for persistent spectral lines before the expensive keyed search.
-The detector compares local Hann peaks with an in-band median and follows
-them across disjoint frames. Its short power average can follow a line
-whose phase changes too rapidly for subtraction of one fitted sinusoid.
-It requires fresh energy in each confirming frame and waits longer than
-three of the longest possible wanted tone holds. One bright tone, a
-crossing of the nominal grid, or an unexpected drift alone is insufficient.
+On eligible fixed dials a shared FP32 [input filter](../src/matrix/interference.cpp)
+examines incoming IQ before keyed search or low-precision projection.
+It uses past observations at several time scales. At 8 kHz these are
+8, 64 and 256 ms. The receiver does this work once per sample stream,
+independent of the number of search hypotheses. It needs no transmitter
+settings for a particular interference type.
 
-At most eight tracked lines drive narrow complex notches. Their combined
-width parameter is capped at 9% of the occupied grid or 165 Hz, whichever
-is smaller. This bounds a filter parameter, not the bandwidth of all
-attenuation. The detector leaves the original samples unchanged until
-confirmation. The processing display reports the maximum simultaneous line
-count and number of samples treated. A real signal coincident with a line
-can lose energy too. Filtering cannot undo analog overload or clipping.
+* **Stationary or slowly moving lines.** Up to eight tracks use a smoothed
+  Hann spectrum. A fresh local peak must clear both the in-band median
+  threshold and a fraction of the current maximum. Confirmation takes
+  longer than three of the longest possible wanted tone holds. A satellite
+  track can compensate a little filter lag once the measured excursion
+  crosses the declared residual-frequency envelope.
+* **Dense harmonics and AM sidebands.** A longer transform separates close
+  lines. The receiver switches banks only for many independently confirmed
+  prominent lines. It checks the measured phase advance of each peak and
+  never fills in missing harmonics. It can follow up to 32 teeth. Two
+  neighbouring components can briefly cancel, so an established tooth
+  can coast for up to two frames with local power and supporting neighbours.
+  A few dominant, changing peaks favour the shorter detector.
+* **Swept whistles.** Short spectra give a coarse frequency. Adjacent
+  complex phases refine it. Sustained motion on one dominant ridge beyond
+  the declared slew allowance can engage a moving notch. On HF and
+  satellites alike the continuous ridge must also travel farther than
+  the full carrier uncertainty interval plus two ordinary detector bins.
+  Neither test widens the declared search. The notch follows turns
+  with fresh data and tolerates at most two consecutive missing short
+  observations. A single jump does not establish a sweep.
+* **Crashes and ignition ticks.** A smoothed median of residual power sets
+  a soft radial limiter after line removal. This keeps a steady carrier
+  from being chopped into clicks. During large pulses the receiver also
+  reduces the excess entering the next spectral estimates and corrects
+  the dense filters' memory to avoid ringing. The limiter retains phase
+  and a positive gain. Over any interval of `n` samples it can intervene
+  at most `floor((n + 2 × short frame size) / 6)` times. No samples are
+  dropped or inserted. An exact mute does not lower the estimated noise
+  floor and cause a false crash on resumption. Suppression can still
+  change downstream scores, including quiet decisions.
+
+The standard flat-tone scope and rolling long-tone excerpts report
+incoming IQ, including original impulse positions and phase reversals.
+For the optional standard scope the workspace estimate includes the
+additional unfiltered history. The rolling scope keeps its existing
+excerpts. Coded MFSK diagnostics continue to use detector input, avoiding
+a second copy of potentially very long IQ histories.
+
+For each active notch bank the summed width parameter is limited to
+9% of the occupied grid or 165 Hz, whichever is smaller. This parameter
+does not measure the bandwidth of all attenuation. A wanted tone at the
+same frequency can lose energy. Interference that fills the band, analog
+overload, clipping and long AGC recovery can still prevent decoding.
+The Processing view counts unique treated IQ samples, the maximum
+persistent line count and swept and transient samples. The last two
+counts can overlap.
 
 For ordinary narrow, noncoherent coded spread searches, a second measure
 limits the influence of a high-variance row during acquisition. All
@@ -4786,7 +4824,7 @@ at least 20 looks keep their existing per-bin background estimator and
 unmodified IQ. A mixed bank stores both versions of the same capture only
 if the extra ring fits its workspace budget. Otherwise, or when another
 calendar explicitly opts out, the bank shares original IQ. A capture gap
-clears line history. Reception needs neither a training signal nor a reply. See [the replay checks and limits](validation.md#matrix-interference-reception).
+clears spectral, tracking and transient history. Reception needs neither a training signal nor a reply. See [the replay checks and limits](validation.md#matrix-interference-reception).
 
 ### Test Suites
 
@@ -4911,8 +4949,11 @@ explains skipped cases when a fixed total leaves no power after DATA or
 the Sub9 waveform cannot carry the beacon. DATA reception and scored
 quiet remain the success criteria.
 
-**Run 8** adds one to three randomized steady carriers. **Run 9** mixes
-steady, drifting and intermittent carriers with a comb and short bursts.
+**Run 8** adds one to three randomized steady carriers. **Run 9 family**
+selects Mixed (the original combination of lines, a comb and bursts),
+Swept whistle, AM harmonics, Dense comb, Lightning or Ignition.
+The family controls simulation input only. The receiver gets no family
+label, component frequencies or seed.
 Each has an independent **skip** (default), **3**, **10**, **20**, **30**
 or **40 dB** selector. To isolate one run, skip all the others. A positive
 value is the total interference power above nominal wanted DATA power

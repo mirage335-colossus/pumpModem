@@ -171,7 +171,7 @@ bool owns(Field field) {
            (field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)||
            (field>=Field::matrix_suite_fhss_4&&field<=Field::matrix_suite_loss_6)||
            (field>=Field::matrix_suite_carrier_1&&field<=Field::matrix_suite_loss_7)||
-           field==Field::matrix_suite_interference_8||field==Field::matrix_suite_interference_9||
+           (field>=Field::matrix_suite_interference_8&&field<=Field::matrix_suite_interference_family)||
            field==Field::matrix_qr_brightness||field==Field::matrix_link_tuned_rf_error||
            field==Field::matrix_link_if_frequency||field==Field::matrix_link_if_oscillator||
            field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats||
@@ -950,8 +950,11 @@ const std::vector<Control>& screen() {
                    "Run 8 carriers · dB vs DATA",
                    "Randomized steady carrier interference. Strength is aggregate power relative to nominal wanted DATA power at the receiver input."),
         suite_choice(Slot::matrix_suite_interference_9,Field::matrix_suite_interference_9,
-                   "Run 9 mixed · dB vs DATA",
-                   "Randomized drifting, intermittent, comb, amplitude-modulated and burst interference. Strength is aggregate power relative to nominal wanted DATA power at the receiver input."),
+                   "Run 9 level · dB vs DATA",
+                   "Interference strength is aggregate power relative to nominal wanted DATA power at the receiver input."),
+        suite_choice(Slot::matrix_suite_interference_family,Field::matrix_suite_interference_family,
+                   "Run 9 family",
+                   "Choose the Run 9 interference family. Run 8 remains steady carriers; this selection is independent of Run 9 strength."),
         [] {
             auto value=matrix_page(Kind::text,Field::matrix_fhss_list,Command::none,Page::matrix_fhss,0,
                 "RF Shift frequency list",

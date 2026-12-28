@@ -16,7 +16,7 @@ bool contains(Rect outer, Rect inner) {
 }
 bool contains_desktop_slot(Rect window,Slot slot,Rect rect) {
     const bool toolbar=slot>=Slot::matrix_suite_run_all&&slot<=Slot::matrix_suite_gpu_activity;
-    const bool interference=slot==Slot::matrix_suite_interference_8||slot==Slot::matrix_suite_interference_9;
+    const bool interference=slot>=Slot::matrix_suite_interference_8&&slot<=Slot::matrix_suite_interference_family;
     if(!toolbar&&!interference&&slot!=Slot::matrix_suite_results)return contains(window,rect);
     // At the end of the scroll range the complete toolbar and results
     // must fit together, with the scrollbar outside their right edge.
@@ -837,13 +837,13 @@ void matrix_console_geometry() {
             previous_bottom=layout[row.front()].y+layout[row.front()].h;
         }
         constexpr std::array interference_rows{Slot::matrix_suite_interference_8,
-                                               Slot::matrix_suite_interference_9};
+            Slot::matrix_suite_interference_9,Slot::matrix_suite_interference_family};
         int interference_right=0;
         for(const auto slot:interference_rows) {
             const auto rect=layout[slot];
-            check(rect.w>=(size.w>=min_width?250:200)&&rect.h>0&&rect.y-label_height>=previous_bottom&&
+            check(rect.w>=(size.w>=min_width?150:130)&&rect.h>0&&rect.y-label_height>=previous_bottom&&
                   rect.x>=interference_right&&rect.x+rect.w<=suite_viewport.x+suite_viewport.w-page_scrollbar_width,
-                  "Matrix interference runs must fit on their own row in the scrollable viewport");
+                  "Matrix interference controls must fit in three columns on their existing row");
             interference_right=rect.x+rect.w;
         }
         previous_bottom=layout[interference_rows.front()].y+layout[interference_rows.front()].h;

@@ -2075,6 +2075,11 @@ coordinates, a small realistic site radius and recent elements still help.
 
 ### Optional frequency calibration
 
+Check the [frequency history for the selected satellite](../_ref/satellite/Astra-6.3/satellite-frequency-stability.md)
+before carrying a correction across passes. A beacon can stay steady while
+the relay chirps. A cold uplink can also move beyond the satellite's input
+passband, where adjusting the ground receiver alone cannot recover the signal.
+
 Enable **Developer mode** and open **Calibration** in the lower right
 for a measured override. The pane initially follows
 the selected or active LEO mode unless it has an unfinished edit. Choose

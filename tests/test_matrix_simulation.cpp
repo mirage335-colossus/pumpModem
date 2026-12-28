@@ -2032,6 +2032,41 @@ void narrow_tone_scope() {
         }
     }
 
+    // Retain the original diagnostic samples through history trimming and
+    // reacquisition. A different impulse position identifies each word.
+    Receiver stream(single, key, search);
+    for (unsigned i = 0; i < 4; ++i) {
+        if (i == 3) stream.discontinuity();
+        const auto address = i * single.address_step();
+        const auto plan = make_schedule(single, key, address);
+        auto input = reference_cells(single, plan, payload);
+        const auto first = i * input.size();
+        const auto offset = single.tone_samples() / 5 + 7 * i;
+        input[single.tone_offset(impulse_slot) + offset] *= 9.f;
+        if (i == 3) input.resize(2 * input.size()); // support the blind timing fit
+        unsigned data = 0;
+        for (std::size_t pos = 0; pos < input.size();) {
+            const auto part = std::span(input).subspan(pos, std::min<std::size_t>(
+                317 + pos % 793, input.size() - pos));
+            pos += part.size();
+            for (const auto& r : stream.push(part)) {
+                if (r.decision != Decision::data) continue;
+                ++data;
+                require(r.payload == payload && r.ordinal == address && r.first_sample == first &&
+                        r.scope_tones.size() == single.tone_count(), "Scope lost a streamed word or its origin");
+                const auto& pulse = r.scope_tones[impulse_slot];
+                require(pulse.first_sample == first + single.tone_offset(impulse_slot) &&
+                        std::ranges::any_of(pulse.impulses, [&](const auto& peak) {
+                            return peak.crest > 5.f && peak.sample_offset == offset;
+                        }), "Scope lost an original impulse after trimming or a gap");
+                const auto phase = keyed_phases[plan.tones.front().phase_quarters];
+                require(std::abs(r.scope_tones.front().iq.front() - phase) < .0005f,
+                        "Scope reused a previous word's keyed phase");
+            }
+        }
+        require(data == 1, "Scope did not recover a streamed word");
+    }
+
     // A half-cell carrier cycle changes phase by pi between adjacent tones.
     // A scope carrier oscillator restarted at every onset would leave this
     // artificial phase alternation in the observed keyed phase transitions.
@@ -9809,6 +9844,12 @@ int main(int argc, const char* const* argv) {
             matrix_fhss_packed_utc_stride();
             matrix_fhss_reception();
             std::cout << "Matrix FHSS reception validation passed\n";
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--tone-scope") {
+            scope_timebase_scales_with_frequency_spacing();
+            narrow_tone_scope();
+            rolling_long_tone_utc_reception();
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--satellite-carrier") {
