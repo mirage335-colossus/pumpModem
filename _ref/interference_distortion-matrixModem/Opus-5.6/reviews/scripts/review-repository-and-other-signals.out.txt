@@ -1,0 +1,70 @@
+1. Which cutoff belongs to which number of frequency windows
+   quiet = sqrt(6.7^2 + 2 ln N), acquisition = sqrt(8.5^2 + 2 ln 7 + 2 ln N)
+   JO-97 geometry, 61.44 s word, depths 1-7, 100 ppm: 19 clock trials
+   1 window(s): N=  19 quiet 7.12593 acquisition 9.05708
+   6 window(s): N= 114 quiet 7.37309 acquisition 9.25280
+   logged in the JO-97 replays: quiet 7.12593, DATA 9.05708
+   RS-44 wide search: N = 6.000 from quiet 6.96229, 6.000 from DATA 8.92890 / 8.72593
+
+2. Level of the JO-97 line
+   half-second Hann, 30.12 dB above median -> C/N0 33.3 dB-Hz
+   64 ms Hann, about 19.81 + 5.50 dB above median -> C/N0 37.4 dB-Hz
+   (sum of two medians, so approximate; the two estimates need not agree)
+   lower: line/noise in 3780 Hz -2.5 dB, common gain change 1.9 dB, line in one 16 ms rectangular look bin 15.3 dB over noise, equals an FT8-style report of -0.7 dB in 2500 Hz
+   upper: line/noise in 3780 Hz +1.6 dB, common gain change 3.9 dB, line in one 16 ms rectangular look bin 19.5 dB over noise, equals an FT8-style report of +3.4 dB in 2500 Hz
+
+3. What one line does to a row's variance (illustration)
+   32 positions 62.5 Hz apart, 20 looks, sum over 31 half-spaced bins
+   (about 15.5 independent noise cells per look), line inside the
+   aperture of 15 of 32 positions, unit noise per cell
+   C/N0 33.3: line adds 684 to each of those positions; variance 310 -> 116839; divisor grows x19.4
+   C/N0 37.4: line adds 1766 to each of those positions; variance 310 -> 776582; divisor grows x50.1
+   one-bin rows, line on one position: divisor grows x26.6 at C/N0 33.3
+
+4. Rectangular-look leakage: line level at which the sidelobe envelope
+   1/(pi d T)^2 equals the noise in the same bin, at offset d
+   T 16 ms: d 100 Hz -> bin INR 14.0 dB, C/N0 32.0 dB-Hz, d 500 Hz -> bin INR 28.0 dB, C/N0 46.0 dB-Hz, d 1000 Hz -> bin INR 34.0 dB, C/N0 52.0 dB-Hz
+   T 32 ms: d 100 Hz -> bin INR 20.0 dB, C/N0 35.0 dB-Hz, d 500 Hz -> bin INR 34.0 dB, C/N0 49.0 dB-Hz, d 1000 Hz -> bin INR 40.0 dB, C/N0 55.0 dB-Hz
+   T 64 ms: d 100 Hz -> bin INR 26.1 dB, C/N0 38.0 dB-Hz, d 500 Hz -> bin INR 40.0 dB, C/N0 52.0 dB-Hz, d 1000 Hz -> bin INR 46.1 dB, C/N0 58.0 dB-Hz
+
+5. Satellite background estimate: variance floor 0.04 per look
+   Noise bins have mean and standard deviation (1-f) once a line holds
+   a fraction f of the normalized power
+   line/noise  0 dB: f 0.500, noise z-scale 1.00
+   line/noise  3 dB: f 0.666, noise z-scale 1.00
+   line/noise  6 dB: f 0.799, noise z-scale 1.00
+   line/noise 10 dB: f 0.909, noise z-scale 0.45
+   line/noise 20 dB: f 0.990, noise z-scale 0.05
+
+6. Fixed RF line after Doppler correction at 17 Hz/s
+   16 ms look: moves 0.27 Hz = 0.00 transform bins of 1/T
+   64 ms block: moves 1.09 Hz = 0.07 transform bins of 1/T
+   JO-97 tone 0.32 s: moves 5.44 Hz = 1.74 transform bins of 1/T
+   RS-44 tone 1.28 s: moves 21.76 Hz = 27.85 transform bins of 1/T
+   OTHR-note analysis 1.28 s: moves 21.76 Hz = 27.85 transform bins of 1/T
+
+7. Other modes against Matrix rates and spacings
+   FT8                6.250 Bd (nearest Matrix  6.2500,   +0.0%)  step   6.250 Hz (nearest  15.625,  -60.0%)  span    50.0 Hz
+   FT4               20.833 Bd (nearest Matrix 15.6250,  +33.3%)  step  20.833 Hz (nearest  15.625,  +33.3%)  span    83.3 Hz
+   JT65               2.692 Bd (nearest Matrix  3.1250,  -13.9%)  step   2.692 Hz (nearest  15.625,  -82.8%)  span   175.0 Hz
+   JT9                1.736 Bd (nearest Matrix  3.1250,  -44.4%)  step   1.736 Hz (nearest  15.625,  -88.9%)  span    15.6 Hz
+   JT4 (A)            4.374 Bd (nearest Matrix  3.1250,  +40.0%)  step   4.374 Hz (nearest  15.625,  -72.0%)  span    17.5 Hz
+   MFSK16            15.625 Bd (nearest Matrix 15.6250,   +0.0%)  step  15.625 Hz (nearest  15.625,   +0.0%)  span   250.0 Hz
+   Olivia 32/1000    31.250 Bd (nearest Matrix 31.2500,   +0.0%)  step  31.250 Hz (nearest  31.250,   +0.0%)  span  1000.0 Hz
+   PSK31 idle pair   31.250 Bd (nearest Matrix 31.2500,   +0.0%)  step  31.250 Hz (nearest  31.250,   +0.0%)  span    62.5 Hz
+   RTTY 45.45/170    45.450 Bd (nearest Matrix 62.5000,  -27.3%)  step 170.000 Hz (nearest 125.000,  +36.0%)  span   340.0 Hz
+
+8. Morse: dot length 1.2/wpm s, B = 0.8 wpm Bd, width 3B or 5B
+       5 wpm: dot  240.0 ms, dash  720.0 ms, width 12-20 Hz
+      13 wpm: dot   92.3 ms, dash  276.9 ms, width 31-52 Hz
+   18.75 wpm: dot   64.0 ms, dash  192.0 ms, width 45-75 Hz
+      20 wpm: dot   60.0 ms, dash  180.0 ms, width 48-80 Hz
+      25 wpm: dot   48.0 ms, dash  144.0 ms, width 60-100 Hz
+      40 wpm: dot   30.0 ms, dash   90.0 ms, width 96-160 Hz
+      75 wpm: dot   16.0 ms, dash   48.0 ms, width 180-300 Hz
+
+9. Lengths and widths
+   FT8 79 x 0.160 s = 12.64 s; FT4 105 x 0.048 s = 5.04 s
+   RTTY 45.45 Bd, 170 Hz shift, Bn = B + 2DK, K = 1.2: 249 Hz
+   P.59 without hangover: 227/(227+596) = 0.276
+   P.59 Table 1 with hangover: 1.004/(1.004+1.587) = 0.3875

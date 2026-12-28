@@ -1,0 +1,95 @@
+Reference arithmetic for review-fielded-automatic-mitigation.md.
+
+Theoretical values, not modem measurements. Run: python3 -I <this file>
+Assumptions are printed with each table. Standard library only.
+
+1. Spectral kurtosis of a coherent tone in one bin, large M
+   SNR is tone power over noise power in that bin while the tone is on.
+   M3 = accumulations needed for a 3-sigma departure, 3*2/sqrt(M) = |SK-1|
+   (null standard deviation 2/sqrt(M); disjoint, Gaussian-noise looks).
+   case                           SNR dB   SK mean           M3
+   steady line, duty 1                -6    0.9597        22162
+   steady line, duty 1                 0    0.7500          576
+   steady line, duty 1                10    0.1736           53
+   steady line, duty 1                20    0.0197           38
+   half duty                          -6    1.0000        never
+   half duty                           0    1.0000        never
+   half duty                          10    1.0000        never
+   half duty                          20    1.0000        never
+   line sliding, 1/8 of block         -6    1.0056      1164304
+   line sliding, 1/8 of block          0    1.0741         6562
+   line sliding, 1/8 of block         10    2.8519           11
+   line sliding, 1/8 of block         20    6.1440            2
+   wanted hop, 1/32                   -6    1.0018     10870335
+   wanted hop, 1/32                    0    1.0275        47437
+   wanted hop, 1/32                   10    2.7007           13
+   wanted hop, 1/32                   20   18.2176            1
+   wanted hop, 1/64                   -6    1.0009     40090714
+   wanted hop, 1/64                    0    1.0147       167176
+   wanted hop, 1/64                   10    2.1322           29
+   wanted hop, 1/64                   20   24.0518            1
+   Monte Carlo check, M = 20000, SNR 10 dB (seed 20261227):
+     duty 1.00000  simulated 0.1728  formula 0.1736
+     duty 0.50000  simulated 1.0031  formula 1.0000
+     duty 0.03125  simulated 2.7598  formula 2.7007
+
+2. Upward bias of a quantile noise estimate, exponential look powers
+   A fraction q of the reference cells holds interference stronger than
+   every clean cell. Estimate = quantile Q, scaled for clean noise.
+   q          Q=0.10    Q=0.30    Q=0.40    Q=0.50
+   0.00      0.00 dB    0.00 dB    0.00 dB    0.00 dB
+   0.05      0.24 dB    0.27 dB    0.29 dB    0.33 dB
+   0.10      0.48 dB    0.56 dB    0.61 dB    0.68 dB
+   0.20      1.03 dB    1.20 dB    1.33 dB    1.51 dB
+   0.30      1.65 dB    1.96 dB    2.20 dB    2.57 dB
+   0.40      2.38 dB    2.89 dB    3.33 dB    4.12 dB
+   0.45      2.80 dB    3.45 dB    4.05 dB    5.39 dB
+   0.50      3.26 dB    4.10 dB    4.98 dB   captured
+   0.60      4.36 dB    5.90 dB   captured   captured
+   and a plain mean with interference 20 dB above noise in those cells:
+   q=0.05: 7.8 dB  q=0.10: 10.4 dB  q=0.20: 13.2 dB  q=0.30: 14.9 dB
+
+3. Self-suppression of the wanted tone by a running-mean power reference
+   Loss = 10log10(1 + occ*snr), occ = tone length / reference length,
+   tone wholly inside the reference. A mean-power reference is assumed.
+   tone / reference                        occ    -6 dB     0 dB    10 dB    20 dB
+   0.016 s in 1.94 s                    0.0082     0.01     0.04     0.34     2.61
+   0.320 s in 1.94 s                    0.1649     0.18     0.66     4.23    12.43
+   1.280 s in 1.94 s                    0.6598     0.67     2.20     8.81    18.26
+   1.280 s in 60.00 s                   0.0213     0.02     0.09     0.84     4.96
+   30.000 s in 60.00 s                  0.5000     0.51     1.76     7.78    17.08
+   60.000 s in 60.00 s                  1.0000     0.97     3.01    10.41    20.04
+
+4. Cost of deleting a fraction f of the data at random, noise removed too
+   within look  = 10log10(1/(1-f)): samples zeroed inside each look
+   whole looks  = 5log10(1/(1-f)): looks dropped, noncoherent weak-signal sum
+   f=0.005  within look  0.02 dB   whole looks  0.01 dB
+   f=0.010  within look  0.04 dB   whole looks  0.02 dB
+   f=0.020  within look  0.09 dB   whole looks  0.04 dB
+   f=0.050  within look  0.22 dB   whole looks  0.11 dB
+   f=0.100  within look  0.46 dB   whole looks  0.23 dB
+   f=0.150  within look  0.71 dB   whole looks  0.35 dB
+   f=0.200  within look  0.97 dB   whole looks  0.48 dB
+   f=0.400  within look  2.22 dB   whole looks  1.11 dB
+   f=0.470  within look  2.76 dB   whole looks  1.38 dB
+
+5. Fraction of a hopped tone grid lost to excised positions (uniform hopping)
+   1 of 32 positions: 3.1 % of tones, about 0.07 dB if erased (5log10)
+   2 of 32 positions: 6.2 % of tones, about 0.14 dB if erased (5log10)
+   3 of 32 positions: 9.4 % of tones, about 0.21 dB if erased (5log10)
+   6 of 32 positions: 18.8 % of tones, about 0.45 dB if erased (5log10)
+   1 of 64 positions: 1.6 % of tones, about 0.03 dB if erased (5log10)
+   2 of 64 positions: 3.1 % of tones, about 0.07 dB if erased (5log10)
+   3 of 64 positions: 4.7 % of tones, about 0.10 dB if erased (5log10)
+   6 of 64 positions: 9.4 % of tones, about 0.21 dB if erased (5log10)
+
+6. Gain lost when each look is scaled to unit total power
+   Line of strength L dB above the noise of ONE bin, B bins in the passband.
+   B=64: L=10 dB: 0.63 dB  L=20 dB: 4.09 dB  L=25 dB: 7.74 dB  L=30 dB: 12.21 dB  L=40 dB: 21.97 dB
+   B=128: L=10 dB: 0.33 dB  L=20 dB: 2.51 dB  L=25 dB: 5.40 dB  L=30 dB: 9.45 dB  L=40 dB: 18.98 dB
+
+7. Threshold inflation from an uncorrected scale error (Gaussian statistic)
+   False-alarm factor at a fixed cutoff z when the true sigma is 1+e.
+   z=5: e=2 %: x1.7  e=5 %: x3.3  e=10 %: x9.6
+   z=6: e=2 %: x2.0  e=5 %: x5.6  e=10 %: x24.9
+   z=7: e=2 %: x2.6  e=5 %: x10.2  e=10 %: x77.0

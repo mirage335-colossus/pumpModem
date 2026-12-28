@@ -1,0 +1,169 @@
+
+== A. Window figures, periodic, N=256 (compare Harris 1978 Table I)
+window              ENBW bins  loss dB  scallop dB  corr50%  net loss of 50%-overlapped energy sum dB
+rectangular             1.00     0.00       3.92     0.500        -0.62
+sine                    1.23     0.91       2.10     0.318        -0.19
+Hann                    1.50     1.76       1.42     0.167         0.37
+Hamming                 1.36     1.34       1.75     0.234         0.06
+Blackman-Harris 4       2.00     3.02       0.83     0.038         1.52
+
+== B. Bins raised above the noise by one line midway between bins (count both sides, of 256)
+INR = line power x N / noise power per sample (matched rectangular bin), dB
+window                   15     25     35     45     60
+rectangular               4     12     36    126    256
+sine                      2      2      2      2      2
+Hann                      2      4      6      8     12
+Hamming                   2      4      4     10     84
+Blackman-Harris 4         4      4      6      6      8
+rectangular envelope: radius in bins = 10^(INR/20)/pi: 15 dB 1.8, 25 dB 5.7, 35 dB 17.9, 45 dB 56.6, 60 dB 318.3
+
+== C. The same line seen with other transform lengths (steady line, white noise)
+A line L dB above a T-second bin is L-10log10(T/t) dB above a t-second bin
+  25 dB at 64 ms ->  19.0 dB at     16 ms
+  25 dB at 64 ms ->  22.0 dB at     32 ms
+  25 dB at 64 ms ->  25.0 dB at     64 ms
+  25 dB at 64 ms ->  28.0 dB at    128 ms
+  25 dB at 64 ms ->  32.0 dB at    320 ms
+  25 dB at 64 ms ->  33.9 dB at    500 ms
+  25 dB at 64 ms ->  38.0 dB at   1280 ms
+  25 dB at 64 ms with noise 8000 Hz wide: line/total-noise  -2.1 dB, unit-power scaling lowers noise and tone alike by  2.1 dB
+  25 dB at 64 ms with noise 2400 Hz wide: line/total-noise   3.1 dB, unit-power scaling lowers noise and tone alike by  4.9 dB
+
+== D. Fraction of spectrum zeroed: spread signal, and energy sum over many hops
+fraction   direct-sequence 1-f dB   hopping tone, zeros left in the sum 5log10(1-f) dB
+   0.010          -0.04                      -0.02
+   0.031          -0.14                      -0.07
+   0.062          -0.28                      -0.14
+   0.094          -0.43                      -0.21
+   0.100          -0.46                      -0.23
+   0.200          -0.97                      -0.48
+   0.500          -3.01                      -1.51
+
+== E. N-sigma threshold on Rayleigh magnitudes: clean-noise bins removed, and wanted tones removed
+ N   thr/noise dB  clean bins   P(tone bin removed) for tone SNR in that bin, dB:
+                                      0       3       6      10      13      16      20
+ 2       5.17     3.74e-02       0.190   0.368   0.673   0.980   1.000   1.000   1.000
+ 3       7.14     5.63e-03       0.058   0.154   0.410   0.917   0.999   1.000   1.000
+ 4       8.75     5.51e-04       0.012   0.045   0.184   0.764   0.995   1.000   1.000
+ 5      10.11     3.51e-05       0.002   0.009   0.059   0.522   0.970   1.000   1.000
+ 6      11.28     1.46e-06       0.000   0.001   0.013   0.272   0.889   1.000   1.000
+Tone SNR against transform length for a tone of 0 dB in a 32 ms bin that stays put: 32 ms 0 dB, 64 ms 3 dB, 320 ms 10 dB, 1280 ms 16 dB
+
+== F. Reciprocal weighting from K independent looks per bin
+SMI mean loss (K-N+2)/(K+1), N=32 (full covariance): K=32 -12.17 dB, K=61 -3.01 dB, K=64 -2.81 dB, K=128 -1.19 dB, K=256 -0.56 dB
+  K    diag. weights, coherent (K-2)/(K-1) dB   energy sum 5log10((K-2)/K) dB   cutoff rise at Pfa 1e-6, 1e-9 (one bin) dB
+   4              -1.76                          -1.51                     9.48   15.33
+   8              -0.67                          -0.62                     4.28    6.78
+  16              -0.30                          -0.29                     2.01    3.11
+  32              -0.14                          -0.14                     0.97    1.48
+  61              -0.07                          -0.07                     0.50    0.76
+ 121              -0.04                          -0.04                     0.25    0.38
+ 256              -0.02                          -0.02                     0.12    0.18
+
+== G. Wanted tone included in its own reference: weight 1/(mean magnitude)
+p = share of the reference window holding the tone; power weight relative to a noise bin, dB
+tone/noise in bin     0.031   0.100   0.165   0.330   0.660   1.000
+         0 dB         -0.11   -0.35   -0.57   -1.11   -2.10   -3.01
+         6 dB         -0.33   -1.01   -1.61   -2.96   -5.17   -6.97
+        10 dB         -0.61   -1.81   -2.81   -4.93   -8.06  -10.41
+        15 dB         -1.19   -3.35   -5.00   -8.15  -12.28  -15.14
+        20 dB         -2.16   -5.60   -7.94  -12.01  -16.87  -20.04
+        25 dB         -3.67   -8.57  -11.54  -16.32  -21.65  -25.01
+(approximation: tone+noise magnitude taken as sqrt(1+snr) noise units)
+
+== H. Median along time as the floor: bias when a share p of looks is occupied (p<0.5, occupants above median)
+  p=0.031  median rises  0.20 dB
+  p=0.100  median rises  0.68 dB
+  p=0.200  median rises  1.51 dB
+  p=0.300  median rises  2.57 dB
+  p=0.400  median rises  4.12 dB
+  p=0.450  median rises  5.39 dB
+  p=0.490  median rises  7.54 dB
+  p>=0.5: the median is an occupied value; no bound from the noise
+
+== I. Estimate and subtract a line (ML / least squares, white noise)
+Residual energy after fitting m real parameters = m/2 noise units (one 1/T bin holds 1 unit), at high INR
+  phase+amplitude 1.0, plus frequency 1.5, plus chirp 2.0; so depth = INR(T) - 10log10(m/2)
+CRB frequency rms = sqrt(6/INR)/(2 pi T), INR = A^2 T/N0:
+  T=0.064 s, line 25 dB at 64 ms: INR  25.0 dB, f rms   0.3425 Hz, depth bound (3 par.)  23.2 dB
+  T=0.320 s, line 25 dB at 64 ms: INR  32.0 dB, f rms   0.0306 Hz, depth bound (3 par.)  30.2 dB
+  T=1.000 s, line 25 dB at 64 ms: INR  36.9 dB, f rms   0.0055 Hz, depth bound (3 par.)  35.2 dB
+  T=4.000 s, line 25 dB at 64 ms: INR  43.0 dB, f rms   0.0007 Hz, depth bound (3 par.)  41.2 dB
+Unmodelled linear drift r Hz/s: residual fraction = (pi r T^2)^2/180 (small angle, phase and slope removed)
+  longest T for a residual of -20 / -30 / -40 dB:
+  r=  0.01    6.535 s    3.675 s    2.067 s
+  r=  0.10    2.067 s    1.162 s    0.653 s
+  r=  1.00    0.653 s    0.367 s    0.207 s
+  r= 10.00    0.207 s    0.116 s    0.065 s
+  r= 17.00    0.158 s    0.089 s    0.050 s
+  r= 50.00    0.092 s    0.052 s    0.029 s
+  r=100.00    0.065 s    0.037 s    0.021 s
+Phase noise: residual fraction = 1-exp(-var); rms phase for -20/-30/-40 dB: 0.1003 rad, 0.0316 rad, 0.0100 rad
+Wanted tone of length D at the line's frequency inside a fit of length T keeps 1-D/T of its energy:
+  D/T=0.01: -0.04 dB, D/T=0.05: -0.22 dB, D/T=0.1: -0.46 dB, D/T=0.25: -1.25 dB, D/T=0.5: -3.01 dB, D/T=0.9: -10.00 dB
+
+== J. One-pole notch H=(1-z0/z)/(1-k z0/z) at 8 kHz; energy of a tone kept (matched detector, dB)
+k=0.98653 stages 2: 3 dB full width   34.3 Hz per stage, time constant    9.3 ms
+   tone    16 ms  0 Hz  -15.0  5 Hz  -13.8  15.625 Hz   -9.1  31.25 Hz   -4.6  62.5 Hz   -1.3  125 Hz   -0.2
+   tone    32 ms  0 Hz  -30.0  5 Hz  -18.4  15.625 Hz   -8.8  31.25 Hz   -3.5  62.5 Hz   -0.9  125 Hz   -0.1
+   tone   320 ms  0 Hz  -60.0  5 Hz  -22.4  15.625 Hz   -7.1  31.25 Hz   -2.3  62.5 Hz   -0.6  125 Hz   -0.1
+   tone  1280 ms  0 Hz  -60.0  5 Hz  -22.2  15.625 Hz   -6.9  31.25 Hz   -2.2  62.5 Hz   -0.5  125 Hz   -0.0
+k=0.99500 stages 1: 3 dB full width   12.7 Hz per stage, time constant   25.0 ms
+   tone    16 ms  0 Hz   -2.6  5 Hz   -2.6  15.625 Hz   -2.1  31.25 Hz   -1.0  62.5 Hz   -0.1  125 Hz   -0.0
+   tone    32 ms  0 Hz   -5.0  5 Hz   -4.4  15.625 Hz   -2.0  31.25 Hz   -0.4  62.5 Hz   -0.1  125 Hz   -0.0
+   tone   320 ms  0 Hz  -22.1  5 Hz   -4.6  15.625 Hz   -0.7  31.25 Hz   -0.2  62.5 Hz   -0.0  125 Hz    0.0
+   tone  1280 ms  0 Hz  -34.2  5 Hz   -4.3  15.625 Hz   -0.7  31.25 Hz   -0.2  62.5 Hz   -0.0  125 Hz    0.0
+k=0.99900 stages 1: 3 dB full width    2.5 Hz per stage, time constant  125.0 ms
+   tone    16 ms  0 Hz   -0.5  5 Hz   -0.5  15.625 Hz   -0.4  31.25 Hz   -0.2  62.5 Hz   -0.0  125 Hz    0.0
+   tone    32 ms  0 Hz   -1.1  5 Hz   -1.0  15.625 Hz   -0.4  31.25 Hz   -0.0  62.5 Hz   -0.0  125 Hz    0.0
+   tone   320 ms  0 Hz   -8.9  5 Hz   -0.5  15.625 Hz   -0.0  31.25 Hz   -0.0  62.5 Hz    0.0  125 Hz    0.0
+   tone  1280 ms  0 Hz  -20.2  5 Hz   -0.3  15.625 Hz   -0.0  31.25 Hz   -0.0  62.5 Hz    0.0  125 Hz    0.0
+k=0.99990 stages 1: 3 dB full width    0.3 Hz per stage, time constant 1250.0 ms
+   tone    16 ms  0 Hz   -0.1  5 Hz   -0.1  15.625 Hz   -0.0  31.25 Hz   -0.0  62.5 Hz    0.0  125 Hz    0.0
+   tone    32 ms  0 Hz   -0.1  5 Hz   -0.1  15.625 Hz   -0.0  31.25 Hz    0.0  62.5 Hz    0.0  125 Hz    0.0
+   tone   320 ms  0 Hz   -1.1  5 Hz   -0.0  15.625 Hz   -0.0  31.25 Hz    0.0  62.5 Hz    0.0  125 Hz    0.0
+   tone  1280 ms  0 Hz   -4.1  5 Hz   -0.0  15.625 Hz   -0.0  31.25 Hz    0.0  62.5 Hz    0.0  125 Hz    0.0
+
+== K. Wiener line enhancer, L taps, one line of per-sample power ratio s: canceller residual 1/(1+Ls)^2
+  L=  16 s=-20 dB:   1.3 dB  s=-10 dB:   8.3 dB  s=-2 dB:  20.9 dB  s=+4 dB:  32.3 dB  s=+10 dB:  44.1 dB
+  L=  64 s=-20 dB:   4.3 dB  s=-10 dB:  17.4 dB  s=-2 dB:  32.3 dB  s=+4 dB:  44.2 dB  s=+10 dB:  56.1 dB
+  L= 256 s=-20 dB:  11.0 dB  s=-10 dB:  28.5 dB  s=-2 dB:  44.2 dB  s=+4 dB:  56.2 dB  s=+10 dB:  68.2 dB
+  ideal static predictor only; LMS misadjustment, delay choice and drift are extra
+
+== L. A fixed receiver-frequency line after Doppler correction
+JO-97 field track -601 to +419 Hz over the 61.44 s word: mean slope 16.6 Hz/s
+  r=  1 Hz/s: smear per look  0.02 Hz (16 ms)  0.06 Hz (64 ms)   0.32 Hz (320 ms)   1.28 Hz (1.28 s); equal-smear transform 1/sqrt(r)  1000 ms; time in a 31.25 Hz position  31.25 s
+  r= 17 Hz/s: smear per look  0.27 Hz (16 ms)  1.09 Hz (64 ms)   5.44 Hz (320 ms)  21.76 Hz (1.28 s); equal-smear transform 1/sqrt(r)   243 ms; time in a 31.25 Hz position   1.84 s
+  r= 50 Hz/s: smear per look  0.80 Hz (16 ms)  3.20 Hz (64 ms)  16.00 Hz (320 ms)  64.00 Hz (1.28 s); equal-smear transform 1/sqrt(r)   141 ms; time in a 31.25 Hz position   0.62 s
+
+== M. Arithmetic, 8 kHz complex stream, real flops/s, FFT = 5 N log2 N
+  FFT-weight-IFFT N=512 hop=128:   2.88 M, block delay     64 ms
+  FFT-weight-IFFT N=512 hop=256:   1.44 M, block delay     64 ms
+  FFT-weight-IFFT N=2048 hop=1024:   1.76 M, block delay    256 ms
+  FFT-weight-IFFT N=8192 hop=4096:   2.08 M, block delay   1024 ms
+  complex LMS, 64 taps:   8.19 M (serial recursion)
+  complex LMS, 256 taps:  32.77 M (serial recursion)
+  one-pole complex notch:   0.13 M per line (serial recursion)
+
+== A2. Loss left after 50% overlap without a synthesis window, wanted signal despread coherently
+window              add shifted copies dB   keep middle half of each block dB
+rectangular                   0.00                         0.00
+sine                          0.04                         0.04
+Hann                          0.00                         0.15
+Hamming                       0.00                         0.12
+Blackman-Harris 4             0.32                         0.59
+
+== F2. Looks that share one floor estimate: uncentred sum has variance factor 1 + m/K
+  m=  5 looks scored against one K=30 look reference: -0.33 dB
+  m= 10 looks scored against one K=30 look reference: -0.62 dB
+  m= 60 looks scored against one K=60 look reference: -1.51 dB
+  m= 60 looks scored against one K=600 look reference: -0.21 dB
+
+== N. Simulated: 192 hops on 32 positions, 10 looks each, uncentred energy sum, one steady line
+  ideal clean deflection 11.01; tone 6 dB below noise per look; dB of tone level relative to ideal
+  line none  raw +0.1 | weight60 -1.7 | weight600 -0.1 | zero -0.0 | fill +0.0
+  line 15 dB raw lost | weight60 -1.6 | weight600 -0.4 | zero -0.6 | fill -0.1
+  line 25 dB raw lost | weight60 -1.5 | weight600 -0.1 | zero -0.7 | fill -0.2
+  line 40 dB raw lost | weight60 -1.9 | weight600 -0.5 | zero -0.7 | fill -0.2
+  zero = hits on the line position score 0; fill = they score the noise mean. 600 trials, about +/-0.2 dB.
+  Leakage to other positions is not modelled, and the receiver's own row centring is not modelled.

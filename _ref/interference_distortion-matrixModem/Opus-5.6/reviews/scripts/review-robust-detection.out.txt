@@ -1,0 +1,229 @@
+A. CLEAN Gaussian noise: efficiency of a score relative to the energy sum
+   (energy sum = locally optimum, efficiency 1). loss = 5log10(1/eff).
+   clip each cell at 0.5 x mean noise             eff 0.3180  loss  2.49 dB
+   clip each cell at 1 x mean noise               eff 0.5417  loss  1.33 dB
+   clip each cell at 1.5 x mean noise             eff 0.6962  loss  0.79 dB
+   clip each cell at 2 x mean noise               eff 0.8013  loss  0.48 dB
+   clip each cell at 3 x mean noise               eff 0.9178  loss  0.19 dB
+   clip each cell at 4 x mean noise               eff 0.9673  loss  0.07 dB
+   clip each cell at 5 x mean noise               eff 0.9874  loss  0.03 dB
+   clip each cell at 6 x mean noise               eff 0.9952  loss  0.01 dB
+   clip each cell at 8 x mean noise               eff 0.9993  loss  0.00 dB
+   blank above 3 (replace by the mean, 1)         eff 0.5255  loss  1.40 dB
+   blank above 4 (replace by the mean, 1)         eff 0.6940  loss  0.79 dB
+   blank above 5 (replace by the mean, 1)         eff 0.8259  loss  0.42 dB
+   blank above 6 (replace by the mean, 1)         eff 0.9085  loss  0.21 dB
+   blank above 8 (replace by the mean, 1)         eff 0.9782  loss  0.05 dB
+   1-bit threshold at best level 1.59             eff 0.6476  loss  0.94 dB
+   log energy (product combining)                 eff 0.6079  loss  1.08 dB
+   envelope (square root of energy)               eff 0.9149  loss  0.19 dB
+   rank (Mann-Whitney), large reference           eff 0.7500  loss  0.62 dB
+   rank squared                                   eff 0.8681  loss  0.31 dB
+   Savage (exponential) scores                    eff 1.0000  loss  0.00 dB
+   normal scores                                  eff 0.8158  loss  0.44 dB
+   self-normalised x/sum over M=16 cells          eff 0.8824  loss  0.27 dB
+   self-normalised x/sum over M=32 cells          eff 0.9394  loss  0.14 dB
+   self-normalised x/sum over M=64 cells          eff 0.9692  loss  0.07 dB
+   row-centred energy only, M=32 (own mean removed) eff 0.9688  loss  0.07 dB
+
+A2. Same scores after K looks are summed inside a tone (x ~ Gamma(K))
+   clip at mean + z standard deviations of the K-look sum
+   K= 1  z=1,2,3,4: 0.48  0.19  0.07  0.03 dB   log: 1.07 dB
+   K= 2  z=1,2,3,4: 0.37  0.12  0.04  0.01 dB   log: 0.55 dB
+   K= 4  z=1,2,3,4: 0.29  0.08  0.02  0.00 dB   log: 0.28 dB
+   K= 8  z=1,2,3,4: 0.24  0.05  0.01  0.00 dB   log: 0.14 dB
+   K=16  z=1,2,3,4: 0.21  0.04  0.01  0.00 dB   log: 0.07 dB
+
+A3. Pre-transform (time-sample) limiter, complex Gaussian noise, weak signal
+   Huber limiter, Borio-Li-Closas 2018 eq. (24); T in units of per-quadrature sigma
+   T=0.010: SNR factor 0.7854 =  -1.05 dB
+   T=0.500: SNR factor 0.8223 =  -0.85 dB
+   T=1.000: SNR factor 0.8916 =  -0.50 dB
+   T=1.345: SNR factor 0.9344 =  -0.29 dB
+   T=2.000: SNR factor 0.9825 =  -0.08 dB
+   T=3.000: SNR factor 0.9991 =  -0.00 dB
+
+B. Loss in dB (signal power) against clean energy sum, large-N (Gaussian) limit
+   linear = plain sum; clip*/blank* = best threshold for that row; clip3 = fixed 3;
+   known = cell state known, its energy weighted by slope/variance; LO = locally optimum,
+   density known (for a steady tone of known level LO also uses the ring x ~ rho, so it can beat known).
+   Threshold grid ends at c = 9.8; entries marked (9.8) are at that limit.
+  interferer type: tone
+   eps    INR  linear  clip3  clip*(c)     blank*(c)    1bit*  log    rank   LO     known
+   0.016    0    0.10   0.26   0.10 (8.2)   0.11 (9.8)   1.03   1.13   0.68   0.10   0.02
+   0.016    5    0.49   0.37   0.32 (4.2)   0.42 (7.8)   1.10   1.19   0.73   0.32   0.03
+   0.016   10    2.27   0.42   0.41 (3.4)   0.26 (7.0)   1.10   1.28   0.76   0.19   0.03
+   0.016   15    6.20   0.42   0.41 (3.4)   0.05 (9.8)   1.10   1.43   0.76   0.02   0.03
+   0.016   20   10.99   0.42   0.41 (3.4)   0.05 (9.8)   1.10   1.61   0.76   0.02   0.03
+   0.016   25   15.95   0.42   0.41 (3.4)   0.05 (9.8)   1.10   1.82   0.76   0.02   0.03
+   0.016   30   20.94   0.42   0.41 (3.4)   0.05 (9.8)   1.10   2.04   0.76   0.02   0.03
+   0.016   40   30.94   0.42   0.41 (3.4)   0.05 (9.8)   1.10   2.52   0.76   0.02   0.03
+   0.062    0    0.37   0.48   0.36 (6.2)   0.38 (9.8)   1.23   1.28   0.84   0.35   0.09
+   0.062    5    1.48   0.89   0.89 (3.0)   1.20 (5.4)   1.50   1.50   1.06   0.87   0.12
+   0.062   10    4.54   1.03   0.96 (2.2)   0.53 (5.8)   1.49   1.83   1.18   0.39   0.13
+   0.062   15    9.02   1.02   0.96 (2.2)   0.15 (9.8)   1.48   2.27   1.18   0.07   0.14
+   0.062   20   13.89   1.02   0.96 (2.2)   0.15 (9.8)   1.48   2.75   1.18   0.07   0.14
+   0.062   25   18.85   1.02   0.96 (2.2)   0.15 (9.8)   1.48   3.23   1.18   0.07   0.14
+   0.062   30   23.84   1.02   0.96 (2.2)   0.15 (9.8)   1.48   3.70   1.19   0.07   0.14
+   0.062   40   33.84   1.02   0.96 (2.2)   0.15 (9.8)   1.48   4.55   1.19   0.07   0.14
+   0.250    0    1.14   1.29   1.14 (9.8)   1.21 (9.8)   2.01   1.90   1.49   1.10   0.40
+   0.250    5    3.24   2.67   2.41 (1.8)   2.67 (1.0)   2.83   2.67   2.47   2.14   0.53
+   0.250   10    6.97   2.85   2.27 (1.4)   1.24 (5.0)   2.59   3.52   3.04   0.78   0.59
+   0.250   15   11.55   2.80   2.25 (1.8)   0.63 (9.8)   2.58   4.42   3.09   0.30   0.61
+   0.250   20   16.42   2.80   2.25 (1.8)   0.64 (9.8)   2.58   5.24   3.10   0.29   0.62
+   0.250   25   21.38   2.80   2.25 (1.8)   0.64 (9.8)   2.58   5.96   3.11   0.29   0.62
+   0.250   30   26.37   2.80   2.25 (1.8)   0.64 (9.8)   2.58   6.60   3.12   0.29   0.62
+   0.250   40   36.37   2.80   2.25 (1.8)   0.64 (9.8)   2.58   7.67   3.12   0.29   0.62
+  interferer type: noise
+   eps    INR  linear  clip3  clip*(c)     blank*(c)    1bit*  log    rank   LO     known
+   0.016    0    0.13   0.25   0.11 (6.2)   0.13 (9.8)   1.02   1.12   0.67   0.11   0.03
+   0.016    5    0.74   0.32   0.26 (4.2)   0.29 (7.8)   1.06   1.17   0.71   0.24   0.03
+   0.016   10    3.22   0.38   0.36 (3.4)   0.28 (7.4)   1.09   1.26   0.74   0.22   0.03
+   0.016   15    7.59   0.40   0.39 (3.4)   0.18 (7.8)   1.10   1.38   0.75   0.15   0.03
+   0.016   20   12.49   0.41   0.40 (3.4)   0.11 (9.0)   1.10   1.54   0.76   0.09   0.03
+   0.016   25   17.46   0.41   0.41 (3.4)   0.07 (9.8)   1.10   1.74   0.76   0.06   0.03
+   0.016   30   22.46   0.41   0.41 (3.4)   0.05 (9.8)   1.10   1.95   0.76   0.05   0.03
+   0.016   40   32.46   0.42   0.41 (3.4)   0.05 (9.8)   1.10   2.42   0.76   0.04   0.03
+   0.062    0    0.48   0.45   0.38 (4.6)   0.45 (9.4)   1.19   1.26   0.81   0.37   0.10
+   0.062    5    2.08   0.72   0.72 (3.0)   0.82 (6.2)   1.35   1.44   0.96   0.65   0.13
+   0.062   10    5.79   0.90   0.88 (2.6)   0.73 (6.2)   1.44   1.74   1.09   0.59   0.14
+   0.062   15   10.50   0.98   0.93 (2.6)   0.50 (6.6)   1.47   2.13   1.15   0.42   0.14
+   0.062   20   15.44   1.01   0.95 (2.6)   0.34 (7.4)   1.48   2.58   1.17   0.29   0.14
+   0.062   25   20.42   1.02   0.96 (2.2)   0.24 (8.6)   1.48   3.05   1.18   0.22   0.14
+   0.062   30   25.42   1.02   0.96 (2.2)   0.18 (9.4)   1.48   3.52   1.18   0.18   0.14
+   0.062   40   35.42   1.02   0.96 (2.2)   0.16 (9.8)   1.48   4.38   1.19   0.15   0.14
+   0.250    0    1.44   1.19   1.17 (3.4)   1.42 (9.4)   1.84   1.78   1.36   1.15   0.45
+   0.250    5    4.21   2.05   1.93 (2.2)   2.32 (4.6)   2.40   2.45   2.03   1.84   0.58
+   0.250   10    8.48   2.57   2.18 (1.8)   2.01 (4.6)   2.55   3.30   2.63   1.69   0.62
+   0.250   15   13.29   2.73   2.23 (1.8)   1.51 (5.0)   2.58   4.17   2.94   1.31   0.62
+   0.250   20   18.23   2.78   2.25 (1.8)   1.13 (6.2)   2.58   4.99   3.06   1.01   0.62
+   0.250   25   23.21   2.80   2.25 (1.8)   0.89 (7.0)   2.58   5.72   3.10   0.83   0.62
+   0.250   30   28.21   2.80   2.25 (1.8)   0.76 (8.2)   2.58   6.37   3.12   0.73   0.62
+   0.250   40   38.21   2.80   2.25 (1.8)   0.65 (9.8)   2.58   7.47   3.12   0.65   0.62
+
+C. Worst duty at fixed AVERAGE interference power P = eps*rho (noise type).
+   Loss in dB against clean; full-band Gaussian interference loses 10log10(1+P).
+   P=0.1: full band 0.41 dB
+      eps= 1.0000 linear   0.41  clip3  0.65  clip*  0.41 (c=24.2)  rank  1.04  known  0.41
+      eps= 0.5000 linear   0.45  clip3  0.66  clip*  0.45 (c=11.4)  rank  1.02  known  0.36
+      eps= 0.2500 linear   0.52  clip3  0.65  clip*  0.51 (c= 6.2)  rank  0.99  known  0.28
+      eps= 0.1250 linear   0.65  clip3  0.62  clip*  0.56 (c= 4.6)  rank  0.94  known  0.20
+      eps= 0.0625 linear   0.89  clip3  0.56  clip*  0.53 (c= 3.8)  rank  0.87  known  0.12
+      eps= 0.0156 linear   1.96  clip3  0.36  clip*  0.33 (c= 3.8)  rank  0.73  known  0.03
+      eps= 0.0039 linear   4.00  clip3  0.24  clip*  0.15 (c= 4.6)  rank  0.66  known  0.01
+   P=1: full band 3.01 dB
+      eps= 1.0000 linear   3.01  clip3  3.80  clip*  3.01 (c=24.2)  rank  3.63  known  3.01
+      eps= 0.5000 linear   3.89  clip3  3.05  clip*  2.99 (c= 2.2)  rank  2.97  known  1.28
+      eps= 0.2500 linear   5.00  clip3  2.20  clip*  2.02 (c= 1.8)  rank  2.17  known  0.60
+      eps= 0.1250 linear   6.28  clip3  1.47  clip*  1.35 (c= 2.2)  rank  1.53  known  0.29
+      eps= 0.0625 linear   7.66  clip3  0.94  clip*  0.91 (c= 2.6)  rank  1.12  known  0.14
+      eps= 0.0156 linear  10.57  clip3  0.41  clip*  0.40 (c= 3.4)  rank  0.76  known  0.03
+      eps= 0.0039 linear  13.55  clip3  0.24  clip*  0.17 (c= 4.2)  rank  0.66  known  0.01
+   P=10: full band 10.41 dB
+      eps= 1.0000 linear  10.41  clip3 14.06  clip* 10.81 (c=24.2)  rank 11.04  known 10.41
+      eps= 0.5000 linear  12.53  clip3  4.63  clip*  3.73 (c= 1.4)  rank  5.75  known  1.50
+      eps= 0.2500 linear  14.29  clip3  2.75  clip*  2.24 (c= 1.8)  rank  2.98  known  0.62
+      eps= 0.1250 linear  15.91  clip3  1.67  clip*  1.45 (c= 1.8)  rank  1.75  known  0.29
+      eps= 0.0625 linear  17.47  clip3  1.01  clip*  0.96 (c= 2.6)  rank  1.18  known  0.14
+      eps= 0.0156 linear  20.52  clip3  0.41  clip*  0.41 (c= 3.4)  rank  0.76  known  0.03
+      eps= 0.0039 linear  23.54  clip3  0.25  clip*  0.17 (c= 4.2)  rank  0.66  known  0.01
+
+D. Finite word: N cells, steady tone in 1 of M=64 positions, false alarm 1e-6,
+   50% detection. Exact mixture over the number of hits + Lugannani-Rice tail.
+   N=40: clean per-tone SNR needed -0.22 dB
+      INR 10 dB: needed   3.29 dB, loss   3.52 dB; large-N formula   2.27 dB; mean hits 0.6
+      INR 20 dB: needed  12.25 dB, loss  12.48 dB; large-N formula  10.99 dB; mean hits 0.6
+      INR 25 dB: needed  17.29 dB, loss  17.51 dB; large-N formula  15.95 dB; mean hits 0.6
+      INR 30 dB: needed  22.35 dB, loss  22.57 dB; large-N formula  20.94 dB; mean hits 0.6
+      INR 40 dB: needed  32.40 dB, loss  32.63 dB; large-N formula  30.94 dB; mean hits 0.6
+   N=160: clean per-tone SNR needed -3.72 dB
+      INR 10 dB: needed  -0.67 dB, loss   3.06 dB; large-N formula   2.27 dB; mean hits 2.5
+      INR 20 dB: needed   8.28 dB, loss  12.00 dB; large-N formula  10.99 dB; mean hits 2.5
+      INR 25 dB: needed  13.26 dB, loss  16.99 dB; large-N formula  15.95 dB; mean hits 2.5
+      INR 30 dB: needed  18.31 dB, loss  22.03 dB; large-N formula  20.94 dB; mean hits 2.5
+      INR 40 dB: needed  28.35 dB, loss  32.08 dB; large-N formula  30.94 dB; mean hits 2.5
+   N=640: clean per-tone SNR needed -6.99 dB
+      INR 10 dB: needed  -4.28 dB, loss   2.72 dB; large-N formula   2.27 dB; mean hits 10.0
+      INR 20 dB: needed   4.62 dB, loss  11.61 dB; large-N formula  10.99 dB; mean hits 10.0
+      INR 25 dB: needed   9.56 dB, loss  16.56 dB; large-N formula  15.95 dB; mean hits 10.0
+      INR 30 dB: needed  14.53 dB, loss  21.53 dB; large-N formula  20.94 dB; mean hits 10.0
+      INR 40 dB: needed  24.50 dB, loss  31.50 dB; large-N formula  30.94 dB; mean hits 10.0
+
+D2. Same word with each cell clipped at c (exact convolution by FFT)
+   N=160, clip 2: needed  -3.18 dB clean;  -3.07 dB with 25 dB tone in 1/64;  -2.66 dB in 4/64
+   N=160, clip 3: needed  -3.55 dB clean;  -3.29 dB with 25 dB tone in 1/64;  -2.70 dB in 4/64
+   N=160, clip 4: needed  -3.66 dB clean;  -3.29 dB with 25 dB tone in 1/64;  -2.40 dB in 4/64
+
+E. Row scaling with one interferer in a row of M cells (row centred on its own
+   mean, divided by its own standard deviation).  std of a QUIET cell after scaling,
+   largest value the interfered cell can take, and loss if the scores are then
+   rounded to a step (illustrative steps, not the modem's formats).
+   Each entry: smallest..largest loss in dB over 16 positions of the rounding boundary
+   (99 = nothing left).  M cells per row, one steady tone of the given INR in the row.
+   M   INR   quiet std  max |z|       step 1/16      step 1/8      step 1/4      step 1/2        step 1
+   32  none    1.0000    5.57       0.00..0.00    0.00..0.00    0.01..0.01    0.04..0.05    0.14..0.21
+   32    10    0.4636    5.57       0.00..0.00    0.01..0.01    0.05..0.06    0.16..0.24    0.45..0.99
+   32    15    0.1734    5.57       0.02..0.03    0.08..0.10    0.26..0.44    0.62..1.79    0.91..5.99
+   32    20    0.0568    5.57       0.17..0.25    0.46..1.04    0.83..3.21    0.94..9.67   0.97..24.19
+   32    25    0.0181    5.57       0.72..2.10    0.93..6.41   0.97..17.16   0.97..44.86   1.12..99.00
+   32    30    0.0057    5.57      0.99..13.15   0.94..31.76   1.22..74.50   1.15..99.00   3.90..99.00
+   32    40    0.0006    5.57      2.88..99.00   7.73..99.00   1.38..99.00  19.72..99.00  74.16..99.00
+   64  none    1.0000    7.94       0.00..0.00    0.00..0.00    0.01..0.01    0.04..0.05    0.14..0.21
+   64    10    0.5923    7.94       0.00..0.00    0.01..0.01    0.03..0.03    0.11..0.15    0.32..0.61
+   64    15    0.2399    7.94       0.01..0.01    0.04..0.05    0.15..0.23    0.43..0.94    0.81..3.47
+   64    20    0.0796    7.94       0.09..0.13    0.29..0.53    0.67..2.07    0.92..7.01   0.97..15.96
+   64    25    0.0254    7.94       0.52..1.26    0.87..3.66   0.98..10.55   0.94..28.19   1.12..69.08
+   64    30    0.0081    7.94       0.96..7.78   0.94..21.13   1.04..48.82   1.67..99.00   3.83..99.00
+   64    40    0.0008    7.94      3.38..99.00   6.83..99.00  15.08..99.00  33.54..99.00  72.84..99.00
+
+F. Constant false-alarm rate threshold losses, exponential cells, single test, Pfa 1e-6
+   ADT = E(T Z); loss = 10log10(ADT / 13.816).  Formulas: CA Pfa=(1+T/N)^-N;
+   OS Pfa = prod_{i<k}(N-i)/(N-i+T).  J = strong interferers in the N reference cells.
+   N= 8: CA loss  4.28 dB; OS k= 6 loss  6.15 dB; OS J=1:  7.31; OS J=2:  9.18; CA with one 20 dB interferer 15.58
+   N=16: CA loss  2.01 dB; OS k=12 loss  2.94 dB; OS J=1:  3.53; OS J=2:  4.24; OS J=4:  6.73; CA with one 20 dB interferer 10.61
+   N=24: CA loss  1.31 dB; OS k=18 loss  1.94 dB; OS J=1:  2.33; OS J=2:  2.78; OS J=4:  3.93; CA with one 20 dB interferer  8.44
+   N=32: CA loss  0.97 dB; OS k=24 loss  1.45 dB; OS J=1:  1.75; OS J=2:  2.07; OS J=4:  2.84; CA with one 20 dB interferer  7.13
+   N=64: CA loss  0.48 dB; OS k=48 loss  0.73 dB; OS J=1:  0.87; OS J=2:  1.03; OS J=4:  1.36; CA with one 20 dB interferer  4.56
+   Noise normalisation of each summed cell by a mean of K clean reference cells
+   (errors independent between cells): efficiency (K-2)/K
+      K=  4: 1.51 dB
+      K=  8: 0.62 dB
+      K= 16: 0.29 dB
+      K= 32: 0.14 dB
+      K= 64: 0.07 dB
+      K=128: 0.03 dB
+
+G. Noise-uncertainty wall of an absolute energy test, Tandra (2.8): rho - 1/rho
+   +-0.01 dB: wall -23.37 dB
+   +-0.1 dB: wall -13.37 dB
+   +-0.5 dB: wall  -6.37 dB
+   +-1 dB: wall  -3.33 dB
+   +-2 dB: wall  -0.20 dB
+   +-3 dB: wall   1.74 dB
+   Keyed contrast test, unknown position-to-position level spread delta (rms, dB): variance 1+2d^2, no wall
+   0.5 dB rms: loss 0.06 dB (first order in d)
+   1 dB rms: loss 0.22 dB (first order in d)
+   2 dB rms: loss 0.77 dB (first order in d)
+   3 dB rms: loss 1.46 dB (first order in d)
+
+H. Monte Carlo check of table B (tone, eps 1/64, 25 dB), 160 cells, seed 1, 8000 words
+   linear : loss  15.94 dB (statistical error about 0.11 dB, test tone 3 dB) against 15.95 dB in table B
+   clip 3 : loss   0.64 dB (statistical error about 0.03 dB, test tone -7 dB) against 0.42 dB in table B
+   log    : loss   2.13 dB (statistical error about 0.04 dB, test tone -7 dB) against 1.82 dB in table B
+
+I. Exact keyed-position null, conditional on ONE received score matrix
+   160 rows x 64 positions, steady 25 dB tone in one column; wrong key = one uniform
+   position per row.  CGF K(s) = sum_rows ln( mean_f exp(s a_tf) ), Lugannani-Rice tail,
+   against 200000 random keys (seed 2) on the same matrix.
+   raw energy: null standard deviation 495.2 (ideal clean value 12.6)
+      keys above threshold 1e-02: saddle-point 8.73e-03, Gaussian formula 2.45e-03
+      keys above threshold 1e-03: saddle-point 8.95e-04, Gaussian formula 4.36e-05
+      keys above threshold 1e-04: saddle-point 7.32e-05, Gaussian formula 2.89e-07
+   clipped at 3: null standard deviation 10.9 (ideal clean value 12.6)
+      keys above threshold 1e-02: saddle-point 9.77e-03, Gaussian formula 8.39e-03
+      keys above threshold 1e-03: saddle-point 9.96e-04, Gaussian formula 6.96e-04
+      keys above threshold 1e-04: saddle-point 1.12e-04, Gaussian formula 6.09e-05
+   column divided by its own mean: null standard deviation 12.4 (ideal clean value 12.6)
+      keys above threshold 1e-02: saddle-point 9.95e-03, Gaussian formula 7.36e-03
+      keys above threshold 1e-03: saddle-point 1.08e-03, Gaussian formula 5.21e-04
+      keys above threshold 1e-04: saddle-point 1.57e-04, Gaussian formula 4.68e-05

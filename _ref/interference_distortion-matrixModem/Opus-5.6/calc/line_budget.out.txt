@@ -1,0 +1,72 @@
+1. Extra signal needed because the line inflates the row variance (dB)
+   loss = 5 log10(1 + 2 I/P + K I^2 (P-1)/P^2)
+   line dB-Hz      K=1     K=4    K=10    K=20    K=80   K=625
+           20      0.4     0.7     1.4     2.1     4.3     8.5
+           25      1.6     3.2     4.8     6.1     9.0    13.4
+           30      4.9     7.6     9.5    11.0    14.0    18.4
+           35      9.6    12.5    14.5    16.0    19.0    23.4
+           37     11.5    14.5    16.5    18.0    21.0    25.4
+           40     14.5    17.5    19.4    21.0    24.0    28.4
+           50     24.4    27.5    29.4    31.0    34.0    38.4
+           60     34.4    37.5    39.4    41.0    44.0    48.4
+           80     54.4    57.5    59.4    61.0    64.0    68.4
+   Line level at which the loss reaches 1 dB, dB-Hz
+   K=   1:  23.4
+   K=   4:  20.9
+   K=  10:  19.1
+   K=  20:  17.7
+   K=  80:  14.8
+   K= 625:  10.4
+
+2. Reference that contains the wanted tone: tone level after dividing by
+   the reference, relative to noise-only scaling (dB). Tone 10 dB over the
+   noise in the filter's own bin, held H of a reference lasting R.
+      H/R  mean power  mean magnitude                median
+     0.02        -0.8            -0.4                  -0.1
+     0.05        -1.8            -1.1                  -0.3
+     0.10        -3.0            -2.0                  -0.7
+     0.20        -4.8            -3.7                  -1.5
+     0.33        -6.3            -5.5                  -3.0
+     0.49        -7.7            -7.2                  -6.7
+     0.51        -7.9            -7.4                  -7.6
+     0.66        -8.8            -8.8                 -10.4
+     1.00       -10.4           -11.3                 -11.8
+
+3. Reference R needed so that a tone of length H fills at most 20 % of it,
+   and how far a line moves in that time in a Doppler-corrected frame
+   tone H   R = 5 H   at 17 Hz/s   at 1 Hz/s
+    0.064 s     0.32 s      5.44 Hz      0.32 Hz
+     0.32 s      1.6 s      27.2 Hz       1.6 Hz
+     1.28 s      6.4 s     108.8 Hz       6.4 Hz
+       10 s       50 s       850 Hz        50 Hz
+       60 s      300 s      5100 Hz       300 Hz
+      600 s     3000 s   5.1e+04 Hz      3000 Hz
+
+4. Cost of removing a fraction of the hopping range (missing tones add
+   neither signal nor noise): 5 log10(1/(1-f)) dB, 2 kHz range
+     15.6 Hz removed:  0.02 dB
+     31.0 Hz removed:  0.03 dB
+     62.5 Hz removed:  0.07 dB
+    125.0 Hz removed:  0.14 dB
+    250.0 Hz removed:  0.29 dB
+    500.0 Hz removed:  0.62 dB
+   1000.0 Hz removed:  1.51 dB
+   With one word on a fixed set of positions the loss is uneven: a word
+   whose tones fall in the gap loses more than the average.
+
+5. Leakage of a line into an untapered look, worst case (half-bin offset)
+   against a Hann look twice as long, relative to the line's own peak (dB)
+   Offsets are half-integer bins of each transform, where sidelobes peak.
+   offset Hz   untapered 16 ms | offset Hz   Hann 32 ms
+       31.25            -3.9  |     46.88        -15.4
+       93.75           -13.5  |    109.38        -41.8
+      156.25           -17.9  |    171.88        -54.1
+      281.25           -23.0  |    296.88        -68.5
+      531.25           -28.5  |    546.88        -84.5
+     1031.25           -34.3  |   1046.88       -101.4
+   Distance beyond which leakage of a line stays below the noise floor
+   30 dB-Hz: untapered       80 Hz, Hann     47 Hz
+   37 dB-Hz: untapered      178 Hz, Hann     52 Hz
+   50 dB-Hz: untapered      796 Hz, Hann     77 Hz
+   60 dB-Hz: untapered     2516 Hz, Hann    110 Hz
+   80 dB-Hz: untapered    25165 Hz, Hann    232 Hz

@@ -1,0 +1,145 @@
+# 3.125Bdx6: tone 320 ms, word 61.440 s, search +/-435.4 Hz, windows 6, coherent symbol 0, looks 20
+# 15.625Bdx16: tone 64 ms, word 32.768 s, search +/-435.5 Hz, windows 6, coherent symbol 0, looks 4
+background	profile	receiver input	C/N0 needed, median	quartile	quartile	never within 24 dB	wrong words	trials
+white noise	3.125 Bd x 6	tracking off, six windows	14.0	14.0	14.0	0	0	16
+white noise	3.125 Bd x 6	tracking on, six windows	14.0	14.0	14.0	0	0	16
+white noise	3.125 Bd x 6	after RS-44 record filter	14.0	14.0	14.0	0	0	16
+white noise	3.125 Bd x 6	after TO-108 record filter	16.2	15.5	16.2	0	0	16
+white noise	3.125 Bd x 6	after JO-97 record filter	14.8	14.8	15.5	0	0	16
+white noise	15.625 Bd x 16	tracking off, six windows	15.5	14.8	15.5	0	0	16
+white noise	15.625 Bd x 16	tracking on, six windows	15.5	14.8	15.5	0	0	16
+white noise	15.625 Bd x 16	after RS-44 record filter	15.5	14.8	15.5	0	0	16
+white noise	15.625 Bd x 16	after TO-108 record filter	15.5	15.5	16.2	0	0	16
+white noise	15.625 Bd x 16	after JO-97 record filter	15.5	15.5	15.5	0	0	16
+New Mexico, TO-108 track, line present	3.125 Bd x 6	tracking off, six windows	32.0	30.5	33.5	0	0	16
+New Mexico, TO-108 track, line present	3.125 Bd x 6	tracking on, six windows	15.5	14.8	16.2	0	0	16
+New Mexico, TO-108 track, line present	3.125 Bd x 6	after RS-44 record filter	17.8	16.2	18.5	0	0	16
+New Mexico, TO-108 track, line present	3.125 Bd x 6	after TO-108 record filter	17.0	15.5	17.0	0	0	16
+New Mexico, TO-108 track, line present	3.125 Bd x 6	after JO-97 record filter	15.5	14.8	16.2	0	0	16
+New Mexico, TO-108 track, line present	15.625 Bd x 16	tracking off, six windows	29.8	27.5	31.2	0	0	16
+New Mexico, TO-108 track, line present	15.625 Bd x 16	tracking on, six windows	29.8	27.5	31.2	0	0	16
+New Mexico, TO-108 track, line present	15.625 Bd x 16	after RS-44 record filter	16.2	15.5	17.8	0	0	16
+New Mexico, TO-108 track, line present	15.625 Bd x 16	after TO-108 record filter	15.5	15.5	17.0	0	0	16
+New Mexico, TO-108 track, line present	15.625 Bd x 16	after JO-97 record filter	16.2	14.8	17.0	0	0	16
+Fort Worth, TO-108 track, line present	3.125 Bd x 6	tracking off, six windows	20.8	17.8	26.0	0	0	16
+Fort Worth, TO-108 track, line present	3.125 Bd x 6	tracking on, six windows	17.8	17.0	19.2	0	0	16
+Fort Worth, TO-108 track, line present	3.125 Bd x 6	after RS-44 record filter	14.8	14.8	15.5	0	0	16
+Fort Worth, TO-108 track, line present	3.125 Bd x 6	after TO-108 record filter	16.2	15.5	16.2	0	0	16
+Fort Worth, TO-108 track, line present	3.125 Bd x 6	after JO-97 record filter	14.8	14.8	15.5	0	0	16
+Fort Worth, TO-108 track, line present	15.625 Bd x 16	tracking off, six windows	18.5	17.0	24.5	0	0	16
+Fort Worth, TO-108 track, line present	15.625 Bd x 16	tracking on, six windows	18.5	17.0	24.5	0	0	16
+Fort Worth, TO-108 track, line present	15.625 Bd x 16	after RS-44 record filter	15.5	15.5	16.2	0	0	16
+Fort Worth, TO-108 track, line present	15.625 Bd x 16	after TO-108 record filter	15.5	15.5	16.2	0	0	16
+Fort Worth, TO-108 track, line present	15.625 Bd x 16	after JO-97 record filter	15.5	15.5	16.2	0	0	16
+West Virginia, TO-108 track, no strong line	3.125 Bd x 6	tracking off, six windows	14.0	13.2	14.0	0	0	16
+West Virginia, TO-108 track, no strong line	3.125 Bd x 6	tracking on, six windows	14.0	13.2	14.0	0	0	16
+West Virginia, TO-108 track, no strong line	3.125 Bd x 6	after RS-44 record filter	14.0	13.2	14.0	0	0	16
+West Virginia, TO-108 track, no strong line	3.125 Bd x 6	after TO-108 record filter	15.5	15.5	16.2	0	0	16
+West Virginia, TO-108 track, no strong line	3.125 Bd x 6	after JO-97 record filter	14.8	14.8	15.5	0	0	16
+West Virginia, TO-108 track, no strong line	15.625 Bd x 16	tracking off, six windows	14.8	14.8	15.5	0	0	16
+West Virginia, TO-108 track, no strong line	15.625 Bd x 16	tracking on, six windows	14.8	14.8	15.5	0	0	16
+West Virginia, TO-108 track, no strong line	15.625 Bd x 16	after RS-44 record filter	14.8	14.8	15.5	0	0	16
+West Virginia, TO-108 track, no strong line	15.625 Bd x 16	after TO-108 record filter	15.5	15.5	15.5	0	0	16
+West Virginia, TO-108 track, no strong line	15.625 Bd x 16	after JO-97 record filter	15.5	14.8	15.5	0	0	16
+clean line 25 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking off, six windows	20.8	20.8	20.8	0	0	12
+clean line 25 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking on, six windows	17.8	17.8	19.2	0	0	12
+clean line 25 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	after RS-44 record filter	14.0	13.2	14.8	0	0	12
+clean line 25 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking off, six windows	19.2	18.5	19.2	0	0	12
+clean line 25 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking on, six windows	19.2	18.5	19.2	0	0	12
+clean line 25 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	after RS-44 record filter	15.5	14.8	15.5	0	0	12
+clean line 30 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking off, six windows	25.2	25.2	26.0	0	0	12
+clean line 30 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking on, six windows	15.5	15.5	15.5	0	0	12
+clean line 30 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	after RS-44 record filter	14.0	13.2	14.8	0	0	12
+clean line 30 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking off, six windows	23.8	23.0	23.8	0	0	12
+clean line 30 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking on, six windows	23.8	23.0	23.8	0	0	12
+clean line 30 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	after RS-44 record filter	15.5	14.8	15.5	0	0	12
+clean line 35 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking off, six windows	30.5	30.5	30.5	0	0	12
+clean line 35 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking on, six windows	16.2	16.2	16.2	0	0	12
+clean line 35 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	after RS-44 record filter	14.0	13.2	14.8	0	0	12
+clean line 35 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking off, six windows	28.2	28.2	28.2	0	0	12
+clean line 35 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking on, six windows	28.2	28.2	28.2	0	0	12
+clean line 35 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	after RS-44 record filter	15.5	14.8	15.5	0	0	12
+clean line 40 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking off, six windows	35.0	35.0	35.0	12	0	12
+clean line 40 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking on, six windows	17.0	17.0	17.8	0	0	12
+clean line 40 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	after RS-44 record filter	14.0	13.2	14.8	0	0	12
+clean line 40 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking off, six windows	33.5	32.8	33.5	0	0	12
+clean line 40 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking on, six windows	33.5	32.8	33.5	0	0	12
+clean line 40 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	after RS-44 record filter	15.5	14.8	15.5	0	0	12
+clean line 50 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking off, six windows	35.0	35.0	35.0	12	0	12
+clean line 50 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking on, six windows	24.5	24.5	24.5	0	0	12
+clean line 50 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	after RS-44 record filter	14.0	14.0	14.8	0	0	12
+clean line 50 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking off, six windows	38.0	38.0	38.0	12	0	12
+clean line 50 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking on, six windows	38.0	38.0	38.0	12	0	12
+clean line 50 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	after RS-44 record filter	15.5	15.5	15.5	0	0	12
+clean line 60 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking off, six windows	35.0	35.0	35.0	12	0	12
+clean line 60 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking on, six windows	34.2	34.2	34.2	1	0	12
+clean line 60 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	after RS-44 record filter	15.5	15.5	16.2	0	0	12
+clean line 60 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking off, six windows	38.0	38.0	38.0	12	0	12
+clean line 60 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking on, six windows	38.0	38.0	38.0	12	0	12
+clean line 60 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	after RS-44 record filter	15.5	15.5	16.2	0	0	12
+clean line 80 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking off, six windows	35.0	35.0	35.0	12	0	12
+clean line 80 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	tracking on, six windows	35.0	35.0	35.0	12	0	12
+clean line 80 dB-Hz sliding 16 Hz/s	3.125 Bd x 6	after RS-44 record filter	21.5	20.8	22.2	0	0	12
+clean line 80 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking off, six windows	38.0	38.0	38.0	12	0	12
+clean line 80 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	tracking on, six windows	38.0	38.0	38.0	12	0	12
+clean line 80 dB-Hz sliding 16 Hz/s	15.625 Bd x 16	after RS-44 record filter	18.5	18.5	19.2	0	0	12
+37 dB-Hz line fixed on a grid bin	3.125 Bd x 6	tracking off, six windows	32.8	32.8	32.8	0	0	12
+37 dB-Hz line fixed on a grid bin	3.125 Bd x 6	tracking on, six windows	14.8	14.8	14.8	0	0	12
+37 dB-Hz line fixed on a grid bin	3.125 Bd x 6	after RS-44 record filter	14.0	13.2	14.8	0	0	12
+37 dB-Hz line fixed on a grid bin	15.625 Bd x 16	tracking off, six windows	30.5	29.8	30.5	0	0	12
+37 dB-Hz line fixed on a grid bin	15.625 Bd x 16	tracking on, six windows	30.5	29.8	30.5	0	0	12
+37 dB-Hz line fixed on a grid bin	15.625 Bd x 16	after RS-44 record filter	15.5	14.8	15.5	0	0	12
+37 dB-Hz line fixed half a bin off	3.125 Bd x 6	tracking off, six windows	32.8	32.8	32.8	0	0	12
+37 dB-Hz line fixed half a bin off	3.125 Bd x 6	tracking on, six windows	14.8	14.0	14.8	0	0	12
+37 dB-Hz line fixed half a bin off	3.125 Bd x 6	after RS-44 record filter	14.0	13.2	14.0	0	0	12
+37 dB-Hz line fixed half a bin off	15.625 Bd x 16	tracking off, six windows	30.5	29.8	30.5	0	0	12
+37 dB-Hz line fixed half a bin off	15.625 Bd x 16	tracking on, six windows	30.5	29.8	30.5	0	0	12
+37 dB-Hz line fixed half a bin off	15.625 Bd x 16	after RS-44 record filter	15.5	14.8	15.5	0	0	12
+37 dB-Hz line fixed, 25 Hz wide	3.125 Bd x 6	tracking off, six windows	32.0	32.0	32.8	0	0	12
+37 dB-Hz line fixed, 25 Hz wide	3.125 Bd x 6	tracking on, six windows	15.5	14.8	15.5	0	0	12
+37 dB-Hz line fixed, 25 Hz wide	3.125 Bd x 6	after RS-44 record filter	19.2	18.5	19.2	0	0	12
+37 dB-Hz line fixed, 25 Hz wide	15.625 Bd x 16	tracking off, six windows	29.8	29.8	30.5	0	0	12
+37 dB-Hz line fixed, 25 Hz wide	15.625 Bd x 16	tracking on, six windows	29.8	29.8	30.5	0	0	12
+37 dB-Hz line fixed, 25 Hz wide	15.625 Bd x 16	after RS-44 record filter	17.8	17.0	17.8	0	0	12
+37 dB-Hz line sliding 16 Hz/s, 25 Hz wide	3.125 Bd x 6	tracking off, six windows	32.0	32.0	32.0	0	0	12
+37 dB-Hz line sliding 16 Hz/s, 25 Hz wide	3.125 Bd x 6	tracking on, six windows	16.2	15.5	16.2	0	0	12
+37 dB-Hz line sliding 16 Hz/s, 25 Hz wide	3.125 Bd x 6	after RS-44 record filter	18.5	18.5	18.5	0	0	12
+37 dB-Hz line sliding 16 Hz/s, 25 Hz wide	15.625 Bd x 16	tracking off, six windows	29.8	29.8	30.5	0	0	12
+37 dB-Hz line sliding 16 Hz/s, 25 Hz wide	15.625 Bd x 16	tracking on, six windows	29.8	29.8	30.5	0	0	12
+37 dB-Hz line sliding 16 Hz/s, 25 Hz wide	15.625 Bd x 16	after RS-44 record filter	17.8	17.0	17.8	0	0	12
+white noise	3.125 Bd x 6	tracking on, one window	17.8	17.8	18.5	0	0	12
+white noise	3.125 Bd x 6	after past-only line gate	14.0	13.2	14.0	0	0	12
+white noise	3.125 Bd x 6	after limiter and line gate	14.0	13.2	14.0	0	0	12
+white noise	15.625 Bd x 16	tracking on, one window	19.2	18.5	19.2	0	0	12
+white noise	15.625 Bd x 16	after past-only line gate	14.8	14.8	15.5	0	0	12
+white noise	15.625 Bd x 16	after limiter and line gate	14.8	14.8	15.5	0	0	12
+New Mexico, TO-108 track, line present	3.125 Bd x 6	tracking on, one window	35.0	33.5	35.0	6	0	12
+New Mexico, TO-108 track, line present	3.125 Bd x 6	after past-only line gate	18.5	17.8	19.2	0	0	12
+New Mexico, TO-108 track, line present	3.125 Bd x 6	after limiter and line gate	18.5	17.8	19.2	0	0	12
+New Mexico, TO-108 track, line present	15.625 Bd x 16	tracking on, one window	33.5	31.2	35.0	0	0	12
+New Mexico, TO-108 track, line present	15.625 Bd x 16	after past-only line gate	17.8	17.0	18.5	0	0	12
+New Mexico, TO-108 track, line present	15.625 Bd x 16	after limiter and line gate	17.8	17.0	18.5	0	0	12
+Fort Worth, TO-108 track, line present	3.125 Bd x 6	tracking on, one window	26.0	21.5	29.0	0	0	12
+Fort Worth, TO-108 track, line present	3.125 Bd x 6	after past-only line gate	15.5	14.8	16.2	0	0	12
+Fort Worth, TO-108 track, line present	3.125 Bd x 6	after limiter and line gate	15.5	14.8	16.2	0	0	12
+Fort Worth, TO-108 track, line present	15.625 Bd x 16	tracking on, one window	23.0	20.0	27.5	0	0	12
+Fort Worth, TO-108 track, line present	15.625 Bd x 16	after past-only line gate	16.2	15.5	16.2	0	0	12
+Fort Worth, TO-108 track, line present	15.625 Bd x 16	after limiter and line gate	16.2	15.5	16.2	0	0	12
+West Virginia, TO-108 track, no strong line	3.125 Bd x 6	tracking on, one window	18.5	17.8	18.5	0	0	12
+West Virginia, TO-108 track, no strong line	3.125 Bd x 6	after past-only line gate	14.0	13.2	14.0	0	0	12
+West Virginia, TO-108 track, no strong line	3.125 Bd x 6	after limiter and line gate	14.0	13.2	14.0	0	0	12
+West Virginia, TO-108 track, no strong line	15.625 Bd x 16	tracking on, one window	19.2	18.5	19.2	0	0	12
+West Virginia, TO-108 track, no strong line	15.625 Bd x 16	after past-only line gate	14.8	14.8	15.5	0	0	12
+West Virginia, TO-108 track, no strong line	15.625 Bd x 16	after limiter and line gate	14.8	14.8	15.5	0	0	12
+1 ms pulses, 10/s, +20 dB	3.125 Bd x 6	tracking on, one window	18.5	18.5	19.2	0	0	12
+1 ms pulses, 10/s, +20 dB	3.125 Bd x 6	after past-only line gate	14.8	14.0	14.8	0	0	12
+1 ms pulses, 10/s, +20 dB	3.125 Bd x 6	after limiter and line gate	14.0	13.2	14.8	0	0	12
+1 ms pulses, 10/s, +20 dB	15.625 Bd x 16	tracking on, one window	19.2	19.2	20.0	0	0	12
+1 ms pulses, 10/s, +20 dB	15.625 Bd x 16	after past-only line gate	15.5	15.5	16.2	0	0	12
+1 ms pulses, 10/s, +20 dB	15.625 Bd x 16	after limiter and line gate	15.5	15.5	15.5	0	0	12
+1 ms pulses, 10/s, +40 dB	3.125 Bd x 6	tracking on, one window	18.5	18.5	19.2	0	0	12
+1 ms pulses, 10/s, +40 dB	3.125 Bd x 6	after past-only line gate	14.8	14.8	17.0	0	0	12
+1 ms pulses, 10/s, +40 dB	3.125 Bd x 6	after limiter and line gate	14.0	13.2	14.8	0	0	12
+1 ms pulses, 10/s, +40 dB	15.625 Bd x 16	tracking on, one window	20.0	19.2	20.0	0	0	12
+1 ms pulses, 10/s, +40 dB	15.625 Bd x 16	after past-only line gate	16.2	15.5	16.2	0	0	12
+1 ms pulses, 10/s, +40 dB	15.625 Bd x 16	after limiter and line gate	15.5	15.5	15.5	0	0	12

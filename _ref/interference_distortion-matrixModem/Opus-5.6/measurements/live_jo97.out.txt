@@ -1,0 +1,31 @@
+windows	filter	DATA words	quiet decisions	quiet cutoff	detail
+one	none	0	0	0	
+one	RS-44 record filter	1	5	7.12593	 payload 1004 score 12.4754 cutoff 9.05708 complete
+one	TO-108 record filter	1	5	7.12593	 payload 1004 score 13.4654 cutoff 9.05708 complete
+one	JO-97 record filter	1	5	7.12593	 payload 1004 score 13.384 cutoff 9.05708 complete
+one	past-only line gate	1	5	7.12593	 payload 1004 score 13.1704 cutoff 9.05708 complete
+one	limiter, then line gate	1	5	7.12593	 payload 1004 score 13.1704 cutoff 9.05708 complete
+six	none	1	5	7.37309	 payload 1004 score 21.3441 cutoff 9.2528 complete
+six	RS-44 record filter	1	5	7.37309	 payload 1004 score 20.8536 cutoff 9.2528 complete
+six	TO-108 record filter	1	5	7.37309	 payload 1004 score 20.983 cutoff 9.2528 complete
+six	JO-97 record filter	1	5	7.37309	 payload 1004 score 21.0424 cutoff 9.2528 complete
+six	past-only line gate	1	5	7.37309	 payload 1004 score 20.9846 cutoff 9.2528 complete
+six	limiter, then line gate	1	5	7.37309	 payload 1004 score 20.9846 cutoff 9.2528 complete
+
+Checks without any filter
+windows	filter	DATA words	quiet decisions	quiet cutoff	detail
+one	none	0	0	0	  [tracking off, moved 0 Hz, clock 0 s]
+six	none	0	0	0	  [tracking off, moved 0 Hz, clock 0 s]
+six	none	1	5	7.37309	 payload 1004 score 20.9197 cutoff 9.2528 complete  [tracking on, moved -300 Hz, clock 0 s]
+six	none	1	5	7.37309	 payload 1004 score 21.0236 cutoff 9.2528 complete  [tracking on, moved -200 Hz, clock 0 s]
+six	none	1	5	7.37309	 payload 1004 score 21.0972 cutoff 9.2528 complete  [tracking on, moved -100 Hz, clock 0 s]
+six	none	1	5	7.37309	 payload 1004 score 21.2049 cutoff 9.2528 complete  [tracking on, moved 100 Hz, clock 0 s]
+six	none	1	5	7.37309	 payload 1004 score 21.1095 cutoff 9.2528 complete  [tracking on, moved 200 Hz, clock 0 s]
+six	none	1	5	7.37309	 payload 1004 score 20.9969 cutoff 9.2528 complete  [tracking on, moved 300 Hz, clock 0 s]
+six	none	0	0	0	  [tracking on, moved 1668 Hz, clock 0 s]
+six	none	0	0	0	  [tracking on, moved 0 Hz, clock -7200 s]
+six	none	0	0	0	  [tracking on, moved 0 Hz, clock -3600 s]
+six	none	0	0	0	  [tracking on, moved 0 Hz, clock -600 s]
+six	none	0	0	0	  [tracking on, moved 0 Hz, clock 600 s]
+six	none	0	0	0	  [tracking on, moved 0 Hz, clock 3600 s]
+six	none	0	0	0	  [tracking on, moved 0 Hz, clock 7200 s]

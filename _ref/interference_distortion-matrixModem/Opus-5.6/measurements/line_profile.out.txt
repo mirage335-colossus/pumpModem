@@ -1,0 +1,52 @@
+NMjo-01.adpcm line 145870365 Hz, 84 s
+T=  16 ms  peak(+/-40 Hz)/median bin: median  20.6 dB p90  23.5 dB | line power as C/N0 within 6:30.7 15:33.3 30:35.0 60:36.8 dB-Hz
+T=  32 ms  peak(+/-40 Hz)/median bin: median  23.3 dB p90  26.3 dB | line power as C/N0 within 6:32.5 15:34.2 30:36.2 60:37.1 dB-Hz
+T=  64 ms  peak(+/-40 Hz)/median bin: median  24.8 dB p90  28.5 dB | line power as C/N0 within 6:33.0 15:35.3 30:36.6 60:37.3 dB-Hz
+T= 128 ms  peak(+/-40 Hz)/median bin: median  26.5 dB p90  30.2 dB | line power as C/N0 within 6:33.2 15:35.5 30:36.7 60:37.4 dB-Hz
+T= 500 ms  peak(+/-40 Hz)/median bin: median  28.7 dB p90  32.0 dB | line power as C/N0 within 6:33.4 15:35.8 30:37.1 60:37.8 dB-Hz
+T=1000 ms  peak(+/-40 Hz)/median bin: median  29.4 dB p90  32.3 dB | line power as C/N0 within 6:33.1 15:35.7 30:36.9 60:37.7 dB-Hz
+mean profile dB over floor (Hz:dB) -100:4.8 -60:8.0 -40:12.0 -30:12.8 -20:15.8 -15:17.9 -10:20.2 -5:22.6 0:22.8 5:21.6 10:20.1 15:17.1 20:17.0 30:15.2 40:15.6 60:10.5 100:4.9
+line envelope in ~55 Hz: kurtosis ratio E[p^2]/E[p]^2 = 1.20 (1 steady tone, 2 noise-like); p10 -4.5 p50 0.1 p90 1.9 dB re mean
+8 ms coherence |r1| = 0.728; instantaneous frequency p10 -24.9 p50 -0.1 p90 26.0 Hz
+coherence |r(tau)|: 8ms 0.73 16ms 0.41 32ms 0.16 64ms 0.03 128ms 0.03 256ms 0.02 512ms 0.02 1000ms 0.00 2000ms 0.02
+
+
+NM-01.adpcm line 145931450 Hz, 175 s
+T=  16 ms  peak(+/-40 Hz)/median bin: median  19.7 dB p90  22.3 dB | line power as C/N0 within 6:32.0 15:34.6 30:36.4 60:38.2 dB-Hz
+T=  32 ms  peak(+/-40 Hz)/median bin: median  22.1 dB p90  24.8 dB | line power as C/N0 within 6:33.5 15:35.3 30:37.4 60:38.6 dB-Hz
+T=  64 ms  peak(+/-40 Hz)/median bin: median  23.9 dB p90  27.0 dB | line power as C/N0 within 6:33.7 15:36.0 30:37.8 60:38.7 dB-Hz
+T= 128 ms  peak(+/-40 Hz)/median bin: median  25.5 dB p90  28.9 dB | line power as C/N0 within 6:33.7 15:36.2 30:37.7 60:38.7 dB-Hz
+T= 500 ms  peak(+/-40 Hz)/median bin: median  27.5 dB p90  31.0 dB | line power as C/N0 within 6:33.0 15:35.7 30:37.5 60:38.6 dB-Hz
+T=1000 ms  peak(+/-40 Hz)/median bin: median  28.4 dB p90  31.7 dB | line power as C/N0 within 6:34.0 15:36.6 30:38.0 60:38.7 dB-Hz
+mean profile dB over floor (Hz:dB) -100:5.9 -60:8.9 -40:12.3 -30:15.6 -20:17.6 -15:18.7 -10:19.9 -5:23.0 0:23.2 5:22.6 10:20.1 15:19.8 20:18.8 30:16.7 40:14.5 60:9.9 100:5.9
+line envelope in ~55 Hz: kurtosis ratio E[p^2]/E[p]^2 = 1.21 (1 steady tone, 2 noise-like); p10 -4.4 p50 0.1 p90 2.0 dB re mean
+8 ms coherence |r1| = 0.666; instantaneous frequency p10 -19.3 p50 1.4 p90 33.0 Hz
+coherence |r(tau)|: 8ms 0.67 16ms 0.28 32ms 0.13 64ms 0.03 128ms 0.01 256ms 0.01 512ms 0.01 1000ms 0.00 2000ms 0.01
+
+
+FW-01.s16 line 145872417 Hz, 84 s
+T=  16 ms  peak(+/-40 Hz)/median bin: median   5.0 dB p90  10.0 dB | line power as C/N0 within 6:16.0 15:18.6 30:20.3 60:21.9 dB-Hz
+T=  32 ms  peak(+/-40 Hz)/median bin: median   7.3 dB p90  12.0 dB | line power as C/N0 within 6:18.4 15:20.1 30:21.8 60:22.4 dB-Hz
+T=  64 ms  peak(+/-40 Hz)/median bin: median   9.6 dB p90  14.1 dB | line power as C/N0 within 6:19.6 15:21.3 30:21.9 60:22.3 dB-Hz
+T= 128 ms  peak(+/-40 Hz)/median bin: median  12.1 dB p90  16.9 dB | line power as C/N0 within 6:20.8 15:21.6 30:22.0 60:22.5 dB-Hz
+T= 500 ms  peak(+/-40 Hz)/median bin: median  15.0 dB p90  19.4 dB | line power as C/N0 within 6:21.0 15:21.4 30:21.8 60:22.3 dB-Hz
+T=1000 ms  peak(+/-40 Hz)/median bin: median  16.9 dB p90  21.4 dB | line power as C/N0 within 6:21.0 15:21.5 30:22.0 60:22.3 dB-Hz
+mean profile dB over floor (Hz:dB) -100:0.6 -60:0.3 -40:0.4 -30:1.1 -20:1.3 -15:1.7 -10:1.4 -5:4.2 0:13.9 5:6.6 10:2.3 15:2.1 20:2.3 30:3.6 40:1.8 60:0.3 100:0.4
+line envelope in ~55 Hz: kurtosis ratio E[p^2]/E[p]^2 = 1.87 (1 steady tone, 2 noise-like); p10 -9.3 p50 -1.4 p90 3.5 dB re mean
+8 ms coherence |r1| = 0.666; instantaneous frequency p10 -22.9 p50 1.6 p90 31.0 Hz
+coherence |r(tau)|: 8ms 0.67 16ms 0.51 32ms 0.48 64ms 0.35 128ms 0.20 256ms 0.08 512ms 0.02 1000ms 0.01 2000ms 0.02
+
+
+FW-01.s16 line 145931900 Hz, 175 s
+T=  16 ms  peak(+/-40 Hz)/median bin: median  13.0 dB p90  17.3 dB | line power as C/N0 within 6:26.0 15:28.6 30:30.3 60:31.9 dB-Hz
+T=  32 ms  peak(+/-40 Hz)/median bin: median  16.1 dB p90  20.2 dB | line power as C/N0 within 6:28.2 15:30.0 30:31.6 60:32.2 dB-Hz
+T=  64 ms  peak(+/-40 Hz)/median bin: median  19.2 dB p90  22.9 dB | line power as C/N0 within 6:29.5 15:31.2 30:31.9 60:32.3 dB-Hz
+T= 128 ms  peak(+/-40 Hz)/median bin: median  21.8 dB p90  25.9 dB | line power as C/N0 within 6:30.7 15:31.5 30:31.9 60:32.3 dB-Hz
+T= 500 ms  peak(+/-40 Hz)/median bin: median  25.7 dB p90  30.1 dB | line power as C/N0 within 6:31.1 15:31.5 30:32.0 60:32.4 dB-Hz
+T=1000 ms  peak(+/-40 Hz)/median bin: median  28.4 dB p90  32.4 dB | line power as C/N0 within 6:31.3 15:31.7 30:32.0 60:32.4 dB-Hz
+mean profile dB over floor (Hz:dB) -100:0.4 -60:11.8 -40:2.3 -30:2.9 -20:4.5 -15:5.8 -10:8.5 -5:12.5 0:26.5 5:13.6 10:9.0 15:7.3 20:8.5 30:8.1 40:4.3 60:12.3 100:0.4
+line envelope in ~55 Hz: kurtosis ratio E[p^2]/E[p]^2 = 1.53 (1 steady tone, 2 noise-like); p10 -8.7 p50 -0.5 p90 3.1 dB re mean
+8 ms coherence |r1| = 0.857; instantaneous frequency p10 -10.5 p50 1.1 p90 20.5 Hz
+coherence |r(tau)|: 8ms 0.86 16ms 0.75 32ms 0.72 64ms 0.59 128ms 0.42 256ms 0.24 512ms 0.08 1000ms 0.02 2000ms 0.03
+
+

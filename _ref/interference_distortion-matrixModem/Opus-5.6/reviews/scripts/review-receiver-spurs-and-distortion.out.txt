@@ -1,0 +1,124 @@
+
+== A1. Harmonics of clocks documented in the IC-7100 service manual, in two bands
+reference 41.344                   145.8-146.0 MHz: harmonics inside none; nearest n=4 at 165.3760
+reference 41.344                   435.0-438.0 MHz: harmonics inside none; nearest n=11 at 454.7840
+3rd-LO DDS clock 10.336            145.8-146.0 MHz: harmonics inside none; nearest n=14 at 144.7040
+3rd-LO DDS clock 10.336            435.0-438.0 MHz: harmonics inside none; nearest n=42 at 434.1120
+2nd LO 124.032                     145.8-146.0 MHz: harmonics inside none; nearest n=1 at 124.0320
+2nd LO 124.032                     435.0-438.0 MHz: harmonics inside none; nearest n=4 at 496.1280
+1st-LO DDS clock 372.096           145.8-146.0 MHz: harmonics inside none; nearest n=1 at 372.0960
+1st-LO DDS clock 372.096           435.0-438.0 MHz: harmonics inside none; nearest n=1 at 372.0960
+X6202 12.288                       145.8-146.0 MHz: harmonics inside none; nearest n=12 at 147.4560
+X6202 12.288                       435.0-438.0 MHz: harmonics inside none; nearest n=36 at 442.3680
+X6401 19.6608                      145.8-146.0 MHz: harmonics inside none; nearest n=7 at 137.6256
+X6401 19.6608                      435.0-438.0 MHz: harmonics inside none; nearest n=22 at 432.5376
+USB bit clock 12 (generic)         145.8-146.0 MHz: harmonics inside none; nearest n=12 at 144.0000
+USB bit clock 12 (generic)         435.0-438.0 MHz: harmonics inside none; nearest n=36 at 432.0000
+RTL-SDR reference 28.8 (generic)   145.8-146.0 MHz: harmonics inside none; nearest n=5 at 144.0000
+RTL-SDR reference 28.8 (generic)   435.0-438.0 MHz: harmonics inside none; nearest n=15 at 432.0000
+
+== A2. Published birdie tables (Farson) against a 3.072 MHz comb
+IC-705: 10 of 20 within 3 kHz of a multiple; chance expectation 0.039; 3.07(n=1), 6.143(n=2), 9.215(n=3), 12.287(n=4), 15.359(n=5), 18.431(n=6), 24.575(n=8), 64.511(n=21), 129.023(n=42), 193.535(n=63)
+IC-9700: 2 of 8 within 3 kHz of a multiple; chance expectation 0.016; 147.455(n=48), 448.511(n=146)
+
+== A3. Audio movement of each spur class per 1000 Hz of upward dial change (USB)
+external carrier, or clock harmonic entering at RF (IF = LO - f)   -1000 Hz
+product fixed after the last tuned mixer                           +0 Hz
+image, or IF = f - LO                                              +1000 Hz
+second LO harmonic against a fixed frequency, IF = 2 LO - F        -2000 Hz
+the same on the other side, IF = F - 2 LO                          +2000 Hz
+IC-7100 VHF: DDS harmonic k = 1 leaking (LO = 4 x DDS), +/-        +250 Hz
+IC-7100 UHF: DDS harmonic k = 1 leaking (LO = 8 x DDS), +/-        +125 Hz
+
+== B. Strength of the recorded JO-97 line against all noise in the passband
+29-30 dB, 0.5 s Hann (3 Hz ENBW): C/N0 about 32.7 dB-Hz; line / total noise in 2400 Hz -1.1 dB; total-power rise 2.5 dB
+25 dB, 64 ms Hann (23.4 Hz ENBW): C/N0 about 37.1 dB-Hz; line / total noise in 2400 Hz +3.3 dB; total-power rise 5.0 dB
+
+== C. IMA ADPCM, 12 kHz, noise 300-2700 Hz plus one steady line (simulated)
+columns after 'density' are 400-1000, 1000-1700, 1700-2600 Hz, line +/-60 Hz excluded
+line/noise   +0 dB at  700 Hz, rms  5000: codec SNR  22.3 dB; error density / noise density  -23.0  -23.2  -23.2 dB; loss to a weak tone  0.02 dB
+line/noise  +20 dB at  700 Hz, rms  5000: codec SNR  28.6 dB; error density / noise density  -13.3  -13.1  -13.2 dB; loss to a weak tone  0.20 dB
+line/noise  +40 dB at  700 Hz, rms  5000: codec SNR  29.3 dB; error density / noise density   +6.1   +6.3   +6.4 dB; loss to a weak tone  7.18 dB
+line/noise    none at 1500 Hz, rms  5000: codec SNR  20.6 dB; error density / noise density  -24.8  -24.5  -24.7 dB; loss to a weak tone  0.01 dB
+line/noise   +0 dB at 1500 Hz, rms  5000: codec SNR  21.1 dB; error density / noise density  -21.9  -22.2  -21.8 dB; loss to a weak tone  0.03 dB
+line/noise  +10 dB at 1500 Hz, rms  5000: codec SNR  22.3 dB; error density / noise density  -15.9  -16.1  -16.0 dB; loss to a weak tone  0.11 dB
+line/noise  +20 dB at 1500 Hz, rms  5000: codec SNR  22.6 dB; error density / noise density   -6.6   -6.2   -6.6 dB; loss to a weak tone  0.88 dB
+line/noise  +30 dB at 1500 Hz, rms  5000: codec SNR  23.0 dB; error density / noise density   +3.0   +2.6   +5.1 dB; loss to a weak tone  5.15 dB
+line/noise  +40 dB at 1500 Hz, rms  5000: codec SNR  22.8 dB; error density / noise density  +14.2  +11.9  +16.6 dB; loss to a weak tone 14.39 dB
+line/noise  +50 dB at 1500 Hz, rms  5000: codec SNR  22.5 dB; error density / noise density  +24.0  +13.6  +27.8 dB; loss to a weak tone 21.84 dB
+line/noise   +0 dB at 2300 Hz, rms  5000: codec SNR  19.8 dB; error density / noise density  -20.7  -20.9  -20.9 dB; loss to a weak tone  0.04 dB
+line/noise  +20 dB at 2300 Hz, rms  5000: codec SNR  19.3 dB; error density / noise density   -3.2   -3.5   -3.0 dB; loss to a weak tone  1.68 dB
+line/noise  +40 dB at 2300 Hz, rms  5000: codec SNR  19.4 dB; error density / noise density  +15.3  +15.2  +16.0 dB; loss to a weak tone 15.59 dB
+level dependence, no line:
+line/noise    none at 1500 Hz, rms    20: codec SNR  20.5 dB; error density / noise density  -24.4  -24.6  -24.6 dB; loss to a weak tone  0.02 dB
+line/noise    none at 1500 Hz, rms    50: codec SNR  20.6 dB; error density / noise density  -24.6  -24.6  -24.6 dB; loss to a weak tone  0.01 dB
+line/noise    none at 1500 Hz, rms   200: codec SNR  20.6 dB; error density / noise density  -24.6  -24.4  -24.7 dB; loss to a weak tone  0.02 dB
+line/noise    none at 1500 Hz, rms  1000: codec SNR  20.6 dB; error density / noise density  -24.4  -24.4  -24.7 dB; loss to a weak tone  0.02 dB
+line/noise    none at 1500 Hz, rms 10000: codec SNR  20.6 dB; error density / noise density  -24.3  -24.3  -24.4 dB; loss to a weak tone  0.02 dB
+
+== D1. Ideal band-pass limiter, two steady tones, no noise (numerical)
+strong/weak in  0 dB: out   0.00 dB, extra suppression  0.00 dB, mirror product at 2f1-f2 / weak  -9.54 dB
+strong/weak in  1 dB: out   3.30 dB, extra suppression  2.30 dB, mirror product at 2f1-f2 / weak  -5.43 dB
+strong/weak in  3 dB: out   7.05 dB, extra suppression  4.05 dB, mirror product at 2f1-f2 / weak  -2.75 dB
+strong/weak in  6 dB: out  11.13 dB, extra suppression  5.13 dB, mirror product at 2f1-f2 / weak  -1.21 dB
+strong/weak in 10 dB: out  15.68 dB, extra suppression  5.68 dB, mirror product at 2f1-f2 / weak  -0.45 dB
+strong/weak in 14 dB: out  19.89 dB, extra suppression  5.89 dB, mirror product at 2f1-f2 / weak  -0.18 dB
+strong/weak in 20 dB: out  25.99 dB, extra suppression  5.99 dB, mirror product at 2f1-f2 / weak  -0.04 dB
+strong/weak in 30 dB: out  36.02 dB, extra suppression  6.02 dB, mirror product at 2f1-f2 / weak  -0.00 dB
+
+== D2. Ideal band-pass limiter, weak tone, complex noise, optional strong line
+no line                      weak tone S/N0 change -0.96 dB (single run, about +/-0.3 dB)
+line +0 dB on total noise    weak tone S/N0 change -1.74 dB (single run, about +/-0.3 dB)
+line +10 dB on total noise   weak tone S/N0 change -3.03 dB (single run, about +/-0.3 dB)
+line +20 dB on total noise   weak tone S/N0 change -3.28 dB (single run, about +/-0.3 dB)
+line +30 dB on total noise   weak tone S/N0 change -3.35 dB (single run, about +/-0.3 dB)
+
+== E1. Envelope-following gain control as a limiter: weak tone beside a strong line
+weak tone 20 dB below the line; suppression relative to the line, and mirror line level
+attack 2 ms decay 50 ms  2 Hz: -4.61/-2  10 Hz: -1.44/-11  50 Hz: -0.14/-23  200 Hz: -0.03/-35  800 Hz: -0.03/-46
+attack 2 ms decay 300 ms  2 Hz: -1.28/-12  10 Hz: -0.16/-24  50 Hz: -0.01/-37  200 Hz: -0.01/-49  800 Hz: -0.00/-60
+attack 2 ms decay 2000 ms  2 Hz: -0.12/-26  10 Hz: -0.01/-39  50 Hz: -0.00/-53  200 Hz: -0.00/-65  800 Hz: -0.00/-77
+attack 20 ms decay 20 ms  2 Hz: -5.28/-1  10 Hz: -1.50/-9  50 Hz: -0.11/-22  200 Hz: -0.03/-34  800 Hz: -0.03/-46
+
+== E2. Unequal look weights left by gain pumping (gain linear in dB over the recovery)
+gain swing  3 dB: effective fraction of looks 0.962; noncoherent many-look loss 0.08 dB, coherent-energy bound 0.17 dB
+gain swing  6 dB: effective fraction of looks 0.866; noncoherent many-look loss 0.31 dB, coherent-energy bound 0.62 dB
+gain swing 10 dB: effective fraction of looks 0.711; noncoherent many-look loss 0.74 dB, coherent-energy bound 1.48 dB
+gain swing 20 dB: effective fraction of looks 0.426; noncoherent many-look loss 1.85 dB, coherent-energy bound 3.71 dB
+gain swing 30 dB: effective fraction of looks 0.289; noncoherent many-look loss 2.70 dB, coherent-energy bound 5.39 dB
+gain swing 40 dB: effective fraction of looks 0.217; noncoherent many-look loss 3.32 dB, coherent-energy bound 6.63 dB
+
+== E3. Software gain control in public web receivers (published source, simulated)
+OpenWebRX SSB chain, line/noise   none: noise density gain   14.7 dB, weak-tone S/N0 change -0.07 dB, samples clipped 0.00%
+OpenWebRX SSB chain, line/noise  +0 dB: noise density gain   12.4 dB, weak-tone S/N0 change -0.07 dB, samples clipped 0.00%
+OpenWebRX SSB chain, line/noise +10 dB: noise density gain    7.2 dB, weak-tone S/N0 change -0.09 dB, samples clipped 0.00%
+OpenWebRX SSB chain, line/noise +20 dB: noise density gain   -0.3 dB, weak-tone S/N0 change -0.35 dB, samples clipped 0.00%
+OpenWebRX SSB chain, line/noise +30 dB: noise density gain   -6.6 dB, weak-tone S/N0 change -1.58 dB, samples clipped 0.01%
+OpenWebRX SSB chain, line/noise +40 dB: noise density gain   -8.3 dB, weak-tone S/N0 change -5.56 dB, samples clipped 0.02%
+
+== F. Reciprocal mixing, IC-7100 at 144 MHz (Farson table 19, 500 Hz bandwidth)
+offset  2 kHz: LO noise -100 dBc/Hz; a carrier at -69 dBm equals the receiver noise density (noise figure 4.7 dB, preamp on assumed); at -33 dBm the floor rises 36.3 dB
+offset  5 kHz: LO noise -104 dBc/Hz; a carrier at -65 dBm equals the receiver noise density (noise figure 4.7 dB, preamp on assumed); at -33 dBm the floor rises 32.3 dB
+offset 10 kHz: LO noise -110 dBc/Hz; a carrier at -59 dBm equals the receiver noise density (noise figure 4.7 dB, preamp on assumed); at -33 dBm the floor rises 26.3 dB
+offset 20 kHz: LO noise -116 dBc/Hz; a carrier at -53 dBm equals the receiver noise density (noise figure 4.7 dB, preamp on assumed); at -33 dBm the floor rises 20.4 dB
+
+== G. Room between audio noise, converter noise and full scale
+noise -60 dBFS rms in 2400 Hz: density -93.8 dBFS/Hz; above 16-bit rounding 48 dB; above an 89 dB codec 38 dB; a steady line clips at line/noise +57 dB
+noise -50 dBFS rms in 2400 Hz: density -83.8 dBFS/Hz; above 16-bit rounding 58 dB; above an 89 dB codec 48 dB; a steady line clips at line/noise +47 dB
+noise -40 dBFS rms in 2400 Hz: density -73.8 dBFS/Hz; above 16-bit rounding 68 dB; above an 89 dB codec 58 dB; a steady line clips at line/noise +37 dB
+noise -30 dBFS rms in 2400 Hz: density -63.8 dBFS/Hz; above 16-bit rounding 78 dB; above an 89 dB codec 68 dB; a steady line clips at line/noise +27 dB
+noise -20 dBFS rms in 2400 Hz: density -53.8 dBFS/Hz; above 16-bit rounding 88 dB; above an 89 dB codec 78 dB; a steady line clips at line/noise +17 dB
+
+== H. Radio notches against a 32-position grid
+-6 dB width 67 Hz, spacing 31.25 Hz: about 2.1 positions of 32, 7% of a hopped message, erasure loss 0.30 dB
+-6 dB width 67 Hz, spacing 62.5 Hz: about 1.1 positions of 32, 3% of a hopped message, erasure loss 0.15 dB
+-6 dB width 90 Hz, spacing 31.25 Hz: about 2.9 positions of 32, 9% of a hopped message, erasure loss 0.41 dB
+-6 dB width 90 Hz, spacing 62.5 Hz: about 1.4 positions of 32, 4% of a hopped message, erasure loss 0.20 dB
+-6 dB width 121 Hz, spacing 31.25 Hz: about 3.9 positions of 32, 12% of a hopped message, erasure loss 0.56 dB
+-6 dB width 121 Hz, spacing 62.5 Hz: about 1.9 positions of 32, 6% of a hopped message, erasure loss 0.27 dB
+auto notch, 100 ms attack: share of each tone left after the attack time
+  tone 0.016 s: 0%
+  tone 0.064 s: 0%
+  tone 0.32 s: 69%
+  tone 1.28 s: 92%
+  tone 10 s: 99%

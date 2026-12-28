@@ -1,0 +1,168 @@
+A. INR_in (dB, whole sampled band) at which arithmetic error reaches 10% and 100% of the noise
+   floor in a wanted bin. Direct DFT, one scale per transform, random line frequency.
+   INR_bin on a bin centre = INR_in + 21.1 (N=128), 24.1 (N=256), 39.1 dB (N=8192).
+   Effects are applied one at a time, everything else in FP64. ALWAYS = already above that
+   fraction at the lowest INR on the grid (-20 dB, essentially noise alone).
+
+   format    effect                        N=128 10%/100%   N=256 10%/100%  N=8192 10%/100%
+   FP32      running total only             133.5 / 142.9    130.4 / 140.9    117.3 / 144.8
+   FP32      radix-2 FFT, all in format     131.3 / 140.9    130.7 / 139.9    127.4 / 137.0
+   FP16      input samples only               64.6 / 73.6      64.8 / 73.7      64.5 / 73.2
+   FP16      coefficients only                67.6 / 78.2      66.3 / 76.0      66.8 / 73.9
+   FP16      input + coefficients             62.7 / 72.2      62.3 / 72.1      61.7 / 71.9
+   FP16      running total only               54.4 / 64.0      50.0 / 62.8      53.0 / 64.7
+   FP16      radix-2 FFT, all in format       53.0 / 63.5      51.4 / 62.6      49.2 / 58.9
+   bfloat16  input samples only               45.8 / 57.1      45.7 / 56.4      45.9 / 58.4
+   bfloat16  coefficients only                48.1 / 57.6      48.7 / 58.3      48.3 / 57.5
+   bfloat16  input + coefficients             43.8 / 54.1      43.6 / 54.1      44.3 / 54.5
+   bfloat16  running total only               36.1 / 46.0      32.8 / 43.0      32.9 / 40.5
+   bfloat16  radix-2 FFT, all in format       34.9 / 44.5      34.3 / 43.9      32.9 / 41.5
+   INT8      input samples only               39.7 / 49.9      39.3 / 49.6      39.4 / 49.3
+   INT8      coefficients only                39.6 / 50.1      41.5 / 50.0      43.1 / 49.4
+   INT8      input + coefficients             36.9 / 46.6      36.5 / 47.3      36.4 / 47.5
+   INT4      input samples only               11.9 / 23.5      10.8 / 23.6       8.2 / 23.7
+   INT4      coefficients only                16.0 / 25.7      13.5 / 25.7      22.6 / 25.4
+   INT4      input + coefficients              9.6 / 20.4       8.0 / 21.8       9.8 / 21.8
+   FP8 E4M3  input samples only               21.0 / 32.5      20.6 / 32.5      21.3 / 33.8
+   FP8 E4M3  coefficients only                23.8 / 34.6      25.0 / 34.5      27.7 / 33.8
+   FP8 E4M3  input + coefficients             19.6 / 31.0      19.4 / 29.8      21.3 / 30.7
+   FP8 E5M2  input samples only               15.0 / 26.3      15.1 / 26.4      14.7 / 28.2
+   FP8 E5M2  coefficients only                18.6 / 28.7      17.9 / 26.9      11.5 / 18.0
+   FP8 E5M2  input + coefficients             12.7 / 23.4      13.2 / 23.4      13.8 / 24.4
+
+   Error ratio (dB re noise floor) with noise alone (INR_in = -20 dB), coarse formats, N=256:
+   bfloat16  input  -55.8  coefficients  -57.8  both  -53.4
+   INT8      input  -41.9  coefficients  -49.6  both  -41.4
+   INT4      input  -17.4  coefficients  -25.3  both  -16.6
+   FP8 E4M3  input  -31.6  coefficients  -33.6  both  -29.6
+   FP8 E5M2  input  -25.7  coefficients  -28.0  both  -24.0
+
+A2. Error ratio (dB re noise floor) at the field line levels, input + coefficients, N=256:
+   INR_in       -4 dB     0 dB     4 dB    10 dB    25 dB
+   FP16         -70.6    -68.8    -66.5    -61.7    -46.3
+   bfloat16     -52.0    -50.1    -48.0    -43.2    -27.9
+   INT8         -40.9    -39.7    -38.1    -34.5    -21.0
+   FP8 E4M3     -28.6    -26.7    -24.5    -19.3     -4.1
+   FP8 E5M2     -22.1    -20.4    -17.6    -13.4      1.7
+   INT4         -15.7    -15.0    -12.8     -9.4      4.1
+
+B. Closed forms that the table should follow (error taken as white).
+   Integer, one scale from the largest component P, top level L: step = P/L, two components,
+   error ratio = 2 (P/L)^2/12. With a constant line P = A, so ratio = INR_in / (6 L^2).
+   INT8  INR_in at 10%: 39.9 dB, at 100%: 49.9 dB; one impulse sets the scale at 10% when its peak component is 98.4 x noise rms (39.9 dB), at 100% when 311.1 x (49.9 dB)
+   INT4  INR_in at 10%: 14.7 dB, at 100%: 24.7 dB; one impulse sets the scale at 10% when its peak component is 5.4 x noise rms (14.7 dB), at 100% when 17.1 x (24.7 dB)
+   Floating point, p significand bits: ratio about 0.18 * 4^-p * INR_in per rounded operand.
+   FP32      p=24  relative error power -151.9 dB; INR_in at 10%: 141.9 dB, 100%: 151.9 dB
+   FP16      p=11  relative error power -73.7 dB; INR_in at 10%: 63.7 dB, 100%: 73.7 dB
+   bfloat16  p= 8  relative error power -55.6 dB; INR_in at 10%: 45.6 dB, 100%: 55.6 dB
+   FP8 E4M3  p= 4  relative error power -31.5 dB; INR_in at 10%: 21.5 dB, 100%: 31.5 dB
+   FP8 E5M2  p= 3  relative error power -25.5 dB; INR_in at 10%: 15.5 dB, 100%: 25.5 dB
+
+C. Strongest false line made by rounding, dB relative to the interferer line (dBc), against the
+   mean error per bin. Pure line on a bin centre, no noise. Mean of 5 lines. A white error would
+   fall 3 dB per doubling of N and its largest bin would sit about 7 to 9 dB over the mean.
+
+   format    rounded                   N=128             N=256            N=1024            N=8192
+   FP16      input             -84.3 / -96.5     -86.3 / -99.6    -91.2 / -105.8    -99.8 / -114.6
+   FP16      coefficients      -82.9 / -97.3     -84.6 / -99.8    -91.3 / -105.8                 -
+   bfloat16  input             -66.8 / -78.7     -69.3 / -81.5     -73.9 / -87.7     -80.1 / -96.6
+   bfloat16  coefficients      -66.2 / -78.2     -67.5 / -81.5     -71.8 / -87.5                 -
+   INT8      input             -59.3 / -70.8     -61.6 / -73.9     -66.6 / -80.0     -68.3 / -89.1
+   INT8      coefficients      -57.5 / -71.1     -58.2 / -74.0     -66.1 / -80.1                 -
+   INT4      input             -33.5 / -46.2     -35.1 / -49.2     -35.5 / -55.2     -35.4 / -64.3
+   INT4      coefficients      -33.1 / -46.3     -35.7 / -49.2     -35.3 / -55.2                 -
+   FP8 E4M3  input             -42.8 / -54.7     -44.2 / -57.8     -46.0 / -63.8     -46.4 / -72.9
+   FP8 E4M3  coefficients      -42.9 / -54.9     -43.6 / -57.8     -46.0 / -63.8                 -
+   (worst / mean, dBc)
+
+   Same input rounding, N=1024, error spectrum averaged coherently over 64 blocks with independent
+   Gaussian noise added before rounding (rms per component in units of the last place at full scale):
+   FP16      none -91.2   0.25 LSB -104.4   0.50 LSB -113.6   1.00 LSB -114.8
+   bfloat16  none -73.9   0.25 LSB -88.1   0.50 LSB -91.0   1.00 LSB -91.8
+   INT8      none -66.6   0.25 LSB -78.3   0.50 LSB -89.2   1.00 LSB -88.7
+   INT4      none -35.5   0.25 LSB -41.0   0.50 LSB -54.5   1.00 LSB -59.5
+   FP8 E4M3  none -46.0   0.25 LSB -57.6   0.50 LSB -57.0   1.00 LSB -59.0
+   For floating point the last place shrinks with the sample, so the same rms covers more steps.
+
+D. Loss of a weak tone (dB) through a coarse sampler in noise plus one line, against the same data
+   unquantised. I and Q sampled separately, N=256, random line frequency, Blackman-Harris taper on both
+   sides so that physical leakage is absent. Steps are the Gaussian optimum of Price Table 1.
+   Mean bin counts the harmonics and mixing products the converter makes; median bin lies between them.
+   Gain set on total power (AGC) or held on the noise alone (line clips). Statistical error ~0.2 dB.
+
+   bits  gain set on        no line        -10 dB          0 dB         10 dB         20 dB         30 dB         40 dB
+   1     any              2.0 / 2.0     2.3 / 2.4     3.5 / 3.6    10.3 / 9.0   19.8 / 14.5   29.7 / 21.2   41.1 / 30.8
+   2     total            0.6 / 0.6     0.7 / 0.8     1.1 / 1.0     2.8 / 2.8    10.1 / 8.5   20.1 / 14.3   29.2 / 21.1
+   2     noise            0.6 / 0.6     0.7 / 0.8     1.3 / 1.3     7.1 / 5.8   19.0 / 11.8   29.5 / 18.4   40.1 / 28.1
+   3     total            0.2 / 0.2     0.2 / 0.2     0.3 / 0.4     1.2 / 0.9     6.1 / 5.7   15.2 / 11.9   24.4 / 18.4
+   3     noise            0.2 / 0.2     0.2 / 0.2     0.4 / 0.4     6.1 / 4.5   17.7 / 10.2   29.2 / 16.9   38.8 / 26.2
+   4     total            0.1 / 0.0     0.1 / 0.1     0.1 / 0.1     0.5 / 0.6     2.9 / 2.8     9.4 / 8.2   19.4 / 15.4
+   4     noise            0.0 / 0.1     0.1 / 0.0     0.2 / 0.2     4.5 / 3.3    17.4 / 9.0   29.1 / 15.4   39.4 / 25.2
+   8     total           0.0 / -0.0   -0.0 / -0.0    -0.0 / 0.0     0.0 / 0.0     0.1 / 0.1     0.3 / 0.3     2.4 / 2.5
+   8     noise            0.0 / 0.0    0.0 / -0.0     0.0 / 0.0     1.1 / 0.9    17.2 / 7.1   28.9 / 13.9   39.3 / 22.9
+   (mean bin / median bin)
+
+D2. One impulse per 256-sample block instead of a line. Loss (dB) against noise alone in exact arithmetic.
+          scale from              none    10 dB    20 dB    30 dB    40 dB    50 dB
+    INT8  largest component      -0.07     0.08     1.26     6.87    16.06    28.68
+    INT8  clip at 3 rms          -0.13     0.16     0.21     0.15     0.08     0.09
+    INT8  clip at 4 rms          -0.03     0.16     0.15     0.22     0.21     0.26
+    INT4  largest component       0.19     0.29     2.34    26.15    72.40    74.46
+    INT4  clip at 3 rms           0.10     0.09     0.15     0.24     0.22     0.25
+    INT4  clip at 4 rms           0.09     0.26     0.56     0.31     0.27     0.49
+    impulse left in, exact arithmetic     0.00     0.17     1.43     6.91    16.03    25.93
+    (level = impulse sample power over mean noise power; rms is per component)
+
+E. Field line levels turned into INR_in. Line on a bin centre of an N-point rectangular transform.
+   Level is quoted over the MEDIAN bin; for Gaussian noise median = ln2 x mean (-1.6 dB).
+   JO-97, 25 dB over the typical bin, 64 ms at 8 kHz    INR_in =   -3.7 dB; error/noise: FP16 -77 dB, INT8 -54 dB, INT4 -28 dB
+   0.5 s windows, 30 dB (window loss ignored)           INR_in =   -7.6 dB; error/noise: FP16 -81 dB, INT8 -57 dB, INT4 -32 dB
+   16 ms look, 48 dB, for comparison                    INR_in =   25.3 dB; error/noise: FP16 -48 dB, INT8 -25 dB, INT4 1 dB
+   These neglect the noise contribution to the peak. Section A lists the simulated error with noise
+   alone, which governs integer formats at such low INR. A noise band narrower than the sample rate raises INR in that band accordingly.
+
+   Source-code guards restated as levels (512 samples, zero-padded to 1024, median over 176 bins):
+   Rolling long-hold shader: hands a batch to the CPU when a bin exceeds 4096 x (median/ln2) = 36.1 dB
+   over the mean noise bin, i.e. INR_in above 9.0 dB for a line on a bin centre.
+   Matrix DFT rows go to cuFFT when the median reference amplitude is below the error budget:
+     INR_in compensated FP16: exposure     bounded INT8: exposure
+       none            kept below 1104             kept below 810
+       0 dB             kept below 520             kept below 549
+      10 dB              kept below 82              kept below 55
+      20 dB               kept below 9               kept below 9
+      30 dB                 never kept                 never kept
+      40 dB                 never kept                 never kept
+      50 dB                 never kept                 never kept
+      60 dB                 never kept                 never kept
+      70 dB                 never kept                 never kept
+   Exposure is tones x cells of the coherent word passed to the guard. A large value there means the
+   row is computed by FFT instead: throughput is lost, not the word.
+
+F. A fixed false line of power r (relative to the noise in its bin) against the scatter of an L-look
+   energy sum: bias/scatter = r sqrt(L). Level r at which it equals one standard deviation:
+   L=    16  r = -6.0 dB
+   L=   320  r = -12.5 dB
+   L=  1000  r = -15.0 dB
+   L=  4000  r = -18.0 dB
+   L= 15000  r = -20.9 dB
+
+G. FP16 pairs (value + residual x 2^11, cross terms kept, FP32 accumulation), N=256 direct DFT:
+   INR_in   60 dB: error -81.0 dB re noise floor
+   INR_in   80 dB: error -62.0 dB re noise floor
+   INR_in  100 dB: error -36.1 dB re noise floor
+   INR_in  120 dB: error -22.7 dB re noise floor
+   Plain FP16 at 60 dB, closed form: -10.7 dB (two operands).
+
+H. Not arithmetic: leakage of the untapered 512-sample transform at half-bin offset, exact arithmetic.
+   Leakage power over noise at d bins = INR_in / (N sin^2(pi d / N)). Bins are 15.625 Hz apart.
+   line 25 dB over the median bin (INR_in  -3.7 dB): leakage >= noise within +-5 bins, >= 10% within +-15 bins; at the median bin it is -27.7 dB re noise
+   line 30 dB over the median bin (INR_in   1.3 dB): leakage >= noise within +-8 bins, >= 10% within +-27 bins; at the median bin it is -22.7 dB re noise
+   line 40 dB over the median bin (INR_in  11.3 dB): leakage >= noise within +-27 bins, >= 10% within +-88 bins; at the median bin it is -12.7 dB re noise
+   line 50 dB over the median bin (INR_in  21.3 dB): leakage >= noise within +-88 bins, >= 10% within +-255 bins; at the median bin it is -2.7 dB re noise
+   line 60 dB over the median bin (INR_in  31.3 dB): leakage >= noise within +-255 bins, >= 10% within +-255 bins; at the median bin it is 7.3 dB re noise
+
+I. 4-bit ADPCM audio (IMA rules, approximate step table, real 12 kHz, rms 3000 of 32767): codec error
+   over the noise in 400-2600 Hz away from the line. INR here is line power over all noise power.
+   noise shape             no line     0 dB    10 dB    20 dB    30 dB    40 dB
+   white to 6 kHz            -14.8    -13.5    -11.1     -5.1      4.0     13.4
+   300-2700 Hz only          -24.4    -23.0    -18.3    -10.1     -0.4      8.9
