@@ -23,6 +23,94 @@ unsigned tile_size(const Profile& p) {
 constexpr float tau = 2 * std::numbers::pi_v<float>;
 }
 
+void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
+                           float energy, bool learn) {
+    const unsigned size = unsigned(fft.size()), mask = size - 1;
+    if ((size != 256 && size != 512) || edge >= capacity / 2)
+        throw Error("Invalid Matrix spectral guard dimensions.");
+    if (!(energy > 1.e-20f)) return;
+
+    // The input FFT is zero-padded by two and normalized to unit RMS.
+    // Use independent bins across the central 2 kHz, including quiet
+    // neighbours, so a single strong line cannot set its own noise floor.
+    const unsigned cells = size / 8;
+    const float samples = .5f * size;
+    std::array<float, 64> powers;
+    float peak = 0.f;
+    for (unsigned i = 0; i < cells; ++i) {
+        powers[i] = std::norm(fft[(2 * i - cells) & mask]);
+        peak = std::max(peak, powers[i]);
+    }
+    // With just one or two looks, a strong keyed hold can have very
+    // little diversity against the noise of a wide search. Preserve
+    // its full contrast, including leakage into both neighbouring bins.
+    // A shifted edge tone or an auxiliary carrier can fall outside
+    // the central noise sample. Check the entire physical spectrum.
+    if (looks <= 2) {
+        for (unsigned k = 0; k < size; k += 2) {
+            const float height = std::norm(fft[k]);
+            if (height <= .25f * samples * samples) continue;
+            const float lobe = height + std::norm(fft[(k - 2) & mask]) + std::norm(fft[(k + 2) & mask]);
+            if (lobe > .65f * samples * samples) return;
+        }
+    }
+    auto mid = powers.begin() + cells / 2;
+    std::nth_element(powers.begin(), mid, powers.begin() + cells);
+    const float reference = *mid * std::numbers::log2e_v<float>; // exponential median to mean
+    if (!(reference > peak * 1.e-5f && reference > 1.e-20f)) return;
+
+    // Put the median back on the physical input scale. A broadband
+    // crash can raise every bin together. Compare against the lower
+    // quintile of preceding disjoint looks, limiting the memory of a
+    // genuine gain change. Overlapping phases never train it twice.
+    const float relative = energy / samples;
+    const float level = reference * relative;
+    if (!(level > 0.f)) return;
+    const float ref = std::max(1.15f * (count ? typical : level), level / 128.f);
+    const float reliability = std::min(1.f, 2.f * ref / level);
+    const bool active = occupancy > .05f || peak > 12.f * reference;
+    if (learn) {
+        levels[cursor++ % levels.size()] = level;
+        count = std::min(count + 1, unsigned(levels.size()));
+        auto ordered = levels;
+        auto low = ordered.begin() + count / 5;
+        std::nth_element(ordered.begin(), low, ordered.begin() + count);
+        typical = *low;
+        occupancy += .125f * (float(peak > 10.f * reference) - occupancy);
+    } else if (!active && reliability == 1.f) return;
+
+    // A long hold already averages many independent looks. Applying the
+    // short-burst rule to occasional clean extremes changes weak opening
+    // scores. Require repeated peaks, an exceptional line or a broad
+    // rise before intervening. Keep observing the disjoint noise floor.
+    if (looks >= 20 && occupancy < .25f && level <= 5 * ref && peak <= 40 * reference) return;
+
+    // One physical frequency estimate serves every placement, offset
+    // window and keyed hypothesis. Keep a bright isolated DATA tone
+    // visible even when it dominates the whole look. Otherwise excess
+    // above four times the local floor tends continuously back to the
+    // noise mean. Reduce contrast in chronically contaminated bins.
+    const bool concentrated = peak > .25f * samples * samples;
+    const float alpha = 1.f / std::max(32.f, 8.f * looks);
+    const float broadband_gain = std::sqrt(reliability);
+    for (unsigned i = 0; i <= 2 * edge; ++i) {
+        auto& z = fft[(i - edge) & mask];
+        const float v = std::norm(z) * relative / ref;
+        const float floor = std::clamp(mean[i], 1.f, 32.f);
+        if (learn) mean[i] += alpha * (std::min(32.f, v) - mean[i]);
+        if (!active || v <= 0.f) {
+            z *= broadband_gain;
+            continue;
+        }
+        float x = v / floor;
+        if (x > 4.f) x = concentrated ? 4.f : 1.f + 12.f / x;
+        const float weighted = 1.f + (x - 1.f) / floor;
+        // A positive, phase-preserving scale. Bound the compensation
+        // when a spectral null coincides with a high learned floor.
+        z *= std::sqrt(std::min(256.f, reliability * (samples * relative / ref) * weighted / v));
+    }
+}
+
 bool LineGuard::eligible(const Profile& p, const Search& s) {
     // A hop changes RF coordinates. A five-position Sub9 capture has
     // insufficient independent reference spectrum for this detector.
@@ -65,13 +153,14 @@ void LineGuard::reset() {
     tracks_ = {};
     teeth_ = {};
     sweep_ = {};
-    fine_used_ = dense_count_ = credit_ = 0;
+    fine_used_ = dense_count_ = credit_ = pulse_hold_ = 0;
+    moving_group_ = false;
     pulse_level_ = 0;
     std::ranges::fill(previous_, Sample{});
     std::ranges::fill(trend_, 0.f);
 }
 
-void LineGuard::tune(Track& t, float width) {
+void LineGuard::tune(Track& t, float width, bool moving_group) {
     const auto radius = std::exp(-tau * width / size_);
     // Satellite IQ is already Doppler-corrected. Once one continuous
     // ridge has travelled beyond *both* ends of the allowed residual
@@ -79,7 +168,8 @@ void LineGuard::tune(Track& t, float width) {
     // smoothed spectrum. Never infer a terrestrial origin from slope
     // alone or extrapolate more than half a bin into a crossing.
     const float swept = std::clamp(std::abs(t.bin-t.first_bin) - excursion_, 0.f, 1.f);
-    const float lead = swept * std::clamp(2.5f*t.velocity, -.5f, .5f);
+    const float lead = moving_group ? std::clamp(t.velocity, -.5f, .5f) :
+                                     swept * std::clamp(2.5f*t.velocity, -.5f, .5f);
     t.zero = std::polar(1.f, tau * (t.bin+lead) / size_);
     t.pole = radius * t.zero;
     t.gain = .5f * (1.f + radius);
@@ -115,10 +205,12 @@ void LineGuard::analyze(std::stop_token stop) {
         const float ratio = std::min(1.e8f, power_[i] / reference);
         trend_[i] += .30f * (ratio - trend_[i]);
     }
-    if (dense_count_ || sweep_.coast) {
-        tracks_ = {};
-        return;
-    }
+    const auto covered = [&](float bin) {
+        return dense_count_ && std::ranges::any_of(teeth_, [&](const Tooth& tooth) {
+            return tooth.filter.seen >= dense_confirm_ &&
+                   std::abs(bin - tooth.filter.bin * size_ / fine_) < 1.f;
+        });
+    };
     std::array<Peak, capacity> peaks{};
     unsigned count = 0;
     for (int bin = -int(edge_); bin <= int(edge_); ++bin) {
@@ -133,6 +225,9 @@ void LineGuard::analyze(std::stop_token stop) {
             std::max(12*reference,.0035f*strongest)) continue;
         const auto left = std::sqrt(a), right = std::sqrt(b);
         const auto center = bin + 2 * (right - left) / (left + 2 * std::sqrt(v) + right);
+        // A persistent line gets one notch. Resolve the closest teeth
+        // first and keep the ordinary tracker for unrelated motion.
+        if (covered(center)) continue;
         // Two noise bins have expected total 2 / log(2) in median
         // units. Do not mistake their floor for an oscillator skirt.
         const auto skirt = std::max(0.f, trend_[(k - 2) & mask] +
@@ -142,9 +237,19 @@ void LineGuard::analyze(std::stop_token stop) {
             peaks[i] = peaks[i-1];
             --i;
         }
-        peaks[i] = {center, v, skirt};
+        const auto l = std::sqrt(power_[(k-1) & mask]), r = std::sqrt(power_[(k+1) & mask]);
+        const auto fresh = bin + 2 * (r - l) / (l + 2 * std::sqrt(power_[k]) + r);
+        peaks[i] = {center, v, skirt, fresh};
         count = std::min(capacity, count + 1);
     }
+
+    // Several switchers can move too fast for phase agreement over the
+    // long aperture. Use the smoothed peaks to decide which are credible,
+    // then follow the current lobes over the next short frame. Keep the
+    // satellite motion guard and the independent confirmation time.
+    moving_group_ = count > group_threshold && !std::isfinite(excursion_);
+    if (moving_group_)
+        for (unsigned i=0; i<count; ++i) peaks[i].bin = peaks[i].instantaneous;
 
     // Once per disjoint frame. No raw IQ retention or counter growth
     // proportional to the duration of a slow word. A track may follow a
@@ -171,13 +276,12 @@ void LineGuard::analyze(std::stop_token stop) {
         matched[best] = true;
         const float step = p.bin - t.bin;
         t.velocity = std::clamp(.75f * t.velocity + .25f * step, -max_step_, max_step_);
-        t.bin += .65f * step + .35f * t.velocity;
+        t.bin += moving_group_ ? .90f * step + .10f * t.velocity : .65f * step + .35f * t.velocity;
         t.skirt = .7f * t.skirt + .3f * p.skirt;
         t.seen = std::min(confirm_, t.seen + 1);
         t.misses = 0;
     }
-    float budget = width_budget_;
-    unsigned active = 0;
+    unsigned active = dense_count_;
     for (unsigned j = 0; j < capacity; ++j) {
         auto& t = tracks_[j];
         if (!t.seen) continue;
@@ -188,14 +292,13 @@ void LineGuard::analyze(std::stop_token stop) {
         if (t.seen < confirm_) continue;
         // Broaden for a decorrelated line or a moving track, never more
         // than a small fraction of the physical DATA band in aggregate.
-        const auto width = std::min(budget, .35f + std::min(2.9f,
-            5.f * std::sqrt(std::max(0.f, t.skirt-.02f)) + 4.f*std::abs(t.velocity)));
-        if (width < .35f) { t = {}; continue; }
-        budget -= width;
-        tune(t, width);
+        if (covered(t.bin)) { t={}; continue; }
+        t.width = .35f + std::min(2.9f,
+            5.f * std::sqrt(std::max(0.f, t.skirt-.02f)) + 4.f*std::abs(t.velocity));
         ++active;
     }
     report_.max_lines = std::max(report_.max_lines, active);
+    share_bandwidth();
 }
 
 // Resolve close teeth with the longer aperture. A harmonic relationship
@@ -278,29 +381,35 @@ void LineGuard::analyze_dense(std::stop_token stop) {
         }
         if (t.seen>=dense_confirm_) ++confirmed;
     }
-    // Prefer the short adaptive detector if a few strong, intermittent
-    // peaks dominate a much weaker comb. Swapping the two banks for
-    // every gate edge discards more useful history than it recovers.
-    unsigned prominent = 0;
-    for (const auto& tooth:teeth_) if (tooth.filter.seen>=dense_confirm_ &&
-        std::norm(at(tooth.index))>.075f*peak) ++prominent;
-    dense_count_ = prominent>capacity || (dense_count_ && prominent>=6) ? confirmed : 0;
-    float sum=0;
-    for (const auto& tooth:teeth_) if (tooth.filter.seen>=dense_confirm_)
-        sum += 2.2f + std::min(6.f, 40.f*tooth.filter.skirt);
-    const float scale = 1.f/std::max(spacing_,sum/width_budget_);
+    // Independent phase-confirmed teeth can sit far below one dominant
+    // carrier. The short tracker now stays available for that carrier.
+    dense_count_ = confirmed>group_threshold || (dense_count_ && confirmed>=6) ? confirmed : 0;
     for (auto& tooth : teeth_) {
         auto& t = tooth.filter;
-        if (dense_count_ && t.seen >= dense_confirm_) {
-            const float bin = t.bin;
-            t.bin *= float(size_)/fine_;
-            tune(t,scale*(2.2f + std::min(6.f,40.f*t.skirt)));
-            t.bin = bin;
-        } else if (!t.mix) {
-            t.stages = {};
-        }
+        t.width = dense_count_ && t.seen >= dense_confirm_ ?
+            (2.2f + std::min(6.f,40.f*t.skirt))/spacing_ : 0.f;
+        if (!t.width && !t.mix) t.stages={};
     }
-    report_.max_lines = std::max(report_.max_lines,dense_count_);
+}
+
+void LineGuard::share_bandwidth() {
+    // The budget is for the union of the active detectors. Reserve
+    // headroom for a moving notch only while actually following a ridge.
+    float sum=0.f;
+    for (const auto& tooth:teeth_) sum+=tooth.filter.width;
+    for (const auto& t:tracks_) sum+=t.width;
+    const float sweep=sweep_.coast ? std::min(65.f/spacing_,sum ? width_budget_*.5f : width_budget_) : 0.f;
+    const float scale=sum>0.f ? std::min(1.f,(width_budget_-sweep)/sum) : 1.f;
+    for (auto& tooth:teeth_) {
+        auto& t=tooth.filter;
+        if (!t.width) continue;
+        const float bin=t.bin;
+        t.bin *= float(size_)/fine_;
+        tune(t,scale*t.width);
+        t.bin=bin;
+    }
+    for (auto& t:tracks_) if(t.width) tune(t,scale*t.width,moving_group_);
+    sweep_.filter.width=sweep;
 }
 
 // The FFT only finds a neighbourhood. Phase advance across short adjacent
@@ -318,6 +427,7 @@ void LineGuard::analyze_motion(std::stop_token stop) {
         if (power>peak) { peak=power; k=i; }
     }
     auto& w = sweep_;
+    const bool following=w.coast!=0;
     // Once acquired, prefer a coherent local peak over an unrelated
     // stronger neighbour. Never walk a long distance without fresh IQ.
     if (w.coast && peak<.40f*total) {
@@ -329,7 +439,7 @@ void LineGuard::analyze_motion(std::stop_token stop) {
     }
     const unsigned idx = unsigned(k)&(tile_-1);
     const bool strong = peak > (w.coast ? .08f : .145f)*total && peak>1.e-24f &&
-                        std::norm(previous_[idx])>.06f*peak && !dense_count_;
+                        std::norm(previous_[idx])>.06f*peak;
     bool supported = false;
     if (strong) {
         const float a=std::abs(at(k-1)), b=std::abs(at(k+1));
@@ -364,7 +474,7 @@ void LineGuard::analyze_motion(std::stop_token stop) {
         }
     }
     if (!supported) {
-        if (!dense_count_ && w.coast && ++w.filter.misses<=2) {
+        if (w.coast && ++w.filter.misses<=2) {
             w.bin+=w.velocity;
             --w.coast;
         } else {
@@ -373,33 +483,25 @@ void LineGuard::analyze_motion(std::stop_token stop) {
         }
     }
     previous_.swap(short_frame_);
+    if (following != bool(w.coast)) share_bandwidth();
     if (w.coast) {
         auto& t=w.filter;
         t.bin=(w.bin+w.velocity)*size_/tile_;
         t.first_bin=t.bin;
-        tune(t,std::min(width_budget_,65.f/spacing_));
+        tune(t,t.width);
         w.step=std::polar(1.f,tau*w.velocity/(tile_*tile_));
     }
 }
 
-void LineGuard::reject(Track& t, std::span<Sample> block, float fade, Sample step) {
-    // Translated double DC blocker with a small direct path. During a
-    // sweep the zero and pole rotate together without resetting the delay.
-    const bool moving = step.imag()!=0.f;
-    for (auto& z : block) {
-        const Sample input = z;
-        for (auto& s : t.stages) {
-            const auto out = t.gain * (z - t.zero * s.x) + t.pole * s.y;
-            s.x = z;
-            s.y = z = out;
-        }
-        t.mix = std::clamp(t.mix+fade,0.f,.999f);
-        z = input + t.mix*(z-input);
-        if (moving) {
-            t.zero *= step;
-            t.pole *= step;
-        }
+Sample LineGuard::reject(Track& t, Sample input, float fade) {
+    Sample z=input;
+    for (auto& s:t.stages) {
+        const auto out=t.gain*(z-t.zero*s.x)+t.pole*s.y;
+        s.x=z;
+        s.y=z=out;
     }
+    t.mix=std::clamp(t.mix+fade,0.f,.999f);
+    return input+t.mix*(z-input);
 }
 
 void LineGuard::condition(std::span<Sample> iq, std::stop_token stop) {
@@ -410,52 +512,54 @@ void LineGuard::condition(std::span<Sample> iq, std::stop_token stop) {
         iq = iq.subspan(n);
         for (unsigned i=0; i<n; ++i) {
             const auto z = block[i];
-            short_frame_[offset+i] = z * hann_[(offset+i)*(fine_/tile_)];
             fine_frame_[fine_used_+i] = z * hann_[fine_used_+i];
             if (size_!=fine_) frame_[used_+i] = z * window_[used_+i];
         }
-        unsigned affected = 0;
-        const auto fade = 1.f/tile_;
-        if (sweep_.coast || sweep_.filter.mix) {
-            auto& t = sweep_.filter;
-            const unsigned count = sweep_.coast ? unsigned(n) :
-                std::min(unsigned(n),unsigned(std::ceil(t.mix/fade)));
-            reject(t,block.first(count),sweep_.coast ? fade : -fade,sweep_.step);
-            affected = count;
-            report_.swept_samples += count;
-            if (!t.mix) t={};
-        }
-        std::array<Track*,dense_capacity> active;
+        const float fade = 1.f/tile_;
+        std::array<Track*,dense_capacity+capacity+1> active;
         unsigned count=0;
-        for (auto& tooth : teeth_) {
+        for (auto& tooth:teeth_) {
             auto& t=tooth.filter;
-            if (dense_count_ && t.seen>=dense_confirm_) {
-                active[count++]=&t;
-            } else if (t.mix) {
-                const unsigned length=std::min(unsigned(n),unsigned(std::ceil(t.mix/fade)));
-                reject(t,block.first(length),-fade);
-                affected=std::max(affected,length);
-                if (!t.mix) t.stages={};
-            }
+            if(t.width || t.mix) active[count++]=&t;
         }
-        if (count) affected=unsigned(n);
-        if (!dense_count_ && !sweep_.coast) for (auto& t : tracks_) {
-            if (t.seen < confirm_) continue;
-            reject(t,block,8.f/size_);
-            affected = unsigned(n);
-        }
-
+        for (auto& t:tracks_) if(t.width) active[count++]=&t;
+        auto& moving=sweep_.filter;
+        active[count]=&moving;
         // Limit isolated excess on the residual, after removing lines:
         // chopping a strong carrier would spread it across the DATA band.
         // No sample is dropped. Even a sustained level step exhausts the
         // small burst allowance, then gets at most one intervention in six.
-        const float limit = 28.f*pulse_level_;
         for (unsigned i=0; i<n; ++i) {
-            for (unsigned j=0;j<count;++j)
-                reject(*active[j],block.subspan(i,1),fade);
+            bool affected=false;
+            for (unsigned j=0;j<count;++j) {
+                auto& t=*active[j];
+                if (!t.width && !t.mix) continue;
+                block[i]=reject(t,block[i],t.width?fade:-fade);
+                affected=true;
+                if (!t.mix) t.stages={};
+            }
+            // Search for motion on the residual of independently
+            // confirmed lines, before the moving notch itself.
+            const float taper=hann_[(offset+i)*(fine_/tile_)];
+            short_frame_[offset+i]=block[i]*taper;
+            const bool swept=sweep_.coast || moving.mix;
+            if (swept) {
+                block[i]=reject(moving,block[i],sweep_.coast?fade:-fade);
+                moving.zero*=sweep_.step;
+                moving.pole*=sweep_.step;
+                ++report_.swept_samples;
+                if (!moving.mix) moving={};
+                affected=true;
+            }
             const float v = std::norm(block[i]);
             magnitudes_[offset+i] = v;
             credit_ = std::min(credit_+1,2*tile_);
+            // A confirmed high crest permits a softer trigger for ticks
+            // in the following eight tiles. Only a fresh high crest can
+            // extend the interval, never the lower trigger itself.
+            if (pulse_level_ > 1.e-28f && v > 28.f * pulse_level_) pulse_hold_ = 8 * tile_;
+            const float limit = (pulse_hold_ ? 8.f : 28.f) * pulse_level_;
+            if (pulse_hold_) --pulse_hold_;
             if (limit>1.e-28f && v>limit && credit_>=6) {
                 const float gain=std::max(.001f,limit/v);
                 // Remove just the estimated impulsive residual from the
@@ -465,25 +569,31 @@ void LineGuard::condition(std::span<Sample> iq, std::stop_token stop) {
                 // Update the two histories as if the impulse had also
                 // been reduced at input. Otherwise every narrow notch
                 // adds its own damped tail after an ignition tick.
-                for (unsigned j=count;j>0;--j) {
+                // Back-project through the same ordered cascade, including
+                // moving and ordinary lines, before the next input sample.
+                for (unsigned j=count+unsigned(swept);j>0;--j) {
                     auto& t=*active[j-1];
+                    if(!t.mix) continue;
                     excess/=1.f+t.mix*(t.gain*t.gain-1.f);
+                    if(j>count) short_frame_[offset+i]-=excess*taper;
                     const auto first=t.gain*excess;
                     t.stages[0].x-=excess;
                     t.stages[0].y-=first;
                     t.stages[1].x-=first;
                     t.stages[1].y-=t.gain*first;
                 }
-                short_frame_[offset+i]-=excess*hann_[(offset+i)*(fine_/tile_)];
+                // The final sample of a fading sweep already has zero
+                // mix, even though the stage was entered for that sample.
+                if (!moving.mix) short_frame_[offset+i]-=(1.f-gain)*block[i]*taper;
                 fine_frame_[fine_used_+i]-=excess*hann_[fine_used_+i];
                 if (size_!=fine_) frame_[used_+i]-=excess*window_[used_+i];
                 block[i]*=gain;
                 credit_ -= 6;
                 ++report_.transient_samples;
-                if (i>=affected) ++report_.conditioned_samples;
+                affected=true;
             }
+            if(affected) ++report_.conditioned_samples;
         }
-        report_.conditioned_samples += affected;
         used_ += unsigned(n);
         fine_used_ += unsigned(n);
         if (offset+n == tile_) {
@@ -497,11 +607,11 @@ void LineGuard::condition(std::span<Sample> iq, std::stop_token stop) {
                 analyze_dense(stop);
                 fine_used_ = 0;
             }
+            if (used_ == size_) {
+                analyze(stop);
+                used_ = 0;
+            }
             analyze_motion(stop);
-        }
-        if (used_ == size_) {
-            analyze(stop);
-            used_ = 0;
         }
     }
 }

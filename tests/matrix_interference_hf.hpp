@@ -183,14 +183,15 @@ inline constexpr std::array disturbances{
 
 // Preserve the noise, onset, payload and line placement when comparing
 // treatments. The separate validation seeds span three wanted levels.
-enum class Series { quick, validation, holdout };
+enum class Series { quick, validation, holdout, replication };
 inline void families(Series series) {
     const int trials=series==Series::quick?2:4;
-    const auto first=series==Series::holdout?0x7d1803ull:
+    const auto first=series==Series::replication?0x332c130ull:
+                     series==Series::holdout?0x7d1803ull:
                      series==Series::validation?0x58a923ull:0x45c021ull;
     for(const auto& [kind,name]:disturbances) {
         for(int cn0 : {19,21,23,27}) {
-            if((cn0==21)!=(series==Series::holdout))continue;
+            if((cn0==21)!=(series==Series::holdout || series==Series::replication))continue;
             if(series==Series::quick && cn0!=23)continue;
             for(int db:{3,10,20,30,40}) {
                 unsigned raw=0,treated=0,peaks=0;

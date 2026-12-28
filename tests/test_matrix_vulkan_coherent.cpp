@@ -3,8 +3,10 @@
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/carrier.hpp"
 #include "matrix/coherent.hpp"
+#include "matrix/interference.hpp"
 #include "matrix/long_power.hpp"
 #include "matrix/projection_device.hpp"
+#include "matrix/simulation_interference.hpp"
 #include "search_fft.hpp"
 
 #include <algorithm>
@@ -747,14 +749,21 @@ void check_mfsk_receiver_projection() {
     const auto key=datapump::Crypto::amateur();
     std::string discovery_error;
     const auto devices=matrix_vulkan_adapters(discovery_error);
-    for (const bool hopping : {false,true}) for (const bool helper : {false,true}) {
+    struct Case { bool hopping, helper, whistle; };
+    constexpr Case cases[]{{false,false,false}, {false,true,false}, {true,false,false},
+                           {true,true,false}, {false,false,true}};
+    for (const auto [hopping,helper,whistle] : cases) {
         Profile p{.copies=4,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=10};
         if (hopping) {
             p.rf_shift_hz=14e6;
             configure_fhss(p,Fhss{.mode=FhssMode::fcc,.dwell_ms=400});
         }
         Search cpu_search{.ordinal_count=1,.quiet_slots=1,.carrier_radius_hz=0,.workers=2,
-            .compute=Compute::cpu,.keep_detector=false,.spread=false,.configured_start=true};
+            .compute=Compute::cpu,.keep_detector=false,.spread=whistle,.spread_bins=1,.configured_start=true};
+        if (whistle)
+            require(LineGuard::eligible(p,cpu_search) && !cpu_search.mfsk_coherent_symbol &&
+                    cpu_search.spread && cpu_search.spread_bins==1,
+                    "Whistle projection must exercise guarded MFSK energy history");
         auto device_search=cpu_search;
         device_search.compute=Compute::automatic;
         device_search.projection_compute=StageCompute::accelerator;
@@ -765,10 +774,25 @@ void check_mfsk_receiver_projection() {
             const CarrierWaveform carrier(p,settings,0,iq.size());
             for (std::size_t i=0; i<iq.size(); ++i)iq[i]+=Sample(carrier.sample(double(i)));
         }
-        iq.resize(iq.size()+p.word_samples(p.address_step()));
+        const auto data_samples=iq.size();
+        iq.resize(data_samples+p.word_samples(p.address_step()));
         std::mt19937 random(hopping?711u:701u);
         std::normal_distribution<float> normal;
-        for (auto& z : iq)z+=Sample{normal(random)*.1f,normal(random)*.1f};
+        if (whistle) {
+            // Shared input for both FFT routes. Keep the +10 dB sweep
+            // through physical quiet at a wanted C/N0 of 23 dB-Hz.
+            double power=0.;
+            for (const auto z : std::span(iq).first(data_samples)) power+=std::norm(z);
+            power/=data_samples;
+            const float sigma=float(std::sqrt(.5*power*p.iq_rate_hz()*std::pow(10.,-2.3)));
+            const float rms=float(std::sqrt(power));
+            const SimulationInterferenceSource source({InterferenceKind::whistle,10.},0x7d1803,
+                                                       p.iq_rate_hz(),p.tone_spacing_hz());
+            for (std::size_t i=0;i<iq.size();++i)
+                iq[i]+=Sample{normal(random)*sigma,normal(random)*sigma}+rms*Sample(source.sample(i));
+        } else {
+            for (auto& z : iq)z+=Sample{normal(random)*.1f,normal(random)*.1f};
+        }
         std::vector<Receipt> expected, actual;
         for (std::size_t first=0; first<iq.size(); first+=8192) {
             const auto part=std::span<const Sample>(iq).subspan(first,std::min<std::size_t>(8192,iq.size()-first));
@@ -777,6 +801,10 @@ void check_mfsk_receiver_projection() {
             actual.insert(actual.end(),b.begin(),b.end());
         }
         require(expected.size()==2&&actual.size()==expected.size(),"MFSK device receiver omitted DATA or scored quiet");
+        if (whistle)
+            require(expected.front().decision==Decision::data && expected.front().payload==173 &&
+                    expected.back().decision==Decision::complete && expected.back().scored_through>=iq.size(),
+                    "Guarded MFSK reference missed the word or closed before the end of physical quiet");
         for (std::size_t i=0; i<expected.size(); ++i)
             require(actual[i].decision==expected[i].decision && actual[i].payload==expected[i].payload &&
                     actual[i].scored_through==expected[i].scored_through &&
@@ -791,7 +819,8 @@ void check_mfsk_receiver_projection() {
                         physical!=devices.end() && work.device_pci_address==physical->pci;
                 }),
                 "MFSK receiver did not report actual device projection assignments");
-        std::cout<<"MFSK receiver hopping="<<hopping<<" helper="<<helper<<" units="<<work.projection_vulkan.units
+        std::cout<<"MFSK receiver hopping="<<hopping<<" helper="<<helper<<" whistle="<<whistle
+                 <<" units="<<work.projection_vulkan.units
                  <<" assignments="<<work.projection_vulkan.assignments<<" device="<<work.projection_device<<'\n';
     }
 }

@@ -1,6 +1,9 @@
 #include "matrix/interference.hpp"
 #include "matrix_interference_channel.hpp"
 #include "matrix_interference_hf.hpp"
+#include "matrix_interference_composite.hpp"
+#include "matrix_interference_long.hpp"
+#include "matrix_interference_terrestrial.hpp"
 
 #include <iostream>
 #include <numbers>
@@ -137,6 +140,51 @@ void tracks() {
     std::cout<<"Line checks passed, moving residual dB="<<10*std::log10(left/raw)<<'\n';
 }
 
+void simultaneous() {
+    // The weaker teeth here cannot pass a gate tied to the strongest
+    // line. Require actual overlap rather than independent peak counts.
+    const Profile p{.copies=4,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=4};
+    constexpr unsigned rate=8000;
+    std::vector<Sample> input(6*rate);
+    constexpr double tau=2.*std::numbers::pi;
+    for (unsigned i=0; i<input.size(); ++i) {
+        const double t=double(i)/rate;
+        std::complex<double> z=std::polar(12.,tau*887.25*t);
+        for (int k=0;k<12;++k) z+=std::polar(.8,tau*((-870.+k*61.)*t+.17*k*k));
+        // Give the stationary detector a chance to settle first.
+        if (t>1.5) z+=std::polar(6.,-375.*std::cos(tau*2*t));
+        if (i%977==0) z+=120.;
+        input[i]=Sample(z);
+    }
+    detail::LineGuard guard(p,Search{},p.tone_samples());
+    auto whole=input;
+    guard.condition(whole);
+    const auto report=guard.report();
+    require(report.max_lines>=12 && report.swept_samples>rate &&
+            report.transient_samples && report.transient_samples<input.size()/6 &&
+            report.conditioned_samples<=input.size(),
+            "Failed simultaneous comb, carrier, motion and pulse rejection");
+    guard.reset();
+    for (std::size_t at=0;at<input.size();at+=113)
+        guard.condition(std::span(input).subspan(at,std::min<std::size_t>(113,input.size()-at)));
+    require(input==whole,"Joint rejection depends on read boundaries or stale state");
+}
+
+void regression_words() {
+    using namespace hf_trials;
+    for (const auto [kind,db] : {std::pair{InterferenceKind::whistle,10},
+                                std::pair{InterferenceKind::ignition,20},
+                                std::pair{InterferenceKind::mixed,20},
+                                std::pair{InterferenceKind::mixed,30},
+                                std::pair{InterferenceKind::carriers,0}}) {
+        // The moderate whistle, ignition and both mixtures failed on the
+        // previous receiver. A very bright clean word must survive too.
+        const auto iq=fixture(true,db,kind,true,0x7d1804,Pattern::randomized,false,db?21.:44.);
+        const auto result=receive(iq,true);
+        require(result.exact_data && result.complete,"Interference regression lost DATA or quiet");
+    }
+}
+
 void families() {
     using namespace hf_trials;
     const Profile p{.copies=4,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=4};
@@ -170,6 +218,14 @@ void families() {
 
 int main(int argc, char** argv) try {
     const auto option=argc==2 ? std::string_view(argv[1]) : std::string_view{};
+    if(option=="--composite") { hf_trials::composite(); return 0; }
+    if(option=="--long-hf") { hf_trials::long_interference(); return 0; }
+    if(option=="--long-response") {
+        for(double cn0:{6.,9.,12.}) hf_trials::long_interference(cn0,true);
+        return 0;
+    }
+    if(option=="--terrestrial") { hf_trials::terrestrial(); return 0; }
+    if(option=="--replication") { hf_trials::families(hf_trials::Series::replication); return 0; }
     if(option=="--families" || option=="--validate-families" || option=="--holdout") {
         hf_trials::families(option=="--holdout" ? hf_trials::Series::holdout :
             option=="--validate-families" ? hf_trials::Series::validation : hf_trials::Series::quick);
@@ -188,6 +244,8 @@ int main(int argc, char** argv) try {
     check_interference_channel();
     satellite_routing();
     tracks();
+    simultaneous();
+    regression_words();
     families();
     hf_trials::occupied_slots();
     if(option=="--sweep") hf_trials::sweep();

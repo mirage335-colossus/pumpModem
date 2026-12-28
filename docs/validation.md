@@ -251,6 +251,108 @@ power fixed the clean checks. A version switching to dense rejection for
 any six confirmed lines reduced the original mixed +20 dB sweep to 0/64.
 Checking for many independently prominent peaks restored 14/64.
 
+### Joint interference rejection
+
+The next revision combines the IQ detectors and weights contaminated
+time and frequency cells before rolling energy integration. Compare with
+the receiver at `33cf7bfe` on identical inputs. The earlier holdout is now
+a regression set. The additional `--replication` uses four different seeds
+starting at `0x332c130` at 21 dB-Hz. Each family includes +3, +10, +20,
++30 and +40 dB relative to mean DATA power. Half the trials miss the
+opening twelfth. A success requires the right payload and ordinal followed
+by actual quiet completion. See [the method and negative
+results](../_ref/interference_distortion-matrixModem/2026-12-28-hf-noise-families.md#joint-rejection-and-integration-time).
+
+| Source | 19, 23, 27 dB-Hz before → after / 60 | 21 dB-Hz before → after / 20 | Replication / 20 |
+|---|---:|---:|---:|
+| Swept whistle | 53 → 60 | 13 → 20 | 20 |
+| Dense comb | 60 → 60 | 20 → 20 | 20 |
+| AM harmonics | 42 → 57 | 18 → 20 | 20 |
+| Lightning | 57 → 60 | 20 → 20 | 20 |
+| Ignition | 59 → 60 | 18 → 20 | 20 |
+| Mixed | 26 → 40 | 8 → 13 | 15 |
+
+The original +10 dB whistle failure improved from zero to four out of
+four. For mixed interference at +20, +30 and +40 dB, the earlier
+21 dB-Hz set improved from 0/4 at each level to 3/4, 2/4 and 0/4.
+The replication returned 4/4, 3/4 and 0/4. The strongest mixture still
+defeats this receiver. These tests reuse signals across levels, so the
+counts do not estimate independent success probabilities.
+
+In the separate 256-case `--sweep`, completions per 64 inputs changed
+from 55 to 56 on noise, 46 to 55 on +30 dB carriers, 40 to 45 on +10
+dB mixed and 14 to 38 on +20 dB mixed. No off-arm success was lost.
+No-message and wrong-key controls remained free of false DATA and
+completion. The standard test includes the original moderate whistle,
+ignition and mixed misses, strong clean DATA, and read-boundary and
+reset checks with a simultaneous comb, carrier, sweep and ticks.
+
+~~~sh
+t=build/dev/test_matrix_interference
+"$t" --replication
+"$t" --composite
+"$t" --terrestrial
+"$t" --long-hf
+"$t" --long-response
+build/dev/test_matrix_vulkan_coherent --mfsk
+~~~
+
+The [composite tests](../tests/matrix_interference_composite.hpp) combine
+two independently drifting 11-line supplies, two crossing sweeps with
+crashes and optional 80 ms simulated gain recovery, or synthetic voiced
+harmonics and unrelated continuous-phase four-tone traffic at 45.45 Bd.
+Two seeds cover intact and late starts at +10, +20 and +30 dB. The
+additional +30 dB controls keep the interference running with no message
+and with a different key. The gain model excludes clipping and overload.
+With treatment off, 8 of 24 trials completed. The previous receiver
+also completed 8 with treatment on. The update completed 14. The two drifting
+supplies improved from 2/6 to 4/6, the crossing sweeps from 4/12
+to 6/12 and voiced interference with FSK from 2/6 to 4/6. Both +30 dB
+two-supply trials still failed. None of the absent or different-key
+controls admitted DATA or closure.
+
+The [recorded-background trials](../tests/matrix_interference_terrestrial.hpp)
+mix a known word into two disjoint excerpts from each of the Cedar Park
+IC-7100 2.5, 5 and 10 MHz USB recordings and one 40 m CW excerpt. DATA
+power was −6, −12, −18 or −24 dB relative to *total* recorded background
+power during DATA. This is injected IQ, with no calibrated RF or
+noise-density claim. There were 7/28 successes with treatment off,
+26/28 on the previous receiver and 27/28 with the update. The missed
+word was at −24 dB in the 2.5 MHz recording starting at 105 s.
+All seven background-only controls remained empty.
+
+The [long test](../tests/matrix_interference_long.hpp) uses five
+interleaved 10-bit words at 14.074 MHz, 320 looks per 5.12 s tone,
+819.2 s of DATA and 1653.74 s of streamed input. The receiver knows the
+UTC anchor but searches openings, interleave depths and clock slopes
+over a 100 ppm allowance. The carrier and actual clock error are zero.
+At 19 dB-Hz the first short-term-only prototype recovered the clean
+page and missed all five words under +10 dB mixed interference. With
+delayed spectral equalization both inputs delivered all five in order,
+one quiet receipt and one completion after the second quiet slot, with
+zero gaps. IQ intervention counts were zero on this trial.
+
+The lower-C/N₀ comparison uses the same noise and interferer realizations
+in each pair. At 6 dB-Hz neither receiver recovered either page. At
+9 dB-Hz both recovered the clean page and missed the mixture. At 12 dB-Hz
+only the treated receiver recovered the mixture. Each trial is a single
+realization. At 12 dB-Hz both clean controls passed. On the local Ryzen
+5 PRO 5650U (14 GiB visible RAM, two CPU workers), receiver pushes for
+the 1653.74 s clean capture took 4.40 s off and 5.43 s on. The mixture
+took 8.45 s off and 6.27 s on. All four ran 103358 projections without
+input gaps. The unsuccessful search scored more hypotheses. The treated
+mixture peaked at 6556991 queued samples before acquisition and ended
+with 26858. These elapsed times include contention with other tests.
+They cannot establish a sensitivity threshold, a speedup or sustained
+capacity on a wide search over days.
+
+The local AMD Radeon Graphics (RADV RENOIR) ran the FP32 Vulkan
+projection check. Under a +10 dB whistle it executed 5119 projection
+units in 40 assignments. Against CPU it matched DATA, payload, quiet
+closure and sample timing, with scores within 0.001. The spectral
+weighting runs on the shared host path after projection. This check
+qualifies that path on the local adapter only.
+
 ### Recorded satellite backgrounds
 
 The [replay harness](../_ref/interference_distortion-matrixModem/Opus-5.6/measurements/decoder_threshold.cpp)
@@ -286,8 +388,15 @@ time anchor. Undoing the centering or changing the clock by ±600,
 ±3600 or ±7200 s yielded no DATA in the six-window control. This
 does not demonstrate autonomous acquisition outside the declared search.
 
+Repeating the same four-trial comparison after joint rejection brought
+the 15.625 Bd median to 18.5 dB-Hz on both recordings. The white-noise
+and all three 3.125 Bd medians stayed unchanged. There were no wrong words.
+With the same JO-97 centering and time anchor the one-window score rose
+to 12.228. The six-window score remained 21.344. Both recovered 1004
+and closed after five quiet decisions without an extra filter.
+
 ~~~sh
-cmake --build build/dev --target matrix_rs44_replay
+cmake --build build/dev --target test_satellite_link
 study=_ref/interference_distortion-matrixModem/Opus-5.6/measurements
 out=local-evidence/matrix-interference-replay
 mkdir -p "$out"
@@ -300,6 +409,16 @@ for record in white NM FW; do "$out/decoder_threshold" "$record" 4 2 paired; don
 Use the `none` rows for the archived transmission. They have no additional
 research filter ahead of the built-in receiver. Remove the temporary
 harness and outputs once the comparison has been checked and summarized.
+
+The 28 December [AO-73 replay](../_ref/satellite/Astra-6.3/measurements/ao73-matrix-20261228/replay.md)
+also passed on the updated CPU receiver. The 29.94125 s `actual-NY`
+excerpt used the recorded +2447 Hz correction and +80 ms timing
+adjustment. It recovered payload 1004 at 11.88515 against 9.10737,
+rendered `ab3pi` and completed on the fifth observed quiet slot.
+Re-mixing the same IQ by −517 Hz to represent the previous +1930 Hz
+center, or removing the timing adjustment, produced no DATA. This
+reproduces the field result with the documented alignment. These
+pass-specific offsets are not general receiver calibration values.
 
 ### Regression checks
 
@@ -326,6 +445,43 @@ test), audio and Sub9, long and late pages, wire vectors, frequency,
 replay and GUI layout. The GUI self-check, suite planning and 28 shared
 contract tests passed. These are targeted post-repair results. The
 expanded Matrix group was not rerun as a whole.
+
+For joint interference rejection, the first targeted run passed 16 of
+21 checks. The other five recorded a TO-108 DATA/closure miss, a diffuse
+EME miss in `matrix_simulation`, a GUI DATA/closure miss, a crowded
+coordinating lane in `matrix_assignment` and a 15 s subprocess timeout in
+`matrix_simulation_replay`. After protecting concentrated one- and
+two-look tones, the TO-108, EME and GUI checks passed. The assignment
+check also passed on rerun without changing dispatch. The full simulation
+then exposed the CB-class fixed-dial case with an auxiliary beacon.
+At seed 1 the receiver decoded 13 auxiliary callsigns and missed the
+only DATA word. Extending the concentration check to the full capture
+restored DATA and physical completion in all six fixed-dial examples.
+The `--helper-carrier` simulation and rebuilt GUI self-check passed.
+The CLI replay passed on rerun with the original timeout.
+
+The next full simulation found a clean score discrepancy for the
+40-look RS-44 profile. At −280 Hz and 12 dB-Hz both paths delivered
+DATA and closure. Ordinary reception scored 10.3949 and the satellite
+path 10.441. Requiring stronger evidence before short-term weighting
+of long holds preserved clean scores on the original paired checks.
+For a separate comparison, use the ordinary `--satellite-carrier`
+long profile with fixed noise, one quiet slot, −280 Hz for seed 81
+and +280 Hz for seeds 82 and 84. At 8, 9 and 12 dB-Hz the two versions
+completed the same 0/3, 1/3 and 3/3 clean trials. All four admitted
+scores rose by 0.009 to 0.048. Neither completed the three 12 dB-Hz
+trials with a line 650 Hz farther out on the same side. At 24 dB-Hz
+the original two line controls improved from 16.72 to 17.81 and 16.73
+to 17.63 in the ordinary path. The dedicated satellite estimator
+kept its original scores. The `--satellite-carrier` checks passed
+without changing their equality or delivery requirements.
+
+All 21 targeted checks passed across the repair runs. The final
+`test_matrix_simulation` completed in 421.9 s, including the three
+matching weak scores of 10.441, 11.1753 and 7.20842. The 50-bit HF
+response comparison, GUI self-check and 28 shared contract tests also
+passed on the long-hold change. This was targeted validation, not a
+rerun of every Matrix test or a new on-air experiment.
 
 ## Satellite Tunnel on SONATE-2, 28 December 2026 UTC
 

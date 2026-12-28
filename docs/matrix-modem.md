@@ -4760,20 +4760,26 @@ It uses past observations at several time scales. At 8 kHz these are
 independent of the number of search hypotheses. It needs no transmitter
 settings for a particular interference type.
 
-* **Stationary or slowly moving lines.** Up to eight tracks use a smoothed
+* **Stationary or slowly moving lines.** Up to 24 tracks use a smoothed
   Hann spectrum. A fresh local peak must clear both the in-band median
   threshold and a fraction of the current maximum. Confirmation takes
-  longer than three of the longest possible wanted tone holds. A satellite
+  longer than three of the longest possible wanted tone holds. When
+  more than eight peaks move through an ordinary fixed dial, the shorter
+  detector uses the current lobe centers and predicts one frame ahead,
+  limited to half a bin. This helps it follow drifting harmonic groups
+  that move too far between the longer detector's observations. A satellite
   track can compensate a little filter lag once the measured excursion
   crosses the declared residual-frequency envelope.
 * **Dense harmonics and AM sidebands.** A longer transform separates close
-  lines. The receiver switches banks only for many independently confirmed
-  prominent lines. It checks the measured phase advance of each peak and
-  never fills in missing harmonics. It can follow up to 32 teeth. Two
+  lines. More than eight independently phase-confirmed peaks activate
+  this detector. Six suffice to sustain it. One much brighter carrier
+  cannot disqualify the group by itself. The ordinary tracker continues
+  to follow other lines, skipping peaks within one ordinary bin of a
+  confirmed tooth. The dense detector can follow up to 32 teeth. Two
   neighbouring components can briefly cancel, so an established tooth
   can coast for up to two frames with local power and supporting neighbours.
-  A few dominant, changing peaks favour the shorter detector.
-* **Swept whistles.** Short spectra give a coarse frequency. Adjacent
+* **Swept whistles.** Short spectra of the residual after both line
+  detectors give a coarse frequency. Adjacent
   complex phases refine it. Sustained motion on one dominant ridge beyond
   the declared slew allowance can engage a moving notch. On HF and
   satellites alike the continuous ridge must also travel farther than
@@ -4785,7 +4791,10 @@ settings for a particular interference type.
   a soft radial limiter after line removal. This keeps a steady carrier
   from being chopped into clicks. During large pulses the receiver also
   reduces the excess entering the next spectral estimates and corrects
-  the dense filters' memory to avoid ringing. The limiter retains phase
+  the memory of all active filters in reverse order to avoid ringing.
+  Power above 28 times the smoothed median lowers the trigger to eight
+  times the median for eight short frames. Another high crest is needed
+  to extend that interval. The limiter retains phase
   and a positive gain. Over any interval of `n` samples it can intervene
   at most `floor((n + 2 × short frame size) / 6)` times. No samples are
   dropped or inserted. An exact mute does not lower the estimated noise
@@ -4799,20 +4808,51 @@ additional unfiltered history. The rolling scope keeps its existing
 excerpts. Coded MFSK diagnostics continue to use detector input, avoiding
 a second copy of potentially very long IQ histories.
 
-For each active notch bank the summed width parameter is limited to
-9% of the occupied grid or 165 Hz, whichever is smaller. This parameter
+The three detectors share one budget for the sum of requested notch
+half-widths, 9% of the occupied grid or 165 Hz, whichever is smaller.
+While following a sweep the receiver allocates up to 65 Hz to it,
+at most half the budget if persistent lines also need it. The remaining
+line widths scale together. This parameter
 does not measure the bandwidth of all attenuation. A wanted tone at the
 same frequency can lose energy. Interference that fills the band, analog
 overload, clipping and long AGC recovery can still prevent decoding.
 The Processing view counts unique treated IQ samples, the maximum
 persistent line count and swept and transient samples. The last two
-counts can overlap.
+counts can overlap. These are IQ counters. Spectral weighting can
+recover a word even when the time-domain filter changed no samples.
 
-For ordinary narrow, noncoherent coded spread searches, a second measure
+Eligible noncoherent coded spread searches also weight the energy of
+each physical FFT bin before forming the shared sliding history. A
+lower quintile of up to 64 preceding disjoint spectra provides a reference
+when a crash raises the entire band. The receiver reduces the influence
+of transient excess and repeatedly bright bins. For one or two looks per
+tone, a peak carrying over a quarter of the energy and over 65% with its
+two neighbours keeps its full contrast. This check covers the entire
+capture because an offset edge tone or auxiliary carrier can be outside
+the central noise sample. Longer integrations retain bounded
+evidence for concentrated tones. All search windows see the same
+background estimate. A pilot-subtracted view uses its own residual
+energy and never trains the estimator a second time.
+
+At 20 or more looks per tone the integration already averages many
+ordinary fluctuations. The short-term weighting then requires stronger
+evidence. It intervenes only if repeated peaks raise the smoothed
+occupancy to 25%, the estimated floor exceeds five times its reference,
+or a line exceeds 40 times the current floor. The independent long
+multi-window satellite estimator still sees the original input.
+
+For 32- and 64-position single-window energy integration over at least
+32 looks per tone, a second estimate uses earlier, disjoint whole holds.
+This can reveal a weak persistent line hidden in the noise of individual
+looks. The current hold stays out of its own reference. A clean single-bin
+search without spread keeps its exact sums. Coherent processing retains
+its separate background rules.
+
+For ordinary narrow, noncoherent coded spread searches, the receiver also
 limits the influence of a high-variance row during acquisition. All
 positions in that row get the same scale, including its mean and corresponding
-variance. Exact single-bin sums, coherent integration and wide-window
-estimators retain their own scales. Both stages precede shared scoring and
+variance. The [paired trials](validation.md#joint-interference-rejection)
+include failures under strong mixtures. These treatments precede shared scoring and
 leave the on-air waveform, search hypotheses, decision cutoffs, gap handling
 and physical quiet requirements intact. No receiver precision mode changes.
 

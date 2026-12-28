@@ -75,7 +75,8 @@ class MfskBankData {
     };
     const unsigned positions_, step_, side_bins_, looks_, hop_, phases_, stride_;
     const unsigned low_bins_, local_bins_, edge_bins_;
-    const bool coherent_, fhss_;
+    const bool coherent_, fhss_, weight_interference_;
+    SpectralGuard guard_;
     const double variance_limit_;
     const unsigned windows_;
     const std::size_t rows_;
@@ -125,15 +126,16 @@ class MfskBankData {
     // pending so a look never supplies its own background, even for the
     // offset start phases between updates.
     // The time constant is twelve symbols after a running-mean start.
-    // Require three preceding observations. A peak over 6 dB above the
-    // median switches on the weighting. Leave an essentially empty floor
+    // Require three preceding observations. Coherent short symbols
+    // use a 6 dB trigger. Long energy sums can resolve much smaller
+    // stationary differences. Leave an essentially empty floor
     // (e.g. a clean isolated tone with only round-off elsewhere) alone.
     struct Background {
         Spectrum mean{}, pending{}, weight{};
         unsigned count = 0;
         float ceiling = 0;
 
-        void observe(const Spectrum& raw) {
+        void observe(const Spectrum& raw, unsigned long_looks) {
             if (count) {
                 const float rate = 1.f / count;
                 for (unsigned i = 0; i < capacity; ++i)
@@ -146,6 +148,17 @@ class MfskBankData {
             std::nth_element(ordered.begin(), ordered.begin() + capacity / 2, ordered.end());
             const auto floor = ordered[capacity / 2];
             const auto peak = *std::max_element(ordered.begin() + capacity / 2, ordered.end());
+            if (long_looks) {
+                // Relative noise scatter falls with integration. Correct
+                // sustained spectral colour before computing row moments.
+                // Keep the gain bounded even at deep filter notches.
+                const float threshold = 1.f + 4.f / std::sqrt(float(long_looks));
+                ceiling = floor > 0 && peak > threshold * floor && peak < 1.e5f * floor ? 8 * floor : 0;
+                if (ceiling)
+                    for (unsigned i = 0; i < capacity; ++i)
+                        weight[i] = std::clamp(floor / std::max(mean[i], .5f * floor), .01f, 2.f);
+                return;
+            }
             ceiling = floor > 0 && peak > 4 * floor && peak < 1.e5f * floor ? 16 * floor : 0;
             // Reduce persistent outliers without boosting a spectral null.
             // Bound a new interferer's first few rows while the mean adapts.
@@ -248,16 +261,18 @@ class MfskBankData {
         return make_carrier_guard_basis<look>({-1250. / 8000., 1250. / 8000., 1500. / 8000.});
     }
 
+    struct LookEnergy { float full{}, centered{}; };
     Transform transform(std::span<const Sample> input, std::stop_token stop,
                         std::optional<std::uint64_t> replay = {},
                         std::span<const Sample> raw = {},
-                        std::optional<Transform>* centered = nullptr) {
+                        std::optional<Transform>* centered = nullptr, LookEnergy* look_energy = nullptr) {
         Transform coefficients{};
         const auto samples = input.first<look>();
         bool elevated = false;
         double energy = 0.;
         for (const auto z : samples) energy += std::norm(z);
         if (!std::isfinite(energy)) throw Error("Nonfinite Matrix MFSK look energy.");
+        if (look_energy) look_energy->full = float(energy);
         if (fhss_) {
             if (replay) {
                 // Reprojection must not advance the live reference. Use
@@ -315,6 +330,11 @@ class MfskBankData {
                 double remaining = 0.;
                 for (auto z : residual) remaining += std::norm(z);
                 const auto scale = remaining > 0 ? float(std::sqrt(look / remaining)) : 0.f;
+                if (look_energy) {
+                    const auto residual_energy = float(remaining * energy / look);
+                    if (centered) look_energy->centered = residual_energy;
+                    else look_energy->full = residual_energy;
+                }
                 auto& filtered = centered ? centered->emplace() : coefficients;
                 filtered = {};
                 for (unsigned i = 0; i < look; ++i) filtered[i] = residual[i] * scale;
@@ -337,7 +357,14 @@ class MfskBankData {
 
     void project(std::span<const Sample> samples, std::stop_token stop, std::span<const Sample> raw = {}) {
         std::optional<Transform> centered;
-        const auto coefficients = transform(samples, stop, {}, raw, windows_ > 1 ? &centered : nullptr);
+        LookEnergy energy;
+        auto coefficients = transform(samples, stop, {}, raw, windows_ > 1 ? &centered : nullptr, &energy);
+        if (weight_interference_) {
+            // CPU and accelerator projections meet here. Only the full
+            // view updates the reference, after the optional pilot fit.
+            if (centered) guard_.weight(*centered, edge_bins_, looks_, energy.centered, false);
+            guard_.weight(coefficients, edge_bins_, looks_, energy.full, next_ % phases_ == 0);
+        }
         // next_ counts FFT looks. Publish a row at each *end* of a
         // stride so row zero is the sum ending at look stride_ - 1.
         // Never touch the oldest retained row before its replacement.
@@ -378,9 +405,11 @@ class MfskBankData {
         auto& phasors = phasors_[next_ % phases_];
         const auto side = window ? local_bins_ : side_bins_;
         const auto shift = Search::mfsk_center(side_bins_,window);
-        // Short 32/64-position coherent symbols on a fixed dial only.
-        // A different dwell or RF return need not share this background.
-        const bool learn = coherent_ && !fhss_ && positions_ == capacity && looks_ <= 10 && slot + 1 == depth;
+        // Disjoint full-width holds on one fixed dial only. A different
+        // dwell, RF return or offset window need not share this background.
+        const bool slow = weight_interference_ && windows_ == 1 && looks_ >= 32;
+        const bool learn = ((coherent_ && !fhss_ && looks_ <= 10) || slow) &&
+                           positions_ == capacity && slot + 1 == depth && next_ >= first_complete_;
         Spectrum observed{};
         const auto* floor = window && satellite_floor_ && satellite_floor_->refill ? satellite_floor_.get() : nullptr;
         double total = 0., squares = 0.;
@@ -416,7 +445,7 @@ class MfskBankData {
             total += power;
             squares += power * power;
         }
-        if (learn) background_.observe(observed);
+        if (learn) background_.observe(observed, slow ? looks_ : 0);
         // Conditional on the measured row, a wrong keyed placement is
         // uniform over its physical positions. Estimate its exact first
         // two moments, including correlation between overlapping FFT bins.
@@ -513,6 +542,7 @@ public:
           edge_bins_(low_bins_ + search.mfsk_edge_bins(p)),
           coherent_(search.mfsk_coherent_symbol),
           fhss_(p.fhss.enabled()),
+          weight_interference_(!coherent_ && side_bins_ && LineGuard::eligible(p, search)),
           // Keep exact single-bin energy histories and the independent
           // coherent and wide-aperture estimators on their own scales.
           // A noise-only look has mean power 'look' per FFT bin after
@@ -552,6 +582,7 @@ public:
         forget_frequency();
         level_ = {};
         background_ = {};
+        guard_ = {};
         if (satellite_floor_) satellite_floor_->reset();
         // Leave the ring neutral for a possible partial opening. Only
         // real projections can dirty rows. Charging the whole (possibly

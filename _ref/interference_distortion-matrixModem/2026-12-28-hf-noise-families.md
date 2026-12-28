@@ -61,3 +61,79 @@ the timing and near-coincidence trade-off. Revisit it for slower signals
 with independent support for neighbouring sidebands. A permissive sweep
 trigger also degraded a recorded New Mexico satellite background. Requiring
 travel across the predicted error interval restored the earlier result.
+
+## Joint rejection and integration time
+
+The receiver can have several interference sources at once. [Giles,
+*On the Design of HF Radio Modems*, chapter 8, equation 8.11](https://digital.library.adelaide.edu.au/server/api/core/bitstreams/384f25b6-afdc-47cc-8eaf-9987ffc66361/content#page=103)
+studied a 16-tone HF receiver with both impulsive noise and swept
+interference. The useful analogy is the joint estimation of local
+disturbance power in time and frequency, with a positive lower bound.
+A long average alone is slow to follow motion. A frequency comparison
+inside one short interval can miss a broadband crash that raises most
+bins together. See also the [7 MHz measurements of Witvliet et al.,
+section 3.7](https://www.mdpi.com/2073-4433/14/3/529). Their objective
+was estimation of background noise. Our desired signal must survive.
+
+[Li et al., figures 6 and 7](https://arxiv.org/pdf/2308.05262#page=8)
+compare the order and domain of robust processing for satellite navigation.
+Their simulations give reasons to test distinct impulse and carrier
+treatments and to measure the cost on clean data. The waveform and
+acquisition statistic differ from Matrix FSK. None of these sources
+supplies a Matrix decision threshold or a transferable sensitivity gain.
+
+### What failed in the native receiver
+
+* Tracking more lines alone still failed on the original strong mixture.
+  With just the intermittent burst term removed and the three remaining
+  components at their original levels, a configured-start first-word
+  diagnostic recovered all 12 trials at +20, +30 and +40 dB nominal
+  aggregate interference. This was a component ablation without quiet
+  closure. Its labels describe the original mixture. The burst generator
+  holds a random complex value in each pulse with a short rise, so abrupt
+  edges can spread its energy across many frequency cells.
+* Unconditional spectral suppression cost a weak clean success. A
+  redescending weight that sent every large peak back to the background
+  lost some **strong** clean words at 44 and 50 dB-Hz. Keeping bounded
+  contrast for a tone carrying over a quarter of the normalized look
+  energy preserved those trials. Broad impulses also need a separate
+  time reference. Compare the present floor with earlier disjoint views
+  and limit the influence of a single look on the physical-bin estimate.
+* A 320-look HF case showed the converse. A line hidden in the fluctuations
+  of a 16 ms look can dominate a 5.12 s sum. Short-term weighting alone
+  delivered zero of five words under +10 dB mixed interference. Scaling
+  the integrated powers by a delayed, disjoint per-position reference
+  recovered all five. The trigger above the median scales approximately
+  with inverse square root of the number of looks, as for averaged
+  independent exponential powers. Actual bins and fades can be correlated.
+  The multiplier and gain bounds are engineering choices.
+* More aggressive sample limiting in the presence of a comb did not
+  solve the strongest mixture. The retained limiter still spends at
+  most one credit per six samples in the long run. Revisit clustered
+  burst estimation if it improves the joint and clean controls without
+  converting occupied slots into quiet. See the [paired results and
+  remaining misses](../../docs/validation.md#joint-interference-rejection).
+* To distinguish line association from lack of energy, hold both 11-tooth
+  supplies stationary with the same aggregate power, noise and starting
+  positions. Four +20/+30 dB DATA scores rose from 3.15–3.69 to
+  14.30–15.27. In the first +20 dB word, of 674 long-transform candidate
+  peaks, 9 failed the shape check, 532 started tracks or lacked a match,
+  20 failed phase/bin consistency, 18 failed the movement test and 95
+  matched. With stationary teeth 674 of 704 matched. These counts concern
+  the dense detector over a known word, before testing full closure.
+  Enlarging the short tracker from eight to 24 lines helped. Tracking
+  present lobe centers with one frame of bounded prediction helped
+  further. Raising the velocity update fraction from 0.25 to 0.60 made
+  tracking worse. The retained design shares the original width limit
+  between detectors and keeps the satellite excursion test independent.
+* Short, strong, relatively clean transmissions also need protection.
+  The bounded-contrast rule alone lost the two-look TO-108 replay and a
+  diffuse EME case. Preserve a concentrated main lobe and its immediate
+  neighbours for one or two looks. Extending that exception to four
+  looks lost some strong whistle and mixed cases. The concentration
+  thresholds are empirical. A check confined to the central 2 kHz still
+  lost the strong CB-class, fixed-dial word at seed 1 with the auxiliary
+  beacon active. Its 13 auxiliary callsign decodes alone would give
+  a misleading impression of success. Checking the full spectrum for
+  a dominant lobe recovered the word and closure, with all six fixed-dial
+  tests passing across the three seeds with the beacon enabled and disabled.

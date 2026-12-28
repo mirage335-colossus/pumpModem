@@ -20,20 +20,33 @@ inline bool uses_satellite_floor(const Profile& p, const Search& s) {
            !s.mfsk_coherent_symbol && s.mfsk_windows() > 1 && p.mfsk_looks >= 20;
 }
 
+// Weight a normalized, twofold zero-padded DATA spectrum before
+// overlapping placements or multiple search windows share this look.
+struct SpectralGuard {
+    static constexpr unsigned capacity=256;
+    std::array<float,capacity> mean{};
+    float occupancy{}, typical{};
+    unsigned count{};
+    std::array<float,64> levels{};
+    unsigned cursor{};
+    void weight(std::span<Sample> fft, unsigned edge, unsigned looks, float energy, bool learn);
+};
+
 // Detector-only windowing. No delay, no padding and no reconstructed samples
 // at either end of a capture. All decisions use the same preceding stream
 // regardless of read boundaries. No state here is per search hypothesis.
 class LineGuard {
-    struct Peak { float bin{}, power{}, skirt{}; };
+    struct Peak { float bin{}, power{}, skirt{}, instantaneous{}; };
     struct Track {
         float bin{}, first_bin{}, velocity{}, skirt{};
         unsigned seen{}, misses{};
         Sample pole{}, zero{};
-        float gain{}, mix{};
+        float gain{}, mix{}, width{};
         struct Stage { Sample x{}, y{}; };
         std::array<Stage, 2> stages{};
     };
-    static constexpr unsigned capacity = 8;
+    static constexpr unsigned group_threshold = 8;
+    static constexpr unsigned capacity = 24;
     static constexpr unsigned dense_capacity = 32;
     struct Tooth {
         Track filter{};
@@ -57,7 +70,8 @@ class LineGuard {
     Sweep sweep_{};
     std::vector<Sample> fine_frame_, short_frame_, previous_;
     std::vector<float> hann_, magnitudes_;
-    unsigned fine_used_{}, dense_count_{}, credit_{};
+    unsigned fine_used_{}, dense_count_{}, credit_{}, pulse_hold_{};
+    bool moving_group_{};
     float pulse_level_{};
     unsigned used_{};
     InterferenceReport report_{};
@@ -65,8 +79,9 @@ class LineGuard {
     void analyze(std::stop_token stop);
     void analyze_dense(std::stop_token stop);
     void analyze_motion(std::stop_token stop);
-    static void reject(Track& line, std::span<Sample> block, float fade, Sample step = {1,0});
-    void tune(Track& t, float width);
+    void share_bandwidth();
+    static Sample reject(Track& line, Sample input, float fade);
+    void tune(Track& t, float width, bool moving_group = false);
 public:
     static bool eligible(const Profile& p, const Search& s);
     static std::size_t workspace(const Profile& p, const Search& s);
