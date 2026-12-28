@@ -102,7 +102,9 @@ Self height on Matrix. These maps and the Legacy full map offer a Self
 uncertainty radius, initially 5 miles. Escape closes the map and cancels
 a pending placement. Live echo monitoring and display
 of the latest simulated reception have separate switches, both initially
-off. A station callsign is required to send, including noise and probes.
+off. **Packet callsign** is required to send, including noise and probes.
+It sets only the outer packet address. Tunnel preserves the message draft
+independently, including any callsign and its case.
 Select USB-D or 12 kHz IF acquisition under **Satellite Predictions →
 Satellite Tunnel**. Live IC-7100 reception collects inter-pass terrestrial
 clock evidence when Screensaver Auto clock is enabled. See the
@@ -778,6 +780,10 @@ and generation actions.
 
 **Public Amateur** allows up to 64 bytes of text and disables file transfer.
 With **Private keyfile**, the normal 4 MiB text editor limit applies.
+The Matrix text preview uses the [shared text dictionary](matrix-modem.md#shared-text-dictionary).
+Lowercase `ab3pi` takes one ten-bit word. The token still counts as five
+bytes towards the editor limit. Changing a station callsign never rewrites
+the text or changes the dictionary.
 **Attach file…**, **Use text** and **Use bits** stay visible. A `+` marks
 the selected text or bit draft. **Attach file…** requires a loaded private
 encryption key and selects one file of up to 4 MiB. While the file is

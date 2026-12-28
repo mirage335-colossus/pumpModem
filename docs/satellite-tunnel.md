@@ -83,7 +83,8 @@ negative gain. Power remains the operator's fixed selection.
    separates the keys used on air. Anyone with the same keyfile can try other
    channels. It gives no routing, personal addressing or access control.
 2. Leave **Rate divider** and **Pass use** on **Auto** for short pages.
-   On the earliest usable pass Auto prefers 100× (12 Hz), then 50× (24 Hz).
+   On the earliest usable pass Auto prefers 100× (12 Hz). It can choose
+   50× (24 Hz) to fit the pass or provide extra repair through obstruction.
    Auto reception covers both, even when the stations see different pass
    durations. To use 1× through 25×, select the same rate manually at both
    stations. The defaults are 0 dBi receive gain, 13 dB reserve, no indoor
@@ -93,11 +94,17 @@ negative gain. Power remains the operator's fixed selection.
    plus the requested reserve. This engineering estimate gives 100× a
    nominal 3 dB advantage. It cannot predict which individual replies
    will arrive. Simulation permits testing below reserve and flags it.
-3. Set **Station callsign**. Tunnel uses it as the AX.25 source address
-   even if the text contains a callsign. Enter up to six uppercase letters
+3. Set **Packet callsign** for the outer AX.25 source address only.
+   Tunnel encodes exactly the draft. Type a callsign in the message if
+   you want one there. It can differ from the packet address and never
+   substitutes for that address. Enter up to six uppercase letters
    and digits, including at least one of each, with an optional SSID from
    -0 to -15. Empty, malformed and placeholder sources block message,
    file, noise and probe sends. Passive listening needs no callsign.
+   For the shortest diagnostic page, use an unsigned key selection,
+   leave **Pass use** on **Auto** and type exactly `ab3pi` in the message.
+   The preview should show **extra parity (10-bit)**. The **12-bit code**
+   label alongside it describes the error correction used on the air.
    For an offline test, select **Simulation** before using **Transmit**. The simulation reports whether the
    modeled peer decoded the original bytes. Check **Show simulated RX**
    to show the latest decoded text or attachment in the corresponding
@@ -747,10 +754,11 @@ scheduled send. Auto feeds the same capture to four local decoders, one
 per format at each of 100× and 50×. A manual choice runs only the two
 formats at that rate. All have fixed local geometry. Most use
 16 training and 40 identity characters. The 1× bulk format uses 8 and 8,
-25× and 50× use 24 and 40, and 100× uses 48 and 80 for bulk or 48 and 48
-for a page. It tests the identity
-with the phase learned from the training signal. It searches audio offsets
-during acquisition to avoid cancellation over the 320 ms training interval. Both line polarities
+25× and 50× bulk use 24 and 40, and 100× bulk uses 48 and 80.
+Coded pages use 40 and 40 at 50×, or 60 and 52 at 100×. These two
+profiles have distinct training and identity sequences. Acquisition
+searches audio frequency as well as arrival time to avoid cancellation
+over the longer coherent intervals. Both line polarities
 are tested. Public identities select only local fixed stripe slots.
 The receiver uses a four-second rolling history, bounded candidate searches
 and physical discontinuities between captures. Known content and channel
@@ -782,18 +790,25 @@ whose data has yet to arrive can defer a premature sidelobe detection.
 Tunnel uses the [same Fourier engine](../src/search_fft.hpp) and
 [energy, coherent accumulation and robust power scaling](../src/fsk_history.hpp)
 as Matrix. The frequency positions, matched waveforms and timing follow
-Bell 202. The receiver integrates each five-bit hold at its physical
-tone, estimates background from eight nearby bins at 240 Hz spacing
-and keeps both energy and aligned complex sums over repeated rows.
-This bounded evidence supplements the full eight-bit continuous-phase
-sequence detector. It tests residual frequency and, for repeated rows,
-slopes through ±3 Hz/s. The row rotations have to agree with the decoded
-parity. Independent regenerated packets have no assumed phase relationship.
+Bell 202. On the repeated-row paths the receiver integrates each five-bit
+hold at its physical tone, estimates background from eight nearby bins at
+240 Hz spacing and keeps both energy and aligned complex sums. The
+row rotations must agree with the decoded parity. The coded page search
+uses both complex character templates over all eight native bits,
+including the holds. It fits the carrier across the training and winning
+identity together and checks residual frequency and slopes through ±3 Hz/s.
+For weak 50× USB-D page pilots, intensive search also checks one
+6 kHz sample on either side of the peak. Only the winning identity
+timing enters the coded body search.
+A weak identity needs additional evidence from the whole coded symbol.
+A much stronger overlapping pilot at the other Auto rate can veto a
+sidelobe, even before the competing reply is complete.
+Independent regenerated packets have no assumed phase relationship.
 The nominal 12 Hz rate at 100× does not imply an 83 ms continuous tone.
 Matrix's keyed tone positions, message calendar and end detection do not
 describe the regenerated AX.25 waveform.
 
-Each 600-byte record carries four copies of a fresh random 16-byte
+Each 600-byte **bulk** record carries four copies of a fresh random 16-byte
 initialization. Each byte needs a unique leading vote after erasure removal.
 Two identical readings can outvote two different errors. A tie rejects
 the record. The remaining 536 bytes use the existing Serpent and AES cascade
@@ -801,28 +816,65 @@ with independent cipher roots and a dedicated group-and-initialization
 context. Reed–Solomon parity, the integrity tag, timestamp, message metadata,
 content and any signature are all within the encrypted portion. The clock
 does not select a keystream. UTC describes the source message and does not
-establish replay protection. Decoder storage is fixed before it sees any
-message metadata. The receiver cannot use a received length to allocate
-storage or select a waveform.
+establish replay protection. Waveform and record geometry are fixed locally. Text unpacking uses
+validated numeric extents within the local message limit, after integrity
+verification.
 
-| Profile | Source bytes per cell including any signature | 16-bit parity symbols | Signed text or file in one cell |
+| Profile | Encoded bytes per cell including any signature | 16-bit parity symbols | Signed text or file in one cell |
 |---|---:|---:|---:|
 | 1× bulk | 384 | 16 | 184 B |
 | Other bulk | 288 | 64 | 88 B |
-| Read-only text page | 16 | 20 | Unsigned only |
+| Standard read-only page | 16 | 32 | Unsigned only |
+| Compact read-only page | 50 dictionary bits or 7 literal bytes | 38 | Unsigned only |
+| Shorter read-only page | 34 dictionary bits or 5 literal bytes | 39 | Unsigned only |
+| Shorter dictionary page | 26 dictionary bits | 40 | Unsigned only |
+| Shortest dictionary page | 10 dictionary bits | 41 | Unsigned only |
 
 Twice the unknown symbol errors plus known symbol erasures must fit
-the parity budget for guaranteed inner correction. Initialization votes
-are separate. Even one missing coordinate across all copies prevents
-delivery. The 64-symbol bulk code costs about 22% more records than the
+the parity budget for guaranteed inner correction. For bulk, initialization
+votes are separate. A missing coordinate across all copies prevents delivery. The 64-symbol bulk code costs about 22% more records than the
 earlier 32-symbol code for long transfers. The new 1× profile deliberately
 retains less repair capacity for high-quality links.
 
-A page has its own derivation context and an on-air extent of 160 bytes.
-After the 64 initialization bytes, a 96-byte encrypted codeword carries
-UTC, a format value, a bounded byte count, 16 bytes of zero-padded text,
-a 32-byte integrity tag and 40 parity bytes. **The 16-byte limit counts
-UTF-8 bytes.** The receiver checks the tag and padding before display.
+All Tunnel text, including longer signed or unsigned bulk messages, uses
+the [same byte codes as Matrix](matrix-modem.md#shared-text-dictionary) when it saves
+at least one whole byte. Otherwise the encoder keeps the literal bytes.
+Files bypass text coding. The shared dictionary assigns `1111101100`
+to the exact lowercase text `ab3pi`. For example, `AB3PI A` fits as seven
+literal bytes, `ab3pi` takes 10 dictionary bits, `ab3pi 1` takes 18 and
+`ab3pi 1 go` takes 34. The two reserved dictionary words stay unused.
+These examples work with an unrelated packet callsign such as `W2XYZ-2`.
+An unsigned page above the compact limit can use the standard page
+through 128 dictionary bits or 16 literal bytes. Larger text uses bulk.
+The preview shows **compact · extra parity** with the chosen capacity.
+The shorter forms buy six, seven, eight or nine additional 16-bit repair
+symbols at unchanged airtime. Any qualifying packed text gets the same
+protection. The receiver gets no callsign hint. Uppercase letters cost
+more. The sender preserves case and never looks up a station address.
+
+Bulk stores the exact dictionary bit count in encrypted metadata bytes
+49–52, zero for literal content. Signed bulk still covers the original
+length and digest. Each record must pass its integrity check, all records
+must agree and any signature must verify before unpacking. The decoder
+checks the restored length and digest before delivery.
+
+Page v2 uses a separate key context. Each 160-byte sweep interleaves
+20 public 16-bit equations of a fresh 16-byte random initialization with
+60 encrypted 16-bit symbols. The public equations contain only initialization
+data. Every page keeps the full 32-byte integrity tag. UTC, representation
+and content together take 6, 8, 10, 12 or 24 bytes, requiring 19, 20, 21,
+22 or 28 systematic 16-bit symbols including the tag. The 10- and 26-bit forms use
+37 bits of UTC seconds and a leading one above the exact dictionary bits,
+preserving leading zeroes. Later dates outside that timestamp range use
+the 34-bit form. The 34- and 50-bit forms use 38 bits of UTC, two format
+bits and, for packed text, six bits of exact bit count.
+
+A single systematic Reed–Solomon code extends to 120 encrypted symbols.
+The table counts first-sweep parity only. At 50× there can be up to
+60 more repair symbols. Unsent positions are erasures. The receiver tries
+five bounded local sizes and checks integrity before reading the representation,
+UTC, bit count, padding or text. It checks the decoded text against the
+canonical layout. No received length selects a waveform or a code size.
 Repetitions of a verified page are suppressed using a four-entry in-memory
 initialization history. This does not prevent replay.
 
@@ -847,17 +899,31 @@ or exit. Saving requires an explicit choice of item and a new destination.
 
 The relay always regenerates native 1,200 baud AX.25. Stuffing and NRZI
 constrain uninterrupted tone lengths. At 5× and slower the
-printable characters `<` and `{` each encode one bit. They hold opposite
-tones for five native intervals (4.167 ms), avoid stuffing and end in the
-same line state they started in. A two-state coherent sequence detector uses
-the phase carried through those transitions. Each 5× stripe sends one row.
-At 10×, 25× and 50× it coherently combines two, three and six rows.
-At 100× it combines ten for a page or fifteen for bulk, testing both
-possible row phases and matching the decoded
-row parity to the phase between repeats. The 1×–3× profiles use a
+printable characters `<` and `{` hold opposite tones for five native
+intervals (4.167 ms), avoid stuffing and return to the incoming line state.
+They differ by half a cycle of terminal phase. A two-state coherent
+sequence detector handles repeated data rows. Each 5× stripe sends one
+row. The 10× and 25× profiles send two and three. Bulk sends six at 50×
+and fifteen at 100×. The 1×–3× profiles use a
 32-character alphabet and a cheaper synchronous decision path. The listed
 rates are nominal dividing ratios. Framing, coding, turnarounds and any
 repetitions reduce delivered throughput.
+
+For **50× and 100× pages** the [inner code](../src/tunnel/page_modulation.hpp)
+replaces bit repetition. Two overlapping 12-bit words represent one
+16-bit outer symbol. They share both bytes' high nibbles and each has
+one distinct low nibble. Each word selects a punctured Walsh sequence.
+The transmitter interleaves the signs across the packet and chooses the
+next character to realize the desired relative phase. There are 44 signs
+per word for two outer symbols at 50×, or 72 per word for one symbol at
+100×. The training, identity and coded body still total 256 characters.
+The outer code spreads recovery across the whole pass.
+
+The receiver scores adjacent phase boundaries coherently, then uses
+two 4,096-entry transforms per symbol. Comparing the best two results
+conditional on each of 256 shared values recovers the best and runner-up
+across all 65,536 symbol values. The gap ranks weak symbols for repair.
+No synchronization, coding or interleaver change carries into Matrix FSK.
 
 | Divider | Nominal Hz | Bulk bytes per stripe | Exchanges per bulk cell | Exchanges per page sweep |
 |---|---:|---:|---:|---:|
@@ -870,12 +936,13 @@ repetitions reduce delivered throughput.
 | 50× | 24 | 4 | 150 | 40 |
 | 100× | 12 | 1 | 600 | 60–80 |
 
-Both ends need a build supporting the new page or 1× bulk format.
-Other existing bulk profiles retain their earlier on-air geometry.
+**Upgrade both ends together for the coded pages and shared dictionary.** Earlier
+page layouts are incompatible. Literal bulk and files keep their existing
+geometry. Both ends must also support the selected bulk rate.
 
 ### Sending a page or file
 
-**Pass use → Auto** sends unsigned text up to 16 bytes as a page at
+**Pass use → Auto** sends unsigned text up to 16 encoded bytes as a page at
 5× or slower. **Page · one pass** also permits the faster rates and
 rejects attachments, longer text and signing keys. The application never
 truncates the source or removes a chosen signature. Live page scheduling
@@ -887,19 +954,18 @@ through 5× the planner prefers three complete sweeps, and at 10× and 25×
 it prefers two. It can reduce these counts to one. A page interrupted by an equipment fault
 or cancellation has no queued continuation. A Transmit action covers one pass.
 
-At 100× the first 60 replies span three copies of the initialization,
-all 28 inner information symbols and eight repair symbols. Each additional
-reply up to 80 carries more repair or initialization data. The receiver
-uses the same 80 positions for every pass and treats omitted positions
-as erasures. The scheduler charges both directions, a 350 ms reply delay
+At 100× the first 60 replies contain 15 initialization equations and
+45 encrypted symbols. Every extra reply through 80 adds one distinct
+symbol. The scheduler charges both directions, a 350 ms reply delay
 and 1.85 s of setup and guard per exchange. Each 50× or 100× page
 exchange costs 6.68 s. The 100× train spans 400.8–534.4 s.
 
 At 50× the first 40 replies take 267.2 s. Every extra exchange through
 80 adds redundancy, even when a second full sweep would overrun the pass.
-The extra replies repeat rising-edge data first, reversing each group of
-four to vary the timing of repeated symbols. Stripe identities stay the
-same. At both slow rates the train is centered as close to peak elevation
+The second 50× sweep uses stripe identities 40–79. It sends twenty
+new initialization equations and sixty new encrypted repair symbols.
+The USB-D detector cross-checks training support for those extra identities
+to avoid accepting a different profile at the wrong timing. At both slow rates the train is centered as close to peak elevation
 as possible. A fast radio waits in receive between scheduled exchanges.
 Slow turnaround cannot extend the approved closing time.
 
@@ -916,10 +982,17 @@ follows local visibility even if the destination is outside the footprint.
 Transmission still requires a valid prediction covering the exchange.
 
 **Blocked each end** removes an additional fraction of the simulated pass
-at each end. When both rates meet reserve, Auto prefers 100× if the plan
-includes at least 400.8 s clear of those obstructions. Otherwise it uses
-50× if the first sweep fits. With 10% at each end, a symmetric pass needs
-about 501 s for 100×. Edge replies are still sent and can be lost.
+at each end. For live planning Auto instead assumes the outer 10% at each
+end could be blocked. For each fitting slow page it tests every placement
+of an additional contiguous outage covering 17% of the train, rounded up.
+It requires at least ten initialization rows and six spare encrypted
+symbols beyond the applicable 19, 20, 21, 22 or 28. This leaves room for one
+unknown initialization error per byte lane and three unknown body errors
+with otherwise known erasures. This screen estimates interruption reserve.
+Auto keeps 100× when it passes and can spend the same time on 50× for
+extra repair. It keeps a sole fitting rate and flags limited repair if
+necessary. Live link reserve still applies to
+each choice. Manual rates remain fixed and the edge replies still go out.
 Simulation-only settings are hidden during live operation.
 
 **Pass use → Auto** uses bulk for attachments, signed messages, longer text and
@@ -948,16 +1021,32 @@ alternates their internal order to spread periodic outages. A simplex
 gap discards incomplete PCM while retaining previous stripe evidence.
 The joiner retains bounded alternatives for fresh data, latest observations
 and confidence-weighted votes. A single disagreement cannot discard an
-entire previous sweep. For pages, each quarter intersperses a full
-initialization with 12 coded symbols. The 100× layout staggers them
-differently across quarters to avoid aligning repeated outages. If ordinary
-page decoding fails, one additional attempt pools confidence across copies
-of each initialization byte. Only a lead greater than 10% of the winning
-support permits dropping conflicting observations. A missing coordinate
-still prevents recovery. Up to two separate attempts erase the least
-reliable whole inner symbols within the same RS budget. All attempts
-require the original integrity check. Only intact messages are delivered. Authentication
-requires an independently verified signature.
+entire previous sweep.
+
+[Page interleaving](../src/tunnel/page_code.hpp) varies the position of
+one initialization row among every four symbols. Each byte lane of the
+random initialization has a separate shortened (40,8) Reed–Solomon code
+over GF(256). Any eight clean rows per lane suffice. With all 20 first-sweep
+rows received it can repair six unknown errors per lane. The earlier
+[shortened binary Golay construction](https://maths.ucd.ie/~wgs/coding/prob-code.pdf#page=37)
+had rank eight for only 64,800 of 125,970 eight-row subsets of the first
+20. A partial pass can make this difference decisive.
+
+The receiver retains a correctable initialization when retrying weak
+body symbols. When an opening cannot be corrected directly, it can erase
+weak initialization bytes independently by lane and also exchange the
+two ranked observations either side of the cutoff. It never invents a
+missing value. It ranks whole encrypted symbols by the product of their
+two byte scores and tries up to five body erasure counts within a limit of
+six assembly attempts per incoming stripe, including earlier projections.
+When the budget permits, the receiver also combines the alternate opening
+with the largest feasible body erasure count. An earlier receiver tried
+each repair separately and missed a ten-bit page with two misranked errors
+in ten opening rows and eleven weak errors among thirty body symbols.
+The combined test now recovers the page from the surviving eight rows
+and nineteen good symbols. The wrong channel still fails at this bound.
+Delivery requires the full integrity check. Authentication requires a
+separately verified signature.
 
 ## Simulation and evidence
 
@@ -977,8 +1066,10 @@ trial from the failure count. Starting a new test clears the previous log.
 The ordinary log separates exact
 stripe recovery, timing, CPU cost and tracked buffers from the modeled pass
 budgets. A separate erasure calculation combines surviving exchanges over
-complete sweeps of one record. It checks each initialization coordinate
-and counts missing 16-bit symbols against the parity budget. It assumes
+complete bulk sweeps or the available page prefix. It checks each bulk
+initialization coordinate or page equation rank and counts missing 16-bit
+symbols against the parity budget. Page results report standard, 50-, 34-,
+26- and 10-bit bounds. The main suite status uses the standard bound. It assumes
 all surviving bytes are correct. Page projections count the 60–80 frames
 at 100× or 40–80 at 50×, including a partial second sweep. Both the
 developer projections and ordinary simulation exclude replies whose
@@ -1032,22 +1123,52 @@ the correct ordinal and every data byte.
 
 | RF C/N₀ (dB-Hz) | USB-D exact | FM exact |
 |---:|---:|---:|
-| 48, 40 and 36, each | 8/8 | 8/8 |
-| 33 | 8/8 | 3/8 |
-| 30 | 7/8 | 0/8 |
-| 27 | 4/8 | 0/8 |
+| 48 and 40, each | 8/8 | 8/8 |
+| 36 | 8/8 | 7/8 |
+| 33, 30 and 27, each | 8/8 | 0/8 |
 
-These counts compare two complete front ends, including different noise
-bandwidths and the nonlinear discriminator. They establish neither a fixed
-coherent gain nor a hardware sensitivity threshold. In a separate
-`--stress` check varying payload, flag count, offset, deviation and noise,
-both dividers recovered 24/24 at 30 dB-Hz. At 27 dB-Hz, 50× recovered
-14/24 and 100× recovered 23/24. The different samples matter.
+These compare different noise bandwidths and the nonlinear discriminator.
+They establish neither a fixed coherent gain nor a hardware threshold.
+In a separate `--stress` check varying payload, flag count, offset, deviation
+and noise, both coded rates recovered 24/24 at each of 27, 30, 33 and
+42 dB-Hz. Earlier repeated pages recovered 14/24 and 23/24 at 27 dB-Hz
+and 24/24 at 30 dB-Hz. Their matched USB-D and FM counts at 36, 33, 30 and
+27 dB-Hz were respectively 8/8 and 8/8, 8/8 and 3/8, 7/8 and 0/8, and
+4/8 and 0/8. Isolated stripes can be easier than a complete page.
 
 At 33 dB-Hz the short-page check (`--short`) removed 10% of exchanges
 at each edge plus every seventeenth exchange starting at index nine.
 Both pages completed once, with 30/40 and 45/60 replies available at
-50× and 100× respectively. The latter used 19 of 20 inner erasures.
+50× and 100× respectively. The earlier format used 19 of 20 inner erasures at 100×. With v2 the
+standard pages used 16 and 26 of 32 respectively. An additional 50×
+USB-D test used only 24 replies from the second sweep, starting at
+identity 40 with two gaps. It recovered the complete 16-byte page once.
+
+With `test_tunnel_sideband --50-bit` at 33 dB-Hz and ±450 Hz search,
+the receiver joined late and decoded the original 50-bit dictionary text
+exactly once from the last 18 of 40 replies at 50× and the last 34 of 60
+at 100×. These openings cost 33 and 35 encrypted symbols respectively.
+Both exceed a standard page's 32-symbol erasure budget and fit the compact
+page's 38-symbol budget. This is a simulated USB-D downlink with the
+remaining replies present, separate from the post-FM comparison below.
+
+The obstructed USB-D test (`--nano-pass`) sends the ten-bit `ab3pi`
+page with fresh initialization for each pair of rates. Six replies
+at each end and one in six of the remainder are missing, leaving 40
+of 60. The model uses 2 kHz deviation, mild audio roll-off, varying
+initial phase, carriers from 430 to 665 Hz and alternating ±1 Hz/s
+residual drift. At 24 dB-Hz RF C/N₀ the receiver delivered the correct
+read-only page once in all three runs at each rate. The 50-bit
+`--edge-pass` case recovered both trials at each rate. At 27 dB-Hz
+the 50-bit `--pass` case recovered both rates in one pair.
+
+Earlier 50-bit development trials at 24 dB-Hz delivered 1/4 at 50×.
+Relaxing the body confidence guard from 0.80 to 0.58 increased detections
+but delivered 0/4. Checking the identity one decimated sample to either
+side of the estimated start delivered 2/4 with the stronger guard.
+The receiver keeps the timing refinement and the stronger guard. These
+small trials use synthetic downlink noise and no delay spread.
+
 Separate cases exercised 112 Hz/s predicted drift in both directions,
 an additional 43.25 Hz offset, unmodeled slopes up to ±3 Hz/s, three
 initial modulation phases and modest audio roll-off. Two further stripes
@@ -1056,8 +1177,8 @@ These cases do
 not combine all impairments. They assume the digipeater accepted every
 simulated uplink and regenerated continuous-phase tones.
 
-On a Ryzen 5 PRO 5650U CPU, `--monitor` took 2.72 s for 12 s of noise
-and 4.73 s for 13.74 s of alternating simulated 100× and 50× replies
+On a Ryzen 5 PRO 5650U CPU, `--monitor` took 4.31 s for 12 s of noise
+and 6.53 s for 13.73 s of alternating simulated 100× and 50× replies
 through the four Auto profiles. No noise stripes were credited, and
 each of the six page replies went to its expected profile only. These are
 short receiver checks, excluding radio and GUI service. Actual filters,
@@ -1105,9 +1226,11 @@ The 1× mode cannot repair an entire lost stripe in one sweep.
 
 `test_tunnel_gui` evaluates the seven days starting at each built-in orbit
 epoch at 30.5052° N, 97.8203° W, 240 m. At 5° minimum elevation, zero
-additional obstruction and sufficient downlink reserve, Auto found 18
-ISS and three SONATE-2 100× windows. The 50× fallback added eight ISS
-and eleven SONATE-2 windows, for 40 opportunities across both orbits.
+additional configured obstruction and sufficient downlink reserve, 18
+ISS and three SONATE-2 windows fit 100×. For standard pages the live
+obstruction screen retained eight ISS windows at 100×. It chose 50×
+for ten other ISS and three SONATE-2 windows for extra repair. Eight
+ISS and eleven SONATE-2 windows fit only 50×, for 40 total opportunities.
 The longest passes were 510 and 415 s.
 A rigid 80-exchange requirement would miss every opportunity in that
 sample. These counts assume geometric visibility and say nothing about
@@ -1125,6 +1248,61 @@ FSK control and Tunnel share a continuous regenerated-audio outage clock,
 excluding uplinks, receive guards and hardware gaps. Different ciphertext
 and outage phases affect the result.
 
+### Coded page erasure bounds
+
+`test_tunnel_simulation` checks every supported prefix and every placement
+of a single contiguous burst, including a missing beginning or end. The
+table gives the maximum number of lost exchanges tolerated at **every**
+position, assuming all surviving replies are correct. These are erasure
+bounds only. Other outage patterns can leave different equation ranks.
+
+| Divider | Exchanges | Earlier four-copy page | Standard | 10, 26, 34 or 50 bits |
+|---|---:|---:|---:|---:|
+| 50× | 40 | 15 | 21 | 23 |
+| 50× | 60 | 15 | 41 | 43 |
+| 50× | 68 | — | 49 | 51 |
+| 50× | 76 | — | 57 | 59 |
+| 50× | 80 | 55 | 61 | 64 |
+| 100× | 60 | 12 | 22 | 27 |
+| 100× | 68 | 18 | 30 | 35 |
+| 100× | 76 | 27 | 37 | 42 |
+| 100× | 80 | 31 | 41 | 47 |
+
+The four short forms have different body repair budgets. Losing too
+many initialization rows limits the guaranteed burst lengths here.
+At 50× the [paired order study](../_ref/algorithms-matrixModem/tunnel-paired-order.cpp)
+tested 5,002 edge and periodic loss patterns across 40–80 exchanges.
+The revised order retained at least 12 initialization rows, up from 10.
+Adding an independent 20% chance of losing each remaining reply gave
+10.74 expected misses across these masks for 10-bit messages, down from
+15.61. These are [theoretical values](../_ref/algorithms-matrixModem/tunnel-paired-order.txt)
+for erasures alone. Corrupt surviving symbols can still prevent delivery.
+
+A separate model used 1,000 phases of a 17% blackout every 17.3 s for
+each pass length, testing the midpoint of each 1.922 s reply and losing
+10% at both horizons. With an additional 20% independent reply loss and
+5% symbol errors, the expected count outside the ten-bit correction
+bound fell from 1,148 to 1,019 across 41,000 masks, or from 172 to 167
+in the shortest 1,000. This calculation omits acquisition, partial
+overlaps and soft repair. The audio tests below measure those separately.
+
+The [order study](../_ref/algorithms-matrixModem/tunnel-page-order.cpp)
+compares 2,562 equally weighted loss patterns across 60–80 exchanges
+with 10% removed at each edge, one missing reply every 4–12, or two
+adjacent missing replies every 8–12, at every phase. With the same
+outer code, reordering the 100× initialization rows cut the 50-bit
+failure count from 24 to 4 and the standard count from 49 to 31.
+For a 60-exchange pass losing every sixth reply plus both edges,
+each phase leaves ten initialization rows, previously eight to twelve.
+The trade-off is a shorter guaranteed burst for 72 and 73 exchanges
+on short pages, down from 39 to 38. See the
+[per-prefix results](../_ref/algorithms-matrixModem/tunnel-page-order.txt).
+
+At 100× every 60–80 exchange prefix also retained full rank and enough
+standard-page symbols for all nine phases of two adjacent missing replies
+in every nine, plus 10% lost at both ends (rounded down). None of these
+calculations models weak surviving symbols or guarantees delivery by radio.
+
 ### Combined horizon loss and periodic interruption
 
 For matched runs, use the same temporary `--fixture PATH`, trial indices
@@ -1135,6 +1313,8 @@ and `--exchanges 60` with the preceding command. Add `--lost-leading 6
 noise seeds and the same protected message. A 17% blackout repeats every
 17.3 s of regenerated audio. Boundary losses are additional. These tests
 use zero actual frequency offset, ±3 Hz search and no spread.
+
+The earlier four-copy format gave the following results.
 
 | Exchanges | Lost at each end | 100× complete | 50× complete |
 |---|---:|---:|---:|
@@ -1149,11 +1329,143 @@ obstructed durations. The longer trains test
 additional airtime. Two alternative 100× transmission orders improved
 some erasure projections but reduced the first unobstructed result to
 1/3 and 2/3 without recovering the blocked pages. The original 100×
-order was retained. Pooling confidence helped resolve conflicting copies
+order was retained in that version. Pooling confidence helped resolve conflicting copies
 in a focused receiver test but did not rescue the shortest combined-loss
 case. These small samples motivate reserving room for a clear interval
 when obstruction is expected. They do not establish a sensitivity ranking
 or a guaranteed minimum pass length.
+
+The earlier repeated-row v2 rerun used the same post-FM audio conditions, trial indices and
+durations with freshly sealed v2 fixtures. The standard text is
+`CQ TEST AB3PI`. For the then 50-bit text `ab3pi 1 go` replace `--page` with `--short-page`
+and use batches starting at 6 and 12. For 21.29 dB-Hz set `--ebn0` to
+10.5 at 100× and 7.48970004336 at 50×. Each pair of rates shares a fixture
+and noise seeds. The four noise levels reuse the same compact fixtures.
+For the two weakest rows, subtract 1.5 and 4.5 dB respectively from
+each rate's 21.29 dB-Hz setting.
+
+| Page | Exchanges | Lost at each end | Audio C/N₀ (dB-Hz) | 100× complete | 50× complete |
+|---|---:|---:|---:|---:|---:|
+| Standard | 60 | 0 | 22.79 | 3/3 | 3/3 |
+| Standard | 60 | 6 | 22.79 | 6/6 | 6/6 |
+| Standard | 68 | 6 | 22.79 | 3/3 | 3/3 |
+| Standard | 76 | 7 | 22.79 | 3/3 | 3/3 |
+| 50 bits | 60 | 6 | 22.79 | 6/6 | 6/6 |
+| 50 bits | 60 | 6 | 21.29 | 6/6 | 6/6 |
+| 50 bits | 60 | 6 | 19.79 | 5/6 | 5/6 |
+| 50 bits | 60 | 6 | 16.79 | 0/6 | 0/6 |
+
+The same trial missed at both rates at 19.79 dB-Hz. Before the shared
+dictionary revision, two other 50-bit fixtures encoding `meet at noon et`
+gave 6/6 at each of the three stronger levels and 0/6 at 16.79 dB-Hz
+at both rates. The text and fresh random initialization changed together,
+so the one-trial difference cannot be attributed to compression.
+
+In one development trial the standard 100× page missed at 60 exchanges
+when ranking a symbol by its weaker byte alone. Ordering by the product
+of the two support values recovered that fixture. The standard cases
+include development fixtures. These small tests exercise the whole page
+decoder on regenerated audio. They cannot establish an RF threshold,
+field reliability or a dB gain. In particular, the radio, uplink acceptance
+and actual digipeater regeneration are outside the comparison.
+
+### Soft-decision page comparison
+
+The [interval study](../_ref/algorithms-matrixModem/tunnel-interval-study.cpp)
+compared 8, 10, 12 and 16-bit intervals at equal energy. With ideal
+synchronized coherent signs, Gaussian noise at 15.79 dB-Hz and a contiguous
+25% signal outage, the 88-sign case gave 1,123, 901, 853 and 806 symbol
+errors in 2,048 trials respectively. The 144-sign case gave 338, 185, 110
+and 117. See [paired results](../_ref/algorithms-matrixModem/tunnel-interval-study.txt).
+The 12-bit pair takes 2 × 4,096 × 12 transform operations against
+65,536 × 16 for the full 16-bit search, about one eleventh before
+combining the shared bits. These calculations exclude acquisition,
+the actual Bell 202 waveform and outer repair.
+
+The following development tests ran complete coded pages through regenerated audio
+using the horizon and periodic losses above. Each pair uses identical
+sealed content, exchange count and audio C/N₀. The receiver sees arbitrary
+input chunks with no supplied start. Each row consists of two three-trial
+batches with distinct initializations. The 60-exchange 50-bit rows reuse
+the earlier repeated-row fixtures. The 40-exchange case is below the
+100× minimum. These runs preceded the dedicated `ab3pi` token, the
+additional initialization retry and the revised 50× order. The current
+26-, 34- and 50-bit diagnostics substitute `ab3pj` for `ab3pi` to preserve
+the tested source lengths.
+
+| Text | Bits | Exchanges | Modeled seconds | Audio C/N₀ (dB-Hz) | 100× complete | 50× complete |
+|---|---:|---:|---:|---:|---:|---:|
+| `ab3pi` | 26 | 40 | 267.2 | 16.29 | — | 4/6 |
+| `ab3pi` | 26 | 60 | 400.8 | 16.29 | 6/6 | 6/6 |
+| `ab3pi 1` | 34 | 60 | 400.8 | 16.29 | 5/6 | 6/6 |
+| `ab3pi 1 go` | 50 | 60 | 400.8 | 16.79 | 5/6 | 6/6 |
+| `ab3pi 1 go` | 50 | 60 | 400.8 | 16.29 | 3/6 | 6/6 |
+| `ab3pi 1 go` | 50 | 80 | 534.4 | 15.79 | 6/6 | 6/6 |
+
+For `test_tunnel_sensitivity --stream-outage --normal-search --trials 3`,
+use `--micro-page` starting at trials 50 and 56, `--tiny-page` at 38
+and 44 or `--short-page` at 6 and 12 (26 and 32 for 80 exchanges).
+Set both horizon losses to one tenth of the exchange count. Use 100×
+with one sweep and `--ebn0` of 6, 5.5 or 5 for 16.79, 16.29 or
+15.79 dB-Hz respectively. Use 50× with two sweeps and subtract
+3.01029995664 dB. Share one temporary fixture per batch between rates.
+
+The improvement over the earlier 0/6 at 16.79 dB-Hz combines acquisition,
+coding, interleaving and erasure handling. The 80-exchange row spends a
+third more time than the 60-exchange row. These small development samples
+do not establish a fixed gain, a winning rate under all conditions or an
+RF threshold. The post-FM experiment bypasses the radio discriminator
+and assumes a successful uplink.
+
+### Ten-bit callsign diagnostic
+
+The current `--nano-page` test encodes `ab3pi` with the shared dictionary.
+The receiver learns neither the expected text nor its length. At 100× it
+can join late with **eight clean initialization rows and nineteen intact
+encrypted symbols**. The stream test delivers exactly once from those
+27 replies, rejects the wrong channel and withholds delivery at 26.
+At 50× each reply carries two symbols. The same required information
+can fit in fewer replies, depending on their positions.
+
+The following counts are exact page recoveries in the regenerated audio
+test above. Each pass loses the first and last 10% of replies plus 17%
+of the signal every 17.3 seconds of audio. The receiver searches ±3 Hz
+from arbitrary input chunks. The actual carrier error is zero. The
+modeled exchange duration includes both directions and turnaround.
+
+| Exchanges | Modeled seconds | Audio C/N₀ (dB-Hz) | 100× complete | 50× complete |
+|---:|---:|---:|---:|---:|
+| 40 | 267.2 | 16.29 | — | 2/6 development, 6/12 fresh |
+| 60 | 400.8 | 16.29 | 6/6 | 6/6 |
+| 60 | 400.8 | 15.79 | 5/6 | 4/6 |
+| 80 | 534.4 | 15.79 | 6/6 | 6/6 |
+
+Use `--stream-outage --normal-search --nano-page --trials 3` with
+`--first-trial` 50 and 56 for 16.29 dB-Hz, 62 and 68 for 15.79 dB-Hz,
+and 74, 80, 86 and 92 for the fresh 40-exchange comparison. Set
+`--exchanges`, `--lost-leading`, `--lost-trailing`, `--divider`, `--sweeps`
+and `--ebn0` as above. Within each batch reuse the same `--fixture` across
+rates, orders and pass lengths. A new fixture changes the random
+initialization and can change the outcome.
+
+As a longer control, the current 50-bit `ab3pj 1 go` page completed
+5/6 at 100× and 6/6 at 50× using 60 exchanges at 16.29 dB-Hz
+(`--short-page`, starting trials 6 and 12). Different text and fresh
+initializations prevent assigning a dB gain to the dictionary alone.
+
+The earlier 50× order recovered 4/6 development and 8/12 fresh pages
+at 40 exchanges. It recovered 6/6 at 60 exchanges and 16.29 dB-Hz,
+and 3/6 at 60 exchanges and 6/6 at 80 exchanges at 15.79 dB-Hz.
+Tunnel uses the revised order
+for its stronger worst-case periodic loss protection across the full
+range of pass lengths. These paired audio trials show **no demonstrated
+short-pass sensitivity gain** from reordering. Keeping the first 40
+exchanges unchanged in the order search yielded no improvement under
+the same burst constraints. Revisit the order if larger independent
+short-pass or recorded downlink trials confirm a disadvantage.
+The clearest practical improvement here is using the available pass
+for more distinct repair symbols. Even a ten-bit message still needs
+its random initialization, timestamp and full integrity tag.
 
 ### Earlier single-pass comparison
 

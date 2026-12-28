@@ -1,5 +1,6 @@
 #include "datapump/tunnel/stream.hpp"
 #include "sideband.hpp"
+#include "page_code.hpp"
 #include <openssl/rand.h>
 #include <algorithm>
 #include <array>
@@ -42,20 +43,7 @@ std::size_t slow_sweep_ordinal(std::size_t position,std::size_t pass) noexcept {
 // ordinals remain adjacent halves of a symbol instead.
 std::size_t record_offset(std::size_t stripe,std::size_t byte,
                           std::size_t stripes,std::size_t width,bool page) noexcept {
-    if(page) {
-        // Each quarter of a page carries one complete initialization copy
-        // interspersed with 12 encrypted GF16 symbols. Stagger the copies
-        // so a periodic loss at a quarter boundary hits different bytes.
-        const auto word=(stripe*width+byte)/2;
-        const auto quarter=word/20;
-        // Unequal spacings break periodic aliases in the shortest 100x
-        // schedule. A whole-reply loss costs at most one GF16 symbol.
-        constexpr std::array<unsigned,4> stagger{0,14,9,3};
-        const auto j=width==2?(11*(word%20)+stagger[quarter])%20:
-                              (7*(word%20)+3*quarter)%20;
-        const auto coordinate=j<8 ? 8*quarter+j : 32+12*quarter+j-8;
-        return 2*coordinate+byte%2;
-    }
+    if(page)return page_code::interleave(stripe*width+byte,width);
     if(width==1)return stripe;
     return 2*((byte/2)*stripes+stripe)+byte%2;
 }
@@ -70,19 +58,17 @@ std::size_t stripes_per_record(unsigned divider,bool page) {
 }
 TransmissionStripe transmission_stripe(unsigned divider,std::size_t index,bool page) {
     const auto stripes=stripes_per_record(divider,page),pass=index/stripes;
-    // A 50× pass may have room for only a few extra replies. Repeat
-    // the rising-edge data first, while the satellite is still high.
-    // Reverse small groups to avoid repeating a fixed periodic dropout
-    // at the same positions. The receiver uses the original ordinals.
-    if(page&&divider==50&&pass==1)
-        return {static_cast<unsigned>((index%stripes)^3u),false};
+    // The two 50x sweeps spend every exchange on a distinct equation
+    // or encrypted repair symbol. The fixed ordinal alone identifies it.
+    if(page&&divider==50)
+        return {static_cast<unsigned>(index%(2*stripes)),false};
     const auto rotation=((pass%stripes)*sweep_rotation(stripes))%stripes;
     const auto ordinal=divider==100&&!page?slow_sweep_ordinal(index%stripes,pass):(index%stripes+rotation)%stripes;
     return {static_cast<unsigned>(ordinal),divider==5&&pass%2};
 }
 std::size_t record_byte_offset(unsigned divider,unsigned ordinal,std::size_t byte,bool page) {
     const auto width=stripe_bytes(divider,page),stripes=stripes_per_record(divider,page);
-    if(ordinal>=stripes||byte>=width)throw Error("Satellite Tunnel stripe coordinate exceeds its fixed geometry");
+    if(ordinal>=identity_extent(divider,page)/width||byte>=width)throw Error("Satellite Tunnel stripe coordinate exceeds its fixed geometry");
     return record_offset(ordinal,byte,stripes,width,page);
 }
 
@@ -115,11 +101,12 @@ Bytes noise_payload(unsigned divider,unsigned record_slot,bool page) {
 }
 
 struct Receiver::Impl {
+    using Presence=std::bitset<fixed_record_bytes>;
     struct Candidate {
         Record data{};
-        std::bitset<fixed_record_bytes> present{};
+        Presence present{};
         Record attempted_data{};
-        std::bitset<fixed_record_bytes> attempted_present{};
+        Presence attempted_present{};
         bool attempted=false;
         void clear() noexcept {*this={};}
     };
@@ -170,7 +157,7 @@ struct Receiver::Impl {
     }
 
     std::optional<Message> attempt(Candidate& candidate) {
-        const auto bytes=search.page?page_record_bytes:fixed_record_bytes;
+        const auto bytes=search.page?page_coded_bytes:fixed_record_bytes;
         const auto minimum=search.page?page_minimum_observation_bytes:
             minimum_record_observation_bytes+2*(record_parity_symbols-parity_symbols(divider));
         if(candidate.present.count()<minimum)return {};
@@ -187,78 +174,130 @@ struct Receiver::Impl {
         return assembler.push(candidate.data,erased);
     }
 
-    // After the ordinary projections fail, pool support across the four
-    // observed copies of each initialization byte. Drop weaker conflicts
-    // only on a clear lead. Never supply a missing byte or bypass the tag.
-    std::optional<Message> pooled_page(const Collection& collection) {
-        const auto& voted=collection.voted;
-        if(voted.present.count()<page_minimum_observation_bytes)return {};
-        Candidate pooled=voted;
-        bool changed=false;
-        for(unsigned i=0;i<16;++i) {
-            float best=0,second=0;
-            std::uint8_t winner=0;
-            for(unsigned j=i;j<64;j+=16)if(voted.present[j]) {
-                float total=0;
-                for(unsigned k=i;k<64;k+=16)if(voted.present[k]&&voted.data[k]==voted.data[j]) {
-                    const auto& e=collection.evidence[k];
-                    total+=std::abs(e.weight[0]-e.weight[1]);
-                }
-                if(total>best) {second=best;best=total;winner=voted.data[j];}
-                else if(voted.data[j]!=winner)second=std::max(second,total);
+    // Preserve a correctable opening even when the body still needs
+    // repair. Otherwise try dropping the weakest bytes, independently
+    // per lane. Every alternative still requires full page integrity.
+    std::optional<Message> soft_initialization(const Collection& c,Candidate& copy,Presence& opening_swap) {
+        copy=c.voted;
+        std::array<std::size_t,2*page_code::rows> missing{};
+        auto adjacent=copy.present;
+        std::size_t count=0;
+        for(unsigned lane=0;lane<2;++lane) {
+            std::array<std::pair<float,unsigned>,page_code::rows> rank{};
+            unsigned n=0,seen=0;
+            for(unsigned i=0;i<page_code::rows;++i) {
+                const auto at=page_code::offset(i)+lane;
+                if(!copy.present[at]){missing[count++]=at;continue;}
+                ++seen;
+                const auto& e=c.evidence[at];
+                const auto weight=std::abs(e.weight[0]-e.weight[1]);
+                if(weight<.95f)rank[n++]={weight,i};
             }
-            if(best<=0)return {};
-            if(second<=0||best-second<=.1f*best)continue;
-            for(unsigned j=i;j<64;j+=16)if(voted.present[j]&&voted.data[j]!=winner) {
-                pooled.present.reset(j);
-                changed=true;
+            if(seen<page_code::required)return {};
+            std::sort(rank.begin(),rank.begin()+n);
+            const auto drop=std::min(n,seen-unsigned(page_code::required));
+            for(unsigned i=0;i<drop;++i) {
+                const auto at=page_code::offset(rank[i].second)+lane;
+                copy.present.reset(at);
+                adjacent.reset(at);
+            }
+            // The marginal row of a minimum subset is vulnerable to one
+            // overconfident observation. Also test the adjacent ordering
+            // across this boundary, using only received, graded rows.
+            if(drop&&drop<n&&rank[drop-1].first<rank[drop].first) {
+                adjacent.set(page_code::offset(rank[drop-1].second)+lane);
+                adjacent.reset(page_code::offset(rank[drop].second)+lane);
             }
         }
-        if(!changed)return {};
-        pooled.attempted=false;
-        return attempt(pooled);
+        if(copy.present==c.voted.present)return {};
+        std::array<std::uint8_t,16> nonce{};
+        if(page_code::decode(copy.data,std::span(missing).first(count),nonce)) {
+            copy=c.voted;return {};
+        }
+        copy.attempted=false;
+        if(auto page=attempt(copy))return page;
+        if(adjacent!=copy.present) {
+            opening_swap=copy.present^adjacent;
+            Candidate alternate=c.voted;
+            alternate.present=adjacent;
+            alternate.attempted=false;
+            return attempt(alternate);
+        }
+        return {};
     }
 
-    // A fade partway through a reply can leave a reliable identity but
-    // erroneous body bytes. After the normal projections fail, try the
-    // least supported *whole* inner symbols as erasures. A known erasure
-    // costs one parity symbol, an unknown error costs two. Never change
-    // initialization votes, the decoding bound, or the integrity check.
-    std::optional<Message> soft_page(const Collection& collection) {
-        const auto& voted=collection.voted;
+    // On a partial fade, prefer known erasures over unknown errors.
+    // Rank whole encrypted symbols, including incremental 50x repair.
+    std::optional<Message> soft_page(const Collection& collection,const Candidate& voted,
+                                     const Presence& opening_swap,std::size_t budget) {
         if(voted.present.count()<page_minimum_observation_bytes)return {};
-        std::array<std::pair<float,std::size_t>,(page_record_bytes-64)/2> rank{};
+        std::array<std::pair<float,std::size_t>,2*page_body_symbols> rank{};
         std::size_t missing=0,n=0;
-        for(std::size_t i=64;i<page_record_bytes;i+=2) {
+        for(std::size_t i=0;i<page_coded_bytes;i+=2) {
+            if(i%page_record_bytes<page_initialization_bytes)continue;
             if(!voted.present[i]||!voted.present[i+1]){++missing;continue;}
             const auto confidence=[&](std::size_t at) {
                 const auto& w=collection.evidence[at].weight;
                 return std::abs(w[0]-w[1]);
             };
-            const float strength=std::min(confidence(i),confidence(i+1));
-            if(strength<.95f)rank[n++]={strength,i};
+            // Rank low support on both bytes ahead of one borderline
+            // bit in an otherwise strong symbol. This is a relative score.
+            const float a=confidence(i),b=confidence(i+1);
+            if(std::min(a,b)<.95f)rank[n++]={a*b,i};
         }
-        if(!n||missing>=page_parity_symbols)return {};
+        constexpr auto limit=page_body_symbols+nano_page_parity_symbols;
+        if(!n||missing>=limit||!budget)return {};
+        // The alternate opening may be right even when its first integrity
+        // check failed on a damaged body. Reserve one trial with the same
+        // maximum erasures as the primary opening, reusing the body ranking.
+        const bool joint=opening_swap.any()&&budget>1;
+        if(joint)--budget;
         std::sort(rank.begin(),rank.begin()+n);
-        const auto limit=std::min(n,page_parity_symbols-missing);
+        // Try distinct feasible erasure counts for all five locally
+        // configured code sizes. Keep a smaller trial when the available
+        // weak symbols fit entirely in the long page's erasure allowance.
+        std::array<std::size_t,5> counts{};
+        std::size_t used=0;
+        for(auto parity:{page_parity_symbols,short_page_parity_symbols,tiny_page_parity_symbols,
+                         micro_page_parity_symbols,nano_page_parity_symbols}) {
+            if(missing>=page_body_symbols+parity)continue;
+            const auto count=std::min(n,page_body_symbols+parity-missing);
+            if(!used||count!=counts[used-1])counts[used++]=count;
+        }
+        if(used==1&&counts[0]>1&&budget>1) {
+            counts[1]=counts[0];counts[0]=(counts[0]+1)/2;used=2;
+        }
+        // If distinct earlier projections consumed attempts, retain both
+        // endpoints of the repair range without exceeding the stripe cap.
+        if(used>budget) {
+            counts[budget-1]=counts[used-1];
+            used=budget;
+        }
         Candidate alternate=voted;
         alternate.attempted=false;
-        // At most two additional fixed-codeword attempts per input stripe.
-        for(std::size_t i=0;i<limit;++i) {
+        for(std::size_t i=0,k=0;k<used;++i) {
             alternate.present.reset(rank[i].second);
             alternate.present.reset(rank[i].second+1);
-            if(i+1==(limit+1)/2||i+1==limit)
+            if(i+1==counts[k]) {
                 if(auto page=attempt(alternate))return page;
+                ++k;
+            }
+        }
+        if(joint) {
+            alternate.present^=opening_swap;
+            return attempt(alternate);
         }
         return {};
     }
 
     std::optional<Message> accept(const Stripe& stripe) {
-        if((search.page&&stripe.record_slot)||stripe.record_slot>=record_slots||stripe.ordinal>=stripes||
+        if((search.page&&stripe.record_slot)||stripe.record_slot>=record_slots||
+           stripe.ordinal>=identity_extent(divider,search.page)/width||
            stripe.data.size()!=width)return {};
         if(!stripe.byte_confidence.empty()&&(stripe.byte_confidence.size()!=width||
            std::ranges::any_of(stripe.byte_confidence,[](float x){return !std::isfinite(x)||x<0||x>1;})))return {};
         ++received;
+        const auto before=attempts;
         auto& collection=candidates[stripe.record_slot];
         const auto support=[&](std::size_t b) {return stripe.byte_confidence.empty()?1.f:stripe.byte_confidence[b];};
         bool conflict=false;
@@ -287,9 +326,13 @@ struct Receiver::Impl {
                 duplicate|=projections[i]->data==projections[j]->data&&projections[i]->present==projections[j]->present;
             if(!duplicate)if(auto message=attempt(*projections[i]))return message;
         }
-        if(search.page) {
-            if(auto message=pooled_page(collection))return message;
-            return soft_page(collection);
+        if(search.page&&collection.voted.present.count()>=page_minimum_observation_bytes) {
+            // A fade may damage both roles. Keep rank-preserving opening
+            // erasures when retrying the least reliable body symbols.
+            Candidate filtered;
+            Presence opening_swap;
+            if(auto message=soft_initialization(collection,filtered,opening_swap))return message;
+            return soft_page(collection,filtered,opening_swap,6-(attempts-before));
         }
         return {};
     }

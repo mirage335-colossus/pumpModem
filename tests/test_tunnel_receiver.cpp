@@ -1,9 +1,11 @@
 #include "datapump/tunnel/receiver.hpp"
 #include "datapump/tunnel/transmit.hpp"
+#include "../src/tunnel/page_modulation.hpp"
 #include "search_fft.hpp"
 #include <complex>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -12,6 +14,7 @@
 #include <numbers>
 #include <random>
 #include <stdexcept>
+#include <utility>
 
 using namespace datapump::tunnel;
 namespace {
@@ -41,7 +44,7 @@ void check_page(unsigned divider,bool regenerated) {
     auto expected=content(divider,true);
     if(regenerated&&(divider==10||divider==100))expected.front()^=1;
     const bool half=divider==5&&regenerated;
-    const auto ordinal=static_cast<unsigned>(160/stripe_bytes(divider,true)-1);
+    const auto ordinal=static_cast<unsigned>(identity_extent(divider,true)/stripe_bytes(divider,true)-1);
     const auto payload=encode_payload(divider,ordinal,expected,0,half,true);
     auto pcm=transmit(regenerated?"DP0SNX":"AB3PI",regenerated?"DP0SNX":"ARISS",payload,
         TransmitOptions{.path_repeated=regenerated,.opening_flags=static_cast<std::uint8_t>(regenerated?4:45)});
@@ -142,6 +145,86 @@ void weak_offset() {
               "phase-aliased audio center was declared as a precise calibration");
     }
 }
+void coded_page_distances() {
+    // Fixed polarity cancels in a difference. Check the two puncturing
+    // lengths independently of the receiver's Walsh transform.
+    for(const unsigned divider:{50u,100u}) {
+        const unsigned signs=divider==50?44:72;
+        check(data_characters(divider,true)==(divider==50?176u:144u)&&data_repetitions(divider,true)==1,
+              "coded page needs one full body of protected signs");
+        std::array<std::array<unsigned,page_modulation::lane_size>,2> distance{};
+        for(unsigned lane=0;lane<2;++lane)for(unsigned d=1;d<distance[lane].size();++d)
+            for(unsigned j=0;j<signs;++j)
+                distance[lane][d]+=std::popcount(d&page_modulation::masks[lane][j])&1u;
+        // The two words must recover every 16-bit outer symbol exactly.
+        // Shared-bit differences have to affect both lanes.
+        unsigned pair_min=2*signs,shared_min=2*signs;
+        for(unsigned d=0;d<65536;++d) {
+            const std::array bytes{std::uint8_t(d),std::uint8_t(d>>8)};
+            const auto a=page_modulation::word(bytes,0),b=page_modulation::word(bytes,1);
+            check(a<4096&&b<4096&&(a>>4)==(b>>4)&&
+                  ((a&255u)|((b&15u)<<8)|((b&3840u)<<4))==d,"page pair aliases an outer symbol");
+            if(!d)continue;
+            const auto sum=distance[0][a]+distance[1][b];
+            pair_min=std::min(pair_min,sum);
+            if(d&0xf0f0u)shared_min=std::min({shared_min,distance[0][a],distance[1][b]});
+        }
+        check(pair_min==(divider==50?23u:37u)&&shared_min==(divider==50?10u:21u),
+              "paired page protection lost a sign distance bound");
+    }
+}
+void coded_page_body() {
+    for(const unsigned divider:{50u,100u}) {
+        const auto header=payload_header_characters(divider,true);
+        const auto pilot=payload_sync(divider,true);
+        for(bool mark:{false,true}) {
+            // Exercise the first and repair banks at 50x and both NRZI states.
+            const unsigned ordinal=mark?67:9;
+            auto expected=content(divider,true);
+            if(!mark)expected.back()^=0x80;
+            const auto payload=encode_payload(divider,ordinal,expected,0,false,true);
+            const auto identity=ordinal_symbols(ordinal,0,divider);
+            check(identity!=ordinal_symbols(ordinal)&&identity!=ordinal_symbols(ordinal,0,divider==50?100:50),
+                  "page and bulk acquisition banks share an identity");
+            check(payload.size()==256&&std::equal(pilot.begin(),pilot.end(),payload.begin())&&
+                  std::equal(identity.begin(),identity.begin()+identity_length(divider,true),
+                             payload.begin()+pilot.size()),"coded page changed its airtime or identity");
+            const auto body=std::span(payload).subspan(header);
+            check(std::ranges::all_of(body,[](auto c){return c=='<'||c=='{';}),
+                  "coded page lost the long-tone binary alphabet");
+            const auto old_row=8*expected.size();
+            check(!std::ranges::equal(body.first(body.size()-old_row),body.subspan(old_row)),
+                  "coded page still repeats the uncoded bit row");
+            // No single source bit should affect just one repeated position.
+            for(std::size_t i=0;i<old_row;++i) {
+                auto changed=expected;
+                changed[i/8]^=1u<<(i%8);
+                const auto other=encode_payload(divider,ordinal,changed,0,false,true);
+                check(other.size()==payload.size(),"data bit changed the page extent");
+                std::size_t differences=0;
+                for(std::size_t j=0;j<body.size();++j)differences+=body[j]!=other[header+j];
+                check(differences>body.size()/old_row,"page bit lacks distributed short-block protection");
+            }
+
+            // Erase a continuous 120 ms of the body before adding white noise.
+            // Padding leaves room for timing search and either clock direction.
+            auto pcm=synthesize_payload(payload,mark);
+            const auto gap=(header+body.size()/3)*samples_per_character;
+            std::fill_n(pcm.begin()+gap,120*sample_rate/1000,0.f);
+            pcm.insert(pcm.begin(),173,0.f);
+            pcm.resize(pcm.size()+257,0.f);
+            pcm=distorted(std::move(pcm),mark?2.7:-2.7,mark?-20.:20.,26.,0x45a0+divider+mark);
+            const auto got=detect(pcm,divider,Search{.workers=1,.page=true});
+            std::cerr<<"coded page "<<divider<<"x, initial mark "<<mark<<", expected ordinal "<<ordinal
+                     <<", detected "<<bool(got)<<'\n';
+            check(got&&got->record_slot==0&&got->ordinal==ordinal&&got->data==expected,
+                  "coded page lost data under an outage and independent frequency and clock errors");
+            check(got->byte_confidence.size()==expected.size()&&
+                  std::ranges::all_of(got->byte_confidence,[](float q){return std::isfinite(q)&&q>=0&&q<=1;}),
+                  "coded page omitted bounded byte evidence");
+        }
+    }
+}
 void earliest_complete() {
     const auto bytes=content(1);
     for(unsigned ordinal=0;ordinal+1<fixed_record_bytes/stripe_bytes(1);++ordinal) {
@@ -221,8 +304,12 @@ void noise_control() {
     std::vector<float> pcm(2*sample_rate);
     for(auto& x:pcm)x=noise(random);
     check(!detect(pcm,5,Search{.frequency_radius_hz=0,.workers=1}),"white noise manufactured a ciphertext stripe");
+    for(const unsigned divider:{50u,100u})
+        check(!detect(pcm,divider,Search{.workers=1,.page=true}),"white noise manufactured a page stripe");
     for(std::size_t i=0;i<pcm.size();++i)pcm[i]=.7f*std::cos(2*std::numbers::pi*1700.25*i/sample_rate);
     check(!detect(pcm,100,Search{.frequency_radius_hz=0,.workers=1}),"steady carrier manufactured a ciphertext stripe");
+    for(const unsigned divider:{50u,100u})
+        check(!detect(pcm,divider,Search{.workers=1,.page=true}),"steady carrier manufactured a page stripe");
     pcm[500]=std::numeric_limits<float>::quiet_NaN();
     check(!detect(pcm,5),"nonfinite capture admitted");
 }
@@ -231,6 +318,6 @@ int main()try {
     alphabet_checks();
     for(unsigned divider:rate_dividers)for(bool repeat:{false,true})check_frame(divider,repeat);
     for(unsigned divider:rate_dividers)for(bool repeat:{false,true})check_page(divider,repeat);
-    weak_offset();long_physical_tones();half_shift();interrupted_quality();earliest_complete();noise_control();
+    weak_offset();coded_page_distances();coded_page_body();long_physical_tones();half_shift();interrupted_quality();earliest_complete();noise_control();
     std::cout<<"Tunnel raw payload receiver checks passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

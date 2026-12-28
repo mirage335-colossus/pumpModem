@@ -55,15 +55,15 @@ constexpr auto file_prefix = [] {
 static_assert((private_xz_limit + attachment::marker_limit) * 8 / 10 + 1 <= private_word_limit);
 
 // Rarely, dictionary text itself packs to the raw ASCII file prefix.
-// Changing its first five bits to 11111 makes a noncanonical escaped 'h'
-// (normally six bits). That spelling cannot be produced by the dictionary.
-// Restore it only on an exact match at the start. This costs no extra bits.
+// Setting its first five bits to ones makes the reserved ten-bit word
+// 1111101101. The adjacent word 1111101100 is ordinary dictionary text.
+// Restore only a full match at the start. This costs no extra bits.
 constexpr auto text_prefix = [] {
     auto prefix = file_prefix;
     prefix.front() |= 0x3e0u;
     return prefix;
 }();
-static_assert(((text_prefix[0] << 3) | (text_prefix[1] >> 7)) == ((31u << 8) | 'h'));
+static_assert(text_prefix.front() == compression::short_attachment_escape);
 
 void check_private_source(std::span<const std::uint8_t> text, std::string_view filename, std::size_t file_bytes) {
     if (text.size() > private_text_limit || file_bytes > private_xz_limit ||
@@ -179,7 +179,7 @@ std::vector<std::uint16_t> encode_message(MessageKind kind,
 
     if (kind != MessageKind::text) throw Error("Invalid Matrix message kind");
     if (data.size() > max_text_bytes) throw Error("Matrix text exceeds configured byte limit");
-    const auto encoded = compression::encode_short_bits(data, 13 * max_text_bytes);
+    const auto encoded = compression::encode_short_bits(data, compression::short_max_bits_per_byte * max_text_bytes);
     return pack_words(encoded, true);
 }
 
@@ -189,7 +189,7 @@ Message decode_message(MessageKind kind, std::span<const std::uint16_t> words,
     if (kind != MessageKind::text && kind != MessageKind::raw_bits)
         throw Error("Invalid Matrix message kind");
     const auto word_limit = kind == MessageKind::raw_bits ?
-        message_raw_bit_limit(max_text_bytes) / 10 : (13 * max_text_bytes + 9) / 10;
+        message_raw_bit_limit(max_text_bytes) / 10 : (compression::short_max_bits_per_byte * max_text_bytes + 9) / 10;
     if (words.empty() || words.size() > word_limit)
         throw Error("Matrix message word extent is invalid");
     auto serial = unpack_bits(words);

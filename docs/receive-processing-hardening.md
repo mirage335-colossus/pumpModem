@@ -55,7 +55,7 @@ geometry from ordinary arithmetic on fixed, locally bounded arrays.
 
 | Area | Targeted treatment |
 | --- | --- |
-| Regular short dictionary, `src/compression_short.cpp` | Preserve input and endpoint checks, bound bit selectors independently, provide full-domain small decode tables, and carry input-index bounds into each dependent read. The dictionary codes and exact endpoints are unchanged. |
+| Shared short dictionary, `src/compression_short.cpp` | Validate input bits, mask selectors independently and bound each dependent read. The [current codes](matrix-modem.md#shared-text-dictionary) use a full-domain prefix table. At a token boundary, `0xfb` needs two more bits. Only `00` expands to text, and all five bytes of `ab3pi` must fit the output limit. Matrix handles the separate `01` escape only on a full initial attachment collision match. Reject reserved codes, noncanonical literals, incomplete tokens and excess padding. Only the caller can allow final ones padding. |
 | Regular Reed–Solomon, `src/stream_codec.cpp` | Clip selected locator, syndrome, erasure, correction-position and pivot indices. Keep validation barriers at checked dimensions, repair acceptance, interval shape and keyed verification boundaries. |
 | Hard-bit recovery, `src/recovery.cpp` | Validate retained input and pack offsets, then clip retained-bit indices, preserving missing-slot status and existing recovery semantics. |
 | Fast capacity Reed–Solomon, `include/datapump/fast/outer_rs.hpp` | Bound selected locator, erasure, root-count, pivot and correction indices, with checked geometry before allocating matrix scratch. |

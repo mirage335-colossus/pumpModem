@@ -91,8 +91,14 @@ struct RecordErasureProjection {
     std::size_t record_bytes=600;
     std::size_t complete_repeats=0, exchanges_considered=0, ignored_partial_exchanges=0;
     std::size_t available_exchanges=0, observed_record_bytes=0;
+    // For pages, the deficit is in independent byte equations. Observed
+    // initialization symbols count complete 16-bit rows before elimination.
     std::size_t missing_initialization_coordinates=16, erased_inner_symbols=268;
-    bool feasible=false;
+    std::size_t observed_initialization_symbols=0;
+    // Report all five page profiles. Keep the full-size bound for callers
+    // that do not know which message the sender will choose.
+    bool feasible=false, compact_page_feasible=false, tiny_page_feasible=false,
+        micro_page_feasible=false, nano_page_feasible=false;
 };
 // Whole-exchange known erasures. Include 60–80 exchanges at 100x and
 // 40–80 at 50x for pages. Other incomplete final sweeps are ignored.

@@ -5618,7 +5618,7 @@ struct Receiver::Impl {
                 const auto first=bin*receipt.scope_sample_count/bin_count;
                 const auto last=(bin+1)*receipt.scope_sample_count/bin_count;
                 if (mfsk) {
-                    receipt.scope_iq[bin] = mfsk->scope_bin(scope_start + first, {scope + first, last - first});
+                    receipt.scope_iq[bin] = mfsk->scope_bin(scope_start + first, {scope + first, scope + last});
                     continue;
                 }
                 auto& envelope=receipt.scope_iq[bin];

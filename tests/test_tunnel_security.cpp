@@ -1,4 +1,5 @@
 #include "datapump/tunnel/security.hpp"
+#include "datapump/compression.hpp"
 #include "datapump/fast/signing_keyfile.hpp"
 #include <algorithm>
 #include <chrono>
@@ -157,9 +158,9 @@ void losses_and_mixing() {
 }
 void pages() {
     const Keys keys;
-    const auto payload=source(page_source_bytes);
+    const Bytes payload(page_source_bytes,'a');
     const auto record=seal_page(keys,"0",payload,utc);
-    check(std::ranges::all_of(std::span(record).subspan(page_record_bytes),[](auto b){return b==0;}),
+    check(std::ranges::all_of(std::span(record).subspan(page_coded_bytes),[](auto b){return b==0;}),
           "page did not clear fixed-record tail");
     const auto opened=open_page(keys,"0",record);
     check(opened&&opened->bytes==payload&&opened->utc==utc&&!opened->file&&
@@ -173,7 +174,7 @@ void pages() {
           !private_page->save_allowed()&&!open_page(keys,"0",private_record),
           "private page lost confidentiality or acquired signing privileges");
     refuses([&]{(void)seal_page(keys,"0",{},utc);});
-    refuses([&]{(void)seal_page(keys,"0",source(page_source_bytes+1),utc);});
+    refuses([&]{(void)seal_page(keys,"0",Bytes(22,'e'),utc);});
     refuses([&]{(void)seal_page(keys,"0",payload,0);});
     const auto signing=fast::AmateurKey::generate();
     refuses([&]{(void)seal_page(Keys{Crypto::amateur(),signing},"0",payload,utc);});
@@ -181,18 +182,157 @@ void pages() {
     const auto public_key=load_keys(public_path);
     refuses([&]{(void)seal_page(public_key,"0",payload,utc);});
     auto damaged=record;
-    for(std::size_t i=0;i<10;++i)damaged[64+2*i]^=static_cast<std::uint8_t>(i+1);
+    // Body parity is encrypted as part of the page, across both halves.
+    for(std::size_t i=0;i<10;++i)damaged[page_initialization_bytes+2*i]^=static_cast<std::uint8_t>(i+1);
     const auto repaired=open_page(keys,"0",damaged);
     check(repaired&&repaired->bytes==payload,"page encrypted RS did not repair ten unknown symbols");
-    std::array<std::size_t,21> too_many{};
-    for(std::size_t i=0;i<too_many.size();++i)too_many[i]=64+2*i;
-    check(!open_page(keys,"0",record,too_many),"page accepted excess erasures");
-    auto tie=record;tie[16]^=0x80;tie[32]^=0x80;
-    check(!open_page(keys,"0",tie),"page accepted tied nonce copies");
-    auto tail=record;tail[page_record_bytes]=1;
+    // The first half carries 20 initialization equations and 60 encrypted
+    // GF16 symbols. A complete first-half reception remains independently
+    // decodable, with every second-half byte explicitly erased.
+    std::vector<std::size_t> second_half;
+    for(std::size_t i=page_record_bytes;i<page_coded_bytes;++i)second_half.push_back(i);
+    const auto first_half=open_page(keys,"0",record,second_half);
+    check(first_half&&first_half->bytes==payload&&!first_half->save_allowed(),
+          "page failed after receiving the first half and losing the second");
+    // Any eight per lane, even when the lanes saw different halves.
+    for(unsigned start=0;start<40;++start) {
+        std::vector<std::size_t> holes;
+        for(unsigned lane=0;lane<2;++lane)for(unsigned j=0;j<32;++j) {
+            const auto row=(start+lane*20+j*7)%40;
+            holes.push_back((row/20)*page_record_bytes+2*(row%20)+lane);
+        }
+        const auto recovered=open_page(keys,"0",record,holes);
+        check(recovered&&recovered->bytes==payload,"eight independent observations failed to initialize a lane");
+        const auto row=(start+32*7)%40;
+        holes.push_back((row/20)*page_record_bytes+2*(row%20));
+        check(!open_page(keys,"0",record,holes),"seven observations invented a lane");
+    }
+    std::array<std::size_t,page_body_symbols+tiny_page_parity_symbols+1> too_many{};
+    for(std::size_t i=0;i<too_many.size();++i) {
+        const auto body_symbol=i;
+        too_many[i]=body_symbol<page_body_symbols
+            ? page_initialization_bytes+2*body_symbol
+            : page_record_bytes+page_initialization_bytes+2*(body_symbol-page_body_symbols);
+    }
+    check(!open_page(keys,"0",seal_page(keys,"0",Bytes(7,'a'),utc),too_many),"page accepted excess erasures");
+    // Contradictory public equations can never authorize content. Even if
+    // they decode to a candidate nonce, the encrypted page MAC must reject it.
+    auto contradiction=record;
+    for(std::size_t i=0;i<10;++i) {
+        const auto at=2*i;
+        contradiction[at]^=0x01;
+        contradiction[at+1]^=0x01;
+    }
+    check(open_page(keys,"0",contradiction).has_value()&&!open_page(keys,"0",contradiction,second_half),
+          "ten corrupt initialization rows must require second-sweep repair");
+    for(unsigned i=10;i<17;++i)contradiction[2*i]^=1;
+    check(!open_page(keys,"0",contradiction),"page accepted excess initialization errors");
+    auto tail=record;tail[page_coded_bytes]=1;
     check(!open_page(keys,"0",tail),"page accepted nonzero bytes outside fixed wire format");
-    check(!open_page(keys,"0",record,std::array<std::size_t,1>{page_record_bytes}),
+    check(!open_page(keys,"0",record,std::array<std::size_t,1>{page_coded_bytes}),
           "page accepted erasure outside compact wire format");
+
+    // All five shapes use the shared dictionary. Exercise byte crossings,
+    // compact endpoints, their spills and the 128-bit page limit.
+    for(std::size_t n=1;n<=21;++n) {
+        const Bytes text(n,'e');
+        const auto packed=text_layout(text);
+        check(packed.bytes==(6*n+7)/8&&packed.compact()==(6*n<=short_page_bits),
+              "dictionary page shape");
+        const auto page=seal_page(keys,"0",text,253402300799LL);
+        const auto msg=open_page(keys,"0",page,second_half);
+        check(msg&&msg->utc==253402300799LL&&msg->bytes==text,"dictionary endpoint or UTC changed");
+    }
+    refuses([&]{seal_page(keys,"0",Bytes(22,'e'),utc);});
+    Bytes exact(20,'e');
+    exact.insert(exact.end(),2,'a');
+    check(text_layout(exact).dictionary_bits==128,"maximum packed page fixture changed");
+    const auto maximum=open_page(keys,"0",seal_page(keys,"0",exact,utc),second_half);
+    check(maximum&&maximum->bytes==exact,"maximum packed page did not round trip");
+    // Exercise maximum expansion from neighboring tokens and reject a
+    // thirteenth token that would spill into a second page.
+    const Bytes heartbeat{'a','b','3','p','i'};
+    Bytes repeated;
+    for(unsigned i=0;i<12;++i)repeated.insert(repeated.end(),heartbeat.begin(),heartbeat.end());
+    repeated.insert(repeated.end(),2,' ');
+    check(text_layout(repeated).dictionary_bits==128,"repeated token page fixture changed");
+    const auto expanded=open_page(keys,"0",seal_page(keys,"0",repeated,utc),second_half);
+    check(expanded&&expanded->bytes==repeated&&!expanded->save_allowed(),"neighboring tokens lost in a full page");
+    repeated.resize(60);
+    repeated.insert(repeated.end(),heartbeat.begin(),heartbeat.end());
+    refuses([&]{seal_page(keys,"0",repeated,utc);});
+    for(std::string_view value:{"ab3pj 1 go","ab3pj/p 10","AB3PI X","meeting at ten","AB3PI A?"}) {
+        const Bytes text(value.begin(),value.end());
+        const auto page=seal_page(keys,"0",text,utc);
+        const auto msg=open_page(keys,"0",page,second_half);
+        check(msg&&msg->bytes==text,"short text changed in transit");
+        if(value=="ab3pj 1 go")check(text_layout(text).dictionary_bits==50,"50-bit dictionary fixture changed");
+        if(value=="ab3pj/p 10")check(text_layout(text).dictionary_bits==51,"51-bit dictionary spill changed");
+    }
+    const auto bit_count=[](std::string_view value) {
+        return compression::short_bit_count(Bytes(value.begin(),value.end()));
+    };
+    check(bit_count("ab3pi")==10&&bit_count("ab3pi 0")==18&&bit_count("ab3pi 1")==18&&
+          bit_count("AB3PI")==68&&bit_count("AB3PI 0")==76,
+          "shared character coding did not favor lowercase callsign heartbeat text");
+    const auto check_budget=[&](const Bytes& text,std::size_t bits,std::size_t parity) {
+        const auto layout=text_layout(text);
+        check(layout.dictionary_bits==bits&&layout.nano()==(parity==nano_page_parity_symbols)&&
+              layout.micro()==(parity>=micro_page_parity_symbols)&&
+              layout.tiny()==(parity>=tiny_page_parity_symbols)&&
+              layout.compact()==(parity>=short_page_parity_symbols),"page shape at a packing boundary");
+        const auto encoded=seal_page(keys,"0",text,utc);
+        const auto decoded=open_page(keys,"0",encoded);
+        check(decoded&&decoded->bytes==text&&!decoded->authenticated&&!decoded->save_allowed(),
+              "short/long protected page length class failed round trip");
+        auto truncated=encoded;
+        std::fill_n(truncated.begin()+page_record_bytes,page_coded_bytes-page_record_bytes,0);
+        const auto partial=open_page(keys,"0",truncated,second_half);
+        check(partial&&partial->bytes==text,"short/long page failed first-half-only recovery");
+        // Erase the actual ciphertext, including the whole systematic
+        // prefix. Check the exact GF16 repair limit and one symbol beyond.
+        auto missing=second_half;
+        const auto erase_symbol=[&](std::size_t i) {
+            const auto at=page_initialization_bytes+2*i;
+            truncated[at]=truncated[at+1]=0;
+            missing.push_back(at);missing.push_back(at+1);
+        };
+        for(std::size_t i=0;i<parity;++i)erase_symbol(i);
+        const auto repaired_page=open_page(keys,"0",truncated,missing);
+        check(repaired_page&&repaired_page->bytes==text&&repaired_page->utc==utc&&
+              !repaired_page->save_allowed(),"page did not use its entire erasure budget");
+        erase_symbol(parity);
+        check(!open_page(keys,"0",truncated,missing),"page exceeded its erasure budget");
+    };
+    struct Fixture {std::string_view value;std::size_t bits,parity;};
+    constexpr Fixture fixtures[]{
+        {"  ",8,41},{"ab3pi",10,41},{"aaa",12,40},{"ab3pi 1",18,40},
+        {"   e/",25,40},{"ab3pj",26,40},{"aaaaa/",27,39},
+        {"ab3pi 1 go",34,39},{"aaaaaaa/",35,38},{"ab3pj 1 go",50,38},{"ab3pj/p 10",51,32}};
+    for(const auto& [value,bits,parity]:fixtures)
+        check_budget(Bytes(value.begin(),value.end()),bits,parity);
+    for(const auto length:{4U,5U,6U,7U,8U,16U}) {
+        check_budget(Bytes(length,'Z'),0,length<=5?39:length<=7?38:32);
+    }
+    check(seal_page(keys,"0",heartbeat,utc)!=seal_page(keys,"0",heartbeat,utc),
+          "shortest page reused initialization for identical text and time");
+    refuses([&]{(void)seal_page(Keys{Crypto::amateur(),signing},"0",heartbeat,utc);});
+    constexpr std::int64_t limit=std::int64_t{1}<<37;
+    for(const auto& text:{heartbeat,Bytes{'a','b','3','p','j'}}) {
+        for(const std::int64_t stamp:std::array<std::int64_t,4>{1,limit-1,limit,253402300799LL}) {
+            const auto page=seal_page(group,"0",text,stamp);
+            check(!open_page(keys,"0",page)&&!open_page(group,"1",page),"short page crossed keys or channels");
+            const auto parity=stamp>=limit?tiny_page_parity_symbols:
+                text==heartbeat?nano_page_parity_symbols:micro_page_parity_symbols;
+            auto holes=second_half;
+            for(std::size_t i=0;i<parity;++i)holes.push_back(page_initialization_bytes+2*i);
+            const auto msg=open_page(group,"0",page,holes);
+            check(msg&&msg->bytes==text&&msg->utc==stamp&&!msg->save_allowed(),
+                  "short page lost exact UTC or text at timestamp boundary");
+            holes.push_back(page_initialization_bytes+2*parity);
+            check(!open_page(group,"0",page,holes),"short page UTC fallback used the wrong parity budget");
+        }
+    }
 }
 void fast_profile() {
     const Keys keys;
@@ -224,6 +364,24 @@ void signatures() {
     check(verification.signing&&!verification.signing->can_sign(),"verification key import gained signing permission");
     const Keys sender{Crypto::amateur(),signing};
     const auto data=source(max_message_bytes);
+    const Bytes text(1601,'a');
+    const auto compressed=seal_message(sender,"group",text,false,utc);
+    check(compressed.size()==4&&
+          compressed.size()<(text.size()+200+source_cell_bytes-1)/source_cell_bytes,
+          "shared dictionary record estimate did not match signed text");
+    Assembler text_receiver(verification,"group");
+    const auto text_result=recover(text_receiver,compressed,true);
+    check(text_result&&text_result->bytes==text&&!text_result->file&&text_result->authenticated&&
+          text_result->save_allowed(),"signed dictionary text failed original-byte verification");
+    check(seal_message(sender,"group",text,true,utc).size()==7,"file contents were treated as text");
+    Bytes calls;
+    for(unsigned i=0;i<480;++i)calls.insert(calls.end(),{'a','b','3','p','i'});
+    const auto packed_calls=seal_message(sender,"group",calls,false,utc);
+    check(packed_calls.size()==3&&text_layout(calls).dictionary_bits==4800,
+          "bulk text did not use shared multi-byte dictionary entries");
+    const auto unpacked_calls=recover(text_receiver,packed_calls,true);
+    check(unpacked_calls&&unpacked_calls->bytes==calls&&unpacked_calls->authenticated&&unpacked_calls->save_allowed(),
+          "signed multi-record tokens changed original text or verification");
     const auto records=seal_message(sender,"group",data,true,utc);
     Assembler receiver(verification,"group");
     auto result=recover(receiver,records,true);

@@ -15,7 +15,7 @@ void check_smoke_controls(Application& app) {
             "Matrix composer controls unavailable");
     app.edit(F::matrix_message_text,"t");
     app.select(F::matrix_qr_brightness,"normal");
-    require(app.field(F::matrix_message_text).text=="t"&&app.field(F::matrix_message_bits).text=="0101111111",
+    require(app.field(F::matrix_message_text).text=="t"&&app.field(F::matrix_message_bits).text=="1100001111",
             "Matrix editor did not preserve the draft across display changes");
     app.edit(F::matrix_message_bits,"001");
     require(app.field(F::matrix_message_bits).text=="001","Raw bit editor lost leading zeroes");

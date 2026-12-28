@@ -32,7 +32,17 @@ constexpr auto dividers=rate_dividers;
 constexpr double source_power=.245; // 0.7-peak sinusoid, before any outages.
 constexpr std::size_t record_bits=fixed_record_bytes*8;
 constexpr std::string_view source_text="Satellite Tunnel: bounded complete-message sensitivity comparison.";
-constexpr std::string_view page_text="CQ TEST AB3PI";
+// Set once from the local test option, before construction of any receiver.
+std::string_view page_text="CQ TEST AB3PI";
+constexpr std::string_view short_text="ab3pj 1 go";
+constexpr std::string_view tiny_text="ab3pj 1";
+constexpr std::string_view micro_text="ab3pj";
+constexpr std::string_view nano_text="ab3pi";
+const char* page_profile() {
+    if(page_text==nano_text)return "page_v2_10bit";
+    if(page_text==micro_text)return "page_v2_26bit";
+    return page_text==tiny_text?"page_v2_34bit":page_text==short_text?"page_v2_50bit":"page_v2_16B";
+}
 constexpr std::uint64_t seed_base=0x6578706572696d65ULL;
 
 void check(bool value,const char* why) {if(!value)throw std::runtime_error(why);}
@@ -61,7 +71,7 @@ Record fixture(const Keys& keys,const std::optional<std::filesystem::path>& path
               input.peek()==std::char_traits<char>::eof(),"fixture must contain exactly 600 opaque record bytes");
     } else {
         if(page) {
-            check(source(true).size()<=page_source_bytes,"page source exceeds fixed compact page");
+            check(text_layout(source(true)).bytes<=page_source_bytes,"page source exceeds fixed compact page");
             record=seal_page(keys,"0",source(true),1766700000);
         } else {
             const auto records=seal_message(keys,"0",source(),false,1766700000,divider);
@@ -263,6 +273,9 @@ Outcome binary_fsk(const Keys& keys,const Record& record,unsigned divider,double
         if(!present)erased.push_back(byte);
     }
     if(page) {
+        // This reference FSK control repeats the base sweep. It never
+        // observed the extra 50x parity, even when the fixture contains it.
+        for(std::size_t i=page_record_bytes;i<page_coded_bytes;++i)erased.push_back(i);
         if(auto message=open_page(keys,"0",decision,erased)) {check_message(*message,true);result.complete=true;}
     } else {
         Assembler assembler(keys,"0",divider);
@@ -313,7 +326,7 @@ void smoke(const Keys& keys,const Record& record,Clock::time_point deadline,bool
         check((pair.fsk.samples/(samples_per_bit*divider))%bits!=0,
               "clean control omitted partial final record repeat");
         std::cout<<"clean_control=tunnel_and_known_timing_fsk_complete profile="
-            <<(page?"page_160B":divider==1?"bulk_fast_1x":"bulk_default")<<" divider="<<divider
+            <<(page?page_profile():divider==1?"bulk_fast_1x":"bulk_default")<<" divider="<<divider
             <<" partial_final_record=true\n";
     }
 }
@@ -337,9 +350,13 @@ Options options(int argc,char** argv) {
         else if(option=="--stream-outage")result.stream=true;
         else if(option=="--normal-search")result.normal_search=true;
         else if(option=="--page")result.page=true;
+        else if(option=="--nano-page"){result.page=true;page_text=nano_text;}
+        else if(option=="--micro-page"){result.page=true;page_text=micro_text;}
+        else if(option=="--tiny-page"){result.page=true;page_text=tiny_text;}
+        else if(option=="--short-page"){result.page=true;page_text=short_text;}
         else if(option=="--help") {
-            std::cout<<"Usage: test_tunnel_sensitivity [--page] [--all | --stream-outage] [--divider 1|2|3|5|10|25|50|100] [--normal-search] [--sweeps 1..3] [--exchanges N] [--lost-leading N] [--lost-trailing N] [--ebn0 DB] [--trials 1..3] [--first-trial 0..99] [--fixture PATH]\n"
-                "--page compares the compact 160-byte unsigned CQ page; default compares bulk 600-byte records.\n"
+            std::cout<<"Usage: test_tunnel_sensitivity [--page | --short-page | --tiny-page | --micro-page | --nano-page] [--all | --stream-outage] [--divider 1|2|3|5|10|25|50|100] [--normal-search] [--sweeps 1..3] [--exchanges N] [--lost-leading N] [--lost-trailing N] [--ebn0 DB] [--trials 1..3] [--first-trial 0..99] [--fixture PATH]\n"
+                "--page compares an unsigned CQ page. --short-page, --tiny-page, --micro-page and --nano-page use 50, 34, 26 and 10 shared dictionary bits. The default compares 600-byte bulk records.\n"
                 "--stream-outage defaults to dividers 5x and 100x; --divider selects one supported profile. --all compares all dividers unless selected.\n"
                 "--normal-search enables declared frequency search; --exchanges selects an exact page prefix.\n"
                 "--lost-leading and --lost-trailing erase whole replies at the pass edges while charging their airtime.\n"
@@ -402,11 +419,15 @@ Options options(int argc,char** argv) {
 
 int main(int argc,char** argv)try {
     const auto opt=options(argc,argv);
+    if(page_text==nano_text)check(text_layout(source(true)).dictionary_bits==nano_page_bits,"refresh 10-bit dictionary fixture");
+    if(page_text==micro_text)check(text_layout(source(true)).dictionary_bits==micro_page_bits,"refresh 26-bit dictionary fixture");
+    if(page_text==tiny_text)check(text_layout(source(true)).dictionary_bits==tiny_page_bits,"refresh 34-bit dictionary fixture");
+    if(page_text==short_text)check(text_layout(source(true)).dictionary_bits==short_page_bits,"refresh 50-bit dictionary fixture");
     const auto start=Clock::now(),deadline=start+std::chrono::seconds(opt.normal_search?300:110);
     Keys keys;const auto record=fixture(keys,opt.path,opt.page,opt.divider.value_or(5));
-    const auto geometry=opt.page?"page_160B":"bulk_600B";
+    const auto geometry=opt.page?page_profile():"bulk_600B";
     std::cout<<std::setprecision(9)<<"profile="<<geometry<<" record_sha256="<<identity(record)
-        <<" record_bytes="<<(opt.page?page_record_bytes:record.size())
+        <<" sweep_bytes="<<(opt.page?page_record_bytes:record.size())
         <<" native_storage_bytes="<<record.size()<<'\n';
     smoke(keys,record,deadline,opt.page,opt.divider);
     if(opt.stream) {

@@ -29,13 +29,51 @@ inline constexpr std::size_t minimum_record_observation_bytes=16+record_plain_by
 inline constexpr std::size_t max_message_bytes=65536;
 inline constexpr std::size_t source_cell_bytes=record_plain_bytes-88-32;
 inline constexpr std::size_t max_message_records=(max_message_bytes+200+source_cell_bytes-1)/source_cell_bytes;
-// Compact single-record page: the same four-copy public nonce, a 56-byte
-// authenticated plaintext and 20 GF(2^16) parity symbols (40 wire bytes).
+// Page v2. Each sweep interleaves nonce-only GF(256) projections with
+// whole ciphertext symbols. The unsent extension counts as erasures.
 inline constexpr std::size_t page_source_bytes=16;
-inline constexpr std::size_t page_parity_symbols=20;
-inline constexpr std::size_t page_minimum_observation_bytes=72;
-static_assert(page_record_bytes==64+(8+page_source_bytes+32)+2*page_parity_symbols);
-static_assert(page_minimum_observation_bytes==16+(8+page_source_bytes+32));
+inline constexpr std::size_t nano_page_bits=10;
+inline constexpr std::size_t nano_page_header_bytes=6;
+static_assert(37+1+nano_page_bits==8*nano_page_header_bytes);
+inline constexpr std::size_t micro_page_bits=26;
+inline constexpr std::size_t micro_page_header_bytes=8;
+static_assert(37+1+micro_page_bits==8*micro_page_header_bytes);
+inline constexpr std::size_t tiny_page_source_bytes=5;
+inline constexpr std::size_t tiny_page_bits=34;
+inline constexpr std::size_t tiny_page_header_bytes=10;
+inline constexpr std::size_t short_page_source_bytes=7; // arbitrary bytes, before any packing
+inline constexpr std::size_t short_page_bits=50;
+inline constexpr std::size_t short_page_header_bytes=12; // UTC and content combined
+inline constexpr std::size_t page_header_bytes=8+page_source_bytes;
+static_assert(tiny_page_bits+6==8*tiny_page_source_bytes&&tiny_page_header_bytes==5+tiny_page_source_bytes);
+static_assert(short_page_bits+6==8*short_page_source_bytes&&short_page_header_bytes==5+short_page_source_bytes);
+// Use the same local, bounded classifier for the draft and the encoder.
+struct TextLayout {
+    std::size_t bytes=0,dictionary_bits=0;
+    bool nano() const {
+        return dictionary_bits&&dictionary_bits<=nano_page_bits;
+    }
+    bool micro() const {
+        return dictionary_bits&&dictionary_bits<=micro_page_bits;
+    }
+    bool tiny() const {
+        return dictionary_bits?dictionary_bits<=tiny_page_bits:bytes<=tiny_page_source_bytes;
+    }
+    bool compact() const {
+        return dictionary_bits?dictionary_bits<=short_page_bits:bytes<=short_page_source_bytes;
+    }
+};
+TextLayout text_layout(std::span<const std::uint8_t> source);
+inline constexpr std::size_t page_initialization_bytes=40;
+inline constexpr std::size_t page_body_symbols=(page_record_bytes-page_initialization_bytes)/2;
+inline constexpr std::size_t page_parity_symbols=page_body_symbols-(page_header_bytes+32)/2;
+inline constexpr std::size_t short_page_parity_symbols=page_body_symbols-(short_page_header_bytes+32)/2;
+inline constexpr std::size_t tiny_page_parity_symbols=page_body_symbols-(tiny_page_header_bytes+32)/2;
+inline constexpr std::size_t micro_page_parity_symbols=page_body_symbols-(micro_page_header_bytes+32)/2;
+inline constexpr std::size_t nano_page_parity_symbols=page_body_symbols-(nano_page_header_bytes+32)/2;
+inline constexpr std::size_t page_minimum_observation_bytes=16+nano_page_header_bytes+32;
+static_assert(micro_page_parity_symbols==40&&nano_page_parity_symbols==41);
+static_assert(page_body_symbols==60&&page_parity_symbols==32&&short_page_parity_symbols==38&&tiny_page_parity_symbols==39);
 // Fast 1x file profile trades burst repair for useful native throughput.
 inline constexpr std::size_t fast_record_parity_symbols=16;
 inline constexpr std::size_t fast_source_cell_bytes=384;
@@ -79,7 +117,8 @@ std::vector<Record> seal_message(const Keys&,std::string_view channel,
     std::span<const std::uint8_t> source,bool file,std::int64_t utc,unsigned divider=5);
 
 // A compact unsigned single-record page. The fixed 600-byte return type keeps
-// the radio/stream interface uniform; bytes after page_record_bytes are zero.
+// the interface uniform. Bytes after page_coded_bytes are zero. Include
+// unsent positions (e.g. the whole extension at 100x) in the erasure list.
 Record seal_page(const Keys&,std::string_view channel,std::span<const std::uint8_t> source,
     std::int64_t utc);
 std::optional<Message> open_page(const Keys&,std::string_view channel,const Record&,

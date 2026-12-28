@@ -1,4 +1,5 @@
 #include "datapump/tunnel/symbols.hpp"
+#include "page_modulation.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -72,13 +73,15 @@ std::size_t stripe_bytes(unsigned divider,bool page) {
 }
 std::size_t data_characters(unsigned divider,bool page) {
     const auto width=stripe_bytes(divider,page);
+    if(coded_page(divider,page))return maximum_payload_bytes-payload_header_characters(divider,true);
     return divider>=5?8*width:(8*width+4)/5;
 }
 unsigned data_repetitions(unsigned divider,bool page) {
     (void)stripe_bytes(divider,page);
+    if(coded_page(divider,page))return 1;
     // At 100x trade five repeated rows for a second half of the identity
     // code. Fifteen rows still put 120 native symbols behind each data bit.
-    if(divider==100)return page?10:15;
+    if(divider==100)return 15;
     if(divider==25)return 3;
     if(divider==50)return 6;
     return divider>=5?divider/5:divider;
@@ -105,13 +108,30 @@ std::span<const std::uint8_t> payload_sync(unsigned divider,bool page) {
         std::reverse(result.begin()+3,result.end());
         return result;
     }();
-    return std::span(page_sync).first(sync_length(divider,true));
+    // Distinguish the two Auto rates even when only the pilot survives.
+    static constexpr auto repair_sync=[] {
+        auto result=page_sync;
+        for(unsigned i=0;i<45;++i)result[3+i]=page_sync[3+(17*i+8)%45];
+        return result;
+    }();
+    static constexpr auto slow_sync=[] {
+        std::array<std::uint8_t,sync_length(100,true)> result{};
+        std::copy(page_sync.begin(),page_sync.end(),result.begin());
+        for(unsigned i=page_sync.size();i<result.size();++i)result[i]=alphabet[(13*i+7)%32];
+        return result;
+    }();
+    if(divider==100)return slow_sync;
+    return std::span(divider==50?repair_sync:page_sync).first(sync_length(divider,true));
 }
-std::array<std::uint8_t,identity_length(100)> ordinal_symbols(unsigned ordinal,unsigned record_slot) {
+std::array<std::uint8_t,identity_length(100)> ordinal_symbols(unsigned ordinal,unsigned record_slot,unsigned page_divider) {
     if(ordinal>maximum_ordinal||record_slot>3)throw std::invalid_argument("Tunnel stripe identity outside public bounds");
     // A fixed public code, unrelated to encryption. The complete bounded
     // family is scored by the receiver instead of interpreting received fields.
-    std::uint32_t state=(ordinal+1+600*record_slot)*0x9e3779b9u^0x6d2b79f5u;
+    // Distinct identities as well as pilots for the two simultaneous
+    // Auto page banks. A shifted bulk pilot can otherwise align with the
+    // real page identity and admit a false stripe in the bulk decoder.
+    const auto bank=page_divider==100?5u:page_divider==50?4u:record_slot;
+    std::uint32_t state=(ordinal+1+600*bank)*0x9e3779b9u^0x6d2b79f5u;
     std::array<std::uint8_t,identity_length(100)> result{};
     for(unsigned i=0;i<result.size();++i) {
         state^=state<<13;state^=state>>17;state^=state<<5;
@@ -122,15 +142,28 @@ std::array<std::uint8_t,identity_length(100)> ordinal_symbols(unsigned ordinal,u
 std::vector<std::uint8_t> encode_payload(unsigned divider,unsigned ordinal,
         std::span<const std::uint8_t> data,unsigned record_slot,bool half_shift,bool page) {
     const auto width=stripe_bytes(divider,page);
-    const unsigned extent=page?page_record_bytes:fixed_record_bytes;
+    const unsigned extent=identity_extent(divider,page);
     if(data.size()!=width||ordinal>=extent/width||(half_shift&&divider!=5)||(page&&record_slot!=0))
         throw std::invalid_argument("Tunnel stripe does not match fixed record geometry");
     std::vector<std::uint8_t> result;
     result.reserve(payload_bytes(divider,page));
     const auto training=payload_sync(divider,page);
     result.insert(result.end(),training.begin(),training.end());
-    const auto identity=ordinal_symbols(ordinal+(half_shift?extent/width:0),record_slot);
+    const auto identity=ordinal_symbols(ordinal+(half_shift?extent/width:0),record_slot,page?divider:0);
     result.insert(result.end(),identity.begin(),identity.begin()+identity_length(divider,page));
+    if(coded_page(divider,page)) {
+        // The two long-hold characters differ by pi in terminal phase.
+        // Send the difference between consecutive desired phase signs.
+        const auto binary=binary_alphabet();
+        unsigned previous=0;
+        const auto count=data_characters(divider,page);
+        for(unsigned i=0;i<count;++i) {
+            const auto next=page_modulation::sign(data,i);
+            result.push_back(binary[previous^next]);
+            previous=next;
+        }
+        return result;
+    }
     std::vector<std::uint8_t> packed;
     if(divider>=5) {
         const auto binary=binary_alphabet();

@@ -266,10 +266,73 @@ void accumulated_erasure_projections() {
                   delivered.available_exchanges==n-rise-set,"blocked page edges lost projected coverage");
         }
     }
+    // Erasure geometry only. For every supported prefix, find the first
+    // burst length that fails at ANY position, including both endpoints.
+    // Feasibility is monotonic under additional erasures.
+    for(unsigned d:{50u,100u})for(unsigned n=d==50?40:60;n<=80;++n) {
+        std::vector<std::uint8_t> visible(n);
+        const auto guaranteed=[&](unsigned outage,bool RecordErasureProjection::*fits) {
+            for(unsigned start=0;start+outage<=n;++start) {
+                std::ranges::fill(visible,1);
+                std::fill_n(visible.begin()+start,outage,0);
+                const auto result=project_record_erasures(d,visible,true);
+                if(!(result.*fits))return false;
+            }
+            return true;
+        };
+        const auto limit=[&](bool RecordErasureProjection::*fits) {
+            unsigned lo=0,hi=n;
+            while(lo+1<hi) {
+                const auto burst=(lo+hi)/2;
+                if(guaranteed(burst,fits))lo=burst;
+                else hi=burst;
+            }
+            return lo;
+        };
+        const auto lo=limit(&RecordErasureProjection::feasible);
+        const auto small=limit(&RecordErasureProjection::compact_page_feasible);
+        const auto tiny=limit(&RecordErasureProjection::tiny_page_feasible);
+        const auto micro=limit(&RecordErasureProjection::micro_page_feasible);
+        const auto nano=limit(&RecordErasureProjection::nano_page_feasible);
+        check(nano>=micro&&micro>=tiny&&tiny>=small&&small>=lo,"compact page lost single-burst protection");
+        if(n==40||n==60||n==68||n==76||n==80)
+            std::cout<<d<<"x, "<<n<<" exchanges: guaranteed single burst "<<lo<<" / 50-bit "<<small
+                     <<" / 34-bit "<<tiny<<" / 26-bit "<<micro<<" / 10-bit "<<nano<<'\n';
+        check(lo>=n-(d==50?21:39),"partial sweep lost single-burst protection");
+        if(d==50) {
+            if(n==80)check(small>=64,"50x second sweep lost burst protection");
+            // Every phase of a periodic fade during the visible 80% of a
+            // pass. Twelve rows leave room for two unknown errors per lane.
+            for(unsigned lost:{1u,2u})for(unsigned period=4*lost;period<=12;++period)
+                for(unsigned phase=0;phase<period;++phase) {
+                    for(unsigned i=0;i<n;++i)
+                        visible[i]=i>=n/10&&i<n-n/10&&(i+phase)%period>=lost;
+                    const auto result=project_record_erasures(d,visible,true);
+                    check(result.feasible&&result.observed_initialization_symbols>=12,
+                          "paired page lost its periodic fade reserve");
+                }
+        }
+        if(d==100&&n==60) {
+            check(lo>=22&&small>=27,"regressed at the shortest 100x prefix");
+            for(unsigned phase=0;phase<6;++phase) {
+                for(unsigned i=0;i<n;++i)
+                    visible[i]=i>=n/10&&i<n-n/10&&(i+phase)%6!=0;
+                const auto result=project_record_erasures(d,visible,true);
+                check(result.feasible&&result.observed_initialization_symbols==10,
+                      "a one-in-six fade left no repair margin for the initialization");
+            }
+        }
+        if(d==100)for(unsigned phase=0;phase<9;++phase) {
+            for(unsigned i=0;i<n;++i)
+                visible[i]=i>=n/10&&i<n-n/10&&(i+phase)%9>=2;
+            check(project_record_erasures(d,visible,true).feasible,
+                  "periodic loss aligned with indispensable data at both blocked horizons");
+        }
+    }
     std::vector<std::uint8_t> rise_loss(48,1);
     std::fill_n(rise_loss.begin(),8,0);
     check(project_record_erasures(50,rise_loss,true).observed_record_bytes==page_record_bytes,
-          "partial second sweep failed to restore rising-edge data");
+          "partial second sweep did not add distinct repair symbols");
     check(pass_edge_blocked(400,39,10)&&!pass_edge_blocked(400,40,10)&&
           !pass_edge_blocked(400,359,10)&&pass_edge_blocked(400,360,10),
           "obstruction did not follow the two pass edges");
@@ -330,22 +393,38 @@ void accumulated_erasure_projections() {
           intact_page.observed_record_bytes==page_record_bytes&&intact_page.erased_inner_symbols==0,
           "compact page projection did not use its actual 160-byte profile");
     std::vector<std::uint8_t> page_exchanges(stripes_per_record(100,true),1);
-    std::array<std::size_t,48> page_symbol_position{};
+    std::array<std::size_t,page_body_symbols> page_symbol_position{};
+    auto scarce_init=page_exchanges;
     for(std::size_t i=0;i<page_exchanges.size();++i) {
         const auto shape=transmission_stripe(100,i,true);
         const auto first=record_byte_offset(100,shape.ordinal,0,true);
-        if(first>=64)page_symbol_position[(first-64)/2]=i;
+        if(first>=page_initialization_bytes)page_symbol_position[(first-page_initialization_bytes)/2]=i;
+        else if(first>=14)scarce_init[i]=0; // Seven surviving initialization rows, all inner symbols.
     }
+    const auto missing_init=project_record_erasures(100,scarce_init,true);
+    check(missing_init.observed_initialization_symbols==7&&missing_init.erased_inner_symbols==0&&
+          !missing_init.feasible&&!missing_init.compact_page_feasible&&!missing_init.tiny_page_feasible&&
+          !missing_init.micro_page_feasible&&!missing_init.nano_page_feasible,
+          "short page spent body parity on missing initialization");
     for(unsigned symbol=0;symbol<=page_parity_symbols;++symbol)
         page_exchanges[page_symbol_position[symbol]]=0;
     const auto page_over=project_record_erasures(100,page_exchanges,true);
-    check(!page_over.feasible&&page_over.erased_inner_symbols==page_parity_symbols+1&&
+    check(!page_over.feasible&&page_over.compact_page_feasible&&page_over.erased_inner_symbols==page_parity_symbols+1&&
           page_over.record_bytes==page_record_bytes,
-          "compact page projection exceeded its 20-symbol RS erasure bound");
+          "compact page projection exceeded its 32-symbol RS erasure bound");
     page_exchanges[page_symbol_position[page_parity_symbols]]=1;
     const auto page_boundary=project_record_erasures(100,page_exchanges,true);
     check(page_boundary.feasible&&page_boundary.erased_inner_symbols==page_parity_symbols,
           "compact page projection rejected its exact RS erasure boundary");
+    for(unsigned i=page_parity_symbols;i<=nano_page_parity_symbols;++i) {
+        page_exchanges[page_symbol_position[i]]=0;
+        const auto projected=project_record_erasures(100,page_exchanges,true);
+        check(!projected.feasible&&projected.compact_page_feasible==(i<short_page_parity_symbols)&&
+              projected.tiny_page_feasible==(i<tiny_page_parity_symbols)&&
+              projected.micro_page_feasible==(i<micro_page_parity_symbols)&&
+              projected.nano_page_feasible==(i<nano_page_parity_symbols),
+              "10/26/34/50-bit interruption projection disagrees with actual parity");
+    }
 }
 void interrupted_repeat_pass_case() {
     SuiteOptions options;options.relay_id="iss-vhf";options.spreads={Spread::none};
@@ -386,8 +465,10 @@ void compact_page_native_trial() {
     check(std::ranges::all_of(report.cases,[](const auto& row) {
         return row.outcome==TrialOutcome::received&&row.trial_id&&row.detail.find("no complete-page receiver trial")!=std::string::npos;
     }),"compact-page projection was presented as complete message reception");
-    check(format_case(report.cases.back()).find("160 bytes")!=std::string::npos,
-          "compact-page formatting omitted its actual size");
+    const auto formatted=format_case(report.cases.back());
+    check(formatted.find("160 bytes")!=std::string::npos&&formatted.find("26-bit page feasible")!=std::string::npos&&
+          formatted.find("10-bit page feasible")!=std::string::npos,
+          "compact-page formatting omitted its actual size or shortest page projection");
 }
 void round_realizations_and_cancellation() {
     SuiteOptions options;

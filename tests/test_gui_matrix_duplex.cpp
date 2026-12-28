@@ -634,7 +634,7 @@ int main(int argc,char** argv) {
         fixture_changed.notify_all();
         wait_for(controller, [&] {
             const auto& detail = controller.field(F::matrix_signal_detail).text;
-            return detail.find("Bits: 0101111111") != std::string::npos &&
+            return detail.find("Bits: 1100001111") != std::string::npos &&
                    detail.find("UTC addresses") != std::string::npos;
         }, "peer word was not decoded during local TX", 40s);
         require(controller.processing().scored_through > 0, "receiver made no scoring progress");

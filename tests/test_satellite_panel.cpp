@@ -1959,8 +1959,9 @@ void geo_contact(bool minimum_power) {
         wall+=.25;session.poll(true);std::this_thread::sleep_for(10ms);
     }
     wall+=.2;session.poll(true);
+    // "Hi" uses a 16-bit literal and a 6-bit token, spanning three 10-bit DATA words.
     check(!session.active()&&!devices&&session.field(F::matrix_console_status).text.find(
-          "Sim 2/2 words · closed")!=std::string::npos,"QO-100 DATA or closure failed "+status);
+          "Sim 3/3 words · closed")!=std::string::npos,"QO-100 DATA or closure failed "+status);
     session.satellite_page(false);
     check(error=="Auto"&&slew=="preset","QO-100 calibration leaked into the Console");
     check(session.field(F::matrix_radio_fsk).text=="13"&&
@@ -2102,7 +2103,7 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     check(session.field(F::satellite_operation).selected==(automatic?"track":"listen"),"lost prior satellite mode after simulation");
     check(report().find("Recorded pass")!=std::string::npos&&report().find("failed")==std::string::npos&&
           report().find("cancelled")==std::string::npos,"native path failed "+report());
-    check(session.field(F::matrix_console_status).text.find("Sim 2/2 words · closed")!=std::string::npos,
+    check(session.field(F::matrix_console_status).text.find("Sim 3/3 words · closed")!=std::string::npos,
           "common pass did not yield scored DATA and closure "+report());
     session.close();
 }

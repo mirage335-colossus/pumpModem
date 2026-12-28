@@ -22,5 +22,6 @@ struct SidebandHistory {
 std::optional<Stripe> detect_history(std::span<const float>,unsigned,const Search&,
                                      SidebandHistory&,std::stop_token={});
 std::vector<SidebandHit> acquire_sideband(std::span<const float>,unsigned divider,const Search&,
-                          const std::array<std::vector<IQ>,2>& pilots,SidebandHistory&,std::stop_token);
+                          const std::array<std::vector<IQ>,2>& pilots,SidebandHistory&,std::stop_token,
+                          bool include_incomplete=false);
 }

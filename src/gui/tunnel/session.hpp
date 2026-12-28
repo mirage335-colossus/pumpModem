@@ -38,6 +38,9 @@ struct Settings {
     unsigned simulation_seconds=0;
     unsigned blocked_percent=0; // expected loss at each end of the pass
 };
+// The planning byte count denotes the corresponding page class only for
+// eligible unsigned text. Never replace the original message used to seal it.
+std::size_t planning_bytes(const Settings&,std::span<const std::uint8_t>,bool file);
 // The profile and sweep count depend only on the approved local source,
 // operator choices and the available pass. No feedback from the decoder.
 struct Train {
@@ -147,6 +150,7 @@ struct Schedule {
     Train train;
     Window window;
     bool single_pass=false;
+    bool extra_repair=false, limited_repair=false;
     // Geometry retained for preview reporting and deterministic simulation.
     double predicted_overlap_seconds=0;
     // Time excluded by the low-elevation mask before additional packet losses.

@@ -158,12 +158,29 @@ std::vector<satellite::Pass> pass_geometry(const Settings& s,const tunnel::Missi
     return satellite::predict_passes(*orbit,s.site,ready,horizon,adjustment,minimum);
 }
 
+std::size_t planning_bytes(const Settings& s,std::span<const std::uint8_t> text,bool file) {
+    const bool page=s.sweep_policy==SweepPolicy::page||
+        (s.sweep_policy==SweepPolicy::automatic&&(!s.divider||s.divider>=5));
+    if(file)return text.size();
+    const auto layout=tunnel::text_layout(text);
+    // Round a partial byte up to its actual protection class. Keep the
+    // literal bulk size intact when no unsigned page will be sent.
+    if(!s.keys.signing&&page&&layout.bytes) {
+        if(layout.nano())return layout.bytes;
+        if(layout.micro())return std::max<std::size_t>(3,layout.bytes);
+        if(layout.tiny())return tunnel::tiny_page_source_bytes;
+        if(layout.compact())return std::max(tunnel::tiny_page_source_bytes+1,layout.bytes);
+        return std::max(tunnel::short_page_source_bytes+1,layout.bytes);
+    }
+    return layout.bytes;
+}
+
 Train train_for(const Settings& s,unsigned divider,std::size_t bytes,bool file) {
     using namespace tunnel;
     const bool compact=!file&&!s.keys.signing&&bytes<=page_source_bytes;
     const bool page=s.sweep_policy==SweepPolicy::page||
         (s.sweep_policy==SweepPolicy::automatic&&divider>=5&&compact);
-    if(page&&!compact)throw Error("Page requires unsigned text up to 16 bytes. Choose Auto or a bulk sweep policy.");
+    if(page&&!compact)throw Error("Page requires unsigned text up to 16 bytes or a compact 50-bit message. Choose Auto or a bulk sweep policy.");
     const auto cell=source_cell_size(divider);
     const auto records=page?1:(std::max<std::size_t>(1,bytes)+(s.keys.signing?200:0)+cell-1)/cell;
     unsigned sweeps=0;
@@ -209,6 +226,40 @@ Window complete_window(std::span<const satellite::Pass> passes,double now,unsign
         }
     }
     return {};
+}
+
+// Spend an interruption reserve only to choose between eligible page
+// profiles. Neither a simulation mask nor this stress case mutes live RX.
+static bool page_recovery_margin(const Schedule& candidate,const satellite::Pass& pass,
+                                 unsigned blocked_percent,std::size_t planned_bytes) {
+    using namespace tunnel;
+    const auto count=candidate.window.page_exchanges;
+    if(!count||count>maximum_projected_exchanges)return false;
+    std::vector<std::uint8_t> available(count,1);
+    const double span=pass.end_utc-pass.start_utc;
+    for(std::size_t i=0;i<count;++i) {
+        const double middle=candidate.exchange_start(i)+candidate.train.exchange*.5;
+        available[i]=!pass_edge_blocked(span,middle-pass.start_utc,blocked_percent);
+    }
+    // Test every placement of a contiguous 17% blackout on top of the
+    // horizon loss. Keep two surplus initialization rows and six spare
+    // inner symbols (three unknown errors).
+    const auto parity=planned_bytes&&planned_bytes<=2?nano_page_parity_symbols:
+        planned_bytes&&planned_bytes<tiny_page_source_bytes?micro_page_parity_symbols:
+        planned_bytes<=tiny_page_source_bytes?tiny_page_parity_symbols:
+        planned_bytes<=short_page_source_bytes?short_page_parity_symbols:page_parity_symbols;
+    const auto needed=page_body_symbols-parity;
+    const auto gap=(17*count+99)/100;
+    auto interrupted=available;
+    for(std::size_t start=0;start+gap<=count;++start) {
+        interrupted=available;
+        std::fill_n(interrupted.begin()+start,gap,0);
+        const auto evidence=project_record_erasures(candidate.divider,interrupted,true);
+        const auto received_body=evidence.observed_record_bytes/2-evidence.observed_initialization_symbols;
+        if(evidence.missing_initialization_coordinates||evidence.observed_initialization_symbols<10||
+           received_body<needed+6)return false;
+    }
+    return true;
 }
 
 std::size_t Schedule::exchanges() const {
@@ -277,6 +328,7 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
     // Time first, sensitivity second. A later long pass must never
     // displace an earlier opportunity to deliver a complete page.
     for(const auto& pass:passes) {
+        std::optional<Schedule> page_fallback;
         for(std::size_t i=0;i<count;++i) {
             auto& c=candidates[i];
             c.predicted_geometry=predicted;
@@ -292,17 +344,23 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
             }
             c.window=complete_window(std::span(&usable,1),ready,noise||resume?0:s.pass_percent,c.train);
             if(!c.window.repetitions)continue;
-            // If both profiles meet reserve, budget the minimum 100×
-            // train in the clear part of the pass. Still send the extra
-            // repair frames at the edges, even if the mask is pessimistic.
-            if(s.blocked_percent&&c.train.page&&c.divider==100&&i+1<count) {
-                const auto edge=(pass.end_utc-pass.start_utc)*s.blocked_percent*.01;
-                const auto clear=std::min(pass.end_utc-edge,c.window.close)-
-                                 std::max(pass.start_utc+edge,c.window.open);
-                if(clear+1e-6<c.train.minimum_stripes*c.train.exchange)continue;
+            // A live window starts at a 5-degree horizon. Reserve the outer
+            // tenth at each end for possible local obstructions. Simulations
+            // use their own horizon and explicit additional occlusion.
+            if(!fixed&&c.train.page) {
+                c.extra_repair=page_fallback.has_value();
+                c.limited_repair=!page_recovery_margin(c,pass,s.live?10:s.blocked_percent,bytes);
+                if(c.limited_repair) {
+                    page_fallback=c;
+                    continue;
+                }
             }
             return c;
         }
+        // If this is the only fitting rate, keep it schedulable. When both
+        // rates fit but miss the worst-case screen, choose 50x for its
+        // additional repair symbols. Both must meet the live link budget.
+        if(page_fallback)return *page_fallback;
     }
     // No complete fit. An explicitly selected bulk policy may still
     // split work across approvals. Keep the shortest eligible train.
@@ -468,7 +526,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         radio.emplace(hw);
     }
     const auto start=now();
-    auto relay=choose(mission,s,start,job.data.size(),job.file,noise);
+    const auto bytes=planning_bytes(s,job.data,job.file);
+    auto relay=choose(mission,s,start,bytes,job.file,noise);
     if(!relay)throw Error("No compatible Tunnel relay.");
     const bool continuing=s.live&&sending&&!noise&&memory.tx.pending();
     auto divider=s.divider?s.divider:auto_dividers.front();
@@ -476,7 +535,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     Schedule selected;
     if(sending) {
         const auto forecast=s.live?mission.forecast(relay->id,start,5,forecast_seconds):Forecast{};
-        selected=schedule(s,*relay,forecast.passes,start+3,job.data.size(),job.file,
+        selected=schedule(s,*relay,forecast.passes,start+3,bytes,job.file,
                           continuing?&state.tx:nullptr,noise,&mission);
         divider=selected.divider;
         if(!selected.window.repetitions) {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datapump/types.hpp"
+#include "datapump/compression.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -41,9 +41,9 @@ constexpr std::size_t message_raw_bit_limit(std::size_t max_text_bytes = message
     return (14 * max_text_bytes / 10) * 10;
 }
 
-// Text is at most 13 bits per byte, rounded up to a ten-bit word boundary.
+// A literal needs the full dictionary escape. Raw capacity is independent.
 constexpr std::size_t message_word_limit(std::size_t max_text_bytes = message_text_limit) {
-    const auto text_words = (13 * max_text_bytes + 9) / 10;
+    const auto text_words = (compression::short_max_bits_per_byte * max_text_bytes + 9) / 10;
     const auto raw_words = message_raw_bit_limit(max_text_bytes) / 10;
     return text_words > raw_words ? text_words : raw_words;
 }
@@ -57,7 +57,7 @@ inline constexpr std::size_t private_file_limit = default_memory_limit / 64;
 inline constexpr std::size_t private_xz_limit = private_file_limit + 64 * 1024;
 // A message is either dictionary text or a file, never a concatenation.
 // The longest possible dictionary text exceeds the maximum packed file.
-inline constexpr std::size_t private_word_limit = (13 * private_text_limit + 9) / 10;
+inline constexpr std::size_t private_word_limit = (compression::short_max_bits_per_byte * private_text_limit + 9) / 10;
 inline constexpr std::size_t private_train_limit =
     private_word_limit + max_acquisition_repeats * (message_word_limit() + satellite_quiet_slots);
 

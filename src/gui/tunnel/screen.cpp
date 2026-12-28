@@ -48,7 +48,8 @@ Control readout(Field field,Page page,const char* label) {
 const Screen& definitions() {
     static const Screen data=[] {
         Screen out;
-        constexpr auto rate_help="Auto listens for both 100× and 50×. On the first usable pass it prefers 100× when the message fits, then 50×. Auto and 5× or slower use historical sideband search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
+        constexpr auto rate_help="Auto listens for both 100× and 50×. It prefers 100× on the first usable pass and can use 50× for extra repair through obstructions. Auto and 5× or slower use historical sideband search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
+        constexpr auto packet_help="AX.25 packet source only. Enter uppercase letters and digits with an optional SSID from -0 to -15. Include any callsign you want in the message separately.";
         auto add=[&](Control c,Rect cell) {
             c.row=static_cast<unsigned>(cell.y);
             c.unslotted_height=cell.h;
@@ -86,10 +87,9 @@ const Screen& definitions() {
         field(Kind::choice,Field::tunnel_margin,regular_page,{770,88,198,28},"Margin");
         field(Kind::choice,Field::tunnel_indoor,regular_page,{976,88,216,28},"Indoor loss");
 
-        field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,220,28},"Station callsign",
-              "Required AX.25 source for each send, including test packets. Use uppercase letters and digits with an optional SSID from -0 to -15.");
+        field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,220,28},"Packet callsign",packet_help);
         field(Kind::choice,Field::tunnel_pass_use,regular_page,{228,152,228,28},"Pass use",
-              "Auto uses a read-only page for unsigned text up to 16 bytes at 5× and slower. Extra 50× and 100× replies protect against blocked portions of a pass.");
+              "Auto uses read-only pages at 5× and slower. Up to 50 dictionary bits or 7 literal bytes get extra parity. Other unsigned pages fit up to 16 encoded bytes.");
         field(Kind::choice,Field::tunnel_source,regular_page,{464,152,238,28},"Source",
               "Simulation uses a virtual receiving station. Live uses the paired IC-7100. Verify the active service and authorization before sending.");
         field(Kind::choice,Field::tunnel_spread,regular_page,{710,152,216,28},"Sim. spread");
@@ -154,7 +154,7 @@ const Screen& definitions() {
                    "Repeat the selected tests until Stop tests. Only failed trials are logged.");
         live_field(Kind::toggle,Field::tunnel_monitor_echo,{594,24,198,28},"Decode live echoes",
                    "Developer testing keeps receive enabled through the final delayed simplex echo. Ordinary TX blanks its local echo window. Reception never triggers a transmission.");
-        live_field(Kind::text,Field::tunnel_callsign,{800,24,194,28},"Station callsign");
+        live_field(Kind::text,Field::tunnel_callsign,{800,24,194,28},"Packet callsign",packet_help);
         live_field(Kind::toggle,Field::tunnel_simulated_rx,{594,24,198,28},"Show simulated RX");
         live_action(Command::tunnel_listen,{1002,24,190,28},"Restart RX");
         live_action(Command::tunnel_suite_sonate2,{0,88,162,30},"Test SONATE-2",

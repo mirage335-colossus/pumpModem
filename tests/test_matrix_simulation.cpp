@@ -2602,7 +2602,9 @@ void console_beacon_simulations() {
         // Different UTC addresses change both the keyed DATA tones and the
         // APSK symbols. A raw arrival fit used to split this message in three.
         console_beacon_simulation(true,1'797'460'502,text,{},waveform);
-        console_beacon_simulation(true,1'800'000'000,"fox",{},waveform);
+        // Keep three DATA words for the three independent 400 ms
+        // Auxiliary observations. With the new dictionary fox takes two.
+        console_beacon_simulation(true,1'800'000'000,"foxy",{},waveform);
     }
     console_beacon_simulation(true,1'800'000'000,"fox","ic-7100");
     console_beacon_simulation(true,1'800'000'000,"a","cb-ssb");

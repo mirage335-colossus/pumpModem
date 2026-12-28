@@ -36,6 +36,9 @@ namespace datapump::gui::tunnel_ui {
 using F=ui::Field;
 using C=ui::Command;
 namespace {
+std::span<const std::uint8_t> draft_bytes(std::string_view text) {
+    return {reinterpret_cast<const std::uint8_t*>(text.data()),text.size()};
+}
 using Clock=execution::Clock;
 double utc_now() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -358,7 +361,7 @@ struct Controller::Impl {
             if(s.live&&operational_mission&&operational_mission->station()==s.site&&
                operational_mission->radius_miles()==s.radius_miles)
                 view=&*operational_mission;
-            const auto size=attachment.empty()?f(F::tunnel_message).text.size():attachment.size();
+            const auto size=attachment.empty()?planning_bytes(s,draft_bytes(f(F::tunnel_message).text),false):attachment.size();
             const auto* target=choose(*view,s,now,size,!attachment.empty(),operation==C::tunnel_transmit_noise);
             sky=map(*view,target?target->id:"",now,s.destination);
             expanded_sky=map(*view,target?target->id:"",now,s.destination,true);
@@ -398,9 +401,15 @@ struct Controller::Impl {
                 else if(tx.train.minimum_stripes)line<<"Page · "<<tx.exchanges()<<(plan.page_exchanges?" frames":" min frames");
                 else {
                     const auto sweeps=plan.repetitions?plan.repetitions:std::max(1u,tx.train.sweeps);
-                    line<<(tx.train.page?"Page ≤16 B":"Bulk")<<" · "<<sweeps<<(sweeps==1?" sweep":" sweeps");
+                    line<<(tx.train.page?"Page":"Bulk")<<" · "<<sweeps<<(sweeps==1?" sweep":" sweeps");
                 }
                 line<<" · "<<std::fixed<<std::setprecision(1)<<seconds<<" s";
+                if(tx.train.page&&size&&size<=tunnel::short_page_source_bytes)
+                    line<<" · compact · extra parity"<<(size<=2?" (10-bit)":size<tunnel::tiny_page_source_bytes?" (26-bit)":
+                        size==tunnel::tiny_page_source_bytes?" (34-bit)":" (50-bit)");
+                if(tunnel::coded_page(tx.divider,tx.train.page))line<<" · 12-bit code";
+                if(tx.extra_repair)line<<" · Auto chose extra repair for fades";
+                if(tx.limited_repair)line<<" · limited interruption reserve";
                 if(s.live) {
                     if(!plan.repetitions)line<<" · no schedulable window in 24 h";
                     else line<<" · "<<time_label(plan.open)<<(plan.close-plan.open+.001<seconds?" · partial":"");
@@ -517,7 +526,8 @@ struct Controller::Impl {
             if(live()&&!live_preview_valid)return false;
             if(keys.signing&&!keys.signing->can_sign())return false;
             if(f(F::tunnel_pass_use).selected=="page"&&
-               (keys.signing||!attachment.empty()||f(F::tunnel_message).text.size()>tunnel::page_source_bytes))return false;
+               (keys.signing||!attachment.empty()||
+                tunnel::text_layout(draft_bytes(f(F::tunnel_message).text)).bytes>tunnel::page_source_bytes))return false;
             if(!attachment.empty())return keys.signing.has_value();
             return !f(F::tunnel_message).text.empty();
         }

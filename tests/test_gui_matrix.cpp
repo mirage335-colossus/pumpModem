@@ -59,19 +59,19 @@ void provisional_message_history() {
         history.accept(receipt,signals,detail);
         ++receipt.ordinal;
     };
-    receive(Decision::data,0x17f); // 010 followed by seven padding ones.
-    check(signals.records.size()==1&&detail.text=="Incoming · 10 bits\nReceived bits: 0101111111",
+    receive(Decision::data,0x30f); // Canonical ten-bit word for t.
+    check(signals.records.size()==1&&detail.text=="Incoming · 10 bits\nReceived bits: 1100001111",
           "Matrix history did not preserve the first DATA word before a scored quiet slot");
     const auto incoming_id=signals.records.front().id;
     receive(Decision::quiet);
     check(signals.records.size()==1&&signals.records.front().id==incoming_id&&
           signals.records.front().cells.back().text=="Awaiting second quiet · possible text · t"&&
-          !history.has_text()&&detail.text=="Awaiting second quiet\nReceived bits: 0101111111",
+          !history.has_text()&&detail.text=="Awaiting second quiet\nReceived bits: 1100001111",
           "Matrix history did not preview a possible text interpretation after the first quiet slot");
     receive(Decision::complete);
     check(signals.records.size()==1&&signals.records.front().id==incoming_id&&
           signals.records.front().cells.back().text=="Possible text · t"&&
-          history.has_text()&&detail.text.starts_with("Possible text\nBits: 0101111111\n"),
+          history.has_text()&&detail.text.starts_with("Possible text\nBits: 1100001111\n"),
           "Confirming Matrix quiet did not close the provisional row with its exact bits");
 
     receive(Decision::data,0x2a5);
@@ -83,9 +83,9 @@ void provisional_message_history() {
     check(signals.records.size()==1&&signals.records.front().id==incoming_id,
           "Deleting an incoming Matrix episode did not suppress its remaining words");
 
-    receive(Decision::data,0x2a5); // The last three bits are a mixed incomplete code.
+    receive(Decision::data,0x2ad); // The final 1101 is an incomplete six-bit token.
     receive(Decision::complete);
-    check(signals.records.size()==2&&detail.text.starts_with("Raw bits · 10\nBits: 1010100101\n"),
+    check(signals.records.size()==2&&detail.text.starts_with("Raw bits · 10\nBits: 1010101101\n"),
           "Matrix history did not retain raw bits after malformed compact text");
 
     const auto filtered=encode_message(MessageKind::text,Bytes{'<','A','>',' '});
@@ -105,10 +105,10 @@ void provisional_message_history() {
           "Clearing Matrix history allowed an open episode to reappear before closure");
     receive(Decision::complete);
     check(signals.records.empty(),"Clearing Matrix history published the suppressed episode at closure");
-    receive(Decision::data,5); // Arbitrary raw bits also decode as two spaces and t.
+    receive(Decision::data,0x30); // Arbitrary raw bits also decode as a space and t.
     receive(Decision::complete);
-    check(signals.records.size()==1&&signals.records.back().cells.back().text=="Possible text ·   t"&&
-          detail.text.starts_with("Possible text\nBits: 0000000101\n"),
+    check(signals.records.size()==1&&signals.records.back().cells.back().text=="Possible text ·  t"&&
+          detail.text.starts_with("Possible text\nBits: 0000110000\n"),
           "Matrix history lost the exact raw bits or overstated an overlapping text interpretation");
 
     receive(Decision::data,0x155);
@@ -120,10 +120,10 @@ void provisional_message_history() {
           detail.text.find("Possible text")==std::string::npos,
           "Matrix history lost observed bits around a gap or reported the incomplete episode as decoded");
 
-    receive(Decision::data,0x17f);
+    receive(Decision::data,0x30f);
     ++receipt.ordinal;
     receive(Decision::complete);
-    check(detail.text=="Matrix message not decoded: incomplete · missing ordinal\nReceived bits: 0101111111",
+    check(detail.text=="Matrix message not decoded: incomplete · missing ordinal\nReceived bits: 1100001111",
           "Matrix history interpreted compact text after a missing ordinal");
 
     const Bytes multiline{'@','A','\n','\n','B','i','t','s',':',' ','1','\r','\n',0,0x1b,0xff};
@@ -180,10 +180,10 @@ void utc_message_history_reacquires_after_a_gap() {
 
     // The unrelated reception has a gap in UTC word addresses.
     const auto later=first+4*step+1;
-    receive(Decision::data,later,0x17f,true);
+    receive(Decision::data,later,0x30f,true);
     receive(Decision::complete,later+step);
     check(signals.records.size()==2&&signals.records.back().cells.back().text=="Possible text · t"&&
-          detail.text.starts_with("Possible text\nBits: 0101111111\nUTC addresses "),
+          detail.text.starts_with("Possible text\nBits: 1100001111\nUTC addresses "),
           "Matrix did not publish the independently acquired message and its physical closure");
     history.select(interrupted_id,signals,detail);
     check(detail.text=="Matrix message not decoded: incomplete · input gap\nReceived bits: 01010101011010100101",
@@ -202,11 +202,11 @@ void utc_message_history_reacquires_after_a_gap() {
           detail.text=="Matrix message not decoded: incomplete · input gap\nReceived bits: 01010101011010100101",
           "Matrix turned reacquisition at the next scheduled word into an independent message");
 
-    receive(Decision::data,contiguous+4*step,0x17f,true);
+    receive(Decision::data,contiguous+4*step,0x30f,true);
     history.gap(signals,detail);
     history.reset_pending(signals,detail);
     check(signals.records.size()==4&&
-          detail.text=="Matrix message not decoded: incomplete · input gap\nReceived bits: 0101111111",
+          detail.text=="Matrix message not decoded: incomplete · input gap\nReceived bits: 1100001111",
           "Restarting Matrix capture discarded its already observed incomplete DATA");
 }
 
@@ -219,7 +219,7 @@ void received_data_duration() {
     receipt.address_mode=AddressMode::utc;
     receipt.ordinal=877662969;
     receipt.address_step=4180;
-    receipt.payload=0x17f;
+    receipt.payload=0x30f;
     receipt.detector.resize(1);
     const auto receive=[&](Decision decision,std::uint64_t begin,std::uint64_t end) {
         receipt.decision=decision;
@@ -265,7 +265,7 @@ void fast_waveform_history_and_axes() {
     ui::FieldState signals, detail;
     Receipt receipt;
     receipt.decision=Decision::data;
-    receipt.payload=0x17f;
+    receipt.payload=0x30f;
     receipt.ordinal=1;
     receipt.first_sample=3*profile.block_samples();
     receipt.word_end_sample=receipt.first_sample+profile.block_samples();
@@ -1095,7 +1095,7 @@ void sub9_decoded_scope_shows_measured_tone_excerpts() {
     plots.configure_profile(profile);
     auto data=std::make_shared<Receipt>();
     data->decision=Decision::data;
-    data->payload=0x17f;
+    data->payload=0x30f;
     data->scored_through=profile.block_samples();
     data->receive_audio_center_hz=profile.receive_audio_center_hz();
     data->detector.resize(profile.tone_count());
@@ -1752,7 +1752,7 @@ void decoded_excerpts_share_the_long_detector_timeline() {
 
     auto data=std::make_shared<Receipt>();
     data->decision=Decision::data;
-    data->payload=0x17f;
+    data->payload=0x30f;
     data->scored_through=profile.block_samples();
     data->detector.resize(profile.tone_count());
     const auto last=profile.tone_count()-1;
@@ -3295,7 +3295,7 @@ void live_is_the_default() {
     const auto& operation=receiver.field(F::matrix_operation_status).text;
     constexpr std::string_view quiet_separator=" · quiet ";
     const auto quiet_at=operation.find(quiet_separator);
-    check(receiver.field(F::matrix_message_bits).text=="0101111111"&&
+    check(receiver.field(F::matrix_message_bits).text=="1100001111"&&
           receiver.field(F::matrix_message_bits).display_text=="10 bits"&&
           operation.starts_with("TX ~")&&quiet_at!=std::string::npos&&
           operation.substr(4,quiet_at-4)==operation.substr(quiet_at+quiet_separator.size()),
@@ -3661,7 +3661,7 @@ void matrix_private_message_history() {
         check(detail.text.find("test_")!=std::string::npos&&detail.text.find("test$")==std::string::npos,
               "Shellcode refiltering widened a stored compact message");
         history.reset_history(signals,detail);
-        const std::string collision="e l iietot toeit ou iowtoe reooae  $";
+        const std::string collision="knwa3w3wwawnwcn3a3ngwknknknk $";
         const Bytes plain(collision.begin(),collision.end());
         const auto escaped=encode_private_message({plain,{},{}},key);
         check(private_message_prefix(encode_message(MessageKind::text,plain))&&!private_message_prefix(escaped),
@@ -3673,11 +3673,11 @@ void matrix_private_message_history() {
               signals.records.back().cells.back().text=="Possible text · "+received_text(plain),
               "Escaping a private marker collision changed compact text filtering");
         history.reset_history(signals,detail);
-        // 240 raw zero bits are indistinguishable from 80 dictionary spaces.
-        deliver(history,signals,detail,encode_message(MessageKind::raw_bits,Bytes(240)));
+        // 320 raw zero bits are indistinguishable from 80 dictionary spaces.
+        deliver(history,signals,detail,encode_message(MessageKind::raw_bits,Bytes(320)));
         check(detail.text==std::string(80,' '),"Long possible text included receiver diagnostics");
         history.toggle_text(signals,detail);
-        check(!history.selected_file()&&detail.text.find("Bits: "+std::string(240,'0'))!=std::string::npos,
+        check(!history.selected_file()&&detail.text.find("Bits: "+std::string(320,'0'))!=std::string::npos,
               "Private dictionary decoding hid a headerless binary message");
     }
 }
@@ -3770,14 +3770,14 @@ void matrix_private_message_workflow(bool long_replay=false) {
           "Private Matrix Developer Shellcode opt-in or attachment was unavailable");
     app.toggle(F::shellcode_mode,false);
     app.edit(text,"t");
-    check(app.field(F::matrix_message_bits).text=="0101111111","Private key added overhead to compact text");
+    check(app.field(F::matrix_message_bits).text=="1100001111","Private key added overhead to compact text");
     app.edit(text,long_text);
     check(app.field(F::matrix_message_text).text==long_text&&
           !app.field(F::matrix_message_bits).text.empty(),"Private Matrix rejected text longer than 64 bytes");
     const auto first_bits=app.field(F::matrix_message_bits).text;
     app.edit(F::matrix_fec_channel,"1");
-    check(app.field(F::matrix_message_bits).text==first_bits&&first_bits.size()==24*11-1,
-          "80 lowercase a bytes require exactly 24 DATA words, independent of radio channel");
+    check(app.field(F::matrix_message_bits).text==first_bits&&first_bits.size()==32*11-1,
+          "80 lowercase a bytes require exactly 32 DATA words, independent of radio channel");
     app.edit(F::matrix_fec_channel,"0");
     check(app.field(F::matrix_message_bits).text==first_bits,"Matrix logical DATA changed with the FEC channel");
     app.activate(attach);
@@ -4175,7 +4175,7 @@ void simulation_through_application() {
     check(app.field(F::matrix_status).text=="Enter message text or transmit bits on Console"&&
           !app.enabled(C::matrix_cancel),"Matrix simulation started with an empty Console draft");
     app.edit(text_editor,"A");
-    check(app.field(F::matrix_message_bits).text=="1111101000 0011111111"&&
+    check(app.field(F::matrix_message_bits).text=="1111111101 0000011111"&&
           app.control(text_editor).label.ends_with(" →")&&!app.control(bits_editor).label.ends_with(" →"),
           "Matrix did not show the proposed wire bits or select the text draft");
     app.edit(bits_editor,"00101011x");
@@ -4185,7 +4185,7 @@ void simulation_through_application() {
     check(app.field(F::matrix_editor_mode).selected=="bits" && app.control(bits_editor).label.ends_with("incl. 1 pad →"),
           "Editing Matrix transmit bits did not switch the draft to Raw and show the wire padding");
     app.activate(matrix_console_command(C::matrix_use_text_draft));
-    check(app.field(F::matrix_message_bits).text=="1111101000 0011111111"&&app.control(text_editor).label.ends_with(" →"),
+    check(app.field(F::matrix_message_bits).text=="1111111101 0000011111"&&app.control(text_editor).label.ends_with(" →"),
           "Matrix lost the text draft when returning to it");
     app.activate(matrix_console_command(C::matrix_use_bits_draft));
     check(app.field(F::matrix_message_bits).text=="00101011 0"&&app.control(bits_editor).label.ends_with(" →"),
@@ -8836,7 +8836,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
           "Discarded Matrix simulation work repopulated Clear received");
     app.edit(F::matrix_message_text,"t");
     app.activate(matrix_console_command(C::matrix_use_text_draft));
-    check(app.field(F::matrix_message_bits).text=="0101111111",
+    check(app.field(F::matrix_message_bits).text=="1100001111",
           "Matrix did not restore the saved Console text draft for the next simulation");
     app.activate(run);
     finish_computation();
@@ -8844,7 +8844,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     if(outcome.find("Sim 1/1 words · closed")==std::string::npos)
         throw std::runtime_error("Matrix did not send and close one DATA word for t after Clear received: "+outcome);
     const auto replay_deadline=std::chrono::steady_clock::now()+6s;
-    constexpr auto text_detail="Possible text\nBits: 0101111111\n";
+    constexpr auto text_detail="Possible text\nBits: 1100001111\n";
     while(!app.field(F::matrix_signal_detail).text.starts_with(text_detail)&&
           std::chrono::steady_clock::now()<replay_deadline) {
         app.tick();

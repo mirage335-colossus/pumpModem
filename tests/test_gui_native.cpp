@@ -247,13 +247,13 @@ void modem_drafts_and_hidden_actions() {
         check(app.field(field).text==draft);
     };
     check_editor(F::matrix_message_text,"t");
-    check(app.field(F::matrix_message_bits).text=="0101111111");
+    check(app.field(F::matrix_message_bits).text=="1100001111");
     app.edit(F::matrix_message_bits,"000101");
     const auto raw=app.field(F::matrix_message_bits).text;
     check(raw=="000101" && app.command_label(C::matrix_use_bits_draft)=="Use bits  +");
     app.activate(C::matrix_use_text_draft);
     check(app.field(F::matrix_message_text).text=="t" &&
-          app.field(F::matrix_message_bits).text=="0101111111" &&
+          app.field(F::matrix_message_bits).text=="1100001111" &&
           app.command_label(C::matrix_use_text_draft)=="Use text  +");
     app.activate(C::matrix_use_bits_draft);
     check(app.field(F::matrix_message_bits).text==raw);
@@ -352,14 +352,14 @@ void matrix_received_content_boundary() {
 
 void matrix_incomplete_and_bounded_history() {
     History state;
-    state.receive(matrix::Decision::data,0x17f); // Compact text t.
+    state.receive(matrix::Decision::data,0x30f); // Compact text t.
     check(state.signals.records.size()==1 && !state.history.has_text());
     state.history.gap(state.signals,state.detail);
     state.receive(matrix::Decision::complete);
     check(!state.history.has_text()&&!state.history.selected_file() &&
           state.detail.text.find("incomplete")!=std::string::npos);
     // A subsequent success must leave the interrupted row incomplete.
-    state.receive(matrix::Decision::data,0x17f);
+    state.receive(matrix::Decision::data,0x30f);
     state.receive(matrix::Decision::complete);
     check(state.signals.records.size()==2 && state.history.has_text() &&
           state.detail.text.find("t")!=std::string::npos);
@@ -368,13 +368,13 @@ void matrix_incomplete_and_bounded_history() {
     check(!state.history.has_text() && state.detail.text.find("incomplete")!=std::string::npos);
     state.history.select(complete_id,state.signals,state.detail);
     check(state.history.has_text());
-    state.receive(matrix::Decision::data,0x17f);
+    state.receive(matrix::Decision::data,0x30f);
     state.history.clear(state.signals,state.detail);
-    state.receive(matrix::Decision::data,0x17f);
+    state.receive(matrix::Decision::data,0x30f);
     state.receive(matrix::Decision::complete);
     check(state.signals.records.empty() && state.detail.text.empty() && !state.history.has_text());
     for (std::size_t i=0;i<gui::matrix_ui::MessageHistory::maximum_records+5;++i) {
-        state.receive(matrix::Decision::data,0x17f);
+        state.receive(matrix::Decision::data,0x30f);
         state.receive(matrix::Decision::complete);
     }
     check(state.signals.records.size()==gui::matrix_ui::MessageHistory::maximum_records);

@@ -59,7 +59,8 @@ void retain(std::vector<SidebandHit>& hits,SidebandHit next) {
 // over the complete capture, then ask for a separately modulated pilot. The
 // additional differential pilot route can find a suppressed or obscured line.
 std::vector<SidebandHit> acquire_sideband(std::span<const float> pcm,unsigned divider,const Search& search,
-                          const std::array<Signal,2>& pilots,SidebandHistory& history,std::stop_token stop) {
+                          const std::array<Signal,2>& pilots,SidebandHistory& history,std::stop_token stop,
+                          bool include_incomplete) {
     std::vector<SidebandHit> hits;
     const auto n=std::bit_ceil(pcm.size()/decimation);
     const fft::FloatPlan plan(n,stop);
@@ -85,6 +86,10 @@ std::vector<SidebandHit> acquire_sideband(std::span<const float> pcm,unsigned di
     if(power.back()<1e-14)return {};
     const auto extent=payload_bytes(divider,search.page)*samples_per_character/decimation;
     const auto m=pilots[0].size()/decimation;
+    // Coded pages can corroborate a weaker pilot with an independent
+    // identity and a whole-body score. Keep the same bounded shortlist.
+    const auto pilot_floor=std::max(double(search.minimum_sync),
+        (coded_page(divider,search.page)?10.:17.)/m);
     // A later, stronger pilot may be fully in history before the last
     // ciphertext row arrives. Retain its timing to veto early sidelobes.
     const auto last=x.size()-m;
@@ -136,7 +141,7 @@ std::vector<SidebandHit> acquire_sideband(std::span<const float> pcm,unsigned di
                 const double energy=power[i+m]-power[i];
                 if(energy<1e-14||energy<1e-7*power.back())continue;
                 const float score=float(std::norm(work[i])/(energy*m));
-                if(score>std::max(double(search.minimum_sync),17./m))
+                if(score>pilot_floor)
                     offer({i,bool(mark),score,1800.+k*step});
             }
         };
@@ -184,7 +189,7 @@ std::vector<SidebandHit> acquire_sideband(std::span<const float> pcm,unsigned di
                 if(std::norm(differential[bin(k)])>std::norm(differential[bin(best)]))best=k;
             const auto energy=power[starts[p]+m]-power[starts[p]];
             const auto score=std::norm(differential[bin(best)])/(energy*m);
-            if(score>std::max(double(search.minimum_sync),17./m))
+            if(score>pilot_floor)
                 offer({starts[p],bool(mark),float(score),1800.+best*step});
         }
     }
@@ -193,6 +198,7 @@ std::vector<SidebandHit> acquire_sideband(std::span<const float> pcm,unsigned di
             return other.first-hit.first<extent&&other.score>2*hit.score;
         });
     });
+    if(include_incomplete)hits.insert(hits.end(),incomplete.begin(),incomplete.end());
     std::ranges::sort(hits,std::greater{},&SidebandHit::score);
     return hits;
 }

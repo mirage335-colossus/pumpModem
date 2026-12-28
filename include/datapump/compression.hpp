@@ -35,12 +35,18 @@ private:
 };
 Bytes encode_xz(std::span<const std::uint8_t> input,std::size_t output_limit);
 Bytes decode_xz(std::span<const std::uint8_t> input,std::size_t output_limit);
-// Fixed short dictionary over bytes: space/e/t/a/o use 3 bits, i/n use 4,
-// fourteen other lowercase bytes use 6, and remaining bytes use a 5-bit
-// escape plus 8 literal bits. Each output element is one 0/1 symbol bit;
-// no original-length field, framing, codec identifier or padding is added.
-// The encoder limit is bit elements (and storage bytes); the decoder limit
-// is decoded bytes. These exact-bit APIs also accept empty input.
+// Shared text dictionary, MSB first. Space, a/k/n/w/3/0/1 take 4 bits,
+// other lowercase letters and digits 6, slash and hyphen 7, common
+// punctuation 8. Other bytes use 0xff and the unchanged literal byte.
+// The 0xfb branch always needs two more bits. 00 encodes exact lowercase
+// "ab3pi" anywhere in text. Matrix alone uses 01 for a private attachment
+// prefix collision. Reserve 10 and 11 for future callsigns or crucial
+// messages by explicit request, never for ordinary compression.
+// A suffix of up to nine ones cannot form a complete token. No framing
+// or padding is added here.
+// Limits count single-bit elements on encode and decoded bytes on decode.
+inline constexpr std::size_t short_max_bits_per_byte=16;
+inline constexpr std::uint16_t short_attachment_escape=0b1111101101;
 std::size_t short_bit_count(std::span<const std::uint8_t> input,
                             std::size_t output_limit=default_memory_limit);
 Bytes encode_short_bits(std::span<const std::uint8_t> input,

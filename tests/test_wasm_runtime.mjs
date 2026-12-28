@@ -106,6 +106,16 @@ await wait(()=>composer('Transmit bits')?.enabled&&composer('Message text')?.ena
 await act(1,composer('Transmit bits').id,'0101101011');
 assert.equal(composer('Transmit bits').text,'0101101011','Matrix raw bits were lost');
 assert(composer('Transmit bits').label.endsWith(' →'));
+// The shared dictionary packs the lowercase call into one word and a status into two.
+for(const [message,words] of [
+    ['ab3pi','1111101100'],
+    ['ab3pi 0','1111101100 0000011011'],
+    ['ab3pi 1','1111101100 0000011111'],
+    ['ab3pi 1 go','1111101100 0000011100 0010010110 1011111111']
+]) {
+    await act(1,composer('Message text').id,message);
+    assert.equal(composer('Transmit bits').text,words,'Matrix dictionary preview changed for '+message);
+}
 await act(1,composer('Message text').id,literal);
 assert.equal(composer('Message text').text,literal,'Matrix literal text was lost');
 assert(composer('Message text').label.endsWith(' →'));
@@ -195,7 +205,7 @@ for(const [label,property,expected] of [
     ['TX power','text','2'],['Unit','selected','mw'],['Loss (dB)','text','130'],
     ['Noise (dBm/Hz)','text','-137'],['Margin (dB)','text','10'],['Baseband osc.','selected','crystal'],
     ['Shift osc.','selected','ic-7100'],['Doppler / delay','selected','ft8-disturbed'],
-    ['RF shift','text','14,000 kHz'],['Carrier frequency','text','Auto']
+    ['RF shift (Hz)','text','14,000 kHz'],['Carrier frequency','text','Auto']
 ])assert.equal(control(label)?.[property],expected,`Matrix started with the wrong ${label}`);
 await act(2,control('Operation').id,'simulation');
 assert(snapshot.controls.some(item=>item.kind==='bitmap'&&item.label==='Observed IQ trace'),
@@ -457,10 +467,20 @@ await act(2,control('FHSS').id,'fake-list');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix FHSS').id);
 await act(1,control('RF Shift frequency list').id,denseShifts);
 await act(4,control('Apply list').id);
-assert.match(control('Schedule and validation').text,/448 RF channels[\s\S]*160062\.5–189937\.5 Hz/);
+assert.match(control('Schedule and validation').text,
+    /448 RF channels[\s\S]*Relative to RF shift · 175000–202937\.5 Hz[\s\S]*Nominal RF tone centers 175550–205425 Hz/);
 await act(11,matrixConsoleTab.id);
-assert(control('Link command').text.includes('--fhss-list '+denseGrid.join(',')),
+const denseCommand=control('Link command').text;
+assert(denseCommand.includes('--fhss-list '+denseGrid.join(',')),
     'Matrix lost a shift from the full 62.5 Hz grid');
+// Older commands without offset bounds keep the original dial placement.
+assert.match(denseCommand,/--fhss-lower 0 --fhss-upper Auto(?:\s|$)/);
+await act(1,control('Link command').id,denseCommand.replace(' --fhss-lower 0 --fhss-upper Auto',''));
+await act(4,control('Load').id);
+await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix FHSS').id);
+assert.match(control('Schedule and validation').text,
+    /448 RF channels[\s\S]*Original dial placement[\s\S]*Nominal RF tone centers 160062\.5–189937\.5 Hz/);
+await act(11,matrixConsoleTab.id);
 await act(1,control('Link command').id,defaultLink);
 await act(4,control('Load').id);
 assert.equal(matrixMessageText().text,'Matrix message QR draft','Developer mode toggle lost the text draft');
@@ -475,9 +495,9 @@ assert.equal(bitmapPixels(),restoredTextQr,'Developer mode toggle changed the Ma
 await act(3,control('Developer mode').id,'',1);
 assert.deepEqual(matrixPreset().geometry.frame,developerPresetFrame,
     'Developer mode moved the preset selector away from its tab-row position');
-await act(5,control('RF shift').id,'13553500');
+await act(5,control('RF shift (Hz)').id,'13553500');
 await wait(()=>Number(control('Link command')?.text.match(/--shift (\S+)/)?.[1])===13553500);
-assert.equal(control('RF shift').text,'13,553.5 kHz','Matrix truncated a fractional-kHz shift preset');
+assert.equal(control('RF shift (Hz)').text,'13,553.5 kHz','Matrix truncated a fractional-kHz shift preset');
 
 // Use a fixed link for the subsequent live and replay waveform assertions.
 await act(1,control('Link command').id,
@@ -486,7 +506,11 @@ await act(1,control('Link command').id,
     '--waveform auto --shift 0 --carrier auto --oscillator-environment auto');
 await act(4,control('Load').id);
 await wait(()=>snapshot.controls.some(item=>item.kind==='label'&&item.text==='Accepted')&&
-    control('RF shift').text==='0 kHz');
+    control('RF shift (Hz)').text==='0 kHz');
+await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Modem').id);
+assert.match(control('Link estimate and selected settings').text,/estimated margin 4\.05 dB · requested 3\.00 dB/,
+    'Unexpected modeled margin for the 154 dB link');
+await act(11,matrixConsoleTab.id);
 await act(3,control('Developer mode').id,'',0);
 assert.equal(control('Apply link settings'),undefined);
 assert.equal(control('Play'),undefined);
@@ -512,7 +536,7 @@ for(let block=0;block<15;block++){
     await tick();
 }
 await wait(()=>matrixStatus()?.text.includes('0s/1s scored'));
-assert.equal(matrixStatus().text,'Live - FSK 15.625Hz/62.5Hz rate/spacing - 0.064 s per keyed tone - 0s/1s scored - +4.8dB');
+assert.equal(matrixStatus().text,'Live - FSK 15.625Hz/62.5Hz rate/spacing - 0.064 s per keyed tone - 0s/1s scored - +4.1dB');
 assert.equal(matrixHeader()?.text,'Matrix receiving','Matrix did not show the ready live receiver in its top row');
 
 await act(3,control('Developer mode').id,'',1);
@@ -523,7 +547,8 @@ assert(snapshot.tabs.slice(0,-1).every(tab=>tab.frame.x+tab.frame.w<=matrixSuite
 await act(11,matrixSuiteTab.id);
 const {width:suiteWidth,height:suiteHeight}=snapshot.layout;
 await send(encodeViewport(1194,800));
-await wait(()=>snapshot.layout.width===1194&&snapshot.layout.height===800);
+// The shared Matrix minimum retains 800 px of content below the 36 px transceiver row.
+await wait(()=>snapshot.layout.width===1194&&snapshot.layout.height===836);
 assert(matrixHeader(),'Matrix session status disappeared on Test Suites');
 assert.equal(matrixPreset(),undefined,'Test Suites showed the Console preset selector');
 assert.equal(control('QR brightness'),undefined,'Test Suites showed the Console QR control');
@@ -911,9 +936,9 @@ await act(11,matrixConsoleTab.id);
 assert.equal(control('Quiet slots').selected,'1');
 assert.equal(control('Message format'),undefined);
 await act(1,matrixMessageText().id,'t');
-assert.equal(matrixTransmitBits().text,'0101111111','Matrix t should use one ten-bit DATA word');
+assert.equal(matrixTransmitBits().text,'1100001111','Matrix t should use one ten-bit DATA word');
 await act(1,matrixMessageText().id,'A');
-assert.equal(matrixTransmitBits().text,'1111101000 0011111111','Matrix A should use two ten-bit DATA words');
+assert.equal(matrixTransmitBits().text,'1111111101 0000011111','Matrix A should use two ten-bit DATA words');
 assert.match(matrixMessageText().label,/ →$/);
 await act(1,matrixTransmitBits().id,'0010101101');
 assert.match(matrixTransmitBits().label,/ →$/);
@@ -1105,7 +1130,7 @@ const matrixBudgetPresets=[
         ['-153','HF 50.0MHz -153 dBm/Hz'],['-165','VHF 144.0MHz -165 dBm/Hz'],
         ['-173','UHF 420.0MHz -173 dBm/Hz'],['-89','Sub9kHz Night -89dBm/Hz'],
         ['-94','Sub9kHz Day -94dBm/Hz'],['-178','EME -178 dBm/Hz']]],
-    ['RF shift',[
+    ['RF shift (Hz)',[
         ['0','0 kHz'],['1000000','1,000 kHz'],['3500000','3,500 kHz'],['7000000','7,000 kHz'],
         ['10000000','10,000 kHz'],['14000000','14,000 kHz'],['28000000','28,000 kHz'],
         ['164000','LowFER 164 kHz'],['169000','LowFER 169 kHz'],['172000','LowFER 172 kHz'],
@@ -1171,7 +1196,7 @@ for(const [id,expected] of matrixPresets) {
     assert.equal(control('Shift osc.').selected,expected.rf,`${id} set the wrong RF reference`);
     assert.equal(control('Doppler / delay').selected,expected.spread,`${id} set the wrong spread`);
     const displayShift=`${(expected.shift/1000).toLocaleString('en-US')} kHz`;
-    assert.equal(control('RF shift').text,displayShift,`${id} set the wrong RF shift or displayed it without kHz`);
+    assert.equal(control('RF shift (Hz)').text,displayShift,`${id} set the wrong RF shift or displayed it without kHz`);
     assert.equal(fixedDoppler().enabled,expected.shift!==0,`${id} set the wrong availability for fixed Doppler`);
     const carrier=control('Carrier frequency').text;
     assert.equal(carrier==='Auto'?carrier:Number(carrier),expected.carrier,`${id} set the wrong carrier`);
@@ -1200,7 +1225,7 @@ assert.equal(control('Link command').text,savedUhfCommand.replace('--noise-dbm-h
     'Selecting a frequency-labeled noise preset changed another link setting');
 await act(5,fixedDoppler().id,'100 knots');
 await wait(()=>/--doppler \S+/.test(control('Link command')?.text??''));
-assert.equal(control('RF shift').text,'450,000 kHz','Fixed Doppler changed the nominal RF shift');
+assert.equal(control('RF shift (Hz)').text,'450,000 kHz','Fixed Doppler changed the nominal RF shift');
 assert.equal(Number(control('Link command').text.match(/--shift (\S+)/)?.[1]),450e6,
     'Fixed Doppler overwrote the nominal RF shift in the saved link command');
 await act(11,matrixSetupTab().id);
@@ -1209,8 +1234,8 @@ assert(adjustedShift,'Matrix did not show the effective RF shift for external tu
 assert(Math.abs(Number(adjustedShift[1].replaceAll(',',''))-449999.92278)<.001,
     'A positive receding velocity did not lower the RF shift by the expected amount');
 await act(11,matrixConsoleTab.id);
-await act(5,control('RF shift').id,'144000000');
-await wait(()=>control('RF shift')?.text==='144,000 kHz'&&Number(control('Link command')?.text.match(/--shift (\S+)/)?.[1])===144e6);
+await act(5,control('RF shift (Hz)').id,'144000000');
+await wait(()=>control('RF shift (Hz)')?.text==='144,000 kHz'&&Number(control('Link command')?.text.match(/--shift (\S+)/)?.[1])===144e6);
 await chooseMatrixPreset('EME');
 await wait(()=>control('Link command')?.text.includes('--rf-oscillator gpsdo-xo'));
 assert.equal(control('Lead-in repeats').displayText,'Auto · Off','Verified-lock EME added a lead-in');
@@ -1297,10 +1322,10 @@ assert.match(matrixStatus()?.text??'',/^FSK 62\.5 Hz rate \/ 62\.5 Hz spacing ·
 // Use one compact text word, then restore the original raw draft for live TX.
 await act(1,matrixMessageText().id,'t');
 await act(4,control('Run simulation').id);
-await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 383'),15000);
+await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 783'),15000);
 await wait(matrixReplayComplete,15000);
 const info=control('Signal details').text;
-assert.match(info,/Bits: 0101111111/);
+assert.match(info,/Bits: 1100001111/);
 await act(4,control('Text').id);
 assert.equal(control('Possible text').text,'t');
 assert.equal(control('Possible text').readOnly,true);

@@ -272,27 +272,90 @@ void stress() {
         std::cout<<d<<"x "<<cn0<<" dB-Hz found="<<detected<<" id="<<identified<<" exact="<<correct<<"/24\n";
     }
 }
-void page_delivery(double cn0=52,bool shortest=false) {
-    constexpr std::string_view text="CQ AB3PI EM10 73";
-    static_assert(text.size()==page_source_bytes);
+void late_repair_delivery() {
+    // A receiver behind an obstruction hears only the first 26 replies
+    // of the incremental sweep, with another two gaps. No initial stripe,
+    // packet boundary hint, clear-text content or transmitter cursor.
+    const std::vector<std::uint8_t> source(page_source_bytes,'Z');
+    Sender tx(seal_page(Keys{},"0",source,1766700000),50,2,0,true);
+    Receiver rx(Keys{},"0",50,Search{.workers=2,.page=true,.ssb=true});
+    unsigned delivered=0;
+    for(unsigned index=40;index<66;++index) {
+        if(index==45||index==57)continue;
+        auto config=sideband(2000,550,33);
+        config.scenario_time_seconds=index*6.68;
+        config.seed+=index;
+        const auto pcm=regenerate(tx.payload_at(index),config);
+        rx.discontinuity();rx.consume(pcm);rx.finish_capture();
+        for(const auto& msg:rx.take_messages()) {
+            check(msg.bytes==source&&!msg.authenticated&&!msg.save_allowed(),
+                  "late-only SSB repair changed the content or privileges");
+            ++delivered;
+        }
+    }
+    check(delivered==1,"partial 50x incremental sweep did not recover a late-only SSB page");
+    std::cout<<"SSB 50x repair only: "<<rx.stripes_received()<<" of 24, delivered once\n";
+}
+// A finite pass with the same encrypted page, visibility and downlink
+// conditions for both Auto choices. Never supply arrival or content hints.
+void obstructed_pass(double cn0,unsigned capacity=short_page_bits) {
+    const std::string_view text=capacity==nano_page_bits?"ab3pi":capacity==micro_page_bits?"ab3pj":"ab3pj 1 go";
     const std::vector<std::uint8_t> source(text.begin(),text.end());
+    const auto bits=text_layout(source).dictionary_bits;
+    check(bits==capacity,"unexpected obstructed pass dictionary size");
+    const auto record=seal_page(Keys{},"0",source,1766700000);
+    bool complete=true;
+    for(unsigned d:{50u,100u}) {
+        Sender sender(record,d,d==50?2:1,0,true);
+        Receiver receiver(Keys{},"0",d,Search{.page=true,.ssb=true});
+        unsigned heard=0,delivered=0;
+        // A 60-exchange pass loses six at each horizon and every sixth
+        // remaining reply. Frequency and phase vary between regenerations.
+        for(unsigned i=6;i<54;++i) {
+            if(i%6==2)continue;
+            auto config=sideband(2000,400+5*i,cn0);
+            config.seed+=i*101;config.scenario_time_seconds=i*6.68;
+            config.rf_drift_hz_s=i%2?1.:-1.;
+            const auto capture=regenerate(sender.payload_at(i),config,.37*(i%13),true);
+            receiver.consume(capture);receiver.finish_capture();
+            ++heard;
+            for(const auto& msg:receiver.take_messages()) {
+                check(msg.bytes==source&&!msg.authenticated&&!msg.file&&!msg.save_allowed(),
+                      "obstructed USB-D pass changed page content or privileges");
+                ++delivered;
+            }
+        }
+        check(heard==40&&delivered<=1,"interrupted pass accounting or duplicate delivery");
+        std::cout<<"USB-D "<<cn0<<" dB-Hz "<<d<<"x: "<<bits<<" bits, 60 exchanges, 40 visible, "
+                 <<receiver.stripes_received()<<" detections, "<<delivered<<" delivered"<<std::endl;
+        complete&=delivered==1;
+    }
+    check(complete,"at least one obstructed USB-D pass did not deliver its page");
+}
+void page_delivery(double cn0=52,bool shortest=false,bool compact=false) {
+    const std::string_view text=compact?"ab3pj 1 go":"CQ AB3PI EM10 73";
+    const std::vector<std::uint8_t> source(text.begin(),text.end());
+    check(compact?text_layout(source).dictionary_bits==short_page_bits:text.size()==page_source_bytes,
+          "unexpected sideband page size");
     for(const auto divider:{50u,100u}) {
         const auto sealed=seal_page(Keys{},"0",source,1766700000);
         Sender sender(sealed,divider,1,0,true);
         Receiver receiver(Keys{},"0",divider,Search{.frequency_radius_hz=3,
             .intensive=true,.workers=2,.page=true,.ssb=true,.ssb_radius_hz=450});
         const std::size_t total=shortest&&divider==100?minimum_slow_page_exchanges:sender.payloads_total();
-        const std::size_t edge=total/10;
+        const std::size_t edge=compact?0:total/10;
         std::vector<std::uint8_t> available(total,1);
         for(std::size_t i=0;i<total;++i)
-            if(i<edge||i>=total-edge||i%17==9)available[i]=0;
+            if(compact?i<(divider==50?22u:26u):(i<edge||i>=total-edge||i%17==9))available[i]=0;
         const auto projection=project_record_erasures(divider,available,true);
-        std::cout<<"erasure projection "<<divider<<"x feasible="<<projection.feasible<<" missing initialization="<<projection.missing_initialization_coordinates<<" erasures="<<projection.erased_inner_symbols<<'\n';
+        if(compact)check(projection.compact_page_feasible&&!projection.feasible,
+                         "missed opening did not require the 50-bit page's additional parity");
+        std::cout<<"erasure projection "<<divider<<"x feasible="<<projection.feasible
+            <<" compact="<<projection.compact_page_feasible<<" missing initialization="<<projection.missing_initialization_coordinates<<" erasures="<<projection.erased_inner_symbols<<'\n';
         std::size_t delivered=0,kept=0;
         for(std::size_t i=0;i<total;++i) {
             auto payload=sender.payload_at(i);
-            if(i<edge||i>=total-edge)continue;
-            if(i%17==9)continue; // One small, repeatable interior burst.
+            if(!available[i])continue;
             auto config=sideband(2000,550,cn0);
             config.scenario_time_seconds=i*6.68;
             const auto capture=regenerate(payload,config);
@@ -309,22 +372,27 @@ void page_delivery(double cn0=52,bool shortest=false) {
         check(kept==projection.available_exchanges,"Page erasure fixture accounting failed");
         std::cout<<"received "<<receiver.stripes_received()<<" of "<<kept<<" observed replies\n";
         check(delivered==1,"SSB historical stripe collection did not complete the page");
-        std::cout<<"ssb page "<<divider<<"x exchanged="<<total<<" edge_erased="<<2*edge
+        std::cout<<"ssb page "<<divider<<"x exchanged="<<total<<" edge_erased="<<(compact?total-kept:2*edge)
             <<" kept="<<kept<<" delivered="<<delivered<<'\n';
     }
 }
 }
 
 int main(int argc,char** argv) try {
-    if(argc==1){smoke();drift();monitor();page_delivery(33,true);}
+    if(argc==1){smoke();drift();monitor();page_delivery(33,true);late_repair_delivery();page_delivery(33,true,true);}
     else if(argc==2&&std::string_view(argv[1])=="--compare")for(double cn0:{48.,40.,36.,33.,30.,27.})compare(cn0);
     else if(argc==2&&std::string_view(argv[1])=="--page")page_delivery();
     else if(argc==2&&std::string_view(argv[1])=="--stress")stress();
+    else if(argc==2&&std::string_view(argv[1])=="--pass")obstructed_pass(27);
+    else if(argc==2&&std::string_view(argv[1])=="--edge-pass")obstructed_pass(24);
+    else if(argc==2&&std::string_view(argv[1])=="--micro-pass")obstructed_pass(24,micro_page_bits);
+    else if(argc==2&&std::string_view(argv[1])=="--nano-pass")obstructed_pass(24,nano_page_bits);
     else if(argc==2&&std::string_view(argv[1])=="--weak")page_delivery(33);
     else if(argc==2&&std::string_view(argv[1])=="--monitor")monitor();
     else if(argc==2&&std::string_view(argv[1])=="--short")page_delivery(33,true);
+    else if(argc==2&&std::string_view(argv[1])=="--50-bit")page_delivery(33,true,true);
     else if(argc==2&&std::string_view(argv[1])=="--drift")drift();
-    else throw std::invalid_argument("usage: test_tunnel_sideband [--compare|--page|--weak|--stress|--monitor|--short|--drift]");
+    else throw std::invalid_argument("usage: test_tunnel_sideband [--compare|--page|--pass|--edge-pass|--micro-pass|--nano-pass|--weak|--stress|--monitor|--short|--50-bit|--drift]");
     std::cout<<"Tunnel USB-D sideband checks passed\n";
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';return 1;

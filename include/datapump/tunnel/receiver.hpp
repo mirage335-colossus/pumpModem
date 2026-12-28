@@ -17,7 +17,8 @@ struct Stripe {
     // data can leave phase aliases inside the declared audio search range.
     double frequency_uncertainty_hz=3.;
     // Fixed stripe-sized evidence only, in [0,1]. Each byte uses its least
-    // supported bit contrast. This is not a calibrated probability.
+    // supported bit contrast, or the joint codeword gap for slow pages.
+    // This is not a calibrated probability.
     std::vector<float> byte_confidence;
 };
 

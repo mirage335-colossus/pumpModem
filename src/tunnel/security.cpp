@@ -2,11 +2,14 @@
 #include "datapump/fast/outer_rs.hpp"
 #include "datapump/fast/signing_keyfile.hpp"
 #include "datapump/speculation.h"
+#include "page_code.hpp"
+#include "datapump/compression.hpp"
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <bitset>
 #include <fstream>
 #include <limits>
@@ -23,7 +26,7 @@ constexpr std::size_t stored_bytes=std::max(max_message_records*source_cell_byte
 static_assert(fast_records<=max_message_records);
 constexpr std::string_view wire_domain="DataPump/Satellite-Tunnel/record/v1/";
 constexpr std::string_view fast_wire_domain="DataPump/Satellite-Tunnel/record/fast-v1/";
-constexpr std::string_view page_wire_domain="DataPump/Satellite-Tunnel/page/v1/";
+constexpr std::string_view page_wire_domain="DataPump/Satellite-Tunnel/page/v2/";
 constexpr std::string_view sign_domain="DataPump/Satellite-Tunnel/SQIsign-I-v3.0-2026/v1/";
 static_assert(nonce_wire_bytes+inner_bytes==std::tuple_size_v<Record>);
 static_assert(metadata_bytes+source_cell_bytes+tag_bytes+2*record_parity_symbols==inner_bytes);
@@ -132,6 +135,36 @@ std::string suggest_channel() {
     do {random_fill({reinterpret_cast<std::uint8_t*>(&value),sizeof(value)});}while(value>=limit);
     return std::to_string(10000+value%count);
 }
+// The same short dictionary serves every unsigned or signed text size.
+// A literal copy avoids expansion. The station callsign is never an input.
+TextLayout text_layout(View source) {
+    if(source.empty()||source.size()>max_message_bytes)return {source.size(),0};
+    const auto bits=compression::short_bit_count(source);
+    const auto bytes=(bits+7)/8;
+    if(bytes<source.size())return {bytes,bits};
+    return {source.size(),0};
+}
+
+static Bytes pack_text(View source,TextLayout layout) {
+    if(!layout.dictionary_bits)return Bytes(source.begin(),source.end());
+    Secret bits(compression::encode_short_bits(source,layout.dictionary_bits));
+    Bytes packed(layout.bytes,0);
+    for(std::size_t i=0;i<bits.bytes.size();++i)
+        packed[i/8]|=bits.bytes[i]<<(7-i%8);
+    return packed;
+}
+
+// After integrity verification only. Never let a received count change
+// packet geometry, code extent, or exceed the local source bound.
+static Bytes unpack_text(View packed,std::size_t bits,std::size_t limit) {
+    if(!bits)return Bytes(packed.begin(),packed.end());
+    require(bits<=8*max_message_bytes&&packed.size()==(bits+7)/8&&
+            (bits%8==0||!(packed.back()&((1u<<(8-bits%8))-1))),"Invalid Tunnel dictionary extent");
+    Secret input(bits);
+    for(std::size_t i=0;i<bits;++i)input.bytes[i]=(packed[i/8]>>(7-i%8))&1;
+    return compression::decode_short_bits(input.bytes,limit);
+}
+
 std::vector<Record> seal_message(const Keys& keys,std::string_view channel,View source,bool file,std::int64_t utc,unsigned divider) {
     require(valid_channel(channel),"Satellite Tunnel channel must contain 1–5 lowercase letters or digits");
     require(source.size()<=max_message_bytes&&utc>0&&utc<253402300800LL,
@@ -139,7 +172,8 @@ std::vector<Record> seal_message(const Keys& keys,std::string_view channel,View 
     require(!keys.signing||keys.signing->can_sign(),"Satellite Tunnel requires a private signing key for transmission");
     std::array<std::uint8_t,16> transfer{};random_fill(transfer);
     const auto hash=digest(source);
-    Secret body(Bytes(source.begin(),source.end()));
+    const auto layout=file?TextLayout{source.size(),0}:text_layout(source);
+    Secret body(pack_text(source,layout));
     if(keys.signing) {
         const auto signed_bytes=transcript(channel,transfer,file,utc,source.size(),hash,*keys.signing);
         const Secret signature(keys.signing->sign(fast::SignatureAlgorithm::sqisign_i,signed_bytes));
@@ -161,7 +195,10 @@ std::vector<Record> seal_message(const Keys& keys,std::string_view channel,View 
         number(std::span(plain.bytes).subspan(40,2),i);number(std::span(plain.bytes).subspan(42,2),total);
         number(std::span(plain.bytes).subspan(44,4),source.size());
         plain.bytes[48]=static_cast<std::uint8_t>((file?1:0)|(keys.signing?2:0));
-        std::fill(plain.bytes.begin()+49,plain.bytes.begin()+56,0);
+        // Reserved space in the encrypted, MAC-checked metadata. A zero
+        // bit count keeps the original bulk representation (all files).
+        number(std::span(plain.bytes).subspan(49,4),layout.dictionary_bits);
+        std::fill(plain.bytes.begin()+53,plain.bytes.begin()+56,0);
         std::copy(hash.begin(),hash.end(),plain.bytes.begin()+56);
         const auto first=i*cell_bytes;
         if(first<body.bytes.size()) {
@@ -184,72 +221,161 @@ std::vector<Record> seal_message(const Keys& keys,std::string_view channel,View 
     return records;
 }
 
+namespace {
+struct PageShape {std::size_t header,parity;};
+constexpr PageShape nano_shape{nano_page_header_bytes,nano_page_parity_symbols};
+constexpr PageShape micro_shape{micro_page_header_bytes,micro_page_parity_symbols};
+constexpr PageShape tiny_shape{tiny_page_header_bytes,tiny_page_parity_symbols};
+constexpr PageShape short_shape{short_page_header_bytes,short_page_parity_symbols};
+constexpr PageShape standard_shape{page_header_bytes,page_parity_symbols};
+PageShape page_shape(TextLayout layout,std::uint64_t utc) {
+    if(layout.micro()&&utc<(std::uint64_t{1}<<37))return layout.nano()?nano_shape:micro_shape;
+    return layout.tiny()?tiny_shape:layout.compact()?short_shape:standard_shape;
+}
+}
+
 Record seal_page(const Keys& keys,std::string_view channel,View source,std::int64_t utc) {
     require(valid_channel(channel),"Satellite Tunnel channel must contain 1–5 lowercase letters or digits");
-    require(!source.empty()&&source.size()<=page_source_bytes&&utc>0&&
+    const auto layout=text_layout(source);
+    const bool compact=layout.compact();
+    require(!source.empty()&&layout.bytes<=page_source_bytes&&utc>0&&
             utc<253402300800LL,
             "Satellite Tunnel page source or UTC exceeds the fixed local bounds");
     require(!keys.signing,"Satellite Tunnel pages require an explicitly unsigned key choice");
-    constexpr std::size_t nonce_wire=64,inner=page_record_bytes-nonce_wire;
-    constexpr std::size_t plain_bytes=inner-2*page_parity_symbols;
-    static_assert(plain_bytes==8+page_source_bytes+32);
     std::array<std::uint8_t,nonce_bytes> nonce{};random_fill(nonce);
+    // The first 160-byte sweep includes 120 encrypted bytes. The shorter
+    // profile spends the saved text capacity on additional encrypted parity.
+    // The optional second sweep extends the same codeword.
+    const auto [header,first_parity]=page_shape(layout,utc);
+    const auto parity=page_body_symbols+first_parity;
+    constexpr std::size_t body_bytes=4*page_body_symbols;
+    const auto plain_bytes=header+32;
+    require(plain_bytes+2*parity==body_bytes,
+            "Satellite Tunnel page code geometry mismatch");
     Secret plain(plain_bytes);
-    number(std::span(plain.bytes).first(6),static_cast<std::uint64_t>(utc));
-    plain.bytes[6]=1;plain.bytes[7]=static_cast<std::uint8_t>(source.size());
-    std::copy(source.begin(),source.end(),plain.bytes.begin()+8);
+    const Secret payload(pack_text(source,layout));
+    if(header<=micro_page_header_bytes) {
+        // The leading one preserves the exact bit count, including any
+        // leading zeroes in the shared dictionary. Larger UTC uses tiny.
+        const auto marker=std::uint64_t{1}<<layout.dictionary_bits;
+        const auto content=number(payload.bytes)>>(8*layout.bytes-layout.dictionary_bits);
+        number(std::span(plain.bytes).first(header),(std::uint64_t(utc)<<(8*header-37))|marker|content);
+    } else if(compact) {
+        // 38 bits of UTC through year 9999 and two representation bits.
+        // Both compact shapes reserve the final six bits for the
+        // dictionary extent. A full literal payload needs no extent.
+        const unsigned kind=layout.dictionary_bits?2:layout.bytes==header-5?0:1;
+        number(std::span(plain.bytes).first(5),4*std::uint64_t(utc)+kind);
+        std::copy(payload.bytes.begin(),payload.bytes.end(),plain.bytes.begin()+5);
+        if(kind==2)plain.bytes[header-1]|=static_cast<std::uint8_t>(layout.dictionary_bits);
+        if(kind==1)plain.bytes[header-1]=static_cast<std::uint8_t>(layout.bytes);
+    } else {
+        number(std::span(plain.bytes).first(6),static_cast<std::uint64_t>(utc));
+        plain.bytes[6]=layout.dictionary_bits?3:2;
+        plain.bytes[7]=static_cast<std::uint8_t>(layout.dictionary_bits?layout.dictionary_bits:layout.bytes);
+        std::copy(payload.bytes.begin(),payload.bytes.end(),plain.bytes.begin()+8);
+    }
     auto key=page_key(keys,channel,nonce);
-    const auto tag=key.confidentiality_mac(std::span(plain.bytes).first(8+page_source_bytes));
+    const auto tag=key.confidentiality_mac(std::span(plain.bytes).first(header));
     require(tag.size()==32,"Satellite Tunnel page integrity geometry mismatch");
-    std::copy(tag.begin(),tag.end(),plain.bytes.begin()+8+page_source_bytes);
-    Secret coded(fast::outer_rs::encode(plain.bytes,page_parity_symbols));
-    require(coded.bytes.size()==inner,"Satellite Tunnel page geometry mismatch");
-    const Secret stream(key.confidentiality_stream(0,0,inner));
+    std::copy(tag.begin(),tag.end(),plain.bytes.begin()+header);
+    Secret coded(fast::outer_rs::encode(plain.bytes,parity));
+    require(coded.bytes.size()==body_bytes,"Satellite Tunnel page geometry mismatch");
+    const Secret stream(key.confidentiality_stream(0,0,body_bytes));
     Record record{};
-    for(std::size_t copy=0;copy<4;++copy)
-        std::copy(nonce.begin(),nonce.end(),record.begin()+static_cast<std::ptrdiff_t>(copy*nonce_bytes));
-    for(std::size_t i=0;i<inner;++i)record[nonce_wire+i]=coded.bytes[i]^stream.bytes[i];
+    page_code::encode(record,nonce);
+    for(std::size_t i=0;i<body_bytes;++i) {
+        const auto wire=page_code::body_offset(i);
+        record[wire]=coded.bytes[i]^stream.bytes[i];
+    }
     return record;
 }
 
 static std::optional<Message> decode_page(const Keys& keys,std::string_view channel,const Record& record,
                                   std::span<const std::size_t> erased,std::array<std::uint8_t,nonce_bytes>& nonce) {
-    if(!valid_channel(channel)||erased.size()>page_record_bytes||
-       std::ranges::any_of(erased,[](auto p){return p>=page_record_bytes;})||
-       std::ranges::any_of(std::span(record).subspan(page_record_bytes),[](auto b){return b!=0;}))return {};
-    constexpr std::size_t nonce_wire=64,inner=page_record_bytes-nonce_wire;
-    constexpr std::size_t plain_bytes=inner-2*page_parity_symbols;
-    std::bitset<nonce_wire> missing;
-    for(auto p:erased)if(p<nonce_wire)missing[p]=true;
-    for(std::size_t i=0;i<nonce_bytes;++i) {
-        unsigned best=0;bool tied=false;
-        for(std::size_t copy=0;copy<4;++copy) {
-            const auto pos=copy*nonce_bytes+i;if(missing[pos])continue;
-            unsigned count=0;
-            for(std::size_t other=0;other<4;++other)
-                if(!missing[other*nonce_bytes+i]&&record[pos]==record[other*nonce_bytes+i])++count;
-            if(count>best){best=count;nonce[i]=record[pos];tied=false;}
-            else if(count==best&&nonce[i]!=record[pos])tied=true;
-        }
-        if(!best||tied)return {};
+    constexpr std::size_t body_bytes=4*page_body_symbols;
+    if(!valid_channel(channel)||erased.size()>page_coded_bytes||
+       std::ranges::any_of(erased,[](auto p){return p>=page_coded_bytes;})||
+       std::ranges::any_of(std::span(record).subspan(page_coded_bytes),[](auto b){return b!=0;}))return {};
+    // Build a single byte bitmap and symbol list before cryptographic work.
+    // A byte erasure removes its containing GF16 symbol from RS decoding.
+    std::bitset<page_coded_bytes> erased_bytes;
+    for(const auto position:erased)erased_bytes[position]=true;
+    std::bitset<body_bytes/2> missing_symbols;
+    for(std::size_t i=0;i<body_bytes;++i) {
+        const auto wire=page_code::body_offset(i);
+        if(erased_bytes[wire])missing_symbols[i/2]=true;
     }
+    std::vector<std::size_t> body_erased;
+    body_erased.reserve(body_bytes/2);
+    for(std::size_t i=0;i<missing_symbols.size();++i)
+        if(missing_symbols[i])body_erased.push_back(i);
+    if(body_erased.size()>nano_page_parity_symbols+page_body_symbols||
+       !page_code::decode(record,erased,nonce))return {};
     try {
-        Secret coded(Bytes(record.begin()+nonce_wire,record.begin()+page_record_bytes));
         auto key=page_key(keys,channel,nonce);
-        const Secret stream(key.confidentiality_stream(0,0,inner));
-        for(std::size_t i=0;i<inner;++i)coded.bytes[i]^=stream.bytes[i];
-        fast::outer_rs::correct(coded.bytes,page_parity_symbols,erasures(erased,nonce_wire,inner));
-        const auto expected=key.confidentiality_mac(std::span(coded.bytes).first(8+page_source_bytes));
-        if(CRYPTO_memcmp(expected.data(),coded.bytes.data()+8+page_source_bytes,32)!=0)return {};
-        const auto plain=View(coded.bytes).first(plain_bytes);
-        const auto size=plain[7];const auto timestamp=number(plain.first(6));
-        if(plain[6]!=1||size==0||size>page_source_bytes||timestamp==0||
-           timestamp>=253402300800ULL)return {};
-        datapump_speculation_barrier();
-        if(std::ranges::any_of(plain.subspan(8+size,page_source_bytes-size),[](auto b){return b!=0;}))return {};
-        Message result;result.bytes.assign(plain.begin()+8,plain.begin()+8+size);
-        result.utc=static_cast<std::int64_t>(timestamp);result.file=false;result.authenticated=false;
-        return result;
+        const Secret stream(key.confidentiality_stream(0,0,body_bytes));
+        Secret encrypted_body(body_bytes);
+        for(std::size_t i=0;i<body_bytes;++i) {
+            const auto wire=page_code::body_offset(i);
+            encrypted_body.bytes[i]=record[wire]^stream.bytes[i];
+        }
+        // The page advertises no on-air size. Try its five bounded local
+        // capacities and accept only the matching version, length and tag.
+        for(const auto [header,parity]:{nano_shape,micro_shape,tiny_shape,short_shape,standard_shape}) {
+            const auto plain_bytes=header+32;
+            const auto full_parity=page_body_symbols+parity;
+            if(plain_bytes+2*full_parity!=body_bytes||
+               body_erased.size()>full_parity)continue;
+            Secret coded(body_bytes);
+            std::copy(encrypted_body.bytes.begin(),encrypted_body.bytes.end(),coded.bytes.begin());
+            try {fast::outer_rs::correct(coded.bytes,full_parity,body_erased);}
+            catch(const Error&) {continue;}
+            const auto expected=key.confidentiality_mac(std::span(coded.bytes).first(header));
+            if(CRYPTO_memcmp(expected.data(),coded.bytes.data()+header,32)!=0)continue;
+            const auto plain=View(coded.bytes).first(header);
+            const bool marked=header<=micro_page_header_bytes,compact=header!=page_header_bytes;
+            const auto prefix=number(plain.first(marked?header:compact?5:6));
+            const auto utc=marked?prefix>>(8*header-37):compact?prefix/4:prefix;
+            if(!utc||utc>=253402300800ULL)continue;
+            Message result;result.utc=static_cast<std::int64_t>(utc);
+            std::size_t bits=0,size=0;
+            auto data=std::span(coded.bytes).first(header).subspan(marked?4:compact?5:8);
+            if(marked) {
+                const auto packed=prefix&((std::uint64_t{1}<<(8*header-37))-1);
+                if(packed<2)continue;
+                bits=std::bit_width(packed)-1;
+                size=(bits+7)/8;
+                datapump_speculation_barrier();
+                // Return the low bits to the shared MSB-first byte layout.
+                std::ranges::fill(data,0);
+                number(data.first(size),(packed^(std::uint64_t{1}<<bits))<<(8*size-bits));
+            } else if(compact) {
+                const auto kind=prefix%4;
+                if(kind==0)size=data.size();
+                else if(kind==1) {
+                    size=data.back();data.back()=0;
+                    if(!size||size>=data.size())continue;
+                } else if(kind==2) {
+                    bits=data.back()&63U;data.back()&=0xc0;
+                    if(!bits||bits>8*data.size()-6)continue;
+                    size=(bits+7)/8;
+                } else continue;
+            } else {
+                if(plain[6]==2)size=plain[7];
+                else if(plain[6]==3){bits=plain[7];size=(bits+7)/8;}
+                else continue;
+            }
+            if(!size||size>data.size())continue;
+            datapump_speculation_barrier();
+            if(std::ranges::any_of(data.subspan(size),[](auto b){return b!=0;}))continue;
+            result.bytes=unpack_text(data.first(size),bits,8*page_source_bytes);
+            const auto layout=text_layout(result.bytes);
+            if(page_shape(layout,utc).header!=header||layout.bytes!=size||layout.dictionary_bits!=bits)continue;
+            result.file=false;result.authenticated=false;
+            return result;
+        }
+        return {};
     } catch(const Error&) {return {};}
 }
 
@@ -271,7 +397,7 @@ struct Assembler::Impl {
         std::array<std::uint8_t,32> hash{};
         std::int64_t utc=0;
         std::uint64_t touched=0;
-        std::uint32_t size=0;
+        std::uint32_t size=0,dictionary_bits=0;
         std::uint16_t blocks=0;
         std::uint8_t flags=0;
         bool occupied=false,disputed=false,delivered=false;
@@ -327,9 +453,12 @@ struct Assembler::Impl {
         const auto timestamp=number(plain.subspan(16,8));
         const auto ordinal=number(plain.subspan(40,2)),blocks=number(plain.subspan(42,2));
         const auto size=number(plain.subspan(44,4));const auto flags=plain[48];
+        const auto bits=number(plain.subspan(49,4));
         if(timestamp==0||timestamp>=253402300800ULL||size>max_message_bytes||flags>3||
-           std::ranges::any_of(plain.subspan(49,7),[](auto b){return b!=0;}))return {};
-        const auto body_size=size+((flags&2)?signature_bytes:0);
+           (bits&&((flags&1)||(bits+7)/8>=size))||
+           std::ranges::any_of(plain.subspan(53,3),[](auto b){return b!=0;}))return {};
+        const auto packed_size=bits?(bits+7)/8:size;
+        const auto body_size=packed_size+((flags&2)?signature_bytes:0);
         const auto expected_blocks=std::max<std::uint64_t>(1,(body_size+cell_bytes-1)/cell_bytes);
         if(blocks!=expected_blocks||blocks>max_records||ordinal>=blocks)return {};
         datapump_speculation_barrier();
@@ -341,13 +470,14 @@ struct Assembler::Impl {
             slot=std::ranges::find_if(slots,[](const Slot& s){return !s.occupied;});
             if(slot==slots.end())slot=std::ranges::min_element(slots,{},&Slot::touched);
             slot->clear();slot->occupied=true;slot->size=static_cast<std::uint32_t>(size);
+            slot->dictionary_bits=static_cast<std::uint32_t>(bits);
             slot->blocks=static_cast<std::uint16_t>(blocks);slot->flags=flags;slot->utc=static_cast<std::int64_t>(timestamp);
             std::copy(transfer.begin(),transfer.end(),slot->transfer.begin());
             std::copy(hash.begin(),hash.end(),slot->hash.begin());
         }
         slot->touched=++counter;
         if(slot->disputed||slot->delivered)return {};
-        if(slot->size!=size||slot->blocks!=blocks||slot->flags!=flags||slot->utc!=static_cast<std::int64_t>(timestamp)||
+        if(slot->size!=size||slot->dictionary_bits!=bits||slot->blocks!=blocks||slot->flags!=flags||slot->utc!=static_cast<std::int64_t>(timestamp)||
            !std::equal(hash.begin(),hash.end(),slot->hash.begin())) {slot->disputed=true;return {};}
         const auto index=datapump_index_nospec(static_cast<std::size_t>(ordinal),max_records);
         const auto offset=index*cell_bytes;
@@ -359,17 +489,20 @@ struct Assembler::Impl {
         std::copy(cell.begin(),cell.end(),slot->source.begin()+static_cast<std::ptrdiff_t>(offset));
         slot->received[index]=true;
         if(slot->received.count()!=blocks)return {};
-        const auto source=View(slot->source).first(static_cast<std::size_t>(size));
-        if(digest(source)!=slot->hash){slot->disputed=true;return {};}
+        const auto source=View(slot->source).first(static_cast<std::size_t>(packed_size));
         bool authenticated=false;
         if(flags&2) {
             if(!keys.signing){slot->disputed=true;return {};}
             const auto signed_bytes=transcript(channel,slot->transfer,(flags&1)!=0,slot->utc,size,hash,*keys.signing);
             authenticated=keys.signing->verify(fast::SignatureAlgorithm::sqisign_i,signed_bytes,
-                View(slot->source).subspan(static_cast<std::size_t>(size),signature_bytes));
+                View(slot->source).subspan(static_cast<std::size_t>(packed_size),signature_bytes));
             if(!authenticated){slot->disputed=true;return {};}
         }
-        Message message{Bytes(source.begin(),source.end()),(flags&1)!=0,authenticated,slot->utc};
+        Message message;
+        try {message.bytes=unpack_text(source,bits,size);}
+        catch(const Error&) {slot->disputed=true;return {};}
+        if(message.bytes.size()!=size||digest(message.bytes)!=slot->hash){slot->disputed=true;return {};}
+        message.file=(flags&1)!=0;message.authenticated=authenticated;message.utc=slot->utc;
         slot->delivered=true;
         OPENSSL_cleanse(slot->source.data(),slot->source.size());slot->received.reset();
         return message;

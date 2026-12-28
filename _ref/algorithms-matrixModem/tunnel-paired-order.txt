@@ -1,0 +1,24 @@
+Baseline
+3,1,0,1,2,0,0,2,2,1,2,0,2,0,3,3,1,3,1,3,3,1,0,2,1,3,2,0,3,2,0,1,0,2,1,3,1,0,3,2,
+violations 0 masks 5002 min rows 10 masks under 12 rows 17 squared imbalance 32396
+Expected misses at 10% extra erasures (19,22,28 body) 0.778469 0.782871 2.45128
+Expected misses at 20% extra erasures (19,22,28 body) 15.6098 16.3415 52.082
+Expected misses at 30% extra erasures (19,22,28 body) 101.026 111.777 292.145
+40 burst standard/short 21 23
+60 burst standard/short 41 43
+68 burst standard/short 49 51
+76 burst standard/short 57 59
+80 burst standard/short 61 63
+Holdout min rows 11 expected 19-symbol misses at 40 (of 1000) 172.4 at 40..80 (of 41000) 1148.28
+Candidate
+1,3,0,1,0,0,2,2,2,3,2,2,2,2,1,1,1,1,1,1,3,1,0,0,1,3,2,0,3,2,0,1,0,2,1,3,1,0,3,2,
+violations 0 masks 5002 min rows 12 masks under 12 rows 0 squared imbalance 17080
+Expected misses at 10% extra erasures (19,22,28 body) 0.310461 0.313875 1.77965
+Expected misses at 20% extra erasures (19,22,28 body) 10.7413 11.4066 46.9311
+Expected misses at 30% extra erasures (19,22,28 body) 85.3058 95.7691 280.131
+40 burst standard/short 21 23
+60 burst standard/short 41 43
+68 burst standard/short 49 51
+76 burst standard/short 57 59
+80 burst standard/short 61 64
+Holdout min rows 12 expected 19-symbol misses at 40 (of 1000) 167.35 at 40..80 (of 41000) 1019.36

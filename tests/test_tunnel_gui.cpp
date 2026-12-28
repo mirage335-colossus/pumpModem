@@ -266,7 +266,8 @@ void interrupted_send() {
     settings.divider=1;
     const auto& relay=*tunnel::relay("iss-vhf");
     Memory memory;
-    Bytes source(tunnel::source_cell_size(1)*4+1,0x35);
+    // Use literal text so this still spans exactly five records after packing.
+    Bytes source(tunnel::source_cell_size(1)*4+1,'X');
     memory.tx={tunnel::seal_message(settings.keys,settings.channel,source,false,1730112345,1),1,2,0};
     auto& tx=memory.tx;
     check(tx.records.size()==5&&tx.total()==40,"Whole train or public slot reuse geometry");
@@ -305,6 +306,18 @@ void pass_planning() {
           !observation_edge(passes[1],610,true,0) && !observation_edge(passes[1],975,false,820) &&
           !observation_edge(passes[1],820,false,0) && !observation_edge(passes[0],1,false,0),
           "Observation retunes escaped the idle long-pass shoulders");
+    const auto plan_bytes=[&](std::string_view text) {
+        return planning_bytes(s,Bytes(text.begin(),text.end()),false);
+    };
+    check(plan_bytes("ab3pi")==2&&plan_bytes("ab3pi ")==3&&plan_bytes("HEL")==5&&
+          plan_bytes("ab3pi 1")==3&&plan_bytes("ab3pi 1 go")==5&&
+          plan_bytes("ab3pj")==4&&plan_bytes("ab3pj ")==5&&plan_bytes("ab3pj/p")==6&&
+          plan_bytes("ab3pj 1 go")==7&&plan_bytes("ab3pj/p 10")==8,
+          "planned page overstates parity for a partial last dictionary byte");
+    const Bytes packed(20,'a'),bulk(1601,'a');
+    check(planning_bytes(s,packed,false)==10&&train_for(s,100,planning_bytes(s,packed,false),false).page&&
+          planning_bytes(s,bulk,true)==bulk.size()&&planning_bytes(s,bulk,false)==801,
+          "preview and delivery disagree on shared text packing or file bypass");
     const auto page=train_for(s,100,16,false);
     const auto plan=complete_window(passes,3,0,page);
     check(page.page&&page.sweeps==1&&page.stripes==80&&plan.repetitions==1&&plan.open>=1500&&
@@ -321,7 +334,7 @@ void pass_planning() {
     const auto late=schedule(s,relay,passes,721,16,false);
     check(late.divider==100&&late.exchanges()==80&&late.window.open>=1500,
           "Auto did not prefer 100x within a long pass");
-    for(auto [length,rate]:{std::pair{267.19,0u},{267.2,50u},{400.79,50u},{400.8,100u},{415.,100u}}) {
+    for(auto [length,rate]:{std::pair{267.19,0u},{267.2,50u},{400.79,50u},{400.8,50u},{415.,50u},{535.,100u}}) {
         for(double start:{0.,1798200000.}) {
             const satellite::Pass edge{start,start+length,start+length/2,45};
             auto tx=schedule(s,relay,std::span(&edge,1),start,16,false);
@@ -330,14 +343,30 @@ void pass_planning() {
     }
     const std::array<satellite::Pass,2> obstructed{{{0,415,205,70},{600,1110,855,78}}};
     s.blocked_percent=10;
-    const auto sheltered=schedule(s,relay,obstructed,0,16,false);
-    check(sheltered.divider==50&&sheltered.exchanges()==62&&!blocked_in_simulation(s,sheltered,0)&&
-          schedule(s,relay,obstructed,415,16,false).divider==100,
-          "Auto missed a blocked edge or muted live RX");
+    const auto live_unmasked=schedule(s,relay,obstructed,0,16,false);
+    s.blocked_percent=0;
+    const auto live_baseline=schedule(s,relay,obstructed,0,16,false);
+    check(live_baseline.divider==50&&live_baseline.extra_repair&&!live_baseline.limited_repair&&
+          live_unmasked.divider==live_baseline.divider&&
+          live_unmasked.exchanges()==live_baseline.exchanges()&&
+          live_unmasked.window.open==live_baseline.window.open&&
+          live_unmasked.window.close==live_baseline.window.close,
+          "Simulation-only edge obstruction changed live Auto scheduling");
+    s.live=false;
+    s.blocked_percent=10;
+    s.simulation_seconds=415;
+    const auto sheltered=schedule(s,relay,{},0,16,false);
+    auto longer=s;longer.simulation_seconds=510;
+    check(sheltered.divider==50&&sheltered.exchanges()==62&&
+          blocked_in_simulation(s,sheltered,0)&&!blocked_in_simulation(s,sheltered,31)&&
+          schedule(longer,relay,{},0,16,false).divider==100,
+          "Simulation Auto missed a blocked edge or failed to preserve later pass fit");
     s.divider=100;
     check(schedule(s,relay,obstructed,0,16,false).divider==100,"Blockage overrode a manual rate");
     s.divider=0;
     s.blocked_percent=0;
+    s.simulation_seconds=0;
+    s.live=true;
     Outgoing resume;
     resume.records.resize(1);resume.divider=50;resume.next=145;
     s.sweep_policy=SweepPolicy::pass_budget;
@@ -347,6 +376,9 @@ void pass_planning() {
     check(!schedule(s,relay,passes,0,17,false).window.repetitions&&
           !schedule(s,relay,passes,0,1,true).window.repetitions,"Auto shortened bulk or chose a fast divider");
     s.downlink.loss_db=157; // 100x meets reserve, 50x does not
+    const auto marginal=schedule(s,relay,obstructed,0,16,false);
+    check(marginal.divider==100&&marginal.limited_repair&&marginal.window.close<=415&&
+          marginal.window.repetitions,"Lost the only usable rate on an early marginal pass");
     check(schedule(s,relay,passes,0,16,false).window.open>=1500,"Dropped the requested reserve for an early pass");
     s.downlink.loss_db=140;
     s.divider=1;
@@ -408,7 +440,7 @@ void pass_planning() {
         check(guard>=1. && mission.page_guard_seconds(norad,edge-1.)>guard &&
               guarded.window.repetitions && guarded.window.open>=epoch+guard &&
               guarded.window.close<=p.end_utc-guard,"Auto did not reserve uncertain pass edges");
-        std::size_t opportunities=0,fallback=0;
+        std::size_t opportunities=0,fallback=0,repaired=0;
         double longest=0;
         for(unsigned day=0;day<7;++day) {
             const auto start=epoch+day*86400.;
@@ -418,11 +450,13 @@ void pass_planning() {
                 const auto fit=complete_window(std::span(&p,1),start+3,0,page);
                 const auto automatic=schedule(s,*tunnel::relay(id),std::span(&p,1),start+3,16,false);
                 if(automatic.window.repetitions) {
-                    check(automatic.divider==(fit.repetitions?100u:50u)&&
+                    check(automatic.divider==(fit.repetitions&&!automatic.extra_repair?100u:50u)&&
+                          (!automatic.extra_repair||fit.repetitions)&&
                           automatic.window.close<=p.end_utc&&automatic.window.open>=p.start_utc&&
                           automatic.window.close-automatic.window.open+.001>=automatic.exchanges()*automatic.train.exchange,
-                          "Auto scheduled a page past the horizon or chose a lower divider");
+                          "Auto scheduled a page past the horizon or changed rate without a repair deficit");
                     fallback+=automatic.divider==50;
+                    repaired+=automatic.extra_repair;
                 } else check(p.end_utc-std::max(p.start_utc,start+3)<267.2,"Missed an available 50x pass");
                 if(!fit.repetitions)continue;
                 check(fit.page_exchanges>=60&&fit.page_exchanges<=80&&fit.close<=p.end_utc&&
@@ -430,7 +464,7 @@ void pass_planning() {
                 ++opportunities;
             }
         }
-        std::cout<<id<<" built-in week · "<<opportunities<<" 100x windows · "<<fallback<<" 50x fallbacks · longest "<<longest<<" s\n";
+        std::cout<<id<<" built-in week · "<<opportunities<<" 100x windows · "<<fallback<<" 50x selections ("<<repaired<<" for repair) · longest "<<longest<<" s\n";
         check(opportunities>0&&fallback>0,"Missing one Auto rate throughout the reference week");
     }
     const auto compact=train_for(s,50,8,false);
@@ -702,10 +736,14 @@ void run(bool all) {
     }
     app.select_page(P::tunnel_satellite);
     check(!app.field(F::tunnel_monitor_echo).checked,"Developer echo leaked");
-    app.edit(F::tunnel_message,"CQ TEST");
+    app.edit(F::tunnel_message,"ab3pi 1 go");
+    const auto first_message=app.field(F::tunnel_message).text;
+    check(tunnel::text_layout(Bytes(first_message.begin(),first_message.end())).dictionary_bits==34,
+          "Unexpected packed length for callsign with status and text");
     app.edit(F::tunnel_callsign,"");
     check(!app.enabled(C::tunnel_transmit)&&!app.enabled(C::tunnel_transmit_noise),"Unset AX.25 source allowed");
-    app.edit(F::tunnel_callsign,"AB3PI");
+    app.edit(F::tunnel_callsign,"W2XYZ-2");
+    check(app.field(F::tunnel_message).text=="ab3pi 1 go","Packet address changed the message");
     app.edit(F::tunnel_channel,"a1");
     check(!app.enabled(C::tunnel_transmit),"Mixed channel accepted");
     const auto& controls=ui::console_screen();
@@ -721,11 +759,27 @@ void run(bool all) {
     app.select(F::tunnel_sim_pass,"240");
     check(app.field(F::tunnel_rate).text.find("exceeds 240 s")!=std::string::npos,"Short pass appeared usable");
     app.select(F::tunnel_sim_pass,"415");
+    const auto check_preview=[&](std::string text,std::string_view parity) {
+        app.edit(F::tunnel_message,std::move(text));
+        // Draft edits refresh on the next 25 Hz application poll.
+        const auto deadline=std::chrono::steady_clock::now()+2s;
+        const auto& label=app.field(F::tunnel_rate).text;
+        while(label.find(parity)==std::string::npos&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();std::this_thread::sleep_for(5ms);
+        }
+        check(label.find(parity)!=std::string::npos&&label.find("12-bit code")!=std::string::npos,
+              "Wrong page protection preview · "+label);
+    };
+    check_preview("ab3pi","extra parity (10-bit)");
+    check_preview("ab3pi 1","extra parity (26-bit)");
+    check_preview("ab3pi 1 go","extra parity (34-bit)");
+    check_preview("ab3pj 1 go","extra parity (50-bit)");
     check(app.field(F::tunnel_rate).text.find("100× · 12 Hz · Page · 62 frames")!=std::string::npos,
           "Clear pass did not prefer 100x");
     app.select(F::tunnel_blocked_edges,"10");
     check(app.field(F::tunnel_rate).text.find("50× · 24 Hz · Page · 62 frames")!=std::string::npos,
           "Auto did not budget for expected loss at the horizons");
+    check_preview("ab3pi","extra parity (10-bit)");
     app.select(F::tunnel_sim_pass,"360");
     check(app.field(F::tunnel_rate).text.find("50× · 24 Hz · Page · 53 frames")!=std::string::npos,
           "Preview missed the intermediate pass budget");
@@ -743,7 +797,7 @@ void run(bool all) {
     const auto& simulated_rows=app.field(F::tunnel_received).records;
     app.toggle(F::tunnel_simulated_rx,true);
     check(simulated_rows.size()==1&&simulated_rows.front().cells.at(0).text.starts_with("SIM · ")&&
-          simulated_rows.front().cells.at(1).text=="CQ TEST","Could not inspect the latest simulated decode");
+          simulated_rows.front().cells.at(1).text=="ab3pi","Packet callsign leaked into the simulated page");
     app.toggle(F::tunnel_simulated_rx,false);
     check(simulated_rows.empty(),"Simulated row persisted while hidden");
     app.toggle(F::tunnel_simulated_rx,true);
@@ -751,6 +805,7 @@ void run(bool all) {
     app.toggle(F::tunnel_simulated_rx,false);
     app.toggle(F::tunnel_simulated_rx,true);
     check(simulated_rows.empty(),"Clear received left a hidden simulated message");
+    app.edit(F::tunnel_message,"CQ TEST");
     app.select(F::tunnel_blocked_edges,"0");
     app.select(F::tunnel_sim_pass,"600");
     app.select(F::tunnel_spread,"hf");
@@ -773,6 +828,8 @@ void run(bool all) {
     check(app.field(F::tunnel_status).text.find("24 exchanges")!=std::string::npos,"Default page did not send three sweeps");
     check(inbox.front().cells.at(0).text.find("PUBLIC · UNSIGNED")!=std::string::npos,"Unsigned public page not flagged");
     app.select(F::tunnel_pass_use,"page");
+    app.edit(F::tunnel_message,std::string(20,'a'));
+    check(app.enabled(C::tunnel_transmit),"Longer text that fits after shared encoding was rejected");
     app.edit(F::tunnel_message,"This exceeds sixteen bytes.");
     check(!app.enabled(C::tunnel_transmit),"Oversized page enabled");
     app.edit(F::tunnel_message,"CQ TEST");

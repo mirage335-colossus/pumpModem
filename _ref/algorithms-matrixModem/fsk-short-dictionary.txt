@@ -1,0 +1,36 @@
+previous calls=4689 mean_bits=42.0640 words=4.6850 flagged_mean_bits=58.0640 words=6.2378 <=4=32 <=3=0 max_bits=87 flagged_short_call_words=5.5512
+  480 bits / 48 words / 4.5283 bits per byte  the next pass starts in ten minutes. please listen for my signal and let me know how well you can hear it.
+  431 bits / 44 words / 6.3382 bits per byte  cq ab3pi em10, weak signal at 14:30 utc. please try again on 20m. 73
+  300 bits / 30 words / 5.4545 bits per byte  the quick brown fox jumps over the lazy dog lorem ipsum
+  32 bits / 4 words / 6.4000 bits per byte  ab3pi
+  48 bits / 5 words / 6.8571 bits per byte  ab3pi 0
+  48 bits / 5 words / 6.8571 bits per byte  ab3pi 1
+  81 bits / 9 words / 11.5714 bits per byte  AB3PI 0
+  60 bits / 6 words / 6.0000 bits per byte  ab3pi 1 go
+space calls=4689 mean_bits=28.9923 words=3.3655 flagged_mean_bits=38.9923 words=4.3655 <=4=5418 <=3=532 max_bits=46 flagged_short_call_words=3.6111
+  536 bits / 54 words / 5.0566 bits per byte  the next pass starts in ten minutes. please listen for my signal and let me know how well you can hear it.
+  351 bits / 36 words / 5.1618 bits per byte  cq ab3pi em10, weak signal at 14:30 utc. please try again on 20m. 73
+  293 bits / 30 words / 5.3273 bits per byte  the quick brown fox jumps over the lazy dog lorem ipsum
+  26 bits / 3 words / 5.2000 bits per byte  ab3pi
+  36 bits / 4 words / 5.1429 bits per byte  ab3pi 0
+  36 bits / 4 words / 5.1429 bits per byte  ab3pi 1
+  78 bits / 8 words / 11.1429 bits per byte  AB3PI 0
+  52 bits / 6 words / 5.2000 bits per byte  ab3pi 1 go
+selected calls=4689 mean_bits=29.4528 words=3.3707 flagged_mean_bits=37.4528 words=4.1689 <=4=6630 <=3=1164 max_bits=44 flagged_short_call_words=3.1711
+  558 bits / 56 words / 5.2642 bits per byte  the next pass starts in ten minutes. please listen for my signal and let me know how well you can hear it.
+  350 bits / 35 words / 5.1471 bits per byte  cq ab3pi em10, weak signal at 14:30 utc. please try again on 20m. 73
+  302 bits / 31 words / 5.4909 bits per byte  the quick brown fox jumps over the lazy dog lorem ipsum
+  26 bits / 3 words / 5.2000 bits per byte  ab3pi
+  34 bits / 4 words / 4.8571 bits per byte  ab3pi 0
+  34 bits / 4 words / 4.8571 bits per byte  ab3pi 1
+  76 bits / 8 words / 10.8571 bits per byte  AB3PI 0
+  50 bits / 5 words / 5.0000 bits per byte  ab3pi 1 go
+selected+ab3pi calls=4689 mean_bits=29.4528 words=3.3707 flagged_mean_bits=37.4528 words=4.1689 <=4=6630 <=3=1164 max_bits=44 flagged_short_call_words=3.1711
+  558 bits / 56 words / 5.2642 bits per byte  the next pass starts in ten minutes. please listen for my signal and let me know how well you can hear it.
+  334 bits / 34 words / 4.9118 bits per byte  cq ab3pi em10, weak signal at 14:30 utc. please try again on 20m. 73
+  302 bits / 31 words / 5.4909 bits per byte  the quick brown fox jumps over the lazy dog lorem ipsum
+  10 bits / 1 word / 2.0000 bits per byte  ab3pi
+  18 bits / 2 words / 2.5714 bits per byte  ab3pi 0
+  18 bits / 2 words / 2.5714 bits per byte  ab3pi 1
+  76 bits / 8 words / 10.8571 bits per byte  AB3PI 0
+  34 bits / 4 words / 3.4000 bits per byte  ab3pi 1 go

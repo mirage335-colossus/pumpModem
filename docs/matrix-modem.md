@@ -107,6 +107,61 @@ selected text or bits. **Attach file…** stays visible and requires a loaded
 private encryption key. With a file attached, **Use file** returns to it
 from either editor and **Remove file** discards the selected file.
 
+### Shared text dictionary
+
+**Use matching builds at both ends.** This revision changes the text codes
+used by Matrix and [Satellite Tunnel](satellite-tunnel.md). There is no
+on-air version or automatic detection. An older peer could display different
+text even when it received every word correctly. Raw bits, attachments,
+ten-bit DATA words, keyed phase transitions, interleaving and physical
+quiet-slot completion keep their existing formats.
+
+The [shared codec](../src/compression_short.cpp) encodes each exact
+lowercase occurrence of `ab3pi` as one ten-bit token, even within a longer
+string. It preserves case and uses the following consecutive codes for
+all other bytes, most significant bit first.
+
+| Input in code order | Bits per byte | First code |
+|---|---:|---|
+| Space followed by `aknw301` | 4 | `0000` |
+| `bcdefghijlmopqrstuvxyz2456789` | 6 | `100000` |
+| `/-` | 7 | `1111010` |
+| `.,:` | 8 | `11111000` |
+| `;?!` | 8 | `11111100` |
+| All other bytes, including uppercase | 16 | `11111111` followed by the original byte |
+
+The four ten-bit patterns starting with `0xfb` have fixed assignments.
+
+| Code | Assignment |
+|---|---|
+| `1111101100` | The five text bytes `ab3pi` |
+| `1111101101` | Matrix private attachment collision escape, only with the full matching prefix |
+| `1111101110` | Reserved |
+| `1111101111` | Reserved |
+
+Keep both reserved entries unused for ordinary compression. Assign either
+only on explicit request and demonstrated need for a future callsign or
+a crucially important message. The text decoder rejects both entries.
+
+For short pages, type lowercase if appropriate. `ab3pi` fits one DATA
+word. Both `ab3pi 0` and `ab3pi 1` take 18 bits before padding, two DATA
+words. `ab3pi 1 go` takes 34 bits, four words. `AB3PI 0` still takes 76
+bits. A callsign or trailing digit is ordinary text and triggers no action.
+No station setting, callsign lookup or special syntax is required.
+
+The original [theoretical comparison](../_ref/algorithms-matrixModem/fsk-short-dictionary.cpp)
+weights each of the 4,689 distinct base calls in the bundled FT catalog
+equally, in lowercase, with either suffix equally likely. Mean DATA words
+per call plus space and digit fell from 6.24 to 4.17. Giving only space
+and `aknw3` four bits and `ers457` five took 4.37. All 9,378 selected-table
+examples fit within 44 bits. This sample excludes portable suffixes.
+The [sample results](../_ref/algorithms-matrixModem/fsk-short-dictionary.txt)
+also show the trade-off. Ordinary lowercase prose grew from 4.53 to 5.26
+bits per byte, while a report with digits and punctuation fell from 6.34
+to 5.15. The dedicated `ab3pi` token lowers that report to 4.91 bits
+per byte and leaves the catalog results unchanged. These are source
+lengths before channel coding and repetition.
+
 Text of up to 64 bytes without a file uses the same compact format with
 either key. It adds no marker or authentication tag. Matrix uses the fixed
 prefix table, packs the compressed bits directly into ten-bit DATA words
@@ -114,11 +169,11 @@ and fills any unused bits of the last word with ones. The receiver consumes
 whole prefix codes before discarding that final padding, which preserves
 trailing spaces. Private dictionary text that would begin with the exact
 120-bit raw attachment marker prefix has its first five bits replaced by
-`11111`, the escape spelling of `h` that canonical text cannot use. The
+`11111`, yielding the first word `1111101101`. The
 receiver restores those bits only on a full exact match. This adds no bits
 and distinguishes generated text from attachments. Deliberate raw bits can
 still match either format.
-For example, `t` compresses to `010` and sends the single word `0101111111`.
+For example, `t` compresses to `110000` and sends the single word `1100001111`.
 The Console estimates DATA airtime separately from the following quiet time.
 After playback ends, **Cancel** counts down for up to five seconds of the
 remaining quiet wait. If quiet time remains, **Cancel quiet wait** releases
@@ -4405,8 +4460,9 @@ requires at least 140 ms per tone under the ordinary guard, which selects
 160 ms tones and a 5.120-second single-copy DATA word at the same link budget.
 
 The Acoustic message `the quick brown fox jumps over the lazy dog lorem ipsum`
-compresses to 30 DATA words and takes 15.360 seconds of DATA airtime.
-In nominal simulation its measured FFT peaks are about 81 dB above the
+now uses 302 bits, or 31 DATA words and 15.872 seconds of DATA airtime.
+The original nominal simulation used the previous dictionary, 30 words
+and 15.360 seconds of DATA. Its measured FFT peaks were about 81 dB above the
 modeled noise. The extended replay scale separates the strong tones and
 their FFT leakage while showing the same input power values.
 
@@ -6426,11 +6482,15 @@ The original monitor detected 13 Auxiliary observations during
 `the quick brown fox` and resolved none. With ideal oscillators it
 resolved all 14 observations. Replaying the original impaired IQ through
 the updated monitor resolved `blah` on 12 of the 13 observations with
-no incorrect text. At this UTC, `fox` also yielded a confirmed callsign
+no incorrect text. At this UTC, `fox` (three words with the previous
+dictionary) also yielded a confirmed callsign
 with seeds 1, 2, 213, 421, 713, 972 and 973. A wrong-key run detected
 the beacon without reporting text. With Helper disabled there was no
 beacon report. A single 0.512 s word did not supply enough records for
-confirmation. A 16-character control remained unresolved with the
+confirmation. With the current dictionary `fox` takes just two words.
+Fixed-frequency Auto and Fast 62 recovered those words and closure but
+missed the callsign. Both confirmed it with the three-word `foxy` control.
+A 16-character control remained unresolved with the
 declared oscillators. These are simulated examples, without a guarantee
 of decoding at every epoch, record length or physical receiver level.
 
@@ -7935,6 +7995,15 @@ and WebAssembly files passed all assertions directly in 64.285 s. Keep
 the short logs in `local-evidence/dense-tones/` until the browser timing
 discrepancy is resolved. Recheck with
 `ctest --test-dir build/wasm -R '^wasm_runtime$' --output-on-failure -j1`.
+
+For the [shared dictionary](#shared-text-dictionary), native and WebAssembly
+wire vectors passed. The compiled WebAssembly composer produced the
+ten-bit `ab3pi` word and the simulation returned word 1004 followed by
+scored quiet and the original read-only text. The broader `wasm_runtime`
+test passed the new previews but exceeded its progress deadline while
+preparing All Test Suites. Keep `local-evidence/tun-wasm-final-check.log`
+until the isolated runtime check above passes or the stalled preparation
+is independently diagnosed.
 
 During FHSS tracking validation the host-pause assertion in
 `matrix_assignment` failed once and passed on an unchanged isolated

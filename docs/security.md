@@ -238,9 +238,10 @@ followed by zeros pads the file to the next ten-bit word boundary, using
 are separate drafts and transfers.
 
 If packed private dictionary text starts with the exact 120-bit raw marker
-prefix, its first five bits are replaced with `11111`. This is the escape
-spelling of `h` that canonical text cannot use. The receiver restores the
-bits only on a full exact match. Generated text needs no extra bits and remains
+prefix, its first five bits are replaced with `11111`. The resulting first
+word `1111101101` is reserved for this escape. The adjacent dictionary
+word `1111101100` expands to `ab3pi` and cannot trigger the escape.
+The receiver restores the bits only on a full exact match. Generated text needs no extra bits and remains
 distinct from attachments. Intentional raw bits can still match either form.
 
 While awaiting completion, the private receiver suppresses tentative

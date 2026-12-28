@@ -50,12 +50,27 @@ void check_message_codec() {
         require(decoded.text == text && decoded.bits == datapump::compression::encode_short_bits(text),
                 "compact text lost exact bytes or retained word padding");
     };
-    check_compact_text({'t'}, {0x17f});
-    check_compact_text({'t', ' '}, {0x10f});
-    check_compact_text({'t', ' ', ' '}, {0x101});
-    check_compact_text({'t', 'e', 'n'}, {0x11b}); // Exactly ten bits, ending in ones.
-    check_compact_text({'A'}, {0x3e8, 0x0ff});
-    check_compact_text({'t', 0xff}, {0x17f, 0x3ff}); // A complete all-one escape followed by padding.
+    check_compact_text({'t'}, {0x30f});
+    check_compact_text({'t', ' '}, {0x300});
+    check_compact_text({'t', ' ', ' '}, {0x300,0x03f});
+    check_compact_text({'t', '1'}, {0x307}); // Exactly ten bits, ending in ones.
+    check_compact_text({'A'}, {0x3fd,0x01f});
+    check_compact_text({'t', 0xff}, {0x30f,0x3ff,0x3ff}); // A complete all-one escape followed by padding.
+    check_compact_text({'a','b','3','p','i'}, {0x3ec});
+    check_compact_text({'a','b','3','p','i',' ','0'}, {0x3ec,0x01b});
+    check_compact_text({'a','b','3','p','i',' ','1'}, {0x3ec,0x01f});
+    check_compact_text({'a','b','3','p','i',' ','1',' ','g','o'}, {0x3ec,0x01c,0x096,0x2ff});
+    const std::array<std::uint16_t, 1> call_word{0x3ec};
+    require_error([&] { (void)decode_message(MessageKind::text, call_word, 4); },
+                  "single-word callsign expanded beyond the configured byte limit");
+    for (std::uint16_t word : {0x3ed, 0x3ee, 0x3ef}) {
+        const std::array<std::uint16_t, 1> reserved{word};
+        require_error([&] { (void)decode_message(MessageKind::text, reserved); },
+                      "reserved dictionary word became public text");
+        const auto raw = decode_message(MessageKind::raw_bits, reserved);
+        require(encode_message(MessageKind::raw_bits, raw.bits).front() == word,
+                "text reservations affected raw DATA");
+    }
 
     const std::array<std::uint8_t, 5> common{{' ', 'e', 't', 'a', 'o'}};
     const auto common_words = encode_message(MessageKind::text, common);
@@ -72,7 +87,7 @@ void check_message_codec() {
             "escaped text bytes were not preserved exactly");
     const datapump::Bytes full_text(message_text_limit, 0xff);
     const auto full_words = encode_message(MessageKind::text, full_text);
-    require(full_words.size() == (13 * full_text.size() + 9) / 10 &&
+    require(full_words.size() == (16 * full_text.size() + 9) / 10 &&
             decode_message(MessageKind::text, full_words).text == full_text,
             "maximum-size compact text did not survive its final word padding");
 
@@ -106,17 +121,17 @@ void check_message_codec() {
     require_error([&] { (void)encode_message(MessageKind::raw_bits, eleven_bits, 1); },
                   "raw encoder allocated beyond the configured one-word bound");
 
-    const std::array<std::uint16_t, 1> mixed_padding{0x17e};
+    const std::array<std::uint16_t, 1> mixed_padding{0x30e};
     require_error([&] { (void)decode_message(MessageKind::text, mixed_padding); }, "mixed text padding was accepted");
-    const std::array<std::uint16_t, 2> extra_word{0x11b, 0x3ff};
+    const std::array<std::uint16_t, 2> extra_word{0x307, 0x3ff};
     require_error([&] { (void)decode_message(MessageKind::text, extra_word); }, "an entire word was mistaken for text padding");
-    const std::array<std::uint16_t, 2> noncanonical{0x3ee, 0x27f}; // Escaped 't' followed by seven ones.
+    const std::array<std::uint16_t, 2> noncanonical{0x3fd, 0x34f}; // Escaped 't' followed by four ones.
     require_error([&] { (void)decode_message(MessageKind::text, noncanonical); }, "noncanonical escaped byte was accepted");
-    const std::array<std::uint16_t, 1> incomplete_escape{0x3e8};
+    const std::array<std::uint16_t, 1> incomplete_escape{0x3fc};
     require_error([&] { (void)decode_message(MessageKind::text, incomplete_escape); }, "truncated literal was accepted");
     const std::array<std::uint16_t, 1> only_ones{0x3ff};
     require_error([&] { (void)decode_message(MessageKind::text, only_ones); }, "a word without complete tokens was accepted");
-    const datapump::Bytes padded_exact_bits{0, 1, 0, 1};
+    const datapump::Bytes padded_exact_bits{0, 1, 0, 1, 1};
     require_error([&] { (void)datapump::compression::decode_short_bits(padded_exact_bits); },
                   "the shared exact-bit decoder accepted Matrix word padding");
     auto oversized_word = common_words;
@@ -320,6 +335,8 @@ void check_private_message_codec() {
     require(words == encode_private_message(text, other_key) && decode_private_message(words, other_key) == text,
             "logical DATA codec unexpectedly depended on private key");
     require(!private_message_prefix({}), "empty words recognized as attachment");
+    const auto call = round_trip(PrivateMessage{{'a','b','3','p','i'}, {}, {}});
+    require(call == std::vector<std::uint16_t>{0x3ec}, "private callsign acquired framing");
 
     // Include arbitrary binary bytes, trailing zeros and lengths above the
     // ordinary public text limit. No length or other frame is added.
@@ -336,14 +353,25 @@ void check_private_message_codec() {
     const PrivateMessage marker_text{{literal.begin(), literal.end()}, {}, {}};
     const auto marker_text_words = round_trip(marker_text);
     require(!private_message_prefix(marker_text_words), "dictionary text mistaken for raw attachment");
-    // These ordinary dictionary words happen to be exactly the raw file
-    // marker for x.bin plus padding, before checking the XZ body.
-    const auto collision = round_trip(PrivateMessage{{}, "x.bin", {}});
-    const auto collision_text = decode_message(MessageKind::text, collision, 256).text;
+    // These dictionary tokens pack to exactly the 120-bit raw file prefix.
+    // The existing five-bit substitution must still be impossible in text.
+    constexpr std::string_view spelling = "knwa3w3wwawnwcn3a3ngwknknknk ";
+    const datapump::Bytes collision_text(spelling.begin(),spelling.end());
+    const auto collision = encode_message(MessageKind::text, collision_text, 256);
+    require(private_message_prefix(collision) && collision.size()==12, "missing private prefix collision fixture");
     const auto escaped = round_trip(PrivateMessage{collision_text, {}, {}});
     require(escaped.size() == collision.size() && !private_message_prefix(escaped) &&
-            encode_message(MessageKind::text, collision_text, 256) == collision,
+            escaped.front() == 0x3ed && std::equal(escaped.begin()+1,escaped.end(),collision.begin()+1),
             "literal marker collision changed the dictionary word count or selected a file");
+    auto adjacent_text = escaped;
+    adjacent_text.front() = call.front();
+    constexpr std::string_view neighboring = "ab3pi 33a3a 3 ycn3a3ngwknknknk ";
+    require(round_trip(PrivateMessage{{neighboring.begin(), neighboring.end()}, {}, {}}) == adjacent_text,
+            "private marker handling mistook the adjacent callsign for an attachment escape");
+    require_error([&] { (void)decode_message(MessageKind::text, escaped); }, "reserved prefix became ordinary text");
+    auto near_collision=escaped;
+    near_collision.back()^=1;
+    require_error([&] { (void)decode_private_message(near_collision,key); }, "partial collision escape accepted");
 
     // The packing layer treats a prepared stream as opaque, including
     // malformed bodies. XZ validation happens only after physical closure.

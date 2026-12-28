@@ -5,6 +5,7 @@
 #include "datapump/tunnel/stream.hpp"
 #include "datapump/tunnel/transmit.hpp"
 #include "datapump/tunnel/symbols.hpp"
+#include "page_code.hpp"
 #include "../channel_random_process.hpp"
 
 #include <algorithm>
@@ -430,7 +431,6 @@ void add_cases(SuiteReport& report,const Relay& relay,unsigned divider,double lo
     auto config=relay_config(relay,options);
     config.loss_db=loss;config.spread=spread;
     if(options.ssb_slow&&sideband_reception(divider))config.front_end=FrontEnd::usb;
-    const auto record_bytes=options.page?page_record_bytes:fixed_record_bytes;
     auto stripes=stripes_per_record(divider,options.page);
     if(options.page&&divider==100)
         stripes=std::clamp<std::size_t>(std::size_t(options.pass_seconds/exchange_seconds),
@@ -442,7 +442,8 @@ void add_cases(SuiteReport& report,const Relay& relay,unsigned divider,double lo
         SuiteCase row;
         row.relay_id=relay.id;row.divider=divider;row.loss_db=loss;
         row.spread=spread;row.pass_use=use;
-        row.page=options.page;row.record_bytes=record_bytes;
+        row.page=options.page;
+        row.record_bytes=options.page?page_record_bytes:fixed_record_bytes;
         row.pass=pass_budget(use,options.pass_seconds,exchange_seconds,stripes);
         const double window_start=config.scenario_time_seconds+
             (options.pass_seconds-row.pass.usable_seconds)*.5;
@@ -479,6 +480,7 @@ void add_cases(SuiteReport& report,const Relay& relay,unsigned divider,double lo
         }
         if(bounded_projection)row.pass.accumulated_record=
             project_record_erasures(divider,exchange_available,options.page);
+        if(row.pass.accumulated_record)row.record_bytes=row.pass.accumulated_record->record_bytes;
         if(measured) {
             row.trial_id=measured->id;row.outcome=measured->outcome;
             row.detail=options.page?"page stripe measured; projected byte coverage is not complete-page decoding":
@@ -649,18 +651,17 @@ std::string_view pass_use_name(PassUse use) {
 RecordErasureProjection project_record_erasures(unsigned divider,
         std::span<const std::uint8_t> available,bool page) {
     const auto stripes=stripes_per_record(divider,page),width=stripe_bytes(divider,page);
-    const auto record_bytes=page?page_record_bytes:fixed_record_bytes;
-    const auto parity=page?page_parity_symbols:parity_symbols(divider);
+    const bool extended=page&&divider==50&&available.size()>stripes;
+    const auto record_bytes=page?(extended?page_coded_bytes:page_record_bytes):fixed_record_bytes;
     if(available.size()>maximum_projected_exchanges||
        std::ranges::any_of(available,[](auto value){return value>1;}))
         throw std::invalid_argument("Tunnel erasure projection exceeds its bounded binary exchange inventory");
     RecordErasureProjection result;
     result.record_bytes=record_bytes;
-    result.erased_inner_symbols=(record_bytes-64)/2;
     result.complete_repeats=available.size()/stripes;
     result.exchanges_considered=result.complete_repeats*stripes;
-    if(page&&((divider==100&&available.size()>=minimum_slow_page_exchanges&&available.size()<stripes)||
-              (divider==50&&available.size()>=stripes&&available.size()<2*stripes)))
+    if(page&&((divider==100&&available.size()>=minimum_slow_page_exchanges)||
+              (divider==50&&available.size()>=stripes)))
         result.exchanges_considered=available.size();
     result.ignored_partial_exchanges=available.size()-result.exchanges_considered;
     std::bitset<fixed_record_bytes> observed;
@@ -671,6 +672,27 @@ RecordErasureProjection project_record_erasures(unsigned divider,
             observed[record_byte_offset(divider,shape.ordinal,byte,page)]=true;
     }
     result.observed_record_bytes=observed.count();
+    if(page) {
+        // Each reply carries whole pairs of initialization equations.
+        for(unsigned i=0;i<page_code::rows;++i) {
+            const auto at=page_code::offset(i);
+            if(observed[at]&&observed[at+1])++result.observed_initialization_symbols;
+        }
+        result.missing_initialization_coordinates=2*(page_code::required-
+            std::min(page_code::required,result.observed_initialization_symbols));
+        const auto body=result.observed_record_bytes/2-result.observed_initialization_symbols;
+        result.erased_inner_symbols=(extended?2:1)*page_body_symbols-body;
+        const auto fits=[&](std::size_t first_parity) {
+            return !result.missing_initialization_coordinates&&
+                result.erased_inner_symbols<=first_parity+(extended?page_body_symbols:0);
+        };
+        result.feasible=fits(page_parity_symbols);
+        result.compact_page_feasible=fits(short_page_parity_symbols);
+        result.tiny_page_feasible=fits(tiny_page_parity_symbols);
+        result.micro_page_feasible=fits(micro_page_parity_symbols);
+        result.nano_page_feasible=fits(nano_page_parity_symbols);
+        return result;
+    }
     result.missing_initialization_coordinates=0;
     for(std::size_t byte=0;byte<16;++byte) {
         bool present=false;
@@ -680,7 +702,7 @@ RecordErasureProjection project_record_erasures(unsigned divider,
     result.erased_inner_symbols=0;
     for(std::size_t byte=64;byte<record_bytes;byte+=2)
         result.erased_inner_symbols+=!observed[byte]||!observed[byte+1];
-    result.feasible=result.missing_initialization_coordinates==0&&result.erased_inner_symbols<=parity;
+    result.feasible=result.missing_initialization_coordinates==0&&result.erased_inner_symbols<=parity_symbols(divider);
     return result;
 }
 
@@ -836,8 +858,14 @@ std::string format_case(const SuiteCase& row) {
            <<(record.feasible?"feasible":"infeasible")
            <<" over "<<record.exchanges_considered<<" credited exchanges, "<<record.observed_record_bytes
            <<'/'<<record.record_bytes<<" bytes, "<<record.missing_initialization_coordinates
-           <<"/16 initialization coordinates missing, "<<record.erased_inner_symbols<<'/'
-           <<(row.page?page_parity_symbols:parity_symbols(row.divider))<<" inner erasure symbols";
+           <<(row.page?"/16 initialization rank deficit, ":"/16 initialization coordinates missing, ")
+           <<record.erased_inner_symbols<<'/'
+           <<(row.page?page_parity_symbols+(record.record_bytes==page_coded_bytes?page_body_symbols:0):
+                        parity_symbols(row.divider))<<" inner erasure symbols";
+        if(row.page)out<<", 50-bit page "<<(record.compact_page_feasible?"feasible":"infeasible")
+                       <<", 34-bit page "<<(record.tiny_page_feasible?"feasible":"infeasible")
+                       <<", 26-bit page "<<(record.micro_page_feasible?"feasible":"infeasible")
+                       <<", 10-bit page "<<(record.nano_page_feasible?"feasible":"infeasible");
         if(record.ignored_partial_exchanges)out<<"; "<<record.ignored_partial_exchanges
             <<" incomplete-repeat exchanges not credited";
     }

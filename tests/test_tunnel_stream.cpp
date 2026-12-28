@@ -10,6 +10,7 @@
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 
 using namespace datapump;
 using namespace datapump::tunnel;
@@ -306,37 +307,194 @@ void page_soft_erasures() {
     const auto record=seal_page(Keys{},"0",source,1766700000);
     auto stripes=fixture(record,100,0,true);
     Receiver receiver(Keys{},"0",100,Search{.page=true});
-    std::size_t damaged=0;std::optional<Message> result;
+    std::size_t damaged=0,flips=0;std::optional<Message> result;
     for(auto& stripe:stripes) {
         const auto at=record_byte_offset(100,stripe.ordinal,0,true);
-        if(at>=64&&damaged<15) {
+        if(at<page_initialization_bytes&&flips<7) {
+            stripe.data[0]^=1;stripe.byte_confidence={.03f,1.f};++flips;
+        }
+        if(at>=page_initialization_bytes&&damaged<22) {
             stripe.data[0]^=0x6a;stripe.byte_confidence={.02f,.9f};++damaged;
         }
         if(auto m=receiver.push_stripe(stripe))result=std::move(m);
     }
-    check(damaged==15&&result&&result->bytes==source&&!result->save_allowed()&&
-          receiver.assembly_attempts()<=5*stripes.size(),"weak page symbols were not recovered as bounded erasures");
+    check(damaged==22&&flips==7&&result&&result->bytes==source&&!result->save_allowed()&&
+          receiver.assembly_attempts()<=6*stripes.size(),"weak page symbols were not recovered as bounded erasures");
 }
+void compact_soft_budget() {
+    struct Fixture {std::string_view text;std::size_t bits;unsigned errors;};
+    constexpr Fixture cases[]{
+        {"ab3pi",nano_page_bits,11},{"ab3pj",micro_page_bits,10},
+        {"ab3pi 1 go",tiny_page_bits,9},{"ab3pj 1 go",short_page_bits,8}};
+    for(const auto& [text,bits,errors]:cases) {
+        const Bytes source(text.begin(),text.end());
+        check(text_layout(source).dictionary_bits==bits,
+              "compact erasure fixture changed");
+        auto stripes=fixture(seal_page(Keys{},"0",source,1766700000),100,0,true);
+        Receiver rx(Keys{},"0",100,Search{.page=true});
+        unsigned seen=0;std::optional<Message> result;
+        for(auto stripe:stripes) {
+            const auto offset=record_byte_offset(100,stripe.ordinal,0,true);
+            if(offset>=page_initialization_bytes) {
+                if(seen>=30)continue;
+                // Leave exactly the required 19, 20, 21 or 22 correct symbols
+                // and additional weak but correct alternatives.
+                stripe.byte_confidence={1.f,.7f};
+                if(seen++<errors){stripe.data[1]^=37;stripe.byte_confidence[1]=.02f;}
+            }
+            if(auto m=rx.push_stripe(stripe))result=std::move(m);
+        }
+        check(result&&result->bytes==source&&rx.assembly_attempts()<=6*rx.stripes_received(),
+              "shorter page lost its extra erasure budget to a longer hypothesis");
+    }
+}
+
+void shortest_page_join_late() {
+    const Bytes text{'a','b','3','p','i'};
+    const auto stripes=fixture(seal_page(Keys{},"0",text,1766700000),100,0,true);
+    Receiver rx(Keys{},"0",100,Search{.page=true}),wrong(Keys{},"1",100,Search{.page=true});
+    // The latest eight initialization rows and 19 encrypted symbols are
+    // sufficient. No earlier stripe or hint about the text is available.
+    for(const auto& stripe:stripes) {
+        const auto offset=record_byte_offset(100,stripe.ordinal,0,true);
+        if(offset<page_initialization_bytes?offset<page_initialization_bytes-16:offset<page_record_bytes-38)continue;
+        check(!wrong.push_stripe(stripe),"known short token was guessed on the wrong channel");
+        const auto got=rx.push_stripe(stripe);
+        if(rx.stripes_received()<27)check(!got,"insufficient short-page evidence was accepted");
+        else check(got&&got->bytes==text&&got->utc==1766700000&&!got->save_allowed(),
+                   "late join missed the shortest page at its exact erasure bound");
+    }
+    check(rx.stripes_received()==27&&rx.assembly_attempts()<=6*rx.stripes_received(),
+          "shortest page evidence or assembly limit changed");
+}
+
+void borderline_initialization(bool damaged_body) {
+    const Bytes text{'a','b','3','p','i'};
+    auto stripes=fixture(seal_page(Keys{},"0",text,1766700000),100,0,true);
+    Receiver rx(Keys{},"0",100,Search{.page=true});
+    std::optional<Message> page;
+    unsigned seen=0;
+    for(auto stripe:stripes) {
+        const auto at=record_byte_offset(100,stripe.ordinal,0,true);
+        // Ten opening rows. The two bad ones rank last and third last.
+        // A hard decode can repair only one, and simply erasing the
+        // weakest two would still leave a bad row.
+        if(at<page_initialization_bytes) {
+            if(at>=20)continue;
+            float q=at==0?.1f:at==2?.2f:at==4?.3f:.8f;
+            stripe.byte_confidence={q,q};
+            if(at==0||at==4)for(auto& b:stripe.data)b^=23;
+        } else if(damaged_body) {
+            // Even the correct alternate opening needs the final
+            // 19-symbol body projection before its tag will verify.
+            if(seen>=30)continue;
+            stripe.byte_confidence={1.f,.7f};
+            if(seen++<11){stripe.data[1]^=37;stripe.byte_confidence[1]=.02f;}
+        }
+        const auto before=rx.assembly_attempts();
+        if(auto msg=rx.push_stripe(stripe))page=std::move(msg);
+        check(rx.assembly_attempts()-before<=6,"combined repair exceeded per-stripe attempt budget");
+    }
+    check(page&&page->bytes==text&&!page->save_allowed()&&rx.assembly_attempts()<=6*rx.stripes_received(),
+          damaged_body?"misranked opening prevented encrypted-symbol repair":
+                       "one misranked opening row cost an otherwise complete page");
+}
+
+void preserve_correctable_opening() {
+    const Bytes source={'r','e','p','a','i','r'};
+    const auto stripes=fixture(seal_page(Keys{},"0",source,1766700000),100,0,true);
+    Receiver rx(Keys{},"0",100,Search{.page=true});
+    std::optional<Message> result;
+    unsigned damaged=0;
+    for(auto stripe:stripes) {
+        const auto at=record_byte_offset(100,stripe.ordinal,0,true);
+        if(at<page_initialization_bytes) {
+            stripe.byte_confidence={.4f,.4f};
+            if(!at) {stripe.data[0]^=7;stripe.byte_confidence[0]=.6f;}
+        } else if(damaged++<22) {
+            stripe.data[0]^=37;stripe.byte_confidence={.02f,.9f};
+        }
+        if(auto message=rx.push_stripe(stripe))result=std::move(message);
+    }
+    check(result&&result->bytes==source&&rx.assembly_attempts()<=6*rx.stripes_received(),
+          "a confident opening error displaced correctable observations during body recovery");
+}
+
 void interrupted_initialization() {
     const Bytes source={'C','Q'};
     const auto record=seal_page(Keys{},"0",source,1766700000);
     const auto stripes=fixture(record,100,0,true);
+    // The old four-copy scheme could lose an entire coordinate even
+    // with a nearly complete page. The new system uses surviving rows.
+    Receiver lost(Keys{},"0",100,Search{.page=true});
+    std::optional<Message> repaired;
+    for(const auto& stripe:stripes) {
+        const auto at=record_byte_offset(100,stripe.ordinal,0,true);
+        if(at==0||at==16||at==32||at==48)continue;
+        if(auto m=lost.push_stripe(stripe))repaired=std::move(m);
+    }
+    check(repaired&&repaired->bytes==source,"four lost coordinates still destroyed a page");
+    // With 20 observations, six unknown errors can be repaired, but
+    // seven require additional erasure information. Offer the body last.
     for(float weak:{.1f,1.f}) {
         Receiver rx(Keys{},"0",100,Search{.page=true});
         std::optional<Message> got;
-        for(auto stripe:stripes) {
-            const auto offset=record_byte_offset(100,stripe.ordinal,0,true);
-            if(offset==32||offset==48)continue; // two lost initialization copies
-            if(offset==0) {
+        unsigned flips=0;
+        for(bool body:{false,true})for(auto stripe:stripes) {
+            const auto at=record_byte_offset(100,stripe.ordinal,0,true);
+            if((at>=page_initialization_bytes)!=body)continue;
+            if(!body&&flips<7) {
                 stripe.data[0]^=1;
                 stripe.byte_confidence={weak,1.f};
+                ++flips;
             }
             if(auto m=rx.push_stripe(stripe))got=std::move(m);
         }
+        check(flips==7,"initialization error fixture changed");
         if(weak<1)check(got&&got->bytes==source&&!got->save_allowed(),"weak initialization conflict lost a page");
         else check(!got,"equally supported initialization conflict was guessed");
         check(rx.assembly_attempts()<=6*rx.stripes_received(),"exceeded bounded page attempts");
     }
+    Receiver singular(Keys{},"0",100,Search{.page=true});
+    for(const auto& stripe:stripes) {
+        const auto at=record_byte_offset(100,stripe.ordinal,0,true);
+        if(at<page_initialization_bytes&&at>=14)continue;
+        check(!singular.push_stripe(stripe),"rank-deficient initialization was guessed");
+    }
+}
+
+void incremental_page_repair() {
+    const Bytes source(16,'X');
+    const auto record=seal_page(Keys{},"0",source,1766700000);
+    Sender sender(record,50,2,0,true);
+    Search search{.frequency_radius_hz=0,.workers=1,.page=true};
+    Receiver late(Keys{},"0",50,search),split(Keys{},"0",50,search);
+    unsigned late_count=0,split_count=0;
+    std::set<std::size_t> positions;
+    for(unsigned i=0;i<sender.payloads_total();++i) {
+        const auto ordinal=transmission_stripe(50,i,true).ordinal;
+        check(ordinal==i,"second 50x sweep reused an identity");
+        Stripe stripe;stripe.ordinal=ordinal;
+        for(unsigned b=0;b<4;++b) {
+            const auto at=record_byte_offset(50,ordinal,b,true);
+            check(at<page_coded_bytes&&positions.insert(at).second,"repeated 50x repair byte");
+            stripe.data.push_back(record[at]);
+        }
+        if(i==40||i==79) {
+            const auto actual=detect(synthesize_payload(sender.payload_at(i)),50,search);
+            check(actual&&actual->ordinal==i&&actual->data==stripe.data,"repair stripe failed on audio");
+        }
+        if(i>=40)if(auto m=late.push_stripe(stripe)) {
+            check(m->bytes==source&&!m->save_allowed(),"late-only page changed");++late_count;
+        }
+        // A 34-exchange blackout cuts across the sweep boundary in
+        // a partially transmitted, 60-exchange page.
+        if(i<10||(i>=44&&i<60))if(auto m=split.push_stripe(stripe)) {
+            check(m->bytes==source,"split page changed");++split_count;
+        }
+    }
+    check(positions.size()==page_coded_bytes&&late_count==1&&split_count==1,
+          "incremental parity alone or across a burst did not deliver exactly once");
 }
 void short_page_interruption_and_replay() {
     Keys keys;
@@ -395,7 +553,13 @@ int main() {
         raw_pcm_periodic_body_blackout();
         short_page_interruption_and_replay();
         interrupted_initialization();
+        incremental_page_repair();
         page_soft_erasures();
+        compact_soft_budget();
+        shortest_page_join_late();
+        borderline_initialization(false);
+        borderline_initialization(true);
+        preserve_correctable_opening();
         std::cout<<"Satellite Tunnel stream checks passed\n";
         return 0;
     } catch(const std::exception& error) {
