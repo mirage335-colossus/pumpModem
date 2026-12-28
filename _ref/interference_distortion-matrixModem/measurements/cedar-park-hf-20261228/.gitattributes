@@ -1,0 +1,3 @@
+* text eol=lf
+*.flac binary
+*.f32le binary

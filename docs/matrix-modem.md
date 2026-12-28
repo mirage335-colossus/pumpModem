@@ -4821,6 +4821,14 @@ persistent line count and swept and transient samples. The last two
 counts can overlap. These are IQ counters. Spectral weighting can
 recover a word even when the time-domain filter changed no samples.
 
+Keep both weak and strong wanted signals in field regressions. In the
+[Cedar Park HF replays](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/README.md),
+suppression recovered weak injections in crowded 40 m recordings and lost
+some stronger ones. A separate 30 m call needed extra start-time trials.
+The [archived inputs and controls](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/replay.md)
+let developers check timing, interference treatment and physical completion
+separately. Preserve the original samples for these unresolved cases.
+
 Eligible noncoherent coded spread searches also weight the energy of
 each physical FFT bin before forming the shared sliding history. A
 lower quintile of up to 64 preceding disjoint spectra provides a reference

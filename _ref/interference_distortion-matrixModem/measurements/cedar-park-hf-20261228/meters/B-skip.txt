@@ -1,0 +1,4 @@
+1798457773367 30m USB-D dial 10131200 16.384 s public ab3pi, CW ID, total 20.094
+1798457774414 30m USB-D control 255 USB MOD 44
+listen dBFS -42.8 narrow dB 3.1 short peak dB 13.1 transient 5.6
+Busy or uncertain. No TX

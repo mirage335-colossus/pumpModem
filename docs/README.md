@@ -42,6 +42,12 @@ The [Matrix Modem guide](matrix-modem.md) describes the experimental native
 HF profile, GUI and simulator, and distinguishes implemented behavior from
 open qualification.
 
+The [Cedar Park HF field recordings](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/README.md)
+preserve two 30 m Matrix decodes, missed calls, a crowded 40 m IF capture
+and paired interference-rejection trials. The [replay procedure](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/replay.md)
+gives the exact sample windows and distinguishes normal acquisition,
+additional timing searches and known-waveform diagnostics.
+
 The [Satellite tab guide](matrix-satellite.md) covers local orbital files,
 single-radio tracking and passive searches, USB control, and the limits of
 satellite identification and prediction recovery. For supervised tests,
