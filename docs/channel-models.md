@@ -86,6 +86,25 @@ samples and repeats the receive test with absent DATA and a different
 key. These are synthetic headroom tests. A particular radio's AGC, IF
 filters and converter limits can produce different distortion.
 
+The opt-in [long HF tests](../tests/matrix_interference_long.hpp)
+also exercise a changing channel. The wanted signal has two paths with
+complex gain `0.8 + 0.6 exp(j(2π 0.37 t + 0.5 sin(0.077 t)))` for time
+`t` in seconds. The sum of the individual path powers is one. Instantaneous
+amplitude ranges from 0.2 to 1.4. This isolates fading and frequency
+variation with no differential delay. A seeded Mixed source stops at
+40% of nominal page duration and a different one starts at 50%, measured
+from capture start. The latter continues through physical quiet. The
+receiver has no advance knowledge of the changes. This test leaves the
+Run 9 generator and the operator's selected channel profile unchanged.
+
+The [long recorded control](../tests/matrix_interference_terrestrial.hpp)
+mixes simulated DATA into four contiguous excerpts from separate USB
+recordings. The level uses average recording power divided by the
+8 kHz complex sample rate as a nominal density. The direct signal to
+recording ratio is more useful for comparison because the background
+is coloured and contains actual transmissions. See the
+[replay limits](validation.md#long-hf-interference-and-drifting-sub9-lines).
+
 ### Measured audio cable budget
 
 In **Sim / live**, select **Simulation** and the **Audio cable · Headphones

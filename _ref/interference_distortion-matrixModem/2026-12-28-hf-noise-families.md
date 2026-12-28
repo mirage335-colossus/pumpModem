@@ -200,3 +200,63 @@ Three controls mattered in the native trials.
 
 See the [matched receiver results](../../docs/validation.md#crowded-hf-spectra-and-sub9)
 for the working ranges, misses and checks through physical completion.
+
+## Interference inside a long held tone
+
+The Canadian [FH/MFSK error-performance analysis](https://publications.gc.ca/collections/collection_2020/isde-ised/Co24/Co24-3-1-86-001-eng.pdf#page=20)
+and the [survey of interference suppression by diversity combining](https://doi.org/10.1049/iet-com.2014.0882)
+consider how to weight the observations contributing to a symbol. Those
+receivers have frequency diversity between hops. The long HF receiver here
+remains on one dial. A line can keep contaminating the same physical
+frequency across a large part of a message. A useful comparison therefore
+includes learning that frequency's own background. Neither the independence
+of the branches nor an ideal AGC can be presumed. See also the
+[nonideal AGC study](https://doi.org/10.1109/26.655408).
+
+### Theoretical scales
+
+For a base look of length T, the independent frequency interval is 1/T.
+A residual x/T advances a complex output by 2πx per look. Within a group
+of M looks, sum z[n] exp(−2πjkn/M) and square the magnitude. Evaluate
+integer k from −M/2 through M/2. For outer frequencies, a half-bin-padded
+projection of the same short look reduces rectangular-window loss.
+The reference centres complete whole cycles in T. The two neighbouring
+padded bins are local projections with phase restarted every look.
+The ±1/2 point therefore alternates sign between looks.
+
+For independent Gaussian noise in nonoverlapping groups the relative
+RMS of summed powers would be sqrt(M/N) for N looks. At 320 looks,
+M=8 and T=16 ms, the local spacing is 7.8125 Hz, with a nominal 40
+independent groups. With stride four the actual sum has 79 overlapping
+groups. At 2560 looks there are 320 disjoint groups accumulated into 80
+rows. For 20–160 looks the four-look sum slides by one and retains N−3
+groups. Never include a group starting before the candidate hold. Overlap,
+per-look normalization, fading, a learned denominator and selecting a
+maximum all invalidate an independent-Gaussian tail calculation. The
+square-root factor only sets a contrast scale. The decoder uses measured
+row moments and its existing decision criteria.
+
+### What changed the experimental decision
+
+* Earlier and faster line tracking alone found more apparent peaks but
+  missed the original three +30 dB mixtures. More aggressive weights on
+  the original frequency grid recovered a +20 dB case but left the
+  stronger mixtures unresolved.
+* Four-look groups with a delayed background recovered the three original
+  320-look mixtures. They lost two subsequent mixtures and one of two
+  changing-source tests. Changing the averaging time or pooling adjacent
+  positive contrasts did not reliably restore the latter. Eight-look
+  groups recovered all three losses. Shorter holds retain four-look
+  groups to limit the cost and the phase-stability assumption.
+* Treating the initial untrained centre-only rows as equally trustworthy
+  could overwhelm later useful evidence. On the other hand, rescaling
+  every high-variance row broke exact single-tone energy and the
+  half-tone arrival regression. Preserve concentrated on-grid evidence,
+  including windows straddling two clean holds. Retain the ordinary
+  estimate when clipped fine contrasts have no variance.
+* Even on a fixed dial the digitizer can lose information irretrievably.
+  One +40 dB mixture remained undecodable. Neither this result nor the
+  matched positive cases establish an RF overload limit.
+
+See [native receiver trials](../../docs/validation.md#long-hf-interference-and-drifting-sub9-lines)
+for the geometry, real recording controls and device scope.

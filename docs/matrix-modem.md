@@ -4826,7 +4826,7 @@ each physical FFT bin before forming the shared sliding history. A
 lower quintile of up to 64 preceding disjoint spectra provides a reference
 when a crash raises the entire band. The receiver reduces the influence
 of transient excess and repeatedly bright bins. For one or two looks per
-tone, a peak carrying over a quarter of the energy and over 65% with its
+tone, a peak carrying over a quarter of the energy and over 58% with its
 two neighbours keeps its full contrast. This check covers the entire
 capture because an offset edge tone or auxiliary carrier can be outside
 the central noise sample. Longer integrations retain bounded
@@ -4865,17 +4865,42 @@ occupancy to 25%, the estimated floor exceeds five times its reference,
 or a line exceeds 40 times the current floor. The independent long
 multi-window satellite estimator still sees the original input.
 
-For 32- and 64-position single-window energy integration over at least
-32 looks per tone, a second estimate uses earlier, disjoint whole holds.
-This can reveal a weak persistent line hidden in the noise of individual
-looks. The current hold stays out of its own reference. A clean single-bin
-search without spread keeps its exact sums. Coherent processing retains
-its separate background rules.
+For long single-window energy integration, the ordinary spread estimator
+can also use earlier, disjoint whole holds. A line that is faint in each
+short transform can dominate an entire word.
 
-For ordinary narrow, noncoherent coded spread searches, the receiver also
+Fixed-frequency coded MFSK with 16–64 positions and at least 20 looks
+per tone now also checks finer frequency structure. This applies both
+to Auto's centre-only search and to a spread of one padded bin. The
+receiver combines the existing complex projections for **four looks**
+at 20–160 looks per tone, and **eight looks** at 320 and above. It adds
+power between groups. For the 62.5 Hz grid this needs stable phase for
+only 64 or 128 ms, even on an hours-long page. Groups that straddle a
+candidate tone boundary stay out of its sum.
+
+The receiver learns each frequency's background from disjoint holds,
+delaying updates by one hold so a candidate never trains on itself.
+After two reference holds, repeated excess in at least two frequency
+cells can activate the finer estimate. These cells can belong to the
+same source. It limits each position's contrast against its own history
+and gives less weight to ambiguous edges. It keeps the ordinary row
+during startup, on an unremarkable background or when saturation leaves
+no useful contrast. A retune clears the estimate.
+
+The same host code processes CPU and accelerator projections once for
+all clock, key, opening and interleave hypotheses. This adds a bounded
+power ring to the workspace estimate, with no extra capture history
+or new search dimension. Coherent, hopping, Helper-assisted, satellite
+tracking, wider spread and multiple-window searches keep their own
+estimators. See [long HF replay results](validation.md#long-hf-interference-and-drifting-sub9-lines).
+
+For narrow noncoherent coded spread searches and the long centre-only path, the receiver also
 limits the influence of a high-variance row during acquisition. All
 positions in that row get the same scale, including its mean and corresponding
-variance. The [paired trials](validation.md#joint-interference-rejection)
+variance. Centre-only rows with nearly all power concentrated on one
+tone retain their original sum. This also applies when a clean window
+straddles two consecutive on-grid tones, protecting the timing peak.
+The [paired trials](validation.md#joint-interference-rejection)
 include failures under strong mixtures. These treatments precede shared scoring and
 leave the on-air waveform, search hypotheses, decision cutoffs, gap handling
 and physical quiet requirements intact. No receiver precision mode changes.
@@ -4886,8 +4911,10 @@ detector measures a wider, decimated IQ band before the five-position
 search. The notch budget still follows the narrow DATA grid. An ordinary
 Sub9 line must keep its phase advance within 0.12 cycles of the estimate
 from consecutive spectra during confirmation. A discontinuity restarts
-confirmation. Once a line qualifies, ordinary tracking tolerates brief
-phase noise and fades. The short-look spectral weighting above applies
+confirmation. Once a line qualifies, the detector uses the current peak
+and leads the measured drift by at most half a detector bin. This limits
+lag during the long Sub9 measurement interval. Ordinary tracking still
+tolerates brief phase noise and fades. The short-look spectral weighting above applies
 only to eligible coded MFSK.
 
 Alternative satellite calendars share one

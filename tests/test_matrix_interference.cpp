@@ -65,6 +65,74 @@ void spectral_history() {
         }
     }
 }
+
+void strong_short_tones() {
+    // Normalized independent FFT bins. A partially overlapping window
+    // has 60% in one lobe, with 36% in the centre. Scattered peaks with
+    // the same aggregate power must still reach the interference guard.
+    for (unsigned looks : {1u,2u}) {
+        for (const bool isolated : {true,false}) {
+            constexpr float length=128.f;
+            std::array<Sample,256> view;
+            view.fill({length*std::sqrt(.4f/125.f),0.f});
+            view[10]={length*.6f,0.f};
+            view[isolated?8:20]=view[isolated?12:30]={length*std::sqrt(.12f),0.f};
+            const auto input=view;
+            detail::SpectralGuard guard;
+            guard.weight(view,32,looks,length,true);
+            if (isolated) require(view==input && !guard.count,"Damaged a strong short tone");
+            else require(guard.count && std::norm(view[10])<std::norm(input[10]),
+                         "Scattered peaks bypassed short-tone weighting");
+        }
+    }
+}
+void long_tone_history() {
+    // A synthetic FFT sequence with a flat group spectrum except
+    // for two persistent lines. Inject a new quarter-bin tone only after
+    // training. Neither the extreme step nor a reset may invent contrast.
+    for (unsigned looks : {20u,160u,320u,640u}) {
+        const Profile p{.copies=1,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=looks};
+        Search s{.spread=true,.spread_bins=1};
+        require(detail::LongToneGuard::workspace(p,s)>sizeof(detail::LongToneGuard),
+                "Missing long-tone workspace");
+        for (unsigned route=0; route<5; ++route) {
+            auto excluded=s;
+            if (route==0) excluded.spread_bins=2;
+            if (route==1) excluded.suppress_interference=false;
+            if (route==2) excluded.helper_assistance=true;
+            if (route==3) excluded.satellite_carrier_tracking=true;
+            if (route==4) excluded.mfsk_coherent_symbol=true;
+            require(!detail::LongToneGuard::workspace(p,excluded),
+                    "Long-tone guard changed an independent estimator");
+        }
+        detail::LongToneGuard guard(p);
+        std::array<float,32> power{};
+        const auto feed=[&](unsigned start, unsigned count, float level, bool wanted) {
+            constexpr std::array<Sample,4> cycle{{{1,0},{0,1},{-1,0},{0,-1}}};
+            for (unsigned i=start; i<start+count; ++i) {
+                std::array<Sample,256> bins{};
+                if (i%(looks>160 ? 8 : 4)==0) {
+                    bins.fill({level,0});
+                    bins[4]*=5.f;
+                    bins[240]*=5.f;
+                }
+                if (wanted) bins[254]+=cycle[i%4];
+                guard.observe(bins,32,2,i,looks);
+            }
+        };
+        feed(0,3*looks,1,false);
+        require(!guard.refine(power,true),"Trained on omitted or incomplete history");
+        feed(3*looks,looks,1,false);
+        feed(4*looks,looks,1,true);
+        require(guard.refine(power,false) && std::ranges::max_element(power)==power.begin()+15,
+                "Long history lost the quarter-bin tone across DC");
+        feed(5*looks,looks,100,false);
+        const auto before=power;
+        require(!guard.refine(power,true) && before==power,"Saturation flattened the ordinary row");
+        guard.reset();
+        require(!guard.refine(power,false),"A retune kept the previous spectral history");
+    }
+}
 void sub9_phase_confirmation() {
     const Profile p{.copies=1,.cells_per_tone=2,.waveform=Waveform::sub9,.audio_carrier_hz=8125.};
     const Search search{};
@@ -280,6 +348,51 @@ int main(int argc, char** argv) try {
     if(option=="--repeat-composite") { hf_trials::composite(hf_trials::CompositeSet::replication); return 0; }
     if(option=="--front-end") { hf_trials::composite(hf_trials::CompositeSet::front_end); return 0; }
     if(option=="--long-uncertain") { hf_trials::long_uncertain_mixed(); return 0; }
+    if(option=="--long-mixed") {
+        using namespace hf_trials;
+        for(unsigned seed:{0u,1u,2u,21u,22u})
+            check(long_interference(12.,true,true,LongScene{.seed=seed,.interference_db=30.}),
+                  "Lost a weak long page under strong mixed interference");
+        check(long_interference(12.,true,true,LongScene{.interference_db=40.}),
+              "Lost a long page under extreme mixed interference");
+        for(auto input:{PageInput::absent,PageInput::other_key})
+            check(!long_interference(12.,true,true,LongScene{.seed=3,.interference_db=30.,.input=input}),
+                  "Long interference produced a false page");
+        return 0;
+    }
+    if(option=="--long-auto") {
+        using namespace hf_trials;
+        for(unsigned seed:{0u,1u,2u})
+            check(long_interference(12.,true,true,LongScene{.seed=seed,.interference_db=30.,
+                  .auto_search=true}),"Lost a long page with the IC-7100 HF search");
+        return 0;
+    }
+    if(option=="--long-changing") {
+        using namespace hf_trials;
+        for(unsigned seed:{14u,15u}) {
+            const bool complete=long_interference(12.,true,true,LongScene{.seed=seed,.interference_db=30.,
+                .offset_hz=seed%2 ? -11.75 : 9.5,.changing=true});
+            check(complete,"Lost a changing-source page");
+        }
+        return 0;
+    }
+    if(option=="--long-endurance") {
+        using namespace hf_trials;
+        check(long_interference(9.,true,true,LongScene{.looks=2560,.seed=16,.interference_db=30.,
+                                                       .changing=true}),"Lost the hours-scale HF page");
+        return 0;
+    }
+    if(option=="--long-clean") {
+        using namespace hf_trials;
+        for(unsigned looks:{20u,40u,160u,320u}) for(double offset:{0.,-14.})
+            check(long_interference(40.,true,true,LongScene{.looks=looks,.interference_db=0.,
+                  .offset_hz=offset}),"Lost a strong clean long page");
+        for(double offset:{0.,-14.})
+            check(long_interference(12.,true,true,LongScene{.interference_db=0.,
+                  .offset_hz=offset,.auto_search=true}),"Lost a weak clean long page with HF Auto");
+        return 0;
+    }
+    if(option=="--terrestrial-long") { hf_trials::terrestrial_long(); return 0; }
     if(option=="--long-hf") { hf_trials::long_interference(); return 0; }
     if(option=="--long-response") {
         for(double cn0:{6.,9.,12.}) hf_trials::long_interference(cn0,true);
@@ -305,6 +418,8 @@ int main(int argc, char** argv) try {
     check_interference_channel();
     satellite_routing();
     spectral_history();
+    strong_short_tones();
+    long_tone_history();
     sub9_phase_confirmation();
     tracks();
     simultaneous();

@@ -438,6 +438,133 @@ build/dev/test_matrix_simulation --sub9-interference
 build/dev/test_matrix_vulkan_coherent --mfsk
 ~~~
 
+### Long HF interference and drifting Sub9 lines
+
+The [long-tone receiver](matrix-modem.md#automatic-interference-suppression)
+was compared with the enabled receiver at `9d87768d` on matched native
+IQ. All pages below contain five interleaved 10-bit words, one copy,
+the 62.5 Hz grid and two physical quiet slots. The receiver has a UTC
+anchor and a 1.25 s opening search. It gets neither the actual delay
+of 375 ms nor the word count. The sample clock runs 80 ppm fast. The
+first twelfth of **one word time** is erased at the start of the page.
+Interference is the aggregate [Run 9 Mixed](channel-models.md#matrix-receiver-interference)
+power relative to nominal DATA. C/N₀ describes the separate white noise.
+
+| Conditions | C/N₀, dB-Hz | Previous pages | New pages |
+|---|---:|---:|---:|
+| 320 looks, +30 dB, 9.5 Hz offset | 12 | 0/5 | 5/5 |
+| Same mixture family, narrower IC-7100 HF Auto search | 12 | 0/3 | 3/3 |
+| 320 looks, +30 dB, changing paths and sources | 12 | 0/2 | 2/2 |
+| 2560 looks, +30 dB, changing paths and sources | 9 | 0/1 | 1/1 |
+| 320 looks, +40 dB, two different mixtures | 12 | 0/2 | 1/2 |
+
+These are small deterministic regressions. The first row uses seeds
+0, 1, 2, 21 and 22. The first three are reused for Auto, which selected
+the centre-only energy path and ±14.3328 Hz with the IC-7100 shift model
+and HF Best. Other trials use one padded side bin and ±14.1 Hz. Seeds
+14 and 15 use +9.5 and −11.75 Hz with changing propagation. The longer
+case uses seed 16 and +9.5 Hz. Four-look groups lost seeds 21, 22 and
+14. All three informed the eight-look design. The +40 dB seed 0
+completed, while a later seed 34 missed. Three additional checks after
+that design choice recovered seeds 31 and 32 with changing paths and
+seed 33 with one Mixed source at +30 dB. The previous receiver missed
+those three. These counts do not estimate an independent success rate.
+
+A separate bounded check used the native `FixedGaussianRay` processes
+and simulation seed masks, equal-power direct and delayed paths, and
+the IC-7100 search at ±14.3328 Hz with one side bin. Each pair of
+receivers saw the same IQ. With 320 looks, +20 dB Mixed and 20 dB-Hz,
+both versions completed HF Moderate (10 Hz, 6 ms, seed 40) and HF Worst
+(30 Hz, 7 ms, seed 41). At +30 dB Mixed and 23 dB-Hz on HF Worst (seed
+43), only the revised receiver completed. The even seed used +9.5 Hz
+and the odd seeds −11.75 Hz. All six replays consumed 13,232,888 samples
+each without gaps. These three examples check the assumption of short
+local coherence under faster fading. They do not determine the loss
+relative to ideal combining over all spreads.
+
+The [native tests](../tests/matrix_interference_long.hpp) check DATA,
+address, interleave lane, scored quiet and completion. At +30 dB a page
+with a different key and a capture containing only interference and
+noise produced no DATA or closure. Ten clean controls passed, including
+20, 40, 160 and 320 looks at 40 dB-Hz and the narrow Auto search at
+12 dB-Hz, each at 0 and −14 Hz. The original long-history test caught
+loss of exact single-tone power, then a partial overlap winning over
+the true opening. Preserving concentrated centre-bin rows across the
+boundary restored the unchanged wrap, prefix, reset, timing and 45%
+missing-page checks.
+
+On the Ryzen 5 PRO 5650U with 14 GiB visible RAM and two receiver
+workers, the longest test took 16.82 s inside receiver pushes for
+13,223.3 s of generated input including 6553.6 s of DATA, 826,453
+projections and no input gap. This excludes waveform and channel
+generation. The retained search aperture is part of the reported
+sample backlog. These costs describe one geometry under concurrent
+test load. They do not qualify a maximum sustainable workload or a
+weeks-long radio link. On the same host the Radeon Graphics adapter
+(RADV RENOIR) executed 10,240 and 20,480 FP32 Vulkan projections in
+160 and 320 assignments for 40- and 320-look +30 dB Mixed cases at
+23 dB-Hz. The host conditioned the projections. Payload, completion
+and sample timing matched CPU with scores within 0.001.
+
+The [archived HF test](../tests/matrix_interference_terrestrial.hpp)
+uses 207.842 s of stitched IC-7100 audio at 2.5, 5, 10 and 2.5 MHz
+starting at 22, 110, 83 and 171 s in the respective recordings. Only
+the first two excerpts overlap the 102.4 s simulated page. With 40
+looks, +0.65 Hz, 30 ppm and 250 ms delay, all five words and both
+quiet slots survived at −27.03, −30.03 and −33.03 dB relative to
+aggregate recording power. The old guard also passed −27.03 dB,
+failed the exact DATA check at −30.03 dB and missed −33.03 dB. Both
+missed an exploratory −36.03 dB. Bypass missed −27.03 dB. Absent
+and different-key controls admitted no DATA. The separate white-noise
+control passed at 24 dB-Hz. The earlier short recording suite remained
+at 27/28. These are digital overlays, with no RF overload measurement.
+
+On [Sub9](../tests/matrix_sub9_interference.hpp), using the fresh
+confirmed peak and limited drift lead restored all three drifting
++30 dB cases at −15 dB-Hz. The earlier 36/39 became 39/39, with
+6/39 on bypass. All six fresh reversed or accelerating +30 dB cases
+completed, including cropped openings. All 24 absent and different-key
+controls passed across the six backgrounds and two guard settings.
+
+The first combined regression after the long-tone repairs passed seven
+of eight checks. The flat 48 dB-Hz RS-44 opening in
+`satellite_interruptions` missed both words. It passed alone, but
+repeating that one-look, three-copy case with independent fresh noise
+revealed intermittent loss. The previous receiver completed 24/32 and
+the long-tone revision 25/32. Bypassing IQ conditioning alone gave
+21/32. Bypassing spectral weighting alone or all suppression gave 32/32
+each. None of these trials returned incorrect or partial DATA or an
+early closure.
+
+The short-tone guard now protects a central peak over 25% of look energy
+when it and its two neighbours contain over 58% together. At 65% a
+partially overlapping window could attenuate an otherwise strong keyed
+tone. Two further batches of 32 fresh-noise openings each completed
+32/32 with the revised guard. A deterministic 60% lobe test also
+checks that scattering the same energy among separate peaks still
+engages weighting. This is a regression sample with different noise
+draws, separate from the paired long-page tests. The unchanged full
+satellite interruption test passed after the repair. Across targeted
+runs and reruns all eight interference, interleave, fade and satellite
+checks passed. The 28 shared contract checks also passed. Additional
+checks covered absence, wrong-key overlap, coherent openings, Helper,
+satellite carrier tracking, EME and compound interference. This was
+targeted validation, without a full Matrix group or release run.
+
+See the [combining study and alternatives](../_ref/interference_distortion-matrixModem/2026-12-28-hf-noise-families.md#interference-inside-a-long-held-tone).
+For the maintained regressions, run the native binaries below. The
+endurance case generates over three hours of IQ, so it is opt-in.
+
+~~~sh
+for case in long-mixed long-changing long-auto long-clean long-endurance terrestrial-long
+do
+    build/dev/test_matrix_interference "--$case" || exit 1
+done
+build/dev/test_matrix_interleave --late-hf
+build/dev/test_matrix_simulation --sub9-interference
+build/dev/test_matrix_vulkan_coherent --mfsk
+~~~
+
 ### Recorded satellite backgrounds
 
 The [replay harness](../_ref/interference_distortion-matrixModem/Opus-5.6/measurements/decoder_threshold.cpp)

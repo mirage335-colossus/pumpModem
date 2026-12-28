@@ -69,7 +69,11 @@ void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
             const float height = std::norm(fft[k]);
             if (height <= .25f * samples * samples) continue;
             const float lobe = height + std::norm(fft[(k - 2) & mask]) + std::norm(fft[(k + 2) & mask]);
-            if (lobe > .65f * samples * samples) return;
+            // A window crossing a keyed transition can still have a
+            // clear majority lobe. A 65% gate intermittently suppressed
+            // clean one-look RS-44 openings. Keep the separate 25%
+            // centre test so a loose group of peaks cannot qualify.
+            if (lobe > .58f * samples * samples) return;
         }
     }
     auto mid = powers.begin() + cells / 2;
@@ -186,6 +190,171 @@ void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
     }
 }
 
+bool LongToneGuard::eligible(const Profile& p, const Search& s) {
+    return p.coded_mfsk && p.mfsk_looks >= 20 && p.position_count() <= positions &&
+           !s.satellite_carrier_tracking && !s.mfsk_coherent_symbol &&
+           (!s.spread || s.spread_bins == 1) && s.mfsk_windows() == 1 && LineGuard::eligible(p, s);
+}
+
+std::size_t LongToneGuard::samples(const Profile& p) {
+    const auto stride = p.mfsk_history_step() / p.mfsk_projection_step();
+    // Sum only coherent groups wholly inside the current hold.
+    // With four-look strides the eight-look groups overlap by half.
+    // Longer strides consist of complete disjoint groups of eight.
+    const unsigned rows = stride == 1 ? p.mfsk_looks - 3 : p.mfsk_looks / stride - (stride == 4);
+    return rows * (stride == 1 ? 5 : 9) * p.position_count();
+}
+
+std::size_t LongToneGuard::workspace(const Profile& p, const Search& s) {
+    return eligible(p, s) ? sizeof(LongToneGuard) + samples(p) * sizeof(float) : 0;
+}
+
+LongToneGuard::LongToneGuard(const Profile& p)
+    : count_(unsigned(p.position_count())), looks_(p.mfsk_looks),
+      stride_(p.mfsk_history_step() / p.mfsk_projection_step()),
+      length_(p.mfsk_base_look_samples()), bands_(stride_ == 1 ? 5 : 9), history_(samples(p)) {}
+
+void LongToneGuard::reset() {
+    views_ = {};
+    std::ranges::fill(history_, 0.f);
+    sums_ = {};
+    partial_ = mean_ = pending_ = inverse_ = {};
+    observations_ = 0;
+    active_ = false;
+}
+
+void LongToneGuard::observe(std::span<const Sample> fft, unsigned low, unsigned step,
+                            std::uint64_t next, std::uint64_t first_complete) {
+    const auto mask = unsigned(fft.size() - 1);
+    auto& newest = views_[next % 8];
+    for (unsigned i = 0; i < count_; ++i) {
+        const unsigned center = i * step - low;
+        newest[i] = {fft[(center-1)&mask], fft[center&mask], fft[(center+1)&mask]};
+    }
+    if ((next + 1) % std::min(stride_, 8u)) return;
+
+    // Each centre makes a whole number of cycles per look. Its padded
+    // neighbours advance by half a cycle. Use the nearest projection for
+    // each residual, including the two edges shared by adjacent tones.
+    // Sum powers across groups, never complex phase across the full hold.
+    const auto& a = views_[(next+5)%8];
+    const auto& b = views_[(next+6)%8];
+    const auto& c = views_[(next+7)%8];
+    constexpr Sample j{0,1};
+    if (stride_ == 1) {
+        for (unsigned i = 0; i < count_; ++i) {
+            const auto u = a[i][1] - c[i][1];
+            const auto v = j * (b[i][1] - newest[i][1]);
+            auto* p = partial_.data() + 5*i;
+            p[0] = std::norm(a[i][0] - b[i][0] + c[i][0] - newest[i][0]);
+            p[1] = std::norm(u + v);
+            p[2] = std::norm(a[i][1] + c[i][1] + (b[i][1] + newest[i][1]));
+            p[3] = std::norm(u - v);
+            p[4] = std::norm(a[i][2] - b[i][2] + c[i][2] - newest[i][2]);
+        }
+    } else {
+        // Eight-look DFT. Fold the two halves together for even indices
+        // and take their difference for odd indices. The ±3/8 samples
+        // use the padded neighbours to avoid the centre bin's roll-off.
+        const auto& e = views_[(next+1)%8];
+        const auto& f = views_[(next+2)%8];
+        const auto& g = views_[(next+3)%8];
+        const auto& h = views_[(next+4)%8];
+        constexpr float q = 1.f / std::numbers::sqrt2_v<float>;
+        for (unsigned i = 0; i < count_; ++i) {
+            auto* p = partial_.data() + 9*i;
+            const auto even = [&](unsigned k) {
+                return e[i][k]+a[i][k] - (f[i][k]+b[i][k]) +
+                       g[i][k]+c[i][k] - (h[i][k]+newest[i][k]);
+            };
+            const auto odd = [&](unsigned k, Sample half, Sample eighth) {
+                return e[i][k]-a[i][k] + half*(g[i][k]-c[i][k]) +
+                       eighth*(f[i][k]-b[i][k] + half*(h[i][k]-newest[i][k]));
+            };
+            const auto x = e[i][1]+a[i][1], y = f[i][1]+b[i][1];
+            const auto z = g[i][1]+c[i][1], w = h[i][1]+newest[i][1];
+            p[0] += std::norm(even(0));
+            p[1] += std::norm(odd(0, -j, {-q, q}));
+            p[2] += std::norm(x-z + j*(y-w));
+            p[3] += std::norm(odd(1,  j, { q, q}));
+            p[4] += std::norm(x+z + (y+w));
+            p[5] += std::norm(odd(1, -j, { q,-q}));
+            p[6] += std::norm(x-z - j*(y-w));
+            p[7] += std::norm(odd(2,  j, {-q,-q}));
+            p[8] += std::norm(even(2));
+        }
+    }
+    if ((next + 1) % stride_) return;
+    const unsigned width = count_ * bands_;
+    auto* outgoing = history_.data() + (next / stride_) % (history_.size()/width) * width;
+    for (unsigned i = 0; i < width; ++i) {
+        sums_[i] += double(partial_[i]) - outgoing[i];
+        outgoing[i] = partial_[i];
+        partial_[i] = 0.f;
+    }
+    if ((next+1) % looks_ == 0 && next >= first_complete) learn();
+}
+
+void LongToneGuard::learn() {
+    // A one-hold delay keeps a symbol out of its own background, even
+    // at the intervening start phases. Use physical frequency order.
+    const unsigned width = count_ * bands_;
+    if (observations_)
+        for (unsigned i = 0; i < width; ++i)
+            mean_[i] += (pending_[i] - mean_[i]) / observations_;
+    for (unsigned i = 0; i < width; ++i) pending_[i] = float(sums_[i]);
+    observations_ = std::min(8u, observations_ + 1);
+    if (observations_ < 3) return;
+    auto ordered = mean_;
+    auto mid = ordered.begin() + width/2;
+    std::nth_element(ordered.begin(), mid, ordered.begin()+width);
+    const float floor = *mid;
+    const float threshold = floor * (1.f + std::max(.7f, 8.f / std::sqrt(float(looks_))));
+    unsigned bright = 0;
+    for (unsigned i = 0; i < width; ++i) {
+        inverse_[i] = 1.f / std::max({mean_[i], .08f * floor, 1.e-5f});
+        bright += mean_[i] > threshold;
+    }
+    active_ = floor > 1.e-5f && bright >= 2;
+}
+
+bool LongToneGuard::refine(std::span<float> power, bool include_edges) const {
+    if (!active_) return false;
+    const float root = std::sqrt(float(looks_));
+    const float noise_scale = root / std::sqrt(float(bands_-1));
+    const unsigned skip = include_edges ? 0 : (bands_-1)/4;
+    std::array<float, positions> refined;
+    double sum = 0., squares = 0.;
+    for (unsigned i = 0; i < count_; ++i) {
+        float best = -8.f;
+        for (unsigned j = skip; j < bands_-skip; ++j) {
+            const unsigned k = bands_*i + j;
+            const float contrast = (float(sums_[k]) * inverse_[k] - 1.f) * noise_scale;
+            // An edge can also be the neighbouring tone's edge. Keep
+            // both placements while limiting that ambiguous evidence.
+            const auto edge = std::min(j,bands_-1-j);
+            const float weight = edge == 0 ? .6f : (bands_ == 9 && edge == 1 ? .85f : 1.f);
+            best = std::max(best, weight * std::clamp(contrast, -8.f, 8.f));
+        }
+        refined[i] = best;
+        sum += best;
+        squares += double(best) * best;
+    }
+    // Limit a sudden change of background before its spectrum has
+    // settled. The scorer recomputes the actual conditional moments.
+    const double mean = sum/count_;
+    const double variance = squares/count_ - mean*mean;
+    // A broadband step can saturate the entire refined view. Preserve
+    // the ordinary row, including its evidence that the slot is occupied.
+    if (!(variance > 1.e-8)) return false;
+    // Keep the same relative weight against untrained rows for both
+    // search widths. Both use the same inner frequency samples.
+    // A unit contrast gets three ordinary single-bin noise RMS.
+    const float gain = float(3. * length_ * root / std::max(1., variance));
+    for (unsigned i = 0; i < count_; ++i) power[i] = (refined[i] + 8.f) * gain;
+    return true;
+}
+
 bool LineGuard::eligible(const Profile& p, const Search& s) {
     // A hop changes RF coordinates. Sub9 has just five DATA positions,
     // but the line detector sees the full decimated IQ band. Its width
@@ -246,7 +415,11 @@ void LineGuard::tune(Track& t, float width, bool moving_group) {
     // smoothed spectrum. Never infer a terrestrial origin from slope
     // alone or extrapolate more than half a bin into a crossing.
     const float swept = std::clamp(std::abs(t.bin-t.first_bin) - excursion_, 0.f, 1.f);
-    const float lead = moving_group ? std::clamp(t.velocity, -.5f, .5f) :
+    // Sub9's detector spans hundreds of seconds. Follow its fresh peak
+    // through the next aperture instead of leaving a narrow notch behind
+    // a slowly drifting line. Confirmation still protects keyed tones.
+    const float lead = sub9_ ? std::clamp(1.5f*t.velocity, -.5f, .5f) :
+                       moving_group ? std::clamp(t.velocity, -.5f, .5f) :
                                      swept * std::clamp(2.5f*t.velocity, -.5f, .5f);
     t.zero = std::polar(1.f, tau * (t.bin+lead) / size_);
     t.pole = radius * t.zero;
@@ -325,8 +498,11 @@ void LineGuard::analyze(std::stop_token stop) {
     // long aperture. Use the smoothed peaks to decide which are credible,
     // then follow the current lobes over the next short frame. Keep the
     // satellite motion guard and the independent confirmation time.
+    // Sub9 also needs the fresh location after that credibility check.
+    // Its much slower sample clock makes smoothing lag significant even
+    // for a gentle drift across one long held tone.
     moving_group_ = count > group_threshold && !std::isfinite(excursion_);
-    if (moving_group_)
+    if (moving_group_ || sub9_)
         for (unsigned i=0; i<count; ++i) peaks[i].bin = peaks[i].instantaneous;
 
     // Once per disjoint frame. No raw IQ retention or counter growth

@@ -77,6 +77,7 @@ class MfskBankData {
     const unsigned low_bins_, local_bins_, edge_bins_;
     const bool coherent_, fhss_, weight_interference_;
     SpectralGuard guard_;
+    std::unique_ptr<LongToneGuard> long_guard_;
     const double variance_limit_;
     const unsigned windows_;
     const std::size_t rows_;
@@ -359,6 +360,7 @@ class MfskBankData {
         std::optional<Transform> centered;
         LookEnergy energy;
         auto coefficients = transform(samples, stop, {}, raw, windows_ > 1 ? &centered : nullptr, &energy);
+        if (long_guard_) long_guard_->observe(coefficients, low_bins_, step_, next_, first_complete_);
         if (weight_interference_) {
             // CPU and accelerator projections meet here. Only the full
             // view updates the reference, after the optional pilot fit.
@@ -446,6 +448,21 @@ class MfskBankData {
             squares += power * power;
         }
         if (learn) background_.observe(observed, slow ? looks_ : 0);
+        // A clean on-grid hold, or a boundary cutting two such holds,
+        // can have very high variance. Keep exact centre-bin sums in
+        // both cases so partial overlap cannot displace the true onset.
+        // Squared concentration is 1 for one tone and >= 1/2 for two.
+        const bool clean_grid = long_guard_ && !side_bins_ &&
+            (squares >= .99 * total * total ||
+             (total >= .95 * look * look * looks_ && squares >= .45 * total * total));
+        if (long_guard_ && !clean_grid && (next_ + 1) % stride_ == 0 &&
+            long_guard_->refine(row.power, side_bins_ != 0)) {
+            total = squares = 0.;
+            for (unsigned i = 0; i < positions_; ++i) {
+                total += row.power[i];
+                squares += double(row.power[i]) * row.power[i];
+            }
+        }
         // Conditional on the measured row, a wrong keyed placement is
         // uniform over its physical positions. Estimate its exact first
         // two moments, including correlation between overlapping FFT bins.
@@ -456,7 +473,7 @@ class MfskBankData {
         // is enough history to distinguish it from a held DATA tone.
         // Bound the *whole row's* leverage, preserving every ordering
         // and the exact conditional moments used by CPU and device.
-        if (row.variance > variance_limit_) {
+        if (!clean_grid && row.variance > variance_limit_) {
             const auto scale = float(std::sqrt(variance_limit_ / row.variance));
             for (unsigned i = 0; i < positions_; ++i) row.power[i] *= scale;
             row.mean *= scale;
@@ -523,7 +540,7 @@ public:
         // The spectral ring can exceed 4 GiB on a wide, hours-long
         // aperture. Quote in 64 bits even when size_t is 32 bits.
         const std::uint64_t rows = history_samples(p) / p.mfsk_history_step() + 1;
-        return sizeof(MfskBankData) +
+        return sizeof(MfskBankData) + LongToneGuard::workspace(p, s) +
             (uses_satellite_floor(p, s) ? sizeof(SatelliteFloor) + p.mfsk_looks * bins * sizeof(float) : 0) +
             (s.compute != Compute::cpu && s.projection_compute != StageCompute::cpu ?
                 maximum_device_looks * bins * sizeof(Sample) : 0) + rows *
@@ -543,14 +560,16 @@ public:
           coherent_(search.mfsk_coherent_symbol),
           fhss_(p.fhss.enabled()),
           weight_interference_(!coherent_ && side_bins_ && LineGuard::eligible(p, search)),
-          // Keep exact single-bin energy histories and the independent
-          // coherent and wide-aperture estimators on their own scales.
+          long_guard_(LongToneGuard::eligible(p, search) ? std::make_unique<LongToneGuard>(p) : nullptr),
+          // The long guard can also encounter strong lines before its
+          // delayed background is ready, even with a single centre bin.
+          // Keep coherent and wide-aperture estimators on their own scales.
           // A noise-only look has mean power 'look' per FFT bin after
           // input normalization. Allow twice the independent-bin variance
           // for the half-bin overlap and three times that noise RMS.
           variance_limit_(search.suppress_interference && !fhss_ && !coherent_ &&
                           !search.helper_assistance && positions_ >= 16 &&
-                          search.mfsk_windows() == 1 && side_bins_ > 0 && side_bins_ <= 2 ?
+                          search.mfsk_windows() == 1 && (side_bins_ > 0 || long_guard_) && side_bins_ <= 2 ?
                           18. * look * look * looks_ * (2 * side_bins_ + 1) :
                           std::numeric_limits<double>::infinity()),
           windows_(search.mfsk_windows()),
@@ -583,6 +602,7 @@ public:
         level_ = {};
         background_ = {};
         guard_ = {};
+        if (long_guard_) long_guard_->reset();
         if (satellite_floor_) satellite_floor_->reset();
         // Leave the ring neutral for a possible partial opening. Only
         // real projections can dirty rows. Charging the whole (possibly

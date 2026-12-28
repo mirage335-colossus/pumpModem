@@ -14,7 +14,7 @@
 namespace matrix_sub9_interference {
 using namespace datapump::matrix;
 
-enum class Background { clean, carrier, drifting, impulses, two_carriers };
+enum class Background { clean, carrier, drifting, impulses, two_carriers, reversed, accelerating };
 
 struct Result { bool data{}, complete{}; float score{}; unsigned quiet{}; double seconds{}; };
 
@@ -35,6 +35,10 @@ inline std::vector<Sample> fixture(const Profile& p, Background kind, int streng
         case Background::carrier: interference[i]=std::polar(1.,tau*.01317*t); break;
         case Background::drifting:
             interference[i]=std::polar(1.,tau*(-.0073*t+.00000011*t*t)); break;
+        case Background::reversed:
+            interference[i]=std::polar(1.,tau*(.0091*t-.000000085*t*t)); break;
+        case Background::accelerating:
+            interference[i]=std::polar(1.,tau*(-.014*t+.00000015*t*t+1.e-12*t*t*t)); break;
         case Background::impulses:
             interference[i]={(i%870<12)?12.f:0.f,(i%1378<18)?10.f:0.f}; break;
         case Background::two_carriers:
@@ -96,14 +100,25 @@ inline void run(bool report=false) {
             before+=raw.complete;after+=treated.complete;
             if(raw.complete && !treated.complete)
                 throw std::runtime_error("Sub9 interference lost a paired prior success");
-            if((kind==Background::clean || kind==Background::carrier || kind==Background::two_carriers || db<=20) &&
-               !treated.complete)
+            if(!treated.complete)
                 throw std::runtime_error("Sub9 interference failed a required DATA/quiet replay");
             if(report)std::cout<<"Sub9 kind="<<unsigned(kind)<<" aggregate_db="<<db<<" seed="<<seed
                               <<" missed="<<(seed==3)<<" raw="<<raw.complete<<" filtered="<<treated.complete
                               <<" raw_s="<<raw.seconds<<" filtered_s="<<treated.seconds<<'\n';
         }
-    for(const auto kind:{Background::carrier,Background::drifting,Background::impulses,Background::two_carriers}) {
+    // Opposite drift and changing velocity use fresh noise realizations.
+    // Both must retain the wanted word while the ridge moves through it.
+    for(const auto kind:{Background::reversed,Background::accelerating})
+        for(unsigned seed:{4u,5u,6u}) {
+            const auto iq=fixture(p,kind,30,seed,true,seed==6);
+            const auto raw=receive(p,iq,false,true), treated=receive(p,iq,true,true);
+            if(!treated.complete)
+                throw std::runtime_error("Sub9 moving-line holdout failed DATA or physical quiet");
+            if(report)std::cout<<"Sub9 drift holdout kind="<<unsigned(kind)<<" seed="<<seed
+                              <<" raw="<<raw.complete<<" filtered="<<treated.complete<<'\n';
+        }
+    for(const auto kind:{Background::carrier,Background::drifting,Background::impulses,Background::two_carriers,
+                         Background::reversed,Background::accelerating}) {
         const auto absent=fixture(p,kind,30,71,false,false);
         const auto wanted=fixture(p,kind,30,72,true,false);
         for(bool guard:{false,true}) {

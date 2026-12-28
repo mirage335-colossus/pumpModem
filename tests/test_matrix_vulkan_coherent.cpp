@@ -750,11 +750,18 @@ void check_mfsk_receiver_projection() {
     const auto key=datapump::Crypto::amateur();
     std::string discovery_error;
     const auto devices=matrix_vulkan_adapters(discovery_error);
-    struct Case { bool hopping, helper, whistle, storm=false; };
+    struct Case { bool hopping, helper, whistle, storm=false; unsigned mixed_looks=0; };
     constexpr Case cases[]{{false,false,false}, {false,true,false}, {true,false,false},
-                           {true,true,false}, {false,false,true}, {false,false,true,true}};
-    for (const auto [hopping,helper,whistle,storm] : cases) {
+                           {true,true,false}, {false,false,true}, {false,false,true,true},
+                           {false,false,true,false,40}, {false,false,true,false,320}};
+    for (const auto [hopping,helper,whistle,storm,mixed_looks] : cases) {
         Profile p{.copies=4,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=10};
+        if (mixed_looks) p.mfsk_looks=mixed_looks;
+        if (mixed_looks>Profile::mfsk_regular_looks) {
+            p.copies=1;
+            p.mfsk_page_search=true;
+            p.mfsk_blind_limit=2;
+        }
         if (hopping) {
             p.rf_shift_hz=14e6;
             configure_fhss(p,Fhss{.mode=FhssMode::fcc,.dwell_ms=400});
@@ -765,6 +772,8 @@ void check_mfsk_receiver_projection() {
             require(LineGuard::eligible(p,cpu_search) && !cpu_search.mfsk_coherent_symbol &&
                     cpu_search.spread && cpu_search.spread_bins==1,
                     "Whistle projection must exercise guarded MFSK energy history");
+        require(LongToneGuard::eligible(p,cpu_search)==bool(mixed_looks),
+                "Wrong routing for guarded long MFSK projection");
         auto device_search=cpu_search;
         device_search.compute=Compute::automatic;
         device_search.projection_compute=StageCompute::accelerator;
@@ -796,8 +805,10 @@ void check_mfsk_receiver_projection() {
                     iq[i]+=Sample{normal(random)*sigma,normal(random)*sigma}+scale*noise[i];
             } else {
                 const float rms=float(std::sqrt(power));
-                const SimulationInterferenceSource source({InterferenceKind::whistle,10.},0x7d1803,
-                                                           p.iq_rate_hz(),p.tone_spacing_hz());
+                const SimulationInterferenceSource source(
+                    mixed_looks ? SimulationInterference{InterferenceKind::mixed,30.} :
+                                 SimulationInterference{InterferenceKind::whistle,10.},
+                    0x7d1803,p.iq_rate_hz(),p.tone_spacing_hz());
                 for (std::size_t i=0;i<iq.size();++i)
                     iq[i]+=Sample{normal(random)*sigma,normal(random)*sigma}+rms*Sample(source.sample(i));
             }
@@ -831,7 +842,7 @@ void check_mfsk_receiver_projection() {
                 }),
                 "MFSK receiver did not report actual device projection assignments");
         std::cout<<"MFSK receiver hopping="<<hopping<<" helper="<<helper<<" whistle="<<whistle
-                 <<" storm="<<storm<<" units="<<work.projection_vulkan.units
+                 <<" storm="<<storm<<" mixed_looks="<<mixed_looks<<" units="<<work.projection_vulkan.units
                  <<" assignments="<<work.projection_vulkan.assignments<<" device="<<work.projection_device<<'\n';
     }
 }

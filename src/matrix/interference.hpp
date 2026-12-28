@@ -32,6 +32,33 @@ struct SpectralGuard {
     void weight(std::span<Sample> fft, unsigned edge, unsigned looks, float energy, bool learn);
 };
 
+// Narrow spread histories can separate a weak held tone from nearby
+// interference more finely than a single look. One shared estimate in
+// physical frequency order, independent of the message, key and clock.
+class LongToneGuard {
+    static constexpr unsigned positions = 64, max_bands = 9;
+    using Powers = std::array<float, positions * max_bands>;
+    using View = std::array<std::array<Sample, 3>, positions>;
+    const unsigned count_, looks_, stride_, length_, bands_;
+    std::array<View,8> views_{};
+    std::vector<float> history_;
+    std::array<double, positions * max_bands> sums_{};
+    Powers partial_{}, mean_{}, pending_{}, inverse_{};
+    unsigned observations_{};
+    bool active_{};
+
+    static std::size_t samples(const Profile& p);
+    void learn();
+public:
+    static bool eligible(const Profile& p, const Search& s);
+    static std::size_t workspace(const Profile& p, const Search& s);
+    explicit LongToneGuard(const Profile& p);
+    void reset();
+    void observe(std::span<const Sample> fft, unsigned low, unsigned step,
+                 std::uint64_t next, std::uint64_t first_complete);
+    bool refine(std::span<float> power, bool include_edges) const;
+};
+
 // Detector-only windowing. No delay, no padding and no reconstructed samples
 // at either end of a capture. All decisions use the same preceding stream
 // regardless of read boundaries. No state here is per search hypothesis.
