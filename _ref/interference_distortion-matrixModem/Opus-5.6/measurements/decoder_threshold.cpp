@@ -205,6 +205,9 @@ int main(int argc, char** argv) {
     const unsigned threads = argc > 3 ? unsigned(std::atoi(argv[3])) : 4;
     const std::string A = "_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/";
     if (which.starts_with("live")) { live(A, threads, which == "live-checks"); return 0; }
+    // Matched controls for the native receiver. Keep satellite tracking
+    // and all six windows, varying only the automatic line treatment.
+    const bool paired = argc > 4 && std::string(argv[4]) == "paired";
     const bool second = argc > 4 && std::string(argv[4]) == "candidates";
     struct Bg { std::string name; IQ z; std::vector<float> track{}; };
     std::vector<Bg> bgs;
@@ -221,12 +224,13 @@ int main(int argc, char** argv) {
     const auto key = Crypto::amateur();
     for (bool jo : {true, false}) { const auto q = plan_for(jo, true); std::printf("# %s: tone %.0f ms, word %.3f s, search +/-%.1f Hz, windows %u, coherent symbol %d, looks %u\n", jo ? "3.125Bdx6" : "15.625Bdx16", 1e3 / q.profile.fsk_rate_hz(), q.profile.mean_word_seconds(), double(q.search.carrier_radius_hz), q.search.mfsk_windows(), int(q.search.mfsk_coherent_symbol), q.profile.mfsk_looks); }
     std::printf("background\tprofile\treceiver input\tC/N0 needed, median\tquartile\tquartile\tnever within 24 dB\twrong words\ttrials\n");
-    for (const auto& bg : bgs) for (bool jo : {true, false}) for (int mode = 0; mode < (second || brief ? 3 : 5); ++mode) {
+    for (const auto& bg : bgs) for (bool jo : {true, false}) for (int mode = 0; mode < (paired ? 2 : second || brief ? 3 : 5); ++mode) {
         // mode 0: receiver with its satellite treatment off. 1: on. 2..: a conditioner in front, treatment on.
         const auto& cond = conditioners[std::size_t(brief ? (mode < 2 ? 0 : 1) : std::max(0, mode - 1))];
         // "candidates": 0 one window, tracking on (JO-97 as replayed); 1 gate;
         // 2 limiter then gate; 1 and 2 with six windows, tracking on.
-        const auto plan = plan_for(jo, second || mode > 0, !second || mode > 0);
+        auto plan = plan_for(jo, paired || second || mode > 0, !second || mode > 0);
+        if (paired) plan.search.suppress_interference = mode == 1;
         const auto& p = plan.profile;
         // Each trial has its own threshold: the least C/N0 at which this word
         // decodes in this stretch of background, by bisection in 0.75 dB
@@ -265,7 +269,7 @@ int main(int argc, char** argv) {
         } };
         std::vector<std::jthread> pool; for (unsigned i = 0; i < threads; ++i) pool.emplace_back(work); pool.clear();
         const double top = low + step * levels; const int never = int(std::count(need_cn0.begin(), need_cn0.end(), top));
-        std::printf("%s\t%s\t%s\t%.1f\t%.1f\t%.1f\t%d\t%d\t%d\n", bg.name.c_str(), jo ? "3.125 Bd x 6" : "15.625 Bd x 16", second ? (mode == 0 ? "tracking on, one window" : mode == 1 ? "after past-only line gate" : "after limiter and line gate") : mode == 0 ? "tracking off" : mode == 1 ? "tracking on, six windows" : ("after " + cond.first + " filter").c_str(),
+        std::printf("%s\t%s\t%s\t%.1f\t%.1f\t%.1f\t%d\t%d\t%d\n", bg.name.c_str(), jo ? "3.125 Bd x 6" : "15.625 Bd x 16", paired ? (mode ? "six conditioned" : "six baseline") : second ? (mode == 0 ? "tracking on, one window" : mode == 1 ? "after past-only line gate" : "after limiter and line gate") : mode == 0 ? "tracking off" : mode == 1 ? "tracking on, six windows" : ("after " + cond.first + " filter").c_str(),
                     cap::quantile(need_cn0, .5), cap::quantile(need_cn0, .25), cap::quantile(need_cn0, .75), never, int(wrong), trials); std::fflush(stdout);
     }
 }

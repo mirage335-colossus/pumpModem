@@ -190,7 +190,8 @@ bool suite_run_control(Field field) {
     return (field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)||
            field==Field::matrix_suite_ssb_filter||
            (field>=Field::matrix_suite_fhss_4&&field<=Field::matrix_suite_loss_6)||
-           (field>=Field::matrix_suite_carrier_1&&field<=Field::matrix_suite_loss_7);
+           (field>=Field::matrix_suite_carrier_1&&field<=Field::matrix_suite_loss_7)||
+           field==Field::matrix_suite_interference_8||field==Field::matrix_suite_interference_9;
 }
 std::string fhss_description(const datapump::matrix::Profile& p) {
     const auto mode=fhss_mode_name(p.fhss.mode);
@@ -722,6 +723,12 @@ struct Controller::Impl {
             for(const auto& option:suite_carrier_choices)
                 field.options.push_back({std::string(option.name),std::string(option.name)});
         }
+        for(std::size_t i=0;i<default_suite_interference.size();++i) {
+            auto& field=fields[index(Field::matrix_suite_interference_8)+i];
+            field.selected=default_suite_interference[i];
+            for(const auto option:suite_interference_choices)
+                field.options.push_back({std::string(option),option=="skip"?"Skip":std::string(option)});
+        }
         const auto default_hops=default_suite_fhss_runs();
         for(std::size_t i=0;i<default_hops.size();++i) {
             const auto& controls=suite_hop_fields[i];
@@ -1007,6 +1014,7 @@ struct Controller::Impl {
         std::array<std::string,3> overlap_choices;
         SuiteFhssRuns fhss_runs;
         SuiteCarrierRuns carriers;
+        SuiteInterferenceRuns interference;
         matrix::SsbFilter ssb_filter;
     };
     std::optional<SuiteRequest> requested_suite;
@@ -1852,6 +1860,12 @@ struct Controller::Impl {
             runs[i].channels=hop_settings(mode,fields[index(controls.dwell)].selected,applied_fhss_list);
             runs[i].loss_percent=static_cast<unsigned>(std::stoul(fields[index(controls.loss)].selected));
         }
+        return runs;
+    }
+    SuiteInterferenceRuns suite_interference_settings() const {
+        SuiteInterferenceRuns runs=default_suite_interference;
+        for(std::size_t i=0;i<runs.size();++i)
+            runs[i]=fields[index(Field::matrix_suite_interference_8)+i].selected;
         return runs;
     }
     datapump::matrix::LinkInputs link_inputs(const launch_command::MatrixLinkPatch& settings) const {
@@ -2849,7 +2863,11 @@ struct Controller::Impl {
         out<<'\n';
         if(test.run) {
             out<<"Run "<<test.run<<" · ";
-            if(test.fhss.channels.enabled()) {
+            if(test.interference) {
+                out<<(test.interference->kind==matrix::InterferenceKind::carriers?
+                    "steady carriers":"mixed time-varying interference")
+                   <<" +"<<launch_command::format_number(test.interference->power_db)<<" dB vs DATA";
+            } else if(test.fhss.channels.enabled()) {
                 const auto ms=test.fhss.channels.dwell_ms;
                 out<<fhss_mode_name(test.fhss.channels.mode)<<" · ";
                 if(ms)out<<launch_command::format_number(ms/1000.)<<" s dwell";
@@ -2863,6 +2881,8 @@ struct Controller::Impl {
             if(!test.carrier_label.empty())out<<test.carrier_label<<" · ";
         }
         out<<test.label;
+        if(test.interference&&row.propagation_seed)
+            out<<" · Interference seed "<<*row.propagation_seed;
         if(const auto& clock=test.plan.search.clock_sync) {
             out<<" · Clock sync "<<launch_command::format_number(clock->policy.accuracy_seconds*1000.)
                 <<" ms · Region "<<launch_command::format_number(clock->policy.region_seconds*1000.)
@@ -3271,7 +3291,8 @@ struct Controller::Impl {
         if(!combined.empty())cases=combined;
         std::vector<SuiteCase> expanded_cases;
         if(!request.false_admissions) {
-            expanded_cases=expand_suite_runs(cases,request.overlap_choices,request.fhss_runs,request.carriers,stop);
+            expanded_cases=expand_suite_runs(cases,request.overlap_choices,request.fhss_runs,request.carriers,
+                                             stop,request.interference);
             if(stop.stop_requested()) {
                 std::lock_guard lock(mutex);
                 pending_suite_status="Cancelled";
@@ -3623,6 +3644,9 @@ struct Controller::Impl {
         text<<" · backlog "<<processing.backlog_samples<<" samples (peak "
             <<processing.peak_backlog_samples<<")";
         const auto rate=static_cast<double>(waterfall.iq_rate());
+        if(processing.interference.max_lines)
+            text<<"\nInterference · up to "<<processing.interference.max_lines
+                <<" persistent lines · "<<processing.interference.conditioned_samples<<" IQ samples filtered";
         text<<"\nScored "<<static_cast<double>(processing.scored_through)/rate
             <<" s · "<<processing.input_gaps<<" input gaps";
         if(captured_through)
@@ -5861,13 +5885,15 @@ void Controller::activate_impl(Command command,bool scheduled) {
         if(!enabled(command))return;
         const bool false_admissions=command>=Command::matrix_run_false_hf&&command<=Command::matrix_run_false_all_suites;
         const auto hops=false_admissions?SuiteFhssRuns{}:impl_->suite_hop_settings();
+        const auto interference=false_admissions?default_suite_interference:impl_->suite_interference_settings();
         if(!false_admissions&&std::ranges::none_of(hops,[](const auto& r){return r.channels.enabled();})&&
            impl_->fields[index(Field::matrix_suite_overlap_1)].selected=="skip"&&
            impl_->fields[index(Field::matrix_suite_overlap_2)].selected=="skip"&&
-           impl_->fields[index(Field::matrix_suite_overlap_3)].selected=="skip") {
+           impl_->fields[index(Field::matrix_suite_overlap_3)].selected=="skip"&&
+           std::ranges::all_of(interference,[](const auto& run){return run=="skip";})) {
             impl_->fields[index(Field::matrix_suite_status)].text="No regular reception runs selected";
             impl_->fields[index(Field::matrix_suite_results)].text=
-                "No regular reception runs selected. All seven runs are set to skip. False Admissions runs separately.";
+                "No regular reception runs selected. All configured runs are set to skip. False Admissions runs separately.";
             ++impl_->revision;
             return;
         }
@@ -5880,7 +5906,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
             command==Command::matrix_run_clock_suite,
             {impl_->fields[index(Field::matrix_suite_overlap_1)].selected,
              impl_->fields[index(Field::matrix_suite_overlap_2)].selected,
-             impl_->fields[index(Field::matrix_suite_overlap_3)].selected},hops,std::move(carriers),
+             impl_->fields[index(Field::matrix_suite_overlap_3)].selected},hops,std::move(carriers),interference,
              suite_ssb_filter_from_id(impl_->fields[index(Field::matrix_suite_ssb_filter)].selected)};
         impl_->suite_assignment_activity.reset();
         impl_->suite_work_total={};

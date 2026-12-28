@@ -70,6 +70,7 @@ enum class Field {
     matrix_carrier_callsign, matrix_aux_only, matrix_carrier_status,
     matrix_suite_carrier_1, matrix_suite_carrier_2, matrix_suite_carrier_3,
     matrix_suite_carrier_4, matrix_suite_carrier_5, matrix_suite_carrier_6, matrix_suite_carrier_7,
+    matrix_suite_interference_8, matrix_suite_interference_9,
     matrix_suite_fhss_7, matrix_suite_dwell_7, matrix_suite_loss_7, matrix_suite_ssb_filter,
     legacy_callsign, legacy_keys_directory, legacy_cipher, legacy_signature, legacy_receive_keys,
     legacy_key_list, legacy_filter, legacy_not_filter, legacy_filter_text, legacy_hovered_key,

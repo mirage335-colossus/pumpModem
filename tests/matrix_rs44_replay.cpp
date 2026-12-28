@@ -214,6 +214,7 @@ void decode(std::vector<Complex> audio, double capture_utc, double correction_hz
             bool carrier_tracking, bool isolate = false) {
     auto plan = rs44_plan();
     plan.search.satellite_carrier_tracking = carrier_tracking;
+    plan.search.suppress_interference = carrier_tracking;
     // 2 Hz/s over two 122.88 s words exceeds the entire aperture. This
     // disables only the pre-existing DATA continuation predictor in both
     // runs without dropping the mandatory guarded MFSK slew declaration.

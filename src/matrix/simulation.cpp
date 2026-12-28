@@ -22,6 +22,7 @@
 #include "matrix/observation.hpp"
 #include "matrix/scoring.hpp"
 #include "matrix/simulation_vulkan.hpp"
+#include "matrix/simulation_interference.hpp"
 #include "matrix/tone_observation.hpp"
 #include "matrix/tone_transition.hpp"
 #include "matrix/vulkan_placement.hpp"
@@ -3464,6 +3465,9 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     // Successful renderer measurements are separate for DATA and physical
     // quiet. During quiet the shader evaluates just the background noise.
     std::array<SimulationRenderCosts, 2> render_costs{};
+    std::optional<detail::SimulationInterferenceSource> interference;
+    if (settings.interference)
+        interference.emplace(*settings.interference, settings.seed, iq_rate, profile.tone_spacing_hz());
     auto retry_delay = std::chrono::seconds{2};
     auto next_retry = Clock::now() + retry_delay;
     for (SampleIndex offset = 0; offset < output_count && !stop.stop_requested() && !endurance_done;) {
@@ -3723,6 +3727,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             const auto until_refresh = static_cast<std::size_t>(refresh_period - absolute % refresh_period);
             const auto size = dated ? std::min(count - first, until_refresh) : count - first;
             auto packet = chunk.subspan(first, size);
+            if (interference) {
+                const auto started = Clock::now();
+                for (std::size_t i = 0; i < packet.size(); ++i) {
+                    const auto v = interference->sample(absolute + i);
+                    packet[i] += Sample{static_cast<float>(v.real() * capture_gain),
+                                        static_cast<float>(v.imag() * capture_gain)};
+                }
+                work.render_seconds += elapsed(started);
+            }
             if (pilot_if) {
                 const auto started = Clock::now();
                 // Only the selected IF reaches the monitor, display and

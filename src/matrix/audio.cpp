@@ -2,6 +2,7 @@
 #include "datapump/matrix/auxiliary_monitor.hpp"
 
 #include "matrix/cover.hpp"
+#include "matrix/interference.hpp"
 #include "datapump/matrix/fm.hpp"
 #include "matrix/fm_exciter.hpp"
 #include "datapump/audio.hpp"
@@ -1111,6 +1112,7 @@ private:
 }
 
 struct ReceiveBank::Impl {
+    std::unique_ptr<detail::LineGuard> line_guard;
     std::vector<std::unique_ptr<Receiver>> receivers;
     std::optional<std::size_t> active, source;
     std::chrono::nanoseconds period{};
@@ -1125,7 +1127,8 @@ struct ReceiveBank::Impl {
     // of clock steps and provider changes independently of message length.
     static constexpr std::size_t date_limit = 1024;
     std::vector<Anchor> dates;
-    std::vector<Sample> history;
+    std::vector<Sample> history, raw_history;
+    std::array<bool, max_alternatives + 1> raw_calendar{};
     std::size_t preroll = 0;
 
     void prune_dates() {
@@ -1207,7 +1210,37 @@ ReceiveBank::ReceiveBank(const Profile& profile, const Crypto& key, const Search
     impl_->dates.reserve(Impl::date_limit);
     impl_->history.resize((replay - Impl::date_limit * sizeof(Impl::Anchor)) / sizeof(Sample));
     impl_->period = std::chrono::nanoseconds(profile.iq_sample_period_ns());
-    for (const auto& [p, s] : plans) impl_->receivers.emplace_back(std::make_unique<Receiver>(p, key, s));
+    // Condition once, before committing the replay ring. Reopening the
+    // bank must never apply today's filter to yesterday's samples.
+    // Multi-window satellite floor estimators need untouched input. Keep
+    // both views only if the extra replay storage fits the same budget.
+    const Profile* narrowest = nullptr;
+    std::size_t longest = 0;
+    Search common = requested;
+    bool mixed = false;
+    for (std::size_t i = 0; i < plans.size(); ++i) {
+        const auto& [p, s] = plans[i];
+        if (!detail::LineGuard::eligible(p, s)) {
+            if (!detail::uses_satellite_floor(p, s)) {
+                narrowest = nullptr;
+                break;
+            }
+            mixed = impl_->raw_calendar[i] = true;
+            continue;
+        }
+        if (!narrowest || p.tone_spacing_hz() * p.position_count() <
+                           narrowest->tone_spacing_hz() * narrowest->position_count())
+            narrowest = &p;
+        longest = std::max(longest, p.tone_samples());
+        common.carrier_radius_hz = std::max(common.carrier_radius_hz, s.carrier_radius_hz);
+        common.satellite_carrier_tracking |= s.satellite_carrier_tracking;
+    }
+    if (narrowest && (!mixed || impl_->history.size() * sizeof(Sample) <= *budget - total)) {
+        if (mixed) impl_->raw_history.resize(impl_->history.size());
+        impl_->line_guard = std::make_unique<detail::LineGuard>(*narrowest, common, longest);
+    }
+    for (const auto& [p, s] : plans)
+        impl_->receivers.push_back(std::unique_ptr<Receiver>(new Receiver(p, key, s, true)));
 }
 
 ReceiveBank::~ReceiveBank() = default;
@@ -1225,6 +1258,7 @@ void ReceiveBank::set_capture_utc(UtcTime time, std::optional<double> uncertaint
 void ReceiveBank::discontinuity() {
     auto& b = *impl_;
     if (b.receivers.size() == 1) return b.receivers.front()->discontinuity();
+    if (b.line_guard) b.line_guard->reset();
     for (auto& receiver : b.receivers) receiver->restart_at(b.received);
     b.first = b.received;
     b.dates.clear();
@@ -1264,6 +1298,19 @@ void ReceiveBank::push_batches(std::span<const Sample> samples, std::stop_token 
         const auto write = cursor % b.history.size();
         const auto n = std::min({samples.size(), Impl::chunk, b.history.size() - std::size_t(write)});
         std::copy_n(samples.begin(), n, b.history.begin() + write);
+        if (!b.raw_history.empty()) std::copy_n(samples.begin(), n, b.raw_history.begin() + write);
+        if (b.line_guard) {
+            auto raw = std::span(b.history).subspan(write, n);
+            while (!raw.empty()) {
+                const auto valid = std::ranges::find_if_not(raw, detail::valid_matrix_iq) - raw.begin();
+                b.line_guard->condition(raw.first(valid), stop);
+                raw = raw.subspan(valid);
+                if (!raw.empty()) {
+                    b.line_guard->reset();
+                    raw = raw.subspan(1); // Leave the physical gap for every calendar.
+                }
+            }
+        }
         samples = samples.subspan(n);
         b.received += n;
         if (b.received > b.history.size()) b.first = std::max(b.first, b.received - b.history.size());
@@ -1283,14 +1330,18 @@ void ReceiveBank::push_batches(std::span<const Sample> samples, std::stop_token 
                 b.date(date.time + b.period * static_cast<std::int64_t>(offset), date.uncertainty);
                 if (next != b.dates.end()) end = std::min(end, next->sample);
             }
-            const auto iq = std::span<const Sample>(b.history).subspan(read, end - cursor);
+            const auto iq = [&](std::size_t calendar) {
+                const auto& ring = !b.raw_history.empty() && b.raw_calendar[calendar] ?
+                    b.raw_history : b.history;
+                return std::span<const Sample>(ring).subspan(read, end - cursor);
+            };
             // Only one synchronous scorer uses the CPU/GPU rebalancer.
             // The first DATA in public priority order owns the episode.
             std::vector<Receipt> result;
-            if (b.active) result = b.receivers[*b.active]->push(iq, stop, pending_capture_samples);
+            if (b.active) result = b.receivers[*b.active]->push(iq(*b.active), stop, pending_capture_samples);
             else {
                 for (std::size_t i = 0; i < b.receivers.size(); ++i) {
-                    auto receipts = b.receivers[i]->push(iq, stop, pending_capture_samples);
+                    auto receipts = b.receivers[i]->push(iq(i), stop, pending_capture_samples);
                     if (std::ranges::any_of(receipts, [](const Receipt& r) { return r.decision == Decision::data; })) {
                         b.source = b.active = i;
                         result = std::move(receipts);
@@ -1347,6 +1398,7 @@ Processing ReceiveBank::calendar_processing(std::size_t index) const {
 Processing ReceiveBank::processing() const {
     const auto& b = *impl_;
     auto result = b.receivers[b.source.value_or(0)]->processing();
+    if (b.line_guard) result.interference = b.line_guard->report();
     if (b.receivers.size() > 1) {
         // A calendar change must not move cumulative job counts backwards.
         // Keep the displayed decision, geometry and last-call times with

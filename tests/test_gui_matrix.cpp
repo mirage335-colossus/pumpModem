@@ -6400,6 +6400,17 @@ void matrix_test_suite_checks_data_and_scored_quiet() {
     std::uint64_t rendered_samples=0, received_samples=0, phase_increments=0;
     double receiver_seconds=0., receiver_setup_seconds=0.;
     unsigned last_progress=0;
+    // Exercise the regular suite simulation boundary with the same seeded
+    // interference configuration used by Runs 8 and 9. Reporting the setting
+    // proves it reached the receiver-facing Simulation object.
+    auto interference_test=test;
+    interference_test.interference=matrix::SimulationInterference{
+        .kind=matrix::InterferenceKind::carriers,.power_db=3.};
+    const auto stressed=matrix_ui::simulate_suite_case(interference_test,matrix::Compute::cpu,0x65a733f24b180027ull,
+        matrix::UtcTime{1'800'000'000s},[](double,const matrix::Processing&){},{});
+    check(stressed.interference&&stressed.interference->kind==matrix::InterferenceKind::carriers&&
+          stressed.interference->power_db==3.,
+          "Regular Matrix suite simulation dropped its configured receiver interference");
     const auto result=matrix_ui::simulate_suite_case(test,matrix::Compute::cpu,0x65a733f24b180027ull,
         matrix::UtcTime{1'800'000'000s},[&](unsigned progress,const matrix::Processing& processing) {
             cpu_assignments=processing.cpu_assignments();
@@ -6989,6 +7000,45 @@ void matrix_suite_fhss_runs() {
     auto unavailable=*sub9;
     apply_suite_carrier(unavailable,"Aux only +3dB");
     check(!unavailable.plan.fits&&!unavailable.carrier,"Sub9 admitted an unavailable Auxiliary waveform");
+}
+
+void matrix_suite_interference_runs() {
+    using namespace matrix_ui;
+    const auto planned=plan_suite_case(SpreadTestSuite::hf_mediocre,"none","HF",{});
+    check(planned&&planned->plan.fits,"Interference suite baseline was not admitted");
+    const std::array baseline{*planned};
+    constexpr std::array<std::string_view,3> skip_overlaps{"skip","skip","skip"};
+    const auto defaults=expand_suite_runs(baseline,skip_overlaps,{},
+        default_suite_carriers,{},default_suite_interference);
+    check(defaults.empty(),"Default interference suite unexpectedly added work");
+    for(const auto& choice:suite_interference_choices) {
+        const SuiteInterferenceRuns configured{std::string(choice),std::string(choice)};
+        const auto expanded=expand_suite_runs(baseline,skip_overlaps,{},
+            default_suite_carriers,{},configured);
+        if(choice=="skip") {
+            check(expanded.empty(),"Skipped Matrix interference runs added work");
+            continue;
+        }
+        check(expanded.size()==2,"Matrix carrier/mixed interference choices were not both planned");
+        for(std::size_t i=0;i<expanded.size();++i) {
+            const auto& test=expanded[i];
+            check(test.run==8+i&&test.interference.has_value()&&
+                  test.interference->kind==(i?matrix::InterferenceKind::mixed:matrix::InterferenceKind::carriers)&&
+                  test.interference->power_db==double(std::stoi(std::string(choice.substr(0,choice.size()-2))) )&&
+                  !test.fhss.channels.enabled()&&!test.carrier&&!test.overlap_db,
+                  "Matrix interference run changed its strength or inherited an unrelated run option");
+        }
+    }
+    auto malformed=default_suite_interference;
+    malformed[0]="11dB";
+    bool rejected=false;
+    try {static_cast<void>(expand_suite_runs(baseline,skip_overlaps,{},
+        default_suite_carriers,{},malformed));} catch(const std::invalid_argument&) {rejected=true;}
+    check(rejected,"Unknown Matrix interference strength accepted");
+    rejected=false;
+    try {static_cast<void>(suite_interference_from_choice("20dB",10));}
+    catch(const std::invalid_argument&) {rejected=true;}
+    check(rejected,"Out-of-range Matrix interference run accepted");
 }
 
 void matrix_false_admission_suites() {
@@ -8944,7 +8994,8 @@ int main(int argc,char* argv[]) {
         }
         if(argc==2&&std::string_view(argv[1])=="--suite-fhss") {
             matrix_suite_fhss_runs();
-            std::cout << "Matrix Test Suites FHSS planning and simulation passed\n";
+            matrix_suite_interference_runs();
+            std::cout << "Matrix FHSS simulation and interference planning passed\n";
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--false-admissions") {
@@ -9055,6 +9106,7 @@ int main(int argc,char* argv[]) {
         matrix_test_suite_admits_long_cases_with_headroom();
         matrix_false_admission_suites();
         matrix_suite_fhss_runs();
+        matrix_suite_interference_runs();
         matrix_test_suite_runs_the_accepted_spread_plans();
         matrix_test_to_fail_keeps_only_distinct_failures();
         matrix_sub9_test_suites();

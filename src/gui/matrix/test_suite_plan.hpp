@@ -209,6 +209,22 @@ inline constexpr std::array suite_carrier_choices{
 using SuiteCarrierRuns = std::array<std::string,7>;
 inline const SuiteCarrierRuns default_suite_carriers{
     "None","None","None","None","None","None","Helper Carrier +13dB"};
+using SuiteInterferenceRuns = std::array<std::string,2>;
+inline const SuiteInterferenceRuns default_suite_interference{"skip","skip"};
+inline constexpr std::array<std::string_view,6> suite_interference_choices{
+    "skip","3dB","10dB","20dB","30dB","40dB"};
+
+inline std::optional<matrix::SimulationInterference> suite_interference_from_choice(
+        std::string_view choice, std::size_t run) {
+    if(choice=="skip")return {};
+    const auto found=std::ranges::find(suite_interference_choices,choice);
+    if(found==suite_interference_choices.end()||run<8||run>9)
+        throw std::invalid_argument("Unknown Matrix suite interference choice");
+    const auto db=std::stoi(std::string(choice.substr(0,choice.size()-2)));
+    return matrix::SimulationInterference{
+        .kind=run==8?matrix::InterferenceKind::carriers:matrix::InterferenceKind::mixed,
+        .power_db=double(db)};
+}
 
 // An off entry omits the run. A list is a snapshot of the last validated
 // Shift list, independent of the Console's current hopping mode.
@@ -242,6 +258,7 @@ struct SuiteCase {
     std::string_view carrier_label{};
     std::optional<matrix::CarrierSettings> carrier{};
     matrix::SsbFilter ssb_filter = default_suite_ssb_filter;
+    std::optional<matrix::SimulationInterference> interference{};
 
     double replay_block_en0_db() const { return std::min(100., plan.block_en0_db - attenuation_db); }
     double replay_cn0_db_hz() const {
@@ -379,7 +396,8 @@ inline std::optional<SuiteCase> plan_suite_case(SpreadTestSuite suite, std::stri
 template<class Choice>
 inline std::vector<SuiteCase> expand_suite_runs(std::span<const SuiteCase> planned,
         const std::array<Choice,3>& choices,const SuiteFhssRuns& hopping={},
-        const SuiteCarrierRuns& carriers=default_suite_carriers,std::stop_token stop={}) {
+        const SuiteCarrierRuns& carriers=default_suite_carriers,std::stop_token stop={},
+        const SuiteInterferenceRuns& interference=default_suite_interference) {
     std::vector<SuiteCase> expanded;
     for(const auto& base:planned) {
         if(base.admission_test) {
@@ -424,6 +442,21 @@ inline std::vector<SuiteCase> expand_suite_runs(std::span<const SuiteCase> plann
             }
             test.run=unsigned(4+index);
             apply_suite_carrier(test,carriers[test.run-1]);
+            expanded.push_back(std::move(test));
+        }
+        for(std::size_t index=0;index<interference.size();++index) {
+            const auto run=std::size_t{8}+index;
+            auto effect=suite_interference_from_choice(interference[index],run);
+            if(!effect)continue;
+            execution::checkpoint();
+            if(stop.stop_requested())return {};
+            auto test=base;
+            test.run=static_cast<unsigned>(run);
+            test.interference=*effect;
+            test.fhss={};
+            test.carrier.reset();
+            test.carrier_label={};
+            test.overlap_db.reset();
             expanded.push_back(std::move(test));
         }
     }

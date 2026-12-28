@@ -198,6 +198,13 @@ struct SimulationImpulse {
     double excess_db = 0; // Added broadband power relative to the background.
 };
 
+enum class InterferenceKind { carriers, mixed };
+
+struct SimulationInterference {
+    InterferenceKind kind = InterferenceKind::carriers;
+    double power_db = 20.;
+};
+
 enum class FalseAdmissionStimulus { background, wrong_key };
 enum class FalseAdmissionInterference { none, few, many };
 
@@ -352,6 +359,10 @@ struct Simulation {
     // train, in emitted seconds from the first DATA sample.
     std::vector<SimulationInterval> full_drive_intervals{};
     std::optional<FmRelay> fm_relay{};
+    // Test-only, reproducible receiver-input interference. Its mean power
+    // is relative to a unit-mean wanted waveform and it remains independent
+    // of receiver hypotheses, channel/noise seeds and GPU render routing.
+    std::optional<SimulationInterference> interference{};
 };
 
 struct SessionUpdate {

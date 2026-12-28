@@ -183,6 +183,8 @@ struct Search {
     // Allow a bounded, DATA-qualified residual-frequency retry for a fixed
     // satellite dial. The ordinary broad search remains available.
     bool satellite_carrier_tracking = false;
+    // Receiver-local matched comparison switch. Never signalled on air.
+    bool suppress_interference = true;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.
@@ -428,7 +430,13 @@ struct HelperTuningReport {
     bool tracking = false;
 };
 
+struct InterferenceReport {
+    std::uint64_t frames = 0, conditioned_samples = 0;
+    unsigned max_lines = 0;
+};
+
 struct Processing {
+    InterferenceReport interference{};
     std::optional<HelperTuningReport> helper_tuning{};
     Work schedule, projection, cpu, gpu, coherent, statistical, timing, helper;
     Work opening_verification, coherent_opening_verification;
@@ -551,6 +559,8 @@ public:
 private:
     friend struct detail::SimulationPreparation;
     friend class ReceiveBank;
+    // Multiple satellite calendars share one conditioned replay history.
+    Receiver(Profile, const Crypto&, Search, bool shared_input);
     // Rebase onto retained physical IQ at an absolute capture coordinate.
     // The bank must provide a fresh UTC anchor before the first sample.
     void restart_at(std::uint64_t sample, bool after_completion = false);

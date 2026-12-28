@@ -32,6 +32,28 @@ filter-decay tails. Receivers that score quiet receive the modeled post-transmit
 interval. Continuous-symbol FSK receives its legal-tone terminal through the same
 propagation path. Simulation runs entirely in software.
 
+### Matrix receiver interference
+
+The optional [native source](../src/matrix/simulation_interference.hpp)
+uses a separate seeded sequence for carrier locations, phases and burst
+parameters. Absolute IQ sample indices set the phase and burst position.
+The source is added after propagation, including during outages and
+physical quiet, before any selected receiver IF filter. Noise generation,
+the transmitted waveform, channel draws and receiver settings stay
+independent. The renderer includes generation time in its costs.
+
+The reference is unit mean-square nominal received DATA before fading.
+The aggregate target is `10^(dB/10)` times that power. Run 8 divides
+it equally among one to three carriers, sampling aligned, fractional
+and band-edge locations. Run 9 allocates 30% to a fixed tone, 20% to
+a slowly wandering tone, 20% to a gated tone, 15% to twelve comb teeth
+and 15% to pulsed noise. The burst and gate contributions account for
+their duty and edge envelopes. A short observation can see more or less
+than the long-time target due to beating, gating and input selectivity.
+The seed recreates the interference, not every random noise draw.
+These are controlled stress cases. The mixtures and levels do not
+represent a measured distribution of HF or satellite conditions.
+
 ### Measured audio cable budget
 
 In **Sim / live**, select **Simulation** and the **Audio cable · Headphones

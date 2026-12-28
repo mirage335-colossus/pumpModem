@@ -9,6 +9,7 @@
 #include "matrix/coherent.hpp"
 #include "matrix/coded_mfsk.hpp"
 #include "matrix/guard_projection.hpp"
+#include "matrix/interference.hpp"
 #include "matrix/coherent_opening.hpp"
 #include "matrix/coherent_tensor.hpp"
 #include "matrix/energy_search.hpp"
@@ -249,12 +250,6 @@ void spread_power(std::span<const float> power, std::span<float> wide, unsigned 
 SpreadAperture rolling_aperture(const Profile& profile, const Search& search) {
     if (search.wide_offset_flat_spread) return SpreadAperture::flat;
     return profile.wide_offset_pool() ? SpreadAperture::local_triangle : SpreadAperture::rolling_triangle;
-}
-
-bool sane(Sample sample) {
-    // Limit FFT/square/accumulator range before processing external samples.
-    constexpr float bound = 1.e6f;
-    return std::abs(sample.real()) <= bound && std::abs(sample.imag()) <= bound;
 }
 
 enum class Sub9Evidence { ordinary, contrast, noise_weighted };
@@ -695,6 +690,8 @@ struct Receiver::Impl {
     const std::optional<double> initial_cpu = execution::process_cpu_seconds();
     const std::optional<double> cpu_capacity = execution::resource_usage().cpu_capacity;
     detail::EnergySearch energy_search;
+    std::unique_ptr<detail::LineGuard> line_guard;
+    std::vector<Sample> rolling_iq;
     std::unique_ptr<detail::LongPower> long_power;
     std::optional<LongScopeCapture> long_scope;
     std::optional<LongWanderSearch> long_wander;
@@ -907,7 +904,7 @@ struct Receiver::Impl {
     double tracked_clock_ppm = 0;
     unsigned quiet = 0;
 
-    Impl(Profile p, const Crypto& k, Search s)
+    Impl(Profile p, const Crypto& k, Search s, bool shared_input)
         : profile(p), key(k), frequency_scale(p.iq_rate_hz() / sample_rate),
           search(normalized_search(s, frequency_scale)),
           workers(s.workers ? s.workers : 2 * execution::host_resources(false).hardware_threads),
@@ -946,6 +943,10 @@ struct Receiver::Impl {
           next(left_support), ordinal(s.first_ordinal),
           aligned(s.configured_start), fixed_timing(s.configured_start) {
         stats.workers = workers;
+        if (!shared_input && detail::LineGuard::eligible(p, s)) {
+            line_guard = std::make_unique<detail::LineGuard>(p, s, p.tone_samples());
+            if (p.long_tone_energy()) rolling_iq.reserve(detail::LongPower::maximum_batch_samples);
+        }
         width = std::max(1u, profile.mfsk_message_words);
         cursors.fill(next);
         stats.compute = search.compute;
@@ -6198,6 +6199,7 @@ struct Receiver::Impl {
     }
 
     void gap(bool recover_opening = true) {
+        if (line_guard) line_guard->reset();
         // A physical discontinuity clears the sample lock. UTC reacquires
         // from newly dated input; explicit ordinal mode retains its next address.
         input.clear();
@@ -6248,7 +6250,10 @@ struct Receiver::Impl {
     }
 };
 
-Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
+Receiver::Receiver(Profile profile, const Crypto& key, Search search)
+    : Receiver(profile, key, std::move(search), false) {}
+
+Receiver::Receiver(Profile profile, const Crypto& key, Search search, bool shared_input) {
     profile.validate();
     if (!profile.mfsk_clock_grid_fits(search.clock_trial_ppm))
         throw Error("MFSK span exceeds the supported clock grid.");
@@ -6355,7 +6360,7 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     if (search.helper_assistance && (profile.fhss.enabled() || profile.position_pool != PositionPool::hf_guarded_128 ||
                                      profile.nominal_shift_hz != 0))
         throw Error("Matrix Helper assistance requires the guarded HF pool at zero nominal shift with RF FHSS off.");
-    impl_ = std::make_unique<Impl>(profile, key, search);
+    impl_ = std::make_unique<Impl>(profile, key, search, shared_input);
 }
 
 Receiver::~Receiver() = default;
@@ -6389,22 +6394,30 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
             throw Error("Matrix input sample counter exhausted.");
         auto first = part.begin();
         while (first != part.end()) {
-            const bool valid = sane(*first);
-            auto last = std::find_if(first, part.end(), [valid](Sample value) { return sane(value) != valid; });
+            const bool valid = detail::valid_matrix_iq(*first);
+            auto last = std::find_if(first, part.end(), [valid](Sample value) { return detail::valid_matrix_iq(value) != valid; });
             const auto start = impl_->received;
             impl_->received += static_cast<std::uint64_t>(last - first);
             if (valid) {
                 if (impl_->long_power) {
                     if (!impl_->stats.acquisition_exhausted) {
-                        if (impl_->long_scope) impl_->long_scope->push(start, std::span(first, last));
-                        impl_->accumulate_rolling_power(std::span(first, last), stop);
+                        std::span<const Sample> iq(first, last);
+                        if (impl_->line_guard) {
+                            impl_->rolling_iq.assign(first, last);
+                            impl_->line_guard->condition(impl_->rolling_iq, stop);
+                            iq = impl_->rolling_iq;
+                        }
+                        if (impl_->long_scope) impl_->long_scope->push(start, iq);
+                        impl_->accumulate_rolling_power(iq, stop);
                     }
                 } else {
                     impl_->input.insert(impl_->input.end(), first, last);
+                    auto added = std::span(impl_->input).last(last - first);
+                    if (impl_->line_guard) impl_->line_guard->condition(added, stop);
                     // Spread the initial minutes of FFT work over arriving
                     // samples instead of generating a burst at first score.
                     if (impl_->mfsk && !impl_->stats.acquisition_exhausted) {
-                        impl_->mfsk->observe_scope(start, std::span(first, last));
+                        impl_->mfsk->observe_scope(start, added);
                         impl_->project_mfsk(stop);
                     }
                 }
@@ -6474,6 +6487,7 @@ std::optional<Receipt> Receiver::skip_input(std::size_t samples) {
 
 Processing Receiver::processing() const {
     auto result = impl_->stats;
+    if (impl_->line_guard) result.interference = impl_->line_guard->report();
     result.received = impl_->public_sample(impl_->received);
     result.scored_through = impl_->public_sample(result.scored_through);
     result.elapsed_seconds = seconds(impl_->started);

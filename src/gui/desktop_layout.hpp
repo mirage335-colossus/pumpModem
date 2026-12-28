@@ -96,6 +96,7 @@ enum class Slot {
     matrix_carrier_callsign, matrix_aux_only, matrix_carrier_status,
     matrix_suite_carrier_1, matrix_suite_carrier_2, matrix_suite_carrier_3,
     matrix_suite_carrier_4, matrix_suite_carrier_5, matrix_suite_carrier_6, matrix_suite_carrier_7,
+    matrix_suite_interference_8, matrix_suite_interference_9,
     matrix_suite_fhss_7, matrix_suite_dwell_7, matrix_suite_loss_7, matrix_suite_ssb_filter,
     matrix_attach_file, matrix_save_file, matrix_previous_text_page, matrix_next_text_page, matrix_toggle_signal_text, matrix_file_draft,
     legacy_callsign, legacy_signature, legacy_receive_keys, reserved_legacy_history,
@@ -540,7 +541,12 @@ private:
                     matrix_suite_x+int(column)*(fhss_suite_column_width+matrix_suite_gap),
                     matrix_fhss_suite_y+int(row)*run_row_step,
                     fhss_suite_column_width,unslotted_height};
-        constexpr int matrix_suite_toolbar_y=matrix_fhss_suite_y+int(fhss_suite_rows.size())*run_row_step-label_height;
+        constexpr int matrix_interference_y=matrix_fhss_suite_y+int(fhss_suite_rows.size())*run_row_step;
+        const int interference_width=std::max(0,(matrix_suite_width-matrix_suite_gap)/2);
+        out[Slot::matrix_suite_interference_8]={matrix_suite_x,matrix_interference_y,interference_width,unslotted_height};
+        out[Slot::matrix_suite_interference_9]={matrix_suite_x+interference_width+matrix_suite_gap,
+            matrix_interference_y,interference_width,unslotted_height};
+        constexpr int matrix_suite_toolbar_y=matrix_interference_y+run_row_step-label_height;
         const int toolbar_width=std::max(0,matrix_suite_width-int(suite_toolbar.size()-1)*matrix_suite_gap);
         int toolbar_weight=0;
         for(const auto& [slot,weight]:suite_toolbar)toolbar_weight+=weight;
@@ -797,14 +803,19 @@ private:
             matrix_control_x+=control_width+matrix_control_gap;
         }
         constexpr std::array matrix_playback_controls{Slot::matrix_playback,Slot::matrix_replay,Slot::matrix_quiet_slots,Slot::matrix_mfsk_message_words};
-        constexpr std::array matrix_playback_widths{102,68,84,140};
+        // Leave room for the live decoder status even on a constrained
+        // 900-pixel display with the interleave span editor visible.
+        const bool compact_status = width < 1036;
+        const auto matrix_playback_widths=compact_status ? std::array{92,58,84,80} :
+                                                           std::array{102,68,84,140};
         matrix_control_x=matrix_inset;
         for(std::size_t i=0;i<matrix_playback_controls.size();++i) {
             const int control_width=matrix_playback_widths[i];
             out[matrix_playback_controls[i]]={matrix_control_x,matrix_playback_y,control_width,matrix_control_height};
             matrix_control_x+=control_width+matrix_control_gap;
         }
-        constexpr int matrix_activity_width=72,matrix_activity_gap=6,matrix_volume_width=96;
+        const int matrix_activity_width=compact_status ? 44 : 72;
+        constexpr int matrix_activity_gap=6,matrix_volume_width=96;
         const int matrix_activity_total=2*matrix_activity_width+matrix_activity_gap;
         const int matrix_volume_x=width-matrix_inset-matrix_volume_width;
         const int matrix_activity_x=matrix_volume_x-matrix_control_gap-matrix_activity_total;

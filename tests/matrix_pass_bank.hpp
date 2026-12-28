@@ -15,7 +15,75 @@
 #include <vector>
 
 namespace {
+void check_shared_capture() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const Profile p{.copies=1,.address_mode=AddressMode::utc,
+                    .waveform=Waveform::mid_15_62,.audio_carrier_hz=1850.,
+                    .rf_shift_hz=14'074'000.,.absolute_carrier_hz=14'075'850.,
+                    .coded_mfsk=true,.mfsk_looks=1};
+    Search s{.quiet_slots=satellite_quiet_slots,.carrier_radius_hz=0,.workers=2,
+             .compute=Compute::cpu,.keep_detector=false,.spread=false,.acquisition_window_samples=800};
+    auto slower=p;
+    slower.mfsk_looks=20;
+    auto key=datapump::Crypto::amateur();
+    std::vector<Sample> iq(16000,Sample{1.f,0.f});
+    for(bool primary_floor:{false,true}) {
+        auto floor=s;
+        floor.satellite_carrier_tracking=true;
+        floor.spread=true;
+        floor.spread_bins=14;
+        floor.mfsk_offset_windows=true;
+        floor.carrier_slew_hz_per_second=.5f;
+        floor.carrier_radius_hz=floor.spread_bins*slower.mfsk_frequency_bin_hz();
+        floor.wide_offset_guard_hz=50.f;
+        const ReceiveAlternative short_plan{p,s}, long_plan{slower,floor};
+        const auto& first=primary_floor?long_plan:short_plan;
+        const std::array options{primary_floor?short_plan:long_plan};
+        ReceiveBank bank(first.profile,key,first.search,options);
+        bank.set_capture_utc(UtcTime{1'800'000'000s});
+        bank.push(std::span(iq).first(4096));
+        require(bank.processing().interference.conditioned_samples>0,
+                "Lost short-calendar protection beside a long satellite floor");
+        // Exactly one replay ring fits. Keep both calendars and their
+        // physical samples without spending an extra ring for filtering.
+        const WorkspaceUse use{.workers=s.workers,
+            .worker_stack_bytes=datapump::execution::worker_stack_bytes()};
+        auto tight=first.search;
+        tight.workspace_bytes=estimate_workspace_bytes(p,s,use)+estimate_workspace_bytes(slower,floor,use)+
+            ReceiveBank::replay_workspace_bytes(first.profile,options);
+        ReceiveBank limited(first.profile,key,tight,options);
+        limited.set_capture_utc(UtcTime{1'800'000'000s});
+        limited.push(std::span(iq).first(4096));
+        require(!limited.processing().interference.frames &&
+                limited.calendar_processing(0).received==4096 && limited.calendar_processing(1).received==4096,
+                "A constrained mixed bank lost a calendar or exceeded its replay allowance");
+    }
+    for(bool enabled:{true,false}) {
+        auto second=s;
+        second.suppress_interference=enabled;
+        const std::array options{ReceiveAlternative{slower,second}};
+        ReceiveBank bank(p,key,s,options);
+        bank.set_capture_utc(UtcTime{1'800'000'000s});
+        bank.push(std::span(iq).first(4096));
+        require(!bank.processing().interference.conditioned_samples,
+                "Ignored the longest possible wanted hold");
+        bank.push(std::span(iq).subspan(4096));
+        auto before=bank.processing().interference;
+        require((before.conditioned_samples>0)==enabled&&
+                !bank.calendar_processing(0).interference.frames&&
+                !bank.calendar_processing(1).interference.frames,
+                "Satellite replay applied multiple or incompatible filters");
+        bank.discontinuity();
+        bank.set_capture_utc(UtcTime{1'800'000'040s});
+        bank.push(std::span(iq).first(4096));
+        require(bank.processing().interference.conditioned_samples==before.conditioned_samples,
+                "Shared line history survived a physical gap");
+    }
+}
+
 void check_matrix_pass_bank() {
+    check_shared_capture();
     using namespace std::chrono_literals;
     using namespace datapump;
     const auto key = Crypto::amateur();

@@ -185,6 +185,7 @@ struct SuiteResult {
     std::optional<matrix::SimulationOscillatorReport> oscillators{};
     std::vector<matrix::AdapterWork> receiver_adapters{};
     std::vector<matrix::SimulationAdapterWork> render_adapters{};
+    std::optional<matrix::SimulationInterference> interference{};
 };
 
 inline constexpr auto false_admission_compute_limit = std::chrono::minutes{15};
@@ -208,6 +209,7 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
     channel.channel = Channel::flat;
     channel.block_en0_db = test.replay_block_en0_db();
     channel.seed = seed;
+    channel.interference = test.interference;
     channel.automatic_tuning = test.plan.requires_automatic_tuning;
     if (is_eme_extended_spread_test_suite(test.suite))
         channel.capture_clock_offset = eme_suite_lunar_delay;
@@ -283,6 +285,7 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
     SuiteResult result{.passed = passed, .detail = detail.str(), .data = std::nullopt,
         .scheduled_data_utc = channel.scheduled_data_utc, .oscillators = oscillators,
         .receiver_adapters = std::move(processing.adapters)};
+    result.interference = channel.interference;
     if (admission)
         result.data = SuiteDataEvidence{.address = admission->ordinal, .score = admission->score,
             .cutoff = admission->cutoff, .keyed_placement = admission->keyed_placement,
@@ -342,6 +345,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     // test's stated sensitivity endpoint on the generated receive signal.
     channel.block_en0_db = test.replay_block_en0_db();
     channel.seed = seed;
+    channel.interference = test.interference;
     channel.wrong_key_overlap_db = test.overlap_db;
     channel.carrier = test.carrier;
     channel.automatic_tuning = suffix_words && test.suite == SpreadTestSuite::eme_cb_lead_in;
@@ -454,6 +458,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     if (unexpected_closures) detail << " · " << unexpected_closures << " unexpected closures";
     if (!gaps_match) detail << " · " << processing.input_gaps << " input gaps";
     SuiteResult result{passed, detail.str(), data, channel.scheduled_data_utc};
+    result.interference = channel.interference;
     result.oscillators = oscillators;
     result.receiver_adapters = std::move(processing.adapters);
     if (auto& work = processing.simulation_work) {

@@ -4751,6 +4751,43 @@ uses the existing Auto catalogue and schedules one replay per enabled run for ea
 [Measured diurnal HF Doppler variation](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full) ·
 [Waveform specification](../_appraisal/matrixModem-FSK.md#interleaver-span-and-lost-hops)
 
+### Automatic interference suppression
+
+On an eligible fixed dial, the receiver watches the incoming complex
+samples for persistent spectral lines before the expensive keyed search.
+The detector compares local Hann peaks with an in-band median and follows
+them across disjoint frames. Its short power average can follow a line
+whose phase changes too rapidly for subtraction of one fitted sinusoid.
+It requires fresh energy in each confirming frame and waits longer than
+three of the longest possible wanted tone holds. One bright tone, a
+crossing of the nominal grid, or an unexpected drift alone is insufficient.
+
+At most eight tracked lines drive narrow complex notches. Their combined
+width parameter is capped at 9% of the occupied grid or 165 Hz, whichever
+is smaller. This bounds a filter parameter, not the bandwidth of all
+attenuation. The detector leaves the original samples unchanged until
+confirmation. The processing display reports the maximum simultaneous line
+count and number of samples treated. A real signal coincident with a line
+can lose energy too. Filtering cannot undo analog overload or clipping.
+
+For ordinary narrow, noncoherent coded spread searches, a second measure
+limits the influence of a high-variance row during acquisition. All
+positions in that row get the same scale, including its mean and corresponding
+variance. Exact single-bin sums, coherent integration and wide-window
+estimators retain their own scales. Both stages precede shared scoring and
+leave the on-air waveform, search hypotheses, decision cutoffs, gap handling
+and physical quiet requirements intact. No receiver precision mode changes.
+
+The line detector bypasses hopping, Sub9, fewer than 16 positions and
+Helper-assisted reception. Alternative satellite calendars share one
+filtered capture with the longest hold and narrowest bandwidth constraints.
+Long noncoherent satellite searches with multiple spectral windows and
+at least 20 looks keep their existing per-bin background estimator and
+unmodified IQ. A mixed bank stores both versions of the same capture only
+if the extra ring fits its workspace budget. Otherwise, or when another
+calendar explicitly opts out, the bank shares original IQ. A capture gap
+clears line history. Reception needs neither a training signal nor a reply. See [the replay checks and limits](validation.md#matrix-interference-reception).
+
 ### Test Suites
 
 The [case study of human-curated tests](../_ref/algorithms-matrixModem/human-curated-test-suites/README.md)
@@ -4854,7 +4891,7 @@ reduce the supported path loss. Fixed-loss cases retain their declared loss.
 The log explains skipped cases, including missing lists, incompatible Sub9
 waveforms and Acoustic tones too long for a 0.4 s dwell.
 
-Each run has its own **carrier** selector. Runs 1–6 default to **None**.
+Each of Runs 1–7 has its own **carrier** selector. Runs 1–6 default to **None**.
 Run 7 defaults to **Helper Carrier +13dB**, so it uses Run 4's default
 hopping conditions with added pilots and Auxiliary. The two runs draw
 their obstructions independently. Changing one run leaves the others alone.
@@ -4873,6 +4910,17 @@ independent of the Console. The report identifies selected carriers and
 explains skipped cases when a fixed total leaves no power after DATA or
 the Sub9 waveform cannot carry the beacon. DATA reception and scored
 quiet remain the success criteria.
+
+**Run 8** adds one to three randomized steady carriers. **Run 9** mixes
+steady, drifting and intermittent carriers with a comb and short bursts.
+Each has an independent **skip** (default), **3**, **10**, **20**, **30**
+or **40 dB** selector. To isolate one run, skip all the others. A positive
+value is the total interference power above nominal wanted DATA power
+before receiver filtering. These are regular reception runs, independent
+of the wrong-key and hopping controls. The normal channel, noise,
+scheduled interruptions and selected SSB filter still apply. The log
+identifies the interference setting and seed. See the
+[channel definition](channel-models.md#matrix-receiver-interference).
 
 In four native CPU checks of the EME GPSDO OCXO suite, default Run 7
 recovered DATA and scored quiet twice. Each miss had one fully attenuated

@@ -2214,12 +2214,26 @@ establishes a unique spacecraft identity or permission to transmit.
 
 In the [JO-97 comparison](../_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/interference.md),
 a line stable in ground RF swept across the Doppler-corrected tone grid.
-On the same 400 s recording the ordinary receiver missed DATA. Weighting
+On the same 400 s recording the original single-window receiver missed DATA. Weighting
 the spectrum using earlier observations or rejecting that measured line
 recovered the full message offline. Both used assisted alignment.
 The study includes tone crossings, missed messages, HF controls and
 SO-131 sweeps that carried wanted information. These experiments do
 not establish a universal notch frequency or a live link margin.
+
+The [automatic line detector](matrix-modem.md#automatic-interference-suppression)
+operates on receiver IQ after tuning. Tracking allows faster continuous
+motion between spectral measurements. A line moving farther than the
+full declared residual interval plus two detector bins gets a bounded
+frequency lead to reduce tracking lag. This does not infer a transmitter's
+location or relax the receiver's oscillator and orbit assumptions.
+A discontinuity resets the tracker.
+
+In the new replay the single-window search recovered the same word and
+five quiet decisions using the built-in treatment. The six-window search
+retained its original background estimator. Both needed the offline
+frequency and time alignment. See [thresholds, controls and remaining
+limitations](validation.md#matrix-interference-reception).
 
 ### RS-44 acquisition replay
 

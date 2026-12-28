@@ -16,7 +16,8 @@ bool contains(Rect outer, Rect inner) {
 }
 bool contains_desktop_slot(Rect window,Slot slot,Rect rect) {
     const bool toolbar=slot>=Slot::matrix_suite_run_all&&slot<=Slot::matrix_suite_gpu_activity;
-    if(!toolbar&&slot!=Slot::matrix_suite_results)return contains(window,rect);
+    const bool interference=slot==Slot::matrix_suite_interference_8||slot==Slot::matrix_suite_interference_9;
+    if(!toolbar&&!interference&&slot!=Slot::matrix_suite_results)return contains(window,rect);
     // At the end of the scroll range the complete toolbar and results
     // must fit together, with the scrollbar outside their right edge.
     auto viewport=matrix_page_rect(window.w,window.h);
@@ -835,6 +836,17 @@ void matrix_console_geometry() {
             }
             previous_bottom=layout[row.front()].y+layout[row.front()].h;
         }
+        constexpr std::array interference_rows{Slot::matrix_suite_interference_8,
+                                               Slot::matrix_suite_interference_9};
+        int interference_right=0;
+        for(const auto slot:interference_rows) {
+            const auto rect=layout[slot];
+            check(rect.w>=(size.w>=min_width?250:200)&&rect.h>0&&rect.y-label_height>=previous_bottom&&
+                  rect.x>=interference_right&&rect.x+rect.w<=suite_viewport.x+suite_viewport.w-page_scrollbar_width,
+                  "Matrix interference runs must fit on their own row in the scrollable viewport");
+            interference_right=rect.x+rect.w;
+        }
+        previous_bottom=layout[interference_rows.front()].y+layout[interference_rows.front()].h;
         check(suite_toolbar.y>previous_bottom&&suite_results.y>suite_toolbar.y+suite_toolbar.h&&
               suite_results.h>=160&&suite_results.x+suite_results.w<=suite_viewport.x+suite_viewport.w-page_scrollbar_width&&
               (size.h>=920+transceiver_row_height||suite_results.y+suite_results.h>suite_viewport.y+suite_viewport.h),

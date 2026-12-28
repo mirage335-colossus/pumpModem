@@ -2,6 +2,7 @@
 
 #include "datapump/matrix/receiver.hpp"
 #include "guard_projection.hpp"
+#include "interference.hpp"
 #include "mfsk_frequency.hpp"
 #include "scoring.hpp"
 #include "search_fft.hpp"
@@ -75,6 +76,7 @@ class MfskBankData {
     const unsigned positions_, step_, side_bins_, looks_, hop_, phases_, stride_;
     const unsigned low_bins_, local_bins_, edge_bins_;
     const bool coherent_, fhss_;
+    const double variance_limit_;
     const unsigned windows_;
     const std::size_t rows_;
     const std::size_t level_period_;
@@ -233,10 +235,6 @@ class MfskBankData {
         }
     };
     std::unique_ptr<SatelliteFloor> satellite_floor_;
-    static bool use_floor(const Profile& p, const Search& s) {
-        return s.satellite_carrier_tracking && !p.fhss.enabled() && !s.mfsk_coherent_symbol &&
-               s.mfsk_windows() > 1 && p.mfsk_looks >= 20;
-    }
     std::uint64_t origin_{}, next_{}, first_complete_{};
     std::shared_ptr<const MfskHistoryStamp> generation_ = std::make_shared<MfskHistoryStamp>();
     std::vector<Sample> device_apertures_;
@@ -425,6 +423,16 @@ class MfskBankData {
         const auto mean = total / positions_;
         row.mean = float(mean);
         row.variance = float(std::max(0., squares / positions_ - mean * mean));
+        // A narrow carrier can dominate the first few rows before there
+        // is enough history to distinguish it from a held DATA tone.
+        // Bound the *whole row's* leverage, preserving every ordering
+        // and the exact conditional moments used by CPU and device.
+        if (row.variance > variance_limit_) {
+            const auto scale = float(std::sqrt(variance_limit_ / row.variance));
+            for (unsigned i = 0; i < positions_; ++i) row.power[i] *= scale;
+            row.mean *= scale;
+            row.variance *= scale * scale;
+        }
     }
 
     auto evidence_index(std::uint64_t start, double scale) const {
@@ -487,7 +495,7 @@ public:
         // aperture. Quote in 64 bits even when size_t is 32 bits.
         const std::uint64_t rows = history_samples(p) / p.mfsk_history_step() + 1;
         return sizeof(MfskBankData) +
-            (use_floor(p, s) ? sizeof(SatelliteFloor) + p.mfsk_looks * bins * sizeof(float) : 0) +
+            (uses_satellite_floor(p, s) ? sizeof(SatelliteFloor) + p.mfsk_looks * bins * sizeof(float) : 0) +
             (s.compute != Compute::cpu && s.projection_compute != StageCompute::cpu ?
                 maximum_device_looks * bins * sizeof(Sample) : 0) + rows *
             (s.mfsk_windows() * sizeof(Row) + (retain_erasures(p, s) ? sizeof(std::uint8_t) : 0)) +
@@ -504,7 +512,18 @@ public:
           local_bins_(Search::mfsk_local_bins(p)),
           edge_bins_(low_bins_ + search.mfsk_edge_bins(p)),
           coherent_(search.mfsk_coherent_symbol),
-          fhss_(p.fhss.enabled()), windows_(search.mfsk_windows()),
+          fhss_(p.fhss.enabled()),
+          // Keep exact single-bin energy histories and the independent
+          // coherent and wide-aperture estimators on their own scales.
+          // A noise-only look has mean power 'look' per FFT bin after
+          // input normalization. Allow twice the independent-bin variance
+          // for the half-bin overlap and three times that noise RMS.
+          variance_limit_(search.suppress_interference && !fhss_ && !coherent_ &&
+                          !search.helper_assistance && positions_ >= 16 &&
+                          search.mfsk_windows() == 1 && side_bins_ > 0 && side_bins_ <= 2 ?
+                          18. * look * look * looks_ * (2 * side_bins_ + 1) :
+                          std::numeric_limits<double>::infinity()),
+          windows_(search.mfsk_windows()),
           rows_(history_samples(p) / p.mfsk_history_step() + 1),
           level_period_(fhss_ ? phases_ * (std::min(p.dwell_samples(), p.max_word_samples()) / look) : 0),
           history_(windows_ == 1 ? rows_ : 0), multi_(windows_ == 1 ? 0 : rows_),
@@ -512,7 +531,7 @@ public:
           frequency_(MfskFrequency::eligible(p, search) ? std::make_unique<MfskFrequency>(p, search) : nullptr),
           predicted_(frequency_ ? p.tone_count() : 0), previous_(windows_ * looks_ * phases_),
           complex_history_(coherent_ ? previous_.size() : 0), sums_(windows_ * phases_),
-          satellite_floor_(use_floor(p, search) ? std::make_unique<SatelliteFloor>(edge_bins_, looks_) : nullptr) {}
+          satellite_floor_(uses_satellite_floor(p, search) ? std::make_unique<SatelliteFloor>(edge_bins_, looks_) : nullptr) {}
 
     void tracking_span(double seconds) {
         if (frequency_) frequency_->set_span(seconds);

@@ -58,6 +58,138 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix interference reception
+
+The [native receiver](matrix-modem.md#automatic-interference-suppression)
+treats persistent lines before the keyed search. The
+[research cross-check](../_ref/interference_distortion-matrixModem/2026-matrix-interference-evidence.md)
+covers the original recordings, contrary evidence and literature. Those
+recordings showed a failure in FP32. They give no basis for disabling
+lower precision across the receiver. The following checks used CPU
+processing and the same input for both paths.
+
+### HF trials
+
+Run `build/dev/test_matrix_interference --extended` and
+`build/dev/test_matrix_interference --sweep` after building the Matrix
+group. The [paired fixture](../tests/matrix_interference_hf.hpp) uses a
+10-bit word, 32 positions at 62.5 Hz spacing, 15.625 Bd, four copies,
+8 kHz IQ, one ordinal and two scored quiet slots. Interference continues
+through quiet. Positive dB is aggregate interference relative to nominal
+DATA, as defined for [Runs 8 and 9](channel-models.md#matrix-receiver-interference).
+Both paths must recover the right word and observe completion to count.
+The control disables the two new treatments with
+`Search::suppress_interference = false`.
+
+At 23 dB-Hz the two starts per strength (intact or first twelfth missing)
+gave 3/10 complete receptions without treatment and 10/10 with it for
+random steady carriers. The mixed case improved from 3/10 to 4/10.
+Both starts succeeded through +10 dB with treatment. Neither succeeded
+at +20 through +40 dB on these seeds. Additional tests with one aligned
+or drifting line at +20 and +30 dB, and an aligned +20 dB line with
+unknown start 250 ms into the capture, all improved from missed to
+complete. Interference alone and a wrong key produced no DATA or closure.
+
+The sweep reused eight other seeds at each of 13, 15, 17, 19, 21, 23,
+25 and 27 dB-Hz. Half lacked the opening twelfth. These counts describe
+correlated test points, not independent delivery probabilities.
+
+| Input | Original completions / 64 | Treated / 64 | Original successes lost |
+|---|---:|---:|---:|
+| Noise only alongside DATA | 55 | 55 | 0 |
+| Steady carriers +30 dB | 0 | 46 | 0 |
+| Mixed +10 dB | 29 | 40 | 2 |
+| Mixed +20 dB | 0 | 14 | 0 |
+
+The +30 dB carrier case recovered all eight from 19 dB-Hz upward.
+At +10 dB mixed, one previously good realization at each of 19 and
+21 dB-Hz failed. The +20 dB mixed recoveries were confined to 23–27
+dB-Hz. Line suppression has limited reach against short gates, dense
+combs and bursts. The test does not simulate analog gain compression.
+
+On a Ryzen 5 PRO 5650U, two CPU workers, summed receiver push time for
+the 256 captures of 24.704 s each was 4.53 s untreated and 6.27 s treated
+during concurrent local work. These are configured starts at one carrier,
+excluding generation and construction. Misses and completions can do
+different work. Those times do not qualify broad-search throughput,
+sustained backlog or GPU performance. Separate long-HF checks recovered
+both five-word fixtures after 368.738 and 345.758 seconds of missing
+opening and closed on two quiet slots. The first attempt at row
+weighting changed exact single-bin sums. Keeping that path unscaled
+restored its sum, wrap, prefix and reset checks.
+
+The extended test also sends a five-word interleaved HF page with
+a 14.074 MHz dial and 1850 Hz audio center. It gives the receiver a UTC
+anchor, a 750 ms opening search and six windows spanning ±291.16 Hz.
+It withholds the word count, actual +172.4 Hz offset and 250 ms onset.
+The opening twelfth is absent, the nominal C/N₀ is 30 dB-Hz and a
+−538.7 Hz carrier is 30 dB above DATA. Untreated reception recovered
+zero words. With treatment the decoder recovered all five in order and
+closed once. Processing the 303.61 s input in 4096-sample chunks took
+0.862 s and 0.974 s respectively. The treated run left 336 samples
+buffered. The input includes a long quiet tail, and the receiver can
+exhaust its opening search. This is a single bounded acquisition check.
+
+### Recorded satellite backgrounds
+
+The [replay harness](../_ref/interference_distortion-matrixModem/Opus-5.6/measurements/decoder_threshold.cpp)
+holds the original satellite tracking and six windows fixed for
+`paired`. It injects one random word per trial at an offset up to ±150 Hz
+and searches about ±435 Hz. Values are medians from four trials per cell,
+in dB-Hz relative to the recorded median floor. Bisection uses 0.75 dB
+steps. These are approximate DATA thresholds, without a closure requirement.
+
+| Background | 3.125 Bd × 6 before → after | 15.625 Bd × 16 before → after |
+|---|---:|---:|
+| White noise | 14.0 → 14.0 | 15.5 → 15.5 |
+| New Mexico, TO-108 track | 16.2 → 16.2 | 30.5 → 20.0 |
+| Fort Worth, TO-108 track | 18.5 → 18.5 | 23.0 → 19.2 |
+
+There were no wrong DATA words. Cascading the line detector with the
+20-look satellite background estimator initially raised the two recorded
+long-tone thresholds to 23.0 and 21.5 dB-Hz. Feeding that estimator
+original IQ restored both. The shorter four-look profile benefits from
+the new detector.
+
+On the [400 s JO-97 recording](matrix-satellite.md#interference-in-recorded-matrix-passes),
+the original one-window search missed the transmission. Without any
+external line filter the new one recovered payload 1004 with score
+10.339 against 9.057 and five quiet decisions. The six-window search
+retained its 21.344 score against 9.253 and the same physical closure.
+Both used Public Amateur, offline −1668 Hz centering and a +155 ms
+time anchor. Undoing the centering or changing the clock by ±600,
+±3600 or ±7200 s yielded no DATA in the six-window control. This
+does not demonstrate autonomous acquisition outside the declared search.
+
+~~~sh
+cmake --build build/dev --target matrix_rs44_replay
+study=_ref/interference_distortion-matrixModem/Opus-5.6/measurements
+out=local-evidence/matrix-interference-replay
+mkdir -p "$out"
+sh "$study/build_harness.sh" "$out"
+for record in white NM FW; do "$out/decoder_threshold" "$record" 4 2 paired; done
+"$out/decoder_threshold" live 1 3
+"$out/decoder_threshold" live-checks 1 3
+~~~
+
+Use the `none` rows for the archived transmission. They have no additional
+research filter ahead of the built-in receiver. Remove the temporary
+harness and outputs once the comparison has been checked and summarized.
+
+### Regression checks
+
+The Matrix group initially passed 69/71 tests. The single-bin sum
+regression above failed `matrix_long_hf_page`. During concurrent work
+`satellite_panel` failed its internal scheduled-run check at 26.56 s.
+CTest's 60 s deadline did not fire. Both passed in isolation with
+unchanged deadlines (17.49 s and 30.86 s). The new mixed-bank test
+initially specified incompatible carrier, guard and capture bounds and
+stopped at configuration validation. With a qualified center and guard,
+`satellite_transfer` passed both orderings, the one-ring memory limit
+and the filter reset checks. The suite layout check now covers both
+scrolled controls and the constrained Console status width. The shared
+contract group passed 28/28. These totals include targeted reruns.
+
 ## Satellite Tunnel on SONATE-2, 28 December 2026 UTC
 
 The [vertical-antenna study](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
