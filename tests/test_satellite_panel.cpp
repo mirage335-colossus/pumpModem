@@ -444,23 +444,23 @@ void model() {
     panel.click(x,y,800,400,panel.revision(),true);
     panel.select(F::satellite_operation,"track");
     panel.poll(utc,true,false,false);
-    check(panel.channel()==145981000.,"auto selection did not choose overhead RS-44");
+    check(panel.channel()==145969000.,"auto selection did not choose overhead RS-44");
     auto location=satellite_site(x,y,800,400);
     location->altitude_m=terrain_height_m(location->latitude_deg,location->longitude_deg)+geoid_undulation_m(*location);
     const auto q=1-orbit.at(utc,*location)->range_rate_km_s/299792.458;
     auto& status=get(F::satellite_status).text;
-    check(status.find("LSB TX "+std::to_string(std::llround(145981000/q+1650)))!=std::string::npos,
+    check(status.find("LSB TX "+std::to_string(std::llround(145969000/q+1650)))!=std::string::npos,
           "wrong inverting TX "+status);
-    check(status.find("USB RX "+std::to_string(std::llround(435621400*q-1650)))!=std::string::npos,
+    check(status.find("USB RX "+std::to_string(std::llround(435633400*q-1650)))!=std::string::npos,
           "wrong downlink "+status);
     check(get(F::satellite_tx_plan).text.starts_with("No TX scheduled")&&
-          get(F::satellite_tx_plan).text.find("UL 145.981000 / DL 435.624000")!=status.npos&&
-          status.find("Matrix Auto · Δ +16000 Hz")!=status.npos&&status.find("435.612 FT")!=status.npos,
+          get(F::satellite_tx_plan).text.find("UL 145.969000 / DL 435.636000")!=status.npos&&
+          status.find("Matrix Auto · Δ +4000 Hz")!=status.npos&&status.find("435.612 FT")!=status.npos,
           "nominal Matrix channel or frequency choice missing from idle display");
     panel.poll(utc+1,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"tuned before Matrix accepted the link");
     const auto forecast=panel.scale_windows().matrix;
-    check(forecast&&forecast->forecast&&forecast->center_hz==435624000.&&forecast->radius_hz>0&&
+    check(forecast&&forecast->forecast&&forecast->center_hz==435636000.&&forecast->radius_hz>0&&
           forecast->low_hz<forecast->center_hz-forecast->radius_hz&&
           forecast->high_hz>forecast->center_hz+forecast->radius_hz,
           "pending Matrix search did not preview the fitted profile");
@@ -473,8 +473,8 @@ void model() {
     applied.waveform=matrix::Waveform::fast_62;
     panel.poll(utc+2,true,true,false,18.75,0,&applied);
     const auto search=panel.scale_windows().matrix;
-    check(search&&!search->forecast&&search->center_hz==435624000.&&search->radius_hz==18.75&&
-          search->low_hz==435624000.-1000.-18.75&&search->high_hz==435624000.+937.5+18.75,
+    check(search&&!search->forecast&&search->center_hz==435636000.&&search->radius_hz==18.75&&
+          search->low_hz==435636000.-1000.-18.75&&search->high_hz==435636000.+937.5+18.75,
           "Matrix bounds lost the applied radius, included RX trim or reversed the USB tones");
     check(status.find("site error alone may exceed search")!=std::string::npos,
           "regional risk not reported against the Matrix search");
@@ -501,8 +501,8 @@ void model() {
     panel.commit_link(panel.channel());
     for(int seconds:{5,20,35,46})panel.poll(utc+seconds,true,true,false,300.,1.,&applied);
     const auto stepped=panel.scale_windows().matrix;
-    check(stepped&&!stepped->forecast&&stepped->center_hz==435624700.&&stepped->radius_hz==300.&&
-          panel.scale_hz()==435624000.&&panel.channel()==145981000.,
+    check(stepped&&!stepped->forecast&&stepped->center_hz==435636700.&&stepped->radius_hz==300.&&
+          panel.scale_hz()==435636000.&&panel.channel()==145969000.,
           "RS-44 acquisition step failed to move only the receiver search");
     for(int seconds:{60,74,87})panel.poll(utc+seconds,true,true,false,300.,1.,&applied,true);
     const auto held=panel.scale_windows().matrix;
@@ -510,7 +510,7 @@ void model() {
           status.find("waiting for DATA or five quiet slots")!=status.npos,
           "admitted DATA lost its dial before scoring closing silence");
     panel.poll(utc+189,true,false,true);
-    check(panel.channel()==145981000.,"changed during TX");
+    check(panel.channel()==145969000.,"changed during TX");
     check(!panel.select(F::satellite_target,"mode-2"),
           "GEO target was offered in LEO scope");
     panel.select(F::satellite_orbit,"geo");
@@ -549,7 +549,7 @@ void tuning_scale() {
     tick();
     panel.select(F::satellite_target,"mode-0");
     panel.select(F::satellite_radius,"0");
-    const ScalePoint automatic{435624000.,145981000.,ScaleMark::matrix};
+    const ScalePoint automatic{435636000.,145969000.,ScaleMark::matrix};
     check(panel.scale_index()==0&&panel.tune_scale(automatic),"cannot select pinned Matrix channel");
     tick();
     const double dial=panel.radio_dial();
@@ -558,12 +558,12 @@ void tuning_scale() {
     const auto shifted=satellite_scale_step(catalog()[0],panel.scale_hz(),5);
     check(shifted&&panel.tune_scale(*shifted),"inverting relay step failed");
     tick();
-    check(panel.channel()==145980500.&&panel.scale_hz()==435624500.&&
-          std::abs(panel.radio_dial()-dial-500.)<=1.&&get(F::satellite_offset).text=="15500",
+    check(panel.channel()==145968500.&&panel.scale_hz()==435636500.&&
+          std::abs(panel.radio_dial()-dial-500.)<=1.&&get(F::satellite_offset).text=="3500",
           "step lost Doppler or used the wrong side of an inverting transponder");
     panel.commit_link(panel.channel());
     panel.poll(utc,true,false,false,301.);
-    check(panel.scale_windows().matrix&&panel.scale_windows().matrix->center_hz==435624500.&&
+    check(panel.scale_windows().matrix&&panel.scale_windows().matrix->center_hz==435636500.&&
           panel.scale_windows().matrix->radius_hz==301.,"Matrix search did not follow the manual channel");
     check(panel.tune_scale(automatic)&&get(F::satellite_offset).text=="Auto","Matrix mark did not restore Auto");
     check(!panel.scale_windows().matrix,"automatic channel inherited a manual search window");
@@ -709,7 +709,7 @@ void receiver_controls() {
     check(panel.activate(C::satellite_set_site),"explicit nominal receive trim rejected");
     panel.poll(utc,true,false,false);
     check(status().find("RS-44 V/u RX trim 0 Hz")!=status().npos&&tx_line()==expected_tx&&
-          panel.channel()==145981000.&&panel.path_loss()==loss,
+          panel.channel()==145969000.&&panel.path_loss()==loss,
           "receive trim altered the uplink channel, power model or public Matrix carrier");
     const auto initial_target=get(F::satellite_trim_target).selected;
     get(F::satellite_tx_trim).text="125";
@@ -723,7 +723,7 @@ void receiver_controls() {
           "switching trim targets discarded an unapplied correction");
     check(panel.activate(C::satellite_set_site),"independent transmit trim rejected");
     panel.poll(utc,true,false,false);
-    check(tx_line()!=expected_tx&&panel.channel()==145981000.&&
+    check(tx_line()!=expected_tx&&panel.channel()==145969000.&&
           status().find("TX trim 125 Hz")!=status().npos,
           "transmit trim did not change the radio dial independently of the Matrix carrier");
     check(panel.select(F::satellite_trim_target,"mode-1")&&
@@ -1613,7 +1613,7 @@ void courtesy() {
         check(panel.select(F::satellite_courtesy,value)&&panel.transmit_power().current()==level,
               "manual courtesy not respected");
     }
-    // RS-44 and FO-29 are both visible over Cedar Park. A 145.981 MHz
+    // RS-44 and FO-29 are both visible over Cedar Park. A 145.969 MHz
     // uplink reaches FO-29's input and clears AO-7 A's upper band edge.
     const double pass=1797902710.;
     panel.select(F::satellite_courtesy,"auto");
@@ -1621,7 +1621,7 @@ void courtesy() {
     get(F::satellite_offset).text="Auto";
     panel.activate(C::satellite_set_site);
     panel.poll(pass,true,false,false);
-    check(panel.channel()==145981000.&&status.find("Auto · 20% · FO-29")!=std::string::npos&&
+    check(panel.channel()==145969000.&&status.find("Auto · 20% · FO-29")!=std::string::npos&&
           panel.begin_transmit(40)&&panel.transmit_power().current()==Power::voice,
           "disabled FO-29 lost overlap courtesy "+status);
     panel.end_transmit();
@@ -2064,7 +2064,7 @@ void scheduled_contact(bool automatic,bool reduced=false) {
           report().find("Waiting for shared pass")!=std::string::npos,"no wait "+report());
     check(plan.starts_with("Sim TX scheduled · RS-44")&&plan.find(" · in ")!=plan.npos&&
           plan.find("duration ")!=plan.npos&&plan.find("s · est. end ")!=plan.npos&&
-          report().find("UL 145.981000 / DL 435.624000")!=plan.npos&&
+          report().find("UL 145.969000 / DL 435.636000")!=plan.npos&&
           report().find("Est. DATA width ")!=plan.npos,"wrong simulation plan "+plan);
     for(const auto& [field,value]:{std::pair{F::satellite_relay_gain,"10"},
           {F::satellite_relay_noise,"6"},{F::satellite_relay_output,"25"},{F::satellite_relay_load,"90"},
@@ -2963,7 +2963,7 @@ void application() {
     app.activate(C::satellite_set_site);
     app.select(control(F::satellite_operation),"track");
     const auto carrier=app.field(F::matrix_link_carrier).text;
-    check(carrier!="Auto"&&std::stod(carrier)==145981000.,"no nominal channel: "+carrier+" "+app.field(F::satellite_status).text);
+    check(carrier!="Auto"&&std::stod(carrier)==145969000.,"no nominal channel: "+carrier+" "+app.field(F::satellite_status).text);
     check(app.field(F::matrix_link_spread).selected=="hf-best","wrong spread");
     check(std::stod(app.field(F::matrix_radio_fsk).text)==40&&app.field(F::matrix_radio_fsk_unit).selected=="w"&&
           std::stod(app.field(F::matrix_link_loss).text)!=old_loss&&std::stod(app.field(F::matrix_link_reserve).text)==13,

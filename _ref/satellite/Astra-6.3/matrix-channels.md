@@ -10,6 +10,29 @@ spacecraft instructions before considering a transmission.
 
 ## Nominal pairs
 
+**28 December 2026 update.** The operator requested the three changes
+below. They supersede the corresponding 23 December defaults. All other
+linear pairs are unchanged. These choices are shared starting frequencies,
+without any claim to a reservation or a measured collision rate.
+
+| Mode | Uplink Δ Hz | Up MHz | Down MHz | Clearance kHz | Remaining considerations |
+|---|---:|---:|---:|---:|---|
+| RS-44 V/u | +4000 | 145.969 | 435.636 | 24.8 | SSB can be present. The uplink still overlaps FO-29. |
+| AO-73 U/v | +2000 | 435.142 | 145.958 | 6.8 | Above the lower FT window, within AO-7 B's output band. Check cold operation. |
+| AO-7 B | −15000 | 432.135 | 145.965 | 8.8 | Above the historical busy region, within AO-73's output band. Listen for SSB. |
+
+For the same ±1.2 kHz envelope defined below, AO-73's new **lower**
+uplink clearance is 10.8 kHz, up from 2.8 kHz. Its nearer edge is
+now the upper one. A 15 kHz cold shift can still move the input beyond
+reach without trim. See the [frequency stability review](satellite-frequency-stability.md#ao-73).
+RS-44's nominal pair still sums to 581.605 MHz. With the observed
+−2.6 kHz correction the expected return is now 435.6334 MHz before
+ground Doppler. Replay the older recordings at their original frequencies.
+The [operator guide](../../../docs/matrix-satellite.md#choosing-a-matrix-frequency)
+gives the signs for the tuning bar and earlier versions.
+
+## 23 December 2026 baseline
+
 All RF values are in the spacecraft frame before trim, Doppler and
 conversion. Δ is from the catalog **uplink** center. Clearance is the
 smaller distance from the edge of a ±1.2 kHz envelope to a nominal

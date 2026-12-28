@@ -135,7 +135,7 @@ void check_grid() {
     const auto edge=satellite_scale_step(m,999023.5,-1,121);
     check(edge&&edge->downlink_hz==999000.,"wheel skipped past a passband edge");
     const auto& rs=satellite::catalog().front();
-    for(unsigned width:{320u,4000u})for(double marker:{435614400.,435624000.}) {
+    for(unsigned width:{320u,4000u})for(double marker:{435614400.,435636000.}) {
         for(int direction:{-1,1}) {
             const auto land=satellite_scale_step(rs,marker-direction*100.,direction,width);
             const auto cross=satellite_scale_step(rs,marker-direction*37.,direction,width);

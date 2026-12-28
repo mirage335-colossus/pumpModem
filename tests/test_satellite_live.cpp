@@ -306,7 +306,7 @@ void matrix_pass_shoulders() {
           "rising shoulder did not enter receive-only maintenance");
     wait_for_dial(false);
     panel.poll(pass.peak_utc,true,true,false);
-    check(!panel.maintaining()&&panel.channel()==145981000.&&panel.effective_watts(),
+    check(!panel.maintaining()&&panel.channel()==145969000.&&panel.effective_watts(),
           "survey displaced Matrix at culmination");
     panel.commit_link(panel.channel());
     panel.poll(pass.peak_utc+1.,true,true,false);
@@ -314,12 +314,12 @@ void matrix_pass_shoulders() {
     // A DATA decision is still waiting for its physically scored quiet
     // slots. Polling the descending shoulder must not interrupt that RX.
     panel.poll(late,true,true,false,300.,1.,nullptr,true);
-    check(!panel.maintaining()&&panel.channel()==145981000.,"survey stole a completing receiver");
+    check(!panel.maintaining()&&panel.channel()==145969000.,"survey stole a completing receiver");
     check(panel.queue_live(late,1)&&panel.live_transfer()&&panel.live_transfer()->start_utc>late+60.,
           "missing future reservation during quiet slots");
     const auto opening=panel.live_transfer()->start_utc;
     panel.poll(late+.5,true,true,false,300.,1.,nullptr,true);
-    check(!panel.maintaining()&&panel.channel()==145981000.&&panel.automatic_pass_rx()&&
+    check(!panel.maintaining()&&panel.channel()==145969000.&&panel.automatic_pass_rx()&&
           panel.live_transfer()->start_utc==opening&&!panel.begin_transmit(1.),
           "a future launch displaced RX completion or its public receive calendar");
     panel.poll(late+1.,true,true,false);

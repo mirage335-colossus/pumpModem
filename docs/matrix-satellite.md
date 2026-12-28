@@ -2010,11 +2010,21 @@ different frequency to look for FT signals.
 
 **Uplink Δ Hz** defaults to **Auto**. Both ends use the same
 [satellite-specific choices and operating evidence](../_ref/satellite/Astra-6.3/matrix-channels.md).
-For example, RS-44 uses 145.981 MHz up and 435.624 MHz down, clear of the
-usual lower FT window and off the passband center. JO-97 uses 435.104 MHz
-up and 145.871 MHz down. Its FT survey is near 145.857 MHz. Both relays
-invert, so a positive downlink offset on the bar corresponds to a negative
-uplink offset in the plan. These shared channels
+The three revised Auto channels invert. The tuning bar shows the downlink
+offset. **Uplink Δ Hz** has the opposite sign. Both are relative to the
+transponder center, before Doppler, trim and audio conversion.
+
+| Satellite | Uplink MHz | Downlink MHz | Uplink Δ Hz | Downlink offset Hz |
+|---|---:|---:|---:|---:|
+| RS-44 | 145.969 | 435.636 | +4000 | −4000 |
+| AO-73 | 435.142 | 145.958 | +2000 | −2000 |
+| AO-7 B | 432.135 | 145.965 | −15000 | +15000 |
+
+RS-44 stays above the lower FT window but its uplink also reaches
+FO-29's passband. The higher AO-73 uplink leaves more room for cold
+operation, though a large shift can still put it out of range. AO-7 B
+and AO-73 share downlink spectrum. JO-97 remains at 435.104 MHz up
+and 145.871 MHz down, above its 145.857 MHz FT dial. These channels
 can still be busy. Check the full bandwidth for weak traffic, the relay
 mode and operator guidance. An empty waterfall at one station cannot
 rule out another user. FO-29 is SSB/CW only under its published rules.
@@ -2022,7 +2032,11 @@ rule out another user. FO-29 is SSB/CW only under its published rules.
 To coordinate an alternative, enter a signed number in Hz from the
 satellite's **uplink passband center** at both stations and click
 **Apply radio**. This setting applies across targets, so pin the relay.
-**0** restores the old LEO center for contact with an older build.
+For a peer using an older build, confirm its nominal pair. Enter the
+table's uplink offset on that build to match current Auto. To match
+the immediately preceding defaults instead, use +16000 Hz for RS-44,
+−6000 Hz for AO-73 or +12000 Hz for AO-7 B. **0** selects the LEO
+passband center.
 For QO-100 keep **Auto** or coordinate a suitable digital channel.
 Its passband center is a beacon. Return to **Auto** after the contact.
 Local listening, trim and updated orbital elements never renegotiate
@@ -2272,7 +2286,9 @@ against each site's orbital table and low-passes the nominal center at
 1925 Hz before digital recentering. Missing leading NM samples are zeros
 in memory only. There is no synthetic tail. The 540 seconds include all
 four scheduled word boundaries in NM but only part of the quiet interval.
-The tool fixes the field profile, UTC addressing and Public Amateur FEC 0.
+The tool fixes the original 145.981 MHz uplink and 435.624 MHz downlink
+independently of today's Auto pair, along with the field profile,
+UTC addressing and Public Amateur FEC 0.
 It takes no expected payload. **survey** repeats the ordinary ±291.16 Hz
 receiver independently every 250 Hz from −1750 to +1750 Hz on recorded
 IQ only. Each result belongs to its own trial. Overlapping detections

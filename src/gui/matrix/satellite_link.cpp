@@ -249,13 +249,13 @@ MatrixChannel matrix_channel(const satellite::Mode& mode) {
     if(mode.matrix_fm())return {0,"FM repeater · one user · downlink SSB power estimate",0};
     if(mode.matrix_receive_only())return {};
     switch(mode.norad) {
-    case 44909:return {16000,"Above 435.612 FT traffic, below center. Uplink avoids AO-7 A.",8000};
+    case 44909:return {4000,"Above 435.612 FT traffic. Check for SSB and FO-29 overlap.",8000};
     case 43803:return {-6000,"Upper passband, away from the 145.857 FT window and center.",5000};
     case 43700:return {-150000,"AMSAT-DL digital segment up to 2700 Hz. Monitor in full duplex."};
     case 7530:
-        if(mode.inverting)return {12000,"Below historical 145.940–960 activity, above the low CW edge. Low drive."};
+        if(mode.inverting)return {-15000,"Above 145.940–960 activity. Shares spectrum with AO-73. Low drive."};
         return {-13000,"Below center, away from the low CW edge and FO-29 uplink. Low drive."};
-    case 39444:return {-6000,"Above the 145.952 FT search window. Verify cold uplink shift.",5000};
+    case 39444:return {2000,"Above the 145.952 FT window. Check AO-7 B and cold uplink shift.",5000};
     case 24278:return {-22000,"SSB/CW only under published rules. No digital operation."};
     case 44881:return {-5000,"Above the 145.917 FT window. Check for relay interruptions.",5000};
     default:return {};

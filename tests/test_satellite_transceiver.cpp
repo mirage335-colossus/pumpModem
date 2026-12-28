@@ -662,10 +662,10 @@ void sweep(Application& app) {
     check(hint.find("435.")!=hint.npos&&hint.find("145.")!=hint.npos&&hint.find("FT4")!=hint.npos,
           "FT hover omitted the uplink, downlink or mode · "+hint);
     point(ScaleMark::ft,true);
-    app.edit(tuning,"-16100");
+    app.edit(tuning,"-4100");
     check(app.submit(tuning,false,false),"Matrix listen offset rejected");
     app.bitmap_wheel(bar,1,view().revision,width);
-    check(readout()=="Offset frequency -16000 Hz"&&app.field(F::satellite_operation).selected=="listen",
+    check(readout()=="Offset frequency -4000 Hz"&&app.field(F::satellite_operation).selected=="listen",
           "Landing on the Matrix marker switched from listening to tracking");
     point(ScaleMark::beacon,true);
     check(app.field(F::satellite_operation).selected=="beacon"&&readout()=="Offset frequency —",
@@ -675,7 +675,7 @@ void sweep(Application& app) {
           app.field(F::satellite_operation).selected=="listen","Exact entry from a beacon must only move RX");
     point(ScaleMark::matrix,true);
     check(app.field(F::satellite_operation).selected=="track"&&app.field(F::satellite_offset).text=="Auto"&&
-          readout()=="Offset frequency -16000 Hz","RS-44 Matrix preset must show its downlink offset");
+          readout()=="Offset frequency -4000 Hz","RS-44 Matrix preset must show its downlink offset");
     const auto start=view().revision;
     app.preset(tuning,"offset");
     app.preset(tuning,"auto");

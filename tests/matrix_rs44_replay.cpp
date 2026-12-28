@@ -1,7 +1,7 @@
 // Opt-in offline replay tool for the archived RS-44 public Matrix capture.
 // No network, radio, payload oracle or saved-file output is used by the modem.
-#include "../src/gui/matrix/satellite_link.hpp"
 #include "datapump/crypto.hpp"
+#include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/receiver.hpp"
 
 #include <algorithm>
@@ -15,7 +15,6 @@
 #include <iomanip>
 #include <iostream>
 #include <numbers>
-#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -25,7 +24,6 @@
 namespace fs = std::filesystem;
 using namespace datapump;
 using namespace datapump::matrix;
-using namespace datapump::gui::matrix_ui;
 using Complex = std::complex<float>;
 constexpr double pi = std::numbers::pi;
 constexpr int input_rate = 12000;
@@ -175,19 +173,17 @@ std::vector<Complex> recenter_audio(const std::vector<std::int16_t>& audio, doub
 }
 
 LinkPlan rs44_plan() {
-    const auto modes = satellite::catalog();
-    const auto it = std::ranges::find(modes, 44909, &satellite::Mode::norad);
-    if (it == modes.end()) throw std::runtime_error("RS-44 is missing from catalog");
     // Pin the archived Dec 26 capture's on-air geometry. In particular, do
     // not select an Auto pass-calendar entry here: its selected duration and
     // current interleave depth are allowed to evolve. The current receiver
     // searches every interleave width through its declared maximum, including
     // the contiguous (width 1) layout used by this recording.
-    const double carrier = it->uplink_hz + matrix_channel(*it).offset_hz;
+    // The recording predates the change to 145.969 / 435.636 MHz.
+    constexpr double carrier = 145981000., downlink = 435624000.;
     LinkInputs inputs{.shift_hz = carrier - 1650., .shift_oscillator = "ic-7100",
         .spread = "hf-best", .carrier_hz = carrier,
         .nominal_rf_shift_hz = carrier - 1650.,
-        .rf_reference_hz = .5 * (carrier + it->downlink_hz - matrix_channel(*it).offset_hz)};
+        .rf_reference_hz = .5 * (carrier + downlink)};
     LinkPlan out;
     out.profile = Profile{.copies = 3, .address_mode = AddressMode::utc,
         .waveform = Waveform::mid_15_31, .coded_mfsk = true, .mfsk_looks = 40};
