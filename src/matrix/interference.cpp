@@ -21,6 +21,24 @@ unsigned tile_size(const Profile& p) {
     return p.iq_rate() == sample_rate ? 32 : frame_size(p) / 8;
 }
 constexpr float tau = 2 * std::numbers::pi_v<float>;
+
+// Look for two separated sources. A single strong DATA tone can light
+// many rectangular bins. Hann's main lobe and its immediate shoulders
+// count only once. Use one independent bin per unpadded resolution cell.
+bool competing_peaks(std::span<const Sample> fft, std::span<float> power, float reference) {
+    const unsigned mask = unsigned(fft.size()) - 1, cells = unsigned(power.size());
+    unsigned strongest = 0;
+    for (unsigned i = 0; i < cells; ++i) {
+        const auto k = 2*i - cells;
+        const auto sides = fft[(k-2) & mask] + fft[(k+2) & mask];
+        power[i] = std::norm(fft[k & mask] - .5f*sides);
+        if (power[i] > power[strongest]) strongest = i;
+    }
+    // The cosine taper raises mean noise power by a factor of 1.5.
+    for (unsigned i = 0; i < cells; ++i)
+        if ((i+2 < strongest || i > strongest+2) && power[i] > 6.f*1.5f*reference) return true;
+    return false;
+}
 }
 
 void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
@@ -56,8 +74,49 @@ void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
     }
     auto mid = powers.begin() + cells / 2;
     std::nth_element(powers.begin(), mid, powers.begin() + cells);
-    const float reference = *mid * std::numbers::log2e_v<float>; // exponential median to mean
+    float reference = *mid * std::numbers::log2e_v<float>; // exponential median to mean
     if (!(reference > peak * 1.e-5f && reference > 1.e-20f)) return;
+
+    // A strong off-grid tone can spoil many bins of a rectangular
+    // transform, including the median used for normalization. Wait for
+    // repeated excess in the *untapered* independent bins. This keeps
+    // the adaptive window from training its own trigger on clean noise.
+    const bool excess = peak > 10.f * reference;
+    const bool short_history = looks > 2 && looks < 20;
+    if (short_history && learn) {
+        const bool competing = excess && competing_peaks(fft, std::span(powers).first(cells), reference);
+        competition += (float(competing) - competition) / 16.f;
+    }
+    const bool crowded = short_history && competition > .125f && occupancy > .25f;
+    std::array<float, capacity> reduced;
+    if (crowded) {
+        // Spatially variant apodization in frequency. Each bin chooses
+        // a cosine taper between rectangular and Hann by minimizing
+        // |z-a*neighbors|^2. Neighbors are one unpadded bin away. Read
+        // only the original transform. No second FFT or per-key pass.
+        const auto power = [&](unsigned k) {
+            const auto z = fft[k & mask];
+            const auto sum = fft[(k-2) & mask] + fft[(k+2) & mask];
+            const auto cross = z.real()*sum.real() + z.imag()*sum.imag();
+            const float a = std::clamp(cross / (std::norm(sum)+1.e-20f),0.f,.5f);
+            return std::norm(z-a*sum) / (1.f+2.f*a*a);
+        };
+        for (unsigned i = 0; i <= 2 * edge; ++i) reduced[i] = power(i-edge);
+        for (unsigned i = 0; i < cells; ++i) {
+            const auto k = 2*i + edge - cells;
+            powers[i] = k <= 2*edge ? reduced[k] : power(2*i-cells);
+        }
+        std::nth_element(powers.begin(),mid,powers.begin()+cells);
+        auto low = powers.begin()+cells/4;
+        std::nth_element(powers.begin(),low,mid);
+        // Blend two exponential-noise scale estimates if the upper
+        // half is crowded. The taper is adaptive, so these are robust
+        // scales, not an unbiased estimate of thermal noise.
+        const float median = *mid * std::numbers::log2e_v<float>;
+        constexpr float quartile = .28768207f; // -log(1 - 1/4)
+        reference = std::min(median, .5f * (median + *low / quartile));
+        if (!(reference > peak * 1.e-8f && reference > 1.e-20f)) return;
+    }
 
     // Put the median back on the physical input scale. A broadband
     // crash can raise every bin together. Compare against the lower
@@ -76,7 +135,7 @@ void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
         auto low = ordered.begin() + count / 5;
         std::nth_element(ordered.begin(), low, ordered.begin() + count);
         typical = *low;
-        occupancy += .125f * (float(peak > 10.f * reference) - occupancy);
+        occupancy += .125f * (float(excess) - occupancy);
     } else if (!active && reliability == 1.f) return;
 
     // A long hold already averages many independent looks. Applying the
@@ -95,27 +154,44 @@ void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
     const float broadband_gain = std::sqrt(reliability);
     for (unsigned i = 0; i <= 2 * edge; ++i) {
         auto& z = fft[(i - edge) & mask];
-        const float v = std::norm(z) * relative / ref;
+        const float original = std::norm(z) * relative / ref;
+        const float v = crowded ? reduced[i] * relative / ref : original;
         const float floor = std::clamp(mean[i], 1.f, 32.f);
         if (learn) mean[i] += alpha * (std::min(32.f, v) - mean[i]);
-        if (!active || v <= 0.f) {
+        if (!active || original <= 0.f) {
             z *= broadband_gain;
             continue;
         }
-        float x = v / floor;
-        if (x > 4.f) x = concentrated ? 4.f : 1.f + 12.f / x;
-        const float weighted = 1.f + (x - 1.f) / floor;
+        float weighted;
+        if (crowded) {
+            // A moving source leaves clean observations between hits.
+            // Reduce their contrast by the RMS history, but judge each
+            // burst relative to the common background. Let very large
+            // bursts lose influence, but retain a bounded positive
+            // contribution above the local floor. Reducing that to
+            // zero can make a strong word harder to hear than a weak
+            // one over the same recorded HF interference.
+            const float r = v / 6.f, r2 = r*r;
+            const float contrast = (v-1.f) / ((1.f + r2*r2)*std::sqrt(floor));
+            const float strong = std::min(1.25f, v/floor - 1.f) / floor;
+            weighted = 1.f + (v > 1.f ? std::max(contrast, strong) : contrast);
+        } else {
+            float x = v / floor;
+            if (x > 4.f) x = concentrated ? 4.f : 1.f + 12.f / x;
+            weighted = 1.f + (x - 1.f) / floor;
+        }
         // A positive, phase-preserving scale. Bound the compensation
         // when a spectral null coincides with a high learned floor.
-        z *= std::sqrt(std::min(256.f, reliability * (samples * relative / ref) * weighted / v));
+        z *= std::sqrt(std::min(256.f, reliability * (samples * relative / ref) * weighted / original));
     }
 }
 
 bool LineGuard::eligible(const Profile& p, const Search& s) {
-    // A hop changes RF coordinates. A five-position Sub9 capture has
-    // insufficient independent reference spectrum for this detector.
+    // A hop changes RF coordinates. Sub9 has just five DATA positions,
+    // but the line detector sees the full decimated IQ band. Its width
+    // budget follows the occupied span and confirmation spans >3 holds.
     return s.suppress_interference && !p.guarded_hops() && !p.fhss.enabled() &&
-           !p.sub9() && p.position_count() >= 16 && !s.helper_assistance &&
+           (p.sub9() || p.position_count() >= 16) && !s.helper_assistance &&
            !uses_satellite_floor(p, s);
 }
 
@@ -143,7 +219,8 @@ LineGuard::LineGuard(const Profile& p, const Search& s, std::size_t longest_tone
       excursion_(s.satellite_carrier_tracking ? min_travel_ * size_ / tile_ :
                                                std::numeric_limits<float>::infinity()),
       plan_(fine_), frame_(size_), window_(size_), power_(size_), trend_(size_), sorted_(fine_),
-      fine_frame_(fine_), short_frame_(tile_), previous_(tile_), hann_(fine_), magnitudes_(tile_) {
+      fine_frame_(fine_), short_frame_(tile_), previous_(tile_), hann_(fine_), magnitudes_(tile_),
+      sub9_(p.sub9()) {
     for (unsigned i = 0; i < fine_; ++i) hann_[i] = .5f - .5f * std::cos(tau * i / fine_);
     for (unsigned i = 0; i < size_; ++i) window_[i] = .5f - .5f * std::cos(tau * i / size_);
 }
@@ -151,6 +228,7 @@ LineGuard::LineGuard(const Profile& p, const Search& s, std::size_t longest_tone
 void LineGuard::reset() {
     used_ = 0;
     tracks_ = {};
+    line_phase_ = {};
     teeth_ = {};
     sweep_ = {};
     fine_used_ = dense_count_ = credit_ = pulse_hold_ = 0;
@@ -274,6 +352,25 @@ void LineGuard::analyze(std::stop_token stop) {
         }
         auto& t = tracks_[best];
         matched[best] = true;
+        if (sub9_ && t.seen < confirm_) {
+            // On five closely spaced positions, consecutive keyed holds
+            // can resemble a persistent line in power alone. Require
+            // phase advance consistent with the measured frequency too.
+            // Remove the Hann phase reversal between adjacent peak bins.
+            // Once confirmed, use ordinary tracking through phase noise
+            // and fades. Any miss before confirmation drops the track.
+            const int k = int(std::round(p.instantaneous));
+            const auto phase = frame_[unsigned(k) & mask] * ((k & 1) ? -1.f : 1.f);
+            if (t.seen) {
+                const float advance = std::arg(phase * std::conj(line_phase_[best])) / tau;
+                const float cycles = .5f * (p.instantaneous + t.bin);
+                if (std::abs(std::remainder(advance-cycles, 1.f)) > .12f) {
+                    t = {};
+                    t.bin = t.first_bin = p.bin;
+                }
+            }
+            line_phase_[best] = phase;
+        }
         const float step = p.bin - t.bin;
         t.velocity = std::clamp(.75f * t.velocity + .25f * step, -max_step_, max_step_);
         t.bin += moving_group_ ? .90f * step + .10f * t.velocity : .65f * step + .35f * t.velocity;

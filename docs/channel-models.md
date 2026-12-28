@@ -73,6 +73,19 @@ The seed recreates the interference, not every random noise draw.
 These are controlled stress cases. The mixtures and levels do not
 represent a measured distribution of HF or satellite conditions.
 
+The [combined HF receiver trials](../tests/matrix_interference_composite.hpp)
+also run multiple sources through the same front end. They set aggregate
+interference power over the nominal DATA interval, using the complete
+transmitted word as reference even when its beginning is erased. The
+sources remain on through quiet. The gain-recovery test references the
+whole mixture. The separate overload test fixes its reference from
+signal plus noise before adding interference. It applies immediate gain
+reduction above four times that RMS amplitude, an 80 ms release and a
+radial clip at three times the original RMS amplitude. It counts clipped
+samples and repeats the receive test with absent DATA and a different
+key. These are synthetic headroom tests. A particular radio's AGC, IF
+filters and converter limits can produce different distortion.
+
 ### Measured audio cable budget
 
 In **Sim / live**, select **Simulation** and the **Audio cable · Headphones

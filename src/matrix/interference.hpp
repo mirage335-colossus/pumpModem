@@ -25,7 +25,7 @@ inline bool uses_satellite_floor(const Profile& p, const Search& s) {
 struct SpectralGuard {
     static constexpr unsigned capacity=256;
     std::array<float,capacity> mean{};
-    float occupancy{}, typical{};
+    float occupancy{}, competition{}, typical{};
     unsigned count{};
     std::array<float,64> levels{};
     unsigned cursor{};
@@ -66,11 +66,13 @@ class LineGuard {
     std::vector<Sample> frame_;
     std::vector<float> window_, power_, trend_, sorted_;
     std::array<Track, capacity> tracks_{};
+    std::array<Sample, capacity> line_phase_{};
     std::array<Tooth,dense_capacity> teeth_{};
     Sweep sweep_{};
     std::vector<Sample> fine_frame_, short_frame_, previous_;
     std::vector<float> hann_, magnitudes_;
     unsigned fine_used_{}, dense_count_{}, credit_{}, pulse_hold_{};
+    const bool sub9_;
     bool moving_group_{};
     float pulse_level_{};
     unsigned used_{};

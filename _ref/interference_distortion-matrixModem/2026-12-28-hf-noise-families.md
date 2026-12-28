@@ -137,3 +137,66 @@ supplies a Matrix decision threshold or a transferable sensitivity gain.
   a misleading impression of success. Checking the full spectrum for
   a dominant lobe recovered the word and closure, with all six fixed-dial
   tests passing across the three seeds with the beacon enabled and disabled.
+
+## Leakage between competing sources
+
+The +30 dB aggregate trials at 21 dB-Hz exposed a limitation of
+rectangular per-look spectra. In a first-word probe, after the IQ guard,
+the mean of the median-based estimates over disjoint looks was 5.7–6.3
+times the injected thermal level for the two moving supplies, and
+9.5–11.3 times for the voiced-plus-FSK mixture. These ratios include
+real interfering power. They do not measure a floating-point error.
+Fewer than one percent of the sampled cells were below 1/256 of the
+running reference. Merely removing the concentrated-peak exception
+still missed both supply cases.
+
+[Harris (1978)](https://doi.org/10.1109/PROC.1978.10837) explains the
+trade between sidelobes, main-lobe width and noise bandwidth. The
+frequency-local alternative follows the constrained cosine family of
+[Stankwitz, Dallaire and Fienup (1995)](https://doi.org/10.1109/7.366309).
+For a rectangular projection `z`, let `s` be the sum of the two adjacent
+independent coefficients. With twofold zero padding these are indices
+`k−2` and `k+2`, including across DC. Minimizing squared residual power
+over a real coefficient gives
+
+    a = clamp(real(z * conj(s)) / |s|², 0, 1/2)
+    p = |z − a s|² / (1 + 2 a²).
+
+Use zero taper for zero neighbour energy. The divisor compensates the
+noise power of a *fixed* taper on white noise. After selection the
+powers are dependent and no longer exponentially distributed. The
+median and first-quartile conversions are reference scales. They do not
+supply an analytic false-alarm probability. A fixed Hann pilot lost
+ground on both supply trials. Using the smallest subband floor also
+cost recoveries on the sweeping and voiced mixtures.
+
+The [2026 amplitude-only interferometry study](https://www.mdpi.com/1424-8220/26/1/204)
+discusses phase distortion when applying nonlinear apodization directly
+to complex data. Its imaging results do not predict radio sensitivity.
+Here the new estimate sets a bounded real gain on the original
+coefficient in the noncoherent energy path. It never replaces the
+coherent history with a rephased transform. The receiver still measures
+the resulting row mean and variance across the complete position set.
+
+Three controls mattered in the native trials.
+
+* A detector driven by one strong peak lost clean 33–55 dB-Hz words.
+  Require repeated, separated peaks in a Hann view before adapting.
+  Train the trigger on the original full transform. Never learn twice
+  from an overlapping or pilot-subtracted observation.
+* Returning all large powers to the mean recovered the synthetic
+  composites but left only 14/28 receptions on the recorded HF
+  backgrounds. Keeping a capped contribution above each bin's learned
+  floor restored 27/28. The weakest 2.5 MHz case remained unresolved.
+  The gain constants are engineering choices. The primary set served
+  for tuning, so the additional seeds and recorded controls matter.
+* In Sub9 a five-position diffuse sequence can hold the same apparent
+  spectral maximum for several frames. A power-only confirmation lost
+  one interrupted Moderate replay. On identical IQ, bypassing the
+  filter restored DATA at 8.85613 against an 8.62828 cutoff, followed
+  by scored quiet. Raising the line threshold restored this input but
+  lost a +10 dB drifting-carrier case. Comparing phase advance with
+  the interpolated frequency distinguished the two more effectively.
+
+See the [matched receiver results](../../docs/validation.md#crowded-hf-spectra-and-sub9)
+for the working ranges, misses and checks through physical completion.

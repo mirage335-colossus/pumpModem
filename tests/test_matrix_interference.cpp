@@ -29,6 +29,64 @@ void satellite_routing() {
     p.mfsk_looks = 4;
     require(detail::LineGuard::eligible(p,s), "Disabled short multi-window interference protection");
 }
+void spectral_history() {
+    for (const unsigned size : {256u,512u}) {
+        detail::SpectralGuard guard;
+        const unsigned edge=size/8;
+        // Two separated peaks, one near each end of a wrapped spectrum.
+        // Give both components a nonzero phase to check the gain below.
+        std::vector<Sample> input(size,Sample{2.f,-3.f});
+        for (unsigned i=0;i<size;++i) if (i&2u) input[i]=-input[i];
+        input[10]=input[size-14]=Sample{60.f,30.f};
+        for (unsigned i=0;i<24;++i) {
+            auto view=input;
+            guard.weight(view,edge,4,100.f,false);
+        }
+        require(!guard.count && !guard.occupancy && !guard.competition,
+                "Overlapping views trained the spectral background");
+        for (unsigned i=0;i<24;++i) {
+            auto view=input;
+            guard.weight(view,edge,4,100.f,true);
+        }
+        require(guard.competition>.5f && guard.count==24,"Separated peaks missed by guard");
+        const auto saved=guard;
+        auto view=input;
+        guard.weight(view,edge,4,100.f,false);
+        require(std::norm(view[10]) < std::norm(input[10]),"Crowded view retained excessive power");
+        require(guard.mean==saved.mean && guard.levels==saved.levels &&
+                guard.competition==saved.competition && guard.occupancy==saved.occupancy,
+                "Preview changed a learned spectral estimate");
+        for (unsigned i=0;i<size;++i) {
+            const auto gain=view[i]/input[i];
+            require(std::abs(gain.imag())<1.e-5f && gain.real()>=0 && gain.real()<=16.001f,
+                    "Spectral rejection changed phase or exceeded the gain bound");
+            if (i>edge && i<size-edge)
+                require(view[i]==input[i],"Spectral rejection touched an unused frequency");
+        }
+    }
+}
+void sub9_phase_confirmation() {
+    const Profile p{.copies=1,.cells_per_tone=2,.waveform=Waveform::sub9,.audio_carrier_hz=8125.};
+    const Search search{};
+    require(detail::LineGuard::eligible(p,search),"Sub9 line suppression is disabled");
+    for (const bool keyed : {false,true}) {
+        // Same magnitude and frequency in each 1024-sample detector frame.
+        // Only the second capture has quarter-cycle phase jumps.
+        std::vector<Sample> input(16*1024);
+        std::mt19937 rng(924);
+        std::normal_distribution<float> noise(0.f,.1f);
+        for (std::size_t i=0; i<input.size(); ++i) {
+            const double cycles=.00789*i/p.iq_rate_hz() + (keyed ? (i/1024)%4 * .25 : 0.);
+            input[i]=Sample(std::polar(1.,2*std::numbers::pi*cycles))+Sample{noise(rng),noise(rng)};
+        }
+        auto observed=input;
+        detail::LineGuard guard(p,search,p.tone_samples());
+        guard.condition(observed);
+        require(keyed ? observed==input && !guard.report().max_lines :
+                        observed!=input && guard.report().max_lines==1,
+                "Sub9 guard confused a phase discontinuity with a continuous carrier");
+    }
+}
 void tracks() {
     const Profile p{.copies=4,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=4};
     Search s;
@@ -219,6 +277,9 @@ void families() {
 int main(int argc, char** argv) try {
     const auto option=argc==2 ? std::string_view(argv[1]) : std::string_view{};
     if(option=="--composite") { hf_trials::composite(); return 0; }
+    if(option=="--repeat-composite") { hf_trials::composite(hf_trials::CompositeSet::replication); return 0; }
+    if(option=="--front-end") { hf_trials::composite(hf_trials::CompositeSet::front_end); return 0; }
+    if(option=="--long-uncertain") { hf_trials::long_uncertain_mixed(); return 0; }
     if(option=="--long-hf") { hf_trials::long_interference(); return 0; }
     if(option=="--long-response") {
         for(double cn0:{6.,9.,12.}) hf_trials::long_interference(cn0,true);
@@ -243,9 +304,12 @@ int main(int argc, char** argv) try {
     }
     check_interference_channel();
     satellite_routing();
+    spectral_history();
+    sub9_phase_confirmation();
     tracks();
     simultaneous();
     regression_words();
+    hf_trials::composite(hf_trials::CompositeSet::smoke);
     families();
     hf_trials::occupied_slots();
     if(option=="--sweep") hf_trials::sweep();

@@ -97,9 +97,36 @@ inline bool delivered(const Outcome& result, bool message) {
     }
     return words == 1 && closures == 1;
 }
+
+// A bounded front-end stress model. The AGC reference and radial clip level
+// are calibrated from wanted-plus-noise IQ before interference is added.
+// Compression has fast attack and slow release; symmetric radial clipping
+// then limits complex magnitude without favoring either I or Q. This is
+// not a measured transfer curve or an independent I/Q ADC model.
+inline std::uint64_t compress_and_clip(std::span<Sample> iq, double rate,
+                                       double pre_interference_rms) {
+    check(pre_interference_rms > 0. && std::isfinite(pre_interference_rms),
+          "Invalid pre-interference front-end calibration");
+    compress(iq, rate, pre_interference_rms);
+    const float limit = float(3. * pre_interference_rms);
+    std::uint64_t clipped = 0;
+    for (auto& z : iq) {
+        const float magnitude = std::abs(z);
+        if (magnitude > limit) {
+            z *= limit / magnitude;
+            ++clipped;
+        }
+    }
+    return clipped;
+}
 } // namespace composite_trials
 
-inline void composite() {
+enum class CompositeSet { original, replication, front_end, smoke };
+
+inline void composite(CompositeSet which=CompositeSet::original) {
+    const bool repeat = which==CompositeSet::replication;
+    const bool clipped = which==CompositeSet::front_end;
+    const bool smoke = which==CompositeSet::smoke;
     using namespace composite_trials;
     const Profile p{.copies=4,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=4};
     const auto block = p.block_samples();
@@ -115,9 +142,12 @@ inline void composite() {
     for (const auto& [scene,name] : {std::pair{Scene::supplies,"two-combs"},
                                     std::pair{Scene::storm,"sweeps-crashes"},
                                     std::pair{Scene::voice_and_fsk,"voiced-fsk"}}) {
-        for (unsigned trial = 0; trial < 2; ++trial) {
-            const auto seed = 0x6ce4a1ull + trial;
-            const bool late = trial != 0;
+        for (unsigned trial = smoke ? 1 : 0; trial < (repeat ? 8u : 2u); ++trial) {
+            // Separate seeds across scenes and include both kinds of opening.
+            const auto seed = repeat ? 0x5b3e90d1ull + 0x10101ull*trial + 0x100000ull*unsigned(scene) :
+                              clipped ? 0x7c41a20bull + 0x10019ull*trial + 0x100000ull*unsigned(scene) :
+                                        0x6ce4a1ull + trial;
+            const bool late = trial % 2;
             const auto wanted = fixture(true,0,InterferenceKind::carriers,late,seed,
                                          Pattern::randomized,false,cn0);
             const auto noise = fixture(false,0,InterferenceKind::carriers,false,seed,
@@ -126,28 +156,36 @@ inline void composite() {
             const double measured = mean_power(nuisance);
             check(power > 0. && measured > 0. && std::isfinite(measured),"Invalid composite power");
             for (int db : {10,20,30}) for (bool agc : {false,true}) {
-                if (agc && scene != Scene::storm) continue;
+                if (agc && (which != CompositeSet::original || scene != Scene::storm)) continue;
+                if ((clipped && db < 20) || (smoke && db != 30)) continue;
                 // Calibrate the realized sum over the nominal DATA interval
                 // against the transmitted word before its missing prefix.
                 const float scale = float(std::sqrt(power * std::pow(10.,db / 10.) / measured));
+                const double rms = std::sqrt(mean_power(wanted));
                 const auto mix = [&](std::vector<Sample> iq) {
                     for (std::size_t i = 0; i < iq.size(); ++i) iq[i] += nuisance[i] * scale;
                     if (agc) compress(iq,p.iq_rate_hz(),std::sqrt(mean_power(iq)));
-                    return iq;
+                    const auto clips = clipped ? compress_and_clip(iq,p.iq_rate_hz(),rms) : 0;
+                    check(!clipped || clips, "Front-end stress did not reach the clip level");
+                    return std::pair{std::move(iq),clips};
                 };
-                const auto iq = mix(wanted);
+                const auto [iq,clips] = mix(wanted);
                 const auto a = receive(iq,false), b = receive(iq,true);
                 const bool before = delivered(a,true), after = delivered(b,true);
-                if (scene == Scene::supplies && db == 20)
-                    check(after, "Drifting harmonic groups defeated DATA or quiet closure");
-                if (db == 30) {
-                    const auto absent = mix(noise);
+                // Keep the initial regression set strict. Report the limits
+                // reached on independent seeds and the overdriven front end.
+                if (which==CompositeSet::original || smoke)
+                    check(after, "Combined interference defeated DATA or quiet closure");
+                if (!smoke && (db == 30 || clipped)) {
+                    const auto absent = mix(noise).first;
                     for (bool guard : {false,true}) {
                         delivered(receive(absent,guard),false);
                         delivered(receive(iq,guard,false,true),false);
                     }
                 }
-                std::cout << "composite " << name << " cn0=" << cn0 << " aggregate_db=" << db
+                if (smoke) continue;
+                std::cout << (repeat ? "composite-replication " : clipped ? "composite-front-end " : "composite ")
+                          << name << " seed=" << seed << " clips=" << clips << " cn0=" << cn0 << " aggregate_db=" << db
                           << " missed=" << late << " agc=" << agc << " raw_data=" << a.exact_data
                           << " raw_closed=" << before << " filtered_data=" << b.exact_data
                           << " filtered_closed=" << after << " raw_s=" << a.seconds
@@ -156,4 +194,5 @@ inline void composite() {
         }
     }
 }
+
 } // namespace hf_trials

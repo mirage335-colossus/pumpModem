@@ -7,6 +7,7 @@
 #include "matrix/long_power.hpp"
 #include "matrix/projection_device.hpp"
 #include "matrix/simulation_interference.hpp"
+#include "matrix_interference_composite.hpp"
 #include "search_fft.hpp"
 
 #include <algorithm>
@@ -749,10 +750,10 @@ void check_mfsk_receiver_projection() {
     const auto key=datapump::Crypto::amateur();
     std::string discovery_error;
     const auto devices=matrix_vulkan_adapters(discovery_error);
-    struct Case { bool hopping, helper, whistle; };
+    struct Case { bool hopping, helper, whistle, storm=false; };
     constexpr Case cases[]{{false,false,false}, {false,true,false}, {true,false,false},
-                           {true,true,false}, {false,false,true}};
-    for (const auto [hopping,helper,whistle] : cases) {
+                           {true,true,false}, {false,false,true}, {false,false,true,true}};
+    for (const auto [hopping,helper,whistle,storm] : cases) {
         Profile p{.copies=4,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=10};
         if (hopping) {
             p.rf_shift_hz=14e6;
@@ -779,17 +780,27 @@ void check_mfsk_receiver_projection() {
         std::mt19937 random(hopping?711u:701u);
         std::normal_distribution<float> normal;
         if (whistle) {
-            // Shared input for both FFT routes. Keep the +10 dB sweep
-            // through physical quiet at a wanted C/N0 of 23 dB-Hz.
+            // The single sweep and the crossing sweeps with crashes
+            // continue through physical quiet at C/N0 of 23 dB-Hz.
             double power=0.;
             for (const auto z : std::span(iq).first(data_samples)) power+=std::norm(z);
             power/=data_samples;
             const float sigma=float(std::sqrt(.5*power*p.iq_rate_hz()*std::pow(10.,-2.3)));
-            const float rms=float(std::sqrt(power));
-            const SimulationInterferenceSource source({InterferenceKind::whistle,10.},0x7d1803,
-                                                       p.iq_rate_hz(),p.tone_spacing_hz());
-            for (std::size_t i=0;i<iq.size();++i)
-                iq[i]+=Sample{normal(random)*sigma,normal(random)*sigma}+rms*Sample(source.sample(i));
+            if (storm) {
+                using namespace hf_trials::composite_trials;
+                const auto noise=background(Scene::storm,iq.size(),p.iq_rate_hz(),p.tone_spacing_hz(),0x6ce4a1);
+                double energy=0.;
+                for (const auto z : std::span(noise).first(data_samples)) energy+=std::norm(z);
+                const float scale=float(std::sqrt(1000.*power*data_samples/energy));
+                for (std::size_t i=0;i<iq.size();++i)
+                    iq[i]+=Sample{normal(random)*sigma,normal(random)*sigma}+scale*noise[i];
+            } else {
+                const float rms=float(std::sqrt(power));
+                const SimulationInterferenceSource source({InterferenceKind::whistle,10.},0x7d1803,
+                                                           p.iq_rate_hz(),p.tone_spacing_hz());
+                for (std::size_t i=0;i<iq.size();++i)
+                    iq[i]+=Sample{normal(random)*sigma,normal(random)*sigma}+rms*Sample(source.sample(i));
+            }
         } else {
             for (auto& z : iq)z+=Sample{normal(random)*.1f,normal(random)*.1f};
         }
@@ -820,7 +831,7 @@ void check_mfsk_receiver_projection() {
                 }),
                 "MFSK receiver did not report actual device projection assignments");
         std::cout<<"MFSK receiver hopping="<<hopping<<" helper="<<helper<<" whistle="<<whistle
-                 <<" units="<<work.projection_vulkan.units
+                 <<" storm="<<storm<<" units="<<work.projection_vulkan.units
                  <<" assignments="<<work.projection_vulkan.assignments<<" device="<<work.projection_device<<'\n';
     }
 }

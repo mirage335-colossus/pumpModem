@@ -4834,6 +4834,30 @@ evidence for concentrated tones. All search windows see the same
 background estimate. A pilot-subtracted view uses its own residual
 energy and never trains the estimator a second time.
 
+For 3–19 looks, repeated excess and **separated** peaks engage a
+frequency-dependent window. A Hann check counts the strongest lobe and
+its two neighbouring resolution cells on either side as a single source.
+Only disjoint, full looks train the two activity estimates. This protects
+isolated bright DATA and avoids treating the many sidelobes of a single
+tone as separate interferers.
+
+On a crowded look, each physical bin uses a weighted combination of its
+original complex coefficient and its neighbours one **unpadded** bin
+away. The receiver chooses a taper between rectangular and Hann, then
+uses the resulting power to scale the original coefficient without
+rotating it. The median and lower quartile together limit how far
+interference can push up the local noise estimate. A moving peak loses
+influence quickly while the bin retains useful evidence once the peak
+has moved on. A strong observation above its own historical background
+still contributes bounded positive contrast. Dropping that contribution
+lost strong messages on recorded HF audio.
+
+This works on the existing CPU or device projection before any rolling
+sum. The additional scratch is at most 256 float powers on the stack
+and one running activity value per guard. There is no additional FFT,
+keyed search, candidate list or retained IQ stream. See the
+[implementation trials](validation.md#crowded-hf-spectra-and-sub9).
+
 At 20 or more looks per tone the integration already averages many
 ordinary fluctuations. The short-term weighting then requires stronger
 evidence. It intervenes only if repeated peaks raise the smoothed
@@ -4856,8 +4880,17 @@ include failures under strong mixtures. These treatments precede shared scoring 
 leave the on-air waveform, search hypotheses, decision cutoffs, gap handling
 and physical quiet requirements intact. No receiver precision mode changes.
 
-The line detector bypasses hopping, Sub9, fewer than 16 positions and
-Helper-assisted reception. Alternative satellite calendars share one
+The line detector bypasses hopping, Helper-assisted reception and
+grids with fewer than 16 positions except for Sub9. On Sub9 the
+detector measures a wider, decimated IQ band before the five-position
+search. The notch budget still follows the narrow DATA grid. An ordinary
+Sub9 line must keep its phase advance within 0.12 cycles of the estimate
+from consecutive spectra during confirmation. A discontinuity restarts
+confirmation. Once a line qualifies, ordinary tracking tolerates brief
+phase noise and fades. The short-look spectral weighting above applies
+only to eligible coded MFSK.
+
+Alternative satellite calendars share one
 filtered capture with the longest hold and narrowest bandwidth constraints.
 Long noncoherent satellite searches with multiple spectral windows and
 at least 20 looks keep their existing per-bin background estimator and

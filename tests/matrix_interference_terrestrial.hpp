@@ -67,6 +67,10 @@ inline void terrestrial() {
                     if(r.decision==Decision::complete)
                         check(data==1 && quiet==1 && ++closures==1,"False completion on recorded HF background");
                 }
+                // A filter that erases very strong bins can pass the weakest
+                // trial while losing the stronger word on identical audio.
+                if(enabled && db && db>=-18)
+                    check(closures==1,"Lost a strong word over a recorded HF background");
                 std::cout<<"HF-field source="<<name<<" start_s="<<start
                          <<" signal_to_recording_db="<<(db?std::to_string(db):"absent")
                          <<" filtered="<<enabled<<" data="<<data<<" quiet="<<quiet

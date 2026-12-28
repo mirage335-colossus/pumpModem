@@ -25,6 +25,7 @@
 #include "matrix/receive_if.hpp"
 #include "matrix/restart_scoring.hpp"
 #include "matrix/sub9_tail.hpp"
+#include "matrix_sub9_interference.hpp"
 #include "../src/matrix/strategy_costs.hpp"
 #include "../src/matrix/tone_observation.hpp"
 
@@ -9921,7 +9922,13 @@ int main(int argc, const char* const* argv) {
             std::cout << "Matrix EME simulation validation passed\n";
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--sub9-interference") {
+            matrix_sub9_interference::run(true);
+            std::cout << "Matrix Sub9 interference validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--sub9") {
+            matrix_sub9_interference::run();
             sub9_link_budget_shortfall();
             sub9_automatic_tone_hold();
             sub9_placement_tail();
@@ -9934,6 +9941,7 @@ int main(int argc, const char* const* argv) {
             return 0;
         }
         require(argc == 1, "Unsupported Matrix simulation test argument");
+        matrix_sub9_interference::run();
         sub9_link_budget_shortfall();
         sub9_automatic_tone_hold();
         sub9_placement_tail();

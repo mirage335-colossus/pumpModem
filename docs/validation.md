@@ -353,6 +353,91 @@ closure and sample timing, with scores within 0.001. The spectral
 weighting runs on the shared host path after projection. This check
 qualifies that path on the local adapter only.
 
+### Crowded HF spectra and Sub9
+
+The [adaptive spectral window](matrix-modem.md#automatic-interference-suppression)
+and [Sub9 line confirmation](../src/matrix/interference.cpp) follow the
+joint receiver at `63a0f8ae`. The earlier results above retain their
+original receiver scope. See [derivation and rejected alternatives](../_ref/interference_distortion-matrixModem/2026-12-28-hf-noise-families.md#leakage-between-competing-sources).
+Counts below require the right payload, address and physical completion.
+The comparison is against the previous **enabled** guard, using the same
+inputs. Both versions see the interference through quiet.
+
+| Test at 21 dB-Hz | +10 dB before → after | +20 dB before → after | +30 dB before → after |
+|---|---:|---:|---:|
+| Original mixtures, 8 per level | 8 → 8 | 6 → 8 | 0 → 8 |
+| Two drifting supplies, 8 per level | 8 → 8 | 5 → 5 | 3 → 6 |
+| Crossing sweeps and crashes, 8 per level | 8 → 8 | 1 → 8 | 0 → 8 |
+| Voiced harmonics and FSK, 8 per level | 8 → 8 | 7 → 8 | 0 → 7 |
+| Separate gain and clipping stress, 6 per level | — | 4 → 5 | 0 → 1 |
+
+The middle three rows use `--repeat-composite`. The first four seeds
+per scene assisted development. On the other four per scene at +30 dB,
+the previous guard recovered 1/12, the new one 11/12. Half of each
+group missed the first twelfth. Different levels reuse sources. These
+are paired examples, not independent estimates of field reliability.
+Absent-message and wrong-key controls at +30 dB and at both overload
+levels admitted no DATA or closure. The [front-end stress](channel-models.md#matrix-receiver-interference)
+illustrates how much can still be lost before digital filtering.
+
+In sequential runs on the local Ryzen 5 PRO 5650U, summed receiver
+push times across the 24 original cases were 1.247 s before and 1.262 s
+after, with two CPU workers. The slowest new push took 0.118 s for
+a 24.704 s capture. The previous receiver missed ten words and did
+different work after acquisition. One run per version cannot resolve a
+small timing difference or establish sustained capacity.
+
+The 256-case response sweep retained 56/64 clean, 55/64 with carriers
+at +30 dB, 45/64 mixed at +10 and 38/64 mixed at +20. No bypass-arm
+success was lost. The 21 dB-Hz family sets returned 113/120 and 116/120
+versus 113 and 115 previously. Neither set decoded any of its four
++40 dB mixtures. The separate 19/23/27 dB-Hz family set improved from
+337/360 to 340/360. Injected words on the IC-7100 and 40 m recordings
+remained at 27/28 with all seven background-only controls empty. The
+recordings alone contain no transmitted Matrix test word.
+
+The long uncertain trial uses 819.2 s of five-word interleaved DATA at
+12 dB-Hz, +9.5 Hz residual within a ±14.1 Hz allowance, a simulated
+80 ppm fast sample clock within the 100 ppm search, a 375 ms delay
+and the first twelfth of the opening word erased. The receiver has
+the UTC anchor and searches a 1.25 s arrival interval. Both clean arms
+delivered all five. With +10 dB mixed interference, the bypass arm
+delivered none. Treatment recovered all five and both quiet intervals
+without an input gap. This exercises the existing long integrator,
+not the short-look window. A single streamed replay does not measure
+sensitivity or a maximum sustainable workload.
+
+The [Sub9 trials](../tests/matrix_sub9_interference.hpp) at −15 dB-Hz
+improved from 6/39 to 36/39. Each of three seeds saw clean input, then
+each of four backgrounds at +10, +20 and +30 dB. One seed omitted the
+first two wanted tones. All stationary, paired and pulsed cases passed.
+The three drifting +30 dB cases missed. The 16 absent and different-key
+controls passed. The longest clean hold matched scores and closure with
+8192- and 113-sample pushes. The simulator streams IQ faster than real
+time using the normal Sub9 sample clock. In a separate regression with
+the same nominal frequency, noise and amplitude, a steady line engaged
+one notch. A quarter-cycle phase step between frames left the input
+bit-identical. Applying the phase test after confirmation too lost a
+drifting-carrier case at +10 dB.
+
+On the Ryzen 5 PRO 5650U with 14 GiB visible RAM, the local Radeon
+(RADV RENOIR) executed 5119 FP32 Vulkan projection units in 40
+assignments for the added +30 dB crossing-sweep case at 23 dB-Hz.
+The host guard then used those projections. Payload, completion and
+sample timing matched CPU and the score difference was below 0.001.
+No other GPU or over-the-air link is qualified by these checks.
+
+~~~sh
+t=build/dev/test_matrix_interference
+for case in composite repeat-composite front-end terrestrial long-uncertain \
+            compound holdout replication validate-families sweep
+do
+    "$t" "--$case" || exit 1
+done
+build/dev/test_matrix_simulation --sub9-interference
+build/dev/test_matrix_vulkan_coherent --mfsk
+~~~
+
 ### Recorded satellite backgrounds
 
 The [replay harness](../_ref/interference_distortion-matrixModem/Opus-5.6/measurements/decoder_threshold.cpp)
