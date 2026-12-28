@@ -42,6 +42,11 @@ bool keyed() {
     std::lock_guard lock(tx_radio->mutex);
     return tx_radio->keyed!=0;
 }
+bool receiving_if() {
+    std::lock_guard lock(tx_radio->mutex);
+    return tx_radio->if_output==1&&!tx_radio->split&&!tx_radio->keyed&&
+           tx_radio->mode[0]==FakeRadio::Bytes{5,0,1};
+}
 void check(bool ok,const char* message) {
     if(!ok)throw std::runtime_error(message);
 }
@@ -68,6 +73,11 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     ++output_attempts;
     if(!tx_radio||device!="fake-output")throw Error("Unexpected output in passive satellite test");
     check(!keyed(),"CI-V keyed before opening audio");
+    {
+        std::lock_guard lock(tx_radio->mutex);
+        check(!tx_radio->if_output&&tx_radio->split==1,
+              "playback opened before restoring the AF split");
+    }
     if(reject_open)throw Error("Simulated playback failure");
     detail::UtcPlaybackScope utc_scope(true);
     StreamFormat format;
@@ -290,12 +300,12 @@ void matrix_pass_shoulders() {
     panel.select(F::satellite_target,"mode-0");
     panel.select(F::satellite_operation,"track");
     isolate_rs44(panel,get(F::satellite_list));
-    const auto wait_for_dial=[&](bool split) {
+    const auto wait_for_dial=[&](bool matrix_if) {
         const auto deadline=std::chrono::steady_clock::now()+3s;
         while(std::chrono::steady_clock::now()<deadline) {
             if(hardware->monitor->tuned(0)) {
                 std::lock_guard lock(tx_radio->mutex);
-                if(tx_radio->split==unsigned(split))return;
+                if(!tx_radio->split&&tx_radio->if_output==unsigned(matrix_if))return;
             }
             std::this_thread::sleep_for(5ms);
         }
@@ -311,6 +321,8 @@ void matrix_pass_shoulders() {
     panel.commit_link(panel.channel());
     panel.poll(pass.peak_utc+1.,true,true,false);
     wait_for_dial(true);
+    check(receiving_if()&&panel.effective_watts()&&!panel.transmit_ready(*panel.effective_watts()),
+          "ordinary Matrix RX retained split TX authorization");
     // A DATA decision is still waiting for its physically scored quiet
     // slots. Polling the descending shoulder must not interrupt that RX.
     panel.poll(late,true,true,false,300.,1.,nullptr,true);
@@ -385,6 +397,10 @@ void receding_live_receiver(bool shared) {
     controller.select(F::satellite_gain,shared?"3":"6");
     if(shared)controller.select(F::satellite_shared_cn0,"40");
     controller.select(F::satellite_operation,"track");
+    // While awaiting a PEP measurement, the operator needs the actual AF
+    // split and RF power. Keep exercising the live power readback in this mode.
+    controller.select(F::matrix_radio_mode,"calibrated");
+    controller.edit(F::matrix_radio_reference,"100");
     const auto watts=[&] {return std::stod(controller.field(F::matrix_radio_fsk).text);};
     const auto ready=[&] {
         if(!controller.listening()||controller.field(F::matrix_radio_fsk_unit).selected!="w"||
@@ -434,6 +450,33 @@ void receding_live_receiver(bool shared) {
         check(output_attempts==outputs&&!tx_radio->key_entered&&!keyed(),
               "explicit receive-station update keyed the radio");
     }
+    controller.activate(C::satellite_set_site);
+    wait_for(controller,[&] {
+        return hardware->monitor->tuned(0)&&receiving_if()&&
+               controller.field(F::satellite_status).text.find("Radio PEP confirmed")!=std::string::npos;
+    },"confirmed PEP measurement did not release the split for IF reception");
+    check(!hardware->monitor->power_ready(0,watts())&&!tx_radio->key_entered,
+          "retained PEP confirmation authorized transmission on IF");
+    check(output_attempts==outputs,"confirming a measurement started playback");
+    if(!shared) {
+        // Force the controller's asynchronous capture-stop path. A retained
+        // reference must survive only until fresh AF verification. Reject the
+        // fake output open, before manual PTT or any PCM can be requested.
+        wait_for(controller,[&]{return controller.listening()&&controller.enabled(C::matrix_transmit_noise);},
+                 "calibrated noise handoff was unavailable during IF reception");
+        reject_open=true;
+        controller.activate(C::matrix_transmit_noise);
+        wait_for(controller,[&]{return output_attempts==outputs+1&&!controller.transmitting();},
+                 "queued calibrated noise did not reach AF playback preparation");
+        reject_open=false;
+        wait_for(controller,[&]{return controller.listening()&&receiving_if();},
+                 "failed calibrated noise did not resume IF reception");
+        check(!tx_radio->key_entered&&!keyed(),"failed calibrated playback requested PTT");
+    }
+    controller.edit(F::matrix_radio_reference,"90");
+    wait_for(controller,[&] {
+        return ready()&&controller.field(F::satellite_status).text.find("Radio PEP unconfirmed")!=std::string::npos;
+    },"a changed PEP reference did not restore the split for a fresh measurement");
     controller.satellite_page(false);
     if(shared)check(controller.field(F::matrix_carrier_power).selected=="40","Console pilot setting lost");
     else check(controller.field(F::matrix_position_pool).selected=="guarded"&&
@@ -444,7 +487,7 @@ void receding_live_receiver(bool shared) {
                controller.field(F::matrix_helper_live_assist).enabled&&
                controller.field(F::matrix_helper_live_assist).selected=="on",
                "satellite tracking overwrote Console receiver settings");
-    check(!controller.transmitting()&&output_attempts==outputs&&!tx_radio->key_entered&&!keyed(),
+    check(!controller.transmitting()&&output_attempts==outputs+unsigned(!shared)&&!tx_radio->key_entered&&!keyed(),
           "returning from tracking keyed the radio");
     controller.close();
     wait_for(controller,[&]{return controller.ready_to_close()&&active==0;},"receding station did not close");
@@ -513,11 +556,14 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
     if(start!=ClickStart::connecting) {
         wait_for(controller,[&]{return active!=0;},"IC-7100 capture never opened");
         if(start==ClickStart::tracking||moving) {
-            wait_for(controller,[&]{return controller.listening();},"Track Matrix never started receiving");
+            wait_for(controller,[&]{return controller.listening()&&hardware->monitor->tuned(index)&&receiving_if();},
+                     "Track Matrix never started receiving USB IF");
             if(moving)wait_for(controller,[]{
                 std::lock_guard lock(tx_radio->mutex);
                 return std::count_if(tx_radio->commands.begin(),tx_radio->commands.end(),[](const auto& c){
-                    return c.size()==7&&c[0]==0x25&&c[1]==1;
+                    // Before the operator requests TX, only the IF receive
+                    // dial follows the pass. The split is checked at keying.
+                    return c.size()==7&&c[0]==0x25&&c[1]==0;
                 })>=3;
             },"moving fixture did not exercise repeated Doppler updates");
         }
@@ -894,14 +940,30 @@ void controlled_playback() {
     panel.poll(epoch+1,true,true,false);
     check(panel.channel().has_value(),"missing test channel");
     panel.commit_link(panel.channel());
-    panel.poll(epoch+2,true,true,false);
+    const auto wait_for_if=[&](double offset) {
+        panel.poll(epoch+offset,true,true,false);
+        const auto deadline=std::chrono::steady_clock::now()+3s;
+        while(std::chrono::steady_clock::now()<deadline) {
+            if(owner->tuned(0)&&receiving_if())return;
+            std::this_thread::sleep_for(5ms);
+        }
+        throw std::runtime_error("controlled Matrix receiver failed to acquire IF · "+get(F::satellite_status).text);
+    };
+    wait_for_if(2.);
+    check(panel.effective_watts()&&!panel.automatic_ptt(true)&&
+          panel.begin_transmit(*panel.effective_watts())&&owner->power_ready(0,*panel.effective_watts())&&
+          panel.transmit_power(true).ready&&!keyed()&&!tx_radio->key_entered,
+          "unscheduled manual-PTT noise did not prepare an unkeyed AF split from IF");
+    check(panel.end_transmit().empty(),"unkeyed noise did not release the split");
     check(panel.select(F::satellite_ptt,"civ")&&panel.effective_watts().has_value(),"CI-V choice unavailable");
     const Profile profile{.copies=1,.address_mode=AddressMode::ordinal,.waveform=Waveform::fast_62};
     constexpr std::array<std::uint16_t,1> words{713};
     expected_playback_frames=profile.audio_samples(profile.block_samples());
     for(bool denied:{true,false}) {
+        wait_for_if(denied?3.:4.);
         reject_open=denied;
-        check(panel.begin_transmit(*panel.effective_watts())&&!keyed(),"arming keyed radio prematurely");
+        check(panel.begin_transmit(*panel.effective_watts())&&owner->power_ready(0,*panel.effective_watts())&&!keyed(),
+              "arming from IF lacked a verified split or keyed radio prematurely");
         bool failed=false;
         try {
             transmit(profile,Crypto::temporary(),0,words,"fake-output",.22f,{}, {},{}, {},1.,0,{}, {},panel.transmit_power());
@@ -909,8 +971,15 @@ void controlled_playback() {
         check(failed==denied&&panel.end_transmit().empty()&&!keyed(),"playback completion or RX verification failed");
         check(tx_radio->key_entered==!denied&&(nonzero_blocks>0)==!denied,"failed open keyed or good playback emitted no PCM");
     }
+    wait_for_if(5.);
+    {
+        std::lock_guard lock(tx_radio->mutex);
+        tx_radio->muted_usb_mod=true;
+    }
+    check(!panel.begin_transmit(*panel.effective_watts())&&!keyed()&&!panel.radio_transmission(),
+          "IF handoff relied on the prior AF readback after USB MOD was muted");
     panel.stop();
-    check(!keyed()&&tx_radio->split==0,"direct handoff left TX or split active");
+    check(!keyed()&&!tx_radio->if_output&&tx_radio->split==0,"direct handoff left TX, IF or split active");
     tx_radio.reset();
 }
 }

@@ -30,12 +30,13 @@ satellite message.
 
 | Repeater | Uplink MHz | Downlink MHz | Setup and checks |
 |---|---:|---:|---|
-| ISS | 145.990 | 437.800 | FM-D with 67.0 Hz access, USB-D receive. Verify ARISS mode and operations. |
-| SO-50 | 145.850 | 436.795 | FM-D with 67.0 Hz access, USB-D receive. Confirm its ten-minute timer is active first. A separate two-second 74.4 Hz activation is required for a dormant timer. |
-| SO-131 / UNNE-1B | 145.925 | 436.888 | Experimental USB-D both ways, no subtone. Requires active, non-regenerative Mode 1 and a compatible transfer function. |
+| ISS | 145.990 | 437.800 | FM-D with 67.0 Hz access, upper sideband receive. Verify ARISS mode and operations. |
+| SO-50 | 145.850 | 436.795 | FM-D with 67.0 Hz access, upper sideband receive. Confirm its ten-minute timer is active first. A separate two-second 74.4 Hz activation is required for a dormant timer. |
+| SO-131 / UNNE-1B | 145.925 | 436.888 | Experimental USB-D uplink, upper sideband receive, no subtone. Requires active, non-regenerative Mode 1 and a compatible transfer function. |
 
 These are spacecraft carrier frequencies. Doppler shifts the actual dials.
-For ISS and SO-50 the IC-7100 uses split USB-D receive and FM-D transmit.
+For ISS and SO-50 the IC-7100 normally acquires the upper sideband via
+[wide IF](#automatic-matrix-reception). The transmit split uses USB-D receive and FM-D transmit.
 Choose **PTT → Auto** or **CI-V** for controlled Matrix messages. The radio
 generates the access tone. Tune a manual USB receiver **750 Hz below
 the Doppler-corrected FM downlink carrier**. Use a 2.2 kHz passband
@@ -56,7 +57,8 @@ blind receiver checks both schedules on one dial. The **900 Hz RF reference**
 becomes 1650 Hz audio. The 500 Hz grid uses only the lower half of the
 1 kHz allocation. The receiver can hear the
 residual FM carrier at 750 Hz. The decoder uses only the wanted positive
-sideband. A wider IF is unnecessary. The total transmitted FM signal
+sideband. The wider IF helps find that sideband when the relay drifts.
+The total transmitted FM signal
 occupies more spectrum than the wanted tones.
 
 Use matching versions at both ends. This experimental FM-D change affects
@@ -88,7 +90,8 @@ distinguishes non-regenerative FM/FSK/AFSK Mode 1 from regenerative FSK
 Mode 2. The [designation announcement](https://site.amsat-f.org/2026/11/15/unne-1b-et-hades-l-recoivent-les-designations-so-131-et-so-132-premiers-contacts-confirmes-via-le-relais-de-unne-1b/)
 identifies UNNE-1B as SO-131. The AMSAT FM list describes Wednesday FSK
 operation. Confirm the current mode and schedule.
-Transparent USB operation remains an unverified hypothesis.
+Mode 1 can distort sustained tones. A successful link still depends on
+the actual repeater response.
 
 **Auto power** requests the station maximum up to 150 W. The controlled
 IC-7100 limit for these three VHF uplinks is [50 W](https://www.icomjapan.com/lineup/products/129/).
@@ -121,10 +124,11 @@ describe two outdoor verticals and an already active repeater. The live
 schedule can require a substantially higher elevation to retain the
 requested margin.
 
-**SO-131 with vertical antennas.** Try to keep both ends of a 50-bit page
-above roughly **20°**, preferably around **30°–50°** on a clear pass.
-This is a [simulation result](validation.md#so-131-omnidirectional-page-coverage)
-for a 50 W uplink and two outdoor 0 dBi verticals. A vertical can have
+**SO-131 with vertical antennas.** An earlier
+[phase-preserving simulation](validation.md#so-131-omnidirectional-page-coverage)
+suggested keeping both ends of a 50-bit page above roughly **20°**,
+preferably around **30°–50°** on a clear pass. It used a 50 W uplink
+and two outdoor 0 dBi verticals. A vertical can have
 a deep null directly overhead. A clear horizon, access and adequate
 time on the relay all matter. Indoor loss, slower rotation or another
 user occupying the channel can defeat a good-looking pass. There is
@@ -132,10 +136,9 @@ no universal elevation cutoff or measured SO-131 EIRP in Data Pump.
 
 Choose **Variable** or **Stressed** to see modeled transmitter power,
 peak EIRP, rotation and lost relay time. **Reference** keeps the flat
-comparison. In every case direct USB-D assumes the active repeater
-preserves FSK phase. In a test with an AC-coupled voice path the same
-pages failed even at 40°. Verify compatibility independently. The
-live planner retains its existing reserve, visibility and access checks.
+antenna comparison. In an earlier test with an AC-coupled voice path
+the original pages failed even at 40°. The live planner retains its
+reserve, visibility and access checks.
 
 In the [28 December SO-131 field recordings](../_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/SO-131-chirps.md),
 some received frequencies swept across several tone positions within
@@ -143,6 +146,32 @@ one interval. Offline analysis matched the jumps between tones to the
 sent word on one attempt. The standard receiver missed all three attempts.
 A fixed trim cannot correct this effect. Treat the simulated coverage
 as conditional on how the repeater handles sustained tones.
+
+**SO-131 reception.** If ordinary Matrix scoring misses, the receiver
+also compares frequency changes across successive tones against each
+candidate's keyed sequence. It reuses the native spectra, omits missing
+observations and charges the extra response hypotheses against the
+decision threshold. It never adds these scores to the ordinary score.
+A jump decision cannot train fine frequency tracking. This retry supports
+fixed coded FSK with full-resolution history, up to seven interleaved
+words, 64 positions and a 512-point projection FFT. The regular search
+remains available outside that range. In the archived Arkansas AR2
+recording this recovered a word and reached five scored quiet slots where
+ordinary processing missed it. A weaker attempt in the same interval
+illustrates why a quiet decision alone cannot prove RF silence.
+
+**SO-131 transmit compensation.** Scheduled USB-D DATA now varies the
+uplink frequency within a tone to counter the modeled return toward
+the relay center. The model assumes a gain of 1.38 and a 0.51 s time
+constant. The recording gave a jump slope near 1.30 after part of the
+transition had already passed. Neither value is a calibrated relay gain.
+The transmitter computes the correction from the local keyed waveform,
+limits the drive to the original tone range and applies ground Doppler
+separately. No feedback or added signal is required. A long hold can run
+out of room at a band edge, and an incorrect model can leave substantial
+distortion. The scheduled simulation includes both the correction and
+the assumed relay response. Matching those two models cannot establish
+on-air performance.
 
 ## Work on the Satellite tab
 
@@ -625,8 +654,9 @@ that fits before filling in intermediate choices. This keeps protection
 for short pages while leaving a practical option for longer attachments.
 The counts guide the search. They impose no message format or length
 restriction.
-Auto uses a fixed 55 dB-Hz reference and 13 dB nominal reserve to select
-geometry. The sender then recomputes the physical margin with its own
+Auto selects geometry with a 13 dB nominal reserve and a fixed reference
+of 55 dB-Hz, or **42 dB-Hz for TO-108 with its recurring gaps**.
+The sender then recomputes the physical margin with its own
 two-leg link budget and enforces its selected reserve. An
 explicit Shared C/N₀ replaces the reference and also sets a hard path
 requirement. The live receiver evaluates the public profiles against
@@ -717,7 +747,7 @@ The receive decisions never trigger a reply, retry or power change.
 | --- | --- |
 | TO-108 | At least eight modeled cycles per word. Budget for one complete missed opening in addition to unfavorable timing. Check the actual service pattern. |
 | RS-44 | A single 10 s deep fade per word. Try **20 s** at both ends for longer fades if the pass has time. Fades can exceed either allowance. |
-| AO-73 | A single 1 s gap per word as a test assumption. Verify the uplink offset when cold and check that the relay is active. |
+| AO-73 | A single 1 s gap per word as a test assumption. The [thermal guard](#ao-73-acquisition-in-the-field) excludes deep eclipse and initial recovery. Check that the relay is active. |
 | JO-97 | No fixed gap. After a restart, verify the return frequency. A step beyond the receiver search needs retuning. |
 | AO-7 A/B and FO-29 | No fixed gap. Check illumination, mode and actual service. A power trip or mode change can end a contact. Follow FO-29's published SSB/CW guidance. |
 
@@ -740,6 +770,25 @@ costs airtime. A short or obstructed pass may now fit fewer words.
 The receiver still scores actual quiet slots. The
 [earlier replay measurements](../_ref/satellite/Astra-6.3/relay-interruptions.md)
 use the earlier wire order and shorter interruption allowance.
+
+For TO-108 the short Auto calendar now fits 55 copies at 31.25 Bd
+into 56.32 s per ten-bit word. Five interleaved words take 281.6 s.
+The previous 57.344 s calendar used fewer, longer tones. In the
+[fixed-orbit test](../tests/test_satellite_interruptions.cpp), the new
+calendar admits a one-word page during a high common pass from Cedar Park
+to Fort Worth with 0 dBi antennas, a 35 W ceiling and 13 dB reserve.
+The 4 W control still fails the link budget. Both ends need matching
+calendars.
+
+A separate five-word replay used 1.6 s on every 7.2 s, lost the first
+11 s, imposed a 14 s fade of 22 dB and lost another 5 s. With an initial
+−187.5 Hz offset and 0.1 Hz/s drift, the native decoder recovered all
+five words at 38 dB-Hz and missed them at 34 dB-Hz. These individual
+synthetic trials do not establish a threshold. The
+[27 December](../_ref/satellite/Astra-6.3/measurements/to108-matrix-20261227/README.md)
+and [28 December](../_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/README.md)
+tests did not confirm a relayed word. The planning improvement assumes
+an active relay and gives no guarantee of coverage.
 
 ### AO-7 mode diversity
 
@@ -1090,9 +1139,13 @@ link settings. **Run simulation** never arms the live transmitter.
    mode and split yourself if the warning appears. A timeout, an uncertain
    write or an unresolved keying state cannot authorize that recovery.
    Reconnection never starts a transmission.
-3. Direct tuning sets and checks **USB-D** with FIL1, at least 3 kHz
-   receive width, demodulated AF and open USB audio. LEO **Track Matrix**
-   and the linear relay FT survey request and check 3.6 kHz. A wider
+3. During **Track Matrix**, the IC-7100 normally supplies
+   [12 kHz USB IF](#automatic-matrix-reception) in receive-only mode.
+   For preflight the radio restores AF and verifies both VFOs, split,
+   USB drive and RF power before playback. IF readback alone cannot
+   confirm a PEP measurement or enable PTT. The ordinary linear split
+   and FT survey use **USB-D** FIL1, demodulated AF and open USB audio.
+   The LEO linear split and linear relay FT survey request 3.6 kHz. A wider
    receive filter can preserve outer tones but cannot recover signals
    outside the hardware passband. For manual dials use the displayed RX
    and TX frequencies. The ordinary Matrix audio center is 1650 Hz for a VHF
@@ -1909,8 +1962,8 @@ Live tracking holds the accepted waveform during reception as slant range
 changes. Its margin can change without restarting acquisition. A new relay
 or explicit change of budget can trigger a new plan. If a declaration is
 rejected, check the warning and verify the radio before use. Direct IC-7100 control uses LSB-D transmit
-and USB-D receive on inverting relays to preserve tone order. Noninverting
-plans use USB-D for both.
+on inverting relays and USB-D transmit on noninverting linear relays.
+The receiver preserves the upper sideband tone order on both AF and IF.
 
 ### Satellite tuning bar
 
@@ -1973,7 +2026,8 @@ after sweeping. Matrix **Listen only** can survey other windows until
 you pin a channel.
 
 **Green** shows Matrix's search. The brighter inner band is the carrier
-search for one tuning step. The outer band spans the possible DATA tone
+search across the IF acquisition interval or one narrow AF step.
+The outer band spans the possible DATA tone
 centers across that search. Hover over the band for the carrier radius
 and, on a wide plot, the outer downlink frequencies. These bounds exclude
 emission skirts. The dimmer **forecast** uses the fitted link estimate.
@@ -2076,16 +2130,126 @@ onsets, clock trials, cutoffs and the CPU/GPU assignment mechanism.
 A power rise by itself cannot admit a word. See the
 [recording checks](#rs-44-acquisition-replay).
 
-One SSB filter cannot capture every possible frequency at once. With
-automatic live LEO reception the receiver starts on the preferred center.
-If needed it visits alternate windows and returns to the preferred one.
-It allows for the word duration and holds on received DATA. RS-44 includes
-the earlier displaced and nominal frequencies. AO-73 includes higher
-possible returns from a fixed uplink within the cold passband. Other
-relays get additional windows when the modeled site and orbit uncertainty
-materially exceed the existing allowance. A window can miss a brief
-message elsewhere. A long word can occupy most of a pass. Good station
-coordinates, a small realistic site radius and recent elements still help.
+**Wide acquisition.** A controlled IC-7100 listening for Matrix DATA
+uses FM FIL1 with USB set to pre-demodulator IF. The signal at the
+radio dial appears at 12 kHz in 48 ksample/s real audio. High RF maps to
+high IF. The [Cedar Park measurements](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/README.md)
+showed useful response from about 3.5 to 20.5 kHz (±8.5 kHz). The
+upper shoulder attenuates signals sooner. In the [5 MHz carrier sweep](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/analysis/if-sweep.tsv)
+the five on-dial readings had a median of −28.1 dBFS. Interpolating
+the first crossings of −31.1 dBFS gives offsets of −8.71 and +6.84 kHz,
+about **15.6 kHz at −3 dB**. The wider **17 kHz** estimate includes
+attenuated signal. The sequential readings include propagation and
+source variations. They do not establish a calibrated filter response,
+an equal loss of signal-to-noise ratio, or VHF/UHF performance.
+
+The receiver examines ±7.5 kHz around its digital search center. It
+reserves 500 Hz beyond the DATA grid for tracking. If the upper edge
+including that reserve exceeds +6.8 kHz, the IC-7100 dial moves up by
+the excess. A full ±6 kHz search with a ±1 kHz grid uses a +700 Hz
+dial offset, placing the guarded interval at −8.2 to +6.8 kHz relative
+to 12 kHz. With a ±500 Hz grid the maximum offset is +200 Hz.
+The first mixer accounts for the actual acknowledged dial, including
+rounding and Doppler steps. The nominal channel, search limits, uplink
+and number of decoder trials stay the same. The host capture must
+still pass 19.5 kHz.
+
+These are initial engineering ranges **after** the normal RX trim and
+Doppler correction. The prediction allowance expands the search up to
+±6 kHz about the digital search center. Unknown LEO uncertainty uses the
+full interval. A numeric RX trim or an accepted local correction centers
+the interval on that correction. Neither sets the transmitter.
+
+| Relay | Initial center search, Hz | Starting estimate, Hz |
+|---|---:|---:|
+| RS-44 | −3000 to +3000 | 0 after the existing −2600 Hz RX trim |
+| JO-97 | −3500 to +3500 | −1700 |
+| AO-73 | −500 to +11100 | 0 warm, +1000 during cooling |
+| AO-7 A / B | ±2500 / ±3600 | 0 |
+| TO-108 | ±2500 | 0, includes the tentative +800 Hz correction |
+| QO-100 | ±1500 | 0 after converter adjustments |
+| ISS / SO-50 | ±2500 / −10000 to +2000 | 0 / −4000 |
+| SO-131 | ±3000 | −500 |
+| FO-29 | −2000 to +6000 | 0, SSB/CW restrictions still apply |
+
+LASARsat has no Matrix channel. Beacon and FT surveys keep their own
+receive profiles. The programmed VFO can differ from the nominal
+downlink shown by the tuning needle. For instance, AO-73's initial
+search center is +5300 Hz. With no extra prediction allowance the dial
+is another 500 Hz higher. One window covers the warm return and most
+of the thermally shifted returns still reachable by the agreed uplink. The
++1000 Hz cooling estimate biases only the initial digital mixer. It
+does not exclude zero or move the uplink into other traffic.
+
+At each capture timestamp, the receiver removes the predicted motion
+relative to the acknowledged physical dial. A 1024-point FFT examines
+the whole interval at once. A second, 2048-point view can find weaker
+tones when the shorter view is inconclusive. The receiver never adds
+the two scores from the same samples. Local noise estimates, clipped peak
+votes and a requirement for changing frequencies on both sides reject
+isolated strong lines. The compact FM grids use the upper sideband,
+with a residual carrier and mirror as optional supporting evidence.
+The receiver buffers 2.048 s of real input so the first estimate can
+correct the beginning. It rechecks every 85 ms. Long held tones can
+outlast this buffer. For these, the receiver keeps one bit per frequency
+cell per 171 ms and examines 4.096, 8.192 and 16.384 s of peak history.
+An 8192-point view can also reveal weak, long tones. A peak from this
+view must recur in consecutive blocks. On a continuous 2 kHz grid,
+the receiver can refine the center using up to 65.536 s of history
+when one grid accounts for at least 90% of the peak votes. This can
+acquire partway into a word. Only the last 2.048 s of raw input can
+be recentered retrospectively. The receiver reserves 1200 KiB for
+the acquisition stage, independent of word length.
+
+Repeated displaced estimates can move the mixer when there is no quiet
+gap between overlapping signals. When the tones disappear, the mixer
+keeps its last frequency while the receiver waits for a new lock.
+TO-108 holds for 8.192 s without a clear estimate to bridge its
+approximately 5 s off interval. Reacquiring from scratch on each opening
+lost an otherwise recoverable page in a gated injection test.
+The Legacy observer hears virtual USB audio without that buffering delay.
+
+Only one candidate band feeds the normal fine receiver and its full set
+of calendars. A weak signal lacking identifiable peaks can stay on the
+prior. Simultaneous moving interferers can win the coarse search. These
+ranges describe **capture**, not uniform sensitivity at every offset.
+No beacon, remote command or response is required. The coarse estimate
+cannot change TX timing, power, frequency, payload or the stored orbit.
+An unconfirmed calibrated PEP setting keeps the verified AF split active
+for measurement. That path can still visit successive SSB windows and
+hold a window for DATA. Manual tuning remains USB audio.
+
+#### Checking the wide receiver
+
+Run the native synthetic checks and the optional recorded-signal checks
+from the repository root with the development build configured.
+
+```sh
+cmake --build build/dev --target test_matrix_audio test_matrix_so131 test_matrix_satellite_recordings
+build/dev/test_matrix_audio --satellite-if
+build/dev/test_matrix_audio --satellite-if-contrast
+build/dev/test_matrix_audio --satellite-if-ao7a
+build/dev/test_matrix_so131
+build/dev/test_matrix_satellite_recordings --all
+```
+
+The [recorded-signal check](../tests/test_matrix_satellite_recordings.cpp)
+puts the surviving USB sideband into its original RF position relative
+to the simulated 12 kHz IF. It has no samples from outside the SDR's
+filter. It checks the expected word and UTC address independently of
+the search. AO-73 in New York, JO-97 in New Mexico and SO-131 in
+Arkansas each yielded one correct word followed by five scored quiet
+slots. The SO-131 control without jump recovery yielded no word.
+These are software replays and cannot measure the IC-7100's RF bandwidth.
+
+Neither 75 s TO-108 clip from West Virginia yielded a word. As a
+positive control, two different synthetic words were mixed separately
+into the first recording before acquisition. Both used a 96 ms delay
+and two seconds of signal in every seven. The receiver recovered the
+correct DATA at +281.25 Hz and 25 dB-Hz and at +800 Hz and 35 dB-Hz.
+These nominal on-state values use the recorded background including
+interference. The clips are too short to check five quiet slots. See
+[acquisition limits and controls](validation.md#matrix-satellite-wide-acquisition).
 
 ### Optional frequency calibration
 
@@ -2129,8 +2293,8 @@ controls in **Pass and radio**.
   dials have no paired CI-V history. These adjustments leave uplink,
   agreed waveform, shared orbit and transmit schedule alone.
 
-  An explicit trim disables the
-  automatic Matrix window sweep and takes priority over a learned bias.
+  An explicit trim disables serial AF window stepping and takes priority
+  over a learned bias. IF acquisition still covers neighboring frequencies.
   Time-dependent Doppler correction remains active.
   Enter **0** for nominal Matrix tuning. Listen only shifts its measured
   relay window by the change from the starting estimate. Direct CW searches
@@ -2230,6 +2394,18 @@ station. A power rise can be interference or a receiver artifact. Neither
 establishes a unique spacecraft identity or permission to transmit.
 
 ### AO-73 acquisition in the field
+
+The [FUNcube team](https://funcube.org.uk/overview/) reports that the
+cold uplink passband can move up to 15 kHz higher. That can put the
+435.142 MHz Matrix signal outside the satellite receiver entirely.
+Live and simulated Matrix scheduling use the orbit and UTC to exclude
+transmission after **15 minutes in shadow** and for **five minutes
+after leaving a deep eclipse**. Shadow here means less than half the
+Sun is visible at the spacecraft. Short eclipses do not trigger the
+recovery delay. The planner tries the usable portion of a mixed pass
+and checks the entire train including launch slack. Changing TX trim
+does not bypass this check. These times are engineering assumptions.
+No beacon, temperature report or measured return is needed to decide.
 
 In the [AO-73 field test and replay](../_ref/satellite/Astra-6.3/measurements/ao73-matrix-20261228/README.md),
 the New York receiver saw the return move about 516 Hz in under two minutes

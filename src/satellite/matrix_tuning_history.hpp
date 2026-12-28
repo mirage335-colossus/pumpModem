@@ -11,7 +11,9 @@ namespace datapump::satellite::detail {
 // All access is under the monitor lock. Model epochs and physical CI-V
 // acknowledgements are separate clocks. A radio step is never interpolated.
 class MatrixTuningHistory {
-    struct Model { double utc, hz, rate; };
+    // The zoom and prior belong to a capture epoch. Either may change
+    // without a new CI-V write, even while older PCM is still queued.
+    struct Model { double utc, hz, rate; audio::IfBand band; };
     struct Dial { double utc; std::optional<double> hz; };
     std::deque<Model> models_;
     std::deque<Dial> dials_;
@@ -43,7 +45,7 @@ public:
         clock_=now;
         return ok;
     }
-    void model(double utc,double hz,double rate,double now) {
+    void model(double utc,double hz,double rate,double now,audio::IfBand band={}) {
         if(!clock(now)||!std::isfinite(utc)||!std::isfinite(hz)||!std::isfinite(rate)||
            hz<=0||hz>1e11||std::abs(rate)>2000||utc<=0||utc>now+.25||utc<now-freshness) {
             reset();return;
@@ -57,10 +59,10 @@ public:
                 models_.clear();dials_.clear();last_ack_model_.reset();last_ack_hz_.reset();
                 since_=utc;++generation_;
             } else if(utc==old.utc) {
-                models_.back()={utc,hz,rate};return;
+                models_.back()={utc,hz,rate,band};return;
             }
         }
-        models_.push_back({utc,hz,rate});trim(models_,now);
+        models_.push_back({utc,hz,rate,band});trim(models_,now);
     }
     // Small Doppler writes retain the last acknowledged dial until the
     // next ACK. CI-V cannot timestamp the physical step more precisely.
@@ -96,7 +98,7 @@ public:
         else if(dials_.empty()||!dials_.back().hz||*dials_.back().hz!=hz)
             dials_.push_back({utc,hz});
         last_ack_hz_=hz;
-        last_ack_model_=m?std::optional<Model>{{utc,predict(*m,utc),m->rate}}:std::nullopt;
+        last_ack_model_=m?std::optional<Model>{{utc,predict(*m,utc),m->rate,m->band}}:std::nullopt;
         trim(dials_,utc);
     }
     bool has_dial() const {return !dials_.empty()&&dials_.back().hz.has_value();}
@@ -115,7 +117,7 @@ public:
         if(!dial.hz||utc>=until)return {};
         const double offset=predict(model,utc)-*dial.hz;
         if(!std::isfinite(offset))return {};
-        return audio::TuningSegment{offset,model.rate,until,generation_};
+        return audio::TuningSegment{offset,model.rate,until,generation_,0,false,model.band};
     }
 };
 }

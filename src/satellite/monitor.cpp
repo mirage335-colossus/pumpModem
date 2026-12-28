@@ -39,12 +39,22 @@ bool valid_matrix_fm_data(const RigPlan& p) {
         p.wide_rx&&p.tone_tenths_hz==670&&p.tx_power_watts&&
         std::isfinite(*p.tx_power_watts)&&*p.tx_power_watts>0;
 }
+// The pre-demodulator IF is a separate receive path. It must never be
+// included in fsk_data_profile(), which also controls TX authorization.
+bool valid_matrix_if(const RigPlan& p) {
+    return p.profile==RigProfile::tunnel_if&&p.receive_only&&!p.operator_ptt&&
+        !p.wide_rx&&!p.tx_power_watts&&p.tx_dial_hz==0&&!p.tone_tenths_hz;
+}
+bool matrix_receive_profile(const RigPlan& p) {
+    return p.profile==RigProfile::data||valid_matrix_fm_data(p)||valid_matrix_if(p);
+}
 bool valid(RigPlan p,bool automatic) {
     // A manually tuned station may monitor the actual 10 GHz downlink.
     const auto dial=[automatic](double hz) {
         return automatic?civ_dial_hz(hz):std::isfinite(hz)&&hz>0&&hz<=1e11;
     };
     if(p.profile==RigProfile::matrix_fm_data&&!valid_matrix_fm_data(p))return false;
+    if(p.profile==RigProfile::tunnel_if&&!valid_matrix_if(p))return false;
     return dial(p.rx_dial_hz)&&(p.receive_only||(p.profile!=RigProfile::quiet&&dial(p.tx_dial_hz)));
 }
 bool same(RigPlan a,RigPlan b) {
@@ -709,7 +719,8 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
         s.tx_error="Playback stopped for a radio profile or dial change";
     }
     if(new_window&&!s.requested&&!s.key_actions)s.tx_fault=false;
-    if(new_window)s.boundary(s.requested&&device==s.device&&automatic==s.automatic);
+    if(new_window)s.boundary(s.requested&&device==s.device&&automatic==s.automatic&&
+        p.profile!=RigProfile::tunnel_if&&s.desired.profile!=RigProfile::tunnel_if);
     const bool changed=new_window||!same(p,s.desired);
     s.restore_on_stop=true;
     s.device=device;s.requested=true;s.mode=mode;s.automatic=automatic;s.desired=p;s.slope=slope;s.dial_slope=dial_slope;
@@ -717,10 +728,9 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     // A Matrix model is supplied only by the current controlled tracking
     // owner. Keep its own timestamp even when the rounded CI-V dial is unchanged.
     const double now=utc_now();
-    if(matrix_dial_hz&&automatic&&fsk_data_profile(p.profile)&&
-       (p.profile!=RigProfile::matrix_fm_data||valid_matrix_fm_data(p))&&!s.transmitting&&
+    if(matrix_dial_hz&&automatic&&matrix_receive_profile(p)&&!s.transmitting&&
        !s.external_ptt&&!s.key_actions&&!s.tx_fault&&!s.detector_failed&&!s.radio_failed) {
-        s.matrix.model(beacon_utc,*matrix_dial_hz,dial_slope,now);
+        s.matrix.model(beacon_utc,*matrix_dial_hz,dial_slope,now,p.if_band);
         if(s.ready&&s.radio_owned&&!s.radio_busy&&!s.matrix.has_dial()&&
            s.physical_ack_utc>0&&std::round(p.rx_dial_hz)==std::round(s.applied.rx_dial_hz))
             s.matrix.acknowledged(s.physical_ack_utc,std::round(s.applied.rx_dial_hz));
@@ -755,10 +765,11 @@ audio::ReceiveTuning Monitor::matrix_tuning(std::weak_ptr<Monitor> radio) {
            !s.requested||!s.automatic||!s.ready||!s.radio_owned||s.closing||
            s.tx_fault||s.radio_failed||s.detector_failed||s.transmitting||
            s.external_ptt||s.key_actions||s.verify_request!=s.verify_done||
-           !fsk_data_profile(s.applied.profile)||
-           (s.applied.profile==RigProfile::matrix_fm_data&&!valid_matrix_fm_data(s.applied))||
+           !matrix_receive_profile(s.applied)||
            utc<std::max(s.listen_after,s.ft_after))return {};
-        return s.matrix.segment(utc);
+        auto segment=s.matrix.segment(utc);
+        if(segment)segment->satellite_if=s.applied.profile==RigProfile::tunnel_if;
+        return segment;
     };
 }
 Monitor::FtCorrector Monitor::ft_corrector(std::weak_ptr<Monitor> radio,std::size_t mode) {
@@ -1022,7 +1033,10 @@ void Monitor::audio(std::span<const float> samples,std::uint32_t rate) noexcept 
     if(samples.empty()||rate<8000||rate>192000) {
         s.clear_audio();s.dropped.store(false,std::memory_order_release);return;
     }
-    if(!s.requested||!s.ready||s.closing||s.external_ptt||s.applied.profile==RigProfile::quiet)return;
+    // The FT/beacon detector consumes demodulated audio only. Matrix
+    // converts IF separately, using the timestamped tuning callback.
+    if(!s.requested||!s.ready||s.closing||s.external_ptt||s.applied.profile==RigProfile::quiet||
+       s.applied.profile==RigProfile::tunnel_if)return;
     const auto blocks=(samples.size()+block_samples-1)/block_samples;
     if(s.dropped.exchange(false,std::memory_order_acq_rel)||blocks>block_count-s.count) {
         s.clear_audio();

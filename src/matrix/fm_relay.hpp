@@ -3,6 +3,7 @@
 #include "datapump/matrix/fm.hpp"
 #include "datapump/matrix/session.hpp"
 #include "fm_exciter.hpp"
+#include "so131_exciter.hpp"
 #include "tone_observation.hpp"
 
 #include <algorithm>
@@ -139,7 +140,7 @@ inline FmSample fm_path_at(const FmRelay& fm, bool sampled, std::size_t cursor,
 inline void validate_fm_samples(const FmRelay& fm) {
     if (!(std::isfinite(fm.discriminator_highpass_hz)&&fm.discriminator_highpass_hz>=0.&&
           fm.discriminator_highpass_hz<=500.) ||
-        (fm.discriminator_highpass_hz>0.&&fm.path!=FmPath::limiter))
+        ((fm.discriminator_highpass_hz>0.||fm.so131_compensation)&&fm.path!=FmPath::limiter))
         throw std::invalid_argument("Invalid direct-FSK discriminator high-pass model");
     if(fm.samples.empty())return;
     if((fm.path!=FmPath::audio&&fm.path!=FmPath::limiter)||fm.samples.size()>fm_sample_limit||
@@ -170,6 +171,8 @@ inline void render_fm_relay(std::span<Sample> samples, const Profile& p, const C
         const bool ac_coupled=fm.discriminator_highpass_hz>0.;
         const double highpass_alpha=ac_coupled?
             std::exp(-2.*std::numbers::pi*fm.discriminator_highpass_hz/p.iq_rate_hz()):0.;
+        std::optional<satellite::So131Precompensation> inverse;
+        if (fm.so131_compensation) inverse.emplace(so131_precompensation(p,false));
         Sample previous{};
         bool have_previous=false;
         double previous_step=0.,filtered_step=0.,remodulated_phase=0.;
@@ -177,6 +180,9 @@ inline void render_fm_relay(std::span<Sample> samples, const Profile& p, const C
         for (auto& z:samples) {
             if (!(n++%4096) && stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
             const auto path=fm_path_at(fm,sampled,n-1,p.iq_rate_hz());
+            // The transmitter never knows whether the satellite captured
+            // this sample. Advance its local estimate even during fades.
+            if (inverse) z*=Sample(std::polar(1.,inverse->correction(z)));
             if (sampled) {
                 // Capture gates the uplink before limiting. Downlink fades
                 // are applied after the limiter, preserving signed field
@@ -216,7 +222,7 @@ inline void render_fm_relay(std::span<Sample> samples, const Profile& p, const C
                 } else {
                     const double step=std::arg(z*std::conj(previous));
                     filtered_step=highpass_alpha*(filtered_step+step-previous_step);
-                    remodulated_phase+=filtered_step;
+                    remodulated_phase+=fm.deviation_scale*filtered_step;
                     previous_step=step;
                     previous=z;
                 }

@@ -938,17 +938,18 @@ struct Controller::Impl {
     bool managing_predictions=false;
     std::uint64_t satellite_open_id=0;
     std::atomic<std::uint64_t> audio_generation=0;
-    audio::CaptureMonitor capture_stream() {
-        return [this,generation=audio_generation.load(),shared=capture_observer.stream(),passive=satellites.stream()]
+    audio::CaptureMonitor capture_stream(bool share=true,bool survey=true) {
+        return [this,generation=audio_generation.load(),shared=share?capture_observer.stream():audio::CaptureMonitor{},
+                passive=survey?satellites.stream():audio::CaptureMonitor{}]
             (std::span<const float> samples,std::uint32_t rate) mutable {
                 // End the old observer segment even if its capture is still
                 // draining when a different physical input takes ownership.
                 if(generation!=audio_generation.load()) {
-                    shared({},0);
+                    if(shared)shared({},0);
                     return;
                 }
-                shared(samples,rate);
-                passive(samples,rate);
+                if(shared)shared(samples,rate);
+                if(passive)passive(samples,rate);
             };
     }
     ActivityWindow assignment_activity, suite_assignment_activity;
@@ -4637,6 +4638,7 @@ void Controller::update_satellite(bool visible) {
             closing_profile->max_word_samples()/closing_profile->iq_rate_hz()*
             closing_profile->receive_quiet_span(datapump::matrix::satellite_quiet_slots)+3.);
     const bool was_maintaining=p.satellites.maintaining();
+    p.satellites.retain_if_pep(p.automatic_satellite_calibration()&&p.satellite_calibration_current());
     if(p.satellites.poll(p.satellite_clock(),visible,p.live_selected()&&!p.suite_active(),transmitting(),
                          radius,word_seconds,radius?&p.applied_link->profile:nullptr,completing)) {
         ++p.revision;
@@ -6270,10 +6272,12 @@ void Controller::activate_impl(Command command,bool scheduled) {
     const auto source=impl_->duplex_selected()?std::string("live"):impl_->fields[index(Field::matrix_source)].selected;
     const bool long_tone=profile.long_tone_energy();
     search.satellite_carrier_tracking=impl_->on_satellite&&!profile.fhss.enabled();
+    search.so131_jump_recovery=impl_->on_satellite&&impl_->satellites.tracking_so131();
     search.compute=impl_->configured_compute();
     search.quiet_slots=pass?pass->quiet:impl_->quiet_slots();
     for(auto& alternative:alternatives) {
         alternative.search.satellite_carrier_tracking=search.satellite_carrier_tracking;
+        alternative.search.so131_jump_recovery=search.so131_jump_recovery;
         alternative.search.compute=search.compute;
         alternative.search.workers=search.workers;
         alternative.search.quiet_slots=search.quiet_slots;
@@ -6660,6 +6664,14 @@ void Controller::activate_impl(Command command,bool scheduled) {
         impl_->satellites.error(message);report_error(message);
         return;
     }
+    // A retained PEP reference can get us as far as restoring AF from USB IF.
+    // Before creating a playback worker, compare the new hardware readback.
+    if(transmit&&impl_->automatic_satellite_calibration()&&!impl_->satellite_calibration_current()) {
+        impl_->satellites.end_transmit();
+        const std::string message="Radio PEP setting changed at preflight. Verify the reference and choose Apply + PEP.";
+        impl_->satellites.error(message);report_error(message);
+        return;
+    }
     impl_->error.clear();
     if(transmit) {
         impl_->transmit_console_link=impl_->console_link(profile);
@@ -6792,10 +6804,13 @@ void Controller::activate_impl(Command command,bool scheduled) {
         else if(!exclusive_audio&&!impl_->on_satellite&&!impl_->external_satellite)
             calibration=impl_->manual_calibration;
     }
+    auto receive_tuning=impl_->on_satellite&&source=="live"&&!transmit?
+        impl_->satellites.matrix_tuning():audio::ReceiveTuning{};
     auto operation=[state=impl_.get(),profile,search,alternatives=std::move(alternatives),
         source,simulation,words=std::move(words),device,command,calibration,
-        exclusive_audio,channels,stream=impl_->capture_stream(),
-        tuning=impl_->on_satellite&&source=="live"&&!transmit?impl_->satellites.matrix_tuning():audio::ReceiveTuning{},
+        exclusive_audio,channels,stream=impl_->capture_stream(!receive_tuning),
+        sideband=receive_tuning?impl_->capture_stream(true,false):audio::CaptureMonitor{},
+        tuning=std::move(receive_tuning),
         courtesy=std::move(courtesy),
         workspace_percent=selected_workspace_percent,
         radio_power,playback_gain,inter_message_quiet_slots,scheduled_address,noise,transmit,key=std::move(key)](std::stop_token stop) mutable {
@@ -6893,7 +6908,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
                         state->pending_capture.front().gap_before=true;
                     }
                     state->pending_capture.push_back(std::move(row));
-                },stream,exclusive_audio,tuning,channels,calibration,alternatives);
+                },stream,exclusive_audio,tuning,channels,calibration,alternatives,sideband);
             }
             std::lock_guard lock(state->mutex);
             if(transmit)state->pending_playback=Impl::PlaybackResult{stop.stop_requested(),{}};

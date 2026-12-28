@@ -1957,6 +1957,115 @@ interruption and Matrix GUI reruns also passed. All 61 cases passed
 across these runs. These are development checks, without on-air testing
 or release qualification.
 
+## Matrix satellite wide acquisition
+
+The [replay procedure](matrix-satellite.md#checking-the-wide-receiver)
+uses the production receiver. The archive controls use the public
+profiles at the time of the recordings, including the older 57.344 s
+TO-108 calendar. Narrow SDR recordings can verify address, word and
+closure where enough samples survive. They cannot supply lost outer
+sidebands or an independent measurement of the IC-7100 IF passband.
+
+The [asymmetric IF placement](matrix-satellite.md#automatic-matrix-reception)
+uses the earlier 5 MHz sweep. In `matrix_satellite_if` both −6000 and
++6000 Hz center offsets decoded the expected ten bits exactly once
+and closed once. These synthetic 48 ksample/s real captures used a
++700 Hz dial displacement, −4 Hz/s motion, a fixed 13,233 Hz interferer
+and 3 dB additional attenuation on every DATA tone (35 to 32 dB-Hz).
+Noise and the interferer were left unchanged. This stress check tests
+the two endpoints, without assuming the HF sweep predicts the actual
+noise or transfer function at satellite frequencies. The all-relay
+geometry check includes manual centering, fractional tuning and local
+oscillator correction. `satellite_monitor` checks timestamped IF priors
+on a single acknowledged dial. The AO-73 New York replay through
+`--ao73-if` yielded one word and five quiet slots with score 11.1748
+against a 9.10737 cutoff. That replay starts after IF placement.
+
+The original 2.048 s search missed strong 640, 1280 and 2560 ms
+positions as persistent tones. It also held the old center after a
+516 Hz shift with no interruption. With sparse history and repeated
+proposals, the synthetic 32-position sweep tracked both −2120 and
+−1604 Hz within the ±290 Hz fine search for all six dwell times
+from 42.7 ms through 2.56 s. A moving partial set of tones could also
+pull a correctly centered receiver out of range. The long-window
+tracker now checks for peaks outside the incumbent grid before acting
+on a marginal improvement. The held-tone test includes a centered page
+and a displaced page with a step between interleaved blocks.
+
+A separate coarse-only check used 12 seeds (5600–5611), independent
+64 ms positions on a 32-tone 62.5 Hz grid, alternating signs of
+1950 + 307 × seed index Hz displacement, complex white Gaussian noise
+with unit deviation per component and a 1127 Hz line of amplitude 4.
+With power set to twice the linear C/N₀ divided by 48000, a 1024-point
+look alone found 0/12 centers within 291 Hz after 4.096 s at 26 dB-Hz.
+Adding the 2048-point fallback found 2/12 after 2.048 s and 8/12 after
+4.096 s. At 20 and 23 dB-Hz it still found 0/12. At 29, 32, 35 and
+38 dB-Hz it found 12/12 at both times. No mixer change occurred on
+the 12 noise-plus-line controls. These small synthetic counts measure
+center location only. Very weak signals displaced beyond the fine
+search remain a limitation.
+
+The short-tone sweep cannot predict performance on long words. For
+the public pass calendars, subtract the reference margin from the
+reference C/N₀ and add the default 13 dB reserve. This gives the nominal
+admission level before whole-dB loss rounding and any other link charges.
+The 573.44 s AO-7 A calendar reaches 23.106 dB-Hz with 2.56 s positions.
+Another AO-7 A calendar uses 1.28 s positions, 64 tones and 24.505 dB-Hz.
+The RS-44 491.52 s calendar reaches 26.651 dB-Hz with 2.56 s positions.
+Lower user-selected reserves can admit weaker signals.
+
+Without the 8192-point view, only 5/12 estimates for the 23.106 dB-Hz
+fixture were even within 291 Hz after 49.152 s. The actual AO-7 A fine
+radius is only 146.14 Hz. The longer view and history refinement are
+checked at that radius in `test_matrix_audio --satellite-if-contrast`.
+This changes the dwell and offset in the earlier experiment to the
+calendar dwell and alternating signs of 620 + 160 × seed index Hz.
+Use `test_satellite_interruptions --calendars` to check the calendar
+assumptions. Each cell below counts how many receivers were within
+the stated radius when sampled at that time.
+
+| Synthetic signal | Fine radius | At 49.152 s | At 65.536 s |
+|---|---:|---:|---:|
+| AO-7 A, 32 positions, 23.106 dB-Hz | 146.14 Hz | 12/12 | 12/12 |
+| AO-7 A, 64 positions, 24.505 dB-Hz | 146.14 Hz | 11/12 | 12/12 |
+| RS-44, 32 positions, 26.651 dB-Hz | 291.15 Hz | 12/12 | 12/12 |
+| Noise and line only, mixer unchanged | 0 Hz | 12/12 | 12/12 |
+
+The cases use undistorted held tones in white noise with a strong
+fixed interferer. Center acquisition alone does not demonstrate DATA
+recovery under fading, channel distortion or an arbitrary relay offset.
+
+For a separate end-to-end check, `test_matrix_audio --satellite-if-ao7a`
+streams 3448.89 s of synthetic 48 kHz real input. In a native fixture
+driver linked to the same receiver, the 573.44 s AO-7 A word at
+23.106 dB-Hz and −1260 Hz displacement produced the expected ten bits
+at the correct UTC address. The score was 21.16 against an 8.73 cutoff.
+Five physical noise-only slots followed, with one completion and no
+input gaps. The receiver got a ±2500 Hz interval and a zero prior.
+The run took 162 s on the CPU below with two receiver workers. This
+single-calendar check used additive Gaussian noise without the extra
+line or modeled fading. It does not measure throughput of the complete
+simultaneous calendar bank.
+
+On the Ryzen 5 PRO 5650U (16 GB, native C++ GCC 14, FP32 FFT), the
+coarse stage alone took approximately 6–8 ms of CPU time per second
+of complex input in 65.536 s runs with a single line and with 64,
+640 or 2560 ms tones. Input generation and the downstream decoder
+were excluded. The 1,088,216-byte acquisition object includes the
+2.048 s FIFO and sparse history. The allocation budget of 1200 KiB
+also allows for FFT twiddles and scratch. This measures neither GPU
+throughput nor complete receiver capacity.
+
+For SO-131 the native relay test compares 128 positions of 160 ms
+each. With modeled gain 1.38 and time constant 0.51 s the number of
+midpoints within half a tone spacing rose from 9 to 115. Mean absolute
+frequency change between 32 ms and 128 ms fell from 132 to 15 Hz.
+With gain and time constant changed together to (1.30, 0.45 s) or
+(1.46, 0.59 s), only 45 midpoints were in range after compensation
+versus 11 before it. This is evidence of partial correction under
+model error. There has been no over-the-air qualification of the
+compensated uplink.
+
 ## Matrix satellite FM replays
 
 On 27 December 2026 the native development build on a Ryzen 5 PRO 5650U

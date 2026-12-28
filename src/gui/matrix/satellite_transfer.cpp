@@ -3,6 +3,7 @@
 #include "datapump/matrix/fm.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/health.hpp"
+#include "datapump/satellite/ao73.hpp"
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/region.hpp"
@@ -105,15 +106,17 @@ matrix::UtcTime opening(double t,const matrix::Profile& profile) {
 struct Legs {Position up,down;};
 // AO-7 has no working battery. Its selected transponder may operate in
 // sunlight, including the penumbra. Its timer phase is unknown to the
-// live planner. Other spacecraft may operate in eclipse.
+// live planner. AO-73 can still operate early in eclipse, but a deep
+// eclipse can move its input filter off the fixed Matrix channel.
 bool live_illumination(const Orbit& orbit,const Mode& mode,double t,Adjustment adjustment) {
+    if(mode.norad==39444)return ao73_thermal_eligible(orbit,t,adjustment);
     if(mode.norad!=7530)return true;
     const auto p=adjusted_position(orbit,t,{},adjustment);
     return p&&sunlight_fraction(*p,t)>0.;
 }
 bool live_illumination_covers(const Orbit& orbit,const Mode& mode,double first,double last,
                               Adjustment adjustment) {
-    if(mode.norad!=7530)return true;
+    if(mode.norad!=7530&&mode.norad!=39444)return true;
     if(!(std::isfinite(first)&&std::isfinite(last)&&last>=first&&last-first<=7200))return false;
     // An eclipse is much longer than this grid spacing in AO-7's orbit.
     // Also check the exact endpoints, including the launch allowance.
@@ -497,7 +500,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
             !(mode.matrix_fm()?matrix_spacecraft_covers(orbit,mode,begin,duration+slack,
                     settings.scenario,RelayView::powered):
                 spacecraft_covers(orbit,mode,begin,duration,settings.scenario,RelayView::powered))))return {};
-        if(schedule==SatelliteSchedule::conditional&&
+        if((schedule==SatelliteSchedule::conditional||mode.norad==39444)&&
            !live_illumination_covers(orbit,mode,begin,begin+duration+slack,op.correction))return {};
         // Check this proposed emission interval, not a whole orbit or the
         // interval spent waiting for the pass. Replan at most once for the
@@ -718,9 +721,9 @@ std::optional<SatelliteTransfer> forecast_at_target(const Orbit& orbit,Satellite
                 result=std::move(fit);
         }
     }
-    if(!result&&schedule==SatelliteSchedule::conditional&&mode.norad==7530) {
-        // A pass may enter or leave shadow. Search the illuminated fragments
-        // so a valid train need not straddle the eclipse boundary. No
+    if(!result&&((schedule==SatelliteSchedule::conditional&&mode.norad==7530)||mode.norad==39444)) {
+        // A pass may enter or leave shadow. Search the eligible fragments
+        // so a valid train need not straddle a thermal or solar boundary. No
         // assumption is made about which AO-7 mode its timer selected.
         const double first=std::max(op.window.start_utc,utc),last=op.window.end_utc;
         if(!(std::isfinite(first)&&std::isfinite(last)&&last>first&&last-first<7200))return {};
@@ -764,7 +767,8 @@ std::optional<SatelliteTransfer> forecast_at_target(const Orbit& orbit,Satellite
     std::optional<double> start;
     constexpr auto step=satellite::spacecraft_step_seconds;
     for(double t=first;;t=std::min(last,(std::floor(t/step)+1)*step)) {
-        const bool active=t<last&&spacecraft_state(orbit,mode,t,settings.scenario,RelayView::powered).relay;
+        const bool active=t<last&&spacecraft_state(orbit,mode,t,settings.scenario,RelayView::powered).relay&&
+            (mode.norad!=39444||ao73_thermal_eligible(orbit,t,op.correction));
         if(active&&!start)start=t;
         if(!active&&start) {
             if(*start==first&&t==last)return {}; // already tried
@@ -1095,10 +1099,13 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
             .uplink_cn0_db_hz=transfer.link.relay.uplink_cn0_db_hz,
             .loss_db=transfer.link.relay.fm_loss_db,
             .uplink_error_hz=transfer.uplink_error_hz,
+            .deviation_scale=mode.norad==101101?satellite::so131_gain:1.,
             // FM-D reception must work in a 2.2 kHz SSB passband. SO-131
-            // uses the ordinary, untranslated USB-D waveform on both legs.
+            // uses direct USB-D with a bounded physical TX inverse.
             .ssb_half_width_hz=mode.matrix_fm_audio()?matrix::fm::ssb_half_width_hz:1600.,
-            .sample_seconds=transfer.fm_path.interval,.samples=transfer.fm_path.samples};
+            .sample_seconds=transfer.fm_path.interval,.samples=transfer.fm_path.samples,
+            .discriminator_highpass_hz=mode.norad==101101?satellite::so131_highpass_hz:0.,
+            .so131_compensation=mode.norad==101101};
     } else sim.fm_relay.reset();
     sim.relay_cycle.reset();
     const auto cycle=relay_cycle(mode);

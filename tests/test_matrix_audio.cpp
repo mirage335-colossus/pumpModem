@@ -10,6 +10,8 @@
 #include "../src/matrix/tone_observation.hpp"
 #include "../src/matrix/fm_exciter.hpp"
 #include "../src/search_fft.hpp"
+#include "../src/gui/matrix/satellite_if_plan.hpp"
+#include "../src/matrix/satellite_if.hpp"
 
 #include <algorithm>
 #include <ranges>
@@ -270,7 +272,9 @@ void capture(std::uint32_t logical_rate, const std::string& device,
     format.hardware_rate = device == "low-nyquist-fixture" ? 32000 :
         device == "vhf-cb-44100-fixture" ? vhf_hardware_rate : logical_rate;
     format.usable_passband_hz = capture_passband;
-    format.capture_callback_may_block = device == "sub9-buffered-fixture";
+    format.capture_callback_may_block = device == "sub9-buffered-fixture" || device == "satellite-if-fixture";
+    if (device == "satellite-if-fixture" && options.resampling_band != ResamplingBand::wide_audio)
+        throw datapump::Error("Matrix IF capture did not request the wide audio converter");
     if (device == "vhf-cb-44100-fixture" && options.resampling_band != ResamplingBand::wide_audio)
         throw datapump::Error("Matrix VHF CB capture did not request the wide audio converter");
     if (on_format) on_format(format);
@@ -2666,6 +2670,238 @@ void require_satellite_calendar_capture(bool grouped) {
     fixture_iq_rate = sample_rate;
 }
 
+#include "matrix_if_held.hpp"
+
+// Optional, bounded acquisition contrast. The narrowest public Auto
+// bank is AO-7 A. Check its actual fine radius on two different grids.
+// This counts centre estimates only, separately from DATA acceptance.
+void satellite_if_contrast() {
+    using namespace datapump;
+    const auto sweep=[](double cn0,int positions,int dwell,int blocks,double radius,int minimum) {
+        const bool slow=dwell>3072;
+        const double edge=slow?2500.:6000.;
+        const float amplitude=cn0<0?0.f:float(std::sqrt(2*std::pow(10.,.1*cn0)/rate));
+        int early=0,final=0,wrong=0;
+        for(int seed=0;seed<12;++seed) {
+            auto rx=std::make_unique<matrix::detail::SatelliteIf>();
+            std::mt19937 random(5600+seed);
+            std::normal_distribution<float> white;
+            const double off=cn0<0?0.:(seed&1?1:-1)*(slow?620+160*seed:1950+307*seed);
+            constexpr double tau=2*std::numbers::pi;
+            double phase=.2;
+            int tone=0;
+            std::array<float,1024> re,im;
+            for(int k=0;k<blocks;++k) {
+                for(int j=0;j<1024;++j) {
+                    const int n=j+1024*k;
+                    if(n%dwell==0)tone=int(random()%positions)-positions/2;
+                    phase+=tau*(off+tone*(2000./positions))/rate;
+                    const auto z=std::polar(amplitude,float(std::remainder(phase,tau)))+
+                                 std::polar(4.f,float(std::remainder(tau*1127*n/rate,tau)));
+                    re[j]=z.real()+white(random);
+                    im[j]=z.imag()+white(random);
+                }
+                rx->process(re,im,{-edge,edge,0});
+                if(k==(slow?2303:95))early+=std::abs(rx->offset_hz()-off)<=radius;
+            }
+            final+=std::abs(rx->offset_hz()-off)<=radius;
+            wrong+=rx->offset_hz()!=0&&std::abs(rx->offset_hz()-off)>radius;
+        }
+        std::cout<<positions<<" tones, "<<double(dwell)/rate<<" s, ";
+        if(cn0<0)std::cout<<"line and noise only";
+        else std::cout<<cn0<<" dB-Hz";
+        std::cout<<", early "<<early<<"/12, final "<<final<<"/12, wrong "<<wrong<<'\n';
+        if(final<minimum)throw std::runtime_error("Satellite IF centre acquisition regression");
+    };
+    for(double level:{-1.,20.,23.,26.,29.,32.,35.,38.})
+        sweep(level,32,3072,192,level<0?0:291,level<0?12:level>=29?9:0);
+    sweep(-1,64,61440,3072,0,12);
+    sweep(23.106,32,122880,3072,146.14,9);
+    sweep(24.505,64,61440,3072,146.14,9);
+    sweep(26.651,32,122880,3072,291.15,9);
+}
+
+// Coarse acquisition only. Both centres lie far from the starting
+// prior, but the displaced grids still overlap by nearly three quarters.
+void require_if_continuous_shift() {
+    using namespace datapump;
+    for(double hold:{.0426666666667,.160,.320,.640,1.280,2.560}) {
+        auto scout=std::make_unique<matrix::detail::SatelliteIf>();
+        std::array<float,1024> re,im;
+        std::mt19937 rng(1701);
+        std::uint64_t sample=0;
+        for(double target:{-2120.,-1604.}) {
+            for(int frame=0;frame<768;++frame) {
+                for(std::size_t i=0;i<re.size();++i,++sample) {
+                    const double t=double(sample)/rate;
+                    const double hz=-1000+(std::uint64_t(t/hold)*7%32)*62.5;
+                    const auto phase=2*std::numbers::pi*t;
+                    auto z=std::polar(.08,phase*(target+hz))+std::polar(.02,phase*4217)+
+                           std::polar(.0005,2*std::numbers::pi*rng()/rng.max());
+                    re[i]=z.real(); im[i]=z.imag();
+                }
+                scout->process(re,im,{-6000,6000,0});
+            }
+            if(std::abs(scout->offset_hz()-target)>290)
+                throw std::runtime_error("IF failed continuous displacement at "+std::to_string(hold)+" s");
+        }
+    }
+}
+
+void require_satellite_if() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    using gui::matrix_ui::matrix_if_plan;
+    require_if_continuous_shift();
+    require_satellite_if_held(1,{0,0});
+    require_satellite_if_held(2,{-2120,-1604});
+    for(const auto& m:satellite::catalog()) {
+        if(m.matrix_receive_only())continue;
+        for(const bool centered:{false,true})for(double uncertainty:{0.,65.,5300.,6000.}) {
+            const auto plan=matrix_if_plan(m,1000,uncertainty,centered);
+            const auto& [shift,band]=plan;
+            const double bias=plan.dial_bias_hz();
+            const double center=m.downlink_hz+shift+.375;
+            double sampled=0;
+            const auto tuned=plan.tune(m.downlink_hz+.375,{},[&](std::string_view,double hz) {
+                sampled=hz;return 54.25;
+            },{});
+            if(sampled!=center+bias||tuned.radio_hz!=std::round(center+bias-54.25)||
+               tuned.model_hz!=center-54.25)
+                throw std::runtime_error("IF dial bias leaked into the tracked RF center");
+            if(bias<0||band.high+band.half_span+500-bias>6800||
+               band.low-band.half_span-500-bias< -8500||
+               (uncertainty==6000&&bias!=(m.matrix_fm_audio()?200.:700.))||
+               (band.high+band.half_span<=6300&&bias!=0))
+                throw std::runtime_error("Matrix DATA outside the guarded IC-7100 IF response");
+            if(!(band.low<=band.prior&&band.prior<=band.high&&
+                 band.low+shift<=0&&band.high+shift>=0&&
+                 band.high+band.half_span<=7500&&band.low-band.half_span>=-7500&&
+                 band.intermittent==(m.norad==44881)&&(!centered||(!shift&&!band.prior))))
+                throw std::runtime_error("IF acquisition omitted nominal or exceeded the passband");
+            if(!centered&&m.norad==39444&&
+               (shift+band.prior!=1000||shift+band.high<10900))
+                throw std::runtime_error("Missing AO-73 warm or cooling search");
+        }
+    }
+    // Crossing a quiet interval must allow a new offset even inside
+    // the previous grid. Include the residual FM carrier and a weaker
+    // reflected sideband. A single stationary line alone cannot steer.
+    for(const auto width:{0,16,32}) {
+        auto scout=std::make_unique<matrix::detail::SatelliteIf>();
+        audio::IfBand band{-6000,6000,0,width?500.:1000.};
+        std::array<float,1024> real,imag;
+        std::mt19937 rng(1701);
+        auto run=[&](double target,bool present) {
+            for(int frame=0;frame<192;++frame) {
+                const double hz=width?-500+(frame/2*7%16)*(width==16?31.25:62.5):
+                    -1000+(frame/2*7%32)*62.5;
+                for(int i=0;i<1024;++i) {
+                    const auto phase=2*std::numbers::pi*(frame*1024+i)/48000;
+                    auto z=std::polar(.02,phase*4217)+std::polar(.0005,2*std::numbers::pi*rng()/rng.max());
+                    if(present) {
+                        z+=std::polar(.08,phase*(target+hz));
+                        if(width)z+=std::polar(.10,phase*(target-900))+
+                                    std::polar(.05,phase*(target-1800-hz));
+                    }
+                    real[i]=z.real();imag[i]=z.imag();
+                }
+                scout->process(real,imag,band);
+            }
+            if(std::abs(scout->offset_hz()-target)>190)
+                throw std::runtime_error("Wrong IF centre for grid "+std::to_string(width)+" at "+
+                    std::to_string(target)+" Hz, got "+std::to_string(scout->offset_hz()));
+        };
+        run(0,false);
+        run(-2120,true);
+        const auto held=scout->offset_hz();
+        run(held,false);
+        run(-1604,true);
+    }
+    // A dated, real USB IF stream, including the image at negative RF.
+    // The IF controller gets neither the incoming offset nor the page.
+    const Profile p{.copies=1,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_62,
+                    .audio_carrier_hz=1650.,.coded_mfsk=true,.mfsk_looks=4};
+    const auto key=Crypto::amateur();
+    const auto start=utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}},p);
+    constexpr std::uint16_t word=0x2a5;
+    auto schedule=expected_utc_schedule(p,key,start,0);
+    const auto data=modulate_audio(p,schedule,word,.02f);
+    for(auto& t:schedule.tones)t.phase_quarters=(t.phase_quarters+1)%4;
+    const auto quad=modulate_audio(p,schedule,word,.02f);
+    constexpr unsigned lead=rate/4;
+    constexpr unsigned slots=5;
+    capture_segments={{0,start-milliseconds(250)}};
+    captured.resize(lead+data.size()+p.audio_samples((p.receive_tail_slots(1,slots)+1)*p.block_samples()));
+    Search search;
+    search.carrier_radius_hz=290.f;
+    search.quiet_slots=slots;
+    search.workers=2;
+    search.compute=Compute::cpu;
+    search.wide_offset_guard_hz=85;
+    search.spread=true;
+    search.spread_bins=10;
+    search.mfsk_offset_windows=true;
+    search.carrier_slew_hz_per_second=.05f;
+    search.keep_detector=false;
+    search.satellite_carrier_tracking=true;
+    const auto test=[&](double residual,bool with_data,double dial_bias=0,double loss_db=0) {
+        std::mt19937 rng(482);
+        const double gain=std::pow(10.,-loss_db/20.);
+        std::normal_distribution<float> noise(0,.02f*std::sqrt(rate/(4*std::pow(10.,3.5))));
+        for(std::size_t i=0;i<captured.size();++i) {
+            const double t=double(i)/rate;
+            // CW 20 dB above DATA, in the IF but outside the selected grid.
+            captured[i]=noise(rng)+float(.2*std::cos(2*std::numbers::pi*13233*t));
+            if(!with_data||i<lead||i>=lead+data.size())continue;
+            const double phase=2*std::numbers::pi*((12000-dial_bias+residual-p.receive_audio_center_hz()+81)*t-2*t*t);
+            captured[i]+=float(gain*(data[i-lead]*std::cos(phase)+quad[i-lead]*std::sin(phase)));
+        }
+        const auto epoch=duration<double>(capture_segments[0].utc->time_since_epoch()).count();
+        std::vector<std::uint16_t> decoded;
+        unsigned complete=0;
+        std::size_t audio_samples=0;
+        bool stopped=false,invalid_audio=false;
+        listen(p,key,search,"satellite-if-fixture",[&](SessionUpdate update) {
+            processed_iq_samples.store(update.processing.received);
+            for(const auto& r:update.receipts) {
+                if(r.decision==Decision::data&&r.payload)decoded.push_back(*r.payload);
+                if(r.decision==Decision::complete)++complete;
+            }
+        },{},{},{},{},false,[&](double utc) {
+            return audio::TuningSegment{81-dial_bias-4*(utc-epoch),-4,utc+.1,1,0,true,{-6000,6000,0}};
+        },audio::ChannelMode::left_mono,{},{},[&](std::span<const float> pcm,unsigned hz) {
+            if(!hz)stopped=true;
+            if(!pcm.empty()&&(hz!=8000||stopped))invalid_audio=true;
+            audio_samples+=pcm.size();
+        });
+        if(invalid_audio||!stopped||audio_samples!=captured.size()/6)
+            throw std::runtime_error("Legacy observer exposed raw IF or missed the assigned audio");
+        if(with_data ? decoded!=std::vector<std::uint16_t>{word}||complete!=1 : !decoded.empty()||complete)
+            throw std::runtime_error("Matrix IF acquisition or physical quiet failed at "+std::to_string(residual));
+    };
+    // Allow real look-ahead, keeping the native queue bounded.
+    fixture_iq_rate=0;
+    capture_passband=22000;
+    test(4800,true);
+    test(-5160,true);
+    // Both limits of the full search after raising the physical dial.
+    // Stress every DATA tone with 3 dB loss, leaving CW and noise intact.
+    test(-6000,true,700,3);
+    test(6000,true,700,3);
+    test(0,false);
+    capture_passband=4000;
+    bool rejected=false;
+    try {test(0,true);}catch(const datapump::Error& error) {
+        rejected=std::string_view(error.what()).find("19.5 kHz")!=std::string_view::npos;
+    }
+    if(!rejected)throw std::runtime_error("Matrix IF accepted an AF-only capture format");
+    captured.clear();
+    capture_segments.clear();
+    fixture_iq_rate=sample_rate;
+}
+
 // A dated, real-audio DATA fixture. The physical radio retunes in steps.
 // Between steps the remaining frequency follows a curved LEO trajectory.
 // The 120 Hz persistent offset represents a calibrated transponder offset.
@@ -3446,6 +3682,19 @@ int main(int argc, char* argv[]) {
     using namespace datapump::matrix;
     try {
         require_additive_carrier_phase();
+        if (argc == 2 && std::string_view(argv[1]) == "--satellite-if-contrast") {
+            satellite_if_contrast();
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--satellite-if-ao7a") {
+            require_satellite_if_ao7a();
+            std::cout << "AO-7 A long IF word and physical closure passed.\n";
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--satellite-if") {
+            require_satellite_if();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--average-power") {
             require_scheduled_audio_translation();
             require_scheduled_audio_translation(true);
@@ -3553,7 +3802,7 @@ int main(int argc, char* argv[]) {
         }
         if (argc != 1) throw std::invalid_argument(
             "Usage: test_matrix_audio [--hf-fsk-spectrum|--coded-audio|--wide-long|--wide-if|--eme-wide|--eme-train|--uhf-audio|--vhf-cb-audio|"
-            "--vhf-aurora-audio|--sub9-audio|--noise]");
+            "--vhf-aurora-audio|--sub9-audio|--satellite-if|--noise]");
         require_hf_fsk_spectrum();
         require_passive_capture_observer();
         require_calibrated_capture();

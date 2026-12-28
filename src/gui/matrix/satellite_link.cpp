@@ -346,7 +346,12 @@ matrix::LinkPlan pass_word_plan(double carrier,matrix::Interruption interruption
     if(!(interruption.minimum_word_seconds>0))throw std::invalid_argument("Missing pass word duration.");
     // Quote the calendar at a public reference. The sender checks its
     // actual reserve separately and the receiver needs no peer wattage.
-    return shared_satellite_plan(carrier,55.,13.,interruption,minimum_depth,fm_compact);
+    // TO-108's recurring 2 s openings make the 55 dB-Hz reference
+    // unrealistic even near culmination with two omnidirectional sites.
+    // At 42 dB-Hz the eight-cycle page spreads more, shorter tones over
+    // the openings. Both public calendars still fit the same RX budget.
+    const bool intermittent=interruption.period_seconds>0.;
+    return shared_satellite_plan(carrier,intermittent?42.:55.,13.,interruption,minimum_depth,fm_compact);
 }
 double pass_data_target(const satellite::Mode& mode) {
     if(mode.matrix_fm())return 25.; // Brief experimental FM fallback, selected per spacecraft.

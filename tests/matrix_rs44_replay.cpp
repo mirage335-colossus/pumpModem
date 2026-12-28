@@ -1,5 +1,6 @@
 // Opt-in offline replay tool for the archived RS-44 public Matrix capture.
 // No network, radio, payload oracle or saved-file output is used by the modem.
+#include "matrix_field_capture.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/receiver.hpp"
@@ -24,58 +25,9 @@
 namespace fs = std::filesystem;
 using namespace datapump;
 using namespace datapump::matrix;
-using Complex = std::complex<float>;
-constexpr double pi = std::numbers::pi;
-constexpr int input_rate = 12000;
-constexpr int modem_rate = 8000;
+using namespace matrix_field;
 
 namespace {
-constexpr std::array<int, 8> index_delta{-1,-1,-1,-1,2,4,6,8};
-constexpr std::array<int, 89> steps{
-    7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,
-    73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,
-    408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,
-    1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,
-    7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,
-    22385,24623,27086,29794,32767};
-
-std::vector<std::int16_t> read_adpcm(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) throw std::runtime_error("cannot open ADPCM capture");
-    const auto end = in.tellg();
-    if (end < 0) throw std::runtime_error("cannot size ADPCM capture");
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(end));
-    in.seekg(0);
-    if (!bytes.empty() && !in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(end)))
-        throw std::runtime_error("short ADPCM read");
-    std::vector<std::int16_t> audio;
-    audio.reserve(bytes.size() * 2);
-    int step = 0;
-    for (std::size_t pos = 0; pos + 8 <= bytes.size();) {
-        if (std::string_view(reinterpret_cast<const char*>(bytes.data() + pos), 4) != "SYNC" ||
-            bytes[pos + 4] > 88)
-            throw std::runtime_error("invalid ADPCM sync block");
-        int index = bytes[pos + 4];
-        int value = static_cast<std::int16_t>(bytes[pos + 6] + 256 * bytes[pos + 7]);
-        pos += 8;
-        for (int n = 0; n < 1001 && pos < bytes.size(); ++n, ++pos) {
-            for (int shift : {0, 4}) {
-                const int code = (bytes[pos] >> shift) & 15;
-                const int diff = (step >> 3) + ((code & 1) ? step >> 2 : 0) +
-                    ((code & 2) ? step >> 1 : 0) + ((code & 4) ? step : 0);
-                value = std::clamp(value + ((code & 8) ? -diff : diff), -32768, 32767);
-                index = std::clamp(index + index_delta[code & 7], 0, 88);
-                step = steps[index];
-                audio.push_back(static_cast<std::int16_t>(value));
-            }
-        }
-    }
-    return audio;
-}
-
-struct OrbitPoint { double center{}; };
-struct DialPoint { double utc{}, hz{}; };
-
 std::vector<OrbitPoint> read_orbit(const fs::path& path, double& epoch) {
     std::ifstream in(path);
     if (!in) throw std::runtime_error("cannot open orbit table");
@@ -89,86 +41,6 @@ std::vector<OrbitPoint> read_orbit(const fs::path& path, double& epoch) {
         out.push_back({center});
     }
     if (out.size() < 2) throw std::runtime_error("orbit table is incomplete");
-    return out;
-}
-
-std::vector<DialPoint> read_dials(const fs::path& path) {
-    std::ifstream in(path);
-    if (!in) throw std::runtime_error("cannot open dial timeline");
-    std::vector<DialPoint> out;
-    double ms{}, hz{};
-    unsigned long long bytes{};
-    while (in >> ms >> hz >> bytes) out.push_back({ms * .001 + .115, hz});
-    if (out.empty()) throw std::runtime_error("dial timeline is empty");
-    return out;
-}
-
-double interpolated_center(const std::vector<OrbitPoint>& orbit, double epoch, double utc) {
-    const double sec = utc - epoch;
-    if (!(sec >= 0. && sec < orbit.size() - 1)) throw std::runtime_error("capture outside orbit table");
-    const auto k = static_cast<std::size_t>(std::floor(sec));
-    const double f = sec - static_cast<double>(k);
-    return orbit[k].center + f * (orbit[k + 1].center - orbit[k].center);
-}
-
-double origin_from_packets(const fs::path& path, double packet_lag_seconds) {
-    std::ifstream in(path);
-    if (!in) throw std::runtime_error("cannot open packet timeline");
-    std::vector<double> estimates;
-    double ms{};
-    unsigned long long cumulative{};
-    double requested_hz{};
-    while (in >> ms >> cumulative >> requested_hz) {
-        const auto decoded_samples = (cumulative / 1009 * 1001 + (cumulative % 1009 > 8 ? cumulative % 1009 - 8 : 0)) * 2;
-        estimates.push_back(ms * .001 - static_cast<double>(decoded_samples) / input_rate - packet_lag_seconds);
-    }
-    if (estimates.empty()) throw std::runtime_error("packet timeline is empty");
-    std::sort(estimates.begin(), estimates.end());
-    return estimates[estimates.size() / 100];
-}
-
-std::array<std::array<float, 96>, 2> make_filter() {
-    std::array<std::array<float, 96>, 2> filter{};
-    for (int half = 0; half < 2; ++half) for (int k = -47; k <= 48; ++k) {
-        const double u = k - half * .5;
-        const double a = pi * u * 2. * 1925. / input_rate;
-        filter[half][k + 47] = static_cast<float>(2. * 1925. / input_rate *
-            (u == 0 ? 1. : std::sin(a) / a) *
-            (.42 + .50 * std::cos(pi * u / 48) + .08 * std::cos(2 * pi * u / 48)));
-    }
-    return filter;
-}
-
-std::vector<Complex> recenter_audio(const std::vector<std::int16_t>& audio, double t0,
-        const std::vector<DialPoint>& dials, const std::vector<OrbitPoint>& orbit, double epoch) {
-    const auto filter = make_filter();
-    std::vector<Complex> out(audio.size() * 2 / 3);
-    std::vector<Complex> corrected(audio.size());
-    double phase = 0.;
-    std::size_t di = 0;
-    for (std::size_t i = 0; i < audio.size(); ++i) {
-        const double utc = t0 + static_cast<double>(i) / input_rate;
-        while (di + 1 < dials.size() && dials[di + 1].utc <= utc) ++di;
-        const double error = dials[di].hz - interpolated_center(orbit, epoch, utc);
-        const float x = audio[i] / 16384.f;
-        corrected[i] = Complex(static_cast<float>(std::cos(phase)), static_cast<float>(std::sin(phase))) * x;
-        phase += 2 * pi * error / input_rate;
-    }
-    for (std::size_t j = 0; j < out.size(); ++j) {
-        Complex y{};
-        for (int k = 0; k < 96; ++k) {
-            const auto index = static_cast<long long>(3 * j / 2) + k - 47;
-            if (index < 0 || static_cast<std::size_t>(index) >= audio.size()) continue;
-            y += corrected[static_cast<std::size_t>(index)] * filter[j % 2][k];
-        }
-        out[j] = y;
-    }
-    // Normalize using the full recorded excerpt, with no injected samples.
-    double energy = 0.;
-    for (const auto z : out) energy += std::norm(z);
-    if (!(energy > 0) || !std::isfinite(energy)) throw std::runtime_error("invalid converted audio");
-    const float scale = static_cast<float>(std::sqrt(out.size() / energy));
-    for (auto& z : out) z *= scale;
     return out;
 }
 

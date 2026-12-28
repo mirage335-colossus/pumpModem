@@ -25,7 +25,7 @@ struct FakeRadio {
     std::array<Bytes,2> mode{Bytes{1,0,2},Bytes{0,0,2}};
     std::array<Bytes,2> power{Bytes{1,0x80},Bytes{1,0x60}};
     std::vector<Bytes> commands;
-    std::uint8_t split=0,keyed=0,vox=0,filter_width=0x34;
+    std::uint8_t split=0,keyed=0,vox=0,filter_width=0x34,if_output=0;
     std::array<std::uint8_t,256> receive_dsp=[] {
         std::array<std::uint8_t,256> result{};
         result[0x12]=1;
@@ -115,8 +115,12 @@ public:
         else if(c.size()==4&&c[0]==0x1a&&c[1]==5) {
             r=c;
             if(c.back()==0x89&&radio->muted_usb_mod)r.insert(r.end(),{0,0});
-            else if(c.back()==0x85||c.back()==0x89)r.insert(r.end(),{1,0x28});
+            else if(c.back()==0x84)r.push_back(radio->if_output);
+            else if(c.back()==0x85||c.back()==0x86||c.back()==0x89)r.insert(r.end(),{1,0x28});
             else r.push_back(c.back()==0x91?3:0);
+        }
+        else if(c==Bytes{0x1a,5,0,0x84,0}||c==Bytes{0x1a,5,0,0x84,1}) {
+            radio->if_output=c.back();r={0xfb};
         }
         else if(c==Bytes{0x0f})r={0x0f,radio->split};
         else if(c.size()==2&&c[0]==0x0f){radio->split=c[1];r={0xfb};}

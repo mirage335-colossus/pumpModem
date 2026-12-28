@@ -1,0 +1,314 @@
+#pragma once
+
+#include "datapump/receive_tuning.hpp"
+#include "../search_fft.hpp"
+
+#include <array>
+#include <bitset>
+#include <numbers>
+#include <stdexcept>
+
+namespace datapump::matrix::detail {
+
+// A receiver-only coarse LO, ahead of the ordinary decimator. Keep one
+// look-ahead interval of actual PCM so acquisition also corrects the onset.
+// The FFT never votes on DATA, quiet, keys, addresses or transmitter state.
+class SatelliteIf {
+    using Complex = std::complex<float>;
+    static constexpr int n=1024, rows=96, edge=160, bins=2*edge+1;
+    static constexpr double rate=48000, bin=rate/n;
+    static constexpr std::size_t capacity=rows*n;
+    std::array<Complex,capacity> delay_{};
+    std::array<Complex,8*n> spectrum_{};
+    std::array<float,8*n> window_{};
+    using Peaks=std::array<float,bins>;
+    std::array<Peaks,rows> peaks_{};
+    std::array<Peaks,rows/2> sustained_{};
+    // One bit per cell per 171 ms. A single 160-look position can
+    // outlast the PCM FIFO. Preserve evidence of where it was heard.
+    static constexpr int slow_rows=384;
+    std::array<std::bitset<bins>,slow_rows> held_{};
+    std::bitset<bins> previous_long_;
+    modem::detail::search_fft::FloatPlan plan_{8*n};
+    std::size_t write_=0, size_=0;
+    std::uint64_t frames_=0;
+    double frequency_=0,phase_=0,clock_scale_;
+    bool locked_=false;
+    unsigned empty_intervals_=0;
+    double proposal_=0;
+    unsigned confirmations_=0;
+
+    bool steer(const audio::IfBand& band,std::span<const Peaks> history,int slow=0) {
+        // Cap the contribution of each spectral cell. Continuous peaks,
+        // including a bright birdie next to the train, are poor evidence.
+        std::array<float,bins> votes{};
+        std::array<bool,bins> persistent{};
+        for(int j=0;j<bins;++j) {
+            int hits=0;
+            float score=0;
+            if(slow) {
+                for(int i=1;i<=slow;++i)hits+=held_[(frames_/8-i)%slow_rows][j];
+                score=float(hits);
+                persistent[j]=hits>=slow/3;
+            } else {
+                for(const auto& row:history) {
+                    hits+=row[j]>0;
+                    score+=row[j];
+                }
+                persistent[j]=hits>=int(history.size())/4;
+            }
+            if(!persistent[j])votes[j]=std::min(score,4.f);
+        }
+        // The two compact FM calendars share a reference 900 Hz above
+        // the relay carrier. Both start 500 Hz below that reference.
+        // The shorter grid uses only the lower half of the longer grid.
+        const bool fm=band.half_span==500;
+        const int r=std::lround(band.half_span/bin);
+        const int lo=std::max(r,int(std::ceil(band.low/bin))+edge);
+        const int hi=std::min(bins-1-r,int(std::floor(band.high/bin))+edge);
+        double best=0,baseline=0;
+        int first=0,last=0;
+        for(int k=lo;k<=hi;++k) {
+            double total=0;
+            for(int width=0;width<=(fm?1:0);++width) {
+                const int span=width?r/2:r, mid=width?k-r/2:k;
+                double strength=0,left=0,right=0;
+                int distinct=0;
+                for(int j=mid-span;j<=mid+span;++j) {
+                    strength+=votes[j];
+                    distinct+=votes[j]>0;
+                    if(j<mid-span/3)left+=votes[j];
+                    if(j>mid+span/3)right+=votes[j];
+                }
+                if(!fm&&std::abs((k-edge)*bin-frequency_)<=bin)baseline=std::max(baseline,strength);
+                if(distinct<std::min(slow?5:7,span)||std::min(left,right)<3)continue;
+                if(fm) {
+                    // Use a residual carrier and mirrored sideband only to
+                    // disambiguate a moving cluster. Neither alone qualifies.
+                    const int carrier=k-int(std::lround(900/bin));
+                    if(carrier>0&&persistent[carrier])strength*=1.4;
+                    double mirror=0;
+                    for(int j=mid-span;j<=mid+span;++j) {
+                        const int other=2*carrier-j;
+                        if(other>0)mirror+=std::min(votes[j],votes[other]);
+                    }
+                    strength+=.5*mirror;
+                }
+                total=std::max(total,strength);
+            }
+            if(std::abs((k-edge)*bin-frequency_)<=bin)baseline=std::max(baseline,total);
+            if(total>best) {best=total;first=last=k;}
+            else if(total==best&&k-last==1)last=k;
+        }
+        // Flat maxima occur when the outermost tones have not occurred.
+        // A marginally different estimate must not cause a phase walk
+        // within every word. Reacquire only on convincing displacement.
+        const double hz=(.5*(first+last)-edge)*bin;
+        if(best<16)return false;
+        if(slow) {
+            // Do not keep reporting a previous train into quiet.
+            bool recent=false;
+            for(int j=first-r;j<=last+r;++j)
+                recent|=votes[j]>0 && held_[(frames_/8-1)%slow_rows][j];
+            if(!recent)return false;
+        }
+        if(slow>rows) {
+            // A short random subset rarely visits both edges. Refine
+            // only if one grid explains nearly the whole longer history.
+            // The midpoint of the outer tones falls 31.25 or 15.625 Hz
+            // below the reference for the 32- or 64-position grid.
+            double total=0;
+            for(auto v:votes)total+=v;
+            if(best<24||best<.90*total)return false;
+            const double center=std::clamp(hz+bin/2,band.low,band.high);
+            if(std::abs(center-frequency_)>=2*bin)frequency_=center;
+            confirmations_=0;
+            return true;
+        }
+        const double step=std::abs(hz-frequency_);
+        if(!locked_||best>1.4*baseline) {
+            if(step>((locked_||slow)?190:70))frequency_=hz;
+            confirmations_=0;
+        } else if(step>265&&best>1.08*baseline&&!band.intermittent) {
+            // Overlapping grids can never win by 40% after a modest
+            // step. Require a consistent new centre across several looks.
+            // On the long windows several looks can be just one tone.
+            // Require support beyond the old grid, allowing for bin
+            // rounding and an imprecise first estimate of its edges.
+            if(slow) {
+                double outside=0;
+                for(int j=first-r;j<=last+r;++j)
+                    if(std::abs((j-edge)*bin-frequency_)>band.half_span+3*bin)
+                        outside+=votes[j];
+                if(outside<2) {confirmations_=0;return true;}
+            }
+            if(!confirmations_||std::abs(hz-proposal_)>110) {
+                proposal_=hz;
+                confirmations_=1;
+            } else {
+                proposal_+=(hz-proposal_)/++confirmations_;
+                if(confirmations_>=(slow?4u:9u)) {
+                    frequency_=proposal_;
+                    confirmations_=0;
+                }
+            }
+        } else confirmations_=0;
+        return true;
+    }
+
+    template<int scale>
+    void project(Peaks& row,std::stop_token stop) {
+        constexpr int count=n*scale, radius=edge*scale, width=2*radius+1;
+        const auto start=(write_+capacity-count)%capacity;
+        for(int j=0;j<count;++j)spectrum_[j]=delay_[start+j]*window_[j*(8/scale)];
+        modem::detail::search_fft::fft(std::span(spectrum_).first(count),false,plan_,stop);
+        std::array<float,width> power;
+        for(int j=0;j<width;++j)power[j]=std::norm(spectrum_[(count+j-radius)%count]);
+        // Estimate the noise *locally*. A sloping IF response or a much
+        // narrower archived sideband can put the median of the whole
+        // spectrum arbitrarily close to zero. For a locally white complex
+        // noise floor the upper quartile is about twice the median.
+        const float floor=1.e-8f* *std::max_element(power.begin(),power.end());
+        row.fill(0);
+        float threshold=floor;
+        for(int j=2;j<width-2;++j) {
+            if((j-2)%8==0) {
+                std::array<float,32> local;
+                std::copy_n(power.begin()+std::clamp(j-12,0,width-32),32,local.begin());
+                std::nth_element(local.begin(),local.begin()+24,local.end());
+                threshold=std::max(floor,local[24]*(scale==8?10:6));
+            }
+            if(power[j]>threshold&&power[j]>power[j-1]&&power[j]>=power[j+1]&&
+               power[j]>2*std::max(power[j-2],power[j+2]))
+                row[(j+scale/2)/scale]=std::min(1.f,.5f*power[j]/std::max(threshold,1.e-30f));
+        }
+    }
+
+    void inspect(const audio::IfBand& band,std::stop_token stop) {
+        project<1>(peaks_[frames_%rows],stop);
+        // A longer coherent look can separate weaker held tones from
+        // noise. It never adds votes to the short look at the same PCM.
+        if(frames_%2)project<2>(sustained_[(frames_%rows)/2],stop);
+        ++frames_;
+        if(frames_%8==0) {
+            // The lowest default long-word C/N0 can be below the
+            // single-look threshold at 43 ms. Accumulate a coherent
+            // 171 ms view and require recurrence in consecutive views.
+            Peaks longer;
+            project<8>(longer,stop);
+            auto& bits=held_[(frames_/8-1)%slow_rows];
+            for(int j=0;j<bins;++j) {
+                int hits=0;
+                for(int i=1;i<=4;++i)hits+=sustained_[(frames_/2-i)%(rows/2)][j]>0;
+                bits[j]=hits>=2||(previous_long_[j]&&longer[j]>0);
+                previous_long_[j]=longer[j]>0;
+            }
+        }
+        if(frames_<rows||frames_%4)return;
+        bool found=steer(band,peaks_)||steer(band,sustained_);
+        if(!found&&frames_%8==0&&(!band.intermittent||!locked_)) {
+            const int horizon=int(std::min<std::uint64_t>(slow_rows,frames_/8));
+            if(horizon>=144&&band.half_span==1000&&!band.intermittent)
+                found=steer(band,{},horizon);
+            if(!found)for(int window:{24,48,96})
+                if(frames_>=8u*window&&steer(band,{},window)) {found=true;break;}
+        }
+        if(found) {
+            empty_intervals_=0;
+            locked_=true;
+        } else if(++empty_intervals_>=(band.intermittent?rows:rows/4)) {
+            // Keep the LO during a dropout. After a full interval without
+            // diverse peaks allow the next page to start elsewhere.
+            locked_=false;
+            empty_intervals_=0;
+            confirmations_=0;
+        }
+    }
+
+    Complex extract() {
+        const auto x=delay_[(write_+capacity-size_)%capacity];
+        --size_;
+        const auto result=x*Complex(float(std::cos(phase_)),float(-std::sin(phase_)));
+        phase_+=2*std::numbers::pi*frequency_*clock_scale_/rate;
+        if(phase_>std::numbers::pi)phase_-=2*std::numbers::pi;
+        if(phase_<-std::numbers::pi)phase_+=2*std::numbers::pi;
+        return result;
+    }
+public:
+    static constexpr double center_hz=12000;
+    static constexpr std::size_t workspace=1200*1024;
+    explicit SatelliteIf(double raw_scale=1):clock_scale_(raw_scale) {
+        for(int i=0;i<8*n;++i)window_[i]=float(.5-.5*std::cos(std::numbers::pi*i/(4*n)));
+    }
+    double offset_hz() const {return frequency_;}
+    std::size_t process(std::span<float> re,std::span<float> im,const audio::IfBand& band,std::stop_token stop={}) {
+        if(re.size()!=im.size()||!(band.low>=-6000&&band.low<=band.prior&&band.prior<=band.high&&
+           band.high<=6000&&band.half_span>=200&&band.half_span<=1250))
+            throw std::invalid_argument("Invalid Matrix IF acquisition band");
+        if(!frames_&&!size_)frequency_=band.prior;
+        std::size_t out=0;
+        for(std::size_t i=0;i<re.size();++i) {
+            Complex x{re[i],im[i]};
+            if(size_==capacity) {
+                auto y=extract();
+                re[out]=y.real();im[out++]=y.imag();
+            }
+            delay_[write_]=x;
+            write_=(write_+1)%capacity;
+            ++size_;
+            if(write_%n==0)inspect(band,stop);
+        }
+        return out;
+    }
+    std::size_t flush(std::span<float> re,std::span<float> im) {
+        const auto count=std::min({size_,re.size(),im.size()});
+        for(std::size_t i=0;i<count;++i) {
+            auto y=extract();
+            re[i]=y.real();im[i]=y.imag();
+        }
+        return count;
+    }
+};
+static_assert(sizeof(SatelliteIf)+96*1024<SatelliteIf::workspace);
+
+// A virtual USB receiver for the shared Legacy audio monitor. Run before
+// look-ahead, using the last coarse estimate. In particular a timing decoder
+// must not see the scout's two seconds of latency. Filtering the complex
+// signal before upconversion keeps the opposite sideband out of the tap.
+class IfSideband {
+    static constexpr int radius=96, taps=radius*2+1;
+    std::array<float,taps> coefficients_{};
+    std::array<std::complex<float>,taps> history_{};
+    unsigned pos_=0, decimate_=0;
+    double down_=0, up_=0;
+    static constexpr double tau=2*std::numbers::pi;
+
+public:
+    IfSideband() {
+        constexpr double f=1450./48000;
+        for(int i=-radius;i<=radius;++i)
+            coefficients_[radius+i]=float((i?std::sin(tau*f*i)/(i*std::numbers::pi):2*f)*
+                                         (.5+.5*std::cos(std::numbers::pi*i/radius)));
+    }
+    template<class Callback>
+    void observe(std::span<const float> re,std::span<const float> im,double offset,double audio,
+                 const Callback& callback) {
+        std::array<float,1024> out;
+        unsigned used=0;
+        for(std::size_t j=0;j<re.size();++j) {
+            history_[pos_]=std::complex<float>{re[j],im[j]}*std::polar(1.f,float(-down_));
+            down_=std::remainder(down_+tau*offset/48000,tau);
+            pos_=(pos_+1)%taps;
+            if(++decimate_!=6)continue;
+            decimate_=0;
+            std::complex<float> y{};
+            for(int k=0;k<taps;++k)y+=history_[(pos_+k)%taps]*coefficients_[k];
+            out[used++]=(y*std::polar(1.f,float(up_))).real();
+            up_=std::remainder(up_+tau*audio/8000,tau);
+            if(used==out.size()) {callback(out,8000);used=0;}
+        }
+        if(used)callback(std::span(out).first(used),8000);
+    }
+};
+
+} // namespace datapump::matrix::detail

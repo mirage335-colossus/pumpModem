@@ -471,6 +471,7 @@ void model() {
     panel.commit_link(panel.channel());
     matrix::Profile applied;
     applied.waveform=matrix::Waveform::fast_62;
+    get(F::matrix_radio_mode).selected="calibrated"; // Examine the AF preflight filter.
     panel.poll(utc+2,true,true,false,18.75,0,&applied);
     const auto search=panel.scale_windows().matrix;
     check(search&&!search->forecast&&search->center_hz==435636000.&&search->radius_hz==18.75&&
@@ -486,6 +487,7 @@ void model() {
           status.find("dB short · full RF setting")!=std::string::npos&&
           status.find("USB target "+std::to_string(int(2*panel.effective_watts().value()))+"%")!=std::string::npos&&
           !panel.begin_transmit(*panel.effective_watts()),"unverified automatic output or wrong VHF power "+status);
+    get(F::matrix_radio_mode).selected="off";
     check(panel.select(F::satellite_power,"4"),"could not switch from Auto to a station limit");
     check(!panel.scale_windows().matrix,"stale Matrix search after uncommitting the link");
     panel.poll(utc+3,true,true,false);
@@ -499,16 +501,29 @@ void model() {
     get(F::satellite_serial).text="fixture";
     check(panel.activate(C::satellite_set_site),"Could not apply fixture radio port");
     panel.commit_link(panel.channel());
+    // Normal controlled reception sees the entire IF at once. It must not
+    // wander from the nominal RS-44 channel on the old AF dwell timer.
     for(int seconds:{5,20,35,46})panel.poll(utc+seconds,true,true,false,300.,1.,&applied);
+    const auto wide=panel.scale_windows().matrix;
+    check(wide&&!wide->forecast&&wide->center_hz==435636000.&&wide->radius_hz>=3000.&&wide->radius_hz<=6000.&&
+          wide->low_hz==435636000.-1000.-wide->radius_hz&&wide->high_hz==435636000.+937.5+wide->radius_hz&&
+          status.find("IF acquisition")!=status.npos&&
+          panel.scale_hz()==435636000.&&panel.channel()==145969000.,
+          "wide IF receiver inherited a serial AF acquisition step");
+    // An unconfirmed PEP reference deliberately keeps the narrow AF split.
+    // It must retain timed stepping and hold the current window during DATA.
+    get(F::matrix_radio_mode).selected="calibrated";
+    for(int seconds:{47,62,77,88})panel.poll(utc+seconds,true,true,false,300.,1.,&applied);
     const auto stepped=panel.scale_windows().matrix;
     check(stepped&&!stepped->forecast&&stepped->center_hz==435636700.&&stepped->radius_hz==300.&&
           panel.scale_hz()==435636000.&&panel.channel()==145969000.,
           "RS-44 acquisition step failed to move only the receiver search");
-    for(int seconds:{60,74,87})panel.poll(utc+seconds,true,true,false,300.,1.,&applied,true);
+    for(int seconds:{102,116,129})panel.poll(utc+seconds,true,true,false,300.,1.,&applied,true);
     const auto held=panel.scale_windows().matrix;
     check(held&&held->center_hz==stepped->center_hz&&
           status.find("waiting for DATA or five quiet slots")!=status.npos,
           "admitted DATA lost its dial before scoring closing silence");
+    get(F::matrix_radio_mode).selected="off";
     panel.poll(utc+189,true,false,true);
     check(panel.channel()==145969000.,"changed during TX");
     check(!panel.select(F::satellite_target,"mode-2"),
@@ -1104,12 +1119,12 @@ void row_diagnostics() {
               status.find("FM category · one channel")!=std::string::npos,
               "FM target lost its status or channel notes "+status);
         if(i<11) {
-            check(status.find("FM-D + 67.0 Hz CTCSS up · USB-D upper sideband down")!=std::string::npos,
+            check(status.find("FM-D + 67.0 Hz CTCSS up · upper sideband down")!=std::string::npos,
                   "FM-D audio channel instructions missing "+status);
-            check(status.find("900 Hz reference · RX dial 750 Hz below carrier · 1650 Hz audio · 2.2 kHz SSB")!=std::string::npos,
+            check(status.find("900 Hz reference · manual USB dial 750 Hz below carrier · 1650 Hz audio · 2.2 kHz SSB")!=std::string::npos,
                   "FM-D did not explain the translated return placement "+status);
         } else {
-            check(status.find("Experimental USB-D both ways · transparent Mode 1 only")!=std::string::npos,
+            check(status.find("Experimental USB-D TX · transparent Mode 1 only")!=std::string::npos,
                   "SO-131 Mode 1 instructions missing "+status);
         }
         panel.select(F::satellite_list,"mode-"+std::to_string(i));
@@ -1474,7 +1489,7 @@ void listening_forecast() {
         return hz*.4e-6;
     });
     panel.poll(1797821641,true,true,false);
-    check(sampled_dial>435e6&&sampled_dial<436e6&&
+    check(sampled_dial>435e6&&sampled_dial<436e6&&status.find("12 kHz IF RX")!=status.npos&&
           panel.radio_dial()==std::round(sampled_dial*(1.-.4e-6))&&
           status.find("local LO correction")!=status.npos,
           "RS-44 controlled receiver omitted the per-dial correction "+status);
@@ -1508,7 +1523,7 @@ void listening_forecast() {
           "JO-97 survey confused with its prospective Matrix pair "+status);
     check(panel.tune_scale({145871000.,435104000.,ScaleMark::matrix}),"JO-97 marker rejected");
     panel.poll(1797821647,true,true,false);
-    check(sampled_dial>145e6&&sampled_dial<146e6&&
+    check(sampled_dial>145e6&&sampled_dial<146e6&&status.find("12 kHz IF RX")!=status.npos&&
           panel.radio_dial()==std::round(sampled_dial*(1.-.4e-6)),
           "JO-97 inherited the previous band's receiver correction "+status);
     panel.set_receiver_shift({});
@@ -2211,10 +2226,10 @@ void panel_fm_schedule() {
               status.find("Uplink 50 W · capture margin ")!=std::string::npos,
               "FM status omitted its single-user, access or uplink-power guidance "+status);
         if(catalog()[i].matrix_fm_audio())
-            check(status.find("FM-D + 67.0 Hz CTCSS up · USB-D upper sideband down.")!=std::string::npos,
+            check(status.find("FM-D + 67.0 Hz CTCSS up · upper sideband down.")!=std::string::npos,
                   "FM audio mode instructions missing");
         else
-            check(status.find("Experimental USB-D both ways · transparent Mode 1 only, no regeneration.")!=std::string::npos,
+            check(status.find("Experimental USB-D TX · transparent Mode 1 only, no regeneration.")!=std::string::npos,
                   "SO-131 transparent Mode 1 instructions missing");
         panel.finish_transfer();
     }

@@ -294,6 +294,7 @@ struct Peak {
     bool opening_rejected = false;
     unsigned mfsk_tracking_bins = 0;
     unsigned mfsk_window = 0;
+    bool so131_jumps = false;
 };
 
 float ratio(const Peak& peak) {
@@ -5128,6 +5129,36 @@ struct Receiver::Impl {
             }
             record(stats.cpu, started, second ? 2 : 1);
         }
+        if (detail::So131Jumps::eligible(profile,search)) {
+            // Two separately maximised jump-response models. Under the
+            // random placement null, log L has upper tail exp(-log L).
+            // Charge both tests and the Mills-ratio conversion from the
+            // full acquisition cutoff. Never sum with ordinary evidence.
+            const auto z = std::max({cutoff, compact_acquisition_energy_cutoff,
+                                     search.energy_cutoff_for(profile,true)});
+            const float jump_cutoff = std::sqrt(z*z+2.f*std::log(2.f*2.506629f*(z+1.f/z)));
+            const auto started = Clock::now();
+            std::size_t work = 0;
+            for (std::size_t g=0; g<groups.size(); ++g) {
+                auto& best = groups[g].energy;
+                if (ratio(best)>1.f) continue;
+                for (std::size_t j=g ? ends[g-1] : 0; j<ends[g]; ++j) {
+                    if (stop.stop_requested()) throw Error("Matrix acquisition cancelled.");
+                    const auto& p = candidates[j];
+                    const auto hit = mfsk->score_jumps(mfsk_codes[p.schedule],p.start,p.affine.clock_ppm,jump_cutoff);
+                    work += hit.work;
+                    if (hit.score > jump_cutoff && hit.score > best.score) {
+                        best = p;
+                        best.word = hit.word;
+                        best.score = hit.score;
+                        best.cutoff = jump_cutoff;
+                        best.so131_jumps = true;
+                        best.mfsk_window = 0;
+                    }
+                }
+            }
+            record(stats.cpu,started,work);
+        }
         if (!aligned) return groups.front();
         // A prior cannot veto a broad decision. Only try the predicted
         // continuation timing and the strongest ordinary timing after a
@@ -5759,6 +5790,7 @@ struct Receiver::Impl {
         receipt.score_first_sample = winner.start;
         if (mfsk && winner.start < origin) receipt.missing_prefix_samples = origin - winner.start;
         receipt.mfsk_depth = width;
+        receipt.so131_jumps = winner.so131_jumps;
         if (width > 1) receipt.mfsk_lane = lane;
         receipt.scored_through = profile.packed() ?
             start + word_support(schedule.ordinal) + std::uint64_t(count - 1) * aperture_step +
@@ -5767,8 +5799,8 @@ struct Receiver::Impl {
         receipt.carrier_hz = physical_frequency(winner.frequency);
         if (profile.fhss.enabled()) receipt.fhss_tracking_bins = winner.mfsk_tracking_bins;
         else receipt.satellite_tracking_bins = winner.mfsk_tracking_bins;
-        if (mfsk && !admitted) mfsk->forget_frequency();
-        if (admitted && mfsk && search.wide_offset_guard_hz > 0 && mfsk->retain_iq(profile, search)) {
+        if (mfsk && (!admitted || winner.so131_jumps)) mfsk->forget_frequency();
+        if (admitted && mfsk && !winner.so131_jumps && search.wide_offset_guard_hz > 0 && mfsk->retain_iq(profile, search)) {
             const auto first = std::max(peak.start, origin);
             receipt.carrier_hz = mfsk->carrier(profile, mfsk_codes[peak.schedule], peak.word,
                 std::span(input).subspan(first - origin), peak.start, peak.affine.clock_ppm, stop,

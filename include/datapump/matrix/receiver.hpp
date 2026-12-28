@@ -185,6 +185,8 @@ struct Search {
     bool satellite_carrier_tracking = false;
     // Receiver-local matched comparison switch. Never signalled on air.
     bool suppress_interference = true;
+    // SO-131 only. Retry missed MFSK words using within-hold peak jumps.
+    bool so131_jump_recovery = false;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.
@@ -352,6 +354,7 @@ struct Receipt {
     std::uint64_t address_step = 1; // Address difference from the preceding tracked opportunity.
     // This DATA independently established a UTC receive alignment.
     bool acquired = false;
+    bool so131_jumps = false; // Differential peak evidence admitted this DATA.
     AddressMode address_mode = AddressMode::ordinal;
     // Score and cutoff are negative log10 conditional placement tails.
     bool keyed_placement = false;

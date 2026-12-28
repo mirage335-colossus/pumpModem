@@ -1,4 +1,5 @@
 #include "datapump/satellite/health.hpp"
+#include "datapump/satellite/ao73.hpp"
 #include "datapump/satellite/so131.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/illumination.hpp"
@@ -12,6 +13,57 @@
 #include <optional>
 
 namespace datapump::satellite {
+namespace {
+enum class Ao73Thermal { unknown, warm, cooling, cold };
+
+Ao73Thermal ao73_thermal(const Orbit& orbit,double utc,Adjustment a) {
+    if(orbit.norad()!=39444||!std::isfinite(utc)||utc< -2208987600.||utc>=4133980800.)
+        return Ao73Thermal::unknown;
+    // Engineering guards, not measured thermal coefficients. At 15 min
+    // the illustrative 12 min time constant reaches 71% of the reported
+    // 15 kHz extreme, near the 10.9 kHz of clear uplink at 435.142 MHz.
+    // Both verified Dec 28 openings were <11 min into the eclipse.
+    constexpr double deep=15*60.,recovery=5*60.;
+    const auto shadow=[&](double at)->std::optional<bool> {
+        const auto p=adjusted_position(orbit,at,{},a);
+        if(!p)return {};
+        return sunlight_fraction(*p,at)<.5;
+    };
+    // In AO-73's orbit the sunlit arc is much longer than this entire
+    // lookback. Two shadowed endpoints belong to the same eclipse.
+    const auto now=shadow(utc);
+    if(!now)return Ao73Thermal::unknown;
+    double end=utc;
+    if(!*now) {
+        const auto recent=shadow(utc-recovery);
+        if(!recent)return Ao73Thermal::unknown;
+        if(!*recent)return Ao73Thermal::warm;
+        // Check the length of the eclipse that just ended. A grazing
+        // transit must not become a deep eclipse after reillumination.
+        double lo=utc-recovery;
+        for(unsigned i=0;i<10;++i) {
+            const double mid=(lo+end)*.5;
+            const auto dark=shadow(mid);
+            if(!dark)return Ao73Thermal::unknown;
+            if(*dark)lo=mid;
+            else end=mid;
+        }
+    }
+    const auto early=shadow(end-deep);
+    if(!early)return Ao73Thermal::unknown;
+    return *early?Ao73Thermal::cold:Ao73Thermal::cooling;
+}
+}
+
+bool ao73_thermal_eligible(const Orbit& orbit,double utc,Adjustment a) {
+    const auto state=ao73_thermal(orbit,utc,a);
+    return state==Ao73Thermal::warm||state==Ao73Thermal::cooling;
+}
+double ao73_acquisition_prior_hz(const Orbit& orbit,double utc,Adjustment a) {
+    const auto state=ao73_thermal(orbit,utc,a);
+    return state==Ao73Thermal::cooling||state==Ao73Thermal::cold?1000.:0.;
+}
+
 namespace {
 // Engineering scenarios, not measured present-day state or life forecasts.
 // Array and battery units are relative to one hour at mean bus demand.

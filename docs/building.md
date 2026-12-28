@@ -755,6 +755,13 @@ acquisition. The regular test searches the first second for the flat
 controls whose arrival is zero. Both versions run the scheduled orbital
 replay without an acquisition window.
 
+For [wide IF reception](matrix-satellite.md#checking-the-wide-receiver),
+the regular Matrix group includes `matrix_satellite_if` and `matrix_so131`.
+The optional contrast counts displacement estimates at the public
+calendars' fine-search radii. The longer AO-7 A check streams one
+573.44 s word and five quiet slots. The archive replay uses local
+recordings in `_ref/`. None of these checks needs a connected radio.
+
 The [blind receiver measurements](matrix-modem.md#coded-mfsk-device-scoring)
 describe the optional CPU, Automatic and forced GPU timing comparisons.
 

@@ -5,6 +5,8 @@
 #include "matrix/interference.hpp"
 #include "datapump/matrix/fm.hpp"
 #include "matrix/fm_exciter.hpp"
+#include "matrix/so131_exciter.hpp"
+#include "matrix/satellite_if.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/helper_carrier.hpp"
@@ -893,6 +895,8 @@ class CaptureConverter {
     std::uint32_t interpolation_clock_scale_;
     std::optional<double> mix_phase_;
     ReceiveCalibration calibration_;
+    std::unique_ptr<detail::SatelliteIf> scout_;
+    std::optional<detail::IfSideband> sideband_;
 
 public:
     explicit CaptureConverter(const Profile& profile, ReceiveCalibration calibration = {})
@@ -921,7 +925,8 @@ public:
     template<class Consume>
     void process(std::span<const float> input, std::uint64_t& input_frame, double center_hz,
                  const Consume& consume, std::stop_token stop, bool end = false, bool continuous_phase = false,
-                 double rate_hz_s = 0) {
+                 double rate_hz_s = 0, const audio::IfBand* band = nullptr,
+                 const audio::CaptureMonitor& observer = {}, double audio_hz = 0) {
         std::vector<float> real(input.size()), imag(input.size());
         // The mixer precedes the clock correction. Express the requested
         // audio center and the quadratic phase term in raw input frames.
@@ -943,7 +948,37 @@ public:
         }
         if (continuous_phase) mix_phase_ = phase;
         input_frame += input.size();
+        if (band) {
+            if (!scout_) scout_=std::make_unique<detail::SatelliteIf>(1./calibration_.source_step());
+            if (observer) {
+                const auto offset=sideband_ ? scout_->offset_hz() : band->prior;
+                if (!sideband_) sideband_.emplace();
+                sideband_->observe(real,imag,offset/calibration_.source_step(),audio_hz,observer);
+            }
+            const auto ready=scout_->process(real,imag,*band,stop);
+            real.resize(ready);
+            imag.resize(ready);
+            if (!ready) return;
+        }
+        convert(real,imag,consume,stop,end);
+    }
 
+    template<class Consume>
+    void drain_if(const Consume& consume, std::stop_token stop) {
+        if (!scout_) return;
+        std::array<float,4096> real,imag;
+        while (!stop.stop_requested()) {
+            const auto count=scout_->flush(real,imag);
+            if (!count) break;
+            convert(std::span(real).first(count),std::span(imag).first(count),consume,stop,false);
+        }
+        scout_.reset();
+    }
+
+private:
+    template<class Consume>
+    void convert(std::span<const float> real,std::span<const float> imag,
+                 const Consume& consume,std::stop_token stop,bool end) {
         const auto assemble = [&](std::span<const float> r, std::span<const float> i) {
             std::vector<Sample> iq(r.size());
             for (std::size_t n = 0; n < iq.size(); ++n) iq[n] = {r[n], i[n]};
@@ -1452,7 +1487,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::string_view device, const Update& update, const AudioReady& ready,
             std::stop_token stop, const Observe& observe, const audio::CaptureMonitor& capture_observer,
             bool exclusive_audio, const audio::ReceiveTuning& tuning, audio::ChannelMode channels,
-            ReceiveCalibration calibration, std::span<const ReceiveAlternative> alternatives) {
+            ReceiveCalibration calibration, std::span<const ReceiveAlternative> alternatives,
+            const audio::CaptureMonitor& tuned_observer) {
     profile.validate();
     if (!std::isfinite(calibration.sample_ppm) || std::abs(calibration.sample_ppm) > 200 ||
         !std::isfinite(calibration.shift_hz) || std::abs(calibration.shift_hz) > 2000)
@@ -1481,7 +1517,15 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
         handoff += 16384;
     }
     const auto monitor = observe ? AuxiliaryMonitor::working_bytes(auxiliary_radius) : 0;
-    ReceiveBank receiver(profile, key, search, alternatives, monitor + IqQueue::extra_bytes(handoff));
+    ReceiveBank receiver(profile, key, search, alternatives, monitor + IqQueue::extra_bytes(handoff) +
+                         (tuning ? detail::SatelliteIf::workspace : 0));
+    bool if_capable=false;
+    // Single producer on the converter worker. The raw observer remains
+    // entirely independent on the native capture thread.
+    audio::CaptureMonitor tuned;
+    if (tuning && tuned_observer) tuned=[&](std::span<const float> pcm,std::uint32_t rate) noexcept {
+        try {tuned_observer(pcm,rate);} catch (...) {}
+    };
     const auto iq_rate = profile.iq_rate_hz();
     AudioQueue queue;
     IqQueue iq_queue(iq_rate, handoff);
@@ -1589,23 +1633,6 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::optional<std::uint64_t> tuning_generation;
             int capture_correction_ms = 0;
             bool tuning_gap = false;
-            const auto reset_stream = [&] {
-                observation_utc_zero.reset();
-                if (capture_assembler) capture_assembler->gap();
-                IqQueue::Item gap;
-                gap.discontinuity = true;
-                if (!iq_queue.put(std::move(gap), capture_may_block.load(), stop) && !stop.stop_requested())
-                    throw CaptureOverflow("Matrix converted-IQ queue overflowed at capture discontinuity");
-                converter = CaptureConverter(profile, calibration);
-                if (pilot_tuner) pilot_tuner.emplace(profile, search.carrier_radius_hz, true);
-                next_iq = 0;
-                date.reset();
-            };
-            const auto break_tuning = [&] {
-                if (!tuning_gap) reset_stream();
-                tuning_gap = true;
-                tuning_generation.reset();
-            };
             const auto deliver_iq = [&](std::vector<Sample> iq) {
                 IqQueue::Item packet;
                 packet.tuning_generation = tuning_generation;
@@ -1635,6 +1662,25 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 packet.iq = std::move(iq);
                 if (!iq_queue.put(std::move(packet), capture_may_block.load(), stop) && !stop.stop_requested())
                     throw CaptureOverflow("Matrix converted-IQ queue overflowed; input continuity was lost");
+            };
+            const auto reset_stream = [&] {
+                converter.drain_if(deliver_iq,stop);
+                if (tuned) tuned({},0);
+                observation_utc_zero.reset();
+                if (capture_assembler) capture_assembler->gap();
+                IqQueue::Item gap;
+                gap.discontinuity = true;
+                if (!iq_queue.put(std::move(gap), capture_may_block.load(), stop) && !stop.stop_requested())
+                    throw CaptureOverflow("Matrix converted-IQ queue overflowed at capture discontinuity");
+                converter = CaptureConverter(profile, calibration);
+                if (pilot_tuner) pilot_tuner.emplace(profile, search.carrier_radius_hz, true);
+                next_iq = 0;
+                date.reset();
+            };
+            const auto break_tuning = [&] {
+                if (!tuning_gap) reset_stream();
+                tuning_gap = true;
+                tuning_generation.reset();
             };
             while (!stop.stop_requested()) {
                 auto item = queue.take();
@@ -1681,7 +1727,10 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                         if (valid) {
                             const auto frames = std::ceil((static_cast<long double>(segment->until_utc) - utc) / step);
                             count = static_cast<std::size_t>(std::min<long double>(count, std::max(1.L, frames)));
-                            const double center = center_frequency + segment->offset_hz;
+                            if (segment->satellite_if && !if_capable)
+                                throw Error("Matrix satellite IF requires 48 kHz USB capture through 19.5 kHz");
+                            const double center = (segment->satellite_if?detail::SatelliteIf::center_hz:center_frequency)
+                                                  + segment->offset_hz;
                             const double last_center = center + segment->rate_hz_s * (count - 1) * step;
                             const double raw = calibration.raw_hz(center), last_raw = calibration.raw_hz(last_center);
                             valid = raw > 0 && raw < audio_sample_rate / 2. &&
@@ -1712,9 +1761,13 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                             tuning_generation = segment->generation;
                             tuning_gap = false;
                             const double pilot_offset = pilot_tuner ? pilot_tuner->offset_hz() : 0.;
-                            converter.process(std::span(item->samples).subspan(first, count), input_frame,
-                                center_frequency + segment->offset_hz + pilot_offset, deliver_iq, stop,
-                                false, true, segment->rate_hz_s);
+                            const auto chunk=std::span(item->samples).subspan(first,count);
+                            if (tuned && !segment->satellite_if) tuned(chunk,audio_sample_rate);
+                            converter.process(chunk, input_frame,
+                                (segment->satellite_if?detail::SatelliteIf::center_hz:center_frequency) +
+                                    segment->offset_hz + pilot_offset, deliver_iq, stop,
+                                false, true, segment->rate_hz_s, segment->satellite_if?&segment->if_band:nullptr,
+                                tuned,center_frequency);
                         }
                         first += count;
                     }
@@ -1738,6 +1791,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     }
                 }
             }
+            converter.drain_if(deliver_iq,stop);
         } catch (...) {
             converter_failure = std::current_exception();
             queue.close();
@@ -1756,7 +1810,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
         capture_options.capture_channels = channels;
         capture_options.exclusive=exclusive_audio;
         capture_options.capture_monitor=observe_capture;
-        if (profile.wide_eme_capture) capture_options.resampling_band = audio::ResamplingBand::wide_audio;
+        if (profile.wide_eme_capture || tuning) capture_options.resampling_band = audio::ResamplingBand::wide_audio;
         const bool use_utc = profile.address_mode == AddressMode::utc;
         std::optional<audio::TimePrediction> next_timing;
         CaptureDating dating;
@@ -1806,6 +1860,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 };
                 check_band(profile, search);
                 for (const auto& alt : alternatives) check_band(alt.profile, alt.search);
+                if_capable=format.hardware_rate>=audio_sample_rate && format.usable_passband_hz>=19500;
                 capture_may_block.store(format.capture_callback_may_block);
                 configured.store(true, std::memory_order_release);
                 observer_rate=format.hardware_rate;
@@ -1821,6 +1876,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
         if(observer_rate)observe_capture({},0);
         queue.close();
         if (converter_worker.joinable()) converter_worker.join();
+        if (tuned) tuned({},0);
         iq_queue.close();
         if (scorer_worker.joinable()) scorer_worker.join();
         observation_queue.close();
@@ -1837,6 +1893,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
         }
     }
     if (converter_worker.joinable()) converter_worker.join();
+    if (tuned) tuned({},0);
     iq_queue.close();
     if (scorer_worker.joinable()) scorer_worker.join();
     observation_queue.close();
@@ -1992,6 +2049,12 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
         throw Error("Matrix transmit amplitude must be in (0, 1]");
     if (profile.fm_compact != courtesy.fm_audio)
         throw Error("Compact Matrix FM-D and its FM exciter must be used together.");
+    std::optional<satellite::So131Precompensation> so131;
+    if (courtesy.so131_compensation) {
+        if (noise || carrier || courtesy.fm_audio)
+            throw Error("SO-131 compensation requires direct Matrix DATA without Helper.");
+        so131.emplace(detail::so131_precompensation(profile,true));
+    }
     if (courtesy.fm_audio &&
         (noise || calibrated || carrier || !profile.coded_mfsk || profile.hopping ||
          profile.fhss.enabled() || profile.guarded_hops() || profile.transmit_audio_center_hz() != fm::audio_center_hz ||
@@ -2151,7 +2214,10 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
                     phase=std::span(correction).first(n);
                     destination=destination.first(n);
                 }
-                const auto count = waveform ? (fm_exciter
+                if (!waveform && so131) so131->reset();
+                const auto count = waveform ? (so131
+                    ? detail::render_so131(*so131,*waveform,destination,word_cursor,phase)
+                    : fm_exciter
                     ? fm_exciter->render(*waveform, destination, word_cursor, amplitude)
                     : waveform->render(destination, word_cursor, phase)) :
                     std::min(destination.size(), word_frames - word_cursor);

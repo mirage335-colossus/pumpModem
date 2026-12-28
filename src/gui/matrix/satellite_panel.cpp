@@ -1,5 +1,7 @@
 #include "../satellite_clock_evidence.hpp"
 #include "satellite_panel.hpp"
+#include "satellite_if_plan.hpp"
+#include "datapump/satellite/ao73.hpp"
 #include "datapump/matrix/fm.hpp"
 #include "ao7_diversity.hpp"
 #include "../satellite_ft_activity.hpp"
@@ -610,14 +612,28 @@ bool SatellitePanel::refresh_usb(bool direct) {
     return false;
 #endif
 }
+void SatellitePanel::retain_if_pep(bool confirmed) {
+    // Only the controller knows whether the entire PEP binding (including
+    // the operator's reference and playback device) is still current.
+    const bool required=if_split_for_pep();
+    if(!confirmed||!monitor_)if_pep_mod_.reset();
+    else if(!if_split_)if_pep_mod_=monitor_->usb_mod_level();
+    if(required!=if_split_for_pep())dirty_=true;
+}
+bool SatellitePanel::if_split_for_pep() const {
+    return field(F::matrix_radio_mode).selected=="calibrated"&&!fm_audio()&&
+           !if_pep_mod_.value_or(0);
+}
 std::optional<std::string> SatellitePanel::calibration_context(bool require_verified) const {
     if(!channel_||!watts_||!active_||field(F::satellite_rig).selected!="auto"||
-       !transmit_configured(*watts_)||(require_verified&&!monitor_->power_ready(*active_,*watts_)))return {};
+       !transmit_configured(*watts_)||(require_verified&&(if_split_||!monitor_->power_ready(*active_,*watts_))))return {};
     const int percent=ic7100_power_percent(tx_dial_,*watts_);
     if(!percent)return {};
     const auto control=std::to_string(percent);
     const auto band=std::to_string(ic7100_power_group(tx_dial_));
-    const auto level=monitor_->usb_mod_level();
+    // IF carries no TX readback. Retain an existing measurement for comparison
+    // only. Confirmation and final preflight always read the actual AF split.
+    const auto level=if_split_?if_pep_mod_:monitor_->usb_mod_level();
     if(!level.value_or(0)||usb_mixer_.muted)return {};
     // A failed mixer read must not match a prior failure and thereby
     // "verify" the gain of the direct Linux playback path.
@@ -633,6 +649,8 @@ bool SatellitePanel::fm_audio() const {
 }
 bool SatellitePanel::transmit_configured(double applied_watts) const {
     if(field(F::satellite_operation).selected=="so50-tone")return false;
+    if(active_&&catalog()[*active_].norad==39444&&
+       !ao73_thermal_eligible(orbits_.at(39444),last_tick_,correction(39444,last_tick_)))return false;
     if(active_&&catalog()[*active_].matrix_fm()&&
        (!eligible(*active_)||field(F::satellite_operation).selected!="track"))return false;
     if(maintaining_||interim_rx_||field(F::satellite_operation).selected=="maintain"||
@@ -666,6 +684,7 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
     if(active_&&catalog()[*active_].matrix_fm()) {
         power=matrix::TransmitPower{};
         power.fm_audio=fm_audio();
+        power.so131_compensation=!noise&&catalog()[*active_].norad==101101;
         allow_drive=false;
     }
     if(!noise&&active_&&*active_<catalog().size()&&catalog()[*active_].norad==7530)
@@ -772,6 +791,18 @@ bool SatellitePanel::begin_transmit(double applied_watts,const matrix::Profile& 
         update_transmit_power(last_tick_);
     }
     if(field(F::satellite_rig).selected=="auto") {
+        if(if_split_) {
+            // An unscheduled request (e.g. Transmit noise) can arrive while
+            // listening to IF. Restore only this channel's current AF plan.
+            // begin_transmit waits for a fresh CI-V readback before playback.
+            const auto& split=*if_split_;
+            if(split.mode!=*active_||split.plan.receive_only||split.plan.operator_ptt||
+               split.plan.tx_dial_hz!=tx_dial_||split.plan.tx_power_watts!=watts_) {
+                live_courtesy_.reset();return false;
+            }
+            monitor_->tune(split.mode,split.plan,0,true,split.slope,device_);
+            if_split_.reset();
+        }
         if(!monitor_->begin_transmit(*active_,*watts_,true)) {live_courtesy_.reset();return false;}
         transmitting_watts_=watts_;
     }
@@ -853,6 +884,7 @@ bool SatellitePanel::protect_matrix(std::size_t i,double utc) {
     const auto& p=entries_[i].position;
     if(!p||p->elevation_deg<0||mode.matrix_receive_only()||!satellite_in_bands(mode,bands()))return false;
     if(mode.norad==7530&&sunlight_fraction(*p,utc)==0)return false;
+    if(mode.norad==39444&&!ao73_thermal_eligible(orbits_.at(mode.norad),utc,correction(mode.norad,utc)))return false;
     const bool paired=field(F::satellite_target).selected=="ao7-pair";
     if(!paired&&(field(F::satellite_pass_use).selected!="auto"||field(F::satellite_relay_gaps).selected=="off"))
         return true; // No shared central DATA calendar was selected.
@@ -885,6 +917,8 @@ bool SatellitePanel::protect_matrix(std::size_t i,double utc) {
     return slot.pass&&matrix_receive_window(*slot.pass,mode,utc,slot.guard);
 }
 void SatellitePanel::release(bool restore) {
+    if_split_.reset();
+    if_pep_mod_.reset();
     acquisition_.reset();
     // stop() serializes RX verification ahead of restoration. An unverified
     // physical PTT or a lost link prevents the rig from restoring over TX.
@@ -1875,6 +1909,8 @@ void SatellitePanel::choose(double utc,bool transmitting,bool automatic_usb) {
         if(!eligible(i)||!e.position)continue;
         const auto& m=catalog()[i];
         if(operation=="so50-tone"&&(target!=key(i)||m.norad!=27607||e.position->elevation_deg<=0))continue;
+        if(operation=="track"&&target=="auto"&&m.norad==39444&&
+           !ao73_thermal_eligible(orbits_.at(m.norad),utc,correction(m.norad,utc)))continue;
         if(operation=="track"&&m.geostationary()&&e.position->elevation_deg<5.)continue;
         if(operation=="track"&&target=="ao7-pair"&&!protect_matrix(i,utc))continue;
         // Keep a deliberate listen and a blind search possible with stale
@@ -2247,6 +2283,10 @@ void SatellitePanel::update_relay_model(double utc) {
 std::optional<Qo100Station> SatellitePanel::tracking_converter() const {
     if(!channel_||!active_||catalog()[*active_].norad!=43700)return {};
     return settings().qo100;
+}
+bool SatellitePanel::tracking_so131() const {
+    const auto index=transfer_&&!interim_rx_?std::optional{transfer_->index}:active_;
+    return index&&catalog()[*index].norad==101101;
 }
 bool SatellitePanel::tracking_fm_audio() const {
     return channel_&&active_&&catalog()[*active_].matrix_fm_audio();
@@ -2918,13 +2958,13 @@ std::string SatellitePanel::channel_summary(SatellitePlacement placement) {
     if(m.matrix_fm()) {
         info<<"Single user · verify current mode, permission and clear channel before TX.\n";
         if(m.matrix_fm_audio()) {
-            info<<"FM-D + 67.0 Hz CTCSS up · USB-D upper sideband down.\n"
-                <<matrix::fm::sideband_center_hz<<" Hz reference · RX dial "<<-matrix::fm::translation_hz
+            info<<"FM-D + 67.0 Hz CTCSS up · upper sideband down.\n"
+                <<matrix::fm::sideband_center_hz<<" Hz reference · manual USB dial "<<-matrix::fm::translation_hz
                 <<" Hz below carrier · "<<matrix::fm::audio_center_hz<<" Hz audio · 2.2 kHz SSB.\n";
             if(m.norad==27607)
                 info<<"SO-50 timer · pin SO-50 and select arm tone if needed · 74.4 Hz for 2 s opens 10 min.\n"
                     <<"250 mW nominal TX · attitude fades and vertical antenna nulls can interrupt a pass.\n";
-        } else info<<"Experimental USB-D both ways · transparent Mode 1 only, no regeneration.\n";
+        } else info<<"Experimental USB-D TX · transparent Mode 1 only, no regeneration.\n";
         if(placement.kind!=SatellitePlacementKind::invalid)
             info<<"RX tone span estimate "<<number(std::ceil(placement.high_hz-placement.low_hz))<<" Hz\n";
         return info.str();
@@ -3454,6 +3494,10 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             RigPlan plan{std::round(dial-rx_lo),matrix_dials.tx_hz,m.inverting,m.matrix_receive_only()||scan||beacon||listen};
             plan.wide_rx=listen&&!beacon&&!m.receive_only()&&(!survey_hz_||survey_ft_);
             std::optional<double> matrix_dial;
+            std::optional<MatrixIfPlan::Tuning> if_tuning;
+            MatrixIfPlan acquisition;
+            const bool wide_matrix=controlled&&!preview&&!scheduled&&!transmitting_watts_&&
+                operation=="track"&&!m.matrix_receive_only()&&!if_split_for_pep();
             SatelliteAcquisition::Window window{};
             double rx_shift=0;
             if(operation=="track"&&!m.matrix_receive_only()) {
@@ -3462,7 +3506,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     plan.tone_tenths_hz=670;
                     plan.tx_lsb=false;
                 }
-                if(controlled&&!transmitting&&!scheduled&&!configured.rx_hz&&!m.geostationary()&&
+                if(!wide_matrix&&controlled&&!transmitting&&!scheduled&&!configured.rx_hz&&!m.geostationary()&&
                    accepted_channel_==up&&matrix_radius_hz&&receiving_word_seconds>0&&(p.elevation_deg>=0||hold_rx)) {
                     // Compare residual uncertainty around the tuned trajectory
                     // with the waveform aperture. If phase is ambiguous, use
@@ -3480,6 +3524,14 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 // VFO frequency, even across band changes in one listener.
                 const auto tuned=MatrixReceiveReference::tune(predicted,learned,controlled,receiver_shift_,receiver_serial_);
                 matrix_dial=tuned.continuous;
+                if(wide_matrix) {
+                    const double thermal=m.norad==39444?
+                        ao73_acquisition_prior_hz(orbits_.at(m.norad),rx_utc,correction(m.norad,rx_utc)):0;
+                    const auto allowance=m.geostationary()?0.:uncertainty.rate_km_s?
+                        down* *uncertainty.rate_km_s/c:6000.;
+                    acquisition=matrix_if_plan(m,thermal,allowance,configured.rx_hz.has_value()||learned.has_value());
+                    if_tuning=acquisition.tune(predicted+satellite_audio_hz(up),learned,receiver_shift_,receiver_serial_);
+                }
                 rx_shift=*matrix_dial-predicted;
                 plan.rx_dial_hz=tuned.radio;
                 plan.wide_rx=!m.geostationary();
@@ -3515,7 +3567,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             needle_hz_=scan?scan_rf/q-(beacon_tile_||m.beacon_only?0.:rx_trim):
                 beacon?down:listen?center+extra:
                 operation=="track"&&m.matrix_fm_audio()?matrix_downlink_center(m,x):down-rx_trim;
-            if(!preview)rx_dial_=plan.rx_dial_hz;
+            if(!preview)rx_dial_=if_tuning?if_tuning->radio_hz:plan.rx_dial_hz;
             if(matrix_dial) {
                 s<<m.name<<" RX "
                  <<(configured.rx_hz?"trim ":current_reference?"Auto · live beacon ":
@@ -3789,7 +3841,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 <<number((utc-orbits_.at(m.norad).epoch_utc())/day,1)<<" d\n";
             const bool data_mode=live&&field(F::satellite_rig).selected=="auto";
             s<<clock_text(utc)<<"   "<<m.name<<"   "<<number(p.range_rate_km_s,3)<<" km/s   "
-                <<number(p.elevation_deg,1)<<"° elevation\n"<<(arm?"FM":data_mode?"USB-D":"USB")<<" RX "<<number(plan.rx_dial_hz)<<" Hz";
+                <<number(p.elevation_deg,1)<<"° elevation\n"<<(if_tuning?"12 kHz IF":arm?"FM":data_mode?"USB-D":"USB")
+                <<" RX "<<number(if_tuning?if_tuning->radio_hz:plan.rx_dial_hz)<<" Hz";
             if(arm)s<<"   FM TX "<<number(plan.tx_dial_hz)<<" Hz · 74.4 Hz · "<<drive_text(*plan.tx_power_watts);
             else if(interim_rx_)s<<" · Matrix RX until TX preflight";
             else if(!plan.receive_only)s<<"   "<<(m.matrix_fm_audio()?"FM":m.inverting?"LSB":"USB")<<(data_mode?"-D TX ":" TX ")<<number(plan.tx_dial_hz)
@@ -3819,10 +3872,16 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             else if(listen&&!beacon&&window_guard>1000)s<<" · sweep "<<number(extra)<<" Hz";
             else if(listen&&!beacon&&extra!=0)s<<" · FT window "<<number(extra)<<" Hz";
             if(channel_&&operation=="track"&&accepted_channel_==channel_&&matrix_radius_hz) {
-                // Show just the current acquisition step, even when the
-                // controller will retune over a wider range later.
                 matrix_search_=search_bounds(matrix_downlink_center(m,x)+window.offset_hz,
                                              *matrix_radius_hz,applied_profile,false);
+                if(if_tuning) {
+                    const auto& band=acquisition.band;
+                    matrix_search_=search_bounds(matrix_downlink_center(m,x)+acquisition.shift_hz,
+                                                 band.high,applied_profile,false);
+                    s<<"\nIF acquisition "<<number(acquisition.shift_hz+band.low)<<" to "
+                     <<number(acquisition.shift_hz+band.high)<<" Hz · prior "
+                     <<number(acquisition.shift_hz+band.prior)<<" Hz";
+                }
                 s<<"\nMatrix carrier search ±"<<number(*matrix_radius_hz,2)<<" Hz";
                 if(guard>*matrix_radius_hz)s<<" · site error alone may exceed search";
             }
@@ -3923,6 +3982,15 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 const auto before=at(rx_utc-.5),after=at(rx_utc+.5);
                 const double slope=before&&after?-down*(after->range_rate_km_s-before->range_rate_km_s)/c:0;
                 if(controlled)radio_was_set_=true;
+                if_split_.reset();
+                if(if_tuning) {
+                    // A single receive VFO cannot authorize PTT. Preserve the
+                    // separate AF plan for fresh split verification at launch.
+                    if_split_=IfSplit{i,plan,slope};
+                    plan=RigPlan{if_tuning->radio_hz,0,false,true,{},RigProfile::tunnel_if};
+                    plan.if_band=acquisition.band;
+                    matrix_dial=if_tuning->model_hz;
+                }
                 monitor_->tune(i,plan,scan?scan_slope_:0,controlled,scan?0:slope,device_,
                                !scan&&beacon&&direct_carrier(m)?m.beacon_hz*q-rx_lo+bias.value_or(0.):0.,utc,
                                controlled?matrix_dial:std::nullopt);
@@ -3947,6 +4015,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     <<number(a.shift_seconds+a.rate*(utc-a.reference_utc),2)<<" s · frequency bias excluded\n";
             }
             if(m.norad==7530&&sunlight_fraction(p,utc)==0)s<<"Predicted full eclipse · no solar power.\n";
+            if(m.norad==39444&&!ao73_thermal_eligible(orbits_.at(m.norad),utc,correction(m.norad,utc)))
+                s<<"AO-73 cold · deep eclipse or warming · Auto TX unavailable.\n";
             s<<m.advisory;
         } else {
             release();

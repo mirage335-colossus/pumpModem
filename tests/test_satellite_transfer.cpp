@@ -6,6 +6,7 @@
 #include "datapump/satellite/region.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/illumination.hpp"
+#include "datapump/satellite/ao73.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -1431,6 +1432,65 @@ void conditional_schedule() {
     catch(const std::invalid_argument&) {rejected=true;}
     require(rejected,"conditional forecast supplied a simulated physical path");
 }
+void ao73_thermal_windows() {
+    // Precise OMM and CP.tsv in the archived Dec 28 AO-73 field test.
+    // At both recovered openings the satellite was already in shadow.
+    GeneralPerturbations gp{39444,1798364483.536031961,97.8521,337.4995,.0032649,
+                            265.59,94.1598,15.1184127,.00020694576,.0000351};
+    const Orbit orbit(gp);
+    constexpr double entry=1798451956.,exit=1798453290.;
+    for(double t:{1798452495.360,1798452609.024}) {
+        const auto p=orbit.at(t,{});
+        require(p&&sunlight_fraction(*p,t)==0.&&ao73_thermal_eligible(orbit,t)&&
+                ao73_acquisition_prior_hz(orbit,t)==1000.,
+                "lost a verified early-eclipse AO-73 return or reversed the acquisition prior");
+    }
+    require(ao73_thermal_eligible(orbit,entry+895)&&!ao73_thermal_eligible(orbit,entry+905)&&
+            !ao73_thermal_eligible(orbit,exit+295)&&ao73_thermal_eligible(orbit,exit+305)&&
+            ao73_acquisition_prior_hz(orbit,exit+305)==0.,
+            "AO-73 deep shadow or thermal recovery interval missing");
+    require(!ao73_thermal_eligible(orbit,NAN)&&!ao73_thermal_eligible(orbit,entry,{NAN})&&
+            !ao73_thermal_eligible(orbit,entry+895,{20.}),
+            "AO-73 accepted missing ephemeris data or ignored the orbital adjustment");
+
+    // Synthetic changes in orbit plane create a grazing 13.5 min eclipse
+    // followed by sunrise and a full orbit with no shadow, respectively.
+    gp.node_deg=344.9995;
+    const Orbit graze(gp);
+    require(sunlight_fraction(*graze.at(entry+930,{}),entry+930)==0.&&
+            sunlight_fraction(*graze.at(entry+1100,{}),entry+1100)==1.&&
+            ao73_thermal_eligible(graze,entry+1100),
+            "a short eclipse became colder after reillumination");
+    gp.node_deg=349.4995;
+    const Orbit summer(gp);
+    for(double t=entry;t<entry+5800;t+=60)
+        require(ao73_thermal_eligible(summer,t)&&ao73_acquisition_prior_hz(summer,t)==0.,
+                "AO-73 excluded a sustained sunlit arc");
+
+    const auto sub=orbit.at(entry+960,{});
+    const Site site{sub->latitude_deg,sub->longitude_deg,0};
+    const SatelliteSettings settings{4,16,0};
+    const auto offset=matrix_channel(catalog()[5]).offset_hz;
+    SatelliteOpportunity partial{5,{entry+650,entry+1100,entry+960,90},offset,{}};
+    partial.launch_slack_seconds=15;
+    auto cold=partial;
+    cold.window.start_utc=entry+915;
+    for(auto kind:{SatelliteSchedule::conditional,SatelliteSchedule::simulated}) {
+        require(!plan_transfer(orbit,cold,site,site,settings,entry,1,1,0,kind),
+                "scheduled an AO-73 train entirely in deep eclipse");
+        const auto fit=plan_transfer(orbit,partial,site,site,settings,entry,1,1,0,kind);
+        require(fit&&fit->latest_end_utc<entry+900&&*fit->link.inputs.carrier_hz==435142000.,
+                "AO-73 lost the warm part of a pass or changed its fixed uplink");
+        if(kind==SatelliteSchedule::conditional) {
+            require(live_path_fits(orbit,*fit,{},site,site,0,settings,fit->start_utc),
+                    "valid early AO-73 opening failed the live guard");
+            auto delayed=*fit;
+            delayed.latest_end_utc=entry+915;
+            require(!live_path_fits(orbit,delayed,{},site,site,0,settings,delayed.start_utc),
+                    "AO-73 launch allowance extended into the cold interval");
+        }
+    }
+}
 void ao7_illumination() {
     // This fixture deliberately uses the propagated geometry as a geometric
     // test, not a claim about AO-7's present operating mode or orbit accuracy.
@@ -1611,6 +1671,7 @@ int main(int argc, char** argv) try {
     check_so50_path();
     check_so131_path();
     check_ao7_diversity();
+    ao73_thermal_windows();
     check_pass_durations();
     test();reception_area();marginal_power();interval_power();shared_profile();declared_relay_reception();comparative_passes();conditional_schedule();ao7_illumination();physical_scenarios();fm_transfer();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
 catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

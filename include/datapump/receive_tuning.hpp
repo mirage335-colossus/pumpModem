@@ -10,6 +10,14 @@ namespace datapump::audio {
 // Never used as permission to change the host clock or launch a message.
 inline constexpr int max_capture_correction_ms=6000;
 
+// Coarse carrier interval relative to the digitally tracked RF centre,
+// in Hz. The first mixer already accounts for any IF dial displacement.
+// The fine search and individual waveform positions are still independent.
+struct IfBand {
+    double low=-1000, high=1000, prior=0, half_span=1000;
+    bool intermittent=false; // Keep the coarse LO through the relay's off interval.
+};
+
 // Local receive oscillator relative to the agreed audio center, evaluated
 // at the first sample's UTC. A positive offset mixes a high signal down.
 // The segment ends at the next physical dial step or prediction boundary.
@@ -22,6 +30,10 @@ struct TuningSegment {
     // Add to the host timestamp only for Matrix UTC address acquisition.
     // Physical dial history and oscillator integration always use host time.
     int capture_correction_ms=0;
+    // Acknowledged receiver-only USB IF. The physical dial is RF, so
+    // offset_hz is relative to the 12 kHz IF rather than the AF carrier.
+    bool satellite_if=false;
+    IfBand if_band{};
 };
 // No callback means ordinary capture. A configured callback returning no
 // segment means that the corresponding audio cannot be assigned to a dial.

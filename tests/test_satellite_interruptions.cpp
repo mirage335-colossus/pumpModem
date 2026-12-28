@@ -219,6 +219,67 @@ void scheduled_cycle() {
     expect_complete("TO-108 scheduled path",peer,sim);
 }
 
+void to108_public_pages() {
+    // High common pass of the fixed test orbit. The former public
+    // reference missed the 13 dB reserve even for one ten-bit word.
+    using namespace satellite;
+    const auto& relay=mode(44881);
+    const auto elements=builtin_elements().at(relay.norad);
+    const Orbit orbit(elements.line1,elements.line2);
+    const Site tx{30.52,-97.83,210},rx{32.75,-97.33,200};
+    constexpr double peak=1798604640.;
+    const auto windows=predict_common_passes(orbit,tx,rx,peak-420,840);
+    check(!windows.empty(),"Missing TO-108 common pass");
+    const auto offset=matrix_channel(relay).offset_hz;
+    SatelliteOpportunity op{std::size_t(&relay-catalog().data()),windows.front(),offset,{},5};
+    op.launch_slack_seconds=15.;
+    SatelliteSettings settings{40,0,13};
+    settings.automatic_power=true;
+    settings.fill_pass=true;
+    const auto schedule=[&](SatelliteSettings s) {
+        return plan_transfer(orbit,op,tx,rx,s,op.window.start_utc,1,matrix::satellite_quiet_slots,0,
+                             SatelliteSchedule::conditional);
+    };
+    const auto live=schedule(settings);
+    check(live&&live->min_margin_db>=settings.margin_db&&live->link.effective_watts<=35.&&
+          live_path_fits(orbit,*live,{},tx,rx,0,settings,live->start_utc),
+          "TO-108 failed to admit a viable omnidirectional page");
+    settings.watts=4.;
+    check(!schedule(settings),"TO-108 admitted a page without the physical reserve");
+    const auto plans=pass_receive_plans(relay,relay.uplink_hz+offset,settings);
+    const auto& sent=live->link.plan.profile;
+    const auto match=std::ranges::find_if(plans,[&](const auto& plan) {
+        return plan.profile.copies==sent.copies&&plan.profile.mfsk_looks==sent.mfsk_looks&&
+               plan.profile.mfsk_interleave_depth()==sent.mfsk_interleave_depth()&&
+               plan.profile.waveform==sent.waveform;
+    });
+    double work=0.;
+    for(const auto& plan:plans)work+=plan.estimated_receiver_work;
+    check(match!=plans.end()&&work<=1.&&match->profile.mfsk_interleave_depth()>=5,
+          "TO-108 public RX calendars disagree with TX or exceed the work budget");
+    check_cycle_bound(*match);
+
+    // Unknown opening phase, residual drift and a relay worse than the
+    // nominal two seconds in seven. The receiver has no gate information.
+    constexpr std::array<std::uint16_t,5> words{1004,871,493,517,993};
+    for(unsigned n:{1u,5u}) {
+        auto plan=*match;
+        plan.cn0_db_hz=n==1?28.:38.;
+        matrix::Simulation sim;
+        sim.seed=44882+n;
+        sim.relay_cycle=n==1?matrix::SimulationRelayCycle{7.,2.,.63}:
+                             matrix::SimulationRelayCycle{7.2,1.6,5.75};
+        const double offset_hz=n==1?281.25:-187.5;
+        const double seconds=plan.word_seconds*n;
+        sim.path_frequencies={{0.,offset_hz},{seconds,offset_hz+.1*seconds}};
+        if(n==5)sim.path_gains={{{0.,11.},std::nullopt},{{102.,14.},-22.},{{204.,5.},std::nullopt}};
+        const auto data=std::span(words).first(n);
+        const auto result=run(plan,sim,data);
+        check(!result.premature&&result.completions==1&&std::ranges::equal(result.decoded,data),
+              "TO-108 public page lost DATA or closed incorrectly");
+    }
+}
+
 void long_pass_message() {
     const auto& rs=mode(44909);
     SatelliteSettings settings{40,12,13};
@@ -363,6 +424,8 @@ int main(int argc, char** argv) {
                     total+=plan.estimated_receiver_work;
                     std::cout<<m.norad<<" up="<<m.uplink_hz<<" word="<<plan.word_seconds
                              <<" copies="<<p.copies<<" looks="<<p.mfsk_looks<<" positions="<<p.position_count()
+                             <<" hold_s="<<1./p.fsk_rate_hz()<<" radius_hz="<<plan.search.carrier_radius_hz
+                             <<" min_cn0_at_13db="<<plan.cn0_db_hz-plan.margin_db+13.
                              <<" depth="<<p.mfsk_interleave_depth()<<" work="<<plan.estimated_receiver_work
                              <<" retained="<<1-plan.modeled_outage_fraction<<" total="<<total<<'\n';
                 }
@@ -388,6 +451,7 @@ int main(int argc, char** argv) {
         expect_complete("RS-44 without interruptions",baseline,{});
         cycle();
         scheduled_cycle();
+        to108_public_pages();
         fading();
         step();
         severe_satellite_paths();

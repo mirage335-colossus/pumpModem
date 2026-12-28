@@ -324,9 +324,14 @@ void pass_replay() {
               "Scheduled replay did not use the expected SSB geometry");
         if(id==101101) {
             check(sim.relay_cycle.has_value(),"Missing SO-131 squelch renewal");
+            check(sim.fm_relay->so131_compensation &&
+                  sim.fm_relay->discriminator_highpass_hz==satellite::so131_highpass_hz &&
+                  sim.fm_relay->deviation_scale==satellite::so131_gain,
+                  "SO-131 replay omitted slow relaxation or its transmitter inverse");
             // Exercise the adverse timing case, with the whole renewal at the opening.
             sim.relay_cycle->phase_seconds=58.;
-        }
+        } else check(!sim.fm_relay->so131_compensation && !sim.fm_relay->discriminator_highpass_hz,
+                     "SO-131 compensation leaked into a conventional FM relay");
         std::cout<<" · "<<t->end_utc-t->start_utc<<" s · "<<t->link.cn0_db_hz<<" dB-Hz"<<std::endl;
         const auto got=decode(t->link.plan,sim);
         check(!got.premature&&got.completed==1&&std::ranges::equal(got.decoded,page),
@@ -409,6 +414,87 @@ void sampled_limiter_path() {
           "Optional discriminator AC coupling did not suppress a steady low-frequency offset");
 }
 
+void so131_relaxation() {
+    using namespace matrix;
+    // Field tone duration and spacing, independent address and payload.
+    // Score the entire sequence, including holds that run out of TX room.
+    const Profile p{.copies=4,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=10};
+    const auto key=Crypto::amateur();
+    const auto schedule=make_schedule(p,key,0);
+    const auto iq=modulate(p,schedule,379);
+    const auto hz=[&](const auto& v,std::size_t i) {
+        return std::arg(v[i]*std::conj(v[i-1]))*p.iq_rate_hz()/(2*std::numbers::pi);
+    };
+    auto drive=iq;
+    auto inverse=matrix::detail::so131_precompensation(p,false);
+    for(auto& z:drive) z*=Sample(std::polar(1.,inverse.correction(z)));
+    for(std::size_t i=1;i<iq.size();++i) {
+        const auto f=hz(drive,i);
+        check(f>=-1000.01&&f<=937.51&&std::abs(std::abs(drive[i])-std::abs(iq[i]))<1.e-6,
+              "Direct precompensation exceeded the original tone limits or changed the envelope");
+    }
+    for(auto [gain,tau]:{std::pair{satellite::so131_gain,satellite::so131_tau_seconds},
+                         std::pair{1.30,.45},std::pair{1.46,.59}}) {
+        unsigned previous=0;
+        double drift_before=0.;
+        for(bool compensate:{false,true}) {
+            auto sim=flat_path();
+            sim.fm_relay=FmRelay{.path=FmPath::limiter,.uplink_cn0_db_hz=160.,.deviation_scale=gain,
+                .discriminator_highpass_hz=1./(2*std::numbers::pi*tau),.so131_compensation=compensate};
+            auto got=iq;
+            matrix::detail::render_fm_relay(got,p,key,0,std::nullopt,{},sim,{});
+            unsigned in=0;
+            double drift=0.;
+            const auto hold=p.tone_samples();
+            for(std::size_t i=0;i<iq.size();i+=hold) {
+                const auto mid=i+hold/2;
+                drift+=std::abs(hz(got,i+hold/5)-hz(got,i+4*hold/5));
+                in+=std::abs(hz(got,mid)-hz(iq,mid))<p.tone_spacing_hz()/2.;
+            }
+            std::cout<<"SO-131 synthetic gain="<<gain<<" tau="<<tau<<" precomp="<<compensate
+                     <<" on_grid="<<in<<"/"<<p.tone_count()<<" mean_drift_hz="<<drift/p.tone_count()<<'\n';
+            if(!compensate){previous=in;drift_before=drift;}
+            else {
+                check(in>2*previous&&drift<drift_before/3,
+                      "SO-131 inverse failed to improve a slow discriminator response");
+                if(gain==satellite::so131_gain)
+                    check(5*in>4*p.tone_count(),"Matched SO-131 inverse lost too many holds");
+            }
+        }
+    }
+
+    // Real playback uses 48 kHz instead of 8 kHz analytic IQ. Verify
+    // phase continuity across arbitrary callback and tuning boundaries.
+    const AudioWaveform waveform(p,schedule,379,.7f);
+    auto render=[&](std::size_t chunk,double hz,double phase=0.) {
+        auto state=matrix::detail::so131_precompensation(p,true);
+        std::vector<float> pcm(waveform.size_samples());
+        std::array<double,1024> tuning{};
+        for(std::size_t i=0;i<pcm.size();) {
+            const auto n=std::min(chunk,pcm.size()-i);
+            for(std::size_t j=0;j<n;++j)tuning[j]=phase+2.*std::numbers::pi*hz*(i+j)/audio_rate;
+            const auto written=matrix::detail::render_so131(state,waveform,
+                std::span(pcm).subspan(i,n),i,std::span(tuning).first(n));
+            check(written==n,"SO-131 PCM render dropped samples");
+            i+=n;
+        }
+        return pcm;
+    };
+    const auto pcm=render(1024,41.), split=render(227,41.);
+    const auto real=render(227,0.), imaginary=render(227,0.,-std::numbers::pi/2.);
+    double energy=0.;
+    for(std::size_t i=0;i<pcm.size();++i) {
+        const double angle=2.*std::numbers::pi*41.*i/audio_rate;
+        const double expected=real[i]*std::cos(angle)-imaginary[i]*std::sin(angle);
+        // AudioWaveform re-seeds its phase oscillator at callback starts.
+        check(std::abs(pcm[i]-split[i])<2.e-7&&std::abs(pcm[i])<.70001f,
+              "SO-131 PCM or level depended on callback boundaries");
+        check(std::abs(expected-pcm[i])<3.e-7,"SO-131 inverse also corrected ground Doppler");
+        energy+=pcm[i]*pcm[i];
+    }
+    check(std::abs(energy/pcm.size()-.7*.7/2.)<.001,"SO-131 compensation lost drive");
+}
+
 void fm_paths() {
     // V/u FM repeaters (e.g. ISS/SO-50) return conventional audio FM. Their
     // asymmetric audio excitation must survive the limiter/discriminator and
@@ -438,6 +524,7 @@ void fm_paths() {
     expect_complete("SO-131 limiter",limiter,matrix::FmPath::limiter,68.,52.);
     expect_complete("SO-131 limiter with opening fade",limiter,matrix::FmPath::limiter,68.,52.,true);
     sampled_limiter_path();
+    so131_relaxation();
 
     // Cold squelch / missing access tone and failure to capture the uplink
     // must not leak DATA or fabricate physical message completion.

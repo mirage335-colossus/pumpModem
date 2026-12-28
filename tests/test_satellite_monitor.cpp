@@ -101,7 +101,7 @@ void matrix_tuning_monitor() {
     await([&]{return monitor->tuned(0);},"Matrix fixture did not tune");
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
     auto a=tuning(now());
-    check(a&&a->offset_hz==0.&&a->rate_hz_s==0.,"acknowledged Matrix dial missing");
+    check(a&&!a->satellite_if&&a->offset_hz==0.&&a->rate_hz_s==0.,"acknowledged Matrix dial missing");
     monitor->tune(0,plan,0,true,0,"fake-local",0,now(),435600000.);
     check(tuning(now()).has_value(),"unchanged Matrix dial lost");
     monitor->tune(0,plan,0,true,0,"fake-local");
@@ -110,6 +110,74 @@ void matrix_tuning_monitor() {
     check(!tuning(now()),"stopped Matrix dial retained");
     monitor.reset();
     check(!tuning(now()),"expired Matrix owner retained");
+}
+void matrix_if_monitor() {
+    const auto now=[] {return std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();};
+    using Bytes=FakeRadio::Bytes;
+    const auto radio=std::make_shared<FakeRadio>();
+    const auto original_modes=radio->mode;
+    const auto original_dials=radio->frequency;
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<LocalRadio>(radio);});
+    auto tuning=Monitor::matrix_tuning(monitor);
+    constexpr double model=435636000.375;
+    RigPlan plan{435636700,0,false,true,{},RigProfile::tunnel_if};
+    plan.if_band={-6000,6000,0};
+    monitor->tune(0,plan,0,true,0,"fake-local");
+    await([&]{return monitor->tuned(0);},"Matrix IF was not acknowledged");
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    check(!tuning(now()),"Unmodeled IF exposed a Matrix segment");
+    const auto epoch=now();
+    monitor->tune(0,plan,0,true,-12.5,"fake-local",0,epoch,model);
+    const auto segment=tuning(epoch);
+    check(segment&&segment->satellite_if&&segment->offset_hz==-699.625&&segment->rate_hz_s==-12.5,
+          "IF tracking did not retain the real RF dial, fractional target and slope");
+    plan.if_band.prior=-1700;
+    monitor->tune(0,plan,0,true,-12.5,"fake-local",0,epoch+.05,model-.625);
+    const auto earlier=tuning(epoch),later=tuning(epoch+.05);
+    check(earlier&&later&&earlier->if_band.prior==0&&later->if_band.prior==-1700&&
+          later->if_band.high==6000&&later->generation==earlier->generation,
+          "IF search geometry did not follow capture time on an unchanged dial");
+    check(!monitor->power_ready(0,25.)&&!monitor->can_prepare_transmit(0,25.)&&
+          !monitor->begin_transmit(0,25.)&&!monitor->begin_console_transmit(0)&&
+          !monitor->key_transmit(TransmitKeying::civ)&&!monitor->usb_mod_level(),
+          "Receiver-only Matrix IF admitted TX");
+    std::array<float,4096> tone{};
+    for(std::size_t i=0;i<tone.size();++i)tone[i]=float(std::sin(2*std::numbers::pi*i/48));
+    monitor->audio(tone,48000);
+    auto ft=Monitor::ft_corrector(monitor,0);
+    std::array<float,128> out{};
+    check(!ft(std::span(tone).first(out.size()),now()-.016,out),"FT correction admitted raw IF");
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    check(monitor->spectrum().empty()&&monitor->take().empty(),"IF leaked into the AF detector");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(!radio->key_entered&&radio->if_output&&!radio->split&&radio->mode[0]==Bytes{5,0,1},
+              "Matrix IF did not select FM FIL1 and IF output with split off");
+    }
+    // Use the same RX dial so only the physical profile forces the boundary.
+    const RigPlan split{plan.rx_dial_hz,145969000,true,false,25.,RigProfile::data,0,true};
+    monitor->tune(0,split,0,true,0,"fake-local",0,now(),split.rx_dial_hz);
+    check(!tuning(epoch),"A previous IF segment crossed the AF handoff");
+    await([&]{return monitor->tuned(0);},"Matrix IF could not return to the split");
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    const auto audio=tuning(now());
+    check(audio&&!audio->satellite_if&&audio->generation!=segment->generation&&
+          monitor->can_prepare_transmit(0,25.)&&monitor->begin_transmit(0,25.),
+          "Matrix IF handoff did not start a fresh AF generation and restore split preflight");
+    monitor->transmitting(false);
+    {
+        std::lock_guard lock(radio->mutex);
+        check(!radio->if_output&&radio->split&&radio->mode[0]==Bytes{1,1,1}&&
+              radio->mode[1]==Bytes{0,1,1}&&!radio->key_entered,
+              "Matrix split did not restore AF and the two DATA sidebands");
+    }
+    monitor->tune(0,plan,0,true,0,"fake-local",0,now(),plan.rx_dial_hz);
+    await([&]{return monitor->tuned(0);},"Matrix split could not reacquire IF");
+    check(!monitor->can_prepare_transmit(0,25.)&&!monitor->transmit_ready(),
+          "IF retained split TX authorization");
+    check(monitor->stop()==RadioRelease::restored&&!radio->if_output&&radio->mode==original_modes&&
+          radio->frequency==original_dials,"Matrix IF did not restore the borrowed radio");
 }
 void release_outcomes() {
     for(bool fail_restore:{false,true}) {
@@ -1091,7 +1159,7 @@ int main() {
         adjacent_capture_blocks();
         stepped_dial();
         ft_dial_history();
-        matrix_tuning_history();matrix_tuning_monitor();
+        matrix_tuning_history();matrix_tuning_monitor();matrix_if_monitor();
         std::cout<<"Satellite monitor passed\n";
         return 0;
     } catch(const std::exception& e) {

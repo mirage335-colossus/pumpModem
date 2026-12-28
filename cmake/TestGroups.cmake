@@ -109,6 +109,7 @@ set(_aliases
   "build_speculation_codegen=test_speculation"
   "matrix_simulation_replay=matrix_simulation"
   "matrix_audio_sub9=test_matrix_audio"
+  "matrix_satellite_if=test_matrix_audio"
   "matrix_vulkan_core_plan=test_matrix_vulkan_core"
   "matrix_interference_compound=test_matrix_interference"
   "matrix_long_interleave=test_matrix_interleave"

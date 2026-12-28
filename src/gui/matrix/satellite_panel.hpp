@@ -108,6 +108,7 @@ public:
     std::optional<double> path_loss() const {return path_loss_;}
     std::optional<double> effective_watts() const {return watts_;}
     std::optional<std::string> calibration_context(bool require_verified=true) const;
+    void retain_if_pep(bool confirmed);
     bool transmit_configured(double applied_watts) const;
     bool begin_transmit(double applied_watts,const matrix::Profile& profile={});
     bool radio_transmission() const {return transmitting_watts_.has_value();}
@@ -155,6 +156,7 @@ public:
     std::optional<Qo100Station> tracking_converter() const;
     // The active listening pass can differ from a future reservation.
     bool tracking_fm_audio() const;
+    bool tracking_so131() const;
     matrix::Interruption tracking_interruption() const;
     bool automatic_pass_rx() const;
     std::vector<matrix::LinkPlan> receive_plans() const;
@@ -404,6 +406,12 @@ private:
     bool height_edited_=false,location_edited_=false;
     bool native_mixer_=false,drive_eligible_=false,strong_drive_eligible_=false;
     std::shared_ptr<satellite::Monitor> monitor_;
+    // Receive-only USB IF replaces the live radio plan, never the intended
+    // AF split or its power ceiling. A probe must restore and verify both.
+    struct IfSplit {std::size_t mode; satellite::RigPlan plan; double slope;};
+    std::optional<IfSplit> if_split_;
+    std::optional<unsigned> if_pep_mod_;
+    bool if_split_for_pep() const;
     // One lease belongs to one physical playback, including failed preflight.
     // The worker prepares/releases it and the GUI reads its status under lock.
     struct DrivePlayback {

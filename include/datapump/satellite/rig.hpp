@@ -1,5 +1,7 @@
 #pragma once
 
+#include "datapump/receive_tuning.hpp"
+
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -58,6 +60,7 @@ struct RigPlan {
     // An externally operated split may feed another modem's audio. Hold
     // the dials across physical PTT and never arm software keying for it.
     bool operator_ptt = false;
+    audio::IfBand if_band{}; // RX DSP only, never a CI-V or PTT parameter
 };
 struct TransmitMeters {
     std::optional<unsigned> forward, alc, swr, vd;
