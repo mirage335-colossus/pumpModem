@@ -56,6 +56,13 @@ waveform support. Characterizing the response to held frequencies on an
 authorized pass would distinguish these cases. Do not infer transparency
 from successful FM voice or audio packet reception.
 
+**Field follow-up, 28 December UTC.** The [Cedar Park chirp study](measurements/cedar-park-matrix-20261228/SO-131-chirps.md)
+found strong agreement across commanded and received frequency jumps
+alongside substantial drift within held tones. A roughly 0.5 s relaxation
+fit suggests a third response worth testing between the transparent and
+300 Hz voice-path cases. The standard receiver missed the word. The
+coverage estimates below remain conditional on the modeled response.
+
 ## Assumptions and calculation
 
 Use the [shared vertical field calculation](../../../include/datapump/satellite/vertical.hpp)

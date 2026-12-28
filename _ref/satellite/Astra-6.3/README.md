@@ -40,6 +40,9 @@ completion, two distinct fixed-frequency lines at KD5OH, negative TO-108
 controls, local SO-50 listening and two experimental SO-131 word recoveries
 in Arkansas. The third SO-131 transmission had visible Po dips. The study
 compares the individual meter reads with an offline audio render.
+The [SO-131 chirp measurements](measurements/cedar-park-matrix-20261228/SO-131-chirps.md)
+compare drift during each tone with the jumps between tones and test a
+simple relaxation model on the later part of the recording.
 
 **TO-108 Matrix FSK, 27 December UTC.** The [two SDR recordings and replay](measurements/to108-matrix-20261227/README.md)
 preserve a failed low-elevation attempt at the IC-7100's maximum UHF setting.

@@ -137,6 +137,13 @@ preserves FSK phase. In a test with an AC-coupled voice path the same
 pages failed even at 40°. Verify compatibility independently. The
 live planner retains its existing reserve, visibility and access checks.
 
+In the [28 December SO-131 field recordings](../_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/SO-131-chirps.md),
+some received frequencies swept across several tone positions within
+one interval. Offline analysis matched the jumps between tones to the
+sent word on one attempt. The standard receiver missed all three attempts.
+A fixed trim cannot correct this effect. Treat the simulated coverage
+as conditional on how the repeater handles sustained tones.
+
 ## Work on the Satellite tab
 
 Select **Satellite Matrix** immediately below **Matrix Modem** in the modem

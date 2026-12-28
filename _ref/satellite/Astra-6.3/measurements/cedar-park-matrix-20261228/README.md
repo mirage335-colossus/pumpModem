@@ -101,6 +101,13 @@ the [previous TO-108 study](../to108-matrix-20261227/README.md).
 
 ![Arkansas waterfall and frequency correlations](figures/SO-131-downlinks.png)
 
+The [follow-up chirp measurements](SO-131-chirps.md) track the strongest
+frequency nine times per tone at all three sites. In the second Arkansas
+recording, 20 adjacent frequency jumps correlated 0.996 with the sent
+sequence. A separate first-attempt control produced a wrong word with
+0.983 correlation from five jumps. Preserve both when testing receiver
+compensation or transmitter precompensation.
+
 NG5P in Arkansas provided the useful SO-131 evidence. W2NDG in New York
 and the West Virginia receiver captured each attempt without confirming a
 word. The first Arkansas recording had a dominant two-tone signal before,

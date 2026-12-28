@@ -1,7 +1,11 @@
 16e0ba8202cf5b09828132acf0693baf3ec16dca36ad49bbc7e6691cb795f984  ./.gitattributes
-dde30705ded3759f8274d3e41f818243aca72270b410ebd880dc4d55982827c1  ./README.md
+95d1fab95123bcfe0f1a8a9ff6bdc22bf23ddb6410c0f976fb10883cdbb41132  ./README.md
+b84e7f332408038d3368224b9a41f7db96d39980f69e3904d500b9743f658e3c  ./SO-131-chirps.md
 2cc630af3bf916d78c1511a859d2a9dd56ac4ad70b6c22220daea818ed2c5265  ./analysis/JO97-stripe.tsv
 93bc161d959aeb37460ade317bb6ea593c591e4a21dc519fe6d33c8e0e6a2cdd  ./analysis/SO-131-offline-results.txt
+1a823a9db245239a40e1b32418fe9ddefda872021647d20af44721bec422d13b  ./analysis/SO-131-replay-inputs.tsv
+1fb1cf36cbbab391e18835ca49c90ba81eca649ddf56b58c680f089d09b178f4  ./analysis/SO-131-sweep-fits.tsv
+f4f96a611b1d73912df75a5a4d18a4be13f2f0f6706ab9aaaa4874dcfa246425  ./analysis/SO-131-sweeps.tsv
 70c006a5b8287159858d37d1db3f8f5be014c3fc4f0938ba1642b20809fb264f  ./analysis/SO-131-tones.tsv
 e05aa7e6eacdf4bdef7a1d5cbef62f7c3aa6165c2857f5d28321e48beb00a515  ./analysis/TO108-stripe.tsv
 431c2dbbf6e86869e4588371673460bae4cf9a3a58e1ede393024a0de1400500  ./analysis/early-NM-fix.matched
