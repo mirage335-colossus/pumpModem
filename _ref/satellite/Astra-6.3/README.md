@@ -38,6 +38,12 @@ compares historical tuning offsets with within-pass drift, sudden steps and
 tone distortion for every Matrix catalog entry. It includes station and
 beacon cross-checks and identifies which uncertainties remain unmeasured.
 
+**AO-7 Matrix FSK, 28 December UTC.** The [Mode A and B recordings](measurements/ao7-matrix-20261228/README.md)
+preserve seven transmission attempts with verified keying and no confirmed
+return. The [replay notes](measurements/ao7-matrix-20261228/replay.md)
+pair the 10 m noise recordings with reconstructed test waveforms and
+show how packet arrival times ruled out a convincing Morse match.
+
 **AO-73 Matrix FSK, 28 December UTC.** The [field recordings and replay](measurements/ao73-matrix-20261228/README.md)
 show two New York detections and one complete message. The return moved
 about 516 Hz in 114 seconds after orbital Doppler correction. Matched

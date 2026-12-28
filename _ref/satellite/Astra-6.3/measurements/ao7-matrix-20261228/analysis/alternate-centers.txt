@@ -1,0 +1,6 @@
+[NM-alt.decode]
+start 1798463942.00000 nominal 432135000.00000 word 5.12000 FSK 31.25000 / 62.50000 Hz copies 5 interleave 6 band 432.40472 opening 2.56000s quiet 5 mix 0.00000
+seconds=44.00000 receipts=0 data=0 complete=0 gaps=0
+[NM-alt2.decode]
+start 1798463942.00000 nominal 432135000.00000 word 5.12000 FSK 31.25000 / 62.50000 Hz copies 5 interleave 6 band 432.40472 opening 2.56000s quiet 5 mix 0.00000
+seconds=44.00000 receipts=0 data=0 complete=0 gaps=0

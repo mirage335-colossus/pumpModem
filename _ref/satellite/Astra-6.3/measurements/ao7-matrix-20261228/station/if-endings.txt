@@ -1,0 +1,11 @@
+ifA.pcm	1798462884.874 release  record=0
+ifB.pcm	1798462931.887 release  record=0
+ifBtraffic.pcm	1798462981.773 release  record=0
+midB.pcm	1798463157.304 release  record=0
+midA.pcm	1798463197.233 release  record=0
+upperB.pcm	1798463380.304 release  record=0
+lowerB.pcm	1798463418.323 release  record=0
+centerB.pcm	1798463452.228 release  record=0
+lateB.pcm	CI-V reply timed out or disconnected
+lateB.pcm	overrun!!! (at least 0.029 ms long)
+lateB.pcm	arecord: xrun:1723: xrun: prepare error: Input/output error

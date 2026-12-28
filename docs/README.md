@@ -48,6 +48,12 @@ and paired interference-rejection trials. The [replay procedure](../_ref/interfe
 gives the exact sample windows and distinguishes normal acquisition,
 additional timing searches and known-waveform diagnostics.
 
+The [AO-7 field recordings](../_ref/satellite/Astra-6.3/measurements/ao7-matrix-20261228/README.md)
+include 10 m backgrounds for weak-signal HF tests, unsent openings,
+six SDR sites and seven clean Matrix reference signals. The
+[replay notes](../_ref/satellite/Astra-6.3/measurements/ao7-matrix-20261228/replay.md)
+explain why none of the observed candidates establishes delivery.
+
 The [Satellite tab guide](matrix-satellite.md) covers local orbital files,
 single-radio tracking and passive searches, USB control, and the limits of
 satellite identification and prediction recovery. For supervised tests,
