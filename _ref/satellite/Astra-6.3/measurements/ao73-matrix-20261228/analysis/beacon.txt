@@ -1,0 +1,39 @@
+[beacon.pcm.ridge]
+avg 3.41136 mid Hz -300 slope 0.9 hits 30
+avg 1.68202 mid Hz -317 slope 1.85 hits 8
+avg 1.67766 mid Hz -284 slope 0.15 hits 10
+avg 1.57167 mid Hz -332 slope 2.5 hits 6
+avg 1.47084 mid Hz -268 slope -1.15 hits 8
+avg 1.34541 mid Hz -218 slope -2.9 hits 6
+
+[early.pcm.ridge]
+avg 1.34942 mid Hz 114 slope -2.15 hits 7
+avg 1.30473 mid Hz 269 slope 1.65 hits 7
+avg 1.29733 mid Hz 157 slope -2.85 hits 8
+avg 1.29531 mid Hz -333 slope 3 hits 4
+avg 1.28742 mid Hz -115 slope -0.4 hits 4
+avg 1.28217 mid Hz 97 slope 0.6 hits 8
+
+[late.pcm.ridge]
+avg 1.31224 mid Hz -108 slope 2 hits 5
+avg 1.31221 mid Hz 180 slope -0.7 hits 6
+avg 1.30435 mid Hz 92 slope -0.7 hits 9
+avg 1.29732 mid Hz -270 slope 2.25 hits 6
+avg 1.29146 mid Hz -85 slope 0.6 hits 4
+avg 1.28395 mid Hz -68 slope -0.55 hits 3
+
+[hold.log]
+beacon.pcm
+half 0 mid Hz -299 slope 1 avg ratio 3.07335 other half ratio 3.67508
+half 1 mid Hz -299 slope 0.825 avg ratio 3.9944 other half ratio 2.39735
+early.pcm
+half 0 mid Hz 122.5 slope 2.55 avg ratio 1.4956 other half ratio 1.05526
+half 1 mid Hz -132.5 slope 1.825 avg ratio 1.44977 other half ratio 1.05831
+late.pcm
+half 0 mid Hz 4.5 slope 1.325 avg ratio 1.4663 other half ratio 1.03886
+half 1 mid Hz -122 slope 2.675 avg ratio 1.48171 other half ratio 1.05372
+
+[cycles.log]
+beacon.pcm strongest bin 1203 Hz, 1200 Hz line relative to local mean 0.862435 dB, coherent peak 1199.79 Hz, contrast 7.83586 dB
+early.pcm strongest bin 1130 Hz, 1200 Hz line relative to local mean -1.53066 dB, coherent peak 1199.68 Hz, contrast 5.36519 dB
+late.pcm strongest bin 1278 Hz, 1200 Hz line relative to local mean -0.322168 dB, coherent peak 1200.23 Hz, contrast 7.41287 dB

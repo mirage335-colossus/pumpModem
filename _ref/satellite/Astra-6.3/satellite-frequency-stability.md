@@ -133,6 +133,13 @@ ground receive search cannot restore energy lost there.
   records telemetry moving about 600 Hz down in sunlight and 800 Hz up
   in eclipse on two 2013 passes, and reports of 1–1.5 kHz steps. A beacon
   track alone cannot establish the concurrent uplink passband position.
+* The [28 December 2026 recordings](measurements/ao73-matrix-20261228/README.md)
+  put the New York return at +1.93 and +2.45 kHz relative to the predicted
+  145.958 MHz downlink on a fixed nominal 435.142 MHz uplink in eclipse.
+  The separate Morse identifiers corroborated the change. In 114 seconds
+  it exceeded this profile's ±435 Hz fine search. Reacquire the relay
+  center during a pass. Two samples cannot distinguish a step from drift
+  or establish a correction for a different receiver.
 
 ### AO-7
 

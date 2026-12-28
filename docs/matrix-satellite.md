@@ -2229,6 +2229,17 @@ A decode can come from another relay or a terrestrial
 station. A power rise can be interference or a receiver artifact. Neither
 establishes a unique spacecraft identity or permission to transmit.
 
+### AO-73 acquisition in the field
+
+In the [AO-73 field test and replay](../_ref/satellite/Astra-6.3/measurements/ao73-matrix-20261228/README.md),
+the New York receiver saw the return move about 516 Hz in under two minutes
+after Doppler correction. A correction that worked early in the pass missed
+the second message. Rechecking both the downlink frequency and the SDR
+recording time recovered `ab3pi` offline. The measured +80 ms alignment
+applies to that recording chain only. Keep the station clock independent.
+Check the relay return separately from the telemetry beacon, since the
+beacon bypasses the temperature-sensitive uplink receiver.
+
 ### Interference in recorded Matrix passes
 
 In the [JO-97 comparison](../_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/interference.md),

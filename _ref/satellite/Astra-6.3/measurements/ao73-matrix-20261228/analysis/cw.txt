@@ -1,0 +1,75 @@
+[blind1.cw]
+time 3.41 offset 1930.27 dB 21.89
+time 3.47 offset 1930.27 dB 23.50
+time 3.54 offset 1932.23 dB 23.75
+time 3.81 offset 1932.23 dB 29.45
+time 3.87 offset 1929.30 dB 28.84
+time 3.94 offset 1932.23 dB 25.48
+time 4.07 offset 1935.16 dB 21.63
+time 4.21 offset 1938.09 dB 15.68
+time 4.61 offset 1941.99 dB 18.97
+time 4.74 offset 1940.04 dB 16.06
+time 5.27 offset 1941.02 dB 18.44
+time 5.34 offset 1942.97 dB 21.37
+time 5.41 offset 1944.92 dB 20.45
+time 5.67 offset 1948.83 dB 24.54
+time 5.81 offset 1946.88 dB 24.73
+time 5.87 offset 1946.88 dB 26.19
+time 5.94 offset 1941.02 dB 24.93
+time 6.07 offset 1948.83 dB 19.43
+time 6.14 offset 1948.83 dB 16.51
+time 6.61 offset 1948.83 dB 18.12
+Strong intervals 20 aggregate tone offset Hz 1941.02
+
+[blind2.cw]
+time 3.41 offset 2457.62 dB 17.44
+time 3.47 offset 2451.76 dB 16.82
+time 3.54 offset 2454.69 dB 15.23
+time 3.81 offset 2457.62 dB 19.77
+time 3.87 offset 2453.71 dB 17.16
+time 3.94 offset 2447.85 dB 16.45
+time 4.34 offset 2456.64 dB 16.97
+time 4.61 offset 2458.59 dB 21.00
+time 4.74 offset 2459.57 dB 16.42
+time 5.27 offset 2484.96 dB 18.11
+time 5.34 offset 2478.12 dB 19.54
+time 5.41 offset 2482.03 dB 17.18
+time 5.67 offset 2479.10 dB 18.26
+time 5.81 offset 2469.34 dB 20.18
+time 5.87 offset 2470.31 dB 20.83
+time 5.94 offset 2462.50 dB 16.08
+time 6.21 offset 2463.48 dB 15.02
+time 6.34 offset 2467.38 dB 17.55
+time 6.61 offset 2466.41 dB 17.74
+Strong intervals 19 aggregate tone offset Hz 2458.59
+
+[verify-FW.cw]
+Strong intervals 0 aggregate tone offset Hz 1360.74
+
+[verify-NM.cw]
+time 3.27 offset 2850.78 dB 20.79
+time 3.41 offset 2830.27 dB 22.32
+time 3.47 offset 2826.37 dB 19.49
+time 3.54 offset 2830.27 dB 18.62
+time 4.07 offset 2829.30 dB 22.22
+time 4.21 offset 2831.25 dB 21.73
+time 4.34 offset 2829.30 dB 22.71
+time 4.61 offset 2830.27 dB 22.40
+time 5.01 offset 2839.06 dB 15.37
+time 5.07 offset 2841.99 dB 16.56
+time 5.14 offset 2856.64 dB 20.97
+time 5.27 offset 2863.48 dB 22.74
+time 5.34 offset 2832.23 dB 24.62
+time 5.41 offset 2836.13 dB 21.49
+time 5.67 offset 2852.73 dB 15.24
+time 5.87 offset 2846.88 dB 16.29
+time 5.94 offset 2841.02 dB 19.22
+time 6.07 offset 2842.97 dB 21.85
+time 6.14 offset 2842.97 dB 20.87
+time 6.21 offset 2838.09 dB 21.79
+time 6.34 offset 2851.76 dB 21.60
+time 6.61 offset 2839.06 dB 16.74
+Strong intervals 22 aggregate tone offset Hz 2838.09
+
+[verify-WV.cw]
+Strong intervals 0 aggregate tone offset Hz 4822.85

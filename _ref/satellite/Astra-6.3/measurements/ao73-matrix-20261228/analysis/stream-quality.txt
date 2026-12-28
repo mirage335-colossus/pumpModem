@@ -1,0 +1,84 @@
+[test-FW.inspect]
+first 1798452223.3733 end 1798452513.8025 elapsed 290.4292 gap_ms_max 314.0000 arrival residual s P01/P50/P99 0.1000 0.1575 0.2110 first/last 0.1895 0.1285
+dbFS -11.6940 peak 26239 clips 0 difference/total 1.7034
+out starts 1798452490.0000 duration 23.7918
+
+[test-NM.inspect]
+first 1798452284.0168 end 1798452513.5710 elapsed 229.5542 gap_ms_max 287.0000 arrival residual s P01/P50/P99 0.1700 0.2435 0.3920 first/last 0.2360 0.3410
+dbFS -11.7284 peak 30124 clips 0 difference/total 1.6848
+out starts 1798452490.0000 duration 23.5603
+
+[test-NY.inspect]
+first 1798452204.0038 end 1798452511.0580 elapsed 307.0542 gap_ms_max 803.0000 arrival residual s P01/P50/P99 0.1700 0.2330 0.3245 first/last 0.2740 0.1780
+dbFS -11.7791 peak 31493 clips 0 difference/total 1.6764
+out starts 1798452490.0000 duration 21.0473
+
+[test-WV.inspect]
+first 1798452151.1563 end 1798452513.7105 elapsed 362.5542 gap_ms_max 792.0000 arrival residual s P01/P50/P99 0.1700 0.2260 0.4495 first/last 0.1885 0.2310
+dbFS -11.7870 peak 32768 clips 1 difference/total 1.6539
+out starts 1798452490.0000 duration 23.6998
+
+[verify-FW.inspect]
+first 1798452547.9193 end 1798452617.9735 elapsed 70.0542 gap_ms_max 179.0000 arrival residual s P01/P50/P99 0.1000 0.1565 0.2110 first/last 0.1485 0.1125
+dbFS -11.6845 peak 26233 clips 0 difference/total 1.7096
+out starts 1798452604.0000 duration 13.9628
+
+[verify-NM.inspect]
+first 1798452548.2258 end 1798452617.7800 elapsed 69.5542 gap_ms_max 237.0000 arrival residual s P01/P50/P99 0.1700 0.2940 0.3650 first/last 0.2280 0.3170
+dbFS -11.7778 peak 30041 clips 0 difference/total 1.6841
+out starts 1798452604.0000 duration 13.7693
+
+[verify-NY.inspect]
+first 1798452557.0228 end 1798452617.8895 elapsed 60.8667 gap_ms_max 199.0000 arrival residual s P01/P50/P99 0.1700 0.2350 0.3080 first/last 0.2320 0.2105
+dbFS -11.7941 peak 30198 clips 0 difference/total 1.6831
+out starts 1798452604.0000 duration 13.8788
+
+[verify-WV.inspect]
+first 1798452151.1558 end 1798452617.8350 elapsed 466.6792 gap_ms_max 792.0000 arrival residual s P01/P50/P99 0.1700 0.2265 0.4180 first/last 0.1890 0.2435
+dbFS -11.8136 peak 32768 clips 1 difference/total 1.6537
+out starts 1798452604.0000 duration 13.8243
+
+[actual-FW.inspect]
+first 1798452547.9178 end 1798452633.9720 elapsed 86.0542 gap_ms_max 179.0000 arrival residual s P01/P50/P99 0.1000 0.1580 0.2135 first/last 0.1500 0.1640
+dbFS -11.6785 peak 26233 clips 0 difference/total 1.7099
+out starts 1798452604.0000 duration 29.9613
+
+[actual-NM.inspect]
+first 1798452548.2313 end 1798452633.7855 elapsed 85.5542 gap_ms_max 237.0000 arrival residual s P01/P50/P99 0.1700 0.2920 0.4030 first/last 0.2225 0.3855
+dbFS -11.7745 peak 30041 clips 0 difference/total 1.6844
+out starts 1798452604.0000 duration 29.7748
+
+[actual-NY.inspect]
+first 1798452557.0228 end 1798452633.9520 elapsed 76.9292 gap_ms_max 199.0000 arrival residual s P01/P50/P99 0.1700 0.2350 0.3065 first/last 0.2320 0.2150
+dbFS -11.7983 peak 30198 clips 0 difference/total 1.6820
+out starts 1798452604.0000 duration 29.9413
+
+[replay-FW.inspect]
+first 1798452547.9193 end 1798452638.2235 elapsed 90.3042 gap_ms_max 232.0000 arrival residual s P01/P50/P99 0.1000 0.1565 0.2125 first/last 0.1485 0.1800
+dbFS -11.6783 peak 26239 clips 0 difference/total 1.7105
+out starts 1798452604.0000 duration 33.0000
+
+[replay-NM.inspect]
+first 1798452548.2313 end 1798452638.0355 elapsed 89.8042 gap_ms_max 237.0000 arrival residual s P01/P50/P99 0.1700 0.2950 0.4215 first/last 0.2225 0.3830
+dbFS -11.7760 peak 30041 clips 0 difference/total 1.6841
+out starts 1798452604.0000 duration 33.0000
+
+[replay-NY.inspect]
+first 1798452557.0228 end 1798452638.2020 elapsed 81.1792 gap_ms_max 199.0000 arrival residual s P01/P50/P99 0.1700 0.2350 0.3065 first/last 0.2320 0.2420
+dbFS -11.7991 peak 30198 clips 0 difference/total 1.6823
+out starts 1798452604.0000 duration 33.0000
+
+[blind1.inspect]
+first 1798452204.0038 end 1798452511.0580 elapsed 307.0542 gap_ms_max 803.0000 arrival residual s P01/P50/P99 0.1700 0.2330 0.3245 first/last 0.2740 0.1780
+dbFS -11.7791 peak 31493 clips 0 difference/total 1.6764
+out starts 1798452490.0000 duration 21.0473
+
+[blind2.inspect]
+first 1798452557.0238 end 1798452657.4530 elapsed 100.4292 gap_ms_max 199.0000 arrival residual s P01/P50/P99 0.1700 0.2340 0.3045 first/last 0.2310 0.2560
+dbFS -11.7909 peak 30198 clips 0 difference/total 1.6827
+out starts 1798452604.0000 duration 33.0000
+
+[nm-check.inspect]
+first 1798452548.2528 end 1798452744.3695 elapsed 196.1167 gap_ms_max 255.0000 arrival residual s P01/P50/P99 0.1700 0.3415 0.4360 first/last 0.2010 0.3355
+dbFS -11.7369 peak 30193 clips 0 difference/total 1.6847
+out starts 1798452604.0000 duration 34.0000

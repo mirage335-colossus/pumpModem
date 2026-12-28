@@ -38,6 +38,11 @@ compares historical tuning offsets with within-pass drift, sudden steps and
 tone distortion for every Matrix catalog entry. It includes station and
 beacon cross-checks and identifies which uncertainties remain unmeasured.
 
+**AO-73 Matrix FSK, 28 December UTC.** The [field recordings and replay](measurements/ao73-matrix-20261228/README.md)
+show two New York detections and one complete message. The return moved
+about 516 Hz in 114 seconds after orbital Doppler correction. Matched
+replays isolate the effects of stale tuning and recording time error.
+
 **Cedar Park Matrix FSK, 28 December UTC.** The [live recordings and
 replay](measurements/cedar-park-matrix-20261228/README.md) document JO-97
 completion, two distinct fixed-frequency lines at KD5OH, negative TO-108
