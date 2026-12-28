@@ -1,0 +1,19 @@
+source	record
+rise-FW.check	rise-FW.cf32 calendar -1 max 4.0445 Hz -585.9375 dt 0.3600 slope -0.5000 phase 7.0000 max 4.6334 Hz -468.7500 dt -0.5680 slope -2.0000 phase 4.0000
+rise-FW.check	rise-FW.cf32 calendar 0 max 4.7416 Hz -1429.6875 dt -0.5680 slope -1.0000 phase 7.0000 max 4.4290 Hz 625.0000 dt -0.3440 slope 0.5000 phase 3.0000
+rise-FW.check	rise-FW.cf32 calendar 1 max 4.2971 Hz -460.9375 dt -0.3440 slope -1.0000 phase 7.0000 max 4.6433 Hz 914.0625 dt -0.4400 slope 0.5000 phase 6.5000
+rise-NM.check	rise-NM.cf32 calendar -1 max 4.5570 Hz -929.6875 dt -0.1520 slope 1.0000 phase 7.0000 max 4.7885 Hz -39.0625 dt -0.2160 slope -2.0000 phase 3.0000
+rise-NM.check	rise-NM.cf32 calendar 0 max 4.3854 Hz 453.1250 dt 0.3280 slope 0.0000 phase 7.0000 max 5.1093 Hz 1148.4375 dt 0.4560 slope 0.5000 phase 2.0000
+rise-NM.check	rise-NM.cf32 calendar 1 max 4.6110 Hz -453.1250 dt 0.6160 slope 1.0000 phase 7.0000 max 4.5261 Hz -632.8125 dt 0.5200 slope 1.0000 phase 3.5000
+rise-WV.check	rise-WV.cf32 calendar -1 max 4.2427 Hz -171.8750 dt -0.4080 slope -0.5000 phase 7.0000 max 4.9123 Hz 1078.1250 dt 0.6800 slope 0.0000 phase 4.0000
+rise-WV.check	rise-WV.cf32 calendar 0 max 4.1960 Hz 1492.1875 dt -0.0240 slope -1.0000 phase 7.0000 max 4.5394 Hz -54.6875 dt 0.6480 slope -1.0000 phase 2.5000
+rise-WV.check	rise-WV.cf32 calendar 1 max 4.2146 Hz -1421.8750 dt -0.0240 slope 0.0000 phase 7.0000 max 5.0713 Hz 1273.4375 dt 0.5200 slope 0.5000 phase 5.5000
+to-FW.check	to-FW.cf32 calendar -1 max 3.9884 Hz -2453.1250 dt 0.4960 slope 0.0000 phase 7.0000 max 4.5657 Hz -1609.3750 dt -0.6240 slope -0.5000 phase 5.5000
+to-FW.check	to-FW.cf32 calendar 0 max 4.2937 Hz 2195.3125 dt 0.2400 slope -2.0000 phase 7.0000 max 4.6437 Hz -203.1250 dt -0.2080 slope 1.0000 phase 5.5000
+to-FW.check	to-FW.cf32 calendar 1 max 4.3503 Hz 382.8125 dt -0.6880 slope -0.5000 phase 7.0000 max 4.8887 Hz -1593.7500 dt -0.1440 slope -2.0000 phase 0.0000
+to-NM.check	to-NM.cf32 calendar -1 max 4.3255 Hz 109.3750 dt -0.4000 slope -2.0000 phase 7.0000 max 4.3337 Hz -445.3125 dt 0.2080 slope 0.0000 phase 6.0000
+to-NM.check	to-NM.cf32 calendar 0 max 4.9794 Hz -2101.5625 dt -0.3680 slope 0.5000 phase 7.0000 max 4.6729 Hz 1031.2500 dt -0.3680 slope -2.0000 phase 2.5000
+to-NM.check	to-NM.cf32 calendar 1 max 4.9075 Hz -2062.5000 dt 0.3040 slope -0.5000 phase 7.0000 max 4.5778 Hz 546.8750 dt -0.0480 slope -0.5000 phase 5.0000
+to-WV.check	to-WV.cf32 calendar -1 max 4.5760 Hz -1312.5000 dt 0.6880 slope 0.5000 phase 7.0000 max 4.4172 Hz -15.6250 dt 0.6880 slope 0.5000 phase 2.5000
+to-WV.check	to-WV.cf32 calendar 0 max 4.7000 Hz -523.4375 dt -0.2720 slope 0.0000 phase 7.0000 max 5.0027 Hz -70.3125 dt -0.3360 slope 0.0000 phase 4.5000
+to-WV.check	to-WV.cf32 calendar 1 max 4.3915 Hz -1718.7500 dt -0.4000 slope -1.0000 phase 7.0000 max 4.7823 Hz -1437.5000 dt -0.0800 slope -1.0000 phase 2.5000

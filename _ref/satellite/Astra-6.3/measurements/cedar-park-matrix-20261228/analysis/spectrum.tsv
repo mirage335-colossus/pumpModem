@@ -1,0 +1,10 @@
+source	record
+so-AR.peak-summary	so-AR.cf32 83 half-seconds, peak/median mean 16.6882 dB max 26.2077 dB above 11dB 69 strongest integrated bin -1273.44 Hz relative 12.2902 dB
+so-NY.peak-summary	so-NY.cf32 83 half-seconds, peak/median mean 4.64993 dB max 10.2118 dB above 11dB 0 strongest integrated bin -1664.06 Hz relative 1.81926 dB
+so-WV.peak-summary	so-WV.cf32 83 half-seconds, peak/median mean 4.18163 dB max 5.25861 dB above 11dB 0 strongest integrated bin 531.25 Hz relative 0.830782 dB
+so2-AR.peak-summary	so2-AR.cf32 64 half-seconds, peak/median mean 8.89167 dB max 24.4522 dB above 11dB 19 strongest integrated bin -1421.88 Hz relative 5.1386 dB
+so2-NY.peak-summary	so2-NY.cf32 64 half-seconds, peak/median mean 4.46199 dB max 7.79781 dB above 11dB 0 strongest integrated bin -1437.5 Hz relative 1.0411 dB
+so2-WV.peak-summary	so2-WV.cf32 64 half-seconds, peak/median mean 4.08047 dB max 5.60889 dB above 11dB 0 strongest integrated bin -765.625 Hz relative 0.70311 dB
+so3-AR.peak-summary	so3-AR.cf32 66 half-seconds, peak/median mean 5.25813 dB max 13.0656 dB above 11dB 3 strongest integrated bin -1515.62 Hz relative 2.53049 dB
+so3-NY.peak-summary	so3-NY.cf32 66 half-seconds, peak/median mean 4.87472 dB max 12.6703 dB above 11dB 2 strongest integrated bin -1078.12 Hz relative 1.18624 dB
+so3-WV.peak-summary	so3-WV.cf32 66 half-seconds, peak/median mean 4.1529 dB max 5.37175 dB above 11dB 0 strongest integrated bin -1687.5 Hz relative 0.855075 dB

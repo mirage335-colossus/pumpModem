@@ -1,0 +1,93 @@
+source	record
+early-FW.native	start 1798429551.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+early-FW.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+early-NM-fix.native	start 1798429551.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+early-NM-fix.native	1798429556.77100 DATA addr=878139432 score=11.50304 cutoff=9.05708 carrier=0.00000 payload=1004
+early-NM-fix.native	seconds=74.03775 receipts=1 data=1 complete=0 gaps=0
+early-NM.native	start 1798429551.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+early-NM.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+early-WV.native	start 1798429551.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+early-WV.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-0-0.14.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+jo-0-0.14.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-39.0625-0.096.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 39.06250
+jo-39.0625-0.096.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-46.875-0.14.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 46.87500
+jo-46.875-0.14.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-FW.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+jo-FW.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-NM.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+jo-NM.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-WV.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+jo-WV.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-centered.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+jo-centered.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-clean0.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 43.00000
+jo-clean0.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-clean1.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 43.00000
+jo-clean1.native	1798429681.72600 DATA addr=878139493 score=13.47598 cutoff=9.05708 carrier=43.00000 payload=1004
+jo-clean1.native	seconds=85.00000 receipts=1 data=1 complete=0 gaps=0
+jo-clean2.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 43.00000
+jo-clean2.native	1798429681.75800 DATA addr=878139493 score=12.96345 cutoff=9.05708 carrier=43.00000 payload=1004
+jo-clean2.native	seconds=85.00000 receipts=1 data=1 complete=0 gaps=0
+jo-clean3.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 43.00000
+jo-clean3.native	1798429681.75800 DATA addr=878139493 score=9.20900 cutoff=9.05708 carrier=43.00000 payload=1004
+jo-clean3.native	seconds=85.00000 receipts=1 data=1 complete=0 gaps=0
+jo-other.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+jo-other.native	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-part-0-0.155.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 track 0 opening 2.04800s quiet 5 mix 0.00000
+jo-part-0-0.155.native	seconds=139.14625 receipts=0 data=0 complete=0 gaps=0
+jo-part-1-0.155.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 track 1 opening 2.04800s quiet 5 mix 0.00000
+jo-part-1-0.155.native	seconds=139.14625 receipts=0 data=0 complete=0 gaps=0
+jo-part-1-0.25.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 track 1 opening 2.04800s quiet 5 mix 0.00000
+jo-part-1-0.25.native	seconds=139.14625 receipts=0 data=0 complete=0 gaps=0
+jo-timed.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+jo-timed.native	1798429681.66700 DATA addr=878139493 score=11.38303 cutoff=9.05708 carrier=0.00000 payload=1004
+jo-timed.native	seconds=85.00000 receipts=1 data=1 complete=0 gaps=0
+jo-track0-140.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 140.00000 track 0 opening 2.04800s quiet 5 mix 43.00000
+jo-track0-435.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.00000 track 0 opening 2.04800s quiet 5 mix 43.00000
+jo-track1-140.native	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 140.00000 track 1 opening 2.04800s quiet 5 mix 43.00000
+rise-FW-clean.native	start 1798430065.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+rise-FW-clean.native	seconds=77.00000 receipts=0 data=0 complete=0 gaps=0
+rise-FW.native	start 1798430065.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+rise-FW.native	seconds=74.39625 receipts=0 data=0 complete=0 gaps=0
+rise-NM-clean.native	start 1798430065.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+rise-NM-clean.native	seconds=77.00000 receipts=0 data=0 complete=0 gaps=0
+rise-NM.native	start 1798430065.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+rise-NM.native	seconds=74.34575 receipts=0 data=0 complete=0 gaps=0
+rise-WV.native	start 1798430065.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+rise-WV.native	seconds=74.37025 receipts=0 data=0 complete=0 gaps=0
+so-AR.native	start 1798430741.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+so-AR.native	seconds=43.00000 receipts=0 data=0 complete=0 gaps=0
+so-NY.native	start 1798430741.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+so-NY.native	seconds=43.00000 receipts=0 data=0 complete=0 gaps=0
+so-WV.native	start 1798430741.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+so-WV.native	seconds=43.00000 receipts=0 data=0 complete=0 gaps=0
+so2-AR.native	start 1798430821.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+so2-AR.native	seconds=33.00000 receipts=0 data=0 complete=0 gaps=0
+so2-NY.native	start 1798430821.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+so2-NY.native	seconds=33.00000 receipts=0 data=0 complete=0 gaps=0
+so2-WV.native	start 1798430821.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+so2-WV.native	seconds=33.00000 receipts=0 data=0 complete=0 gaps=0
+so3-AR.native	start 1798430882.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+so3-AR.native	seconds=34.00000 receipts=0 data=0 complete=0 gaps=0
+so3-NY.native	start 1798430882.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+so3-NY.native	seconds=34.00000 receipts=0 data=0 complete=0 gaps=0
+so3-WV.native	start 1798430882.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+so3-WV.native	seconds=34.00000 receipts=0 data=0 complete=0 gaps=0
+to-FW-clean.native	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-FW-clean.native	seconds=77.00000 receipts=0 data=0 complete=0 gaps=0
+to-FW-control.native	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-FW-control.native	seconds=72.07975 receipts=0 data=0 complete=0 gaps=0
+to-FW.native	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-FW.native	seconds=74.01825 receipts=0 data=0 complete=0 gaps=0
+to-NM-clean.native	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-NM-clean.native	seconds=77.00000 receipts=0 data=0 complete=0 gaps=0
+to-NM-control.native	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-NM-control.native	seconds=71.85325 receipts=0 data=0 complete=0 gaps=0
+to-NM.native	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-NM.native	seconds=73.99675 receipts=0 data=0 complete=0 gaps=0
+to-WV-control.native	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-WV-control.native	seconds=72.18175 receipts=0 data=0 complete=0 gaps=0
+to-WV.native	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-WV.native	seconds=73.99225 receipts=0 data=0 complete=0 gaps=0

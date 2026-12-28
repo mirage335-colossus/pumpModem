@@ -1,0 +1,3 @@
+start 1798429551.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+1798429556.73100 DATA addr=878139432 score=11.54361 cutoff=9.05708 carrier=0.00000 payload=1004
+seconds=85.00000 receipts=1 data=1 complete=0 gaps=0

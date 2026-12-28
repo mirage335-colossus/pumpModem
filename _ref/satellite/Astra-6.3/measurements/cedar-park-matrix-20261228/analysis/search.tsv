@@ -1,0 +1,133 @@
+source	record
+early-FW.res	first 1798429065.1073 end 1798429637.9115 elapsed 572.8042 gap_ms_max 1008.0000 arrival residual s P01/P50/P99 0.1000 0.1565 0.2170 first/last 0.1515 0.1400
+early-FW.res	dbFS -11.4311 peak 26238 clips 0 difference/total 1.7060
+early-FW.res	out starts 1798429551.0000 duration 85.0000
+early-FW.res	1798429556.7360 tones=192 offset_slope=0.0000  w=967 z=5.1195 Hz=-1000.0000 dt=0.0240  w=105 z=4.8549 Hz=531.2500 dt=0.0240  w=647 z=4.7851 Hz=46.8750 dt=-0.0400  w=1006 z=4.7780 Hz=-1046.8750 dt=-0.1680
+early-FW.res	rank for callsign 545 1004 3.4832 -703.1250 0.0880
+early-FW.res	start 1798429551.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+early-FW.res	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+early-NM.res	first 1798429055.9943 end 1798429637.7360 elapsed 581.7417 gap_ms_max 1004.0000 arrival residual s P01/P50/P99 0.1700 0.2600 0.3745 first/last 0.6165 0.3220
+early-NM.res	dbFS -11.7613 peak 30212 clips 0 difference/total 1.4527
+early-NM.res	out starts 1798429551.0000 duration 85.0000
+early-NM.res	1798429556.7360 tones=192 offset_slope=0.0000  w=1004 z=40.8236 Hz=-1710.9375 dt=-0.1680  w=229 z=7.1184 Hz=-1710.9375 dt=-0.1680  w=131 z=6.9316 Hz=-1710.9375 dt=-0.1040  w=78 z=6.3600 Hz=-1695.3125 dt=-0.0400
+early-NM.res	rank for callsign 1 1004 40.8236 -1710.9375 -0.1680
+early-NM.res	start 1798429551.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+early-NM.res	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+early-WV.res	first 1798429544.0428 end 1798429637.8470 elapsed 93.8042 gap_ms_max 535.0000 arrival residual s P01/P50/P99 0.1700 0.2245 0.3000 first/last 0.2730 0.2035
+early-WV.res	dbFS -11.7379 peak 32768 clips 2 difference/total 1.4816
+early-WV.res	out starts 1798429551.0000 duration 85.0000
+early-WV.res	1798429556.7360 tones=192 offset_slope=0.0000  w=134 z=5.1984 Hz=-125.0000 dt=0.0240  w=886 z=4.7741 Hz=-1242.1875 dt=0.2160  w=745 z=4.7544 Hz=570.3125 dt=-0.2320  w=145 z=4.7166 Hz=-1007.8125 dt=-0.1040
+early-WV.res	rank for callsign 1002 1004 2.9819 -664.0625 -0.0400
+early-WV.res	start 1798429551.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+early-WV.res	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-FW.res	first 1798429065.1068 end 1798429763.5985 elapsed 698.4917 gap_ms_max 1008.0000 arrival residual s P01/P50/P99 0.1000 0.1570 0.2170 first/last 0.1520 0.1840
+jo-FW.res	dbFS -11.5674 peak 26239 clips 0 difference/total 1.6717
+jo-FW.res	out starts 1798429676.0000 duration 85.0000
+jo-FW.res	1798429681.6640 tones=192 offset_slope=0.0000  w=838 z=5.2404 Hz=-1695.3125 dt=-0.2240  w=243 z=4.9400 Hz=1156.2500 dt=0.0960  w=147 z=4.9369 Hz=-1023.4375 dt=0.2240  w=557 z=4.9362 Hz=-31.2500 dt=-0.1600
+jo-FW.res	rank for callsign 689 1004 3.3822 734.3750 -0.0960
+jo-FW.res	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+jo-FW.res	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-NM.res	first 1798429055.9963 end 1798429763.2380 elapsed 707.2417 gap_ms_max 1004.0000 arrival residual s P01/P50/P99 0.1700 0.2705 0.5380 first/last 0.6145 0.4785
+jo-NM.res	dbFS -11.5169 peak 30212 clips 0 difference/total 1.2923
+jo-NM.res	out starts 1798429676.0000 duration 85.0000
+jo-NM.res	1798429681.6640 tones=192 offset_slope=0.0000  w=1004 z=28.6286 Hz=-1664.0625 dt=-0.2240  w=385 z=5.8328 Hz=-562.5000 dt=0.1600  w=327 z=5.6761 Hz=-921.8750 dt=0.0320  w=695 z=5.4523 Hz=554.6875 dt=0.2240
+jo-NM.res	rank for callsign 1 1004 28.6286 -1664.0625 -0.2240
+jo-NM.res	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+jo-NM.res	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-WV.res	first 1798429544.0388 end 1798429763.5305 elapsed 219.4917 gap_ms_max 595.0000 arrival residual s P01/P50/P99 0.1700 0.2275 0.3015 first/last 0.2770 0.2110
+jo-WV.res	dbFS -11.6993 peak 32768 clips 2 difference/total 1.4814
+jo-WV.res	out starts 1798429676.0000 duration 85.0000
+jo-WV.res	1798429681.6640 tones=192 offset_slope=0.0000  w=665 z=5.2525 Hz=-1039.0625 dt=0.0960  w=341 z=5.1154 Hz=968.7500 dt=-0.0320  w=663 z=5.0720 Hz=62.5000 dt=-0.0960  w=578 z=4.8400 Hz=-1562.5000 dt=0.0960
+jo-WV.res	rank for callsign 452 1004 3.5375 -1703.1250 0.0960
+jo-WV.res	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+jo-WV.res	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+jo-centered.res	first 1798429647.2238 end 1798429763.4030 elapsed 116.1792 gap_ms_max 586.0000 arrival residual s P01/P50/P99 0.1700 0.2460 0.3845 first/last 0.2480 0.3150
+jo-centered.res	dbFS -10.0138 peak 30179 clips 0 difference/total 1.1625
+jo-centered.res	out starts 1798429676.0000 duration 85.0000
+jo-centered.res	1798429681.6640 tones=192 offset_slope=0.0000  w=1004 z=50.2115 Hz=46.8750 dt=-0.0960  w=205 z=6.5010 Hz=39.0625 dt=-0.0960  w=703 z=5.9027 Hz=39.0625 dt=-0.0960  w=407 z=5.7992 Hz=46.8750 dt=-0.1600
+jo-centered.res	jo-centered.cf32 CW envelope peak 6.28784 dB-on/off 17.4085 dt -0.166667 Hz 46.875
+jo-centered.res	start 1798429676.00000 nominal 435104000.00000 word 61.44000 FSK 3.12500 / 62.50000 Hz copies 6 interleave 7 band 435.37372 opening 2.04800s quiet 5 mix 0.00000
+jo-centered.res	seconds=85.00000 receipts=0 data=0 complete=0 gaps=0
+rise-FW-gated.res	1798430070.7840 tones=896 offset_slope=0.0000  w=417 z=6.0767 Hz=1671.8750 dt=-0.0240 phase=5.5000  w=221 z=5.7861 Hz=-1382.8125 dt=-0.1840 phase=0.5000  w=530 z=5.6570 Hz=-1070.3125 dt=-0.0880 phase=6.5000  w=576 z=5.6448 Hz=273.4375 dt=0.0080 phase=6.5000
+rise-FW-gated.res	rank for callsign 948 1004 4.0724 -1679.6875 -0.1200 6.0000
+rise-FW-gated.res	start 1798430065.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+rise-FW-gated.res	seconds=77.00000 receipts=0 data=0 complete=0 gaps=0
+rise-FW.res	first 1798429065.1028 end 1798430139.4070 elapsed 1074.3042 gap_ms_max 1008.0000 arrival residual s P01/P50/P99 0.1000 0.1550 0.2075 first/last 0.1510 0.2620
+rise-FW.res	dbFS -11.8552 peak 26239 clips 0 difference/total 1.5545
+rise-FW.res	out starts 1798430065.0000 duration 74.3963
+rise-FW.res	1798430070.7840 tones=896 offset_slope=0.0000  w=360 z=5.2067 Hz=1453.1250 dt=-0.0880  w=30 z=5.0727 Hz=-914.0625 dt=0.1680  w=595 z=4.9875 Hz=-812.5000 dt=0.0720  w=862 z=4.9456 Hz=1414.0625 dt=0.1680
+rise-FW.res	rank for callsign 754 1004 3.5740 656.2500 -0.1200
+rise-FW.res	rise-FW.cf32 CW envelope peak 3.84979 dB-on/off 4.94638 dt 0.55 Hz -304.688
+rise-FW.res	start 1798430065.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+rise-FW.res	seconds=74.39625 receipts=0 data=0 complete=0 gaps=0
+rise-NM-gated.res	1798430070.7840 tones=896 offset_slope=0.0000  w=583 z=6.3184 Hz=1398.4375 dt=0.1360 phase=3.5000  w=1009 z=5.7273 Hz=-1101.5625 dt=0.0720 phase=4.5000  w=858 z=5.5970 Hz=554.6875 dt=-0.2160 phase=5.5000  w=644 z=5.4352 Hz=1695.3125 dt=-0.1520 phase=4.0000
+rise-NM-gated.res	rank for callsign 881 1004 4.1363 781.2500 0.0400 6.0000
+rise-NM-gated.res	start 1798430065.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+rise-NM-gated.res	seconds=77.00000 receipts=0 data=0 complete=0 gaps=0
+rise-NM.res	first 1798429056.5523 end 1798430139.3565 elapsed 1082.8042 gap_ms_max 1004.0000 arrival residual s P01/P50/P99 0.1060 0.1680 0.2290 first/last 0.1765 0.1620
+rise-NM.res	dbFS -10.9546 peak 30212 clips 0 difference/total 1.2274
+rise-NM.res	out starts 1798430065.0000 duration 74.3458
+rise-NM.res	1798430070.7840 tones=896 offset_slope=0.0000  w=273 z=5.7982 Hz=-1078.1250 dt=0.0080  w=640 z=5.0535 Hz=515.6250 dt=-0.1840  w=526 z=4.9985 Hz=1289.0625 dt=-0.2160  w=961 z=4.9757 Hz=1718.7500 dt=0.1680
+rise-NM.res	rank for callsign 417 1004 3.7995 -1335.9375 0.1360
+rise-NM.res	rise-NM.cf32 CW envelope peak 3.93103 dB-on/off 3.64987 dt 0.0666667 Hz -804.688
+rise-NM.res	start 1798430065.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+rise-NM.res	seconds=74.34575 receipts=0 data=0 complete=0 gaps=0
+rise-WV-gated.res	1798430070.7840 tones=896 offset_slope=0.0000  w=711 z=5.4996 Hz=70.3125 dt=0.1680 phase=2.0000  w=626 z=5.4822 Hz=320.3125 dt=-0.1840 phase=3.5000  w=887 z=5.4332 Hz=773.4375 dt=-0.1520 phase=1.0000  w=566 z=5.4100 Hz=-1101.5625 dt=0.1360 phase=2.0000
+rise-WV-gated.res	rank for callsign 9 1004 5.2995 -1179.6875 0.1040 4.5000
+rise-WV.res	first 1798429544.0768 end 1798430139.3810 elapsed 595.3042 gap_ms_max 595.0000 arrival residual s P01/P50/P99 0.1300 0.1830 0.2505 first/last 0.2455 0.1625
+rise-WV.res	dbFS -11.7556 peak 32768 clips 2 difference/total 1.5025
+rise-WV.res	out starts 1798430065.0000 duration 74.3703
+rise-WV.res	1798430070.7840 tones=896 offset_slope=0.0000  w=570 z=5.1830 Hz=1625.0000 dt=-0.2160  w=283 z=5.0969 Hz=-1015.6250 dt=-0.0560  w=677 z=5.0916 Hz=625.0000 dt=-0.0560  w=805 z=5.0883 Hz=1257.8125 dt=0.0080
+rise-WV.res	rank for callsign 606 1004 3.6567 468.7500 0.1360
+rise-WV.res	rise-WV.cf32 CW envelope peak 3.6519 dB-on/off 5.16284 dt 0.45 Hz -1757.81
+rise-WV.res	start 1798430065.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+rise-WV.res	seconds=74.37025 receipts=0 data=0 complete=0 gaps=0
+to-FW-control.res	1798430175.2320 tones=896 offset_slope=0.0000  w=1009 z=5.1984 Hz=1351.5625 dt=-0.1120  w=415 z=5.1389 Hz=546.8750 dt=0.2400  w=335 z=5.1346 Hz=1210.9375 dt=-0.1760  w=1022 z=5.0544 Hz=-320.3125 dt=0.1440
+to-FW-control.res	rank for callsign 897 1004 3.4480 1500.0000 0.1120
+to-FW-control.res	to-FW-control.cf32 CW envelope peak 3.98995 dB-on/off 3.66925 dt -0.35 Hz -1289.06
+to-FW-control.res	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-FW-control.res	seconds=72.07975 receipts=0 data=0 complete=0 gaps=0
+to-FW-gated.res	1798430175.2320 tones=896 offset_slope=0.0000  w=512 z=5.8306 Hz=-101.5625 dt=-0.1760 phase=2.5000  w=979 z=5.6816 Hz=-398.4375 dt=0.0480 phase=2.5000  w=448 z=5.6387 Hz=468.7500 dt=-0.1440 phase=4.0000  w=538 z=5.6049 Hz=-773.4375 dt=-0.2080 phase=3.0000
+to-FW-gated.res	rank for callsign 419 1004 4.4488 -1539.0625 -0.0800 0.5000
+to-FW-gated.res	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-FW-gated.res	seconds=77.00000 receipts=0 data=0 complete=0 gaps=0
+to-FW.res	first 1798429065.0998 end 1798430244.0290 elapsed 1178.9292 gap_ms_max 1008.0000 arrival residual s P01/P50/P99 0.1000 0.1555 0.2110 first/last 0.1710 0.1405
+to-FW.res	dbFS -11.8142 peak 26239 clips 0 difference/total 1.5740
+to-FW.res	out starts 1798430170.0000 duration 74.0183
+to-FW.res	1798430175.2320 tones=896 offset_slope=0.0000  w=872 z=5.4452 Hz=-39.0625 dt=-0.1440  w=673 z=5.2334 Hz=718.7500 dt=0.2080  w=756 z=5.2166 Hz=-1140.6250 dt=-0.2080  w=174 z=5.1596 Hz=-1687.5000 dt=0.0160
+to-FW.res	rank for callsign 811 1004 3.5233 -210.9375 -0.2080
+to-FW.res	to-FW.cf32 CW envelope peak 3.80908 dB-on/off 4.03568 dt 0.166667 Hz 593.75
+to-FW.res	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-FW.res	seconds=74.01825 receipts=0 data=0 complete=0 gaps=0
+to-NM-control.res	1798430175.2320 tones=896 offset_slope=0.0000  w=505 z=5.7004 Hz=-1117.1875 dt=0.1760  w=809 z=5.5349 Hz=195.3125 dt=-0.1760  w=130 z=5.2639 Hz=78.1250 dt=-0.1120  w=455 z=5.1126 Hz=820.3125 dt=-0.0480
+to-NM-control.res	rank for callsign 27 1004 4.6075 -1445.3125 0.1760
+to-NM-control.res	to-NM-control.cf32 CW envelope peak 4.06317 dB-on/off 4.22618 dt -0.05 Hz 335.938
+to-NM-control.res	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-NM-control.res	seconds=71.85325 receipts=0 data=0 complete=0 gaps=0
+to-NM-gated.res	1798430175.2320 tones=896 offset_slope=0.0000  w=225 z=5.8424 Hz=-828.1250 dt=-0.0800 phase=6.5000  w=276 z=5.7937 Hz=515.6250 dt=0.1440 phase=4.5000  w=799 z=5.5381 Hz=-1679.6875 dt=0.2080 phase=5.0000  w=4 z=5.5122 Hz=1476.5625 dt=0.0160 phase=1.0000
+to-NM-gated.res	rank for callsign 146 1004 4.7593 -867.1875 -0.1440 5.5000
+to-NM-gated.res	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-NM-gated.res	seconds=77.00000 receipts=0 data=0 complete=0 gaps=0
+to-NM.res	first 1798429056.5783 end 1798430244.0075 elapsed 1187.4292 gap_ms_max 2092.0000 arrival residual s P01/P50/P99 0.1060 0.1845 2.8540 first/last 0.1925 0.1420
+to-NM.res	dbFS -10.8877 peak 30226 clips 0 difference/total 1.2412
+to-NM.res	out starts 1798430170.0000 duration 73.9968
+to-NM.res	1798430175.2320 tones=896 offset_slope=0.0000  w=152 z=5.2978 Hz=164.0625 dt=0.1440  w=264 z=5.1792 Hz=-265.6250 dt=0.2400  w=77 z=5.1689 Hz=-390.6250 dt=-0.1440  w=331 z=5.1058 Hz=601.5625 dt=0.0480
+to-NM.res	rank for callsign 620 1004 3.6739 117.1875 0.0800
+to-NM.res	to-NM.cf32 CW envelope peak 3.78844 dB-on/off 4.00591 dt -0.15 Hz -85.9375
+to-NM.res	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-NM.res	seconds=73.99675 receipts=0 data=0 complete=0 gaps=0
+to-WV-control.res	1798430175.2320 tones=896 offset_slope=0.0000  w=131 z=5.1822 Hz=-210.9375 dt=-0.1760  w=849 z=4.9745 Hz=1562.5000 dt=-0.2080  w=506 z=4.8965 Hz=-1507.8125 dt=0.0800  w=700 z=4.8693 Hz=-867.1875 dt=0.1440
+to-WV-control.res	rank for callsign 257 1004 3.9855 -757.8125 -0.1440
+to-WV-control.res	to-WV-control.cf32 CW envelope peak 4.39132 dB-on/off 4.99654 dt -0.45 Hz 1296.88
+to-WV-control.res	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-WV-control.res	seconds=72.18175 receipts=0 data=0 complete=0 gaps=0
+to-WV-gated.res	1798430175.2320 tones=896 offset_slope=0.0000  w=484 z=5.7037 Hz=718.7500 dt=0.2080 phase=6.0000  w=489 z=5.6873 Hz=117.1875 dt=0.0480 phase=0.0000  w=364 z=5.6044 Hz=-242.1875 dt=0.1440 phase=4.5000  w=783 z=5.4054 Hz=-1648.4375 dt=-0.1120 phase=1.0000
+to-WV-gated.res	rank for callsign 288 1004 4.5706 -648.4375 -0.1440 4.0000
+to-WV.res	first 1798429544.0738 end 1798430244.0030 elapsed 699.9292 gap_ms_max 595.0000 arrival residual s P01/P50/P99 0.1300 0.1830 0.2490 first/last 0.1610 0.1695
+to-WV.res	dbFS -11.7782 peak 32768 clips 3 difference/total 1.5041
+to-WV.res	out starts 1798430170.0000 duration 73.9923
+to-WV.res	1798430175.2320 tones=896 offset_slope=0.0000  w=829 z=5.6142 Hz=15.6250 dt=0.0480  w=778 z=5.0920 Hz=-1664.0625 dt=0.2080  w=182 z=5.0633 Hz=929.6875 dt=0.0160  w=606 z=4.9800 Hz=359.3750 dt=0.1760
+to-WV.res	rank for callsign 104 1004 4.2073 1335.9375 0.0160
+to-WV.res	to-WV.cf32 CW envelope peak 4.32851 dB-on/off 5.28215 dt 0.133333 Hz 679.688
+to-WV.res	start 1798430170.00000 nominal 435275000.00000 word 57.34400 FSK 15.62500 / 62.50000 Hz copies 28 interleave 5 band 435.54471 opening 2.04800s quiet 5 mix 0.00000
+to-WV.res	seconds=73.99225 receipts=0 data=0 complete=0 gaps=0

@@ -1,0 +1,10 @@
+source	record
+so-AR.id	so-AR.cf32 CW envelope peak 3.81025 dB-on/off 2.8268 dt -0.616667 Hz -1375
+so-NY.id	so-NY.cf32 CW envelope peak 4.09627 dB-on/off 4.62852 dt -0.5 Hz 906.25
+so-WV.id	so-WV.cf32 CW envelope peak 3.77543 dB-on/off 4.26985 dt 0.35 Hz -1687.5
+so2-AR.id	so2-AR.cf32 CW envelope peak 3.76199 dB-on/off 4.34257 dt 0.15 Hz -718.75
+so2-NY.id	so2-NY.cf32 CW envelope peak 3.67303 dB-on/off 4.12274 dt -0.35 Hz 1296.88
+so2-WV.id	so2-WV.cf32 CW envelope peak 3.79547 dB-on/off 3.46945 dt 0.583333 Hz 1359.38
+so3-AR.id	so3-AR.cf32 CW envelope peak 4.04909 dB-on/off 2.92673 dt -0.633333 Hz 250
+so3-NY.id	so3-NY.cf32 CW envelope peak 3.4926 dB-on/off 3.88025 dt 0.4 Hz -703.125
+so3-WV.id	so3-WV.cf32 CW envelope peak 3.61453 dB-on/off 3.442 dt 0.6 Hz 312.5

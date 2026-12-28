@@ -34,6 +34,13 @@ power and frequency plans. It separates long-term guidance from the
 The [Matrix channel study](matrix-channels.md) lists the common frequency
 pairs, occupied-bandwidth checks, operating reports and coexistence limits.
 
+**Cedar Park Matrix FSK, 28 December UTC.** The [live recordings and
+replay](measurements/cedar-park-matrix-20261228/README.md) document JO-97
+completion, two distinct fixed-frequency lines at KD5OH, negative TO-108
+controls, local SO-50 listening and two experimental SO-131 word recoveries
+in Arkansas. The third SO-131 transmission had visible Po dips. The study
+compares the individual meter reads with an offline audio render.
+
 **TO-108 Matrix FSK, 27 December UTC.** The [two SDR recordings and replay](measurements/to108-matrix-20261227/README.md)
 preserve a failed low-elevation attempt at the IC-7100's maximum UHF setting.
 Neither site recovered a word. The study separates the operator's rapidly

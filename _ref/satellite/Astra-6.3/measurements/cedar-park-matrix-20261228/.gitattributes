@@ -1,0 +1,9 @@
+* text eol=lf
+*.adpcm binary
+*.s16 binary
+*.pcm binary
+*.wav binary
+*.png binary
+# Keep the GP snapshot verbatim, including the final record separator.
+*.kvn -text whitespace=-blank-at-eof
+*.tle -text

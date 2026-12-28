@@ -1,0 +1,5 @@
+sat 43803 start 1798429557  elevation(CP) / sunlight: 13.4103/0 17.3838/0 22.2626/0
+sat 43803 start 1798429682  elevation(CP) / sunlight: 33.2203/0 35.3725/0 33.1792/0
+sat 27607 start 1798430001  elevation(CP) / sunlight: 54.1673/0 51.2635/0 44.2544/0
+sat 44881 start 1798430071  elevation(CP) / sunlight: 23.2299/0 27.5515/0 32.2206/0
+sat 44881 start 1798430175  elevation(CP) / sunlight: 38.2141/0 39.0622/0 37.1363/0

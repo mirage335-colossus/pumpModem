@@ -1,0 +1,24 @@
+AR
+out starts 1798430882.0000 duration 34.0000
+so3-AR.cf32 66 half-seconds, peak/median mean 5.25813 dB max 13.0656 dB above 11dB 3 strongest integrated bin -1515.62 Hz relative 2.53049 dB
+so3-AR.cf32 CW envelope peak 4.04909 dB-on/off 2.92673 dt -0.633333 Hz 250
+1798430887.9360 tones=128 offset_slope=0.0000  w=103 z=6.0234 Hz=-1164.0625 dt=-0.2080  w=367 z=5.2411 Hz=960.9375 dt=0.1760  w=1021 z=5.1586 Hz=1437.5000 dt=-0.0800  w=270 z=5.1317 Hz=1695.3125 dt=0.0480
+761 1004 3.3943 656.2500 0.2400
+start 1798430882.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+seconds=34.00000 receipts=0 data=0 complete=0 gaps=0
+NY
+out starts 1798430882.0000 duration 34.0000
+so3-NY.cf32 66 half-seconds, peak/median mean 4.87472 dB max 12.6703 dB above 11dB 2 strongest integrated bin -1078.12 Hz relative 1.18624 dB
+so3-NY.cf32 CW envelope peak 3.4926 dB-on/off 3.88025 dt 0.4 Hz -703.125
+1798430887.9360 tones=128 offset_slope=0.0000  w=382 z=5.0702 Hz=1570.3125 dt=0.0480  w=701 z=5.0390 Hz=898.4375 dt=0.0480  w=260 z=4.9401 Hz=-1164.0625 dt=-0.0160  w=205 z=4.8817 Hz=-1523.4375 dt=0.2400
+577 1004 3.5448 -1109.3750 -0.0160
+start 1798430882.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+seconds=34.00000 receipts=0 data=0 complete=0 gaps=0
+WV
+out starts 1798430882.0000 duration 34.0000
+so3-WV.cf32 66 half-seconds, peak/median mean 4.1529 dB max 5.37175 dB above 11dB 0 strongest integrated bin -1687.5 Hz relative 0.855075 dB
+so3-WV.cf32 CW envelope peak 3.61453 dB-on/off 3.442 dt 0.6 Hz 312.5
+1798430887.9360 tones=128 offset_slope=0.0000  w=853 z=5.2318 Hz=-1593.7500 dt=0.2400  w=490 z=5.1863 Hz=1671.8750 dt=0.1120  w=453 z=5.1187 Hz=-1460.9375 dt=0.2400  w=916 z=5.0349 Hz=-257.8125 dt=-0.2080
+744 1004 3.4068 -1648.4375 -0.0800
+start 1798430882.00000 nominal 145925000.00000 word 20.48000 FSK 6.25000 / 62.50000 Hz copies 4 interleave 7 band 291.66525 opening 2.04800s quiet 5 mix 0.00000
+seconds=34.00000 receipts=0 data=0 complete=0 gaps=0

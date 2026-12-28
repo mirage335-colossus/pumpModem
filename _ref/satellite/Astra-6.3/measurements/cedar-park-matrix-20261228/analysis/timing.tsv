@@ -1,0 +1,112 @@
+source	record
+current-AR.stats	first 1798430482.9928 end 1798430899.0470 elapsed 416.0542 gap_ms_max 563.0000 arrival residual s P01/P50/P99 0.1300 0.1705 0.5780 first/last 0.1535 0.1560
+current-AR.stats	dbFS -11.2354 peak 30153 clips 0 difference/total 1.4494
+current-AR.stats	out starts 1798430884.0000 duration 14.0000
+early-FW.stats	first 1798429065.1073 end 1798429637.9115 elapsed 572.8042 gap_ms_max 1008.0000 arrival residual s P01/P50/P99 0.1000 0.1565 0.2170 first/last 0.1515 0.1400
+early-FW.stats	dbFS -11.4311 peak 26238 clips 0 difference/total 1.7060
+early-FW.stats	out starts 1798429551.0000 duration 85.0000
+early-NM.stats	first 1798429055.9943 end 1798429637.7360 elapsed 581.7417 gap_ms_max 1004.0000 arrival residual s P01/P50/P99 0.1700 0.2600 0.3745 first/last 0.6165 0.3220
+early-NM.stats	dbFS -11.7613 peak 30212 clips 0 difference/total 1.4527
+early-NM.stats	out starts 1798429551.0000 duration 85.0000
+early-WV.stats	first 1798429544.0428 end 1798429637.8470 elapsed 93.8042 gap_ms_max 535.0000 arrival residual s P01/P50/P99 0.1700 0.2245 0.3000 first/last 0.2730 0.2035
+early-WV.stats	dbFS -11.7379 peak 32768 clips 2 difference/total 1.4816
+early-WV.stats	out starts 1798429551.0000 duration 85.0000
+jo-FW.stats	first 1798429065.1068 end 1798429763.5985 elapsed 698.4917 gap_ms_max 1008.0000 arrival residual s P01/P50/P99 0.1000 0.1570 0.2170 first/last 0.1520 0.1840
+jo-FW.stats	dbFS -11.5674 peak 26239 clips 0 difference/total 1.6717
+jo-FW.stats	out starts 1798429676.0000 duration 85.0000
+jo-NM.stats	first 1798429055.9963 end 1798429763.2380 elapsed 707.2417 gap_ms_max 1004.0000 arrival residual s P01/P50/P99 0.1700 0.2705 0.5380 first/last 0.6145 0.4785
+jo-NM.stats	dbFS -11.5169 peak 30212 clips 0 difference/total 1.2923
+jo-NM.stats	out starts 1798429676.0000 duration 85.0000
+jo-WV.stats	first 1798429544.0388 end 1798429763.5305 elapsed 219.4917 gap_ms_max 595.0000 arrival residual s P01/P50/P99 0.1700 0.2275 0.3015 first/last 0.2770 0.2110
+jo-WV.stats	dbFS -11.6993 peak 32768 clips 2 difference/total 1.4814
+jo-WV.stats	out starts 1798429676.0000 duration 85.0000
+jo-centered.stats	first 1798429647.2238 end 1798429763.4030 elapsed 116.1792 gap_ms_max 586.0000 arrival residual s P01/P50/P99 0.1700 0.2460 0.3845 first/last 0.2480 0.3150
+jo-centered.stats	dbFS -10.0138 peak 30179 clips 0 difference/total 1.1625
+jo-centered.stats	out starts 1798429676.0000 duration 85.0000
+jo-full.stats	first 1798429647.2378 end 1798430079.5420 elapsed 432.3042 gap_ms_max 586.0000 arrival residual s P01/P50/P99 0.1700 0.3385 0.5775 first/last 0.2340 0.5200
+jo-full.stats	dbFS -10.4868 peak 30179 clips 0 difference/total 1.8531
+jo-full.stats	out starts 1798429676.0000 duration 400.0000
+listen-AR.stats	first 1798430482.9938 end 1798430738.8605 elapsed 255.8667 gap_ms_max 427.0000 arrival residual s P01/P50/P99 0.1300 0.1705 0.2310 first/last 0.1485 0.1635
+listen-AR.stats	dbFS -11.4736 peak 30153 clips 0 difference/total 1.5127
+listen-AR.stats	out starts 1798430723.0000 duration 15.0000
+live-AR.stats	first 1798430482.9953 end 1798430833.6745 elapsed 350.6792 gap_ms_max 427.0000 arrival residual s P01/P50/P99 0.1300 0.1680 0.2410 first/last 0.1870 0.1610
+live-AR.stats	dbFS -11.2058 peak 30153 clips 0 difference/total 1.4508
+live-AR.stats	out starts 1798430821.0000 duration 12.6638
+live-NY.stats	first 1798430536.2998 end 1798430895.6040 elapsed 359.3042 gap_ms_max 590.0000 arrival residual s P01/P50/P99 0.1300 0.1810 0.6460 first/last 0.2200 0.1695
+live-NY.stats	dbFS -11.6616 peak 30231 clips 0 difference/total 1.4904
+live-NY.stats	out starts 1798430882.0000 duration 13.5933
+live-WV.stats	first 1798430527.9188 end 1798430895.7230 elapsed 367.8042 gap_ms_max 563.0000 arrival residual s P01/P50/P99 0.1300 0.1775 0.5895 first/last 0.1820 0.1490
+live-WV.stats	dbFS -11.6499 peak 30240 clips 0 difference/total 1.5616
+live-WV.stats	out starts 1798430882.0000 duration 13.7123
+pre-AR.stats	first 1798430482.9953 end 1798430688.0495 elapsed 205.0542 gap_ms_max 427.0000 arrival residual s P01/P50/P99 0.1300 0.1695 0.2390 first/last 0.1660 0.1585
+pre-AR.stats	dbFS -11.6318 peak 30153 clips 0 difference/total 1.5467
+pre-AR.stats	out starts 1798430635.0000 duration 42.0000
+pre-NY.stats	first 1798430536.2908 end 1798430688.2200 elapsed 151.9292 gap_ms_max 433.0000 arrival residual s P01/P50/P99 0.1300 0.1905 0.2935 first/last 0.2065 0.2075
+pre-NY.stats	dbFS -11.6628 peak 30140 clips 0 difference/total 1.4998
+pre-NY.stats	out starts 1798430635.0000 duration 42.0000
+pre-WV.stats	first 1798430527.9048 end 1798430688.2715 elapsed 160.3667 gap_ms_max 530.0000 arrival residual s P01/P50/P99 0.1300 0.1840 0.2675 first/last 0.2315 0.1655
+pre-WV.stats	dbFS -11.6636 peak 30240 clips 0 difference/total 1.5658
+pre-WV.stats	out starts 1798430635.0000 duration 42.0000
+rise-FW-notched.stats	first 1798429065.1028 end 1798430150.9070 elapsed 1085.8042 gap_ms_max 1008.0000 arrival residual s P01/P50/P99 0.1000 0.1550 0.2075 first/last 0.1510 0.2620
+rise-FW-notched.stats	dbFS -11.8494 peak 26239 clips 0 difference/total 1.5532
+rise-FW-notched.stats	out starts 1798430065.0000 duration 77.0000
+rise-FW.stats	first 1798429065.1028 end 1798430139.4070 elapsed 1074.3042 gap_ms_max 1008.0000 arrival residual s P01/P50/P99 0.1000 0.1550 0.2075 first/last 0.1510 0.2620
+rise-FW.stats	dbFS -11.8552 peak 26239 clips 0 difference/total 1.5545
+rise-FW.stats	out starts 1798430065.0000 duration 74.3963
+rise-NM-notched.stats	first 1798429056.5523 end 1798430150.9190 elapsed 1094.3667 gap_ms_max 1004.0000 arrival residual s P01/P50/P99 0.1060 0.1680 0.2290 first/last 0.1765 0.1620
+rise-NM-notched.stats	dbFS -10.9448 peak 30212 clips 0 difference/total 1.2271
+rise-NM-notched.stats	out starts 1798430065.0000 duration 77.0000
+rise-NM.stats	first 1798429056.5523 end 1798430139.3565 elapsed 1082.8042 gap_ms_max 1004.0000 arrival residual s P01/P50/P99 0.1060 0.1680 0.2290 first/last 0.1765 0.1620
+rise-NM.stats	dbFS -10.9546 peak 30212 clips 0 difference/total 1.2274
+rise-NM.stats	out starts 1798430065.0000 duration 74.3458
+rise-WV.stats	first 1798429544.0768 end 1798430139.3810 elapsed 595.3042 gap_ms_max 595.0000 arrival residual s P01/P50/P99 0.1300 0.1830 0.2505 first/last 0.2455 0.1625
+rise-WV.stats	dbFS -11.7556 peak 32768 clips 2 difference/total 1.5025
+rise-WV.stats	out starts 1798430065.0000 duration 74.3703
+so-AR.stats	first 1798430482.9948 end 1798430787.6740 elapsed 304.6792 gap_ms_max 427.0000 arrival residual s P01/P50/P99 0.1300 0.1700 0.2330 first/last 0.1675 0.1720
+so-AR.stats	dbFS -11.2321 peak 30153 clips 0 difference/total 1.4604
+so-AR.stats	out starts 1798430741.0000 duration 43.0000
+so-NY.stats	first 1798430536.2828 end 1798430788.6495 elapsed 252.3667 gap_ms_max 456.0000 arrival residual s P01/P50/P99 0.1300 0.1960 0.2905 first/last 0.2330 0.1705
+so-NY.stats	dbFS -11.6655 peak 30140 clips 0 difference/total 1.4948
+so-NY.stats	out starts 1798430741.0000 duration 43.0000
+so-WV.stats	first 1798430527.9103 end 1798430789.7145 elapsed 261.8042 gap_ms_max 530.0000 arrival residual s P01/P50/P99 0.1300 0.1830 0.2640 first/last 0.1760 0.1505
+so-WV.stats	dbFS -11.6504 peak 30240 clips 0 difference/total 1.5627
+so-WV.stats	out starts 1798430741.0000 duration 43.0000
+so2-AR.stats	first 1798430482.9968 end 1798430856.6760 elapsed 373.6792 gap_ms_max 427.0000 arrival residual s P01/P50/P99 0.1300 0.1675 0.2480 first/last 0.1855 0.1540
+so2-AR.stats	dbFS -11.2030 peak 30153 clips 0 difference/total 1.4476
+so2-AR.stats	out starts 1798430821.0000 duration 33.0000
+so2-NY.stats	first 1798430536.2873 end 1798430857.5915 elapsed 321.3042 gap_ms_max 456.0000 arrival residual s P01/P50/P99 0.1300 0.1905 0.3390 first/last 0.2585 0.1335
+so2-NY.stats	dbFS -11.6603 peak 30140 clips 0 difference/total 1.4914
+so2-NY.stats	out starts 1798430821.0000 duration 33.0000
+so2-WV.stats	first 1798430527.9083 end 1798430858.4625 elapsed 330.5542 gap_ms_max 530.0000 arrival residual s P01/P50/P99 0.1300 0.1885 0.2815 first/last 0.1645 0.1615
+so2-WV.stats	dbFS -11.6503 peak 30240 clips 0 difference/total 1.5623
+so2-WV.stats	out starts 1798430821.0000 duration 33.0000
+so2-full.stats	first 1798430482.9953 end 1798431031.1120 elapsed 548.1167 gap_ms_max 563.0000 arrival residual s P01/P50/P99 0.1300 0.1685 0.2420 first/last 0.1870 0.1725
+so2-full.stats	dbFS -11.3308 peak 30195 clips 0 difference/total 1.4559
+so2-full.stats	out starts 1798430821.0000 duration 134.0000
+so3-AR.stats	first 1798430482.9963 end 1798430918.4880 elapsed 435.4917 gap_ms_max 563.0000 arrival residual s P01/P50/P99 0.1300 0.1675 0.3280 first/last 0.1810 0.1600
+so3-AR.stats	dbFS -11.2493 peak 30153 clips 0 difference/total 1.4510
+so3-AR.stats	out starts 1798430882.0000 duration 34.0000
+so3-NY.stats	first 1798430536.2918 end 1798430919.2835 elapsed 382.9917 gap_ms_max 590.0000 arrival residual s P01/P50/P99 0.1300 0.1870 0.4050 first/last 0.2280 0.1565
+so3-NY.stats	dbFS -11.6598 peak 30231 clips 0 difference/total 1.4885
+so3-NY.stats	out starts 1798430882.0000 duration 34.0000
+so3-WV.stats	first 1798430527.9103 end 1798430920.1520 elapsed 392.2417 gap_ms_max 563.0000 arrival residual s P01/P50/P99 0.1300 0.1845 0.3515 first/last 0.1905 0.2040
+so3-WV.stats	dbFS -11.6508 peak 30240 clips 0 difference/total 1.5614
+so3-WV.stats	out starts 1798430882.0000 duration 34.0000
+so3-full.stats	first 1798430482.9953 end 1798431033.0495 elapsed 550.0542 gap_ms_max 563.0000 arrival residual s P01/P50/P99 0.1300 0.1685 0.2780 first/last 0.1820 0.1725
+so3-full.stats	dbFS -11.3318 peak 30195 clips 0 difference/total 1.4562
+so3-full.stats	out starts 1798430882.0000 duration 134.0000
+to-FW-notched.stats	first 1798429065.0998 end 1798430255.4665 elapsed 1190.3667 gap_ms_max 1008.0000 arrival residual s P01/P50/P99 0.1000 0.1555 0.2110 first/last 0.1710 0.1405
+to-FW-notched.stats	dbFS -11.8126 peak 26239 clips 0 difference/total 1.5748
+to-FW-notched.stats	out starts 1798430170.0000 duration 77.0000
+to-FW.stats	first 1798429065.0998 end 1798430244.0290 elapsed 1178.9292 gap_ms_max 1008.0000 arrival residual s P01/P50/P99 0.1000 0.1555 0.2110 first/last 0.1710 0.1405
+to-FW.stats	dbFS -11.8142 peak 26239 clips 0 difference/total 1.5740
+to-FW.stats	out starts 1798430170.0000 duration 74.0183
+to-NM-notched.stats	first 1798429056.5783 end 1798430255.4450 elapsed 1198.8667 gap_ms_max 2092.0000 arrival residual s P01/P50/P99 0.1060 0.1845 2.8540 first/last 0.1925 0.1420
+to-NM-notched.stats	dbFS -10.8819 peak 30226 clips 0 difference/total 1.2475
+to-NM-notched.stats	out starts 1798430170.0000 duration 77.0000
+to-NM.stats	first 1798429056.5783 end 1798430244.0075 elapsed 1187.4292 gap_ms_max 2092.0000 arrival residual s P01/P50/P99 0.1060 0.1845 2.8540 first/last 0.1925 0.1420
+to-NM.stats	dbFS -10.8877 peak 30226 clips 0 difference/total 1.2412
+to-NM.stats	out starts 1798430170.0000 duration 73.9968
+to-WV.stats	first 1798429544.0738 end 1798430244.0030 elapsed 699.9292 gap_ms_max 595.0000 arrival residual s P01/P50/P99 0.1300 0.1830 0.2490 first/last 0.1610 0.1695
+to-WV.stats	dbFS -11.7782 peak 32768 clips 3 difference/total 1.5041
+to-WV.stats	out starts 1798430170.0000 duration 73.9923
