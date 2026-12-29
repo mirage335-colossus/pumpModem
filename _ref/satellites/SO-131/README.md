@@ -13,6 +13,7 @@ and [Matrix satellite guide](../../../docs/matrix-satellite.md).
 | [29 December, sensitivity study](../../satellite/Astra-6.3/measurements/so131-matrix-20261229/sensitivity/README.md) | Model fit with a chronological holdout, paired noise trials, candidate shifts and sustained 61 and 184 second simulations. Only 20.48 seconds of DATA were on air. |
 | [Scheduled grid comparison](#scheduled-grid-comparison) | Synthetic trials with the two default public schedules, the earlier and current inverse, and an uncorrected control. |
 | [29 December, 16:52 UTC pass](20261229-1652/field/README.md) | First 16-position field test. The completed short transmission led all 1,024 candidates in the known-opening comparison. The normal receiver missed it. Includes the [original plan](20261229-1652/README.md), recordings, radio logs and replay tools. |
+| [Downlink waterfalls and residual chirp](20261229-1652/field/waterfall/README.md) | The 16-position recording shows a likely downward sweep in tone 87. A larger arc near the end did not track the scheduled tone sequence. |
 
 ## Replaying the receiver
 
