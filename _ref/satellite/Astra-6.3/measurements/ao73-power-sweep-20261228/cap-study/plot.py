@@ -18,8 +18,8 @@ plt.rcParams.update({"font.family":"DejaVu Sans", "font.size":11, "text.color":i
                      "axes.labelcolor":ink, "axes.axisbelow":True, "axes.labelpad":9,
                      "xtick.color":muted,"ytick.color":muted,"xtick.major.size":0,"ytick.major.size":0})
 fig=plt.figure(figsize=(12.6,7.3))
-fig.text(.07,.927,"AO-73   /   Would the proposed limits buy 3 dB?",fontsize=22,weight="bold")
-fig.text(.07,.872,"Full drive at each cap   •   Cedar Park to Alamogordo, 28 Dec 2026   •   Model relative to the successful 8.75 W burst",color=muted,fontsize=12)
+fig.text(.07,.927,"AO-73   /   Would direct PEP by elevation buy 3 dB?",fontsize=22,weight="bold")
+fig.text(.07,.872,"No extra power reductions   •   Cedar Park to Alamogordo, 28 Dec 2026   •   Model relative to the 8.75 W success",color=muted,fontsize=12)
 wide=fig.add_axes([.083,.222,.49,.515])
 zoom=fig.add_axes([.645,.222,.321,.515])
 for ax in (wide,zoom):

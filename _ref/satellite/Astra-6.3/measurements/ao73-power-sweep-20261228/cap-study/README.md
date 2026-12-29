@@ -1,29 +1,47 @@
-# Elevation limits for Matrix Auto TX
+# Direct PEP by elevation for Matrix Auto TX
 
 **Offline proposal, evaluated against the 28 December 2026 recordings.**
-Use the five limits as a candidate **station ceiling** for linear LEO links.
-Keep the two-leg prediction for choosing a time, power and shared waveform.
-A cap cannot supply a missing margin. In particular, avoid selecting a
-weaker part of the pass just because the radio may transmit more power
-there. No operating defaults or radio controls were changed in this study.
+The proposed replacement sets the radio PEP **directly** from the local
+transmitting elevation. Apply the given waveform unchanged. No demand
+target, range or gain adjustment, courtesy multiplier or further backoff
+sets the watts. A possible AO-7 uplink overlap excludes an opening entirely.
+Two-leg prediction can still compare times and shared waveforms.
+No operating defaults or radio controls were changed.
+
+This clarification supersedes the earlier interpretation of the schedule
+as an upper bound on existing Auto. The original pass plot already used
+the direct settings. The distinction matters most for AO-73, where a
+20 W step **increases** nominal active signal power by 4.55 dB over
+steady Auto in the comparison below. On three other relays it **decreases**
+it by 2.44–3.98 dB. The recordings do not demonstrate a common 3 dB reserve.
 
 [Pass calculation](ao73.csv) · [Other relays at 20°](examples.csv) ·
 [Native fade replays](../fade-study/README.md) · [Field evidence](../README.md#implications-for-auto-tx-power)
 
 ## What 20 W buys
 
-Use local transmitting elevation and the higher-elevation band at an exact
-boundary. With the full envelope, the nominal IC-7100 steps are as follows.
+Use the higher-elevation band at an exact boundary. Quantize downward to
+the IC-7100's nominal integer percent steps. The 20/25/35 W settings
+map to 57/71/100% on 70 cm and 40/50/70% on 2 m.
 The last column compares to one aligned 8.75 W Matrix success at unchanged
 geometry and assumes proportional power delivery.
 
-| Elevation | Proposed PEP limit | 70 cm setting | 2 m setting | 70 cm change |
+| Local TX elevation | Requested PEP | 70 cm setting | 2 m setting | 70 cm change |
 |---|---:|---:|---:|---:|
 | −5° to below 10° | 35 W | 35 W | 35 W | +6.02 dB |
 | 10° to below 15° | 25 W | 24.85 W | 25 W | +4.53 dB |
 | 15° to below 30° | 20 W | 19.95 W | 20 W | +3.58 dB |
 | 30° to below 60° | 25 W | 24.85 W | 25 W | +4.53 dB |
 | 60° to 90° | 35 W | 35 W | 35 W | +6.02 dB |
+
+The [native coded MFSK model](../../../../../../src/matrix/audio.cpp)
+uses one constant-envelope tone at a time. Phase glides preserve magnitude.
+On an ideal full-drive link the active tone power is close to PEP. Ramps,
+gaps and silent slots still reduce time-averaged energy. For a waveform
+with a varying envelope, use its own mean-to-peak ratio. Do not amplify
+weak parts to force the average to the selected PEP. Neither CI-V readback
+nor the [recorded meters](../README.md#what-the-transmitter-meters-sampled)
+calibrate actual PEP or guarantee that the audio reaches it.
 
 **At the reference geometry** the 20 W step leaves only 0.58 dB beyond a
 3 dB increase. With equal energy per tone and complete loss of fraction
@@ -44,13 +62,12 @@ of three [8.75 W noise replays](../analysis/noise-replay.md).
 
 ## Geometry can outweigh all five steps
 
-![Combined carrier to noise density change with the proposed full-drive settings on both sides of the AO-73 pass](elevation.png)
+![Combined carrier to noise density change with the direct settings on both sides of the AO-73 pass](elevation.png)
 
 The dashed reference is **3 dB above the modeled link at the 8.75 W
 success**. The actual decoder threshold is unknown. This is a conditional
-comparison using the proposed power at each instant. It is more optimistic
-about available radio power than a cap alone. It does not prescribe a
-continuous transmission or describe an actual power sweep.
+comparison using the proposed power at each instant. It does not prescribe
+a continuous transmission or describe an actual power sweep.
 
 | Transmitter elevation | Receiver elevation | Nominal W | Change at satellite input | Change over both legs |
 |---|---:|---:|---:|---:|
@@ -78,32 +95,94 @@ from −25.5 to −2.7 dB. An exact vertical null cannot be overcome with
 finite power. For this path, prefer a shoulder of the pass where **both**
 ends have good geometry. That angle depends on the receiver and orbit.
 
-## Interaction with Auto and AO-7
+## At the recorded DATA openings
 
-[Auto's requested output share](../../../automatic-demand.md), the RF
-control, the envelope peak and the receiver reserve are different quantities.
-These examples use the first descending 20° crossing at Cedar Park on the
-archived UTC day, 0 dBi declared gain and ordinary demand. They isolate
-the power calculation from scheduling and assume full drive except as
-shown. They are illustrative even if a pass was unavailable for operation.
+At each [observed DATA return](../comparison/comparison.csv), hold the
+recorded path, noise and −8 dB USB mixer setting fixed. Assume both
+transmitter output and relay response scale linearly. Add
+`10 log10(direct setting / recorded setting)` to the measured 100 Hz
+SNR. These are conditional estimates at the DATA midpoint. This method
+retains the observed variation between openings and cannot recover an SNR
+for an unconfirmed return.
 
-| Relay and envelope | Uncapped Auto RF setting | With proposed 20 W PEP ceiling | Nominal mean | Change |
+| UTC start · RX | TX elevation | Recorded W → direct W | Observed SNR | Change | Projected SNR |
+|---|---:|---:|---:|---:|---:|
+| 10:08:15 · NY | 10.84° | 35 → 24.85 | 8.18 dB | −1.49 dB | 6.69 dB |
+| 10:10:09 · NY | 19.17° | 35 → 19.95 | 7.00 dB | −2.44 dB | 4.56 dB |
+| 22:22:15 · NM | 58.63° | 35 → 24.85 | 15.14 dB | −1.49 dB | 13.65 dB |
+| 22:22:55 · NM | 39.50° | 17.5 → 24.85 | 12.66 dB | +1.52 dB | 14.18 dB |
+| 22:23:47 · NM | 24.80° | 8.75 → 19.95 | 4.87 dB | +3.58 dB | 8.45 dB |
+| 22:25:13 · NM | 11.78° | 35 → 24.85 | 1.94 dB | −1.49 dB | 0.45 dB |
+
+The 19.17° and 24.80° openings would both use 19.95 W. Their projected
+SNRs differ by 3.89 dB across two receivers and passes. This comparison
+cannot be used to fit a common decoding threshold. The last NM opening
+already missed at 35 W. The 4.9 W NM miss at 15.94° has no SNR anchor.
+
+### Does the 19.17° word survive the proposed step?
+
+Use the [native noise replay](../analysis/noise-replay.md) on the
+successful 35 W NY word. The change to 19.95 W would cost 2.441 dB
+if output and receive SNR tracked the command linearly. Hold the
+recording fixed and raise its background by that amount, then test
+another 3 dB of loss. The [replay traces](ny-direct.txt) give the
+exact commands, measured increases and accepted DATA scores.
+
+| Added background | Seed 39444 | Seed 50003 | Seed 7100 |
+|---|---|---|---|
+| 2.441 dB | Complete | Complete | No DATA |
+| 5.441 dB | Complete | No DATA | No DATA |
+
+The baseline and the earlier +3 dB seed 7100 control reproduced the
+original success and miss. Every completion delivered `ab3pi`, with no
+input gaps across all eight runs. Noise added to a fixed recording
+changes the noise realization. It cannot reproduce a lower-power RF
+transmission, transmitter nonlinearity or a changing relay. The six
+perturbations are paired checks of one aligned word. They do not support
+a dependable 3 dB reserve at this opening or estimate a success rate.
+
+## Direct settings versus current Auto
+
+These [point comparisons](examples.csv) use the first descending 20°
+crossing at Cedar Park on the archived UTC day, 0 dBi declared gain
+and no other sensitive overlap. The current comparator uses [ordinary
+demand](../../../automatic-demand.md) and the indicated envelope.
+The proposal sets the radio directly in all cases. These are power
+calculations independent of scheduling, visibility of the destination
+or actual relay availability.
+
+| Relay and current envelope | Current RF setting | Current active mean | Direct setting | Change vs active mean |
 |---|---:|---:|---:|---:|
-| RS-44 full | 50 W | 20 W | 20 W | −3.98 dB |
-| JO-97 full | 35 W | 19.95 W | 19.95 W | −2.44 dB |
-| TO-108 full | 35 W | 19.95 W | 19.95 W | −2.44 dB |
-| AO-73 full, 0 dBi | 24.85 W | 19.95 W | 19.95 W | −0.95 dB |
-| AO-73 steady Auto courtesy | 35 W | 35 W | 7 W | 0 dB |
+| RS-44 full | 50 W | 50 W | 20 W | −3.98 dB |
+| JO-97 full | 35 W | 35 W | 19.95 W | −2.44 dB |
+| TO-108 full | 35 W | 35 W | 19.95 W | −2.44 dB |
+| AO-73 steady Auto courtesy | 35 W | 7 W | 19.95 W | +4.55 dB |
+| AO-73 with courtesy off, comparison only | 24.85 W | 24.85 W | 19.95 W | −0.95 dB |
 
-The final row has a modeled peak of **7.14 W**, already below 20 W.
-Capping the RF control itself at 19.95 W would instead give 3.99 W mean
-under the same envelope. AO-73 itself selects reduced Auto courtesy even
-with no AO-7 overlap. The recorded tests used manual RF settings, full
-envelope and different mixer settings from some Auto paths. The [radio
-readings](../README.md#what-the-transmitter-meters-sampled) do not
-calibrate emitted PEP or mean DATA power.
+AO-73 itself selects the [reduced envelope](../../../../../../include/datapump/matrix/session.hpp)
+even without AO-7 overlap. Its steady modeled peak is 7.14 W, so the
+change against peak is +4.46 dB. The earlier ceiling-only calculation
+in the CSV's `capped_*` and `change_db` columns would leave current
+Auto at 7 W mean. Use the `direct_*` columns for the clarified proposal.
+The field tests used manual RF settings and full envelope. Neither
+their mixer setting nor their RF output follows automatically from
+[current USB audio handling](../../../../../../docs/matrix-satellite.md#choosing-tx-power).
 
-For a future implementation, apply the following rules together.
+For all 507 evening samples at −1.5 dBi declared TX gain, the steady
+Auto comparator gives 35 W RF setting and 7 W nominal active mean.
+The direct schedule improves modeled combined C/N₀ by 4.55, 5.50 or
+6.99 dB for 19.95, 24.85 or 35 W respectively. With the upright patterns
+and nominal gain, wanted output before limiting peaks at **1.56%**
+of the 0.3 W reference near 38.47° and the model applies zero compression.
+This percentage includes the assumed TX pattern and low-angle loss.
+It is highly sensitive to unknown payload gain. It is not measured
+spacecraft loading or evidence that the real transponder stayed linear.
+
+## Eligibility and timing for a future implementation
+
+These are recommendations for screening openings separately from the
+requested power. If a constraint prevents using the scheduled setting,
+skip the opening without silently applying a different power.
 
 1. **Screen AO-7 independently.** Reject a candidate if the complete emitted
    uplink could reach either [AO-7 input](https://www.amsat.org/live-linear-satellites/)
@@ -124,15 +203,14 @@ For a future implementation, apply the following rules together.
    station or angle without evidence. [FO-29 is SSB/CW only](https://www.amsat.org/ans-081-amsat-news-service-bulletins/).
    Keep FM and GEO outside this proposed linear LEO curve. A station-wide
    AO-7 veto would need to handle FM uplink occupancy separately.
-3. **Constrain each complete candidate.** Take the smallest PEP ceiling
-   crossed over the on-air interval plus timing uncertainty. Divide by
-   the largest planned peak fraction for a conservative RF-control ceiling,
-   intersect with the existing hardware, operator and spacecraft limits,
-   then round down. Do not let a floor override a ceiling. Hold RF fixed
-   through playback. A flight through 29°–31° therefore still gets a
-   20 W ceiling. Current [USB selection](../../../../../../include/datapump/satellite/uplink.hpp)
+3. **Handle boundary crossings explicitly.** Current [radio control](../../../../../../src/satellite/rig.cpp)
+   sets RF in RX and holds it fixed through playback. For a strict
+   schedule, fit a complete emission and launch uncertainty inside one
+   band, or change the setting between independently keyed transmissions.
+   A continuous 29°–31° train would need both 20 and 25 W. Holding it
+   at 20 W would implement a different rule. Current [USB selection](../../../../../../include/datapump/satellite/uplink.hpp)
    treats values above 4 W as Auto, so it cannot directly specify this rule.
-4. **Recompute the link at the permitted step.** Compare both legs through
+4. **Evaluate the link at the direct step.** Compare both legs through
    the whole message and preserve the agreed public profile and configured
    reserve. If the goal is another 3 dB, require the extra margin explicitly.
    The current default reserve is 13 dB. The existing 3 dB preference for

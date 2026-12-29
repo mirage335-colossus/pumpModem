@@ -1,0 +1,52 @@
+AO-73 W2NDG NY, 2026-12-28 10:10:09.024 UTC, nominal 35 W, fixed alignment
+Offline native programs and inputs as in ../analysis/noise-replay.md
+Predicted DATA midpoint TX elevation 19.174 deg
+Target background rise 10 log10(35 / 19.95) dB and that rise plus 3 dB.
+These are conditional same-recording noise perturbations. No RF power was changed.
+e23df28373885dece3c6a659664f8868d47a392cccaf0fd7163139eda5e258d9  actual-NY.cf32
+
+$ ./morning replay actual-NY.cf32
+DATA 1004 score=11.88515 cutoff=9.10737
+COMPLETE ab3pi
+complete=1 gaps=0
+
+$ ./noise actual-NY.cf32 3 7100 mix.cf32
+target_noise_rise_dB=3.000 observed_quiet_power_rise_dB=3.002 second_quiet_half_relative_dB=0.010 seed=7100
+$ ./morning replay mix.cf32
+complete=0 gaps=0
+
+$ ./noise actual-NY.cf32 2.4412514432750863 39444 mix.cf32
+target_noise_rise_dB=2.441 observed_quiet_power_rise_dB=2.442 second_quiet_half_relative_dB=0.010 seed=39444
+$ ./morning replay mix.cf32
+DATA 1004 score=11.16672 cutoff=9.10737
+COMPLETE ab3pi
+complete=1 gaps=0
+
+$ ./noise actual-NY.cf32 2.4412514432750863 50003 mix.cf32
+target_noise_rise_dB=2.441 observed_quiet_power_rise_dB=2.426 second_quiet_half_relative_dB=0.010 seed=50003
+$ ./morning replay mix.cf32
+DATA 1004 score=10.50313 cutoff=9.10737
+COMPLETE ab3pi
+complete=1 gaps=0
+
+$ ./noise actual-NY.cf32 2.4412514432750863 7100 mix.cf32
+target_noise_rise_dB=2.441 observed_quiet_power_rise_dB=2.443 second_quiet_half_relative_dB=0.010 seed=7100
+$ ./morning replay mix.cf32
+complete=0 gaps=0
+
+$ ./noise actual-NY.cf32 5.441251443275086 39444 mix.cf32
+target_noise_rise_dB=5.441 observed_quiet_power_rise_dB=5.442 second_quiet_half_relative_dB=0.010 seed=39444
+$ ./morning replay mix.cf32
+DATA 1004 score=10.02368 cutoff=9.10737
+COMPLETE ab3pi
+complete=1 gaps=0
+
+$ ./noise actual-NY.cf32 5.441251443275086 50003 mix.cf32
+target_noise_rise_dB=5.441 observed_quiet_power_rise_dB=5.427 second_quiet_half_relative_dB=0.010 seed=50003
+$ ./morning replay mix.cf32
+complete=0 gaps=0
+
+$ ./noise actual-NY.cf32 5.441251443275086 7100 mix.cf32
+target_noise_rise_dB=5.441 observed_quiet_power_rise_dB=5.443 second_quiet_half_relative_dB=0.010 seed=7100
+$ ./morning replay mix.cf32
+complete=0 gaps=0

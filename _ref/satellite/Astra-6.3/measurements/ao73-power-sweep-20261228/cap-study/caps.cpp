@@ -2,6 +2,7 @@
 #include "datapump/satellite/gp.hpp"
 #include "datapump/satellite/noise.hpp"
 #include "datapump/satellite/uplink.hpp"
+#include "datapump/matrix/session.hpp"
 #include <array>
 #include <fstream>
 #include <iomanip>
@@ -9,12 +10,15 @@
 #include <stdexcept>
 
 namespace sat = datapump::satellite;
+namespace mx = datapump::matrix;
 using namespace std;
 
 constexpr sat::Site tx{30.5052, -97.8203, 240.}, rx{32.74884, -105.9776, 1234.};
 constexpr double ref_time = 1798496627.712 + 1.536, ref_w = 8.75;
 constexpr long day_start = 1798416000; // 2026-12-28 UTC
 constexpr double rad = numbers::pi / 180.;
+constexpr double voice_mean=mx::average_fraction(mx::AveragePower::voice);
+constexpr double voice_peak=mx::peak_fraction(mx::AveragePower::voice);
 
 double proposed(double el) {
     if (el < -5 || el > 90) throw runtime_error("elevation outside proposal");
@@ -54,7 +58,9 @@ void pass(const sat::Mode& mode, const sat::Orbit& orbit) {
     for (int h=0; h<360; ++h) tilted_ref[h]=ref.budget(mode,5,h).cn0_db_hz;
     ofstream f("ao73.csv");
     f<<"unix_utc,tx_el_deg,rx_el_deg,tx_km,rx_km,proposal_w,nominal_w,change_at_radio_db,"
-       "change_at_satellite_db,change_combined_db,tilt_min_db,tilt_max_db,constant_20_db,constant_35_db\n";
+       "change_at_satellite_db,change_combined_db,tilt_min_db,tilt_max_db,constant_20_db,constant_35_db,"
+       "auto_rf_w,auto_mean_w,auto_peak_w,direct_vs_auto_cn0_db,direct_wanted_pct,"
+       "direct_shared_compression_db\n";
     f<<fixed<<setprecision(6);
     for (long t=day_start+22*3600+900; t<=day_start+22*3600+1680; ++t) {
         auto a=orbit.at(t,tx).value(), b=orbit.at(t,rx).value();
@@ -74,7 +80,12 @@ void pass(const sat::Mode& mode, const sat::Orbit& orbit) {
          <<','<<estimate.cn0_db_hz-anchor.cn0_db_hz<<','<<lo<<','<<hi;
         for (double p : {20.,35.})
             f<<','<<Path{a,b,step(mode.uplink_hz,p)}.budget(mode).cn0_db_hz-anchor.cn0_db_hz;
-        f<<'\n';
+        // Only the comparator uses demand targeting and the settled voice envelope.
+        const double rf=sat::uplink_watts(mode,a,100,-1.5,mode.uplink_hz,voice_mean,voice_peak);
+        const auto current=Path{a,b,rf*voice_mean}.budget(mode);
+        f<<','<<rf<<','<<rf*voice_mean<<','<<rf*voice_peak<<','<<estimate.cn0_db_hz-current.cn0_db_hz
+         <<','<<100*pow(10.,estimate.demand_eirp_dbw/10.)/estimate.available_eirp_watts
+         <<','<<estimate.compression_db<<'\n';
     }
     if (!f.flush()) throw runtime_error("pass output");
 }
@@ -94,13 +105,16 @@ void example(ostream& out, const sat::Mode& mode, const sat::Orbit& orbit) {
         for (bool reduced : {false,true}) {
             if (reduced && mode.norad!=39444) continue;
             const double hz=mode.uplink_hz;
-            const double mean=reduced?.20:1., peak=reduced?.204:1.;
+            const double mean=reduced?voice_mean:1., peak=reduced?voice_peak:1.;
             const double ordinary=sat::uplink_watts(mode,a,100,0.,hz,mean,peak);
+            const double direct=step(hz,proposed(a.elevation_deg));
+            // Preserve the earlier ceiling-only comparison separately.
             const double limit=step(hz,proposed(a.elevation_deg)/peak);
             const double capped=min(ordinary,limit);
             out<<mode.norad<<','<<mode.name<<','<<hi<<','<<a.elevation_deg<<','<<a.range_km<<','
                <<mean<<','<<peak<<','<<ordinary<<','<<capped<<','<<mean*capped<<','<<peak*capped
-               <<','<<10*log10(capped/ordinary)<<'\n';
+               <<','<<10*log10(capped/ordinary)<<','<<direct
+               <<','<<10*log10(direct/(mean*ordinary))<<','<<10*log10(direct/(peak*ordinary))<<'\n';
         }
         return;
     }
@@ -112,7 +126,8 @@ int main() try {
     const auto orbits=sat::parse_gp_kvn(string(istreambuf_iterator<char>(kvn),{}));
     ofstream out("examples.csv");
     out<<"norad,mode,unix_utc,tx_el_deg,tx_km,mean_fraction,peak_fraction,auto_radio_w,"
-         "capped_radio_w,capped_mean_w,capped_peak_w,change_db\n"<<fixed<<setprecision(6);
+         "capped_radio_w,capped_mean_w,capped_peak_w,change_db,direct_radio_w,"
+         "direct_vs_auto_mean_db,direct_vs_auto_peak_db\n"<<fixed<<setprecision(6);
     for (auto& mode : sat::catalog()) {
         if (mode.norad!=39444 && !sat::routine_linear_relay(mode)) continue;
         sat::Orbit orbit(orbits.at(mode.norad));
