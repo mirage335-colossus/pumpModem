@@ -139,6 +139,10 @@ std::string notes(const Mode& m) {
     if(m.norad==101101)return "SO-131 / UNNE-1B · Legacy monitor only; Matrix handles its experimental SSB/FSK path.";
     return std::string(m.advisory);
 }
+bool on_receive_shoulder(const Mode& m,double hz) {
+    const auto channel=satellite_scale_at(m,hz,{.wide_if=true});
+    return channel&&channel->mark==ScaleMark::receive;
+}
 // The same downlink displacement drives the needle and the paired UL.
 // Apply receiver calibration only on the RX branch of the radio plan.
 double channel_offset(const Mode& m,std::string_view op,std::optional<double> manual) {
@@ -183,7 +187,7 @@ RigPlan park() {return {440000000,0,false,true,{},RigProfile::quiet,2541};}
 
 std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_view op,
         const legacy::Config& config,std::optional<double> manual,TxPower power,double tx_gain_dbi,
-        FrequencyTrim trim,std::optional<double> utc,GeoConverters geo,bool operator_audio) {
+        FrequencyTrim trim,std::optional<double> utc,GeoConverters geo,bool operator_audio,bool receive_shoulder) {
     (void)tx_gain_dbi; // Antenna gain remains link information, never a TX guard.
     if(!m.geostationary())geo={};
     else if(m.norad!=43700||!(geo.rx_lo_hz>0))return {};
@@ -193,6 +197,21 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     if(!compatible(m,op)||!std::isfinite(p.range_rate_km_s)||std::abs(p.range_rate_km_s)>15||
        !std::isfinite(offset))return {};
     const double q=1-p.range_rate_km_s/299792.458;
+    if(receive_shoulder) {
+        // An IF acquisition extension is a place to listen, never evidence of
+        // additional uplink bandwidth. Revalidate the uncalibrated needle in
+        // the original strip and do not construct a split, even on FM.
+        if(!manual||op=="maintain"||op=="so50-tone")return {};
+        auto [nominal,pitch,preset]=linear_channel(m,op,config);
+        if(m.fm_only)nominal=m.downlink_hz;
+        if(op=="beacon") {nominal=m.selected_beacon_hz();pitch=700.;}
+        if(!on_receive_shoulder(m,nominal+*manual))return {};
+        const double rx=(nominal+offset)*q-pitch-geo.rx_lo_hz;
+        if(!civ_dial_hz(rx))return {};
+        RigPlan listen{rx,0,false,true};
+        listen.wide_rx=op=="ft4"||op=="ft8";
+        return listen;
+    }
     if(op=="beacon") {
         // The alternating TO-108 carriers are separate telemetry frequencies.
         // A numeric offset deliberately holds a primary-based manual search.
@@ -892,11 +911,14 @@ std::optional<double> SatellitePanel::scale_ft_dial_hz() const {
     return hz-scale_config_.carrier_hz;
 }
 std::optional<std::pair<double,double>> SatellitePanel::scale_if_search_hz() const {
-    const auto dial=scale_ft_dial_hz();
-    if(!dial||!plan_.legacy_if_hz||!tracking()||!ready_||target_!=scale_index())return {};
-    // Stay in the nominal spacecraft frame. The selectable FT marker and
-    // reciprocal uplink are independent of the receiver's physical VFO.
-    return std::pair{*dial+std::round(plan_.if_band.low),*dial+std::round(plan_.if_band.high)};
+    const auto& op=f(F::legacy_sat_operation).selected;
+    if(!plan_.legacy_if_hz||!tracking()||!ready_||target_!=scale_index()||op=="maintain")return {};
+    // Stay in the nominal spacecraft frame. A beacon's pitch can move
+    // during a physical dial hold. Its centered IF prior tracks that pitch.
+    const auto pitch=op=="beacon"?plan_.if_band.prior:voice(op)?1500.:scale_config_.carrier_hz;
+    const auto needle=scale_hz();
+    return std::pair{needle+std::round(plan_.if_band.low-pitch),
+                     needle+std::round(plan_.if_band.high-pitch)};
 }
 void SatellitePanel::recall_ft(Profile mode) {
     // A deliberate FT search recalls its automatic channel. Keep unapplied
@@ -921,7 +943,19 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
     auto op=f(F::legacy_sat_operation).selected;
     auto config=scale_config_;
     std::optional<double> offset;
-    if(point.mark==ScaleMark::beacon||point.mark==ScaleMark::auxiliary) {
+    if(point.mark==ScaleMark::receive) {
+        if(!on_receive_shoulder(m,hz))return false;
+        if(m.beacon_only) {
+            op="beacon";config={Profile::morse,700.};
+            offset=hz-m.selected_beacon_hz();
+        } else if(m.fm_only) {
+            op="fm";offset=hz-m.downlink_hz;
+        } else {
+            if(op=="beacon"||op=="maintain")op="data";
+            offset=hz-linear_channel(m,op,config).down;
+        }
+        if(!compatible(m,op))return false;
+    } else if(point.mark==ScaleMark::beacon||point.mark==ScaleMark::auxiliary) {
         if(hz<=0||(hz!=m.beacon_hz&&hz!=m.auxiliary_beacon_hz&&
            !(m.norad==43700&&(hz==10489750000.||hz==10490000000.))))return false;
         op="beacon";
@@ -956,8 +990,10 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
     f(F::legacy_sat_operation).selected=op;
     if(point.mark==ScaleMark::ft)recall_ft(config.mode);
     else {
-        const bool manual=point.relative&&offset_&&offset_source_!=OffsetSource::scale;
-        offset_source_=!offset?OffsetSource::field:manual?OffsetSource::manual_step:OffsetSource::scale;
+        const bool manual=point.relative&&offset_&&!scale_calibrated();
+        if(point.mark==ScaleMark::receive)
+            offset_source_=manual?OffsetSource::manual_shoulder:OffsetSource::shoulder;
+        else offset_source_=!offset?OffsetSource::field:manual?OffsetSource::manual_step:OffsetSource::scale;
         scale_config_=config;offset_=offset;
         f(F::legacy_sat_offset).text=offset?fixed(*offset,*offset==std::round(*offset)?0:1):"";
         show_offset();
@@ -1659,7 +1695,7 @@ FrequencyTrim SatellitePanel::calibration(std::size_t index,double utc,double q)
     const auto& m=catalog()[index];
     auto trim=trims_.get(m);
     const auto it=references_.find(index);
-    const bool calibrated=offset_source_==OffsetSource::scale;
+    const bool calibrated=scale_calibrated();
     if(local_fit()&&(!offset_||calibrated)&&!trim.rx_hz&&predictions_.radius_miles<=5&&it!=references_.end())
         if(const auto b=relay_receive_bias(it->second.track,m.norad,m.beacon_hz,utc))
             trim.rx_hz=*b/q;
@@ -1708,7 +1744,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         const double q=p?1-p->range_rate_km_s/299792.458:1.;
         const auto channel=offset_source_!=OffsetSource::field&&id!=wanted?std::nullopt:offset_;
         auto candidate=p&&!geo_idle?radio_plan(m,*p,op,config,channel,power,station_gain,
-            calibration(i,utc,q),utc,geo,external_operator_):std::nullopt;
+            calibration(i,utc,q),utc,geo,external_operator_,id==wanted&&receive_shoulder()):std::nullopt;
         const bool below_horizon=p&&!transmit_elevation_allowed(p->elevation_deg);
         if(candidate&&below_horizon) {
             // The Legacy receive window can extend below the geometric
@@ -1843,7 +1879,10 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         }
         const bool beacon=op=="beacon"||(passive_window&&
             (beacon_rf>0||passive_window->probe!=CenterProbe::off));
-        const bool centered=calibration(*best,utc,1-position.range_rate_km_s/299792.458).rx_hz.has_value();
+        // The operator has explicitly moved to the displaced signal. Keep
+        // the IF aperture around it, without adding the relay shift again.
+        const bool centered=receive_shoulder()||
+            calibration(*best,utc,1-position.range_rate_km_s/299792.458).rx_hz.has_value();
         const double thermal=mode.norad==39444?ao73_acquisition_prior_hz(orbit,utc,fit):0.;
         const auto acquisition=if_acquisition(mode,thermal,allowance,centered,beacon);
         const double pitch=beacon_rf>0?beacon_rf-plan.rx_dial_hz:
@@ -1866,7 +1905,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         if(!monitor)monitor=std::make_shared<Monitor>();
         monitor->set_auto_reconnect(true);
         double dial_rate=0;
-        if(!hold_split&&best&&!catalog()[index].fm_only) {
+        if(!hold_split&&best&&(!catalog()[index].fm_only||plan.legacy_if_hz)) {
             // Compare the same corrected orbit on both sides of this instant.
             // The auxiliary FT path removes *steps* around this trajectory.
             const auto& mode=catalog()[index];
@@ -1928,7 +1967,8 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             if(plan.profile==RigProfile::data)status+="-D";
             status+=" · "+power_target(*plan.tx_power_watts,plan.tx_dial_hz);
             if(plan.track_tx_power)status+=" · Auto elevation tracking";
-        } else status+=maintaining?" · "+survey_.status():scan_?" · scan RX only":op=="beacon"?" · beacon RX only":
+        } else status+=maintaining?" · "+survey_.status():scan_?" · scan RX only":
+            receive_shoulder()?" · RX only · acquisition edge":op=="beacon"?" · beacon RX only":
             !transmit_elevation_allowed(position.elevation_deg)?" · RX only below horizon":
             m.geostationary()?" · RX only · QO-100 TX unavailable on IC-7100":
                 " · RX only (operation or target)";
@@ -1980,7 +2020,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
                     " for validation. "+detail;
         }
         if(!scan_&&op!="beacon"&&(calibration.rx_hz||calibration.tx_hz!=0)) {
-            const bool reference=m.norad==44909&&offset_source_==OffsetSource::scale&&!trims_.get(m).rx_hz&&
+            const bool reference=m.norad==44909&&scale_calibrated()&&!trims_.get(m).rx_hz&&
                 calibration.rx_hz==rs44_reference_rx_trim_hz;
             const auto note=std::string(reference?"Reference RX ":
                 calibration.rx_hz&&!trims_.get(m).rx_hz?"Multi-pass RX ":"RX trim ")+

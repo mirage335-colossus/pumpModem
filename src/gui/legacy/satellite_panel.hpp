@@ -45,11 +45,11 @@ struct GeoConverters {
 // Produce physical IC-7100 dials, including the selected audio frequency.
 // A blank offset chooses the measured search window and any separate
 // translation correction. A numeric offset preserves manual dial pairing.
-// The catalog's two FM rows remain receive-only in Matrix.
+// A scale-selected acquisition shoulder is unpaired, including on FM.
 std::optional<satellite::RigPlan> radio_plan(const satellite::Mode&, const satellite::Position&,
     std::string_view operation, const legacy::Config&, std::optional<double> offset_hz, satellite::TxPower,
     double tx_gain_dbi=0,satellite::FrequencyTrim trim={},std::optional<double> utc={},
-    GeoConverters geo={},bool operator_audio=false);
+    GeoConverters geo={},bool operator_audio=false,bool receive_shoulder=false);
 // One explicit FT slot. The nominal split is evaluated at zero radial
 // velocity. The returned integer TX dial and tone trajectory are a pair.
 struct FtUplink {
@@ -283,8 +283,14 @@ private:
     legacy::Config scale_config_;
     // Bar tuning is scoped to one relay and operation. A wheel move from
     // an explicit Offset (Hz) keeps that field's manual RX reference.
-    enum class OffsetSource { field, scale, manual_step };
+    enum class OffsetSource { field, scale, manual_step, shoulder, manual_shoulder };
     OffsetSource offset_source_=OffsetSource::field;
+    bool receive_shoulder() const {
+        return offset_source_==OffsetSource::shoulder||offset_source_==OffsetSource::manual_shoulder;
+    }
+    bool scale_calibrated() const {
+        return offset_source_==OffsetSource::scale||offset_source_==OffsetSource::shoulder;
+    }
     void clear_scale_offset();
     bool radio_confirmed(bool external=false) const;
     satellite::FrequencyTrims trims_;

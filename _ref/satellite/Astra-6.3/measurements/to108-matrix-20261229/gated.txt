@@ -1,0 +1,27 @@
+# search/FW.-205.gated
+rank	contrast_sum_sqrt_tones	translation_hz	lag_s	gate_phase_s	active_fraction	on_contrast_db	off_contrast_db	span_utc_approx
+1	89.436	4500.000	-0.984	0.000	0.284	4.000	3.041	1798517168.448:1798517219.424
+# search/FW.0.gated
+rank	contrast_sum_sqrt_tones	translation_hz	lag_s	gate_phase_s	active_fraction	on_contrast_db	off_contrast_db	span_utc_approx
+1	84.546	5850.000	-0.938	3.875	0.284	3.781	2.812	1798517377.304:1798517428.280
+# search/FW.205.gated
+rank	contrast_sum_sqrt_tones	translation_hz	lag_s	gate_phase_s	active_fraction	on_contrast_db	off_contrast_db	span_utc_approx
+1	81.055	9225.000	0.578	3.625	0.284	3.625	2.706	1798517582.056:1798517633.032
+# search/NM.-205.gated
+rank	contrast_sum_sqrt_tones	translation_hz	lag_s	gate_phase_s	active_fraction	on_contrast_db	off_contrast_db	span_utc_approx
+1	92.906	2650.000	-0.719	2.375	0.284	4.155	3.235	1798517170.824:1798517221.768
+# search/NM.0.gated
+rank	contrast_sum_sqrt_tones	translation_hz	lag_s	gate_phase_s	active_fraction	on_contrast_db	off_contrast_db	span_utc_approx
+1	86.900	4625.000	0.109	3.875	0.284	3.886	2.658	1798517377.328:1798517428.272
+# search/NM.205.gated
+rank	contrast_sum_sqrt_tones	translation_hz	lag_s	gate_phase_s	active_fraction	on_contrast_db	off_contrast_db	span_utc_approx
+1	87.902	7975.000	-0.062	3.000	0.284	3.931	3.048	1798517581.448:1798517632.392
+# search/NTX.-205.gated
+rank	contrast_sum_sqrt_tones	translation_hz	lag_s	gate_phase_s	active_fraction	on_contrast_db	off_contrast_db	span_utc_approx
+1	58.546	3550.000	0.750	2.875	0.284	2.618	2.076	1798517171.304:1798517222.280
+# search/NTX.0.gated
+rank	contrast_sum_sqrt_tones	translation_hz	lag_s	gate_phase_s	active_fraction	on_contrast_db	off_contrast_db	span_utc_approx
+1	59.842	-9525.000	0.906	4.000	0.284	2.676	2.061	1798517377.448:1798517428.392
+# search/NTX.205.gated
+rank	contrast_sum_sqrt_tones	translation_hz	lag_s	gate_phase_s	active_fraction	on_contrast_db	off_contrast_db	span_utc_approx
+1	61.595	-10125.000	0.281	4.875	0.284	2.755	2.044	1798517583.328:1798517634.272

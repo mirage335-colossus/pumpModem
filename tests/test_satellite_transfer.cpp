@@ -1331,7 +1331,73 @@ void comparative_passes() {
         }
     }
 }
+void to108_cedar_opportunity() {
+    // Reproduce the Dec 28 2026 Cedar Park pass with the elements used
+    // at the time, independently of the current built-in prediction set.
+    constexpr double now=1798505240.;
+    const Site cp{30.5052,-97.8203,240};
+    std::map<int,Orbit> orbits;
+    for(const auto& [id,e]:builtin_elements())orbits.emplace(id,Orbit(e));
+    auto& orbit=orbits.at(44881);
+    orbit=Orbit(GeneralPerturbations{44881,1798412233.717728,97.733,69.2567,0.00137625,
+                                     162.9869,197.1811,14.86758027,9.9296905e-05,8.32e-06,0});
+    auto modes=catalog();
+    const auto mode=std::ranges::find(modes,44881,&Mode::norad);
+    const auto passes=predict_passes(orbit,cp,now,10*3600);
+    const auto pass=std::ranges::find_if(passes,[](const auto& p){return p.peak_elevation_deg>50.;});
+    require(mode!=modes.end()&&pass!=passes.end()&&std::abs(pass->peak_elevation_deg-59.)<.1,
+            "Missing Cedar Park TO-108 pass");
+    std::map<int,Adjustment> corrections;
+    SatelliteOpportunity op{std::size_t(mode-modes.begin()),*pass,matrix_channel(*mode).offset_hz,
+                            {},5,&orbits,&corrections,15.};
+    SatelliteSettings settings{40,0,13};
+    settings.automatic_power=settings.automatic_courtesy=settings.fill_pass=true;
+    const auto quote=[&](SatelliteSettings s,unsigned words=1) {
+        return plan_transfer(orbit,op,cp,cp,s,now+30,words,matrix::satellite_quiet_slots,
+                             {},SatelliteSchedule::conditional);
+    };
+    const auto offer=quote(settings);
+    require(offer&&offer->link.plan.profile.mfsk_sparse_utc&&offer->min_margin_db>=13.&&
+            offer->link.effective_watts==35.&&std::abs(offer->start_utc-1798517354.496)<.001&&
+            std::abs(offer->end_utc-offer->start_utc-98.304)<.001&&
+            offer->estimated_launch_delay()==12.288&&
+            offer->end_utc+offer->estimated_launch_delay()<=offer->latest_end_utc&&
+            live_path_fits(orbit,*offer,{},cp,cp,0,settings,offer->start_utc),
+            "Missed the intermediate UTC calendar on the 59 degree TO-108 pass");
+    auto wrong=*offer;
+    wrong.link.plan.profile.mfsk_sparse_utc=false;
+    require(!live_path_fits(orbit,wrong,{},cp,cp,0,settings,wrong.start_utc),
+            "Live preflight accepted the wrong UTC grid");
+    wrong=*offer;
+    wrong.payload_words=3;
+    require(!live_path_fits(orbit,wrong,{},cp,cp,0,settings,wrong.start_utc),
+            "Short page accepted a third word");
+    // Shift the suggested center past an opening. Only the preceding grid
+    // now keeps the descending end of the reservation above 13 dB.
+    op.window.peak_utc+=5.;
+    const auto adjacent=quote(settings);
+    require(adjacent&&adjacent->opening==offer->opening,
+            "Rounding up skipped a valid adjacent public opening");
+    op.window=*pass;
+    for(double floor:{45.,270.}) {
+        auto fixed=settings;
+        fixed.minimum_word_seconds=floor;
+        require(!quote(fixed),"Unexpected fit on the original TO-108 calendars");
+    }
+    auto weak=settings;
+    weak.watts=4.;
+    require(!quote(weak),"Scheduling ignored the selected power limit");
+    auto strong=settings;
+    strong.gain_db=12.;
+    const auto longer=quote(strong,5);
+    require(longer&&!longer->link.plan.profile.mfsk_sparse_utc&&longer->link.plan.profile.mfsk_interleave_depth()>=5,
+            "Short page displaced five-word interleaving");
+    op.launch_slack_seconds=10.;
+    const auto brief=quote(settings);
+    require(!brief||!brief->link.plan.profile.mfsk_sparse_utc,"Scheduled an unreachable first DATA grid");
+}
 void conditional_schedule() {
+    to108_cedar_opportunity();
     // Put the station under a genuine AO-7 position while the illustrative
     // alternating schedule has mode A off. The live forecast cannot infer
     // an actual mode decision from that artificial simulation calendar.
@@ -1599,6 +1665,7 @@ int main(int argc, char** argv) try {
         return 0;
     }
     if(argc==2&&std::string_view(argv[1])=="--pass-replay"){replay_pass(44881);replay_pass(44909);return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--short-page-replay"){replay_pass(44881,true);return 0;}
     if(argc==2&&std::string_view(argv[1])=="--replay-fm-pass"){
         for(bool weak:{false,true})for(int id:{25544,27607})replay_fm_pass(id,weak);
         return 0;

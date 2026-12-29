@@ -384,7 +384,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
 std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpportunity op,
     Site station,Site peer,SatelliteSettings settings,double utc,std::size_t words,
     unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule,
-    bool immediate=false) {
+    bool immediate=false,bool preceding_grid=false) {
     if(!words||words>matrix::private_train_limit||op.index>=catalog().size()||!std::isfinite(utc)||
        !std::isfinite(op.window.start_utc)||!std::isfinite(op.window.end_utc)||
        !std::isfinite(op.window.peak_utc)||
@@ -446,7 +446,11 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
             const double cadence=std::chrono::duration<double>(profile.utc_opening_period()).count();
             desired=std::min(desired,last-duration-slack-cadence);
         }
-        const auto start=opening(std::max(first,desired),profile);
+        auto start=opening(std::max(first,desired),profile);
+        if(preceding_grid) {
+            start-=profile.utc_opening_period();
+            if(seconds(start)<first)return {};
+        }
         const double begin=seconds(start);
         duration=satellite_airtime(profile,words,lead,quiet,matrix::utc_transmit_word_address(profile,start,0));
         // A recoverable cyclic gate is distinct from a bus trip, mode
@@ -598,7 +602,12 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
     if(op.index>=catalog().size())return {};
     const auto& mode=catalog()[op.index];
     const auto try_window=[&](SatelliteOpportunity window,bool immediate=false) {
-        return forecast_window(orbit,window,station,peer,settings,utc,words,quiet,repeats,credit,schedule,immediate);
+        auto candidate=forecast_window(orbit,window,station,peer,settings,utc,words,quiet,repeats,credit,schedule,immediate);
+        // Rounding up can move the weaker edge below reserve. Give the
+        // adjacent earlier UTC opening its own complete two-leg forecast.
+        if(!candidate&&!immediate&&settings.minimum_word_seconds>0.&&!window.window.continuous)
+            candidate=forecast_window(orbit,window,station,peer,settings,utc,words,quiet,repeats,credit,schedule,false,true);
+        return candidate;
     };
     // GEO has a single attended opportunity, with no later peak or pass fallback.
     if(mode.geostationary()) {
@@ -745,8 +754,15 @@ std::optional<SatelliteTransfer> forecast_configured(const Orbit& orbit,Satellit
         const auto available=op.window.end_utc-.25-std::max(utc,op.window.start_utc+.25)-
             (schedule==SatelliteSchedule::conditional?op.launch_slack_seconds:0.);
         std::vector<std::size_t> order;
-        for(std::size_t i=0;i<plans.size();++i)
+        for(std::size_t i=0;i<plans.size();++i) {
+            const auto& profile=plans[i].profile;
+            if(profile.mfsk_sparse_utc) {
+                if(words>profile.mfsk_interleave_depth())continue;
+                if(schedule==SatelliteSchedule::conditional&&
+                   op.launch_slack_seconds<std::chrono::duration<double>(profile.utc_opening_period()).count())continue;
+            }
             if(plans[i].word_seconds*words<=available)order.push_back(i);
+        }
         // Favor the closest useful exposure. On a shortened common
         // window, try the longest remaining fit first. Longer messages
         // can also need more than the target even at the fastest rate.
@@ -853,6 +869,8 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
         const auto& tx=transfer.link.plan.profile;
         const auto& rx=peer.profile;
         if(!peer.fits||!tx.coded_mfsk||tx.mfsk_message_words||tx.fm_compact!=rx.fm_compact||tx.waveform!=rx.waveform||
+           tx.mfsk_sparse_utc!=rx.mfsk_sparse_utc||
+           (tx.mfsk_sparse_utc&&transfer.payload_words>rx.mfsk_interleave_depth())||
            tx.copies!=rx.copies||tx.mfsk_looks!=rx.mfsk_looks||
            tx.mfsk_interleave_depth()!=rx.mfsk_interleave_depth())return false;
     } else if(transfer.pass_target_seconds)return false;

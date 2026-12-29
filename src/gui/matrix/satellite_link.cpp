@@ -19,7 +19,8 @@
 
 namespace datapump::gui::matrix_ui {
 namespace {
-matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::Waveform> waveform={}) {
+matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::Waveform> waveform={},
+                             bool sparse_utc=false) {
     // A full Auto search costs roughly a millisecond on the desktop. Forecasts
     // and moving readouts revisit the same conservative bins many times. Only
     // these budget inputs, residual limits, minimum layout and requested
@@ -27,7 +28,7 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     struct Quote {
         double dbm,loss,reserve,carrier;
         unsigned mfsk_min_depth;
-        bool fm_compact;
+        bool sparse_utc,fm_compact;
         std::optional<double> residual,slew;
         std::optional<double> rf_reference;
         matrix::Interruption interruption;
@@ -40,15 +41,16 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
            q.carrier==*in.carrier_hz&&q.residual==in.receive_tuned_rf_error_hz&&
            q.slew==in.carrier_slew_hz_per_second&&q.rf_reference==in.rf_reference_hz&&
            q.interruption==in.interruption&&q.waveform==waveform&&
-           q.mfsk_min_depth==in.mfsk_min_depth&&q.fm_compact==in.fm_compact)return q.plan;
+           q.mfsk_min_depth==in.mfsk_min_depth&&q.sparse_utc==sparse_utc&&q.fm_compact==in.fm_compact)return q.plan;
     matrix::Profile base;
     base.address_mode=matrix::AddressMode::utc;
-    auto plan=satellite_profile_plan(in,base,waveform);
+    base.mfsk_sparse_utc=sparse_utc;
+    auto plan=sparse_utc?matrix::plan_link(in,base):satellite_profile_plan(in,base,waveform);
     // Full-range Auto visits many more distinct drive/loss combinations
     // across the relays. Keep enough exact quotes for a moving map and
     // its history view without discarding the last sweep on every tick.
     if(quotes.size()>=512)quotes.pop_front();
-    quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,in.mfsk_min_depth,
+    quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,in.mfsk_min_depth,sparse_utc,
         in.fm_compact,in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,in.rf_reference_hz,in.interruption,waveform,plan});
     return plan;
 }
@@ -342,15 +344,29 @@ matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve,
     in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-cn0;
     return cached_plan(in);
 }
+namespace {
+// Eight public openings per word. This additional calendar only serves
+// one- and two-word pages. Retain the full five-word calendar for longer DATA.
+constexpr double short_page_seconds=8.*std::chrono::duration<double>(matrix::Profile::sparse_opening_period).count();
+}
 matrix::LinkPlan pass_word_plan(double carrier,matrix::Interruption interruption,unsigned minimum_depth,bool fm_compact) {
     if(!(interruption.minimum_word_seconds>0))throw std::invalid_argument("Missing pass word duration.");
     // Quote the calendar at a public reference. The sender checks its
     // actual reserve separately and the receiver needs no peer wattage.
-    // TO-108's recurring 2 s openings make the 55 dB-Hz reference
-    // unrealistic even near culmination with two omnidirectional sites.
-    // At 42 dB-Hz the eight-cycle page spreads more, shorter tones over
-    // the openings. Both public calendars still fit the same RX budget.
     const bool intermittent=interruption.period_seconds>0.;
+    if(intermittent&&minimum_depth==satellite_page_depth&&!fm_compact&&
+       interruption.minimum_word_seconds==short_page_seconds) {
+        auto in=satellite_inputs(carrier,13.,false);
+        in.interruption=interruption;
+        in.mfsk_min_depth=2;
+        in.transmit_dbm=30;
+        in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-39.;
+        auto plan=cached_plan(in,{},true);
+        plan.preferred_rate_note+=" Satellite interleave minimum 5 words unavailable on this additional two-word calendar.";
+        return plan;
+    }
+    // TO-108's recurring two-second openings require a lower reference
+    // than the continuous relays, even near culmination.
     return shared_satellite_plan(carrier,intermittent?42.:55.,13.,interruption,minimum_depth,fm_compact);
 }
 double pass_data_target(const satellite::Mode& mode) {
@@ -407,9 +423,11 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
     // Include the long-message class on short passes. A small private
     // attachment can already use over 90 words. Discard duplicate profiles
     // before counting them against the simultaneous receiver limit.
-    for(unsigned count=1;count<=128;count*=2) {
+    for(unsigned count:{1u,2u,3u,4u,8u,16u,32u,64u,128u}) {
         const double seconds=target/count;
-        const double floor=*std::ranges::min_element(pass_word_floors,{},[seconds](int value){
+        const bool extra=count==3&&interruption.period_seconds>0&&!settings.shared_cn0_db_hz;
+        if(count==3&&!extra)continue;
+        const double floor=extra?short_page_seconds:*std::ranges::min_element(pass_word_floors,{},[seconds](int value){
             return std::abs(value-seconds);
         });
         if(floor<2*interruption.gap_seconds)break;
@@ -422,7 +440,8 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
         if(std::ranges::any_of(calendars,[&](const auto& other) {
             const auto& a=other.plan.profile;
             const auto& b=plan.profile;
-            return a.fm_compact==b.fm_compact&&a.waveform==b.waveform&&a.mfsk_looks==b.mfsk_looks&&a.copies==b.copies&&
+            return a.mfsk_sparse_utc==b.mfsk_sparse_utc&&a.fm_compact==b.fm_compact&&
+                   a.waveform==b.waveform&&a.mfsk_looks==b.mfsk_looks&&a.copies==b.copies&&
                    a.mfsk_interleave_depth()==b.mfsk_interleave_depth();
         }))continue;
         plan.search.quiet_slots=matrix::satellite_quiet_slots;

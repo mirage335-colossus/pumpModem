@@ -899,6 +899,39 @@ void require_scheduled_transmit_window() {
     playback_schedule_lead = saved_lead;
 }
 
+void require_short_page_launch() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const Profile profile{.copies=48,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_62,
+        .audio_carrier_hz=1775.,.absolute_carrier_hz=435275000.,.coded_mfsk=true,.mfsk_looks=4,
+        .mfsk_blind_limit=2,.mfsk_sparse_utc=true};
+    const auto old_rate=std::exchange(fixture_iq_rate,profile.iq_rate());
+    const auto old_lead=playback_schedule_lead;
+    const auto before=transmitted.size(),epochs=playback_epochs.size();
+    const auto now=time_point_cast<nanoseconds>(system_clock::now());
+    const auto opening=utc_data_start_at_or_after(now+seconds(3),profile);
+    request_playback_data_time(opening);
+    TransmitPower tx;
+    // The fixture buffers until the requested grid. No other opening can
+    // carry the complete word within the reservation. Quiet follows off air.
+    tx.window=TransmitWindow{now,opening+profile.utc_slot()+seconds(2),0};
+    unsigned ready=0,finishes=0;
+    tx.ready=[&](std::stop_token){++ready;return true;};
+    tx.heartbeat=[] {return true;};
+    tx.finish=[&]{++finishes;};
+    constexpr std::array<std::uint16_t,1> data{713};
+    transmit(profile,Crypto::temporary(),0,data,"fixture",.22f,std::stop_token{}, {}, {}, {},1.,0,{}, {},tx);
+    if(ready!=1||finishes!=1||transmitted.size()!=before+1||playback_epochs.size()!=epochs+1||
+       scheduled_data_time(profile)!=opening||profile.utc_slot()!=milliseconds(98304)||
+       transmitted.back().size()!=profile.audio_samples(profile.block_samples()))
+        throw std::runtime_error("TO-108 short page missed its buffered UTC launch");
+    transmitted.resize(before);
+    playback_epochs.resize(epochs);
+    playback_schedule_lead=old_lead;
+    fixture_iq_rate=old_rate;
+}
+
 void require_scheduled_audio_translation(bool ao7 = false, unsigned looks = 1, double volume = 1.) {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -3711,6 +3744,7 @@ int main(int argc, char* argv[]) {
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--average-power") {
+            require_short_page_launch();
             require_scheduled_audio_translation();
             require_scheduled_audio_translation(true);
             require_scheduled_adaptive_transitions();
@@ -4265,6 +4299,7 @@ int main(int argc, char* argv[]) {
         require_live_average_power();
         require_playback_interlock();
         require_scheduled_transmit_window();
+        require_short_page_launch();
         require_scheduled_audio_translation();
         require_scheduled_audio_translation(true);
         require_scheduled_adaptive_transitions();

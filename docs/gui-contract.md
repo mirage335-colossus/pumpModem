@@ -242,7 +242,7 @@ left of **Clear received** or **Cancel Matrix TX**.
 
 The menu's dimmed **Offset frequency** line shows the current signed
 offset from the nominal downlink center. A dash means the current
-position has no paired channel. On a linear transponder, click the text
+position is outside the editable scale. On a tunable strip, click the text
 area, replace the value with a whole number of hertz and press **Enter**.
 The closed, unfocused field shows the tuning owner. Editing the
 frequency keeps that owner.
@@ -285,6 +285,9 @@ A preset recall restores Auto. Typed offsets remain exact. Within a
 continuous passband, wheel steps move the current nominal downlink by
 100 Hz per step at every plot width. Reserve snapping and preset recall
 for clicks and drags. Keep the receive reference on relative moves.
+Use the same fixed IC-7100 acquisition extent for drawing, hover, dragging,
+clicks, wheel and exact entry. Areas outside a paired passband are
+receive-only. Keep the nominal edges and the QO-100 center guard visible.
 Render the nominal FT dial and Matrix search bounds from the current tuning owner.
 Distinguish the forecast from the applied carrier and tone ranges.
 Receive calibration, converter shifts and Doppler stay off this scale.

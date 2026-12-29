@@ -185,6 +185,15 @@ sweeps remained when the correction reached the edge of the tone grid.
 Keep jump recovery enabled. The measured frequency offset applies to
 that recording and should not become a general dial correction.
 
+The [offline sensitivity study](../_ref/satellite/Astra-6.3/measurements/so131-matrix-20261229/sensitivity/README.md)
+estimated about 2 dB of loss for that centered recording. The last
+quarter hit the transmit limit on 18 of 28 usable tones. In three-minute
+simulations, varied words lost about 1 dB, while words chosen to sustain
+a low-frequency bias lost 4–5 dB. Shifting all desired tones together
+before bounded inversion helped the recorded sequence. The best shift
+depended on tone order. A fixed +125 Hz shift hurt the longer varied
+messages, so the study supplies no universal setting.
+
 ## Work on the Satellite tab
 
 Select **Satellite Matrix** immediately below **Matrix Modem** in the modem
@@ -527,8 +536,11 @@ predictions clears this history. The scrollbar does not replay audio.
   Neither gives a confidence bound or includes the site's uncertainty.
 - **10b** tests one raw ten-bit word in the current or next common LEO
   window or the current GEO window,
-  including automatic acquisition repeats and the gaps between bursts. A
-  selected reception area applies to this estimate in both Live and Simulation.
+  including automatic acquisition repeats and the gaps between bursts.
+  The row uses the selected **Pass use**, relay gaps, power, margin and
+  reception area. Live estimates reserve radio preparation and launch
+  time just as the scheduler does. **Check orbit** means the predicted
+  correction or orbit is unavailable for part of the reservation.
   **−3 dB** means the planner found a whole train with 3 dB better downlink
   sensitivity at the selected reserve and unchanged uplink noise. It is a [modeled shortfall](../_ref/satellite/Astra-6.3/pass-deficit.md),
   not an instruction to increase output. It may include the cost of needing
@@ -670,6 +682,8 @@ The counts guide the search. They impose no message format or length
 restriction.
 Auto selects geometry with a 13 dB nominal reserve and a fixed reference
 of 55 dB-Hz, or **42 dB-Hz for TO-108 with its recurring gaps**.
+TO-108 also has an [intermediate short-page option](#relay-gaps) at
+39 dB-Hz when Shared C/N₀ is Auto.
 The sender then recomputes the physical margin with its own
 two-leg link budget and enforces its selected reserve. An
 explicit Shared C/N₀ replaces the reference and also sets a hard path
@@ -693,7 +707,9 @@ for a following message on a different profile.
 The sender tries whole-message durations nearest the target, including a
 shorter public choice if necessary. It checks UTC alignment, launch
 allowance, relay conditions, drive, courtesy and the full destination area
-over the proposed interval. A long message can require more time or a
+over the proposed interval. If rounding a centered public waveform up
+to the next UTC opening loses the pass, the sender also tests the
+preceding opening against the same requirements. A long message can require more time or a
 smaller service area. If none fits, it leaves the message unsent. The
 target is neither a fixed fraction of an individual pass nor a promise
 that a distant station can acquire a partial word. Stations with different
@@ -785,7 +801,7 @@ The receiver still scores actual quiet slots. The
 [earlier replay measurements](../_ref/satellite/Astra-6.3/relay-interruptions.md)
 use the earlier wire order and shorter interruption allowance.
 
-For TO-108 the short Auto calendar now fits 55 copies at 31.25 Bd
+For TO-108 the fast Auto calendar fits 55 copies at 31.25 Bd
 into 56.32 s per ten-bit word. Five interleaved words take 281.6 s.
 The previous 57.344 s calendar used fewer, longer tones. In the
 [fixed-orbit test](../tests/test_satellite_interruptions.cpp), the new
@@ -793,6 +809,47 @@ calendar admits a one-word page during a high common pass from Cedar Park
 to Fort Worth with 0 dBi antennas, a 35 W ceiling and 13 dB reserve.
 The 4 W control still fails the link budget. Both ends need matching
 calendars.
+
+**TO-108 short pages.** Auto can also use 98.304 s per word for one
+or two words when the 286.720 s option runs into a weak pass edge
+and 56.320 s gives too little energy. Both stations need a version
+that supports this option. Leave **Pass use**, **Relay gaps** and
+**Shared C/N₀** on Auto. Entering a duration by hand cannot select it.
+Longer pages still use the existing calendars, including the five-word
+interleave for 50 bits.
+
+The additional profile uses 48 copies and four looks. It opens every
+12.288 s from the Unix epoch, eight opening periods per word. This
+spacing lets the receiver keep the full ±6 s clock search without
+testing multiple UTC openings for the same onset. A separate placement
+domain distinguishes the grid without a header or a length field.
+The three profiles together cost about 0.980 of the modeled work limit
+at the nominal channel. This is a planning estimate. Actual real-time
+capacity depends on the host and available workspace.
+
+In the [Cedar Park regression](../tests/test_satellite_transfer.cpp),
+the old list showed **10b 1.3min** from an unrestricted link estimate
+even though neither Auto profile fit. The revised 59° pass forecast
+on 2026-12-28 opens for preparation at 22:09:14 CST.
+The model gives a one-word page 13.18 dB minimum margin at 35 W,
+including the 15 s launch allowance. This uses the **40 W** setting
+with the radio's UHF limit. The elevation-dependent **Auto** power
+setting still falls short. Neither original calendar meets 13 dB on
+that pass. This result assumes local visibility and a working relay.
+It does not establish reception at a remote site.
+
+The separate Cedar Park to Fort Worth Auto power test still declines
+the pass. The modeled sensitivity deficit drops from 1.75 dB on the
+56.320 s profile to 0.75 dB with the additional choice. The test checks
+both values because the power reduction near the end still matters.
+
+The native `test_satellite_transfer --short-page-replay` check uses
+an independently configured receiver searching all three profiles,
+a 97 Hz offset and 37 dB-Hz during the two seconds of each seven-second
+cycle with signal. It recovered the single word and scored five quiet
+slots without losing input. Separate one- and two-word interruption
+tests use a 5.5 s capture clock offset and lose the first seven seconds.
+These are synthetic replays.
 
 A separate five-word replay used 1.6 s on every 7.2 s, lost the first
 11 s, imposed a 14 s fade of 22 dB and lost another 5 s. With an initial
@@ -1370,8 +1427,10 @@ The line above the send controls shows **Live TX scheduled**, the relay,
 station-local start date, time and zone, countdown, duration and estimated
 end. The duration covers the composed text or file, acquisition repeats,
 and gaps between bursts. The **10b** estimate in the list is only a
-one-word comparison. The start is the planned opening. Radio preparation
-or manual keying can move playback later within the **finish by** limit.
+one-word comparison. The start is the planned opening. For the TO-108
+short-page grid, **first DATA** and estimated end include the 12.288 s
+to the next opening after preparation starts. Manual keying can move
+playback later within the **finish by** limit.
 The plan is separate from actual playback progress and keying status.
 **Sim TX** follows the simulation clock, in simulated seconds, even while
 you preview another time on the map. **No TX scheduled** means there is no
@@ -1993,9 +2052,17 @@ example, +1237 Hz steps up to +1337 Hz. Scrolling across or onto a
 marker keeps the current tuning mode. After clicking FT, the wheel
 keeps its 1500 Hz audio reference so you can listen on either side
 and return to the same dial. Click the marker to recall the preset.
-The wheel stops at the passband edge before moving to another strip.
-Separate beacon and FM positions
-represent individual frequencies. Gaps omit unavailable spectrum, so
+On the IC-7100, the bar extends beyond the nominal passband and around
+beacon and FM positions. Dark blue shows the usual acquisition region.
+The outer background allows for prediction uncertainty. The full scale
+stays fixed when you retune. It can include several receiver placements.
+The highlighted search shows what the current placement covers.
+
+Click, drag, scroll or enter an exact downlink offset in a side region
+to listen. **RX only** in the hover text means there is no paired uplink.
+The nominal limits stay marked. Click a preset to restore its normal
+operation. The wheel stops at the edge of a continuous strip.
+Gaps omit unavailable spectrum, so
 equal pixel distances across gaps need not correspond to equal RF steps.
 Choosing a position pins the displayed target. With an armed Matrix
 reservation, the bar still shows frequencies but cannot retune the send.
@@ -2016,8 +2083,8 @@ the ordinary passband rules below, even at a named frequency. Click the
 mark itself to recall its operating mode.
 
 **Blue-gray** shows the active satellite-specific acquisition interval
-during a controlled Legacy FT search over USB IF. Hover over the band
-to read the offset from the virtual USB dial. **Amber** shows ordinary
+during controlled Legacy reception over USB IF. During an FT search,
+hover over the band to read the offset from the virtual USB dial. **Amber** shows ordinary
 FT4/FT8 audio and preset previews. Its lighter center is the modeled
 300–2700 Hz USB passband. The darker edges extend to the decoder's
 0–3900 Hz audio range. The complete set of tones needs to fit the
@@ -2038,7 +2105,8 @@ emission skirts. The dimmer **forecast** uses the fitted link estimate.
 **Track Matrix** uses the accepted receiver profile and current acquisition
 step when available. A step can move the green range while the nominal
 needle stays put. An unavailable estimate leaves just the preset.
-The display clips shading at each continuous passband edge.
+Shading can cross the nominal passband edge into the receive-only area.
+It stops at the strip boundary and never bridges a protected gap.
 
 On Matrix, select **FT4/8** for an FT receive survey or a beacon for
 reference reception. The FM markers describe nominal FM carrier positions;

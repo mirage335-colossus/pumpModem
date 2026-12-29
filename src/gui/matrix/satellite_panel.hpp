@@ -159,6 +159,7 @@ public:
     bool tracking_so131() const;
     matrix::Interruption tracking_interruption() const;
     bool automatic_pass_rx() const;
+    bool automatic_pass_profile() const;
     std::vector<matrix::LinkPlan> receive_plans() const;
     void commit_link(std::optional<double> accepted,std::string error={});
     std::string console_notice() const;
@@ -277,11 +278,32 @@ private:
     };
     std::optional<LiveCourtesy> live_courtesy_;
     void forecast(double utc);
+    bool prediction_covers(const SatelliteOpportunity&,double start_utc,double latest_end_utc) const;
     struct Forecast {
         std::vector<satellite::Pass> local,common;
         std::optional<satellite::Adjustment> reference;
         struct Row {
-            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario,satellite::RelayModel,std::optional<Qo100Station>,SatelliteBands,std::optional<double>,satellite::FrequencyTrim,std::optional<double>,double,double,bool> key;
+            struct Key {
+                double start_utc,time_bin,offset,launch_slack;
+                unsigned radius_miles;
+                double watts,gain_db,margin_db;
+                satellite::NoiseEnvironment noise;
+                bool automatic_power;
+                satellite::SpacecraftScenario scenario;
+                satellite::RelayModel relay_model;
+                std::optional<Qo100Station> qo100;
+                SatelliteBands bands;
+                std::optional<double> peer_gain_db;
+                satellite::FrequencyTrim trim;
+                std::optional<double> shared_cn0_db_hz;
+                double indoor_loss_db,auto_scale;
+                matrix::AveragePower courtesy;
+                bool automatic_courtesy,avoid_fragile;
+                std::optional<double> gap_seconds;
+                double minimum_word_seconds;
+                bool fill_pass;
+                bool operator==(const Key&) const=default;
+            } key;
             std::string duration;
         };
         std::map<std::size_t,Row> rows;
@@ -329,7 +351,7 @@ private:
     // changes only RX, never the shared Matrix rendezvous.
     std::optional<double> scale_offset_,survey_hz_;
     std::string offset_draft_;
-    bool survey_ft_=false;
+    bool survey_ft_=false,survey_side_=false;
     double needle_hz_=0,rx_dial_=0;
     std::optional<MatrixScaleSearch> matrix_search_;
     satellite::FrequencyTrims trims_;

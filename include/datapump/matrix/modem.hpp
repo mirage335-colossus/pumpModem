@@ -346,6 +346,11 @@ struct Profile {
     // The planner can price longer history for up to five blind widths.
     // A deep link may qualify fewer. Never force a minimum message length.
     bool mfsk_page_search = false;
+    // Extra public short-page search on an intermittent satellite. Space
+    // legal UTC starts just beyond the entire +/-6 s arrival interval so
+    // each candidate onset needs only one address. No received mode bit.
+    bool mfsk_sparse_utc = false;
+    static constexpr auto sparse_opening_period = std::chrono::milliseconds(12288);
     static constexpr std::size_t mfsk_group_rows = 35'840;
     constexpr unsigned mfsk_interleave_depth() const {
         if (!coded_mfsk || fhss.enabled() || !copies || !max_word_samples()) return 1;
@@ -939,6 +944,7 @@ private:
             return {maximum * tick, minimum * tick};
         }
         if (!utc_uniform_calendar()) return {utc_data_start_period, word_duration};
+        if (mfsk_sparse_utc) return {sparse_opening_period, sparse_opening_period};
         const auto minimum_slot = word_duration >= utc_data_start_period ? utc_data_start_period :
             word_duration >= one_second ? one_second : std::chrono::milliseconds(500);
         // Prefer the common 2.048 s grid when it preserves the cold-search

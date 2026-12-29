@@ -2,6 +2,7 @@
 #include "../src/gui/legacy/ft_calibration_quality.hpp"
 #include "../src/gui/matrix/satellite_link.hpp"
 #include "datapump/legacy/frequencies.hpp"
+#include "datapump/satellite/if_acquisition.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -274,6 +275,98 @@ void check_matrix_window() {
     }
     check(changed,"QO-100 search disappeared instead of clipping at band edge");
 }
+
+void check_acquisition(const satellite::Mode& m) {
+    constexpr unsigned width=1301;
+    ScaleWindows wide{.wide_if=true};
+    const double low=m.norad==43700?10489505000.:m.downlink_hz-m.bandwidth_hz/2;
+    const double high=m.norad==43700?10489990000.:m.downlink_hz+m.bandwidth_hz/2;
+    const auto rx=[&](double hz) {
+        const auto p=satellite_scale_at(m,hz,wide);
+        return p&&p->mark==ScaleMark::receive&&p->downlink_hz==hz&&p->uplink_hz==0;
+    };
+    for(bool centered:{false,true}) {
+        const auto a=satellite::if_acquisition(m,0.,6000.,centered,m.beacon_only);
+        check(rx(low+a.shift_hz+a.band.low-a.band.half_span)&&
+              rx(high+a.shift_hz+a.band.high+a.band.half_span),
+              "IF acquisition or outer occupied tones are missing");
+    }
+    for(int direction:{-1,1}) {
+        const double edge=direction<0?low:high;
+        const auto step=satellite_scale_step(m,edge,direction,width,wide);
+        check(step&&step->relative&&step->downlink_hz==edge+direction*100.&&
+              step->mark==ScaleMark::receive&&step->uplink_hz==0&&rx(step->downlink_hz),
+              "wheel cannot enter a receive-only shoulder");
+        const auto back=satellite_scale_step(m,step->downlink_hz,-direction,width,wide);
+        check(back&&back->relative&&back->downlink_hz==edge&&
+              back->mark==(m.receive_only()?ScaleMark::receive:ScaleMark::tuning)&&
+              (back->uplink_hz==0)==m.receive_only(),"wheel snapped or lost a valid paired channel");
+        check(!satellite_scale_at(m,edge+direction*100.),"ordinary AF acquired IF shoulders");
+    }
+    if(m.norad==43700) {
+        for(double hz:{10489747500.,10489750000.,10489752500.})
+            check(!satellite_scale_at(m,hz,wide),"IF tuning crossed the protected center gap");
+    }
+    ScaleWindows active=wide;
+    active.ft_search_hz=std::pair{low-2500.,low+500.};
+    active.matrix=MatrixScaleSearch{high,1000.,high-1500.,high+1500.,false};
+    double last=0;
+    bool below=false,above=false,ft=false,matrix=false,beacon=false,fm=false,aux=false;
+    for(unsigned x=0;x<width;++x) {
+        const auto p=satellite_scale_pick(m,x,width,wide);
+        const auto moving=satellite_scale_pick(m,x,width,active);
+        check(bool(p)==bool(moving),"a live search moved a strip gap");
+        if(!p)continue;
+        check(p->downlink_hz==moving->downlink_hz&&p->mark==moving->mark&&p->downlink_hz>=last,
+              "an active search moved the axis or duplicated frequencies");
+        last=p->downlink_hz;
+        ft|=p->mark==ScaleMark::ft;
+        matrix|=p->mark==ScaleMark::matrix;
+        beacon|=p->mark==ScaleMark::beacon;
+        fm|=p->mark==ScaleMark::fm;
+        aux|=p->mark==ScaleMark::auxiliary;
+        if(p->mark!=ScaleMark::receive)continue;
+        const auto text=satellite_scale_hover(m,x,width,false,active);
+        check(p->uplink_hz==0&&rx(p->downlink_hz)&&text.find("UL ")==text.npos&&
+              text.find("RX only")!=text.npos,"side selection advertised an uplink or lost exact tuning");
+        below|=p->downlink_hz<low;
+        above|=p->downlink_hz>high;
+    }
+    check(below&&above&&ft==!m.receive_only()&&matrix==!m.receive_only()&&beacon==(m.beacon_hz!=0)&&
+          aux==(m.auxiliary_beacon_hz!=0)&&fm==m.fm_only,"expanded scale lost an edge or preset");
+    const auto side=satellite_scale(m,high+1000.,active);
+    const auto painted=render(side,width,40,PixelFormat::gray8,true);
+    check(painted.pixels()==render(side,width,40,PixelFormat::gray8,false).pixels()&&
+          painted.pixels()!=render(satellite_scale(m,0.,active),width,40,PixelFormat::gray8,false).pixels(),
+          "off-band needle missing or damage-dependent");
+}
+
+void check_displaced_search() {
+    const auto& ao=satellite::catalog()[5];
+    const ScaleWindows fixed{.wide_if=true};
+    ScaleWindows active=fixed;
+    const auto a=satellite::if_acquisition(ao,0.,6000.,false);
+    const double center=ao.downlink_hz+ao.bandwidth_hz/2+a.shift_hz;
+    const double end=center+a.band.high+a.band.half_span;
+    active.matrix=MatrixScaleSearch{center,a.band.high,center+a.band.low-a.band.half_span,end,false};
+    constexpr unsigned width=1201;
+    const auto before=render(satellite_scale(ao,0.,fixed),width,40,PixelFormat::gray8,false);
+    const auto after=render(satellite_scale(ao,0.,active),width,40,PixelFormat::gray8,false);
+    const auto p=satellite_scale_pick(ao,width-1,width,active);
+    const auto hint=satellite_scale_hover(ao,width-1,width,false,active);
+    check(p&&p->downlink_hz==end&&p->mark==ScaleMark::receive&&!satellite_scale_at(ao,end+1,active)&&
+          hint.find("Matrix ±6000.00 Hz")!=hint.npos&&hint.find("RX only")!=hint.npos&&
+          before.pixels()[width*2-1]!=after.pixels()[width*2-1],
+          "AO-73 displaced acquisition edge not painted and selectable");
+    const auto& cw=satellite::catalog()[8];
+    ScaleWindows monitor=fixed;
+    monitor.ft_search_hz=std::pair{cw.downlink_hz-6000.,cw.downlink_hz+6000.};
+    const auto label=satellite_scale_hover(cw,180,width,false,monitor);
+    check(label.find("IF search")!=label.npos&&label.find("FT ")==label.npos&&
+          render(satellite_scale(cw,0.,fixed),width,40,PixelFormat::gray8,false).pixels()!=
+          render(satellite_scale(cw,0.,monitor),width,40,PixelFormat::gray8,true).pixels(),
+          "non-FT IF search mislabeled or missing");
+}
 }
 
 int main() try {
@@ -299,7 +392,9 @@ int main() try {
     check_preset_snap();
     check_ft_window();
     check_matrix_window();
+    check_displaced_search();
     for(const auto& m:satellite::catalog()) {
+        check_acquisition(m);
         check(!satellite_scale_pick(m,0,0)&&!satellite_scale_pick(m,512,512),"outside bar");
         for(const unsigned width:{257,641})check_points(m,width);
         check_wheel(m);

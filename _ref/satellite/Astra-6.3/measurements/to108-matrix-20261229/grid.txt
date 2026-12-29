@@ -1,0 +1,28 @@
+# grid-search/FW-bottom-current.tsv
+site=FW-bottom capture_epoch=1798516865.3316 capture_end=1798517721.2045 planned=28 enabled=27
+# Fixed inverting alpha 581205000.00 dB active=10.72 blank=12.21 difference=-1.49 group_counts=1,1,1,1
+# Fixed inverting alpha 581216000.00 dB active=12.56 blank=16.42 difference=-3.85 group_counts=1,1,1,1
+# grid-search/FW-current.tsv
+site=FW capture_epoch=1798516864.8856 capture_end=1798517713.9460 planned=28 enabled=27
+# Fixed inverting alpha 581205000.00 dB active=10.25 blank=10.99 difference=-0.74 group_counts=1,1,1,0
+# Fixed inverting alpha 581216000.00 dB active=18.11 blank=17.76 difference=0.34 group_counts=2,2,2,1
+# grid-search/FW-high-current.tsv
+site=FW-high capture_epoch=1798516865.3991 capture_end=1798517669.7095 planned=28 enabled=27
+# Fixed inverting alpha 581205000.00 dB active=10.97 blank=10.66 difference=0.32 group_counts=2,2,2,2
+# Fixed inverting alpha 581216000.00 dB active=11.49 blank=11.26 difference=0.23 group_counts=2,2,2,1
+# grid-search/FW-low-current.tsv
+site=FW-low capture_epoch=1798516865.3341 capture_end=1798517718.5820 planned=28 enabled=27
+# Fixed inverting alpha 581205000.00 dB active=12.02 blank=11.01 difference=1.01 group_counts=2,2,2,2
+# Fixed inverting alpha 581216000.00 dB active=11.85 blank=9.29 difference=2.57 group_counts=1,1,1,1
+# grid-search/NM-beacon-current.tsv
+site=NM-beacon capture_epoch=1798516859.9501 capture_end=1798517717.3855 planned=28 enabled=27
+# Fixed inverting alpha 581205000.00 dB active=11.64 blank=9.54 difference=2.10 group_counts=2,2,2,2
+# Fixed inverting alpha 581216000.00 dB active=11.38 blank=10.29 difference=1.08 group_counts=2,2,2,2
+# grid-search/NM-current.tsv
+site=NM capture_epoch=1798516855.4111 capture_end=1798517710.3465 planned=28 enabled=27
+# Fixed inverting alpha 581205000.00 dB active=11.36 blank=10.43 difference=0.93 group_counts=1,1,1,0
+# Fixed inverting alpha 581216000.00 dB active=10.84 blank=11.93 difference=-1.09 group_counts=2,2,2,1
+# grid-search/NTX-current.tsv
+site=NTX capture_epoch=1798516853.4351 capture_end=1798517716.9955 planned=28 enabled=27
+# Fixed inverting alpha 581205000.00 dB active=11.45 blank=10.32 difference=1.13 group_counts=1,1,1,0
+# Fixed inverting alpha 581216000.00 dB active=11.60 blank=10.50 difference=1.10 group_counts=2,2,2,1

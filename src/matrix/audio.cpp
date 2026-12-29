@@ -1963,12 +1963,15 @@ public:
             throw Error("Matrix scheduled transmission requires a finite UTC message.");
         if (!power.ready && !power.window) return;
         if (armed_) throw Error("Matrix audio output was reopened during transmission.");
-        if (power.ready && profile.address_mode == AddressMode::utc && audio::minimum_lead_seconds() == 0.) {
-            // Raw PCM providers wait synchronously for the opening. Approach
-            // it unkeyed. The actual calendar and reservation are selected
+        if (power.ready && profile.address_mode == AddressMode::utc &&
+            (audio::minimum_lead_seconds() == 0. || profile.mfsk_sparse_utc)) {
+            // Approach the opening unkeyed for raw PCM and for long UTC
+            // grids even with buffered audio. The actual reservation is selected
             // after readiness, since manual keying may take much longer.
             const auto target = time_point_cast<nanoseconds>(system_clock::now()) +
-                nanoseconds(helper_lead * profile.iq_sample_period_ns()) + milliseconds(500);
+                nanoseconds(helper_lead * profile.iq_sample_period_ns()) +
+                ceil<nanoseconds>(duration<double>(audio::minimum_lead_seconds())) +
+                milliseconds(profile.mfsk_sparse_utc ? 1000 : 500);
             auto delay = utc_data_start_at_or_after(target, profile) - target;
             while (delay > nanoseconds::zero() && !stop.stop_requested()) {
                 const auto step = std::min(delay, duration_cast<nanoseconds>(milliseconds(20)));

@@ -3,7 +3,9 @@
 #include "framebuffer_font.hpp"
 #include "matrix/satellite_link.hpp"
 #include "datapump/legacy/ftx.hpp"
+#include "datapump/matrix/fm.hpp"
 #include "datapump/satellite/downlink.hpp"
+#include "datapump/satellite/if_acquisition.hpp"
 #include "datapump/satellite/traffic.hpp"
 #include <algorithm>
 #include <array>
@@ -27,6 +29,8 @@ struct Strip {
     Mark kind=Mark::tuning;
     std::string_view label;
     int left=0,right=0; // [left,right) pixels
+    double paired_low=0,paired_high=0;
+    bool paired(double hz) const {return kind==Mark::tuning&&hz>=paired_low&&hz<=paired_high;}
     int x(double hz) const {
         if(low==high)return (left+right)/2;
         return left+static_cast<int>(std::lround((right-left-1)*(hz-low)/(high-low)));
@@ -55,22 +59,67 @@ struct Strip {
     }
 };
 
-// Both drawing and input use exactly these strips. A reference outside the
-// passband occupies a pad, not a false extension of the linear transponder.
+// Both drawing and input use exactly these strips. In a wide IF view a
+// reference can share the same frequency axis as a nearby passband. Keep
+// it as a recall marker, never as a false extension of the transponder.
 struct Scale {
     std::array<Strip,5> strips{};
     unsigned count=0;
+    std::array<Strip,4> references{};
+    unsigned reference_count=0;
     double ft=0,matrix=0,dial=0;
     bool ft_rx=false;
-    explicit Scale(const Mode& m,int width) {
+    void expand(const Mode& m) {
+        for(unsigned i=0;i<count;++i) {
+            auto& s=strips[i];
+            // Keep both sides of the protected QO-100 center gap fixed.
+            if(m.norad==43700&&s.kind==Mark::beacon&&s.low==m.downlink_hz)continue;
+            const bool beacon=s.kind==Mark::beacon||s.kind==Mark::auxiliary;
+            const double center=m.matrix_fm_audio()?datapump::matrix::fm::sideband_center_hz:0.;
+            const double lo=s.low,hi=s.high;
+            if(s.kind!=Mark::tuning) {
+                references[reference_count++]=s;
+                s.kind=Mark::receive;
+            }
+            // Envelope of the two possible IF placements and the maximum
+            // prediction allowance. This also keeps the scale fixed as a
+            // calibration is accepted, or an active FT survey follows a drag.
+            for(bool centered:{false,true}) {
+                const auto a=satellite::if_acquisition(m,0.,6000.,centered,beacon);
+                const double span=a.band.half_span;
+                if(m.norad!=43700||lo<m.downlink_hz)
+                    s.low=std::min(s.low,lo+a.shift_hz+a.band.low-span);
+                if(m.norad!=43700||hi>m.downlink_hz)
+                    s.high=std::max(s.high,hi+center+a.shift_hz+a.band.high+span);
+            }
+        }
+        // A beacon or alternate FM channel may fall inside another
+        // acquisition window. Give every frequency just one pixel location.
+        std::sort(strips.begin(),strips.begin()+count,[](auto& a,auto& b){return a.low<b.low;});
+        unsigned used=0;
+        for(unsigned i=0;i<count;++i) {
+            auto& s=strips[i];
+            if(!used||strips[used-1].high<s.low) {
+                strips[used++]=s;
+                continue;
+            }
+            auto& merged=strips[used-1];
+            merged.high=std::max(merged.high,s.high);
+            if(s.kind==Mark::tuning) {
+                merged.kind=s.kind;
+                merged.paired_low=s.paired_low;
+                merged.paired_high=s.paired_high;
+            }
+        }
+        count=used;
+    }
+    explicit Scale(const Mode& m,int width,const ScaleWindows& windows) {
         if(width<16||!(m.downlink_hz>0))return;
         auto pad=[&](double hz,Mark mark,std::string_view label) {
             if(hz>0)strips[count++]={hz,hz,mark,label};
         };
-        int bands=0;
         auto band=[&](double lo,double hi) {
-            strips[count++]={lo,hi,Mark::tuning,{}};
-            ++bands;
+            strips[count++]={lo,hi,Mark::tuning,{},0,0,lo,hi};
         };
         if(m.fm_only) {
             pad(m.downlink_hz,Mark::fm,"FM");
@@ -90,19 +139,29 @@ struct Scale {
                 band(m.downlink_hz-m.bandwidth_hz/2,m.downlink_hz+m.bandwidth_hz/2);
         }
         if(!count)return;
-        std::sort(strips.begin(),strips.begin()+count,[](auto& a,auto& b){return a.low<b.low;});
+        if(windows.wide_if)expand(m);
+        else std::sort(strips.begin(),strips.begin()+count,[](auto& a,auto& b){return a.low<b.low;});
+        int bands=0;
+        double total_hz=0;
+        for(unsigned i=0;i<count;++i)if(strips[i].low<strips[i].high) {
+            ++bands;
+            total_hz+=strips[i].high-strips[i].low;
+        }
         const int n=static_cast<int>(count),gap=std::min(6,width/(n*8));
         const int usable=width-gap*(n-1);
         const int pad_width=bands?std::min(76,usable/(n+3)):usable/n;
-        const int band_width=bands?(usable-pad_width*(n-bands))/bands:0;
+        const int available=usable-pad_width*(n-bands);
         int left=0;
         for(unsigned i=0;i<count;++i) {
             auto& s=strips[i];
             s.left=left;
-            s.right=i+1==count?width:left+(s.kind==Mark::tuning?band_width:pad_width);
+            int span=pad_width;
+            if(s.low<s.high)span=windows.wide_if?
+                std::max(1,int(std::lround(available*(s.high-s.low)/total_hz))):available/bands;
+            s.right=i+1==count?width:left+span;
             left=s.right+gap;
         }
-        if(!bands)return;
+        if(!bands||m.receive_only())return;
         const auto offset=matrix_ui::matrix_channel(m).offset_hz;
         matrix=m.downlink_hz+(m.inverting?-offset:offset);
         if(const auto* p=satellite_ft_preset(m)) {
@@ -123,6 +182,7 @@ struct Scale {
             return {hz,m.uplink_hz,Mark::fm};
         }
         if(s.kind!=Mark::tuning)return {hz,0,s.kind};
+        if(!s.paired(hz))return {hz,0,Mark::receive};
         return {hz,m.uplink_hz+(m.inverting?-1:1)*(hz-m.downlink_hz),Mark::tuning};
     }
     std::optional<ScalePoint> pick(const Mode& m,int x) const {
@@ -130,15 +190,23 @@ struct Scale {
             const auto& s=strips[i];
             if(x<s.left||x>=s.right)continue;
             double hz=s.frequency(x);
-            if(s.kind==Mark::tuning) {
+            if(s.low<s.high) {
                 hz=s.snap(hz);
                 // Named presets retain their exact frequency and a wider
                 // capture area than the regular tuning grid.
                 int radius=s.preset_radius();
-                for(double f:{ft,matrix})if(f>=s.low&&f<=s.high) {
+                for(double f:{ft,matrix})if(s.paired(f)) {
                     const auto distance=std::abs(s.x(f)-x);
                     if(distance<=radius) {hz=f;radius=distance-1;}
                 }
+                const Strip* nearest=nullptr;
+                for(unsigned j=0;j<reference_count;++j) {
+                    const auto& ref=references[j];
+                    if(ref.low<s.low||ref.low>s.high)continue;
+                    const int distance=std::abs(s.x(ref.low)-x);
+                    if(distance<=radius) {nearest=&ref;radius=distance-1;}
+                }
+                if(nearest)return point(m,*nearest,nearest->low);
             }
             auto picked=point(m,s,hz);
             if(s.kind==Mark::tuning) {
@@ -210,7 +278,7 @@ struct Drawing {
     }
     void strip(const Mode& m,const Scale& scale,const Strip& s,const ScaleWindows& windows) {
         const int l=s.left,r=s.right,center=(l+r)/2;
-        if(s.kind!=Mark::tuning) {
+        if(s.low==s.high) {
             box(l,1,r,height-1,0x20314f);
             box(l,mid,r,mid+1,0x6f88a6);
             const bool fm=s.kind==Mark::fm;
@@ -231,6 +299,21 @@ struct Drawing {
             const double lo=std::max(s.low,from),hi=std::min(s.high,to);
             if(lo<=hi)box(s.x(lo),top,s.x(hi)+1,bottom,color);
         };
+        if(windows.wide_if) {
+            // Distinguish the ordinary aperture from the extra room for
+            // uncertain predictions. A live search overrides both below.
+            const auto expected=[&](double low,double high,bool beacon) {
+                const auto a=satellite::if_acquisition(m,0.,0.,false,beacon);
+                shade(low+a.shift_hz+a.band.low-a.band.half_span,
+                      high+a.shift_hz+a.band.high+a.band.half_span,1,mid,0x253e56);
+            };
+            if(s.kind==Mark::tuning)expected(s.paired_low,s.paired_high,false);
+            for(unsigned i=0;i<scale.reference_count;++i) {
+                const auto& ref=scale.references[i];
+                if(ref.low>=s.low&&ref.low<=s.high)
+                    expected(ref.low,ref.high,ref.kind!=Mark::fm);
+            }
+        }
         const double dial=windows.ft_dial_hz.value_or(scale.dial);
         if(scale.ft&&std::isfinite(dial)) {
             shade(dial,dial+legacy::ftx_search_high_hz,1,mid,0x504333);
@@ -240,7 +323,7 @@ struct Drawing {
                 shade(dial+satellite::usb_low_hz,dial+satellite::usb_high_hz,3,4,ink);
             }
         }
-        if(scale.ft&&windows.ft_search_hz) {
+        if(windows.ft_search_hz) {
             const auto [low,high]=*windows.ft_search_hz;
             if(std::isfinite(low)&&std::isfinite(high)&&low<=high) {
                 // The wide IF is the active receiver's real acquisition
@@ -263,14 +346,26 @@ struct Drawing {
             shade(w.low_hz,w.high_hz,top,top+1,w.forecast?0x519695:mint);
             if(mono)shade(w.center_hz-w.radius_hz,w.center_hz+w.radius_hz,top+2,top+3,ink);
         }
-        int begin=l;
-        for(const auto& z:zones(m)) {
+        // The bottom lane keeps the nominal relay edges visible even
+        // when the active receiver is searching across one of them.
+        const bool relay=s.kind==Mark::tuning;
+        const int start=relay?s.x(s.paired_low):r,finish=relay?s.x(s.paired_high)+1:r;
+        auto shoulder=[&](int left,int right) {
+            if(left>=right)return;
+            box(left,mid,right,height-1,0x313f51);
+            if(!label((left+right)/2,false,left,right,"RX only",muted))
+                label((left+right)/2,false,left,right,"RX",muted);
+        };
+        shoulder(l,start);
+        shoulder(finish,r);
+        int begin=start;
+        if(relay)for(const auto& z:zones(m)) {
             const double end=zone_end(m,z);
-            if(end<=s.low)continue;
-            const int stop=end>=s.high?r:s.x(end);
+            if(end<=s.paired_low)continue;
+            const int stop=end>=s.paired_high?finish:s.x(end);
             box(begin,mid,stop,height-1,z.color);
             label((begin+stop)/2,false,begin,stop,std::string(z.text),ink);
-            if(stop>=r)break;
+            if(stop>=finish)break;
             begin=stop;
         }
         // Lower row divisions follow absolute kHz, including inverting modes.
@@ -280,14 +375,20 @@ struct Drawing {
             const bool major=std::fmod(hz,tick*5.)==0;
             box(x,mid-1,x+1,mid+(major?4:2),muted);
         }
-        auto preset=[&](double hz,const char* name,const char* short_name,Color color) {
+        if(start>l&&start<r)box(start,mid-2,start+1,height-1,ink);
+        if(finish<r)box(finish-1,mid-2,finish,height-1,ink);
+        auto preset=[&](double hz,std::string_view name,std::string_view short_name,Color color) {
             if(hz<s.low||hz>s.high)return;
             const int x=s.x(hz);
             box(x-1,mid-3,x+2,mid+3,color);
-            if(!label(x,true,l,r,name,color))label(x,true,l,r,short_name,color);
+            if(!label(x,true,l,r,std::string(name),color))label(x,true,l,r,std::string(short_name),color);
         };
         preset(scale.ft,scale.ft_rx?"FT RX":"FT4/8","FT",amber);
         preset(scale.matrix,"Matrix","MX",mint);
+        for(unsigned j=0;j<scale.reference_count;++j) {
+            const auto& ref=scale.references[j];
+            preset(ref.low,ref.label,ref.kind==Mark::fm?"FM":"BCN",cyan);
+        }
         label(l,true,l,r,mhz(s.low,3),muted);
         label(r,true,l,r,mhz(s.high,3),muted);
     }
@@ -358,22 +459,22 @@ struct Drawing {
 constexpr unsigned max_extent=1u<<22;
 }
 
-std::optional<ScalePoint> satellite_scale_pick(const Mode& m,unsigned x,unsigned width) {
+std::optional<ScalePoint> satellite_scale_pick(const Mode& m,unsigned x,unsigned width,ScaleWindows windows) {
     if(width>max_extent||x>=width)return {};
-    return Scale(m,static_cast<int>(width)).pick(m,static_cast<int>(x));
+    return Scale(m,static_cast<int>(width),windows).pick(m,static_cast<int>(x));
 }
 
-std::optional<ScalePoint> satellite_scale_at(const Mode& m,double hz) {
+std::optional<ScalePoint> satellite_scale_at(const Mode& m,double hz,ScaleWindows windows) {
     if(!std::isfinite(hz)||hz<=0)return {};
-    const Scale scale(m,512);
+    const Scale scale(m,512,windows);
     const auto* s=scale.find(hz);
-    if(!s||s->kind!=Mark::tuning)return {};
+    if(!s||s->low==s->high)return {};
     return scale.point(m,*s,hz);
 }
 
-std::optional<ScalePoint> satellite_scale_step(const Mode& m,double hz,int steps,unsigned width) {
+std::optional<ScalePoint> satellite_scale_step(const Mode& m,double hz,int steps,unsigned width,ScaleWindows windows) {
     if(!std::isfinite(hz)||!steps||width>max_extent)return {};
-    const Scale scale(m,static_cast<int>(width));
+    const Scale scale(m,static_cast<int>(width),windows);
     if(hz<=0)hz=m.downlink_hz;
     const Strip* previous=nullptr;
     for(unsigned i=0;i<scale.count;++i) {
@@ -383,7 +484,7 @@ std::optional<ScalePoint> satellite_scale_step(const Mode& m,double hz,int steps
             return previous?scale.point(m,*previous,previous->high):scale.point(m,s,s.low);
         }
         if(hz<s.high||(hz==s.high&&steps<0)) {
-            if(s.kind!=Mark::tuning)return scale.point(m,s,hz);
+            if(s.low==s.high)return scale.point(m,s,hz);
             // Preserve the starting offset from the grid, even on a wide
             // strip. Stop at its edge before visiting a separate segment.
             auto next=scale.point(m,s,std::clamp(hz+100.*steps,s.low,s.high));
@@ -398,13 +499,15 @@ std::optional<ScalePoint> satellite_scale_step(const Mode& m,double hz,int steps
 
 std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool compact,ScaleWindows windows) {
     if(x>=width||width>max_extent)return {};
-    const Scale scale(m,static_cast<int>(width));
+    const Scale scale(m,static_cast<int>(width),windows);
     const auto p=scale.pick(m,static_cast<int>(x));
     if(!p)return {};
     std::string text="DL "+mhz(p->downlink_hz);
     if(p->uplink_hz>0)text+=(compact?" · UL ":" MHz · UL ")+mhz(p->uplink_hz);
     text+=" MHz";
-    if(windows.matrix&&(p->mark==Mark::matrix||p->mark==Mark::tuning)) {
+    const bool tunable=p->mark==Mark::tuning||p->mark==Mark::receive;
+    if(p->mark==Mark::receive)text+=" · RX only";
+    if(windows.matrix&&(p->mark==Mark::matrix||tunable)) {
         const auto& w=*windows.matrix;
         const auto* strip=scale.find(p->downlink_hz);
         const double raw=strip?strip->frequency(static_cast<int>(x)):p->downlink_hz;
@@ -419,15 +522,16 @@ std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool c
             return text;
         }
     }
-    if(p->mark==Mark::tuning&&scale.ft&&windows.ft_search_hz) {
+    if(tunable&&windows.ft_search_hz) {
         const auto [low,high]=*windows.ft_search_hz;
         const auto* strip=scale.find(p->downlink_hz);
         const double raw=strip?strip->frequency(static_cast<int>(x)):p->downlink_hz;
         if(std::isfinite(low)&&std::isfinite(high)&&low<=high&&raw>=low&&raw<=high) {
-            const double dial=windows.ft_dial_hz.value_or(scale.dial);
-            char offset[40];
-            std::snprintf(offset,sizeof offset,"%+.0f",raw-dial);
-            text+=" · FT search "+std::string(offset)+" Hz from FT dial";
+            if(scale.ft&&windows.ft_dial_hz) {
+                char offset[40];
+                std::snprintf(offset,sizeof offset,"%+.0f",raw-*windows.ft_dial_hz);
+                text+=" · FT search "+std::string(offset)+" Hz from FT dial";
+            } else text+=" · IF search";
             if(!compact)text+=" · "+mhz(low)+"–"+mhz(high)+" MHz";
             return text;
         }
@@ -449,6 +553,7 @@ std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool c
         case Mark::matrix:return text+(m.norad==24278?" · Reference":" · Matrix");
         case Mark::auxiliary:case Mark::beacon:return text+" · Beacon RX only";
         case Mark::fm:return text+" · FM";
+        case Mark::receive:return text;
         case Mark::tuning:
             for(const auto& z:zones(m))
                 if(p->downlink_hz<=zone_end(m,z))return text+" · "+std::string(z.text);
@@ -464,6 +569,7 @@ std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool c
     case Mark::auxiliary:return text+" · auxiliary reference · RX only";
     case Mark::beacon:return text+" · beacon · RX only";
     case Mark::fm:return text+" · FM voice";
+    case Mark::receive:return text+" · IF acquisition";
     case Mark::tuning:
         for(const auto& z:zones(m))
             if(p->downlink_hz<=zone_end(m,z))return text+" · "+std::string(z.hint);
@@ -516,7 +622,7 @@ BitmapSource fixed_channel_scale(std::string name,ScalePoint nominal,std::option
 BitmapSource satellite_scale(const Mode& m,double downlink_hz,ScaleWindows windows) {
     return BitmapSource([m,downlink_hz,windows](const BitmapRequest& req,const BitmapSink& sink,bool color) {
         if(!req.width||!req.height||req.width>max_extent||req.height>max_extent)return;
-        const Scale scale(m,static_cast<int>(req.width));
+        const Scale scale(m,static_cast<int>(req.width),windows);
         Drawing drawing(static_cast<int>(req.height),static_cast<int>(req.width),req.monochrome);
         for(unsigned i=0;i<scale.count;++i)drawing.strip(m,scale,scale.strips[i],windows);
         if(const auto* s=scale.find(downlink_hz))drawing.cursor=s->x(downlink_hz);

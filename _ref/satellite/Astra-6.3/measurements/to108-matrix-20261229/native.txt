@@ -1,0 +1,78 @@
+# pilot/FW--2600.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/FW--8250.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/FW-10125-logged.native
+epoch=1798517365.440000 time_adjust_s=-0.616000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/FW-10125.native
+epoch=1798517365.440000 time_adjust_s=-0.480000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/FW-3156.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/FW-5850.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/FW.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NM--2600.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NM--594.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NM--6594.native
+epoch=1798517365.440000 time_adjust_s=4.432000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NM--8250.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NM-10047-logged.native
+epoch=1798517365.440000 time_adjust_s=-0.016000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NM-10047.native
+epoch=1798517365.440000 time_adjust_s=-0.240000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NM-4625.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NM-align1.300.native
+epoch=1798517365.440000 time_adjust_s=1.300000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NM.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NTX--2600.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NTX--8250.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NTX--9525.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NTX-10078-logged.native
+epoch=1798517365.440000 time_adjust_s=-0.696000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NTX-10078.native
+epoch=1798517365.440000 time_adjust_s=-0.512000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NTX-6578.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# pilot/NTX.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=115.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# replayed/FW.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=650.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# replayed/NM.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=650.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# replayed/NTX.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+samples_s=650.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0

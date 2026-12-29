@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <numeric>
@@ -30,6 +31,8 @@ const satellite::Mode& mode(int norad) {
 
 struct Replay {
     std::vector<std::uint16_t> decoded;
+    std::vector<std::uint64_t> addresses;
+    unsigned quiet_before_close=0;
     unsigned completions=0;
     bool premature=false;
 };
@@ -63,15 +66,21 @@ Replay run(const matrix::LinkPlan& plan,matrix::Simulation sim,
         sim.path_gains_from_data=true;
     }
     Replay result;
+    unsigned quiet=0;
     const auto processing=matrix::simulate(p,Crypto::amateur(),search,data,sim,[&](matrix::SessionUpdate update) {
         for(const auto& r:update.receipts) {
             if(r.decision==matrix::Decision::data) {
                 if(result.completions)result.premature=true;
                 result.decoded.push_back(r.payload.value());
+                result.addresses.push_back(r.ordinal);
+                quiet=0;
+            } else if(r.decision==matrix::Decision::quiet) {
+                ++quiet;
             } else if(r.decision==matrix::Decision::complete) {
                 if(result.decoded.size()!=data.size())result.premature=true;
+                result.quiet_before_close=quiet;
                 ++result.completions;
-            }
+            } else quiet=0;
         }
     });
     check(processing.input_gaps==0&&processing.gpu_assignments()==0,"Replay lost capture or used GPU");
@@ -219,6 +228,46 @@ void scheduled_cycle() {
     expect_complete("TO-108 scheduled path",peer,sim);
 }
 
+void to108_sparse_page(const matrix::LinkPlan& plan) {
+    using namespace std::chrono_literals;
+    const auto& p=plan.profile;
+    check(p.mfsk_sparse_utc&&p.mfsk_interleave_depth()==2&&p.utc_opening_period()==12288ms&&
+          p.utc_slot()==98304ms&&p.address_step()==8&&!plan.search.configured_start&&
+          plan.search.quiet_slots==matrix::satellite_quiet_slots,
+          "TO-108 lost its blind two-word UTC calendar");
+    check_cycle_bound(plan);
+
+    // Miss a legal opening by one millisecond. The simulated transmitter
+    // must round up, and RX sees a clock close to the +6 s search edge.
+    const auto previous=matrix::utc_data_start_at_or_after(matrix::UtcTime{1'800'000'000s},p);
+    const auto opening=previous+12288ms;
+    matrix::Simulation sim;
+    sim.scheduled_data_utc=previous+1ms;
+    sim.capture_clock_offset=5500ms;
+    sim.seed=4488198;
+    sim.channel=matrix::Channel::flat;
+    sim.delay_ms=sim.spread_hz=0.;
+    sim.clock_ppm=0.;
+    sim.block_en0_db=34.+10*std::log10(p.data_energy_samples()/p.iq_rate_hz());
+    sim.carrier_hz=-125.;
+    sim.drift_hz_per_second=.03;
+    sim.arrival_seconds=.317;
+    sim.relay_cycle=matrix::SimulationRelayCycle{7.,2.,4.75};
+    sim.path_gains_from_data=true;
+    sim.path_gains={{{0.,7.},std::nullopt}};
+    for(unsigned n:{1u,2u}) {
+        const auto data=std::span(payloads).first(n);
+        const auto result=run(plan,sim,data);
+        check(!result.premature&&result.completions==1&&
+              result.quiet_before_close+1==matrix::satellite_quiet_slots&&
+              std::ranges::equal(result.decoded,data),
+              "TO-108 sparse page lost interrupted DATA or failed to score five quiet slots");
+        for(std::size_t i=0;i<n;++i)
+            check(result.addresses[i]==matrix::utc_transmit_word_address(p,opening,i),
+                  "TO-108 sparse receiver recovered a different UTC opening or word address");
+    }
+}
+
 void to108_public_pages() {
     // High common pass of the fixed test orbit. DATA plus 15 s of launch slack
     // cross from the 35 W plateau into the lower 25 W region.
@@ -242,7 +291,13 @@ void to108_public_pages() {
     };
     const auto auto_path=assess_transfer(orbit,op,tx,rx,settings,op.window.start_utc,1,
         matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
-    check(!auto_path.transfer&&auto_path.sensitivity_deficit_db==1.75,
+    check(!auto_path.transfer&&auto_path.sensitivity_deficit_db==.75,
+          "TO-108 missed the improved short page or skipped the required reserve");
+    auto original=settings;
+    original.minimum_word_seconds=45.;
+    const auto fast_path=assess_transfer(orbit,op,tx,rx,original,op.window.start_utc,1,
+        matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
+    check(!fast_path.transfer&&fast_path.sensitivity_deficit_db==1.75,
           "TO-108 Auto omitted the end-of-window power reduction");
     settings.watts=35.;
     const auto live=schedule(settings);
@@ -261,21 +316,31 @@ void to108_public_pages() {
     const auto plans=pass_receive_plans(relay,relay.uplink_hz+offset,settings);
     const auto& sent=live->link.plan.profile;
     const auto match=std::ranges::find_if(plans,[&](const auto& plan) {
-        return plan.profile.copies==sent.copies&&plan.profile.mfsk_looks==sent.mfsk_looks&&
+        return plan.profile.mfsk_sparse_utc==sent.mfsk_sparse_utc&&
+               plan.profile.copies==sent.copies&&plan.profile.mfsk_looks==sent.mfsk_looks&&
                plan.profile.mfsk_interleave_depth()==sent.mfsk_interleave_depth()&&
                plan.profile.waveform==sent.waveform;
     });
     double work=0.;
     for(const auto& plan:plans)work+=plan.estimated_receiver_work;
-    check(match!=plans.end()&&work<=1.&&match->profile.mfsk_interleave_depth()>=5,
+    check(match!=plans.end()&&work<=1.,
           "TO-108 public RX calendars disagree with TX or exceed the work budget");
-    check_cycle_bound(*match);
+    const auto sparse=std::ranges::find_if(plans,[](const auto& plan){return plan.profile.mfsk_sparse_utc;});
+    const auto fast=std::ranges::find_if(plans,[](const auto& plan){
+        return !plan.profile.mfsk_sparse_utc&&plan.profile.mfsk_interleave_depth()>=5&&
+               plan.profile.utc_slot()==std::chrono::milliseconds{56320};
+    });
+    check(sparse!=plans.end()&&fast!=plans.end()&&std::ranges::any_of(plans,[](const auto& plan){
+        return !plan.profile.mfsk_sparse_utc&&plan.profile.utc_slot()==std::chrono::milliseconds{286720};
+    }),"TO-108 short-page calendar displaced a full-pass or five-word profile");
+    to108_sparse_page(*sparse);
+    check_cycle_bound(*fast);
 
     // Unknown opening phase, residual drift and a relay worse than the
     // nominal two seconds in seven. The receiver has no gate information.
     constexpr std::array<std::uint16_t,5> words{1004,871,493,517,993};
     for(unsigned n:{1u,5u}) {
-        auto plan=*match;
+        auto plan=*fast;
         plan.cn0_db_hz=n==1?28.:38.;
         matrix::Simulation sim;
         sim.seed=44882+n;

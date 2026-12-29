@@ -25,7 +25,7 @@ public:
         std::optional<std::size_t> index;
         bool matrix=false;
         P page{};
-        bool locked=false;
+        bool locked=false,controlled=false;
         bool operator==(const ScaleTarget&) const=default;
     };
     struct ScaleFrame : ScaleTarget {

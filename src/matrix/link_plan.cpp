@@ -2208,6 +2208,9 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             if (length > 10 && candidates.size() > preceding && !inputs.interruption.minimum_word_seconds &&
                 !p.mfsk_page_search) break;
             p.mfsk_looks = length;
+            // Probe the ordinary one-copy geometry for carrier acquisition.
+            // The sparse UTC grid requires a whole number of slots per word.
+            p.mfsk_sparse_utc = false;
             p.mfsk_blind_limit = Profile::mfsk_max_depth;
             p.fhss = {};
             p.copies = 1;
@@ -2324,6 +2327,15 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         p.mfsk_blind_limit = inputs.fm_compact ? std::max(5u, inputs.mfsk_min_depth) :
                             p.mfsk_page_search ? inputs.mfsk_min_depth :
                             std::max(inputs.mfsk_min_depth, compact);
+                        // A public pass calendar can dedicate a search to a
+                        // short page. Price only its declared layouts, before
+                        // evaluating clock trials, thresholds and fade losses.
+                        if (original.mfsk_sparse_utc) {
+                            p.mfsk_sparse_utc = true;
+                            if (p.utc_slot() % Profile::sparse_opening_period != std::chrono::nanoseconds::zero())
+                                continue;
+                            p.mfsk_blind_limit = inputs.mfsk_min_depth;
+                        }
                     }
                     if (p.tone_count() > p.mfsk_word_limit() / p.tone_samples() ||
                         ((p.mfsk_page_search || p.mfsk_message_words) && p.tone_count() >
@@ -2469,7 +2481,7 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         // calendar independent of spare link margin. This
                         // also preserves the acquisition threshold through
                         // a relay dropout followed by a frequency jump.
-                        if (p.mfsk_message_words || p.mfsk_page_search || p.fhss.enabled() ||
+                        if (p.mfsk_message_words || p.mfsk_page_search || p.mfsk_sparse_utc || p.fhss.enabled() ||
                             (inputs.allow_dense_mfsk && minimum == 0.) ||
                             work.relative >= expansion_limit) break;
                         p.mfsk_blind_limit = Profile::mfsk_max_depth;
@@ -2681,7 +2693,9 @@ static LinkPlan plan_link_once(const LinkInputs& inputs, Profile profile, std::o
     profile.mfsk_page_search = false;
     profile.mfsk_looks = 10;
     std::vector<LinkPlan> short_plans;
+    const bool sparse = std::exchange(profile.mfsk_sparse_utc, false);
     auto plan = plan_fixed_if(inputs, profile, waveform, short_plans);
+    profile.mfsk_sparse_utc = sparse;
     if (inputs.fm_compact || inputs.mfsk_message_words || inputs.mfsk_min_depth > 1 ||
         inputs.interruption.gap_seconds > 0. || inputs.interruption.minimum_word_seconds > 0.) {
         // An uninterrupted winner is not an eligible airtime or workspace
@@ -2749,6 +2763,9 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         inputs.fhss.enabled() || profile.fhss.enabled() || profile.hopping))
         throw std::invalid_argument("An agreed Matrix span requires Auto waveform, fixed RF and 2–1024 DATA words.");
     const auto [gap, period, on, minimum, frequency_restart] = inputs.interruption;
+    if (profile.mfsk_sparse_utc && (!(minimum > 0.) || !(period > 0.) || inputs.fm_compact ||
+        inputs.mfsk_message_words || inputs.mfsk_min_depth != 2))
+        throw std::invalid_argument("Sparse Matrix UTC requires a two-word periodic relay search.");
     if (inputs.interruption != Interruption{} &&
         (!(minimum >= 0. && minimum <= 1800.) ||
          !(gap >= 0. && gap <= 86400.) ||

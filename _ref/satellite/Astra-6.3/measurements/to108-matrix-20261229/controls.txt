@@ -1,0 +1,119 @@
+# cycles21.replay
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+synthetic ONLY word=1004 36dB-Hz on gate cycles21 +281.25Hz +96ms gate also applies to following CW ID
+1798517373.531000 DATA addr=702545849 score=12.457902 cutoff=8.928905 carrier=281.250000 word=1004
+1798517429.851000 QUIET addr=702545871 score=3.980767 cutoff=6.962292 carrier=0.000000
+1798517486.171000 QUIET addr=702545893 score=5.171961 cutoff=6.962292 carrier=0.000000
+1798517542.491000 QUIET addr=702545915 score=3.921088 cutoff=6.962292 carrier=0.000000
+1798517598.811000 QUIET addr=702545937 score=3.808609 cutoff=6.962292 carrier=0.000000
+1798517655.131000 COMPLETE addr=702545959 score=3.455938 cutoff=6.962292 carrier=0.000000
+samples_s=600.000000 decisions=6 data=1 complete=1 complete_ab3pi=1 gaps=0
+# once10.replay
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+synthetic ONLY word=1004 36dB-Hz on gate once10 +281.25Hz +96ms gate also applies to following CW ID
+samples_s=600.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# once20.replay
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+synthetic ONLY word=1004 36dB-Hz on gate once20 +281.25Hz +96ms gate also applies to following CW ID
+1798517373.531000 DATA addr=702545849 score=12.875764 cutoff=8.928905 carrier=281.250000 word=1004
+1798517429.851000 QUIET addr=702545871 score=3.980767 cutoff=6.962292 carrier=0.000000
+1798517486.171000 QUIET addr=702545893 score=5.171961 cutoff=6.962292 carrier=0.000000
+1798517542.491000 QUIET addr=702545915 score=3.921088 cutoff=6.962292 carrier=0.000000
+1798517598.811000 QUIET addr=702545937 score=3.808609 cutoff=6.962292 carrier=0.000000
+1798517655.131000 COMPLETE addr=702545959 score=3.455938 cutoff=6.962292 carrier=0.000000
+samples_s=600.000000 decisions=6 data=1 complete=1 complete_ab3pi=1 gaps=0
+# once5.replay
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+synthetic ONLY word=1004 36dB-Hz on gate once5 +281.25Hz +96ms gate also applies to following CW ID
+samples_s=600.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# synthetic.replay
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+synthetic ONLY word=1004 36dB-Hz on gate synthetic +281.25Hz +96ms gate also applies to following CW ID
+1798517373.531000 DATA addr=702545849 score=11.227143 cutoff=8.928905 carrier=281.250000 word=1004
+1798517429.851000 QUIET addr=702545871 score=3.907423 cutoff=6.962292 carrier=0.000000
+1798517486.171000 QUIET addr=702545893 score=5.171961 cutoff=6.962292 carrier=0.000000
+1798517542.491000 QUIET addr=702545915 score=3.921088 cutoff=6.962292 carrier=0.000000
+1798517598.811000 QUIET addr=702545937 score=3.808609 cutoff=6.962292 carrier=0.000000
+1798517655.131000 COMPLETE addr=702545959 score=3.455938 cutoff=6.962292 carrier=0.000000
+samples_s=600.000000 decisions=6 data=1 complete=1 complete_ab3pi=1 gaps=0
+# injection/FW-plus10.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+INJECTION on real projected background injection/FW-0.cf32 baseline 0.4976 average on-power per unit total background power, no station calibration
+synthetic ONLY word=1004 36dB-Hz in unit white noise, gate synthetic +281.25Hz +96ms gate also applies to following CW ID
+injected power increment dB 10
+1798517373.531000 DATA addr=702545849 score=20.346199 cutoff=8.928905 carrier=281.250000 word=1004
+1798517429.856625 QUIET addr=702545871 score=3.605119 cutoff=6.962292 carrier=0.000000
+1798517486.182250 QUIET addr=702545893 score=3.679988 cutoff=6.962292 carrier=0.000000
+1798517542.507875 QUIET addr=702545915 score=3.865957 cutoff=6.962292 carrier=0.000000
+1798517598.833500 QUIET addr=702545937 score=4.214768 cutoff=6.962292 carrier=0.000000
+1798517655.159125 COMPLETE addr=702545959 score=3.867082 cutoff=6.962292 carrier=0.000000
+samples_s=400.000000 decisions=6 data=1 complete=1 complete_ab3pi=1 gaps=0
+# injection/FW-plus3.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+INJECTION on real projected background injection/FW-0.cf32 baseline 0.4976 average on-power per unit total background power, no station calibration
+synthetic ONLY word=1004 36dB-Hz in unit white noise, gate synthetic +281.25Hz +96ms gate also applies to following CW ID
+injected power increment dB 3
+1798517373.531000 DATA addr=702545849 score=11.222217 cutoff=8.928905 carrier=281.250000 word=1004
+1798517429.856625 QUIET addr=702545871 score=4.173428 cutoff=6.962292 carrier=0.000000
+1798517486.182250 QUIET addr=702545893 score=3.679988 cutoff=6.962292 carrier=0.000000
+1798517542.507875 QUIET addr=702545915 score=3.865957 cutoff=6.962292 carrier=0.000000
+1798517598.833500 QUIET addr=702545937 score=4.214768 cutoff=6.962292 carrier=0.000000
+1798517655.159125 COMPLETE addr=702545959 score=3.867082 cutoff=6.962292 carrier=0.000000
+samples_s=400.000000 decisions=6 data=1 complete=1 complete_ab3pi=1 gaps=0
+# injection/FW.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+INJECTION on real projected background injection/FW-0.cf32 0.4976 average on-power per unit total background power, no station calibration
+synthetic ONLY word=1004 36dB-Hz in unit white noise, gate synthetic +281.25Hz +96ms gate also applies to following CW ID
+samples_s=400.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# injection/NM-plus10.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+INJECTION on real projected background injection/NM-0.cf32 baseline 0.4976 average on-power per unit total background power, no station calibration
+synthetic ONLY word=1004 36dB-Hz in unit white noise, gate synthetic +281.25Hz +96ms gate also applies to following CW ID
+injected power increment dB 10
+1798517373.531000 DATA addr=702545849 score=20.336021 cutoff=8.928905 carrier=281.250000 word=1004
+1798517429.856625 QUIET addr=702545871 score=3.839939 cutoff=6.962292 carrier=0.000000
+1798517486.182250 QUIET addr=702545893 score=4.100890 cutoff=6.962292 carrier=0.000000
+1798517542.507875 QUIET addr=702545915 score=4.369013 cutoff=6.962292 carrier=0.000000
+1798517598.833500 QUIET addr=702545937 score=4.176675 cutoff=6.962292 carrier=0.000000
+1798517655.159125 COMPLETE addr=702545959 score=4.384467 cutoff=6.962292 carrier=0.000000
+samples_s=400.000000 decisions=6 data=1 complete=1 complete_ab3pi=1 gaps=0
+# injection/NM-plus3.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+INJECTION on real projected background injection/NM-0.cf32 baseline 0.4976 average on-power per unit total background power, no station calibration
+synthetic ONLY word=1004 36dB-Hz in unit white noise, gate synthetic +281.25Hz +96ms gate also applies to following CW ID
+injected power increment dB 3
+1798517373.531000 DATA addr=702545849 score=11.516191 cutoff=8.928905 carrier=281.250000 word=1004
+1798517429.856625 QUIET addr=702545871 score=4.014580 cutoff=6.962292 carrier=0.000000
+1798517486.182250 QUIET addr=702545893 score=4.100890 cutoff=6.962292 carrier=0.000000
+1798517542.507875 QUIET addr=702545915 score=4.369013 cutoff=6.962292 carrier=0.000000
+1798517598.833500 QUIET addr=702545937 score=4.176675 cutoff=6.962292 carrier=0.000000
+1798517655.159125 COMPLETE addr=702545959 score=4.384467 cutoff=6.962292 carrier=0.000000
+samples_s=400.000000 decisions=6 data=1 complete=1 complete_ab3pi=1 gaps=0
+# injection/NM.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+INJECTION on real projected background injection/NM-0.cf32 0.4976 average on-power per unit total background power, no station calibration
+synthetic ONLY word=1004 36dB-Hz in unit white noise, gate synthetic +281.25Hz +96ms gate also applies to following CW ID
+samples_s=400.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# injection/NTX-plus10.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+INJECTION on real projected background injection/NTX-0.cf32 baseline 0.4976 average on-power per unit total background power, no station calibration
+synthetic ONLY word=1004 36dB-Hz in unit white noise, gate synthetic +281.25Hz +96ms gate also applies to following CW ID
+injected power increment dB 10
+1798517373.531000 DATA addr=702545849 score=20.152588 cutoff=8.928905 carrier=281.250000 word=1004
+1798517429.856625 QUIET addr=702545871 score=4.102214 cutoff=6.962292 carrier=0.000000
+1798517486.182250 QUIET addr=702545893 score=3.855698 cutoff=6.962292 carrier=0.000000
+1798517542.507875 QUIET addr=702545915 score=3.847721 cutoff=6.962292 carrier=0.000000
+1798517598.833500 QUIET addr=702545937 score=4.200229 cutoff=6.962292 carrier=0.000000
+1798517655.159125 COMPLETE addr=702545959 score=4.263697 cutoff=6.962292 carrier=0.000000
+samples_s=400.000000 decisions=6 data=1 complete=1 complete_ab3pi=1 gaps=0
+# injection/NTX-plus3.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+INJECTION on real projected background injection/NTX-0.cf32 baseline 0.4976 average on-power per unit total background power, no station calibration
+synthetic ONLY word=1004 36dB-Hz in unit white noise, gate synthetic +281.25Hz +96ms gate also applies to following CW ID
+injected power increment dB 3
+samples_s=400.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0
+# injection/NTX.native
+epoch=1798517365.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+INJECTION on real projected background injection/NTX-0.cf32 0.4976 average on-power per unit total background power, no station calibration
+synthetic ONLY word=1004 36dB-Hz in unit white noise, gate synthetic +281.25Hz +96ms gate also applies to following CW ID
+samples_s=400.000000 decisions=0 data=0 complete=0 complete_ab3pi=0 gaps=0

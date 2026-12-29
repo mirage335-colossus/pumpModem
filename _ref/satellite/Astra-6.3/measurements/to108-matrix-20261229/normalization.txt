@@ -1,0 +1,45 @@
+# corrected/FW.-205.model
+TX_ack_advance_s=.09 sense=1 receiver_plus_transmitter_residual_Hz(min,p50,max) -17.4972 0.422608 40.4836
+direct_32_symbol_checks 10560 sense 1 max_error 6.14485e-07
+TX_ack_advance_s=.09 sense=-1 receiver_plus_transmitter_residual_Hz(min,p50,max) -49.5003 -10.1407 6.73248
+direct_32_symbol_checks 10560 sense -1 max_error 6.80474e-07
+# corrected/FW.0.model
+TX_ack_advance_s=.09 sense=1 receiver_plus_transmitter_residual_Hz(min,p50,max) -16.5037 10.3623 57.8871
+direct_32_symbol_checks 10560 sense 1 max_error 4.70109e-07
+TX_ack_advance_s=.09 sense=-1 receiver_plus_transmitter_residual_Hz(min,p50,max) -49.8025 -1.065 27.8937
+direct_32_symbol_checks 10560 sense -1 max_error 6.19768e-07
+# corrected/FW.205.model
+TX_ack_advance_s=.09 sense=1 receiver_plus_transmitter_residual_Hz(min,p50,max) -17.2293 1.39843 40.0851
+direct_32_symbol_checks 10560 sense 1 max_error 5.60377e-07
+TX_ack_advance_s=.09 sense=-1 receiver_plus_transmitter_residual_Hz(min,p50,max) -53.3349 -9.18129 9.44436
+direct_32_symbol_checks 10560 sense -1 max_error 6.34326e-07
+# corrected/NM.-205.model
+TX_ack_advance_s=.09 sense=1 receiver_plus_transmitter_residual_Hz(min,p50,max) -17.0834 1.1948 41.8347
+direct_32_symbol_checks 10560 sense 1 max_error 3.84823e-07
+TX_ack_advance_s=.09 sense=-1 receiver_plus_transmitter_residual_Hz(min,p50,max) -48.6045 -9.69685 8.49007
+direct_32_symbol_checks 10560 sense -1 max_error 3.32059e-07
+# corrected/NM.0.model
+TX_ack_advance_s=.09 sense=1 receiver_plus_transmitter_residual_Hz(min,p50,max) -11.6484 8.02156 47.3594
+direct_32_symbol_checks 10560 sense 1 max_error 5.17415e-07
+TX_ack_advance_s=.09 sense=-1 receiver_plus_transmitter_residual_Hz(min,p50,max) -44.2443 -2.52348 17.6675
+direct_32_symbol_checks 10560 sense -1 max_error 3.49908e-07
+# corrected/NM.205.model
+TX_ack_advance_s=.09 sense=1 receiver_plus_transmitter_residual_Hz(min,p50,max) -20.4357 3.93519 43.7613
+direct_32_symbol_checks 10560 sense 1 max_error 4.00767e-07
+TX_ack_advance_s=.09 sense=-1 receiver_plus_transmitter_residual_Hz(min,p50,max) -51.2717 -7.03809 13.6432
+direct_32_symbol_checks 10560 sense -1 max_error 3.55468e-07
+# corrected/NTX.-205.model
+TX_ack_advance_s=.09 sense=1 receiver_plus_transmitter_residual_Hz(min,p50,max) -16.8261 0.800601 41.1326
+direct_32_symbol_checks 10560 sense 1 max_error 3.35905e-07
+TX_ack_advance_s=.09 sense=-1 receiver_plus_transmitter_residual_Hz(min,p50,max) -48.0661 -9.84196 7.0394
+direct_32_symbol_checks 10560 sense -1 max_error 3.21432e-07
+# corrected/NTX.0.model
+TX_ack_advance_s=.09 sense=1 receiver_plus_transmitter_residual_Hz(min,p50,max) -15.1627 10.4016 55.2961
+direct_32_symbol_checks 10560 sense 1 max_error 3.9506e-07
+TX_ack_advance_s=.09 sense=-1 receiver_plus_transmitter_residual_Hz(min,p50,max) -48.5001 -0.654108 25.586
+direct_32_symbol_checks 10560 sense -1 max_error 3.37897e-07
+# corrected/NTX.205.model
+TX_ack_advance_s=.09 sense=1 receiver_plus_transmitter_residual_Hz(min,p50,max) -18.4609 2.32502 40.8236
+direct_32_symbol_checks 10560 sense 1 max_error 3.75256e-07
+TX_ack_advance_s=.09 sense=-1 receiver_plus_transmitter_residual_Hz(min,p50,max) -49.6801 -8.27702 10.3132
+direct_32_symbol_checks 10560 sense -1 max_error 3.67232e-07

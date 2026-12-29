@@ -314,7 +314,8 @@ void check_pass_durations() {
         for(std::size_t i=0;i<rx.size();++i) {
             const auto& plan=rx[i];
             const auto& sent=tx.at(i);
-            require(sent.profile.waveform==plan.profile.waveform&&sent.profile.copies==plan.profile.copies&&
+            require(sent.profile.mfsk_sparse_utc==plan.profile.mfsk_sparse_utc&&
+                    sent.profile.waveform==plan.profile.waveform&&sent.profile.copies==plan.profile.copies&&
                     sent.profile.mfsk_looks==plan.profile.mfsk_looks&&sent.word_seconds==plan.word_seconds&&
                     sent.profile.mfsk_interleave_depth()==plan.profile.mfsk_interleave_depth(),
                     "Independent reserve changed the Auto calendar");
@@ -437,7 +438,7 @@ void check_pass_durations() {
 
 // One complete blind contact. Each side knows the public radio controls.
 // The receiver gets neither the chosen calendar nor any TX timestamps.
-void replay_pass(int norad) {
+void replay_pass(int norad,bool short_page=false) {
     using namespace std::chrono_literals;
     const auto matches=std::ranges::find(catalog(),norad,&Mode::norad);
     require(matches!=catalog().end(),"Missing replay target");
@@ -451,6 +452,12 @@ void replay_pass(int norad) {
     const double offset=matrix_channel(mode).offset_hz;
     SatelliteOpportunity op{std::size_t(matches-catalog().begin()),*high,offset,{}};
     op.launch_slack_seconds=15;
+    if(short_page) {
+        // Simulate a partial common pass. The receiver has no knowledge
+        // of this restriction and must still search every public profile.
+        op.window.start_utc=std::max(op.window.start_utc,op.window.peak_utc-100.);
+        op.window.end_utc=std::min(op.window.end_utc,op.window.peak_utc+100.);
+    }
     SatelliteSettings tx{40,12,13};
     tx.fill_pass=true;
     auto transfer=plan_transfer(orbit,op,station,peer,tx,utc,1,matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional);
@@ -458,7 +465,8 @@ void replay_pass(int norad) {
     const auto& p=transfer->link.plan.profile;
     const auto key=Crypto::amateur();
     const std::array<std::uint16_t,1> words{173};
-    const auto start=transfer->opening;
+    if(short_page)require(p.mfsk_sparse_utc,"Short pass did not use the additional TO-108 grid");
+    const auto start=transfer->opening+(short_page?p.utc_opening_period():0ns);
     matrix::detail::TransmissionWordContext source(p,key,matrix::utc_transmit_word_address(p,start,0),
         matrix::utc_opening_address(start,p),words);
     const auto word=source.prepare(0);

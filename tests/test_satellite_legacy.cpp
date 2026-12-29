@@ -698,6 +698,18 @@ void test_tuning_scale() {
     panel.edit(F::legacy_sat_offset,"1234");panel.apply();
     check(panel.tune_scale(jo_ft)&&offset.empty()&&panel.scale_hz()==jo_ft.downlink_hz&&
           panel.scale_ft_dial_hz()==145855800.,"JO-97 FT marker did not match search");
+    constexpr ScaleWindows wide{.wide_if=true};
+    const auto jo_edge=satellite_scale_at(mode(43803),145854763.,wide);
+    check(jo_edge&&jo_edge->mark==ScaleMark::receive&&panel.tune_scale(*jo_edge)&&
+          operation=="ft4"&&panel.scale_hz()==145854763.&&panel.scale_ft_dial_hz()==145853263.&&
+          !panel.can_send(),"Legacy clipped an exact lower acquisition shoulder or lost the FT cursor");
+    check(!panel.tune_scale({145800000.,0,ScaleMark::receive})&&
+          !panel.tune_scale({145854763.,435120237.,ScaleMark::tuning})&&
+          panel.scale_hz()==145854763.,"Legacy accepted an unbounded shoulder or fabricated an uplink");
+    const auto back=satellite_scale_step(mode(43803),panel.scale_hz(),3,512,wide);
+    check(back&&back->mark==ScaleMark::tuning&&panel.tune_scale(*back)&&
+          panel.scale_hz()==145855063.&&operation=="ft4"&&panel.tune_scale(jo_ft)&&offset.empty(),
+          "Returning from a shoulder snapped to a preset or failed to restore ordinary tuning");
     pin(44909);
     check(panel.tune_scale({435605000,0,ScaleMark::beacon})&&operation=="beacon"&&
           offset.empty()&&panel.scale_hz()==435605000,"Direct CW click disabled automatic beacon acquisition");
@@ -710,6 +722,14 @@ void test_tuning_scale() {
     panel.select(F::legacy_sat_operation,"so50-tone");
     check(offset.empty()&&panel.tune_scale({436800000,145850000,ScaleMark::fm})&&operation=="fm"&&
           offset=="5000"&&panel.scale_hz()==436800000,"SO-50 step reused the timer tone or changed the target");
+    const auto so_edge=satellite_scale_at(mode(27607),436787700.,wide);
+    check(so_edge&&panel.tune_scale(*so_edge)&&offset=="-7300"&&operation=="fm"&&
+          panel.scale_hz()==436787700.,"SO-50 IF search was clipped to the voice offset limit");
+    const auto so_plan=legacy_ui::radio_plan(mode(27607),{},"fm",ft,-7300.,{},0,{}, {}, {},false,true);
+    check(so_plan&&so_plan->receive_only&&so_plan->profile==RigProfile::data&&
+          so_plan->rx_dial_hz==436787700.-1500.&&!so_plan->tx_dial_hz&&!so_plan->tone_tenths_hz&&
+          !so_plan->tx_power_watts&&!so_plan->track_tx_power,
+          "An FM shoulder did not use the receiver-only USB IF path");
     pin(25544);
     check(offset.empty()&&panel.scale_hz()==437800000&&!panel.tune_scale({436800000,145850000,ScaleMark::fm}),
           "SO-50 step leaked onto ISS");
@@ -718,6 +738,9 @@ void test_tuning_scale() {
           panel.scale_hz()==10490000000.&&offset=="500000","QO-100 upper beacon selected a paired channel");
     pin(62391);
     check(offset.empty()&&!panel.tune_scale(rs_ft)&&operation=="beacon","A linear tuning action reached a CW-only target");
+    const auto cw_side=satellite_scale_at(mode(62391),436925300.,wide);
+    check(cw_side&&panel.tune_scale(*cw_side)&&operation=="beacon"&&panel.scale_hz()==436925300.,
+          "Legacy could not listen beside a beacon-only target");
     pin(44909);
     panel.edit(F::legacy_sat_offset,"-125");
     check(!panel.tune_scale(rs_ft)&&offset=="-125","scale click discarded a pending manual edit");
@@ -1449,6 +1472,23 @@ void test_sky() {
               field(F::legacy_sat_status).text.find("Eclipse")==std::string::npos&&
               field(F::legacy_sat_status).text.find("\nRX ")!=std::string::npos,
               "Legacy applied Matrix's cold AO-73 scheduling exclusion");
+        const auto extended=panel.scale_if_search_hz();
+        check(extended&&.5*(extended->first+extended->second)==145965300.,
+              "Legacy IF overlay lost the AO-73 thermal extension");
+        const auto shoulder=satellite_scale_at(mode(39444),145975123.,{.wide_if=true});
+        check(shoulder&&panel.tune_scale(*shoulder)&&!panel.can_send()&&!panel.scale_if_search_hz(),
+              "AO-73 shoulder refused or stale split and search remained valid");
+        rx.satellite_if={};
+        for(int i=0;i<100&&!rx.satellite_if;++i) {
+            panel.poll(cold_utc+6.+.05*i,rx.config,false);
+            if(!panel.configure(rx,false))std::this_thread::sleep_for(10ms);
+        }
+        const auto centered=panel.scale_if_search_hz();
+        check(rx.satellite_if&&centered&&.5*(centered->first+centered->second)==145975123.&&
+              panel.scale_hz()==145975123.&&!panel.can_send()&&!panel.configure(rx,true)&&
+              !radio->split&&!radio->key_entered&&
+              field(F::legacy_sat_status).text.find("RX only · acquisition edge")!=std::string::npos,
+              "AO-73 applied its thermal displacement twice or retained an uplink on the IF shoulder");
         panel.show(false);
     }
 }

@@ -1,0 +1,34 @@
+FW rate=48000 first_utc=1798516864.8861 last_utc=1798517768.6965 p50_minus_p01_s=0.1265 p99_minus_p01_s=0.2035 max_gap_ms=499.0000 packets=14444 input_frames=43382900
+SITE FW
+candidate_delta=0
+state=0 n=37 broad_peak_offset_p10/50/90=-197.3695/-159.6364/526.0979 broad_peak_over_1khz_median_db_p10/50/90=18.0358/21.7633/25.0552 branch0_target_over_1khz_median_db=1.3276 branch1_target_over_1khz_median_db=1.5563
+state=1 n=17 broad_peak_offset_p10/50/90=-1000.5378/-147.8060/558.7592 broad_peak_over_1khz_median_db_p10/50/90=21.1111/24.5744/29.4373 branch0_target_over_1khz_median_db=1.4968 branch1_target_over_1khz_median_db=1.5576
+state=2 n=20 broad_peak_offset_p10/50/90=-602.9934/-585.1851/276.0982 broad_peak_over_1khz_median_db_p10/50/90=22.8004/25.4988/30.1863 branch0_target_over_1khz_median_db=1.5664 branch1_target_over_1khz_median_db=1.9093
+state=3 n=38 broad_peak_offset_p10/50/90=-940.5382/-896.9280/671.3305 broad_peak_over_1khz_median_db_p10/50/90=20.5144/26.1489/28.6413 branch0_target_over_1khz_median_db=3.8745 branch1_target_over_1khz_median_db=0.7145
+candidate_delta=-2632
+state=0 n=37 broad_peak_offset_p10/50/90=-96.4551/-72.5873/-51.8173 broad_peak_over_1khz_median_db_p10/50/90=16.1710/18.2199/19.2404 branch0_target_over_1khz_median_db=1.6272 branch1_target_over_1khz_median_db=1.1426
+state=1 n=17 broad_peak_offset_p10/50/90=-42.1286/-25.8351/-15.8441 broad_peak_over_1khz_median_db_p10/50/90=17.6566/18.6849/19.0456 branch0_target_over_1khz_median_db=4.2190 branch1_target_over_1khz_median_db=2.8287
+state=2 n=20 broad_peak_offset_p10/50/90=371.6996/385.9949/401.9763 broad_peak_over_1khz_median_db_p10/50/90=17.4608/18.9766/19.7933 branch0_target_over_1khz_median_db=12.0745 branch1_target_over_1khz_median_db=3.6008
+state=3 n=38 broad_peak_offset_p10/50/90=37.5778/70.7353/100.9175 broad_peak_over_1khz_median_db_p10/50/90=16.7294/18.1368/19.3685 branch0_target_over_1khz_median_db=2.2829 branch1_target_over_1khz_median_db=1.7835
+candidate_delta=-2576
+state=0 n=37 broad_peak_offset_p10/50/90=-152.4563/-127.8663/968.4080 broad_peak_over_1khz_median_db_p10/50/90=16.0022/18.1873/19.1435 branch0_target_over_1khz_median_db=1.9015 branch1_target_over_1khz_median_db=1.1294
+state=1 n=17 broad_peak_offset_p10/50/90=-98.1297/-81.8362/-71.8452 broad_peak_over_1khz_median_db_p10/50/90=17.5991/18.5723/19.0390 branch0_target_over_1khz_median_db=1.4280 branch1_target_over_1khz_median_db=1.7643
+state=2 n=20 broad_peak_offset_p10/50/90=315.6985/329.9938/345.9752 broad_peak_over_1khz_median_db_p10/50/90=17.3716/18.9890/19.7533 branch0_target_over_1khz_median_db=2.3611 branch1_target_over_1khz_median_db=2.3166
+state=3 n=38 broad_peak_offset_p10/50/90=-18.4233/14.7343/44.9165 broad_peak_over_1khz_median_db_p10/50/90=16.6881/18.1952/19.2855 branch0_target_over_1khz_median_db=4.8418 branch1_target_over_1khz_median_db=2.5775
+NM rate=48000 first_utc=1798516855.4151 last_utc=1798517763.2880 p50_minus_p01_s=1.9240 p99_minus_p01_s=5.6405 max_gap_ms=296.0000 packets=19505 input_frames=43577900
+SITE NM
+candidate_delta=0
+state=0 n=37 broad_peak_offset_p10/50/90=-1000.1070/-987.1950/-874.9194 broad_peak_over_1khz_median_db_p10/50/90=11.9216/15.1772/18.9884 branch0_target_over_1khz_median_db=1.6973 branch1_target_over_1khz_median_db=0.3756
+state=1 n=17 broad_peak_offset_p10/50/90=-997.1048/-990.9629/-981.8919 broad_peak_over_1khz_median_db_p10/50/90=16.3130/21.5298/26.2877 branch0_target_over_1khz_median_db=0.3733 branch1_target_over_1khz_median_db=0.3301
+state=2 n=20 broad_peak_offset_p10/50/90=-635.3047/-600.0109/-584.0672 broad_peak_over_1khz_median_db_p10/50/90=20.5249/27.1254/29.0481 branch0_target_over_1khz_median_db=-0.0478 branch1_target_over_1khz_median_db=1.4575
+state=3 n=38 broad_peak_offset_p10/50/90=-973.0849/-915.0735/-878.8411 broad_peak_over_1khz_median_db_p10/50/90=16.2913/19.9422/27.5649 branch0_target_over_1khz_median_db=1.5709 branch1_target_over_1khz_median_db=1.2106
+candidate_delta=-2632
+state=0 n=37 broad_peak_offset_p10/50/90=-728.4761/-690.1840/-659.5574 broad_peak_over_1khz_median_db_p10/50/90=16.7824/18.7999/20.7252 branch0_target_over_1khz_median_db=3.4372 branch1_target_over_1khz_median_db=4.1006
+state=1 n=17 broad_peak_offset_p10/50/90=-668.5626/-632.3135/-618.8878 broad_peak_over_1khz_median_db_p10/50/90=16.7062/19.6289/21.2308 branch0_target_over_1khz_median_db=0.8492 branch1_target_over_1khz_median_db=4.6390
+state=2 n=20 broad_peak_offset_p10/50/90=-239.2605/-216.0766/-194.0403 broad_peak_over_1khz_median_db_p10/50/90=12.9731/19.6271/22.7274 branch0_target_over_1khz_median_db=1.4199 branch1_target_over_1khz_median_db=3.1973
+state=3 n=38 broad_peak_offset_p10/50/90=-585.0777/-528.6236/200.9274 broad_peak_over_1khz_median_db_p10/50/90=9.8648/12.6534/20.1811 branch0_target_over_1khz_median_db=1.8767 branch1_target_over_1khz_median_db=2.3882
+candidate_delta=-2576
+state=0 n=37 broad_peak_offset_p10/50/90=-784.4770/-746.1850/-715.5584 broad_peak_over_1khz_median_db_p10/50/90=16.7649/18.7590/20.7268 branch0_target_over_1khz_median_db=0.9566 branch1_target_over_1khz_median_db=1.4601
+state=1 n=17 broad_peak_offset_p10/50/90=-724.5636/-688.3145/-674.8887 broad_peak_over_1khz_median_db_p10/50/90=16.6952/19.4367/21.0729 branch0_target_over_1khz_median_db=4.0493 branch1_target_over_1khz_median_db=3.7164
+state=2 n=20 broad_peak_offset_p10/50/90=-295.2615/-272.0775/-250.0412 broad_peak_over_1khz_median_db_p10/50/90=12.9672/19.6237/22.5657 branch0_target_over_1khz_median_db=3.1611 branch1_target_over_1khz_median_db=6.9610
+state=3 n=38 broad_peak_offset_p10/50/90=-641.0786/-573.2092/147.6832 broad_peak_over_1khz_median_db_p10/50/90=9.8269/12.6967/20.1335 branch0_target_over_1khz_median_db=2.6077 branch1_target_over_1khz_median_db=1.2030

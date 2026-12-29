@@ -106,6 +106,15 @@ struct SatelliteTransfer {
     // Local TX preview only. The receiver must discover each group blind.
     std::size_t payload_words=0;
     double pass_target_seconds=0; // Desired total DATA time, independent of closing silence.
+    double grid_seconds() const {
+        return std::chrono::duration<double>(link.plan.profile.utc_opening_period()).count();
+    }
+    // Live preparation begins at the reservation boundary. On the sparse
+    // calendar the next grid opening takes a significant part of the allowance.
+    double estimated_launch_delay() const {
+        return schedule==SatelliteSchedule::conditional&&link.plan.profile.mfsk_sparse_utc?
+            grid_seconds():0.;
+    }
     FmPathSamples fm_path{};
     // A fixed setting and an Auto profile can agree at the opening yet
     // produce different drives later. Launch must retain both decisions.

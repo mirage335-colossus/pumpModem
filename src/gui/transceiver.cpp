@@ -17,11 +17,11 @@
 namespace datapump::gui {
 namespace {
 constexpr std::array station_profiles{ic7100,ats_mini};
-const satellite::Mode* linear_target(const Transceiver::ScaleFrame& frame) {
+const satellite::Mode* tunable_target(const Transceiver::ScaleFrame& frame) {
     const auto modes=satellite::catalog();
     if(!frame.index||*frame.index>=modes.size())return nullptr;
     const auto& m=modes[*frame.index];
-    return !m.receive_only()&&!m.fm_only&&m.bandwidth_hz>0?&m:nullptr;
+    return frame.windows.wide_if||(!m.receive_only()&&m.bandwidth_hz>0)?&m:nullptr;
 }
 std::optional<std::string> plain_hz(const std::string& value) {
     try {
@@ -211,7 +211,7 @@ const ui::FieldState& Transceiver::field(F id) const {
         }
         const bool pinned=modem=="matrix"&&page==P::matrix_satellite;
         const auto frame=scale();
-        const auto* m=linear_target(frame);
+        const auto* m=tunable_target(frame);
         state.options={{"auto","Auto",!pinned},{"matrix","FORCE: Matrix Modem",modem!="fast"&&modem!="matrix"},
                        {"legacy","FORCE: Legacy Modem",!lab&&!pinned}};
         if(simple_mode)std::erase_if(state.options,[](const auto& option){return option.id=="matrix";});
@@ -221,7 +221,7 @@ const ui::FieldState& Transceiver::field(F id) const {
         const auto owner=std::ranges::find(state.options,force,&ui::Option::id)->label;
         std::string current;
         if(m) {
-            if(const auto point=satellite_scale_at(*m,frame.frequency))
+            if(const auto point=satellite_scale_at(*m,frame.frequency,frame.windows))
                 current=std::to_string(std::llround(point->downlink_hz-m->downlink_hz));
             state.transient_text=state.disabled_text=owner;
             state.text=offset_edit.value_or(current);
@@ -390,7 +390,7 @@ void Transceiver::edit(F id,const std::string& value) {
     if(value.size()>32||!field(id).enabled)return;
     if(id==F::transceiver_tuning) {
         const auto frame=scale();
-        if(linear_target(frame))offset_edit=value;
+        if(tunable_target(frame))offset_edit=value;
     }
     else if(id==F::transceiver_rf_shift) {
         if(modem=="tunnel")tunnel_fixed_dial=value;
@@ -454,7 +454,7 @@ void Transceiver::select(F id,const std::string& value) {
     route_audio();
 }
 Transceiver::ScaleFrame Transceiver::scale() const {
-    ScaleFrame frame{{{},matrix_satellite(),page,locked()}};
+    ScaleFrame frame{{{},matrix_satellite(),page,locked(),direct()}};
     if(frame.matrix) {
         frame.index=matrix.scale_index();frame.frequency=matrix.scale_hz();
         frame.windows=matrix.scale_windows();
@@ -463,6 +463,9 @@ Transceiver::ScaleFrame Transceiver::scale() const {
         frame.windows.ft_dial_hz=legacy.scale_ft_dial_hz();
         frame.windows.ft_search_hz=legacy.scale_if_search_hz();
     }
+    // Compute the axis from the selected radio even before a capture is
+    // ready. Legacy keeps its IC-7100 preview when tracking is paused.
+    frame.windows.wide_if=frame.index&&(frame.controlled||legacy_satellite());
     if(offset_target!=frame) {
         offset_target=frame;
         offset_edit.reset();
@@ -472,13 +475,13 @@ Transceiver::ScaleFrame Transceiver::scale() const {
 }
 std::string Transceiver::commit_offset() {
     const auto frame=scale();
-    const auto* m=linear_target(frame);
+    const auto* m=tunable_target(frame);
     if(frame.locked||!m||!offset_edit)return {};
     const auto delta=frequency_input::parse(*offset_edit);
     if(!delta||std::round(*delta)!=*delta)return "Enter a signed whole number of Hz from the satellite downlink center.";
     // The bar runs in downlink order. The scale pairs the uplink, including inversion.
-    const auto point=satellite_scale_at(*m,m->downlink_hz+*delta);
-    if(!point)return "Offset is outside the satellite's tunable passband.";
+    const auto point=satellite_scale_at(*m,m->downlink_hz+*delta,frame.windows);
+    if(!point)return "Offset is outside the satellite's tunable range.";
     if(!tune(*point))return "Satellite tuning is busy. Check the active target and station settings.";
     return {};
 }

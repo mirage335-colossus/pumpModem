@@ -1,0 +1,5 @@
+*.log text eol=lf
+*.png binary
+*.tsv text eol=lf
+*.kvn text eol=lf
+*.wav binary

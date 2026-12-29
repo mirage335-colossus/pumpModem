@@ -1332,7 +1332,10 @@ The compact profiles normally launch every **2.048 seconds** from the Unix
 epoch. All DATA use the exact start time divided by the greatest common
 divisor of `W` and the launch period. At 62.5 symbols/s with one copy, each
 word lasts 0.512 s. Four contiguous words fill one launch period. The link
-planner limits the launch period to **2.048 seconds**. Explicitly provisioned
+planner normally limits the launch period to **2.048 seconds**. The
+[TO-108 short-page calendar](matrix-satellite.md#relay-gaps) uses a
+separate placement domain with 12.288-second openings and 98.304-second
+words to keep the additional blind search affordable. Explicitly provisioned
 native compatibility profiles can retain their 2.560- or 3.072-second periods.
 One compact example, 62.5 symbols/s with three copies, uses a 1.536-second
 period and address step of one. A 2.000-second bucket calendar remains available

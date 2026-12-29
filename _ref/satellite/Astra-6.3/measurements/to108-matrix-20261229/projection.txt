@@ -1,0 +1,6 @@
+FW rate=48000 first_utc=1798516864.8896 last_utc=1798518049.7625 p50_minus_p01_s=0.1360 p99_minus_p01_s=0.2160 max_gap_ms=499.0000 packets=18933 input_frames=56873900
+offset=0 start=1798517365.4400 duration=650.0000 prefix=replayed/FW-0.cf32
+NM rate=48000 first_utc=1798516855.4291 last_utc=1798518041.9270 p50_minus_p01_s=3.0568 p99_minus_p01_s=7.9618 max_gap_ms=995.0000 packets=25523 input_frames=56951900
+offset=0 start=1798517365.4400 duration=650.0000 prefix=replayed/NM-0.cf32
+NTX rate=48000 first_utc=1798516853.4366 last_utc=1798518049.8095 p50_minus_p01_s=0.1345 p99_minus_p01_s=0.2003 max_gap_ms=2042.0000 packets=26755 input_frames=57425900
+offset=0 start=1798517365.4400 duration=650.0000 prefix=replayed/NTX-0.cf32

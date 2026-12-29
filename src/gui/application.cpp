@@ -1296,7 +1296,7 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
             impl_->next_presentation={};
         }
         if(inside&&(click||dragging)) {
-            if(auto point=satellite_scale_pick(mode,x,width);point&&impl_->station.tune(*point))
+            if(auto point=satellite_scale_pick(mode,x,width,frame.windows);point&&impl_->station.tune(*point))
                 impl_->next_presentation={};
         }
         return;
@@ -1349,7 +1349,7 @@ void Application::bitmap_wheel(const ui::Control& control,int steps,std::uint64_
     const auto& frame=impl_->scale();
     const auto catalog=satellite::catalog();
     if(!frame.index||*frame.index>=catalog.size()||revision!=impl_->scale_revision)return;
-    if(auto point=satellite_scale_step(catalog[*frame.index],frame.frequency,std::clamp(steps,-64,64),width);
+    if(auto point=satellite_scale_step(catalog[*frame.index],frame.frequency,std::clamp(steps,-64,64),width,frame.windows);
        point&&impl_->station.tune(*point))impl_->next_presentation={};
 }
 void Application::text_hover(const ui::Control& control,std::size_t offset,std::uint64_t revision) {

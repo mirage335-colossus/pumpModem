@@ -859,7 +859,7 @@ struct Controller::Impl {
         std::optional<double> shared_cn0;
         double indoor_loss_db;
         datapump::matrix::Interruption interruption;
-        bool automatic_pass_rx;
+        bool automatic_pass_profile;
         bool fm_compact;
         bool operator==(const SatelliteLink&) const = default;
     };
@@ -2040,7 +2040,7 @@ struct Controller::Impl {
                 throw std::invalid_argument("Manual MFSK spans require the Auto waveform choice");
         }
         if(satellite_attempt&&inputs.carrier_hz==satellite_attempt->carrier) {
-            const unsigned minimum_depth=satellite_attempt->automatic_pass_rx||
+            const unsigned minimum_depth=satellite_attempt->automatic_pass_profile||
                 (satellite_attempt->converter&&(!settings.waveform||*settings.waveform=="auto"))?
                     satellite_page_depth:inputs.mfsk_min_depth;
             // Start with the same UTC geometry as the satellite planner.
@@ -4685,7 +4685,7 @@ void Controller::update_satellite(bool visible) {
             p.fields[index(Field::satellite_shared_cn0)].selected=="auto"?std::optional<double>{}:
                 choice(Field::satellite_shared_cn0),
             p.fields[index(Field::satellite_orbit)].selected=="geo"?0.:choice(Field::satellite_indoor_loss),
-            p.satellites.tracking_interruption(),p.satellites.automatic_pass_rx(),p.satellites.tracking_fm_audio()};
+            p.satellites.tracking_interruption(),p.satellites.automatic_pass_profile(),p.satellites.tracking_fm_audio()};
     }
     if(request==p.satellite_attempt&&(!p.satellite_carrier||desired))return;
     // Preserve continuous live acquisition. A changing slant range still

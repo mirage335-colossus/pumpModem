@@ -1027,11 +1027,56 @@ void transient_map_coverage() {
         }
     }
 }
+void row_calendar() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="live";
+    const auto elements=builtin_elements().at(43803);
+    const Orbit orbit(elements.line1,elements.line2);
+    const auto passes=predict_passes(orbit,{30.503322,-97.801092,280},orbit.epoch_utc(),5*86400.);
+    const auto pass=std::ranges::find_if(passes,[&](const auto& p) {
+        return p.start_utc>orbit.epoch_utc()+120.&&p.peak_elevation_deg>=35.;
+    });
+    check(pass!=passes.end(),"No high JO-97 pass in the list fixture");
+    const double now=pass->start_utc-120.;
+    panel.select(F::satellite_place,"Cedar Park TX");
+    panel.select(F::satellite_operation,"track");
+    panel.select(F::satellite_target,"mode-1");
+    panel.select(F::satellite_gain,"13");
+    panel.select(F::satellite_margin,"0");
+    panel.select(F::satellite_courtesy,"100");
+    const auto line=[&]{return mode_row(get(F::satellite_list).records,1).cells[3].text;};
+    panel.poll(now,true,false,false); // Quote and queue only, without controlling a radio.
+    const auto automatic=line();
+    check(panel.queue_live(now,1)&&panel.pending()->index==1&&panel.pending()->latest_end_utc<pass->end_utc+5.,
+          "No matching JO-97 reservation for "+automatic);
+    const double data=panel.pending()->end_utc-panel.pending()->start_utc;
+    char expected[40];
+    std::snprintf(expected,sizeof expected,"10b %.1f%s",data>=60.?data/60.:data,data>=60.?"min":"s");
+    check(automatic.ends_with(expected)&&data>60.,"List omitted the Auto calendar "+automatic+" vs "+expected);
+    panel.poll(panel.pending()->start_utc-10.,true,false,false);
+    check(panel.automatic_pass_profile()&&!panel.automatic_pass_rx()&&
+          panel.tracking_interruption()==panel.pending()->link.inputs.interruption,
+          "Scheduled preflight lost the public pass profile");
+    panel.finish_transfer();
+    check(panel.select(F::satellite_pass_use,"900"),"Missing long pass floor");
+    panel.poll(now,true,false,false);
+    check(line().ends_with("10b no fit"),"An impossible 900 s calendar got a short link quote "+line());
+    check(panel.select(F::satellite_pass_use,"shortest"),"Missing unrestricted link choice");
+    panel.poll(now,true,false,false);
+    check(line().ends_with("s")&&line()!=automatic,"The calendar quote survived switching to Shortest "+line());
+    check(panel.select(F::satellite_pass_use,"auto"),"Cannot restore public pass bank");
+    panel.poll(now,true,false,false);
+    check(line()==automatic,"Auto did not restore the scheduled one-word estimate "+line());
+}
 void row_diagnostics() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
     SatellitePanel panel(fields);
     get(F::matrix_source).selected="simulation";
+    // Compare the earliest local waveform independently of Auto pass use.
+    check(panel.select(F::satellite_pass_use,"shortest"),"Cannot compare unrestricted link budgets");
     constexpr double t=1797777780.;
     panel.poll(t,true,false,false);
     const auto& rows=get(F::satellite_list).records;
@@ -3067,7 +3112,7 @@ int main(int argc,char** argv) {
         if(all||group=="--passes") {scheduled_contact(false);scheduled_contact(true);}
         if(all||group=="--fm")panel_fm_schedule();
         if(all||group=="--maps") {
-            moving_globe();model();row_diagnostics();map_coverage_history();global_map_coverage();
+            moving_globe();model();row_calendar();row_diagnostics();map_coverage_history();global_map_coverage();
             transient_map_coverage();accelerated_map();
         }
         if(all||group=="--application") {
