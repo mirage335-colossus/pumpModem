@@ -2081,6 +2081,8 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
         throw Error("Matrix transmit amplitude must be in (0, 1]");
     if (profile.fm_compact != courtesy.fm_audio)
         throw Error("Compact Matrix FM-D and its FM exciter must be used together.");
+    if (profile.so131_narrow && !noise && !courtesy.so131_compensation)
+        throw Error("SO-131 narrow DATA requires the direct USB-D precompensator.");
     std::optional<satellite::So131Precompensation> so131;
     if (courtesy.so131_compensation) {
         if (noise || carrier || courtesy.fm_audio)
@@ -2146,6 +2148,7 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
     }
     double data_gain = amplitude;
     const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
+        if (so131) so131->reset();
         prepared_address = address;
         update_edge_bounds();
         opening = opening_address;

@@ -81,9 +81,10 @@ occupies more spectrum than the wanted tones.
 Use matching versions at both ends. This experimental FM-D change affects
 tone placement and the keyed schedule. Retuning a receiver with the older
 full grid cannot make it decode the new grid. The ciphertext has no added
-header, pilot, length, or completion symbol. The ordinary Console, linear
-satellites and SO-131 retain their existing grids. SO-131 still offsets
-both USB dials to put the Matrix center on the nominal RF pair.
+header, pilot, length, or completion symbol. The ordinary Console and linear
+satellites retain their existing grids. Scheduled SO-131 uses its own
+[direct USB-D grid](#so-131-scheduled-fsk). Both USB dials still put
+the Matrix center on the nominal RF pair.
 
 The nominal playback level of 84% reserves room for the access tone in the
 [deviation model](channel-models.md#matrix-satellite-fm-and-limiting-relays).
@@ -166,6 +167,27 @@ sent word on one attempt. The standard receiver missed all three attempts.
 A fixed trim cannot correct this effect. Treat the simulated coverage
 as conditional on how the repeater handles sustained tones.
 
+### SO-131 scheduled FSK
+
+Select **SO-131 / UNNE-1B** at both stations and use matching versions
+and the same scheduled settings. Only scheduled operation on this spacecraft
+automatically selects the new 16-position grid. It sends direct USB-D
+without a subtone. Its keyed placements differ from earlier SO-131
+transmissions and from FM-D. Tuning to the same frequency in the Console
+does not select this grid.
+
+| Tone spacing | Target centers relative to nominal | Use |
+| --- | --- | --- |
+| 62.5 Hz | −500 to +437.5 Hz | Default brief and long schedules in the reference setup |
+| 31.25 Hz | −250 to +218.75 Hz | When the narrower grid fits the requested schedule and receiver budget |
+
+The brief schedule can interleave five words. The additional long schedule
+can use two when five would exceed the receiver budget. The receiver checks
+the physical carrier range and five overlapping local windows. It reserves
+room for both residual motion and the transmitter's ±62.5 Hz centering
+adjustment. If no protected plan fits, check the budget and schedule.
+The planner will leave the link unavailable.
+
 **SO-131 reception.** If ordinary Matrix scoring misses, the receiver
 also compares frequency changes across successive tones against each
 candidate's keyed sequence. It reuses the native spectra, omits missing
@@ -179,20 +201,23 @@ recording this recovered a word and reached five scored quiet slots where
 ordinary processing missed it. A weaker attempt in the same interval
 illustrates why a quiet decision alone cannot prove RF silence.
 
-**SO-131 transmit compensation.** Scheduled USB-D DATA now varies the
-uplink frequency within a tone to counter the modeled return toward
-the relay center. The model assumes a gain of 1.38 and a 0.51 s time
-constant. The recording gave a jump slope near 1.30 after part of the
-transition had already passed. Neither value is a calibrated relay gain.
-The transmitter computes the correction from the local keyed waveform,
-limits the drive to the original tone range and applies ground Doppler
-separately. No feedback or added signal is required. A long hold can run
-out of room at a band edge, and an incorrect model can leave substantial
-distortion. The scheduled simulation includes both the correction and
-the assumed relay response. Matching those two models cannot establish
-on-air performance.
+**SO-131 transmit compensation.** The transmitter previews the actual
+interleaved tone order and phase turns. It first tries one common offset
+for the word. If that would exhaust the available range, it recalculates
+over shorter sections of at most 10.24 s. It smooths offset changes and
+updates the relay model from the bounded command on every sample, including
+transitions across words. The new estimates are gain 1.25 and relaxation
+time 0.555 s, based on the early part of the 29 December return.
 
-In the [29 December compensated field test](../_ref/satellite/Astra-6.3/measurements/so131-matrix-20261229/README.md),
+The narrower target grid leaves room to correct sustained tones. **Allow
+for the full −1000 to +937.5 Hz transmit command range**, plus filter
+skirts and ground Doppler. The transmitter applies ground Doppler separately.
+Sustained low or high tones can still exhaust the range. The
+[scheduled simulations](validation.md#so-131-scheduled-fsk) include a
+second relay fit to test sensitivity to model error. The new grid has
+yet to be tested over the air.
+
+**Earlier 32-position grid.** In the [29 December compensated field test](../_ref/satellite/Astra-6.3/measurements/so131-matrix-20261229/README.md),
 the Arkansas recording yielded `ab3pi` and five scored quiet slots in
 native wide-acquisition replay. Disabling jump recovery lost the word.
 Median movement over the central 96 ms of a tone was about 12 Hz across

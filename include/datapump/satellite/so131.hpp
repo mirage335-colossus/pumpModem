@@ -18,6 +18,14 @@ inline constexpr double so131_gain=1.38;
 inline constexpr double so131_tau_seconds=.51;
 inline constexpr double so131_highpass_hz=1./(2.*std::numbers::pi*so131_tau_seconds);
 
+// 29 December compensated pass, rounded early fit. Keep the original
+// constants above for replay of the archival 32-position transmitter.
+// These are command limits even when the desired downlink grid is narrower.
+inline constexpr double so131_low_hz=-1000., so131_high_hz=937.5;
+inline constexpr double so131_max_bias_hz=62.5;
+inline constexpr double so131_fitted_gain=1.25, so131_fitted_tau_seconds=.555;
+inline constexpr double so131_fitted_highpass_hz=1./(2.*std::numbers::pi*so131_fitted_tau_seconds);
+
 // The relay model maps a frequency u to g*a*(u-b), where b is the
 // preceding low-pass state. Invert it locally at each sample, including
 // the keyed phase glides. When full inversion is impossible, advance the
@@ -25,21 +33,44 @@ inline constexpr double so131_highpass_hz=1./(2.*std::numbers::pi*so131_tau_seco
 // The public Matrix tone limits bound both drive and filter state.
 class So131Precompensation {
     static constexpr double tau=2.*std::numbers::pi;
-    const double a_, center_, low_, high_;
-    double background_=0., phase_=0.;
+    const bool narrow_;
+    const double a_, center_, low_, high_, gain_, radians_, slew_;
+    double background_=0., phase_=0., shift_=0., destination_=0.;
     std::complex<float> previous_{};
+    bool whole_word_=false;
 public:
-    So131Precompensation(double rate,double center,double low,double high)
-        : a_(std::exp(-1./(rate*so131_tau_seconds))), center_(tau*center/rate),
-          low_(tau*low/rate), high_(tau*high/rate) {}
-    void reset() { background_=phase_=0.; previous_={}; }
+    So131Precompensation(double rate,double center,double low,double high,bool narrow=false)
+        : narrow_(narrow), a_(std::exp(-1./(rate*(narrow?so131_fitted_tau_seconds:so131_tau_seconds)))),
+          center_(tau*center/rate), low_(tau*low/rate), high_(tau*high/rate),
+          gain_(narrow?so131_fitted_gain:so131_gain), radians_(tau/rate),
+          slew_(1.-std::exp(-1./(.008*rate))) {}
+    void reset() { background_=phase_=shift_=destination_=0.; previous_={}; whole_word_=false; }
+    bool narrow() const { return narrow_; }
+    double background_hz() const { return background_/radians_; }
+    bool whole_word() const { return whole_word_; }
+    // With an unclipped inverse db/dt = (f + shift)/(gain * tau).
+    // Choose a common offset that brings the physical state back toward
+    // centre over this section. Never erase the accumulated state here.
+    void center_section(double cycles,double seconds,bool whole=false,
+                        double low=-so131_max_bias_hz,double high=so131_max_bias_hz) {
+        whole_word_=whole;
+        const double bias=background_hz()*gain_*so131_fitted_tau_seconds;
+        destination_=radians_*std::clamp(-(cycles+bias)/seconds,low,high);
+        if (previous_==std::complex<float>{}) shift_=destination_;
+    }
     // Return the additional phase only. Apply ground radio Doppler
     // *after* this stage, since the spacecraft sees compensated RF.
     double correction(std::complex<float> sample) {
-        if (sample==std::complex<float>{}) { reset(); return 0.; }
+        // A train starts with a zero-amplitude ramp sample after the
+        // first section has already been planned.
+        if (sample==std::complex<float>{}) {
+            if (previous_!=std::complex<float>{}) reset();
+            return 0.;
+        }
         if (previous_!=std::complex<float>{}) {
             const double x=std::arg(std::complex<double>(sample)*std::conj(std::complex<double>(previous_)))-center_;
-            const double u=std::clamp(background_+x/(a_*so131_gain),low_,high_);
+            shift_+=slew_*(destination_-shift_);
+            const double u=std::clamp(background_+(x+shift_)/(a_*gain_),low_,high_);
             background_+=(1.-a_)*(u-background_);
             phase_=std::remainder(phase_+(u-x),tau);
         }

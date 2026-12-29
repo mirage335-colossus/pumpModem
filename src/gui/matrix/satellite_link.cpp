@@ -20,7 +20,11 @@
 namespace datapump::gui::matrix_ui {
 namespace {
 matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::Waveform> waveform={},
-                             bool sparse_utc=false) {
+                             bool sparse_utc=false,
+                             std::optional<matrix::SatelliteChannel> satellite_channel={}) {
+    // Only SO-131 changes direct-FSK geometry. Retain the common cache
+    // for all other relays and bind the channel on the returned copy.
+    if(satellite_channel!=matrix::SatelliteChannel::scheduled(101101))satellite_channel.reset();
     // A full Auto search costs roughly a millisecond on the desktop. Forecasts
     // and moving readouts revisit the same conservative bins many times. Only
     // these budget inputs, residual limits, minimum layout and requested
@@ -29,6 +33,7 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
         double dbm,loss,reserve,carrier;
         unsigned mfsk_min_depth;
         bool sparse_utc,fm_compact;
+        std::optional<matrix::SatelliteChannel> satellite_channel;
         std::optional<double> residual,slew;
         std::optional<double> rf_reference;
         matrix::Interruption interruption;
@@ -41,17 +46,20 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
            q.carrier==*in.carrier_hz&&q.residual==in.receive_tuned_rf_error_hz&&
            q.slew==in.carrier_slew_hz_per_second&&q.rf_reference==in.rf_reference_hz&&
            q.interruption==in.interruption&&q.waveform==waveform&&
-           q.mfsk_min_depth==in.mfsk_min_depth&&q.sparse_utc==sparse_utc&&q.fm_compact==in.fm_compact)return q.plan;
+           q.mfsk_min_depth==in.mfsk_min_depth&&q.sparse_utc==sparse_utc&&q.fm_compact==in.fm_compact&&
+           q.satellite_channel==satellite_channel)return q.plan;
     matrix::Profile base;
     base.address_mode=matrix::AddressMode::utc;
     base.mfsk_sparse_utc=sparse_utc;
+    base.satellite_channel=satellite_channel;
     auto plan=sparse_utc?matrix::plan_link(in,base):satellite_profile_plan(in,base,waveform);
     // Full-range Auto visits many more distinct drive/loss combinations
     // across the relays. Keep enough exact quotes for a moving map and
     // its history view without discarding the last sweep on every tick.
     if(quotes.size()>=512)quotes.pop_front();
     quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,in.mfsk_min_depth,sparse_utc,
-        in.fm_compact,in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,in.rf_reference_hz,in.interruption,waveform,plan});
+        in.fm_compact,satellite_channel,in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,
+        in.rf_reference_hz,in.interruption,waveform,plan});
     return plan;
 }
 // Only a fixed public calendar establishes the narrower waveform before
@@ -182,7 +190,7 @@ void quote_plan(SatelliteLink& quote) {
             }
         }
     } else {
-        quote.plan=cached_plan(in);
+        quote.plan=cached_plan(in,{},false,channel);
         quote.plan.profile.satellite_channel=channel;
     }
     quote.plan.search.quiet_slots=matrix::satellite_quiet_slots;
@@ -233,11 +241,15 @@ matrix::LinkPlan satellite_profile_plan(const matrix::LinkInputs& in,const matri
         }
         return plan;
     }
+    // SO-131 keeps a full page on the brief calendar. Only the long
+    // calendar may fall back to a smaller, independently priced layout.
+    const bool so131=base.satellite_channel==matrix::SatelliteChannel::scheduled(101101);
+    if(so131&&in.interruption.minimum_word_seconds<20.)return plan;
     if(in.mfsk_min_depth<=1||(plan.fits&&plan.profile.coded_mfsk&&
        plan.profile.mfsk_interleave_depth()>=in.mfsk_min_depth))return plan;
 
     auto fallback=in;
-    fallback.mfsk_min_depth=1;
+    fallback.mfsk_min_depth=so131?2:1;
     auto priced=matrix::plan_link(fallback,base,waveform);
     if(!priced.fits)return plan;
     const auto minimum=std::to_string(in.mfsk_min_depth);
@@ -349,7 +361,7 @@ matrix::LinkPlan shared_satellite_plan(matrix::SatelliteChannel channel,double c
     in.transmit_dbm=30;
     in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-cn0;
     // Bind the returned copy, never the cached geometry shared across relays.
-    auto plan=cached_plan(in);
+    auto plan=cached_plan(in,{},false,channel);
     plan.profile.satellite_channel=channel;
     return plan;
 }
@@ -370,7 +382,7 @@ matrix::LinkPlan pass_word_plan(matrix::SatelliteChannel channel,double carrier,
         in.mfsk_min_depth=2;
         in.transmit_dbm=30;
         in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-39.;
-        auto plan=cached_plan(in,{},true);
+        auto plan=cached_plan(in,{},true,channel);
         plan.profile.satellite_channel=channel;
         plan.preferred_rate_note+=" Satellite interleave minimum 5 words unavailable on this additional two-word calendar.";
         return plan;
@@ -452,6 +464,7 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
             const auto& a=other.plan.profile;
             const auto& b=plan.profile;
             return a.mfsk_sparse_utc==b.mfsk_sparse_utc&&a.fm_compact==b.fm_compact&&
+                   a.so131_narrow==b.so131_narrow&&
                    a.waveform==b.waveform&&a.mfsk_looks==b.mfsk_looks&&a.copies==b.copies&&
                    a.mfsk_interleave_depth()==b.mfsk_interleave_depth();
         }))continue;
@@ -522,7 +535,8 @@ SatellitePlacement satellite_placement(const satellite::Mode& mode,double offset
         const SatelliteSettings& settings,const matrix::Profile& profile) {
     if(mode.matrix_fm()) {
         if(!satellite_channel_in_passband(mode,offset,settings)||profile.fhss.enabled()||profile.hopping||
-           profile.fm_compact!=mode.matrix_fm_audio()||!profile.coded_mfsk||!profile.tone_samples())return {};
+           profile.fm_compact!=mode.matrix_fm_audio()||
+           profile.so131_narrow!=(mode.norad==101101)||!profile.coded_mfsk||!profile.tone_samples())return {};
         const auto tones=satellite_tone_range(profile);
         // This is a one-sided receive projection, not an assertion about the
         // FM transmitter's occupied RF bandwidth. The SSB listener sees the

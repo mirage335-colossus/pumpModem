@@ -2,6 +2,7 @@
 
 #include "datapump/matrix/message.hpp"
 #include "datapump/matrix/workspace.hpp"
+#include "datapump/satellite/so131.hpp"
 #include "datapump/resampler.hpp"
 #include "datapump/tuning.hpp"
 #include "matrix/carrier_trajectory.hpp"
@@ -1847,8 +1848,10 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
         search.keep_tone_scope = !profile.mfsk_spectral_history();
         search.clock_trial_ppm = upward_float_bound(baseband.clock_error_ppm);
         search.carrier_radius_hz = upward_float_bound(carrier_error);
+        search.so131_jump_recovery = profile.so131_narrow;
         search.spread = carrier_error + channel.doppler_hz > profile.mfsk_frequency_bin_hz() / 2.;
-        if (carrier_error > profile.mfsk_frequency_bin_hz() || inputs.carrier_slew_hz_per_second) {
+        if (carrier_error > profile.mfsk_frequency_bin_hz() || inputs.carrier_slew_hz_per_second ||
+            profile.so131_narrow) {
             // Cover the full radio error in each look, even if a retune
             // moves the carrier to the opposite edge of the passband.
             if (!slew || *slew > maximum_declared_carrier_slew_hz_per_second)
@@ -1869,13 +1872,24 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
                 mfsk_wide_response(profile, search, 2, channel.doppler_hz, diffusion) >
                 mfsk_wide_response(profile, search, 3, channel.doppler_hz, diffusion))
                 search.spread_bins = 2;
+            if (profile.so131_narrow) {
+                // Keep the broad carrier aperture and add local windows to
+                // the narrower alphabet. Charge all six searches below.
+                const auto bin = profile.mfsk_frequency_bin_hz();
+                const auto bias = unsigned(std::ceil(satellite::so131_max_bias_hz / bin));
+                search.spread_bins = std::clamp(coverage + bias, Search::mfsk_local_bins(profile),
+                                                Profile::mfsk_max_side_bins);
+                if (search.mfsk_edge_bins(profile, true) * bin < search.carrier_radius_hz + satellite::so131_max_bias_hz)
+                    throw std::invalid_argument("SO-131 receive windows do not cover the compensated carrier.");
+                search.mfsk_offset_windows = true;
+            }
             search.wide_offset_guard_hz = upward_float_bound(wide_offset_filter_guard_hz +
                 std::max(channel.doppler_hz, search.mfsk_edge_bins(profile,true) * profile.mfsk_frequency_bin_hz() - search.carrier_radius_hz));
             if (!wide_offset_capture(profile, search).fits(profile))
                 throw std::invalid_argument("Matrix MFSK exceeds the guarded SSB or I/Q passband.");
             if (inputs.fhss.enabled()) search.mfsk_fhss_doppler_hz = upward_float_bound(channel.doppler_hz);
         }
-        search.mfsk_coherent_symbol = coherent_mfsk(profile, search, channel.doppler_hz, diffusion);
+        search.mfsk_coherent_symbol = !profile.so131_narrow && coherent_mfsk(profile, search, channel.doppler_hz, diffusion);
         search.validate(profile.iq_rate());
         return search;
     }
@@ -2138,6 +2152,9 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
     const auto channel = spread(inputs.spread);
     p.coded_mfsk = true;
     p.fm_compact = inputs.fm_compact;
+    // SO-131 uses an independent narrow direct-FSK alphabet. Compact FM-D
+    // remains a distinct audio-sideband mode.
+    p.so131_narrow = p.satellite_channel == SatelliteChannel::scheduled(101101);
     p.mfsk_message_words = inputs.mfsk_message_words;
     p.waveform = channel.doppler_hz <= 31.25 ? Waveform::mid_15_62 : Waveform::wide_125;
     p.cells_per_tone = 1;
@@ -2205,6 +2222,8 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             // Keep the preferred rates whenever one is viable. For an
             // extended page compare all holds. Lower slope and timing
             // costs can shorten the whole word despite a slower cadence.
+            if (p.so131_narrow && length == 1 && inputs.interruption.minimum_word_seconds >= 20.)
+                continue; // Leave room in the bank for the brief five-word calendar.
             if (length > 10 && candidates.size() > preceding && !inputs.interruption.minimum_word_seconds &&
                 !p.mfsk_page_search) break;
             p.mfsk_looks = length;
@@ -2256,11 +2275,14 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             // local windows. Use the full-offset score for the entire quote,
             // including its noise, mean-subtraction and saturation costs.
             const bool compare = !inputs.interruption.frequency_restart &&
-                inputs.rf_reference_hz && !inputs.fhss.enabled() &&
+                (inputs.rf_reference_hz || p.so131_narrow) && !inputs.fhss.enabled() &&
                 base.search.spread && base.search.spread_bins > Search::mfsk_inner_bins &&
                 base.search.carrier_slew_hz_per_second && !coherent && p.address_mode == AddressMode::utc;
             for (const bool local : {false, true}) {
                 if (local && !compare) break;
+                // Keep the full score at RX, but never quote that score
+                // alone for the SO-131 alphabet.
+                if (p.so131_narrow && !local) continue;
                 auto plan = compare && !local ? base : std::move(base);
                 p.copies = 1;
                 auto aperture = plan.search;
@@ -2274,8 +2296,9 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                     // way to the outer bin. Include the worst seam and
                     // the declared slew across the whole interleave.
                     const auto inner = Search::mfsk_local_bins(p);
-                    const double bound = (inner - (p.fm_half_khz() ? 0. : .5)) * bin;
+                    const double bound = (inner - ((p.fm_half_khz() || p.so131_narrow) ? 0. : .5)) * bin;
                     drift_room = bound - std::max(half_gap, edge);
+                    if (p.so131_narrow) drift_room -= satellite::so131_max_bias_hz;
                     if (drift_room < 0) break;
                     aperture.carrier_radius_hz = upward_float_bound(bound);
                     aperture.spread_bins = inner;
@@ -2320,11 +2343,12 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         p.copies = next_copy++;
                         const auto compact = length <= 2 ? std::clamp(p.copies, 4u, 7u) :
                             length == 10 && p.copies >= 25 ? 4u : 7u;
-                        // FM-D has fewer distinct positions and may need
+                        // The 16-position alphabets may need
                         // all six moving-carrier windows. Price a complete
                         // five-word page first, then expand only with spare
                         // bank capacity. Never price seven as a prerequisite.
-                        p.mfsk_blind_limit = inputs.fm_compact ? std::max(5u, inputs.mfsk_min_depth) :
+                        p.mfsk_blind_limit = p.so131_narrow ? std::max(2u, inputs.mfsk_min_depth) :
+                            inputs.fm_compact ? std::max(5u, inputs.mfsk_min_depth) :
                             p.mfsk_page_search ? inputs.mfsk_min_depth :
                             std::max(inputs.mfsk_min_depth, compact);
                         // A public pass calendar can dedicate a search to a
@@ -2524,6 +2548,7 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             // interleaves still need the wider grid for frequency motion.
             return std::tuple{plan.word_seconds > std::max(shortest * 1.10, shortest + .512001),
                               depth == 1, -int(width), !plan.profile.fm_half_khz(),
+                              plan.profile.so131_narrow && plan.profile.waveform != Waveform::mid_15_31,
                               plan.estimated_receiver_work, plan.word_seconds};
         });
     }
@@ -2686,9 +2711,11 @@ LinkPlan prefer_cell_rate(LinkPlan baseline, const LinkInputs& inputs, Profile c
 } // namespace
 
 static LinkPlan plan_link_once(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
+    const bool so131_channel = profile.satellite_channel == SatelliteChannel::scheduled(101101);
     profile.fhss = {};
     profile.coded_mfsk = false;
     profile.fm_compact = false;
+    profile.so131_narrow = false;
     profile.mfsk_message_words = 0;
     profile.mfsk_page_search = false;
     profile.mfsk_looks = 10;
@@ -2697,7 +2724,8 @@ static LinkPlan plan_link_once(const LinkInputs& inputs, Profile profile, std::o
     auto plan = plan_fixed_if(inputs, profile, waveform, short_plans);
     profile.mfsk_sparse_utc = sparse;
     if (inputs.fm_compact || inputs.mfsk_message_words || inputs.mfsk_min_depth > 1 ||
-        inputs.interruption.gap_seconds > 0. || inputs.interruption.minimum_word_seconds > 0.) {
+        inputs.interruption.gap_seconds > 0. || inputs.interruption.minimum_word_seconds > 0. ||
+        so131_channel) {
         // An uninterrupted winner is not an eligible airtime or workspace
         // reference. Use the ordinary no-baseline MFSK work limit and
         // never fall back to an unprotected short word.
@@ -2720,6 +2748,12 @@ static LinkPlan plan_link_once(const LinkInputs& inputs, Profile profile, std::o
             // quote so an optional preference can be repriced without
             // relaxing the receiver aperture or the declared RF error.
             plan.limit = std::string("Coded MFSK unavailable. ") + error.what();
+            return plan;
+        }
+        if (so131_channel) {
+            plan.fits = false;
+            plan.margin_shortfall_db = std::max(0., inputs.reserve_db - plan.margin_db);
+            plan.limit = "SO-131 narrow direct-FSK plan exceeds the selected link or receiver budget.";
             return plan;
         }
         plan.limit = "No coded MFSK word fits the interruption, receiver and margin limits.";

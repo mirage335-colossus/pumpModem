@@ -3,6 +3,7 @@
 #include "../if_browser.hpp"
 #include "satellite_if_plan.hpp"
 #include "datapump/satellite/ao73.hpp"
+#include "datapump/satellite/so131.hpp"
 #include "datapump/matrix/fm.hpp"
 #include "ao7_diversity.hpp"
 #include "../satellite_ft_activity.hpp"
@@ -2318,6 +2319,11 @@ bool SatellitePanel::tracking_so131() const {
     const auto index=transfer_&&!interim_rx_?std::optional{transfer_->index}:active_;
     return index&&catalog()[*index].norad==101101;
 }
+bool SatellitePanel::tracking_so131_narrow() const {
+    // The narrower direct-FSK alphabet is selected only for the SO-131
+    // channel. It is independent of the FM-D audio grid.
+    return channel_&&tracking_so131();
+}
 bool SatellitePanel::tracking_fm_audio() const {
     return channel_&&active_&&catalog()[*active_].matrix_fm_audio();
 }
@@ -3313,6 +3319,11 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 s<<"\nFM-D · "<<profile.position_count()<<" tones · carrier +"
                  <<compact(matrix::fm::sideband_center_hz+tones.low_hz)<<" to +"
                  <<compact(matrix::fm::sideband_center_hz+tones.high_hz)<<" Hz";
+            } else if(profile.so131_narrow) {
+                s<<"\nSO-131 USB-D · "<<profile.position_count()<<" tones / "
+                 <<compact(profile.tone_spacing_hz())<<" Hz · bounded correction "
+                 <<compact(satellite::so131_low_hz)<<" to +"
+                 <<compact(satellite::so131_high_hz)<<" Hz";
             }
             if(t->link.shared_cn0_db_hz)s<<" · shared "<<compact(*t->link.shared_cn0_db_hz)<<" dB-Hz";
             s<<'\n';

@@ -2290,6 +2290,7 @@ void panel_fm_schedule() {
               panel.pending()->quiet==matrix::satellite_quiet_slots&&
               panel.pending()->link.plan.profile.coded_mfsk&&
               panel.pending()->link.plan.profile.fm_compact==catalog()[i].matrix_fm_audio()&&
+              panel.pending()->link.plan.profile.so131_narrow==(catalog()[i].norad==101101)&&
               panel.pending()->link.plan.profile.mfsk_interleave_depth()>=satellite_page_depth&&
               panel.pending()->link.effective_watts==50.&&
               get(F::satellite_tx_plan).text.starts_with("Sim TX "),

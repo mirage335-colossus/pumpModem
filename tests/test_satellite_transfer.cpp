@@ -7,6 +7,7 @@
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/ao73.hpp"
+#include "datapump/satellite/so131.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -1107,6 +1108,18 @@ void fm_transfer() {
                 (!found->matrix_fm_audio()||(spectrum.low_hz<-matrix::fm::deviation_hz&&
                   spectrum.high_hz>matrix::fm::deviation_hz)),
                 "FM protection omitted a side of the occupied uplink");
+        if(id==101101) {
+            const auto& profile=live->link.plan.profile;
+            const auto tones=satellite_tone_range(profile);
+            const double skirt=std::max(.5*profile.tone_spacing_hz(),profile.fsk_rate_hz());
+            require(profile.so131_narrow&&!profile.fm_compact&&profile.position_count()==16&&
+                    (profile.tone_spacing_hz()==31.25||profile.tone_spacing_hz()==62.5)&&
+                    tones.low_hz==-8*profile.tone_spacing_hz()&&tones.high_hz==7*profile.tone_spacing_hz()&&
+                    profile.tone_samples()==profile.mfsk_looks*profile.mfsk_base_look_samples()&&
+                    spectrum.low_hz==satellite::so131_low_hz-skirt&&
+                    spectrum.high_hz==satellite::so131_high_hz+skirt,
+                    "SO-131 target grid changed the historical transmit command or RF guard");
+        }
         auto protected_fm=choice;
         protected_fm.avoid_fragile=true;
         const auto guarded=plan_transfer(orbit,op,station,station,protected_fm,now,1,
@@ -1117,6 +1130,10 @@ void fm_transfer() {
         wrong_grid.link.plan.profile.fm_compact=!found->matrix_fm_audio();
         require(!live_path_fits(orbit,wrong_grid,{},station,station,0,choice,live->start_utc),
                 "FM live launch accepted an alphabet that the receiver will not search");
+        auto wrong_so131_grid=*live;
+        wrong_so131_grid.link.plan.profile.so131_narrow=!wrong_so131_grid.link.plan.profile.so131_narrow;
+        require(!live_path_fits(orbit,wrong_so131_grid,{},station,station,0,choice,live->start_utc),
+                "SO-131 live launch accepted a narrow alphabet that the receiver will not search");
         if(found->matrix_fm_audio()) {
             const auto page=plan_transfer(orbit,op,station,station,choice,now,5,
                 matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional);
@@ -1128,9 +1145,11 @@ void fm_transfer() {
         const auto bank=pass_receive_plans(*found,found->uplink_hz,choice);
         const auto& tx=live->link.plan.profile;
         require(tx.fm_compact==found->matrix_fm_audio()&&
+                tx.so131_narrow==(id==101101)&&
                 std::ranges::any_of(bank,[&](const auto& plan) {
                     const auto& rx=plan.profile;
-                    return rx.fm_compact==tx.fm_compact&&rx.waveform==tx.waveform&&
+                    return rx.fm_compact==tx.fm_compact&&rx.so131_narrow==tx.so131_narrow&&
+                           rx.waveform==tx.waveform&&
                            rx.position_count()==tx.position_count()&&rx.copies==tx.copies&&
                            rx.mfsk_looks==tx.mfsk_looks&&rx.mfsk_interleave_depth()==tx.mfsk_interleave_depth();
                 }),"FM live reservation was absent from the peer's blind calendar bank");
@@ -1159,6 +1178,13 @@ void fm_transfer() {
                 sim.fm_relay->uplink_cn0_db_hz==transfer->link.relay.uplink_cn0_db_hz&&
                 sim.fm_relay->loss_db==transfer->link.relay.fm_loss_db,
                 "FM sampled relay hook lost its capture, remodulation or first-hop residual");
+        if(id==101101)
+            require(!live->link.plan.profile.fm_compact&&live->link.plan.profile.so131_narrow&&
+                    sim.fm_relay->so131_compensation&&
+                    sim.fm_relay->deviation_scale==satellite::so131_fitted_gain&&
+                    std::abs(sim.fm_relay->discriminator_highpass_hz-
+                             1./(2.*std::numbers::pi*satellite::so131_fitted_tau_seconds))<1.e-12,
+                    "SO-131 narrow simulation lost direct USB-D or fitted precompensation");
         require(found->matrix_fm_audio()?!sim.relay_cycle:
                 sim.relay_cycle&&sim.relay_cycle->period_seconds==60.&&sim.relay_cycle->on_seconds==58.,
                 "SO-131 renewal interruption missing or applied to another repeater");

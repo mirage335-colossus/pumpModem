@@ -188,7 +188,8 @@ std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::st
         // Distinct public placement domain. No extra bits on the air.
         // A different UTC address quantum needs a distinct domain even
         // when another schedule happens to use identical tones and copies.
-        context.push_back(profile.mfsk_sparse_utc ? 0xc4 :
+        context.push_back(profile.so131_narrow ? 0xc5 :
+                          profile.mfsk_sparse_utc ? 0xc4 :
                           profile.fm_half_khz() ? 0xc3 : profile.fm_compact ? 0xc2 : 0xc1);
         if (profile.mfsk_looks != 10) append_u32(context, profile.mfsk_looks);
     }
@@ -670,6 +671,11 @@ void Profile::validate() const {
     if (fm_compact && (!coded_mfsk || fhss.enabled() ||
         (waveform != Waveform::mid_15_31 && waveform != Waveform::mid_15_62)))
         throw std::invalid_argument("Compact FM-D requires fixed-channel 31.25 or 62.5 Hz coded MFSK");
+    if (so131_narrow && (!satellite_channel || !satellite_channel->so131() ||
+        !coded_mfsk || address_mode != AddressMode::utc || fm_compact || mfsk_sparse_utc ||
+        (waveform != Waveform::mid_15_31 && waveform != Waveform::mid_15_62) ||
+        mfsk_looks > mfsk_regular_looks || hopping || fhss.enabled()))
+        throw std::invalid_argument("Narrow SO-131 requires its direct-FSK satellite channel and fixed UTC MFSK.");
     if (coded_mfsk && (position_pool != PositionPool::hf_wide_352 || wide_audio_capture() || hopping ||
                        (waveform != Waveform::mid_15_31 && waveform != Waveform::mid_15_62 && waveform != Waveform::wide_125) ||
                        cells_per_tone != 1 || (waveform == Waveform::mid_15_31 ?

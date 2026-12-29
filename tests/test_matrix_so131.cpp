@@ -2,6 +2,7 @@
 // receiver is not given the gain, relaxation, onset, phase or payload.
 #include "matrix/coded_mfsk.hpp"
 #include "datapump/crypto.hpp"
+#include "../src/matrix/fm_relay.hpp"
 
 #include <array>
 #include <iostream>
@@ -148,10 +149,178 @@ void check() {
                 data[i].mfsk_depth==page.size() && data[i].payload==page[i],
                 "SO-131 jump recovery mixed interleaved lanes");
 }
+
+Profile so131_profile(Waveform waveform, unsigned looks) {
+    Profile p;
+    p.copies=4;
+    p.address_mode=AddressMode::utc;
+    p.waveform=waveform;
+    p.satellite_channel=SatelliteChannel::scheduled(101101);
+    p.coded_mfsk=true;
+    p.mfsk_looks=looks;
+    p.so131_narrow=true;
+    p.mfsk_blind_limit=7;
+    p.validate();
+    return p;
+}
+
+template<class F> void rejects(F&& f, const char* reason) {
+    bool did=false;
+    try { f(); } catch (const std::invalid_argument&) { did=true; }
+    require(did,reason);
+}
+
+void so131_waveform_contract() {
+    const auto key=datapump::Crypto::amateur();
+    constexpr auto requested=UtcTime{std::chrono::seconds{1'800'000'000}};
+    const std::array<std::uint16_t,3> words{379,822,163};
+    const auto exercise=[&](Waveform waveform,unsigned looks,double spacing) {
+        auto p=so131_profile(waveform,looks);
+        require(p.position_count()==16 && std::abs(p.tone_spacing_hz()-spacing)<1.e-9,
+                "SO-131 did not select its sixteen-position physical alphabet");
+        const double low=spacing==31.25?-250.:-500.;
+        const double high=spacing==31.25?218.75:437.5;
+        require(std::abs(p.position_hz(p.position_begin())-low)<1.e-9 &&
+                std::abs(p.position_hz(p.position_begin()+15*p.position_stride())-high)<1.e-9,
+                "SO-131 alphabet escaped its centered narrow frequency extent");
+        require(p.mean_word_seconds()>10.24,"SO-131 test no longer exercises a multi-section word");
+        auto console_bound=p;
+        console_bound.satellite_channel=SatelliteChannel::console(101101);
+        console_bound.validate();
+
+        auto wrong=p; wrong.satellite_channel=SatelliteChannel::scheduled(25544);
+        rejects([&]{wrong.validate();},"SO-131 narrow profile accepted another satellite channel");
+        wrong=p; wrong.satellite_channel=SatelliteChannel::console(25544);
+        rejects([&]{wrong.validate();},"SO-131 narrow profile accepted another console channel");
+        wrong=p; wrong.satellite_channel.reset();
+        rejects([&]{wrong.validate();},"SO-131 narrow profile accepted a missing satellite channel");
+        wrong=p; wrong.fm_compact=true;
+        rejects([&]{wrong.validate();},"SO-131 narrow profile was conflated with compact FM-D");
+        wrong=p; wrong.hopping=true;
+        rejects([&]{wrong.validate();},"SO-131 narrow profile accepted hopping");
+        wrong=p; wrong.fhss.mode=FhssMode::list;
+        rejects([&]{wrong.validate();},"SO-131 narrow profile accepted an FHSS schedule");
+
+        const auto opened=utc_data_start_at_or_after(requested,p);
+        const auto opening=utc_opening_address(opened,p);
+        const auto first=utc_transmit_word_address(p,opened,0);
+        // Choose legal low-mean words. Independently map each logical
+        // placement into the physical train the peer must receive.
+        auto payloads=words;
+        std::vector<DataTone> expected(words.size()*p.tone_count());
+        for(std::size_t lane=0;lane<words.size();++lane) {
+            const auto peer=detail::transmission_word_schedule(p,key,first,lane,opening);
+            double lowest=0.;
+            for(unsigned w=0;w<1024;++w) {
+                double sum=0.;
+                for(const auto& tone:peer.tones)sum+=p.position_hz(tone.position[w^peer.word_mask]);
+                if(sum<lowest){lowest=sum;payloads[lane]=w;}
+            }
+            for(std::size_t i=0;i<peer.tones.size();++i)
+                expected[p.mfsk_interleaved_tone(lane,i,words.size())]=
+                    selected_tone(peer.tones[i],payloads[lane]^peer.word_mask);
+        }
+        detail::TransmissionWordContext context(p,key,first,opening,payloads);
+        std::vector<Sample> train;
+        std::vector<AudioWaveform> waves;
+        train.reserve(payloads.size()*p.max_word_samples());
+        for(std::size_t w=0;w<payloads.size();++w) {
+            const auto prepared=context.prepare(w);
+            waves.emplace_back(p,prepared.schedule,prepared.payload,.7f,p.audio_samples(train.size()),prepared.adjacent);
+            for(std::size_t i=0;i<p.tone_count();++i) {
+                const auto& a=expected[w*p.tone_count()+i];
+                const auto& b=waves.back().tones()[i];
+                require(a.position==b.position && a.phase_quarters==b.phase_quarters && p.contains_position(a.position),
+                        "SO-131 interleaved schedule escaped its keyed sixteen-tone grid");
+            }
+            auto block=modulate(p,prepared.schedule,prepared.payload,0.45f,prepared.adjacent);
+            train.insert(train.end(),block.begin(),block.end());
+        }
+        const auto original=train;
+        detail::precompensate_so131(train,p,key,first,opening,payloads,{});
+        for(std::size_t i=1;i<train.size();++i) {
+            const auto f=std::arg(train[i]*std::conj(train[i-1]))*p.iq_rate_hz()/(2*std::numbers::pi);
+            require(std::isfinite(f) && f>=datapump::satellite::so131_low_hz-0.1 &&
+                    f<=datapump::satellite::so131_high_hz+0.1,
+                    "SO-131 interleaved IQ drive exceeded the bounded command envelope");
+            require(std::abs(std::abs(train[i])-std::abs(original[i]))<2.e-6,
+                    "SO-131 IQ inverse changed the RF envelope");
+        }
+
+        auto sample_only=original;
+        auto old_inverse=detail::so131_precompensation(p,false);
+        for(auto& z:sample_only) z*=Sample(std::polar(1.,old_inverse.correction(z)));
+        const auto pinned=[&](std::span<const Sample> samples) {
+            std::size_t count=0;
+            for(std::size_t i=1;i<samples.size();++i) {
+                const auto f=std::arg(samples[i]*std::conj(samples[i-1]))*p.iq_rate_hz()/(2*std::numbers::pi);
+                count+=f<datapump::satellite::so131_low_hz+1. || f>datapump::satellite::so131_high_hz-1.;
+            }
+            return count;
+        };
+        require(pinned(train)<pinned(sample_only),
+                "SO-131 section planner did not reduce edge pinning on a biased train");
+
+        const auto render=[&](std::size_t chunk,double doppler,double phase=0.) {
+            auto inverse=detail::so131_precompensation(p,true);
+            std::vector<float> out(p.audio_samples(train.size()));
+            std::array<double,1024> tuning{};
+            std::size_t cursor=0;
+            for(const auto& wave:waves) {
+                for(std::size_t at=0;at<wave.size_samples();) {
+                    const auto n=std::min(chunk,wave.size_samples()-at);
+                    for(std::size_t j=0;j<n;++j)
+                        tuning[j]=phase+2*std::numbers::pi*doppler*(cursor+j)/audio_rate;
+                    require(detail::render_so131(inverse,wave,std::span(out).subspan(cursor,n),at,
+                                                 std::span(tuning).first(n))==n,
+                            "SO-131 real-audio renderer dropped a callback slice");
+                    at+=n;
+                    cursor+=n;
+                }
+            }
+            require(cursor==out.size(),"SO-131 PCM and IQ train durations disagree");
+            return out;
+        };
+        const auto pcm=render(1024,41.), split=render(227,41.);
+        const auto base=render(227,0.), quadrature=render(227,0.,-std::numbers::pi/2.);
+        for(std::size_t i=0;i<pcm.size();++i) {
+            const double phase=2*std::numbers::pi*41.*i/audio_rate;
+            require(std::abs(pcm[i]-split[i])<2.e-7 && std::abs(pcm[i])<.70001f,
+                    "SO-131 real audio depends on callback chunking or exceeds its amplitude");
+            // Ground Doppler is an independent post-compensation tuning term.
+            require(std::abs(pcm[i]-(base[i]*std::cos(phase)-quadrature[i]*std::sin(phase)))<3.e-7,
+                    "SO-131 inverse canceled ground Doppler");
+        }
+        // Check the actual analytic phase of the two real renders, over
+        // word and section boundaries. Compare each hold with the IQ path.
+        const auto audio=[&](std::size_t i){return std::complex<double>{base[i],quadrature[i]};};
+        const double scale=audio_rate/(2.*std::numbers::pi);
+        for(std::size_t i=1;i<base.size();++i) {
+            if(std::abs(audio(i-1))<.01||std::abs(audio(i))<.01)continue;
+            const double hz=std::arg(audio(i)*std::conj(audio(i-1)))*scale-p.transmit_audio_center_hz();
+            require(hz>=datapump::satellite::so131_low_hz-.01&&hz<=datapump::satellite::so131_high_hz+.01,
+                    "SO-131 USB-D drive exceeded the command envelope");
+        }
+        for(std::size_t i=p.tone_samples()/2;i<train.size();i+=p.tone_samples()) {
+            const auto at=p.audio_samples(i);
+            const auto hz=std::arg(audio(at)*std::conj(audio(at-1)))*scale-p.transmit_audio_center_hz();
+            const auto iq=std::arg(train[i]*std::conj(train[i-1]))*p.iq_rate_hz()/(2.*std::numbers::pi);
+            require(std::abs(hz-iq)<1.,"SO-131 PCM and simulated IQ diverged on a hold");
+        }
+        auto reset=detail::so131_precompensation(p,true);
+        (void)reset.correction({1.f,0.f});
+        (void)reset.correction({0.f,1.f});
+        require(reset.correction({})==0. && reset.correction({1.f,0.f})==0.,
+                "SO-131 quiet sample did not reset compensation state");
+    };
+    exercise(Waveform::mid_15_31,5,31.25);
+    exercise(Waveform::mid_15_62,10,62.5);
+}
 } // namespace
 
 int main() try {
     check();
+    so131_waveform_contract();
     return 0;
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

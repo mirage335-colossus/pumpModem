@@ -10,6 +10,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <iostream>
 #include <numbers>
 #include <random>
@@ -31,8 +32,8 @@ void check(bool condition,const char* message) {
 
 struct Replay {
     std::vector<std::uint16_t> decoded;
-    unsigned completed=0;
-    bool premature=false;
+    unsigned completed=0,quiet=0;
+    bool premature=false,wrong_address=false;
 };
 
 matrix::LinkPlan plan(int norad,bool compact=true,matrix::Interruption interruption={}) {
@@ -52,13 +53,15 @@ matrix::LinkPlan plan(int norad,bool compact=true,matrix::Interruption interrupt
 }
 
 Replay decode(const matrix::LinkPlan& link,const matrix::Simulation& sim,
-              std::span<const std::uint16_t,5> words=page) {
+              std::span<const std::uint16_t> words=page) {
     const auto& profile=link.profile;
     auto search=link.search;
     search.compute=matrix::Compute::cpu;
     search.workers=2;
     search.quiet_slots=matrix::satellite_quiet_slots;
     search.keep_detector=false;
+    const auto start=sim.scheduled_data_utc?
+        std::optional{matrix::utc_data_start_at_or_after(*sim.scheduled_data_utc,profile)}:std::nullopt;
 
     Replay result;
     std::size_t tx_end=0;
@@ -70,14 +73,19 @@ Replay decode(const matrix::LinkPlan& link,const matrix::Simulation& sim,
             for(const auto& receipt:update.receipts) {
                 if(receipt.decision==matrix::Decision::data) {
                     if(result.completed) result.premature=true;
+                    if(start&&receipt.ordinal!=matrix::utc_transmit_word_address(
+                           profile,*start,result.decoded.size()))result.wrong_address=true;
                     result.decoded.push_back(receipt.payload.value());
-                } else if(receipt.decision==matrix::Decision::complete) {
-                    if(result.decoded.size()!=page.size()) result.premature=true;
-                    ++result.completed;
+                } else if(receipt.decision==matrix::Decision::quiet||receipt.decision==matrix::Decision::complete) {
+                    ++result.quiet;
+                    if(receipt.decision==matrix::Decision::complete) {
+                        if(result.decoded.size()!=words.size()) result.premature=true;
+                        ++result.completed;
+                    }
                 }
             }
         },{},scope);
-    if(scope)check(tx_end==profile.word_offset(0,page.size()),"TX scope incorrectly includes relay hang");
+    if(scope)check(tx_end==profile.word_offset(0,words.size()),"TX scope incorrectly includes relay hang");
     check(processing.simulation_work&&processing.simulation_work->render_status.find("CPU chronological FM")!=std::string::npos,
           "FM relay renderer was not identified");
     check(processing.input_gaps==0&&processing.gpu_assignments()==0,
@@ -328,13 +336,15 @@ void pass_replay() {
               "Scheduled replay did not use the expected SSB geometry");
         if(id==101101) {
             check(sim.relay_cycle.has_value(),"Missing SO-131 squelch renewal");
-            check(sim.fm_relay->so131_compensation &&
-                  sim.fm_relay->discriminator_highpass_hz==satellite::so131_highpass_hz &&
-                  sim.fm_relay->deviation_scale==satellite::so131_gain,
+            check(t->link.plan.profile.so131_narrow && sim.fm_relay->path==matrix::FmPath::limiter &&
+                  sim.fm_relay->so131_compensation &&
+                  sim.fm_relay->discriminator_highpass_hz==satellite::so131_fitted_highpass_hz &&
+                  sim.fm_relay->deviation_scale==satellite::so131_fitted_gain,
                   "SO-131 replay omitted slow relaxation or its transmitter inverse");
             // Exercise the adverse timing case, with the whole renewal at the opening.
             sim.relay_cycle->phase_seconds=58.;
-        } else check(!sim.fm_relay->so131_compensation && !sim.fm_relay->discriminator_highpass_hz,
+        } else check(!t->link.plan.profile.so131_narrow && !sim.fm_relay->so131_compensation &&
+                     !sim.fm_relay->discriminator_highpass_hz && sim.fm_relay->deviation_scale==1.,
                      "SO-131 compensation leaked into a conventional FM relay");
         std::cout<<" · "<<t->end_utc-t->start_utc<<" s · "<<t->link.cn0_db_hz<<" dB-Hz"<<std::endl;
         const auto got=decode(t->link.plan,sim);
@@ -499,6 +509,59 @@ void so131_relaxation() {
     check(std::abs(energy/pcm.size()-.7*.7/2.)<.001,"SO-131 compensation lost drive");
 }
 
+// Use a different payload on each side of the passband. Request a
+// sequence with its mean on the opposite side from the RF error so the
+// section bias adds to the receiver offset. The receiver gets neither.
+void so131_edge_replay(const matrix::LinkPlan& link,std::size_t count,std::initializer_list<double> offsets) {
+    using namespace matrix;
+    const auto& p=link.profile;
+    const auto start=utc_data_start_at_or_after(scheduled_utc,p);
+    const auto first=utc_transmit_word_address(p,start,0);
+    const auto key=Crypto::amateur();
+    for(const double hz:offsets) {
+        std::vector<std::uint16_t> words(count);
+        double mean=0.;
+        for(unsigned i=0;i<words.size();++i) {
+            const auto s=matrix::detail::transmission_word_schedule(p,key,first,i,utc_opening_address(start,p));
+            double best=0.;
+            for(unsigned word=0;word<1024;++word) {
+                double sum=0.;
+                for(const auto& tone:s.tones)sum+=p.position_hz(tone.position[word^s.word_mask]);
+                if(sum*hz<best*hz) {best=sum;words[i]=word;}
+            }
+            mean+=best/s.tones.size();
+        }
+        mean/=words.size();
+        check(mean*hz<0. && std::abs(mean)>15.,"SO-131 edge case lost its signed frequency stress");
+        auto sim=flat_path();
+        sim.scheduled_data_utc=start;
+        sim.carrier_hz=hz;
+        sim.drift_hz_per_second=std::copysign(1.15,-hz);
+        sim.block_en0_db=40.+10.*std::log10(double(p.data_energy_samples())/p.iq_rate_hz());
+        sim.fm_relay=FmRelay{.path=FmPath::limiter,.uplink_cn0_db_hz=68.,
+            .deviation_scale=1.20631,.ssb_half_width_hz=1600.,
+            .discriminator_highpass_hz=1./(2.*std::numbers::pi*.545),.so131_compensation=true};
+        const auto got=decode(link,sim,words);
+        std::cout<<"SO-131 spacing "<<p.tone_spacing_hz()<<" Hz, offset "<<hz<<" Hz, target mean "
+                 <<mean<<" Hz, decoded "<<got.decoded.size()<<" words, quiet "<<got.quiet
+                 <<", completion "<<got.completed<<std::endl;
+        check(!got.premature&&!got.wrong_address&&got.completed==1&&got.quiet==satellite_quiet_slots&&
+              std::ranges::equal(got.decoded,words),
+              "SO-131 edge replay with late gain and relaxation lost the complete page");
+    }
+}
+
+void so131_edges() {
+    const auto mode=std::ranges::find(satellite::catalog(),101101,&satellite::Mode::norad);
+    check(mode!=satellite::catalog().end(),"Missing SO-131");
+    const auto dense=pass_word_plan(matrix::SatelliteChannel::scheduled(101101),mode->uplink_hz,
+                                    {2.,0.,0.,25.},satellite_page_depth);
+    check(dense.fits&&dense.profile.so131_narrow&&dense.profile.tone_spacing_hz()==31.25&&
+          dense.profile.mfsk_interleave_depth()==2,"Missing dense SO-131 calendar");
+    so131_edge_replay(dense,2,{290.});
+    so131_edge_replay(plan(101101,false,{2.,0.,0.,5.}),page.size(),{-290.,290.});
+}
+
 void fm_paths() {
     // V/u FM repeaters (e.g. ISS/SO-50) return conventional audio FM. Their
     // asymmetric audio excitation must survive the limiter/discriminator and
@@ -546,7 +609,11 @@ int main(int argc,char** argv) {
             motion_comparison(std::string_view(argv[1])=="--obstructed");
             return 0;
         }
-        constexpr auto usage="Usage: test_satellite_fm [--motion | --obstructed | {--sensitivity|--matched-search|--half-khz} FIRST_CN0_DBHZ LAST_CN0_DBHZ TRIALS [USB_HALF_WIDTH_HZ]]";
+        if(argc==2&&std::string_view(argv[1])=="--so131-edges") {
+            so131_edges();
+            return 0;
+        }
+        constexpr auto usage="Usage: test_satellite_fm [--so131-edges | --motion | --obstructed | {--sensitivity|--matched-search|--half-khz} FIRST_CN0_DBHZ LAST_CN0_DBHZ TRIALS [USB_HALF_WIDTH_HZ]]";
         const bool matched=argc>=2&&std::string_view(argv[1])=="--matched-search";
         const bool half=argc>=2&&std::string_view(argv[1])=="--half-khz";
         if((argc==5||argc==6)&&(matched||half||std::string_view(argv[1])=="--sensitivity")) {

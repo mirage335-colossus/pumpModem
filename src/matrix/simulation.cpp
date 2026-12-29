@@ -2450,7 +2450,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     if (settings.fm_relay) {
         const auto& r = *settings.fm_relay;
         detail::validate_fm_samples(r);
-        if ((profile.fm_compact && (r.path != FmPath::audio ||
+        if ((profile.so131_narrow && r.path!=FmPath::limiter) ||
+            (profile.fm_compact && (r.path != FmPath::audio ||
              profile.transmit_audio_center_hz() != fm::audio_center_hz)) ||
             !profile.coded_mfsk || profile.hopping || profile.fhss.enabled() || iq_rate != 8000 ||
             settings.helper || settings.carrier || settings.cover_power_ratio || settings.wrong_key_overlap_db ||

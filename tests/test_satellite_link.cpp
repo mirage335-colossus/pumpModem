@@ -469,6 +469,8 @@ void matrix_channels() {
               manual_address.text().substr(0,manual_address.text().find('/'))==
               scheduled_address.text().substr(0,scheduled_address.text().find('/')),
               "Matrix satellite contexts disagree on the canonical spacecraft name");
+        check(manual_address.so131()==(m.norad==101101)&&scheduled_address.so131()==(m.norad==101101),
+              "SO-131 compact identity leaked to another Matrix satellite");
         for(const auto& other:satellite::catalog()) {
             check((scheduled_address==matrix::SatelliteChannel::scheduled(other.norad))==(m.norad==other.norad),
                   "Matrix spacecraft channel collision or transponder split");
@@ -480,6 +482,16 @@ void matrix_channels() {
                   !satellite_channel_in_passband(m,1.,{}),"FM relay moved off its single carrier");
             const auto profile=shared_satellite_plan(scheduled_address,m.uplink_hz,55,13,{},satellite_page_depth,
                                                      m.matrix_fm_audio()).profile;
+            check(profile.so131_narrow==(m.norad==101101)&&
+                  (!profile.so131_narrow||(!profile.fm_compact&&profile.coded_mfsk&&
+                   profile.waveform==matrix::Waveform::mid_15_62&&profile.position_count()==16&&
+                   profile.tone_spacing_hz()==62.5&&profile.position_hz(profile.position_begin())==-500.&&
+                   profile.position_hz(profile.position_begin()+profile.position_extent()-1)==437.5&&
+                   profile.mfsk_base_look_samples()==128&&
+                   profile.tone_samples()==profile.mfsk_looks*profile.mfsk_base_look_samples()&&
+                   std::abs(profile.fsk_rate_hz()-profile.tone_spacing_hz()/profile.mfsk_looks)<1e-9&&
+                   profile.mfsk_interleave_depth()>=satellite_page_depth)),
+                  "SO-131 Auto plan did not select the dedicated narrow USB-D alphabet");
             if(m.matrix_fm_audio()) {
                 const auto ordinary=shared_satellite_plan(scheduled_address,m.uplink_hz,55,13,{},satellite_page_depth);
                 const auto again=shared_satellite_plan(scheduled_address,m.uplink_hz,55,13,{},satellite_page_depth,true);
@@ -584,6 +596,25 @@ void fm_repeater_budget() {
         check(ordinary.inputs.fm_compact==relay.matrix_fm_audio()&&
               ordinary.plan.profile.fm_compact==relay.matrix_fm_audio(),
               "FM capture did not distinguish translated audio and transparent SSB");
+        if(id==101101) {
+            auto in=ordinary.inputs;
+            in.oscillator_environment=matrix::OscillatorEnvironment::offset_only;
+            bool refused=false;
+            try {(void)matrix::plan_search_for_profile(in,ordinary.plan.profile);}
+            catch(const std::invalid_argument&) {refused=true;}
+            check(refused,"SO-131 accepted offset-only tuning without a motion bound");
+            in.carrier_slew_hz_per_second=0.;
+            const auto fixed=matrix::plan_search_for_profile(in,ordinary.plan.profile);
+            check(fixed.carrier_slew_hz_per_second==0.&&fixed.mfsk_windows()==6,
+                  "SO-131 lost an explicit static declaration");
+            const auto dense=pass_word_plan(matrix::SatelliteChannel::scheduled(id),relay.uplink_hz,
+                                             {2.,0.,0.,25.},satellite_page_depth);
+            check(dense.fits&&dense.profile.so131_narrow&&dense.profile.tone_spacing_hz()==31.25&&
+                  dense.profile.mfsk_interleave_depth()==2&&dense.word_seconds>=25.&&
+                  dense.search.mfsk_edge_bins(dense.profile)*dense.profile.mfsk_frequency_bin_hz()>=
+                      dense.search.carrier_radius_hz+62.5&&dense.search.so131_jump_recovery,
+                  "SO-131 lost motion coverage on the dense long-word calendar");
+        }
         auto bank_settings=s;
         bank_settings.fill_pass=true;
         for(bool shared:{false,true}) {
@@ -591,7 +622,7 @@ void fm_repeater_budget() {
             const auto plans=pass_receive_plans(relay,relay.uplink_hz,bank_settings);
             check(!plans.empty(),"FM relay has no public receive calendar");
             double work=0.;
-            bool long_word=false, short_page=false;
+            bool long_word=false, short_page=false, full_page=false;
             for(const auto& plan:plans) {
                 work+=plan.estimated_receiver_work;
                 long_word|=plan.word_seconds>=20.;
@@ -601,9 +632,27 @@ void fm_repeater_budget() {
                       profile.channel_address().satellite_channel==
                           matrix::SatelliteChannel::scheduled(relay.norad),
                       "automatic/shared satellite RX calendar lost its scheduled Matrix identity");
+                const bool short_train=profile.so131_narrow&&plan.word_seconds>=20.;
+                full_page|=profile.mfsk_interleave_depth()>=satellite_page_depth;
                 check(profile.fm_compact==relay.matrix_fm_audio()&&profile.coded_mfsk&&
-                      profile.mfsk_interleave_depth()>=satellite_page_depth,
+                      profile.so131_narrow==(relay.norad==101101)&&
+                      profile.mfsk_interleave_depth()>=(short_train?2:satellite_page_depth),
                       "Automatic or shared FM calendar lost its public alphabet or 50-bit interleaving");
+                if(profile.so131_narrow) {
+                    const auto tones=satellite_tone_range(profile);
+                    const double step=profile.tone_spacing_hz();
+                    check(!profile.fm_compact&&(step==31.25||step==62.5)&&
+                          profile.position_count()==16&&tones.low_hz==-8.*step&&tones.high_hz==7.*step&&
+                          profile.tone_samples()==profile.mfsk_looks*profile.mfsk_base_look_samples()&&
+                          std::abs(profile.fsk_rate_hz()-profile.tone_spacing_hz()/profile.mfsk_looks)<1e-9&&
+                          plan.search.carrier_radius_hz>=290.&&
+                          plan.search.mfsk_edge_bins(profile)*profile.mfsk_frequency_bin_hz()>=
+                              plan.search.carrier_radius_hz+62.5&&plan.search.so131_jump_recovery&&
+                          plan.search.mfsk_offset_windows&&plan.search.mfsk_windows()==6&&
+                          plan.search.quiet_slots==matrix::satellite_quiet_slots,
+                          "SO-131 public calendar lost its narrow direct-FSK alphabet or broad search");
+                    continue;
+                }
                 if(!profile.fm_compact)continue;
                 const auto range=satellite_tone_range(profile);
                 if(plan.word_seconds*satellite_page_depth<=30.)
@@ -624,7 +673,7 @@ void fm_repeater_budget() {
                       matrix::fm::sideband_center_hz+range.low_hz>=400.,
                       "FM-D public tone grid plus carrier search does not fit a 2.2 kHz SSB receiver");
             }
-            check(work<=1.&&(!relay.matrix_fm_audio()||(long_word&&short_page)),
+            check(work<=1.&&full_page&&long_word&&(!relay.matrix_fm_audio()||short_page),
                   "FM bank exceeded the RX budget or lost the long word or brief 50-bit calendar");
         }
         const double uplink_loss=satellite::path_loss_db(relay.uplink_hz,reference.range_km,reference.elevation_deg)+

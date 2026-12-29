@@ -160,6 +160,7 @@ public:
     // The active listening pass can differ from a future reservation.
     bool tracking_fm_audio() const;
     bool tracking_so131() const;
+    bool tracking_so131_narrow() const;
     matrix::Interruption tracking_interruption() const;
     bool automatic_pass_rx() const;
     bool automatic_pass_profile() const;

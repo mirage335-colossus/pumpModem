@@ -2205,15 +2205,61 @@ were excluded. The 1,088,216-byte acquisition object includes the
 also allows for FFT twiddles and scratch. This measures neither GPU
 throughput nor complete receiver capacity.
 
-For SO-131 the native relay test compares 128 positions of 160 ms
+For the original SO-131 grid the native relay test compares 128 positions of 160 ms
 each. With modeled gain 1.38 and time constant 0.51 s the number of
 midpoints within half a tone spacing rose from 9 to 115. Mean absolute
 frequency change between 32 ms and 128 ms fell from 132 to 15 Hz.
 With gain and time constant changed together to (1.30, 0.45 s) or
 (1.46, 0.59 s), only 45 midpoints were in range after compensation
-versus 11 before it. This is evidence of partial correction under
-model error. There has been no over-the-air qualification of the
-compensated uplink.
+versus 11 and 6 respectively before it. This is evidence of partial correction under
+model error. The [December field captures](../_ref/satellites/SO-131/README.md)
+subsequently demonstrated the earlier compensated uplink on one pass.
+
+## SO-131 scheduled FSK
+
+The [scheduled direct USB-D grid](matrix-satellite.md#so-131-scheduled-fsk)
+uses the 29 December measurements. All evidence for the new grid is
+offline. The archived Arkansas captures still decode on the earlier grid
+with jump recovery and five quiet intervals. The automatic acquisition
+controls without jump recovery still miss. The other sites' misses remain
+part of the [replay record](../_ref/satellites/SO-131/README.md#replaying-the-receiver).
+
+In the default public pass bank, one word uses 128 holds of 160 ms
+(4 copies, 10 looks, depth 2). A five-word page takes 30.72 s
+(192 holds per word, 32 ms each, 6 copies, 2 looks, depth 5).
+Both use 16 positions at 62.5 Hz. A 25 s minimum in the planner test
+also admits a 31.25 Hz grid at depth 2. The planner prices the full
+carrier search and five local windows. A 31.25 Hz-only prototype could
+not serve all the default calendars with the required motion coverage.
+Retain both spacings. The [scheduled comparison](../_ref/satellites/SO-131/README.md#scheduled-grid-comparison)
+gives the measurements, paired controls and reproduction procedure.
+
+* `matrix_so131` covers both grids, interleaved drive bounds, neighboring
+  words, playback chunking, separate Doppler, 48 kHz playback versus
+  8 kHz IQ and the earlier compensation path. `matrix_wire_vectors` and
+  `matrix_interleave` check ordinary placements and interleaving.
+* `satellite_link`, `satellite_panel_fm` and `satellite_transfer` check
+  identity, cache separation, motion declarations, schedule matching,
+  protected pages and the full transmit range. The additional long
+  calendar explicitly reports a smaller depth when it needs one.
+  `satellite_live_fm` exercised one-click playback and return to capture
+  with a fake radio and isolated audio. The Matrix audio, satellite IF,
+  FM exciter and GUI checks also passed.
+* `satellite_fm` covers relay and scheduled replays. `satellite_so131_edges`
+  recovered biased five-word pages at initial offsets of ±290 Hz on the
+  62.5 Hz grid. It also recovered a two-word interleave at +290 Hz
+  using the 31.25 Hz grid with a 25 s minimum. All three tests require
+  the correct UTC addresses and payloads and five quiet observations.
+  Each uses 1.15 Hz/s inward drift, the late relay fit, 68 dB-Hz uplink
+  and 40 dB-Hz downlink. The combined run
+  exceeded the 180 s test timeout, so the two checks run separately
+  with the original timeout each.
+* `build/dev/test_satellite_transfer --so131-coverage short 1 35 35`
+  and the same command with `clear` both reported `complete=1/1`.
+  These are one- and five-word blind reference trials at a 35° minimum
+  using fixture epoch 1798310796, with 148/164 and 230/246 open samples.
+  They do not estimate a success probability or establish a minimum
+  elevation. The older coverage studies below used earlier waveforms.
 
 ## Matrix satellite FM replays
 

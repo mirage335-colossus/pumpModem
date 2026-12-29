@@ -23,6 +23,7 @@ MatrixUplink matrix_uplink(const satellite::Orbit& orbit,satellite::Site site,sa
        !p.coded_mfsk||p.hopping||p.fhss.enabled()||p.address_mode!=matrix::AddressMode::utc||
        !t.link.inputs.carrier_hz||!std::isfinite(trim))return {};
     const auto& mode=catalog()[t.index];
+    if(p.so131_narrow!=(mode.norad==101101))return {};
     const double carrier=*t.link.inputs.carrier_hz;
     const double audio=p.transmit_audio_center_hz();
     const double span=t.latest_end_utc-t.start_utc;
@@ -43,7 +44,9 @@ MatrixUplink matrix_uplink(const satellite::Orbit& orbit,satellite::Site site,sa
     // Keep the entire keyed allocation and the same first-null allowance
     // as the placement check within the conservative FT audio interval.
     const double guard=std::max(.5*p.tone_spacing_hz(),p.fsk_rate_hz());
-    const double low=400.-tones.low_hz+guard,high=2600.-tones.high_hz-guard;
+    // Include the full command range and filter guard for the inverse.
+    const double low=400.-(p.so131_narrow?satellite::so131_low_hz:tones.low_hz)+guard;
+    const double high=2600.-(p.so131_narrow?satellite::so131_high_hz:tones.high_hz)-guard;
     const double center=.5*(low+high);
     const double offset=std::round(center-audio);
     if(!(audio+offset>=low&&audio+offset<=high&&std::abs(offset)<=1500.))return {};
@@ -100,7 +103,11 @@ satellite::CourtesySpectrum matrix_courtesy_spectrum(const satellite::Mode& mode
         // emitted direct FSK tones or both FM-D sidebands instead.
         const auto tones=satellite_tone_range(profile);
         const double skirt=std::max(.5*profile.tone_spacing_hz(),profile.fsk_rate_hz());
-        if(!mode.matrix_fm_audio())return {tones.low_hz-skirt,tones.high_hz+skirt};
+        if(!mode.matrix_fm_audio()) {
+            if(profile.so131_narrow)
+                return {satellite::so131_low_hz-skirt,satellite::so131_high_hz+skirt};
+            return {tones.low_hz-skirt,tones.high_hz+skirt};
+        }
         const double half=matrix::fm::deviation_hz+profile.transmit_audio_center_hz()+
             matrix::fm::translation_hz+tones.high_hz+skirt;
         return {-half,half};
@@ -852,7 +859,8 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
        orbit.norad()!=mode.norad||!transfer.link.inputs.carrier_hz||
        transfer.link.plan.profile.satellite_channel!=channel||
        transfer.link.inputs.fm_compact!=mode.matrix_fm_audio()||
-       transfer.link.plan.profile.fm_compact!=mode.matrix_fm_audio())return false;
+       transfer.link.plan.profile.fm_compact!=mode.matrix_fm_audio()||
+       transfer.link.plan.profile.so131_narrow!=(mode.norad==101101))return false;
     auto expected=matrix_interruption(mode,budget.gap_seconds);
     if(!mode.geostationary())expected.minimum_word_seconds=budget.minimum_word_seconds;
     if(budget.fill_pass&&!budget.minimum_word_seconds&&pass_data_target(mode)>0&&budget.gap_seconds!=0.) {
@@ -870,7 +878,7 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
             pass_word_plan(channel,carrier,expected,satellite_page_depth,mode.matrix_fm_audio());
         const auto& tx=transfer.link.plan.profile;
         const auto& rx=peer.profile;
-        if(!peer.fits||tx.satellite_channel!=rx.satellite_channel||!tx.coded_mfsk||tx.mfsk_message_words||tx.fm_compact!=rx.fm_compact||tx.waveform!=rx.waveform||
+        if(!peer.fits||tx.satellite_channel!=rx.satellite_channel||!tx.coded_mfsk||tx.mfsk_message_words||tx.fm_compact!=rx.fm_compact||tx.so131_narrow!=rx.so131_narrow||tx.waveform!=rx.waveform||
            tx.mfsk_sparse_utc!=rx.mfsk_sparse_utc||
            (tx.mfsk_sparse_utc&&transfer.payload_words>rx.mfsk_interleave_depth())||
            tx.copies!=rx.copies||tx.mfsk_looks!=rx.mfsk_looks||
@@ -960,6 +968,7 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
     if(mode.matrix_fm()) {
         if(!transfer.link.relay.fm_repeater||transfer.link.inputs.fm_compact!=mode.matrix_fm_audio()||
            transfer.link.plan.profile.fm_compact!=mode.matrix_fm_audio()||
+           transfer.link.plan.profile.so131_narrow!=(mode.norad==101101)||
            !std::isfinite(transfer.link.relay.uplink_cn0_db_hz)||
            !std::isfinite(transfer.link.relay.fm_loss_db)||
            !std::isfinite(transfer.uplink_error_hz))
@@ -969,12 +978,12 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
             .uplink_cn0_db_hz=transfer.link.relay.uplink_cn0_db_hz,
             .loss_db=transfer.link.relay.fm_loss_db,
             .uplink_error_hz=transfer.uplink_error_hz,
-            .deviation_scale=mode.norad==101101?satellite::so131_gain:1.,
+            .deviation_scale=mode.norad==101101?satellite::so131_fitted_gain:1.,
             // FM-D reception must work in a 2.2 kHz SSB passband. SO-131
             // uses direct USB-D with a bounded physical TX inverse.
             .ssb_half_width_hz=mode.matrix_fm_audio()?matrix::fm::ssb_half_width_hz:1600.,
             .sample_seconds=transfer.fm_path.interval,.samples=transfer.fm_path.samples,
-            .discriminator_highpass_hz=mode.norad==101101?satellite::so131_highpass_hz:0.,
+            .discriminator_highpass_hz=mode.norad==101101?satellite::so131_fitted_highpass_hz:0.,
             .so131_compensation=mode.norad==101101};
     } else sim.fm_relay.reset();
     sim.relay_cycle.reset();

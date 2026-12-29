@@ -152,9 +152,11 @@ void so131_coverage(std::string_view variant,unsigned count,int low,int high) {
             strong+=good*2>=n;
             if(screen)continue;
             matrix::Simulation sim;
-            sim.fm_relay=matrix::FmRelay{.path=matrix::FmPath::limiter,.ssb_half_width_hz=1600.,
+            sim.fm_relay=matrix::FmRelay{.path=matrix::FmPath::limiter,
+                .deviation_scale=so131_fitted_gain,.ssb_half_width_hz=1600.,
                 .sample_seconds=path.interval,.samples=std::move(path.samples),
-                .discriminator_highpass_hz=variant=="voice"?300.:0.};
+                .discriminator_highpass_hz=variant=="voice"?300.:so131_fitted_highpass_hz,
+                .so131_compensation=true};
             sim.seed=0x131b11eULL+k;
             sim.carrier_hz=k%2?65.:-65.;
             const bool ok=blind_fm_page(*m,trial.plan,trial.opening,std::move(sim),

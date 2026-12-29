@@ -214,6 +214,9 @@ class SatelliteChannel {
 public:
     static SatelliteChannel console(int norad);
     static SatelliteChannel scheduled(int norad);
+    bool so131() const {
+        return *this == console(101101) || *this == scheduled(101101);
+    }
     constexpr std::string_view text() const { return text_; }
     bool operator==(const SatelliteChannel&) const = default;
 private:
@@ -316,6 +319,8 @@ struct Profile {
     // retain the original 6.25-symbol/s wire format.
     bool coded_mfsk = false;
     unsigned mfsk_looks = 10;
+    // SO-131 direct-FSK alphabet, independent of the FM-D audio grid.
+    bool so131_narrow = false;
     // Fixed-channel satellite FM-D. Both alphabets start 500 Hz below
     // the common IQ reference. The lower half needs no extra RF retune.
     bool fm_compact = false;
@@ -672,7 +677,7 @@ struct Profile {
         return position_pool == PositionPool::hf_guarded_128 ? 164 : 0;
     }
     constexpr std::size_t position_count() const {
-        if (fm_compact && coded_mfsk) return 16;
+        if ((fm_compact || so131_narrow) && coded_mfsk) return 16;
         const bool narrow = position_pool == PositionPool::hf_wide_offset;
         switch (waveform) {
         case Waveform::standard: return position_pool == PositionPool::hf_guarded_128 ? 128 : grid_positions;
@@ -1030,6 +1035,7 @@ public:
     AudioWaveform(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1,
                   std::uint64_t carrier_start_frame = 0, DataNeighbors adjacent = {});
     std::size_t size_samples() const noexcept { return sample_count_; }
+    std::span<const DataTone> tones() const noexcept { return tones_; }
     // Optional additive carrier phase in radians, indexed from output[0].
     // Only ordinary, unguarded coded MFSK supports this correction. The
     // span must cover all samples actually rendered and contain finite values.

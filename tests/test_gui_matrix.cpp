@@ -4585,7 +4585,9 @@ void matrix_console_fec_channels() {
     const auto view = app.control(channel);
     const auto& state = app.field(F::matrix_fec_channel);
     const std::string_view help(channel.help);
-    check(view.label == "FEC Channels" && help.find("Both stations must use the same channel") != std::string_view::npos &&
+    check(view.label == "FEC Channels" && help.find("Match the FEC channel at both stations.") != std::string_view::npos &&
+          help.find("match the spacecraft and Console or scheduled operation") != std::string_view::npos &&
+          help.find("On terrestrial links match the nominal frequency.") != std::string_view::npos &&
           help.ends_with("Beware this is not Spread-Spectrum, SNR will degrade far more rapidly with overlapping frequency use "
                          "due to competing FSK tones directly reducing quiet vs active tone energy and being indistinguishable "
                          "before error correction."),

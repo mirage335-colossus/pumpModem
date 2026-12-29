@@ -150,6 +150,33 @@ inline void validate_fm_samples(const FmRelay& fm) {
         if(!(s.uplink_cn0_db_hz>=-100.&&s.uplink_cn0_db_hz<=160.&&std::abs(s.downlink_amplitude)<=1.e5))
             throw std::invalid_argument("Invalid sampled FM relay path value");
 }
+
+// Plan from the transmitted placements, never from received peaks, noise
+// or fades. The bounded word context includes interleaved neighbors.
+// Leave any trailing relay hang samples outside the transmit inverse.
+inline void precompensate_so131(std::span<Sample> samples,const Profile& p,const Crypto& key,
+                               std::uint64_t first,std::optional<std::uint64_t> opening,
+                               std::span<const std::uint16_t> words,std::stop_token stop) {
+    const auto size=p.max_word_samples();
+    if (!size || samples.size()/size<words.size())
+        throw std::invalid_argument("SO-131 compensation requires a complete DATA schedule");
+    auto inverse=so131_precompensation(p,false);
+    TransmissionWordContext train(p,key,first,opening,words);
+    for (std::size_t w=0;w<words.size();++w) {
+        if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
+        if (words[w]==quiet_transmit_slot) { inverse.reset(); continue; }
+        const auto word=train.prepare(w);
+        const auto block=samples.subspan(w*size,size);
+        so131_sections(inverse,p.tone_count(),p.tone_samples(),p.iq_rate(),0,size,
+            [&](std::size_t i) {
+                return selected_tone(word.schedule.tones[i],word.payload^word.schedule.word_mask);
+            },[&](std::size_t at,std::size_t count) {
+                if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
+                for (auto& z:block.subspan(at,count))
+                    z*=Sample(std::polar(1.,inverse.correction(z)));
+            });
+    }
+}
 inline void render_fm_relay(std::span<Sample> samples, const Profile& p, const Crypto& key,
                             std::uint64_t first, std::optional<std::uint64_t> opening,
                             std::span<const std::uint16_t> words, const Simulation& sim,
@@ -172,7 +199,10 @@ inline void render_fm_relay(std::span<Sample> samples, const Profile& p, const C
         const double highpass_alpha=ac_coupled?
             std::exp(-2.*std::numbers::pi*fm.discriminator_highpass_hz/p.iq_rate_hz()):0.;
         std::optional<satellite::So131Precompensation> inverse;
-        if (fm.so131_compensation) inverse.emplace(so131_precompensation(p,false));
+        if (fm.so131_compensation) {
+            if (p.so131_narrow) precompensate_so131(samples,p,key,first,opening,words,stop);
+            else inverse.emplace(so131_precompensation(p,false));
+        }
         Sample previous{};
         bool have_previous=false;
         double previous_step=0.,filtered_step=0.,remodulated_phase=0.;

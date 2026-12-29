@@ -11,6 +11,7 @@ and [Matrix satellite guide](../../../docs/matrix-satellite.md).
 | [28 December, uncompensated](../../satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/SO-131-chirps.md) | Strong sweeps within a tone. Changes between adjacent tones retained information. Five selected jumps also gave a wrong word a high correlation. |
 | [29 December, compensated](../../satellite/Astra-6.3/measurements/so131-matrix-20261229/README.md) | Original SDR audio from three sites, on-air settings, timing, oscillator corrections, meter readings and full receiver outcomes. Arkansas returned one complete message. |
 | [29 December, sensitivity study](../../satellite/Astra-6.3/measurements/so131-matrix-20261229/sensitivity/README.md) | Model fit with a chronological holdout, paired noise trials, candidate shifts and sustained 61 and 184 second simulations. Only 20.48 seconds of DATA were on air. |
+| [Scheduled grid comparison](#scheduled-grid-comparison) | Synthetic trials with the two default public schedules, the earlier and current inverse, and an uncorrected control. |
 
 ## Replaying the receiver
 
@@ -36,7 +37,7 @@ ordinary processing succeeded both ways. The New York and West Virginia
 automatic replays yielded no words. A changed control result merits checking
 the input, UTC address, payload and completion before updating the baseline.
 
-## Implications for the next implementation
+## Design evidence from the original grid
 
 The [exact inverse bound and narrower tone trials](../../satellite/Astra-6.3/measurements/so131-matrix-20261229/sensitivity/README.md#narrower-tones-for-so-131-only)
 support testing **16 positions spaced 31.25 Hz apart for SO-131 only**.
@@ -73,3 +74,123 @@ the adjusted inverse and shift. The recording supports increasing
 saturation and a small center change. It does not establish a worsening
 relay time constant. The study leaves late acquisition, other passes and
 hardware behavior with the new settings unmeasured.
+
+## Scheduled grid comparison
+
+The [implementation](../../../docs/matrix-satellite.md#so-131-scheduled-fsk)
+keeps 16 targets and the full −1000 to +937.5 Hz command range. It can
+select 31.25 or 62.5 Hz spacing. Both default public schedules selected
+62.5 Hz after charging for the complete carrier search, local windows,
+motion and interleaving. Restricting the planner to 31.25 Hz left a gap
+in the public schedules. Reconsider tighter spacing when those costs fit.
+The earlier sensitivity archive predates this profile and used different
+keyed placements.
+
+A pilot used four copies, five looks and seven interleaved words on
+the 31.25 Hz grid. Over four synthetic nine-word trains (184.32 s),
+10.24 s sections reduced time at the drive limits from 13–49% to
+less than 0.01%. All four fixed-offset controls also decoded at
+26 dB-Hz. That layout did not meet the full public motion and search
+budget. Its limiting figures do not describe the selected schedules.
+
+The inverse previews actual transmitted order, including interleaving,
+and chooses an offset of at most ±62.5 Hz. A constant target offset
+preserves relative frequencies across the word. At each end of a hold,
+the approximate required drive for offset `x` is
+`b₀ + (f + A/τ + x(1 + t/τ))/g`, where `A` is the accumulated frequency
+area in cycles including keyed phase turns. Intersect the allowed
+intervals for `x`. Within the intersection, prefer the value that
+brings the predicted background back toward zero. This forecast omits
+details of the edge glides. The actual inverse follows the smoothed
+waveform and updates its state using the command after limiting.
+
+For words longer than the preview limit or with no common feasible offset,
+use sections of at most 10.24 s. If a section still cannot fit, center it
+as far as the allowed offset permits and retain the hard command limits.
+Offset changes have an 8 ms time constant. Always dividing a feasible
+20.48 s word in half raised the centered RMS errors on the two
+single-word late-fit examples from 10.3 and 10.5 Hz to 19.9 and
+43.2 Hz. Prefer one offset when it fits.
+
+### Experiment
+
+The [native measurement driver](scheduled.cpp) uses the production
+calendar bank, amateur key, modulator, transmit inverse, limiting relay and
+streaming CPU receiver. It selects the calendar closest to 25 s for the
+given message. The one-word trials use `ab3pi` (1004), including a new
+synthetic schedule at the field opening. Nine and thirty words use
+the brief calendar for 55.296 s and 184.320 s respectively. Varied
+payloads come from MT19937 seeded with 19490 plus the sequence number.
+Biased payloads select the logical word whose mean lies closest to
+−111.328125 Hz in the first half, then −236.328125 Hz. The interleaver
+determines the actual transmitted order. These stress messages are
+deliberately unusual.
+
+All methods use the same narrow grid. `adaptive` uses the new inverse,
+`fixed` sets its target shift to zero, `previous` uses the earlier
+1.38 and 0.51 s inverse, and `off` sends the unmodified grid through
+the same distorting relay. The fitted channel uses gain 1.25 and τ
+0.555 s. The late channel uses 1.20631 and 0.545 s for the entire train.
+They represent two stationary fits to a single pass. Neither establishes
+how the relay will vary after the recorded 20.48 s.
+
+The [results](scheduled.tsv) count adjacent nonzero IQ samples within
+0.01 Hz of either command limit. Measure residual frequency over 64
+samples at each hold midpoint before adding downlink noise. Remove one
+mean per train for the RMS and peak columns only. The decoder receives
+the original uncentered return with matched complex Gaussian noise,
+150 ms UTC uncertainty, a single scheduled calendar, 16,000-sample
+blocks, one CPU worker and room to score physical silence. Require the
+exact payload and UTC address sequence, zero wrong decisions and five
+quiet observations ending in completion. A partial decode is a miss.
+
+The uplink uses 155 dB-Hz to isolate distortion. There is no ground
+residual, loss of capture, traffic, or fading in this comparison.
+See [separate blind and moving-carrier tests](../../../docs/validation.md#so-131-scheduled-fsk).
+
+| 184.32 s message | Drive at limit, fixed → adaptive | Late-fit centered RMS, fixed → adaptive | Previous inverse | Off |
+| --- | ---: | ---: | ---: | ---: |
+| Varied | 23.95% → 0% | 77.26 → 20.50 Hz | 90.71 Hz | 75.36 Hz |
+| Biased | 45.84% → 25.79% | 131.31 → 70.26 Hz | 141.72 Hz | 75.65 Hz |
+
+There were 1,474,557 measured steps per long train. Neither zero
+limiting nor a small residual guarantees successful reception. At
+31 dB-Hz all 48 comparisons completed, including all controls.
+
+At the weaker levels on the late fit (21 dB-Hz for one word and
+25 dB-Hz for longer trains), adaptive, fixed and off each reproduced
+all eight messages. The previous inverse reproduced six. It missed the
+first biased nine-word message and closed after only 28 of 30 decisions
+on the long biased message. Twenty of those 28 differed in payload or
+address from the expected sequence. The `complete` column records the
+receiver's physical completion decision alone. This is why it must be
+checked alongside `decoded`, `wrong` and `quiet`. The comparison supports
+less distortion on the tested messages. It cannot establish a reception
+probability or a sensitivity advantage over the fixed and off controls.
+
+### Reproducing the scheduled comparison
+
+From the repository root with the native development build configured
+on Linux, run the following. The normal variates use the host C++
+standard library. Compare paired outcomes on the same build. The
+retained run used GCC 14.2.0, a Release Ninja build, Ryzen 5 PRO 5650U
+and 15,677,412 KiB visible memory. The linked Matrix static library
+had SHA-256 `9c96bed7e1481ad5a915cd4717fd42078027d8ef16a73dbeb8fd28f2df3cd5da`.
+The results table had SHA-256
+`8616489eb2eab9185edf684dee24b32e36ffef3361eb0dfa7e0444989a7cc7b6`.
+
+```sh
+cmake --build build/dev --target test_satellite_transfer
+out="$PWD/local-evidence/so131-check"
+study="$PWD/_ref/satellites/SO-131"
+mkdir -p "$out"
+(
+  cd build/dev || exit 1
+  libs=$(ninja -t commands test_satellite_transfer | tail -1 |
+    sed -E 's/^.* -o test_satellite_transfer +//;s/ +&&.*$//')
+  c++ -std=c++20 -O3 -march=native -pipe -I../../include -I../../src \
+    "$study/scheduled.cpp" -o "$out/scheduled" $libs -l:libasound.so.2 -l:libfftw3f.so.3
+)
+"$out/scheduled" > "$out/scheduled.tsv"
+diff -u "$study/scheduled.tsv" "$out/scheduled.tsv"
+```

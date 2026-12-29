@@ -428,7 +428,16 @@ expected beat frequency is insufficient.
   alignment and spin are unknown. Use the same signed field equations
   as SO-50 at SO-131's own frequencies. Both RF legs can reverse the
   sign of the direct signal. Neither the SO-50 access timer
-  nor its separate receiver threshold applies here.
+  nor its separate receiver threshold applies here. For
+  [scheduled SO-131 FSK](matrix-satellite.md#so-131-scheduled-fsk), the
+  transmitter applies the bounded inverse to the keyed IQ before uplink
+  noise and gating. The simulated discriminator uses gain 1.25 and a
+  first-order high-pass corner of `1/(2π × 0.555 s)`. The transmitter
+  continues through a modeled downlink outage. Genuine gaps in its own
+  waveform reset the correction. The earlier 32-position replay retains
+  its original 1.38 and 0.51 s transmitter parameters. A separate
+  [mismatch test](validation.md#so-131-scheduled-fsk) changes the relay
+  alone to 1.20631 and 0.545 s.
 * **SO-131 interruptions.** A 2 s gap at each UTC minute models uncertain
   squelch renewal. Variable overlays one telemetry collision a minute,
   including the published 3.28 s ephemeris every third minute. Stressed

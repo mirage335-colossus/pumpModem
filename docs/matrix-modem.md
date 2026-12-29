@@ -515,7 +515,10 @@ logical channel name. A Matrix Console following Legacy satellite tuning uses
 `<satellite>/scheduled`. Both ends must select the same identity and context.
 Examples include `RS-44/console`, `RS-44/scheduled`, `JO-97/scheduled`
 and `QO-100/scheduled`. AO-7 A and AO-7 B both use `AO-7`. SO-131 and
-UNNE-1B both use `SO-131`.
+UNNE-1B both use `SO-131`. The [scheduled SO-131 grid](matrix-satellite.md#so-131-scheduled-fsk)
+uses a distinct keyed placement domain (`0xc5`) and 16 positions. The
+waveform distinguishes 31.25 and 62.5 Hz spacing. Console operation and
+other spacecraft retain their existing placements.
 
 Satellite uplink/downlink placement, Doppler, thermal displacement,
 calibration, receiver acquisition width and the operator's fine tuning remain

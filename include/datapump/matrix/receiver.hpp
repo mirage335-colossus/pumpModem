@@ -88,8 +88,10 @@ struct Search {
     }
     static constexpr unsigned mfsk_inner_bins=4;
     // Five overlapping local windows retain the same centers. The
-    // 500 Hz FM-D grid needs one more bin for motion at their seams.
+    // SO-131 local windows must also contain the TX centering range.
+    // Both use ±156.25 Hz. FM-D keeps its own seam allowance.
     static constexpr unsigned mfsk_local_bins(const Profile& p) {
+        if (p.so131_narrow) return p.waveform == Waveform::mid_15_31 ? 10u : 5u;
         return p.fm_half_khz() ? 5u : mfsk_inner_bins;
     }
     static constexpr int mfsk_center(unsigned side,unsigned window) {
@@ -99,7 +101,7 @@ struct Search {
         return window&1?shift:-shift;
     }
     // Capture is sized before Auto compares the local windows. The outer
-    // window can reach one bin past the full-radius score on the 500 Hz grid.
+    // windows can extend beyond the full-radius score on compact grids.
     unsigned mfsk_edge_bins(const Profile& p,bool reserve_local=false) const {
         if(!spread)return 0;
         if(spread_bins<=mfsk_inner_bins||(!reserve_local&&mfsk_windows()==1))return spread_bins;
