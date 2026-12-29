@@ -25,6 +25,12 @@ Fort Worth Ham Encounters independently identified the first 35 W Morse and Matr
 
 ## Implications for Auto TX power
 
+The [elevation-cap study](cap-study/README.md) evaluates the proposed
+35 / 25 / 20 / 25 / 35 W limits on this orbit and compares the 20° case
+across four relays. The [partial-loss trials](fade-study/README.md)
+test which two recorded words still completed when selected tone intervals
+were replaced by background. Both are offline studies.
+
 **Use these trials to check the model before choosing a floor or a reserve.**
 The [Auto demand calculation](../../automatic-demand.md) predicts a share
 of transponder output. These measurements test whether a particular

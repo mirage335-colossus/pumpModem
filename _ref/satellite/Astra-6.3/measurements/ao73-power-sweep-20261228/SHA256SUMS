@@ -1,5 +1,5 @@
 c70abc694845f44930708e37b2771795db754d3d0d6e5ce1c8661619ad565439  ./.gitattributes
-2398c0f41c4df18670152db52d2728fb6cb309129b04255372d21b5f9d5d6f78  ./README.md
+98f2b1ba609896dc515e9895ebbef9fd869443906ebabd4809a244b742b9c269  ./README.md
 d10911bac747262e8daa29e1ca661768922c9157e122caa6be1210dbe6860496  ./analysis/analysis-beacon-tracks.csv
 6fa7ee52b9937d1147342dd77e25c4083648a2fa59ec499554e40a14449fd4f5  ./analysis/analysis-methods.md
 8cc4ad0f3dca89c5764feaa35fcad5600a47718a2594bbe641976ddabf127117  ./analysis/analysis-morse-echoes.csv
@@ -53,6 +53,12 @@ cae7978379455787a1b1ee92315ad8167dfdbb1ea1ce6c204a7993808f775839  ./analysis/mar
 60768ec4a836cc1a56dbe684d470603bf7705ed3a0db808596a5a6a369aab077  ./analysis/noise-replay.md
 115cd7cb19f4a683b631b24dd26231188a7774701ad365e70b924d85164d4981  ./analysis/telemetry-frames.csv
 968b078ec92b40f68805ad7f62700d75b6a8b129e4c2165e201d2720f2c521af  ./analysis/telemetry-methods.md
+40a3fd29b7b9bb59aa4529406312b7065548f8ffe329613f6a7ff43286d0a57f  ./cap-study/README.md
+1c142f54744480f853bb848f328d34384d3847ca53a2ef1a54d117e222268117  ./cap-study/ao73.csv
+33c6b18083b4ac124aa3ec452c0ea732d5859cef35ca5852e47ad150c8795e55  ./cap-study/caps.cpp
+b62925df8edb7b7fc5739916d133b5aab087fb26fb72152f2ebe8e5cdb4d5880  ./cap-study/elevation.png
+0bdcab8780ed613a9ed11dd57f36de45c3575a9f4fcd8491ed5f1f968dbf559c  ./cap-study/examples.csv
+99cfeac65c11319645496d1f3b28d18ecd3384774228e45716254c023d5b0e92  ./cap-study/plot.py
 46571cc15eab6aac29aca7c8c36d425f79078d2aebbb375079c8e2b3b23bd02c  ./captures/CP-beacon-end.s16.zst
 f51fa7fc0e9ddd07de7ba652868d354bf49fd7ebb689783b972bf56363618ecf  ./captures/CP-beacon-end.tsv.gz
 da424976e4c3f61cdf8a051b86e7da2a3a227041029137c645ef3f81c59f6a1a  ./captures/CP-beacon-post.s16.zst
@@ -106,6 +112,9 @@ fa934959c396f0a89e5c1669c1931e0aa28e91c8a596d3b6f46fa0b116eb6339  ./comparison/p
 9d71517bd65501d46885eb13f46a0a528ef5a2708cc67c33fbb1a8e0d62a23f2  ./comparison/prior-measurements.csv
 9969661f0da8c4b7b26e4fa9e9cd735e0a75fbc31577ce7e1ec72f863e3202fd  ./comparison/prior-method.md
 39b725278214c4b18052b4ef9c8c51e3b4b0083edf225b9cd3de572760baf82f  ./comparison/prior-traces.csv
+a663335b4bd29a54e55b574d8e49c8529c596aede78af16020007d89df8b5bbb  ./fade-study/README.md
+91b6e9d241206cb465d406e7a05d1e189be31caf70550c19c5efb24901cf9ad3  ./fade-study/fade.cpp
+b507ae50ba6f9a3072dcb86023ded1fe676a32a1c21de4927f4bae57325f262f  ./fade-study/results.csv
 880f91d9d61bea76c8d34be9309070312af94eb4843c64dab2e21e91e0df5130  ./orbits/AMSAT-GP.kvn
 72a29ae6bc05bdc8b9b45ed76332f3a186b792d311e35f2a4112fad4e7c2792e  ./orbits/CP.orbit.tsv
 6b00630d8a1c45302d5fc5662507d2b2aeba9a171f219761d7d8792c82b03f11  ./orbits/FW.orbit.tsv
