@@ -1,0 +1,19 @@
+A 1 x 20.4800 s, tone_ms 32.0000, up_reserve 21.7372, FM_loss 7.2500, useful 31.5843..32.1651, floor 28.6525, margin 2.9317, opening_quote 2.3372, pass_deficit 8.5000
+A 5 x 5.1200 s, tone_ms 32.0000, up_reserve 21.7372, FM_loss 6.5000, useful 32.3343..33.0488, floor 28.7826, margin 3.5516, opening_quote 3.2071, pass_deficit 7.7500
+A 1 x 45.0560 s, tone_ms 64.0000, up_reserve 21.6986, FM_loss 7.2500, useful 31.5843..32.7595, floor 24.2554, margin 7.3289, opening_quote 6.7343, pass_deficit 4.5000
+A 1 x 61.4400 s, tone_ms 64.0000, up_reserve 21.5365, FM_loss 7.2500, useful 31.5843..33.0838, floor 22.4480, margin 9.1363, opening_quote 8.5417, pass_deficit 2.7500
+A 1 x 92.1600 s, tone_ms 160.0000, up_reserve 21.0297, FM_loss 7.2500, useful 31.5843..33.5157, floor 23.4448, margin 8.1394, opening_quote 7.5449, pass_deficit 4.0000
+A 1 x 120.8320 s, tone_ms 64.0000, up_reserve 20.3399, FM_loss 7.2500, useful 31.5843..33.6941, floor 19.8869, margin 11.6974, opening_quote 11.1028, pass_deficit 0.2500
+Week reference 0 fill 1 accepted 0/29
+32 dB-Hz fill 0 launch_check 1 at A+24.5760 s, duration 145.4080 s, worst_margin 13.2799, useful 32.2724, quoted_margin 13.0075, tone_ms 64.0000, copies 71, depth 1
+Week reference 32 fill 0 accepted 19/29
+32 dB-Hz fill 1 launch_check 1 at A+19.9680 s, duration 189.4400 s, worst_margin 13.2403, useful 32.1421, quoted_margin 13.0889, tone_ms 160.0000, copies 37, depth 5
+Week reference 32 fill 1 accepted 19/29
+Attitude 0 loss 13.0000 dB match 1 wrong_address 0 quiet 5 complete 1 premature 0
+Attitude 0 loss 0.0000 dB match 1 wrong_address 0 quiet 5 complete 1 premature 0
+Attitude 27607 loss 13.0000 dB match 1 wrong_address 0 quiet 5 complete 1 premature 0
+Attitude 27607 loss 0.0000 dB match 1 wrong_address 0 quiet 5 complete 1 premature 0
+Attitude 27608 loss 13.0000 dB match 1 wrong_address 0 quiet 5 complete 1 premature 0
+Attitude 27608 loss 0.0000 dB match 1 wrong_address 0 quiet 5 complete 1 premature 0
+Attitude 27609 loss 13.0000 dB match 1 wrong_address 0 quiet 5 complete 1 premature 0
+Attitude 27609 loss 0.0000 dB match 1 wrong_address 0 quiet 5 complete 1 premature 0

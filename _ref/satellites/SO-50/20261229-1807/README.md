@@ -10,7 +10,8 @@ reception on a continuous pass.
 [Radio trace](radio.txt) · [Receiver decisions](receipts.txt) ·
 [Waterfall](so50-return.png) · [Measured and scheduled tones](so50-tones.png) ·
 [Peak measurements](spectral-check.txt) · [Downlink carrier checks](access.txt) ·
-[Local hashes](local-sha256.txt)
+[Local hashes](local-sha256.txt) ·
+[Follow-up sensitivity and airtime study](sensitivity/README.md)
 
 ## Station, orbit and signal
 
