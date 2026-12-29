@@ -76,6 +76,12 @@ Transceiver::Transceiver(fast_ui::Controller& f,legacy_ui::Controller& l,matrix_
 bool Transceiver::legacy_satellite() const {
     return modem!="tunnel"&&(force=="legacy"||(force=="auto"&&modem=="legacy"&&page==P::legacy_satellite));
 }
+bool Transceiver::legacy_if_consumer() const {
+    // Matrix accepts tracked IF regardless of its fixed-dial preference.
+    // Fast normally follows the demodulated satellite dial and opts into IF.
+    return modem=="matrix"||(modem=="fast"&&legacy_satellite()&&
+                             receive_path_==satellite::ReceivePath::wide_if);
+}
 void Transceiver::tunnel_profile(std::string mode,std::string dial,std::string device,bool locked,bool live) {
     if(tunnel_mode!=mode||tunnel_dial!=dial||tunnel_device!=device||tunnel_locked!=locked||tunnel_live!=live) {
         tunnel_mode=std::move(mode);
@@ -128,7 +134,7 @@ void Transceiver::reconcile() {
     // Idempotent selected/page calls are essential to preserve the armed pass.
     if(!matrix_satellite())matrix.satellite_page(false);
     if(modem!="matrix"&&!observing())matrix.selected(false);
-    legacy.receive_path(receive_path_,external&&(modem=="matrix"||(modem=="fast"&&legacy_satellite())));
+    legacy.receive_path(receive_path_,external&&legacy_if_consumer());
     legacy.station_role(observing(),external&&!legacy_satellite()&&direct(),external&&legacy_satellite());
     if(modem=="legacy") {
         legacy.selected(true);
@@ -164,7 +170,7 @@ void Transceiver::route_audio() {
         // A brief disconnect between the pairing and dial queries must
         // not expose raw satellite IF to a receiver expecting ordinary AF.
         const auto mode=legacy.radio_mode();
-        if(mode.empty()||(mode=="USB-D"&&!dial))paired->clear();
+        if(mode.empty()||(mode=="USB-D"&&legacy_if_consumer()!=bool(dial)))paired->clear();
         else if(modem=="fast"&&dial) {
             fast_if=legacy.console_if_tuning();
             radius=std::min(6000.,legacy.console_if_radius());
@@ -440,10 +446,9 @@ void Transceiver::select(F id,const std::string& value) {
     case F::transceiver_receive_path:
         if(value==current.selected)return;
         receive_path_=value=="wide"?satellite::ReceivePath::wide_if:satellite::ReceivePath::automatic;
-        // This preference belongs to the fixed dial. In satellite mode even
-        // a borrowed Matrix Console follows the tracking owner's IF. Apply
-        // the remembered selection on return without disturbing reception.
-        if(!satellite())reconcile();
+        // Switch the radio output and the Fast listener together. Legacy
+        // and Matrix satellite sessions keep their mandatory tracked IF.
+        if(!satellite()||modem=="fast")reconcile();
         return;
     case F::transceiver_gain:
         if(value==current.selected)return;
@@ -501,7 +506,7 @@ Transceiver::ScaleFrame Transceiver::scale() const {
             // The axis includes every tunable shoulder. Shade only a live,
             // searching Fast receiver, in the nominal satellite frame.
             const auto radius=fast.satellite_search_radius();
-            if(window&&radius>0.) {
+            if(legacy_if_consumer()&&window&&radius>0.) {
                 const double center=(window->first+window->second)*.5;
                 frame.windows.ft_search_hz=std::pair{center-radius,center+radius};
                 frame.windows.fast_search=true;

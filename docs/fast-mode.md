@@ -572,23 +572,25 @@ delay. A blocked transmission can be retried when the device is idle.
 ### Fast satellite reception
 
 Select the satellite and a digital operation in Legacy Satellite. Choose
-**Fast Modem**, **Satellite Tuning → FORCE: Legacy Modem**, **IC-7100 USB**
-and the **IC-7100 SSB · 2.4 kHz** Fast profile. Use live audio and leave
-**Mark tape** off. The two Fixed RX preferences both allow satellite
-WideIF. Fast's fixed-frequency input and explicit Legacy voice operation
-continue to use ordinary audio. WideIF does not add a Fast pass scheduler,
-automatic keying or satellite loopback. Use a matching Fast waveform at
-both ends.
+**Fast Modem**, **Satellite Tuning → FORCE: Legacy Modem**, **IC-7100 USB**,
+and the **IC-7100 SSB · 2.4 kHz** Fast profile. In the transceiver row,
+**Satellite RX** follows the shared **Fixed RX** preference. **Auto** uses
+ordinary SSB-demodulated audio and **Force WideIF** uses the 12 kHz IF.
+Use live audio and leave **Mark tape** off for WideIF. Fixed-frequency Fast input and
+explicit Legacy voice operation continue to use ordinary audio in either
+setting. WideIF does not add a Fast pass scheduler, automatic keying or
+satellite loopback. Use a matching Fast waveform at both ends.
 
 The tuner retains the [full satellite scale](legacy-frequencies.md).
 Click or type a downlink offset, or use the wheel for 100 Hz steps.
 **RX only** extends listening beyond the paired band without assigning an
-uplink. During live acquisition, the outlined upper strip shows the range
-of carrier centers Fast is actually checking. Hover for **Fast IF search**
-and the downlink limits. The strip clears when Fast locks or loses input.
+uplink. In ordinary SSB audio, Fast searches around the selected dial using its normal
+acquisition. With WideIF active, the outlined upper strip shows the wider
+range of carrier centers Fast is checking. Hover for **Fast IF search** and
+the downlink limits. The strip appears only during active WideIF acquisition.
 The FT highlight without an active FT receiver is a preset preview.
 
-The paired input must supply 48 ksample/s with response through 19.5 kHz.
+WideIF requires a paired input providing 48 ksample/s with response through 19.5 kHz.
 The receiver uses the acknowledged physical dial and the predicted
 Doppler trajectory at capture time. It removes the movement once, retaining
 the [satellite-specific uncertainty](../include/datapump/satellite/if_acquisition.hpp)

@@ -108,7 +108,8 @@ for **Satellite**. Open that tab to use radio
 tracking. Check the station coordinates and pass display. These are the
 catalog references before automatic search placement, calibration and Doppler.
 
-Legacy, Matrix and Fast following Legacy satellite tracking share one
+Legacy and Matrix, plus Fast when **Force WideIF** is selected while following
+Legacy satellite tracking, share one
 [IC-7100 acquisition table](../include/datapump/satellite/if_acquisition.hpp).
 It defines the initial center displacement, search radius and allowance for
 the occupied signal. The [measured IF response and per-relay ranges](matrix-satellite.md#automatic-matrix-reception)
@@ -126,10 +127,13 @@ The displayed USB dial is the virtual lower edge of the selected audio
 channel. The physical VFO appears separately in the satellite status.
 The radio's **transmit** DATA sideband, audio cursor, channel pairing and
 power rules are independent of this receive adjustment. Legacy voice uses
-ordinary audio. Matrix Console and [Fast SSB](fast-mode.md#fast-satellite-reception)
-use WideIF under either Fixed RX setting when they follow Legacy satellite
-digital tracking. The operator still keys the borrowed split. The blue
-receive-only regions outside the paired interval have no uplink.
+ordinary audio. Matrix Console uses WideIF when it follows Legacy satellite
+digital tracking under either Fixed RX setting. In [Fast satellite reception](fast-mode.md#fast-satellite-reception),
+**Auto** selects ordinary SSB audio and **Force WideIF** selects the 12 kHz
+input. The full tuner remains available in both modes and shades Fast's
+wide search range only during active IF acquisition.
+The operator still keys the borrowed split. The blue receive-only regions
+outside the paired interval have no uplink.
 
 Each FT browser searches audio up to 3900 Hz. The wide receiver overlaps
 adjacent channels so their 400–3400 Hz interiors cover the search interval.

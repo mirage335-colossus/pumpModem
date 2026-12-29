@@ -708,8 +708,10 @@ void test_tuning_scale() {
           !panel.tune_scale({145854763.,435120237.,ScaleMark::tuning})&&
           panel.scale_hz()==145854763.,"Legacy accepted an unbounded shoulder or fabricated an uplink");
     panel.external_operator(true);
-    check(offset.empty()&&panel.scale_hz()==jo_ft.downlink_hz&&!panel.tune_scale(*jo_edge),
-          "An AF-only external owner inherited or accepted an IF shoulder");
+    check(panel.scale_hz()==145854763.&&panel.tune_scale(*jo_edge)&&
+          !panel.can_send()&&!panel.operator_audio_tx()&&!panel.external_if_tuning()&&
+          !panel.tune_scale({145800000.,0,ScaleMark::receive}),
+          "Borrowed AF lost a receive-only frequency, enabled TX or escaped the tuner limits");
     panel.external_operator(false);
     check(panel.tune_scale(*jo_edge),"Legacy did not regain the IF shoulder after external AF");
     panel.external_operator(true,true);

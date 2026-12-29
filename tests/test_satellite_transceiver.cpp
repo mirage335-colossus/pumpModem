@@ -430,7 +430,7 @@ void oscillator_limits(matrix_ui::SatelliteHardware hardware) {
     check(app.field(prior.field).selected=="ic-7100","Valid prior expired early");
     app.toggle(F::developer_mode,false);
     app.select(F::fast_mode,"fast");
-    check(!app.control(path).visible,"Fast borrowed a WideIF selector");
+    check(!app.control(path).visible,"Fixed-frequency Fast exposed the satellite receive selector");
     now+=1s;
     app.tick();
     check(app.field(base).selected=="crystal"&&app.field(rf).selected=="cb-ssb"&&
@@ -629,6 +629,10 @@ void fast_satellite_tuner(Application& app) {
     app.preset(row(F::transceiver_tuning),"legacy");
     check(app.control(scale()).visible&&app.field(F::transceiver_tuning).selected=="legacy",
           "Fast could not borrow the Legacy satellite tuning bar");
+    const auto& path=row(F::transceiver_receive_path);
+    check(app.control(path).visible&&app.control(path).enabled&&app.control(path).label=="Satellite RX"&&
+          app.field(path.field).selected=="auto"&&app.field(path.field).options.size()==2,
+          "Fast satellite tracking did not expose the Auto/Force WideIF selector");
     const auto& bar=scale();
     const auto view=[&]{return app.bitmap(bar,width,height);};
     const auto shoulder_x=marker(ScaleMark::receive,0);
@@ -646,6 +650,16 @@ void fast_satellite_tuner(Application& app) {
           std::abs(std::stod(first))>satellite::catalog()[0].bandwidth_hz/2&&
           !app.enabled(C::legacy_transmit),
           "Fast could not tune the outer receive-only satellite shoulder safely");
+    for(const auto choice:{"wide","auto"}) {
+        app.select(path,choice);
+        check(app.field(path.field).selected==choice&&app.field(F::transceiver_tuning).text==first&&
+              app.field(F::legacy_sat_operation).selected=="ft4"&&!app.enabled(C::legacy_transmit),
+              "Changing the Fast satellite input changed the selected receive-only channel");
+        app.bitmap_pointer(bar,shoulder_x,10,width,height,false,view().revision);
+        check(view().caption.find("RX only")!=std::string::npos&&
+              view().caption.find("IF search")==std::string::npos,
+              "Changing the Fast input displayed a search without a live receiver");
+    }
     const auto before=std::stod(first);
     app.bitmap_wheel(bar,1,view().revision,width);
     const auto after=std::stod(app.field(F::transceiver_tuning).text);

@@ -279,9 +279,6 @@ private:
     double target_since_=0;
     std::uint64_t radio_epoch_=0;
     satellite::RigPlan plan_;
-    // Satellite borrowers explicitly acknowledge the tracked IF format.
-    // An AF-only consumer cannot inherit or tune an acquisition shoulder.
-    bool wide_if_enabled() const {return !external_operator_||external_if_consumer_;}
     std::vector<int> if_offsets_;
     std::optional<double> offset_;
     legacy::Config scale_config_;

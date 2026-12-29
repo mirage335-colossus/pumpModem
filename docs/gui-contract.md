@@ -219,24 +219,26 @@ Manual control leaves the model choices unrestricted. A Matrix satellite
 plan supplies its own models. An active tracker supplies its own dial and
 mode. Check the radio's readback before using PTT.
 
-**Fixed RX** is a session preference for IC-7100 USB in Legacy and Matrix.
-It follows you between these modems. **Auto** is the default and uses
-ordinary demodulated audio on fixed-frequency Console. **Force WideIF**
-uses the 12 kHz IF over USB there. With either choice, eligible satellite
-digital reception uses WideIF, including passive Matrix Listen, Search,
-Beacon and prediction maintenance. Both Matrix Console and
-[Fast SSB](fast-mode.md#fast-satellite-reception) use the tracked IF when
-they follow a Legacy satellite DATA route. WideIF runs the receiver in
-FM FIL1, so the speaker also sounds like FM.
+The IC-7100 USB receive preference follows you between modems for the
+session. It appears as **Fixed RX** in Legacy and Matrix, and as
+**Satellite RX** when [Fast follows Legacy satellite tuning](fast-mode.md#fast-satellite-reception).
+On fixed Legacy and Matrix Console dials and on Fast satellite DATA channels,
+**Auto** (the default) uses ordinary demodulated audio. **Force WideIF**
+selects the 12 kHz IF over USB. This puts the receiver and speaker in FM FIL1.
+
+Legacy and Matrix satellite data reception uses WideIF with either selection.
+This includes Matrix Console following Legacy satellite tracking, passive
+Matrix Listen, Search, Beacon and prediction maintenance.
 
 Legacy voice, FM and AM reception, time-station measurements and fixed
 Fast operation keep their normal audio paths. PEP calibration and transmit preparation use the
 radio modes required by those operations. Tunnel retains its own scan selection.
 WideIF needs a paired 48 kHz input usable through 19.5 kHz. The row shows
 the requested mode and logical dial. Check the radio status for the actual
-receive path. On a satellite receive path, changing the saved preference
-does not change the wide capture. On fixed-frequency Console, changing
-Fixed RX discards incompatible receiver history and IF-only tuner offsets.
+receive path. Switching Fast between SSB audio and WideIF resets incompatible
+receiver history and preserves the selected satellite frequency. On
+fixed-frequency Console, changing Fixed RX discards incompatible receiver
+history and IF-only tuner offsets.
 The control is locked during a scan, a transmission or an armed Matrix pass.
 It never changes the agreed waveform, power
 declaration or the operator's oscillator settings.

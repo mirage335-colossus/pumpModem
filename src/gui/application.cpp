@@ -1592,6 +1592,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         return {empty,{},false,false};
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
+    if(declaration.field==ui::Field::transceiver_receive_path&&impl_->fast_selected())
+        view.label="Satellite RX";
     if(declaration.page==ui::Page::predictions_matrix&&declaration.field==ui::Field::satellite_feedback)
         view.label=impl_->matrix_controller.field(ui::Field::matrix_source).selected=="simulation"?
             "Matrix learning · reset applies to simulation only":"Matrix learning · reset applies to live observations";

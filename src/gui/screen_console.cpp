@@ -172,7 +172,7 @@ const std::vector<Control>& console_screen() {
             transceiver(Kind::choice,Field::transceiver_mode,Slot::transceiver_mode,"Radio mode",
                 "Choose the radio mode for manual tuning. Satellite tracking can supply its own mode."),
             transceiver(Kind::choice,Field::transceiver_receive_path,Slot::transceiver_receive_path,"Fixed RX",
-                "IC-7100 fixed dial. Auto uses ordinary receiver audio. Force WideIF adds digital IF reception. Satellite data reception uses WideIF with every selection, including when following Legacy tracking. WideIF puts the speaker in FM. Legacy voice uses ordinary audio."),
+                "IC-7100 USB. For Fast following a Legacy satellite and for fixed Legacy or Matrix dials, Auto uses ordinary receiver audio. Force WideIF selects the 12 kHz IF and puts the speaker in FM. Legacy and Matrix satellite data always use WideIF. Legacy voice uses ordinary audio."),
             transceiver(Kind::choice,Field::transceiver_device,Slot::transceiver_device,"Audio device",
                 "Select the audio device for modem input, output and monitoring."),
             transceiver(Kind::choice,Field::transceiver_channels,Slot::transceiver_channels,"Channels",

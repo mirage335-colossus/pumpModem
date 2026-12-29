@@ -686,7 +686,6 @@ void SatellitePanel::external_operator(bool external,bool if_consumer) {
     if(external_operator_==external&&external_if_consumer_==if_consumer)return;
     external_operator_=external;
     external_if_consumer_=if_consumer;
-    if(!wide_if_enabled()&&receive_shoulder())clear_scale_offset();
     // Never expose a previous external IF route while ownership or the
     // consumer type is changing; the next poll must confirm the new plan.
     invalidate();
@@ -972,7 +971,6 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
     auto config=scale_config_;
     std::optional<double> offset;
     if(point.mark==ScaleMark::receive) {
-        if(!wide_if_enabled())return false;
         if(!on_receive_shoulder(m,hz))return false;
         if(m.beacon_only) {
             op="beacon";config={Profile::morse,700.};
@@ -1773,7 +1771,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         const double q=p?1-p->range_rate_km_s/299792.458:1.;
         const auto channel=offset_source_!=OffsetSource::field&&id!=wanted?std::nullopt:offset_;
         auto candidate=p&&!geo_idle?radio_plan(m,*p,op,config,channel,power,station_gain,
-            calibration(i,utc,q),utc,geo,external_operator_,wide_if_enabled()&&id==wanted&&receive_shoulder()):std::nullopt;
+            calibration(i,utc,q),utc,geo,external_operator_,id==wanted&&receive_shoulder()):std::nullopt;
         const bool below_horizon=p&&!transmit_elevation_allowed(p->elevation_deg);
         if(candidate&&below_horizon) {
             // The Legacy receive window can extend below the geometric
@@ -1898,7 +1896,11 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
     // A borrowed linear split is DATA even when the retained Legacy
     // preset says voice. Actual microphone and FM profiles stay on AF.
     const bool external_if=plan.operator_ptt&&external_if_consumer_&&!scan_&&!dirty_;
-    if(wide_if_enabled()&&best&&tracking()&&usb_&&!hold_split&&
+    // A Fast AF listener tunes the selected frequency directly. Keep the
+    // ordinary SSB filter even if Legacy left an FT survey preset selected.
+    if(external_operator_&&!external_if_consumer_&&plan.profile==RigProfile::data)
+        plan.wide_rx=false;
+    if(best&&tracking()&&usb_&&!hold_split&&
        (!external_operator_||external_if)&&plan.profile==RigProfile::data) {
         const auto& mode=catalog()[*best];
         auto orbit=tracking_orbits().at(mode.norad);

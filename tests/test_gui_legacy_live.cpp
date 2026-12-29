@@ -2112,7 +2112,9 @@ void satellite_modem_handoff() {
     const auto outputs=fixture::playback_starts.load();
     const auto defaults=fixture::default_captures.load();
     fixture::overlap=false;fixture::suite_capture=true;replace_input({});
-    Application app({.simulation=true},std::move(station));
+    // Use the live listener with the injected radio and audio fixtures.
+    // Launch::simulation suppresses Fast audio when switching modems.
+    Application app({},std::move(station));
     app.start();
     const auto wait=[&](auto done,const char* why) {
         const auto deadline=std::chrono::steady_clock::now()+8s;
@@ -2122,7 +2124,7 @@ void satellite_modem_handoff() {
             if(std::chrono::steady_clock::now()>=deadline)
                 throw std::runtime_error(std::string(why)+" · "+app.field(F::legacy_status).text+
                     " / "+app.field(F::legacy_sat_status).text+" / "+app.field(F::matrix_status).text+
-                    " / "+app.field(F::satellite_status).text+" / history "+
+                    " / "+app.field(F::satellite_status).text+" / "+app.field(F::fast_status).text+" / history "+
                     std::to_string(app.field(F::legacy_history_scroll).scroll.maximum));
             std::this_thread::sleep_for(5ms);
         } while(true);
@@ -2229,6 +2231,51 @@ void satellite_modem_handoff() {
     const auto last=app.field(F::legacy_history_scroll).scroll.maximum;
     wait([&]{return paired()&&app.field(F::legacy_history_scroll).scroll.maximum>last;},
          "Reconnecting the paired radio did not restore the Legacy waterfall");
+    // Fast borrowing the Legacy satellite route follows the Satellite RX
+    // selection. Auto must feed the ordinary USB-D audio path, while Force
+    // WideIF selects the same satellite-specific tracked IF used by Matrix.
+    fixture::suite_loopback=2;replace_input({});
+    const auto starts_before_fast=fixture::capture_starts.load();
+    app.select(F::transceiver_tuning,"legacy");
+    app.select(F::fast_mode,"fast");
+    wait([&] {
+        if(app.field(F::fast_profile).selected!="ssb")app.select(F::fast_profile,"ssb");
+        return app.field(F::fast_profile).selected=="ssb";
+    },"Fast SSB profile unavailable after Legacy release");
+    const auto& fast_screen=ui::console_screen();
+    const auto fast_receive_path=std::ranges::find(fast_screen,F::transceiver_receive_path,&ui::Control::field);
+    check(fast_receive_path!=fast_screen.end()&&app.control(*fast_receive_path).visible&&
+          app.control(*fast_receive_path).enabled&&
+          app.field(F::transceiver_receive_path).selected=="auto",
+          "Fast could not select Auto for Legacy satellite reception");
+    const auto radio_route=[&] {
+        std::lock_guard lock(radio->mutex);
+        return std::tuple{radio->if_output,radio->mode[0],radio->filter_width};
+    };
+    wait([&] {
+        const auto [wide_if,mode,width]=radio_route();
+        return paired()&&fixture::capture_starts>starts_before_fast&&wide_if==0&&
+            mode==satellite::fixture::FakeRadio::Bytes{1,1,1}&&width==0x34;
+    },"Fast Auto did not restore ordinary USB-D satellite audio");
+    const auto starts_before_if=fixture::capture_starts.load();
+    app.select(F::transceiver_receive_path,"wide");
+    wait([&] {
+        const auto [wide_if,mode,width]=radio_route();
+        return paired()&&fixture::capture_starts>starts_before_if&&wide_if==1&&
+            mode==satellite::fixture::FakeRadio::Bytes{5,0,1}&&
+            app.field(F::fast_status).text.find("Satellite WideIF ±")!=std::string::npos;
+    },"Fast Force WideIF did not activate tracked satellite acquisition");
+    const auto starts_before_restore=fixture::capture_starts.load();
+    app.select(F::transceiver_receive_path,"auto");
+    wait([&] {
+        const auto [wide_if,mode,width]=radio_route();
+        return paired()&&fixture::capture_starts>starts_before_restore&&wide_if==0&&
+            mode==satellite::fixture::FakeRadio::Bytes{1,1,1}&&width==0x34&&
+            app.field(F::fast_status).text.find("Satellite WideIF")==std::string::npos;
+    },"Fast Auto did not return from WideIF to ordinary satellite audio");
+    check(!fixture::overlap&&!radio->key_entered,
+          "Fast receive-mode switching overlapped capture or keyed the radio");
+    fixture::suite_loopback=0;replace_input({});
     app.select(F::fast_mode,"legacy-monitor");
     app.select(F::fast_mode,"screensaver");
     wait([&]{return app.idle_view()&&!fixture::inputs&&!fixture::outputs;},

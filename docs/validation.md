@@ -1997,6 +1997,16 @@ do not establish on-air sensitivity or the response of an individual
 radio. The Fast and Matrix GUI fixtures also check same-device reconnects
 and uninterrupted tracking across routine Doppler updates.
 
+The [satellite handoff test](../tests/test_gui_legacy_live.cpp) follows a
+Legacy RS-44 selection in Fast and switches **Satellite RX** from Auto
+to Force WideIF and back. The simulated IC-7100 reports USB-D with AF,
+FM FIL1 with IF, then USB-D with AF. Each change reopens the same paired
+input without overlapping captures or keying. The first test run suppressed
+Fast listening with the simulation launch flag. The passing run uses the
+normal listener with injected radio and audio fixtures. The
+[tuner test](../tests/test_satellite_transceiver.cpp) also checks that
+switching preserves a receive-only offset outside the paired band.
+
 The first broader run stalled in the Legacy observer handoff. Its fixture
 placed Legacy under RS-44 while Matrix reported no eligible pass. Even
 continuous input produced no projected audio without an acknowledged dial.

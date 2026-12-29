@@ -55,6 +55,7 @@ private:
     P page=P::console;
     bool running=false,lab=false,simple_mode=false;
     bool legacy_satellite() const;
+    bool legacy_if_consumer() const;
     bool locked() const;
     bool direct() const;
     bool ats() const;
@@ -76,7 +77,8 @@ public:
     bool matrix_satellite() const {return force=="matrix";}
     bool observing() const {return modem=="legacy"&&matrix_satellite();}
     bool receive_path_visible() const {
-        return (modem=="matrix"||modem=="legacy")&&(direct()||legacy_satellite());
+        return (modem=="fast"&&legacy_satellite())||
+               ((modem=="matrix"||modem=="legacy")&&(direct()||legacy_satellite()));
     }
     bool observing_tx() const;
     bool satellite() const {return modem=="tunnel"||matrix_satellite()||legacy_satellite();}
