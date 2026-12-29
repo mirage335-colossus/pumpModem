@@ -1,0 +1,130 @@
+FW rate=48000 first_utc=1798565249.4666 last_utc=1798565762.6520 p50_minus_p01_s=0.0535 p99_minus_p01_s=0.1055 max_gap_ms=551.0000 packets=8196 input_frames=24632900
+relative_time_s=0.0000 synthetic=0 marker_fit_Hz=4 window_s=.25 step_s=.125
+-1 0 1 delta_Hz=6568 stat=27.4123 mean1=-0.1160 mean2=6.0364 n=75
+-1 0 2 delta_Hz=6040 stat=26.4379 mean1=6.1509 mean2=0.3419 n=75
+-1 0 3 delta_Hz=6488 stat=12.5226 mean1=0.1884 mean2=2.5464 n=75
+-1 0 4 delta_Hz=11936 stat=11.2602 mean1=2.1010 mean2=0.5995 n=75
+-1 0 5 delta_Hz=12436 stat=8.7875 mean1=0.3623 mean2=1.5856 n=75
+-1 0 6 delta_Hz=21284 stat=8.2459 mean1=0.7284 mean2=1.1479 n=75
+-1 0 7 delta_Hz=20772 stat=7.0965 mean1=1.6323 mean2=0.1081 n=75
+-1 0 8 delta_Hz=9048 stat=7.0621 mean1=0.6168 mean2=0.9893 n=75
+paired -1 0 1 delta_Hz=21288 stat=7.1012 mean1=0.8200 mean2=0.9431 n=75
+paired -1 0 2 delta_Hz=11924 stat=6.3566 mean1=1.6575 mean2=0.7340 n=75
+paired -1 0 3 delta_Hz=6476 stat=6.3456 mean1=0.7327 mean2=0.8836 n=75
+paired -1 0 4 delta_Hz=9052 stat=5.8001 mean1=0.6697 mean2=0.8789 n=75
+paired -1 0 5 delta_Hz=17664 stat=5.6482 mean1=0.8053 mean2=0.6522 n=75
+paired -1 0 6 delta_Hz=12428 stat=5.1337 mean1=0.5928 mean2=1.1928 n=75
+paired -1 0 7 delta_Hz=18888 stat=4.9600 mean1=0.8473 mean2=0.5727 n=75
+paired -1 0 8 delta_Hz=5516 stat=4.6875 mean1=0.5413 mean2=0.5612 n=75
+-1 1 1 delta_Hz=16032 stat=25.9190 mean1=0.1125 mean2=5.5132 n=75
+-1 1 2 delta_Hz=15488 stat=22.7274 mean1=5.7298 mean2=-0.0929 n=75
+-1 1 3 delta_Hz=15952 stat=16.9899 mean1=-0.6059 mean2=4.2086 n=75
+-1 1 4 delta_Hz=21836 stat=10.0956 mean1=-0.2409 mean2=2.3965 n=75
+-1 1 5 delta_Hz=21352 stat=8.1957 mean1=1.6997 mean2=0.2872 n=75
+-1 1 6 delta_Hz=30704 stat=7.3383 mean1=0.2905 mean2=1.3346 n=75
+-1 1 7 delta_Hz=29188 stat=6.9509 mean1=0.8611 mean2=0.7515 n=75
+-1 1 8 delta_Hz=24872 stat=5.8393 mean1=0.8384 mean2=0.5307 n=75
+paired -1 1 1 delta_Hz=29188 stat=6.5080 mean1=0.8611 mean2=0.7515 n=75
+paired -1 1 2 delta_Hz=16088 stat=5.8706 mean1=0.6779 mean2=0.8472 n=75
+paired -1 1 3 delta_Hz=24868 stat=5.1740 mean1=0.6810 mean2=0.5974 n=75
+paired -1 1 4 delta_Hz=14728 stat=4.7965 mean1=0.5539 mean2=0.5851 n=75
+paired -1 1 5 delta_Hz=19396 stat=4.6025 mean1=0.5391 mean2=0.5314 n=75
+paired -1 1 6 delta_Hz=33344 stat=4.5359 mean1=0.5560 mean2=0.5238 n=75
+paired -1 1 7 delta_Hz=35268 stat=3.9392 mean1=0.4549 mean2=0.6257 n=75
+paired -1 1 8 delta_Hz=28280 stat=3.9180 mean1=0.4524 mean2=0.5595 n=75
+-1 2 1 delta_Hz=12496 stat=26.1790 mean1=0.7042 mean2=5.0517 n=75
+-1 2 2 delta_Hz=11992 stat=22.9834 mean1=5.4497 mean2=0.2076 n=75
+-1 2 3 delta_Hz=12576 stat=10.8224 mean1=-0.3984 mean2=2.6917 n=75
+-1 2 4 delta_Hz=9704 stat=8.3833 mean1=0.2650 mean2=1.5832 n=75
+-1 2 5 delta_Hz=13120 stat=7.4077 mean1=0.4213 mean2=1.2352 n=75
+-1 2 6 delta_Hz=18348 stat=6.6978 mean1=-0.3811 mean2=1.7836 n=75
+-1 2 7 delta_Hz=17912 stat=6.5843 mean1=1.6350 mean2=-0.0051 n=75
+-1 2 8 delta_Hz=17512 stat=6.5660 mean1=0.3669 mean2=1.1006 n=75
+paired -1 2 1 delta_Hz=12488 stat=6.5118 mean1=0.7519 mean2=4.8716 n=75
+paired -1 2 2 delta_Hz=25748 stat=5.1048 mean1=0.5895 mean2=0.6188 n=75
+paired -1 2 3 delta_Hz=25508 stat=4.6147 mean1=0.5329 mean2=0.5866 n=75
+paired -1 2 4 delta_Hz=29344 stat=4.6128 mean1=0.5326 mean2=0.6867 n=75
+paired -1 2 5 delta_Hz=14804 stat=4.4057 mean1=0.8890 mean2=0.5087 n=75
+paired -1 2 6 delta_Hz=22308 stat=4.3867 mean1=0.5065 mean2=0.5216 n=75
+paired -1 2 7 delta_Hz=17240 stat=4.3262 mean1=0.5182 mean2=0.4995 n=75
+paired -1 2 8 delta_Hz=28180 stat=4.3180 mean1=0.7934 mean2=0.4986 n=75
+-1 3 1 delta_Hz=11968 stat=18.9269 mean1=3.0274 mean2=0.2486 n=150
+-1 3 2 delta_Hz=12484 stat=15.8378 mean1=-0.0409 mean2=2.4605 n=150
+-1 3 3 delta_Hz=16032 stat=14.9933 mean1=0.0421 mean2=1.8373 n=225
+-1 3 4 delta_Hz=15532 stat=12.3861 mean1=2.0826 mean2=-0.2740 n=225
+-1 3 5 delta_Hz=12048 stat=11.2268 mean1=1.9749 mean2=-0.0093 n=150
+-1 3 6 delta_Hz=12564 stat=9.7752 mean1=-0.0507 mean2=1.5409 n=150
+-1 3 7 delta_Hz=15952 stat=9.0988 mean1=-0.2902 mean2=1.3913 n=225
+-1 3 8 delta_Hz=9704 stat=8.7189 mean1=0.0912 mean2=1.2550 n=150
+paired -1 3 1 delta_Hz=11928 stat=4.0364 mean1=1.3881 mean2=0.3296 n=150
+paired -1 3 2 delta_Hz=24220 stat=3.8236 mean1=0.4111 mean2=0.2549 n=225
+paired -1 3 3 delta_Hz=18028 stat=3.5917 mean1=0.2394 mean2=0.2577 n=225
+paired -1 3 4 delta_Hz=18768 stat=3.5617 mean1=0.2828 mean2=0.2374 n=225
+paired -1 3 5 delta_Hz=22320 stat=3.5048 mean1=0.2337 mean2=0.2651 n=225
+paired -1 3 6 delta_Hz=26976 stat=3.3495 mean1=0.2735 mean2=0.3104 n=150
+paired -1 3 7 delta_Hz=19180 stat=3.2554 mean1=0.2611 mean2=0.2170 n=225
+paired -1 3 8 delta_Hz=12432 stat=3.1856 mean1=0.2601 mean2=1.0338 n=150
+1 0 1 delta_Hz=15820 stat=25.2339 mean1=-0.4098 mean2=5.8219 n=75
+1 0 2 delta_Hz=16088 stat=21.4422 mean1=6.3829 mean2=-0.9427 n=75
+1 0 3 delta_Hz=15740 stat=12.6418 mean1=-0.0947 mean2=2.8199 n=75
+1 0 4 delta_Hz=21936 stat=9.1056 mean1=2.0121 mean2=0.2108 n=75
+1 0 5 delta_Hz=21652 stat=8.2649 mean1=-0.1748 mean2=1.9424 n=75
+1 0 6 delta_Hz=30768 stat=8.0282 mean1=1.6975 mean2=0.2529 n=75
+1 0 7 delta_Hz=30464 stat=7.5689 mean1=0.9350 mean2=0.8206 n=75
+1 0 8 delta_Hz=35868 stat=6.8802 mean1=0.9858 mean2=0.6271 n=75
+paired 1 0 1 delta_Hz=30464 stat=7.1065 mean1=0.9350 mean2=0.8206 n=75
+paired 1 0 2 delta_Hz=15728 stat=5.7195 mean1=0.6604 mean2=1.1128 n=75
+paired 1 0 3 delta_Hz=16692 stat=5.5722 mean1=0.7205 mean2=0.6434 n=75
+paired 1 0 4 delta_Hz=19464 stat=5.4992 mean1=0.6594 mean2=0.6350 n=75
+paired 1 0 5 delta_Hz=35868 stat=5.4305 mean1=0.9858 mean2=0.6271 n=75
+paired 1 0 6 delta_Hz=30792 stat=5.2513 mean1=0.6377 mean2=0.6064 n=75
+paired 1 0 7 delta_Hz=34224 stat=4.9151 mean1=0.8750 mean2=0.5675 n=75
+paired 1 0 8 delta_Hz=29300 stat=4.4515 mean1=0.6246 mean2=0.5140 n=75
+1 1 1 delta_Hz=7532 stat=22.9815 mean1=6.3853 mean2=-0.6115 n=75
+1 1 2 delta_Hz=7288 stat=21.0757 mean1=-0.5043 mean2=5.0043 n=75
+1 1 3 delta_Hz=7208 stat=17.7459 mean1=-0.7038 mean2=4.4579 n=75
+1 1 4 delta_Hz=5324 stat=12.2650 mean1=1.5667 mean2=1.2846 n=75
+1 1 5 delta_Hz=13388 stat=9.6868 mean1=2.1420 mean2=0.2230 n=75
+1 1 6 delta_Hz=13152 stat=9.2980 mean1=0.4744 mean2=1.5980 n=75
+1 1 7 delta_Hz=22232 stat=8.9479 mean1=1.7672 mean2=0.3910 n=75
+1 1 8 delta_Hz=22000 stat=7.7163 mean1=0.0555 mean2=1.6221 n=75
+paired 1 1 1 delta_Hz=5328 stat=11.2047 mean1=1.4674 mean2=1.2938 n=75
+paired 1 1 2 delta_Hz=13156 stat=5.9192 mean1=0.6835 mean2=1.2354 n=75
+paired 1 1 3 delta_Hz=22272 stat=5.3931 mean1=0.6350 mean2=0.6227 n=75
+paired 1 1 4 delta_Hz=12500 stat=4.8037 mean1=0.5547 mean2=0.5709 n=75
+paired 1 1 5 delta_Hz=8076 stat=4.6605 mean1=0.5381 mean2=0.5514 n=75
+paired 1 1 6 delta_Hz=5984 stat=4.6069 mean1=0.7885 mean2=0.5320 n=75
+paired 1 1 7 delta_Hz=24960 stat=4.0269 mean1=0.5008 mean2=0.4650 n=75
+paired 1 1 8 delta_Hz=14536 stat=4.0033 mean1=0.4623 mean2=0.5317 n=75
+1 2 1 delta_Hz=11996 stat=20.7901 mean1=5.3144 mean2=-0.1489 n=75
+1 2 2 delta_Hz=11744 stat=20.6845 mean1=-0.5159 mean2=4.9297 n=75
+1 2 3 delta_Hz=26768 stat=8.0417 mean1=1.4540 mean2=0.4688 n=75
+1 2 4 delta_Hz=17608 stat=7.1914 mean1=-0.0231 mean2=1.5772 n=75
+1 2 5 delta_Hz=14776 stat=6.7512 mean1=1.1367 mean2=0.4671 n=75
+1 2 6 delta_Hz=10100 stat=6.4430 mean1=1.5503 mean2=0.0385 n=75
+1 2 7 delta_Hz=16760 stat=6.4168 mean1=0.2924 mean2=1.1335 n=75
+1 2 8 delta_Hz=11824 stat=6.3945 mean1=-1.5867 mean2=2.7728 n=75
+paired 1 2 1 delta_Hz=15424 stat=4.9791 mean1=0.9051 mean2=0.5749 n=75
+paired 1 2 2 delta_Hz=14772 stat=4.8267 mean1=0.8291 mean2=0.5573 n=75
+paired 1 2 3 delta_Hz=16740 stat=4.8177 mean1=0.5563 mean2=0.5647 n=75
+paired 1 2 4 delta_Hz=10160 stat=4.6930 mean1=0.5419 mean2=0.5610 n=75
+paired 1 2 5 delta_Hz=30996 stat=4.6046 mean1=0.5317 mean2=0.6509 n=75
+paired 1 2 6 delta_Hz=23380 stat=4.5637 mean1=0.5270 mean2=0.5517 n=75
+paired 1 2 7 delta_Hz=10472 stat=4.3079 mean1=0.7651 mean2=0.4974 n=75
+paired 1 2 8 delta_Hz=18028 stat=4.2890 mean1=0.5474 mean2=0.4952 n=75
+1 3 1 delta_Hz=11756 stat=13.6091 mean1=-0.4384 mean2=2.4670 n=150
+1 3 2 delta_Hz=12004 stat=13.5611 mean1=2.5151 mean2=-0.1246 n=150
+1 3 3 delta_Hz=15812 stat=13.3144 mean1=-0.2744 mean2=1.9044 n=225
+1 3 4 delta_Hz=16040 stat=11.4462 mean1=2.1638 mean2=-0.4626 n=225
+1 3 5 delta_Hz=13152 stat=9.2831 mean1=0.4254 mean2=1.0489 n=150
+1 3 6 delta_Hz=21932 stat=8.9681 mean1=0.6852 mean2=0.5214 n=225
+1 3 7 delta_Hz=15732 stat=7.7967 mean1=0.2109 mean2=0.7901 n=225
+1 3 8 delta_Hz=14776 stat=6.6982 mean1=0.4188 mean2=0.4709 n=225
+paired 1 3 1 delta_Hz=21932 stat=7.8217 mean1=0.6852 mean2=0.5214 n=225
+paired 1 3 2 delta_Hz=13156 stat=6.6547 mean1=0.5434 mean2=0.8776 n=150
+paired 1 3 3 delta_Hz=14776 stat=6.2814 mean1=0.4188 mean2=0.4709 n=225
+paired 1 3 4 delta_Hz=15724 stat=4.9066 mean1=0.3271 mean2=0.4750 n=225
+paired 1 3 5 delta_Hz=13068 stat=3.8707 mean1=0.3160 mean2=0.5424 n=150
+paired 1 3 6 delta_Hz=27380 stat=3.4412 mean1=0.2890 mean2=0.2810 n=150
+paired 1 3 7 delta_Hz=22160 stat=3.4173 mean1=0.2677 mean2=0.2278 n=225
+paired 1 3 8 delta_Hz=23396 stat=3.3649 mean1=0.3080 mean2=0.2243 n=225

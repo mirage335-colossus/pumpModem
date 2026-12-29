@@ -1,0 +1,2 @@
+FW rate=48000 first_utc=1798565212.7311 last_utc=1798566369.7915 p50_minus_p01_s=0.0535 p99_minus_p01_s=0.1075 max_gap_ms=664.0000 packets=18442 input_frames=55538900
+offset=0 start=1798565749.4400 duration=400.0000 prefix=private/final-FW-0.cf32

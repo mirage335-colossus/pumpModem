@@ -1,0 +1,2 @@
+NM rate=48000 first_utc=1798565203.2266 last_utc=1798566155.2245 p50_minus_p01_s=0.3865 p99_minus_p01_s=1.7460 max_gap_ms=2299.0000 packets=19706 input_frames=45695900
+offset=-4594 start=1798565749.4400 duration=115.0000 prefix=private/NM.offset--4594.cf32

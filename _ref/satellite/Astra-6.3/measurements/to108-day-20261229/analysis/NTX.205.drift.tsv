@@ -1,0 +1,56 @@
+NTX rate=48000 first_utc=1798565201.5956 last_utc=1798566053.9060 p50_minus_p01_s=0.0415 p99_minus_p01_s=0.0905 max_gap_ms=522.0000 packets=20632 input_frames=40910900
+capture=NTX data_utc=1798565962.440 frames=14827 reference_tones=1760 shift_grid=250Hz slope_grid=200Hz/s lag_grid=16ms lengths=.512,1.024,2.048s
+inverting tones=16 duration_s=0.512
+1	mean_contrast_db=5.032	shift_at_fragment_hz=-6250	slope_hz_s=-2000	lag_s=0.208	sequence_start_s=18.688
+2	mean_contrast_db=4.913	shift_at_fragment_hz=-9250	slope_hz_s=1000	lag_s=0.112	sequence_start_s=7.424
+3	mean_contrast_db=4.840	shift_at_fragment_hz=-6750	slope_hz_s=1200	lag_s=0.224	sequence_start_s=28.928
+4	mean_contrast_db=4.819	shift_at_fragment_hz=-1250	slope_hz_s=1800	lag_s=-0.096	sequence_start_s=22.528
+5	mean_contrast_db=4.744	shift_at_fragment_hz=-750	slope_hz_s=1200	lag_s=-0.016	sequence_start_s=44.800
+6	mean_contrast_db=4.722	shift_at_fragment_hz=-8500	slope_hz_s=-1800	lag_s=-0.144	sequence_start_s=51.712
+7	mean_contrast_db=4.722	shift_at_fragment_hz=-9750	slope_hz_s=-400	lag_s=0.048	sequence_start_s=16.384
+8	mean_contrast_db=4.706	shift_at_fragment_hz=-9750	slope_hz_s=-1200	lag_s=0.240	sequence_start_s=23.808
+inverting tones=32 duration_s=1.024
+1	mean_contrast_db=4.253	shift_at_fragment_hz=-9750	slope_hz_s=1400	lag_s=0.112	sequence_start_s=7.168
+2	mean_contrast_db=4.076	shift_at_fragment_hz=4250	slope_hz_s=-1000	lag_s=-0.240	sequence_start_s=1.536
+3	mean_contrast_db=4.007	shift_at_fragment_hz=-8750	slope_hz_s=-1600	lag_s=-0.016	sequence_start_s=7.168
+4	mean_contrast_db=3.907	shift_at_fragment_hz=-4000	slope_hz_s=200	lag_s=0.016	sequence_start_s=23.040
+5	mean_contrast_db=3.876	shift_at_fragment_hz=-1250	slope_hz_s=400	lag_s=0.144	sequence_start_s=48.128
+6	mean_contrast_db=3.873	shift_at_fragment_hz=-5750	slope_hz_s=400	lag_s=0.032	sequence_start_s=1.024
+7	mean_contrast_db=3.863	shift_at_fragment_hz=-2000	slope_hz_s=-400	lag_s=0.224	sequence_start_s=3.072
+8	mean_contrast_db=3.844	shift_at_fragment_hz=-9750	slope_hz_s=1000	lag_s=-0.176	sequence_start_s=35.328
+inverting tones=64 duration_s=2.048
+1	mean_contrast_db=3.384	shift_at_fragment_hz=-7000	slope_hz_s=1000	lag_s=0.224	sequence_start_s=28.672
+2	mean_contrast_db=3.334	shift_at_fragment_hz=-3500	slope_hz_s=-800	lag_s=0.144	sequence_start_s=48.128
+3	mean_contrast_db=3.308	shift_at_fragment_hz=-1500	slope_hz_s=600	lag_s=0.144	sequence_start_s=48.128
+4	mean_contrast_db=3.279	shift_at_fragment_hz=-8000	slope_hz_s=-200	lag_s=-0.176	sequence_start_s=1.024
+5	mean_contrast_db=3.256	shift_at_fragment_hz=-9500	slope_hz_s=0	lag_s=-0.208	sequence_start_s=1.024
+6	mean_contrast_db=3.250	shift_at_fragment_hz=-8500	slope_hz_s=200	lag_s=-0.032	sequence_start_s=47.104
+7	mean_contrast_db=3.234	shift_at_fragment_hz=-7750	slope_hz_s=0	lag_s=0.016	sequence_start_s=47.104
+8	mean_contrast_db=3.231	shift_at_fragment_hz=-8500	slope_hz_s=1600	lag_s=0.128	sequence_start_s=27.648
+opposite tones=16 duration_s=0.512
+1	mean_contrast_db=5.344	shift_at_fragment_hz=-3250	slope_hz_s=-2000	lag_s=-0.112	sequence_start_s=8.192
+2	mean_contrast_db=4.918	shift_at_fragment_hz=5000	slope_hz_s=-600	lag_s=0.128	sequence_start_s=30.464
+3	mean_contrast_db=4.840	shift_at_fragment_hz=-6000	slope_hz_s=-1400	lag_s=-0.256	sequence_start_s=1.536
+4	mean_contrast_db=4.838	shift_at_fragment_hz=-8250	slope_hz_s=0	lag_s=-0.128	sequence_start_s=39.424
+5	mean_contrast_db=4.810	shift_at_fragment_hz=-5500	slope_hz_s=-1200	lag_s=-0.160	sequence_start_s=52.224
+6	mean_contrast_db=4.799	shift_at_fragment_hz=-9250	slope_hz_s=2000	lag_s=0.000	sequence_start_s=22.016
+7	mean_contrast_db=4.762	shift_at_fragment_hz=-10000	slope_hz_s=-1400	lag_s=-0.208	sequence_start_s=7.680
+8	mean_contrast_db=4.718	shift_at_fragment_hz=-2500	slope_hz_s=1400	lag_s=0.128	sequence_start_s=53.760
+opposite tones=32 duration_s=1.024
+1	mean_contrast_db=4.019	shift_at_fragment_hz=-3250	slope_hz_s=-200	lag_s=0.048	sequence_start_s=11.264
+2	mean_contrast_db=3.945	shift_at_fragment_hz=-9500	slope_hz_s=-1200	lag_s=-0.176	sequence_start_s=12.800
+3	mean_contrast_db=3.902	shift_at_fragment_hz=-4500	slope_hz_s=-1200	lag_s=0.224	sequence_start_s=21.504
+4	mean_contrast_db=3.900	shift_at_fragment_hz=-8250	slope_hz_s=-200	lag_s=-0.128	sequence_start_s=39.424
+5	mean_contrast_db=3.898	shift_at_fragment_hz=-2250	slope_hz_s=1600	lag_s=-0.176	sequence_start_s=15.872
+6	mean_contrast_db=3.880	shift_at_fragment_hz=-250	slope_hz_s=-400	lag_s=0.096	sequence_start_s=17.920
+7	mean_contrast_db=3.858	shift_at_fragment_hz=1750	slope_hz_s=0	lag_s=-0.144	sequence_start_s=1.536
+8	mean_contrast_db=3.834	shift_at_fragment_hz=-8250	slope_hz_s=1200	lag_s=0.160	sequence_start_s=14.848
+opposite tones=64 duration_s=2.048
+1	mean_contrast_db=3.487	shift_at_fragment_hz=-3250	slope_hz_s=-200	lag_s=0.048	sequence_start_s=11.264
+2	mean_contrast_db=3.259	shift_at_fragment_hz=-7000	slope_hz_s=1400	lag_s=0.256	sequence_start_s=1.024
+3	mean_contrast_db=3.225	shift_at_fragment_hz=2500	slope_hz_s=-1200	lag_s=0.160	sequence_start_s=8.192
+4	mean_contrast_db=3.223	shift_at_fragment_hz=-5500	slope_hz_s=1200	lag_s=-0.256	sequence_start_s=11.264
+5	mean_contrast_db=3.222	shift_at_fragment_hz=-4250	slope_hz_s=-1400	lag_s=-0.224	sequence_start_s=22.528
+6	mean_contrast_db=3.186	shift_at_fragment_hz=-7750	slope_hz_s=-1400	lag_s=0.000	sequence_start_s=15.360
+7	mean_contrast_db=3.176	shift_at_fragment_hz=-3250	slope_hz_s=1200	lag_s=-0.176	sequence_start_s=52.224
+8	mean_contrast_db=3.164	shift_at_fragment_hz=-7750	slope_hz_s=1800	lag_s=-0.256	sequence_start_s=14.336

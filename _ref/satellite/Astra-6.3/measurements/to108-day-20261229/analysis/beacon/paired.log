@@ -1,0 +1,3 @@
+FW rate=48000 first_utc=1798565344.7651 last_utc=1798566269.8880 p50_minus_p01_s=0.0540 p99_minus_p01_s=0.1060 max_gap_ms=502.0000 packets=14775 input_frames=44405900
+NM rate=48000 first_utc=1798565247.0164 last_utc=1798566269.0143 p50_minus_p01_s=0.3997 p99_minus_p01_s=2.0637 max_gap_ms=2159.0000 packets=21215 input_frames=49055900
+145.890 paired windows FW=3697 NM=4084 pairs=3694

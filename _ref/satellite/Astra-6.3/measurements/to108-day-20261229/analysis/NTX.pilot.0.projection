@@ -1,0 +1,2 @@
+NTX rate=48000 first_utc=1798565201.5951 last_utc=1798565875.8430 p50_minus_p01_s=0.0415 p99_minus_p01_s=0.0908 max_gap_ms=522.0000 packets=15943 input_frames=32363900
+offset=0 start=1798565749.4400 duration=115.0000 prefix=private/NTX.pilot-0.cf32

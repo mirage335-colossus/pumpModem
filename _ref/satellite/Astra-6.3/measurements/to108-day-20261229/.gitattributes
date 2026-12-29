@@ -1,0 +1,25 @@
+*.log text eol=lf
+*.png binary
+*.tsv text eol=lf
+*.kvn text eol=lf
+*.wav binary
+# Preserve recorded bytes and the field hashes on all platforms.
+*.s16 binary
+*.adpcm binary
+*.fft binary
+*.part?? binary
+*.monitor -text
+*.sha256 text eol=lf
+*.txt text eol=lf
+*.rank text eol=lf
+*.json text eol=lf
+SHA256SUMS text eol=lf
+AMSAT-GP.kvn -text whitespace=-blank-at-eol,-blank-at-eof
+
+*.gz binary
+*.md text eol=lf
+
+*.native text eol=lf
+*.model text eol=lf
+*.projection text eol=lf
+*.top text eol=lf

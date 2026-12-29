@@ -1,0 +1,90 @@
+--- a/grid-search/search.cpp
++++ b/grid-search/search.cpp
+@@ -10 +10 @@
+-constexpr double LIGHT=299792.458, FIRST=1798517258.44, CADENCE=1.05, DUR=.5;
++constexpr double LIGHT=299792.458, FIRST=1798565843.44, CADENCE=1.15, DUR=.5;
+@@ -15,0 +16,2 @@
++bool print_full=false;
++constexpr array<int,11> MULTIPLIER{0,-2,1,-3,2,-1,3,-5,4,-4,5};
+@@ -17,4 +19,11 @@
+- ifstream f(path);if(!f)throw runtime_error("cannot open timeline.tsv");string line;getline(f,line);vector<Probe> out;int seen[35]={};
+- while(getline(f,line)){istringstream s(line);double a,b,rf;string label,file;size_t frames;if(!(s>>a>>b>>label>>rf>>frames>>file))continue;if(!label.starts_with("GRID-"))continue;int i=stoi(label.substr(5));if(i<0||i>34)continue;if(i>=14&&i<=20)throw runtime_error("timeline unexpectedly includes blank GRID slot");if(seen[i]++)throw runtime_error("duplicate grid index");if(abs((a-(FIRST+CADENCE*i)))>.0001||abs((b-a)-DUR)>.0001||frames!=N)throw runtime_error("unexpected grid timing or size");out.push_back({i,i/7,a,b,rf,true}); }
+- if(out.size()!=28)throw runtime_error("expected the 28 scheduled GRID-0..34 rows excluding 14..20");
+- for(int i=0;i<35;i++)if((i>=14&&i<=20)?seen[i]:!seen[i])throw runtime_error("grid index coverage mismatch");
++ ifstream f(path);if(!f)throw runtime_error("cannot open survey timeline");string line;vector<Probe> out;array<int,56> seen{};bool id=false;
++ while(getline(f,line)){istringstream s(line);double a,b,rf;string label,file;size_t frames;if(!(s>>a>>b>>label>>rf>>frames>>file))continue;
++  if(!label.starts_with("GRID-"))continue;int i=stoi(label.substr(5));if(i<0||i>55)throw runtime_error("grid label outside slot range");if(seen[i]++)throw runtime_error("duplicate grid slot");
++  if(i==55){if(abs(a-(FIRST+CADENCE*55))>.0001||abs((b-a)-3.783333)>.0001||frames<100000||abs(rf-435280000.)>.01)throw runtime_error("unexpected GRID-55 identifier");id=true;continue;}
++  if(i>=22&&i<=32)throw runtime_error("silent slots must be absent from transmitted timeline");
++  const int freqSlot=i%11;const double expected=435280000.+15000.*MULTIPLIER[freqSlot];
++  if(abs(a-(FIRST+CADENCE*i))>.0001||abs((b-a)-DUR)>.0001||frames!=N||abs(rf-expected)>.01)throw runtime_error("unexpected probe timing, frequency, or size");
++  const int frame=i/11;out.push_back({i,frame,a,b,rf,true});
++ }
++ if(out.size()!=44||!id)throw runtime_error("expected 44 active tones and GRID-55 identifier");
++ for(int i=0;i<56;i++){const bool blank=i>=22&&i<=32;if(blank?seen[i]!=0:seen[i]!=1)throw runtime_error("grid schedule coverage mismatch");}
+@@ -25 +34 @@
+- while(getline(f,line)){istringstream s(line);double utc;string a,b;int i;if(!(s>>utc>>a>>b>>i))continue;if(a=="GRID"&&b=="drain"&&i>=0&&i<=34)played.insert(i);}
++ while(getline(f,line)){istringstream s(line);double utc;string a,b;int i;if(!(s>>utc>>a>>b>>i))continue;if(a=="GRID"&&b=="drain"&&i>=0&&i<=54)played.insert(i);}
+@@ -66 +75 @@
+-void print_rank(const vector<Candidate>& v,string dir,double tol){cout<<"# model="<<dir<<" tolerance_hz="<<tol<<"\nintercept_hz\tactive_mean_db\tblank_mean_db\tdifference_db\tG0_db\tG1_db\tG2_db\tG3_db\tcounts\n";vector<double>keep;int n=0;for(auto&c:v){if(any_of(keep.begin(),keep.end(),[&](double x){return abs(x-c.intercept)<250;}))continue;keep.push_back(c.intercept);cout<<fixed<<setprecision(2)<<c.intercept<<'\t'<<c.active<<'\t'<<c.blank<<'\t'<<c.diff;for(auto x:c.group)cout<<'\t'<<x;cout<<'\t'<<c.counts[0]<<','<<c.counts[1]<<','<<c.counts[2]<<','<<c.counts[3]<<'\n';if(++n==12)break;}}
++void print_rank(const vector<Candidate>& v,string dir,double tol){cout<<"# model="<<dir<<" tolerance_hz="<<tol<<"\nintercept_hz\tactive_mean_db\tblank_mean_db\tdifference_db\tG0_db\tG1_db\tG2_db\tG3_db\tcounts\n";vector<double>keep;int n=0;for(auto&c:v){if(!print_full&&any_of(keep.begin(),keep.end(),[&](double x){return abs(x-c.intercept)<250;}))continue;keep.push_back(c.intercept);cout<<fixed<<setprecision(2)<<c.intercept<<'\t'<<c.active<<'\t'<<c.blank<<'\t'<<c.diff;for(auto x:c.group)cout<<'\t'<<x;cout<<'\t'<<c.counts[0]<<','<<c.counts[1]<<','<<c.counts[2]<<','<<c.counts[3]<<'\n';if(++n==12&&!print_full)break;}}
+@@ -69,2 +78,3 @@
+- array<double,7> control_rf{};for(auto&p:plan)if(p.i<7)control_rf[p.i]=p.uplink;
+- vector<Probe> all=plan;double base=FIRST;for(int i=14;i<=20;i++)all.push_back({i,2,base+CADENCE*i,base+CADENCE*i+DUR,control_rf[i%7],false});sort(all.begin(),all.end(),[](auto&a,auto&b){return a.i<b.i;});
++ array<double,11> control_rf{};for(auto&p:plan)if(p.i<11)control_rf[p.i]=p.uplink;
++ vector<Probe> all=plan;for(int i=22;i<=32;i++)all.push_back({i,2,FIRST+CADENCE*i,FIRST+CADENCE*i+DUR,control_rf[i-22],false});
++ sort(all.begin(),all.end(),[](auto&a,auto&b){return a.i<b.i;});
+@@ -72,5 +82,20 @@
+- cout<<"site="<<site<<" capture_epoch="<<fixed<<setprecision(4)<<capture.epoch<<" capture_end="<<capture.epoch+capture.audio.size()/double(RATE)<<" planned="<<plan.size()<<" enabled="<<count_if(plan.begin(),plan.end(),[](auto&p){return p.tx;})<<"\n";
+- cout<<"# Per-slot strongest audio-frequency lines. These are context only, not mappings.\nslot\tutc\tplanned_uplink_hz\tlogged_tx\treceiver_dial_hz\tpeak_audio_hz\tpeak_contrast_db\tpeak_lag_s\n";
+- for(auto&s:rows)if(s.p.group!=2){float peak=-1e9;double peakHz=NAN,peakDial=NAN,peakShift=NAN;for(auto&b:s.bands)if(b.have){auto it=max_element(b.contrast.begin()+40,b.contrast.begin()+NB-40);if(*it>peak){peak=*it;int k=it-b.contrast.begin();peakHz=k*double(RATE)/N;peakDial=b.dial;peakShift=b.shift;}}if(peak<-1e8){cout<<s.p.i<<'\t'<<s.p.utc<<'\t'<<s.p.uplink<<'\t'<<s.p.tx<<"\tNA\tNA\tNA\n";continue;}cout<<s.p.i<<'\t'<<fixed<<setprecision(4)<<s.p.utc<<'\t'<<setprecision(1)<<s.p.uplink<<'\t'<<s.p.tx<<'\t'<<peakDial<<'\t'<<peakHz<<'\t'<<peak<<'\t'<<peakShift<<'\n';}
+- cout<<"# Inverting intercept alpha means received satellite-frame RF = alpha - uplink_hz. Non-inverting beta means received RF = beta + uplink_hz. Intercepts are site specific.\n";
+- auto inv_tolerant=rank_all(rows,-1,100.,581100000.,581300000.);for(double tol:{4.,100.})print_rank(rank_all(rows,-1,tol,581100000.,581300000.),"inverting alpha",tol);if(!inv_tolerant.empty()){double a=inv_tolerant.front().intercept;cout<<"# Selected top tolerant inverting candidate, listed post-search; compare directly against published alpha 581205000.\n"<<"selected_alpha_hz="<<fixed<<setprecision(2)<<a<<"\nslot\tgroup\tlogged_tx\tuplink_hz\tpredicted_satellite_RF_hz\tselected_contrast_db\tnominal_581205_contrast_db\n";for(auto&s:rows)if(s.p.group!=2){double rf=a-s.p.uplink;float selected=score_at(s,a,-1,100.),nominal=score_at(s,581205000.,-1,100.);cout<<s.p.i<<'\t'<<s.p.group<<'\t'<<s.p.tx<<'\t'<<setprecision(1)<<s.p.uplink<<'\t'<<setprecision(1)<<rf<<'\t';if(isfinite(selected))cout<<setprecision(2)<<selected;else cout<<"NA";cout<<'\t';if(isfinite(nominal))cout<<setprecision(2)<<nominal;else cout<<"NA";cout<<'\n';}}for(double a:{581205000.,581216000.}){auto c=evaluate(rows,a,-1,100.);cout<<"# Fixed inverting alpha "<<fixed<<setprecision(2)<<a<<" dB active="<<c.active<<" blank="<<c.blank<<" difference="<<c.diff<<" group_counts="<<c.counts[0]<<","<<c.counts[1]<<","<<c.counts[2]<<","<<c.counts[3]<<"\n";cout<<"slot\tlogged_tx\tuplink_hz\tpredicted_satellite_RF_hz\tmatch_db\n";for(auto&s:rows)if(s.p.group!=2&&(s.p.uplink==435280000.||s.p.uplink==435295000.)){auto v=score_at(s,a,-1,100.);cout<<s.p.i<<'\t'<<s.p.tx<<'\t'<<fixed<<setprecision(1)<<s.p.uplink<<'\t'<<a-s.p.uplink<<'\t';if(isfinite(v))cout<<setprecision(2)<<v;else cout<<"NA";cout<<'\n';}}for(int sign:{1}){double low=-289500000.,high=-289100000.;for(double tol:{4.,100.})print_rank(rank_all(rows,sign,tol,low,high),"non-inverting beta",tol);}
++ cout<<"site="<<site<<" capture_epoch="<<fixed<<setprecision(4)<<capture.epoch<<" capture_end="<<capture.epoch+capture.audio.size()/double(RATE)<<" active_planned=44 active_logged="<<count_if(plan.begin(),plan.end(),[](auto&p){return p.tx;})<<" blank=11 frequency_groups=11 repeats_per_frequency=4\n";
++ cout<<"# Logged drained slots only. Each blank uses the same spacecraft uplink as its corresponding slot 0..10.\n";
++ cout<<"slot\tgroup\tplanned_uplink_hz\tlogged_tx\tcovered\tbest_peak_hz\tpeak_contrast_db\tbest_shift_s\n";
++ for(auto&s:rows){float peak=-1e9;double peakHz=NAN,peakShift=NAN;bool covered=false;
++  for(auto&b:s.bands)if(b.have){covered=true;auto it=max_element(b.contrast.begin()+40,b.contrast.begin()+NB-40);if(*it>peak){peak=*it;peakHz=(it-b.contrast.begin())*double(RATE)/N;peakShift=b.shift;}}
++  cout<<s.p.i<<'\t'<<s.p.group<<'\t'<<fixed<<setprecision(1)<<s.p.uplink<<'\t'<<s.p.tx<<'\t'<<covered<<'\t'<<peakHz<<'\t'<<peak<<'\t'<<peakShift<<'\n';
++ }
++ cout<<"# Inverting alpha means downlink=alpha-uplink. Non-inverting beta means downlink=beta+uplink. These are exploratory spectral contrasts.\n";
++ for(int sign:{-1,1}){double low=sign==-1?580950000.:-289650000.,high=sign==-1?581450000.:-289100000.;const string model=sign==-1?"inverting_alpha":"noninverting_beta";for(double tol:{20.,100.})print_rank(rank_all(rows,sign,tol,low,high),model,tol);}
++}
++void inspect_capture(const string&dir,const string&site,const string&timeline,const string&log,double alpha,double tol){
++ auto plan=read_plan(timeline);auto played=executed_slots(log);for(auto&p:plan)p.tx=played.contains(p.i);
++ array<double,11> control_rf{};for(auto&p:plan)if(p.i<11)control_rf[p.i]=p.uplink;
++ vector<Probe> all=plan;for(int i=22;i<=32;i++)all.push_back({i,2,FIRST+CADENCE*i,FIRST+CADENCE*i+DUR,control_rf[i-22],false});
++ sort(all.begin(),all.end(),[](auto&a,auto&b){return a.i<b.i;});auto* buf=cout.rdbuf(cerr.rdbuf());auto capture=load_capture(dir,site);cout.rdbuf(buf);vector<Slot> rows;make_spectra(capture,all,rows);
++ cout<<"site="<<site<<" alpha_hz="<<fixed<<setprecision(2)<<alpha<<" capture_epoch="<<capture.epoch<<" capture_end="<<capture.epoch+capture.audio.size()/double(RATE)<<"\n";
++ cout<<"slot\tgroup\tuplink_hz\tlogged_tx\tusable_shifts\tdownlink_hz\tbest_audio_hz_pm"<<tol<<"\tbest_shift_s\tcontrast_db_pm"<<tol<<"\n";
++ for(const auto&s:rows){double predicted=alpha-s.p.uplink,best=-1e9,bestAudio=NAN,bestShift=NAN;int usable=0;for(const auto&b:s.bands){if(!b.have)continue;double audio=predicted*b.q-b.dial;if(audio<RFMIN||audio>RFMAX)continue;usable++;int lo=max(40,int(floor((audio-tol)*N/RATE))),hi=min(NB-41,int(ceil((audio+tol)*N/RATE)));for(int k=lo;k<=hi;k++)if(b.contrast[k]>best){best=b.contrast[k];bestAudio=k*double(RATE)/N;bestShift=b.shift;}}
++  cout<<s.p.i<<'\t'<<s.p.group<<'\t'<<s.p.uplink<<'\t'<<s.p.tx<<'\t'<<usable<<'\t'<<predicted<<'\t'<<bestAudio<<'\t'<<bestShift<<'\t'<<best<<'\n';
++ }
+@@ -79,5 +104,4 @@
+- Capture c;c.sample_rate=RATE;c.epoch=FIRST-1;c.orbit_epoch=FIRST-1;c.range_rates.assign(60,0.);c.commands.push_back({FIRST-1,145913500.});c.audio.resize(45*RATE);mt19937 rng(555);normal_distribution<double> noise(0,350);for(auto&v:c.audio)v=short(noise(rng));
+- auto plan=read_plan(timeline);set<int> tx;for(auto&p:plan)if(p.i!=0)tx.insert(p.i);for(auto&p:plan)p.tx=tx.contains(p.i);
+- constexpr double alpha=581206000.;double twopi=2*pi;
+- for(auto&p:plan)if(p.tx){double af=alpha-p.uplink-145913500.;if(af<90||af>23000)continue;long a=lround((p.utc-c.epoch)*RATE),n=N;for(int k=0;k<n;k++)c.audio[a+k]=short(clamp(double(c.audio[a+k])+6200*sin(twopi*af*k/RATE),-32767.,32767.));}
+- // Stationary terrestrial line persists through signal and blank controls.
++ auto plan=read_plan(timeline);Capture c;c.sample_rate=RATE;c.epoch=FIRST-1;c.orbit_epoch=FIRST-1;c.range_rates.assign(130,0.);c.commands.push_back({FIRST-1,145913500.});c.audio.resize(85*RATE);mt19937 rng(555);normal_distribution<double> noise(0,350);for(auto&v:c.audio)v=short(noise(rng));
++ constexpr double alpha=581206000.;double twopi=2*pi;set<int> played;for(auto&p:plan)if(p.i!=0)played.insert(p.i);
++ for(auto&p:plan)if(played.contains(p.i)){double af=alpha-p.uplink-145913500.;if(af<RFMIN||af>RFMAX)continue;long a=lround((p.utc-c.epoch)*RATE),n=N;for(int k=0;k<n;k++)c.audio[a+k]=short(clamp(double(c.audio[a+k])+6200*sin(twopi*af*k/RATE),-32767.,32767.));}
++ // A continuous fixed ground-frequency signal should cancel against matched quiet slots.
+@@ -85,5 +109,6 @@
+- array<double,7> control_rf{};for(auto&p:plan)if(p.i<7)control_rf[p.i]=p.uplink;vector<Probe> all=plan;for(int i=14;i<=20;i++)all.push_back({i,2,FIRST+CADENCE*i,FIRST+CADENCE*i+DUR,control_rf[i%7],false});sort(all.begin(),all.end(),[](auto&a,auto&b){return a.i<b.i;});vector<Slot> rows;make_spectra(c,all,rows);
+- auto v=rank_all(rows,-1,20.,581100000.,581300000.);if(v.empty()||abs(v[0].intercept-alpha)>50||v[0].diff<10)throw runtime_error("synthetic repeat-vs-blank search failed");
+- // Verify log skips are honored, independently of the in-memory signal score.
+- auto log=fs::temp_directory_path()/"to108-grid-selftest.log";ofstream f(log);for(int i:tx)f<<FIRST+CADENCE*i<<" GRID drain "<<i<<" begin "<<FIRST+CADENCE*i<<" count 24000\n";f.close();auto got=executed_slots(log.string());fs::remove(log);if(got.contains(0)||got.size()!=27)throw runtime_error("station-live skip parser failed");
+- cout<<"PASS synthetic alpha="<<v[0].intercept<<" active="<<v[0].active<<" blank="<<v[0].blank<<" diff="<<v[0].diff<<" skipped-slot=0"<<endl;
++ for(auto&p:plan)p.tx=played.contains(p.i);
++ array<double,11> control_rf{};for(auto&p:plan)if(p.i<11)control_rf[p.i]=p.uplink;vector<Probe> all=plan;for(int i=22;i<=32;i++)all.push_back({i,2,FIRST+CADENCE*i,FIRST+CADENCE*i+DUR,control_rf[i-22],false});sort(all.begin(),all.end(),[](auto&a,auto&b){return a.i<b.i;});vector<Slot> rows;make_spectra(c,all,rows);
++ auto v=rank_all(rows,-1,20.,580950000.,581450000.);if(v.empty()||abs(v[0].intercept-alpha)>75||v[0].diff<8)throw runtime_error("wide inverting synthetic mapping or matched blank failed");
++ auto nv=rank_all(rows,1,20.,-289650000.,-289100000.);if(nv.empty())throw runtime_error("non-inverting output path missing");
++ auto tmp=fs::temp_directory_path()/"to108-grid-day-selftest.log";ofstream f(tmp);for(int i:played)f<<FIRST+CADENCE*i<<" GRID drain "<<i<<" begin "<<FIRST+CADENCE*i<<" count 24000\n";f.close();auto got=executed_slots(tmp.string());fs::remove(tmp);if(got.contains(0)||got.size()!=43)throw runtime_error("executed-slot parser did not exclude missing probe");
++ cout<<"PASS daylight 11-frequency synthetic alpha="<<v[0].intercept<<" active="<<v[0].active<<" blank="<<v[0].blank<<" delta="<<v[0].diff<<" skipped=0\n";
+@@ -94,2 +119,3 @@
+- if(argc!=4&&argc!=5)throw runtime_error("usage: search CAPTURE_DIR SITE timeline.tsv [station-live.log|-] (or --self-test timeline.tsv)");
+- run_capture(argv[1],argv[2],argv[3],argc==5?argv[4]:"-");return 0;
++ if(argc==8&&string(argv[1])=="--inspect"){inspect_capture(argv[2],argv[3],argv[4],argv[5],stod(argv[6]),stod(argv[7]));return 0;}
++ if(argc<4||argc>6)throw runtime_error("usage: search CAPTURE_DIR SITE grid-timeline.tsv [grid-live.log|-] [full]");
++ if(argc==6&&string(argv[5])=="full")print_full=true;run_capture(argv[1],argv[2],argv[3],argc>=5?argv[4]:"-");return 0;

@@ -1,0 +1,2 @@
+NM rate=48000 first_utc=1798565203.2224 last_utc=1798565875.3453 p50_minus_p01_s=0.2952 p99_minus_p01_s=1.1170 max_gap_ms=1762.0000 packets=14490 input_frames=32261900
+offset=0 start=1798565749.4400 duration=115.0000 prefix=private/NM.pilot-0.cf32

@@ -1,0 +1,3 @@
+native clock trial bound ppm=800
+epoch=1798565749.440000 time_adjust_s=-0.296000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+Coded MFSK requires native short-look scoring within 100 ppm and supports CPU or Vulkan projection and scoring.

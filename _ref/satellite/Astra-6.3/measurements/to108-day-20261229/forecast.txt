@@ -1,0 +1,8 @@
+FW offset=0.0000 target=13.0000dB no transfer
+FW offset=0.0000 target=0.0000dB nominal_W=35.0000 model_min_margin_dB=4.7982 cn0=33.1401 start=1798565757.4400 end=1798565813.7600 copies=55 rate=31.2500
+FW offset=-5000.0000 target=13.0000dB no transfer
+FW offset=-5000.0000 target=0.0000dB nominal_W=35.0000 model_min_margin_dB=4.7982 cn0=33.1401 start=1798565757.4400 end=1798565813.7600 copies=55 rate=31.2500
+NM offset=0.0000 target=13.0000dB no transfer
+NM offset=0.0000 target=0.0000dB nominal_W=35.0000 model_min_margin_dB=9.4291 cn0=37.7710 start=1798565762.5600 end=1798565818.8800 copies=55 rate=31.2500
+NM offset=-5000.0000 target=13.0000dB no transfer
+NM offset=-5000.0000 target=0.0000dB nominal_W=35.0000 model_min_margin_dB=9.4291 cn0=37.7710 start=1798565762.5600 end=1798565818.8800 copies=55 rate=31.2500

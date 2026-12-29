@@ -1,0 +1,1 @@
+samples=29660900 audio_s=617.935 tones=1760 packet_origin_p01=1798565212.710 anchor_sample=26147059.994

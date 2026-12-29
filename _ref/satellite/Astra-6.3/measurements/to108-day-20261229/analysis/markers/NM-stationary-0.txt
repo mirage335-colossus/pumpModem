@@ -1,0 +1,20 @@
+NM rate=48000 first_utc=1798565203.2266 last_utc=1798566147.2870 p50_minus_p01_s=0.3835 p99_minus_p01_s=1.7495 max_gap_ms=2299.0000 packets=19535 input_frames=45314900
+NM shift=0.00 RF0=145929167.00 RF1=145929857.00
+m=0 branch0 line=0 n=17 fixedband_peak_over_local_median_db_p50=16.89 observed_peak_rf_p50=145929161.00 peak_slope_hz_s=0.54
+m=0 branch0 line=1 n=17 fixedband_peak_over_local_median_db_p50=8.63 observed_peak_rf_p50=145929871.00 peak_slope_hz_s=-0.25
+m=0 gap line=0 n=1 fixedband_peak_over_local_median_db_p50=14.40 observed_peak_rf_p50=145929158.00 peak_slope_hz_s=-nan
+m=0 gap line=1 n=1 fixedband_peak_over_local_median_db_p50=16.31 observed_peak_rf_p50=145929868.00 peak_slope_hz_s=-nan
+m=0 branch1 line=0 n=20 fixedband_peak_over_local_median_db_p50=17.99 observed_peak_rf_p50=145929163.00 peak_slope_hz_s=0.98
+m=0 branch1 line=1 n=20 fixedband_peak_over_local_median_db_p50=10.24 observed_peak_rf_p50=145929874.00 peak_slope_hz_s=4.35
+m=1 branch0 line=0 n=17 fixedband_peak_over_local_median_db_p50=16.22 observed_peak_rf_p50=145929171.00 peak_slope_hz_s=-0.71
+m=1 branch0 line=1 n=17 fixedband_peak_over_local_median_db_p50=8.38 observed_peak_rf_p50=145929874.00 peak_slope_hz_s=1.55
+m=1 gap line=0 n=1 fixedband_peak_over_local_median_db_p50=17.95 observed_peak_rf_p50=145929159.00 peak_slope_hz_s=-nan
+m=1 gap line=1 n=1 fixedband_peak_over_local_median_db_p50=6.01 observed_peak_rf_p50=145929869.00 peak_slope_hz_s=-nan
+m=1 branch1 line=0 n=20 fixedband_peak_over_local_median_db_p50=16.26 observed_peak_rf_p50=145929173.00 peak_slope_hz_s=-0.43
+m=1 branch1 line=1 n=20 fixedband_peak_over_local_median_db_p50=7.72 observed_peak_rf_p50=145929865.00 peak_slope_hz_s=-1.99
+m=2 branch0 line=0 n=17 fixedband_peak_over_local_median_db_p50=16.56 observed_peak_rf_p50=145929166.00 peak_slope_hz_s=-1.35
+m=2 branch0 line=1 n=17 fixedband_peak_over_local_median_db_p50=6.85 observed_peak_rf_p50=145929865.00 peak_slope_hz_s=3.45
+m=2 gap line=0 n=1 fixedband_peak_over_local_median_db_p50=15.48 observed_peak_rf_p50=145929185.00 peak_slope_hz_s=-nan
+m=2 gap line=1 n=1 fixedband_peak_over_local_median_db_p50=5.22 observed_peak_rf_p50=145929875.00 peak_slope_hz_s=-nan
+m=2 branch1 line=0 n=20 fixedband_peak_over_local_median_db_p50=17.55 observed_peak_rf_p50=145929169.00 peak_slope_hz_s=0.22
+m=2 branch1 line=1 n=20 fixedband_peak_over_local_median_db_p50=9.42 observed_peak_rf_p50=145929872.00 peak_slope_hz_s=-1.62

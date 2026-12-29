@@ -1,0 +1,2 @@
+NTX rate=48000 first_utc=1798565201.5956 last_utc=1798566369.9060 p50_minus_p01_s=0.0415 p99_minus_p01_s=0.0888 max_gap_ms=522.0000 packets=27764 input_frames=56078900
+offset=7359 start=1798565749.4400 duration=115.0000 prefix=private/NTX.offset-7359.cf32

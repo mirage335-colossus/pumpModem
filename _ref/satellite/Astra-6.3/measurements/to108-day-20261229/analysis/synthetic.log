@@ -1,0 +1,9 @@
+epoch=1798565749.440000 time_adjust_s=0.000000 mix_hz=0.000000 carrier_radius_hz=435.549713 calendar_s=56.320000 depth=5
+synthetic ONLY word=1004 36dB-Hz in unit white noise, gate synthetic +281.25Hz +96ms gate also applies to following CW ID
+1798565757.531000 DATA addr=702564749 score=11.771350 cutoff=8.928905 carrier=281.250000 word=1004
+1798565813.851000 QUIET addr=702564771 score=3.782057 cutoff=6.962292 carrier=0.000000
+1798565870.171000 QUIET addr=702564793 score=3.552792 cutoff=6.962292 carrier=0.000000
+1798565926.491000 QUIET addr=702564815 score=3.985812 cutoff=6.962292 carrier=0.000000
+1798565982.811000 QUIET addr=702564837 score=3.359245 cutoff=6.962292 carrier=0.000000
+1798566039.131000 COMPLETE addr=702564859 score=3.784123 cutoff=6.962292 carrier=0.000000
+samples_s=600.000000 decisions=6 data=1 complete=1 complete_ab3pi=1 gaps=0

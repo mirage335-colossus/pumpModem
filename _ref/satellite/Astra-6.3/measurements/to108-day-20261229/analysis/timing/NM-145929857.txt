@@ -1,0 +1,67 @@
+NM rate=48000 first_utc=1798565203.2296 last_utc=1798566368.9150 p50_minus_p01_s=0.4710 p99_minus_p01_s=1.5960 max_gap_ms=2299.0000 packets=24497 input_frames=55952900
+audio_epoch=1798565203.2296 line_rf=145929857.0000 frames=4661
+best_lag_s=1.4500 residual_mean_Hz=11.8568 rms_Hz=17.8294 matched_frames=4659
+segment_start=1798565203.5709 best_lag_s=-2.9000 residual_mean_Hz=15.5352 rms_Hz=17.8903 n=120
+segment_start=1798565233.5709 best_lag_s=-3.0000 residual_mean_Hz=14.3431 rms_Hz=16.1329 n=120
+segment_start=1798565263.5709 best_lag_s=-3.0000 residual_mean_Hz=15.3882 rms_Hz=17.5819 n=120
+segment_start=1798565293.5709 best_lag_s=-3.0000 residual_mean_Hz=14.4901 rms_Hz=16.6956 n=120
+segment_start=1798565323.5709 best_lag_s=-3.0000 residual_mean_Hz=16.6626 rms_Hz=18.0320 n=120
+segment_start=1798565353.5709 best_lag_s=-2.8000 residual_mean_Hz=15.3365 rms_Hz=17.3654 n=120
+segment_start=1798565383.5709 best_lag_s=-3.0000 residual_mean_Hz=15.1372 rms_Hz=16.6391 n=120
+segment_start=1798565413.5709 best_lag_s=-3.0000 residual_mean_Hz=16.3823 rms_Hz=17.8376 n=120
+segment_start=1798565443.5709 best_lag_s=-3.0000 residual_mean_Hz=15.5889 rms_Hz=17.3889 n=120
+segment_start=1798565473.5709 best_lag_s=2.9500 residual_mean_Hz=16.4460 rms_Hz=18.5245 n=120
+segment_start=1798565503.5709 best_lag_s=3.0000 residual_mean_Hz=13.5889 rms_Hz=15.7083 n=120
+segment_start=1798565533.5709 best_lag_s=3.0000 residual_mean_Hz=13.1991 rms_Hz=15.5043 n=120
+segment_start=1798565563.5709 best_lag_s=2.8000 residual_mean_Hz=11.2888 rms_Hz=14.3776 n=120
+segment_start=1798565593.5709 best_lag_s=3.0000 residual_mean_Hz=8.8319 rms_Hz=13.8763 n=120
+segment_start=1798565623.5709 best_lag_s=3.0000 residual_mean_Hz=3.7150 rms_Hz=9.2680 n=120
+segment_start=1798565653.5709 best_lag_s=2.5000 residual_mean_Hz=-0.2105 rms_Hz=9.0993 n=120
+segment_start=1798565683.5709 best_lag_s=1.5000 residual_mean_Hz=2.3862 rms_Hz=9.8534 n=120
+segment_start=1798565713.5709 best_lag_s=1.2500 residual_mean_Hz=-1.3867 rms_Hz=11.0613 n=120
+segment_start=1798565743.5709 best_lag_s=1.0000 residual_mean_Hz=0.5554 rms_Hz=18.4774 n=120
+segment_start=1798565773.5709 best_lag_s=0.6000 residual_mean_Hz=12.7598 rms_Hz=20.9032 n=120
+segment_start=1798565803.5709 best_lag_s=0.6000 residual_mean_Hz=13.9077 rms_Hz=19.8563 n=120
+segment_start=1798565833.5709 best_lag_s=1.4500 residual_mean_Hz=-4.5588 rms_Hz=9.8271 n=120
+segment_start=1798565863.5709 best_lag_s=1.4500 residual_mean_Hz=3.4454 rms_Hz=9.8850 n=120
+segment_start=1798565893.5709 best_lag_s=2.5000 residual_mean_Hz=2.6451 rms_Hz=8.8001 n=120
+segment_start=1798565923.5709 best_lag_s=2.8000 residual_mean_Hz=6.6456 rms_Hz=11.6435 n=120
+segment_start=1798565953.5709 best_lag_s=2.8500 residual_mean_Hz=11.1726 rms_Hz=15.2507 n=120
+segment_start=1798565983.5709 best_lag_s=2.8500 residual_mean_Hz=12.4900 rms_Hz=15.9883 n=119
+segment_start=1798566013.5709 best_lag_s=2.9000 residual_mean_Hz=13.3868 rms_Hz=20.0235 n=119
+segment_start=1798566043.5709 best_lag_s=2.9500 residual_mean_Hz=14.5975 rms_Hz=19.0782 n=120
+segment_start=1798566073.5709 best_lag_s=2.8500 residual_mean_Hz=16.3860 rms_Hz=18.6645 n=120
+segment_start=1798566103.5709 best_lag_s=2.9500 residual_mean_Hz=15.7530 rms_Hz=17.8614 n=120
+segment_start=1798566133.5709 best_lag_s=-2.3000 residual_mean_Hz=17.3521 rms_Hz=18.8964 n=120
+segment_start=1798566163.5709 best_lag_s=-3.0000 residual_mean_Hz=18.5117 rms_Hz=20.2715 n=120
+segment_start=1798566193.5709 best_lag_s=-3.0000 residual_mean_Hz=18.5728 rms_Hz=20.4600 n=120
+segment_start=1798566223.5709 best_lag_s=-3.0000 residual_mean_Hz=17.8525 rms_Hz=19.5441 n=120
+segment_start=1798566253.5709 best_lag_s=-3.0000 residual_mean_Hz=15.3860 rms_Hz=17.7872 n=120
+segment_start=1798566283.5709 best_lag_s=-3.0000 residual_mean_Hz=16.6242 rms_Hz=18.7931 n=120
+segment_start=1798566313.5709 best_lag_s=-2.5000 residual_mean_Hz=15.4697 rms_Hz=18.1056 n=120
+segment_start=1798566343.5709 best_lag_s=-3.0000 residual_mean_Hz=13.5164 rms_Hz=16.6178 n=101
+1798565203.5709	line_audio_hz=13035.6445	dial_hz=145916834.0000	RF_est=145929869.6445	residual=12.6445	peak_db=131.9476
+1798565252.0709	line_audio_hz=13009.2773	dial_hz=145916858.0000	RF_est=145929867.2773	residual=10.2773	peak_db=133.1785
+1798565300.5709	line_audio_hz=12994.6289	dial_hz=145916870.0000	RF_est=145929864.6289	residual=7.6289	peak_db=131.7504
+1798565349.0709	line_audio_hz=12987.3047	dial_hz=145916882.0000	RF_est=145929869.3047	residual=12.3047	peak_db=132.9745
+1798565397.5709	line_audio_hz=12978.5156	dial_hz=145916894.0000	RF_est=145929872.5156	residual=15.5156	peak_db=128.7769
+1798565446.0709	line_audio_hz=12981.4453	dial_hz=145916894.0000	RF_est=145929875.4453	residual=18.4453	peak_db=131.1746
+1798565494.5709	line_audio_hz=12990.2344	dial_hz=145916882.0000	RF_est=145929872.2344	residual=15.2344	peak_db=135.0500
+1798565543.0709	line_audio_hz=13019.5312	dial_hz=145916846.0000	RF_est=145929865.5312	residual=8.5312	peak_db=135.6180
+1798565591.5709	line_audio_hz=13094.2383	dial_hz=145916770.0000	RF_est=145929864.2383	residual=7.2383	peak_db=132.3113
+1798565640.0709	line_audio_hz=13256.8359	dial_hz=145916612.0000	RF_est=145929868.8359	residual=11.8359	peak_db=136.0533
+1798565688.5709	line_audio_hz=13606.9336	dial_hz=145916265.0000	RF_est=145929871.9336	residual=14.9336	peak_db=129.7818
+1798565737.0709	line_audio_hz=14444.8242	dial_hz=145915405.0000	RF_est=145929849.8242	residual=-7.1758	peak_db=131.9986
+1798565785.5709	line_audio_hz=16161.6211	dial_hz=145913685.0000	RF_est=145929846.6211	residual=-10.3789	peak_db=134.4120
+1798565834.0709	line_audio_hz=18030.7617	dial_hz=145911804.0000	RF_est=145929834.7617	residual=-22.2383	peak_db=129.7130
+1798565882.5709	line_audio_hz=19018.0664	dial_hz=145910844.0000	RF_est=145929862.0664	residual=5.0664	peak_db=130.0385
+1798565931.0709	line_audio_hz=19425.2930	dial_hz=145910439.0000	RF_est=145929864.2930	residual=7.2930	peak_db=130.8382
+1798565979.5709	line_audio_hz=19618.6523	dial_hz=145910262.0000	RF_est=145929880.6523	residual=23.6523	peak_db=126.6087
+1798566028.0709	line_audio_hz=19710.9375	dial_hz=145910174.0000	RF_est=145929884.9375	residual=27.9375	peak_db=130.4790
+1798566076.5709	line_audio_hz=19743.1641	dial_hz=145910125.0000	RF_est=145929868.1641	residual=11.1641	peak_db=132.7700
+1798566125.0709	line_audio_hz=19768.0664	dial_hz=145910113.0000	RF_est=145929881.0664	residual=24.0664	peak_db=128.2048
+1798566173.5709	line_audio_hz=19782.7148	dial_hz=145910101.0000	RF_est=145929883.7148	residual=26.7148	peak_db=128.5974
+1798566222.0709	line_audio_hz=19778.3203	dial_hz=145910101.0000	RF_est=145929879.3203	residual=22.3203	peak_db=126.6680
+1798566270.5709	line_audio_hz=19753.4180	dial_hz=145910113.0000	RF_est=145929866.4180	residual=9.4180	peak_db=128.9045
+1798566319.0709	line_audio_hz=19763.6719	dial_hz=145910125.0000	RF_est=145929888.6719	residual=31.6719	peak_db=129.8758
+1798566367.5709	line_audio_hz=19731.4453	dial_hz=145910149.0000	RF_est=145929880.4453	residual=23.4453	peak_db=127.2636

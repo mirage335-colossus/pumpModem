@@ -1,0 +1,4 @@
+TX_ack_advance_s=.09 sense=1 receiver_plus_transmitter_residual_Hz(min,p50,max) -12.5421 8.06132 42.6054
+direct_32_symbol_checks 10560 sense 1 max_error 3.48183e-07
+TX_ack_advance_s=.09 sense=-1 receiver_plus_transmitter_residual_Hz(min,p50,max) -31.9616 0.597255 20.0912
+direct_32_symbol_checks 10560 sense -1 max_error 3.73427e-07

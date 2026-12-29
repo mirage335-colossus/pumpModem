@@ -1,0 +1,2 @@
+FW rate=48000 first_utc=1798565212.7301 last_utc=1798565875.9780 p50_minus_p01_s=0.0540 p99_minus_p01_s=0.1110 max_gap_ms=664.0000 packets=10552 input_frames=31835900
+offset=0 start=1798565749.4400 duration=115.0000 prefix=private/FW.pilot-0.cf32

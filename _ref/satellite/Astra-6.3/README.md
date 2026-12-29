@@ -52,7 +52,15 @@ estimates the residual loss and compares longer simulated transmissions.
 The [implementation notes](../../satellites/SO-131/README.md) connect both
 passes to the native replay checks.
 
-**TO-108 Matrix FSK, 29 December UTC.** The [field report](measurements/to108-matrix-20261229/README.md)
+**TO-108 daylight pass, 29 December at 17:36 UTC.** The
+[daylight report and recordings](measurements/to108-day-20261229/README.md)
+cover a full Matrix word, three marker pairs and a repeated 11-frequency
+survey. Twelve audio channels recorded the experiment. Fixed ground lines
+and timing-sensitive peaks explain why no correction was adopted.
+The [replay tools](calculations/to108-day-20261229/README.md) include
+matched blanks and the exact transmitted PCM.
+
+**TO-108 Matrix FSK, 29 December at 04:10 UTC.** The [field report](measurements/to108-matrix-20261229/README.md)
 covers a 55-copy word, stepped survey and two marker pairs. No receiver
 confirmed a return. The [recordings and replay guide](measurements/to108-matrix-20261229/replay.md)
 include three sites, matched blank intervals and the corrected frequency

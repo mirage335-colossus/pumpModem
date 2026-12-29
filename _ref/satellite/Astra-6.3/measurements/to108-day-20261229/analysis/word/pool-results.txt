@@ -1,0 +1,16 @@
+nominal inverting selected_Hz -4625.0 site_score_offset_lag [(4.4846, -4578.125, 0.536), (4.5426, -4593.75, -0.808), (3.7962, -4593.75, 0.56)] mean 4.2745 lag_span 1.368
+actual neighbors_at_least_selected 6 /1307 max_mean 4.2745
+precontrol neighbors_at_least_selected 0 /1307 max_mean 4.0856
+postcontrol neighbors_at_least_selected 0 /1307 max_mean 3.8839
+nominal other selected_Hz 9437.5 site_score_offset_lag [(4.2008, 9484.375, 0.048), (3.966, 9390.625, 0.616), (3.6119, 9468.75, -0.4)] mean 3.9262 lag_span 1.016
+actual neighbors_at_least_selected 1 /1307 max_mean 3.9262
+precontrol neighbors_at_least_selected 10 /1307 max_mean 3.9867
+postcontrol neighbors_at_least_selected 5 /1307 max_mean 4.0116
+corrected inverting selected_Hz -8343.75 site_score_offset_lag [(3.4533, -8343.75, 0.616), (5.1705, -8296.875, 0.792), (3.3657, -8359.375, -0.432)] mean 3.9965 lag_span 1.224
+actual neighbors_at_least_selected 3 /1307 max_mean 3.9965
+precontrol neighbors_at_least_selected 8 /1307 max_mean 4.2747
+postcontrol neighbors_at_least_selected 0 /1307 max_mean 3.9525
+corrected other selected_Hz -9328.125 site_score_offset_lag [(4.3646, -9359.375, -0.512), (3.8618, -9281.25, -0.88), (3.9134, -9375.0, 0.544)] mean 4.0466 lag_span 1.424
+actual neighbors_at_least_selected 1 /1307 max_mean 4.0466
+precontrol neighbors_at_least_selected 3 /1307 max_mean 4.0625
+postcontrol neighbors_at_least_selected 2 /1307 max_mean 4.0511
