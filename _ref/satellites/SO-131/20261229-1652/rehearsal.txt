@@ -1,0 +1,78 @@
+SO-131 preparation only. Simulation and memory-only controls. No pass recording or transmission.
+HTTP/2 200
+date: Tue, 29 Dec 2026 11:59:26 GMT
+content-type: text/plain
+epoch 2026-12-29 03:39:06
+CP 2026-12-29 16:50:59 - 2026-12-29 17:02:31 peak 2026-12-29 16:56:46 1798563406 71.2255 deg 535.367 km sun=1 >10 2026-12-29 16:53:05 - 2026-12-29 17:00:26
+WV 2026-12-29 16:48:07 - 2026-12-29 16:58:34 peak 2026-12-29 16:53:21 1798563201 20.1196 deg 1211.97 km sun=1 >10 2026-12-29 16:50:35 - 2026-12-29 16:56:06
+AR 2026-12-29 16:49:39 - 2026-12-29 17:01:09 peak 2026-12-29 16:55:25 1798563325 61.5664 deg 573.832 km sun=1 >10 2026-12-29 16:51:45 - 2026-12-29 16:59:03
+Station clock at preparation: NTP synchronized, timesyncd offset -26.929 ms, root distance 37.307 ms.
+A start=1798563264.512000 data=20.480000 end_id=1798563288.975333 words=1 ab3pi=1004 first=878204719 opening=878204719 depth=2 holds=128 spacing=62.5 copies=4 looks=10 pinned_percent=0.023804 audio=1531.250000 CP_el=21.091895..26.214304
+B start=1798563432.448000 data=61.440000 end_id=1798563497.871333 words=10 ab3pi=1004 first=878204801 opening=878204801 depth=5 holds=1920 spacing=62.5 copies=6 looks=2 pinned_percent=0.000000 audio=1531.250000 CP_el=62.148392..32.947279
+R start=1798563328.000000 data=20.480000 end_id=1798563352.463333 words=1 ab3pi=1004 first=878204750 opening=878204750 depth=2 holds=128 spacing=62.5 copies=4 looks=10 pinned_percent=0.000000 audio=1531.250000 CP_el=37.710875..47.997235
+DISARMED. Offline only.
+SO-131 recorder is disarmed by default and offline checks passed.
+phase slope self-test passed for 160 ms and 32 ms holds
+DISARMED. Offline only.
+A memory-only CI-V frequency update, cancellation, PTT and restoration OK
+B memory-only CI-V frequency update, cancellation, PTT and restoration OK
+R memory-only CI-V frequency update, cancellation, PTT and restoration OK
+Local RX rms 926.626..1265.77 strongest 1200 Hz, contrast 2.63221 dB
+Local RX rms 1629.08..1883.91 strongest 1000 Hz, contrast 26.1993 dB
+Local RX rms 0..0 strongest 350 Hz, contrast 0 dB
+archived quiet, busy and dead-channel checks passed
+kernel clock sync bit 1
+Offline rehearsal passed. No timer, hardware connection or recording was started.
+SYNTHETIC A
+site=AR-03 segment=A format=s16 packet_rows=5450 orbit_epoch=1.79856e+09 requested_utc=1798563264.000 aligned_data_utc=1798563264.512 geometry=62.500 Hz 20.480 s depth=2 words=1 capture_t0=1798563150.000 baseline_premsg_complex_rms=0.646
+DATA ordinal=878204719 sample=16024 payload_ok=1 address_ok=1 jump=0 score=11.096 cutoff=9.083
+RESULT words=1/1 payloads=ok addresses=ok wrong=0 quiet=5 complete=1 jumps=0 gaps=0 noise_added_db_over_pre_message_baseline=none noise_seed=1 noise_rms_before_acquisition=0.000 PASS=1
+SYNTHETIC B
+site=AR-03 segment=B format=s16 packet_rows=5450 orbit_epoch=1.79856e+09 requested_utc=1798563432.000 aligned_data_utc=1798563432.448 geometry=62.500 Hz 6.144 s depth=5 words=10 capture_t0=1798563150.000 baseline_premsg_complex_rms=0.458
+DATA ordinal=878204801 sample=16024 payload_ok=1 address_ok=1 jump=0 score=16.558 cutoff=9.107
+DATA ordinal=878204804 sample=65176 payload_ok=1 address_ok=1 jump=0 score=15.235 cutoff=7.190
+DATA ordinal=878204807 sample=114328 payload_ok=1 address_ok=1 jump=0 score=15.566 cutoff=7.190
+DATA ordinal=878204810 sample=163480 payload_ok=1 address_ok=1 jump=0 score=15.134 cutoff=7.190
+DATA ordinal=878204813 sample=212632 payload_ok=1 address_ok=1 jump=0 score=15.082 cutoff=7.190
+DATA ordinal=878204816 sample=261784 payload_ok=1 address_ok=1 jump=0 score=15.246 cutoff=7.190
+DATA ordinal=878204819 sample=310936 payload_ok=1 address_ok=1 jump=0 score=15.363 cutoff=7.190
+DATA ordinal=878204822 sample=360088 payload_ok=1 address_ok=1 jump=0 score=14.965 cutoff=7.190
+DATA ordinal=878204825 sample=409240 payload_ok=1 address_ok=1 jump=0 score=15.288 cutoff=7.190
+DATA ordinal=878204828 sample=458392 payload_ok=1 address_ok=1 jump=0 score=15.706 cutoff=7.190
+RESULT words=10/10 payloads=ok addresses=ok wrong=0 quiet=5 complete=1 jumps=0 gaps=0 noise_added_db_over_pre_message_baseline=none noise_seed=1 noise_rms_before_acquisition=0.000 PASS=1
+SYNTHETIC noise-3
+site=AR-03 segment=A format=s16 packet_rows=5450 orbit_epoch=1.79856e+09 requested_utc=1798563264.000 aligned_data_utc=1798563264.512 geometry=62.500 Hz 20.480 s depth=2 words=1 capture_t0=1798563150.000 baseline_premsg_complex_rms=0.646
+DATA ordinal=878204719 sample=15256 payload_ok=1 address_ok=1 jump=0 score=10.978 cutoff=9.083
+RESULT words=1/1 payloads=ok addresses=ok wrong=0 quiet=5 complete=1 jumps=0 gaps=0 noise_added_db_over_pre_message_baseline=3.000 noise_seed=131 noise_rms_before_acquisition=0.913 PASS=1
+SYNTHETIC noise-48
+site=AR-03 segment=A format=s16 packet_rows=5450 orbit_epoch=1.79856e+09 requested_utc=1798563264.000 aligned_data_utc=1798563264.512 geometry=62.500 Hz 20.480 s depth=2 words=1 capture_t0=1798563150.000 baseline_premsg_complex_rms=0.646
+RESULT words=0/1 payloads=ok addresses=ok wrong=0 quiet=0 complete=0 jumps=0 gaps=0 noise_added_db_over_pre_message_baseline=48.000 noise_seed=131 noise_rms_before_acquisition=162.269 PASS=0
+# pass A epoch=1798563262.512 holds=128 reliable=128 low_quality_or_missing=0 baseband_center_hz=-1306.167 offset_from_prediction_hz=-1249.865 median_abs_early_residual_hz=0.292 median_abs_late_residual_hz=0.360 median_late_minus_early_hz=-0.015
+# delay_ms=6.000 first_half_n=64 last_half_n=64 abs_mid_hz_first_last=0.263,0.318 abs_sweep_hz_first_last=0.307,0.462
+# pass B epoch=1798563430.448 holds=1920 reliable=1920 low_quality_or_missing=0 baseband_center_hz=-1409.516 offset_from_prediction_hz=-1250.135 median_abs_early_residual_hz=3.219 median_abs_late_residual_hz=3.224 median_late_minus_early_hz=0.040
+# delay_ms=2.000 first_half_n=960 last_half_n=960 abs_mid_hz_first_last=3.137,3.301 abs_sweep_hz_first_last=4.459,4.547
+SHA-256 of the input and native tools used, relative to the working kit
+3b1876c95c3f74e8aec5c01b127120296f3296c6a0438bbbe90a15e409ff61de  AMSAT-GP.kvn
+9c96bed7e1481ad5a915cd4717fd42078027d8ef16a73dbeb8fd28f2df3cd5da  ../../build/dev/libdatapump_matrix.a
+e674dafdb51a988c02300c30c3f60e2e34d597622b385bc8dce29be34d71aeb2  ../../build/dev/libdatapump_gui_application.a
+e0c412f42c48a9277518ac38b8aff526e22a039fb19630169fa57b24063df5ad  ../../build/dev/libdatapump_satellite.a
+3ce59a1952bb70d2f373857440e6557482abbd5069d81e92248a384f8f49954f  ../../build/dev/libdatapump_orbital_files.a
+529e2493ff1f763941380dcd0aec0301de98898bca3c8adfc9bf024b95f79a89  station
+c082a07eaeff76044605dd3ab69ab501cbfc92bfc52505240f49fe066630f7cd  station.cpp
+94b0fe1d987984a2df689db0abd9c157d9d9aaca3b3b144508cf9d3f2939dad5  later.hpp
+b4218bec7245e361c8a350f77ef32aab5319b4edbfa1e5c6c778bc691cfacb39  capture.cjs
+bad5df7445c970741a3eb7f282a70768e80ab90301397df7b4f871047df6c8c4  replay
+bcaf10ffd59bb938954ef95e90f7f93a156805a49d2564453ac753c128de5761  replay.cpp
+3c3c6cb52080a25a4c41e3b4d26cfa54cb8b9fa32ed8b9a3346b3931ad9ae4ce  drift
+0f9200b49ad6667e880160d408b680b580638700b2d7c9d4b27884ce9ca6c07a  drift.cpp
+0f37a4f99ebb12c473a282547ce035d6d6bdf90512bc85bcfad4b11c867fa869  rehearsal/check.cpp
+78f6d4c00306136b9dc49ffd78930f4edbc7a0a7a5249ec61da08ea75b1b1365  rehearsal/signal.cpp
+48bcc133295335b65f50114dd865233b1dfb1a06107de2812d919a0625f999ab  reference/A.full.s16
+5d7d8b3a8e42cb631127e4d709e67a9c92e56a07004185b6df6ce679fce4e213  reference/B.full.s16
+ce4d6ab8dfe5562aaeaa1e81313beed8af642377b2dc38642dd4a8a5bfe13a25  reference/R.full.s16
+20a64baccebc89814a9de28f6638966c9c9f154c62d19b68d8b5873237b8b12f  reference/A.tones.tsv
+3519125cd143588136f3b6c060285d62a786989df122c7cc8c1d54cee03a50cc  reference/B.tones.tsv
+80b3ddeb7a2fda23bdb138a8c180bd0a50152c4bbf43c6440fe39843b9ee46cf  reference/R.tones.tsv
+766aa54bc105808c8c3f92666b4055283c24756b063294fc804dced5c0209204  capture-test.cjs
+08366012fa9741dd95d5bf09cb92b71cc95fb06e3cbf57704cf3ef60d16befef  refresh
+1b7eea67a9592d51ccad04b8e0ff1bf84bc7c9e1e69dda65fe55c9ab67a2c467  sensitivity
