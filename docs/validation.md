@@ -1957,6 +1957,61 @@ interruption and Matrix GUI reruns also passed. All 61 cases passed
 across these runs. These are development checks, without on-air testing
 or release qualification.
 
+## Fast satellite WideIF reception
+
+The [opening regression](../tests/test_fast_if_opening.cpp) uses 48 ksample/s
+real signals generated from the Fast transmitter with a delayed onset,
+three possible epochs and additive noise. It covers both signs at
+5.75–5.90 kHz residual for ordinary and compact QAM, 31.25 baud FSK,
+four-bank FSK and SSB OFDM. Additional checks cover centered QAM, a
+stronger off-channel tone, a lone carrier and noise alone. The first
+runs exposed an FFT size cutoff on compact QAM, an FSK time stride in
+decimated units and a missing IF bin translation in the bank lookup.
+Bounded frequency tiles and native input coordinates resolved those cases.
+
+In a seeded OFDM comparison at a +5.75 kHz displacement, normalizing
+each candidate against the entire IF search lost the opening at noise
+standard deviations of 0.20, 0.25 and 0.30 in fixture sample units.
+Centered AF still acquired it. Normalizing against only the candidate's
+occupied bins recovered all three. Both paths missed at 0.60. The regression
+checks the epoch and frequency at 0.01, 0.10 and 0.25, plus a separate
+strong tone inside the search but outside the desired signal. These are
+opening detections for one synthetic waveform and noise seed, not measured
+packet error rates or RF sensitivity.
+
+On a Ryzen 5 PRO 5650U with 15 GiB RAM, the native C++ Release build
+took about 18–65 ms per 200 ms of candidate origins with these signals
+and 17–77 ms on the five noise-only fixtures in one local run. Sharing
+the keyed references across tiles reduced compact QAM from about 160 ms
+to 24–28 ms. These are CPU opening-search measurements only. They exclude
+the rest of the live receiver and do not qualify sustained throughput.
+
+The [Fast Session test](../tests/test_fast_session.cpp) replays an
+authenticated SSB text transmission through a simulated 12 kHz IF with
+a 4 kHz RF displacement. It recovers the original bytes and physical
+completion on both sidebands, including a 25 Hz/s trajectory and a
+400 Hz same-generation dial change on LSB. Capture timestamps supply
+the clock for the ordinary epoch search. A changed generation interrupts
+reception and an undersampled device is rejected. These device-free checks
+do not establish on-air sensitivity or the response of an individual
+radio. The Fast and Matrix GUI fixtures also check same-device reconnects
+and uninterrupted tracking across routine Doppler updates.
+
+The first broader run stalled in the Legacy observer handoff. Its fixture
+placed Legacy under RS-44 while Matrix reported no eligible pass. Even
+continuous input produced no projected audio without an acknowledged dial.
+With both receivers assigned the same simulated pass and continuous samples
+during settling, the handoff test passed, including its no-reopen check.
+
+The development GUI linked. All 28 shared contract tests and five
+modem and GUI boundary tests passed. Of 28 targeted and adjacent CTest
+entries, 27 passed, including every satellite IF and reconnect check.
+The remaining entry, `fast_ofdm_presence`, passed 84 of 87 cases.
+The acoustic cases `short_weak_cycle_tiles`,
+`current_auto3_keyed_file_no_spread` and `current_auto0_keyed_file_no_spread`
+failed exact source recovery. These use the acoustic receiver and match
+the [previously reproduced baseline failures](#fast-ic-7100-fm-audio-and-repeater-checks).
+
 ## IC-7100 RX path selection
 
 The [Matrix audio test](../tests/test_matrix_audio.cpp) exercises Console

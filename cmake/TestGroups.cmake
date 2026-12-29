@@ -94,6 +94,7 @@ set(_aliases
   "fast_fm_voice_repeater=fast_channel_probe"
   "fast_fm_diffuse_acquisition=fast_channel_probe"
   "fast_native_session_transport_contract=test_fast_native_session_rate_contract"
+  "fast_satellite_if=test_fast_session"
   "fast_session_acoustic_fsk_active_tail=test_fast_session"
   "fast_session_parallel_fsk_preroll=test_fast_session"
   "fast_session_marked_tape=test_fast_session"

@@ -224,12 +224,13 @@ It follows you between these modems. **Auto** is the default and uses
 ordinary demodulated audio on fixed-frequency Console. **Force WideIF**
 uses the 12 kHz IF over USB there. With either choice, eligible satellite
 digital reception uses WideIF, including passive Matrix Listen, Search,
-Beacon and prediction maintenance, plus Matrix Console following Legacy
-satellite tracking. WideIF runs the receiver in FM FIL1, so the speaker
-also sounds like FM.
+Beacon and prediction maintenance. Both Matrix Console and
+[Fast SSB](fast-mode.md#fast-satellite-reception) use the tracked IF when
+they follow a Legacy satellite DATA route. WideIF runs the receiver in
+FM FIL1, so the speaker also sounds like FM.
 
-Legacy voice, FM and AM reception, time-station measurements and Fast keep
-their normal audio paths. PEP calibration and transmit preparation use the
+Legacy voice, FM and AM reception, time-station measurements and fixed
+Fast operation keep their normal audio paths. PEP calibration and transmit preparation use the
 radio modes required by those operations. Tunnel retains its own scan selection.
 WideIF needs a paired 48 kHz input usable through 19.5 kHz. The row shows
 the requested mode and logical dial. Check the radio status for the actual

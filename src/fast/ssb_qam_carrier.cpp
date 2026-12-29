@@ -5,9 +5,11 @@
 #include "../search_fft.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 #include <vector>
@@ -49,7 +51,12 @@ Geometry geometry(const Profile& p, unsigned input_rate, double bound_hz) {
 
 std::vector<Complex> baseband(const Search& search, const Geometry& g, std::size_t first,
                               std::size_t count) {
-    const auto omega = tau * search.profile.carrier_hz / search.input_rate;
+    // The satellite IF path retains the physical IF center until after its
+    // acknowledged dial/Doppler trajectory has been removed. Mix the Fast
+    // waveform carrier from that real-IF coordinate into this same native
+    // baseband. Ordinary audio retains the original carrier exactly.
+    const auto carrier_hz=search.profile.carrier_hz+search.if_shift_hz;
+    const auto omega = tau * carrier_hz / search.input_rate;
     const auto cutoff = .29 / g.stride;
     std::vector<Complex> taps(2 * g.half_filter + 1);
     for (std::size_t i = 0; i < taps.size(); ++i) {
@@ -224,14 +231,38 @@ std::optional<Estimate> estimate(const Search& search, const Geometry& g,
         const auto score=concentration(fit,frequency,g.rate,fit_norm,pieces);
         if (score > best.score) best = {frequency, score};
     };
-    // Keep worst half-grid coherent loss below the loss at a quarter turn
-    // across the fit. Refinement runs on the same fitting samples only.
-    const auto slots = std::max(1U, static_cast<unsigned>(std::ceil(
-        8 * search.bound_hz * fit.size() / g.rate)));
-    auto step = 2 * search.bound_hz / slots;
-    for (unsigned i = 0; i <= slots; ++i) {
-        if (i % 32 == 0 && search.stop.stop_requested()) return {};
-        check(-search.bound_hz + i * step);
+    double step;
+    if(search.if_shift_hz>0.) {
+        // At satellite offsets, search all frequencies of the despread
+        // opening in one transform per coherent piece. Choose on fit only.
+        // The independent word below is still required for confirmation.
+        const auto size=std::bit_ceil(4*fit.size());
+        const fft::FloatPlan plan(size,search.stop);
+        std::vector<Complex> bins(size);
+        step=g.rate/size;
+        const auto limit=static_cast<int>(std::ceil(search.bound_hz/step));
+        std::vector<double> power(2*limit+1);
+        for(std::size_t part=0;part<pieces;++part) {
+            if(search.stop.stop_requested())return {};
+            const auto first=part*fit.size()/pieces,last=(part+1)*fit.size()/pieces;
+            std::ranges::fill(bins,Complex{});
+            std::ranges::copy(fit.subspan(first,last-first),bins.begin());
+            fft::fft(bins,false,plan,search.stop);
+            for(int k=-limit;k<=limit;++k)
+                power[k+limit]+=std::norm(bins[k<0?size+k:k]);
+        }
+        const auto bin=std::ranges::max_element(power)-power.begin()-limit;
+        check(std::clamp(bin*step,-search.bound_hz,search.bound_hz));
+    } else {
+        // Keep worst half-grid coherent loss below the loss at a quarter turn
+        // across the fit. Refinement runs on the same fitting samples only.
+        const auto slots = std::max(1U, static_cast<unsigned>(std::ceil(
+            8 * search.bound_hz * fit.size() / g.rate)));
+        step = 2 * search.bound_hz / slots;
+        for (unsigned i = 0; i <= slots; ++i) {
+            if (i % 32 == 0 && search.stop.stop_requested()) return {};
+            check(-search.bound_hz + i * step);
+        }
     }
     if (best.score < .24) return {};
     for (unsigned pass = 0; pass < 4; ++pass) {
@@ -246,6 +277,7 @@ std::optional<Estimate> estimate(const Search& search, const Geometry& g,
     if (confirmation < .20) return {};
     return Estimate{best.hz, std::min(best.score, confirmation)};
 }
+
 }
 
 std::size_t qam_search_samples(const Profile& p, std::uint32_t input_rate) {
@@ -255,10 +287,15 @@ std::size_t qam_search_samples(const Profile& p, std::uint32_t input_rate) {
     return g.horizon() + 4 * g.stride;
 }
 
-std::optional<Proposal> find_qam(const Search& search) {
+static std::optional<Proposal> find_qam_band(const Search& search,
+        std::span<std::vector<Complex>> cached={}) {
+    const bool wide_if=search.if_shift_hz>0.;
     if (search.stop.stop_requested() || search.first_origin > search.last_origin ||
         search.last_origin - search.first_origin > search.input_rate ||
-        !std::isfinite(search.bound_hz) || search.bound_hz < 0. || search.bound_hz > 500.) return {};
+        !std::isfinite(search.bound_hz) || search.bound_hz < 0. ||
+        (wide_if?search.bound_hz>6000.:search.bound_hz>500.) ||
+        !std::isfinite(search.if_shift_hz)||search.if_shift_hz<0.||
+        search.profile.carrier_hz+search.if_shift_hz>=.45*search.input_rate) return {};
     const auto g = geometry(search.profile, search.input_rate, search.bound_hz);
     if (search.last_origin > search.pcm.size() || g.horizon() > search.pcm.size() - search.last_origin) return {};
     const auto count = (search.last_origin - search.first_origin) / g.stride + 1;
@@ -279,17 +316,21 @@ std::optional<Proposal> find_qam(const Search& search) {
     fft::fft(transformed, false, plan, search.stop);
     std::vector<Complex> reference_fft(transform_size), fit(g.aperture), held(g.aperture);
     std::optional<Proposal> best;
-    for (auto epoch : search.epochs) {
+    for (std::size_t i=0;i<search.epochs.size();++i) {
         if (search.stop.stop_requested()) return {};
-        const auto reference = training(search, g, epoch);
-        if (reference.empty()) continue;
+        const auto epoch=search.epochs[i];
+        // Satellite tiles have identical geometry and keyed references.
+        std::vector<Complex> local;
+        auto& reference=cached.empty()?local:cached[i];
+        if(reference.empty())reference=training(search,g,epoch);
+        if (reference.empty()) return {};
         const auto fit_ref = energy(std::span(reference).first(g.aperture));
         const auto held_ref = energy(std::span(reference).subspan(g.held));
         const auto times = time_peaks(reference_fft, transformed, statistics, reference, g, plan,
                                      count, search.stop);
         for (const auto time : times) {
-            const auto found = estimate(search, g, std::span(observed).subspan(time, reference.size()),
-                                        reference, fit, held, fit_ref, held_ref);
+            const auto input=std::span(observed).subspan(time,reference.size());
+            const auto found=estimate(search,g,input,reference,fit,held,fit_ref,held_ref);
             if (found && (!best || found->score > best->score))
                 best = Proposal{epoch, search.first_origin + time * g.stride, found->hz, found->score};
         }
@@ -297,4 +338,30 @@ std::optional<Proposal> find_qam(const Search& search) {
     return search.stop.stop_requested() ? std::nullopt : best;
 }
 
+std::optional<Proposal> find_qam(const Search& search) {
+    if(search.if_shift_hz==0.)return find_qam_band(search);
+    if(!(search.bound_hz>=0.&&search.bound_hz<=6000.)||
+       search.if_shift_hz!=satellite_if_shift_hz||search.input_rate!=48000)return {};
+    // Narrower windows keep out-of-channel power out of the differential
+    // timing score and bound the FFT size even on slow compact profiles.
+    // Cover the full interval without ranking tiles by received energy.
+    const double half_width=search.profile.symbol_rate<500.?500.:1000.;
+    const auto bands=std::max(1U,static_cast<unsigned>(std::ceil(search.bound_hz/half_width)));
+    if(search.epochs.empty()||search.epochs.size()>3)return {};
+    std::array<std::vector<Complex>,3> cached;
+    Search band=search;
+    band.bound_hz=search.bound_hz/bands;
+    std::optional<Proposal> best;
+    for(unsigned i=0;i<bands;++i) {
+        if(search.stop.stop_requested())return {};
+        const auto center=(2.*i+1.-bands)*band.bound_hz;
+        band.if_shift_hz=search.if_shift_hz+center;
+        auto found=find_qam_band(band,cached);
+        if(found&&(!best||found->score>best->score)) {
+            found->offset_hz+=center;
+            best=found;
+        }
+    }
+    return best;
+}
 }

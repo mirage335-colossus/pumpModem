@@ -128,7 +128,7 @@ void Transceiver::reconcile() {
     // Idempotent selected/page calls are essential to preserve the armed pass.
     if(!matrix_satellite())matrix.satellite_page(false);
     if(modem!="matrix"&&!observing())matrix.selected(false);
-    legacy.receive_path(receive_path_,external&&modem=="matrix");
+    legacy.receive_path(receive_path_,external&&(modem=="matrix"||(modem=="fast"&&legacy_satellite())));
     legacy.station_role(observing(),external&&!legacy_satellite()&&direct(),external&&legacy_satellite());
     if(modem=="legacy") {
         legacy.selected(true);
@@ -156,9 +156,25 @@ void Transceiver::route_audio() {
         }
     }
     const bool playback=!paired||legacy.operator_audio_tx();
-    fast.set_radio_audio(modem=="fast"?paired:std::nullopt,modem!="fast"||playback);
+    const auto dial=paired&&!paired->empty()?legacy.console_if_dial():0;
+    const auto epoch=dial?legacy.console_if_epoch():0;
+    audio::ReceiveTuning fast_if;
+    double radius=0.;
+    if(paired&&!paired->empty()&&legacy_satellite()) {
+        // A brief disconnect between the pairing and dial queries must
+        // not expose raw satellite IF to a receiver expecting ordinary AF.
+        const auto mode=legacy.radio_mode();
+        if(mode.empty()||(mode=="USB-D"&&!dial))paired->clear();
+        else if(modem=="fast"&&dial) {
+            fast_if=legacy.console_if_tuning();
+            radius=std::min(6000.,legacy.console_if_radius());
+            if(!fast_if||!(radius>0.))paired->clear();
+        }
+    }
+    fast.set_radio_audio(modem=="fast"?paired:std::nullopt,modem!="fast"||playback,
+                         std::move(fast_if),epoch,radius);
     matrix.set_radio_audio(modem=="matrix"?paired:std::nullopt,modem=="matrix"&&legacy_satellite(),
-                           modem!="matrix"||playback,paired&&!paired->empty()?legacy.console_if_dial():0);
+                           modem!="matrix"||playback,dial,epoch);
 }
 OscillatorAccess Transceiver::oscillator_access() const {
     if(ats()) {
@@ -480,12 +496,24 @@ Transceiver::ScaleFrame Transceiver::scale() const {
         frame.windows=matrix.scale_windows();
     } else if(legacy_satellite()) {
         frame.index=legacy.scale_index();frame.frequency=legacy.scale_hz();
-        frame.windows.ft_dial_hz=legacy.scale_ft_dial_hz();
-        frame.windows.ft_search_hz=legacy.scale_if_search_hz();
+        const auto window=legacy.scale_if_search_hz();
+        if(modem=="fast") {
+            // The axis includes every tunable shoulder. Shade only a live,
+            // searching Fast receiver, in the nominal satellite frame.
+            const auto radius=fast.satellite_search_radius();
+            if(window&&radius>0.) {
+                const double center=(window->first+window->second)*.5;
+                frame.windows.ft_search_hz=std::pair{center-radius,center+radius};
+                frame.windows.fast_search=true;
+            }
+        } else {
+            frame.windows.ft_dial_hz=legacy.scale_ft_dial_hz();
+            frame.windows.ft_search_hz=window;
+        }
     }
     // Compute the axis from the selected radio even before a capture is
     // ready. Legacy keeps its IC-7100 preview when tracking is paused.
-    frame.wide_if=frame.index&&(frame.controlled||legacy_satellite())&&modem!="fast";
+    frame.wide_if=frame.index&&(frame.controlled||legacy_satellite());
     frame.windows.wide_if=frame.wide_if;
     if(offset_target!=frame) {
         offset_target=frame;

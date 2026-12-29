@@ -255,20 +255,36 @@ void borrowed_if() {
              "IF did not replace AF on the same paired PCM");
     require(bindings==1&&paired_input&&input_channels==Channels::left_mono,
             "IF capture lost the acknowledged dial or USB routing");
-    session.set_radio_audio("paired-pcm",true,true,435641000);
+    std::uint64_t connection_epoch=1;
+    session.set_radio_audio("paired-pcm",true,true,435641000,connection_epoch);
     wait_for(session,[&]{return session.listening()&&bindings==2&&wide_input;},
              "Borrowing the tracked IF did not replace the fixed dial model");
     const auto tracked=capture_opens.load();
     for(unsigned i=1;i<=10;++i) {
-        session.set_radio_audio("paired-pcm",true,true,435641000+10*i);
+        session.set_radio_audio("paired-pcm",true,true,435641000+10*i,connection_epoch);
         session.poll();
     }
     require(session.listening()&&bindings==2&&capture_opens==tracked,
             "Doppler updates restarted the IF receiver");
+    // A serial disconnect/reconnect may complete between GUI polls, leaving
+    // the paired PCM and acknowledged dial identical. The connection epoch
+    // must still restart Matrix so it reacquires a callback for the new
+    // acknowledged radio session instead of retaining an expired callback.
+    ++connection_epoch;
+    session.set_radio_audio("paired-pcm",true,true,435641100,connection_epoch);
+    wait_for(session,[&]{return session.listening()&&bindings==3&&capture_opens>tracked;},
+             "Same-dial radio reconnect did not reacquire the borrowed IF callback");
+    const auto reconnected=capture_opens.load();
+    for(unsigned i=1;i<=10;++i) {
+        session.set_radio_audio("paired-pcm",true,true,435641100+10*i,connection_epoch);
+        session.poll();
+    }
+    require(session.listening()&&bindings==3&&capture_opens==reconnected,
+            "Post-reconnect Doppler updates restarted the IF receiver");
     session.set_radio_audio("paired-pcm",true);
-    wait_for(session,[&]{return session.listening()&&capture_opens>tracked&&!wide_input;},
+    wait_for(session,[&]{return session.listening()&&capture_opens>reconnected&&!wide_input;},
              "Returning to AF kept the old IF owner");
-    require(bindings==2&&output_attempts==output&&!capture_overlap,
+    require(bindings==3&&output_attempts==output&&!capture_overlap,
             "An RX path change started playback or overlapped captures");
     session.close();
 }

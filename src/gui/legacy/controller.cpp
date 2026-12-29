@@ -104,7 +104,7 @@ struct Controller::Impl {
     enum class Role { normal, matrix_observer, external_console, external_satellite };
     Role role=Role::normal;
     satellite::ReceivePath receive_path=satellite::ReceivePath::automatic;
-    bool matrix_console=false;
+    bool if_consumer=false;
     bool satellite_view=false;
     bool observing() const {return role==Role::matrix_observer;}
     bool borrowed() const {return role!=Role::normal;}
@@ -1036,11 +1036,11 @@ struct Controller::Impl {
     }
     bool controlled() const {return satellites.visible()||console_rig.direct();}
     void console_path() {
-        // The other external Console owner (Fast) expects ordinary AF.
-        console_rig.receive_path(role==Role::external_console&&!matrix_console?
+        // Fixed-frequency Fast expects ordinary AF. Satellite borrowing has its own IF route.
+        console_rig.receive_path(role==Role::external_console&&!if_consumer?
             satellite::ReceivePath::automatic:receive_path);
         satellites.external_operator(role==Role::external_satellite,
-                                     role==Role::external_satellite&&matrix_console);
+                                     role==Role::external_satellite&&if_consumer);
     }
     void station_owner(bool role_change=false) {
         // Release the old CI-V owner before exposing its replacement. The
@@ -1817,12 +1817,12 @@ void Controller::station_role(bool observe_matrix,bool external_console,bool ext
     p.station_owner(true);
     p.changed_settings();
 }
-void Controller::receive_path(satellite::ReceivePath path,bool matrix_console) {
+void Controller::receive_path(satellite::ReceivePath path,bool if_consumer) {
     auto& p=*impl_;
-    if(p.closing||(p.receive_path==path&&p.matrix_console==matrix_console))return;
+    if(p.closing||(p.receive_path==path&&p.if_consumer==if_consumer))return;
     const bool fixed_path_changes=p.receive_path!=path;
     p.receive_path=path;
-    p.matrix_console=matrix_console;
+    p.if_consumer=if_consumer;
     p.console_path();
     if(fixed_path_changes&&p.console_rig.direct()&&!p.borrowed()) {
         p.pending_tx.reset();
@@ -1832,9 +1832,18 @@ void Controller::receive_path(satellite::ReceivePath path,bool matrix_console) {
 bool Controller::console_if_active() const {
     return console_if_dial()!=0;
 }
+double Controller::console_if_radius() const {
+    return impl_->satellites.external_if_radius();
+}
+std::uint64_t Controller::console_if_epoch() const {
+    const auto& p=*impl_;
+    if(p.closing||!p.if_consumer)return 0;
+    if(p.role==Impl::Role::external_satellite)return p.satellites.external_if_epoch();
+    return p.role==Impl::Role::external_console?p.console_rig.if_epoch():0;
+}
 std::uint64_t Controller::console_if_dial() const {
     const auto& p=*impl_;
-    if(p.closing||!p.matrix_console)return 0;
+    if(p.closing||!p.if_consumer)return 0;
     if(p.role==Impl::Role::external_satellite)return p.satellites.external_if_dial();
     return p.role==Impl::Role::external_console?p.console_rig.if_dial():0;
 }

@@ -92,8 +92,10 @@ public:
     bool tracking() const {
         return (tracking_||(scan_&&ft_station_))&&!observing_&&!screensaver_;
     }
-    void external_operator(bool external,bool matrix_console=false);
+    void external_operator(bool external,bool if_consumer=false);
     std::uint64_t external_if_dial() const;
+    double external_if_radius() const {return .5*(plan_.if_band.high-plan_.if_band.low);}
+    std::uint64_t external_if_epoch() const;
     audio::ReceiveTuning external_if_tuning() const;
     std::string radio_dial() const;
     std::string radio_mode() const;
@@ -277,9 +279,9 @@ private:
     double target_since_=0;
     std::uint64_t radio_epoch_=0;
     satellite::RigPlan plan_;
-    // Fast can borrow an AF split. Matrix Console can consume the same
-    // tracked IF as Legacy, independently of its fixed-dial preference.
-    bool wide_if_enabled() const {return !external_operator_||external_matrix_console_;}
+    // Satellite borrowers explicitly acknowledge the tracked IF format.
+    // An AF-only consumer cannot inherit or tune an acquisition shoulder.
+    bool wide_if_enabled() const {return !external_operator_||external_if_consumer_;}
     std::vector<int> if_offsets_;
     std::optional<double> offset_;
     legacy::Config scale_config_;
@@ -314,7 +316,7 @@ private:
     std::optional<ScanRestore> scan_;
     bool scan_warning_=false;
     double next_update_=0,next_usb_=0;
-    bool visible_=false,observing_=false,external_operator_=false,external_matrix_console_=false,
+    bool visible_=false,observing_=false,external_operator_=false,external_if_consumer_=false,
          tracking_=true,screensaver_=false;
     bool initialized_=false,dirty_=false,ready_=false,baseline_valid_=false;
     bool automatic_file_saving_=false;

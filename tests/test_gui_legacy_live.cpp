@@ -2121,7 +2121,9 @@ void satellite_modem_handoff() {
             if(done())return;
             if(std::chrono::steady_clock::now()>=deadline)
                 throw std::runtime_error(std::string(why)+" · "+app.field(F::legacy_status).text+
-                    " / "+app.field(F::legacy_sat_status).text+" / "+app.field(F::matrix_status).text);
+                    " / "+app.field(F::legacy_sat_status).text+" / "+app.field(F::matrix_status).text+
+                    " / "+app.field(F::satellite_status).text+" / history "+
+                    std::to_string(app.field(F::legacy_history_scroll).scroll.maximum));
             std::this_thread::sleep_for(5ms);
         } while(true);
     };
@@ -2176,6 +2178,12 @@ void satellite_modem_handoff() {
     app.select(F::matrix_source,"live");
     check(app.field(F::transceiver_tuning).selected=="matrix"&&app.field(F::satellite_operation).selected=="track",
           "Matrix Satellite did not take over the Legacy station for Matrix reception");
+    // Give Matrix the same overhead pass. Its Auto survey can legitimately
+    // have no target at the default site, leaving no owned IF to observe.
+    app.edit(F::satellite_latitude,std::to_string(point->latitude_deg));
+    app.edit(F::satellite_longitude,std::to_string(point->longitude_deg));
+    app.activate(C::satellite_set_site);
+    app.select(F::satellite_target,"mode-"+std::to_string(rs-modes.begin()));
     app.select(F::satellite_operation,"listen");
     wait([&]{return paired()&&fixture::capture_starts>working&&app.field(F::satellite_operation).selected=="listen";},
          "Matrix did not acquire the paired satellite input");
@@ -2189,10 +2197,14 @@ void satellite_modem_handoff() {
     app.select(F::fast_mode,"legacy");app.navigate(P::legacy_satellite);
     check(app.field(F::transceiver_tuning).selected=="matrix"&&!app.enabled(C::legacy_sat_listen),
           "Legacy took over a forced Matrix station");
-    feed();
     const auto observed=app.field(F::legacy_history_scroll).scroll.maximum;
+    // The survey capture can open before the first physical IF dial has
+    // settled. Keep delivering blocks across that interval, as a real card
+    // would. Only audio projected from an acknowledged dial can advance RX.
+    fixture::suite_loopback=2;
     wait([&]{return app.field(F::legacy_history_scroll).scroll.maximum>observed;},
          "Matrix observation did not advance the Legacy waterfall");
+    fixture::suite_loopback=0;
     check(paired()&&fixture::capture_starts==matrix,"Legacy observation reopened the Matrix input");
     replace_input({});
     app.select(F::transceiver_tuning,"auto");

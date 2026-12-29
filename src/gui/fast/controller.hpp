@@ -3,6 +3,7 @@
 #include "../bitmap.hpp"
 #include "clock_control.hpp"
 #include "datapump/audio.hpp"
+#include "datapump/receive_tuning.hpp"
 #include <functional>
 #include <memory>
 #include <optional>
@@ -27,7 +28,9 @@ public:
     // A radio owns both directions while paired. An empty device means the
     // radio is still connecting. Only nullopt allows the ordinary audio route.
     // A paired radio may still receive while using its mic or an RX-only pass.
-    void set_radio_audio(std::optional<std::string> device,bool can_play=true);
+    void set_radio_audio(std::optional<std::string> device,bool can_play=true,
+                         audio::ReceiveTuning tuning={},std::uint64_t epoch=0,double radius_hz=0.);
+    double satellite_search_radius() const;
     // Explicit station choices override per-profile defaults across changes.
     void set_station_field(ui::Field fast_field,std::string value);
     // Passive native-rate live input; see fast::Session's segment events.

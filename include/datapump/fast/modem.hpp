@@ -205,7 +205,9 @@ public:
              std::stop_token stop,std::optional<ChannelAssumptions> assumptions={},
              std::optional<NativeReceiverInput> native_input={},ReceiverInputModel input_model=ReceiverInputModel::unknown,
              WaveformSettings waveform={},SymbolObserver preamble_observer={},SymbolObserver fsk_scatter={},
-             bool preamble_gain_feedback=false);
+             bool preamble_gain_feedback=false,
+             // Only for Doppler-stabilized satellite IF at 48 kHz. Zero selects ordinary audio.
+             double satellite_if_radius_hz=0.);
     ~Receiver();
     Receiver(Receiver&&) noexcept;
     Receiver& operator=(Receiver&&) noexcept;

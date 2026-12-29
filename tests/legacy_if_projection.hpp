@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../src/legacy/satellite_if.hpp"
+#include "datapump/if_projector.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,7 +11,7 @@
 #include <vector>
 
 inline void test_legacy_if_projection() {
-    using datapump::legacy::detail::SatelliteIf;
+    using SatelliteIf=datapump::audio::IfProjector<6>;
     constexpr double pi=std::numbers::pi;
     constexpr unsigned input_rate=48000;
 
@@ -26,6 +26,34 @@ inline void test_legacy_if_projection() {
         }
         return 2.*std::hypot(real,imag)/double(samples.size()-first);
     };
+
+    // The same shared projector can retain a full 48 kHz clock for Fast.
+    // It must produce ordinary 1.5 kHz USB audio, without admitting the
+    // real IF's mirrored lower sideband or changing sample coordinates.
+    {
+        constexpr std::size_t frames=input_rate;
+        std::vector<float> input(frames);
+        for(std::size_t i=0;i<frames;++i) {
+            const double t=double(i)/input_rate;
+            input[i]=float(std::cos(2.*pi*(12000.+1500.)*t)+
+                           std::cos(2.*pi*(12000.-1500.)*t));
+        }
+        const int offsets[]{0};
+        datapump::audio::IfProjector<1> receiver(offsets,0.,0.);
+        receiver.process(input,0.,0.);
+        const auto out=receiver.audio(0);
+        if(out.size()!=input.size())
+            throw std::runtime_error("48 kHz IF projector changed sample coordinates");
+        double real=0,imag=0;
+        for(std::size_t i=1000;i<out.size();++i) {
+            const double phase=2.*pi*1500.*double(i)/input_rate;
+            real+=out[i]*std::cos(phase);
+            imag-=out[i]*std::sin(phase);
+        }
+        const double wanted=2.*std::hypot(real,imag)/double(out.size()-1000);
+        if(std::abs(wanted-1.)>.025||receiver.workspace_bytes()==0)
+            throw std::runtime_error("48 kHz IF projector lost selected audio or workspace accounting");
+    }
 
     // A real IF also contains the negative-frequency mirror. Only the
     // selected positive sideband should reach Legacy's ordinary audio.

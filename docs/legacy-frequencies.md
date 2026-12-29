@@ -108,7 +108,7 @@ for **Satellite**. Open that tab to use radio
 tracking. Check the station coordinates and pass display. These are the
 catalog references before automatic search placement, calibration and Doppler.
 
-On the Satellite tab, Legacy and Matrix use one
+Legacy, Matrix and Fast following Legacy satellite tracking share one
 [IC-7100 acquisition table](../include/datapump/satellite/if_acquisition.hpp).
 It defines the initial center displacement, search radius and allowance for
 the occupied signal. The [measured IF response and per-relay ranges](matrix-satellite.md#automatic-matrix-reception)
@@ -126,9 +126,10 @@ The displayed USB dial is the virtual lower edge of the selected audio
 channel. The physical VFO appears separately in the satellite status.
 The radio's **transmit** DATA sideband, audio cursor, channel pairing and
 power rules are independent of this receive adjustment. Legacy voice uses
-ordinary audio. When Matrix Console follows Legacy satellite digital
-tracking, its receiver uses WideIF under either Fixed RX setting. The
-operator still keys the borrowed split.
+ordinary audio. Matrix Console and [Fast SSB](fast-mode.md#fast-satellite-reception)
+use WideIF under either Fixed RX setting when they follow Legacy satellite
+digital tracking. The operator still keys the borrowed split. The blue
+receive-only regions outside the paired interval have no uplink.
 
 Each FT browser searches audio up to 3900 Hz. The wide receiver overlaps
 adjacent channels so their 400–3400 Hz interiors cover the search interval.

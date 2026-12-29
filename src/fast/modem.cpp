@@ -3643,6 +3643,7 @@ struct Receiver::Carrier {
     ChannelAssumptions residual;
     std::uint32_t rate;
     std::stop_token stop;
+    bool satellite_if;
     detail::ssb_carrier::Acquisition acquisition;
     WaveformSettings waveform;
     std::optional<NativeReceiverInput> native;
@@ -3661,12 +3662,16 @@ struct Receiver::Carrier {
 
     Carrier(const Profile& p,ChannelAssumptions a,std::uint32_t input_rate,std::stop_token token,
             WaveformSettings w,std::optional<NativeReceiverInput> input,ValidatedIntervalSink callback,
-            SymbolObserver iq,SymbolObserver raw,SymbolObserver preamble,SymbolObserver scatter)
-        :profile(p),residual(centered(a)),rate(input_rate),stop(token),acquisition(p,rate,a,w,token),
+            SymbolObserver iq,SymbolObserver raw,SymbolObserver preamble,SymbolObserver scatter,double if_radius)
+        :profile(p),residual(centered(a)),rate(input_rate),stop(token),satellite_if(if_radius>0.),
+         acquisition(p,rate,a,w,token,if_radius),
          waveform(std::move(w)),native(std::move(input)),sink(std::move(callback)),
          observer(std::move(iq)),input_observer(std::move(raw)),preamble_observer(std::move(preamble)),
          fsk_scatter(std::move(scatter)) {
         active=ordinary(waveform);
+        // Retain the normal centered receiver even if the broader opening
+        // search cannot nominate this particular signal.
+        if(satellite_if)translator.emplace(rate,0.,true);
     }
 
     std::unique_ptr<Receiver> ordinary(WaveformSettings address) const {
@@ -3707,7 +3712,7 @@ struct Receiver::Carrier {
         nomination_score=result.score;
         auto addressed=waveform;
         addressed.epoch=result.epoch;
-        translator.emplace(rate,carrier_hz);
+        translator.emplace(rate,carrier_hz,satellite_if);
         const auto translate=[&](detail::ssb_carrier::Translation& mixer,std::span<const float> remaining) {
             std::vector<float> out;
             out.reserve(remaining.size());
@@ -3784,7 +3789,7 @@ struct Receiver::Carrier {
                 // A disjoint opening window can supply stronger evidence while
                 // the earlier nomination still awaits full keyed verification.
                 const bool newer=acquisition.opening_tick()>opening+rate/5&&proposed.score>nomination_score;
-                if(!translator||!state.failure.empty()||captured>=deadline||newer)choose();
+                if(!nomination_score||!state.failure.empty()||captured>=deadline||newer)choose();
                 if(state.acquired)acquisition.release();
                 else acquisition.advance();
             } else if(!count)break;
@@ -3823,7 +3828,8 @@ void Receiver::initialize_standard(Profile p,IntervalSink sink,SymbolObserver ob
 Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,SymbolObserver input_observer,
                    std::stop_token stop,std::optional<ChannelAssumptions> assumptions,
                    std::optional<NativeReceiverInput> native_input,ReceiverInputModel model,WaveformSettings waveform,
-                   SymbolObserver preamble_observer,SymbolObserver fsk_scatter,bool preamble_gain_feedback)
+                   SymbolObserver preamble_observer,SymbolObserver fsk_scatter,bool preamble_gain_feedback,
+                   double satellite_if_radius_hz)
     : stop_(stop) {
     validate(p);
     input_sample_rate_=p.sample_rate;
@@ -3833,6 +3839,13 @@ Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,
     if(model!=ReceiverInputModel::unknown)
         throw Error("Fast uses one synchronous receiver; ideal timing reference opt-ins are unsupported");
     if(!sink)throw std::invalid_argument("fast receiver requires an interval sink");
+    if(satellite_if_radius_hz!=0.) {
+        if(!(satellite_if_radius_hz>0.&&satellite_if_radius_hz<=6000.)||p.sample_rate!=48000||
+           p.channel!=Channel::ssb||waveform.mark_tape||waveform.tape_handoff||
+           occupied_lower_hz(p)<100.||occupied_upper_hz(p)>3650.)
+            throw Error("Fast WideIF requires a 48 kHz SSB profile without a tape mark");
+        if(!assumptions)assumptions.emplace();
+    }
     if(waveform.mark_tape) {
         const auto declared=assumptions.value_or(ChannelAssumptions{});
         const auto bounds=receiver_assumption_bounds(p,declared);
@@ -3842,12 +3855,14 @@ Receiver::Receiver(Profile p,ValidatedIntervalSink sink,SymbolObserver observer,
             std::move(fsk_scatter),std::move(waveform));
         return;
     }
-    if(assumptions&&assumptions->ssb_capture_offset_hz>0.) {
+    if(assumptions&&(satellite_if_radius_hz>0.||assumptions->ssb_capture_offset_hz>0.)) {
         (void)receiver_assumption_bounds(p,*assumptions);
         if(native_input)input_sample_rate_=fsk::validate_input_format(p,Carrier::centered(*assumptions),native_input,stop,model);
+        if(satellite_if_radius_hz>0.&&input_sample_rate_!=48000)
+            throw Error("Fast WideIF requires native 48 kHz input");
         carrier_=std::make_unique<Carrier>(p,*assumptions,input_sample_rate_,stop,std::move(waveform),
             std::move(native_input),std::move(sink),std::move(observer),std::move(input_observer),
-            std::move(preamble_observer),std::move(fsk_scatter));
+            std::move(preamble_observer),std::move(fsk_scatter),satellite_if_radius_hz);
         return;
     }
     // All public callbacks share complete-path admission, including callers

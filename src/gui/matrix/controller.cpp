@@ -872,6 +872,7 @@ struct Controller::Impl {
     SatelliteCalibrationBinding satellite_calibration;
     std::optional<std::string> station_device;
     std::uint64_t console_if_dial=0;
+    std::uint64_t console_if_epoch=0;
     std::function<audio::ReceiveTuning()> console_if_source;
     std::function<datapump::matrix::ReceiveCalibration()> receive_calibration;
     ManualCalibration manual_receiver;
@@ -4459,9 +4460,9 @@ void Controller::set_console_if_source(std::function<audio::ReceiveTuning()> sou
     impl_->console_if_source=std::move(source);
 }
 void Controller::set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play,
-                                 std::uint64_t console_if_dial) {
+                                 std::uint64_t console_if_dial,std::uint64_t console_if_epoch) {
     auto& p=*impl_;
-    if(!device||device->empty())console_if_dial=0;
+    if(!device||device->empty())console_if_dial=console_if_epoch=0;
     // While following Legacy the tuning callback carries the changing
     // physical dial. Do not restart the worker on every Doppler step.
     const bool if_changed=external_satellite?bool(p.console_if_dial)!=bool(console_if_dial):
@@ -4469,12 +4470,13 @@ void Controller::set_radio_audio(std::optional<std::string> device,bool external
     // AF and IF can be carried by the exact same PCM device. A change in the
     // physical input must end the old history before starting its replacement.
     const bool route_changed=p.station_device!=device||p.external_satellite!=external_satellite||
-                             if_changed;
+                             if_changed||p.console_if_epoch!=console_if_epoch;
     if(!device)can_play=true;
     if(!route_changed&&p.station_can_play==can_play)return;
     p.station_can_play=can_play;
     p.station_device=std::move(device);
     p.console_if_dial=console_if_dial;
+    p.console_if_epoch=console_if_epoch;
     p.external_satellite=external_satellite;
     ++p.revision;
     if(p.on_satellite||!p.selected||!p.live_selected())return;

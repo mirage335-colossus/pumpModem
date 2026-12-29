@@ -512,9 +512,75 @@ void audio_reconfiguration() {
         check(fixture::last_device=="second"&&!fixture::last_options.exclusive,
             "Turning Fast Exclusive off did not restore the shared capture route");
     }
+
+    // Fast can borrow Legacy's satellite IF stream. A same-device reconnect
+    // can be shorter than the GUI polling interval, so the route needs the
+    // radio epoch as well as its device and IF-presence state.
+    const auto original_profile=controller.field(F::fast_profile).selected;
+    const auto before_ssb=fixture::capture_opens.load();
+    controller.select(F::fast_profile,"ssb");
+    wait([&]{return controller.field(F::fast_profile).selected=="ssb"&&fixture::capture_active==1&&
+        (original_profile=="ssb"||fixture::capture_opens>before_ssb);},
+        "Fast SSB profile did not become active for IF capture");
+    const auto provide_if_audio=[] {
+        std::lock_guard lock(fixture::mutex);
+        fixture::position=0;
+        fixture::input.resize(48000*4);
+        for(std::size_t i=0;i<fixture::input.size();++i)
+            fixture::input[i]=.01F*std::sin(2*std::numbers::pi*1000*static_cast<double>(i)/48000);
+    };
+    provide_if_audio();
+    std::atomic<unsigned> initial_if_queries=0,reconnected_if_queries=0;
+    const auto if_tuning=[](double offset,std::atomic<unsigned>& queries) -> audio::ReceiveTuning {
+        return [&queries,offset](double utc)->std::optional<audio::TuningSegment> {
+            ++queries;
+            return audio::TuningSegment{offset,0.,utc+0.5,17,0,true,
+                audio::IfBand{-4500.,7500.,0.,6000.,false}};
+        };
+    };
+    std::uint64_t radio_epoch=41;
+    opens=fixture::capture_opens.load();
+    controller.set_radio_audio("paired-if",false,if_tuning(-2800.,initial_if_queries),radio_epoch,6000.);
+    wait([&] {
+        return fixture::capture_opens==opens+1&&fixture::capture_active==1&&
+            controller.satellite_search_radius()==6000.&&
+            controller.field(F::fast_status).text.find("Satellite WideIF ±6000 Hz")!=std::string::npos;
+    },"Fast borrowed satellite IF did not become ready for its wide search");
+    check(initial_if_queries>0,"Fast did not query its borrowed satellite IF tuning callback");
+    const auto if_ready_opens=fixture::capture_opens.load();
+    for(unsigned i=1;i<=8;++i) {
+        controller.set_radio_audio("paired-if",false,if_tuning(-2800.+i*20.,initial_if_queries),radio_epoch,6000.);
+        controller.poll();
+    }
+    check(fixture::capture_opens==if_ready_opens&&fixture::capture_active==1,
+          "Fast Doppler updates reopened its borrowed IF capture");
+    provide_if_audio();
+    ++radio_epoch;
+    controller.set_radio_audio("paired-if",false,if_tuning(-2800.,reconnected_if_queries),radio_epoch,6000.);
+    wait([&] {
+        return fixture::capture_opens==if_ready_opens+1&&fixture::capture_active==1&&
+            controller.satellite_search_radius()==6000.&&reconnected_if_queries>0;
+    },"Fast same-route radio reconnect did not use a fresh borrowed IF callback");
+    const auto after_reconnect=fixture::capture_opens.load();
+    for(unsigned i=1;i<=8;++i) {
+        controller.set_radio_audio("paired-if",false,if_tuning(-2800.+i*20.,reconnected_if_queries),radio_epoch,6000.);
+        controller.poll();
+    }
+    check(fixture::capture_opens==after_reconnect&&fixture::capture_active==1,
+          "Fast post-reconnect Doppler updates reopened the borrowed IF capture");
+    controller.set_radio_audio("second");
+    wait([&] {return fixture::capture_opens==after_reconnect+1&&fixture::capture_active==1;},
+         "Fast leaving the borrowed IF did not restore ordinary audio");
+    const auto before_restore=fixture::capture_opens.load();
+    controller.select(F::fast_profile,original_profile);
+    wait([&] {return controller.field(F::fast_profile).selected==original_profile&&fixture::capture_active==1&&
+        (original_profile=="ssb"||fixture::capture_opens>before_restore);},
+        "Fast original profile did not resume after IF testing");
+    check(!fixture::capture_overlap,"Fast borrowed IF reconnect overlapped old and new captures");
     check(!fixture::capture_overlap,"Fast reconfiguration opened audio before the old capture closed");
     controller.close();wait([&] {return controller.ready_to_close();},"Fast reconfigured capture did not close");
     check(fixture::capture_active==0,"Fast close acknowledged before capture release");
+    {std::lock_guard lock(fixture::mutex);fixture::input.clear();fixture::position=0;}
 
     // A modem switch stops receive-only capture. The boundary is visible
     // immediately and remains in the waterfall when reception resumes.

@@ -1,5 +1,6 @@
 #pragma once
 #include "datapump/audio.hpp"
+#include "datapump/receive_tuning.hpp"
 #include "datapump/fast/profile.hpp"
 #include "datapump/fast/simulation.hpp"
 #include "datapump/fast/telemetry.hpp"
@@ -69,6 +70,10 @@ struct Settings {
     // Explicit System default split route. Keep exclusive capture and its
     // hardware gain control while allowing other clients on the output.
     bool shared_playback=false;
+    // Local capture route. The callback dates each block against the acknowledged
+    // physical dial. The search radius is frozen for this receive epoch.
+    audio::ReceiveTuning satellite_if{};
+    double satellite_if_radius_hz=6000.;
     bool exclusive_playback() const noexcept {return exclusive&&!shared_playback;}
     const std::optional<AmateurKey>& source_signing_key() const noexcept {
         return key?private_signing_key:amateur_key;
@@ -106,6 +111,7 @@ struct Snapshot {
     double loopback_audio_limit_seconds=0,loopback_wall_limit_seconds=0;
     std::uint64_t transmitted_samples=0,captured_samples=0;
     std::uint32_t capture_sample_rate=0;
+    double satellite_if_radius_hz=0.;
     std::uint32_t capture_hardware_sample_rate=0,playback_hardware_sample_rate=0;
     bool decoding_stopped=false;
     std::uint64_t revision=0,source_bytes=0,intervals=0,authenticated_groups=0;

@@ -1,8 +1,13 @@
 #pragma once
 
 #include "datapump/fast/modem.hpp"
+#include "datapump/if_projector.hpp"
 
 namespace datapump::fast::detail::ssb_carrier {
+
+// Receiver-local frequency translation only. An integer multiple of the
+// parallel FSK and OFDM bins keeps the original training grid intact.
+inline constexpr double satellite_if_shift_hz=10500.;
 
 // Origins are inclusive candidate times of the ordinary transmission start,
 // relative to this current native-rate input window. The epoch hypotheses
@@ -17,6 +22,7 @@ struct Search {
     const ChannelAssumptions& assumptions;
     double bound_hz;
     std::stop_token stop;
+    double if_shift_hz=0.;
 };
 
 struct Proposal {
@@ -37,7 +43,8 @@ std::optional<Proposal> find_fsk(const Search&);
 
 class Acquisition {
 public:
-    Acquisition(const Profile&,std::uint32_t rate,ChannelAssumptions,WaveformSettings,std::stop_token);
+    Acquisition(const Profile&,std::uint32_t rate,ChannelAssumptions,WaveformSettings,std::stop_token,
+                double if_radius_hz=0.);
     std::size_t consume(std::span<const float>,std::uint64_t batch_end);
     const std::optional<Proposal>& proposal() const noexcept {return proposal_;}
     std::uint64_t opening_tick() const noexcept;
@@ -52,6 +59,7 @@ private:
     ChannelAssumptions assumptions_;
     WaveformSettings waveform_;
     std::stop_token stop_;
+    double if_radius_hz_;
     std::size_t region_,horizon_,retention_,first_origin_=0;
     std::uint64_t front_=0;
     std::vector<float> pcm_;
@@ -62,12 +70,15 @@ private:
 // Output sample coordinates match input coordinates after finite lookahead.
 class Translation {
 public:
-    Translation(std::uint32_t sample_rate,double observed_offset_hz);
+    Translation(std::uint32_t sample_rate,double observed_offset_hz,bool satellite_if=false);
     std::span<const float> push(std::span<const float>);
     std::size_t workspace_bytes() const noexcept;
     std::size_t radius() const noexcept {return radius_;}
     static constexpr std::size_t maximum_block=2048;
 private:
+    std::optional<audio::IfProjector<1>> filter_;
+    double if_dial_=0.;
+    std::size_t warmup_=0;
     std::vector<double> kernel_;
     std::vector<float> pcm_,output_;
     std::size_t radius_,center_,rotation_count_=0;

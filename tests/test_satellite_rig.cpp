@@ -651,10 +651,10 @@ void legacy_satellite_if() {
     auto t=std::make_unique<FakeCiv>();auto* fake=t.get();Rig candidate(std::move(t));
     check(!candidate.tune(borrowed).empty()&&!fake->opened&&!fake->keyed,
           "Legacy IF allowed externally controlled PTT");
-    // Only the IF-capable Matrix consumer opts into this split. Changing
+    // Only an IF-capable consumer opts into this split. Changing
     // ownership must keep PTT manual even with an approved power setting.
     split.operator_ptt=true;
-    split.operator_matrix_if=true;
+    split.operator_console_if=true;
     check(candidate.tune(split).empty()&&fake->audio[0x84]==Bytes{1}&&fake->split==1&&
           fake->mode[1]==Bytes({0,1,1})&&fake->freq[1]==frequency_bytes(split.tx_dial_hz)&&
           !candidate.key_transmit([]{return true;}).empty()&&!fake->keyed,

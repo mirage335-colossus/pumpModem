@@ -29,8 +29,10 @@ public:
     // A Matrix observer consumes the existing stream. External owners
     // borrow the dial and paired codec without a second Legacy capture.
     void station_role(bool observe_matrix,bool external_console,bool external_satellite);
-    void receive_path(satellite::ReceivePath path,bool matrix_console=false);
+    void receive_path(satellite::ReceivePath path,bool if_consumer=false);
     bool console_if_active() const;
+    double console_if_radius() const;
+    std::uint64_t console_if_epoch() const;
     std::uint64_t console_if_dial() const;
     audio::ReceiveTuning console_if_tuning() const;
     std::optional<std::string> radio_audio() const;

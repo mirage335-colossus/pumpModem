@@ -43,8 +43,51 @@ std::vector<float> input;
 std::vector<float> output;
 std::string capture_device,playback_device;
 std::size_t offset=0,capture_limit=0;
+std::optional<std::uint32_t> capture_format_rate;
+std::optional<double> capture_usable_passband;
 bool hold=false,record=false,loopback=false,pace_playback=false,capture_may_block=false;
 bool model_capture_gain=false,expose_capture_gain=false;
+bool satellite_if_fixture=false;
+double satellite_if_shift_hz=0.,satellite_if_slope_hz_s=0.,satellite_if_dial_step_hz=0.;
+double satellite_if_dial_step_after_s=1.;
+bool satellite_if_lsb=false;
+class UpperSsbIf {
+    static constexpr std::size_t taps=129,delay=taps/2;
+    std::array<double,taps> hilbert_{};
+    std::array<float,taps> history_{};
+    std::uint64_t sample_=0;
+    double phase_=0.;
+public:
+    UpperSsbIf() {
+        for(std::size_t lag=0;lag<taps;++lag) {
+            const double n=static_cast<double>(lag)-static_cast<double>(delay);
+            if(n==0.||std::fmod(std::abs(n),2.)<.5)continue;
+            const double window=.42-.5*std::cos(2.*std::numbers::pi*lag/(taps-1))+
+                .08*std::cos(4.*std::numbers::pi*lag/(taps-1));
+            hilbert_[lag]=2./(std::numbers::pi*n)*window;
+        }
+    }
+    void apply(std::span<float> samples,double carrier,double slope_hz_s,double dial_step_hz,
+               double dial_step_after_s,bool lsb,std::uint32_t rate) {
+        for(auto& sample:samples) {
+            history_[sample_%taps]=sample;
+            double quadrature=0.;
+            for(std::size_t lag=0;lag<taps;++lag)
+                quadrature+=hilbert_[lag]*history_[(sample_+taps-lag)%taps];
+            const float delayed=history_[(sample_+taps-delay)%taps];
+            const double t=static_cast<double>(sample_)/rate;
+            // The callback's offset is logical dial minus actual radio dial;
+            // a positive physical dial step therefore moves received IF down.
+            const double frequency=carrier+slope_hz_s*t-(t>=dial_step_after_s?dial_step_hz:0.);
+            const double phase=phase_;
+            phase_+=2.*std::numbers::pi*frequency/rate;
+            if(phase_>2.*std::numbers::pi)phase_=std::remainder(phase_,2.*std::numbers::pi);
+            const double side=lsb?-1.:1.;
+            sample=2.F*static_cast<float>(delayed*std::cos(phase)-side*quadrature*std::sin(phase));
+            ++sample_;
+        }
+    }
+};
 std::optional<double> capture_unity_gain;
 std::optional<double> capture_maximum_gain;
 float capture_adc_noise=0.F;
@@ -59,9 +102,12 @@ void reset(std::vector<float> samples={},bool pause=false,bool record_output=fal
     input=std::move(samples);offset=0;capture_limit=0;hold=pause;record=record_output;
     loopback=loop;pace_playback=paced;playback_active=false;capture_may_block=false;
     model_capture_gain=false;expose_capture_gain=false;capture_gain_requested=false;
+    satellite_if_fixture=false;satellite_if_shift_hz=0.;satellite_if_slope_hz_s=0.;
+    satellite_if_dial_step_hz=0.;satellite_if_dial_step_after_s=1.;satellite_if_lsb=false;
     capture_unity_gain.reset();capture_maximum_gain.reset();capture_adc_noise=0.F;
     capture_gain_db=0.;capture_gain_changes=0;capture_fine_gain_changes=0;clipped_capture_samples=0;
     capture_device.clear();playback_device.clear();
+    capture_format_rate.reset();capture_usable_passband.reset();
     capture_utc_origin.reset();
     block_period=period;fail_playback=fail;output.clear();
     capture_gap=false;
@@ -136,13 +182,21 @@ void capture_fixture(std::uint32_t rate,const std::string& device,const CaptureC
         std::make_shared<FixtureCaptureGain>():nullptr};
     fixture::capture_gain_requested=options.request_capture_gain;
     if(format) {
-        StreamFormat stream{rate,rate,rate*.49,4096};
-        stream.capture_transport={CaptureTransportKind::fixed_nominal_audio,rate,rate};
+        std::uint32_t reported_rate=rate;
+        double reported_passband=rate*.49;
+        {
+            std::lock_guard lock(fixture::mutex);
+            if(fixture::capture_format_rate)reported_rate=*fixture::capture_format_rate;
+            if(fixture::capture_usable_passband)reported_passband=*fixture::capture_usable_passband;
+        }
+        StreamFormat stream{reported_rate,reported_rate,reported_passband,4096};
+        stream.capture_transport={CaptureTransportKind::fixed_nominal_audio,reported_rate,reported_rate};
         stream.capture_callback_may_block=fixture::capture_may_block;
         stream.capture_gain=lease.control;
         format(stream);
     }
     std::size_t delivered=0;
+    fixture::UpperSsbIf ssb_if;
     const auto noise_peak=fixture::capture_adc_noise;
     std::minstd_rand noise_engine(1027);
     std::uniform_real_distribution<float> adc_noise(-noise_peak,noise_peak);
@@ -175,6 +229,12 @@ void capture_fixture(std::uint32_t rate,const std::string& device,const CaptureC
         }
         if(fixture::capture_gap.exchange(false)&&options.capture_discontinuity)
             options.capture_discontinuity();
+        if(fixture::satellite_if_fixture&&!block.empty()) {
+            // The Fast playback already contains its audio carrier.
+            ssb_if.apply(block,12000.+fixture::satellite_if_shift_hz,
+                fixture::satellite_if_slope_hz_s,fixture::satellite_if_dial_step_hz,
+                fixture::satellite_if_dial_step_after_s,fixture::satellite_if_lsb,rate);
+        }
         if(options.capture_monitor&&!block.empty())options.capture_monitor(block,rate);
         if(!block.empty()) {
             if(utc_origin&&options.capture_timing)
@@ -413,6 +473,124 @@ void text_audio_roundtrip() {
         try{rx.transmit_text(std::string(fast::text_byte_limit+1,'x'));}catch(const Error&){rejected=true;}
         check(rejected&&!rx.active()&&rx.poll().file==received.file,"oversized text disturbed a completed reception");
     }
+}
+void satellite_if_roundtrip() {
+    // Exercise Fast's production SSB encoder and receiver against a real-valued
+    // 48 kHz IF waveform. The receive path must find the keyed opening several
+    // kilohertz from the nominal 12 kHz centre and return ordinary virtual AF
+    // to the passive observer.
+    const std::string text="AB3PI EM10";
+    fast::Settings tx_settings;tx_settings.device="fixture";
+    tx_settings.profile=fast::profile(fast::Channel::ssb);
+    tx_settings.key=fast_test::sequence_key();
+    // Record the actual SSB Session output once. The capture fixture
+    // replays it without wall-clock pacing, so this exercises the production
+    // transmitter and receiver while keeping the test bounded.
+    fixture::reset({},false,true,false);
+    fast::Session tx;tx.configure(tx_settings);tx.transmit_text(text);
+    await_cable([&]{return !tx.active();},"Fast satellite IF source transmission did not finish");
+    const auto sent=tx.poll();
+    check(sent.error.empty()&&sent.source_bytes==text.size(),
+          "Fast satellite IF transmitter did not finish the local source");
+    std::vector<float> sent_waveform;
+    {std::lock_guard lock(fixture::mutex);sent_waveform=fixture::output;}
+    check(!sent_waveform.empty(),"Fast satellite IF fixture did not record the production SSB waveform");
+
+    check(sent.waveform_epoch.has_value(),"Missing Fast source epoch");
+    const long double capture_origin=*sent.waveform_epoch;
+    const auto run_receive=[&](double displacement,bool lsb,double slope_hz_s,
+                               double dial_step_hz,double step_after_s,bool change_generation) {
+        fixture::reset(sent_waveform,false,false,false,false,false,1ms);
+        {
+            std::lock_guard lock(fixture::mutex);
+            fixture::satellite_if_fixture=true;
+            fixture::satellite_if_shift_hz=displacement;
+            fixture::satellite_if_slope_hz_s=slope_hz_s;
+            fixture::satellite_if_dial_step_hz=dial_step_hz;
+            fixture::satellite_if_dial_step_after_s=step_after_s;
+            fixture::satellite_if_lsb=lsb;
+            fixture::capture_may_block=true;
+            // Actual post-playback silence from the mock ADC covers the
+            // projection delays. EOF alone must not complete the transfer.
+            fixture::capture_limit=sent_waveform.size()+48000*5;
+            fixture::capture_utc_origin=capture_origin;
+        }
+        fast::Settings rx_settings=tx_settings;
+        rx_settings.satellite_if=[=](double utc)->std::optional<audio::TuningSegment> {
+            const bool stepped=dial_step_hz!=0.&&utc>=double(capture_origin)+step_after_s;
+            const bool changed=change_generation&&utc>=double(capture_origin)+3.;
+            const double boundary=double(capture_origin)+(change_generation?3.:step_after_s);
+            const auto end=(!stepped&&dial_step_hz!=0.)||(!changed&&change_generation)?
+                boundary:double(capture_origin)+1000.;
+            return audio::TuningSegment{.offset_hz=slope_hz_s*(utc-double(capture_origin))-
+                    (stepped?dial_step_hz:0.),
+                .rate_hz_s=slope_hz_s,.until_utc=end,.generation=changed?2u:1u,
+                .capture_correction_ms=0,.satellite_if=true,
+                .if_band={-4500.,7500.,1500.,1200.},.if_lsb=lsb};
+        };
+        // Resolve the opening epoch from the dated capture, just as in live
+        // reception. The sender's epoch is never a decoder input.
+        std::mutex observer_mutex;
+        std::vector<std::uint32_t> observer_rates;
+        fast::Session rx;rx.configure(rx_settings);
+        rx.set_capture_observer([&](std::span<const float> samples,std::uint32_t rate) {
+            if(!samples.empty()) {
+                std::lock_guard lock(observer_mutex);
+                observer_rates.push_back(rate);
+            }
+        });
+        rx.listen();
+        await_cable([&]{return !rx.active();},"Fast satellite IF receiver did not observe completion");
+        const auto received=rx.poll();
+        if(change_generation) {
+            check(!received.complete&&!received.physical_complete&&!received.file&&
+                  received.error.find("tuning changed")!=std::string::npos,
+                  "Fast satellite IF tuning change did not fail an incomplete receive");
+            return;
+        }
+        if(!received.complete||!received.physical_complete||!received.authenticated||
+           !received.file||!received.error.empty())
+            throw Error("Fast satellite IF keyed reception failed at displacement "+
+                std::to_string(displacement)+" Hz: "+received.status+" / "+received.error);
+        check(Bytes(received.file->bytes().begin(),received.file->bytes().end())==
+              Bytes(text.begin(),text.end()),"Fast satellite IF changed its received payload");
+        std::lock_guard lock(observer_mutex);
+        check(!observer_rates.empty()&&
+              std::ranges::all_of(observer_rates,[](std::uint32_t rate){return rate==8000;}),
+              "Fast satellite IF capture observer received raw IF instead of virtual AF");
+    };
+    run_receive(-4000.,false,0.,0.,1.,false);
+    // LSB exercises the opposite-sideband receiver path while a 25 Hz/s
+    // Doppler slope and a +400 Hz physical radio dial step move the same
+    // generation's IF carrier across a scheduled tuning-segment boundary.
+    // A negative RF offset reverses sign in LSB. The two cases exercise
+    // opposite signed residuals at the input to Fast's ordinary receiver.
+    run_receive(-4000.,true,25.,400.,2.,false);
+
+    fast::Settings bad_format;bad_format.device="fixture";
+    bad_format.profile=fast::profile(fast::Channel::ssb);
+    bad_format.key=fast_test::sequence_key();
+    bad_format.satellite_if=[](double utc)->std::optional<audio::TuningSegment> {
+        return audio::TuningSegment{.offset_hz=0.,.rate_hz_s=0.,.until_utc=utc+1.,
+            .generation=1,.capture_correction_ms=0,.satellite_if=true,
+            .if_band={-4500.,7500.,1500.,6000.}};
+    };
+    fixture::reset();
+    {
+        std::lock_guard lock(fixture::mutex);
+        fixture::capture_format_rate=32000;
+        fixture::capture_usable_passband=15680.;
+    }
+    fast::Session rejected;rejected.configure(bad_format);rejected.listen();
+    await([&]{return !rejected.active();},"Fast accepted an undersampled satellite IF capture");
+    const auto unavailable=rejected.poll();
+    check(!unavailable.complete&&!unavailable.physical_complete&&
+          (unavailable.error.find("IF")!=std::string::npos||unavailable.status.find("IF")!=std::string::npos),
+          "Fast satellite IF did not reject a capture lacking usable IF bandwidth");
+
+    // A retuned IF generation is a capture boundary. Reuse the real session
+    // burst and change generation after it has begun, without a hardware wait.
+    run_receive(0.,false,0.,0.,1.,true);
 }
 void tape_replay_epoch(bool mark_enabled=false) {
     constexpr std::uint64_t recorded_epoch=1767225600;
@@ -1580,6 +1758,7 @@ int main(int argc,char** argv) try {
         text_audio_roundtrip();tape_replay_epoch();damaged_cycle_continues();
         cable_test();
     } else if(argc==2&&std::string_view(argv[1])=="--capture-observer")passive_capture_observer();
+    else if(argc==2&&std::string_view(argv[1])=="--satellite-if")satellite_if_roundtrip();
     else if(argc==2&&std::string_view(argv[1])=="--tape-replay")tape_replay_epoch();
     else if(argc==2&&std::string_view(argv[1])=="--marked-tape")marked_tape_replay();
     else if(argc==2&&std::string_view(argv[1])=="--cable")cable_test();

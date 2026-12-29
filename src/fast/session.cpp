@@ -7,6 +7,7 @@
 #include "playback_buffer.hpp"
 #include "session_state.hpp"
 #include "session_time.hpp"
+#include "satellite_if.hpp"
 #include "fsk_compatibility.hpp"
 #include "fsk_receiver.hpp"
 #include "fsk_parallel.hpp"
@@ -295,7 +296,8 @@ std::optional<double> idle_noise_target_dbfs(Channel channel) {
 }
 Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry& telemetry,std::stop_token stop,
                        std::optional<NativeReceiverInput> native_input={},std::optional<std::uint64_t> epoch={},
-                       std::shared_ptr<const std::atomic<double>> capture_clock={},bool preamble_gain_feedback=false) {
+                       std::shared_ptr<const std::atomic<double>> capture_clock={},bool preamble_gain_feedback=false,
+                       double satellite_if_radius_hz=0.) {
     const SymbolObserver measure_symbol=[&telemetry](std::complex<float> symbol) noexcept {
         telemetry.record_symbol(symbol);
     };
@@ -307,7 +309,7 @@ Receiver make_receiver(const Settings& settings,StreamDecoder& decoder,Telemetry
         std::move(native_input),ReceiverInputModel::unknown,
         {settings.key,epoch,std::move(capture_clock),{},settings.mark_tape},
         [&telemetry](std::complex<float> point) noexcept {telemetry.record_preamble(point);},
-        fsk?measure_symbol:SymbolObserver{},preamble_gain_feedback);
+        fsk?measure_symbol:SymbolObserver{},preamble_gain_feedback,satellite_if_radius_hz);
 }
 std::string first_cycle_timing_diagnostic(const fsk::Receiver& receiver,const Settings& settings,bool native_audio) {
     const auto timing=receiver.quiet_progress();
@@ -473,6 +475,7 @@ struct Session::Impl {
         }
         update([&](auto& out) {
             if(diagnostics)out.diagnostics=diagnostics;
+            if(s.satellite_if&&capture_display)out.captured_samples+=samples.size();
             out.receiver_acquired=out.receiver_acquired||dsp.acquired;
             if(!out.decoding_stopped&&coding.decoding_stopped&&coding.coding_cycles==1)
                 if(const auto* fsk=detail::ReceiverDiagnostics::fsk(receiver))
@@ -554,16 +557,23 @@ struct Session::Impl {
                 options.capture_channels=audio::output_channels(s.mono,s.channel_mode);
                 options.exclusive=s.exclusive;
                 options.maximum_hardware_rate=s.maximum_hardware_rate;
-                if(s.receive_time) {
+                std::optional<detail::SatelliteIfCapture> wide;
+                std::optional<audio::TimePrediction> stamp;
+                std::uint64_t submitted=0;
+                if(s.satellite_if)wide.emplace(s.profile);
+                if(s.receive_time||wide) {
                     options.request_capture_timing=true;
-                    options.capture_timing=[&](const audio::TimePrediction& value){capture_time.stamp(value);};
+                    options.capture_timing=[&](const audio::TimePrediction& value) {
+                        if(wide)stamp=value;
+                        else capture_time.stamp(value);
+                    };
                 }
                 if(s.exclusive) {
                     options.request_capture_gain=true;
                 }
                 options.capture_monitor=[&](std::span<const float> samples,std::uint32_t hardware_rate) {
                     if(capture_gain)capture_gain->record_input(samples,hardware_rate);
-                    observe_capture(samples,hardware_rate);
+                    if(!wide)observe_capture(samples,hardware_rate);
                 };
                 options.resampling_band=detail::wire_resampling_band(s.profile);
                 if(options.resampling_band==audio::ResamplingBand::wide_audio)
@@ -576,29 +586,59 @@ struct Session::Impl {
                         options.maximum_hardware_rate=ceiling;
                     options.capture_rate_mode=audio::CaptureRateMode::native;
                 }
+                if(wide) {
+                    if(options.minimum_hardware_rate>48000||
+                       (options.maximum_hardware_rate&&options.maximum_hardware_rate<48000))
+                        throw Error("Fast satellite IF requires a 48 kHz device");
+                    options.resampling_band=audio::ResamplingBand::wide_audio;
+                    options.minimum_hardware_rate=options.maximum_hardware_rate=48000;
+                }
                 options.capture_discontinuity=[&] {
-                    observe_capture({},native_rate);
+                    observe_capture({},wide?8000:native_rate);
                     constexpr auto reason="Fast capture discontinuity: missing sample time; transfer incomplete";
                     if(queue)queue->close(reason);
                     throw Error(reason);
                 };
+                const auto enqueue=[&](std::span<const float> samples) {
+                    capture_display->record_pcm(samples);
+                    if(capture_gain)capture_gain->record_queued(samples.size());
+                    return capture_callback_may_block.load(std::memory_order_acquire)?
+                        queue->push_wait(samples,capture_stop):queue->push(samples);
+                };
                 audio::capture(s.profile.sample_rate,s.device,[&](std::span<const float> samples) {
                     if(capture_stop.stop_requested() || stop.stop_requested())return false;
                     if(!queue)return false;
+                    if(wide) {
+                        const auto date=std::exchange(stamp,std::nullopt);
+                        return wide->push(samples,detail::waveform_clock_seconds(),date,s.satellite_if,
+                            observe_capture,[&](std::span<const float> block,double first,double dt,bool dated) {
+                                if(s.receive_time) {
+                                    if(dated) {
+                                        auto timing=*date;
+                                        timing.utc_seconds=first;
+                                        capture_time.stamp(timing);
+                                    }
+                                    capture_time.pcm(block.size());
+                                }
+                                capture_origin.store(first-submitted*dt,std::memory_order_release);
+                                submitted+=block.size();
+                                return enqueue(block);
+                            });
+                    }
                     if(!samples.empty()) {
                         if(s.receive_time)capture_time.pcm(samples.size());
                         const auto steady_seconds=std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
                         capture_origin.store(capture_anchor.observe(samples.size(),capture_rate,
                             detail::waveform_clock_seconds(),steady_seconds),std::memory_order_release);
                     }
-                    capture_display->record_pcm(samples);
-                    if(capture_gain)capture_gain->record_queued(samples.size());
-                    return capture_callback_may_block.load(std::memory_order_acquire)?
-                        queue->push_wait(samples,capture_stop):queue->push(samples);
+                    return enqueue(samples);
                 },capture_stop,[&](const auto& format) {
                     try {
                         if(receiver||capture_finished)
                             throw Error("Fast audio provider reported capture format more than once");
+                        if(wide&&(format.logical_rate!=48000||format.hardware_rate!=48000||
+                                  !(format.usable_passband_hz>=19500.)||!(s.satellite_if_radius_hz>0.)))
+                            throw Error("Fast satellite IF requires 48 kHz input usable through 19.5 kHz");
                         check_format(s,format,native);
                         if(native&&
                            (format.capture_transport.kind!=audio::CaptureTransportKind::fixed_nominal_audio||
@@ -615,7 +655,8 @@ struct Session::Impl {
                         const bool tune_capture=s.exclusive&&!format.capture_gain.expired();
                         auto prepared_receiver=std::make_unique<Receiver>(make_receiver(s,decoder,*prepared_telemetry,stop,
                             std::move(native_input),s.receive_epoch,capture_clock,
-                            tune_capture&&format.capture_gain_buffer_seconds.has_value()));
+                            tune_capture&&format.capture_gain_buffer_seconds.has_value(),
+                            wide?s.satellite_if_radius_hz:0.));
                         auto prepared_queue=std::make_shared<detail::ReceivePcmQueue>(detail::receive_pcm_capacity(input_profile));
                         auto prepared_gain=tune_capture?
                             std::make_unique<detail::CaptureGainFeedback>(format.capture_gain,format.logical_rate,
@@ -638,10 +679,11 @@ struct Session::Impl {
                             out.capture_queue_capacity_samples=queue->capacity();
                             out.capture_queue_workspace_bytes=queue->workspace_bytes();
                             out.capture_sample_rate=format.logical_rate;
+                            out.satellite_if_radius_hz=wide?s.satellite_if_radius_hz:0.;
                             out.capture_hardware_sample_rate=format.hardware_rate;
                         });
                         native_rate=format.hardware_rate;
-                        observe_capture({},native_rate);
+                        observe_capture({},wide?8000:native_rate);
                         setup_ready.notify_all();
                     } catch(const std::exception& error) {
                         if(queue)queue->close(error.what());

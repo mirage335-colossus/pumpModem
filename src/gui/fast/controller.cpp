@@ -260,6 +260,9 @@ struct Controller::Impl {
     fast::Settings settings;
     std::optional<std::string> radio_audio;
     bool radio_can_play=true;
+    audio::ReceiveTuning satellite_if;
+    std::uint64_t if_epoch=0;
+    double if_radius_hz=0.;
     std::set<F> station_fields;
     std::string shared_audio_device;
     std::vector<audio::Device> audio_devices;
@@ -937,7 +940,11 @@ struct Controller::Impl {
     bool active_noise() const {return snapshot.active&&snapshot.transmitting&&snapshot.noise;}
     bool noise_requested() const {return pending_start==C::fast_transmit_noise||active_noise();}
     bool live_audio_mode() const {return f(F::fast_simulation).selected!="simulation";}
-    bool radio_waiting() const {return radio_audio&&radio_audio->empty();}
+    bool incompatible_if() const {
+        return satellite_if&&(settings.profile.channel!=fast::Channel::ssb||
+               settings.profile.sample_rate!=48000||(developer_mode&&settings.mark_tape));
+    }
+    bool radio_waiting() const {return (radio_audio&&radio_audio->empty())||incompatible_if();}
     bool receiver_ready() const {return declaration_error.empty()&&settings.receiver_assumptions.has_value();}
     bool key_ready() const {
         if(f(F::fast_encryption).selected=="private")return settings.key.has_value();
@@ -1003,7 +1010,7 @@ struct Controller::Impl {
         if(closing)return false;
         if(radio_waiting()&&(command==C::fast_listen||
            (command==C::fast_generate_key&&f(F::fast_encryption).selected=="private")))return false;
-        if(live_audio_mode()&&!radio_can_play&&(command==C::fast_transmit||
+        if(live_audio_mode()&&(!radio_can_play||incompatible_if()||(satellite_if&&f(F::fast_simulation).selected=="loopback"))&&(command==C::fast_transmit||
            (command==C::fast_transmit_noise&&!noise_requested())||command==C::fast_suite_spreads||
            command==C::fast_suite_expected||command==C::fast_suite_channels))return false;
         const bool edit=editable();
@@ -2025,8 +2032,13 @@ struct Controller::Impl {
             status+="Last loopback: "+last_loopback_status;
         }
         if(!clock_status_message.empty())status=clock_status_message;
-        if(radio_waiting()&&live_audio_mode())status="Waiting for radio audio";
+        if(incompatible_if()&&live_audio_mode())status="Satellite WideIF · select IC-7100 SSB and turn off Mark tape";
+        else if(radio_waiting()&&live_audio_mode())status="Waiting for radio audio";
         else if(!radio_can_play&&live_audio_mode())status="Radio receive only · TX needs a USB data uplink";
+        if(satellite_if&&live_audio_mode()&&!radio_waiting()&&snapshot.listening&&
+           snapshot.active&&snapshot.satellite_if_radius_hz>0.&&snapshot.captured_samples)
+            status+=snapshot.receiver_acquired?" · Satellite WideIF locked":
+                " · Satellite WideIF ±"+number(snapshot.satellite_if_radius_hz,0)+" Hz";
         auto& test=f(F::fast_sim_status).text;
         if(loopback_preflighting)test="LOOPBACK TEST · "+status;
         else if(loopback_start())test="LOOPBACK TEST · "+status;
@@ -2047,9 +2059,14 @@ struct Controller::Impl {
             test=std::string("LIVE AUDIO · ")+(snapshot.error.empty()?snapshot.status:snapshot.error);
         else test="LIVE AUDIO · no active audio session.";
     }
+    bool live_if() const {
+        return satellite_if&&live_audio_mode()&&!radio_waiting();
+    }
     std::string radio_tuning_note() const {
         auto note="RF tuning allowance ±"+number(rf_tuning_allowance_hz.value_or(0.),0)+" Hz";
-        if(declared_effects.ssb_capture_offset_hz>0.)
+        if(live_if())
+            note+=" · Satellite WideIF ±"+number(if_radius_hz,0)+" Hz";
+        else if(declared_effects.ssb_capture_offset_hz>0.)
             note+=" · SSB audio acquisition ±"+number(declared_effects.ssb_capture_offset_hz,0)+" Hz";
         return note;
     }
@@ -2068,7 +2085,9 @@ struct Controller::Impl {
         diagnostics+=" · BW "+number(bandwidth,0)+" Hz";
         if(rf_tuning_allowance_hz)
             diagnostics+=" · RF tuning allowance ±"+number(*rf_tuning_allowance_hz,0)+" Hz";
-        if(p.channel==fast::Channel::ssb&&rf_tuning_allowance_hz&&*rf_tuning_allowance_hz>fast::ssb_capture_offset_limit_hz)
+        if(live_if())
+            diagnostics+=" · Satellite WideIF ±"+number(if_radius_hz,0)+" Hz";
+        else if(p.channel==fast::Channel::ssb&&rf_tuning_allowance_hz&&*rf_tuning_allowance_hz>fast::ssb_capture_offset_limit_hz)
             diagnostics+=" · SSB audio ±"+number(declared_effects.ssb_capture_offset_hz,0)+" Hz";
         auto& detail=f(F::fast_detail).text;
         detail+="\nLDPC frame: "+std::to_string(p.ldpc_frame_bits)+
@@ -2330,6 +2349,10 @@ struct Controller::Impl {
         if(command==C::fast_listen) {
             monitor=std::move(pending_monitor_settings);pending_monitor_settings.reset();
             if(!monitor)throw Error("Fast receive start has no validated settings");
+            if(satellite_if) {
+                monitor->satellite_if=satellite_if;
+                monitor->satellite_if_radius_hz=if_radius_hz;
+            }
         }
         if(loopback) {
             if(!shellcode_mode)loopback->settings.shellcode_mode=false;
@@ -2974,10 +2997,27 @@ ui::SimulationStartup Controller::simulation_startup() const {
 void Controller::set_devices(const std::vector<audio::Device>& devices) {
     auto& p=*impl_;p.audio_devices=devices;p.refresh_audio_device_options();++p.revision;
 }
-void Controller::set_radio_audio(std::optional<std::string> device,bool can_play) {
+double Controller::satellite_search_radius() const {
+    const auto& p=*impl_;
+    const auto& state=p.snapshot;
+    if(!p.live_if()||!state.listening||!state.active||state.cancelled||
+       !state.captured_samples||state.receiver_acquired)return 0.;
+    return state.satellite_if_radius_hz;
+}
+void Controller::set_radio_audio(std::optional<std::string> device,bool can_play,
+                                 audio::ReceiveTuning tuning,std::uint64_t epoch,double radius) {
     auto& p=*impl_;
     can_play=!device||(!device->empty()&&can_play);
-    const bool route_changed=p.radio_audio!=device;
+    if(!device||device->empty())tuning={};
+    if(!tuning)epoch=0;
+    const bool route_changed=p.radio_audio!=device||bool(p.satellite_if)!=bool(tuning)||p.if_epoch!=epoch;
+    // A pass continuously updates its Doppler model. Only a new capture
+    // needs a new callback and search width, never restart on each VFO step.
+    if(!p.closing) {
+        p.if_radius_hz=tuning?radius:0.;
+        p.satellite_if=std::move(tuning);
+        p.if_epoch=epoch;
+    }
     if(p.closing||(!route_changed&&p.radio_can_play==can_play))return;
     p.radio_audio=std::move(device);
     p.radio_can_play=can_play;

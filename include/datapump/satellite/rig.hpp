@@ -68,11 +68,11 @@ struct RigPlan {
     // Opt in before keying for Auto linear uplinks only. During supervised
     // playback, allow verified RF POWER steps on the active TX band.
     bool track_tx_power = false;
-    // A borrowed Legacy split normally feeds an AF-only consumer. Only
-    // Matrix Console can explicitly accept its tracked IF instead.
-    bool operator_matrix_if = false;
+    // A borrower must explicitly accept the tracked IF. This acknowledges
+    // capture format only. PTT remains under the operator's control.
+    bool operator_console_if = false;
     bool valid_if_owner() const {
-        if(operator_matrix_if)return operator_ptt&&profile==RigProfile::data&&legacy_if_hz>0;
+        if(operator_console_if)return operator_ptt&&profile==RigProfile::data&&legacy_if_hz>0;
         return !legacy_if_hz||!operator_ptt;
     }
 };

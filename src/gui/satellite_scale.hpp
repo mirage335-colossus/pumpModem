@@ -24,7 +24,7 @@ struct MatrixScaleSearch {
 };
 struct ScaleWindows {
     std::optional<double> ft_dial_hz{};
-    // Active Legacy or Matrix survey acquisition in nominal downlink Hz.
+    // Active IF carrier search or FT survey in nominal downlink Hz.
     // The interval includes prediction allowance but excludes live Doppler.
     // With an FT dial show its signed offset, otherwise use generic IF labels.
     std::optional<std::pair<double,double>> ft_search_hz{};
@@ -32,6 +32,7 @@ struct ScaleWindows {
     // Use the bounded satellite IF envelope even while acquiring, retuning
     // or waiting for a new receiver window. The needle cannot move the axis.
     bool wide_if=false;
+    bool fast_search=false;
     bool operator==(const ScaleWindows&) const=default;
 };
 std::optional<ScalePoint> satellite_scale_pick(const satellite::Mode&, unsigned x, unsigned width,

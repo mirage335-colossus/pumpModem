@@ -642,7 +642,7 @@ bool SatellitePanel::refresh_predictions(double utc,bool force) {
 }
 void SatellitePanel::invalidate() {
     if(lease_)lease_->valid.store(false);
-    plan_.operator_matrix_if=false;
+    plan_.operator_console_if=false;
     ready_=false;next_update_=0;map_.invalidate();
 }
 void SatellitePanel::release(bool restore) {
@@ -681,21 +681,24 @@ void SatellitePanel::show(bool value,bool observe) {
     }
     setup_visibility();
 }
-void SatellitePanel::external_operator(bool external,bool matrix_console) {
-    matrix_console=external&&matrix_console;
-    if(external_operator_==external&&external_matrix_console_==matrix_console)return;
+void SatellitePanel::external_operator(bool external,bool if_consumer) {
+    if_consumer=external&&if_consumer;
+    if(external_operator_==external&&external_if_consumer_==if_consumer)return;
     external_operator_=external;
-    external_matrix_console_=matrix_console;
+    external_if_consumer_=if_consumer;
     if(!wide_if_enabled()&&receive_shoulder())clear_scale_offset();
     // Never expose a previous external IF route while ownership or the
     // consumer type is changing; the next poll must confirm the new plan.
     invalidate();
 }
 std::uint64_t SatellitePanel::external_if_dial() const {
-    if(!external_operator_||!external_matrix_console_||
-       !plan_.operator_matrix_if||
+    if(!external_operator_||!external_if_consumer_||
+       !plan_.operator_console_if||
        !(plan_.legacy_if_hz>0)||!radio_confirmed(true))return 0;
     return static_cast<std::uint64_t>(std::llround(plan_.legacy_if_hz));
+}
+std::uint64_t SatellitePanel::external_if_epoch() const {
+    return external_if_dial()&&hardware_.monitor?hardware_.monitor->connection_epoch():0;
 }
 audio::ReceiveTuning SatellitePanel::external_if_tuning() const {
     if(!external_if_dial())return {};
@@ -816,7 +819,7 @@ std::string SatellitePanel::radio_mode() const {
     return plan_.profile==RigProfile::data?"USB-D":"USB";
 }
 std::string SatellitePanel::radio_audio(bool external) const {
-    // Matrix Console can consume the station audio only after its current
+    // A borrowing Console can consume the station audio only after its current
     // radio plan has been confirmed. During a path/consumer handoff, an old
     // 12 kHz IF stream must not be presented as ordinary AF.
     if(external&&plan_.legacy_if_hz&&!external_if_dial())return {};
@@ -1888,15 +1891,15 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         }
     }
     if(target_!=best||utc<target_since_)target_since_=utc;
-    // When Matrix borrows a receive-only survey, keep its physical PTT
+    // When a digital Console borrows a receive-only survey, keep its physical PTT
     // guard and IF ownership. The survey still has no TX dial or power.
-    plan.operator_ptt=external_operator_&&plan.profile==RigProfile::data&&(!maintaining||external_matrix_console_);
+    plan.operator_ptt=external_operator_&&plan.profile==RigProfile::data&&(!maintaining||external_if_consumer_);
     if(plan.operator_ptt||plan.receive_only||plan.profile!=RigProfile::data)plan.track_tx_power=false;
     // A borrowed linear split is DATA even when the retained Legacy
     // preset says voice. Actual microphone and FM profiles stay on AF.
-    const bool matrix_external_if=plan.operator_ptt&&external_matrix_console_&&!scan_&&!dirty_;
+    const bool external_if=plan.operator_ptt&&external_if_consumer_&&!scan_&&!dirty_;
     if(wide_if_enabled()&&best&&tracking()&&usb_&&!hold_split&&
-       (!external_operator_||matrix_external_if)&&plan.profile==RigProfile::data) {
+       (!external_operator_||external_if)&&plan.profile==RigProfile::data) {
         const auto& mode=catalog()[*best];
         auto orbit=tracking_orbits().at(mode.norad);
         auto fit=tracking_fit(mode.norad,utc);
@@ -1928,7 +1931,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         plan.if_band.high+=center;
         plan.if_band.prior+=center;
     }
-    plan.operator_matrix_if=matrix_external_if&&plan.legacy_if_hz>0;
+    plan.operator_console_if=external_if&&plan.legacy_if_hz>0;
     if_offsets_=if_offsets(plan,beacon_rf>0||(passive_window&&passive_window->probe!=CenterProbe::off));
     target_=best;plan_=plan;
     ready_=false;

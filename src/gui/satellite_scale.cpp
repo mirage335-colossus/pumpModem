@@ -531,7 +531,7 @@ std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool c
                 char offset[40];
                 std::snprintf(offset,sizeof offset,"%+.0f",raw-*windows.ft_dial_hz);
                 text+=" · FT search "+std::string(offset)+" Hz from FT dial";
-            } else text+=" · IF search";
+            } else text+=windows.fast_search?" · Fast IF search":" · IF search";
             if(!compact)text+=" · "+mhz(low)+"–"+mhz(high)+" MHz";
             return text;
         }

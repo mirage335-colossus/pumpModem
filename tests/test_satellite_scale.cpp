@@ -366,6 +366,11 @@ void check_displaced_search() {
           render(satellite_scale(cw,0.,fixed),width,40,PixelFormat::gray8,false).pixels()!=
           render(satellite_scale(cw,0.,monitor),width,40,PixelFormat::gray8,true).pixels(),
           "non-FT IF search mislabeled or missing");
+    monitor.fast_search=true;
+    const auto fast=satellite_scale_hover(cw,180,width,false,monitor);
+    check(fast.find("Fast IF search")!=fast.npos&&fast.find("RX only")!=fast.npos&&
+          satellite_scale_hover(cw,180,width,false,fixed).find("IF search")==fast.npos,
+          "Fast active interval and unsearched receive-only region were indistinguishable");
 }
 }
 

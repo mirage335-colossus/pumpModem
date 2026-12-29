@@ -24,18 +24,27 @@ constexpr std::array fractional_bins{0., -1. / 3., 1. / 3.};
 
 struct Geometry {
     std::size_t length = 0, first = 0, last = 0;
+    int if_bins = 0;
     double spacing = 0., step = 0., rate = 0.;
 
-    Geometry(const Profile& p, std::uint32_t input_rate, double bound_hz) {
+    Geometry(const Profile& p, std::uint32_t input_rate, double bound_hz,double if_shift_hz) {
         if (!p.acoustic_ofdm || !p.sample_rate || !input_rate || !std::has_single_bit(p.ofdm_fft_size))
             return;
-        const auto highest = p.ofdm_high_hz + bound_hz;
-        if (!std::isfinite(highest) || highest >= .5 * input_rate) return;
+        if (!std::isfinite(if_shift_hz) || if_shift_hz < 0. || if_shift_hz > .5 * input_rate) return;
+        const auto highest = p.ofdm_high_hz + bound_hz + if_shift_hz;
+        const auto lowest = p.ofdm_low_hz - bound_hz + if_shift_hz;
+        if (!std::isfinite(highest) || !std::isfinite(lowest) ||
+            (if_shift_hz>0.&&lowest<=0.) || highest >= .5 * input_rate) return;
         std::size_t factor = 1;
-        while (factor < 8 && highest < .35 * p.sample_rate / (2 * factor)) factor *= 2;
+        // An IF capture is an absolute positive-frequency spectrum. Keep its
+        // native sample clock and retain the displaced bins for acquisition.
+        // Ordinary audio continues to use the original decimation choice.
+        while (if_shift_hz == 0. && factor < 8 && highest < .35 * p.sample_rate / (2 * factor)) factor *= 2;
         length = p.ofdm_fft_size / factor;
         if (length < 32) { length = 0; return; }
         spacing = double(p.sample_rate) / p.ofdm_fft_size;
+        if_bins=static_cast<int>(std::llround(if_shift_hz/spacing));
+        if(std::abs(double(if_bins)*spacing-if_shift_hz)>.01) { length=0; return; }
         first = static_cast<std::size_t>(std::ceil(p.ofdm_low_hz / spacing));
         last = static_cast<std::size_t>(std::floor(p.ofdm_high_hz / spacing));
         if (!first || first >= last || last >= length / 2) { length = 0; return; }
@@ -119,13 +128,21 @@ struct SpectralProducts {
     std::vector<Complex> first, second, phase;
     TilePairs product;
     std::array<std::vector<float>, pairs> weights;
+    std::array<std::vector<double>, pairs> prefix_weight{},prefix_squares{};
     std::array<double, pairs> total_weight{}, effective_count{};
     std::size_t low, high;
+    bool candidate_support=false;
 
-    SpectralProducts(std::size_t length, std::size_t begin, std::size_t end)
-        : first(length), second(length), phase(length), low(begin), high(end) {
+    SpectralProducts(std::size_t length, std::size_t begin, std::size_t end,bool local=false)
+        : first(length), second(length), phase(length), low(begin), high(end),candidate_support(local) {
         for (auto& p : product) p.resize(high - low + 1);
-        for (auto& w : weights) w.resize(high - low + 1);
+        for (std::size_t pair=0;pair<pairs;++pair) {
+            weights[pair].resize(high-low+1);
+            if(candidate_support) {
+                prefix_weight[pair].resize(high-low+2);
+                prefix_squares[pair].resize(high-low+2);
+            }
+        }
     }
 
     void fractional(double residual) {
@@ -171,6 +188,16 @@ struct SpectralProducts {
             }
             total_weight[pair] = weight;
             effective_count[pair] = squares > 1e-30 ? weight * weight / squares : 0.;
+            if(candidate_support) {
+                auto& prefix=prefix_weight[pair];
+                auto& square_prefix=prefix_squares[pair];
+                prefix[0]=square_prefix[0]=0.;
+                for(std::size_t i=0;i<weights[pair].size();++i) {
+                    const double value=weights[pair][i];
+                    prefix[i+1]=prefix[i]+value;
+                    square_prefix[i+1]=square_prefix[i]+value*value;
+                }
+            }
         }
         return !stop.stop_requested();
     }
@@ -183,19 +210,28 @@ struct PairFit {
 PairFit compare(const Geometry& g, const SpectralProducts& data, const Reference& ref,
                 std::size_t pair, int shift, double clock_limit, bool refine) {
     const auto count = ref.ratio[pair].size();
-    const auto offset = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(g.first) + shift - data.low);
+    const auto offset = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(g.first) + g.if_bins + shift - data.low);
     const auto observations = std::span(data.product[pair]).subspan(offset, count);
     const auto weights = std::span(data.weights[pair]).subspan(offset, count);
     const auto& known = ref.ratio[pair];
-    if (data.effective_count[pair] < std::max(25., .10 * count)) return {};
+    double candidate_weight=data.total_weight[pair];
+    double candidate_squares=0.;
+    if(data.candidate_support) {
+        const auto& sums=data.prefix_weight[pair];
+        const auto& squares=data.prefix_squares[pair];
+        candidate_weight=sums[offset+count]-sums[offset];
+        candidate_squares=squares[offset+count]-squares[offset];
+        if(candidate_squares<=1.e-30||candidate_weight*candidate_weight/candidate_squares<std::max(25.,.10*count))return {};
+    } else if (data.effective_count[pair] < std::max(25., .10 * count)) return {};
     std::array<Complex, 2> sum{};
     for (std::size_t i = 0; i < count / 2; ++i) sum[0] += observations[i] * known[i];
     for (std::size_t i = count / 2; i < count; ++i) sum[1] += observations[i] * known[i];
     const auto aggregate = sum[0] + sum[1];
-    // Whole-bank normalization retains the spectral-support veto even for a
-    // translated narrow interferer. Each pair uses independently addressed
-    // opening tiles. The receiver still verifies held coordinates.
-    auto result = PairFit{std::abs(aggregate) / std::max(1.e-30, data.total_weight[pair]), 0., std::arg(aggregate)};
+    // Ordinary AF keeps its whole-bank support veto. Wide-IF acquisition has
+    // a much larger translated search aperture, so normalize against this
+    // candidate's OFDM support instead of diluting a keyed opening with bins
+    // that are not part of its hypothesis.
+    auto result = PairFit{std::abs(aggregate) / std::max(1.e-30, candidate_weight), 0., std::arg(aggregate)};
     if (!refine || std::norm(sum[0]) < 1e-18F || std::norm(sum[1]) < 1e-18F) return result;
     std::array<double, 2> w{}, wk{};
     for (std::size_t i = 0; i < count; ++i) {
@@ -223,6 +259,52 @@ struct Selection {
     int shift = 0;
     double fraction = 0., score = 0.;
 };
+
+// All spectral translations of the keyed tile ratio can be scored at once
+// with a linear cross-correlation. The old direct loop is faster for the
+// narrow audio aperture, but grows as search width × OFDM bins for satellite
+// IF. Precompute the reversed known sequences once for this opening.
+using CorrelationKernels=std::vector<TilePairs>;
+
+CorrelationKernels correlation_kernels(const std::vector<Reference>& bank,std::size_t size,
+                                       const fft::FloatPlan& plan,std::stop_token stop) {
+    CorrelationKernels result(bank.size());
+    for(std::size_t address=0;address<bank.size()&&!stop.stop_requested();++address) {
+        for(std::size_t pair=0;pair<pairs;++pair) {
+            auto& values=result[address][pair];
+            const auto& known=bank[address].ratio[pair];
+            values.assign(size,Complex{});
+            for(std::size_t i=0;i<known.size();++i)values[known.size()-1-i]=known[i];
+            fft::fft(values,false,plan,stop);
+        }
+    }
+    return result;
+}
+
+std::vector<double> correlation_scores(std::span<const Complex> observed,
+                                       std::span<const Complex> kernel,
+                                       std::span<const double> prefix_weight,
+                                       std::span<const double> prefix_squares,
+                                       std::size_t size,std::size_t shifts,std::size_t count,
+                                       const fft::FloatPlan& plan,std::stop_token stop) {
+    std::vector<double> result(2*shifts+1);
+    if(stop.stop_requested())return result;
+    std::vector<Complex> values(size);
+    std::copy(observed.begin(),observed.end(),values.begin());
+    fft::fft(values,false,plan,stop);
+    for(std::size_t i=0;i<size;++i)values[i]*=kernel[i];
+    fft::fft(values,true,plan,stop);
+    for(int shift=-static_cast<int>(shifts);shift<=static_cast<int>(shifts);++shift) {
+        const auto begin=static_cast<std::size_t>(static_cast<int>(shifts)+shift);
+        const auto index=begin+count-1;
+        const auto weight=prefix_weight[begin+count]-prefix_weight[begin];
+        const auto squares=prefix_squares[begin+count]-prefix_squares[begin];
+        const auto effective=squares>1.e-30?weight*weight/squares:0.;
+        if(effective>=std::max(25.,.10*count)&&weight>1.e-30)
+            result[static_cast<std::size_t>(shift+static_cast<int>(shifts))]=std::abs(values[index])/weight;
+    }
+    return result;
+}
 }
 
 std::size_t ofdm_search_samples(const Profile& p, std::uint32_t input_rate) {
@@ -233,14 +315,16 @@ std::size_t ofdm_search_samples(const Profile& p, std::uint32_t input_rate) {
 
 std::optional<Proposal> find_ofdm(const Search& search) {
     const auto& p = search.profile;
-    const Geometry g(p, search.input_rate, search.bound_hz);
+    const Geometry g(p, search.input_rate, search.bound_hz,search.if_shift_hz);
     if (!g.length || search.first_origin > search.last_origin || search.last_origin >= search.pcm.size() ||
         search.epochs.empty() || search.epochs.size() > 3 || !std::isfinite(search.bound_hz) ||
         search.bound_hz < 0. || search.stop.stop_requested()) return {};
     if (search.pcm.size() - search.last_origin < ofdm_search_samples(p, search.input_rate)) return {};
-    const auto limit = std::min({static_cast<double>(g.first - 1), double(g.length / 2 - 1 - g.last),
-        std::ceil(search.bound_hz / g.spacing + .4)});
-    const auto shifts = static_cast<int>(limit);
+    const auto requested=static_cast<int>(std::ceil(search.bound_hz/g.spacing+.4));
+    const auto low_room=static_cast<int>(g.first)+g.if_bins;
+    const auto high_room=static_cast<int>(g.length/2-1-g.last)-g.if_bins;
+    if(search.if_shift_hz>0.&&(low_room<requested||high_room<requested))return {};
+    const auto shifts = search.if_shift_hz>0.?requested:std::min({low_room,high_room,requested});
     const auto first = static_cast<std::size_t>(std::llround(search.first_origin / g.step));
     const auto last = static_cast<std::size_t>(std::llround(search.last_origin / g.step));
     if (first > last) return {};
@@ -249,13 +333,45 @@ std::optional<Proposal> find_ofdm(const Search& search) {
     if (pcm.empty()) return {};
     const auto bank = references(search, g);
     fft::FloatPlan plan(g.length, search.stop);
-    SpectralProducts data(g.length, g.first - shifts, g.last + shifts);
+    const auto broad=search.if_shift_hz>0.;
+    SpectralProducts data(g.length, g.first + g.if_bins - shifts, g.last + g.if_bins + shifts,broad);
+    std::size_t correlation_size=0;
+    CorrelationKernels kernels;
+    std::optional<fft::FloatPlan> correlation_plan;
+    if(broad) {
+        const auto linear=data.product[0].size()+bank.front().ratio[0].size()-1;
+        correlation_size=std::bit_ceil(linear);
+        correlation_plan.emplace(correlation_size,search.stop);
+        kernels=correlation_kernels(bank,correlation_size,*correlation_plan,search.stop);
+    }
     Selection best;
     for (auto start = first;; start = std::min(last, start + stride)) {
         for (const auto fraction : fractional_bins) {
             data.fractional(fraction);
             if (!data.read(pcm, start, plan, search.stop)) return {};
-            for (int shift = -shifts; shift <= shifts; ++shift) {
+            if(broad) {
+                for(std::size_t address=0;address<bank.size();++address) {
+                    std::array<std::vector<double>,pairs> scores;
+                    for(std::size_t pair=0;pair<pairs;++pair) {
+                        scores[pair]=correlation_scores(data.product[pair],
+                                kernels[address][pair],data.prefix_weight[pair],
+                                data.prefix_squares[pair],correlation_size,
+                                static_cast<std::size_t>(shifts),bank[address].ratio[pair].size(),
+                                *correlation_plan,search.stop);
+                        if(search.stop.stop_requested())return {};
+                    }
+                    for(int shift=-shifts;shift<=shifts;++shift) {
+                        const auto coarse_hz=(shift+fraction)*g.spacing;
+                        if(std::abs(coarse_hz)>search.bound_hz+.55*g.spacing)continue;
+                        const auto at=static_cast<std::size_t>(shift+shifts);
+                        const auto hi=std::max(scores[0][at],scores[1][at]);
+                        const auto lo=std::min(scores[0][at],scores[1][at]);
+                        if(hi<.20||(lo<.14&&hi<.34))continue;
+                        const auto score=hi+.65*lo;
+                        if(score>best.score)best={start,address,shift,fraction,score};
+                    }
+                }
+            } else for (int shift = -shifts; shift <= shifts; ++shift) {
                 const auto coarse_hz = (shift + fraction) * g.spacing;
                 if (std::abs(coarse_hz) > search.bound_hz + .55 * g.spacing) continue;
                 for (std::size_t address = 0; address < bank.size(); ++address) {
@@ -264,8 +380,6 @@ std::optional<Proposal> find_ofdm(const Search& search) {
                         scores[pair] = compare(g, data, bank[address], pair, shift, 0., false).score;
                     const auto hi = std::max(scores[0], scores[1]);
                     const auto lo = std::min(scores[0], scores[1]);
-                    // Two disjoint addressed pairs admit weaker joint peaks;
-                    // a strong single pair allows an opening-time fade.
                     if (hi < .20 || (lo < .14 && hi < .34)) continue;
                     const auto score = hi + .65 * lo;
                     if (score > best.score) best = {start,address,shift,fraction,score};

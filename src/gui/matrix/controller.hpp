@@ -86,7 +86,7 @@ public:
     // tuning. Empty PCM reserves the route until pairing succeeds.
     void set_console_if_source(std::function<audio::ReceiveTuning()>);
     void set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play=true,
-                         std::uint64_t console_if_dial=0);
+                         std::uint64_t console_if_dial=0,std::uint64_t console_if_epoch=0);
     void set_station_channels(std::string id);
     ui::SimulationStartup simulation_startup() const;
     void set_devices(const std::vector<audio::Device>&);

@@ -569,6 +569,40 @@ Starting Fast allows up to two seconds for asynchronous device release, then
 reports if audio remains unavailable. Automatic listening retries after a short
 delay. A blocked transmission can be retried when the device is idle.
 
+### Fast satellite reception
+
+Select the satellite and a digital operation in Legacy Satellite. Choose
+**Fast Modem**, **Satellite Tuning → FORCE: Legacy Modem**, **IC-7100 USB**
+and the **IC-7100 SSB · 2.4 kHz** Fast profile. Use live audio and leave
+**Mark tape** off. The two Fixed RX preferences both allow satellite
+WideIF. Fast's fixed-frequency input and explicit Legacy voice operation
+continue to use ordinary audio. WideIF does not add a Fast pass scheduler,
+automatic keying or satellite loopback. Use a matching Fast waveform at
+both ends.
+
+The tuner retains the [full satellite scale](legacy-frequencies.md).
+Click or type a downlink offset, or use the wheel for 100 Hz steps.
+**RX only** extends listening beyond the paired band without assigning an
+uplink. During live acquisition, the outlined upper strip shows the range
+of carrier centers Fast is actually checking. Hover for **Fast IF search**
+and the downlink limits. The strip clears when Fast locks or loses input.
+The FT highlight without an active FT receiver is a preset preview.
+
+The paired input must supply 48 ksample/s with response through 19.5 kHz.
+The receiver uses the acknowledged physical dial and the predicted
+Doppler trajectory at capture time. It removes the movement once, retaining
+the [satellite-specific uncertainty](../include/datapump/satellite/if_acquisition.hpp)
+up to ±6 kHz. Keyed QAM training is searched in overlapping filtered bands.
+FSK compares the expected sequence of opening tones, and OFDM correlates
+the addressed tile pairs. The selected channel is projected back to ordinary
+48 ksample/s audio and the retained opening is replayed into the native
+Fast receiver. A proposal alone cannot release content. The Legacy monitor
+receives only the nominal 8 ksample/s audio channel. A retune that breaks
+capture continuity or a radio reconnection invalidates the old stream.
+The receiver must acquire again before it can complete a transfer.
+
+### Fast message protection
+
 Fast offers private-key confidentiality and separate AMATEUR authentication.
 AMATEUR zeros uses public zero-valued material. AMATEUR authentication uses
 a separately trusted signing bundle to authenticate the complete source. Text and

@@ -618,6 +618,46 @@ unsigned marker(ScaleMark kind,std::size_t index=0) {
         if(const auto pick=satellite_scale_pick(target,x,width,usb_scale);pick&&pick->mark==kind)return x;
     throw std::runtime_error("Satellite tuning marker absent");
 }
+void fast_satellite_tuner(Application& app) {
+    // Fast borrows Legacy's selected satellite. The shared header must expose
+    // the same wide receive-only shoulder geometry without advertising a
+    // reciprocal uplink or changing the satellite's transmit controls.
+    app.select(F::fast_mode,"legacy-satellite");
+    app.select(F::legacy_sat_target,"0"); // RS-44
+    app.select(F::legacy_sat_operation,"ft4");
+    app.select(F::fast_mode,"fast");
+    app.preset(row(F::transceiver_tuning),"legacy");
+    check(app.control(scale()).visible&&app.field(F::transceiver_tuning).selected=="legacy",
+          "Fast could not borrow the Legacy satellite tuning bar");
+    const auto& bar=scale();
+    const auto view=[&]{return app.bitmap(bar,width,height);};
+    const auto shoulder_x=marker(ScaleMark::receive,0);
+    const auto shoulder=satellite_scale_pick(satellite::catalog()[0],shoulder_x,width,usb_scale);
+    check(shoulder&&shoulder->mark==ScaleMark::receive&&shoulder->uplink_hz==0,
+          "Fast's outer satellite acquisition region must be receive-only");
+    app.bitmap_pointer(bar,shoulder_x,10,width,height,false,view().revision);
+    check(view().caption.find("RX only")!=std::string::npos&&
+          view().caption.find("Fast IF search")==std::string::npos&&
+          view().caption.find("FT search")==std::string::npos,
+          "Unconfirmed satellite IF must not be presented as an active Fast search");
+    app.bitmap_pointer(bar,shoulder_x,10,width,height,true,view().revision);
+    const auto first=app.field(F::transceiver_tuning).text;
+    check(app.field(F::legacy_sat_operation).selected=="ft4"&&!first.empty()&&
+          std::abs(std::stod(first))>satellite::catalog()[0].bandwidth_hz/2&&
+          !app.enabled(C::legacy_transmit),
+          "Fast could not tune the outer receive-only satellite shoulder safely");
+    const auto before=std::stod(first);
+    app.bitmap_wheel(bar,1,view().revision,width);
+    const auto after=std::stod(app.field(F::transceiver_tuning).text);
+    check(std::abs(after-before-100.)<1.&&app.field(F::legacy_sat_operation).selected=="ft4"&&
+          !app.enabled(C::legacy_transmit),
+          "Fast shoulder wheel did not move by 100 Hz while remaining receive-only");
+    app.edit(row(F::transceiver_tuning),"+30001");
+    check(app.submit(row(F::transceiver_tuning),false,false)&&
+          app.field(F::transceiver_tuning).text=="30001"&&
+          app.field(F::legacy_sat_operation).selected=="ft4"&&!app.enabled(C::legacy_transmit),
+          "Fast shoulder frequency entry armed a paired uplink");
+}
 void shared_gain(Application& app) {
     const auto& gain=row(F::transceiver_gain);
     const auto verify=[&](const char* value) {
@@ -1020,6 +1060,7 @@ int main() {
         Application app({.simulation=true},std::move(hardware));
         app.start();
         settings(app);
+        fast_satellite_tuner(app);
         shared_gain(app);
         sweep(app);
         reservation(app);

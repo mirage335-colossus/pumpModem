@@ -1,6 +1,6 @@
 #pragma once
 
-#include "satellite_if.hpp"
+#include "datapump/if_projector.hpp"
 #include "datapump/legacy/session.hpp"
 #include "datapump/legacy/clock_pair.hpp"
 #include "datapump/legacy/receive_calibration.hpp"
@@ -13,7 +13,7 @@ class SatelliteIfCapture {
     using Clock=std::chrono::steady_clock;
     const Settings& settings_;
     const double rate_;
-    std::optional<SatelliteIf> bank_;
+    std::optional<audio::IfProjector<6>> bank_;
     std::vector<ReceiveCalibration> resamplers_;
     std::array<std::vector<float>,1+audio::IfSlice::max_adjacent> corrected_;
     std::uint64_t generation_=0,frames_=0,input_frames_=0;
@@ -43,7 +43,7 @@ public:
         // on a stream for which only the arrival time is known.
         using Source=CaptureTiming::Source;
         if(bank_&&timing.source==Source::provider) {
-            const auto proposed=start-seconds((input_frames_+SatelliteIf::delay_frames)/rate_);
+            const auto proposed=start-seconds((input_frames_+audio::IfProjector<6>::delay_frames)/rate_);
             if(abs(proposed-origin_)>milliseconds(50)) {
                 if(delivered_)gap();
                 reset();
@@ -73,7 +73,7 @@ public:
                     for(std::size_t i=0;i<settings_.if_offsets.size();++i)
                         resamplers_.emplace_back(settings_.rx_sample_ppm,0);
                 generation_=segment->generation;
-                origin_=start+seconds((double(pos)-SatelliteIf::delay_frames)/rate_);
+                origin_=start+seconds((double(pos)-audio::IfProjector<6>::delay_frames)/rate_);
             }
             const auto count=static_cast<std::size_t>(std::min<double>(
                 std::min<std::size_t>(samples.size()-pos,6144),std::ceil((segment->until_utc-first)*rate_)));

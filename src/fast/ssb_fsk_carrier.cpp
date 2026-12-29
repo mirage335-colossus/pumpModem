@@ -27,6 +27,8 @@ constexpr auto active_aperture = active::tone_observation_samples;
 constexpr unsigned single_words = 48;
 constexpr unsigned bank_words = 24;
 constexpr unsigned maximum_tones = 4;
+constexpr double if_frequency_step=15.625;
+constexpr std::size_t if_origin_step=bank::observation_samples/8;
 
 struct CandidateEvidence {
     double contrast = 0.;
@@ -72,14 +74,16 @@ std::vector<Reference> references(const Search& search, unsigned count, unsigned
 }
 
 struct BankGeometry {
-    explicit BankGeometry(const Profile& profile, double bound) : schedule(profile),
+    explicit BankGeometry(const Profile& profile, double bound,double if_shift_hz) : schedule(profile),
         groups(schedule.groups()), words(groups == 1 ? single_words : bank_words),
         shift(static_cast<int>(std::ceil(bound / bank::bin_hz))),
-        low(schedule.tone(0, 0) - shift - 2), high(schedule.tone(groups - 1, 1) + shift + 2) {}
+        if_shift(static_cast<int>(std::llround(if_shift_hz/bank::bin_hz))),
+        low(schedule.tone(0, 0) + if_shift - shift - 2),
+        high(schedule.tone(groups - 1, 1) + if_shift + shift + 2) {}
 
     bank::Schedule schedule;
     unsigned groups, words;
-    int shift, low, high;
+    int shift,if_shift,low,high;
 };
 
 class BankSpectrum {
@@ -127,7 +131,8 @@ private:
 };
 
 std::optional<Proposal> bank_proposal(const Search& search) {
-    const BankGeometry geometry(search.profile, search.bound_hz);
+    const BankGeometry geometry(search.profile, search.bound_hz,search.if_shift_hz);
+    if(std::abs(search.if_shift_hz-geometry.if_shift*bank::bin_hz)>.01)return {};
     if (search.input_rate != bank::audio_rate || geometry.low < 0 ||
         geometry.high >= static_cast<int>(bank::observation_samples / 2)) return {};
     const auto known = references(search, geometry.words, geometry.groups, 2, true);
@@ -144,8 +149,8 @@ std::optional<Proposal> bank_proposal(const Search& search) {
                     const auto observation = spectrum.at(phase, cell);
                     for (unsigned lane = 0; lane < geometry.groups; ++lane) {
                         const auto label = reference.words[cell][lane];
-                        const auto wanted = geometry.schedule.tone(lane, label) + shift;
-                        const auto other = geometry.schedule.tone(lane, 1U - label) + shift;
+                        const auto wanted = geometry.schedule.tone(lane, label) + geometry.if_shift + shift;
+                        const auto other = geometry.schedule.tone(lane, 1U - label) + geometry.if_shift + shift;
                         const auto a = spectrum.tone_power(observation, wanted);
                         const auto b = spectrum.tone_power(observation, other);
                         folds[cell % 2].add(a, b);
@@ -165,7 +170,8 @@ std::optional<Proposal> bank_proposal(const Search& search) {
                 if (score < .35 || (best && score <= best->score) || energy <= 0.) continue;
                 const auto offset = (shift + weighted / energy) * bank::bin_hz;
                 if (std::abs(offset) > search.bound_hz + .5 * bank::bin_hz) continue;
-                best = Proposal{reference.epoch, origin, std::clamp(offset, -search.bound_hz, search.bound_hz), score};
+                best = Proposal{reference.epoch, origin,
+                    std::clamp(offset, -search.bound_hz, search.bound_hz), score};
             }
         }
     }
@@ -194,7 +200,7 @@ std::optional<Proposal> active_proposal(const Search& search) {
         fsk_search_samples(search.profile, search.input_rate));
     std::vector<Complex> analysis;
     analysis.reserve(input.size() * analysis_rate / search.input_rate);
-    active::FskAnalysisStream mixer(search.input_rate, search.profile.carrier_hz);
+    active::FskAnalysisStream mixer(search.input_rate, search.profile.carrier_hz+search.if_shift_hz);
     mixer.consume(input, [&](std::uint64_t, Complex x) { analysis.push_back(x); return true; }, search.stop);
     std::vector<double> raw_power(analysis.size() + 1);
     for (std::size_t i = 0; i < analysis.size(); ++i) raw_power[i + 1] = raw_power[i] + std::norm(analysis[i]);
@@ -256,6 +262,166 @@ std::optional<Proposal> active_proposal(const Search& search) {
     return search.stop.stop_requested() ? std::nullopt : best;
 }
 
+struct IfCandidate {
+    std::uint64_t epoch=0;
+    std::size_t origin=0;
+    double offset_hz=0.,score=0.;
+};
+
+// The slow single-group SSB waveforms cannot reuse the parallel receiver's
+// 2 kHz bank. The keyed opening is still short and public, so inspect one
+// rectangular symbol aperture on the native 48 kHz IF at each possible
+// onset. A 1536-sample transform puts adjacent 31.25 Hz tones two bins apart.
+// A second half-bin projection covers residual shifts on a 15.625 Hz grid.
+// No unkeyed energy winner can become a receiver lock: every retained proposal
+// is passed through the normal addressed opening and held-out confirmation.
+class IfSpectrum {
+public:
+    static constexpr std::size_t transform_size=bank::observation_samples;
+    static constexpr std::size_t step=if_origin_step;
+    using Transform=acoustic_ofdm::ThreePlaneTileTransform<512>;
+
+    explicit IfSpectrum(const Search& search):transform_(),
+        first_(search.first_origin),
+        windows_((search.last_origin-search.first_origin)/step+
+            (single_words-1)*active_cell*search.input_rate/analysis_rate/step+1),
+        low_(static_cast<int>(std::ceil((search.profile.carrier_hz+search.if_shift_hz-search.bound_hz-
+            (search.profile.fsk_tones-1.)*search.profile.fsk_spacing_hz/2.-if_frequency_step)/if_frequency_step))),
+        high_(static_cast<int>(std::floor((search.profile.carrier_hz+search.if_shift_hz+search.bound_hz+
+            (search.profile.fsk_tones-1.)*search.profile.fsk_spacing_hz/2.+if_frequency_step)/if_frequency_step))),
+        powers_{} {
+        if(search.input_rate!=bank::audio_rate||windows_>1024||low_<0||
+           high_>=static_cast<int>(transform_size))throw Error("Fast satellite IF FSK geometry exceeds its fixed bound");
+        powers_.resize(windows_*width());
+        std::array<Complex,transform_size> bins{};
+        const auto half_step=std::polar(1.,-std::numbers::pi/transform_size);
+        Complex half_oscillator{1.,0.};
+        for(std::size_t window=0;window<windows_&&!search.stop.stop_requested();++window) {
+            const auto first=first_+window*step;
+            if(first+transform_size>search.pcm.size())break;
+            for(std::size_t i=0;i<transform_size;++i)bins[i]={search.pcm[first+i],0.};
+            transform_.apply(bins,false);
+            auto output=std::span(powers_).subspan(window*width(),width());
+            for(int grid=low_;grid<=high_;++grid) {
+                if(grid%2)continue;
+                const auto bin=static_cast<std::size_t>(grid/2);
+                if(bin<bins.size()/2)output[grid-low_]=static_cast<float>(std::norm(bins[bin]));
+            }
+            half_oscillator={1.,0.};
+            for(std::size_t i=0;i<transform_size;++i) {
+                bins[i]={search.pcm[first+i]*half_oscillator.real(),
+                         search.pcm[first+i]*half_oscillator.imag()};
+                half_oscillator*=half_step;
+            }
+            transform_.apply(bins,false);
+            for(int grid=low_;grid<=high_;++grid) {
+                if(!(grid%2))continue;
+                const auto bin=static_cast<std::size_t>(grid/2);
+                if(bin<bins.size()/2)output[grid-low_]=static_cast<float>(std::norm(bins[bin]));
+            }
+        }
+    }
+
+    std::size_t first()const{return first_;}
+    std::size_t windows()const{return windows_;}
+    std::size_t width()const{return static_cast<std::size_t>(high_-low_+1);}
+    std::span<const float> window(std::size_t index)const {
+        return std::span(powers_).subspan(index*width(),width());
+    }
+    int tone_index(double hz)const {
+        return static_cast<int>(std::llround(hz/if_frequency_step))-low_;
+    }
+private:
+    Transform transform_;
+    std::size_t first_,windows_;
+    int low_,high_;
+    std::vector<float> powers_;
+};
+
+std::optional<Proposal> wide_active_proposal(const Search& search) {
+    constexpr double candidate_threshold=.09;
+    constexpr std::size_t retained_candidates=24;
+    if(search.input_rate!=bank::audio_rate||!std::isfinite(search.if_shift_hz)||
+       search.bound_hz>6000.||
+       search.first_origin>search.last_origin||search.last_origin>search.pcm.size()||
+       search.last_origin-search.first_origin>search.input_rate/2||search.epochs.empty()||
+       search.epochs.size()>3||fsk_search_samples(search.profile,search.input_rate)>
+           search.pcm.size()-search.last_origin)return {};
+    const auto known=references(search,single_words,1,search.profile.fsk_tones,false);
+    const IfSpectrum spectrum(search);
+    std::vector<IfCandidate> candidates;
+    candidates.reserve(retained_candidates);
+    const auto start_count=(search.last_origin-search.first_origin)/IfSpectrum::step+1;
+    const auto cells_per_window=active_cell*search.input_rate/analysis_rate/IfSpectrum::step;
+    if(cells_per_window*IfSpectrum::step!=active_cell*search.input_rate/analysis_rate)return {};
+    const int first_shift=static_cast<int>(std::ceil(-search.bound_hz/if_frequency_step));
+    const int last_shift=static_cast<int>(std::floor(search.bound_hz/if_frequency_step));
+    // A coarse displacement translates every opening tone by the same
+    // integer bin. Compute these indices once for the entire time/epoch grid.
+    std::array<int,maximum_tones> bins{};
+    const auto tones=search.profile.fsk_tones;
+    for(unsigned tone=0;tone<tones;++tone) {
+        const double base=search.profile.carrier_hz+search.if_shift_hz+
+            (tone-(tones-1.)/2.)*search.profile.fsk_spacing_hz;
+        bins[tone]=spectrum.tone_index(base);
+        if(bins[tone]+first_shift<0||bins[tone]+last_shift>=static_cast<int>(spectrum.width()))return {};
+    }
+    if(start_count+(single_words-1)*cells_per_window>spectrum.windows())return {};
+    const auto insert=[&](IfCandidate candidate) {
+        if(candidate.score<candidate_threshold)return;
+        for(auto& old:candidates) {
+            const auto time_delta=old.origin>candidate.origin?old.origin-candidate.origin:
+                candidate.origin-old.origin;
+            if(old.epoch==candidate.epoch&&time_delta<=4*IfSpectrum::step&&
+               std::abs(old.offset_hz-candidate.offset_hz)<=2*if_frequency_step) {
+                if(candidate.score>old.score)old=candidate;
+                return;
+            }
+        }
+        if(candidates.size()<retained_candidates) {candidates.push_back(candidate);return;}
+        auto weakest=std::ranges::min_element(candidates,{},&IfCandidate::score);
+        if(candidate.score>weakest->score)*weakest=candidate;
+    };
+    for(std::size_t origin=0;origin<start_count&&!search.stop.stop_requested();++origin) {
+        for(int shift=first_shift;shift<=last_shift&&!search.stop.stop_requested();++shift) {
+            const double offset=shift*if_frequency_step;
+            for(const auto& reference:known) {
+                std::array<CandidateEvidence,2> folds{};
+                for(unsigned cell=0;cell<single_words;++cell) {
+                    const auto values=spectrum.window(origin+cell*cells_per_window);
+                    const auto label=reference.words[cell][0];
+                    const auto expected=values[bins[label]+shift];
+                    float alternative=0.;
+                    for(unsigned tone=0;tone<tones;++tone)if(tone!=label)
+                        alternative=std::max(alternative,values[bins[tone]+shift]);
+                    folds[cell%2].add(expected,alternative);
+                }
+                const auto score=rank(folds);
+                insert({reference.epoch,spectrum.first()+origin*IfSpectrum::step,offset,score});
+            }
+        }
+    }
+    if(search.stop.stop_requested()||candidates.empty())return {};
+    std::ranges::sort(candidates,std::greater<>(),&IfCandidate::score);
+    for(const auto& candidate:candidates) {
+        if(search.stop.stop_requested())return {};
+        Search refine=search;
+        refine.if_shift_hz+=candidate.offset_hz;
+        refine.bound_hz=if_frequency_step;
+        const auto timing_margin=search.input_rate*16/1000;
+        refine.first_origin=std::max(search.first_origin,candidate.origin>timing_margin?
+            candidate.origin-timing_margin:search.first_origin);
+        refine.last_origin=std::min(search.last_origin,candidate.origin+timing_margin);
+        auto proposal=active_proposal(refine);
+        if(!proposal)continue;
+        proposal->offset_hz=std::clamp(candidate.offset_hz+proposal->offset_hz,
+            -search.bound_hz,search.bound_hz);
+        proposal->score=std::max(proposal->score,candidate.score);
+        return proposal;
+    }
+    return {};
+}
+
 } // namespace
 
 std::size_t fsk_search_samples(const Profile& profile, std::uint32_t input_rate) {
@@ -268,14 +434,19 @@ std::size_t fsk_search_samples(const Profile& profile, std::uint32_t input_rate)
 
 std::optional<Proposal> find_fsk(const Search& search) {
     constexpr double maximum_search = 250.;
+    const bool wide_if=search.if_shift_hz!=0.;
     if (search.input_rate < fsk_public_minimum_hardware_rate || search.input_rate > 192000 ||
-        !std::isfinite(search.bound_hz) || search.bound_hz < 0. || search.bound_hz > maximum_search ||
+        !std::isfinite(search.if_shift_hz)||std::abs(search.if_shift_hz)>12000.||
+        !std::isfinite(search.bound_hz) || search.bound_hz < 0. ||
+        search.bound_hz > (wide_if?6000.:maximum_search) ||
         search.first_origin > search.last_origin || search.last_origin > search.pcm.size() ||
         search.last_origin - search.first_origin > search.input_rate / 2 || search.epochs.empty() ||
         search.epochs.size() > 3 || search.stop.stop_requested() ||
         fsk_search_samples(search.profile, search.input_rate) > search.pcm.size() - search.last_origin)
         return {};
-    return bank::uses_bank(search.profile) ? bank_proposal(search) : active_proposal(search);
+    if(wide_if&&(!bank::uses_bank(search.profile)&&!active::supported_tone_count(search.profile.fsk_tones)))return {};
+    if(bank::uses_bank(search.profile))return bank_proposal(search);
+    return wide_if&&search.bound_hz>maximum_search?wide_active_proposal(search):active_proposal(search);
 }
 
 } // namespace datapump::fast::detail::ssb_carrier

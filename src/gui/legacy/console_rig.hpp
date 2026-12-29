@@ -23,6 +23,7 @@ public:
     bool select(std::string_view mode);
     void receive_path(satellite::ReceivePath);
     std::uint64_t if_dial() const {return wide()&&current(true)?physical_if_hz_:0;}
+    std::uint64_t if_epoch() const {return if_dial()&&hardware_.monitor?hardware_.monitor->connection_epoch():0;}
     audio::ReceiveTuning if_tuning() const;
     bool direct() const;
     std::string radio_audio(bool operator_ptt) const {return current(operator_ptt)?usb_.pcm:std::string{};}
