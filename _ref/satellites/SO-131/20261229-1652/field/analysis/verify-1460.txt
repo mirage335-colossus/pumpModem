@@ -1,0 +1,2 @@
+fixed start=1798563455.024000 center=-1460.000000 seconds=136.880000 words=0 quiet=0 complete=0
+jumps=0

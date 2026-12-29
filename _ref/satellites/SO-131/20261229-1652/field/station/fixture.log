@@ -1,0 +1,8 @@
+A memory-only CI-V frequency update, cancellation, PTT and restoration OK
+B memory-only CI-V frequency update, cancellation, PTT and restoration OK
+R memory-only CI-V frequency update, cancellation, PTT and restoration OK
+Local RX rms 926.626..1265.77 strongest 1200 Hz, contrast 2.63221 dB
+Local RX rms 1629.08..1883.91 strongest 1000 Hz, contrast 26.1993 dB
+Local RX rms 0..0 strongest 350 Hz, contrast 0 dB
+archived quiet, busy and dead-channel checks passed
+kernel clock sync bit 1

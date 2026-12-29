@@ -1,0 +1,16 @@
+1.9708e-05 k=1920 s=2 delay=1920 status=0 avail=3840 drain=0
+0.110024 k=11520 s=3 delay=6480 status=0 avail=0 drain=0
+0.222026 k=16992 s=3 delay=6576 status=0 avail=0 drain=0
+0.329295 k=22176 s=3 delay=6624 status=0 avail=0 drain=0
+0.432491 k=27072 s=3 delay=6576 status=0 avail=0 drain=0
+0.539088 k=32256 s=3 delay=6624 status=0 avail=0 drain=0
+0.652 k=37440 s=3 delay=6384 status=0 avail=0 drain=0
+0.763268 k=42912 s=3 delay=6528 status=0 avail=0 drain=0
+0.869755 k=48000 s=3 delay=6528 status=0 avail=96 drain=0
+0.871871 k=48000 s=5 delay=6384 status=0 avail=96 drain=-11
+0.890409 k=48000 s=5 delay=5520 status=0 avail=960 drain=0
+0.911018 k=48000 s=5 delay=4512 status=0 avail=2112 drain=0
+0.931654 k=48000 s=5 delay=3552 status=0 avail=2976 drain=0
+0.952265 k=48000 s=5 delay=2544 status=0 avail=3840 drain=0
+0.97289 k=48000 s=5 delay=1536 status=0 avail=4992 drain=0
+0.993515 k=48000 s=1 delay=0 status=-32 avail=5856 drain=0

@@ -1,0 +1,20 @@
+iq
+delay=-125 n=6 rms=7.119 med=4.456 base=-1299.435 slope=-10.624 as_good_shifts=0/127 best_wrong=78.994
+quarter=1 n=0 median_time=nan median_center=nan fit_rms=nan slope=nan median_abs_sweep=nan
+quarter=2 n=0 median_time=nan median_center=nan fit_rms=nan slope=nan median_abs_sweep=nan
+quarter=3 n=2 median_time=13.075 median_center=-1433.888 fit_rms=nan slope=nan median_abs_sweep=7.812
+quarter=4 n=4 median_time=15.955 median_center=-1465.138 fit_rms=3.992 slope=13.951 median_abs_sweep=3.906
+delay=-141 n=8 rms=138.455 med=129.629 base=-3002.782 slope=104.848 as_good_shifts=6/127 best_wrong=98.781
+delay=-109 n=5 rms=7.597 med=6.187 base=-1302.579 slope=-10.503 as_good_shifts=0/127 best_wrong=81.226
+delay=-157 n=8 rms=13.971 med=10.988 base=-1392.123 slope=-4.570 as_good_shifts=0/127 best_wrong=95.594
+delay=-93 n=5 rms=6.939 med=4.839 base=-1296.160 slope=-10.982 as_good_shifts=0/127 best_wrong=80.970
+usb
+delay=-125 n=7 rms=11.787 med=5.079 base=-1355.132 slope=-6.616 as_good_shifts=0/127 best_wrong=98.031
+quarter=1 n=0 median_time=nan median_center=nan fit_rms=nan slope=nan median_abs_sweep=nan
+quarter=2 n=0 median_time=nan median_center=nan fit_rms=nan slope=nan median_abs_sweep=nan
+quarter=3 n=2 median_time=13.075 median_center=-1436.552 fit_rms=nan slope=nan median_abs_sweep=3.459
+quarter=4 n=5 median_time=15.955 median_center=-1465.820 fit_rms=6.731 slope=29.495 median_abs_sweep=3.057
+delay=-141 n=10 rms=131.460 med=115.585 base=-2940.181 slope=100.105 as_good_shifts=0/127 best_wrong=187.997
+delay=-109 n=6 rms=7.598 med=4.748 base=-1298.245 slope=-10.625 as_good_shifts=0/127 best_wrong=96.528
+delay=-157 n=9 rms=14.589 med=11.009 base=-1428.189 slope=-2.033 as_good_shifts=0/127 best_wrong=109.856
+delay=-93 n=7 rms=18.529 med=5.751 base=-1295.195 slope=-10.429 as_good_shifts=0/127 best_wrong=94.961

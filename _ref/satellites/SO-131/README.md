@@ -12,7 +12,7 @@ and [Matrix satellite guide](../../../docs/matrix-satellite.md).
 | [29 December, compensated](../../satellite/Astra-6.3/measurements/so131-matrix-20261229/README.md) | Original SDR audio from three sites, on-air settings, timing, oscillator corrections, meter readings and full receiver outcomes. Arkansas returned one complete message. |
 | [29 December, sensitivity study](../../satellite/Astra-6.3/measurements/so131-matrix-20261229/sensitivity/README.md) | Model fit with a chronological holdout, paired noise trials, candidate shifts and sustained 61 and 184 second simulations. Only 20.48 seconds of DATA were on air. |
 | [Scheduled grid comparison](#scheduled-grid-comparison) | Synthetic trials with the two default public schedules, the earlier and current inverse, and an uncorrected control. |
-| [29 December, 16:52 UTC pass preparation](20261229-1652/README.md) | Disarmed short and long trials, pass geometry, receiver checks and synthetic rehearsal. |
+| [29 December, 16:52 UTC pass](20261229-1652/field/README.md) | First 16-position field test. The completed short transmission led all 1,024 candidates in the known-opening comparison. The normal receiver missed it. Includes the [original plan](20261229-1652/README.md), recordings, radio logs and replay tools. |
 
 ## Replaying the receiver
 

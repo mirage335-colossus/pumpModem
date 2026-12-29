@@ -1,0 +1,3 @@
+site=AR-02 segment=C format=adpcm packet_rows=4105 orbit_epoch=1.79856e+09 requested_utc=1798563455.000 aligned_data_utc=1798563457.024 geometry=62.500 Hz 20.480 s depth=2 words=1 capture_t0=1798563337.813 baseline_premsg_complex_rms=0.991
+RESULT words=0/1 payloads=ok addresses=ok wrong=0 quiet=0 complete=0 jumps=0 gaps=0 noise_added_db_over_pre_message_baseline=none noise_seed=1 noise_rms_before_acquisition=0.000 PASS=0
+replay: segment failed the complete-message replay criteria

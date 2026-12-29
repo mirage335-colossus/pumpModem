@@ -1,0 +1,2 @@
+automatic start=1798563455.024000 center=11.424279 seconds=136.880000 words=0 quiet=0 complete=0
+jumps=0

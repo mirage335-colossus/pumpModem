@@ -1,8 +1,9 @@
 # SO-131 · 29 December 2026, morning pass at Cedar Park
 
-**Preparation only.** No radio, receiver session, timer or transmission was
-started. The operator has reserved the IC-7100 elsewhere. A new instruction
-to arm and confirmation of availability and supervision are required.
+**Historical plan.** See the [field record and recordings](field/README.md)
+for what happened after authorization. The original rehearsal used no live
+equipment. The one-pass commands below have expired. The operator authorized
+a new short slot, C, after A was interrupted. Neither B nor R was used.
 
 The [AMSAT GP feed](https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.kvn)
 provided [these elements](SO-131.kvn) for 101101 at 11:59 UTC.

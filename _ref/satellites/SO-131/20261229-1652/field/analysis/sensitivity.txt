@@ -1,0 +1,6 @@
+Output analysis-AR-02-C.5JEQfW
+RESULT words=0/1 payloads=ok addresses=ok wrong=0 quiet=0 complete=0 jumps=0 gaps=0 noise_added_db_over_pre_message_baseline=none noise_seed=1 noise_rms_before_acquisition=0.000 PASS=0
+replay: segment failed the complete-message replay criteria
+Insufficient reliable tone coverage.
+drift: insufficient timing evidence
+No verified decode. Stop noise ladder.

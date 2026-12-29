@@ -214,8 +214,15 @@ for the full −1000 to +937.5 Hz transmit command range**, plus filter
 skirts and ground Doppler. The transmitter applies ground Doppler separately.
 Sustained low or high tones can still exhaust the range. The
 [scheduled simulations](validation.md#so-131-scheduled-fsk) include a
-second relay fit to test sensitivity to model error. The new grid has
-yet to be tested over the air.
+second relay fit to test sensitivity to model error.
+
+In the [first 16-position field test](../_ref/satellites/SO-131/20261229-1652/field/README.md),
+the expected word ranked first among 1,024 candidates when analyzed offline
+at the known opening. Most of the evidence came from the second half of
+the 20.48 s recording. The standard receiver missed the word, including
+with three fixed-center controls. Sensitivity and longer transmissions
+remain unqualified. Preserve the original USB bandwidth when investigating
+weak returns near the edge of the converted recording.
 
 **Earlier 32-position grid.** In the [29 December compensated field test](../_ref/satellite/Astra-6.3/measurements/so131-matrix-20261229/README.md),
 the Arkansas recording yielded `ab3pi` and five scored quiet slots in

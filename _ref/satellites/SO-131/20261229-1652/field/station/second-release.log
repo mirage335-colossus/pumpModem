@@ -1,0 +1,11 @@
+Tue Dec 29 16:58:09 UTC 2026
+No active CI-V or paired PCM device users
+Simple mixer control 'PCM',0
+  Capabilities: pvolume pswitch pswitch-joined
+  Playback channels: Front Left - Front Right
+  Limits: Playback 0 - 128
+  Mono:
+  Front Left: Playback 105 [82%] [-23.00dB] [on]
+  Front Right: Playback 105 [82%] [-23.00dB] [on]
+closed
+closed

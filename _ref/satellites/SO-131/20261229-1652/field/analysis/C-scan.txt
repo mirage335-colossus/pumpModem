@@ -1,0 +1,25 @@
+delay_ms=-125
+quarter=1 center=-1093.750 score=2.424 best_wrong=2.916 wrong_geq=97/127 n=96 USB_range=685.979..1695.043 outside=0 min_bb=-1605.174 outside_FIR=0
+quarter=2 center=-1437.500 score=2.441 best_wrong=2.800 wrong_geq=60/127 n=92 USB_range=376.397..1325.642 outside=0 min_bb=-1886.424 outside_FIR=0
+quarter=3 center=-1421.875 score=5.498 best_wrong=3.418 wrong_geq=0/127 n=96 USB_range=395.214..1309.262 outside=0 min_bb=-1933.299 outside_FIR=6
+quarter=4 center=-1460.938 score=4.325 best_wrong=3.510 wrong_geq=0/127 n=91 USB_range=306.129..1315.907 outside=0 min_bb=-1972.362 outside_FIR=3
+delay_ms=-141
+quarter=1 center=-851.562 score=2.435 best_wrong=2.924 wrong_geq=94/127 n=96 USB_range=928.427..1937.510 outside=0 min_bb=-1362.987 outside_FIR=0
+quarter=2 center=-1437.500 score=2.436 best_wrong=2.795 wrong_geq=77/127 n=92 USB_range=376.649..1325.885 outside=0 min_bb=-1886.424 outside_FIR=0
+quarter=3 center=-1421.875 score=5.765 best_wrong=3.395 wrong_geq=0/127 n=96 USB_range=395.437..1309.482 outside=0 min_bb=-1933.299 outside_FIR=6
+quarter=4 center=-1460.938 score=4.564 best_wrong=3.698 wrong_geq=0/127 n=92 USB_range=306.341..1316.109 outside=0 min_bb=-1972.362 outside_FIR=3
+delay_ms=-109
+quarter=1 center=609.375 score=2.528 best_wrong=2.890 wrong_geq=53/127 n=96 USB_range=2388.843..3397.889 outside=0 min_bb=97.951 outside_FIR=0
+quarter=2 center=-234.375 score=2.418 best_wrong=2.807 wrong_geq=71/127 n=92 USB_range=1579.271..2528.524 outside=0 min_bb=-683.299 outside_FIR=0
+quarter=3 center=-1421.875 score=5.384 best_wrong=3.403 wrong_geq=0/127 n=96 USB_range=394.990..1309.043 outside=0 min_bb=-1933.299 outside_FIR=6
+quarter=4 center=-1468.750 score=4.195 best_wrong=3.701 wrong_geq=0/127 n=91 USB_range=298.104..1307.893 outside=0 min_bb=-1980.174 outside_FIR=3
+delay_ms=-157
+quarter=1 center=1570.312 score=2.370 best_wrong=3.111 wrong_geq=121/127 n=96 USB_range=3350.562..4359.664 outside=0 min_bb=1058.888 outside_FIR=9
+quarter=2 center=-710.938 score=2.738 best_wrong=2.838 wrong_geq=7/127 n=91 USB_range=1103.463..2052.691 outside=0 min_bb=-1159.862 outside_FIR=0
+quarter=3 center=-1421.875 score=5.511 best_wrong=3.406 wrong_geq=0/127 n=96 USB_range=395.660..1309.702 outside=0 min_bb=-1933.299 outside_FIR=6
+quarter=4 center=-1460.938 score=4.349 best_wrong=3.558 wrong_geq=0/127 n=92 USB_range=306.553..1316.311 outside=0 min_bb=-1972.362 outside_FIR=3
+delay_ms=-93
+quarter=1 center=1593.750 score=2.532 best_wrong=2.889 wrong_geq=65/127 n=96 USB_range=3372.957..4381.984 outside=0 min_bb=1082.326 outside_FIR=9
+quarter=2 center=-687.500 score=2.457 best_wrong=2.775 wrong_geq=62/127 n=92 USB_range=1125.894..2075.156 outside=0 min_bb=-1136.424 outside_FIR=0
+quarter=3 center=-1421.875 score=5.361 best_wrong=3.391 wrong_geq=0/127 n=96 USB_range=394.767..1308.827 outside=0 min_bb=-1933.299 outside_FIR=6
+quarter=4 center=-1460.938 score=4.172 best_wrong=3.753 wrong_geq=0/127 n=90 USB_range=305.704..1315.503 outside=0 min_bb=-1972.362 outside_FIR=3

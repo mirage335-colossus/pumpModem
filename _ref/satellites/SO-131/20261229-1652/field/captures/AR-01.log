@@ -1,0 +1,47 @@
+1798563025562 open
+1798563025639 clients 2
+1798563025639 config {"audio_compression":"adpcm","allow_audio_recording":true}
+1798563025640 config {"audio_compression":"adpcm","allow_audio_recording":true}
+1798563025813 config {"sdr_id":"rtlsdr-a","profile_id":"4ea4064d-ad9c-4b10-b5b6-dbf28d6b28a9","center_freq":14100000,"samp_rate":2560000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563025889 advertised-profiles ["RTL-SDR v4 70cm Satellites","RTL-SDR v4 70cm Lower","RTL-SDR v4 70cm Low","RTL-SDR v4 70cm Mid","RTL-SDR v4 ISS 437","RTL-SDR v4 70cm HAB","RTL-SDR v4 70cm HAB","RTL-SDR v3 70cm Satellites","RTL-SDR v3 70cm Mid","RTL-SDR v3 UHF Business Low"]
+1798563025891 join-independent-device {"name":"RTL-SDR v3 70cm Satellites","id":"6ff59c6b-9ecc-4cc5-ad9d-d782b459ba69|442a0813-3e51-4947-8228-f2f0b5bc8c2f"}
+1798563026080 config {"sdr_id":"rtlsdr-a","profile_id":null,"center_freq":null,"samp_rate":null,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563026283 config {"sdr_id":"6ff59c6b-9ecc-4cc5-ad9d-d782b459ba69","profile_id":"718a9b36-cd1d-4acd-9942-03907f6871eb","center_freq":145500000,"samp_rate":2400000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563027328 config {"sdr_id":"6ff59c6b-9ecc-4cc5-ad9d-d782b459ba69","profile_id":"442a0813-3e51-4947-8228-f2f0b5bc8c2f","center_freq":145500000,"samp_rate":2400000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563027346 config {"sdr_id":"6ff59c6b-9ecc-4cc5-ad9d-d782b459ba69","profile_id":"442a0813-3e51-4947-8228-f2f0b5bc8c2f","center_freq":436500000,"samp_rate":2400000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563027347 recording format adpcm rate 12000 sdr 6ff59c6b-9ecc-4cc5-ad9d-d782b459ba69 profile 442a0813-3e51-4947-8228-f2f0b5bc8c2f
+1798563027347 dial 436895892 bytes 0
+1798563090067 clients 3
+1798563090438 clients 2
+1798563098534 dial 436895722 bytes 429733
+1798563131560 dial 436895552 bytes 629700
+1798563153574 dial 436895381 bytes 762748
+1798563169844 dial 436895210 bytes 860649
+1798563182612 dial 436895039 bytes 938140
+1798563193119 dial 436894869 bytes 1001644
+1798563197678 clients 3
+1798563202124 dial 436894695 bytes 1056076
+1798563209884 dial 436894521 bytes 1103327
+1798563216635 dial 436894348 bytes 1144147
+1798563222640 dial 436894175 bytes 1180435
+1798563228144 dial 436893998 bytes 1213699
+1798563228477 clients 2
+1798563230910 clients 3
+1798563232015 clients 4
+1798563233147 dial 436893820 bytes 1243939
+1798563237651 dial 436893644 bytes 1271155
+1798563241653 dial 436893474 bytes 1293081
+1798563245308 clients 3
+1798563245407 dial 436893303 bytes 1318031
+1798563248913 dial 436893131 bytes 1339199
+1798563252166 dial 436892960 bytes 1356960
+1798563255417 dial 436892779 bytes 1378128
+1798563258419 dial 436892600 bytes 1396655
+1798563261172 dial 436892428 bytes 1413283
+1798563262800 clients 2
+1798563263923 dial 436892246 bytes 1429919
+1798563266423 dial 436892072 bytes 1445414
+1798563266693 clients 3
+1798563267491 config {"sdr_id":"6ff59c6b-9ecc-4cc5-ad9d-d782b459ba69","profile_id":"ea7d2d26-ec20-4c2f-9ad7-37e35a2f1dd3","center_freq":436500000,"samp_rate":2400000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563267499 config {"sdr_id":"6ff59c6b-9ecc-4cc5-ad9d-d782b459ba69","profile_id":"ea7d2d26-ec20-4c2f-9ad7-37e35a2f1dd3","center_freq":28000000,"samp_rate":2400000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563267502 finish recording-profile-changed bytes 1451462

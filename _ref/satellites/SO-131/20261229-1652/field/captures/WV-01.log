@@ -1,0 +1,45 @@
+1798563025789 open
+1798563025880 clients 2
+1798563025909 config {"audio_compression":"adpcm","allow_audio_recording":true}
+1798563025909 config {"audio_compression":"adpcm","allow_audio_recording":true}
+1798563026046 config {"sdr_id":"rtlsdr-a","profile_id":"am","center_freq":1115000,"samp_rate":1180000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563026148 advertised-profiles ["VHF-UHF - 50.0 - 52.0 MHz - 6m Ham","VHF-UHF - 52.0 - 54.0 MHz - 6m Ham","VHF-UHF - FM 88 - 90MHz","VHF-UHF - FM 90 - 92MHz","VHF-UHF - FM 92 - 94MHz","VHF-UHF - FM 94 - 96MHz","VHF-UHF - FM 96 - 98MHz","VHF-UHF - FM 98 - 100MHz","VHF-UHF - FM 100 - 102MHz","VHF-UHF - FM 102 - 104MHz","VHF-UHF - FM 104 - 106MHz","VHF-UHF - FM 106 - 108MHz","VHF-UHF - 118.0 - 120.4 - Airband","VHF-UHF - 120.4 - 122.8 - Airband","VHF-UHF - 122.8 - 125.2 - Airband","VHF-UHF - 144.0 - 146.0MHz - 2m Ham","VHF-UHF - 146.0 - 148.0MHz - 2m Ham","VHF-UHF - 150.8 - 152.8MHz - VHF Business Band","VHF-UHF - 154.0 - 155.0MHz - VHF Business Band","VHF-UHF - 156.0 - 158.4MHz - Marine VHF","VHF-UHF - 158.4 - 160.8MHz - Marine/RR VHF","VHF-UHF - 160.8 - 163.2MHz - Marine/RR VHF","VHF-UHF - 163.2 - 165.6MHz - Marine VHF","VHF-UHF - 165.6 - 168.0MHz - Marine VHF","VHF-UHF - 168.0 - 170.4MHz - Marine VHF","VHF-UHF - 170.4 - 172.8MHz - Marine VHF","VHF-UHF - 172.8 - 174.0MHz - Marine VHF","VHF-UHF - 222.0 - 223.5MHz - 1.25m Ham","VHF-UHF - 223.5 - 225.0MHz - 1.25m Ham","VHF-UHF - 420.0 - 422.4MHz - 70cm Ham","VHF-UHF - 422.4 - 424.8MHz -  70cm Ham","VHF-UHF - 424.8 - 427.2MHz -  70cm Ham","VHF-UHF - 427.2 - 429.6MHz -  70cm Ham","VHF-UHF - 429.6 - 432.0MHz -  70cm Ham","VHF-UHF - 432.0 - 434.4MHz -  70cm Ham","VHF-UHF - 434.4 - 436.8MHz -  70cm Ham","VHF-UHF - 436.8 - 439.2MHz -  70cm Ham","VHF-UHF - 439.2 - 441.6MHz -  70cm Ham","VHF-UHF - 441.6 - 444.0MHz -  70cm Ham","VHF-UHF - 444.0 - 446.4MHz -  70cm Ham","VHF-UHF - 446.4 - 448.8MHz -  70cm Ham","VHF-UHF - 448.8 - 450.0MHz -  70cm Ham","VHF-UHF - 450.0 - 452.4MHz - Business UHF","VHF-UHF - 452.4 - 454.8MHz - Business UHF","VHF-UHF - 454.8 - 457.2MHz - Business UHF","VHF-UHF - 457.2 - 459.6MHz - Business UHF","VHF-UHF - 459.6 - 462.0MHz - Business UHF","VHF-UHF - 850 test","VHF-UHF - 910.525MHz - Meshcore","VHF-UHF - 978.0MHz - ADSB Flight Tracking","VHF-UHF - UHF 900MHz ISM","VHF-UHF - 929.0 - 931.0 - Business UHF","VHF-UHF - 1090MHz - ADSB Flight Tracking"]
+1798563026150 join-independent-device {"name":"VHF-UHF - 436.8 - 439.2MHz -  70cm Ham","id":"5ddf58ff-0176-4e16-ad09-00014848acea|a08be660-5aac-4d1f-8464-8269cb96ac7d"}
+1798563026306 config {"sdr_id":"rtlsdr-a","profile_id":null,"center_freq":null,"samp_rate":null,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563026528 config {"sdr_id":"5ddf58ff-0176-4e16-ad09-00014848acea","profile_id":"8f86c3ee-e8dd-4ec7-8975-2d7efaa05993","center_freq":157200000,"samp_rate":2400000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563027237 config {"sdr_id":"5ddf58ff-0176-4e16-ad09-00014848acea","profile_id":"a08be660-5aac-4d1f-8464-8269cb96ac7d","center_freq":157200000,"samp_rate":2400000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563027317 config {"sdr_id":"5ddf58ff-0176-4e16-ad09-00014848acea","profile_id":"a08be660-5aac-4d1f-8464-8269cb96ac7d","center_freq":438000000,"samp_rate":2400000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563027317 recording format adpcm rate 12000 sdr 5ddf58ff-0176-4e16-ad09-00014848acea profile a08be660-5aac-4d1f-8464-8269cb96ac7d
+1798563027317 dial 436893402 bytes 0
+1798563035225 dial 436893231 bytes 46826
+1798563042732 dial 436893057 bytes 92561
+1798563049737 dial 436892883 bytes 134897
+1798563056244 dial 436892711 bytes 173834
+1798563062498 dial 436892535 bytes 212013
+1798563068252 dial 436892364 bytes 246410
+1798563073762 dial 436892191 bytes 280049
+1798563079019 dial 436892018 bytes 311805
+1798563084021 dial 436891846 bytes 342037
+1798563088772 dial 436891675 bytes 370394
+1798563093527 dial 436891497 bytes 399493
+1798563098030 dial 436891322 bytes 426709
+1798563102282 dial 436891150 bytes 452417
+1798563106534 dial 436890972 bytes 477742
+1798563110537 dial 436890798 bytes 502309
+1798563114539 dial 436890619 bytes 526501
+1798563118291 dial 436890447 bytes 549185
+1798563122044 dial 436890269 bytes 571861
+1798563125545 dial 436890099 bytes 593029
+1798563129047 dial 436889924 bytes 613822
+1798563132549 dial 436889746 bytes 635365
+1798563135801 dial 436889576 bytes 655400
+1798563139052 dial 436889403 bytes 674677
+1798563142303 dial 436889226 bytes 694337
+1798563145557 dial 436889046 bytes 714364
+1798563148813 dial 436888862 bytes 734024
+1798563151814 dial 436888690 bytes 751793
+1798563154817 dial 436888515 bytes 770312
+1798563157818 dial 436888338 bytes 788081
+1798563158858 config {"sdr_id":"5ddf58ff-0176-4e16-ad09-00014848acea","profile_id":"f5cbbe6b-e943-4a18-8d5f-8844ab531140","center_freq":438000000,"samp_rate":2400000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563158930 config {"sdr_id":"5ddf58ff-0176-4e16-ad09-00014848acea","profile_id":"f5cbbe6b-e943-4a18-8d5f-8844ab531140","center_freq":433200000,"samp_rate":2400000,"audio_compression":"adpcm","allow_audio_recording":true}
+1798563158933 finish recording-profile-changed bytes 794504

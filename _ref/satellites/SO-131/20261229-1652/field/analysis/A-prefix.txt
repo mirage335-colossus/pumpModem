@@ -1,0 +1,37 @@
+also_guard_command=0 lag_ms=-125 n=7
+index	time	observed_bb_Hz	expected_tone_Hz	residual_Hz
+3	0.435	-1632.812	62.500	8.841
+4	0.595	-1589.844	125.000	-7.378
+8	1.235	-1687.500	62.500	-29.285
+9	1.395	-1699.219	62.500	-37.692
+12	1.875	-1722.656	-125.000	136.307
+14	2.195	-1714.844	62.500	-36.756
+16	2.515	-1468.750	312.500	-34.038
+base=-1695.149 slope=-20.701Hz/s rms=57.941Hz
+control_shifts_rms_leq=0/111 best_wrong=106.765 actual=57.941
+also_guard_command=0 lag_ms=-141 n=7
+control_shifts_rms_leq=0/111 best_wrong=106.609 actual=56.904
+also_guard_command=0 lag_ms=-109 n=7
+control_shifts_rms_leq=0/111 best_wrong=106.529 actual=58.142
+also_guard_command=0 lag_ms=-157 n=5
+control_shifts_rms_leq=0/111 best_wrong=55.391 actual=8.000
+also_guard_command=0 lag_ms=-93 n=7
+control_shifts_rms_leq=0/111 best_wrong=111.615 actual=53.650
+also_guard_command=1 lag_ms=-125 n=6
+index	time	observed_bb_Hz	expected_tone_Hz	residual_Hz
+3	0.435	-1632.812	62.500	13.519
+4	0.595	-1589.844	125.000	0.306
+8	1.235	-1687.500	62.500	-9.574
+9	1.395	-1699.219	62.500	-14.974
+14	2.195	-1714.844	62.500	0.996
+16	2.515	-1468.750	312.500	9.727
+base=-1691.652 slope=-39.493Hz/s rms=9.953Hz
+control_shifts_rms_leq=0/111 best_wrong=82.945 actual=9.953
+also_guard_command=1 lag_ms=-141 n=6
+control_shifts_rms_leq=0/111 best_wrong=82.962 actual=9.729
+also_guard_command=1 lag_ms=-109 n=6
+control_shifts_rms_leq=0/111 best_wrong=82.311 actual=8.851
+also_guard_command=1 lag_ms=-157 n=5
+control_shifts_rms_leq=0/111 best_wrong=55.391 actual=8.000
+also_guard_command=1 lag_ms=-93 n=7
+control_shifts_rms_leq=0/111 best_wrong=111.615 actual=53.650
