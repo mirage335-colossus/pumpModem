@@ -1,0 +1,64 @@
+NM rate=48000 first_utc=1798495904.1291 last_utc=1798496605.1270 p50_minus_p01_s=0.0940 p99_minus_p01_s=0.2125 max_gap_ms=513.0000 packets=15908 input_frames=33647900
+offset=1559 start=1798496567.4720 duration=31.0000 prefix=/tmp/ao73-word-check.fXFScEP4/projected-1559.cf32
+Capture UTC adjustment 0.1670s
+start 1798496567.47200 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+1798496575.48200 DATA addr=585448104 score=11.73334 cutoff=9.10737 carrier=0.00000 payload=1004
+1798496578.55400 QUIET addr=585448105 score=5.03620 cutoff=7.18974 carrier=0.00000
+1798496581.62600 QUIET addr=585448106 score=4.08381 cutoff=7.18974 carrier=0.00000
+1798496584.69800 QUIET addr=585448107 score=4.65219 cutoff=7.18974 carrier=0.00000
+1798496587.77000 QUIET addr=585448108 score=4.61943 cutoff=7.18974 carrier=0.00000
+1798496590.84200 COMPLETE addr=585448109 score=4.60547 cutoff=7.18974 carrier=0.00000
+rendered: ab3pi
+seconds=31.00000 receipts=6 data=1 complete=1 gaps=0
+Capture UTC adjustment 0.1590s
+start 1798496567.47200 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=31.00000 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.1750s
+start 1798496567.47200 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+1798496575.48200 DATA addr=585448104 score=12.31788 cutoff=9.10737 carrier=0.00000 payload=1004
+1798496578.55400 QUIET addr=585448105 score=5.03620 cutoff=7.18974 carrier=0.00000
+1798496581.62600 QUIET addr=585448106 score=4.59065 cutoff=7.18974 carrier=0.00000
+1798496584.69800 QUIET addr=585448107 score=4.65219 cutoff=7.18974 carrier=0.00000
+1798496587.77000 QUIET addr=585448108 score=4.61943 cutoff=7.18974 carrier=0.00000
+1798496590.84200 COMPLETE addr=585448109 score=4.60547 cutoff=7.18974 carrier=0.00000
+rendered: ab3pi
+seconds=31.00000 receipts=6 data=1 complete=1 gaps=0
+Capture UTC adjustment 0.1510s
+start 1798496567.47200 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=31.00000 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.1830s
+start 1798496567.47200 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+1798496575.49000 DATA addr=585448104 score=12.31788 cutoff=9.10737 carrier=0.00000 payload=1004
+1798496578.56200 QUIET addr=585448105 score=5.03620 cutoff=7.18974 carrier=0.00000
+1798496581.63400 QUIET addr=585448106 score=4.59065 cutoff=7.18974 carrier=0.00000
+1798496584.70600 QUIET addr=585448107 score=4.84265 cutoff=7.18974 carrier=0.00000
+1798496587.77800 QUIET addr=585448108 score=4.61943 cutoff=7.18974 carrier=0.00000
+1798496590.85000 COMPLETE addr=585448109 score=4.60547 cutoff=7.18974 carrier=0.00000
+rendered: ab3pi
+seconds=31.00000 receipts=6 data=1 complete=1 gaps=0
+Capture UTC adjustment 0.1430s
+start 1798496567.47200 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=31.00000 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.1910s
+start 1798496567.47200 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+1798496575.49800 DATA addr=585448104 score=12.31788 cutoff=9.10737 carrier=0.00000 payload=1004
+1798496578.57000 QUIET addr=585448105 score=5.03620 cutoff=7.18974 carrier=0.00000
+1798496581.64200 QUIET addr=585448106 score=4.59065 cutoff=7.18974 carrier=0.00000
+1798496584.71400 QUIET addr=585448107 score=4.84265 cutoff=7.18974 carrier=0.00000
+1798496587.78600 QUIET addr=585448108 score=4.61943 cutoff=7.18974 carrier=0.00000
+1798496590.85800 COMPLETE addr=585448109 score=4.60547 cutoff=7.18974 carrier=0.00000
+rendered: ab3pi
+seconds=31.00000 receipts=6 data=1 complete=1 gaps=0
+Capture UTC adjustment 0.1350s
+start 1798496567.47200 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=31.00000 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.1990s
+start 1798496567.47200 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+1798496575.50600 DATA addr=585448104 score=12.31788 cutoff=9.10737 carrier=0.00000 payload=1004
+1798496578.57800 QUIET addr=585448105 score=5.03620 cutoff=7.18974 carrier=0.00000
+1798496581.65000 QUIET addr=585448106 score=4.59065 cutoff=7.18974 carrier=0.00000
+1798496584.72200 QUIET addr=585448107 score=4.84265 cutoff=7.18974 carrier=0.00000
+1798496587.79400 QUIET addr=585448108 score=4.61943 cutoff=7.18974 carrier=0.00000
+1798496590.86600 COMPLETE addr=585448109 score=4.60547 cutoff=7.18974 carrier=0.00000
+rendered: ab3pi
+seconds=31.00000 receipts=6 data=1 complete=1 gaps=0

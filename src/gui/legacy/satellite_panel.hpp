@@ -12,6 +12,8 @@
 #include "datapump/satellite/storage.hpp"
 #include "datapump/satellite/beacon_track.hpp"
 #include "datapump/satellite/frequency_trim.hpp"
+#include <cmath>
+#include <utility>
 #include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/passive.hpp"
 #include "datapump/satellite/observation_exchange.hpp"
@@ -19,6 +21,14 @@
 
 namespace datapump::gui { class SatelliteClockEvidence; }
 namespace datapump::gui::legacy_ui {
+
+inline bool receive_elevation_allowed(double elevation_deg,double selected_minimum_deg) {
+    return std::isfinite(elevation_deg)&&std::isfinite(selected_minimum_deg)&&
+           selected_minimum_deg>=-5.&&selected_minimum_deg<=90.&&elevation_deg>=selected_minimum_deg;
+}
+inline bool transmit_elevation_allowed(double elevation_deg) {
+    return std::isfinite(elevation_deg)&&elevation_deg>=0.;
+}
 
 class FtScan;
 
@@ -92,6 +102,7 @@ public:
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
     std::optional<double> scale_ft_dial_hz() const;
+    std::optional<std::pair<double,double>> scale_if_search_hz() const;
     bool tune_scale(const ScalePoint&);
     ui::Command tab() const {return tab_;}
     void show_tab(ui::Command);
@@ -266,6 +277,7 @@ private:
     double target_since_=0;
     std::uint64_t radio_epoch_=0;
     satellite::RigPlan plan_;
+    std::vector<int> if_offsets_;
     std::optional<double> offset_;
     legacy::Config scale_config_;
     // Bar tuning is scoped to one relay and operation. A wheel move from

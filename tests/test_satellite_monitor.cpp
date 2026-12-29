@@ -179,6 +179,139 @@ void matrix_if_monitor() {
     check(monitor->stop()==RadioRelease::restored&&!radio->if_output&&radio->mode==original_modes&&
           radio->frequency==original_dials,"Matrix IF did not restore the borrowed radio");
 }
+void legacy_if_monitor() {
+    const auto now=[] {return std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();};
+    using Bytes=FakeRadio::Bytes;
+    const auto radio=std::make_shared<FakeRadio>();
+    const auto original_modes=radio->mode;
+    const auto original_dials=radio->frequency;
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<LocalRadio>(radio);});
+    auto matrix=Monitor::matrix_tuning(monitor);
+    constexpr double virtual_dial=435636000.375;
+    constexpr double physical_dial=435638200.;
+    RigPlan plan{virtual_dial,0,false,true,{},RigProfile::data};
+    plan.legacy_if_hz=physical_dial;
+    plan.if_band={-6000,6000,-1700};
+    monitor->tune(0,plan,0,true,-12.5,"fake-local");
+    await([&]{return monitor->tuned(0);},"Legacy satellite IF was not acknowledged");
+    auto legacy=Monitor::legacy_if_tuning(monitor);
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    auto epoch=now();
+    monitor->tune(0,plan,0,true,-12.5,"fake-local",0,epoch);
+    auto first=legacy(epoch+.01);
+    auto passive=Monitor::legacy_if_tuning(monitor,true);
+    auto held=passive(epoch+.01);
+    check(held&&held->satellite_if&&held->offset_hz==virtual_dial-physical_dial&&
+          held->rate_hz_s==0&&first&&held->generation==first->generation,
+          "Passive IF projection applied Doppler ahead of the satellite detector");
+    check(first&&first->satellite_if&&std::abs(first->offset_hz+2199.75)<1e-5&&
+          first->rate_hz_s==-12.5&&first->if_band.low==-6000&&first->if_band.high==6000&&
+          first->if_band.prior==-1700,
+          "Legacy IF observer did not map the acknowledged physical dial to its timestamped logical dial");
+    check(!matrix(epoch),"Matrix observer claimed a Legacy physical IF window");
+    check(!monitor->power_ready(0,25.)&&!monitor->can_prepare_transmit(0,25.)&&
+          !monitor->begin_transmit(0,25.)&&!monitor->begin_console_transmit(0)&&
+          !monitor->key_transmit(TransmitKeying::civ),
+          "Legacy receive-only IF admitted a transmission");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->frequency[0]==Bytes{0,0x82,0x63,0x35,4}&&radio->if_output&&
+              !radio->split&&radio->mode[0]==Bytes{5,0,1}&&!radio->key_entered,
+              "Legacy IF did not tune the physical radio for wide receive");
+    }
+    // An unchanged physical tuning window can update its logical center and
+    // slope without losing the acknowledged aperture or generation.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto update_epoch=now();
+    plan.rx_dial_hz+=2.;
+    monitor->tune(0,plan,0,true,8.,"fake-local",0,update_epoch);
+    auto updated=legacy(update_epoch+.01);
+    check(updated&&updated->generation==first->generation&&
+          std::abs(updated->offset_hz+2197.545)<1e-5&&updated->rate_hz_s==8.,
+          "Legacy IF model update lost its timestamped dial correction");
+    auto prior_time=legacy(epoch+.05);
+    check(prior_time&&std::abs(prior_time->offset_hz+2200.25)<1e-5,
+          "Legacy IF historical tuning did not use the matching model epoch");
+    // Switching back to the ordinary USB audio path must invalidate Legacy
+    // sideband ownership and restore the original split-capable path.
+    RigPlan audio{virtual_dial,145969000,true,false,25.,RigProfile::data};
+    monitor->tune(0,audio,0,true,0,"fake-local",0,now(),virtual_dial);
+    check(!legacy(now()),"Legacy IF segment survived an AF handoff");
+    await([&]{return monitor->tuned(0);},"Legacy IF could not return to audio mode");
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    const auto ordinary=matrix(now());
+    check(!legacy(now())&&ordinary&&!ordinary->satellite_if&&
+          monitor->can_prepare_transmit(0,25.),
+          "Legacy IF handoff did not isolate ordinary Matrix/AF ownership");
+    check(monitor->stop()==RadioRelease::restored&&!radio->if_output&&
+          radio->mode==original_modes&&radio->frequency==original_dials,
+          "Legacy IF did not restore borrowed radio state");
+    monitor.reset();
+    check(!legacy(now()),"stopped Legacy IF callback retained radio ownership");
+}
+void legacy_if_passive_tone() {
+    const auto radio=std::make_shared<FakeRadio>();
+    Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+    const auto now=[] {return std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();};
+    constexpr double beacon=435605000.,pitch=1500.,dial=beacon-pitch;
+    constexpr int lane=6000,rate=8000,frames=2560;
+    RigPlan plan{dial,0,false,true,{},RigProfile::data};
+    plan.legacy_if_hz=beacon+700.;
+    plan.if_band={pitch-6000,pitch+6000,pitch};
+    monitor.tune(0,plan,0,true,0,"fake-local",beacon,now());
+    await([&]{return monitor.tuned(0);},"Passive Legacy IF fixture did not tune");
+    // Date the staged blocks after the physical settle interval, including
+    // a short explicit gap that would otherwise fit arrival jitter tolerance.
+    const auto start=now()+.4;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1450));
+    std::array<float,frames> primary{},tone{},overlap{};
+    std::uint32_t random=743;
+    const std::array adjacent{datapump::audio::IfSlice{lane,tone},
+                              datapump::audio::IfSlice{lane-1500,overlap}};
+    const auto send=[&](double end){
+        for(int i=0;i<frames;++i) {
+            const double t=end+(i-frames)/double(rate);
+            random=1664525u*random+1013904223u;
+            const double noise=.01*(double(random)/4294967296.-.5);
+            // The outer signal moves at -4 Hz/s. The other signal
+            // appears twice, in the overlap with the half-step channel.
+            tone[i]=float(.25*std::sin(2*std::numbers::pi*(pitch*t-2*t*t))+
+                          .18*std::sin(2*std::numbers::pi*750*t)+noise);
+            overlap[i]=float(.18*std::sin(2*std::numbers::pi*2250*t)+noise);
+        }
+        monitor.audio(primary,rate,start+end,adjacent);
+    };
+    send(.32);
+    await([&]{return monitor.spectrum().size()>=2;},"Missing initial passive IF analysis");
+    monitor.audio({},0);
+    send(.69);
+    await([&]{return monitor.spectrum().size()>=2;},"Missing passive IF analysis after gap");
+    // Each fragment spans only two complete FFT frames. Four consecutive
+    // peaks are required to emit power evidence.
+    check(monitor.take().empty(),"Passive IF combined adjacent-channel evidence across a gap");
+    send(1.01);
+    await([&] {
+        const auto results=monitor.take();
+        if(results.empty())return false;
+        check(std::count_if(results.begin(),results.end(),[&](const auto& r) {
+            return r.detection.kind==Detection::power&&
+                   std::abs(r.dial_hz+r.detection.audio_hz-(dial+lane+750.))<5;
+        })==1,"Overlapping passive channels lost or duplicated a beacon");
+        for(const auto& r:results) {
+            if(r.detection.kind!=Detection::power||std::abs(r.detection.audio_hz-pitch)>5)continue;
+            check(r.mode_index==0&&r.dial_hz==dial+lane&&
+                  std::abs(r.dial_hz+r.detection.audio_hz-(beacon+lane-4*(r.detection.utc-start)))<1,
+                  "Legacy IF passive detector lost the sideband RF origin");
+            check(std::abs(r.detection.utc-(start+.37+.448))<.02,
+                  "Legacy IF passive detector lost the ADC timestamp");
+            return true;
+        }
+        return false;
+    },"No passive tone at the Legacy IF aperture edge");
+    monitor.stop();
+}
 void release_outcomes() {
     for(bool fail_restore:{false,true}) {
         auto radio=std::make_shared<FakeRadio>();
@@ -1159,7 +1292,8 @@ int main() {
         adjacent_capture_blocks();
         stepped_dial();
         ft_dial_history();
-        matrix_tuning_history();matrix_tuning_monitor();matrix_if_monitor();
+        matrix_tuning_history();matrix_tuning_monitor();matrix_if_monitor();legacy_if_monitor();
+        legacy_if_passive_tone();
         std::cout<<"Satellite monitor passed\n";
         return 0;
     } catch(const std::exception& e) {

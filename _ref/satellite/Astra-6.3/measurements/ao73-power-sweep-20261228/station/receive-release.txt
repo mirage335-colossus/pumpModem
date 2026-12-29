@@ -1,0 +1,13 @@
+Local native RX CLI exit observations for 28 December 2026 UTC
+
+CP-beacon session 84322 exit 130, a deliberate SIGINT before TX.
+IC-7100 released, recorded_frames=11010624 interrupted=1
+
+CP-beacon-post session 70030 exit 130, a deliberate switch to TX preparation.
+IC-7100 released, recorded_frames=1381536 interrupted=1
+
+CP-beacon-end session 2191 exit 0.
+IC-7100 released, recorded_frames=7289663 interrupted=0
+
+At 22:28:07 UTC the read-only host checks found no station process or serial
+or audio device holder. The host reported NTPSynchronized=yes.

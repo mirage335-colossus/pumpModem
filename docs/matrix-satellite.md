@@ -2014,7 +2014,10 @@ QO-100's center beacon guard. Exact entry bypasses snapping and follows
 the ordinary passband rules below, even at a named frequency. Click the
 mark itself to recall its operating mode.
 
-**Amber** shows the FT4/FT8 search. Its lighter center is the modeled
+**Blue-gray** shows the active satellite-specific acquisition interval
+during a controlled Legacy FT search over USB IF. Hover over the band
+to read the offset from the virtual USB dial. **Amber** shows ordinary
+FT4/FT8 audio and preset previews. Its lighter center is the modeled
 300–2700 Hz USB passband. The darker edges extend to the decoder's
 0–3900 Hz audio range. The complete set of tones needs to fit the
 available bins. Radio filters can be narrower or wider than the model.
@@ -2130,7 +2133,13 @@ onsets, clock trials, cutoffs and the CPU/GPU assignment mechanism.
 A power rise by itself cannot admit a word. See the
 [recording checks](#rs-44-acquisition-replay).
 
-**Wide acquisition.** A controlled IC-7100 listening for Matrix DATA
+**Wide acquisition.** Matrix and [Legacy Satellite](legacy-frequencies.md#satellite-search-presets)
+share the [acquisition table and physical IF placement](../include/datapump/satellite/if_acquisition.hpp).
+Update that table once for a new relay or revised displacement. Each
+modem retains its own nominal channels and demodulation. The AO-73
+thermal scheduling rule applies only to Matrix.
+
+A controlled IC-7100 listening for Matrix DATA
 uses FM FIL1 with USB set to pre-demodulator IF. The signal at the
 radio dial appears at 12 kHz in 48 ksample/s real audio. High RF maps to
 high IF. The [Cedar Park measurements](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/README.md)

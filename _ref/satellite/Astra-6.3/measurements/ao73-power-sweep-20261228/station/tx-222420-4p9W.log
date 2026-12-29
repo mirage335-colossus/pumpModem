@@ -1,0 +1,2 @@
+action=transmit public ab3pi=1004 start=1798496661.504000 data_s=3.072000 end_CW=1798496668.559333 rate=31.250000 space=62.500000 copies=3 ord=585448132 audio=1531.250000 rx=145955102.000000 tx=435153213.000000 cap_w=4.900000 rf_percent=14 nominal_w=4.900000 raw=36
+1798496655.998706 Live probe opening must be 10–120 seconds away

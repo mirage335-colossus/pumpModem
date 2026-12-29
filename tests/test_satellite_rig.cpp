@@ -2,6 +2,7 @@
 
 #include <array>
 #include <algorithm>
+#include <cmath>
 #include <deque>
 #include <functional>
 #include <iostream>
@@ -14,6 +15,16 @@
 namespace {
 using namespace datapump::satellite;
 using Bytes = std::vector<std::uint8_t>;
+Bytes frequency_bytes(double value) {
+    auto hz=static_cast<std::uint64_t>(std::llround(value));
+    Bytes encoded(5);
+    for(auto& byte:encoded) {
+        const auto low=hz%10;hz/=10;
+        const auto high=hz%10;hz/=10;
+        byte=static_cast<std::uint8_t>(low+16*high);
+    }
+    return encoded;
+}
 void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
@@ -581,6 +592,66 @@ void tunnel_if_receive_only() {
     check(!rejected_rig.tune(if_plan).empty()&&!rejected->keyed,
           "IF output readback failure was accepted");
 }
+void legacy_satellite_if() {
+    auto transport=std::make_unique<FakeCiv>();auto* f=transport.get();Rig rig(std::move(transport));
+    f->audio[0x84]={0};f->audio[0x85]={0,0x42};f->audio[0x86]={0,0x55};
+    const auto saved_audio=f->audio;
+    const auto saved_mode=f->mode;
+    const auto saved_freq=f->freq;
+    const auto saved_power=f->power;
+
+    // The logical channel remains in the Legacy plan while CI-V tunes the
+    // separately calculated physical RF dial that puts it inside 12 kHz IF.
+    RigPlan rx{435612123,0,false,true,{},RigProfile::data};
+    rx.legacy_if_hz=435612823;
+    check(rig.tune(rx).empty()&&f->mode[0]==Bytes({5,0,1})&&
+          f->freq[0]==frequency_bytes(435612823)&&f->audio[0x84]==Bytes{1}&&
+          f->audio[0x86]==Bytes({0,0x55})&&!f->keyed&&
+          std::none_of(f->commands.begin(),f->commands.end(),[](const Bytes& c) {
+              return c.size()>=2&&((c[0]==0x1a&&c[1]==3)||
+                  (c[0]==0x16&&(c[1]==0x22||c[1]==0x48)));
+          }),
+          "Legacy satellite IF did not select FM FIL1 and tune its physical center");
+
+    // Leaving IF mode must retune the logical dial and restore ordinary USB
+    // output, even though the public rig profile is DATA in both plans.
+    rx.legacy_if_hz=0;
+    check(rig.tune(rx).empty()&&f->mode[0]==Bytes({1,1,1})&&
+          f->freq[0]==frequency_bytes(435612123)&&f->audio[0x84]==Bytes{0}&&
+          f->audio[0x85]==Bytes({0,0x42})&&f->audio[0x86]==Bytes({0,0x55}),
+          "Legacy AF handoff did not restore USB output or logical radio dial");
+
+    auto split=RigPlan{435612123,145965123,true,false,2.,RigProfile::data};
+    split.legacy_if_hz=435612823;
+    check(rig.tune(split).empty()&&f->mode[0]==Bytes({5,0,1})&&
+          f->mode[1]==Bytes({0,1,1})&&f->freq[0]==frequency_bytes(435612823)&&
+          f->freq[1]==frequency_bytes(split.tx_dial_hz)&&f->split==1&&
+          f->audio[0x84]==Bytes{1}&&f->audio[0x91]==Bytes{3}&&!f->keyed,
+          "Legacy IF setup changed the normal USB-D/LSB-D split or keyed PTT");
+    const auto key_count=std::count(f->commands.begin(),f->commands.end(),Bytes{0x1c,0,1});
+    check(rig.key_transmit([]{return true;}).empty()&&f->keyed==1&&
+          std::count(f->commands.begin(),f->commands.end(),Bytes{0x1c,0,1})==key_count+1,
+          "Explicit Legacy IF split transmission was not available");
+    check(rig.finish_transmit().empty()&&rig.release().empty()&&
+          f->audio==saved_audio&&f->mode==saved_mode&&f->freq==saved_freq&&f->power==saved_power&&
+          !f->keyed,"Legacy IF TX and release did not restore borrowed radio state");
+
+    for(double bad:{-1.,std::numeric_limits<double>::quiet_NaN(),
+                    std::numeric_limits<double>::infinity()}) {
+        auto t=std::make_unique<FakeCiv>();auto* fake=t.get();Rig candidate(std::move(t));
+        auto invalid=rx;invalid.legacy_if_hz=bad;
+        check(!candidate.tune(invalid).empty()&&!fake->opened&&!fake->keyed,
+              "Legacy IF accepted an invalid center or unrelated rig profile");
+    }
+    auto wrong_profile=rx;wrong_profile.profile=RigProfile::fm_voice;wrong_profile.legacy_if_hz=435612823;
+    auto wrong_transport=std::make_unique<FakeCiv>();auto* wrong=wrong_transport.get();Rig wrong_rig(std::move(wrong_transport));
+    check(!wrong_rig.tune(wrong_profile).empty()&&!wrong->opened&&!wrong->keyed,
+          "Legacy IF was accepted for an unrelated rig profile");
+    auto borrowed=rx;borrowed.legacy_if_hz=435612823;borrowed.operator_ptt=true;
+    auto t=std::make_unique<FakeCiv>();auto* fake=t.get();Rig candidate(std::move(t));
+    check(!candidate.tune(borrowed).empty()&&!fake->opened&&!fake->keyed,
+          "Legacy IF allowed externally controlled PTT");
+}
 void voice_profiles() {
     const RigPlan park{440000000,0,false,true,{},RigProfile::quiet};
     const RigPlan fm{437801640,145989423,false,false,2.,RigProfile::fm_voice,670};
@@ -1122,7 +1193,7 @@ void handoff() {
 int main() {
     try {
         handoff();voice_profiles();matrix_fm_profile();console_profiles();
-        blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();time_receive_only();tunnel_if_receive_only();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
+        blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();time_receive_only();tunnel_if_receive_only();legacy_satellite_if();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
         {
             auto transport = std::make_unique<FakeCiv>();
             auto* fake = transport.get();

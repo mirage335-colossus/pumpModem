@@ -1,0 +1,3 @@
+target_noise_rise_dB=1.000 observed_quiet_power_rise_dB=1.025 second_quiet_half_relative_dB=0.152 seed=7100
+start 1798496622.00000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=30.00000 receipts=0 data=0 complete=0 gaps=0

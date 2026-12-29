@@ -11,6 +11,10 @@ namespace datapump::gui::legacy_ui {
 using namespace legacy;
 namespace {
 constexpr std::string_view coded="DPF1.",canonical="DPL1.";
+// Local labels pass through the same restricted character set as chat.
+std::string if_label(int offset) {
+    return std::string(offset>0?"IF up ":"IF down ")+std::to_string(std::abs(offset))+" Hz";
+}
 std::string heading(Config config) {
     return "\n"+std::string(mode_name(config.mode))+" "+std::to_string(std::lround(config.carrier_hz))+" Hz\n";
 }
@@ -90,7 +94,7 @@ void Traffic::clear_received(ui::FieldState& transcript) {
     pending_.events.clear();
     pending_sos_=0;
     presentation.clear_received(transcript);
-    tuned_={};tracks_.clear();tuned_record_=0;separate_cw_=false;label_tuned_=false;
+    tuned_={};tracks_.clear();if_records_.clear();tuned_record_=0;separate_cw_=false;label_tuned_=false;
     messages_.clear();unpaired_.clear();annotation_bytes_=0;tuned_wire_.clear();tuned_batches_.clear();
     tuned_offset_=tuned_minimum_=0;
     pending_copies_.clear();
@@ -494,7 +498,7 @@ void Traffic::consume(const Snapshot& snapshot,Config config) {
 void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_active,
                       std::optional<std::uint64_t> session_segment,bool notify_off_frequency,bool show_all_ft,
                       std::string_view scan_preset) {
-    if(snapshot.segment!=segment_) {tracks_.clear();segment_=snapshot.segment;monitor_origin_.reset();}
+    if(snapshot.segment!=segment_) {tracks_.clear();if_records_.clear();segment_=snapshot.segment;monitor_origin_.reset();}
     const AudioSegment segment=session_segment?AudioSegment{*session_segment}:AudioSegment{snapshot.segment,true};
     // Remember the original waterfall clock for delayed results drained
     // after a clean capture end. Never borrow the *next* session's clock.
@@ -520,11 +524,32 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
         const auto config=detection.config;
         if(!std::isfinite(config.carrier_hz))continue;
         if(detection.sos) {
+            // SOS annotations have no sideband coordinate field. Do not
+            // reinterpret the local IF audio pitch as a main-channel RF hit.
+            if(detection.if_offset_hz)continue;
             // The preference concerns frequency, even if the selected
             // decoder is currently listening for another mode.
             auto channel=tuned;channel.mode=Mode::morse;
             auto detected=config;detected.carrier_hz=detection.sos->carrier_hz;
             sos(config,*detection.sos,notify_off_frequency||same_channel(detected,channel));
+            continue;
+        }
+        if(detection.if_offset_hz&&!is_ft(config.mode)) {
+            // A side channel has no pixel on the primary waterfall. Keep
+            // its text separate from the selected receiver and key handling.
+            if(!detection.observation&&!detection.text.empty()) {
+                const auto pitch=int(std::lround(config.carrier_hz));
+                const auto key=std::pair{config.mode,pitch+detection.if_offset_hz};
+                if(if_records_.size()>=64&&!if_records_.contains(key))if_records_.clear();
+                auto& record=if_records_[key];
+                if(!record) {
+                    record=++record_serial_;
+                    chat("\n"+std::string(mode_name(config.mode))+" "+std::to_string(pitch)+
+                         " Hz / "+if_label(detection.if_offset_hz)+"  ",false,{},record);
+                }
+                chat(received_text(detection.text),false,{},record);
+                if(detection.text.ends_with('\n'))if_records_.erase(key);
+            }
             continue;
         }
         if(detection.observation) {
@@ -550,12 +575,13 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
             const auto title=std::string(mode_name(config.mode))+
                 (config.historical_search?" deep":"")+(detection.ft_corrected?" tracked ":" ");
             const auto end=session_segment&&snapshot.loss?0:detection.sample_end;
-            plot(config,title+detection.text,{},nullptr,{},{0,segment,end});
+            if(!detection.if_offset_hz)plot(config,title+detection.text,{},nullptr,{},{0,segment,end});
             if(show_all_ft||!scan_preset.empty()||config.mode==tuned.mode) {
                 if(!scan_preset.empty())chat(scan_label());
-                else if(show_all_ft)chat(ft_rx_label(detection,snapshot.active&&!snapshot.loss&&
+                else if(show_all_ft)chat(ft_rx_label(detection,!detection.if_offset_hz&&snapshot.active&&!snapshot.loss&&
                                                snapshot.segment==snapshot.capture_segment));
-                chat(title+std::to_string(std::lround(config.carrier_hz))+" Hz  ");
+                chat(title+std::to_string(std::lround(config.carrier_hz))+" Hz"+
+                     (detection.if_offset_hz?" / "+if_label(detection.if_offset_hz):"")+"  ");
                 chat(detection.text);chat("\n");
             }
             continue;

@@ -1,0 +1,10 @@
+target_noise_rise_dB=1.000 observed_quiet_power_rise_dB=1.019 second_quiet_half_relative_dB=0.152 seed=50003
+start 1798496622.00000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+1798496627.72300 DATA addr=585448121 score=10.26480 cutoff=9.10737 carrier=0.00000 payload=1004
+1798496630.79500 QUIET addr=585448122 score=4.38876 cutoff=7.18974 carrier=0.00000
+1798496633.86700 QUIET addr=585448123 score=4.25460 cutoff=7.18974 carrier=0.00000
+1798496636.93900 QUIET addr=585448124 score=4.02524 cutoff=7.18974 carrier=0.00000
+1798496640.01100 QUIET addr=585448125 score=4.12329 cutoff=7.18974 carrier=0.00000
+1798496643.08300 COMPLETE addr=585448126 score=4.26432 cutoff=7.18974 carrier=0.00000
+rendered: ab3pi
+seconds=30.00000 receipts=6 data=1 complete=1 gaps=0

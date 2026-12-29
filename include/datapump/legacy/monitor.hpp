@@ -1,5 +1,6 @@
 #pragma once
 #include "datapump/audio.hpp"
+#include "datapump/if_slice.hpp"
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/clock.hpp"
 #include "datapump/legacy/time_observation.hpp"
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -35,6 +37,9 @@ struct Detection {
     // Optional bounded numeric FT calibration evidence. Present only for an
     // opted-in live decode on a continuous capture with reliable UTC mapping.
     std::optional<FtxCalibration> ft_calibration={};
+    // Offset of a decoded channel relative to the primary Legacy audio path.
+    // It is numeric receive metadata and never part of the decoded message.
+    int if_offset_hz=0;
 };
 // A measured phase has no year, date or absolute time authority. Only
 // paced capture supplies its local anchors and only an operator can choose it.
@@ -115,6 +120,13 @@ public:
     using CaptureObserver=std::function<void(std::span<const float>,std::uint32_t,
                                              std::chrono::steady_clock::time_point,CaptureTiming)>;
     CaptureObserver capture_observer(FtCorrection correction={}) const;
+    using IfSlice=audio::IfSlice;
+    // Satellite IF path. All spans are same-length, trajectory-aligned 8 kHz
+    // mono streams. The primary slice follows normal Legacy processing.
+    // Additional slices are decoded as extra live FT channels.
+    using IfObserver=std::function<void(std::span<const float>,std::span<const IfSlice>,
+                                        std::chrono::steady_clock::time_point,CaptureTiming)>;
+    IfObserver if_observer() const;
     // The dial or mode changed without the audio device being reopened.
     // For WWV USB only, supply the station RF (not the USB dial) to
     // acquire a wide beat. Zero retains the ordinary narrow receiver.

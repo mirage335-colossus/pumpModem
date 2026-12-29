@@ -67,6 +67,13 @@ struct Input {
     std::chrono::system_clock::time_point utc_end{};
     std::shared_ptr<Monitor::FtCorrection> correction{};
     CaptureTiming timing{};
+    struct IfAudio { int offset_hz=0; std::vector<float> pcm; };
+    std::vector<IfAudio> if_slices{};
+    std::size_t admitted_samples() const {
+        std::size_t total=samples.size();
+        for(const auto& slice:if_slices)total+=slice.pcm.size();
+        return total;
+    }
     auto start() const {
         using namespace std::chrono;
         return captured-duration_cast<steady_clock::duration>(duration<double>(double(samples.size())/rate));
@@ -309,6 +316,13 @@ struct Delivery {
     std::vector<Detection> detections;
 };
 struct State {
+    struct BrowserHit {
+        Mode mode=Mode::bpsk31;
+        double absolute_hz=0;
+        std::uint64_t sample_end=0;
+        std::string text;
+        int if_offset_hz=0;
+    };
     execution::Mutex wait_mutex,output_mutex;
     execution::StopCondition changed;
     // One physical capture owner produces, one monitor worker consumes.
@@ -318,6 +332,7 @@ struct State {
     std::atomic<std::size_t> queued_samples=0;
     std::atomic_flag producer_busy=ATOMIC_FLAG_INIT;
     std::size_t retained_text=0,retained_events=0;
+    std::deque<BrowserHit> browser_hits;
     std::deque<Delivery> pending;
     std::uint32_t input_rate=0; // Solely producer-owned while enabled.
     std::uint64_t producer_configuration=0;
@@ -356,7 +371,7 @@ struct State {
         const auto current=head.load(std::memory_order_relaxed);
         if(current==tail.load(std::memory_order_acquire))return false;
         next=std::move(input[current%input.size()]);
-        queued_samples.fetch_sub(next.samples.size(),std::memory_order_relaxed);
+        queued_samples.fetch_sub(next.admitted_samples(),std::memory_order_relaxed);
         head.store(current+1,std::memory_order_release);return true;
     }
     void sync_output(std::uint64_t epoch) {
@@ -366,13 +381,15 @@ struct State {
         // old complete lines before revoking any incomplete assembly.
         if(!output.detections.empty())pending.push_back({output.segment,std::move(output.detections)});
         output.segment=epoch;output.detections.clear();
+        browser_hits.clear();
         output.ft_status.clear();output.time_status.reset();output.time.reset();output.time_phase.reset();
         output.recent_samples.clear();output.sample_end=0;output.sample_origin.reset();++output.audio_revision;output.active=false;
         output.status=reason_text(reason.load(std::memory_order_relaxed));
         if(reason.load(std::memory_order_relaxed)==Reason::decode_error&&!error.empty())output.status+=" - "+error;
     }
     void observe(std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point captured,
-                 const std::shared_ptr<Monitor::FtCorrection>& correction,CaptureTiming timing) noexcept {
+                 const std::shared_ptr<Monitor::FtCorrection>& correction,CaptureTiming timing,
+                 std::span<const Monitor::IfSlice> if_slices={}) noexcept {
         if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||faulted.load(std::memory_order_relaxed))return;
         const auto clear=sos_clear.load(std::memory_order_acquire);
         // Ordinary observer callbacks are serial under the single audio-owner
@@ -385,6 +402,21 @@ struct State {
         }
         struct Release {std::atomic_flag& flag;~Release(){flag.clear(std::memory_order_release);}} release{producer_busy};
         try {
+            constexpr int min_offset=-12000,max_offset=15000,spacing=Monitor::IfSlice::browser_step;
+            if(if_slices.size()>Monitor::IfSlice::max_browser)throw std::invalid_argument("Too many Legacy satellite IF slices");
+            if(!if_slices.empty()&&scope.load(std::memory_order_acquire)!=Monitor::Scope::satellite)
+                throw std::invalid_argument("Legacy IF sidebands require satellite receive scope");
+            std::array<int,Monitor::IfSlice::max_browser> offsets{};
+            for(std::size_t i=0;i<if_slices.size();++i) {
+                const auto& slice=if_slices[i];
+                const auto begin=offsets.begin(),end=begin+static_cast<std::ptrdiff_t>(i);
+                if(slice.offset_hz<min_offset||slice.offset_hz>max_offset||!slice.offset_hz||
+                   slice.offset_hz%spacing||slice.pcm.size()!=pcm.size()||
+                   std::find(begin,end,slice.offset_hz)!=end||
+                   std::any_of(slice.pcm.begin(),slice.pcm.end(),[](float v){return !std::isfinite(v);}))
+                    throw std::invalid_argument("Invalid Legacy satellite IF slice");
+                offsets[i]=slice.offset_hz;
+            }
             if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||faulted.load(std::memory_order_relaxed))return;
             const auto current_configuration=configuration.load(std::memory_order_acquire);
             if(producer_configuration!=current_configuration) {
@@ -392,6 +424,7 @@ struct State {
             }
             if(input_lost.exchange(false,std::memory_order_acq_rel))invalidate(Reason::input_loss);
             if(pcm.empty()) {
+                if(!if_slices.empty())throw std::invalid_argument("Legacy IF samples require a primary channel");
                 const bool gap=rate&&input_rate!=0;
                 input_rate=rate;
                 if(rate&&!gap)loss.store(false,std::memory_order_release);
@@ -408,18 +441,28 @@ struct State {
             if(rate<64||rate>maximum_rate) {
                 input_rate=0;invalidate(Reason::unsupported_rate);changed.notify_all();return;
             }
+            if(!if_slices.empty()&&rate!=sample_rate)
+                throw std::invalid_argument("Legacy satellite IF slices require 8 kHz audio");
             if(input_rate!=rate) {
                 const auto why=input_rate?Reason::input_loss:Reason::stream_start;
                 input_rate=rate;invalidate(why);
             }
             const auto capacity=std::min<std::size_t>(Monitor::sample_queue_limit,static_cast<std::size_t>(rate)*2);
+            const auto admitted=pcm.size()*(1+if_slices.size());
+            // Preserve the primary-channel queue limit. Sidebands consume
+            // the same per-channel allowance rather than silently shrinking
+            // primary audio's headroom or making ordinary capture deeper.
+            const auto queued_limit=capacity*(1+if_slices.size());
             const auto write=tail.load(std::memory_order_relaxed);
-            if(pcm.size()>block_limit||pcm.size()>capacity||
-               queued_samples.load(std::memory_order_acquire)>capacity-pcm.size()||
+            if(pcm.size()>block_limit||pcm.size()>capacity||admitted>queued_limit||
+               queued_samples.load(std::memory_order_acquire)>queued_limit-admitted||
                write-head.load(std::memory_order_acquire)>=input.size()) {
                 invalidate(Reason::input_loss);changed.notify_all();return;
             }
             Input next{std::vector<float>(pcm.begin(),pcm.end()),rate,segment.load(std::memory_order_acquire),captured,clear};
+            next.if_slices.reserve(if_slices.size());
+            for(const auto& slice:if_slices)
+                next.if_slices.push_back({slice.offset_hz,std::vector<float>(slice.pcm.begin(),slice.pcm.end())});
             // Date the capture here. A later history request, queue delay or
             // system clock correction must not redate this segment.
             using namespace std::chrono;
@@ -428,7 +471,7 @@ struct State {
             next.timing=pair.reliable?timing:CaptureTiming{CaptureTiming::Source::uncertain};
             next.correction=correction;
             input[write%input.size()]=std::move(next);
-            queued_samples.fetch_add(pcm.size(),std::memory_order_relaxed);
+            queued_samples.fetch_add(admitted,std::memory_order_relaxed);
             tail.store(write+1,std::memory_order_release);changed.notify_all();
         }catch(...) {
             invalidate(Reason::input_loss);changed.notify_all();
@@ -446,7 +489,7 @@ struct State {
                    std::optional<SosMatch> sos={},std::uint64_t request=0,std::uint64_t clear=0,
                    bool standard_grid=false,bool ft_corrected=false,
                    std::optional<std::chrono::system_clock::time_point> ft_start_utc={},
-                   std::optional<FtxCalibration> ft_calibration={}) {
+                   std::optional<FtxCalibration> ft_calibration={},int if_offset_hz=0,bool wide_primary=false) {
         if(text.empty()||!valid(epoch))return;
         if(!is_ft(config.mode)||config.historical_search||!ft_start_utc||
            !ft_calibration||!this->ft_calibration.load(std::memory_order_acquire))ft_calibration.reset();
@@ -471,12 +514,28 @@ struct State {
         if(is_ft(config.mode)&&scope.load()==Monitor::Scope::satellite&&
            (clear!=sos_clear.load()||(config.historical_search&&request!=ft_request.load())))return;
         sync_output(epoch);
+        if((wide_primary||if_offset_hz)&&text.size()<=256&&
+           (is_psk(config.mode)||is_mfsk(config.mode)||config.mode==Mode::morse)) {
+            const double absolute_hz=config.carrier_hz+if_offset_hz;
+            const double radius=config.mode==Mode::morse?12.0:
+                is_mfsk(config.mode)?std::max(2.0,static_cast<double>(mfsk_bandwidth(config.mode)) /
+                                                        mfsk_tones(config.mode)*.5):8.0;
+            const auto duplicate=std::find_if(browser_hits.begin(),browser_hits.end(),[&](const BrowserHit& hit) {
+                const auto delta=hit.sample_end>sample_end?hit.sample_end-sample_end:sample_end-hit.sample_end;
+                return hit.if_offset_hz!=if_offset_hz&&hit.mode==config.mode&&hit.text==text&&
+                       std::abs(hit.absolute_hz-absolute_hz)<radius&&
+                       delta<sample_rate;
+            });
+            if(duplicate!=browser_hits.end())return;
+            browser_hits.push_back({config.mode,absolute_hz,sample_end,std::string(text),if_offset_hz});
+            if(browser_hits.size()>512)browser_hits.pop_front();
+        }
         if(text.size()>Monitor::text_queue_limit-retained_text||retained_events>=4096) {
             pending.clear();output.detections.clear();retained_text=retained_events=0;
             invalidate(Reason::text_loss);changed.notify_all();return;
         }
         output.detections.push_back({config,std::string(text),observation,sample_end,sos,standard_grid,ft_corrected,
-                                     ft_start_utc,std::move(ft_calibration)});
+                                     ft_start_utc,std::move(ft_calibration),if_offset_hz});
         retained_text+=text.size();++retained_events;
     }
     // Publish the sample clock before processing this block. A decoder can
@@ -518,6 +577,7 @@ struct SatelliteFt {
         std::int64_t start;
         std::string text;
         bool corrected;
+        int if_offset_hz=0;
     };
     State& state;
     const std::uint64_t segment;
@@ -528,6 +588,7 @@ struct SatelliteFt {
     std::uint64_t clear,request=0,end=0,first=0,cursor=0;
     bool gpu,skipped=false;
     std::vector<float> pcm;
+    bool calibration_enabled=false;
     // Only valid corrected samples are stored. Runs retain the original
     // capture coordinates, so an unavailable dial history cannot be bridged
     // by the retrospective decoder.
@@ -535,14 +596,20 @@ struct SatelliteFt {
     std::vector<float> shifted_pcm;
     std::deque<Run> runs;
     std::uint64_t shifted_cursor=0,shifted_run=0;
-    bool contiguous=false,shifted_turn=false;
+    bool contiguous=false,shifted_turn=false,reset_sidebands=false;
     std::deque<Hit> hits;
     std::uint64_t ordinary=0,extra=0;
+    std::uint64_t sideband_live=0;
     FtxBrowser live;
+    struct Sideband {
+        int offset_hz=0;
+        std::unique_ptr<FtxBrowser> live;
+        std::unique_ptr<SignalBrowser> browser;
+    };
+    std::vector<Sideband> sidebands;
     std::unique_ptr<FtxBrowser> replay,corrected,shifted_replay;
     std::shared_ptr<Monitor::FtCorrection> correction;
     bool correction_failed=false;
-    bool calibration_enabled=false;
 
     SatelliteFt(State& s,const Input& input,bool calibration)
         :state(s),segment(input.segment),
@@ -569,7 +636,7 @@ struct SatelliteFt {
     }
 
     void publish(Config config,std::string_view text,std::int64_t start,bool grid,bool shifted=false,
-                 std::optional<FtxCalibration> calibration={}) {
+                 std::optional<FtxCalibration> calibration={},int if_offset_hz=0) {
         const auto mode=config.mode;
         // Preserve native raw/history separation. Allow for the two dial
         // references only when comparing raw and corrected decodes.
@@ -578,19 +645,20 @@ struct SatelliteFt {
         if(start+duration<=0||clear!=state.sos_clear.load())return;
         if(config.historical_search&&state.ft_request.load()!=request)return;
         if(std::any_of(hits.begin(),hits.end(),[&](const Hit& hit) {
-            const auto delta=std::abs(hit.hz-config.carrier_hz);
+            const auto delta=std::abs((hit.hz+hit.if_offset_hz)-(config.carrier_hz+if_offset_hz));
             return hit.mode==mode&&std::abs(hit.start-start)<sample_rate&&
                    (hit.corrected!=shifted?delta<=30:delta<.8*sample_rate/symbol)&&hit.text==text;
         }))return;
-        hits.push_back({mode,config.carrier_hz,start,std::string(text),shifted});
+        hits.push_back({mode,config.carrier_hz,start,std::string(text),shifted,if_offset_hz});
         if(hits.size()>2048)hits.pop_front();
         if(config.historical_search)++extra;else ++ordinary;
+        if(if_offset_hz&&!config.historical_search)++sideband_live;
         std::optional<std::chrono::system_clock::time_point> utc;
         if(utc_valid&&start>=0)utc=utc_origin+std::chrono::duration_cast<std::chrono::system_clock::duration>(
             std::chrono::duration<double>(double(start)/sample_rate));
         if(config.historical_search||!calibration_enabled||!utc)calibration.reset();
         state.detection(segment,config,text,false,static_cast<std::uint64_t>(start+duration),
-                        {},request,clear,grid,shifted,utc,std::move(calibration));
+                        {},request,clear,grid,shifted,utc,std::move(calibration),if_offset_hz);
     }
     void status() const {
         std::string route="CPU";
@@ -612,8 +680,13 @@ struct SatelliteFt {
                 const auto deep=shifted_replay->statistics().gpu_status;
                 if(!deep.empty())route+=" · corrected history "+deep;
             }
+            for(const auto& slice:sidebands) {
+                const auto actual=slice.live->statistics().gpu_status;
+                if(!actual.empty()&&actual!=route)route+=" · IF "+actual;
+            }
         }
         auto message="FT4 + FT8 · "+route+" · "+std::to_string(ordinary)+" live";
+        if(sideband_live)message+=" · "+std::to_string(sideband_live)+" IF";
         if(corrected)message+=" · Doppler";
         if(correction_failed)message+=" · correction failed";
         if(request&1) {
@@ -632,7 +705,8 @@ struct SatelliteFt {
         const auto revision=state.sos_clear.load();
         if(clear!=revision) {
             clear=revision;first=cursor=shifted_cursor=end;replay.reset();shifted_replay.reset();
-            runs.clear();contiguous=false;hits.clear();ordinary=extra=0;skipped=false;
+            runs.clear();contiguous=false;hits.clear();ordinary=extra=sideband_live=0;skipped=false;
+            reset_sidebands=true;
         }
         const auto desired=state.ft_request.load();
         if(request!=desired) {
@@ -641,6 +715,7 @@ struct SatelliteFt {
         const auto accelerate=state.ft_gpu.load();
         if(gpu!=accelerate) {
             gpu=accelerate;live.gpu_enabled(gpu);
+            for(auto& slice:sidebands)slice.live->gpu_enabled(gpu);
             if(corrected)corrected->gpu_enabled(gpu);
             if(replay)replay->gpu_enabled(gpu);
             if(shifted_replay)shifted_replay->gpu_enabled(gpu);
@@ -691,12 +766,48 @@ struct SatelliteFt {
         }
         contiguous=true;
     }
-    void push(std::span<const float> samples,const Input& source) {
+    void push(std::span<const float> samples,const Input& source,
+              std::span<const Monitor::IfSlice> if_slices={}) {
         const bool update=changed()||end==0;
         if(update)settings();
         const auto before=end;
         live.push(samples);
         correct(samples,source);
+        const bool same_layout=!reset_sidebands&&sidebands.size()==if_slices.size()&&
+            std::equal(sidebands.begin(),sidebands.end(),if_slices.begin(),
+                [](const Sideband& a,const Monitor::IfSlice& b){return a.offset_hz==b.offset_hz;});
+        if(!same_layout) {
+            sidebands.clear();
+            sidebands.reserve(if_slices.size());
+            for(const auto& slice:if_slices) {
+                if(slice.offset_hz==0||slice.pcm.size()!=samples.size())
+                    throw std::invalid_argument("Invalid queued Legacy satellite IF slice");
+                const auto base=static_cast<std::int64_t>(end);
+                const int offset=slice.offset_hz;
+                auto decode=[this,base,offset](Config config,std::string_view text,std::int64_t start,
+                                               bool grid,std::optional<FtxCalibration> fit) {
+                    if(fit)fit->start_samples+=base;
+                    publish(config,text,base+start,grid,false,std::move(fit),offset);
+                };
+                auto decoder=std::make_unique<FtxBrowser>(false,FtxBrowser::CalibrationCallback(decode),true,gpu);
+                decoder->calibration_enabled(calibration_enabled);
+                auto ordinary=[this,base,offset](Config config,std::string_view text,std::uint64_t sample_end) {
+                    state.detection(segment,config,text,false,static_cast<std::uint64_t>(base)+sample_end,
+                                    {},0,clear,false,false,{}, {},offset);
+                };
+                auto browser_decoder=std::make_unique<SignalBrowser>(state.squelch.load(std::memory_order_acquire),
+                    SignalBrowser::Callback{},SignalBrowser::TimedCallback(ordinary));
+                sidebands.push_back({offset,std::move(decoder),std::move(browser_decoder)});
+            }
+            reset_sidebands=false;
+        }
+        for(std::size_t i=0;i<if_slices.size();++i) {
+            const auto& slice=if_slices[i];
+            if(slice.pcm.size()!=samples.size())
+                throw std::invalid_argument("Legacy satellite IF slice changed length");
+            sidebands[i].live->push(slice.pcm);
+            sidebands[i].browser->push(slice.pcm);
+        }
         const auto pos=end%capacity;
         const auto n=std::min<std::size_t>(samples.size(),capacity-pos);
         std::copy_n(samples.begin(),n,pcm.begin()+pos);
@@ -961,8 +1072,9 @@ struct Monitor::Impl {
                                             {},0,0,grid,false,utc,std::move(fit));
                                     }
                                 };
-                                const auto timed=[s,epoch](Config config,std::string_view text,std::uint64_t sample_end) {
-                                    s->detection(epoch,config,text,false,sample_end);
+                                const auto timed=[s,epoch,wide=!next.if_slices.empty()]
+                                    (Config config,std::string_view text,std::uint64_t sample_end) {
+                                    s->detection(epoch,config,text,false,sample_end,{},0,0,false,false,{},{},0,wide);
                                 };
                                 browser=std::make_unique<SignalBrowser>(level,SignalBrowser::Callback{},timed);
                                 if(scope==Scope::satellite)satellite_ft=std::make_unique<SatelliteFt>(*s,next,calibration);
@@ -990,13 +1102,23 @@ struct Monitor::Impl {
                         if(satellite_ft)satellite_ft->capture(next);
                         else if(ftx&&ft_capture)ft_capture->capture(next);
                         auto publish=[&](std::span<const float> pcm) {
+                            std::size_t sideband_offset=0;
                             while(!pcm.empty()&&!stop.stop_requested()&&s->valid(local_segment)) {
                                 execution::checkpoint();
                                 const auto part=pcm.first(std::min<std::size_t>(pcm.size(),converted.size()));
                                 if(browser) {
                                     browser->push(part);
                                     if(stop.stop_requested()||!s->valid(local_segment))break;
-                                    if(satellite_ft)satellite_ft->push(part,next);
+                                    if(satellite_ft&&next.if_slices.empty())satellite_ft->push(part,next);
+                                    else if(satellite_ft) {
+                                        std::array<Monitor::IfSlice,Monitor::IfSlice::max_browser> aligned{};
+                                        for(std::size_t i=0;i<next.if_slices.size();++i)
+                                            aligned[i]={next.if_slices[i].offset_hz,
+                                                std::span<const float>(next.if_slices[i].pcm).subspan(
+                                                    sideband_offset,part.size())};
+                                        satellite_ft->push(part,next,
+                                            std::span<const Monitor::IfSlice>(aligned).first(next.if_slices.size()));
+                                    }
                                     else ftx->push(part);
                                 }
                                 if(radio)radio->push(part);
@@ -1004,6 +1126,7 @@ struct Monitor::Impl {
                                 s->audio(local_segment,part,browser&&browser->overloaded(),radio?radio->progress():std::nullopt,
                                          radio?std::exchange(radio->phase,{}):std::nullopt);
                                 pcm=pcm.subspan(part.size());
+                                sideband_offset+=part.size();
                             }
                         };
                         auto feed=[&](std::span<const float> pcm) {
@@ -1060,6 +1183,13 @@ Monitor::CaptureObserver Monitor::capture_observer(FtCorrection correction) cons
     auto shared=correction?std::make_shared<FtCorrection>(std::move(correction)):nullptr;
     return [weak,shared](std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point end,CaptureTiming timing) {
         if(auto state=weak.lock())state->observe(pcm,rate,end,shared,timing);
+    };
+}
+Monitor::IfObserver Monitor::if_observer() const {
+    std::weak_ptr<State> weak=impl_->state;
+    return [weak](std::span<const float> pcm,std::span<const IfSlice> slices,
+                  std::chrono::steady_clock::time_point end,CaptureTiming timing) {
+        if(auto state=weak.lock())state->observe(pcm,sample_rate,end,nullptr,timing,slices);
     };
 }
 void Monitor::sos_search(bool enabled) {

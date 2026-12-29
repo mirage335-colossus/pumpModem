@@ -822,7 +822,7 @@ std::optional<PassiveWindow> PassiveSurvey::step(Predictions& data,const Orbits&
     utc+=clock_seconds;
     if(!std::isfinite(utc)||utc<=0||utc>=253402300800.||
        std::abs(clock_seconds)>audio::max_capture_correction_ms*.001+.000001||!std::isfinite(minimum)||
-       minimum<0||minimum>90||!receiver||receiver!=data.receiver_tag||
+       minimum< -5||minimum>90||!receiver||receiver!=data.receiver_tag||
        (data.site&&*data.site!=site)||!std::isfinite(site.latitude_deg)||std::abs(site.latitude_deg)>90||
        !std::isfinite(site.longitude_deg)||std::abs(site.longitude_deg)>180||!std::isfinite(site.altitude_m)) {
         reset();d.message="Maintain predictions · waiting for a verified receiver and station";return {};

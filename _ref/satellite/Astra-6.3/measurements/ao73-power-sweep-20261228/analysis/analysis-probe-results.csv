@@ -1,0 +1,15 @@
+data_opening_utc,nominal_ic7100_setting_w,pcm_playback_gain_db,peak_raw_forward_power,cp_elevation_deg,cp_range_km,cp_uplink_free_space_loss_db,receiver,receiver_elevation_deg,receiver_range_km,receiver_downlink_free_space_loss_db,morse_result,morse_snr_100hz_db,morse_rf_residual_hz,matrix_result,matrix_data_score,matrix_cutoff,native_replay_evidence,diagnostic_word_rank,diagnostic_match_z,diagnostic_evidence,tx_log
+2026-12-28T22:19:02.016000Z,2.1,-12.0,0,20.939,1246.606,147.135,FW,15.450,1482.787,139.154,unconfirmed,,,complete decode unconfirmed,,,,,,,tx-221902-2p1W.log
+2026-12-28T22:19:02.016000Z,2.1,-12.0,0,20.939,1246.606,147.135,NM,10.190,1786.312,140.771,unconfirmed,,,complete decode unconfirmed,,,,,,,tx-221902-2p1W.log
+2026-12-28T22:20:28.032000Z,4.9,-12.0,49,45.871,735.440,142.551,FW,32.533,933.625,135.136,unconfirmed,,,complete decode unconfirmed,,,,,,,tx-222025-4p9W.log
+2026-12-28T22:20:28.032000Z,4.9,-12.0,49,45.871,735.440,142.551,NM,20.359,1271.633,137.820,unconfirmed,,,complete decode unconfirmed,,,,,,,tx-222025-4p9W.log
+2026-12-28T22:22:15.552000Z,35.0,-8.0,213,59.558,629.436,141.199,FW,72.672,574.196,130.914,confirmed AB3PI,7.366,1330.078,complete decode unconfirmed,,,,,,,tx-222215-35W.log
+2026-12-28T22:22:15.552000Z,35.0,-8.0,213,59.558,629.436,141.199,NM,35.868,875.000,134.573,confirmed AB3PI,15.032,1607.422,completed ab3pi,12.34994,9.10737,margin-live-1798496535.552-NM-1622.native.log,,,,tx-222215-35W.log
+2026-12-28T22:22:55.488000Z,17.5,-8.0,134,40.078,812.569,143.418,FW,54.017,667.694,132.224,unconfirmed,,,complete decode unconfirmed,,,,,,,tx-222255-17p5W.log
+2026-12-28T22:22:55.488000Z,17.5,-8.0,134,40.078,812.569,143.418,NM,35.897,876.208,134.584,confirmed AB3PI,12.278,1558.594,completed ab3pi,11.73334,9.10737,margin-live-1798496575.488-NM-1559.native.log,,,,tx-222255-17p5W.log
+2026-12-28T22:23:47.712000Z,8.75,-8.0,77,25.122,1124.321,146.238,FW,33.415,925.483,135.060,unconfirmed,,,complete decode unconfirmed,,,,,,,tx-222345-8p75W.log
+2026-12-28T22:23:47.712000Z,8.75,-8.0,77,25.122,1124.321,146.238,NM,29.156,1015.359,135.865,confirmed AB3PI,7.383,1466.797,completed ab3pi,10.40780,9.10737,margin-live-1798496627.712-NM-1481.native.log,,,,tx-222345-8p75W.log
+2026-12-28T22:24:39.936000Z,4.9,-8.0,51,16.147,1469.268,148.562,FW,21.424,1248.615,137.661,unconfirmed,,,complete decode unconfirmed,,,,,,,tx-222438-4p9W.log
+2026-12-28T22:24:39.936000Z,4.9,-8.0,51,16.147,1469.268,148.562,NM,21.039,1260.333,137.742,unconfirmed,,,complete decode unconfirmed,,,,,,,tx-222438-4p9W.log
+2026-12-28T22:25:13.728000Z,35.0,-8.0,208,11.951,1700.332,149.831,FW,16.138,1472.388,139.093,unconfirmed,,,complete decode unconfirmed,,,,,,,tx-222511-35W.log
+2026-12-28T22:25:13.728000Z,35.0,-8.0,208,11.951,1700.332,149.831,NM,16.533,1450.903,138.965,confirmed AB3PI,-0.229,1392.578,"structured 1004 return, native DATA and COMPLETE absent",,,,1,12.5501,margin-live-1798496713.728-NM-1396.allwords.tsv,tx-222511-35W.log

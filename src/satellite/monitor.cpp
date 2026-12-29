@@ -48,6 +48,9 @@ bool valid_matrix_if(const RigPlan& p) {
 bool matrix_receive_profile(const RigPlan& p) {
     return p.profile==RigProfile::data||valid_matrix_fm_data(p)||valid_matrix_if(p);
 }
+double physical_rx(const RigPlan& p) {
+    return std::round(p.legacy_if_hz?p.legacy_if_hz:p.rx_dial_hz);
+}
 bool valid(RigPlan p,bool automatic) {
     // A manually tuned station may monitor the actual 10 GHz downlink.
     const auto dial=[automatic](double hz) {
@@ -55,10 +58,12 @@ bool valid(RigPlan p,bool automatic) {
     };
     if(p.profile==RigProfile::matrix_fm_data&&!valid_matrix_fm_data(p))return false;
     if(p.profile==RigProfile::tunnel_if&&!valid_matrix_if(p))return false;
+    if(p.legacy_if_hz&&(!automatic||p.profile!=RigProfile::data||p.operator_ptt||!dial(p.legacy_if_hz)))return false;
     return dial(p.rx_dial_hz)&&(p.receive_only||(p.profile!=RigProfile::quiet&&dial(p.tx_dial_hz)));
 }
 bool same(RigPlan a,RigPlan b) {
     return a.profile==b.profile&&a.operator_ptt==b.operator_ptt&&
+        std::round(a.legacy_if_hz)==std::round(b.legacy_if_hz)&&
         a.tone_tenths_hz==b.tone_tenths_hz&&a.wide_rx==b.wide_rx&&
         std::round(a.rx_dial_hz)==std::round(b.rx_dial_hz)&&
         a.receive_only==b.receive_only&&(a.receive_only||
@@ -69,12 +74,17 @@ bool same(RigPlan a,RigPlan b) {
 bool same_window(RigPlan a,RigPlan b) {
     if(console_profile(a.profile))return same(a,b);
     return a.profile==b.profile&&a.operator_ptt==b.operator_ptt&&
+        std::abs(a.legacy_if_hz-b.legacy_if_hz)<1000.&&
         a.tone_tenths_hz==b.tone_tenths_hz&&a.wide_rx==b.wide_rx&&
         a.receive_only==b.receive_only&&std::abs(a.rx_dial_hz-b.rx_dial_hz)<1000.;
 }
 constexpr std::size_t block_samples=4096, block_count=64, max_results=128;
 struct Block {
     std::array<float,block_samples> samples{};
+    // Pack simultaneous channels into the existing bounded audio queue.
+    // The primary channel always occupies the first size samples.
+    std::array<int,audio::IfSlice::max_adjacent> offsets{};
+    std::size_t adjacent=0;
     std::size_t size=0;
     std::uint32_t rate=0;
     double end_utc=0;
@@ -218,7 +228,7 @@ struct Monitor::Impl {
         ready=true;
         if(controlled&&physical_ack) {
             physical_ack_utc=now;
-            matrix.acknowledged(now,std::round(p.rx_dial_hz));
+            matrix.acknowledged(now,physical_rx(p));
         }
         if(dials.empty()||dials.back().hz!=p.rx_dial_hz||dials.back().virtual_rate!=rate) {
             dials.push_back({now,p.rx_dial_hz,virtual_hz,rate});
@@ -387,8 +397,8 @@ struct Monitor::Impl {
                     const auto this_window=window;
                     const auto logical_tx=transmitting;
                     radio_owned=true;radio_busy=true;release_result=RadioRelease::unknown;
-                    if(!ready||std::round(plan.rx_dial_hz)!=std::round(applied.rx_dial_hz))
-                        matrix.changing(utc_now(),std::round(plan.rx_dial_hz));
+                    if(!ready||physical_rx(plan)!=physical_rx(applied))
+                        matrix.changing(utc_now(),physical_rx(plan));
                     lock.unlock();
                     if(!rig)rig=transport_factory?std::make_unique<Rig>(transport_factory()):std::make_unique<Rig>(open_device);
                     auto error=rig->tune(plan,arming,logical_tx);
@@ -536,11 +546,23 @@ struct Monitor::Impl {
     }
     // Under mutex, with the capture generation verified. A historical decode
     // is associated with the virtual dial at its burst, just like a live one.
-    void publish(std::span<const Detection> events,std::size_t current_mode,double audio_end) {
+    void publish(std::span<const Detection> events,std::size_t current_mode,double audio_end,int lane=0) {
         for(const auto& event:events) {
             if(!std::isfinite(event.utc)||event.utc<listen_after||!std::isfinite(event.audio_hz))continue;
             auto mapped=detail::associate(dials,current_mode,event,audio_end,automatic);
             if(!mapped)continue;
+            if(lane) {
+                // Keep audio in its measured passband for filter and spur
+                // checks. The virtual dial carries the signed RF displacement.
+                mapped->dial_hz+=lane;
+                const auto rf=mapped->dial_hz+mapped->detection.audio_hz;
+                if(std::any_of(results.rbegin(),results.rend(),[&](const Reception& prior) {
+                    return prior.mode_index==current_mode&&prior.detection.kind==event.kind&&
+                        std::abs(prior.dial_hz-mapped->dial_hz)>1000.&&
+                        std::abs(prior.detection.utc-event.utc)<.2&&
+                        std::abs(prior.dial_hz+prior.detection.audio_hz-rf)<8.;
+                }))continue;
+            }
             if(results.size()==max_results)results.erase(results.begin());
             results.push_back(std::move(*mapped));
         }
@@ -548,6 +570,12 @@ struct Monitor::Impl {
     void dsp_loop() noexcept {
         try {
             Detector detector;
+            struct Adjacent {
+                int offset=0;
+                std::unique_ptr<Detector> detector;
+                std::vector<Detection> events;
+            };
+            std::array<Adjacent,audio::IfSlice::max_adjacent> channels;
             std::uint64_t previous_generation=std::numeric_limits<std::uint64_t>::max();
             std::uint64_t previous_epoch=0,applied_ft_request=0;
             std::uint32_t previous_rate=0;
@@ -608,6 +636,7 @@ struct Monitor::Impl {
                 if(dropped.load(std::memory_order_acquire))continue;
                 if(gap) {
                     detector.reset();
+                    for(auto& ch:channels)ch={};
                     if(!retune)history.clear();
                     else if(!history.empty()) {
                         SpectrumRow marker;
@@ -621,7 +650,20 @@ struct Monitor::Impl {
                 previous_rate=block.rate;
                 // A block straddling a retune has no valid starting dial.
                 // Drop its audio, retaining the last complete display.
-                if(pieces.empty()) {detector.reset();continue;}
+                if(pieces.empty()) {
+                    detector.reset();
+                    for(auto& ch:channels)ch={};
+                    continue;
+                }
+                for(std::size_t j=0;j<channels.size();++j) {
+                    auto& ch=channels[j];
+                    if(j>=block.adjacent) {if(ch.detector)ch={};continue;}
+                    if(ch.offset!=block.offsets[j]) {
+                        ch.offset=block.offsets[j];
+                        ch.detector=std::make_unique<Detector>();
+                    }
+                    ch.events.clear();
+                }
                 std::vector<Detection> events;
                 bool reset_spectrum=false;
                 std::size_t offset=0;
@@ -633,12 +675,27 @@ struct Monitor::Impl {
                     if(end<=offset)continue;
                     const double at=first+double(offset)/block.rate;
                     const double shift=d.hz-virtual_at(d,at);
-                    if(std::abs(shift)>1500.) {detector.reset();history.clear();reset_spectrum=true;offset=end;continue;}
+                    if(std::abs(shift)>1500.) {
+                        detector.reset();history.clear();reset_spectrum=true;
+                        for(auto& ch:channels)if(ch.detector)ch.detector->reset();
+                        offset=end;continue;
+                    }
                     const double expected_audio=carrier>0?
                         carrier+carrier_rate*(at-carrier_epoch)-virtual_at(d,at):0.;
                     auto found=detector.push({block.samples.data()+offset,end-offset},
                         static_cast<int>(block.rate),at,current_slope,shift,-d.virtual_rate,expected_audio,current_probe);
                     events.insert(events.end(),found.begin(),found.end());
+                    for(std::size_t j=0;j<block.adjacent;++j) {
+                        auto& ch=channels[j];
+                        const auto* input=block.samples.data()+(j+1)*block.size+offset;
+                        // Onboard CW searches use the power peaks in each
+                        // channel. Keep transcription on the central dial.
+                        auto hits=ch.detector->push({input,end-offset},static_cast<int>(block.rate),
+                            at,current_slope,shift,-d.virtual_rate,carrier>0?1550.:0.,current_probe);
+                        for(auto& hit:hits)if(hit.kind!=Detection::cw&&
+                            (carrier>0||current_probe!=CenterProbe::off||hit.kind!=Detection::power))
+                            ch.events.push_back(std::move(hit));
+                    }
                     offset=end;
                 }
                 auto rows=detector.take_spectrum();
@@ -657,6 +714,8 @@ struct Monitor::Impl {
                 if(snapshot)snapshot.swap(spectrum_snapshot);
                 else if(reset_spectrum)stale.swap(spectrum_snapshot);
                 publish(events,current_mode,next_utc);
+                for(std::size_t j=0;j<block.adjacent;++j)
+                    publish(channels[j].events,current_mode,next_utc,channels[j].offset);
                 lock.unlock(); // Release the previous snapshot outside the capture lock.
             }
         } catch(const std::exception& e) {
@@ -714,7 +773,7 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
         (console_profile(p.profile)||console_profile(s.desired.profile) ? new_window :
             (!fsk_data_profile(p.profile)||p.receive_only||p.operator_ptt||
              (p.profile==RigProfile::matrix_fm_data&&!valid_matrix_fm_data(p))||
-             p.wide_rx!=s.desired.wide_rx))) {
+             p.wide_rx!=s.desired.wide_rx||bool(p.legacy_if_hz)!=bool(s.desired.legacy_if_hz)))) {
         s.transmitting=false;
         s.tx_error="Playback stopped for a radio profile or dial change";
     }
@@ -725,15 +784,16 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     s.restore_on_stop=true;
     s.device=device;s.requested=true;s.mode=mode;s.automatic=automatic;s.desired=p;s.slope=slope;s.dial_slope=dial_slope;
     s.beacon_hz=beacon_hz;s.beacon_utc=beacon_utc;s.center_probe=probe;
-    // A Matrix model is supplied only by the current controlled tracking
-    // owner. Keep its own timestamp even when the rounded CI-V dial is unchanged.
+    // The virtual USB dial is a continuous model. Retain its epoch even
+    // when no physical CI-V step is necessary.
     const double now=utc_now();
+    if(p.legacy_if_hz)matrix_dial_hz=p.rx_dial_hz;
     if(matrix_dial_hz&&automatic&&matrix_receive_profile(p)&&!s.transmitting&&
        !s.external_ptt&&!s.key_actions&&!s.tx_fault&&!s.detector_failed&&!s.radio_failed) {
         s.matrix.model(beacon_utc,*matrix_dial_hz,dial_slope,now,p.if_band);
         if(s.ready&&s.radio_owned&&!s.radio_busy&&!s.matrix.has_dial()&&
-           s.physical_ack_utc>0&&std::round(p.rx_dial_hz)==std::round(s.applied.rx_dial_hz))
-            s.matrix.acknowledged(s.physical_ack_utc,std::round(s.applied.rx_dial_hz));
+           s.physical_ack_utc>0&&physical_rx(p)==physical_rx(s.applied))
+            s.matrix.acknowledged(s.physical_ack_utc,physical_rx(s.applied));
     } else s.matrix.reset();
     if(changed)++s.request;
     if(!automatic&&(!s.ready||!same(p,s.applied)||s.dials.empty()||s.dials.back().virtual_rate!=dial_slope))
@@ -753,7 +813,15 @@ std::uint64_t Monitor::connection_epoch() const noexcept {
     return impl_->connection_epoch.load();
 }
 audio::ReceiveTuning Monitor::matrix_tuning(std::weak_ptr<Monitor> radio) {
-    return [radio=std::move(radio)](double utc)->std::optional<audio::TuningSegment> {
+    return tracked_tuning(std::move(radio),false);
+}
+audio::ReceiveTuning Monitor::legacy_if_tuning(std::weak_ptr<Monitor> radio,bool passive) {
+    return tracked_tuning(std::move(radio),true,passive);
+}
+audio::ReceiveTuning Monitor::tracked_tuning(std::weak_ptr<Monitor> radio,bool legacy,bool passive) {
+    const auto initial=radio.lock();
+    const auto epoch=initial?initial->connection_epoch():0;
+    return [radio=std::move(radio),legacy,passive,epoch](double utc)->std::optional<audio::TuningSegment> {
         const auto owner=radio.lock();
         if(!owner)return {};
         auto& s=*owner->impl_;
@@ -765,10 +833,23 @@ audio::ReceiveTuning Monitor::matrix_tuning(std::weak_ptr<Monitor> radio) {
            !s.requested||!s.automatic||!s.ready||!s.radio_owned||s.closing||
            s.tx_fault||s.radio_failed||s.detector_failed||s.transmitting||
            s.external_ptt||s.key_actions||s.verify_request!=s.verify_done||
-           !matrix_receive_profile(s.applied)||
+           !matrix_receive_profile(s.applied)||legacy!=bool(s.applied.legacy_if_hz)||
+           (legacy&&s.connection_epoch.load()!=epoch)||
            utc<std::max(s.listen_after,s.ft_after))return {};
-        auto segment=s.matrix.segment(utc);
-        if(segment)segment->satellite_if=s.applied.profile==RigProfile::tunnel_if;
+        double physical=0;
+        auto segment=s.matrix.segment(utc,&physical);
+        if(segment&&passive) {
+            // Reconstruct exactly the AF the detector expects, including
+            // its held dial until the next acknowledgement. Applying the
+            // prediction slope here as well would double-count Doppler.
+            const auto next=std::upper_bound(s.dials.begin(),s.dials.end(),utc,
+                [](double t,const Dial& d){return t<d.utc;});
+            if(next==s.dials.begin())return {};
+            segment->offset_hz=std::prev(next)->hz-physical;
+            segment->rate_hz_s=0;
+            if(next!=s.dials.end())segment->until_utc=std::min(segment->until_utc,next->utc);
+        }
+        if(segment)segment->satellite_if=legacy||s.applied.profile==RigProfile::tunnel_if;
         return segment;
     };
 }
@@ -790,7 +871,7 @@ Monitor::FtCorrector Monitor::ft_corrector(std::weak_ptr<Monitor> radio,std::siz
             return s.connection_epoch.load()==epoch&&s.mode==mode&&s.requested&&s.automatic&&
                 s.ready&&s.radio_owned&&!s.closing&&!s.tx_fault&&!s.radio_failed&&!s.detector_failed&&
                 !s.transmitting&&!s.external_ptt&&!s.key_actions&&s.verify_request==s.verify_done&&
-                (s.applied.profile==RigProfile::data||s.applied.profile==RigProfile::ssb_voice)&&
+                !s.applied.legacy_if_hz&&(s.applied.profile==RigProfile::data||s.applied.profile==RigProfile::ssb_voice)&&
                 first>=std::max(s.listen_after,s.ft_after)&&!s.dials.empty();
         };
         // A bounded copy for this block only. Do not run the FIR, mixer or
@@ -1014,7 +1095,8 @@ bool Monitor::can_prepare_transmit(std::size_t mode,double watts) const {
     pending.tx_dial_hz=s.applied.tx_dial_hz;
     return same(pending,s.applied);
 }
-void Monitor::audio(std::span<const float> samples,std::uint32_t rate) noexcept {
+void Monitor::audio(std::span<const float> samples,std::uint32_t rate,
+                    std::optional<double> capture_end_utc,std::span<const audio::IfSlice> adjacent) noexcept {
     auto& s=*impl_;
     std::unique_lock lock(s.mutex,std::try_to_lock);
     if(!lock.owns_lock()) {
@@ -1036,18 +1118,31 @@ void Monitor::audio(std::span<const float> samples,std::uint32_t rate) noexcept 
     // The FT/beacon detector consumes demodulated audio only. Matrix
     // converts IF separately, using the timestamped tuning callback.
     if(!s.requested||!s.ready||s.closing||s.external_ptt||s.applied.profile==RigProfile::quiet||
-       s.applied.profile==RigProfile::tunnel_if)return;
-    const auto blocks=(samples.size()+block_samples-1)/block_samples;
+       s.applied.profile==RigProfile::tunnel_if||(s.applied.legacy_if_hz&&rate!=8000))return;
+    if(!adjacent.empty()&&(!s.applied.legacy_if_hz||adjacent.size()>audio::IfSlice::max_adjacent||
+       std::any_of(adjacent.begin(),adjacent.end(),[&](const auto& lane) {
+           return !lane.offset_hz||lane.offset_hz< -12000||lane.offset_hz>15000||
+                  lane.pcm.size()!=samples.size();
+       }))) {s.clear_audio();return;}
+    const auto capacity=block_samples/(1+adjacent.size());
+    const auto blocks=1+(samples.size()-1)/capacity;
     if(s.dropped.exchange(false,std::memory_order_acq_rel)||blocks>block_count-s.count) {
         s.clear_audio();
         if(blocks>block_count)return;
     }
-    const double end=utc_now();
+    const double now=utc_now();
+    const double end=capture_end_utc.value_or(now);
+    if(!std::isfinite(end)||end<now-180.||end>now+.25) {s.clear_audio();return;}
     for(std::size_t i=0;i<blocks;++i) {
         auto& block=s.queue[(s.head+s.count)%block_count];
-        const auto offset=i*block_samples;
-        block.size=std::min(block_samples,samples.size()-offset);
+        const auto offset=i*capacity;
+        block.size=std::min(capacity,samples.size()-offset);
         std::copy_n(samples.data()+offset,block.size,block.samples.data());
+        block.adjacent=adjacent.size();
+        for(std::size_t j=0;j<adjacent.size();++j) {
+            block.offsets[j]=adjacent[j].offset_hz;
+            std::copy_n(adjacent[j].pcm.data()+offset,block.size,block.samples.data()+(j+1)*block.size);
+        }
         block.rate=rate;block.generation=s.generation;
         block.end_utc=end-static_cast<double>(samples.size()-offset-block.size)/rate;
         ++s.count;
@@ -1098,6 +1193,9 @@ void Monitor::tune(std::size_t,RigPlan,double,bool,double,const std::string&,dou
 audio::ReceiveTuning Monitor::matrix_tuning(std::weak_ptr<Monitor>) {
     return [](double)->std::optional<audio::TuningSegment>{return {};};
 }
+audio::ReceiveTuning Monitor::legacy_if_tuning(std::weak_ptr<Monitor>,bool) {
+    return [](double)->std::optional<audio::TuningSegment>{return {};};
+}
 void Monitor::set_auto_reconnect(bool) {}
 void Monitor::set_ft_intensive(bool) {}
 std::uint64_t Monitor::connection_epoch() const noexcept {return 0;}
@@ -1120,7 +1218,8 @@ bool Monitor::power_ready(std::size_t,double) const {return false;}
 bool Monitor::can_prepare_transmit(std::size_t,double) const {return false;}
 std::optional<unsigned> Monitor::usb_mod_level() const {return {};}
 std::optional<unsigned> Monitor::rf_power_level() const {return {};}
-void Monitor::audio(std::span<const float>,std::uint32_t) noexcept {}
+void Monitor::audio(std::span<const float>,std::uint32_t,std::optional<double>,
+                    std::span<const audio::IfSlice>) noexcept {}
 std::vector<Reception> Monitor::take() {return {};}
 std::vector<SpectrumRow> Monitor::spectrum() const {return {};}
 std::string Monitor::status() const {return "Live satellite listening is unavailable in this build";}

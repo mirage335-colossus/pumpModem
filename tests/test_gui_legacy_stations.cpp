@@ -194,6 +194,31 @@ void satellite_ft_transcript() {
     check(replies.entries().size()==1&&replies.entries().front().label.ends_with("report plus 7 dB")&&
           transcript.text.find("AB3PI N2YZH R_07")!=transcript.text.npos&&draft.text=="CQ AB3PI EM10",
           "An addressed FT8 report changed the draft or bypassed filtered presentation");
+    auto sideband=report;sideband.if_offset_hz=3000;
+    sideband.text="CQ W1XYZ FN44";sideband.standard_grid=true;
+    replies.clear();rx.detections={sideband};
+    replies.update(rx,M::ft8,"AB3PI",midnight+14s);
+    check(replies.entries().empty(),"An off-dial IF FT report offered a reply tuned to its local audio pitch");
+    Stations::Fields side_fields;
+    Stations side_stations(side_fields);Keys side_keys(side_fields);Traffic side_traffic(side_keys,side_stations);
+    ui::FieldState side_transcript,side_draft,side_status;
+    side_traffic.consume(rx,{M::ft8,1500},true,2,true,true);
+    side_traffic.present(side_transcript,side_draft,side_status,false);
+    side_stations.publish();
+    const auto& side_list=side_fields[static_cast<std::size_t>(F::legacy_map_list)];
+    check(side_transcript.text.find("IF up 3000 Hz")!=std::string::npos&&
+          side_transcript.text.find("reply")==std::string::npos&&side_list.records.size()==1&&
+          side_traffic.annotations(false).empty(),
+          "Off-dial FT lost its signed IF label or grid report, or created a main-channel hotspot");
+    legacy::Detection browser{{M::morse,700},"CQ "};
+    browser.if_offset_hz=-3000;
+    rx.detections={browser};side_traffic.consume(rx,{M::ft8,1500},true,2,true,true);
+    rx.detections.front().text="TEST";
+    side_traffic.consume(rx,{M::ft8,1500},true,2,true,true);
+    side_traffic.present(side_transcript,side_draft,side_status,false);
+    check(side_traffic.annotations(false).empty()&&
+          side_transcript.text.find("IF down 3000 Hz  CQ TEST")!=std::string::npos,
+          "Off-dial Morse text lost its IF offset, continuity or channel isolation");
     traffic.block_unsigned(true,transcript);
     check(transcript.text.find("RX ")==std::string::npos&&transcript.text.find("W1XYZ")==std::string::npos&&
           transcript.text.find("Local FT4 playback")!=std::string::npos,
@@ -553,6 +578,8 @@ void satellite_reply_choices() {
         {invalid=report;invalid.text=text;reject(invalid,"Invalid or self report created a reply");}
     invalid=report;invalid.config.carrier_hz=std::numeric_limits<double>::quiet_NaN();
     reject(invalid,"Nonfinite audio carrier created a reply");
+    invalid=report;invalid.if_offset_hz=-3000;
+    reject(invalid,"Negative off-dial IF offset created a reply");
 
     rx.detections={report};replies.update(rx,M::ft4,"AB3PI",midnight+7s);
     rx.detections.clear();rx.loss=true;replies.update(rx,M::ft4,"AB3PI",midnight+7s);

@@ -289,6 +289,7 @@ struct Rig::Impl {
     RigProfile profile = RigProfile::data;
     unsigned tone_tenths_hz = 0;
     bool wide_rx = false;
+    bool if_output = false;
     struct Power { Bytes frequency, original, applied; };
     std::optional<Power> power;
     // 1A 03 belongs to the selected mode/filter. The 1A 05 connector
@@ -548,17 +549,17 @@ struct Rig::Impl {
         const bool tunnel = requested == RigProfile::tunnel_fm_data;
         const bool matrix_fm_data = requested == RigProfile::matrix_fm_data;
         const bool satellite_fm_data = tunnel || matrix_fm_data;
-        const bool if_output = requested == RigProfile::tunnel_if;
+        const bool if_output = requested == RigProfile::tunnel_if || plan.legacy_if_hz > 0;
         const bool data = requested == RigProfile::data || console_data(requested) || satellite_fm_data;
         const bool time = requested == RigProfile::time_usb || requested == RigProfile::time_am;
         const bool playback = !plan.receive_only && (split || console_data(requested));
-        const bool ssb = (data && (!tunnel || plan.wide_rx)) ||
-            requested == RigProfile::ssb_voice || requested == RigProfile::time_usb;
+        const bool ssb = !if_output && ((data && (!tunnel || plan.wide_rx)) ||
+            requested == RigProfile::ssb_voice || requested == RigProfile::time_usb);
         Settings next;
         if (ssb) next.push_back({{0x1a,0x03}, {}, {}}); // selected SSB FIL1 IF width
         if (requested != RigProfile::quiet) next.insert(next.end(), {
             {{0x1a,0x05,0,0x83}, {}, {0}},         // USB audio regardless of squelch
-            {{0x1a,0x05,0,0x84}, {}, {std::uint8_t(if_output ? 1 : 0)}}, // IF only for receiver-only SDR profile
+            {{0x1a,0x05,0,0x84}, {}, {std::uint8_t(if_output ? 1 : 0)}}, // Pre-demodulator IF only for an IF receiver
             {{0x1a,0x05,0,std::uint8_t(if_output ? 0x86 : 0x85)}, {}, {}}, // active ACC/USB output level
             {{0x21,0x01}, {}, {0}},                // disable RIT, preserve its stored offset
         });
@@ -567,12 +568,12 @@ struct Rig::Impl {
             // of narrow or intermittent signals before USB capture.
             // NB and manual notch are unavailable in FM (advanced manual
             // 5-8 / 5-10). Do not query/write inactive SSB-only controls.
-            if (!tunnel || plan.wide_rx) next.push_back({{0x16,0x22}, {}, {0}});
+            if ((!tunnel || plan.wide_rx) && !if_output) next.push_back({{0x16,0x22}, {}, {0}});
             next.insert(next.end(), {
             {{0x16,0x40}, {}, {0}},                // noise reduction
             {{0x16,0x41}, {}, {0}}                 // automatic notch
             });
-            if (!tunnel || plan.wide_rx) next.push_back({{0x16,0x48}, {}, {0}});
+            if ((!tunnel || plan.wide_rx) && !if_output) next.push_back({{0x16,0x48}, {}, {0}});
         }
         // A slow AGC preserves the modulation envelope of time codes.
         // Borrow the speed selection only, leaving its time constants intact.
@@ -606,7 +607,9 @@ struct Rig::Impl {
                 }
                 // USB MOD zero is safe for RX. Preserve it. Both the arming
                 // check and the last keying check require nonzero drive.
-                // Temporarily unmute only the selected AF or IF output.
+                // USB output levels are BCD values. Preserve a configured
+                // level, and supply the normal default only when the level
+                // is actually zero. USB MOD itself remains untouched here.
                 setting.applied = id != 0x89 && value == Bytes{0,0} ? Bytes{1,0x28} : value;
             } else if (id == 0x12) {
                 if (value.size()!=1 || value[0]<1 || value[0]>3) {
@@ -865,6 +868,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const bool tunnel = plan.profile == RigProfile::tunnel_fm_data;
     const bool matrix_fm_data = plan.profile == RigProfile::matrix_fm_data;
     const bool tunnel_if = plan.profile == RigProfile::tunnel_if;
+    const bool legacy_if = plan.legacy_if_hz != 0;
     const bool console = console_profile(plan.profile);
     const bool simplex_data = console_data(plan.profile);
     const bool fm = tunnel || matrix_fm_data || tunnel_if || quiet ||
@@ -875,6 +879,9 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     if (!data && !rx_data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
     if (tunnel_if && (!plan.receive_only || plan.tx_dial_hz != 0 || plan.tx_power_watts))
         return "IC-7100 12 kHz IF is receive-only";
+    if (legacy_if && (plan.profile != RigProfile::data || plan.operator_ptt ||
+        !civ_dial_hz(plan.legacy_if_hz)))
+        return "IC-7100 Legacy IF requires a valid controlled satellite DATA plan";
     if (matrix_fm_data && (plan.receive_only || !plan.wide_rx || plan.tone_tenths_hz != 670 ||
         plan.tx_lsb || plan.operator_ptt || !plan.tx_power_watts ||
         !std::isfinite(*plan.tx_power_watts) || *plan.tx_power_watts <= 0))
@@ -945,11 +952,12 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         }
         return error;
     };
-    const auto rx = frequency_bytes(std::llround(plan.rx_dial_hz));
+    const auto rx = frequency_bytes(std::llround(legacy_if ? plan.legacy_if_hz : plan.rx_dial_hz));
     const auto tx = plan.receive_only ? Bytes{} : frequency_bytes(std::llround(plan.tx_dial_hz));
     const std::uint8_t split = plan.receive_only || console ? 0 : 1;
-    const Bytes rx_mode{std::uint8_t(plan.wide_rx ? 1 : fm ? 5 : am ? 2 : plan.profile == RigProfile::console_lsb ? 0 : 1),
-                        std::uint8_t(data || rx_data), 1};
+    const bool if_output = tunnel_if || legacy_if;
+    const Bytes rx_mode{std::uint8_t(if_output ? 5 : plan.wide_rx ? 1 : fm ? 5 : am ? 2 : plan.profile == RigProfile::console_lsb ? 0 : 1),
+                        std::uint8_t(!if_output && (data || rx_data)), 1};
     // FM-D FIL2 requests narrow deviation for the compact Matrix exciter.
     const Bytes tx_mode{std::uint8_t(fm ? 5 : plan.tx_lsb ? 0 : 1), std::uint8_t(data),
                         std::uint8_t(matrix_fm_data ? 2 : 1)};
@@ -960,7 +968,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         return value==split || (!split && value==0x10);
     };
     const bool setup = !r.configured || r.profile != plan.profile || r.receive_only != plan.receive_only ||
-        r.tone_tenths_hz != plan.tone_tenths_hz || r.wide_rx != plan.wide_rx ||
+        r.tone_tenths_hz != plan.tone_tenths_hz || r.wide_rx != plan.wide_rx || r.if_output != if_output ||
         !split_matches(r.applied.split[0]) ||
         power_band(r.applied.frequency[0]) != power_band(rx) ||
         (split && (r.applied.mode[1] != tx_mode || power_band(r.applied.frequency[1]) != power_band(tx)));
@@ -1081,6 +1089,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     r.receive_only = plan.receive_only;
     r.tone_tenths_hz = plan.tone_tenths_hz;
     r.wide_rx = plan.wide_rx;
+    r.if_output = if_output;
     r.uncertain = false;
     if (!transmitting && ((split && (setup || force_check || reopening)) || (simplex_data && !plan.receive_only && force_check)) &&
         !r.verify_tx_frequency(end, error)) {

@@ -461,6 +461,7 @@ Transceiver::ScaleFrame Transceiver::scale() const {
     } else if(legacy_satellite()) {
         frame.index=legacy.scale_index();frame.frequency=legacy.scale_hz();
         frame.windows.ft_dial_hz=legacy.scale_ft_dial_hz();
+        frame.windows.ft_search_hz=legacy.scale_if_search_hz();
     }
     if(offset_target!=frame) {
         offset_target=frame;

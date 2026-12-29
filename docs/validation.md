@@ -1957,6 +1957,26 @@ interruption and Matrix GUI reruns also passed. All 61 cases passed
 across these runs. These are development checks, without on-air testing
 or release qualification.
 
+## Legacy satellite wide acquisition
+
+The [native IF fixture](../tests/test_legacy_satellite_if.cpp) sends
+synthetic 48 ksample/s audio through the Legacy capture and browser.
+It decoded one FT4 CQ at +6000 Hz and one FT8 CQ at −6000 Hz relative
+to the selected channel, each on the expected side channel. The test
+also checks a 5 ms projection delay, capture gaps, invalid tuning,
+generation changes and rejection of an audio path limited to 3900 Hz.
+An earlier filter produced a spurious copy 8 kHz away in a strong-signal
+test. The Blackman–Harris window suppresses that decimation image.
+
+The [panel fixture](../tests/test_satellite_legacy.cpp) selects AO-73
+during a deep eclipse excluded by Matrix, and follows a rising RS-44
+pass from below the horizon with software transmission disarmed.
+The [radio monitor fixture](../tests/test_satellite_monitor.cpp) checks
+the signal frequency and time after an audio gap, including a moving
+carrier near +6000 Hz and a second carrier visible in two channels.
+These checks exercise simulated CI-V and audio. They do not measure
+on-air sensitivity or establish visibility below the geometric horizon.
+
 ## Matrix satellite wide acquisition
 
 The [replay procedure](matrix-satellite.md#checking-the-wide-receiver)

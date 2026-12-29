@@ -1,0 +1,72 @@
+Repository HEAD during record assembly
+0a9337170bcfda2be35de862c32fc8073a4d9c98
+
+Native Data Pump development archives were used in a dirty shared worktree.
+HEAD is a source baseline and does not imply a clean build. Archives shown below are a late snapshot and may have been rebuilt concurrently.
+
+Radio helper build and replay source hashes as inspected after the pass
+10adaaa45d1a4eb0531189cc7b72e846b3ce78c0bcb88b04f29174055ee5dccb  local-evidence/ao73-20261228-evening/station-rx
+e9c9ecf9f83e92c71ed04f5d1d0d9d912e04520fd6a8c7d452d9734f87ddbec2  local-evidence/ao73-20261228-evening/station-rx.cpp
+56dcfa4fddad3eae29ae27320010682b549cc70354326ac6c262b28c5bce9b7a  local-evidence/ao73-20261228-evening/station-tx
+ce70a2773c8d56576fe8439a7324d8db733957ca3679930a80372044113ea6b7  local-evidence/ao73-20261228-evening/station-tx.cpp
+e26d735e5099d65c18c996b69615e87ef09c1ed6a0d0ab924615ef4e4e8a96b2  local-evidence/ao73-20261228-evening/station-tx-ref
+2d2ced83768f7431beebdbe453c799036f51b4b36212457fb6d218cf9d211bcb  local-evidence/ao73-20261228-evening/station-tx-ref.cpp
+fcf72fa777b8a5d2b69d9e4f1b37fb19054e7ad9aea0fd4c2420813c89ba0848  local-evidence/ao73-20261228-evening/station-tx-sweep
+df358e71368220b83e845f181d59a2548165af3b009d8cccb477e4d264fd48ae  local-evidence/ao73-20261228-evening/station-tx-sweep.cpp
+87057ec71cbd47ba866e9ca909e2095ed1f997c0babfd58b24e937d0ce6e967e  local-evidence/ao73-20261228-evening/station-tx-lowref
+98616b5e0991763069b63643ceb02620e98fbf1e502521a65713d20cbd3459f9  local-evidence/ao73-20261228-evening/station-tx-lowref.cpp
+f81d088f9c620dd2b8832029a4c64849310a93eb503f190deb1c674963c8414f  local-evidence/ao73-20261228-evening/margin-live-project.cpp
+728e0710acd06617fa42aa93dadfa9746b046d56f9defe4d3fd99e1c68a4d243  local-evidence/ao73-20261228-evening/margin-live-rankknown.cpp
+6dd4cf876fb5c735b09c7c0063b8eade47444b345f7eca2d1414d9ad3c1ff991  local-evidence/ao73-20261228-evening/margin-noise.cpp
+5239e02e3344e4b655e43dd331b74c62c4f7dd2e34931c1ce991e70b920650e8  local-evidence/ao73-20261228-1000/native.cpp
+c7883468f009ec27f080cf269558edb3842df0eb0ee838f5e35c95351a7f825e  local-evidence/ao73-20261228-1000/short.cpp
+64af7a2ccec5301422e8d5847e423acd8647e6b1aa39a55d0dd217fca70d42c7  local-evidence/ao73-20261228-1000/build
+e9ed0cff64b555fb68a57f119115805d07d03b8c02cb65f7e3866e72cddd3e53  local-evidence/ao73-20261228-1000/audio.hpp
+
+Actual replay executables were temporary and absent during this checksum snapshot.
+
+Selected development archive hashes after the live pass
+da30674fe963c1e7a9feb6f3d26f63a030ae0ad796a550a257d5c23ffce3bebb  build/dev/libdatapump.a
+5946ca6079042db0ff325f73d2eca475dec65ade570a09011d8bcc6f4ace2fa3  build/dev/libdatapump_gui_application.a
+affa483c1ddfe4a9ca2d1e6e41edf47c56a57732a89f29baf94d53848ca7b002  build/dev/libdatapump_satellite.a
+5a4946294dc05073d0617301de4efa05d8e8b2d05258ca07f6b01b532f55851b  build/dev/libdatapump_matrix.a
+3ce59a1952bb70d2f373857440e6557482abbd5069d81e92248a384f8f49954f  build/dev/libdatapump_orbital_files.a
+
+Compiler
+c++ (Debian 14.2.0-19) 14.2.0
+Copyright (C) 2024 Free Software Foundation, Inc.
+
+Worktree status observed after final TX
+ M CMakeLists.txt
+ M docs/legacy-frequencies.md
+ M docs/legacy-modem.md
+ M docs/matrix-satellite.md
+ M include/datapump/legacy/monitor.hpp
+ M include/datapump/legacy/session.hpp
+ M include/datapump/satellite/monitor.hpp
+ M include/datapump/satellite/rig.hpp
+ M src/gui/legacy/controller.cpp
+ M src/gui/legacy/controller.hpp
+ M src/gui/legacy/ft_reply.hpp
+ M src/gui/legacy/satellite_panel.cpp
+ M src/gui/legacy/satellite_panel.hpp
+ M src/gui/legacy/traffic.cpp
+ M src/gui/legacy/traffic.hpp
+ M src/gui/matrix/satellite_if_plan.hpp
+ M src/gui/satellite_passive.cpp
+ M src/gui/satellite_scale.cpp
+ M src/gui/satellite_scale.hpp
+ M src/gui/transceiver.cpp
+ M src/legacy/monitor.cpp
+ M src/legacy/session.cpp
+ M src/satellite/matrix_tuning_history.hpp
+ M src/satellite/monitor.cpp
+ M src/satellite/rig.cpp
+ M tests/legacy_boundary.cmake
+ M tests/test_gui_legacy_live.cpp
+ M tests/test_gui_legacy_stations.cpp
+ M tests/test_matrix_audio.cpp
+ M tests/test_satellite_legacy.cpp
+ M tests/test_satellite_monitor.cpp
+ M tests/test_satellite_rig.cpp
+ M tests/test_satellite_scale.cpp

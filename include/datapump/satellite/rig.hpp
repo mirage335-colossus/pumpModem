@@ -61,6 +61,9 @@ struct RigPlan {
     // the dials across physical PTT and never arm software keying for it.
     bool operator_ptt = false;
     audio::IfBand if_band{}; // RX DSP only, never a CI-V or PTT parameter
+    // Optional physical IC-7100 dial for Legacy satellite reception from the
+    // 12 kHz USB IF. rx_dial_hz remains the logical AF-carrier dial.
+    double legacy_if_hz = 0;
 };
 struct TransmitMeters {
     std::optional<unsigned> forward, alc, swr, vd;

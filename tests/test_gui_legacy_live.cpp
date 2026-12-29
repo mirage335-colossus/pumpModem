@@ -18,6 +18,7 @@
 #include "datapump/legacy/browser.hpp"
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/orbit.hpp"
+#include "datapump/satellite/storage.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/resampler.hpp"
 #include <atomic>
@@ -119,9 +120,20 @@ std::vector<Device> devices() {return {{"fixture","Test input"}};}
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format) {
     if(device=="default")++fixture::default_captures;
     ++fixture::capture_starts;++fixture::inputs;if(fixture::outputs||fixture::inputs>1)fixture::overlap=true;
-    if(format)format({rate,rate,3900,4096});
+    if(format)format({rate,rate,rate==48000?22000.:3900.,4096});
     if(const auto rf=fixture::ats_rf.load()) {
         fixture::ats_input(rf,rate,consume,stop);--fixture::inputs;return;
+    }
+    if(fixture::ft_cal_scan_stream&&rate==48000) {
+        // Quiet USB IF during the satellite leg. Keep the same 50 ms
+        // cadence as terrestrial audio, on the actual ADC sample clock.
+        const auto start=std::chrono::steady_clock::now();
+        std::array<float,2400> block{};
+        for(unsigned n=1;!stop.stop_requested();++n) {
+            std::this_thread::sleep_until(start+50ms*n);
+            if(!consume(block))break;
+        }
+        --fixture::inputs;return;
     }
     if(fixture::ft_cal_scan_stream&&rate==legacy::sample_rate) {
         using namespace std::chrono;
@@ -360,6 +372,7 @@ template<class F> void until(datapump::gui::legacy_ui::Controller& controller,co
                    <<"; active playback="<<fixture::outputs.load()
                    <<"; button="<<controller.command_label()
                    <<"; status="<<controller.field(datapump::gui::ui::Field::legacy_status).text
+                   <<"; scan="<<controller.field(datapump::gui::ui::Field::legacy_time_scan_status).text
                    <<"; keys="<<controller.field(datapump::gui::ui::Field::legacy_key_notice).text
                    <<"; monitor="<<controller.bitmap_caption();
             throw std::runtime_error(message.str());
@@ -1756,9 +1769,30 @@ void ft_calibration_scan() {
 void ft_pass_scan() {
     using namespace datapump;using namespace gui;
     using F=ui::Field;using C=ui::Command;
-    const auto tle=satellite::builtin_elements().at(44909);
-    satellite::Orbit orbit(tle.line1,tle.line2);
-    const auto epoch=orbit.epoch_utc();
+    // The IF history accepts current UTC samples only. Re-epoch the
+    // synthetic sky in a private test profile, leaving the actual clock,
+    // production freshness checks and the operator's data untouched.
+    TemporaryKeys profile;
+#ifdef _WIN32
+    check(!_wputenv_s(L"LOCALAPPDATA",profile.path.c_str()),"Could not isolate satellite scan");
+#else
+    check(!setenv("HOME",profile.path.c_str(),1)&&!setenv("XDG_DATA_HOME",profile.path.c_str(),1),
+          "Could not isolate satellite scan");
+#endif
+    const auto wall=[] {return std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();};
+    const auto epoch=std::floor(wall());
+    satellite::Predictions sky;
+    const auto published=satellite::builtin_elements();
+    for(const auto& row:legacy::frequencies()) {
+        const auto id=row.satellite_norad;
+        if(!id||id==43700||row.profile!=legacy::Mode::ft4||sky.elements.contains(id))continue;
+        auto gp=satellite::Orbit(published.at(id)).gp();
+        gp.epoch_utc=epoch;
+        sky.elements.emplace(id,satellite::Orbit(gp).tle(id));
+    }
+    satellite::save_predictions(satellite::prediction_directory(),sky,epoch);
+    const satellite::Orbit orbit(sky.elements.at(44909));
     const auto overhead=orbit.at(epoch,{});
     check(bool(overhead),"Missing FT scan handoff orbit");
     auto radio=std::make_shared<satellite::fixture::FakeRadio>();
@@ -1774,7 +1808,7 @@ void ft_pass_scan() {
     // terrestrial dwell clock advances by just one second.
     double offset=0;
     auto origin=std::chrono::steady_clock::now();
-    hw.satellite_clock=[&]{return epoch+offset+std::chrono::duration<double>(
+    hw.satellite_clock=[&]{return offset==0?wall():epoch+offset+std::chrono::duration<double>(
         std::chrono::steady_clock::now()-origin).count();};
     auto now=origin;
     legacy_ui::Controller ctrl([]{return true;},{},std::move(hw),[&]{
@@ -1834,6 +1868,11 @@ void ft_pass_scan() {
                ctrl.radio_dial().starts_with("435")&&fixture::inputs==1;
     });
     check(ctrl.scanning()&&!ctrl.enabled(C::legacy_transmit),"FT4 scan enabled satellite transmission");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->if_output&&radio->mode[0]==satellite::fixture::FakeRadio::Bytes{5,0,1},
+              "Satellite FT4 scan did not acquire the wide IF receiver");
+    }
     check(ctrl.map_caption().find("RX RS-44")!=std::string::npos&&render(ctrl.map_bitmap())!=plain,
           "The World map did not follow the verified satellite audio handoff");
     offset=30.*86400;now+=25s;
@@ -2090,7 +2129,7 @@ void satellite_modem_handoff() {
         if(fixture::inputs!=1)return false;
         std::lock_guard lock(fixture::mutex);return fixture::capture_device==pcm;
     };
-    const auto feed=[] {replace_input(std::vector<float>(4800,0.05f));};
+    const auto feed=[] {replace_input(std::vector<float>(48000,0.05f));};
     const auto set_site=[&](double lat,double lon) {
         app.dispatch(C::legacy_sat_setup);
         app.edit(F::legacy_sat_latitude,std::to_string(lat));

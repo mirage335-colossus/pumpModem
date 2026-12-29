@@ -1,0 +1,5 @@
+prefix	format	nominal_samples_per_s	first_packet_utc	last_packet_utc	samples	audio_seconds	packet_count	median_interarrival_ms	max_interarrival_ms	matches_byte_count
+FW-center-1	PCM-s16le	12000	2026-12-28T22:11:48.963+00:00	2026-12-28T22:13:36.316+00:00	1289150	107.429	1714	63	309	True
+FW-wide-1	PCM-s16le	48000	2026-12-28T22:13:26.757+00:00	2026-12-28T22:28:45.121+00:00	44084900	918.435	14669	63.0	497	True
+NM-wide-1	OpenWebRX-IMA-ADPCM	48000	2026-12-28T22:11:44.399+00:00	2026-12-28T22:29:29.827+00:00	51121900	1065.040	23743	39.0	2234	True
+FW-beacon-peak-1	PCM-s16le	48000	2026-12-28T22:18:43.072+00:00	2026-12-28T22:28:45.125+00:00	28901900	602.123	9629	63.0	238	True

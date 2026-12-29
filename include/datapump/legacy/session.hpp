@@ -2,6 +2,7 @@
 #include "datapump/audio.hpp"
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/monitor.hpp"
+#include "datapump/receive_tuning.hpp"
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -97,6 +98,11 @@ struct Settings {
     // Extended alternative for time review. With both callbacks installed
     // the caller receives PCM just once, via this more detailed observer.
     Monitor::CaptureObserver capture_observer{};
+    // One timestamped 48 kHz input. The selected sideband is the ordinary
+    // 8 kHz decoder/waterfall stream. Other channels are receive-only.
+    audio::ReceiveTuning satellite_if{};
+    std::vector<int> if_offsets{};
+    Monitor::IfObserver if_observer{};
 };
 struct TextEvent {
     std::uint64_t serial=0;

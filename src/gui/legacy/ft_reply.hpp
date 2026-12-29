@@ -48,7 +48,8 @@ public:
         for(const auto& detection:snapshot.detections) {
             const auto& config=detection.config;
             if(config.mode!=*mode||config.historical_search||detection.observation||
-               !detection.sample_end||!detection.ft_start_utc||!std::isfinite(config.carrier_hz))continue;
+               detection.if_offset_hz!=0||!detection.sample_end||!detection.ft_start_utc||
+               !std::isfinite(config.carrier_hz))continue;
             try {legacy::validate(config);}catch(const std::invalid_argument&){continue;}
             const auto exchange=parse(detection.text);
             if(exchange.sender.empty()||is_own(exchange.sender,own_call))continue;

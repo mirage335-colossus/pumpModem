@@ -1,0 +1,8 @@
+target_quiet_power_rise_db,observed_quiet_power_rise_db,seed,native_data_score,complete_text
+0,0,,9.90457,ab3pi
+1,0.984,39444,9.49813,ab3pi
+1,1.019,50003,10.26480,ab3pi
+1,1.025,7100,,
+3,2.981,39444,,
+3,3.023,50003,9.79521,ab3pi
+3,3.030,7100,,

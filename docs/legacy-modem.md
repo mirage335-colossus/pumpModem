@@ -87,6 +87,11 @@ stopped.
    downloads orbital data. See [updating, reloading and undoing predictions](matrix-satellite.md#import-and-save-local-predictions).
 3. Select an operation. Click a satellite or use **Auto**. Normally Auto
    takes the highest eligible pass and stays with it above **Min. elevation**.
+   The default is 5°. Choose **−5°** to start listening early or keep
+   listening after predicted set. Below 0° Legacy prepares only the receiver.
+   Keep physical PTT released. The extra listening time is useful when
+   the predicted rise or local horizon is uncertain. It does not establish
+   a usable path or relax clock validation.
    **Maintain predictions · RX only** rotates among eligible passes instead.
    The list shows predicted elevation, planned RX dial in MHz for compatible
    modes, and status. A visible satellite can have an inactive transponder.
@@ -215,8 +220,9 @@ step, otherwise 100 Hz. FT and Matrix presets have wider snap zones. A click
 pins the displayed satellite. **FT4/8** recalls the same automatic
 placement as **FT4 search**, keeping FT8 if already selected. Both
 restore the 1500 Hz first tone and clear a previous manual channel
-offset. The amber window follows the nominal USB dial. Moving the audio
-cursor moves the needle within that window. See the
+offset. The blue-gray band shows the active wide IF search. The amber
+preview follows the nominal USB dial. Moving the audio cursor moves the
+needle within that window. See the
 [search placements and radio dials](legacy-frequencies.md#satellite-search-presets). Selecting a
 beacon switches to receive-only monitoring. An FM marker selects voice
 without activating a repeater timer. An ordinary sweep keeps a compatible
@@ -248,7 +254,10 @@ session settings are local to Legacy. They cover SSB voice, Morse, PSK31,
 FT and other linear-passband data. The two AO-7 modes are independent.
 The FM rows allow RX adjustment and retain their fixed voice uplinks.
 For AO-73, the possible cold uplink extends up to 15 kHz above nominal.
-Enter a measured correction only. Legacy does not presume the cold shift.
+Enter a measured TX correction only. Legacy continues to let you select
+and operate AO-73 in deep eclipse and during warm-up. The thermal
+exclusion used for Matrix scheduling applies only to Matrix. The wide
+Legacy receiver searches the displaced range even when no beacon is heard.
 An RX correction leaves TX unchanged. For the distinction between
 changing channel and calibrating either dial, see the
 [frequency examples](legacy-frequencies.md) and
@@ -256,17 +265,24 @@ changing channel and calibrating either dial, see the
 
 **Radiotelegraphy and monitoring.** Choose **Morse / data** for
 700 Hz CW audio or select another modulation. Click a signal in the
-waterfall to move the audio cursor. In data mode the radio uses USB-D on
-receive and the corresponding DATA sideband on transmit. Legacy Monitor
-observes the same capture. **Beacon** listens to catalogued downlinks.
+waterfall to move the audio cursor. In data mode the paired IC-7100
+supplies [wide IF over USB](legacy-frequencies.md#satellite-search-presets).
+The selected channel feeds the ordinary 8 kHz waterfall, tuned decoder
+and FT history. Overlapping channels spaced 3 kHz apart add live FT4,
+FT8, Morse, PSK and other browser searches. **IF up** or **IF down**
+gives the channel's displacement from the virtual dial. Add that signed
+displacement to the displayed audio pitch to locate the signal. Side
+channels have no cursor on the primary waterfall. FT grid reports still
+reach the map. Recenter before replying, since one-click replies use
+the primary channel only. **Beacon** listens to catalogued downlinks.
 On TO-108 a blank **Offset** alternates the 145.910 and 145.890 MHz
 carriers every 30 seconds. Enter zero to hold the primary or −20000 to
 hold the second. A tone on either frequency cannot establish sustained
 relay service. On JO-97, select the satellite explicitly for the historical
 145.840 MHz BPSK check. Auto does not depend on that telemetry returning.
-JO-97, AO-73 and the 145.890 MHz TO-108 telemetry channel use the wide
-USB-D filter at 1550 Hz audio for inspection. The filter can show only a
-slice of the TO-108 4k8 signal. This does not decode telemetry packets. See the
+JO-97, AO-73 and the 145.890 MHz TO-108 telemetry channel use 1550 Hz
+audio for inspection. The primary waterfall shows only a slice of the
+TO-108 4k8 signal. This does not decode telemetry packets. See the
 [operating checklist](../_ref/satellite/Astra-6.3/operating-requirements.md)
 for published limits and the distinction between orbital and service data.
 

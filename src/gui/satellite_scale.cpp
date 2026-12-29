@@ -240,6 +240,17 @@ struct Drawing {
                 shade(dial+satellite::usb_low_hz,dial+satellite::usb_high_hz,3,4,ink);
             }
         }
+        if(scale.ft&&windows.ft_search_hz) {
+            const auto [low,high]=*windows.ft_search_hz;
+            if(std::isfinite(low)&&std::isfinite(high)&&low<=high) {
+                // The wide IF is the active receiver's real acquisition
+                // aperture. Keep it distinct from the ordinary FT decoder
+                // strip and preserve visible edges when the two overlap.
+                shade(low,high,1,mid,0x364b60);
+                shade(low,high,1,2,mono?ink:0x9bbad0);
+                shade(low,high,mid-1,mid,mono?ink:0x9bbad0);
+            }
+        }
         if(windows.matrix) {
             const auto& w=*windows.matrix;
             // Share the upper lane when a survey overlaps the Matrix
@@ -405,6 +416,19 @@ std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool c
             text+=" ±"+std::string(radius)+" Hz";
             if(m.norad==24278)text+=" · SSB/CW only";
             else if(!compact)text+=" · FSK "+mhz(w.low_hz)+"–"+mhz(w.high_hz)+" MHz";
+            return text;
+        }
+    }
+    if(p->mark==Mark::tuning&&scale.ft&&windows.ft_search_hz) {
+        const auto [low,high]=*windows.ft_search_hz;
+        const auto* strip=scale.find(p->downlink_hz);
+        const double raw=strip?strip->frequency(static_cast<int>(x)):p->downlink_hz;
+        if(std::isfinite(low)&&std::isfinite(high)&&low<=high&&raw>=low&&raw<=high) {
+            const double dial=windows.ft_dial_hz.value_or(scale.dial);
+            char offset[40];
+            std::snprintf(offset,sizeof offset,"%+.0f",raw-dial);
+            text+=" · FT search "+std::string(offset)+" Hz from FT dial";
+            if(!compact)text+=" · "+mhz(low)+"–"+mhz(high)+" MHz";
             return text;
         }
     }

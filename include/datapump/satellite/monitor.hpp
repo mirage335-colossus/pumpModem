@@ -3,6 +3,7 @@
 #include "datapump/satellite/detector.hpp"
 #include "datapump/satellite/rig.hpp"
 #include "datapump/receive_tuning.hpp"
+#include "datapump/if_slice.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -48,6 +49,10 @@ public:
     // Samples are associated with the controlled Matrix receive dial only.
     // A missing segment means the physical dial or model is not trustworthy.
     static audio::ReceiveTuning matrix_tuning(std::weak_ptr<Monitor> radio);
+    // A Legacy capture belongs to exactly one acknowledged IF window.
+    // Passive detector input follows the held logical dial. The detector
+    // itself removes the steps and continuous Doppler in that case.
+    static audio::ReceiveTuning legacy_if_tuning(std::weak_ptr<Monitor> radio,bool passive=false);
     // The radio acknowledged the current window. Small follow-up Doppler
     // corrections may still be in flight. This is not TX authorization.
     bool tuned(std::size_t mode_index) const;
@@ -111,7 +116,9 @@ public:
     // Last verified TX-band RF POWER control value (0-255), when available.
     std::optional<unsigned> rf_power_level() const;
     // Empty input or rate zero marks a discontinuity. Safe on a capture thread.
-    void audio(std::span<const float> samples, std::uint32_t sample_rate) noexcept;
+    void audio(std::span<const float> samples, std::uint32_t sample_rate,
+               std::optional<double> capture_end_utc={},
+               std::span<const audio::IfSlice> adjacent={}) noexcept;
     std::vector<Reception> take();
     // Display snapshot, oldest to newest. A blank row separates receive
     // windows. Gaps and device changes discard prior rows. Small dial steps
@@ -119,6 +126,7 @@ public:
     std::vector<SpectrumRow> spectrum() const;
     std::string status() const;
 private:
+    static audio::ReceiveTuning tracked_tuning(std::weak_ptr<Monitor>,bool legacy,bool passive=false);
     bool verify_transmit(std::size_t mode_index, std::optional<double> maximum_watts, bool extended_meters);
     struct Impl;
     std::unique_ptr<Impl> impl_;

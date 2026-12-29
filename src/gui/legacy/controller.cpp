@@ -1870,6 +1870,9 @@ void Controller::set_satellite_tracking(bool value) {
 std::optional<std::size_t> Controller::scale_index() const {return impl_->satellites.scale_index();}
 double Controller::scale_hz() const {return impl_->satellites.scale_hz();}
 std::optional<double> Controller::scale_ft_dial_hz() const {return impl_->satellites.scale_ft_dial_hz();}
+std::optional<std::pair<double,double>> Controller::scale_if_search_hz() const {
+    return impl_->satellites.scale_if_search_hz();
+}
 bool Controller::tune_scale(const ScalePoint& point) {
     auto& p=*impl_;
     if(p.closing||p.observing()||p.scan||!p.satellites.visible()||transmitting()||
@@ -2235,6 +2238,7 @@ void Controller::poll() {
         }
         p.live_relay=!simplex&&!p.scan&&p.satellite_ft()?p.satellites.live_ft_preset():nullptr;
         if(p.satellites.visible()&&!simplex) {
+            settings.if_observer=p.monitor.if_observer();
             // Keep provider timestamps for an FT8 search even if Auto
             // clock is enabled partway through the pass.
             if(p.ft_measurement()||p.satellite_ft())

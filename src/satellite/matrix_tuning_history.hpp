@@ -102,7 +102,7 @@ public:
         trim(dials_,utc);
     }
     bool has_dial() const {return !dials_.empty()&&dials_.back().hz.has_value();}
-    std::optional<audio::TuningSegment> segment(double utc) const {
+    std::optional<audio::TuningSegment> segment(double utc,double* physical_hz=nullptr) const {
         if(!std::isfinite(utc)||utc<since_||models_.empty()||dials_.empty())return {};
         auto m=std::upper_bound(models_.begin(),models_.end(),utc,
             [](double t,const Model& v){return t<v.utc;});
@@ -117,6 +117,7 @@ public:
         if(!dial.hz||utc>=until)return {};
         const double offset=predict(model,utc)-*dial.hz;
         if(!std::isfinite(offset))return {};
+        if(physical_hz)*physical_hz=*dial.hz;
         return audio::TuningSegment{offset,model.rate,until,generation_,0,false,model.band};
     }
 };

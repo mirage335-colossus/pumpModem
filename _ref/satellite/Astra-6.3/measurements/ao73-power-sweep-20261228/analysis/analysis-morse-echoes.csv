@@ -1,0 +1,6 @@
+data_opening_utc,data_opening_unix,site,nominal_ic7100_setting_w,peak_raw_forward_power,return_residual_hz,relative_capture_alignment_s,morse_on_off_contrast_db,morse_snr_100hz_db,keyed_window_count,unkeyed_window_count,on_median_power_over_reference_db,off_median_power_over_reference_db,on_p10_power_over_reference_db,on_p90_power_over_reference_db
+2026-12-28T22:22:15.552000Z,1798496535.552,FW,35.0,213,1330.078,-0.033,9.784,7.366,58,54,8.097,-0.923,0.801,14.025
+2026-12-28T22:22:15.552000Z,1798496535.552,NM,35.0,213,1607.422,-0.167,19.888,15.032,58,54,15.166,-0.32,9.367,20.314
+2026-12-28T22:22:55.488000Z,1798496575.488,NM,17.5,134,1558.594,-0.167,14.525,12.278,58,54,12.528,-0.032,8.296,17.8
+2026-12-28T22:23:47.712000Z,1798496627.712,NM,8.75,77,1466.797,-0.2,12.232,7.383,58,54,8.111,-1.185,1.008,13.094
+2026-12-28T22:25:13.728000Z,1798496713.728,NM,35.0,208,1392.578,-0.2,8.358,-0.229,58,54,2.897,-0.939,-1.542,10.226

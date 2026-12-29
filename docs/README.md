@@ -54,6 +54,14 @@ six SDR sites and seven clean Matrix reference signals. The
 [replay notes](../_ref/satellite/Astra-6.3/measurements/ao7-matrix-20261228/replay.md)
 explain why none of the observed candidates establishes delivery.
 
+The [AO-73 field power sweep](../_ref/satellite/Astra-6.3/measurements/ao73-power-sweep-20261228/README.md)
+preserves full-pass recordings, native `ab3pi` replays down to a nominal 8.75 W
+setting, and an unsuccessful 4.9 W trial at lower elevation. The
+[SNR graphs and two-pass comparison](../_ref/satellite/Astra-6.3/measurements/ao73-power-sweep-20261228/comparison/README.md)
+show how the antenna model affects inferred loss and why the Auto margin remains
+uncertain. The [high-pass procedure](../_ref/satellite/Astra-6.3/measurements/ao73-power-sweep-20261228/comparison/high-pass-protocol.md)
+pairs repeated callsigns with straight-tone power sweeps from rise to set.
+
 The [Satellite tab guide](matrix-satellite.md) covers local orbital files,
 single-radio tracking and passive searches, USB control, and the limits of
 satellite identification and prediction recovery. For supervised tests,

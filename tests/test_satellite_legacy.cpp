@@ -10,6 +10,7 @@
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/geoid.hpp"
 #include "datapump/satellite/illumination.hpp"
+#include "datapump/satellite/ao73.hpp"
 #include "datapump/satellite/observed.hpp"
 #include "datapump/satellite/qo100_bandplan.hpp"
 #include "datapump/satellite/station_time.hpp"
@@ -1236,6 +1237,18 @@ void test_pass_list() {
           "Ongoing pass vanished at culmination");
     panel.poll(pass.end_utc+2,cw,false);
     check(!has(row.id)&&!panel.select(F::legacy_sat_passes,row.id),"Expired pass remained selectable");
+    // The pass forecast follows the same lower receive cutoff as live
+    // tracking, including the otherwise-hidden geometric tail below 0°.
+    panel.select(F::legacy_sat_target,std::to_string(index_of(44909)));
+    panel.select(F::legacy_sat_operation,"data");
+    check(panel.select(F::legacy_sat_minimum,"-5"),"Legacy pass forecast omitted -5° receive selection");
+    panel.poll(start+2,cw,false);
+    const auto low_passes=predict_passes(orbit,panel.applied_site().value(),start+2,86400.,{},-5.);
+    const auto listed_low=std::ranges::count_if(list.records,[](const auto& r) {
+        return r.enabled&&r.id.starts_with("pass-44909-");
+    });
+    check(!low_passes.empty()&&listed_low==static_cast<std::ptrdiff_t>(low_passes.size()),
+          "Legacy pass list did not include the complete -5° receive forecast");
     panel.select(F::legacy_sat_target,"auto");panel.select(F::legacy_sat_operation,"fm");
     panel.select(F::legacy_sat_minimum,"45");
     panel.poll(start+2,cw,false);
@@ -1307,6 +1320,13 @@ void test_pass_list_expiring_adjustment() {
 }
 void test_sky() {
     using legacy_ui::visibility_radius;
+    check(legacy_ui::receive_elevation_allowed(-5.,-5.)&&
+          legacy_ui::receive_elevation_allowed(0.,-5.)&&
+          !legacy_ui::receive_elevation_allowed(-5.01,-5.)&&
+          !legacy_ui::receive_elevation_allowed(-4.,0.)&&
+          legacy_ui::transmit_elevation_allowed(0.)&&
+          !legacy_ui::transmit_elevation_allowed(-.01),
+          "Legacy receive may extend to −5° while transmit stays above the horizon");
     const double horizon=visibility_radius(600,0),high=visibility_radius(600,20);
     check(std::abs(horizon-std::acos(6371./6971))<1e-9&&high<horizon&&high>0&&
           visibility_radius(-1,0)==0&&visibility_radius(600,90)==0,"Legacy visibility footprint limits");
@@ -1328,6 +1348,9 @@ void test_sky() {
         auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
         legacy_ui::SatellitePanel panel(fields,hw);
         panel.show(true);
+        check(std::ranges::find(field(F::legacy_sat_minimum).options,"-5",&ui::Option::id)!=
+              field(F::legacy_sat_minimum).options.end(),
+              "Legacy elevation selection omitted −5° reception");
         check(panel.tab()==ui::Command::legacy_sat_satellites&&field(F::legacy_sat_list).visible&&!field(F::legacy_sat_detail).visible,
               "live pass list must be primary");
         panel.show_tab(ui::Command::legacy_sat_setup);
@@ -1375,6 +1398,49 @@ void test_sky() {
         check(panel.map_click(w/2,h/2,w,h,panel.map_revision(),true)&&
               std::abs(std::stod(field(F::legacy_sat_latitude).text))<1&&
               std::abs(std::stod(field(F::legacy_sat_longitude).text))<1,"right click updates observer");
+        panel.show(false);
+    }
+
+    // Legacy remains selectable in a deep-cold interval found dynamically
+    // from the actual built-in AO-73 orbit, independent of the Matrix policy.
+    {
+        using namespace datapump::satellite;
+        const Orbit orbit(builtin_elements().at(39444));
+        double cold_utc=0.;
+        for(double t=orbit.epoch_utc();t<orbit.epoch_utc()+3*86400.;t+=30.)
+            if(!ao73_thermal_eligible(orbit,t)&&sunlight_fraction(orbit.at(t,{}).value(),t)==0.) {
+                cold_utc=t;break;
+            }
+        check(cold_utc>0.,"built-in AO-73 orbit lacks a simulated deep-cold interval");
+        const auto subpoint=orbit.at(cold_utc,{});
+        check(subpoint&&sunlight_fraction(*subpoint,cold_utc)==0.&&
+              !ao73_thermal_eligible(orbit,cold_utc),"AO-73 cold fixture is not thermally excluded for Matrix");
+        const auto radio=std::make_shared<fixture::FakeRadio>();
+        matrix_ui::SatelliteHardware hw;
+        hw.monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
+        hw.discover=[](auto,auto){return matrix_ui::Ic7100Usb{"/dev/ttyUSB2","hw:CARD=RIG,DEV=0","paired","1",{}};};
+        hw.playback=[](auto const&){return matrix_ui::Ic7100Playback{"fake PCM",false};};
+        std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+        auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+        legacy_ui::SatellitePanel panel(fields,hw);
+        panel.show(true);
+        panel.edit(F::legacy_sat_latitude,std::to_string(subpoint->latitude_deg));
+        panel.edit(F::legacy_sat_longitude,std::to_string(subpoint->longitude_deg));
+        panel.apply();
+        check(panel.select(F::legacy_sat_target,std::to_string(index_of(39444)))&&
+              panel.select(F::legacy_sat_operation,"data"),"Legacy could not select cold AO-73");
+        legacy::Settings rx;
+        rx.config={legacy::Mode::morse,700};
+        for(int i=0;i<100&&!rx.satellite_if;++i) {
+            panel.poll(cold_utc+.05*i,rx.config,false);
+            if(!panel.configure(rx,false))std::this_thread::sleep_for(10ms);
+        }
+        check(rx.satellite_if&&std::ranges::find(rx.if_offsets,12000)!=rx.if_offsets.end()&&
+              !radio->key_entered,"Cold Legacy AO-73 did not acquire the positive IF search extension");
+        check(field(F::legacy_sat_status).text.starts_with("AO-73")&&
+              field(F::legacy_sat_status).text.find("Eclipse")==std::string::npos&&
+              field(F::legacy_sat_status).text.find("\nRX ")!=std::string::npos,
+              "Legacy applied Matrix's cold AO-73 scheduling exclusion");
         panel.show(false);
     }
 }
@@ -1433,7 +1499,9 @@ void test_globe_scan() {
           "wrong scan mode, device, receive-only discipline or Doppler window");
     {
         std::lock_guard lock(radio->mutex);
-        check(radio->filter_width==0x40&&!radio->split&&!radio->key_entered&&radio->power==power&&radio->frequency[1]==other,
+        check(radio->if_output&&radio->mode[0]==fixture::FakeRadio::Bytes{5,0,1}&&
+              rx.satellite_if&&rx.if_offsets.size()>=3&&!radio->split&&!radio->key_entered&&
+              radio->power==power&&radio->frequency[1]==other,
               "receive scan lost wide FT reception, changed the TX VFO, armed split, set RF power or keyed");
     }
     const auto rev=panel.map_revision();
@@ -1941,18 +2009,27 @@ void test_saved_reference() {
               "Legacy did not scope the learned relay correction to this receiver: "+status);
         panel.select(F::legacy_sat_operation,"beacon");
         bool forwarded=false;
-        rx.timed_observer=[&](auto,auto,auto){forwarded=true;};
+        rx.if_observer=[&](auto samples,auto slices,auto,auto){
+            check(!slices.empty()&&std::ranges::all_of(slices,[&](const auto& slice) {
+                return slice.offset_hz%3000==0&&slice.pcm.size()==samples.size();
+            }),"Beacon sent intermediate probe channels to the text browser");
+            forwarded=true;
+        };
         bool ready=false;
         for(int i=0;i<100&&!ready;++i) {
             panel.poll(utc+=.26,rx.config,false);
             ready=panel.configure(rx,false);
             if(!ready)std::this_thread::sleep_for(10ms);
         }
-        check(ready&&!panel.can_send()&&rx.timed_observer&&
+        check(ready&&!panel.can_send()&&rx.if_observer&&rx.satellite_if&&
+              std::ranges::find(rx.if_offsets,1500)!=rx.if_offsets.end()&&
+              std::ranges::find(rx.if_offsets,-1500)!=rx.if_offsets.end()&&
               (status.find("multi-pass -2627")!=status.npos)==(serial=="paired"),
               "Legacy beacon acquisition lost context or opened an uplink: "+status);
         std::array<float,160> quiet{};
-        rx.timed_observer(quiet,8000,std::chrono::steady_clock::now());
+        std::vector<audio::IfSlice> adjacent;
+        for(int hz:rx.if_offsets)if(hz)adjacent.push_back({hz,quiet});
+        rx.if_observer(quiet,adjacent,std::chrono::steady_clock::now(),{});
         check(forwarded&&!radio->key_entered,"beacon capture displaced the Legacy monitor or keyed radio");
         panel.show(false);
     }
@@ -2333,6 +2410,7 @@ void test_maintain_receive_only() {
         if(p&&p->elevation_deg>20){found=true;break;}
     }
     check(found,"fixture lacks elevated RS-44 pass");
+    panel.select(F::legacy_sat_minimum,"-5");
     panel.select(F::legacy_sat_operation,"maintain");
     panel.select(F::legacy_sat_target,std::to_string(id));
     legacy::Settings rx,tx;rx.config=tx.config={legacy::Mode::morse,700};
@@ -2387,6 +2465,85 @@ void test_maintain_receive_only() {
           "stopped maintenance kept using radio capture or audio");
     panel.show(false);
 }
+void test_legacy_receive_below_horizon() {
+    // Exercise the actual Legacy radio path at a geometrically negative
+    // elevation, not just the pure elevation helper. Forecast a real RS-44
+    // pass at the -5 degree receive limit, then follow it through rise with
+    // a memory-only CI-V radio.
+    const auto id=index_of(44909);
+    const auto element=builtin_elements().at(44909);
+    const Orbit orbit(element.line1,element.line2);
+    const Site site{30.503322,-97.801092,300.};
+    Predictions pinned;
+    pinned.elements.emplace(44909,element);
+    pinned.site=site;
+    save_predictions(prediction_directory(),pinned,orbit.epoch_utc());
+    const auto passes=predict_passes(orbit,site,orbit.epoch_utc(),2*86400.,{},-5.);
+    check(!passes.empty(),"RS-44 fixture has no pass at the -5 degree receive limit");
+    double below_utc=0.,above_utc=0.;
+    for(const auto& pass:passes) {
+        double candidate_below=0.;
+        for(double t=pass.start_utc;t<=pass.end_utc;t+=1.) {
+            const auto p=orbit.at(t,site);
+            if(p&&p->elevation_deg<=-2.5&&p->elevation_deg>=-3.5)candidate_below=t;
+            if(p&&p->elevation_deg>=1.&&candidate_below>0.) {
+                below_utc=candidate_below;above_utc=t;break;
+            }
+        }
+        if(above_utc>below_utc)break;
+    }
+    const auto below=orbit.at(below_utc,site);
+    const auto above=orbit.at(above_utc,site);
+    check(below_utc>0.&&below&&below->elevation_deg<0.&&below->elevation_deg>=-5.&&
+          above_utc>below_utc&&above&&above->elevation_deg>=1.,
+          "Pinned RS-44 pass lacks below-horizon receive and rising-horizon samples");
+
+    auto radio=std::make_shared<fixture::FakeRadio>();
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
+    const auto usb=matrix_ui::Ic7100Usb{"/dev/ttyUSB2","hw:CARD=RIG,DEV=0","paired","1",{}};
+    matrix_ui::SatelliteHardware hw{monitor,[&](auto,auto){return usb;},
+        [](auto const&){return matrix_ui::Ic7100Playback{"fake PCM",false};}};
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show(true);
+    panel.edit(F::legacy_sat_latitude,std::to_string(site.latitude_deg));
+    panel.edit(F::legacy_sat_longitude,std::to_string(site.longitude_deg));
+    panel.apply();
+    check(panel.select(F::legacy_sat_minimum,"-5")&&
+          panel.select(F::legacy_sat_target,std::to_string(id))&&
+          panel.select(F::legacy_sat_operation,"data"),
+          "Could not configure the pinned Legacy low-elevation receive pass");
+
+    legacy::Settings rx,tx;
+    rx.config=tx.config={legacy::Mode::morse,700};
+    bool receiving=false;
+    for(int i=0;i<100&&!receiving;++i) {
+        panel.poll(below_utc+i*.05,rx.config,false);
+        receiving=monitor->tuned(id)&&panel.configure(rx,false);
+        if(!receiving)std::this_thread::sleep_for(10ms);
+    }
+    check(receiving&&rx.satellite_if&&rx.if_offsets.size()>=3&&
+          !panel.can_send()&&!panel.configure(tx,true)&&!radio->key_entered&&
+          field(F::legacy_sat_status).text.find("RX only below horizon")!=std::string::npos&&
+          !panel.radio_dial().empty(),
+          "Legacy did not listen below 0 degrees or exposed transmit below the horizon: "+
+          field(F::legacy_sat_status).text);
+
+    // At the same pinned pass after rise, receiver tracking continues and
+    // the below-horizon indication clears. Do not arm TX: this is a receive
+    // threshold regression, not a transmit permission.
+    bool above_tracking=false;
+    for(int i=0;i<100&&!above_tracking;++i) {
+        panel.poll(above_utc+i*.05,rx.config,false);
+        above_tracking=monitor->tuned(id)&&panel.configure(rx,false);
+        if(!above_tracking)std::this_thread::sleep_for(10ms);
+    }
+    check(above_tracking&&field(F::legacy_sat_status).text.find("RX only below horizon")==std::string::npos&&
+          !radio->key_entered,
+          "Legacy receive tracking did not continue across the horizon without keying TX");
+    panel.show(false);
+}
 }
 int main(int argc,char** argv) {
     try {
@@ -2405,7 +2562,7 @@ int main(int argc,char** argv) {
         test_explicit_prediction_save();
         test_fm_power();test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
         test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_screensaver();test_gnss_station_application();test_pass_list();test_sky();test_globe_scan();test_ft_scan_context();
-        test_ft_radio_hold();test_station();test_maintain_receive_only();test_saved_reference();
+        test_ft_radio_hold();test_station();test_maintain_receive_only();test_legacy_receive_below_horizon();test_saved_reference();
         test_pass_list_expiring_adjustment();test_passive_forecast();
         std::filesystem::remove_all(root);
         test_live_prediction_refresh();

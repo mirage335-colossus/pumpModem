@@ -1,0 +1,29 @@
+NM rate=48000 first_utc=1798495904.1306 last_utc=1798496702.8785 p50_minus_p01_s=0.1015 p99_minus_p01_s=0.2173 max_gap_ms=513.0000 packets=18101 input_frames=38339900
+offset=1424 start=1798496671.9200 duration=30.9544 prefix=/tmp/ao73-word-check.Rqhd8G23/projected-1424.cf32
+Capture UTC adjustment 0.1920s
+start 1798496671.92000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=30.95437 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.1840s
+start 1798496671.92000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=30.95437 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.2000s
+start 1798496671.92000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=30.95437 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.1760s
+start 1798496671.92000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=30.95437 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.2080s
+start 1798496671.92000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=30.95437 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.1680s
+start 1798496671.92000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=30.95437 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.2160s
+start 1798496671.92000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=30.95437 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.1600s
+start 1798496671.92000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=30.95437 receipts=0 data=0 complete=0 gaps=0
+Capture UTC adjustment 0.2240s
+start 1798496671.92000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+seconds=30.95437 receipts=0 data=0 complete=0 gaps=0

@@ -2753,6 +2753,7 @@ void require_satellite_if() {
     using namespace datapump::matrix;
     using namespace std::chrono;
     using gui::matrix_ui::matrix_if_plan;
+    using satellite::if_acquisition;
     require_if_continuous_shift();
     require_satellite_if_held(1,{0,0});
     require_satellite_if_held(2,{-2120,-1604});
@@ -2760,7 +2761,12 @@ void require_satellite_if() {
         if(m.matrix_receive_only())continue;
         for(const bool centered:{false,true})for(double uncertainty:{0.,65.,5300.,6000.}) {
             const auto plan=matrix_if_plan(m,1000,uncertainty,centered);
+            const auto common=if_acquisition(m,1000,uncertainty,centered);
             const auto& [shift,band]=plan;
+            if(shift!=common.shift_hz||band.low!=common.band.low||band.high!=common.band.high||
+               band.prior!=common.band.prior||band.half_span!=common.band.half_span||
+               band.intermittent!=common.band.intermittent)
+                throw std::runtime_error("Matrix IF diverged from the common satellite lookup");
             const double bias=plan.dial_bias_hz();
             const double center=m.downlink_hz+shift+.375;
             double sampled=0;
@@ -2783,6 +2789,15 @@ void require_satellite_if() {
             if(!centered&&m.norad==39444&&
                (shift+band.prior!=1000||shift+band.high<10900))
                 throw std::runtime_error("Missing AO-73 warm or cooling search");
+        }
+        for(double uncertainty:{0.,65.,6000.}) {
+            const auto beacon=if_acquisition(m,1000,uncertainty,false,true);
+            const auto standard=if_acquisition(m,1000,uncertainty,false,false);
+            if(beacon.shift_hz!=0||beacon.band.prior!=0||beacon.band.half_span!=1000||
+               beacon.band.intermittent||beacon.band.low!=standard.band.low||
+               beacon.band.high!=standard.band.high||beacon.dial_bias_hz()<
+                   std::max(0.,beacon.band.high+beacon.band.half_span-6300.))
+                throw std::runtime_error("Independent beacon did not retain a shared centered acquisition range");
         }
     }
     // Crossing a quiet interval must allow a new offset even inside

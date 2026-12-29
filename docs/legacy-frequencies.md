@@ -108,15 +108,41 @@ for **Satellite**. Open that tab to use radio
 tracking. Check the station coordinates and pass display. These are the
 catalog references before automatic search placement, calibration and Doppler.
 
-For an explicit **FT4** or **FT8** search on the Satellite tab, automatic
-IC-7100 control requests the wide USB-D receive filter. This also applies
-when a preset is receive-only or the paired uplink cannot be prepared.
-The dial and Doppler calculations remain the same. The transmit filter,
-voice, Morse, beacon and FM settings retain their existing behavior.
-The native FT browser searches audio up to 3900 Hz, but the IC-7100's
-requested 3.6 kHz filter width does not guarantee usable response to
-3900 Hz. Filter placement and roll-off can attenuate signals near an edge.
-Check the actual radio passband and audio routing when searching there.
+On the Satellite tab, Legacy and Matrix use one
+[IC-7100 acquisition table](../include/datapump/satellite/if_acquisition.hpp).
+It defines the initial center displacement, search radius and allowance for
+the occupied signal. The [measured IF response and per-relay ranges](matrix-satellite.md#automatic-matrix-reception)
+describe how the radio dial is placed. Uncertain predictions can expand the
+radius to 6 kHz. A known receive correction centers acquisition on the
+corrected frequency. Onboard references use the same satellite radius
+without the relay's displacement.
+
+Legacy uses the 12 kHz USB IF for controlled Morse/data, FT4/FT8, beacon
+and prediction surveys, including receive-only presets and satellite FT
+scans from World Map PNT. The host must provide 48 kHz audio usable
+through 19.5 kHz. In this configuration the radio shows FM FIL1 for RX.
+The displayed USB dial is the virtual lower edge of the selected audio
+channel. The physical VFO appears separately in the satellite status.
+The radio's **transmit** DATA sideband, audio cursor, channel pairing and
+power rules are independent of this receive adjustment. Voice operation
+and an operator-controlled split borrowed by another modem use ordinary
+radio audio.
+
+Each FT browser searches audio up to 3900 Hz. The wide receiver overlaps
+adjacent channels so their 400–3400 Hz interiors cover the search interval.
+When monitoring a direct reference for prediction maintenance, the
+narrower numeric detectors also look halfway between those channels.
+Their 1500 Hz spacing covers the 700–2300 Hz center-detector range.
+Only the primary channel supplies the waterfall.
+
+Passive beacon and prediction monitoring reconstructs the held dial at
+the capture timestamp. Each detector removes the Doppler motion once.
+Its channel offset gets added to the dial for RF measurements, leaving
+the local audio pitch available for spur and filter checks. Simultaneous
+overlapping observations of one peak count once. A discontinuity in the
+USB stream starts a new observation. Existing motion, source and orbit
+validation still apply. With ordinary SSB audio, filter placement and
+roll-off can attenuate signals near an edge.
 
 | Satellite | Nominal downlink USB dial (MHz) | Use |
 |---|---:|---|
@@ -163,16 +189,16 @@ in Legacy, or click the marker, to return to that placement. A click
 keeps FT8 when selected and otherwise chooses FT4. With 1500 Hz audio
 and the initial automatic RX reference the two adjusted presets are
 
-| Relay | Placement from catalog | Marker DL (MHz) | Offset from DL center | Paired UL (MHz) | Nominal USB dial (MHz) | Radio RX dial before Doppler (MHz) |
+| Relay | Placement from catalog | Marker DL (MHz) | Offset from DL center | Paired UL (MHz) | Nominal USB dial (MHz) | Virtual RX dial before Doppler (MHz) |
 |---|---:|---:|---:|---:|---:|---:|
 | RS-44 | +900 Hz | 435.614400 | −25600 Hz | 145.990600 | 435.612900 | 435.610300 |
 | JO-97 | −1200 Hz | 145.857300 | −7700 Hz | 435.117700 | 145.855800 | 145.855800 |
 
 The other FT presets use zero placement adjustment. On RS-44, subtract
 1500 Hz from the marker for the nominal USB dial. The initial −2600 Hz
-RX reference then gives the pre-Doppler radio dial. A new receiver
-calibration changes the radio dial and leaves the marker and paired UL
-alone. The [amber bands](matrix-satellite.md#satellite-tuning-bar) use
+RX reference then gives the pre-Doppler virtual dial. A new receiver
+calibration changes the receive tuning and leaves the marker and paired UL
+alone. The [search bands](matrix-satellite.md#satellite-tuning-bar) use
 the nominal dial. An exact offset entered in **Satellite Tuning** still
 uses the downlink center as its origin.
 

@@ -1,0 +1,13 @@
+       Server: 74.50.48.56 (0.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: CC093677
+    Precision: 1us (-24)
+Root distance: 30.791ms (max: 5s)
+       Offset: -15.175ms
+        Delay: 77.271ms
+       Jitter: 34.595ms
+ Packet count: 1664
+    Frequency: +5.141ppm

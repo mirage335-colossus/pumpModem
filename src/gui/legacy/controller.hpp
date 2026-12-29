@@ -11,6 +11,7 @@
 #include <optional>
 #include <stop_token>
 #include <memory>
+#include <utility>
 namespace datapump::satellite { class ObservationExchange; enum class SurveySources; }
 namespace datapump::gui { struct ScalePoint; class SatelliteClockEvidence; }
 namespace datapump::gui::legacy_ui {
@@ -43,6 +44,7 @@ public:
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
     std::optional<double> scale_ft_dial_hz() const;
+    std::optional<std::pair<double,double>> scale_if_search_hz() const;
     bool tune_scale(const ScalePoint&);
     void console_page(bool);
     void radio_page(bool,bool time_page=false);

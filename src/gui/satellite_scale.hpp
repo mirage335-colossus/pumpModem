@@ -3,6 +3,7 @@
 #include "datapump/satellite/catalog.hpp"
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace datapump::gui {
 // Nominal spacecraft-frame RF centres, before Doppler, calibration, audio
@@ -22,6 +23,10 @@ struct MatrixScaleSearch {
 };
 struct ScaleWindows {
     std::optional<double> ft_dial_hz{};
+    // Legacy's currently acquired wide IF interval in nominal downlink Hz.
+    // The interval already includes the FT search and prediction allowance,
+    // but excludes live Doppler, which the scale deliberately does not track.
+    std::optional<std::pair<double,double>> ft_search_hz{};
     std::optional<MatrixScaleSearch> matrix{};
     bool operator==(const ScaleWindows&) const=default;
 };

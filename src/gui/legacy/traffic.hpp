@@ -142,6 +142,9 @@ private:
     bool separate_cw_=false;
     std::optional<AudioSegment> monitor_origin_;
     std::map<std::pair<legacy::Mode,double>,Line> tracks_;
+    // Display-only continuations for the adjacent IF channels. They do
+    // not enter the primary decoder's text or verification state.
+    std::map<std::pair<legacy::Mode,int>,std::uint64_t> if_records_;
     std::deque<Message> messages_;
     std::deque<Unpaired> unpaired_;
     std::string tuned_wire_;

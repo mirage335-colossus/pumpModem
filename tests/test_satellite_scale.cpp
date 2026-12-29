@@ -211,6 +211,32 @@ void check_ft_window() {
         check(level(preview,x)==expected(290)&&level(swept,x)==expected(1290),
               "FT shading did not follow the nominal USB dial or the search limits");
     }
+    ScaleWindows wide{435622900.,{},{}};
+    wide.ft_search_hz=std::pair{435616900.,435628900.};
+    const auto nearest_x=[&](double hz) {
+        unsigned best=0;double error=std::numeric_limits<double>::infinity();
+        for(unsigned x=0;x<=6000;++x) {
+            const auto point=satellite_scale_pick(rs,x,6001);
+            if(point&&std::abs(point->downlink_hz-hz)<error) {
+                best=x;error=std::abs(point->downlink_hz-hz);
+            }
+        }
+        return best;
+    };
+    const auto near_low=nearest_x(435617100.);
+    const auto near_high=nearest_x(435628700.);
+    const auto outside=nearest_x(435615900.);
+    const auto low_hint=satellite_scale_hover(rs,near_low,6001,false,wide);
+    const auto high_hint=satellite_scale_hover(rs,near_high,6001,true,wide);
+    check(low_hint.find("FT search -")!=low_hint.npos&&low_hint.find("435.616900")!=low_hint.npos&&
+          high_hint.find("FT search +")!=high_hint.npos&&
+          satellite_scale_hover(rs,outside,6001,false,wide).find("FT search")==std::string::npos,
+          "wide Legacy FT hover lost actual search bounds or signed virtual-dial offset");
+    const auto narrow=render(satellite_scale(rs,0),6001,64,PixelFormat::gray8,false);
+    const auto expanded=render(satellite_scale(rs,0,wide),6001,64,PixelFormat::gray8,false);
+    check(narrow.pixels()!=expanded.pixels()&&
+          render(satellite_scale(rs,0,wide),6001,64,PixelFormat::gray8,false).pixels()==expanded.pixels(),
+          "wide Legacy FT bounds were not drawn consistently");
 }
 
 void check_matrix_window() {
@@ -236,7 +262,7 @@ void check_matrix_window() {
           "Matrix forecast looks like an applied search");
     // Neither search may color the protected gap or any beacon pad.
     const auto& qo=satellite::catalog()[2];
-    const ScaleWindows clipped{10489744000.,MatrixScaleSearch{10489745000.,300.,10489743800.,10489746200.,false}};
+    const ScaleWindows clipped{10489744000.,{},MatrixScaleSearch{10489745000.,300.,10489743800.,10489746200.,false}};
     const auto before=render(satellite_scale(qo,0),2000,48,PixelFormat::gray8,false);
     const auto after=render(satellite_scale(qo,0,clipped),2000,48,PixelFormat::gray8,true);
     bool changed=false;

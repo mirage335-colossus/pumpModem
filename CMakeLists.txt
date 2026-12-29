@@ -465,7 +465,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     target_link_options(test_speculation PRIVATE -fsanitize=address,undefined)
   endif()
   add_test(NAME speculation COMMAND test_speculation)
-  foreach(component psk olivia session simulation morse sos morse_channels browser discovery fec auth ftx ft4_recovery monitor
+  foreach(component psk olivia session satellite_if simulation morse sos morse_channels browser discovery fec auth ftx ft4_recovery monitor
           duration frequencies practice tones lowfer ticks clock time_activity time_carrier time_recordings frequency_fit time_geography wwv lf_time wwvb_phase wwvb_extended
           dcf_phase bpl bpc als rbu pcsk wspr opera)
     add_executable(test_legacy_${component} tests/test_legacy_${component}.cpp)
@@ -475,6 +475,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   # Exercise the application's measured audio bridge without coupling modem libraries.
   target_link_libraries(test_legacy_morse_channels PRIVATE datapump_gui_application datapump_fast)
   target_link_libraries(test_legacy_ftx PRIVATE datapump_legacy_ftx)
+  target_link_libraries(test_legacy_satellite_if PRIVATE datapump_legacy_ftx)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME legacy_ftx_fallback COMMAND test_legacy_ftx --require-fallback)
     set_tests_properties(legacy_ftx_fallback PROPERTIES
@@ -1276,7 +1277,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   endif()
 endif()
 if(NOT DATAPUMP_BUILD_WASM)
-  set(_datapump_mock_audio_tests test_tunnel_radio test_legacy_session test_fast_session test_fast_telemetry
+  set(_datapump_mock_audio_tests test_tunnel_radio test_legacy_session test_legacy_satellite_if test_fast_session test_fast_telemetry
     test_gui_recovery test_gui_recovery_radio test_gui_legacy_live test_gui_fast_live test_gui_matrix_duplex test_satellite_live test_satellite_transceiver test_fast_native_session_rate_contract)
   set(_datapump_direct_audio_tests test_alsa_audio test_windows_audio
     test_fast_native_capture_alsa_contract test_fast_native_capture_windows_contract)

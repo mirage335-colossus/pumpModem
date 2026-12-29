@@ -1,0 +1,11 @@
+NM rate=48000 first_utc=1798495904.1311 last_utc=1798496747.9832 p50_minus_p01_s=0.1050 p99_minus_p01_s=0.2223 max_gap_ms=513.0000 packets=19135 input_frames=40504900
+offset=1481 start=1798496622.0000 duration=30.0000 prefix=/tmp/ao73-current-margin.FRqO9QK4/original-1481.cf32
+start 1798496622.00000 nominal 435142000.00000 word 3.07200 FSK 31.25000 / 62.50000 Hz copies 3 interleave 5 band 435.41171 opening 3.07200s quiet 5 mix 0.00000
+1798496627.71500 DATA addr=585448121 score=9.90457 cutoff=9.10737 carrier=0.00000 payload=1004
+1798496630.78700 QUIET addr=585448122 score=3.65201 cutoff=7.18974 carrier=0.00000
+1798496633.85900 QUIET addr=585448123 score=4.23432 cutoff=7.18974 carrier=0.00000
+1798496636.93100 QUIET addr=585448124 score=4.25505 cutoff=7.18974 carrier=0.00000
+1798496640.00300 QUIET addr=585448125 score=4.29825 cutoff=7.18974 carrier=0.00000
+1798496643.07500 COMPLETE addr=585448126 score=4.47102 cutoff=7.18974 carrier=0.00000
+rendered: ab3pi
+seconds=30.00000 receipts=6 data=1 complete=1 gaps=0
