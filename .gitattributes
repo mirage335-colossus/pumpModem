@@ -12,3 +12,8 @@ _ref/satellite/Astra-6.3/measurements/*-matrix-*/*.adpcm binary
 _ref/satellite/Astra-6.3/measurements/*-matrix-*/*.s16 binary
 _ref/satellite/Astra-6.3/measurements/*-matrix-*/*.tsv text eol=lf
 _ref/satellite/Astra-6.3/measurements/*-matrix-*/SHA256SUMS text eol=lf
+_ref/satellites/SO-50/*/recordings/*.adpcm binary
+_ref/satellites/SO-50/*/recordings/*.s16 binary
+_ref/satellites/SO-50/*/recordings/*.tsv text eol=lf
+_ref/satellites/SO-50/*/recordings/*.log text eol=lf
+_ref/satellites/SO-50/*/recordings/SHA256SUMS text eol=lf

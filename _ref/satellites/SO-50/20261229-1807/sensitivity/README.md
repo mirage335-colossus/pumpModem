@@ -116,14 +116,21 @@ nor the detector statistic measures calibrated RF sensitivity.
 
 ## Reproduction
 
-Use the development Ninja build with `test_satellite_transfer` and
-`test_so50_replay` built. Run from the repository root. The second check
-requires the retained local files in the [hash list](../local-sha256.txt).
+These results used the two-calendar source at `0514de20`. Use a
+development Ninja build of that revision with `test_satellite_transfer`
+and `test_so50_replay` built. The later [field archive](../../README.md#offline-verification)
+provides the study files and recordings. Set `field` to the absolute
+path of the current checkout's `_ref/satellites/SO-50/20261229-1807`
+directory, then run from the root of the historical checkout.
 Use one seed at a time. A missing DATA decision intentionally exits 2
-after the receiver summary.
+after the receiver summary. Use the [current planner check](../../../../../docs/validation.md#so-50-automatic-sensitivity)
+to evaluate the four-schedule implementation.
 
 ```sh
-study="$PWD/_ref/satellites/SO-50/20261229-1807/sensitivity"
+study="${field:?set field to the archived pass directory}/sensitivity"
+capture="$field/recordings"
+(cd "$capture" && sha256sum -c SHA256SUMS) || exit 1
+mkdir -p local-evidence
 work=$(mktemp -d "$PWD/local-evidence/so50-study.XXXXXX")
 sed '/^    std::vector<ReceiveAlternative> alternatives;/i #include "noise.inc"' \
     tests/test_so50_replay.cpp > "$work/replay.cpp"
@@ -138,7 +145,6 @@ sed '/^    std::vector<ReceiveAlternative> alternatives;/i #include "noise.inc"'
         CMakeFiles/test_so50_replay.dir/src/gui/matrix/satellite_link.cpp.o $libs -pthread
 )
 "$work/estimate"
-capture=local-evidence/so50-20261229b
 SO50_DB=1 SO50_SEED=27607 "$work/replay" \
     "$capture/so50-AR-2026-12-29T18-09-21-454Z-a1" "$capture/AR.orbit.tsv" 24
 ```

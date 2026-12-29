@@ -2472,13 +2472,16 @@ both 25.6 s SO-50 pages at 0 and 6 dBi receive gain with five-word
 recovery and closure. These focused reruns do not constitute a complete
 Matrix test group run.
 
-Keep the original Arkansas ADPCM, packet timeline and orbit table under
-`local-evidence/so50-20261229b` as the field regression input while this
-is the only full-band recorded return. The [field hashes](../_ref/satellites/SO-50/20261229-1807/local-sha256.txt)
-identify the inputs and the original experimental code. Replace local
-inputs only when equivalent retained evidence covers the alignment
-failure and cancelled window. Temporary derivatives and binaries are
-unnecessary for the [current replay](matrix-satellite.md#checking-the-wide-receiver).
+The [versioned field recordings](../_ref/satellites/SO-50/README.md#recorded-inputs)
+preserve the original ADPCM, packet times, dial histories, site predictions
+and transmit references for both passes. The first pass preserves the
+clipped-sideband acquisition problem. The second supplies the only complete
+tone grid recorded on this path, the start-alignment failure, both sites'
+cancelled-window controls and the interrupted local IF check. The
+[archive checks](../_ref/satellites/SO-50/README.md#offline-verification)
+use the field hashes for retained files only. Keep the recordings as
+research measurements. Once verified from Git, the [current replay](matrix-satellite.md#checking-the-wide-receiver)
+needs no working copies, intermediate conversions or experimental binaries.
 This offline work does not qualify a new live pass, sustained local
 UHF tracking, RF deviation, or the state of the spacecraft timer.
 

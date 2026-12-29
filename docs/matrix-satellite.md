@@ -93,8 +93,9 @@ the Arkansas recorder tuned 5 kHz below prediction and retained all 16
 tone positions. The original receiver recovered `ab3pi` at one of
 three capture starts. The [revised two-calendar receiver](validation.md#so-50-scheduled-access-and-recorded-reception)
 recovered the same transmission at all three starts from a 12 kHz IF
-projection of the recording. Keep RX trim on **Auto** for an unknown
-return. These replays cannot establish a preferred lead time, a fixed
+projection of the recording. The [four-schedule receiver](validation.md#so-50-automatic-sensitivity)
+also passed all three starts and the full recording. Keep RX trim on
+**Auto** for an unknown return. These replays cannot establish a preferred lead time, a fixed
 downlink correction or the probability of reception on another pass.
 
 Use matching versions at both ends. This experimental FM-D change affects
@@ -2535,7 +2536,9 @@ slots. The SO-131 control without jump recovery yielded no word.
 These are software replays and cannot measure the IC-7100's RF bandwidth.
 
 The optional [SO-50 replay](validation.md#so-50-scheduled-access-and-recorded-reception)
-requires single-precision FFTW and the local Arkansas packet capture.
+requires single-precision FFTW. The [field archive](../_ref/satellites/SO-50/README.md#offline-verification)
+includes the original inputs and both sites' recordings of the cancelled
+opening. The longer Arkansas check below exercises the current four schedules.
 The test provides the audio callbacks in memory and rejects playback.
 Use `full` to process the recording from its first sample to its last.
 A numeric argument selects seconds of recorded audio before A. The B
@@ -2543,18 +2546,25 @@ control uses its own 63 s excerpt. Changing `--chunk` changes delivery
 boundaries while keeping each 200 ms synthetic dial step intact.
 
 ```sh
-cmake --build build/dev --target test_so50_replay
-dir=local-evidence/so50-20261229b
-stem=$dir/so50-AR-2026-12-29T18-09-21-454Z-a1
-replay_so50_recording() { build/dev/test_so50_replay "$stem" "$dir/AR.orbit.tsv" "$@"; }
-for lead in full 2.5 24 86.112 2.436 2.513 6.4 17.321 B; do
-    replay_so50_recording "$lead" || break
-done
-replay_so50_recording 11.079 --chunk 1373
-replay_so50_recording 43.777 --chunk 1024
-replay_so50_recording 2.5 --chunk 997
-replay_so50_recording 24 --utc-shift 28
+(
+    set -e
+    cmake --build build/dev --target test_so50_replay
+    dir=_ref/satellites/SO-50/20261229-1807/recordings
+    (cd "$dir" && sha256sum -c SHA256SUMS)
+    stem=$dir/so50-AR-2026-12-29T18-09-21-454Z-a1
+    replay_so50_recording() { build/dev/test_so50_replay "$stem" "$dir/AR.orbit.tsv" "$@"; }
+    for lead in full 2.5 24 86.112 B; do
+        replay_so50_recording "$lead"
+    done
+    replay_so50_recording 24 --chunk 127
+    replay_so50_recording 24 --utc-shift 20
+)
 ```
+
+For the [earlier two-calendar comparison](validation.md#so-50-scheduled-access-and-recorded-reception),
+the additional leads were 2.436, 2.513, 6.4 and 17.321 s, plus 11.079 s
+with `--chunk 1373`, 43.777 s with `--chunk 1024` and 2.5 s with
+`--chunk 997`. The earlier 24 s negative control used `--utc-shift 28`.
 
 Neither 75 s TO-108 clip from West Virginia yielded a word. As a
 positive control, two different synthetic words were mixed separately

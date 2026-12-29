@@ -13,6 +13,14 @@ reception on a continuous pass.
 [Local hashes](local-sha256.txt) ·
 [Follow-up sensitivity and airtime study](sensitivity/README.md)
 
+**Later results.** The [current replay](../README.md#offline-verification)
+uses the [recordings in Git](recordings/) and [recorded hashes](recordings/SHA256SUMS).
+The [four-schedule receiver](../../../../docs/validation.md#so-50-automatic-sensitivity)
+decoded this same return from the beginning of the recording and at all
+three original start times. The misses and manual GUI procedure below
+describe the pass-day software. The [current scheduled path](../../../../docs/matrix-satellite.md#matrix-fm-repeater-experiment)
+automates activation.
+
 ## Station, orbit and signal
 
 For this second Cedar Park pass the operator confirmed the band was clear,
@@ -212,6 +220,12 @@ or a new permanent downlink correction.
 
 ## Reproduction and retention
 
+The [maintenance guide](../README.md#recorded-inputs) identifies all
+versioned inputs. The commands below document the original two-calendar
+experiments and require their historical local tools. Use the
+[maintained native replay](../../../../docs/matrix-satellite.md#checking-the-wide-receiver)
+for checks from a fresh checkout.
+
 The experimental build uses the tree at `88706abc` with the WideIF
 changes identified by [local hashes](local-sha256.txt). From the
 ignored `local-evidence/so50-20261229b` directory the following checks
@@ -233,10 +247,8 @@ bash view-build view-waterfall
 ```
 
 The two misses intentionally return status 1. The positive controls
-check the payload and ordinal after the receiver decides. Preserve
-the original packet streams, timing, associated reference schedules,
-radio records and native replay sources locally while investigating
-block-alignment sensitivity and the early local monitoring stop.
-The cancelled window provides a real negative with nearby activity.
-Retire redundant working copies and executables once a verified field
-fixture covers these checks or their investigation closes.
+check the payload and ordinal after the receiver decides. The archived
+packet streams and site timelines preserve the block-alignment comparison
+and the cancelled window with nearby activity. The local IF recording
+and its dial log document the early monitoring stop. The maintained
+replay no longer depends on the temporary working copies or executables.

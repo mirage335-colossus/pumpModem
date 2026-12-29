@@ -1,0 +1,23 @@
+Scheduled receive only 2026-12-29 18:11:40.000Z to 2026-12-29 18:12:45.000Z | expected dial 4.36801e+08 | search -7500 to 5500
+2026-12-29 18:11:40.705Z RX only FM 12 kHz IF 436801488
+2026-12-29 18:11:40.728Z passband 24000
+2026-12-29 18:11:41.742Z el 16.71 dial 436801446 rms 0.0309 peak 0.1442 offset -3098 dB 6.8 offset -2728 dB 10.9 offset 1442 dB 4.5 frames 48000
+2026-12-29 18:11:42.734Z el 16.79 dial 436801425 rms 0.0317 peak 0.1360 offset -3023 dB 6.6 offset -2723 dB 11.3 offset 1657 dB 4.6 frames 96000
+2026-12-29 18:11:43.744Z el 16.87 dial 436801393 rms 0.0304 peak 0.1289 offset -3818 dB 5.9 offset -2718 dB 6.9 offset 2242 dB 4.3 frames 144000
+2026-12-29 18:11:44.733Z el 16.95 dial 436801371 rms 0.0306 peak 0.1606 offset -3153 dB 5.2 offset -2773 dB 4.5 offset 1507 dB 3.5 frames 192000
+2026-12-29 18:11:45.744Z el 17.03 dial 436801350 rms 0.0310 peak 0.1468 offset -3217 dB 5.0 offset -1947 dB 3.3 offset 2103 dB 5.6 frames 240000
+2026-12-29 18:11:46.737Z el 17.11 dial 436801313 rms 0.0307 peak 0.1381 offset -3167 dB 5.9 offset -2707 dB 12.3 offset 1543 dB 5.2 frames 288000
+2026-12-29 18:11:47.731Z el 17.18 dial 436801290 rms 0.0319 peak 0.1396 offset -3512 dB 5.2 offset -2692 dB 14.0 offset 2318 dB 5.1 frames 336000
+2026-12-29 18:11:48.744Z el 17.26 dial 436801257 rms 0.0314 peak 0.1432 offset -3717 dB 5.6 offset -2697 dB 12.4 offset 2703 dB 4.3 frames 384000
+2026-12-29 18:11:49.739Z el 17.34 dial 436801235 rms 0.0312 peak 0.1734 offset -4252 dB 5.9 offset -2022 dB 4.5 offset 1658 dB 4.0 frames 432000
+2026-12-29 18:11:50.732Z el 17.42 dial 436801201 rms 0.0314 peak 0.1493 offset -3548 dB 5.0 offset -2718 dB 6.8 offset 1262 dB 4.5 frames 480000
+2026-12-29 18:11:51.743Z el 17.50 dial 436801173 rms 0.0316 peak 0.1389 offset -3087 dB 6.7 offset -2707 dB 10.0 offset 1413 dB 5.3 frames 528000
+2026-12-29 18:11:52.737Z el 17.58 dial 436801150 rms 0.0317 peak 0.1273 offset -3212 dB 9.5 offset -2712 dB 12.5 offset 1298 dB 5.3 frames 576000
+2026-12-29 18:11:53.748Z el 17.66 dial 436801116 rms 0.0318 peak 0.1769 offset -3047 dB 7.2 offset -2707 dB 14.8 offset 1423 dB 4.5 frames 624000
+2026-12-29 18:11:54.740Z el 17.74 dial 436801093 rms 0.0316 peak 0.1626 offset -3091 dB 5.7 offset -2681 dB 12.5 offset 1269 dB 3.9 frames 672000
+2026-12-29 18:11:55.733Z el 17.82 dial 436801057 rms 0.0300 peak 0.1472 offset -3508 dB 5.9 offset -1958 dB 3.7 offset 1732 dB 4.3 frames 720000
+2026-12-29 18:11:56.746Z el 17.90 dial 436801034 rms 0.0305 peak 0.1687 offset -3122 dB 6.3 offset -2692 dB 13.7 offset 1308 dB 4.3 frames 768000
+2026-12-29 18:11:57.741Z el 17.98 dial 436801006 rms 0.0321 peak 0.1379 offset -3100 dB 9.3 offset -2690 dB 17.5 offset 1430 dB 4.4 frames 816000
+2026-12-29 18:11:58.733Z el 18.05 dial 436800970 rms 0.0330 peak 0.1498 offset -3067 dB 7.9 offset -2697 dB 18.8 offset 1703 dB 4.3 frames 864000
+2026-12-29 18:11:59.747Z el 18.13 dial 436800945 rms 0.0313 peak 0.1445 offset -3341 dB 7.1 offset -2691 dB 12.6 offset 2569 dB 4.2 frames 912000
+audio operation cancelled

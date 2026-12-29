@@ -12,6 +12,12 @@ initial searches at 436.795 and 436.800 MHz with site Doppler both missed.
 [Upper-sideband waterfall and tone schedule](so50-tone-detail.png) ·
 [Both complete bursts and Morse intervals](so50-both-bursts.png)
 
+**Archived inputs.** The [original SDR audio, timing and references](recordings/)
+are in Git with a [checksum manifest](recordings/SHA256SUMS).
+The [maintenance guide](../README.md) compares these clipped recordings
+with the [next pass](../20261229-1807/README.md), when all 16 positions
+were captured in Arkansas.
+
 | Trial | DATA start CST | DATA start UTC | Ordinal | Arkansas correction | Score / cutoff |
 |---|---|---|---:|---:|---:|
 | A | 10:33:45.472 | 16:33:45.472 | 878204114 | −3265.625 Hz | 9.526 / 9.295 |
@@ -225,6 +231,10 @@ nor a probability of live reception.
 
 ## Reproduction and retention
 
+Use the [archive verification](../README.md#offline-verification) for the
+versioned inputs. The following historical commands describe the guided
+analysis. They depend on pass-specific local tools outside the repository.
+
 Rehearsal at `e397705f` generated the DATA samples. The controller checked
 both actual DATA buffers byte for byte. B used a separate physical activation
 window after A's five quiet intervals. The final offline replay used the
@@ -256,10 +266,9 @@ revised source, `so50-if-check` uses the new plan. To repeat the additional
 model offsets, change only the synthetic input's `residual` in Hz, leaving
 the receiver plan untouched, and run the probe with `A model` or `B model`.
 
-The raw recordings, packet timing, reference audio and local replay kit
-remain in that ignored directory for the unresolved acquisition question.
-Can an unaided receiver find both clipped returns without prior knowledge
-of the word or fitted offsets while rejecting the time controls? Keep
-the original samples until this comparison is resolved or an equivalent
-verified field fixture replaces them. Then retire redundant working files
-and binaries. The records here preserve the original results and limits.
+The archived recordings, packet timing, site orbits and reference audio
+preserve the unresolved acquisition question. Can an unaided receiver
+find both clipped returns without prior knowledge of the word or fitted
+offsets while rejecting the time controls? The recorded fits and receipts
+provide comparisons for that test. The original samples survive retirement
+of the temporary working files and executables.

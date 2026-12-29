@@ -54,6 +54,12 @@ six SDR sites and seven clean Matrix reference signals. The
 [replay notes](../_ref/satellite/Astra-6.3/measurements/ao7-matrix-20261228/replay.md)
 explain why none of the observed candidates establishes delivery.
 
+The [SO-50 field recordings and maintenance checks](../_ref/satellites/SO-50/README.md)
+cover three relayed words and a cancelled opening on 29 December 2026.
+The archive pairs each SDR stream with its packet timing, dial history
+and site prediction. It distinguishes guided decodes, automatic WideIF
+replay and the modeled 13 dB link reserve.
+
 The [satellite Auto TX power evaluation](../_ref/satellite/Astra-6.3/auto-tx-elevation.md)
 records the antenna, terrain and pass-geometry reasoning behind the shared
 LEO elevation profiles. Auto uses direct station PEP limits with a five-degree
