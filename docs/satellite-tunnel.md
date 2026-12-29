@@ -922,6 +922,21 @@ or exit. Saving requires an explicit choice of item and a new destination.
 
 ## Tone duration and interruption tolerance
 
+The [December 29 short-reply study](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/short-pages.md)
+compares the standard 25× format with shorter repeated rows and a single
+coherent decision across a 17-byte field. The experiments require a
+shared slot calendar and run only in the offline test. They do not alter
+the on-air formats or qualify live reception of shorter replies.
+
+The subsequent [SONATE-2 length experiment](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md)
+used a locally scheduled analog waveform for each protected byte.
+The schedule fixes the window size and byte position before reception.
+Missing windows stay erasures. A shorter waveform inside a block can
+disturb its decision, but cannot start another block, change its extent,
+or move the following slot. Received AX.25 headers and lengths never
+enter this path. Only a verified protected page can deliver content.
+These trial formats are experimental and have no automatic mode switch.
+
 The relay always regenerates native 1,200 baud AX.25. Stuffing and NRZI
 constrain uninterrupted tone lengths. At 5× and slower the
 printable characters `<` and `{` hold opposite tones for five native

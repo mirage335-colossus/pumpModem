@@ -817,6 +817,30 @@ response comparison, GUI self-check and 28 shared contract tests also
 passed on the long-hold change. This was targeted validation, not a
 rerun of every Matrix test or a new on-air experiment.
 
+## Satellite Tunnel short replies, 29 December 2026 UTC
+
+The [second SONATE-2 pass](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md)
+used 59 interleaved 17–256 byte fields. Offline fixed-window combining
+gave 25 matching protected bytes, 16 at multiple sites, and no verified
+page. A shifted control admitted one wrong byte and no page. In the
+synthetic IF check with framing removed, all 60 scheduled bytes matched.
+Two embedded short decoys delayed verified completion from position 54
+to 60. Decoys alone delivered nothing. The separate post-FM white-noise
+trial at 96 bytes verified two of three pages at +15.8 dB-Hz, three at
++17 dB-Hz and none at −17 dB-Hz. These are small experimental trials.
+
+The [field replay and offline page trials](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/short-pages.md)
+separate a gateway-confirmed relay of the opening sync from verified
+delivery. Known-waveform replay supports a short reply. No field page
+passed integrity. Native Linux Release passed all 24 Tunnel tests with
+the shared 25× combiner. The focused short-page test also passed after
+adding a common −14 Hz audio-shift control.
+
+Clean scheduled simulations recovered the ten-bit message in 54 whole
+17-byte symbols or 27 repeated-FSK replies of 64 bytes. The 256-byte
+production format delivered in weaker post-FM noise conditions. These
+test-only alternatives change no automatic choices or radio controls.
+
 ## Satellite Tunnel on SONATE-2, 28 December 2026 UTC
 
 The [vertical-antenna study](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)

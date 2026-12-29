@@ -5,6 +5,7 @@
 #include "../fsk_history.hpp"
 #include "sideband.hpp"
 #include "page_modulation.hpp"
+#include "repeated.hpp"
 
 #include <algorithm>
 #include <array>
@@ -517,10 +518,11 @@ Data page_data(const Projection& p,unsigned divider,bool mark,const Ordinal& cod
     return best;
 }
 
-Data data(const Projection& p,unsigned divider,bool page,std::size_t bytes,double center,double radius,bool deep,
-          bool mark,Complex initial_phase,float amplitude,std::stop_token stop) {
+Data data(const Projection& p,unsigned divider,bool page,std::size_t bits,double center,double radius,bool deep,
+          bool mark,Complex initial_phase,float amplitude,double anchor,std::stop_token stop) {
     const bool binary=divider>=5;
-    const auto letters=data_characters(divider,page);
+    const auto bytes=(bits+7)/8;
+    const auto letters=binary?bits:data_characters(divider,page);
     const auto repeats=data_repetitions(divider,page);
     const unsigned alphabet=binary?2:32;
     const auto& bank=templates(mark);
@@ -535,9 +537,8 @@ Data data(const Projection& p,unsigned divider,bool page,std::size_t bytes,doubl
     const int steps=static_cast<int>(std::ceil(width/step));
     // Once a pilot and independent identity agree, revisit the same
     // projections with a small quadratic residual carrier phase. Anchor
-    // frequency at the identity midpoint. The acquisition search itself
+    // frequency at the supplied reference time before the body. Acquisition
     // stays linear, and a conventional discriminator needs no RF slew.
-    const double anchor=.5*identity_length(divider,page)*samples_per_character/sample_rate;
     const int curves=deep&&!p.holds.empty()&&repeats>1?6:0;
     for(int path=0;path<=curves;++path)
     for(int bin=-steps;bin<=steps;++bin)for(unsigned trial=0;trial<phases;++trial) {
@@ -649,16 +650,17 @@ Data data(const Projection& p,unsigned divider,bool page,std::size_t bytes,doubl
             auto reference=start_phase;
             unsigned parity=0;
             for(std::size_t byte=0;byte<bytes;++byte) {
+                const auto count=std::min<std::size_t>(8,bits-byte*8);
                 double support=0.;
-                for(unsigned bit=0;bit<8;++bit) {
+                for(unsigned bit=0;bit<count;++bit) {
                     const auto at=byte*8+bit;
                     const auto value=decisions[at];
                     support+=(binary_scores[at][value]*std::conj(reference)*(parity?-1.f:1.f)).real();
                     parity^=value;reference*=bank.advances[32];
                 }
-                const double expected=std::max(1e-20,double(amplitude)*repeats*samples_per_character*4.);
+                const double expected=std::max(1e-20,double(amplitude)*repeats*samples_per_character*(count*.5));
                 const auto activity=static_cast<float>(std::clamp((support/expected-.25)/.5,.02,1.));
-                for(unsigned bit=0;bit<8;++bit)quality[byte*8+bit]=std::min(quality[byte*8+bit],activity);
+                for(unsigned bit=0;bit<count;++bit)quality[byte*8+bit]=std::min(quality[byte*8+bit],activity);
             }
             // Compare complete coherent paths, with the same fixed extent.
             sum=coherent*coherent/letters;
@@ -668,7 +670,7 @@ Data data(const Projection& p,unsigned divider,bool page,std::size_t bytes,doubl
         if(score<=best.score)continue;
         best.score=score;best.confidence=static_cast<float>(confidence/letters);best.frequency=at_identity;
         best.bytes.assign(bytes,0);best.quality.assign(bytes,1.f);
-        for(std::size_t bit=0;bit<bytes*8;++bit) {
+        for(std::size_t bit=0;bit<bits;++bit) {
             const auto letter=binary?bit:bit/5;
             const auto value=binary?decisions[letter]:(decisions[letter]>>(bit%5))&1u;
             best.bytes[bit/8]|=static_cast<std::uint8_t>(value<<(bit%8));
@@ -714,9 +716,10 @@ std::optional<Stripe> decode(std::span<const float> pcm,unsigned divider,Candida
     const auto body=project(pcm,c.start+payload_header_characters(divider,search.page)*samples_per_character,
                             letters*data_repetitions(divider,search.page),c.mark,divider>=5,search.ssb&&!coded);
     const bool deep=search.intensive&&divider>=5;
+    const double anchor=.5*identity_length(divider,search.page)*samples_per_character/sample_rate;
     const auto result=coded?page_data(body,divider,c.mark,code,search,stop):
-        data(body,divider,search.page,bytes,code.frequency,search.frequency_radius_hz,deep,
-                           c.mark,code.body_phase,code.amplitude,stop);
+        data(body,divider,search.page,bytes*8,code.frequency,search.frequency_radius_hz,deep,
+                           c.mark,code.body_phase,code.amplitude,anchor,stop);
     if(result.bytes.size()!=bytes||result.confidence<.035f||(search.ssb&&result.score<.009f))return {};
     // With a weak header a competing bank can match a sidelobe.
     // Require a clear margin over competing whole-symbol hypotheses
@@ -823,6 +826,28 @@ std::optional<Stripe> usb_detect(std::span<const float> pcm,unsigned divider,con
     }
     return stop.stop_requested()?std::nullopt:best;
 }
+}
+
+std::optional<Stripe> detail::repeated_page_fragment(std::span<const float> body,unsigned bits,
+        bool mark,Complex phase,float amplitude,double frequency_hz) {
+    constexpr unsigned divider=25;
+    const auto repeats=data_repetitions(divider,true);
+    if(bits<4||bits>64||!std::has_single_bit(bits)||body.size()!=bits*repeats*samples_per_character||
+       !(amplitude>0&&amplitude<=1e6f)||!(std::abs(std::norm(phase)-1.f)<1e-3f)||
+       !(std::abs(frequency_hz)<=3.)||
+       std::ranges::any_of(body,[](float x){return !std::isfinite(x)||std::abs(x)>1e6f;}))return {};
+    const auto rows=project(body,0,bits*repeats,mark,true);
+    if(rows.energy<1e-16)return {};
+    auto result=data(rows,divider,true,bits,frequency_hz,3.,true,mark,phase,amplitude,0.,{});
+    if(result.bytes.size()!=(bits+7)/8||!(result.confidence>=.035f))return {};
+    Stripe stripe;
+    stripe.data=std::move(result.bytes);
+    stripe.byte_confidence=std::move(result.quality);
+    stripe.confidence=result.confidence;
+    stripe.frequency_offset_hz=result.frequency;
+    stripe.end_sample=body.size();
+    stripe.intensive=true;
+    return stripe;
 }
 
 std::optional<Stripe> detect(std::span<const float> pcm,unsigned divider,const Search& search,std::stop_token stop) {

@@ -1,0 +1,9 @@
+stream,windows,strict_candidates,strict_exact,control_windows,control_strict_candidates,control_strict_exact
+FW-SNfm-1,59,44,1,59,45,1
+FW-SNif-1,59,35,3,59,28,0
+IC-SNfm-1,59,23,22,59,0,0
+NM-SNfm-1,59,43,17,59,42,0
+NM-SNif-1,59,43,20,59,34,1
+NTX-SNfm-1,59,40,0,59,40,0
+NTX-SNif-1,59,22,0,59,19,1
+UT-SNif-1,59,35,0,59,33,0

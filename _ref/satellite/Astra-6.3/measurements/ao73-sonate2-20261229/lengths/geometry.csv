@@ -1,0 +1,5 @@
+scenario,scheduled,exact_strict,first_strict_delivery,first_weighted_delivery
+erased,60,58,58,58
+inside,60,58,60,60
+only,60,0,0,0
+stripped,60,60,54,54

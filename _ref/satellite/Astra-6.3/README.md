@@ -38,6 +38,13 @@ compares historical tuning offsets with within-pass drift, sudden steps and
 tone distortion for every Matrix catalog entry. It includes station and
 beacon cross-checks and identifies which uncertainties remain unmeasured.
 
+**AO-73 and SONATE-2, 29 December UTC.** The [Cedar Park field record](measurements/ao73-sonate2-20261229/README.md)
+compares two complete AO-73 returns with two unsuccessful openings.
+It separates receiver frequency tracking, web audio timing, added noise
+and mixed-receiver interference. The SONATE-2 observation includes a
+gateway-confirmed repeat with only 17 bytes of the page synchronization
+sequence and no complete Tunnel message.
+
 **SO-131 Matrix FSK, 29 December UTC.** The [recordings and receiver comparisons](measurements/so131-matrix-20261229/README.md)
 show a complete Arkansas return with transmit compensation and jump recovery.
 The [sensitivity study](measurements/so131-matrix-20261229/sensitivity/README.md)
