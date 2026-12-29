@@ -1,0 +1,11 @@
+# Keep the field hashes reproducible even with core.autocrlf=true.
+* text=auto eol=lf
+*.adpcm binary
+*.s16 binary
+*.cf32 binary
+*.wav binary
+*.png binary
+*.kvn -text
+# Preserve empty trailing fields written by the original monitoring client.
+20261229-0518/AR-05.log whitespace=-blank-at-eol
+20261229-0518/AR.monitor whitespace=-blank-at-eol

@@ -107,6 +107,27 @@ Using that build, the 82-row [transmitter study](20261229-1652/tx-robustness.tsv
 matched byte for byte. The 61-row changing-response check below matched
 all non-timing columns.
 
+## Measured and simulated sweeps
+
+For the uncompensated Arkansas recording at 04:07:06 UTC on 28 December,
+the central 96 ms change ranged from **−250.000 Hz to +203.125 Hz**.
+These were holds 94 and 23 respectively. The median absolute change was
+82.03 Hz. To reproduce this range from the [archived peaks](../../satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/analysis/SO-131-sweeps.tsv),
+select attempt 2, site AR, all nine peak-to-median values ≥14 dB and
+absolute retune distance ≥125 ms. On the 28 retained rows evaluate
+`7.8125 × (bin_128ms − bin_32ms)` in Hz. With a 220 ms guard, 20 rows
+remain and the range contracts to −101.5625 through +140.625 Hz.
+
+The [−328 Hz example](../../satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/SO-131-chirps.md#what-moved)
+uses **16 to 144 ms** on hold 94, a longer interval. Over the comparable
+32 to 128 ms window, the **±320 Hz simulation exceeds both measured
+extremes**. It adds a signed sweep within a hold and reverses direction
+halfway through DATA. It describes neither a carrier offset nor a measured
+upper bound for the spacecraft. Weak tones, interference and retunes
+limit what survives the field screen. Trial C's [linear fits](20261229-1652/field/waterfall/README.md#what-is-measurable)
+used a different selection method. The large late arc did not follow
+the keyed sequence.
+
 ## Changing sweep and relaxation
 
 [The earlier experiment](changing/README.md) defines the relay, noise

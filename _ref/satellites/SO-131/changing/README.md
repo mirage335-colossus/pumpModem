@@ -1,5 +1,12 @@
 # Can the SO-131 receiver recover when the chirp changes?
 
+**Historical comparison.** These results use the receiver at `0514de20`.
+The [later replay and paired controls](../readiness.md) include the
+successful automatic recovery of trial C at `dc24bae0`. To repeat the
+original comparison, use `839e4f02`, which adds this driver and its
+tables to the same Matrix receiver source. Follow the later study for
+the regularized transmitter.
+
 **Sometimes.** Normal Matrix FSK reception survived several changes in
 simulated relay response, including reversing the sweep within each tone
 halfway through the message. Severe relaxation and missing signal caused
@@ -20,7 +27,7 @@ enables the retry automatically.
 ## Field replay
 
 [Fresh replays](replays.txt) of the original Arkansas recordings using the
-current receiver recovered both the uncompensated 28 December word and
+receiver under test recovered both the uncompensated 28 December word and
 the earlier compensated 29 December word with jump recovery enabled.
 Both missed with it disabled under the same automatic IF search. Those
 were the older, 32-position transmissions. At the manually measured

@@ -1,0 +1,21 @@
+1798521489731 NM A planned 2026-12-29T05:18:00.000Z 2026-12-29T05:26:34.000Z
+1798521500102 NM A NM-01 error Opening handshake has timed out
+1798521500103 NM A NM-01 closed 1006 0
+1798521516111 NM A NM-02 error Opening handshake has timed out
+1798521516111 NM A NM-02 closed 1006 0
+1798521522124 NM A NM-03 error getaddrinfo EAI_AGAIN www.kd5oh.net
+1798521522125 NM A NM-03 closed 1006 0
+1798521528132 NM A NM-04 error getaddrinfo EAI_AGAIN www.kd5oh.net
+1798521528132 NM A NM-04 closed 1006 0
+1798521534949 NM A NM-05 users 1
+1798521535067 NM A NM-05 config undefined undefined adpcm true undefined undefined
+1798521535068 NM A NM-05 config undefined undefined adpcm true undefined undefined
+1798521535490 NM A NM-05 config 145750000 3200000 adpcm true rtlsdr VHF 144-148
+1798521538646 NM A NM-05 UHF-options []
+1798521538647 NM A NM-05 select {"id":"rtlsdr|434-436 UHF","name":"RTL-SDR 434-436 UHF"}
+1798521538939 NM A NM-05 config 145750000 2048000 adpcm true rtlsdr 434-436 UHF
+1798521539058 NM A NM-05 config 435000000 2048000 adpcm true rtlsdr 434-436 UHF
+1798521564396 NM A NM-05 users 2
+1798521568600 NM A NM-05 users 1
+1798521569185 NM A NM-05 no-audio
+1798521569196 NM A NM-05 closed 1006 0

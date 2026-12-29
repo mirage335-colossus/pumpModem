@@ -60,8 +60,9 @@ The archive pairs each SDR stream with its packet timing, dial history
 and site prediction. It distinguishes guided decodes, automatic WideIF
 replay and the modeled 13 dB link reserve.
 
-The [SO-131 recordings and scheduled FSK evidence](../_ref/satellites/SO-131/README.md)
-cover the earlier 32-position passes and the first 16-position return.
+The [SO-131 field archive](../_ref/satellites/SO-131/README.md#maintaining-the-field-replays)
+maps six transmissions to station logs, recordings, replay controls and
+checksum instructions. It covers both 32-position and 16-position passes.
 See [receiver and scheduling checks](../_ref/satellites/SO-131/readiness.md)
 for the native decode, failure cases, service cost and weak-pass option.
 

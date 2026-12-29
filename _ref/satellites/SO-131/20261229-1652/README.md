@@ -4,6 +4,8 @@
 for what happened after authorization. The original rehearsal used no live
 equipment. The one-pass commands below have expired. The operator authorized
 a new short slot, C, after A was interrupted. Neither B nor R was used.
+For the later successful replay of C use the [current file-only tests](../README.md#replaying-the-receiver).
+The original field report and checksums preserve the result at the time.
 
 The [AMSAT GP feed](https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.kvn)
 provided [these elements](SO-131.kvn) for 101101 at 11:59 UTC.
@@ -12,6 +14,48 @@ horizon crossings at 10:50:59 and 11:02:31 CST and the 71° peak at 10:56:46.
 The [rehearsal record](rehearsal.txt) gives UTC windows, hashes, clock check
 and **synthetic** results. The kit uses the Matrix implementation at
 `e397705f`. It changes no general modem defaults.
+
+## Capture provenance
+
+**Station audio.** The [first local read](field/station/live-rx-check.log)
+timed out. After explicitly starting the nonblocking capture, the
+[receive-only check](field/station/live-rx-2.log) at 16:43:53 UTC recorded
+[five seconds of local IC-7100 audio](precheck.before.s16). The station
+used the predicted trial A dial for this check, well before A. This is
+an audio input and activity-check fixture. It contains no scheduled test
+transmission. The [A](field/station/A.before.s16) and
+[C](field/station/C.before.s16) pre-transmission listens are separate files.
+All three are headerless signed little-endian 16-bit mono PCM at 48 ksample/s,
+240,000 samples each.
+
+To check the recorder, skip the first 28,800 samples and use 44 disjoint
+4,800-sample blocks. Compute RMS in raw sample units for each block.
+Accumulate rectangular-window power by frequency across the blocks,
+then examine bins 35 through 269 at 10 Hz spacing. The logged contrast
+uses the largest power divided by element 115 of the sorted 235 powers
+(zero based), expressed in dB. The precheck reproduced RMS 510.690482 to
+1156.866971, a 1,350 Hz peak and 2.943306 dB contrast. This verifies the
+file against the log. It cannot measure transmitted power or certify
+that a later opening is clear.
+
+**Remote recording.** The [A](field/station/A-identities.txt) and
+[C](field/station/C-identities.txt) identities name the historical helpers.
+The recorder used OpenWebRX USB, 90–4800 Hz, at 12 ksample/s. It interpolated
+range rate 400 ms ahead, subtracted 2,400 Hz from the predicted downlink,
+rounded to the nearest Hz and retuned for a change of at least 170 Hz.
+Packet times are host arrivals. The recorder removed the channel byte
+before appending ADPCM and reporting cumulative bytes. The dial sidecar
+records **requests**. The [analysis](field/README.md#reproduction-and-retention)
+models the packet and retune delays separately.
+
+The [AR-01 log](field/captures/AR-01.log) ends on a profile change.
+The station checked audio and packet-file freshness within four seconds,
+so it could continue transmitting briefly after a stop at the receiver.
+Use explicit end-of-capture notification when designing another live test.
+The new [AR-02 segment](field/captures/AR-02.log) started at byte zero.
+Keep it separate from AR-01. The one-pass helpers and command examples
+below document an expired setup. The maintained replay reads the recorded
+files without invoking those helpers.
 
 ## Trials
 

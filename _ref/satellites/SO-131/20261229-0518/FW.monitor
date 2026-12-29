@@ -1,0 +1,16 @@
+1798521489731 FW A planned 2026-12-29T05:18:00.000Z 2026-12-29T05:26:34.000Z
+1798521500102 FW A FW-01 error Opening handshake has timed out
+1798521500103 FW A FW-01 closed 1006 0
+1798521516112 FW A FW-02 error Opening handshake has timed out
+1798521516113 FW A FW-02 closed 1006 0
+1798521522126 FW A FW-03 error getaddrinfo EAI_AGAIN sdr2.hamencounters.com
+1798521522127 FW A FW-03 closed 1006 0
+1798521528134 FW A FW-04 error getaddrinfo EAI_AGAIN sdr2.hamencounters.com
+1798521528134 FW A FW-04 closed 1006 0
+1798521534527 FW A FW-05 users 1
+1798521534529 FW A FW-05 config undefined undefined none true undefined undefined
+1798521534581 FW A FW-05 config undefined undefined none true undefined undefined
+1798521537962 FW A FW-05 config 146500000 2048000 none true 4c38a70d-511e-4f9d-bcc2-1a896c7c4a0c d4fbe8fc-8fdb-45a8-b5d7-a1fa336796c2
+1798521547413 FW A FW-05 UHF-options []
+1798521547414 FW A FW-05 no-profile
+1798521547417 FW A FW-05 closed 1006 0

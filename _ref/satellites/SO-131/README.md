@@ -18,6 +18,69 @@ and [Matrix satellite guide](../../../docs/matrix-satellite.md).
 | [Regularized inverse and paired controls](20261229-1652/tx-robustness.md) | Reduced correction when the satellite relaxes less or stops chirping. Includes fitted-boundary losses and longer trains. |
 | [Current receiver and scheduling checks](readiness.md) | Native field replay, changing sweeps, CPU service cost, tuning error, weak passes and calendar selection. |
 
+## Maintaining the field replays
+
+Each row below identifies an actual transmission from Cedar Park. Times
+are DATA openings in December 2026 UTC. All used the Public Amateur word
+`ab3pi` (1004), FEC 0. The links in the first column open the station
+logs. The same text at another UTC address has a different tone order.
+
+| UTC | Ordinal | Arkansas evidence and its use |
+|---|---:|---|
+| [28 · 04:05:46.624](../../satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/station/so131.log) | 878140013 | Uncompensated 32 positions. A pre-existing two-tone signal produced a convincing wrong answer from five selected jumps. Keep this interference control. |
+| [28 · 04:07:06.496](../../satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/station/so131-second.log) | 878140052 | Uncompensated. Automatic replay needs jump recovery. Use this for the [measured sweep range](readiness.md#measured-and-simulated-sweeps). |
+| [28 · 04:08:07.936](../../satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/station/so131-third.log) | 878140082 | Sparse evidence at the known opening. The operator reported [power dips](../../satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/README.md#po-and-alc-observations). The meter samples cannot establish their depth or duration. |
+| [29 · 03:45:51.616](../../satellite/Astra-6.3/measurements/so131-matrix-20261229/station/first.log) | 878181617 | Compensated 32 positions. Keep automatic, fixed-center and other-site controls separate. The fitted −1290 Hz correction belongs to this recording. |
+| [29 · 16:54:24.512](20261229-1652/field/station/A.station.log) | 878204719 | Narrow 16 positions, trial A. The recorder changed bands and transmission stopped early. The prefix cannot supply a complete word. |
+| [29 · 16:57:37.024](20261229-1652/field/station/C.station.log) | 878204813 | Narrow 16 positions, trial C. The original automatic receiver missed it. The later receiver completes it on replay with both Auto calendars enabled. |
+
+Use the [capture notes](20261229-1652/README.md#capture-provenance) when
+changing recorder timing, profile-loss handling or the IC-7100 audio path.
+For a new pass, keep the original audio with each site's packet times,
+dials, receiver profile and orbit. Keep the station clock, exact transmitted
+schedule, drive reference, meter readings and release record alongside it.
+Preserve failures and interrupted segments separately. A known-opening
+rank, a live station log and an automatic replay answer different questions.
+Trial C preceded the [regularized transmitter](20261229-1652/tx-robustness.md).
+The coordinated 24 s setting and the longer simulated trains still need
+their own field evidence.
+
+### Additional receiver monitoring
+
+The separate 29 December 05:18 UTC monitoring window has **metadata only**.
+The [Arkansas monitor](20261229-0518/AR.monitor) reached the UHF profile
+on its fifth connection. The [packet table](20261229-0518/AR-05.tsv)
+contains 6,275 arrival times, cumulative byte counts and requested dials
+through 05:25:28.904 UTC. The last count was 2,371,883 bytes. The matching
+ADPCM stream was unavailable when archived. Retain the [dial log](20261229-0518/AR-05.log)
+and [predicted Arkansas track](20261229-0518/AR131.orbit) to check tuning
+and coverage against packet arrival. The track columns are Unix seconds,
+predicted downlink Hz and elevation in degrees. [Fort Worth](20261229-0518/FW.monitor)
+found no suitable profile and [New Mexico](20261229-0518/NM.monitor)
+received no audio. These records cannot establish a transmission or decode.
+
+### Verifying the recordings
+
+Run from a clean checkout at the repository root. The first archive also
+contains other spacecraft. The newer [checksum list](SHA256SUMS) covers
+the supplemental monitoring data, local receiver check, pass elements,
+rehearsal and the two original narrow-grid manifests. Verify the files
+inside each archive too.
+
+```sh
+set -eu
+measurements=_ref/satellite/Astra-6.3/measurements
+so131=_ref/satellites/SO-131
+for dir in "$measurements/cedar-park-matrix-20261228" \
+           "$measurements/so131-matrix-20261229" \
+           "$measurements/so131-matrix-20261229/sensitivity" \
+           "$so131" "$so131/20261229-1652/field" \
+           "$so131/20261229-1652/field/waterfall"
+do
+    (cd "$dir" && sha256sum --quiet -c SHA256SUMS)
+done
+```
+
 ## Replaying the receiver
 
 From the repository root with the development build configured, run
@@ -40,8 +103,8 @@ The last command starts from Arkansas AR-02 ADPCM, dial history, packet
 times and orbit samples. It exercises the narrow IF path, all word labels,
 automatic onset and the original public UTC calendar. It also runs the
 same samples through the two simultaneous calendars selected by Auto.
-The new receiver
-returned word 1004 (`ab3pi`), ordinal 878204813, score 9.91018 against
+The receiver at `dc24bae0` returned word 1004 (`ab3pi`), ordinal
+878204813, score 9.91018 against
 9.65231, and all five quiet observations. Repeating on the same IQ with
 UTC displaced by one minute gave no word or completion. The historical
 [known-opening analysis](20261229-1652/field/README.md) and the [earlier
