@@ -841,6 +841,9 @@ digits. Mixed labels are rejected.
 Selecting **Suggest** fills the field with a random five-digit number from
 10000 through 99999, excluding the current entry.
 Both stations use the [exact channel label](matrix-modem.md#frequency-and-fec-channels).
+For satellite use, the selected spacecraft and **Console** or **Scheduled**
+context determine the Matrix logical channel independently of the frequency
+needle, Doppler correction and receiver search width.
 **Observer/RX** sits above the Amateur warning in
 the same row. It compares a same-site
 observer's modeled detection time with one DATA word in the

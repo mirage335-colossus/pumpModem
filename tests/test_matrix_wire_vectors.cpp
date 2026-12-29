@@ -1321,6 +1321,87 @@ void check_channel_address(const datapump::Crypto& key) {
     std::ranges::sort(hashes);
     require(std::ranges::adjacent_find(hashes) == hashes.end(), "Matrix reused a keyed schedule across FEC channels");
 
+    // Satellite addressing uses the spacecraft and operating context. The
+    // physical RF profile still validates and remains available to planners,
+    // while fine tuning, Doppler and transponder choice do not enter the key.
+    const auto scheduled = SatelliteChannel::scheduled(44909);
+    const auto console = SatelliteChannel::console(44909);
+    require(scheduled.text() == "RS-44/scheduled" && console.text() == "RS-44/console",
+            "Matrix satellite address did not expose the canonical spacecraft and context");
+    Profile rs_console;
+    rs_console.address_mode = AddressMode::utc;
+    rs_console.epoch = 17;
+    rs_console.satellite_channel = console;
+    rs_console.rf_shift_hz = 145'969'000.;
+    rs_console.fec_channel = FecChannel::parse("0");
+    rs_console.validate();
+    const auto rs_address = rs_console.channel_address();
+    require(rs_address.satellite_channel == console && rs_address.fec_channel == FecChannel::parse("0"),
+            "Matrix satellite address omitted its identity, context, or default FEC channel");
+    const auto rs_schedule = make_schedule(rs_console, key, 7);
+    auto terrestrial = rs_console;
+    terrestrial.satellite_channel.reset();
+    require(terrestrial.channel_address() != rs_address &&
+            !same_schedule(rs_schedule, make_schedule(terrestrial, key, 7)),
+            "Matrix terrestrial and satellite addressing overlapped on the same RF carrier");
+
+    // Independent byte fixture for the new domain, epoch 17, word 7,
+    // 13-byte channel label, FEC preset 0 and item index 0. No RF fields.
+    constexpr char context[] =
+        "datapump/matrix-fsk/address/v1/satellite-channel/v1\0"
+        "datapump/matrix-fsk/payload-whitening/v1\0"
+        "\0\0\0\0\0\0\0\x11\0\0\0\0\0\0\0\x07"
+        "\x0d" "RS-44/console" "\0\0\0\0\0";
+    const auto child = key.confidentiality_child(
+        {reinterpret_cast<const std::uint8_t*>(context), sizeof(context) - 1});
+    const auto mask = child.confidentiality_stream(17, 0, 2);
+    auto explicit_word = rs_console;
+    explicit_word.address_mode = AddressMode::ordinal;
+    require(make_schedule(explicit_word, key, 7).word_mask == ((mask[0] | (mask[1] << 8)) & 0x03ff),
+            "Matrix satellite channel serialization changed");
+    auto fine_tuned = rs_console;
+    fine_tuned.rf_shift_hz = 145'981'000.;
+    fine_tuned.absolute_carrier_hz = 145'982'517.25;
+    fine_tuned.validate();
+    require(fine_tuned.nominal_carrier_hz() != rs_console.nominal_carrier_hz() &&
+            fine_tuned.channel_address() == rs_address &&
+            same_schedule(rs_schedule, make_schedule(fine_tuned, key, 7)),
+            "Matrix satellite fine tuning changed its logical channel address or keyed schedule");
+
+    auto rs_scheduled = fine_tuned;
+    rs_scheduled.satellite_channel = scheduled;
+    const auto scheduled_address = rs_scheduled.channel_address();
+    require(scheduled_address.satellite_channel == scheduled &&
+            scheduled_address != rs_address &&
+            !same_schedule(rs_schedule, make_schedule(rs_scheduled, key, 7)),
+            "Matrix did not isolate RS-44 Console and scheduled channels");
+    auto jo_console = rs_console;
+    jo_console.satellite_channel = SatelliteChannel::console(43803);
+    require(jo_console.channel_address() != rs_address &&
+            !same_schedule(rs_schedule, make_schedule(jo_console, key, 7)),
+            "Matrix reused a satellite channel address across spacecraft");
+    auto rs_other_fec = rs_console;
+    rs_other_fec.fec_channel = FecChannel::parse("1");
+    require(rs_other_fec.channel_address() != rs_address &&
+            !same_schedule(rs_schedule, make_schedule(rs_other_fec, key, 7)),
+            "Matrix reused a satellite channel address across FEC channels");
+    rs_other_fec = rs_console;
+    rs_other_fec.fec_channel = FecChannel::parse("a");
+    require(rs_other_fec.channel_address() != rs_address &&
+            !same_schedule(rs_schedule, make_schedule(rs_other_fec, key, 7)),
+            "Matrix satellite address did not separate a named FEC channel");
+
+    auto ao7_a = Profile{};
+    ao7_a.satellite_channel = SatelliteChannel::scheduled(7530);
+    ao7_a.rf_shift_hz = 145'887'000.;
+    auto ao7_b = ao7_a;
+    ao7_b.rf_shift_hz = 432'135'000.;
+    require(ao7_a.channel_address() == ao7_b.channel_address() &&
+            same_schedule(make_schedule(ao7_a, key, 7), make_schedule(ao7_b, key, 7)),
+            "AO-7 transponder diversity changed the spacecraft logical address");
+    require(SatelliteChannel::console(101101).text() == "SO-131/console" &&
+            SatelliteChannel::scheduled(101101).text() == "SO-131/scheduled",
+            "SO-131 and UNNE-1B do not share a canonical spacecraft identity");
     const auto reject = [](const Profile& profile) {
         try { profile.validate(); } catch (const std::invalid_argument&) { return; }
         throw std::runtime_error("Matrix accepted an invalid channel profile");
@@ -1329,6 +1410,8 @@ void check_channel_address(const datapump::Crypto& key) {
         try { operation(); } catch (const std::invalid_argument&) { return; }
         throw std::runtime_error("Matrix accepted an invalid FEC channel");
     };
+    invalid_channel([] { (void)SatelliteChannel::console(0); });
+    invalid_channel([] { (void)SatelliteChannel::scheduled(999999); });
     invalid_channel([] { (void)FecChannel{11}; });
     invalid_channel([] { (void)FecChannel{std::numeric_limits<unsigned>::max()}; });
     for (const auto label : {"", "123456", "abcdef", "suggest", "dog25", "25dog", "1e0", "a0", "0a",

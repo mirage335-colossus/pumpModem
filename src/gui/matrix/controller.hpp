@@ -83,10 +83,12 @@ public:
     bool manual_input(std::string_view device,std::string_view channel) const;
     void set_manual_receive_calibration(ManualCalibration);
     // Console can borrow another controller's radio without taking over
-    // tuning. Empty PCM reserves the route until pairing succeeds.
+    // tuning. Empty PCM reserves the route until pairing succeeds. A Legacy
+    // satellite route without a resolved target must wait for its identity.
     void set_console_if_source(std::function<audio::ReceiveTuning()>);
     void set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play=true,
-                         std::uint64_t console_if_dial=0,std::uint64_t console_if_epoch=0);
+                         std::uint64_t console_if_dial=0,std::uint64_t console_if_epoch=0,
+                         std::optional<int> satellite_norad={});
     void set_station_channels(std::string id);
     ui::SimulationStartup simulation_startup() const;
     void set_devices(const std::vector<audio::Device>&);

@@ -7463,6 +7463,32 @@ void matrix_channel_identity_reception() {
     receiver_profile.fec_channel = FecChannel::parse("a");
     other.fec_channel = FecChannel::parse("b");
     require(replay(other, 0.).empty(), "Matrix admitted a different lowercase FEC channel");
+
+    // The physical transmit and receive dials can be hundreds of MHz apart
+    // through a satellite. Address their shared logical channel by
+    // spacecraft and operating context while preserving FEC separation.
+    auto uplink = receiver_profile;
+    uplink.rf_shift_hz = 145'969'000.;
+    receiver_profile.rf_shift_hz = 435'636'000.;
+    receiver_profile.fec_channel = uplink.fec_channel = FecChannel::parse("sat");
+    for (const auto channel : {SatelliteChannel::console(44909), SatelliteChannel::scheduled(44909)}) {
+        receiver_profile.satellite_channel = uplink.satellite_channel = channel;
+        require(std::abs(uplink.nominal_carrier_hz() - receiver_profile.nominal_carrier_hz()) > 200.e6 &&
+                uplink.channel_address() == receiver_profile.channel_address(),
+                "Satellite address still depends on uplink and downlink frequencies");
+        const auto data = replay(uplink, 25.);
+        require(data.size() == 2 && data.front().decision == Decision::data && data.front().payload == payload &&
+                data.back().decision == Decision::complete && data.back().scored_through > data.front().scored_through,
+                "Matrix failed to receive and close on matching satellite addresses");
+    }
+    auto wrong = uplink;
+    wrong.satellite_channel = SatelliteChannel::console(44909);
+    require(replay(wrong, 25.).empty(), "Scheduled Matrix accepted a satellite Console transmission");
+    wrong.satellite_channel = SatelliteChannel::scheduled(43803);
+    require(replay(wrong, 25.).empty(), "Matrix accepted a different spacecraft on this channel");
+    wrong = uplink;
+    wrong.fec_channel = FecChannel::parse("test");
+    require(replay(wrong, 25.).empty(), "Matrix accepted a different FEC channel on this satellite");
 }
 
 void eme_fhss_blind_acquisition() {

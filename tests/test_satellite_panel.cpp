@@ -2084,11 +2084,13 @@ void ao7_paired_schedule() {
     check(panel.queue_live(now,1,{},true),"AO-7 paired live schedule did not fit");
     const auto* first=panel.pending();
     check(first&&first->index<catalog().size()&&catalog()[first->index].norad==7530&&
+          first->link.plan.profile.satellite_channel==matrix::SatelliteChannel::scheduled(7530)&&
           !catalog()[first->index].inverting&&first->quiet==matrix::satellite_quiet_slots&&
           first->latest_end_utc>=first->end_utc&&
           get(F::satellite_tx_plan).text.find("then B")!=std::string::npos,
           "AO-7 A leg or queued B summary missing");
     const auto first_carrier=first->link.inputs.carrier_hz;
+    const auto first_channel=first->link.plan.profile.channel_address();
     const auto first_start=first->start_utc;
     const auto first_end=first->end_utc;
     const auto first_latest_end=first->latest_end_utc;
@@ -2099,6 +2101,8 @@ void ao7_paired_schedule() {
           "AO-7 B did not arm after A playback completed");
     const auto* second=panel.pending();
     check(second&&catalog()[second->index].norad==7530&&catalog()[second->index].inverting&&
+          second->link.plan.profile.satellite_channel==matrix::SatelliteChannel::scheduled(7530)&&
+          second->link.plan.profile.channel_address()==first_channel&&
           second->link.inputs.carrier_hz&&first_carrier&&
           *second->link.inputs.carrier_hz>*first_carrier&&
           second->start_utc>=first_latest_end+first_quiet+30.-1.e-5&&

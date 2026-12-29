@@ -854,6 +854,7 @@ struct Controller::Impl {
     };
     std::optional<ConsoleSnapshot> before_satellite;
     struct SatelliteLink {
+        datapump::matrix::SatelliteChannel channel;
         double carrier, gain, watts, margin;
         satellite::TxPower power;
         bool usb_control;
@@ -895,6 +896,12 @@ struct Controller::Impl {
     }
     audio::ChannelMode station_channels=audio::ChannelMode::left_mono;
     bool external_satellite=false,station_can_play=true;
+    std::optional<datapump::matrix::SatelliteChannel> external_channel;
+    bool waiting_for_target() const {return !on_satellite&&external_satellite&&!external_channel;}
+    bool scheduled_channel_required() const {
+        // Map only releases satellite tuning and resumes ordinary Console audio.
+        return on_satellite&&fields[index(Field::satellite_operation)].selected!="preview";
+    }
     static constexpr auto station_rx_only="USB TX unavailable · microphone or receive-only mode";
     bool borrowed_usb() const {
         return !on_satellite&&live_selected()&&station_device.has_value();
@@ -1747,6 +1754,9 @@ struct Controller::Impl {
     }
     datapump::matrix::Profile profile() const {
         auto result=console_profile();
+        // Bind after restoring the waveform. The cached Console plan may
+        // predate the current satellite, or a return to terrestrial tuning.
+        result.satellite_channel=on_satellite?satellites.tracking_channel():external_channel;
         // The Console's stored profile may contain a terrestrial list even
         // when Legacy supplies satellite tuning. Keep that list off the air.
         if(satellite_no_hops())result.fhss={};
@@ -2098,6 +2108,7 @@ struct Controller::Impl {
             base.address_mode=datapump::matrix::AddressMode::utc;
             base.epoch=profile.epoch;
             base.fec_channel=inputs.fec_channel.value_or(profile.fec_channel);
+            base.satellite_channel=satellite_attempt->channel;
             if(!satellite_attempt->shared_cn0&&inputs.interruption.minimum_word_seconds==0.) {
                 auto automatic=inputs;
                 automatic.mfsk_min_depth=minimum_depth;
@@ -2107,9 +2118,9 @@ struct Controller::Impl {
             // A shared C/N₀ or an agreed word duration defines a public
             // waveform independent of the receiver's own path estimate.
             auto plan=satellite_attempt->shared_cn0?
-                shared_satellite_plan(*inputs.carrier_hz,*satellite_attempt->shared_cn0,inputs.reserve_db,
+                shared_satellite_plan(satellite_attempt->channel,*inputs.carrier_hz,*satellite_attempt->shared_cn0,inputs.reserve_db,
                                       inputs.interruption,minimum_depth,inputs.fm_compact):
-                pass_word_plan(*inputs.carrier_hz,inputs.interruption,minimum_depth,inputs.fm_compact);
+                pass_word_plan(satellite_attempt->channel,*inputs.carrier_hz,inputs.interruption,minimum_depth,inputs.fm_compact);
             plan.profile.epoch=base.epoch;
             plan.profile.fec_channel=base.fec_channel;
             return plan;
@@ -2222,9 +2233,12 @@ struct Controller::Impl {
                 display<<'\n';
             }
             const auto channel=active.channel_address();
-            display<<std::setprecision(3)<<"Active channel "<<channel.center_millihz/1000.
-                <<" Hz · "<<channel.interval_millihz/1000.<<" Hz grid · FEC channel "<<channel.fec_channel.text()<<'\n'
-                <<std::setprecision(2);
+            display<<"Active channel ";
+            if(channel.satellite_channel)display<<channel.satellite_channel->text();
+            else if(scheduled_channel_required()||waiting_for_target())display<<"waiting for satellite";
+            else display<<std::setprecision(3)<<channel.center_millihz/1000.
+                        <<" Hz · "<<channel.interval_millihz/1000.<<" Hz grid";
+            display<<" · FEC channel "<<channel.fec_channel.text()<<'\n'<<std::setprecision(2);
             display<<"Received "<<plan.received_dbm<<" dBm · C/N₀ "<<plan.cn0_db_hz<<" dB-Hz\n";
             if(const auto clock=arrival_guidance(settings)) {
                 const auto window=clock->window();
@@ -2586,6 +2600,9 @@ struct Controller::Impl {
         std::ostringstream console;
         const bool live_progress=status.starts_with(live_status_prefix);
         const auto separator=live_progress?" - ":" · ";
+        if(waiting_for_target())console<<"Waiting for Legacy satellite"<<separator;
+        else if(external_channel)console<<external_channel->text()<<" · FEC "
+                                       <<fields[index(Field::matrix_fec_channel)].text<<separator;
         if(live_progress) {
             status.remove_prefix(live_status_prefix.size());
             console<<live_status_prefix<<"FSK "<<launch_command::format_number(link.profile.fsk_rate_hz())
@@ -4460,8 +4477,12 @@ void Controller::set_console_if_source(std::function<audio::ReceiveTuning()> sou
     impl_->console_if_source=std::move(source);
 }
 void Controller::set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play,
-                                 std::uint64_t console_if_dial,std::uint64_t console_if_epoch) {
+                                 std::uint64_t console_if_dial,std::uint64_t console_if_epoch,
+                                 std::optional<int> satellite_norad) {
     auto& p=*impl_;
+    const auto channel=external_satellite&&satellite_norad?
+        std::optional{datapump::matrix::SatelliteChannel::console(*satellite_norad)}:std::nullopt;
+    const bool address_changed=p.external_satellite!=external_satellite||p.external_channel!=channel;
     if(!device||device->empty())console_if_dial=console_if_epoch=0;
     // While following Legacy the tuning callback carries the changing
     // physical dial. Do not restart the worker on every Doppler step.
@@ -4469,7 +4490,7 @@ void Controller::set_radio_audio(std::optional<std::string> device,bool external
                                             p.console_if_dial!=console_if_dial;
     // AF and IF can be carried by the exact same PCM device. A change in the
     // physical input must end the old history before starting its replacement.
-    const bool route_changed=p.station_device!=device||p.external_satellite!=external_satellite||
+    const bool route_changed=p.station_device!=device||address_changed||
                              if_changed||p.console_if_epoch!=console_if_epoch;
     if(!device)can_play=true;
     if(!route_changed&&p.station_can_play==can_play)return;
@@ -4478,6 +4499,8 @@ void Controller::set_radio_audio(std::optional<std::string> device,bool external
     p.console_if_dial=console_if_dial;
     p.console_if_epoch=console_if_epoch;
     p.external_satellite=external_satellite;
+    p.external_channel=channel;
+    if(address_changed&&!p.on_satellite)p.refresh_link_plan();
     ++p.revision;
     if(p.on_satellite||!p.selected||!p.live_selected())return;
     if(!route_changed) {
@@ -4730,7 +4753,8 @@ void Controller::update_satellite(bool visible) {
         return;
     }
     if(transmitting()||p.suite_active()||(p.running&&!p.live_listener))return;
-    const auto desired=p.satellites.channel();
+    const auto tracked=p.satellites.tracking_channel();
+    const auto desired=tracked?p.satellites.channel():std::nullopt;
     // Only a changed nominal channel or budget needs a replan. Repeated
     // physical Doppler steps must not rekey Matrix or restart reception.
     std::optional<Impl::SatelliteLink> request;
@@ -4743,7 +4767,7 @@ void Controller::update_satellite(bool visible) {
         };
         const auto power=ui::satellite_power_selection(p.fields[index(Field::satellite_power)].selected);
         if(!power)throw std::invalid_argument("Check satellite TX power");
-        request=Impl::SatelliteLink{*desired,choice(Field::satellite_gain),
+        request=Impl::SatelliteLink{*tracked,*desired,choice(Field::satellite_gain),
             p.satellites.effective_watts().value_or(power->watts),choice(Field::satellite_margin),
             *power,p.fields[index(Field::satellite_rig)].selected=="auto",p.satellites.path_loss(),
             p.fields[index(Field::satellite_noise)].selected,p.fields[index(Field::satellite_courtesy)].selected,
@@ -6178,6 +6202,10 @@ void Controller::activate_impl(Command command,bool scheduled) {
     const bool transmit=noise||command==Command::matrix_transmit;
     if(command!=Command::matrix_start&&!transmit&&command!=Command::matrix_preview)return;
     if(!impl_->selected||impl_->closing||impl_->suite_active())return;
+    if(impl_->waiting_for_target()) {
+        report_error("Waiting for Legacy satellite selection or an eligible Auto target.");
+        return;
+    }
     // Clear received may need to reopen only the input during duplex TX.
     if(impl_->transmit_worker&&!(command==Command::matrix_start&&impl_->duplex_selected()))return;
     if(noise&&impl_->on_satellite&&impl_->satellites.fm_audio()) {
@@ -6336,11 +6364,17 @@ void Controller::activate_impl(Command command,bool scheduled) {
                 alternatives.push_back({std::move(plans[i].profile),std::move(plans[i].search)});
         } else if(pass) {
             profile=pass->link.plan.profile;
+            if(pass->index>=satellite::catalog().size()||
+               profile.satellite_channel!=datapump::matrix::SatelliteChannel::scheduled(satellite::catalog()[pass->index].norad))
+                throw std::invalid_argument("Matrix channel does not match the reserved satellite.");
             profile.epoch=impl_->configured_profile().epoch;
             profile.fec_channel=datapump::matrix::FecChannel::parse(impl_->fields[index(Field::matrix_fec_channel)].text);
             search=pass->link.plan.search;
             search.clock_sync=Impl::arrival_guidance(impl_->accepted_link_settings);
         } else profile=impl_->profile();
+        if(!pass&&impl_->scheduled_channel_required()&&
+           (!profile.satellite_channel||profile.satellite_channel!=impl_->satellites.tracking_channel()))
+            throw std::invalid_argument("Waiting for the tracked Matrix satellite channel.");
         const bool compact=pass?impl_->satellites.fm_audio():
             impl_->on_satellite&&impl_->satellites.tracking_fm_audio();
         if(profile.fm_compact!=compact)
@@ -7116,6 +7150,8 @@ bool Controller::enabled(Command command) const {
             (impl_->running&&!impl_->live_listener));
     }
     const bool idle=!impl_->running&&!impl_->worker.joinable()&&!impl_->suite_active()&&!transmitting();
+    if(impl_->waiting_for_target()&&(command==Command::matrix_start||command==Command::matrix_preview||
+        command==Command::matrix_transmit||command==Command::matrix_transmit_noise))return false;
     if(command==Command::matrix_start)return idle&&(impl_->live_selected()||impl_->channel_ready());
     if(command==Command::matrix_transmit_noise&&impl_->noise_active())return enabled(Command::matrix_cancel);
     if((command==Command::matrix_transmit||command==Command::matrix_transmit_noise)&&

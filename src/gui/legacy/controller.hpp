@@ -48,6 +48,7 @@ public:
     bool transmitting() const;
     bool scanning() const;
     bool satellite_tracking() const;
+    std::optional<int> satellite_norad() const;
     void set_satellite_tracking(bool);
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;

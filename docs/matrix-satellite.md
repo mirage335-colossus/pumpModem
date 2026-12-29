@@ -16,6 +16,23 @@ before assessing the path. The receiver can be entirely passive.
 delivery reports and retries. For an attended field test, see
 [power decisions during a pass](#power-decisions-during-a-pass).
 
+### Satellite logical channel
+
+Matrix addressing identifies the spacecraft and operating context. Matrix
+Satellite uses the canonical `<satellite>/scheduled` address, such as
+`RS-44/scheduled`. Matrix Console following Legacy Satellite uses
+`<satellite>/console`. Both stations must select the same satellite context
+and FEC channel. The tuner position, uplink and downlink offsets, Doppler,
+thermal displacement and receiver's acquisition search stay physical radio
+settings. Fine tuning is therefore independent of the keyed channel address.
+
+AO-7 A and B map to the same canonical spacecraft name, `AO-7`, so
+transponder diversity retains the spacecraft identity. SO-131 and UNNE-1B
+resolve to `SO-131`. This satellite address replaces the earlier
+frequency-derived satellite address and is an intentional Matrix satellite
+compatibility change. It adds no on-air header or negotiation. Both stations
+still need matching key, waveform geometry, FEC channel and timing.
+
 ### Matrix FM repeater experiment
 
 In the LEO list, scroll to **FM repeaters** and enable each wanted row
@@ -614,9 +631,12 @@ set of LEO waveforms. The receiver needs neither the number of words nor
 the sender's local pass schedule. For a planned contact, agree on the
 following before the pass.
 
-1. Select the same satellite and **Uplink Δ Hz** at both stations. Match
-   the Matrix version, key, address epoch, FEC channel (including leading
-   zeroes) and clock settings. Check both UTC clocks.
+1. Select the same satellite and operating context at both stations. Start
+   with the same **Uplink Δ Hz** so the signal falls inside the receiver's
+   search range. You can fine-tune independently without changing the
+   [logical channel](#satellite-logical-channel). Match the Matrix version,
+   key, address epoch, FEC channel (including leading zeroes) and clock
+   settings. Check both UTC clocks.
 2. Choose the same **Shared C/N₀** and [**Relay gaps**](#relay-gaps)
    under **Pass and radio**. With **Shared C/N₀** on Auto and pass
    extension active, each station can set its own **Margin**. If using

@@ -88,8 +88,9 @@ void check_matrix_pass_bank() {
     using namespace datapump;
     const auto key = Crypto::amateur();
     const matrix::Profile primary{.copies = 1, .address_mode = matrix::AddressMode::utc,
-                                  .waveform = matrix::Waveform::mid_15_62, .coded_mfsk = true,
-                                  .mfsk_looks = 1};
+                                  .waveform = matrix::Waveform::mid_15_62,
+                                  .satellite_channel = matrix::SatelliteChannel::scheduled(44909),
+                                  .coded_mfsk = true, .mfsk_looks = 1};
     auto secondary = primary;
     secondary.copies = 2;
     matrix::Search search{.quiet_slots = matrix::satellite_quiet_slots, .carrier_radius_hz = 0,
@@ -105,6 +106,14 @@ void check_matrix_pass_bank() {
     // shared monitor must be admitted together, even before the first push.
     search.workspace_bytes = total;
     const std::array alternatives{matrix::ReceiveAlternative{secondary, search}};
+    for (const auto other : {matrix::SatelliteChannel::scheduled(43803), matrix::SatelliteChannel::console(44909)}) {
+        auto mixed = alternatives;
+        mixed.front().profile.satellite_channel = other;
+        bool refused = false;
+        try { matrix::ReceiveBank mismatch(primary, key, search, mixed, monitor); }
+        catch (const Error&) { refused = true; }
+        require(refused, "Satellite RX bank mixed logical channels in one calendar search");
+    }
     auto tight = search;
     tight.workspace_bytes = total - 1;
     bool rejected = false;
@@ -314,6 +323,9 @@ void check_pass_durations() {
         for(std::size_t i=0;i<rx.size();++i) {
             const auto& plan=rx[i];
             const auto& sent=tx.at(i);
+            require(sent.profile.satellite_channel==matrix::SatelliteChannel::scheduled(mode.norad)&&
+                    sent.profile.channel_address()==plan.profile.channel_address(),
+                    "Independent pass calendars disagree on the scheduled spacecraft address");
             require(sent.profile.mfsk_sparse_utc==plan.profile.mfsk_sparse_utc&&
                     sent.profile.waveform==plan.profile.waveform&&sent.profile.copies==plan.profile.copies&&
                     sent.profile.mfsk_looks==plan.profile.mfsk_looks&&sent.word_seconds==plan.word_seconds&&
@@ -391,7 +403,8 @@ void check_pass_durations() {
         require(fit&&fit->link.plan.profile.mfsk_interleave_depth()==5&&
                 live_path_fits(fo,*fit,{},station,peer,0,budget,fit->start_utc),
                 "FO-29 five-lane calendar rejected by launch preflight");
-        const auto four=pass_word_plan(target->uplink_hz+offset,fit->link.inputs.interruption);
+        const auto four=pass_word_plan(matrix::SatelliteChannel::scheduled(target->norad),
+                                       target->uplink_hz+offset,fit->link.inputs.interruption);
         require(four.fits&&four.profile.mfsk_interleave_depth()==4&&
                 four.word_seconds==fit->link.plan.word_seconds,"Missing four-lane FO-29 comparison");
         auto stale=*fit;

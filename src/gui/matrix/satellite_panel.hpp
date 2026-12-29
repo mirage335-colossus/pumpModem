@@ -155,6 +155,7 @@ public:
     bool tracking_reference() const;
     bool receiving_before_preflight() const {return interim_rx_;}
     std::optional<double> channel() const {return channel_;}
+    std::optional<matrix::SatelliteChannel> tracking_channel() const;
     std::optional<Qo100Station> tracking_converter() const;
     // The active listening pass can differ from a future reservation.
     bool tracking_fm_audio() const;

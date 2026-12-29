@@ -690,6 +690,14 @@ void SatellitePanel::external_operator(bool external,bool if_consumer) {
     // consumer type is changing; the next poll must confirm the new plan.
     invalidate();
 }
+std::optional<int> SatellitePanel::satellite_norad() const {
+    // Manual radio control still has an explicit spacecraft selection.
+    // An idle Auto tracker has no authority to reuse its previous pass.
+    if(!tracking()&&f(F::legacy_sat_target).selected=="auto")return {};
+    const auto index=scale_index();
+    if(!index||*index>=catalog().size())return {};
+    return catalog()[*index].norad;
+}
 std::uint64_t SatellitePanel::external_if_dial() const {
     if(!external_operator_||!external_if_consumer_||
        !plan_.operator_console_if||

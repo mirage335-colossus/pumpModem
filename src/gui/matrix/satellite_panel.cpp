@@ -2306,6 +2306,10 @@ void SatellitePanel::update_relay_model(double utc) {
     out<<evidence.str()<<"Conditional estimates. Local FT4 receptions do not determine absolute relay gain.";
     text=out.str();
 }
+std::optional<matrix::SatelliteChannel> SatellitePanel::tracking_channel() const {
+    if(!channel_||!active_)return {};
+    return matrix::SatelliteChannel::scheduled(catalog()[*active_].norad);
+}
 std::optional<Qo100Station> SatellitePanel::tracking_converter() const {
     if(!channel_||!active_||catalog()[*active_].norad!=43700)return {};
     return settings().qo100;
@@ -3002,7 +3006,9 @@ std::string SatellitePanel::channel_summary(SatellitePlacement placement) {
         } else if(preview)banner+=" · Matrix preview";
         banner+=" · "+label+" · nominal "+pair;
     }
-    info<<label<<" · Δ "<<(x>0?"+":"")<<compact(x)<<" Hz\n"<<"Nominal "<<pair<<"\n";
+    info<<label<<" · Δ "<<(x>0?"+":"")<<compact(x)<<" Hz\n"<<"Nominal "<<pair<<"\n"
+        <<"Channel "<<matrix::SatelliteChannel::scheduled(m.norad).text()
+        <<" · FEC "<<field(F::matrix_fec_channel).text<<"\n";
     if(m.matrix_fm()) {
         info<<"Single user · verify current mode, permission and clear channel before TX.\n";
         if(m.matrix_fm_audio()) {
@@ -3018,7 +3024,7 @@ std::string SatellitePanel::channel_summary(SatellitePlacement placement) {
         return info.str();
     }
     if(!manual||m.norad==24278)info<<matrix_channel(m).reason<<'\n';
-    else info<<"Offset from uplink center. Match both stations.\n";
+    else info<<"Offset from uplink center. Keep the signal inside the receiver search.\n";
     if(!transfer_&&m.norad==24278)banner+=" · SSB/CW only";
     if(selected!=active_)placement={};
     const double trim=trims_.get(m).tx_hz;

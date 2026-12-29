@@ -63,9 +63,10 @@ double fm_projection_loss(const satellite::Mode& mode,const SatelliteSettings& s
         auto gap=matrix_interruption(mode,settings.gap_seconds);
         gap.minimum_word_seconds=settings.minimum_word_seconds;
         const unsigned depth=settings.fill_pass?satellite_page_depth:1;
+        const auto channel=matrix::SatelliteChannel::scheduled(mode.norad);
         const auto plan=settings.shared_cn0_db_hz?
-            shared_satellite_plan(mode.uplink_hz,*settings.shared_cn0_db_hz,settings.margin_db,gap,depth,true):
-            pass_word_plan(mode.uplink_hz,gap,depth,true);
+            shared_satellite_plan(channel,mode.uplink_hz,*settings.shared_cn0_db_hz,settings.margin_db,gap,depth,true):
+            pass_word_plan(channel,mode.uplink_hz,gap,depth,true);
         if(plan.fits&&plan.profile.fm_half_khz())return matrix::fm::half_khz_loss_db;
     }
     return matrix::fm::sideband_loss_db;
@@ -154,15 +155,17 @@ matrix::LinkInputs satellite_inputs(double carrier,double reserve,bool fm_compac
     return in;
 }
 void quote_plan(SatelliteLink& quote) {
+    if(!quote.plan.profile.satellite_channel)throw std::invalid_argument("Missing Matrix satellite channel.");
+    const auto channel=*quote.plan.profile.satellite_channel;
     const auto& in=quote.inputs;
     if(quote.shared_cn0_db_hz)
-        quote.plan=shared_satellite_plan(*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db,in.interruption,
+        quote.plan=shared_satellite_plan(channel,*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db,in.interruption,
                                       in.mfsk_min_depth,in.fm_compact);
     else if(in.interruption.minimum_word_seconds>0) {
         // The public reference selects a calendar only. Charge every dB
         // of the actual (conservatively rounded) path before admitting TX.
         auto& plan=quote.plan;
-        plan=pass_word_plan(*in.carrier_hz,in.interruption,in.mfsk_min_depth,in.fm_compact);
+        plan=pass_word_plan(channel,*in.carrier_hz,in.interruption,in.mfsk_min_depth,in.fm_compact);
         if(plan.fits) {
             plan.received_dbm=in.transmit_dbm-in.path_loss_db;
             const double actual=plan.received_dbm-in.noise_dbm_hz;
@@ -178,7 +181,10 @@ void quote_plan(SatelliteLink& quote) {
                 plan.limit="Pass duration profile falls below the requested reserve.";
             }
         }
-    } else quote.plan=cached_plan(in);
+    } else {
+        quote.plan=cached_plan(in);
+        quote.plan.profile.satellite_channel=channel;
+    }
     quote.plan.search.quiet_slots=matrix::satellite_quiet_slots;
     quote.ten_seconds=0;
     if(!quote.plan.fits)return;
@@ -330,7 +336,7 @@ satellite::SpacecraftState planning_health(const satellite::Orbit& orbit,const s
     if(matrix_interruption(mode,settings.gap_seconds).gap_seconds>0)health.fade_db=0.;
     return health;
 }
-matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve,
+matrix::LinkPlan shared_satellite_plan(matrix::SatelliteChannel channel,double carrier,double cn0,double reserve,
                                     matrix::Interruption interruption,unsigned minimum_depth,bool fm_compact) {
     if(!(cn0>=20&&cn0<=55&&cn0==std::floor(cn0)))
         throw std::invalid_argument("Invalid shared C/N₀.");
@@ -342,14 +348,17 @@ matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve,
     // calculation's reference level to the exciter or audio calibration.
     in.transmit_dbm=30;
     in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-cn0;
-    return cached_plan(in);
+    // Bind the returned copy, never the cached geometry shared across relays.
+    auto plan=cached_plan(in);
+    plan.profile.satellite_channel=channel;
+    return plan;
 }
 namespace {
 // Eight public openings per word. This additional calendar only serves
 // one- and two-word pages. Retain the full five-word calendar for longer DATA.
 constexpr double short_page_seconds=8.*std::chrono::duration<double>(matrix::Profile::sparse_opening_period).count();
 }
-matrix::LinkPlan pass_word_plan(double carrier,matrix::Interruption interruption,unsigned minimum_depth,bool fm_compact) {
+matrix::LinkPlan pass_word_plan(matrix::SatelliteChannel channel,double carrier,matrix::Interruption interruption,unsigned minimum_depth,bool fm_compact) {
     if(!(interruption.minimum_word_seconds>0))throw std::invalid_argument("Missing pass word duration.");
     // Quote the calendar at a public reference. The sender checks its
     // actual reserve separately and the receiver needs no peer wattage.
@@ -362,12 +371,13 @@ matrix::LinkPlan pass_word_plan(double carrier,matrix::Interruption interruption
         in.transmit_dbm=30;
         in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-39.;
         auto plan=cached_plan(in,{},true);
+        plan.profile.satellite_channel=channel;
         plan.preferred_rate_note+=" Satellite interleave minimum 5 words unavailable on this additional two-word calendar.";
         return plan;
     }
     // TO-108's recurring two-second openings require a lower reference
     // than the continuous relays, even near culmination.
-    return shared_satellite_plan(carrier,intermittent?42.:55.,13.,interruption,minimum_depth,fm_compact);
+    return shared_satellite_plan(channel,carrier,intermittent?42.:55.,13.,interruption,minimum_depth,fm_compact);
 }
 double pass_data_target(const satellite::Mode& mode) {
     if(mode.matrix_fm())return 25.; // Brief experimental FM fallback, selected per spacecraft.
@@ -417,6 +427,7 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
     const double target=pass_data_target(mode);
     if(!target||!settings.fill_pass||settings.minimum_word_seconds||settings.gap_seconds==0.)return {};
     auto interruption=matrix_interruption(mode,settings.gap_seconds);
+    const auto channel=matrix::SatelliteChannel::scheduled(mode.norad);
     std::vector<Calendar> calendars;
     // One, two, four, ... word-size classes. All receivers consider the
     // same finite set, even on a shortened or only partly shared pass.
@@ -433,9 +444,9 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
         if(floor<2*interruption.gap_seconds)break;
         interruption.minimum_word_seconds=floor;
         auto plan=settings.shared_cn0_db_hz?
-            shared_satellite_plan(carrier,*settings.shared_cn0_db_hz,settings.margin_db,interruption,
+            shared_satellite_plan(channel,carrier,*settings.shared_cn0_db_hz,settings.margin_db,interruption,
                                   satellite_page_depth,mode.matrix_fm_audio()):
-            pass_word_plan(carrier,interruption,satellite_page_depth,mode.matrix_fm_audio());
+            pass_word_plan(channel,carrier,interruption,satellite_page_depth,mode.matrix_fm_audio());
         if(!plan.fits||!(plan.estimated_receiver_work<=1.))continue;
         if(std::ranges::any_of(calendars,[&](const auto& other) {
             const auto& a=other.plan.profile;
@@ -634,6 +645,9 @@ double satellite_airtime(const matrix::Profile& p,std::size_t payload_words,unsi
 SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Position& up,
                              const satellite::Position& down,SatelliteSettings settings,double offset) {
     SatelliteLink result;
+    // Retain the spacecraft even on a failed preview. The same quote can
+    // later be evaluated with a different receiver sensitivity.
+    result.plan.profile.satellite_channel=matrix::SatelliteChannel::scheduled(mode.norad);
     result.courtesy=settings.courtesy=target_courtesy(mode,settings);
     if(mode.matrix_receive_only()) {
         result.cn0_db_hz=result.relay.cn0_db_hz;
@@ -765,7 +779,9 @@ SatelliteLink detail::sensitivity_quote(SatelliteLink quote,double rx_improvemen
     quote.path_loss_db=quote.inputs.path_loss_db=
         std::ceil(quote.inputs.transmit_dbm-quote.inputs.noise_dbm_hz-quote.cn0_db_hz);
     if(quote.path_loss_db<0||quote.path_loss_db>matrix::max_link_path_loss_db) {
+        const auto channel=quote.plan.profile.satellite_channel;
         quote.plan={};
+        quote.plan.profile.satellite_channel=channel;
         quote.plan.limit="Sensitivity comparison exceeds the supported link range.";
         quote.ten_seconds=0;
         return quote;

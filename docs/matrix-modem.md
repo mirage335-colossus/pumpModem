@@ -437,9 +437,11 @@ Coded MFSK supports Vulkan projection and word scoring. **GPU only**
 requires device scoring. Automatic can split the search across host
 workers and available adapters, with [CPU checks](#coded-mfsk-device-scoring).
 A running simulation retains the settings it started with.
-Agree on the address namespace (epoch), key, waveform, nominal channel,
-FEC channel, copies, tone hold, hopping and position pool at both ends. Keep both clocks
-synchronized to UTC.
+Agree on the address namespace (epoch), key, waveform, logical channel,
+FEC channel, copies, tone hold, hopping and position pool at both ends.
+For terrestrial use, the logical channel comes from the nominal carrier.
+For satellite use, it is the canonical spacecraft name plus `/console` or
+`/scheduled`. Keep both clocks synchronized to UTC.
 The built-in Amateur key is public. Each admitted ten-bit word is an inert
 numeric value.
 
@@ -494,22 +496,36 @@ setting and blocks new transmissions and simulations until corrected.
 
 Console presets keep the selected channel. A partial link command leaves it
 unchanged unless supplied. A complete link command without the option selects
-zero. The link plan shows the rounded frequency, grid and FEC channel.
+zero. For terrestrial links, the link plan shows the rounded frequency, grid
+and FEC channel.
 
-Matrix rounds the nominal absolute transmit carrier to the nearest multiple
-of the smaller of **25 Hz** and **40% of nominal modulation bandwidth**.
+Matrix uses a logical channel address as part of keyed schedule generation.
+For ordinary terrestrial links, the address includes the nominal absolute
+transmit carrier rounded to the nearest multiple of the smaller of **25 Hz**
+and **40% of nominal modulation bandwidth**.
 The bandwidth counts full tone slots, excluding receiver search room.
 Midpoints round away from zero. The 2,200 Hz waveform uses 25 Hz intervals.
 The 25 mHz Sub9 waveform uses 10 mHz intervals, so 8125.004 Hz maps to
 8125.000 Hz and 8125.005 Hz maps to 8125.010 Hz.
 
-With **Carrier frequency** set to **Auto**, the nominal carrier is the
-configured RF shift plus the waveform's transmit audio center. An explicit
-absolute carrier already includes the shift. Equivalent ways to tune the same
-carrier select the same channel. Fixed Doppler compensation, receiver IF
-translation, drift trials, oscillator error and individual scheduled hops
-leave the channel unchanged. The receiver searches physical offsets using
-only its own channel's schedule.
+Satellite operation uses a separate address independent of the physical
+carrier. The canonical spacecraft identity and operating context form the
+logical channel name. A Matrix Console following Legacy satellite tuning uses
+`<satellite>/console`. Matrix Satellite scheduling uses
+`<satellite>/scheduled`. Both ends must select the same identity and context.
+Examples include `RS-44/console`, `RS-44/scheduled`, `JO-97/scheduled`
+and `QO-100/scheduled`. AO-7 A and AO-7 B both use `AO-7`. SO-131 and
+UNNE-1B both use `SO-131`.
+
+Satellite uplink/downlink placement, Doppler, thermal displacement,
+calibration, receiver acquisition width and the operator's fine tuning remain
+physical frequency settings. Changing those values does not change the logical
+satellite address. FEC remains an independent channel selector and defaults
+to `0`. Waveform geometry, timing, interleaving and the key must still agree
+at both ends. The satellite addressing change intentionally produces different
+keyed schedules from the former frequency-based satellite address. Existing
+terrestrial channel addresses and transmissions are unchanged. No extra
+transmitted fields, packet header, reply or negotiation is added.
 
 The FEC channel selects a keyed schedule for payload whitening, tone
 generation and FHSS order. Changing the label leaves error correction,
@@ -1541,9 +1557,12 @@ receiver noise density and the extra margin to budget. The default −174 dBm/Hz
 is an ideal thermal reference near 290 K. Enter a higher noise density for
 receiver noise figure and site noise as appropriate. Spread, baseband oscillator
 and shift oscillator use the same declarations as Fast. Physical RF translation
-sets the oscillator error allowance. The nominal RF dial and transmit audio
-center together determine the [keyed frequency channel](#frequency-and-fec-channels). The
-oscillator presets supply pairwise ppm allowances and illustrative phase
+sets the oscillator error allowance. On terrestrial links, the nominal RF dial
+and transmit audio center together determine the
+[keyed frequency channel](#frequency-and-fec-channels). Satellite links use
+the selected spacecraft and operating context for their logical address. The
+physical RF settings still determine oscillator allowances and tuning.
+The oscillator presets supply pairwise ppm allowances and illustrative phase
 diffusion parameters. The spread preset supplies the Doppler law, width and
 path delay. Constant radial motion shifts the
 carrier. **Fixed Doppler** calculates an external RF oscillator setting for
@@ -7423,9 +7442,9 @@ Its opening uses `datapump/matrix-fsk/address/utc/opening/v5`. Compact UTC
 profiles with exact calendars use `datapump/matrix-fsk/address/utc/grid/v7`
 for every DATA word. The compact bucket fallback keeps
 `datapump/matrix-fsk/address/utc/grid/v6`.
-Append the ASCII suffix `/channel/v1` to each address prefix, including the
-two ordinal prefixes below. Follow it with a zero separator, a purpose
-string and a second zero separator. The guarded profile
+For terrestrial addressing, append the ASCII suffix `/channel/v1` to each
+address prefix, including the two ordinal prefixes below. Follow it with a zero
+separator, a purpose string and a second zero separator. The guarded profile
 appends `/hf128-experimental-v1` to the purpose before the second separator.
 The fields are the namespace and UTC address as separate unsigned 64-bit
 values, an unsigned 32-bit grid interval in millihertz, the rounded signed
@@ -7436,8 +7455,17 @@ context appends the unsigned 64-bit even-second index. The multibyte fields
 are big-endian. The explicit ordinal format uses `datapump/matrix-fsk/address/v1`,
 an ordinal in place of the UTC address, and ends after the item index.
 The compact profiles use `datapump/matrix-fsk/address/profile/v2` for explicit
-ordinals and retain all the geometry fields. These UTC contexts use different
-key domains from previous UTC formats.
+ordinals and retain all the geometry fields.
+
+For satellite addressing, append `/satellite-channel/v1` to the same address
+prefix and use the same separators and purpose string. The guarded suffix is
+unchanged. Replace the terrestrial grid interval and rounded carrier fields
+with a one-byte ASCII byte length followed by the full ASCII logical channel
+name, such as `RS-44/console` or `RS-44/scheduled`. The FEC channel field
+follows unchanged. Continue with the same item index and any applicable
+geometry fields. This distinct domain makes current satellite schedules
+incompatible with prior frequency-addressed satellite transmissions. The
+terrestrial `/channel/v1` layouts remain unchanged.
 
 The FEC channel field for the canonical strings `0` through `10` is one byte equal
 to the preset number. Every other valid name uses a length byte (`0x80` OR

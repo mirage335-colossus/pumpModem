@@ -1220,9 +1220,10 @@ ReceiveBank::ReceiveBank(const Profile& profile, const Crypto& key, const Search
         if (!p.coded_mfsk || p.address_mode != AddressMode::utc || p.fhss.enabled() || p.hopping ||
             p.receive_audio_center_hz() != profile.receive_audio_center_hz() ||
             p.iq_rate() != profile.iq_rate() || p.wide_audio_capture() != profile.wide_audio_capture() ||
-            p.fec_channel != profile.fec_channel || s.quiet_slots != satellite_quiet_slots ||
+            p.fec_channel != profile.fec_channel || p.satellite_channel != profile.satellite_channel ||
+            s.quiet_slots != satellite_quiet_slots ||
             s.track_helper || s.helper_assistance || s.configured_start)
-            throw Error("Matrix satellite calendars need blind UTC coded MFSK, the same capture and FEC, and five quiet slots.");
+            throw Error("Matrix satellite calendars need blind UTC coded MFSK, the same capture, channel and FEC, and five quiet slots.");
         if (!s.workers) s.workers = workers;
         if (s.workers > workers) throw Error("Matrix satellite alternative exceeds the primary worker limit.");
         s.validate(p.iq_rate());

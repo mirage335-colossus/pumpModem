@@ -234,7 +234,8 @@ void shared_receiver(datapump::gui::matrix_ui::Controller& controller,bool weak)
     for(int level:{36,48}) {
         const auto& m=satellite::catalog()[0];
         const auto expected=gui::matrix_ui::shared_satellite_plan(
-            m.uplink_hz+gui::matrix_ui::matrix_channel(m).offset_hz,level,13,gui::matrix_ui::matrix_interruption(m));
+            matrix::SatelliteChannel::scheduled(m.norad),m.uplink_hz+gui::matrix_ui::matrix_channel(m).offset_hz,
+            level,13,gui::matrix_ui::matrix_interruption(m));
         check(expected.fits,"missing shared receiver reference");
         const auto& p=expected.profile;
         std::string waveform="Tracking · FSK "+format_number(p.fsk_rate_hz())+
@@ -933,7 +934,9 @@ void scheduled_live_panel() {
         check(tx_radio->frequency[0]!=prior_frequency,"scheduled Doppler did not follow the pass");
     }
     check(panel.live_transfer_valid(opening+.3),"scheduled live pass rejected at opening");
-    const matrix::Profile profile{.address_mode=matrix::AddressMode::utc};
+    const auto& profile=plan->link.plan.profile;
+    check(profile.satellite_channel==matrix::SatelliteChannel::scheduled(orbit.norad()),
+          "scheduled live handoff lost its spacecraft identity");
     check(panel.effective_watts().has_value()&&panel.begin_transmit(*panel.effective_watts(),profile)&&!keyed(),
           "scheduled live handoff could not arm unkeyed radio");
     auto power=panel.transmit_power(false,true);
@@ -1009,7 +1012,8 @@ void controlled_playback() {
           "unscheduled manual-PTT noise did not prepare an unkeyed AF split from IF");
     check(panel.end_transmit().empty(),"unkeyed noise did not release the split");
     check(panel.select(F::satellite_ptt,"civ")&&panel.effective_watts().has_value(),"CI-V choice unavailable");
-    const Profile profile{.copies=1,.address_mode=AddressMode::ordinal,.waveform=Waveform::fast_62};
+    const Profile profile{.copies=1,.address_mode=AddressMode::ordinal,.waveform=Waveform::fast_62,
+                          .satellite_channel=SatelliteChannel::scheduled(orbit.norad())};
     constexpr std::array<std::uint16_t,1> words{713};
     expected_playback_frames=profile.audio_samples(profile.block_samples());
     for(bool denied:{true,false}) {

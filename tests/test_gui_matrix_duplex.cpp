@@ -120,6 +120,9 @@ void station_hops() {
     require(saved.fhss=="fake-eu"&&saved.fhss_lower=="250"&&saved.fhss_upper=="Auto",
             "Explicit offsets not saved with the Matrix hop plan");
     session.set_radio_audio({},true);
+    require(!session.enabled(C::matrix_start)&&!session.enabled(C::matrix_preview)&&
+            session.field(F::matrix_link_plan).text.find("waiting for satellite")!=std::string::npos,
+            "Unresolved satellite tuning admitted a terrestrial address");
     session.select(F::matrix_fhss,"fake-fcc");
     session.edit(F::transceiver_fhss_upper,"520000");
     require(!session.field(F::transceiver_fhss_lower).enabled&&!session.field(F::matrix_fhss).enabled&&
@@ -256,12 +259,14 @@ void borrowed_if() {
     require(bindings==1&&paired_input&&input_channels==Channels::left_mono,
             "IF capture lost the acknowledged dial or USB routing");
     std::uint64_t connection_epoch=1;
-    session.set_radio_audio("paired-pcm",true,true,435641000,connection_epoch);
+    session.set_radio_audio("paired-pcm",true,true,435641000,connection_epoch,44909);
     wait_for(session,[&]{return session.listening()&&bindings==2&&wide_input;},
              "Borrowing the tracked IF did not replace the fixed dial model");
+    require(session.field(F::matrix_link_plan).text.find("RS-44/console")!=std::string::npos,
+            "Tracked Console receiver retained a terrestrial address");
     const auto tracked=capture_opens.load();
     for(unsigned i=1;i<=10;++i) {
-        session.set_radio_audio("paired-pcm",true,true,435641000+10*i,connection_epoch);
+        session.set_radio_audio("paired-pcm",true,true,435641000+10*i,connection_epoch,44909);
         session.poll();
     }
     require(session.listening()&&bindings==2&&capture_opens==tracked,
@@ -271,20 +276,30 @@ void borrowed_if() {
     // must still restart Matrix so it reacquires a callback for the new
     // acknowledged radio session instead of retaining an expired callback.
     ++connection_epoch;
-    session.set_radio_audio("paired-pcm",true,true,435641100,connection_epoch);
+    session.set_radio_audio("paired-pcm",true,true,435641100,connection_epoch,44909);
     wait_for(session,[&]{return session.listening()&&bindings==3&&capture_opens>tracked;},
              "Same-dial radio reconnect did not reacquire the borrowed IF callback");
     const auto reconnected=capture_opens.load();
     for(unsigned i=1;i<=10;++i) {
-        session.set_radio_audio("paired-pcm",true,true,435641100+10*i,connection_epoch);
+        session.set_radio_audio("paired-pcm",true,true,435641100+10*i,connection_epoch,44909);
         session.poll();
     }
     require(session.listening()&&bindings==3&&capture_opens==reconnected,
             "Post-reconnect Doppler updates restarted the IF receiver");
-    session.set_radio_audio("paired-pcm",true);
-    wait_for(session,[&]{return session.listening()&&capture_opens>reconnected&&!wide_input;},
+    // Keep the endpoint, generation and dial identical. Changing only
+    // the spacecraft must discard the old keyed history.
+    session.set_radio_audio("paired-pcm",true,true,435641200,connection_epoch,43803);
+    wait_for(session,[&]{return session.listening()&&bindings==4&&capture_opens>reconnected&&wide_input;},
+             "Switching satellites on the same IF route kept the previous receiver");
+    require(session.field(F::matrix_link_plan).text.find("JO-97/console")!=std::string::npos,
+            "Same-dial handoff kept the previous spacecraft address");
+    const auto switched=capture_opens.load();
+    session.set_radio_audio("paired-pcm",false);
+    wait_for(session,[&]{return session.listening()&&capture_opens>switched&&!wide_input;},
              "Returning to AF kept the old IF owner");
-    require(bindings==3&&output_attempts==output&&!capture_overlap,
+    require(session.field(F::matrix_link_plan).text.find("Hz grid")!=std::string::npos,
+            "Leaving satellite tuning did not restore terrestrial channel addressing");
+    require(bindings==4&&output_attempts==output&&!capture_overlap,
             "An RX path change started playback or overlapped captures");
     session.close();
 }
@@ -310,11 +325,11 @@ void borrowed_audio() {
     session.set_manual_receive_calibration([&](auto,auto,auto,matrix::ReceiveCalibration& next){
         next=correction;return supported;
     });
-    session.set_radio_audio("",true);
+    session.set_radio_audio("",true,true,0,0,44909);
     session.poll();
     require(session.using_device()&&session.radio_audio()==""&&capture_opens==before&&
             !session.enabled(C::matrix_transmit_noise),"Unpaired external controller fell back to host audio");
-    session.set_radio_audio("paired-pcm",true,false);
+    session.set_radio_audio("paired-pcm",true,false,0,0,44909);
     wait_for(session,[&]{return session.listening();},"Paired Console input did not start");
     require(paired_input&&input_channels==Channels::left_mono,"Console did not use exclusive paired radio input");
     session.edit(F::matrix_message_text,"e");
@@ -326,21 +341,21 @@ void borrowed_audio() {
             session.field(F::matrix_console_status).text.find("USB TX unavailable")!=std::string::npos,
             "Microphone or RX-only mode allowed Matrix audio out or lost its listener");
     session.select(F::matrix_source,"duplex");
-    session.set_radio_audio("paired-pcm",true,true);
+    session.set_radio_audio("paired-pcm",true,true,0,0,44909);
     session.activate(C::matrix_transmit_noise);
     wait_for(session,[&]{return output_open.load();},"Paired Console output did not start");
     require(paired_output&&observed_output_channels==Channels::stereo,"Console did not route both paired outputs");
-    session.set_radio_audio("paired-pcm",true,true);
+    session.set_radio_audio("paired-pcm",true,true,0,0,44909);
     session.poll();
     require(output_open&&session.listening()&&capture_opens==before+1,"Unchanged route disturbed duplex audio");
-    session.set_radio_audio("paired-pcm",true,false);
+    session.set_radio_audio("paired-pcm",true,false,0,0,44909);
     wait_for(session,[&]{return !session.transmitting()&&!output_open;},"RX-only transition retained output");
     require(session.listening()&&capture_opens==before+1,"Revoking playback interrupted duplex input");
-    session.set_radio_audio("paired-pcm",true,true);
+    session.set_radio_audio("paired-pcm",true,true,0,0,44909);
     wait_for(session,[&]{return session.enabled(C::matrix_transmit_noise);},"Paired output did not become available");
     session.activate(C::matrix_transmit_noise);
     wait_for(session,[&]{return output_open.load();},"Paired output did not restart");
-    session.set_radio_audio("",true);
+    session.set_radio_audio("",true,true,0,0,44909);
     wait_for(session,[&]{return !session.transmitting()&&!output_open&&!capture_active;},
              "Disconnection did not release the old endpoint");
     require(capture_opens==before+1,"Missing radio silently reopened the host microphone");
@@ -758,10 +773,15 @@ int main(int argc,char** argv) {
             if(action==Action::leave)handoff.satellite_page(false);
             if(action==Action::opt_out)handoff.select(F::satellite_operation,"preview");
             handoff.activate(C::matrix_cancel);
-            wait_for(handoff,[&]{return handoff.listening()&&!handoff.transmitting();},"handoff did not reopen audio");
+            wait_for(handoff,[&]{return handoff.listening()&&!handoff.transmitting();},
+                     action==Action::leave?"Console handoff did not reopen audio":
+                     action==Action::opt_out?"Map-only handoff did not reopen audio":
+                     "Deferred satellite tracking did not reopen audio");
             require(handoff.field(F::satellite_operation).selected==(action==Action::stay?"track":"preview"),
                     "deferred passive start lost or applied after cancellation");
             if(action==Action::opt_out) {
+                require(handoff.field(F::matrix_link_plan).text.find("Hz grid")!=std::string::npos,
+                        "Map-only reception did not restore the terrestrial channel display");
                 // Manual preview has no guaranteed TX band. AO-7 is up
                 // at Cedar Park and should affect only the Satellite TX.
                 handoff.select(F::satellite_place,"Cedar Park TX");

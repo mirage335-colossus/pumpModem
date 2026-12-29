@@ -208,11 +208,26 @@ UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last
 // Waveform and address parameters are provisioned identically at both peers.
 inline constexpr double max_rf_shift_hz = 300.e9;
 
+// Provisioned locally from the catalog. Only the stable name and context
+// enter a schedule. The NORAD number is a lookup key, never a dial or label.
+class SatelliteChannel {
+public:
+    static SatelliteChannel console(int norad);
+    static SatelliteChannel scheduled(int norad);
+    constexpr std::string_view text() const { return text_; }
+    bool operator==(const SatelliteChannel&) const = default;
+private:
+    explicit constexpr SatelliteChannel(std::string_view text) : text_(text) {}
+    std::string_view text_; // Only refers to program-lifetime channel literals.
+};
+
 // The same identity is used for stream derivation and UTC reuse protection.
 struct ChannelAddress {
+    // Both grid fields are zero for satellite channels.
     std::int64_t center_millihz;
     std::uint32_t interval_millihz;
     FecChannel fec_channel;
+    std::optional<SatelliteChannel> satellite_channel{};
     bool operator==(const ChannelAddress&) const = default;
 };
 
@@ -278,6 +293,9 @@ struct Profile {
     double rf_shift_hz = 0.;
     std::optional<double> absolute_carrier_hz{};
     FecChannel fec_channel{};
+    // Overrides only the logical frequency address. Keep RF values above
+    // available for physical placement, link budgets and oscillator error.
+    std::optional<SatelliteChannel> satellite_channel{};
     Fhss fhss{};
     static constexpr unsigned mfsk_look_samples = 128;
     static constexpr std::array mfsk_lengths{1u, 2u, 4u, 10u, 20u, 40u, 80u, 100u, 120u, 160u,

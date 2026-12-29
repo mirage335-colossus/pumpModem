@@ -847,8 +847,10 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
        !std::isfinite(utc)||!std::isfinite(transfer.start_utc)||!std::isfinite(transfer.latest_end_utc)||
        utc<transfer.start_utc||utc>transfer.latest_end_utc)return false;
     const auto& mode=catalog()[transfer.index];
+    const auto channel=matrix::SatelliteChannel::scheduled(mode.norad);
     if(transfer.power!=TxPower{budget.watts,budget.auto_scale}||transfer.usb_power!=budget.automatic_power||
        orbit.norad()!=mode.norad||!transfer.link.inputs.carrier_hz||
+       transfer.link.plan.profile.satellite_channel!=channel||
        transfer.link.inputs.fm_compact!=mode.matrix_fm_audio()||
        transfer.link.plan.profile.fm_compact!=mode.matrix_fm_audio())return false;
     auto expected=matrix_interruption(mode,budget.gap_seconds);
@@ -863,12 +865,12 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
         // Re-check the public peer geometry before touching the radio.
         const double carrier=*transfer.link.inputs.carrier_hz;
         const auto peer=budget.shared_cn0_db_hz?
-            shared_satellite_plan(carrier,*budget.shared_cn0_db_hz,budget.margin_db,expected,
+            shared_satellite_plan(channel,carrier,*budget.shared_cn0_db_hz,budget.margin_db,expected,
                                   satellite_page_depth,mode.matrix_fm_audio()):
-            pass_word_plan(carrier,expected,satellite_page_depth,mode.matrix_fm_audio());
+            pass_word_plan(channel,carrier,expected,satellite_page_depth,mode.matrix_fm_audio());
         const auto& tx=transfer.link.plan.profile;
         const auto& rx=peer.profile;
-        if(!peer.fits||!tx.coded_mfsk||tx.mfsk_message_words||tx.fm_compact!=rx.fm_compact||tx.waveform!=rx.waveform||
+        if(!peer.fits||tx.satellite_channel!=rx.satellite_channel||!tx.coded_mfsk||tx.mfsk_message_words||tx.fm_compact!=rx.fm_compact||tx.waveform!=rx.waveform||
            tx.mfsk_sparse_utc!=rx.mfsk_sparse_utc||
            (tx.mfsk_sparse_utc&&transfer.payload_words>rx.mfsk_interleave_depth())||
            tx.copies!=rx.copies||tx.mfsk_looks!=rx.mfsk_looks||

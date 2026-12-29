@@ -1411,6 +1411,9 @@ void test_sky() {
         check(field(F::legacy_sat_target).selected=="auto"&&status.starts_with(mode(norad).name)&&
               status.find("Fixture USB is disconnected")!=std::string::npos&&
               std::ranges::count(status,'\n')<=2,"CW Auto must include illuminated "+std::string(mode(norad).name));
+        const auto automatic_norad=panel.satellite_norad();
+        check(automatic_norad&&catalog()[*panel.scale_index()].norad==*automatic_norad,
+              "Auto did not expose its effective tracked satellite identity");
         constexpr unsigned w=720,h=400;
         const auto r=legacy_ui::map_viewport(w,h);
         const unsigned x=std::lround(r.x+(subpoint->longitude_deg+180)*(r.width-1)/360.);
@@ -1425,6 +1428,8 @@ void test_sky() {
         panel.refresh(true);
         check(panel.map_click(x,y,w,h,revision)&&field(F::legacy_sat_target).selected==std::to_string(index_of(norad)),
               "satellite marker did not pin corresponding target");
+        check(panel.satellite_norad()==norad,
+              "Pinned satellite identity was lost while the radio was disconnected");
         check(!panel.map_click(x,y,w,h,revision,true),"new selection invalidates previous snapshot");
         panel.poll(utc+1,cw,false);
         check(!panel.map_click(x,y,w,h,revision)&&!panel.map_click(x,0,w,h,panel.map_revision(),true),

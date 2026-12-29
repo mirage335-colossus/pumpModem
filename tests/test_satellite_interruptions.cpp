@@ -137,21 +137,22 @@ void check_cycle_bound(const matrix::LinkPlan& plan) {
 
 void cycle() {
     const auto& relay=mode(44881);
-    const auto plan=shared_satellite_plan(relay.uplink_hz,48,8,matrix_interruption(relay));
+    const auto channel=matrix::SatelliteChannel::scheduled(relay.norad);
+    const auto plan=shared_satellite_plan(channel,relay.uplink_hz,48,8,matrix_interruption(relay));
     check_cycle_bound(plan);
     for(const double phase:{0.,2.5,5.75}) {
         matrix::Simulation sim;
         sim.relay_cycle=matrix::SimulationRelayCycle{7,2,phase};
         expect_complete("TO-108 periodic gate",plan,sim);
     }
-    auto unprotected=shared_satellite_plan(relay.uplink_hz,48,8,{});
+    auto unprotected=shared_satellite_plan(channel,relay.uplink_hz,48,8,{});
     check(unprotected.fits&&unprotected.word_seconds<5,"Expected short unprotected reference");
     expect_complete("TO-108 without interruptions",unprotected,{});
     matrix::Simulation erased;
     erased.relay_cycle=matrix::SimulationRelayCycle{7,2,2};
     const auto failed=run(unprotected,erased);
     check(failed.decoded.empty()&&!failed.completions,"Periodic gate failed to erase short words");
-    const auto weak=shared_satellite_plan(relay.uplink_hz,40,13,matrix_interruption(relay));
+    const auto weak=shared_satellite_plan(channel,relay.uplink_hz,40,13,matrix_interruption(relay));
     expect_complete("TO-108 weak periodic gate",weak,erased);
     for(const auto invalid:{matrix::SimulationRelayCycle{0,2,0},matrix::SimulationRelayCycle{7,7,0},
                             matrix::SimulationRelayCycle{7,2,7}}) {
@@ -165,7 +166,8 @@ void cycle() {
 
 void fading() {
     const auto& relay=mode(44909);
-    const auto plan=shared_satellite_plan(relay.uplink_hz,48,8,matrix_interruption(relay));
+    const auto channel=matrix::SatelliteChannel::scheduled(relay.norad);
+    const auto plan=shared_satellite_plan(channel,relay.uplink_hz,48,8,matrix_interruption(relay));
     check(plan.fits&&plan.word_seconds>=20&&plan.profile.mfsk_interleave_depth()>1,
           "RS-44 lost fade protection for groups or individual words");
     matrix::Simulation sim;
@@ -178,13 +180,14 @@ void fading() {
     sim.path_gains={{{0,60},std::nullopt}};
     const auto lost=run(plan,sim);
     check(lost.decoded.empty()&&!lost.completions,"Reported DATA through a full blackout");
-    const auto longer=shared_satellite_plan(relay.uplink_hz,48,8,matrix_interruption(relay,20.));
+    const auto longer=shared_satellite_plan(channel,relay.uplink_hz,48,8,matrix_interruption(relay,20.));
     check(longer.word_seconds>=40,"Long fade override failed");
     sim.path_gains={{{3,20},-20.}};
     expect_complete("RS-44 extended fade",longer,sim);
     const auto& ao=mode(39444);
     sim.path_gains={{{.25,1},std::nullopt}};
-    expect_complete("AO-73 early dropout",shared_satellite_plan(ao.uplink_hz,48,8,matrix_interruption(ao)),sim);
+    expect_complete("AO-73 early dropout",shared_satellite_plan(matrix::SatelliteChannel::scheduled(ao.norad),
+                    ao.uplink_hz,48,8,matrix_interruption(ao)),sim);
 }
 
 void scheduled_cycle() {
@@ -215,9 +218,11 @@ void scheduled_cycle() {
     continuous.gap_seconds=0;
     check(!live_path_fits(orbit,*live,{},site,site,0,continuous,live->start_utc),
           "An incompatible last-minute gap change survived final validation");
-    const auto peer=shared_satellite_plan(relay.uplink_hz+offset,45,8,matrix_interruption(relay));
+    const auto peer=shared_satellite_plan(matrix::SatelliteChannel::scheduled(relay.norad),
+                                          relay.uplink_hz+offset,45,8,matrix_interruption(relay));
     const auto& tx=transfer->link.plan;
-    check(tx.profile.copies==peer.profile.copies&&tx.profile.mfsk_looks==peer.profile.mfsk_looks&&
+    check(tx.profile.channel_address()==peer.profile.channel_address()&&
+          tx.profile.copies==peer.profile.copies&&tx.profile.mfsk_looks==peer.profile.mfsk_looks&&
           tx.profile.mfsk_interleave_depth()==peer.profile.mfsk_interleave_depth()&&
           tx.profile.waveform==peer.profile.waveform,"Peer and sender disagree on interrupted waveform");
     matrix::Simulation sim;
@@ -388,7 +393,7 @@ void step() {
     // Exercise both the high-level saturation limit and a weaker path
     // consuming all 8 dB of requested reserve without replanning the word.
     for(const auto [rated,received]:{std::pair{48.,48.},std::pair{37.,29.}}) {
-        auto plan=shared_satellite_plan(relay.uplink_hz,rated,8,gap);
+        auto plan=shared_satellite_plan(matrix::SatelliteChannel::scheduled(relay.norad),relay.uplink_hz,rated,8,gap);
         const double jump=.8*plan.search.carrier_radius_hz;
         check(jump>0&&jump<plan.search.carrier_radius_hz,"JO-97 jump left the declared acquisition range");
         // A local frequency window sees only one side of this jump.
@@ -428,7 +433,8 @@ void severe_satellite_paths(double extra_loss_db=0.) {
     // planner. They exercise the rendered waveform and the native blind
     // receiver rather than only checking the predicted retained energy.
     const auto& rs44=mode(44909);
-    auto plan=shared_satellite_plan(rs44.uplink_hz,48,8,matrix_interruption(rs44,20.));
+    auto plan=shared_satellite_plan(matrix::SatelliteChannel::scheduled(rs44.norad),
+                              rs44.uplink_hz,48,8,matrix_interruption(rs44,20.));
     matrix::Simulation fades;
     fades.path_gains={{{2.5,14.},-23.},{{plan.word_seconds+1.0,17.},-27.},
                       {{1.65*plan.word_seconds+3.0,12.},-22.}};
@@ -438,7 +444,8 @@ void severe_satellite_paths(double extra_loss_db=0.) {
     // fades. A residual linear motion after the modeled correction checks
     // that the tones remain trackable during a long word.
     const auto& ao73=mode(39444);
-    plan=shared_satellite_plan(ao73.uplink_hz,48,8,matrix_interruption(ao73,10.));
+    plan=shared_satellite_plan(matrix::SatelliteChannel::scheduled(ao73.norad),
+                              ao73.uplink_hz,48,8,matrix_interruption(ao73,10.));
     matrix::Simulation thermal;
     thermal.path_gains={{{1.5,13.},-22.},{{plan.word_seconds+2.,10.},-24.}};
     thermal.path_frequencies={{0.,0.},{plan.word_seconds,35.},{2*plan.word_seconds,70.}};
@@ -448,7 +455,8 @@ void severe_satellite_paths(double extra_loss_db=0.) {
     // opening and a separate deep fade. The receiver still needs the real
     // quiet tail after the train before it can report completion.
     const auto& to108=mode(44881);
-    plan=shared_satellite_plan(to108.uplink_hz,48,8,matrix_interruption(to108));
+    plan=shared_satellite_plan(matrix::SatelliteChannel::scheduled(to108.norad),
+                              to108.uplink_hz,48,8,matrix_interruption(to108));
     matrix::Simulation compound;
     constexpr double period=7., on=1.6, phase=5.75;
     compound.relay_cycle=matrix::SimulationRelayCycle{period,on,phase};
@@ -468,7 +476,8 @@ void severe_satellite_paths(double extra_loss_db=0.) {
     check(ao7.size()==2&&ao7[0]->uplink_hz!=ao7[1]->uplink_hz&&
           ao7[0]->inverting!=ao7[1]->inverting,"AO-7 A/B mode identity was lost");
     for(unsigned i=0;i<ao7.size();++i) {
-        plan=shared_satellite_plan(ao7[i]->uplink_hz,48,8,matrix_interruption(*ao7[i],10.));
+        plan=shared_satellite_plan(matrix::SatelliteChannel::scheduled(ao7[i]->norad),
+                                  ao7[i]->uplink_hz,48,8,matrix_interruption(*ao7[i],10.));
         matrix::Simulation mode_path;
         mode_path.path_gains=i==0?std::vector<matrix::SimulationPathGain>{{{3.,10.},-24.}}:
                                      std::vector<matrix::SimulationPathGain>{{{plan.word_seconds+1.,12.},-26.}};
@@ -514,7 +523,8 @@ int main(int argc, char** argv) {
             // Use the planner's actual aperture and adaptive group widths.
             for (auto [norad,cn0] : {std::pair{44909,28},std::pair{44881,33}}) {
                 const auto& relay=mode(norad);
-                const auto plan=shared_satellite_plan(relay.uplink_hz,cn0,3,matrix_interruption(relay));
+                const auto plan=shared_satellite_plan(matrix::SatelliteChannel::scheduled(relay.norad),
+                                                      relay.uplink_hz,cn0,3,matrix_interruption(relay));
                 check(plan.fits&&plan.profile.mfsk_interleave_depth()>1,"Expected interleaved Auto plan");
                 std::cout<<"NORAD "<<norad<<" C/N0 "<<cn0<<" dB-Hz · max depth "
                          <<plan.profile.mfsk_interleave_depth()<<'\n';
@@ -524,7 +534,8 @@ int main(int argc, char** argv) {
         }
         continuous_replay=argc==2&&std::string_view(argv[1])=="--continuous-replay";
         check(argc==1||continuous_replay,"Expected no arguments, --long-pass, --loss-sweep, --calendars, --continuous-replay, --timing, --timing-auto or --timing-gpu");
-        const auto baseline=shared_satellite_plan(mode(44909).uplink_hz,48,8,{});
+        const auto& rs44=mode(44909);
+        const auto baseline=shared_satellite_plan(matrix::SatelliteChannel::scheduled(rs44.norad),rs44.uplink_hz,48,8,{});
         expect_complete("RS-44 without interruptions",baseline,{});
         cycle();
         scheduled_cycle();

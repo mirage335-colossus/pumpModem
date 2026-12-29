@@ -938,7 +938,8 @@ void require_scheduled_audio_translation(bool ao7 = false, unsigned looks = 1, d
     using namespace datapump::matrix;
     using namespace std::chrono;
     const Profile profile{.copies=1,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_62,
-        .audio_carrier_hz=1775.,.absolute_carrier_hz=435104000.,.coded_mfsk=true,
+        .audio_carrier_hz=1775.,.absolute_carrier_hz=ao7?432135000.:435104000.,
+        .satellite_channel=SatelliteChannel::scheduled(ao7?7530:43803),.coded_mfsk=true,
         .mfsk_looks=looks};
     const float amplitude=.4f;
     const auto old_rate=std::exchange(fixture_iq_rate,profile.iq_rate());
@@ -2640,6 +2641,7 @@ void require_satellite_calendar_capture(bool grouped) {
     using namespace datapump::matrix;
     using namespace std::chrono;
     const Profile primary{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::mid_15_62,
+                          .satellite_channel = SatelliteChannel::scheduled(44909),
                           .coded_mfsk = true, .mfsk_looks = 1};
     auto secondary = primary;
     if (grouped) secondary.copies = 7;
@@ -4357,6 +4359,30 @@ int main(int argc, char* argv[]) {
         transmit(different_code, key, 0, first_word, "fixture", .22f);
         if (transmitted.size() != before_rollback + 3 || playback_epochs.size() != before_rollback_epochs + 3)
             throw std::runtime_error("Matrix UTC reservation conflated independent FDMA or FEC channels");
+
+        // Changing RF cannot authorize a fresh use of a satellite slot,
+        // even on AO-7's other transponder. Context and FEC remain distinct.
+        auto relay = clock_fixture;
+        relay.satellite_channel = SatelliteChannel::console(7530);
+        relay.rf_shift_hz = 145'887'000.;
+        playback_schedule_lead = 60;
+        transmit(relay, key, 0, first_word, "fixture", .22f);
+        playback_schedule_lead = .5;
+        relay.rf_shift_hz = 432'135'000.;
+        bool relay_rejected = false;
+        try {
+            transmit(relay, key, 0, first_word, "fixture", .22f);
+        } catch (const Error& error) {
+            relay_rejected = std::string_view(error.what()).starts_with("Matrix UTC DATA time is already reserved");
+        }
+        if (!relay_rejected || playback_epochs.size() != before_rollback_epochs + 4)
+            throw std::runtime_error("Matrix allowed UTC address reuse after changing AO-7 transponders");
+        relay.satellite_channel = SatelliteChannel::scheduled(7530);
+        transmit(relay, key, 0, first_word, "fixture", .22f);
+        relay.fec_channel = 1;
+        transmit(relay, key, 0, first_word, "fixture", .22f);
+        if (transmitted.size() != before_rollback + 6 || playback_epochs.size() != before_rollback_epochs + 6)
+            throw std::runtime_error("Matrix conflated independent satellite reservations");
 
         require_fast_utc_audio();
         require_private_streamed_playback();

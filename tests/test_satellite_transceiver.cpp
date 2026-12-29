@@ -612,6 +612,27 @@ void settings(Application& app) {
 }
 constexpr unsigned width=842,height=40;
 constexpr ScaleWindows usb_scale{.wide_if=true};
+void matrix_satellite_address(Application& app) {
+    // With no paired device, a manual radio can still tune a pinned
+    // spacecraft. The logical channel must come through the shared bar.
+    const auto& tuning=row(F::transceiver_tuning);
+    const auto plan_has=[&](std::string_view text) {
+        return app.field(F::matrix_link_plan).text.find(text)!=std::string::npos;
+    };
+    app.select(F::fast_mode,"legacy-satellite");
+    app.select(F::legacy_sat_target,"0");
+    app.select(F::legacy_sat_operation,"ft4");
+    app.select(F::fast_mode,"matrix");
+    app.preset(tuning,"legacy");
+    app.select(row(F::transceiver_radio),"manual");
+    check(plan_has("Active channel RS-44/console · FEC channel 0"),
+          "Manual Matrix Console lost the selected satellite · "+app.field(F::matrix_link_plan).text);
+    app.edit(tuning,"-1325");
+    check(app.submit(tuning,false,false)&&app.field(tuning.field).text=="-1325"&&plan_has("RS-44/console"),
+          "Fine tuning rekeyed the satellite Console");
+    app.preset(tuning,"auto");
+    check(plan_has("Hz grid")&&!plan_has("/console"),"Terrestrial Matrix retained the satellite address");
+}
 unsigned marker(ScaleMark kind,std::size_t index=0) {
     const auto& target=satellite::catalog()[index];
     for(unsigned x=0;x<width;++x)
@@ -1074,6 +1095,7 @@ int main() {
         Application app({.simulation=true},std::move(hardware));
         app.start();
         settings(app);
+        matrix_satellite_address(app);
         fast_satellite_tuner(app);
         shared_gain(app);
         sweep(app);

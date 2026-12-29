@@ -340,7 +340,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     list.scrollable=true;list.list_row_height=34;list.hide_label=true;
     add(list,{545,76,408,248});
     setting(Kind::text,F::satellite_offset,{953,76,247,28},"Uplink Δ Hz",
-        "Auto selects a shared Matrix channel for each satellite. A number overrides Auto in Hz from the satellite's uplink passband center. Enter 0 for the center. Both stations must use the same channel. See Pass and radio for details.");
+        "Auto selects a rendezvous frequency for each satellite. Enter an offset in Hz from the uplink passband center, or 0 for the center. Tuning changes physical placement only. Keep the signal inside the other station's search range.");
     setting(Kind::text,F::satellite_rx_lo,{953,123,123,28},"QO RX LO Hz",
         "Actual low-side downconverter LO in Hz. A 9.75 GHz LNB gives about 740 MHz IF. Check that your receiver or second converter covers it.");
     setting(Kind::text,F::satellite_tx_lo,{1076,123,124,28},"QO TX LO Hz",
@@ -538,7 +538,7 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::text,Field::matrix_fec_channel,Command::none,Page::console,2,"FEC Channels",
                     "Select 0–10 or choose Suggest for a random number from 10000 to 99999. "
                     "Enter 1–5 lowercase letters (a–z) or 1–5 digits (0–9). Keep letters and digits separate. "
-                    "Both stations must use the same channel and nominal frequency.\n\n"
+                    "Match the FEC channel at both stations. On satellites also match the spacecraft and Console or scheduled operation. On terrestrial links match the nominal frequency.\n\n"
                     "Beware this is not Spread-Spectrum, SNR will degrade far more rapidly with overlapping frequency use "
                     "due to competing FSK tones directly reducing quiet vs active tone energy and being indistinguishable "
                     "before error correction.");
@@ -700,7 +700,7 @@ const std::vector<Control>& screen() {
         simulation_diagnostic(Kind::choice,Field::matrix_search_kind,0,
                               "Acquisition","Automatic uses the accepted link's search. Coarse, Fine phase and Carrier trajectories are simulation diagnostics. Fine needs one-cell tones and a blind arrival window. Trajectory scoring requires extended holds and uses the selected compute mode."),
         matrix_page(Kind::text, Field::matrix_shift, Command::none, Page::matrix_setup, 6, "Nominal shift (Hz)",
-                    "Small audio-grid translation included in Matrix addressing. RF shift is declared separately above for oscillator calculations."),
+                    "Small audio-grid translation included in terrestrial Matrix addressing. Satellite addresses are independent of tuning. RF shift is declared separately for oscillator calculations."),
         [] {auto value=matrix_page(Kind::text,Field::matrix_link_carrier_slew,Command::none,Page::matrix_setup,6,
                     "Slew override (Hz/s)","Enter a measured maximum for the relative TX/RX carrier, including relevant warm-up and environmental changes. Select an environment on Console to clear the override. Use daily to reproduce the historical periodic stress.");
             value.developer_only=true;value.byte_limit=40;return value;}(),

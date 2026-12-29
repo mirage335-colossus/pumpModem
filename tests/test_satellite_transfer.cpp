@@ -485,10 +485,13 @@ void shared_profile() {
             "agreed reference supplied fictitious link gain");
     // A weak reverse path does not prevent adopting the receive waveform.
     // The receiver has no access to the sender's radio level or path loss.
-    auto receive=shared_satellite_plan(mode.uplink_hz+op.offset,*peer.shared_cn0_db_hz,peer.margin_db,
-                                       matrix_interruption(mode,peer.gap_seconds));
+    const auto channel=matrix::SatelliteChannel::scheduled(mode.norad);
+    auto receive=shared_satellite_plan(channel,mode.uplink_hz+op.offset,*peer.shared_cn0_db_hz,
+                                       peer.margin_db,matrix_interruption(mode,peer.gap_seconds));
     const auto& send=offer->link.plan.profile;
     const auto& listen=receive.profile;
+    require(listen.channel_address().satellite_channel==channel&&send.channel_address()==listen.channel_address(),
+            "shared-profile receiver did not use the sender's scheduled spacecraft address");
     require(receive.fits&&send.waveform==listen.waveform&&send.position_pool==listen.position_pool&&
             send.copies==listen.copies&&send.cells_per_tone==listen.cells_per_tone&&
             send.coded_mfsk==listen.coded_mfsk&&send.mfsk_looks==listen.mfsk_looks&&
@@ -498,7 +501,8 @@ void shared_profile() {
             offer->link.plan.search.carrier_radius_hz==receive.search.carrier_radius_hz,
             "shared endpoints did not retain the complete relay RF envelope");
     shifted_reception(send,receive,offer->opening,{-290.,-250.,-62.5,0.,62.5,250.,290.});
-    const auto uhf=shared_satellite_plan(catalog()[1].uplink_hz,40,13,{});
+    const auto uhf=shared_satellite_plan(matrix::SatelliteChannel::scheduled(catalog()[1].norad),
+                                         catalog()[1].uplink_hz,40,13,{});
     require(uhf.fits&&uhf.search.carrier_radius_hz>=435,"missing U/V relay search");
     shifted_reception(uhf.profile,uhf,matrix::utc_data_start_at_or_after(offer->opening,uhf.profile),
                       {-435.,-375.,-93.75,93.75,375.,435.});
@@ -526,7 +530,8 @@ void declared_relay_reception() {
         const auto& tx_plan=transfer->link.plan;
         // The independent receiver knows the shared waveform and reserve,
         // with no information about the sender's power or building loss.
-        const auto peer=shared_satellite_plan(relay.uplink_hz,reference,13,{});
+        const auto peer=shared_satellite_plan(matrix::SatelliteChannel::scheduled(relay.norad),
+                                              relay.uplink_hz,reference,13,{});
         if(loss>0)require(transfer->min_margin_db>=13&&transfer->link.effective_watts==50&&
                           transfer->link.cn0_db_hz<40&&transfer->link.cn0_db_hz>=reference,
                           "indoor path bypassed wall loss or the agreed level");
@@ -606,7 +611,8 @@ void marginal_power() {
             quieter.watts*=std::pow(10.,-fit->drive_headroom_db/10.);
             at_lower_drive=std::min(at_lower_drive,satellite_budget(catalog()[0],up,down,quieter).cn0_db_hz);
         }
-        const auto agreed=shared_satellite_plan(catalog()[0].uplink_hz,cn0,station.margin_db,{});
+        const auto agreed=shared_satellite_plan(matrix::SatelliteChannel::scheduled(catalog()[0].norad),
+                                                catalog()[0].uplink_hz,cn0,station.margin_db,{});
         require(weak>=cn0&&std::abs(weak-cn0+fit->link.plan.margin_db-fit->min_margin_db)<.01&&
                 std::abs(carrier-fit->min_carrier_eirp_watts)<.001&&
                 fit->downlink_headroom_db>0&&std::abs(remaining-cn0)<.01&&
@@ -627,7 +633,8 @@ void marginal_power() {
     station.margin_db=13;
     station.shared_cn0_db_hz=48;
     const auto high_reserve=plan();
-    const auto agreed_high=shared_satellite_plan(catalog()[0].uplink_hz,48,13,{});
+    const auto agreed_high=shared_satellite_plan(matrix::SatelliteChannel::scheduled(catalog()[0].norad),
+                                                 catalog()[0].uplink_hz,48,13,{});
     require(high_reserve&&high_reserve->link.effective_watts==watts&&high_reserve->min_margin_db>=13&&
             agreed_high.fits&&high_reserve->link.plan.cn0_db_hz==agreed_high.cn0_db_hz&&
             high_reserve->link.plan.profile.waveform==agreed_high.profile.waveform&&

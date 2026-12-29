@@ -28,6 +28,33 @@ constexpr std::string_view utc_opening_version = "datapump/matrix-fsk/address/ut
 constexpr std::string_view utc_bucket_version = "datapump/matrix-fsk/address/utc/grid/v6";
 constexpr std::string_view utc_uniform_version = "datapump/matrix-fsk/address/utc/grid/v7";
 constexpr std::string_view channel_version = "/channel/v1";
+constexpr std::string_view satellite_channel_version = "/satellite-channel/v1";
+
+// Protocol spellings. A catalog rename, alternate transponder, or new
+// orbit must not silently give the spacecraft a different channel.
+struct SatelliteNames {
+    int norad;
+    std::string_view console, scheduled;
+};
+constexpr SatelliteNames satellite_names[]{
+    {44909, "RS-44/console",    "RS-44/scheduled"},
+    {43803, "JO-97/console",    "JO-97/scheduled"},
+    {43700, "QO-100/console",   "QO-100/scheduled"},
+    { 7530, "AO-7/console",     "AO-7/scheduled"}, // A and B
+    {39444, "AO-73/console",    "AO-73/scheduled"},
+    {24278, "FO-29/console",    "FO-29/scheduled"},
+    {44881, "TO-108/console",   "TO-108/scheduled"},
+    {62391, "LASARsat/console", "LASARsat/scheduled"},
+    {27607, "SO-50/console",    "SO-50/scheduled"},
+    {25544, "ISS/console",      "ISS/scheduled"},
+    {101101,"SO-131/console",   "SO-131/scheduled"}, // UNNE-1B
+};
+
+const SatelliteNames& satellite_identity(int norad) {
+    for (const auto& names : satellite_names)
+        if (names.norad == norad) return names;
+    throw std::invalid_argument("Unknown Matrix satellite channel");
+}
 constexpr std::string_view whitening_domain = "datapump/matrix-fsk/payload-whitening/v1";
 constexpr std::string_view order_domain = "datapump/matrix-fsk/symbol-order/v1";
 constexpr std::string_view matrix_domain = "datapump/matrix-fsk/matrices/v1";
@@ -115,19 +142,27 @@ std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::st
     std::vector<std::uint8_t> context;
     const auto preset = channel.fec_channel.preset();
     const auto name = channel.fec_channel.text();
-    context.reserve(version.size() + channel_version.size() + domain.size() + pool_domain.size() + 35 +
+    const auto suffix = channel.satellite_channel ? satellite_channel_version : channel_version;
+    context.reserve(version.size() + suffix.size() + domain.size() + pool_domain.size() + 35 +
+                    (channel.satellite_channel ? channel.satellite_channel->text().size() : 0) +
                     (preset ? 0 : name.size()) +
                     (utc || compact ? 11 : 0) + (schedule.utc_opening ? 8 : 0));
     context.insert(context.end(), version.begin(), version.end());
-    context.insert(context.end(), channel_version.begin(), channel_version.end());
+    context.insert(context.end(), suffix.begin(), suffix.end());
     context.push_back(0);
     context.insert(context.end(), domain.begin(), domain.end());
     if (!pool_domain.empty()) context.insert(context.end(), pool_domain.begin(), pool_domain.end());
     context.push_back(0);
     append_u64(context, profile.epoch);
     append_u64(context, schedule.ordinal);
-    append_u32(context, channel.interval_millihz);
-    append_u64(context, static_cast<std::uint64_t>(channel.center_millihz));
+    if (channel.satellite_channel) {
+        const auto label = channel.satellite_channel->text();
+        context.push_back(static_cast<std::uint8_t>(label.size()));
+        context.insert(context.end(), label.begin(), label.end());
+    } else {
+        append_u32(context, channel.interval_millihz);
+        append_u64(context, static_cast<std::uint64_t>(channel.center_millihz));
+    }
     // Preserve the original preset byte. The high bit separates names from
     // presets and the length keeps the following item index unambiguous.
     if (preset) {
@@ -582,11 +617,20 @@ UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last
                                 max_utc_opening_candidates, arrival);
 }
 
+SatelliteChannel SatelliteChannel::console(int norad) {
+    return SatelliteChannel(satellite_identity(norad).console);
+}
+
+SatelliteChannel SatelliteChannel::scheduled(int norad) {
+    return SatelliteChannel(satellite_identity(norad).scheduled);
+}
+
 ChannelAddress Profile::channel_address() const {
     const double carrier = nominal_carrier_hz();
     if (!std::isfinite(carrier) || std::abs(carrier) > max_rf_shift_hz + audio_rate ||
         !std::isfinite(rf_shift_hz) || std::abs(rf_shift_hz) > max_rf_shift_hz)
         throw std::invalid_argument("Invalid Matrix nominal frequency");
+    if (satellite_channel) return {0, 0, fec_channel, satellite_channel};
 
     // Count the full nominal tone slots, not just the distance between
     // outer centers. Neither capture guards nor individual hops enter here.

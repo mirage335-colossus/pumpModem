@@ -1906,6 +1906,7 @@ bool Controller::transmitting() const {
 }
 bool Controller::scanning() const {return impl_->scan.has_value();}
 bool Controller::satellite_tracking() const {return impl_->satellites.tracking();}
+std::optional<int> Controller::satellite_norad() const {return impl_->satellites.satellite_norad();}
 void Controller::set_satellite_tracking(bool value) {
     auto& p=*impl_;
     if(!p.satellites.visible()||p.satellites.tracking()==value||!enabled(C::legacy_sat_listen))return;

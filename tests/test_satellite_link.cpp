@@ -463,15 +463,26 @@ void matrix_channels() {
     };
     std::size_t linear=0;
     for(const auto& m:satellite::catalog()) {
+        const auto manual_address=matrix::SatelliteChannel::console(m.norad);
+        const auto scheduled_address=matrix::SatelliteChannel::scheduled(m.norad);
+        check(manual_address.text().ends_with("/console")&&scheduled_address.text().ends_with("/scheduled")&&
+              manual_address.text().substr(0,manual_address.text().find('/'))==
+              scheduled_address.text().substr(0,scheduled_address.text().find('/')),
+              "Matrix satellite contexts disagree on the canonical spacecraft name");
+        for(const auto& other:satellite::catalog()) {
+            check((scheduled_address==matrix::SatelliteChannel::scheduled(other.norad))==(m.norad==other.norad),
+                  "Matrix spacecraft channel collision or transponder split");
+        }
         const auto channel=matrix_channel(m);
         const auto x=channel.offset_hz;
         if(m.matrix_fm()) {
             check(x==0.&&!channel.reason.empty()&&satellite_channel_in_passband(m,0.,{})&&
                   !satellite_channel_in_passband(m,1.,{}),"FM relay moved off its single carrier");
-            const auto profile=shared_satellite_plan(m.uplink_hz,55,13,{},satellite_page_depth,m.matrix_fm_audio()).profile;
+            const auto profile=shared_satellite_plan(scheduled_address,m.uplink_hz,55,13,{},satellite_page_depth,
+                                                     m.matrix_fm_audio()).profile;
             if(m.matrix_fm_audio()) {
-                const auto ordinary=shared_satellite_plan(m.uplink_hz,55,13,{},satellite_page_depth);
-                const auto again=shared_satellite_plan(m.uplink_hz,55,13,{},satellite_page_depth,true);
+                const auto ordinary=shared_satellite_plan(scheduled_address,m.uplink_hz,55,13,{},satellite_page_depth);
+                const auto again=shared_satellite_plan(scheduled_address,m.uplink_hz,55,13,{},satellite_page_depth,true);
                 check(ordinary.fits&&!ordinary.profile.fm_compact&&again.fits&&again.profile.fm_compact&&
                       satellite_placement(m,0.,{},ordinary.profile).kind==K::invalid,
                       "Compact FM-D and ordinary plans at the same RF collided or allowed the wrong alphabet");
@@ -527,6 +538,11 @@ void matrix_channels() {
         check(quote.inputs.carrier_hz==pair->up&&
               (!quote.plan.fits||quote.plan.profile.absolute_carrier_hz==pair->up),
               "physical tuning changed the public Auto carrier");
+        if(quote.plan.fits)
+            check(quote.plan.profile.satellite_channel==matrix::SatelliteChannel::scheduled(m.norad)&&
+                  quote.plan.profile.channel_address().satellite_channel==
+                      matrix::SatelliteChannel::scheduled(m.norad),
+                  "scheduled satellite link retained a frequency-derived Matrix address");
         for(const double rate:{-4.,4.}) {
             const auto d=satellite_dials(m,x,s,rate);
             const double q=1.-rate/299792.458,audio=*wide.audio_carrier_hz;
@@ -581,6 +597,10 @@ void fm_repeater_budget() {
                 long_word|=plan.word_seconds>=20.;
                 short_page|=plan.word_seconds*satellite_page_depth<=30.;
                 const auto& profile=plan.profile;
+                check(profile.satellite_channel==matrix::SatelliteChannel::scheduled(relay.norad)&&
+                      profile.channel_address().satellite_channel==
+                          matrix::SatelliteChannel::scheduled(relay.norad),
+                      "automatic/shared satellite RX calendar lost its scheduled Matrix identity");
                 check(profile.fm_compact==relay.matrix_fm_audio()&&profile.coded_mfsk&&
                       profile.mfsk_interleave_depth()>=satellite_page_depth,
                       "Automatic or shared FM calendar lost its public alphabet or 50-bit interleaving");
@@ -687,13 +707,15 @@ void uplink_tracking() {
         t.end_utc=start+4.096;
         t.latest_end_utc=t.end_utc+15.;
         t.link.inputs.carrier_hz=carrier;
-        t.link.plan=shared_satellite_plan(carrier,55,13,{});
+        const auto scheduled=matrix::SatelliteChannel::scheduled(m.norad);
+        t.link.plan=shared_satellite_plan(scheduled,carrier,55,13,{});
         // This is a fixed 4.096-second timing fixture, not an assertion
         // about the profile the Auto planner should currently prefer.
         const double audio=satellite_audio_hz(carrier);
         t.link.plan.profile=matrix::Profile{.copies=8,.address_mode=matrix::AddressMode::utc,
             .waveform=matrix::Waveform::mid_15_62,.audio_carrier_hz=audio,
-            .rf_shift_hz=carrier-audio,.absolute_carrier_hz=carrier,.coded_mfsk=true,.mfsk_looks=1};
+            .rf_shift_hz=carrier-audio,.absolute_carrier_hz=carrier,.satellite_channel=scheduled,
+            .coded_mfsk=true,.mfsk_looks=1};
         const auto& p=t.link.plan.profile;
         check(p.fsk_rate_hz()==62.5&&p.tone_spacing_hz()==62.5&&p.position_count()==32,
               "unexpected geometry for the short JO-97 train");
@@ -1506,9 +1528,10 @@ void relay_interruptions() {
     auto restart=matrix_interruption(jo,1.);
     auto fade=restart;
     fade.frequency_restart=false;
-    const auto local=shared_satellite_plan(jo.uplink_hz,37,8,fade);
-    const auto wide=shared_satellite_plan(jo.uplink_hz,37,8,restart);
-    const auto repeated=shared_satellite_plan(jo.uplink_hz,37,8,fade);
+    const auto jo_channel=matrix::SatelliteChannel::scheduled(jo.norad);
+    const auto local=shared_satellite_plan(jo_channel,jo.uplink_hz,37,8,fade);
+    const auto wide=shared_satellite_plan(jo_channel,jo.uplink_hz,37,8,restart);
+    const auto repeated=shared_satellite_plan(jo_channel,jo.uplink_hz,37,8,fade);
     check(local.fits&&wide.fits&&wide.margin_db>=8&&local.search.mfsk_offset_windows&&
           !wide.search.mfsk_offset_windows&&wide.word_seconds>local.word_seconds&&
           repeated.word_seconds==local.word_seconds&&repeated.margin_db==local.margin_db,
@@ -1518,14 +1541,22 @@ void relay_interruptions() {
     check(std::abs(rs.uplink_hz-ao7.uplink_hz)<(rs.bandwidth_hz+ao7.bandwidth_hz)/2&&
           matrix_interruption(rs)!=matrix_interruption(ao7),
           "Overlapping relay policy fixture is invalid");
+    const auto rs_address=matrix::SatelliteChannel::scheduled(rs.norad);
+    const auto ao_address=matrix::SatelliteChannel::scheduled(ao7.norad);
+    for(const auto address:{rs_address,ao_address,rs_address}) {
+        const auto same_rf=shared_satellite_plan(address,145'940'000.,48,8,{});
+        check(same_rf.fits&&same_rf.profile.satellite_channel==address,
+              "Cached geometry reused a different satellite's logical channel");
+    }
     check(cycle.surviving_fraction(55.99,.125)==0&&
           std::abs(cycle.surviving_fraction(56.,.125)-11.75/56.)<1.e-12&&
           std::abs(matrix_interruption(rs).surviving_fraction(20.,.125)-9.75/20.)<1.e-12,
           "Finite-word survival bound lost switching or partial-tone allowance");
     const double carrier=to.uplink_hz;
-    const auto clear=shared_satellite_plan(carrier,48,8,{});
-    const auto gap=shared_satellite_plan(carrier,48,8,cycle);
-    const auto again=shared_satellite_plan(carrier,48,8,{});
+    const auto to_channel=matrix::SatelliteChannel::scheduled(to.norad);
+    const auto clear=shared_satellite_plan(to_channel,carrier,48,8,{});
+    const auto gap=shared_satellite_plan(to_channel,carrier,48,8,cycle);
+    const auto again=shared_satellite_plan(to_channel,carrier,48,8,{});
     check(clear.fits&&gap.fits&&again.fits&&gap.word_seconds>=56&&
           gap.uninterrupted_margin_db&&gap.modeled_outage_fraction>0&&
           std::abs(gap.cn0_db_hz-clear.cn0_db_hz)<1.e-9&&

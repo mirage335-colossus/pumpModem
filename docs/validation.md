@@ -2053,6 +2053,39 @@ The controller now keeps the same projected input across survey changes
 and switches workers at a Matrix DATA handoff. These are device-free
 checks of routing and audio delivery.
 
+## Matrix satellite logical channels
+
+The [wire tests](../tests/test_matrix_wire_vectors.cpp) check the satellite
+domain against a literal address byte sequence, preserve the terrestrial
+vectors, and compare keyed schedules across RF changes, contexts, spacecraft
+and FEC labels. The [catalog test](../tests/test_satellite_link.cpp) checks
+that each mode resolves to the same spacecraft name in both contexts.
+It also alternates RS-44 and AO-7 on identical cached RF geometry.
+
+In the [native receiver test](../tests/test_matrix_simulation.cpp)
+(`test_matrix_simulation --channel-identity`), the two stations used
+145.969 and 435.636 MHz RF shift declarations with a simulated 25 Hz
+residual. Both Console and scheduled reception recovered the payload and
+observed physical quiet before completion. The negative controls rejected
+another spacecraft, context or FEC label. The [audio tests](../tests/test_matrix_audio.cpp)
+also rejected UTC slot reuse across AO-7 A and B while allowing independent
+context and FEC reservations.
+
+The first shared-profile replay missed DATA because the independent
+receiver planner lacked the transmitter's spacecraft identity. A QO-100
+preview also lost the identity when the frequency reference was unverified.
+The planners now require an explicit channel and retain it on failed quotes.
+The [transfer](../tests/test_satellite_transfer.cpp) and
+[panel](../tests/test_satellite_panel.cpp) checks passed after those repairs.
+The [duplex test](../tests/test_gui_matrix_duplex.cpp) caught a separate
+Map-only handoff failure. Ordinary reception now resumes on release of
+satellite tuning. The fixture also switches spacecraft on the same USB
+endpoint and dial, and checks continuous capture through Doppler steps.
+
+These native tests use generated signals and simulated audio devices.
+The [new satellite convention](matrix-satellite.md#satellite-logical-channel)
+requires matching software at both ends. No over-the-air result is implied.
+
 ## Legacy satellite wide acquisition
 
 The [native IF fixture](../tests/test_legacy_satellite_if.cpp) sends

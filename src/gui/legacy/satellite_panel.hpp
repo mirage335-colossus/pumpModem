@@ -92,6 +92,7 @@ public:
     bool tracking() const {
         return (tracking_||(scan_&&ft_station_))&&!observing_&&!screensaver_;
     }
+    std::optional<int> satellite_norad() const;
     void external_operator(bool external,bool if_consumer=false);
     std::uint64_t external_if_dial() const;
     double external_if_radius() const {return .5*(plan_.if_band.high-plan_.if_band.low);}

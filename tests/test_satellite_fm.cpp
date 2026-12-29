@@ -35,8 +35,11 @@ struct Replay {
     bool premature=false;
 };
 
-matrix::LinkPlan plan(double carrier,bool compact=true,matrix::Interruption interruption={}) {
-    auto result=shared_satellite_plan(carrier,55.,13.,interruption,satellite_page_depth,compact);
+matrix::LinkPlan plan(int norad,bool compact=true,matrix::Interruption interruption={}) {
+    const auto mode=std::ranges::find(satellite::catalog(),norad,&satellite::Mode::norad);
+    check(mode!=satellite::catalog().end(),"Missing FM relay");
+    auto result=shared_satellite_plan(matrix::SatelliteChannel::scheduled(mode->norad),
+                                      mode->uplink_hz,55.,13.,interruption,satellite_page_depth,compact);
     std::cout<<"Calendar "<<result.profile.position_count()<<" x "<<result.profile.tone_spacing_hz()
              <<" Hz, "<<result.profile.mfsk_looks<<" looks, "<<result.profile.copies<<" copies, "
              <<result.word_seconds*page.size()<<" s, search ±"<<result.search.carrier_radius_hz
@@ -204,9 +207,9 @@ void sensitivity_comparison(int first_cn0,int last_cn0,int trials,int half_width
     // The 5 s public word floor gives a 25.6 s page with exactly the
     // same visit timing for both alphabets. Use each native RX search.
     const matrix::Interruption interruption{1.,0.,0.,5.};
-    const auto link=compact_grid(plan(145'990'000.,true,interruption),false);
+    const auto link=compact_grid(plan(25544,true,interruption),false);
     const auto narrow=compact_grid(link,true);
-    const auto full=plan(145'990'000.,false,interruption);
+    const auto full=plan(25544,false,interruption);
     check(narrow.profile.tone_samples()==link.profile.tone_samples()&&
           full.profile.tone_samples()==link.profile.tone_samples()&&
           full.profile.copies==link.profile.copies&&full.word_seconds==link.word_seconds,
@@ -366,7 +369,7 @@ void dense_replay(const matrix::LinkPlan& link) {
 // Acquisition near threshold is stochastic. Report complete pages without
 // making a small-sample success rate a pass/fail condition for the suite.
 void motion_comparison(bool obstructed) {
-    const auto link=plan(145'990'000.,true,{1.,0.,0.,5.});
+    const auto link=plan(25544,true,{1.,0.,0.,5.});
     std::cout<<(obstructed?"25 dB-Hz, reduced drive, narrower voice path and 24 dB opening fade":
                            "24 dB-Hz, nominal drive and voice path")<<'\n';
     for(const bool narrow:{true,false}) {
@@ -384,7 +387,7 @@ void motion_comparison(bool obstructed) {
 }
 
 void sampled_limiter_path() {
-    const auto link=plan(145'925'000.,false);
+    const auto link=plan(101101,false);
     auto sim=flat_path();
     auto relay=matrix::FmRelay{.path=matrix::FmPath::limiter};
     relay.sample_seconds=.1;
@@ -500,7 +503,7 @@ void fm_paths() {
     // V/u FM repeaters (e.g. ISS/SO-50) return conventional audio FM. Their
     // asymmetric audio excitation must survive the limiter/discriminator and
     // be decoded by the ordinary keyed-phase SSB Matrix receiver.
-    const auto audio=plan(145'990'000.);
+    const auto audio=plan(25544);
     const auto& profile=audio.profile;
     expect_edge(audio,290.);
     dense_replay(audio);
@@ -521,7 +524,7 @@ void fm_paths() {
 
     // SO-131 is modeled as an experimental phase-preserving limiting path;
     // it remains a separate, explicitly selected relay assumption.
-    const auto limiter=plan(145'925'000.,false);
+    const auto limiter=plan(101101,false);
     expect_complete("SO-131 limiter",limiter,matrix::FmPath::limiter,68.,52.);
     expect_complete("SO-131 limiter with opening fade",limiter,matrix::FmPath::limiter,68.,52.,true);
     sampled_limiter_path();
