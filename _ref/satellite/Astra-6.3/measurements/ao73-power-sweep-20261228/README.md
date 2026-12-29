@@ -30,7 +30,9 @@ for Auto. Elevation alone sets 35 / 25 / 20 / 25 / 35 W on the original
 waveform with no further reduction. It compares four relays at 20°,
 the modeled pass and the six measured DATA returns. The [fixed-power
 comparison](cap-study/fixed.md) examines the worst parts of the links
-at 35 W UHF and 50 W VHF. The [partial-loss trials](fade-study/README.md)
+at 35 W UHF and 50 W VHF. The [shared transponder study](cap-study/sharing.md)
+estimates how much and how long an existing SSB caller could be attenuated
+with an unexpected antenna lobe or a more sensitive relay. The [partial-loss trials](fade-study/README.md)
 test which two recorded words still completed when selected tone intervals
 were replaced by background. Both are offline studies.
 

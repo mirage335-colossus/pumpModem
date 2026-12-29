@@ -1,7 +1,7 @@
 // Offline sensitivity calculation. Run from cap-study as described in README.md.
 #include "datapump/satellite/gp.hpp"
 #include "datapump/satellite/noise.hpp"
-#include "datapump/satellite/uplink.hpp"
+#include "station.hpp"
 #include "datapump/matrix/session.hpp"
 #include <algorithm>
 #include <array>
@@ -14,33 +14,11 @@
 namespace sat = datapump::satellite;
 namespace mx = datapump::matrix;
 using namespace std;
+using namespace field;
 
-constexpr sat::Site tx{30.5052, -97.8203, 240.}, rx{32.74884, -105.9776, 1234.};
 constexpr double ref_time = 1798496627.712 + 1.536, ref_w = 8.75;
-constexpr long day_start = 1798416000; // 2026-12-28 UTC
-constexpr double rad = numbers::pi / 180.;
 constexpr double voice_mean=mx::average_fraction(mx::AveragePower::voice);
 constexpr double voice_peak=mx::peak_fraction(mx::AveragePower::voice);
-
-double proposed(double el) {
-    if (el < -5 || el > 90) throw runtime_error("elevation outside proposal");
-    if (el < 10) return 35;
-    if (el < 15) return 25;
-    if (el < 30) return 20;
-    if (el < 60) return 25;
-    return 35;
-}
-
-double step(double hz, double w) {
-    return sat::ic7100_power_percent(hz, w) * sat::ic7100_power_scale_watts(hz) / 100;
-}
-
-double vertical(const sat::Position& p, double tilt=0, double heading=0) {
-    const double e=p.elevation_deg*rad, t=tilt*rad;
-    const double u=sin(e)*cos(t)+cos(e)*sin(t)*cos((p.azimuth_deg-heading)*rad);
-    if (abs(u)>=1.) throw runtime_error("exact antenna null");
-    return 20*log10(cos(numbers::pi*u/2)/sqrt(1-u*u));
-}
 
 struct Path {
     sat::Position up,down;
