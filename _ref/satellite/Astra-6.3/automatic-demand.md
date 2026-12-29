@@ -1,5 +1,9 @@
 # Automatic uplink power and mean transponder demand
 
+The [Auto TX elevation evaluation](auto-tx-elevation.md) compares this
+demand-based approach with direct PEP by elevation and fixed maximum
+power. The proposed schedule remains an offline study.
+
 **AO-73 field evidence, 28 December 2026 UTC.** The
 [power sweep and Auto TX assessment](measurements/ao73-power-sweep-20261228/README.md#implications-for-auto-tx-power)
 compare nominal radio settings, actual meter readings, aligned Matrix

@@ -1560,6 +1560,12 @@ the transmit or receive path in **Pass and radio**.
 
 ### Choosing TX power
 
+The [Auto TX elevation study](../_ref/satellite/Astra-6.3/auto-tx-elevation.md)
+evaluates a proposed alternative for linear LEO passes. It explains why a
+weak return can coincide with a strong uplink and how antenna patterns
+affect other callers. The five elevation steps are experimental. The
+controls below describe current Auto behavior.
+
 With **IC-7100 USB**, leave **TX power** on **Auto** to let Data Pump
 choose the drive for the pass. Choose a numeric limit if you want a
 lower ceiling. Simulation, extended dials and converter IFs use the same rule.

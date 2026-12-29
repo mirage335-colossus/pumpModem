@@ -325,6 +325,7 @@ These routes can complement each other. Start by asking whether the forecast and
 | How do scanning and orbit fitting interact after 3, 7 and 21 days? | [Single-radio coverage and two-site forecast experiments](recovery-replay.md) |
 | When do ionospheric delay, Faraday rotation, scintillation or HF penetration dominate? | [Plasma, irregularities and measured disturbances](ionosphere.md) |
 | What can “omnidirectional” actually cover at a fixed or moving station? | [Antenna patterns, ground, obstructions, noise and diversity](antennas-and-local-channel.md) |
+| Should Matrix Auto TX set power by elevation? | [Proposed UHF and VHF steps, measured loss, pass geometry and transponder sharing](auto-tx-elevation.md) |
 | Which amateur SSB transponders have recent evidence of operation? | [Worldwide inventory and frequency plans](operational-ssb-satellites.md) |
 | How do real transponders differ, and what can drift, overload or turn off? | [Spacecraft studies and mode restrictions](spacecraft.md) |
 | When does a weak signal matter to other users? | [Two-leg link budget, shared loading and interference](link-and-coexistence.md) |

@@ -54,6 +54,11 @@ six SDR sites and seven clean Matrix reference signals. The
 [replay notes](../_ref/satellite/Astra-6.3/measurements/ao7-matrix-20261228/replay.md)
 explain why none of the observed candidates establishes delivery.
 
+The [Matrix Auto TX power evaluation](../_ref/satellite/Astra-6.3/auto-tx-elevation.md)
+compares proposed UHF and VHF elevation settings with fixed power and
+current Auto. It connects uncertain antenna patterns and observed path
+loss to whole-pass reception and the effect on other callers.
+
 The [AO-73 field power sweep](../_ref/satellite/Astra-6.3/measurements/ao73-power-sweep-20261228/README.md)
 preserves full-pass recordings, native `ab3pi` replays down to a nominal 8.75 W
 setting, and an unsuccessful 4.9 W trial at lower elevation. The

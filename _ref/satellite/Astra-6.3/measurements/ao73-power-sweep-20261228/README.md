@@ -25,6 +25,10 @@ Fort Worth Ham Encounters independently identified the first 35 W Morse and Matr
 
 ## Implications for Auto TX power
 
+Start with the [Auto TX power evaluation](../../auto-tx-elevation.md)
+for the proposed settings, what the observations can establish and
+which assumptions to revisit for a different antenna or satellite.
+
 The [direct PEP study](cap-study/README.md) evaluates a proposed replacement
 for Auto. Elevation alone sets 35 / 25 / 20 / 25 / 35 W on the original
 waveform with no further reduction. It compares four relays at 20°,
