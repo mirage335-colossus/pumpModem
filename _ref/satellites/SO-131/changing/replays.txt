@@ -1,0 +1,12 @@
+SO-131 AR2 bandlimited IF jumps=0 seconds=208 words=0 quiet=0 complete=0
+SO-131 AR2 bandlimited IF jumps=1 DATA ordinal=878140052 sample=43160 score=12.1896 cutoff=9.47028 seconds=208 words=1 quiet=5 complete=1
+SO-131 ARc-01 automatic IF jumps=0 seconds=180 words=0 quiet=0 complete=0
+SO-131 ARc-01 automatic IF jumps=1 DATA ordinal=878181617 sample=43928 score=10.5187 cutoff=9.47028 seconds=180 words=1 quiet=5 complete=1
+SO-131 ARc-01 fixed 0.000000 jumps=0 seconds=180 words=0 quiet=0 complete=0
+SO-131 ARc-01 fixed 0.000000 jumps=1 seconds=180 words=0 quiet=0 complete=0
+SO-131 ARc-01 fixed -1290.000000 jumps=0 DATA ordinal=878181617 sample=43928 score=10.3296 cutoff=9.05708 seconds=180 words=1 quiet=5 complete=1
+SO-131 ARc-01 fixed -1290.000000 jumps=1 DATA ordinal=878181617 sample=43928 score=10.3296 cutoff=9.05708 seconds=180 words=1 quiet=5 complete=1
+SO-131 NYc-01 automatic IF jumps=1 seconds=180 words=0 quiet=0 complete=0
+SO-131 WVc-01 automatic IF jumps=1 seconds=179.896 words=0 quiet=0 complete=0
+automatic start=1798563455.024000 center=11.424279 seconds=136.880000 words=0 quiet=0 complete=0
+jumps=0

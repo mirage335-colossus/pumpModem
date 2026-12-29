@@ -14,6 +14,7 @@ and [Matrix satellite guide](../../../docs/matrix-satellite.md).
 | [Scheduled grid comparison](#scheduled-grid-comparison) | Synthetic trials with the two default public schedules, the earlier and current inverse, and an uncorrected control. |
 | [29 December, 16:52 UTC pass](20261229-1652/field/README.md) | First 16-position field test. The completed short transmission led all 1,024 candidates in the known-opening comparison. The normal receiver missed it. Includes the [original plan](20261229-1652/README.md), recordings, radio logs and replay tools. |
 | [Downlink waterfalls and residual chirp](20261229-1652/field/waterfall/README.md) | The 16-position recording shows a likely downward sweep in tone 87. A larger arc near the end did not track the scheduled tone sequence. |
+| [Receiver under changing chirp](changing/README.md) | Mid-message changes in sweep direction and relay response, missing first halves, and fresh field replays with the normal receiver. |
 
 ## Replaying the receiver
 
