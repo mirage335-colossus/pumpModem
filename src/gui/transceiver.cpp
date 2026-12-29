@@ -47,13 +47,17 @@ std::string ats_input(const legacy_ui::Controller& legacy,const matrix_ui::Contr
 }
 Transceiver::Transceiver(fast_ui::Controller& f,legacy_ui::Controller& l,matrix_ui::Controller& m,bool simulation_only)
     :fast(f),legacy(l),matrix(m),lab(simulation_only) {
+    matrix.set_console_if_source([&l]{return l.console_if_tuning();});
     matrix.set_receive_calibration([&l,&m] {
         const auto serial=m.radio_serial();
         const bool satellite=m.radio_mode()=="usb-d";
         const auto correction=l.receiver_correction(satellite?serial:l.radio_serial());
         // Satellite Matrix already offsets its physical dial and continuous
         // trajectory together. Keep the audio sample-rate correction here.
-        const auto shift=satellite?0.:correction.translation(double(whole_hz(l.radio_dial())),l.radio_mode());
+        // IF conversion is RF-oriented up to the final LSB conjugation.
+        const auto physical=l.console_if_dial();
+        const auto shift=satellite?0.:physical?correction.translation(double(physical),"USB-D"):
+            correction.translation(double(whole_hz(l.radio_dial())),l.radio_mode());
         return matrix::ReceiveCalibration{correction.sample_ppm,shift};
     },[&l](std::string_view serial,double dial) {
         return l.receiver_correction(serial).translation(dial,"USB-D");
@@ -124,6 +128,7 @@ void Transceiver::reconcile() {
     // Idempotent selected/page calls are essential to preserve the armed pass.
     if(!matrix_satellite())matrix.satellite_page(false);
     if(modem!="matrix"&&!observing())matrix.selected(false);
+    legacy.receive_path(receive_path_,external&&modem=="matrix");
     legacy.station_role(observing(),external&&!legacy_satellite()&&direct(),external&&legacy_satellite());
     if(modem=="legacy") {
         legacy.selected(true);
@@ -153,7 +158,7 @@ void Transceiver::route_audio() {
     const bool playback=!paired||legacy.operator_audio_tx();
     fast.set_radio_audio(modem=="fast"?paired:std::nullopt,modem!="fast"||playback);
     matrix.set_radio_audio(modem=="matrix"?paired:std::nullopt,modem=="matrix"&&legacy_satellite(),
-                           modem!="matrix"||playback);
+                           modem!="matrix"||playback,paired&&!paired->empty()?legacy.console_if_dial():0);
 }
 OscillatorAccess Transceiver::oscillator_access() const {
     if(ats()) {
@@ -196,6 +201,13 @@ const ui::FieldState& Transceiver::field(F id) const {
     const bool manual_input=in_tunnel&&tunnel_live&&tunnel_manual();
     const auto paired=radio_audio();
     switch(id) {
+    case F::transceiver_receive_path:
+        state.options={{"auto","Auto"},{"wide","Force WideIF"}};
+        state.selected=receive_path_==satellite::ReceivePath::wide_if?"wide":"auto";
+        if(state.selected=="wide")state.display_text="WideIF";
+        state.visible=receive_path_visible();
+        state.enabled=state.visible&&editable&&!observing();
+        return state;
     case F::transceiver_gain:
         state=matrix.field(F::satellite_gain);
         state.visible=satellite();
@@ -409,6 +421,14 @@ void Transceiver::select(F id,const std::string& value) {
         if(id==F::transceiver_channels) {tunnel_channel=value;return;}
     }
     switch(id) {
+    case F::transceiver_receive_path:
+        if(value==current.selected)return;
+        receive_path_=value=="wide"?satellite::ReceivePath::wide_if:satellite::ReceivePath::automatic;
+        // This preference belongs to the fixed dial. In satellite mode even
+        // a borrowed Matrix Console follows the tracking owner's IF. Apply
+        // the remembered selection on return without disturbing reception.
+        if(!satellite())reconcile();
+        return;
     case F::transceiver_gain:
         if(value==current.selected)return;
         matrix.set_station_gain(value);
@@ -465,7 +485,8 @@ Transceiver::ScaleFrame Transceiver::scale() const {
     }
     // Compute the axis from the selected radio even before a capture is
     // ready. Legacy keeps its IC-7100 preview when tracking is paused.
-    frame.windows.wide_if=frame.index&&(frame.controlled||legacy_satellite());
+    frame.wide_if=frame.index&&(frame.controlled||legacy_satellite())&&modem!="fast";
+    frame.windows.wide_if=frame.wide_if;
     if(offset_target!=frame) {
         offset_target=frame;
         offset_edit.reset();

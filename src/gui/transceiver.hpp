@@ -2,6 +2,7 @@
 #include "ui_contract.hpp"
 #include "satellite_scale.hpp"
 #include "oscillator_access.hpp"
+#include "datapump/satellite/receive_path.hpp"
 #include <array>
 #include <optional>
 #include <string>
@@ -25,7 +26,7 @@ public:
         std::optional<std::size_t> index;
         bool matrix=false;
         P page{};
-        bool locked=false,controlled=false;
+        bool locked=false,controlled=false,wide_if=false;
         bool operator==(const ScaleTarget&) const=default;
     };
     struct ScaleFrame : ScaleTarget {
@@ -44,6 +45,7 @@ private:
     static constexpr auto last=static_cast<unsigned>(F::transceiver_gain);
     mutable std::array<ui::FieldState,last-first+1> states;
     std::string modem,force="auto";
+    satellite::ReceivePath receive_path_=satellite::ReceivePath::automatic;
     std::string tunnel_mode,tunnel_dial,tunnel_device;
     // Manual Tunnel audio belongs to its own listener. A moving USB profile
     // must never overwrite a fixed external receiver's dial or sound card.
@@ -73,6 +75,9 @@ public:
     std::uint64_t tunnel_shift() const;
     bool matrix_satellite() const {return force=="matrix";}
     bool observing() const {return modem=="legacy"&&matrix_satellite();}
+    bool receive_path_visible() const {
+        return (modem=="matrix"||modem=="legacy")&&(direct()||legacy_satellite());
+    }
     bool observing_tx() const;
     bool satellite() const {return modem=="tunnel"||matrix_satellite()||legacy_satellite();}
     std::optional<std::string> radio_audio() const;

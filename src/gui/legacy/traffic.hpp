@@ -9,6 +9,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <tuple>
 
 namespace datapump::gui::legacy_ui {
 // One assembly per physical carrier. Only the tuned decoder feeds incremental
@@ -144,7 +145,7 @@ private:
     std::map<std::pair<legacy::Mode,double>,Line> tracks_;
     // Display-only continuations for the adjacent IF channels. They do
     // not enter the primary decoder's text or verification state.
-    std::map<std::pair<legacy::Mode,int>,std::uint64_t> if_records_;
+    std::map<std::tuple<legacy::Mode,int,int>,std::uint64_t> if_records_;
     std::deque<Message> messages_;
     std::deque<Unpaired> unpaired_;
     std::string tuned_wire_;

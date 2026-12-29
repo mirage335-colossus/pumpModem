@@ -71,6 +71,26 @@ radio dial does not redefine the agreed Matrix channel on each Doppler
 update. For automatic pass scheduling use [Matrix Satellite](matrix-satellite.md)
 instead.
 
+**Fixed RX → Force WideIF** lets fixed-frequency Console receive through the
+IC-7100's 12 kHz IF. The [shared control](gui-contract.md#shared-transceiver-controls)
+defaults to **Auto**, which uses ordinary audio for fixed-frequency Console
+reception. Both settings keep WideIF for Matrix satellite reception,
+including passive reception and Matrix Console following Legacy digital
+satellite tracking. For a fixed USB or LSB dial, the second VFO keeps the
+original DATA transmit frequency and sideband. Wait for the confirmed USB route.
+
+The receiver translates the acknowledged RF dial and applies the local
+clock corrections before the normal decoder. LSB is conjugated so the
+tone order matches the original audio. On ordinary full-width coded
+MFSK, a moving-tone search can first recenter a displaced signal by up
+to ±6 kHz. The available range depends on dial placement and the
+[measured IF shoulders](matrix-satellite.md#automatic-matrix-reception).
+A persistent carrier alone cannot identify a word. Sparse or competing
+signals can defeat coarse acquisition. Keep the agreed oscillator models
+and fine search. Hopping, compact grids and active Helper tracking use
+their own search on the translated input. This receiver choice is
+independent of the wide-offset waveform settings in a link plan.
+
 Turn on **Developer mode** to see the **Matrix Modem**, **Matrix Simulation**,
 **Matrix Processing**, **Matrix Transmission** and **Test Suites** tabs.
 Simulation-only sessions omit **Matrix Transmission**. The **Matrix FHSS**

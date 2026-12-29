@@ -43,18 +43,23 @@ void established_default() {
 }
 
 void transceiver_geometry() {
-    constexpr std::array fields{Slot::transceiver_radio,Slot::transceiver_mode,Slot::transceiver_device,
+    constexpr std::array fields{Slot::transceiver_radio,Slot::transceiver_mode,Slot::transceiver_receive_path,Slot::transceiver_device,
         Slot::transceiver_channels,Slot::transceiver_rf_shift,Slot::transceiver_baseband,
         Slot::transceiver_shift,Slot::transceiver_fhss_lower,Slot::transceiver_fhss_upper};
     // Compact 10 px Courier captions and selector values, including the
     // native arrows and a nine-digit dial beside the Legacy preset button.
-    constexpr std::array required_width{92,61,73,62,85,79,61,61,61};
+    constexpr std::array required_width{92,61,70,73,62,85,79,61,61,61};
     Control scale{Kind::bitmap,Field::count,Command::none,Bitmap::satellite_tuning_bar};
     scale.slot=Slot::transceiver_scale;
     scale.bitmap_caption=BitmapCaption::compact;
     scale.hide_label=true;
-    for(const int width:{legacy_min_width,900,949,950,951,legacy_default_width,1130,1131,min_width,default_width,1920}) {
-        const DesktopLayout layout(width,legacy_min_height);
+    for(const int width:{legacy_min_width,900,949,950,951,1029,1030,legacy_default_width,1130,1131,min_width,default_width,1920}) {
+        const DesktopLayout layout(width,legacy_min_height,true,false,false,false,true,false,true);
+        const DesktopLayout without_rx(width,legacy_min_height);
+        check(without_rx[Slot::transceiver_receive_path]==Rect()&&
+              without_rx[Slot::transceiver_device].x==without_rx[Slot::transceiver_mode].x+
+                  without_rx[Slot::transceiver_mode].w+4,
+              "An unavailable RX path must reserve no gap in the shared row");
         const auto selector=layout[Slot::fast_mode];
         const auto tabs_y=fast_page_top-28;
         int right=0;
@@ -81,8 +86,11 @@ void transceiver_geometry() {
         check(layout[Slot::transceiver_scale]==Rect{}&&persistent_slot(scale.slot),
               "The satellite scale must reserve no space in the ordinary transceiver row");
 
-        const DesktopLayout satellite(width,legacy_min_height,true,false,false,true);
-        const auto bar=control_layout(scale,{},width,legacy_min_height,{&scale,1},true,false,{},false,true);
+        const DesktopLayout satellite(width,legacy_min_height,true,false,false,true,true,false,true);
+        const DesktopLayout station(width,legacy_min_height,true,false,false,true,false,false,true);
+        check(station[Slot::transceiver_scale].w>=320&&station[Slot::transceiver_receive_path].w>=70,
+              "Default satellite controls cramped the tuner or hid RX path");
+        const auto bar=control_layout(scale,{},width,legacy_min_height,{&scale,1},true,false,{},false,true,true,false,true);
         check(bar.frame==satellite[Slot::transceiver_scale]&&bar.widget.w>=320&&bar.widget.h>=48&&
               bar.widget==bar.frame&&bar.caption_overlay&&bar.widget.y>airtime.y+airtime.h&&
               bar.widget.y+bar.widget.h==bar.caption.y+bar.caption.h&&
@@ -92,10 +100,21 @@ void transceiver_geometry() {
         for(const auto hidden:{Slot::transceiver_fhss_lower,Slot::transceiver_fhss_upper})
             check(satellite[hidden]==Rect{},"The tuning scale must replace the disabled hop controls");
         right=0;
-        for(const auto slot:{Slot::transceiver_radio,Slot::transceiver_mode,Slot::transceiver_device,
+        for(const auto slot:{Slot::transceiver_radio,Slot::transceiver_mode,Slot::transceiver_receive_path,Slot::transceiver_device,
                              Slot::transceiver_channels,Slot::transceiver_rf_shift,Slot::transceiver_baseband,
                              Slot::transceiver_shift,Slot::transceiver_gain,Slot::transceiver_scale}) {
             const auto field=satellite[slot];
+            if(slot==Slot::transceiver_receive_path) {
+                check(field.w>=70&&field.x>right&&field.y>=bar.frame.y&&
+                      field.y+field.h<=bar.frame.y+bar.frame.h,
+                      "Satellite RX path must fit without overlapping adjacent controls or the tuner");
+                right=field.x+field.w;
+                continue;
+            }
+            if(slot==Slot::transceiver_channels&&width<1030) {
+                check(field==Rect(),"Compact satellite row should reuse the hidden channel slot for RX path");
+                continue;
+            }
             check(field.x>right&&field.w>=61&&field.y>=bar.frame.y&&field.y+field.h<=bar.frame.y+bar.frame.h&&
                   (slot!=Slot::transceiver_gain||field.w>=68),
                   "Satellite tuning controls must stay in one non-overlapping row");
@@ -615,7 +634,7 @@ void supported_sizes() {
             // test_satellite_transceiver checks both header arrangements.
             case Slot::automatic_file_saving:case Slot::satellite_auto_clock:case Slot::simple_mode:
             case Slot::reserved_legacy_history:case Slot::reserved_legacy_gpu:
-            case Slot::transceiver_scale:case Slot::transceiver_gain:
+            case Slot::transceiver_scale:case Slot::transceiver_gain:case Slot::transceiver_receive_path:
             case Slot::legacy_console_dial:case Slot::legacy_rig:case Slot::legacy_console_sideband:
             case Slot::legacy_mono:case Slot::legacy_device:case Slot::legacy_suite_input:
             case Slot::legacy_dial:case Slot::legacy_sideband:

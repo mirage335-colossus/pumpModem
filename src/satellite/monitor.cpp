@@ -61,7 +61,8 @@ bool valid(RigPlan p,bool automatic) {
     if(p.track_tx_power&&(p.profile!=RigProfile::data||p.receive_only||p.operator_ptt||
        !p.tx_power_watts||!std::isfinite(*p.tx_power_watts)||*p.tx_power_watts<=0||
        (automatic&&*p.tx_power_watts>ic7100_power_scale_watts(p.tx_dial_hz))))return false;
-    if(p.legacy_if_hz&&(!automatic||p.profile!=RigProfile::data||p.operator_ptt||!dial(p.legacy_if_hz)))return false;
+    if(!p.valid_if_owner()||(p.legacy_if_hz&&(!automatic||
+       (p.profile!=RigProfile::data&&!console_data(p.profile))||!dial(p.legacy_if_hz))))return false;
     return dial(p.rx_dial_hz)&&(p.receive_only||(p.profile!=RigProfile::quiet&&dial(p.tx_dial_hz)));
 }
 bool same(RigPlan a,RigPlan b) {
@@ -847,9 +848,18 @@ audio::ReceiveTuning Monitor::tracked_tuning(std::weak_ptr<Monitor> radio,bool l
            !s.requested||!s.automatic||!s.ready||!s.radio_owned||s.closing||
            s.tx_fault||s.radio_failed||s.detector_failed||s.transmitting||
            s.external_ptt||s.key_actions||s.verify_request!=s.verify_done||
-           !matrix_receive_profile(s.applied)||legacy!=bool(s.applied.legacy_if_hz)||
+           legacy!=bool(s.applied.legacy_if_hz)||
            (legacy&&s.connection_epoch.load()!=epoch)||
            utc<std::max(s.listen_after,s.ft_after))return {};
+        if(legacy&&console_data(s.applied.profile)) {
+            // A fixed dial does not expire with a satellite trajectory or
+            // depend on UI polling. Its acknowledged window ends on a
+            // retune, reconnect, handoff or PTT, even at the same RF.
+            if(passive||!same(s.desired,s.applied)||s.physical_ack_utc<=0)return {};
+            return audio::TuningSegment{s.applied.rx_dial_hz-physical_rx(s.applied),
+                0.,utc+1.,s.generation,0,true,s.applied.if_band,s.applied.profile==RigProfile::console_lsb};
+        }
+        if(!matrix_receive_profile(s.applied))return {};
         double physical=0;
         auto segment=s.matrix.segment(utc,&physical);
         if(segment&&passive) {
@@ -1144,6 +1154,14 @@ void Monitor::audio(std::span<const float> samples,std::uint32_t rate,
            return !lane.offset_hz||lane.offset_hz< -12000||lane.offset_hz>15000||
                   lane.pcm.size()!=samples.size();
        }))) {s.clear_audio();return;}
+    // A continuous survey can switch between narrow center probes and
+    // FT within one capture. The overlapping 3 kHz lanes already cover FT.
+    std::array<audio::IfSlice,audio::IfSlice::max_adjacent> browser{};
+    if(adjacent.size()>audio::IfSlice::max_browser&&s.beacon_hz<=0&&s.center_probe==CenterProbe::off) {
+        const auto last=std::copy_if(adjacent.begin(),adjacent.end(),browser.begin(),
+            [](const auto& lane){return lane.offset_hz%audio::IfSlice::browser_step==0;});
+        adjacent=std::span(browser.begin(),last);
+    }
     const auto capacity=block_samples/(1+adjacent.size());
     const auto blocks=1+(samples.size()-1)/capacity;
     if(s.dropped.exchange(false,std::memory_order_acq_rel)||blocks>block_count-s.count) {

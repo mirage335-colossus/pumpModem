@@ -2223,7 +2223,25 @@ Update that table once for a new relay or revised displacement. Each
 modem retains its own nominal channels and demodulation. The AO-73
 thermal scheduling rule applies only to Matrix.
 
-A controlled IC-7100 listening for Matrix DATA
+The [Fixed RX selector](gui-contract.md#shared-transceiver-controls) has
+**Auto** as its default and **Force WideIF** as its other choice. Both use
+the wide IF for eligible Matrix satellite reception because satellite
+frequency translation can exceed the narrower acquisition range. This
+includes passive Listen, Search, Beacon and automatic prediction maintenance
+when the IC-7100 is controlled. The stored choice still controls
+fixed-frequency Console reception. PEP calibration and transmit preparation
+retain their required radio modes under either setting.
+
+During a controlled survey the receiver keeps one 48 ksample/s capture
+open across changes between Listen, Search, Follow beacon and Maintain
+orbits. Five overlapping USB channels cover the selected dial and offsets
+of ±3 and ±6 kHz. Numeric carrier and telemetry searches also use the
+intermediate 1.5 kHz steps. The waterfall follows the central channel.
+The receiver uses each confirmed physical VFO and its timestamp to
+reconstruct the held USB dial, so the detector applies Doppler once.
+A missing or unconfirmed dial interrupts observation.
+
+During wide acquisition a controlled IC-7100 listening for Matrix DATA
 uses FM FIL1 with USB set to pre-demodulator IF. The signal at the
 radio dial appears at 12 kHz in 48 ksample/s real audio. High RF maps to
 high IF. The [Cedar Park measurements](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/README.md)
@@ -2871,7 +2889,9 @@ as **Auto · 50%** and **Auto**. The shared **Satellite Predictions → Satellit
 source selector offers **All signals**, **Spacecraft references** or **Relay traffic** for passive surveys.
 This choice is shared with Legacy’s **Maintain predictions** operation. Outside Matrix
 windows, the radio rotates through **all enabled, tunable LEO plans**,
-even when you pin one relay for Matrix. For example, during overlapping
+even when you pin one relay for Matrix. A pinned receive-only reference
+has no Matrix window. Track Matrix keeps listening to that reference
+until you change targets or operations. During overlapping relay
 passes it can leave an RS-44 beacon, check JO-97 for FT4, then return for
 Matrix reception. **Pass and radio** identifies the current survey and
 receive dial. A single receiver can miss a burst while it visits another

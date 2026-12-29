@@ -1489,7 +1489,8 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
     return ui::control_layout(declaration,control(declaration).state,width,height,declarations,
                               false,false,
                               page_bounds(width,height),impl_->matrix_selected()&&impl_->developer_mode.checked,
-                              impl_->station.satellite(),impl_->developer_mode.checked,impl_->simple_mode.checked);
+                              impl_->station.satellite(),impl_->developer_mode.checked,impl_->simple_mode.checked,
+                              impl_->station.receive_path_visible());
 }
 ui::Rect Application::page_bounds(int width,int height) const {
     if(impl_->predictions())return {ui::margin,86,width-2*ui::margin,height-86};

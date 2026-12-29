@@ -110,7 +110,7 @@ enum class Field {
     legacy_sat_trim_target, legacy_sat_rx_trim, legacy_sat_tx_trim,
     legacy_sat_qo_rx_lo, legacy_sat_qo_tx_lo, legacy_sat_qo_gain, legacy_sat_qo_monitor,
     satellite_trim_target, satellite_tx_trim, satellite_calibration_status, satellite_tx_plan,
-    transceiver_radio, transceiver_mode, transceiver_device, transceiver_channels,
+    transceiver_radio, transceiver_mode, transceiver_receive_path, transceiver_device, transceiver_channels,
     transceiver_rf_shift, transceiver_baseband, transceiver_shift, transceiver_tuning,
     transceiver_fhss_lower, transceiver_fhss_upper, transceiver_gain,
     legacy_template_grid, legacy_template_other, legacy_template_cq, legacy_template_73, legacy_template_context,

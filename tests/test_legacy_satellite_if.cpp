@@ -1,4 +1,5 @@
 #include "datapump/legacy/session.hpp"
+#include "datapump/legacy/if_capture.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/audio.hpp"
 #include "legacy_if_projection.hpp"
@@ -81,10 +82,11 @@ void capture_boundaries() {
     Settings settings;
     settings.if_offsets={0,-3000,3000};
     bool valid=true;
+    bool lsb=false;
     std::uint64_t generation=1;
     settings.satellite_if=[&](double utc)->std::optional<Segment> {
         if(!valid)return {};
-        return Segment{-2200.,0.,utc+1.,generation,0,true,{}};
+        return Segment{lsb?900.:-2200.,0.,utc+1.,generation,0,true,{},lsb};
     };
     detail::SatelliteIfCapture capture(settings);
     std::vector<float> block(2400);
@@ -99,6 +101,8 @@ void capture_boundaries() {
             check(gaps==expected_gaps,"Legacy IF delivered across a discontinuity before signaling the gap");
             check(primary.size()==400&&adjacent.size()==2&&
                   adjacent[0].offset_hz==-3000&&adjacent[1].offset_hz==3000&&
+                  adjacent[0].audio_offset_hz()==(lsb?3000:-3000)&&
+                  adjacent[1].audio_offset_hz()==(lsb?-3000:3000)&&
                   adjacent[0].pcm.size()==primary.size()&&adjacent[1].pcm.size()==primary.size(),
                   "Legacy IF adjacent channels lost their common 8 kHz clock");
             check(std::chrono::abs(dated-(end-5ms))<1us,
@@ -123,6 +127,7 @@ void capture_boundaries() {
     block.back()=1.f;
     push(300ms,1);
     ++generation;
+    lsb=true;
     block.back()=0.f;
     push(350ms,2);
     valid=false;
@@ -132,21 +137,33 @@ void capture_boundaries() {
     push(500ms,3);
 }
 
-std::vector<float> make_if(Mode mode,int displacement_hz) {
+std::vector<float> make_if(Mode mode,int displacement_hz,bool lsb) {
     constexpr unsigned rate=48000;
-    constexpr double dial_offset=-2200.0;
+    const double dial_offset=lsb?900.:-2200.;
+    const double side=lsb?-1.:1.;
     constexpr double carrier=1500.0;
     constexpr std::size_t prefix=2*rate,suffix=3*rate;
     const std::string message=mode==Mode::ft4?"CQ K1ABC FN42":"CQ W9XYZ EN37";
     const auto base=ftx_baseband(mode,message);
     constexpr unsigned ratio=rate/sample_rate;
     std::vector<float> result(prefix+base.size()*ratio+suffix);
-    const double rf=12000.0+dial_offset+carrier+displacement_hz;
+    const double rf=12000.0+dial_offset+side*carrier+displacement_hz;
     for(std::size_t n=0;n+ratio<base.size()*ratio;++n) {
         const auto i=n/ratio;
         const auto z=base[i]+(base[i+1]-base[i])*(float(n%ratio)/ratio);
         const auto phase=2.0*std::numbers::pi*rf*(prefix+n)/rate;
-        result[prefix+n]=float(.48*(z.real()*std::sin(phase)+z.imag()*std::cos(phase)));
+        result[prefix+n]=float(.48*(z.real()*std::sin(phase)+side*z.imag()*std::cos(phase)));
+    }
+    if(lsb) {
+        // A second simultaneous caller at -3450 Hz appears in two lanes,
+        // at 3450 Hz on the primary and 450 Hz on the -3000 Hz slice.
+        const auto other=ftx_baseband(mode,"CQ W9XYZ EN37");
+        for(std::size_t n=0;n+ratio<other.size()*ratio;++n) {
+            const auto i=n/ratio;
+            const auto z=other[i]+(other[i+1]-other[i])*(float(n%ratio)/ratio);
+            const auto phase=2.*std::numbers::pi*(12000.+dial_offset-3450.)*(prefix+n)/rate;
+            result[prefix+n]+=float(.38*(z.real()*std::sin(phase)-z.imag()*std::cos(phase)));
+        }
     }
     // A weak fixed tone belongs to the primary dial and is intentionally not
     // valid FT. Its presence must not duplicate the displaced sideband decode.
@@ -163,11 +180,11 @@ void wait_for(const std::function<bool()>& condition,std::chrono::seconds timeou
     }
 }
 
-void decode_edge(Mode mode,int displacement) {
+void decode_edge(Mode mode,int displacement,bool lsb=false) {
     const auto expected=mode==Mode::ft4?"CQ K1ABC FN42":"CQ W9XYZ EN37";
     {
         std::lock_guard lock(fixture::mutex);
-        fixture::input=make_if(mode,displacement);
+        fixture::input=make_if(mode,displacement,lsb);
     }
     fixture::narrow=false;
 
@@ -180,8 +197,8 @@ void decode_edge(Mode mode,int displacement) {
     settings.capture_observer=monitor.capture_observer();
     settings.if_observer=monitor.if_observer();
     settings.if_offsets={0,-6000,-3000,3000,6000};
-    settings.satellite_if=[](double utc)->std::optional<datapump::audio::TuningSegment> {
-        return datapump::audio::TuningSegment{-2200.0,0.0,utc+120.0,1,0,true,{}};
+    settings.satellite_if=[lsb](double utc)->std::optional<datapump::audio::TuningSegment> {
+        return datapump::audio::TuningSegment{lsb?900.:-2200.,0.0,utc+120.0,1,0,true,{},lsb};
     };
     Session session;
     session.configure(settings);
@@ -211,6 +228,13 @@ void decode_edge(Mode mode,int displacement) {
           "Legacy satellite IF did not retain the displaced channel offset");
     check(std::abs(found->config.carrier_hz-1500.0)<6.0,
           "Legacy satellite IF decode carrier is not near the generated audio carrier");
+    if(lsb) {
+        const auto overlap=[](const Detection& d){return d.text=="CQ W9XYZ EN37";};
+        const auto other=std::ranges::find_if(detections,overlap);
+        check(std::ranges::count_if(detections,overlap)==1&&
+              std::abs(other->if_offset_hz-other->config.carrier_hz+3450.)<6.,
+              "LSB overlap failed to yield a unique detection at the actual RF offset");
+    }
     monitor.close();
     session.close();
 }
@@ -248,6 +272,107 @@ void reject_narrow_host_format() {
     session.close();
     fixture::narrow=false;
 }
+
+void passive_survey_capture() {
+    // The satellite survey entry point must project a displaced signal into
+    // its adjacent 8 kHz lane. The public observer is only a segment marker;
+    // raw 48 kHz IF must never be exposed as ordinary audio.
+    constexpr unsigned rate=48000;
+    constexpr int displacement=6000;
+    constexpr double audio_hz=1500.0;
+    constexpr double rf_hz=12000.0-2200.0+displacement+audio_hz;
+    std::vector<float> input(rate/2);
+    for(std::size_t i=0;i<input.size();++i)
+        input[i]=.35f*std::sin(float(2.0*std::numbers::pi*rf_hz*i/rate));
+    {
+        std::lock_guard lock(fixture::mutex);
+        fixture::input=std::move(input);
+    }
+    fixture::narrow=false;
+    fixture::consumed_blocks=0;
+
+    Settings settings;
+    settings.config={Mode::morse,1500};
+    settings.device="fixture-wide-if-survey";
+    settings.if_offsets={0,displacement};
+    settings.satellite_if=[](double utc)->std::optional<datapump::audio::TuningSegment> {
+        return datapump::audio::TuningSegment{-2200.0,0.0,utc+120.0,7,0,true,{}};
+    };
+    std::stop_source source;
+    unsigned ready=0,begin=0,end=0,nonempty_audio=0,if_calls=0;
+    double adjacent_rms=0.;
+    std::chrono::steady_clock::time_point dated{};
+    CaptureTiming timing{};
+    settings.observer=[&](std::span<const float> pcm,std::uint32_t sample_rate) {
+        if(!pcm.empty())++nonempty_audio;
+        if(pcm.empty()&&sample_rate==datapump::legacy::sample_rate)++begin;
+        if(pcm.empty()&&sample_rate==0)++end;
+    };
+    settings.if_observer=[&](std::span<const float> primary,
+                             std::span<const Monitor::IfSlice> adjacent,
+                             std::chrono::steady_clock::time_point block_end,
+                             CaptureTiming block_timing) {
+        ++if_calls;
+        check(adjacent.size()==1&&primary.size()==adjacent[0].pcm.size()&&primary.size()>0,
+              "Passive Legacy survey IF lanes are not aligned 8 kHz blocks");
+        check(adjacent[0].offset_hz==displacement,
+              "Passive Legacy survey lost the requested +6 kHz IF lane");
+        double energy=0.;
+        for(float value:adjacent[0].pcm)energy+=double(value)*value;
+        adjacent_rms=std::sqrt(energy/adjacent[0].pcm.size());
+        dated=block_end;
+        timing=block_timing;
+        source.request_stop();
+    };
+    capture_if(settings,source.get_token(),[&]{++ready;});
+    check(ready==1,"Passive Legacy survey readiness callback was not delivered exactly once");
+    check(begin==1&&end==1,"Passive Legacy survey omitted its observer segment markers");
+    check(nonempty_audio==0,"Passive Legacy survey leaked raw IF to the ordinary audio observer");
+    check(if_calls>0&&adjacent_rms>.01,
+          "Passive Legacy survey did not project the off-center +6 kHz signal");
+    check(dated!=std::chrono::steady_clock::time_point{},
+          "Passive Legacy survey omitted its projected block timestamp");
+    check(timing.source!=CaptureTiming::Source::uncertain,
+          "Passive Legacy survey lost usable capture timing");
+
+    // A Session with only a primary observer must still receive projected
+    // audio. Put the same synthetic signal on the primary virtual dial.
+    Settings primary=settings;
+    primary.if_observer={};
+    primary.satellite_if=[](double utc)->std::optional<datapump::audio::TuningSegment> {
+        return datapump::audio::TuningSegment{3800.,0.,utc+120.,8,0,true,{}};
+    };
+    std::atomic<bool> projected=false;
+    primary.observer=[&](std::span<const float> pcm,std::uint32_t rate) {
+        if(rate==sample_rate&&pcm.size()==400&&
+           std::ranges::any_of(pcm,[](float value){return std::abs(value)>.05f;}))projected=true;
+    };
+    Session receiver;
+    receiver.configure(primary);
+    receiver.listen();
+    wait_for([&]{return projected.load();},5s);
+    receiver.cancel();
+    wait_for([&]{return !receiver.active();},5s);
+    receiver.close();
+
+    // The same public entry point rejects a narrow device before delivering
+    // samples or claiming that the survey is ready.
+    fixture::narrow=true;
+    fixture::consumed_blocks=0;
+    Settings narrow=settings;
+    narrow.observer=[](std::span<const float>,std::uint32_t){};
+    narrow.if_observer=[](std::span<const float>,std::span<const Monitor::IfSlice>,
+                          std::chrono::steady_clock::time_point,CaptureTiming){};
+    unsigned narrow_ready=0;
+    bool rejected=false;
+    try {capture_if(narrow,{},[&]{++narrow_ready;});}
+    catch(const std::exception& error) {
+        rejected=std::string(error.what()).find("19.5 kHz")!=std::string::npos;
+    }
+    check(rejected&&narrow_ready==0&&fixture::consumed_blocks==0,
+          "Passive Legacy survey accepted a narrow host or consumed input before rejection");
+    fixture::narrow=false;
+}
 }
 
 int main() {
@@ -256,7 +381,9 @@ int main() {
         capture_boundaries();
         decode_edge(Mode::ft4,6000);
         decode_edge(Mode::ft8,-6000);
+        decode_edge(Mode::ft4,-6000,true);
         reject_narrow_host_format();
+        passive_survey_capture();
         std::cout<<"Legacy satellite wide-IF FT4/FT8 acquisition checks passed\n";
     } catch(const std::exception& error) {
         std::cerr<<error.what()<<'\n';

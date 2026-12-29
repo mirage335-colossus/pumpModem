@@ -265,8 +265,11 @@ changing channel and calibrating either dial, see the
 
 **Radiotelegraphy and monitoring.** Choose **Morse / data** for
 700 Hz CW audio or select another modulation. Click a signal in the
-waterfall to move the audio cursor. In data mode the paired IC-7100
-supplies [wide IF over USB](legacy-frequencies.md#satellite-search-presets).
+waterfall to move the audio cursor. During eligible satellite data
+reception the paired IC-7100 supplies
+[wide IF over USB](legacy-frequencies.md#satellite-search-presets) under
+either Fixed RX setting. On a fixed-frequency Console channel, choose
+**Force WideIF** to enable it.
 The selected channel feeds the ordinary 8 kHz waterfall, tuned decoder
 and FT history. Overlapping channels spaced 3 kHz apart add live FT4,
 FT8, Morse, PSK and other browser searches. **IF up** or **IF down**
@@ -889,8 +892,28 @@ fresh decoder state so a calendar frame cannot span two stations.
 Select **IC-7100 USB** in the shared row to follow RF Shift and the selected sideband
 on the radio. Set a positive dial in whole Hz. Wait for the confirmed
 frequency after an edit. Direct control pairs the USB codec and selects
-simplex USB-D or LSB-D for text, with AM and FM available for reception.
+simplex USB-D or LSB-D for text by default, with AM and FM available for reception.
 The radio keeps its own RF power setting. Check it before sending.
+
+**Fixed RX → Force WideIF** adds four overlapping browser channels at
+±3 and ±6 kHz on either side of the primary USB or LSB channel during
+fixed-frequency Console reception. Both Fixed RX settings use the wide
+receiver for eligible satellite data reception. Only the
+primary channel feeds the waterfall and one-click replies. **IF up** and
+**IF down** give signed RF displacement. Add that displacement to the
+dial, then add audio pitch for USB or subtract it for LSB. Recenter on
+an adjacent signal before replying. Side channels can contribute FT
+timing and sample-rate evidence. Only primary detections supply motion
+measurements. AM, FM and time references retain their ordinary receivers.
+
+For WideIF, RX uses FM FIL1 with USB IF output. For the usual 1850 Hz
+audio center, the physical dial is 2800 Hz above the logical USB dial
+or 900 Hz below the logical LSB dial. This places the center 950 Hz
+below the 12 kHz IF center to balance the measured shoulders.
+The transmit VFO retains the original DATA mode and requested dial.
+For fixed-frequency Console reception, **Auto** uses AF. Satellite data
+reception continues to use WideIF under either Fixed RX setting.
+
 For FT4 or FT8, **FT TX slot (UTC)** is beside **Carrier** in Console.
 **Next available** uses the first feasible period of either parity.
 **Even** or **Odd** waits for the next matching period. Check the UTC

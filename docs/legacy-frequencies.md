@@ -117,16 +117,18 @@ radius to 6 kHz. A known receive correction centers acquisition on the
 corrected frequency. Onboard references use the same satellite radius
 without the relay's displacement.
 
-Legacy uses the 12 kHz USB IF for controlled Morse/data, FT4/FT8, beacon
+With either [Fixed RX](gui-contract.md#shared-transceiver-controls) setting,
+Legacy uses the 12 kHz USB IF for eligible controlled Morse/data, FT4/FT8, beacon
 and prediction surveys, including receive-only presets and satellite FT
 scans from World Map PNT. The host must provide 48 kHz audio usable
 through 19.5 kHz. In this configuration the radio shows FM FIL1 for RX.
 The displayed USB dial is the virtual lower edge of the selected audio
 channel. The physical VFO appears separately in the satellite status.
 The radio's **transmit** DATA sideband, audio cursor, channel pairing and
-power rules are independent of this receive adjustment. Voice operation
-and an operator-controlled split borrowed by another modem use ordinary
-radio audio.
+power rules are independent of this receive adjustment. Legacy voice uses
+ordinary audio. When Matrix Console follows Legacy satellite digital
+tracking, its receiver uses WideIF under either Fixed RX setting. The
+operator still keys the borrowed split.
 
 Each FT browser searches audio up to 3900 Hz. The wide receiver overlaps
 adjacent channels so their 400–3400 Hz interiors cover the search interval.

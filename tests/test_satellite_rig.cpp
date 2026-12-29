@@ -651,6 +651,17 @@ void legacy_satellite_if() {
     auto t=std::make_unique<FakeCiv>();auto* fake=t.get();Rig candidate(std::move(t));
     check(!candidate.tune(borrowed).empty()&&!fake->opened&&!fake->keyed,
           "Legacy IF allowed externally controlled PTT");
+    // Only the IF-capable Matrix consumer opts into this split. Changing
+    // ownership must keep PTT manual even with an approved power setting.
+    split.operator_ptt=true;
+    split.operator_matrix_if=true;
+    check(candidate.tune(split).empty()&&fake->audio[0x84]==Bytes{1}&&fake->split==1&&
+          fake->mode[1]==Bytes({0,1,1})&&fake->freq[1]==frequency_bytes(split.tx_dial_hz)&&
+          !candidate.key_transmit([]{return true;}).empty()&&!fake->keyed,
+          "An externally operated Matrix IF split failed setup or allowed CI-V PTT");
+    split.operator_ptt=false;
+    check(!candidate.tune(split).empty()&&!fake->keyed&&candidate.release().empty(),
+          "Matrix IF ownership leaked into a software-keyed split");
 }
 void voice_profiles() {
     const RigPlan park{440000000,0,false,true,{},RigProfile::quiet};

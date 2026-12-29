@@ -298,14 +298,72 @@ void exercise() {
         for(const auto& cmd:unit->commands)
             check(cmd.size()!=4||cmd[0]!=0x14||cmd[1]!=0x0a,"Console issued a power write");
     }
+    const auto now=[] {return std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();};
+    owner.receive_path(satellite::ReceivePath::wide_if);
+    check(!owner.can_send()&&owner.radio_audio(true).empty(),"old AF codec exposed during IF handoff");
+    dial="14074000";
+    for(const bool lsb:{false,true}) {
+        mode=lsb?"LSB":"USB";
+        owner.invalidate();poll();poll(.4);
+        until([&]{return owner.can_send();});
+        check(owner.configure(rx,false)&&rx.satellite_if&&rx.if_offsets==std::vector<int>{0,-6000,-3000,3000,6000}&&
+              owner.if_dial()==(lsb?14073100:14076800)&&owner.operator_audio_tx(),
+              "Console IF did not supply the selected channel and both shoulders");
+        until([&]{return rx.satellite_if(now()).has_value();});
+        const auto segment=rx.satellite_if(now());
+        check(segment&&segment->satellite_if&&segment->if_lsb==lsb&&segment->rate_hz_s==0&&
+              segment->offset_hz==(lsb?900:-2800),"Console virtual IF dial, direction or timing mismatch");
+        {
+            std::lock_guard hold(unit->mutex);
+            check(unit->mode[0]==Bytes{5,0,1}&&unit->if_output&&unit->split==1&&
+                  unit->mode[1]==(lsb?Bytes{0,1,1}:Bytes{1,1,1})&&
+                  unit->frequency[0]==(lsb?Bytes{0,0x31,0x07,0x14,0}:Bytes{0,0x68,0x07,0x14,0})&&
+                  unit->frequency[1]==Bytes{0,0x40,0x07,0x14,0}&&!unit->keyed&&unit->power==original_power,
+                  "Console IF altered the DATA transmit dial, sideband or power");
+        }
+        check(owner.configure(tx,true)&&!tx.satellite_if&&tx.playback_ready({})&&!rx.satellite_if(now()),
+              "Console IF failed to key explicit DATA playback or admitted keyed RX");
+        tx.playback_finish();
+        check(rx.satellite_if(now()).has_value(),"Console IF did not resume after playback");
+        if(!lsb) {
+            {
+                std::lock_guard hold(unit->mutex);
+                unit->keyed=1;unit->held_ptt=true;
+            }
+            until([&]{return radio->physical_ptt();});
+            check(!owner.can_send()&&owner.operator_audio_tx()&&owner.radio_audio(true)==usb.pcm&&
+                  owner.if_dial()==14076800&&!rx.satellite_if(now()),
+                  "Operator PTT lost the borrowed codec or exposed keyed IF samples");
+            {
+                std::lock_guard hold(unit->mutex);
+                unit->held_ptt=false;unit->keyed=0;
+            }
+            until([&]{return owner.can_send()&&rx.satellite_if(now()).has_value();});
+        }
+    }
+    const auto previous_if=rx.satellite_if;
+    owner.receive_path(satellite::ReceivePath::automatic);
+    check(owner.radio_audio(true).empty()&&!owner.if_dial(),"stale IF codec during AF handoff");
+    until([&]{return owner.can_send();});
+    check(!previous_if(now())&&owner.configure(rx,false)&&!rx.satellite_if&&rx.if_offsets.empty(),
+          "stale IF callback survived Auto");
+    {
+        std::lock_guard hold(unit->mutex);
+        check(!unit->if_output&&!unit->split&&unit->mode[0]==Bytes{0,1,1}&&
+              unit->frequency[0]==Bytes{0,0x40,0x07,0x14,0},"Auto failed to restore simplex AF");
+    }
+    owner.receive_path(satellite::ReceivePath::wide_if);
     for(const auto& side:{"AM","FM"}) {
         mode=side;owner.invalidate();poll();poll(.4);
         until([&]{return owner.configure(rx,false);});
         check(!owner.can_send()&&!owner.configure(tx,true),"receive-only mode admitted data TX");
         check(status.find("PO ")==status.npos,"previous send meters crossed a radio profile change");
         std::lock_guard hold(unit->mutex);
-        check(unit->mode[0][0]==(mode=="AM"?2:5)&&!unit->mode[0][1],"wrong AM/FM mode");
+        check(unit->mode[0][0]==(mode=="AM"?2:5)&&!unit->mode[0][1]&&!unit->if_output&&!rx.satellite_if,
+              "Force WideIF captured voice as IF");
     }
+    owner.receive_path(satellite::ReceivePath::automatic);
     dial="144000055x";owner.invalidate();poll();poll(.4);
     check(!owner.configure(rx,false)&&!owner.can_send(),"malformed RF Shift admitted");
     mode="USB";dial="14074000";owner.invalidate();poll();poll(.4);
@@ -364,6 +422,7 @@ void scan_exercise() {
     const legacy::Frequency lf{"Time","60 kHz",59000,"USB",1000,{},"",legacy::TimePreset::lf60};
     const legacy::Frequency am{"Time","5 MHz",5000000,"AM",100,{},"",legacy::TimePreset::wwv};
     legacy::Settings rx,tx;
+    owner.receive_path(satellite::ReceivePath::wide_if);
     check(!owner.scan_prepare(vlf,"station")&&!owner.direct()&&unit->commands.empty(),
           "time scan touched the IC-7100 for a VLF preset");
     check(owner.scan_prepare(lf,"station")&&!owner.scan_tuned(),"time scan did not start receive-only tuning");
@@ -374,7 +433,7 @@ void scan_exercise() {
           "LF scan did not pair receive-only USB-D");
     {
         std::lock_guard hold(unit->mutex);
-        check(unit->mode[0]==Bytes{1,1,1}&&unit->receive_dsp[0x12]==3,
+        check(unit->mode[0]==Bytes{1,1,1}&&unit->receive_dsp[0x12]==3&&!unit->if_output&&!rx.satellite_if,
               "time scan did not select slow AGC for USB-D");
         unit->keyed=1;unit->held_ptt=true;
     }
@@ -402,9 +461,11 @@ void scan_exercise() {
     until([&]{return owner.scan_tuned();});
     {
         std::lock_guard hold(unit->mutex);
-        check(unit->receive_dsp[0x12]==1,"ordinary scan inherited a time receiver's AGC");
+        check(unit->receive_dsp[0x12]==1&&unit->if_output&&!unit->split&&unit->frequency[1]==original_b,
+              "ordinary forced-IF scan inherited time AGC or changed the spare VFO");
     }
     owner.scan_finish();
+    owner.receive_path(satellite::ReceivePath::automatic);
     check(!owner.direct()&&!owner.take_scan_warning(),"time scan did not restore cleanly");
     check(owner.scan_prepare(usb_entry,"station")&&owner.direct(),"manual scan did not acquire direct control");
     until([&]{return owner.scan_tuned();});

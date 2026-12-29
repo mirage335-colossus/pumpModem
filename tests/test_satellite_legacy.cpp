@@ -488,6 +488,7 @@ void test_converted_station() {
                 config.mode==M::morse?10489520000.:10489600000.;
             const auto split=radio_plan(m, p, op, config, 0, satellite::TxPower{1}, 42, {{75.},-125.}, start, chain);
             check(split&&split->receive_only&&!split->tx_dial_hz&&!split->tx_power_watts&&
+                  split->profile==(voice?RigProfile::ssb_voice:RigProfile::data)&&
                   std::abs((split->rx_dial_hz+chain.rx_lo_hz+config.carrier_hz)/q-down-75.)<.001,
                   "QO-100 must remain receive-only on the IC-7100 path");
         }
@@ -706,6 +707,17 @@ void test_tuning_scale() {
     check(!panel.tune_scale({145800000.,0,ScaleMark::receive})&&
           !panel.tune_scale({145854763.,435120237.,ScaleMark::tuning})&&
           panel.scale_hz()==145854763.,"Legacy accepted an unbounded shoulder or fabricated an uplink");
+    panel.external_operator(true);
+    check(offset.empty()&&panel.scale_hz()==jo_ft.downlink_hz&&!panel.tune_scale(*jo_edge),
+          "An AF-only external owner inherited or accepted an IF shoulder");
+    panel.external_operator(false);
+    check(panel.tune_scale(*jo_edge),"Legacy did not regain the IF shoulder after external AF");
+    panel.external_operator(true,true);
+    check(panel.scale_hz()==145854763.&&panel.tune_scale(*jo_edge),
+          "Matrix satellite observation did not retain Legacy's WideIF acquisition shoulder");
+    panel.external_operator(false);
+    check(panel.scale_hz()==145854763.,
+          "Returning to Legacy changed its selected satellite channel");
     const auto back=satellite_scale_step(mode(43803),panel.scale_hz(),3,512,wide);
     check(back&&back->mark==ScaleMark::tuning&&panel.tune_scale(*back)&&
           panel.scale_hz()==145855063.&&operation=="ft4"&&panel.tune_scale(jo_ft)&&offset.empty(),
@@ -2232,12 +2244,26 @@ void test_station() {
     panel.external_operator(true);
     advance([&]{return panel.operator_audio_tx();});
     check(panel.radio_audio(true)==usb.pcm&&panel.radio_mode()=="USB-D"&&!panel.can_send()&&
+          panel.external_if_dial()==0&&!panel.external_if_tuning()&&
           field(F::legacy_sat_operation).selected=="voice"&&!radio->key_entered,
           "Borrowed voice split lost paired DATA, keyed, or changed the user's selection");
+    panel.external_operator(true,true);
+    advance([&]{return panel.external_if_dial()&&panel.radio_audio(true)==usb.pcm;});
+    check(panel.external_if_tuning()&&field(F::legacy_sat_operation).selected=="voice"&&!radio->key_entered,
+          "Matrix Console inherited the old voice AF path instead of tracked DATA");
     panel.external_operator(false);
     advance([&]{return panel.radio_mode()=="USB";});
     check(!panel.operator_audio_tx()&&!radio->key_entered,"Legacy voice handoff left a software playback path");
     panel.select(F::legacy_sat_operation,"data");
+    advance([&]{return panel.can_send();});
+    panel.external_operator(true,true);
+    advance([&]{return panel.external_if_dial()!=0;});
+    check(panel.external_if_tuning()&&panel.radio_audio(true)==usb.pcm&&!panel.can_send(),
+          "Matrix Console did not receive Legacy satellite WideIF under the shared Console preference");
+    advance([&]{return panel.operator_audio_tx()&&panel.radio_audio(true)==usb.pcm;});
+    check(panel.external_if_dial()&&panel.external_if_tuning()&&!radio->key_entered,
+          "A manual PTT split lost tracked IF or keyed the radio while listening");
+    panel.external_operator(false);
     advance([&]{return panel.can_send();});
     const auto& detail=field(F::legacy_sat_detail).text;
     const auto& status=field(F::legacy_sat_status).text;
@@ -2514,6 +2540,14 @@ void test_maintain_receive_only() {
         }
     }
     check(beacon&&traffic&&tapped&&!radio->key_entered,"maintenance lost the target rotation on a retune");
+    panel.external_operator(true,true);
+    for(int i=0;i<100&&!panel.external_if_dial();++i) {
+        panel.poll(utc,{legacy::Mode::morse,700},false);utc+=.1;
+        std::this_thread::sleep_for(10ms);
+    }
+    check(panel.external_if_dial()&&panel.external_if_tuning()&&panel.radio_audio(true)==usb.pcm&&
+          !panel.operator_audio_tx()&&!panel.can_send()&&!radio->key_entered,
+          "Matrix Console lost the IF or gained TX when following maintenance");
     panel.toggle_tracking();
     panel.poll(utc,{legacy::Mode::morse,700},false);
     check(!panel.configure(rx,false)&&panel.radio_audio().empty()&&!radio->key_entered,

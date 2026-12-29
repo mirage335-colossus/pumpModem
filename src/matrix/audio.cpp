@@ -925,8 +925,8 @@ public:
     template<class Consume>
     void process(std::span<const float> input, std::uint64_t& input_frame, double center_hz,
                  const Consume& consume, std::stop_token stop, bool end = false, bool continuous_phase = false,
-                 double rate_hz_s = 0, const audio::IfBand* band = nullptr,
-                 const audio::CaptureMonitor& observer = {}, double audio_hz = 0) {
+                 double rate_hz_s = 0, const audio::TuningSegment* if_segment = nullptr,
+                 const audio::CaptureMonitor& observer = {}, double audio_hz = 0, bool allow_scout = true) {
         std::vector<float> real(input.size()), imag(input.size());
         // The mixer precedes the clock correction. Express the requested
         // audio center and the quadratic phase term in raw input frames.
@@ -938,9 +938,12 @@ public:
         const double step_change = 2 * std::numbers::pi * rate_hz_s /
             (double(audio_sample_rate) * audio_sample_rate);
         double step = phase_step + .5 * step_change;
+        // IF samples follow RF frequency, unlike demodulated LSB audio.
+        // Conjugate once, before the scout, pilot tracker and observer tap.
+        const float imag_scale = if_segment && if_segment->if_lsb ? 2.f : -2.f;
         for (std::size_t i = 0; i < input.size(); ++i) {
             real[i] = 2 * input[i] * static_cast<float>(std::cos(phase));
-            imag[i] = -2 * input[i] * static_cast<float>(std::sin(phase));
+            imag[i] = imag_scale * input[i] * static_cast<float>(std::sin(phase));
             phase += step;
             step += step_change;
             if (phase > std::numbers::pi) phase -= 2 * std::numbers::pi;
@@ -948,17 +951,21 @@ public:
         }
         if (continuous_phase) mix_phase_ = phase;
         input_frame += input.size();
-        if (band) {
-            if (!scout_) scout_=std::make_unique<detail::SatelliteIf>(1./calibration_.source_step());
+        if (if_segment) {
+            const auto& band = if_segment->if_band;
+            const bool steer = allow_scout && band.low != band.high;
             if (observer) {
-                const auto offset=sideband_ ? scout_->offset_hz() : band->prior;
+                const auto offset = scout_ ? scout_->offset_hz() : steer ? band.prior : 0.;
                 if (!sideband_) sideband_.emplace();
                 sideband_->observe(real,imag,offset/calibration_.source_step(),audio_hz,observer);
             }
-            const auto ready=scout_->process(real,imag,*band,stop);
-            real.resize(ready);
-            imag.resize(ready);
-            if (!ready) return;
+            if (steer) {
+                if (!scout_) scout_=std::make_unique<detail::SatelliteIf>(1./calibration_.source_step());
+                const auto ready=scout_->process(real,imag,band,stop);
+                real.resize(ready);
+                imag.resize(ready);
+                if (!ready) return;
+            }
         }
         convert(real,imag,consume,stop,end);
     }
@@ -1519,7 +1526,10 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     const auto monitor = observe ? AuxiliaryMonitor::working_bytes(auxiliary_radius) : 0;
     ReceiveBank receiver(profile, key, search, alternatives, monitor + IqQueue::extra_bytes(handoff) +
                          (tuning ? detail::SatelliteIf::workspace : 0));
-    bool if_capable=false;
+    bool if_capable=false, af_capable=true;
+    double required_below=0, required_above=0, capture_limit=0;
+    constexpr auto unsupported_band =
+        "Selected audio device cannot pass both Matrix band edges and the configured search guard";
     // Single producer on the converter worker. The raw observer remains
     // entirely independent on the native capture thread.
     audio::CaptureMonitor tuned;
@@ -1709,7 +1719,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     // The callback describes the frequency of the first sample
                     // and the next boundary. Limit chunk size to bound latency;
                     // never pass samples across a boundary under the old dial.
-                    constexpr std::size_t tuning_chunk = audio_sample_rate / 10;
+                    const std::size_t tuning_chunk = audio_sample_rate / (pilot_tuner ? 100 : 10);
                     for (std::size_t first = 0; first < item->samples.size() && !stop.stop_requested();) {
                         auto count = std::min(tuning_chunk, item->samples.size() - first);
                         std::optional<audio::TuningSegment> segment;
@@ -1728,13 +1738,23 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                             const auto frames = std::ceil((static_cast<long double>(segment->until_utc) - utc) / step);
                             count = static_cast<std::size_t>(std::min<long double>(count, std::max(1.L, frames)));
                             if (segment->satellite_if && !if_capable)
-                                throw Error("Matrix satellite IF requires 48 kHz USB capture through 19.5 kHz");
+                                throw Error("Matrix IF requires 48 kHz USB capture through 19.5 kHz");
+                            if (!segment->satellite_if && !af_capable) throw Error(unsupported_band);
                             const double center = (segment->satellite_if?detail::SatelliteIf::center_hz:center_frequency)
                                                   + segment->offset_hz;
                             const double last_center = center + segment->rate_hz_s * (count - 1) * step;
                             const double raw = calibration.raw_hz(center), last_raw = calibration.raw_hz(last_center);
                             valid = raw > 0 && raw < audio_sample_rate / 2. &&
                                 last_raw > 0 && last_raw < audio_sample_rate / 2.;
+                            if (valid && segment->satellite_if) {
+                                // Test the actual translated RF edges, including all
+                                // fine carrier hypotheses, in the digitizer's frame.
+                                const auto below = segment->if_lsb ? required_above : required_below;
+                                const auto above = segment->if_lsb ? required_below : required_above;
+                                if (calibration.raw_hz(std::min(center, last_center) - below) < 175 ||
+                                    calibration.raw_hz(std::max(center, last_center) + above) > capture_limit)
+                                    throw Error(unsupported_band);
+                            }
                         }
                         if (!valid) {
                             break_tuning();
@@ -1761,13 +1781,14 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                             tuning_generation = segment->generation;
                             tuning_gap = false;
                             const double pilot_offset = pilot_tuner ? pilot_tuner->offset_hz() : 0.;
+                            const bool lsb = segment->satellite_if && segment->if_lsb;
                             const auto chunk=std::span(item->samples).subspan(first,count);
                             if (tuned && !segment->satellite_if) tuned(chunk,audio_sample_rate);
                             converter.process(chunk, input_frame,
                                 (segment->satellite_if?detail::SatelliteIf::center_hz:center_frequency) +
-                                    segment->offset_hz + pilot_offset, deliver_iq, stop,
-                                false, true, segment->rate_hz_s, segment->satellite_if?&segment->if_band:nullptr,
-                                tuned,center_frequency);
+                                    segment->offset_hz + (lsb ? -pilot_offset : pilot_offset), deliver_iq, stop,
+                                false, true, segment->rate_hz_s, segment->satellite_if ? &*segment : nullptr,
+                                tuned,profile.transmit_audio_center_hz(),!search.track_helper && !search.helper_assistance);
                         }
                         first += count;
                     }
@@ -1853,14 +1874,21 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                         ? std::min(low_edge, helper::low_pilot_frequency_hz - search.carrier_radius_hz) : low_edge;
                     const auto required_high = search.helper_assistance
                         ? std::max(high_edge, helper_high_audio_hz + search.carrier_radius_hz) : high_edge;
+                    required_below = std::max(required_below, center_frequency - required_low);
+                    required_above = std::max(required_above, required_high - center_frequency);
                     const auto raw_high = calibration.raw_hz(required_high);
                     if (calibration.raw_hz(required_low) < 175 || !(format.usable_passband_hz >= raw_high) ||
-                        (profile.wide_eme_capture && !(raw_high < format.hardware_rate / 2.)))
-                        throw Error("Selected audio device cannot pass both Matrix band edges and the configured search guard");
+                        (profile.wide_eme_capture && !(raw_high < format.hardware_rate / 2.))) {
+                        // A tracked IF has a different physical centre, known only
+                        // once the corresponding dial segment has been acknowledged.
+                        if (!tuning) throw Error(unsupported_band);
+                        af_capable=false;
+                    }
                 };
                 check_band(profile, search);
                 for (const auto& alt : alternatives) check_band(alt.profile, alt.search);
                 if_capable=format.hardware_rate>=audio_sample_rate && format.usable_passband_hz>=19500;
+                capture_limit=std::min<double>(format.usable_passband_hz,audio_sample_rate/2.);
                 capture_may_block.store(format.capture_callback_may_block);
                 configured.store(true, std::memory_order_release);
                 observer_rate=format.hardware_rate;

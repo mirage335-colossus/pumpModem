@@ -35,7 +35,7 @@ using C = ui::Command;
 std::atomic<unsigned> capture_opens{}, capture_active{}, output_attempts{};
 using Channels = datapump::audio::ChannelMode;
 std::atomic<Channels> input_channels{}, observed_output_channels{};
-std::atomic<bool> paired_input{}, paired_output{};
+std::atomic<bool> paired_input{}, paired_output{}, wide_input{};
 std::atomic<double> initial_energy{};
 std::atomic<bool> capture_overlap{}, fail_output{}, output_open{}, test_survey{}, hold_capture_end{};
 bool finish_output{}, feed_peer{}, fail_capture{};
@@ -175,6 +175,7 @@ void playback(std::uint32_t rate, const std::string& device, const PlaybackCallb
 void capture(std::uint32_t rate, const std::string& device, const CaptureCallback& chunk,
              std::stop_token stop, StreamFormatCallback on_format, Options options) {
     input_channels=options.capture_channels;
+    wide_input=options.resampling_band==ResamplingBand::wide_audio;
     paired_input=device=="paired-pcm"&&options.exclusive;
     ++capture_opens;
     if (capture_active.fetch_add(1)) capture_overlap = true;
@@ -232,6 +233,45 @@ void capture(std::uint32_t rate, const std::string& device, const CaptureCallbac
 }
 
 namespace {
+void borrowed_if() {
+    using namespace datapump;
+    const auto key=Crypto::amateur();
+    gui::matrix_ui::Controller session([]{return true;},[key]{return key;});
+    session.toggle(F::matrix_gpu,false);
+    session.select(F::matrix_link_preset,"acoustic");
+    session.set_radio_audio("paired-pcm",false);
+    session.selected(true);
+    const auto output=output_attempts.load();
+    wait_for(session,[&]{return session.listening()&&paired_input&&!wide_input;},
+             "Shared fixed-dial Console did not start on AF");
+    unsigned bindings=0;
+    session.set_console_if_source([&]()->audio::ReceiveTuning {
+        ++bindings;
+        return [](double t){return audio::TuningSegment{-2800.,0.,t+.5,1,0,true};};
+    });
+    const auto before=capture_opens.load();
+    session.set_radio_audio("paired-pcm",false,true,14076800);
+    wait_for(session,[&]{return session.listening()&&capture_opens>before&&wide_input;},
+             "IF did not replace AF on the same paired PCM");
+    require(bindings==1&&paired_input&&input_channels==Channels::left_mono,
+            "IF capture lost the acknowledged dial or USB routing");
+    session.set_radio_audio("paired-pcm",true,true,435641000);
+    wait_for(session,[&]{return session.listening()&&bindings==2&&wide_input;},
+             "Borrowing the tracked IF did not replace the fixed dial model");
+    const auto tracked=capture_opens.load();
+    for(unsigned i=1;i<=10;++i) {
+        session.set_radio_audio("paired-pcm",true,true,435641000+10*i);
+        session.poll();
+    }
+    require(session.listening()&&bindings==2&&capture_opens==tracked,
+            "Doppler updates restarted the IF receiver");
+    session.set_radio_audio("paired-pcm",true);
+    wait_for(session,[&]{return session.listening()&&capture_opens>tracked&&!wide_input;},
+             "Returning to AF kept the old IF owner");
+    require(bindings==2&&output_attempts==output&&!capture_overlap,
+            "An RX path change started playback or overlapped captures");
+    session.close();
+}
 void borrowed_audio() {
     const auto key=datapump::Crypto::amateur();
     const auto before=capture_opens.load();
@@ -783,6 +823,7 @@ int main(int argc,char** argv) {
         handoff.select(F::matrix_radio_mode,"off");
         handoff.close();
         wait_for(handoff,[&]{return handoff.ready_to_close()&&!capture_active;},"satellite handoff remained active");
+        borrowed_if();
         borrowed_audio();
         scheduled_playback();
         require(!capture_overlap,"capture overlap during satellite handoff");

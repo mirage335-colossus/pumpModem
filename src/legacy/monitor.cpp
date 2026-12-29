@@ -56,6 +56,15 @@ const char* reason_text(Reason reason) {
     }
     return "Legacy monitor waiting for input audio";
 }
+// The decoder's positive pitch increases toward lower RF on LSB. Keep
+// the display/tuning coordinate separate from the overlap coordinate.
+struct IfChannel {
+    int rf_hz=0,pitch_hz=0;
+    bool operator==(const IfChannel&) const=default;
+};
+IfChannel channel_of(const audio::IfSlice& slice) {
+    return {slice.offset_hz,slice.audio_offset_hz()};
+}
 struct Input {
     std::vector<float> samples;
     std::uint32_t rate=0;
@@ -67,7 +76,7 @@ struct Input {
     std::chrono::system_clock::time_point utc_end{};
     std::shared_ptr<Monitor::FtCorrection> correction{};
     CaptureTiming timing{};
-    struct IfAudio { int offset_hz=0; std::vector<float> pcm; };
+    struct IfAudio { int offset_hz=0; std::vector<float> pcm; bool lsb=false; };
     std::vector<IfAudio> if_slices{};
     std::size_t admitted_samples() const {
         std::size_t total=samples.size();
@@ -462,7 +471,7 @@ struct State {
             Input next{std::vector<float>(pcm.begin(),pcm.end()),rate,segment.load(std::memory_order_acquire),captured,clear};
             next.if_slices.reserve(if_slices.size());
             for(const auto& slice:if_slices)
-                next.if_slices.push_back({slice.offset_hz,std::vector<float>(slice.pcm.begin(),slice.pcm.end())});
+                next.if_slices.push_back({slice.offset_hz,std::vector<float>(slice.pcm.begin(),slice.pcm.end()),slice.lsb});
             // Date the capture here. A later history request, queue delay or
             // system clock correction must not redate this segment.
             using namespace std::chrono;
@@ -489,7 +498,7 @@ struct State {
                    std::optional<SosMatch> sos={},std::uint64_t request=0,std::uint64_t clear=0,
                    bool standard_grid=false,bool ft_corrected=false,
                    std::optional<std::chrono::system_clock::time_point> ft_start_utc={},
-                   std::optional<FtxCalibration> ft_calibration={},int if_offset_hz=0,bool wide_primary=false) {
+                   std::optional<FtxCalibration> ft_calibration={},IfChannel channel={},bool wide_primary=false) {
         if(text.empty()||!valid(epoch))return;
         if(!is_ft(config.mode)||config.historical_search||!ft_start_utc||
            !ft_calibration||!this->ft_calibration.load(std::memory_order_acquire))ft_calibration.reset();
@@ -514,20 +523,20 @@ struct State {
         if(is_ft(config.mode)&&scope.load()==Monitor::Scope::satellite&&
            (clear!=sos_clear.load()||(config.historical_search&&request!=ft_request.load())))return;
         sync_output(epoch);
-        if((wide_primary||if_offset_hz)&&text.size()<=256&&
+        if((wide_primary||channel.rf_hz)&&text.size()<=256&&
            (is_psk(config.mode)||is_mfsk(config.mode)||config.mode==Mode::morse)) {
-            const double absolute_hz=config.carrier_hz+if_offset_hz;
+            const double absolute_hz=config.carrier_hz+channel.pitch_hz;
             const double radius=config.mode==Mode::morse?12.0:
                 is_mfsk(config.mode)?std::max(2.0,static_cast<double>(mfsk_bandwidth(config.mode)) /
                                                         mfsk_tones(config.mode)*.5):8.0;
             const auto duplicate=std::find_if(browser_hits.begin(),browser_hits.end(),[&](const BrowserHit& hit) {
                 const auto delta=hit.sample_end>sample_end?hit.sample_end-sample_end:sample_end-hit.sample_end;
-                return hit.if_offset_hz!=if_offset_hz&&hit.mode==config.mode&&hit.text==text&&
+                return hit.if_offset_hz!=channel.rf_hz&&hit.mode==config.mode&&hit.text==text&&
                        std::abs(hit.absolute_hz-absolute_hz)<radius&&
                        delta<sample_rate;
             });
             if(duplicate!=browser_hits.end())return;
-            browser_hits.push_back({config.mode,absolute_hz,sample_end,std::string(text),if_offset_hz});
+            browser_hits.push_back({config.mode,absolute_hz,sample_end,std::string(text),channel.rf_hz});
             if(browser_hits.size()>512)browser_hits.pop_front();
         }
         if(text.size()>Monitor::text_queue_limit-retained_text||retained_events>=4096) {
@@ -535,7 +544,7 @@ struct State {
             invalidate(Reason::text_loss);changed.notify_all();return;
         }
         output.detections.push_back({config,std::string(text),observation,sample_end,sos,standard_grid,ft_corrected,
-                                     ft_start_utc,std::move(ft_calibration),if_offset_hz});
+                                     ft_start_utc,std::move(ft_calibration),channel.rf_hz});
         retained_text+=text.size();++retained_events;
     }
     // Publish the sample clock before processing this block. A decoder can
@@ -573,11 +582,10 @@ struct SatelliteFt {
     static constexpr std::size_t capacity=60*sample_rate;
     struct Hit {
         Mode mode;
-        double hz;
+        double absolute_hz;
         std::int64_t start;
         std::string text;
         bool corrected;
-        int if_offset_hz=0;
     };
     State& state;
     const std::uint64_t segment;
@@ -602,7 +610,7 @@ struct SatelliteFt {
     std::uint64_t sideband_live=0;
     FtxBrowser live;
     struct Sideband {
-        int offset_hz=0;
+        IfChannel channel;
         std::unique_ptr<FtxBrowser> live;
         std::unique_ptr<SignalBrowser> browser;
     };
@@ -636,7 +644,7 @@ struct SatelliteFt {
     }
 
     void publish(Config config,std::string_view text,std::int64_t start,bool grid,bool shifted=false,
-                 std::optional<FtxCalibration> calibration={},int if_offset_hz=0) {
+                 std::optional<FtxCalibration> calibration={},IfChannel channel={}) {
         const auto mode=config.mode;
         // Preserve native raw/history separation. Allow for the two dial
         // references only when comparing raw and corrected decodes.
@@ -644,21 +652,22 @@ struct SatelliteFt {
         const auto duration=ft_frame_samples(mode);
         if(start+duration<=0||clear!=state.sos_clear.load())return;
         if(config.historical_search&&state.ft_request.load()!=request)return;
+        const double absolute_hz=config.carrier_hz+channel.pitch_hz;
         if(std::any_of(hits.begin(),hits.end(),[&](const Hit& hit) {
-            const auto delta=std::abs((hit.hz+hit.if_offset_hz)-(config.carrier_hz+if_offset_hz));
+            const auto delta=std::abs(hit.absolute_hz-absolute_hz);
             return hit.mode==mode&&std::abs(hit.start-start)<sample_rate&&
                    (hit.corrected!=shifted?delta<=30:delta<.8*sample_rate/symbol)&&hit.text==text;
         }))return;
-        hits.push_back({mode,config.carrier_hz,start,std::string(text),shifted,if_offset_hz});
+        hits.push_back({mode,absolute_hz,start,std::string(text),shifted});
         if(hits.size()>2048)hits.pop_front();
         if(config.historical_search)++extra;else ++ordinary;
-        if(if_offset_hz&&!config.historical_search)++sideband_live;
+        if(channel.rf_hz&&!config.historical_search)++sideband_live;
         std::optional<std::chrono::system_clock::time_point> utc;
         if(utc_valid&&start>=0)utc=utc_origin+std::chrono::duration_cast<std::chrono::system_clock::duration>(
             std::chrono::duration<double>(double(start)/sample_rate));
         if(config.historical_search||!calibration_enabled||!utc)calibration.reset();
         state.detection(segment,config,text,false,static_cast<std::uint64_t>(start+duration),
-                        {},request,clear,grid,shifted,utc,std::move(calibration),if_offset_hz);
+                        {},request,clear,grid,shifted,utc,std::move(calibration),channel);
     }
     void status() const {
         std::string route="CPU";
@@ -775,7 +784,7 @@ struct SatelliteFt {
         correct(samples,source);
         const bool same_layout=!reset_sidebands&&sidebands.size()==if_slices.size()&&
             std::equal(sidebands.begin(),sidebands.end(),if_slices.begin(),
-                [](const Sideband& a,const Monitor::IfSlice& b){return a.offset_hz==b.offset_hz;});
+                [](const Sideband& a,const Monitor::IfSlice& b){return a.channel==channel_of(b);});
         if(!same_layout) {
             sidebands.clear();
             sidebands.reserve(if_slices.size());
@@ -783,7 +792,7 @@ struct SatelliteFt {
                 if(slice.offset_hz==0||slice.pcm.size()!=samples.size())
                     throw std::invalid_argument("Invalid queued Legacy satellite IF slice");
                 const auto base=static_cast<std::int64_t>(end);
-                const int offset=slice.offset_hz;
+                const auto offset=channel_of(slice);
                 auto decode=[this,base,offset](Config config,std::string_view text,std::int64_t start,
                                                bool grid,std::optional<FtxCalibration> fit) {
                     if(fit)fit->start_samples+=base;
@@ -1074,7 +1083,7 @@ struct Monitor::Impl {
                                 };
                                 const auto timed=[s,epoch,wide=!next.if_slices.empty()]
                                     (Config config,std::string_view text,std::uint64_t sample_end) {
-                                    s->detection(epoch,config,text,false,sample_end,{},0,0,false,false,{},{},0,wide);
+                                    s->detection(epoch,config,text,false,sample_end,{},0,0,false,false,{},{},{},wide);
                                 };
                                 browser=std::make_unique<SignalBrowser>(level,SignalBrowser::Callback{},timed);
                                 if(scope==Scope::satellite)satellite_ft=std::make_unique<SatelliteFt>(*s,next,calibration);
@@ -1115,7 +1124,7 @@ struct Monitor::Impl {
                                         for(std::size_t i=0;i<next.if_slices.size();++i)
                                             aligned[i]={next.if_slices[i].offset_hz,
                                                 std::span<const float>(next.if_slices[i].pcm).subspan(
-                                                    sideband_offset,part.size())};
+                                                    sideband_offset,part.size()),next.if_slices[i].lsb};
                                         satellite_ft->push(part,next,
                                             std::span<const Monitor::IfSlice>(aligned).first(next.if_slices.size()));
                                     }

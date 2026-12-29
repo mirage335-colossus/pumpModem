@@ -1,4 +1,5 @@
 #include "console_rig.hpp"
+#include "../if_browser.hpp"
 #include "../oscillator_access.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include <algorithm>
@@ -64,6 +65,17 @@ bool ConsoleRig::time_selected() const {
     return !selected.empty()&&selected!="auto";
 }
 void ConsoleRig::refresh(bool editable) {f(F::legacy_rig).enabled=editable;}
+void ConsoleRig::receive_path(satellite::ReceivePath path) {
+    const bool force=path==satellite::ReceivePath::wide_if;
+    if(force==force_if_)return;
+    const bool previous=wide();
+    force_if_=force;
+    if(wide()!=previous)invalidate();
+}
+audio::ReceiveTuning ConsoleRig::if_tuning() const {
+    if(!if_dial())return {};
+    return satellite::Monitor::legacy_if_tuning(hardware_.monitor);
+}
 void ConsoleRig::show(bool value) {
     if(value==visible_)return;
     if(!value)scan_finish();
@@ -186,6 +198,17 @@ bool ConsoleRig::poll(double utc,bool sending) {
         plan->receive_only=true;
         plan->tx_dial_hz=0;
     }
+    if(wide()) {
+        // The measured -3 dB shoulders are -8.7 / +6.8 kHz. Place
+        // the middle of the audio band 950 Hz below the physical dial,
+        // retaining the operator's exact DATA dial on the transmit VFO.
+        plan->legacy_if_hz=browser_if_dial(plan->rx_dial_hz,plan->tx_lsb);
+        if(!satellite::civ_dial_hz(plan->legacy_if_hz)) {
+            if(requested_)release();
+            status="WideIF receive dial outside IC-7100 range";
+            return changed||was_ready;
+        }
+    }
     if(utc>=next_usb_||time_jump||changed) {
         auto next=hardware_.discover({},serial_);
         if(scanning_&&!serial_.empty()&&next&&next.serial!=serial_)
@@ -210,6 +233,7 @@ bool ConsoleRig::poll(double utc,bool sending) {
     if(!requested_||retune) {
         if(!requested_)radio->set_auto_reconnect(true);
         radio->tune(console_index(),*plan,0,true,0,usb_.port);
+        physical_if_hz_=std::llround(plan->legacy_if_hz);
         requested_=true;
     }
     // An identical USB identity can hide a complete serial-owner restart
@@ -227,6 +251,7 @@ bool ConsoleRig::poll(double utc,bool sending) {
     else {
         const auto mode=time_&&sideband_=="USB"?"USB-D":sideband_;
         status=mode+(plan->receive_only?" RX only ":"-D ")+dial_+" Hz · ";
+        if(wide())status+="WideIF · FM RX "+std::to_string(std::llround(plan->legacy_if_hz))+" Hz · ";
         if(scanning_)status="Scan · "+status;
         const auto report=playback_?playback_->report.load():Playback::Report::none;
         // usb_mod_level reads the monitor's last CI-V snapshot. Never
@@ -263,7 +288,16 @@ bool ConsoleRig::configure(legacy::Settings& settings,bool sending) {
     settings.mono=!sending;
     settings.channel_mode=sending?audio::ChannelMode::stereo:audio::ChannelMode::left_mono;
     settings.minimum_hardware_rate=48000;
+    settings.satellite_if={};
+    settings.if_offsets.clear();
     if(!sending) {
+        if(wide()) {
+            settings.satellite_if=if_tuning();
+            if(!settings.satellite_if)return false;
+            // The primary channel retains ordinary Legacy audio. Four
+            // overlapping channels cover the rest of the usable USB IF.
+            settings.if_offsets=browser_if_offsets();
+        }
         settings.playback_ready={};
         settings.playback_heartbeat={};
         settings.playback_finish={};

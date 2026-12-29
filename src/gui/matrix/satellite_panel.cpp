@@ -1,5 +1,6 @@
 #include "../satellite_clock_evidence.hpp"
 #include "satellite_panel.hpp"
+#include "../if_browser.hpp"
 #include "satellite_if_plan.hpp"
 #include "datapump/satellite/ao73.hpp"
 #include "datapump/matrix/fm.hpp"
@@ -863,6 +864,10 @@ std::string SatellitePanel::end_transmit() {
     transmitting_watts_.reset();
     dirty_=true;
     return fault;
+}
+std::shared_ptr<Monitor> SatellitePanel::survey_monitor() {
+    if(!monitor_)monitor_=std::make_shared<Monitor>();
+    return monitor_;
 }
 audio::ReceiveTuning SatellitePanel::matrix_tuning() {
     if(field(F::satellite_operation).selected!="track"||field(F::satellite_rig).selected!="auto")return {};
@@ -1807,6 +1812,12 @@ std::optional<std::size_t> SatellitePanel::scale_index() const {
     for(std::size_t i=0;i<entries_.size();++i)if(target==key(i))return i;
     return {};
 }
+bool SatellitePanel::tracking_reference() const {
+    if(transfer_||field(F::satellite_operation).selected!="track"||
+       field(F::satellite_target).selected=="auto")return false;
+    const auto index=scale_index();
+    return index&&catalog()[*index].matrix_receive_only();
+}
 double SatellitePanel::scale_hz() const {
     const auto i=scale_index();
     if(!i)return 0;
@@ -1831,6 +1842,13 @@ ScaleWindows SatellitePanel::scale_windows() const {
             const double hz=scale_hz();
             if(hz>0)view.ft_dial_hz=hz-(survey_ft_?satellite_ft_audio_hz:audio_hz);
         }
+    }
+    if(monitoring_&&radio_was_set_&&active_&&scale_index()==active_&&!transfer_&&
+       (view.ft_dial_hz||op=="beacon"||beacon_tile_||tracking_reference())) {
+        // Show the covered channel centers in nominal downlink Hz. Neither
+        // the physical placement bias nor Doppler moves the operator's pin.
+        if(const double center=scale_hz();center>0)
+            view.ft_search_hz=std::pair{center-browser_if_radius,center+browser_if_radius};
     }
     if(matrix_search_&&active_&&scale_index()==active_&&
        (matrix_search_->forecast||(channel_&&channel_==accepted_channel_)))
@@ -3115,7 +3133,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 if(active_==i&&!maintaining_) {priority=i;break;}
             }
         }
-        if(free&&(dedicated||(controlled_track&&!priority))) {
+        // A pinned receive-only reference has no DATA window. Honor its
+        // own dial rather than handing every second to unrelated surveys.
+        if(free&&(dedicated||(controlled_track&&!priority&&!tracking_reference()))) {
             std::vector<std::size_t> allowed;
             for(std::size_t i=0;i<entries_.size();++i) {
                 const auto& mode=catalog()[i];
@@ -3399,13 +3419,19 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         if(watch) {
             const auto& w=*watch;
             if(!transfer_&&scale_index()==w.index)needle_hz_=w.reference_hz;
-            rx_dial_=w.plan.rx_dial_hz;
+            auto plan=w.plan;
+            plan.legacy_if_hz=browser_if_dial(plan.rx_dial_hz);
+            rx_dial_=plan.legacy_if_hz;
             link_summary_=passive_.status();
             if(!dedicated)s<<"Track Matrix · between DATA windows · automatic survey\n";
-            s<<link_summary_<<'\n';
+            s<<link_summary_<<"\n12 kHz IF · VFO "<<number(rx_dial_)<<" Hz\n";
             start_monitor();
             radio_was_set_=true;
-            monitor_->tune(w.index,w.plan,0,true,w.slope_hz_s,device_,w.beacon_hz,utc,{},w.probe);
+            // A blind carrier visit has no trusted frequency yet. As in
+            // Legacy, enable the numeric peak search on every probe slice.
+            const double beacon=!w.beacon_hz&&(w.source==PassiveSource::cw||w.source==PassiveSource::carrier)?
+                plan.rx_dial_hz+1550.:w.beacon_hz;
+            monitor_->tune(w.index,plan,0,true,w.slope_hz_s,device_,beacon,utc,{},w.probe);
             s<<monitor_->status();
         } else if(dedicated) {
             release();
@@ -3592,7 +3618,14 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             needle_hz_=scan?scan_rf/q-(beacon_tile_||m.beacon_only?0.:rx_trim):
                 beacon?down:listen?center+extra:
                 operation=="track"&&m.matrix_fm_audio()?matrix_downlink_center(m,x):down-rx_trim;
-            if(!preview)rx_dial_=if_tuning?if_tuning->radio_hz:plan.rx_dial_hz;
+            // A survey owns the 12 kHz IF as well. Keep its logical USB
+            // dial and slope for the detector's dated RF reconstruction.
+            if(controlled&&!preview&&!scheduled&&(listen||scan||operation=="beacon"||
+                                                    (operation=="track"&&m.matrix_receive_only())))
+                plan.legacy_if_hz=browser_if_dial(plan.rx_dial_hz);
+            const double physical_rx=if_tuning?if_tuning->radio_hz:
+                plan.legacy_if_hz?plan.legacy_if_hz:plan.rx_dial_hz;
+            if(!preview)rx_dial_=physical_rx;
             if(matrix_dial) {
                 s<<m.name<<" RX "
                  <<(configured.rx_hz?"trim ":current_reference?"Auto · live beacon ":
@@ -3614,7 +3647,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 link_summary_=std::string(m.name)+" · RX only";
                 s<<link_summary_<<" · "<<number(m.downlink_hz)<<" Hz";
                 if(m.fm_only) {
-                    s<<" FM\nNarrow SSB activity check only · no FM voice decoding or orbit fit\n";
+                    s<<" FM\nActivity check only · no FM voice decoding or orbit fit\n";
                     if(simulate)s<<"Illustrative FM traffic and power\n";
                 } else {
                     s<<" reference\n";
@@ -3849,8 +3882,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 <<number((utc-orbits_.at(m.norad).epoch_utc())/day,1)<<" d\n";
             const bool data_mode=live&&field(F::satellite_rig).selected=="auto";
             s<<clock_text(utc)<<"   "<<m.name<<"   "<<number(p.range_rate_km_s,3)<<" km/s   "
-                <<number(p.elevation_deg,1)<<"° elevation\n"<<(if_tuning?"12 kHz IF":arm?"FM":data_mode?"USB-D":"USB")
-                <<" RX "<<number(if_tuning?if_tuning->radio_hz:plan.rx_dial_hz)<<" Hz";
+                <<number(p.elevation_deg,1)<<"° elevation\n"<<(if_tuning||plan.legacy_if_hz?"12 kHz IF":arm?"FM":data_mode?"USB-D":"USB")
+                <<" RX "<<number(physical_rx)<<" Hz";
+            if(plan.legacy_if_hz)s<<" · USB dial "<<number(plan.rx_dial_hz)<<" Hz";
             if(arm)s<<"   FM TX "<<number(plan.tx_dial_hz)<<" Hz · 74.4 Hz · "<<drive_text(*plan.tx_power_watts);
             else if(interim_rx_)s<<" · Matrix RX until TX preflight";
             else if(!plan.receive_only)s<<"   "<<(m.matrix_fm_audio()?"FM":m.inverting?"LSB":"USB")<<(data_mode?"-D TX ":" TX ")<<number(plan.tx_dial_hz)
@@ -3968,7 +4002,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     s<<"FO-29 · historical FT4/FT8 test only.\n";
             } else if(!m.matrix_receive_only()&&!budget.health.relay) {
                 link_summary_=std::string(m.name)+" · simulated "+service_description(budget.health.service);
-            } else if(controlled&&(!civ_dial_hz(plan.rx_dial_hz)||(!plan.receive_only&&!matrix_dials.supported))) {
+            } else if(controlled&&(!civ_dial_hz(physical_rx)||(!plan.receive_only&&!matrix_dials.supported))) {
                 release();channel_.reset();watts_.reset();
                 s<<"Dial cannot be encoded for CI-V · check converter LOs and Apply radio.\n";
             } else if(power_unavailable) {

@@ -133,7 +133,7 @@ enum class Slot {
     legacy_rig, legacy_console_sideband, legacy_rig_status, reserved_legacy_gpu, legacy_ft_status, legacy_console_status,
     ft_intensive, legacy_scan_list, legacy_scan_status, legacy_scan_add, legacy_scan_group, legacy_scan_remove,
     legacy_scan_clear, legacy_scan_start,
-    transceiver_radio, transceiver_mode, transceiver_device, transceiver_channels, transceiver_rf_shift,
+    transceiver_radio, transceiver_mode, transceiver_receive_path, transceiver_device, transceiver_channels, transceiver_rf_shift,
     transceiver_baseband, transceiver_shift, transceiver_tuning, transceiver_fhss_lower, transceiver_fhss_upper,
     transceiver_scale, transceiver_gain, legacy_ft_slot,
     legacy_map_reports, legacy_map_time, legacy_map_frequency, legacy_ten_mhz_reference,
@@ -173,7 +173,8 @@ struct DesktopLayout {
     explicit DesktopLayout(int width = default_width, int height = default_height,
                            bool = true, bool = false,
                            bool matrix_developer_mode = false,bool satellite_scale = false,
-                           bool developer_controls = true,bool simple_mode = false) {
+                           bool developer_controls = true,bool simple_mode = false,
+                           bool receive_path_visible = false) {
         auto& out = *this;
         // Lay out the modem pages in their own coordinate space. Translate
         // populated slots once, including the Matrix controls in the tab strip.
@@ -209,14 +210,19 @@ struct DesktopLayout {
         // The scale replaces only the hopping bounds. Manual receivers need
         // both oscillator models even while following a satellite.
         struct Column {Slot slot;int minimum,weight;};
-        const auto row=[&](int gap,std::initializer_list<Column> columns) {
+        const auto row=[&](int gap,std::initializer_list<Column> columns,bool replace_channels=false) {
+            const auto skip=[&](Slot slot) {
+                return (slot==Slot::transceiver_receive_path&&!receive_path_visible)||
+                       (slot==Slot::transceiver_channels&&replace_channels);
+            };
             int extra=width-2*margin+gap;
-            for(const auto& column:columns)extra-=column.minimum+gap;
+            for(const auto& column:columns)if(!skip(column.slot))extra-=column.minimum+gap;
             // Keep the selectors compact. Once their common values fit,
             // give all remaining resolution to the interactive passband.
             extra=std::min(extra,380);
             int x=margin,weight=0,dial_extra=0;
             for(const auto& [slot,minimum,growth]:columns) {
+                if(skip(slot))continue;
                 int w=minimum+extra*(weight+growth)/100-extra*weight/100;
                 weight+=growth;
                 if(!developer_controls) {
@@ -224,7 +230,7 @@ struct DesktopLayout {
                     // Keep the Console oscillators stationary. On satellites
                     // the scale can instead use the reclaimed channel width.
                     constexpr int device_extra=12;
-                    if(slot==Slot::transceiver_device)w+=device_extra;
+                    if(slot==Slot::transceiver_device&&!replace_channels)w+=device_extra;
                     if(slot==Slot::transceiver_channels) {
                         if(!satellite_scale)dial_extra=w+gap-device_extra;
                         continue;
@@ -240,6 +246,7 @@ struct DesktopLayout {
             // At the Legacy minimum, share the extra selector's width among
             // the compact controls. Preserve the full tuning scale and
             // restore the normal selector widths as the window grows.
+            const bool compact_receive=receive_path_visible&&width<1030;
             const int deficit=std::clamp(950-width,0,70);
             int capacity=0;
             const auto compact=[&](int normal,int available) {
@@ -248,19 +255,23 @@ struct DesktopLayout {
                 return normal-(deficit*capacity/70-before);
             };
             const int radio=compact(92,16),mode=compact(61,0),device=compact(73,12),
-                channels=compact(62,1),rf=compact(85,24),baseband=compact(79,16),
+                channels=compact(62,compact_receive?0:1),rf=compact(85,24),baseband=compact(79,compact_receive?17:16),
                 shift=compact(62,1);
-            row(2,{{Slot::transceiver_radio,radio,4},{Slot::transceiver_mode,mode,2},
-                {Slot::transceiver_device,device,7},{Slot::transceiver_channels,channels,2},
-                {Slot::transceiver_rf_shift,rf,7},{Slot::transceiver_baseband,baseband,7},
-                {Slot::transceiver_shift,shift,5},{Slot::transceiver_gain,68,0},
-                {Slot::transceiver_scale,320,66}});
-        } else
-            row(4,{{Slot::transceiver_radio,96,6},{Slot::transceiver_mode,64,2},
-                {Slot::transceiver_device,104,5},{Slot::transceiver_channels,70,4},
-                {Slot::transceiver_rf_shift,110,28},{Slot::transceiver_baseband,112,30},
-                {Slot::transceiver_shift,91,25},{Slot::transceiver_fhss_lower,68,0},
-                {Slot::transceiver_fhss_upper,68,0}});
+            // At compact sizes, reuse the developer-only channel selector's
+            // column for RX path. Wider windows show both controls. The tuner
+            // keeps its 320 px minimum in either arrangement.
+            row(compact_receive?1:2,{{Slot::transceiver_radio,radio,4},{Slot::transceiver_mode,mode,2},
+                {Slot::transceiver_receive_path,compact_receive?70:76,2},{Slot::transceiver_device,device,7},
+                {Slot::transceiver_channels,channels,2},{Slot::transceiver_rf_shift,rf,7},
+                {Slot::transceiver_baseband,baseband,7},{Slot::transceiver_shift,shift,5},
+                {Slot::transceiver_gain,68,0},{Slot::transceiver_scale,320,receive_path_visible?64:66}},compact_receive);
+        } else {
+            row(4,{{Slot::transceiver_radio,96,receive_path_visible?4:6},{Slot::transceiver_mode,64,2},
+                {Slot::transceiver_receive_path,76,2},{Slot::transceiver_device,104,5},
+                {Slot::transceiver_channels,70,4},{Slot::transceiver_rf_shift,110,28},
+                {Slot::transceiver_baseband,112,30},{Slot::transceiver_shift,91,25},
+                {Slot::transceiver_fhss_lower,68,0},{Slot::transceiver_fhss_upper,68,0}});
+        }
     }
 private:
     static constexpr int legacy_gap=10;

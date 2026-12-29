@@ -103,6 +103,8 @@ struct Controller::Impl {
     C map_panel=C::legacy_map_reports;
     enum class Role { normal, matrix_observer, external_console, external_satellite };
     Role role=Role::normal;
+    satellite::ReceivePath receive_path=satellite::ReceivePath::automatic;
+    bool matrix_console=false;
     bool satellite_view=false;
     bool observing() const {return role==Role::matrix_observer;}
     bool borrowed() const {return role!=Role::normal;}
@@ -1033,13 +1035,20 @@ struct Controller::Impl {
         failed=false;reconfigure=true;session.cancel();++revision;
     }
     bool controlled() const {return satellites.visible()||console_rig.direct();}
+    void console_path() {
+        // The other external Console owner (Fast) expects ordinary AF.
+        console_rig.receive_path(role==Role::external_console&&!matrix_console?
+            satellite::ReceivePath::automatic:receive_path);
+        satellites.external_operator(role==Role::external_satellite,
+                                     role==Role::external_satellite&&matrix_console);
+    }
     void station_owner(bool role_change=false) {
         // Release the old CI-V owner before exposing its replacement. The
         // page can stay visible while Matrix owns both CI-V and the codec.
         const bool sat=role==Role::external_satellite||
             (selected&&satellite_view&&role!=Role::external_console);
         if(sat||observing())console_rig.show(false);
-        satellites.external_operator(role==Role::external_satellite);
+        console_path();
         satellites.show(sat,observing());
         console_rig.show(!sat&&!observing()&&(selected||role==Role::external_console));
         if(sat&&!observing())satellite_profile();
@@ -1808,6 +1817,32 @@ void Controller::station_role(bool observe_matrix,bool external_console,bool ext
     p.station_owner(true);
     p.changed_settings();
 }
+void Controller::receive_path(satellite::ReceivePath path,bool matrix_console) {
+    auto& p=*impl_;
+    if(p.closing||(p.receive_path==path&&p.matrix_console==matrix_console))return;
+    const bool fixed_path_changes=p.receive_path!=path;
+    p.receive_path=path;
+    p.matrix_console=matrix_console;
+    p.console_path();
+    if(fixed_path_changes&&p.console_rig.direct()&&!p.borrowed()) {
+        p.pending_tx.reset();
+        p.changed_settings();
+    }
+}
+bool Controller::console_if_active() const {
+    return console_if_dial()!=0;
+}
+std::uint64_t Controller::console_if_dial() const {
+    const auto& p=*impl_;
+    if(p.closing||!p.matrix_console)return 0;
+    if(p.role==Impl::Role::external_satellite)return p.satellites.external_if_dial();
+    return p.role==Impl::Role::external_console?p.console_rig.if_dial():0;
+}
+audio::ReceiveTuning Controller::console_if_tuning() const {
+    if(!console_if_active())return {};
+    if(impl_->role==Impl::Role::external_satellite)return impl_->satellites.external_if_tuning();
+    return impl_->console_rig.if_tuning();
+}
 std::optional<std::string> Controller::radio_audio() const {
     const auto& p=*impl_;
     if(p.closing||p.observing())return {};
@@ -2244,7 +2279,10 @@ void Controller::poll() {
             if(p.ft_measurement()||p.satellite_ft())
                 settings.capture_observer=p.monitor.capture_observer(p.satellites.ft_corrector());
             else settings.timed_observer=p.monitor.timed_observer(p.satellites.ft_corrector());
-        } else if(!simplex)settings.capture_observer=p.monitor.capture_observer();
+        } else if(!simplex) {
+            settings.capture_observer=p.monitor.capture_observer();
+            if(p.console_rig.direct())settings.if_observer=p.monitor.if_observer();
+        }
         if((p.satellites.visible()&&!p.satellites.configure(settings,simplex))||
            (p.console_rig.direct()&&!p.console_rig.configure(settings,simplex))) {
             if(p.pending_tx) {
@@ -2276,7 +2314,10 @@ void Controller::poll() {
                 if(p.scan&&p.scan->reference)
                     p.scan->survey=p.frequency_refs.for_survey(p.capture_source);
                 else if(p.scan&&p.ft_measurement())p.scan->survey=p.frequency_refs.applied(p.capture_source);
-                p.frequency_refs.configure(settings,radio_dial(),radio_mode(),p.capture_source,
+                // Correct the oscillator actually generating the IF. The
+                // selected sideband supplies the sign of the audio shift.
+                const auto physical=p.console_rig.if_dial();
+                p.frequency_refs.configure(settings,physical?std::to_string(physical):radio_dial(),radio_mode(),p.capture_source,
                                            p.scan?p.scan->survey:std::nullopt);
             }
         }

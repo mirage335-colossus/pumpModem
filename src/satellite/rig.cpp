@@ -302,6 +302,7 @@ struct Rig::Impl {
 
     bool opened = false, configured = false, uncertain = false, cat_keyed = false, manual_session = false, key_failed = false;
     bool receive_only = false;
+    bool operator_ptt = false;
     bool snapshot_lost=false;
     Deadline next_check{};
 
@@ -800,12 +801,16 @@ std::string Rig::transmit_state(bool& active,bool manual) {
 std::string Rig::key_transmit(const std::function<bool()>& authorized) {
     auto& r=*impl_;
     if(r.receive_only)return "Receive-only radio session cannot transmit";
+    if(r.operator_ptt)return "Operator-controlled split requires manual PTT";
     const bool split=(r.profile==RigProfile::data||r.profile==RigProfile::tunnel_fm_data||
                       r.profile==RigProfile::matrix_fm_data)&&
         r.applied.split==Bytes{1}&&r.power;
-    const bool simplex=console_data(r.profile)&&!r.power&&
-        (r.applied.split==Bytes{0}||r.applied.split==Bytes{0x10});
-    if((!split&&!simplex)||!r.opened||!r.configured||r.uncertain||r.cat_keyed||r.key_failed)
+    // Console IF reserves the second VFO for the verified original DATA
+    // dial. Neither fixed-dial path authorizes satellite power control.
+    const bool console=console_data(r.profile)&&!r.power&&
+        (r.if_output?r.applied.split==Bytes{1}:
+            (r.applied.split==Bytes{0}||r.applied.split==Bytes{0x10}));
+    if((!split&&!console)||!r.opened||!r.configured||r.uncertain||r.cat_keyed||r.key_failed)
         return "No verified data transmission is ready for CI-V PTT";
     if(!usb_mod_level().value_or(0))return "IC-7100 USB MOD level is muted";
     std::string error;
@@ -911,9 +916,9 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     if (!data && !rx_data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
     if (tunnel_if && (!plan.receive_only || plan.tx_dial_hz != 0 || plan.tx_power_watts))
         return "IC-7100 12 kHz IF is receive-only";
-    if (legacy_if && (plan.profile != RigProfile::data || plan.operator_ptt ||
-        !civ_dial_hz(plan.legacy_if_hz)))
-        return "IC-7100 Legacy IF requires a valid controlled satellite DATA plan";
+    if (!plan.valid_if_owner() || (legacy_if && ((plan.profile != RigProfile::data && !simplex_data) ||
+        !civ_dial_hz(plan.legacy_if_hz))))
+        return "IC-7100 IF requires a valid controlled DATA plan";
     if (matrix_fm_data && (plan.receive_only || !plan.wide_rx || plan.tone_tenths_hz != 670 ||
         plan.tx_lsb || plan.operator_ptt || !plan.tx_power_watts ||
         !std::isfinite(*plan.tx_power_watts) || *plan.tx_power_watts <= 0))
@@ -986,7 +991,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     };
     const auto rx = frequency_bytes(std::llround(legacy_if ? plan.legacy_if_hz : plan.rx_dial_hz));
     const auto tx = plan.receive_only ? Bytes{} : frequency_bytes(std::llround(plan.tx_dial_hz));
-    const std::uint8_t split = plan.receive_only || console ? 0 : 1;
+    const std::uint8_t split = plan.receive_only || (console && !legacy_if) ? 0 : 1;
     const bool if_output = tunnel_if || legacy_if;
     const Bytes rx_mode{std::uint8_t(if_output ? 5 : plan.wide_rx ? 1 : fm ? 5 : am ? 2 : plan.profile == RigProfile::console_lsb ? 0 : 1),
                         std::uint8_t(!if_output && (data || rx_data)), 1};
@@ -1000,6 +1005,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         return value==split || (!split && value==0x10);
     };
     const bool setup = !r.configured || r.profile != plan.profile || r.receive_only != plan.receive_only ||
+        r.operator_ptt != plan.operator_ptt ||
         r.tone_tenths_hz != plan.tone_tenths_hz || r.wide_rx != plan.wide_rx || r.if_output != if_output ||
         !split_matches(r.applied.split[0]) ||
         power_band(r.applied.frequency[0]) != power_band(rx) ||
@@ -1126,6 +1132,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     r.configured = true;
     r.profile = plan.profile;
     r.receive_only = plan.receive_only;
+    r.operator_ptt = plan.operator_ptt;
     r.tone_tenths_hz = plan.tone_tenths_hz;
     r.wide_rx = plan.wide_rx;
     r.if_output = if_output;

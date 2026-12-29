@@ -3,6 +3,7 @@
 #include "../ui_contract.hpp"
 #include "datapump/legacy/session.hpp"
 #include "datapump/legacy/frequencies.hpp"
+#include "datapump/satellite/receive_path.hpp"
 #include <cstdint>
 #include <span>
 #include <string>
@@ -20,6 +21,9 @@ public:
     ConsoleRig& operator=(const ConsoleRig&)=delete;
     void show(bool);
     bool select(std::string_view mode);
+    void receive_path(satellite::ReceivePath);
+    std::uint64_t if_dial() const {return wide()&&current(true)?physical_if_hz_:0;}
+    audio::ReceiveTuning if_tuning() const;
     bool direct() const;
     std::string radio_audio(bool operator_ptt) const {return current(operator_ptt)?usb_.pcm:std::string{};}
     bool operator_audio_tx() const;
@@ -46,12 +50,13 @@ private:
     ui::FieldState& f(F id) const {return fields_[static_cast<std::size_t>(id)];}
     matrix_ui::SatelliteHardware hardware_;
     matrix_ui::Ic7100Usb usb_;
-    std::uint64_t epoch_=0;
+    std::uint64_t epoch_=0,physical_if_hz_=0;
     std::string dial_,sideband_,serial_;
     std::string scan_dial_,scan_sideband_;
     double next_usb_=0,settle_until_=0,last_poll_=0;
     bool visible_=false,ready_=false,requested_=false,edited_=false,scanning_=false,scan_warning_=false;
-    bool time_=false,scan_time_=false;
+    bool time_=false,scan_time_=false,force_if_=false;
+    bool wide() const {return force_if_&&!time_&&(sideband_=="USB"||sideband_=="LSB");}
     struct Playback;
     std::shared_ptr<Playback> playback_;
     void disarm();

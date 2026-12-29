@@ -100,6 +100,7 @@ public:
     }
     void set_ft_intensive(bool enabled);
     bool simulated_survey() const {return simulation_!=nullptr;}
+    std::shared_ptr<satellite::Monitor> survey_monitor();
     audio::CaptureMonitor stream() const {return tap_.stream();}
     BitmapSource map(bool expanded=false) const;
     std::string map_caption() const;
@@ -151,6 +152,7 @@ public:
     void clear_map_spots();
     bool has_map_spots() const;
     bool maintaining() const {return maintaining_;}
+    bool tracking_reference() const;
     bool receiving_before_preflight() const {return interim_rx_;}
     std::optional<double> channel() const {return channel_;}
     std::optional<Qo100Station> tracking_converter() const;

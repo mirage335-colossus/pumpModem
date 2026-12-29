@@ -24,7 +24,7 @@ struct MatrixScaleSearch {
 };
 struct ScaleWindows {
     std::optional<double> ft_dial_hz{};
-    // Legacy's currently acquired wide IF interval in nominal downlink Hz.
+    // Active Legacy or Matrix survey acquisition in nominal downlink Hz.
     // The interval includes prediction allowance but excludes live Doppler.
     // With an FT dial show its signed offset, otherwise use generic IF labels.
     std::optional<std::pair<double,double>> ft_search_hz{};

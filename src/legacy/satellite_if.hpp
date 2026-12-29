@@ -16,7 +16,7 @@
 
 namespace datapump::legacy::detail {
 
-// Extract ordinary USB audio from the IC-7100's 48 ksample/s real 12 kHz
+// Extract ordinary USB or LSB audio from the IC-7100's 48 ksample/s real 12 kHz
 // IF. The first slice is the selected Legacy carrier. Additional slices
 // expose nearby candidate RF centers to the existing 8 kHz Legacy decoders.
 // Each output emits samples at input indices 0, 6, ... . Its first sample is
@@ -42,16 +42,18 @@ class SatelliteIf {
     std::array<std::complex<float>,taps> coefficients_{};
     std::size_t input_index_=0;
     double sample_rate_=input_rate;
-    double shift_hz_=0;
+    // For LSB, mix the negative-frequency image of real IF up to audio.
+    // Slice offsets are RF displacements. Calibration is in audio Hz.
+    double shift_hz_=0,side_=1.;
 
     static std::complex<double> rotation(double radians) {
         return {std::cos(radians),std::sin(radians)};
     }
 
     void set_chirp(Slice& slice,double dial_offset_hz,double slope_hz_s) {
-        const double frequency=12000.+dial_offset_hz+slice.offset_hz-shift_hz_;
+        const double frequency=side_*(12000.+dial_offset_hz+slice.offset_hz)-shift_hz_;
         const double omega=-2.*std::numbers::pi*frequency/sample_rate_;
-        const double curve=-2.*std::numbers::pi*slope_hz_s/(sample_rate_*sample_rate_);
+        const double curve=-side_*2.*std::numbers::pi*slope_hz_s/(sample_rate_*sample_rate_);
         // dial_offset_hz is specified at the start of this call. The phase
         // oscillator already carries all earlier samples across block cuts.
         slice.step=rotation(omega+.5*curve);
@@ -61,8 +63,8 @@ class SatelliteIf {
 public:
     static constexpr unsigned delay_frames=delay;
 
-    SatelliteIf(std::span<const int> offsets,double sample_ppm,double shift_hz)
-        :sample_rate_(input_rate*(1.+sample_ppm*1e-6)),shift_hz_(shift_hz) {
+    SatelliteIf(std::span<const int> offsets,double sample_ppm,double shift_hz,bool lsb=false)
+        :sample_rate_(input_rate*(1.+sample_ppm*1e-6)),shift_hz_(shift_hz),side_(lsb?-1.:1.) {
         if(offsets.empty()||offsets.size()>max_slices||
            !std::isfinite(sample_ppm)||std::abs(sample_ppm)>5000.||
            !std::isfinite(shift_hz)||std::abs(shift_hz)>2000.)
@@ -113,11 +115,12 @@ public:
         for(const float sample:input) {
             if(!std::isfinite(sample))throw std::invalid_argument("Non-finite IC-7100 IF sample");
             for(auto& slice:slices_) {
-                const double center=12000.+dial_offset_hz+slice.offset_hz-shift_hz_+
+                const double center=12000.+dial_offset_hz+slice.offset_hz-side_*shift_hz_+
                     slope_hz_s*double(local_index)/sample_rate_;
                 // Above Nyquist the real ADC folds a false USB image back
                 // into this candidate channel. Do not accept that alias.
-                const bool representable=center>=0.&&center+3850.<sample_rate_/2.;
+                const bool representable=side_>0?center>=0.&&center+3850.<sample_rate_/2.:
+                                                center>3850.&&center<sample_rate_/2.;
                 const auto mixed=representable?std::complex<float>(float(sample*slice.oscillator.real()),
                                                                    float(sample*slice.oscillator.imag())):
                                                 std::complex<float>{};

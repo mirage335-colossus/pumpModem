@@ -129,8 +129,8 @@ void capture(std::uint32_t requested,const std::string& device,const CaptureCall
              std::stop_token stop,StreamFormatCallback on_format,Options options) {
     ++opens;++active;
     struct Close {~Close(){--active;}} close;
-    // The survey consumes native PCM. Track Matrix requests dated PCM at
-    // its logical rate from the same USB sound card.
+    // Manual surveys consume native PCM. Controlled surveys and Track
+    // Matrix request dated PCM from the same USB sound card.
     const auto mode=options.capture_timing?CaptureRateMode::logical:CaptureRateMode::native;
     if(requested!=48000||options.capture_rate_mode!=mode||
        (tx_radio&&device!="fake-output")||(options.capture_timing&&!tx_radio)) {
@@ -138,6 +138,8 @@ void capture(std::uint32_t requested,const std::string& device,const CaptureCall
         throw Error("Unexpected satellite capture format or endpoint");
     }
     if(options.capture_timing) {
+        check(options.exclusive,
+              "timed IC-7100 WideIF capture did not own the input exclusively");
         StreamFormat format;
         format.logical_rate=format.hardware_rate=requested;
         format.usable_passband_hz=requested/2.;
@@ -152,6 +154,11 @@ void capture(std::uint32_t requested,const std::string& device,const CaptureCall
         while(!stop.stop_requested()) {
             options.capture_timing({utc+static_cast<long double>(cursor)/requested,
                                     .0005,1./requested,TimingQuality::bounded});
+            // On the survey VFO the 11 kHz IF tone is 1.8 kHz above
+            // the virtual USB dial. A raw 48 kHz tap must never reach AF.
+            if(options.minimum_hardware_rate==48000)
+                for(std::size_t i=0;i<block;++i)
+                    pcm[i]=.25f*std::sin(2*std::numbers::pi*11000*(cursor+i)/requested);
             if(options.capture_monitor)options.capture_monitor(pcm,requested);
             if(!chunk(pcm))return;
             cursor+=block;
@@ -315,7 +322,7 @@ void matrix_pass_shoulders() {
     panel.poll(early,true,true,false);
     check(panel.maintaining()&&!panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(1.),
           "rising shoulder did not enter receive-only maintenance");
-    wait_for_dial(false);
+    wait_for_dial(true);
     panel.poll(pass.peak_utc,true,true,false);
     check(!panel.maintaining()&&panel.channel()==145969000.&&panel.effective_watts(),
           "survey displaced Matrix at culmination");
@@ -338,12 +345,13 @@ void matrix_pass_shoulders() {
     panel.poll(late+1.,true,true,false);
     check(panel.maintaining()&&!panel.channel()&&panel.live_transfer()->start_utc==opening,
           "idle descending shoulder did not resume surveying");
-    wait_for_dial(false);
+    wait_for_dial(true);
     panel.finish_transfer("End of reservation test");
     check(panel.select(F::satellite_operation,"maintain"),"explicit survey unavailable");
     panel.poll(late+2.,true,true,false);
     check(panel.maintaining()&&!panel.queue_live(late+2.,1)&&!panel.begin_transmit(1.),
           "dedicated maintenance admitted transmission");
+    wait_for_dial(true);
     panel.select(F::satellite_operation,"preview");
     panel.poll(late+4.,true,true,false);
     check(!panel.maintaining()&&!hardware->monitor->tuned(0)&&!keyed()&&!tx_radio->key_entered&&
@@ -547,14 +555,52 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
     require(controller.field(F::satellite_operation).selected=="track"&&!controller.transmitting()&&
             !controller.enabled(C::matrix_cancel)&&!keyed()&&!tx_radio->key_entered&&output_attempts==initial_outputs,
             "Satellite did not start in receive-only Matrix tracking");
+    const auto projected=std::make_shared<std::atomic<unsigned>>();
     if(start==ClickStart::listening) {
+        controller.set_capture_observer([projected](std::span<const float> pcm,std::uint32_t rate){
+            if(rate==8000&&std::ranges::any_of(pcm,[](float v){return std::abs(v)>.05f;}))++*projected;
+        });
+        // A receive-only pin has no DATA calendar. It must not fall
+        // through to ordinary audio, or be displaced by the overhead RS-44.
+        const auto reference=std::ranges::find_if(catalog(),[](const Mode& m){return m.beacon_only;});
+        require(reference!=catalog().end(),"missing a receive-only target");
+        const auto ref=std::size_t(reference-catalog().begin());
+        controller.select(F::satellite_target,"mode-"+std::to_string(ref));
+        wait_for(controller,[&]{return hardware->monitor->tuned(ref)&&receiving_if()&&
+            *projected>2&&!hardware->monitor->spectrum().empty();},"pinned reference lost its WideIF receiver");
+        require(!controller.station_armed()&&!keyed(),"receive-only tracking armed a transmission");
+        const auto reference_opens=opens.load();
+        controller.select(F::satellite_target,target);
+        wait_for(controller,[&]{return controller.listening()&&opens>reference_opens&&
+            hardware->monitor->tuned(index)&&receiving_if()&&controller.scale_windows().matrix.has_value();},
+            "linear tracking did not reclaim the Matrix receiver from a receive-only pin");
         controller.select(F::satellite_operation,"maintain");
         require(!controller.enabled(C::matrix_run_operation)&&!controller.enabled(C::satellite_schedule),
                 "dedicated survey offered to arm TX");
+        wait_for(controller,[&]{return active!=0&&hardware->monitor->tuned(index)&&receiving_if();},
+                 "automatic maintenance did not use unsplit USB WideIF");
+        wait_for(controller,[&]{return *projected>2&&!hardware->monitor->spectrum().empty();},
+                 "maintenance did not project dated IF to the passive detector and AF observer");
+        const auto maintenance_opens=opens.load();
         controller.activate(C::matrix_run_operation);
         require(controller.field(F::satellite_operation).selected=="maintain"&&!controller.station_armed(),
                 "dedicated survey allowed one-click TX promotion");
-        controller.select(F::satellite_operation,"listen");
+        for(const auto* op:{"beacon","scan","listen"}) {
+            controller.select(F::satellite_operation,op);
+            require(controller.field(F::satellite_operation).selected==op,"survey operation rejected");
+            wait_for(controller,[&]{return active!=0&&hardware->monitor->tuned(index)&&receiving_if();},
+                     "survey selection did not acquire unsplit USB WideIF");
+            const auto previous=projected->load();
+            wait_for(controller,[&]{return *projected>previous+2&&!hardware->monitor->spectrum().empty();},
+                     "survey handoff stopped projected reception");
+            const auto aperture=controller.scale_windows().ft_search_hz;
+            require(aperture&&aperture->second-aperture->first==12000.&&
+                    (aperture->first+aperture->second)/2.==controller.scale_hz(),
+                    "survey tuner lost its WideIF acquisition interval");
+            require(opens==maintenance_opens,"survey handoff reopened capture");
+            require(!keyed()&&!tx_radio->key_entered&&output_attempts==initial_outputs,
+                    "survey handoff keyed the radio or started playback");
+        }
     }
     if(start!=ClickStart::connecting) {
         wait_for(controller,[&]{return active!=0;},"IC-7100 capture never opened");
@@ -569,6 +615,9 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
                     return c.size()==7&&c[0]==0x25&&c[1]==0;
                 })>=3;
             },"moving fixture did not exercise repeated Doppler updates");
+        } else if(start==ClickStart::listening) {
+            wait_for(controller,[&]{return controller.listening()&&hardware->monitor->tuned(index)&&receiving_if();},
+                     "explicit Listen did not acquire with un-split USB WideIF");
         }
     }
     require(controller.enabled(C::matrix_run_operation),"Transmit unavailable before the click");

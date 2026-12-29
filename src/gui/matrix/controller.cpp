@@ -1,7 +1,11 @@
 #include "controller.hpp"
 #include "datapump/capture_observer.hpp"
+#include "datapump/matrix/console_if.hpp"
 
 #include "../audio_controls.hpp"
+#include "../if_browser.hpp"
+#include "datapump/legacy/clock_pair.hpp"
+#include "datapump/legacy/if_capture.hpp"
 #include "../oscillator_access.hpp"
 #include "../fhss_profile.hpp"
 #include "../launch_command.hpp"
@@ -867,6 +871,8 @@ struct Controller::Impl {
     std::optional<double> satellite_carrier;
     SatelliteCalibrationBinding satellite_calibration;
     std::optional<std::string> station_device;
+    std::uint64_t console_if_dial=0;
+    std::function<audio::ReceiveTuning()> console_if_source;
     std::function<datapump::matrix::ReceiveCalibration()> receive_calibration;
     ManualCalibration manual_receiver;
     datapump::matrix::ReceiveCalibration manual_calibration;
@@ -953,6 +959,47 @@ struct Controller::Impl {
                 if(shared)shared(samples,rate);
                 if(passive)passive(samples,rate);
             };
+    }
+    // Keep the single paired input open across survey tiles. Project the
+    // held USB dial for the shared audio observer and supply dated adjacent
+    // channels only to the satellite detector. Raw IF is never ordinary AF.
+    void capture_survey_if(const std::shared_ptr<satellite::Monitor>& radio,
+                           const std::string& device,audio::ChannelMode channels,double ppm,
+                           const audio::CaptureMonitor& shared,std::uint64_t generation,
+                           std::stop_token stop,const std::function<void()>& ready) {
+        const auto current=[&]{return !stop.stop_requested()&&generation==audio_generation.load();};
+        legacy::Settings settings;
+        settings.device=device;
+        settings.exclusive=true;
+        settings.minimum_hardware_rate=48000;
+        settings.channel_mode=channels;
+        settings.rx_sample_ppm=ppm;
+        settings.if_offsets=browser_if_offsets(true);
+        // A tuning callback is valid for one connection only. A new pass,
+        // target or owner needs a fresh, independently acknowledged dial.
+        settings.satellite_if=[&,epoch=std::uint64_t{},tune=audio::ReceiveTuning{}]
+            (double utc) mutable -> std::optional<audio::TuningSegment> {
+            if(!current())return {};
+            const auto next=radio->connection_epoch();
+            if(!tune||epoch!=next) {
+                epoch=next;
+                tune=satellite::Monitor::legacy_if_tuning(radio,true);
+            }
+            return tune(utc);
+        };
+        settings.observer=[&](std::span<const float>,std::uint32_t rate) {
+            if(generation==audio_generation.load())radio->audio({},rate);
+            if(shared)shared({},rate);
+        };
+        settings.if_observer=[&](std::span<const float> samples,auto lanes,auto end,auto) {
+            if(!current())return;
+            const auto pair=legacy::detail::clock_pair();
+            if(pair.reliable)radio->audio(samples,legacy::sample_rate,
+                std::chrono::duration<double>(pair.wall.time_since_epoch()+(end-pair.steady)).count(),lanes);
+            else radio->audio({},legacy::sample_rate);
+            if(shared)shared(samples,legacy::sample_rate);
+        };
+        legacy::capture_if(settings,stop,ready);
     }
     ActivityWindow assignment_activity, suite_assignment_activity;
     std::optional<datapump::matrix::LinkPlan> draft_link, applied_link;
@@ -1043,7 +1090,8 @@ struct Controller::Impl {
     bool survey_listener=false;
     bool survey_selected() const {
         const auto& operation=fields[index(Field::satellite_operation)].selected;
-        return operation=="scan"||operation=="beacon"||operation=="listen"||operation=="maintain";
+        return operation=="scan"||operation=="beacon"||operation=="listen"||operation=="maintain"||
+               (direct_usb()&&satellites.tracking_reference());
     }
     bool transmit_worker=false, noise_worker=false;
     bool restart_after_playback=false;
@@ -2566,6 +2614,7 @@ struct Controller::Impl {
                 <<(live_progress?"dB":" dB est");
         }
         if(link_apply_at)console<<separator<<"applying";
+        if(borrowed_usb()&&console_if_dial)console<<separator<<"WideIF 12 kHz";
         const auto satellite_notice=satellites.console_notice();
         fields[index(Field::matrix_console_status)].text=
             satellite_notice.empty()?console.str():satellite_notice+" · "+console.str();
@@ -4406,13 +4455,26 @@ bool Controller::manual_input(std::string_view device,std::string_view channel) 
 void Controller::set_manual_receive_calibration(ManualCalibration fn) {
     impl_->manual_receiver=std::move(fn);
 }
-void Controller::set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play) {
+void Controller::set_console_if_source(std::function<audio::ReceiveTuning()> source) {
+    impl_->console_if_source=std::move(source);
+}
+void Controller::set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play,
+                                 std::uint64_t console_if_dial) {
     auto& p=*impl_;
-    const bool route_changed=p.station_device!=device||p.external_satellite!=external_satellite;
+    if(!device||device->empty())console_if_dial=0;
+    // While following Legacy the tuning callback carries the changing
+    // physical dial. Do not restart the worker on every Doppler step.
+    const bool if_changed=external_satellite?bool(p.console_if_dial)!=bool(console_if_dial):
+                                            p.console_if_dial!=console_if_dial;
+    // AF and IF can be carried by the exact same PCM device. A change in the
+    // physical input must end the old history before starting its replacement.
+    const bool route_changed=p.station_device!=device||p.external_satellite!=external_satellite||
+                             if_changed;
     if(!device)can_play=true;
     if(!route_changed&&p.station_can_play==can_play)return;
     p.station_can_play=can_play;
     p.station_device=std::move(device);
+    p.console_if_dial=console_if_dial;
     p.external_satellite=external_satellite;
     ++p.revision;
     if(p.on_satellite||!p.selected||!p.live_selected())return;
@@ -4648,7 +4710,11 @@ void Controller::update_satellite(bool visible) {
     }
     // Cross the survey / Matrix boundary through the audio owner. A
     // survey must not score quiet slots or feed the Matrix message stream.
-    if(was_maintaining!=p.satellites.maintaining()&&p.live_selected()&&!transmitting())restart_live();
+    // Explicit Listen, Beacon, Search and Maintain share one input. Only
+    // automatic handoff between the Matrix scorer and a survey needs a
+    // new worker. Explicit mode changes are handled by select/tune_scale.
+    if(!p.survey_selected()&&was_maintaining!=p.satellites.maintaining()&&
+       p.live_selected()&&!transmitting())restart_live();
     p.satellite_calibration_notice();
     if(p.satellites.pending()&&!p.satellites.live_transfer()) {
         if(p.satellites.ready()&&!p.pass_launched&&p.on_satellite&&!p.live_selected()) {
@@ -6181,6 +6247,14 @@ void Controller::activate_impl(Command command,bool scheduled) {
         ++impl_->revision;return;
     }
     if(!duplex_tx&&(impl_->worker.joinable()||impl_->running))return;
+    audio::ReceiveTuning console_if;
+    if(command==Command::matrix_start&&impl_->borrowed_usb()&&impl_->console_if_dial) {
+        if(impl_->console_if_source)console_if=impl_->console_if_source();
+        if(!console_if) {
+            report_error("Waiting for a verified IC-7100 IF dial.");
+            return;
+        }
+    }
     if(command==Command::matrix_start&&impl_->live_selected()&&!exclusive_audio&&
        !impl_->on_satellite&&!impl_->external_satellite) {
         impl_->refresh_manual_calibration();
@@ -6210,14 +6284,19 @@ void Controller::activate_impl(Command command,bool scheduled) {
         impl_->terminal_status.clear();
         impl_->running=true;
         try {
+            const auto survey=impl_->direct_usb()?impl_->satellites.survey_monitor():nullptr;
+            const double ppm=survey&&impl_->receive_calibration?impl_->receive_calibration().sample_ppm:0.;
             impl_->worker=datapump::execution::Task([state=impl_.get(),device,exclusive_audio,channels,
-                                                     stream=impl_->capture_stream()](std::stop_token stop) {
+                    survey,ppm,generation=impl_->audio_generation.load(),
+                    stream=impl_->capture_stream(true,!survey)](std::stop_token stop) {
                 std::string result;
                 try {
-                    capture_satellite(device,stream,[state]{
+                    const auto ready=[state]{
                         std::lock_guard lock(state->mutex);
                         if(!state->discard_receive_output)state->live_ready_event=true;
-                    },stop,exclusive_audio,channels);
+                    };
+                    if(survey)state->capture_survey_if(survey,device,channels,ppm,stream,generation,stop,ready);
+                    else capture_satellite(device,stream,ready,stop,exclusive_audio,channels);
                 } catch(const std::exception& e) {result=e.what();}
                 std::lock_guard lock(state->mutex);
                 state->terminal_status=stop.stop_requested()?"Cancelled":result.empty()?"Satellite input ended":result;
@@ -6810,6 +6889,8 @@ void Controller::activate_impl(Command command,bool scheduled) {
     }
     auto receive_tuning=impl_->on_satellite&&source=="live"&&!transmit?
         impl_->satellites.matrix_tuning():audio::ReceiveTuning{};
+    if(console_if)
+        receive_tuning=datapump::matrix::console_if_tuning(std::move(console_if),profile);
     auto operation=[state=impl_.get(),profile,search,alternatives=std::move(alternatives),
         source,simulation,words=std::move(words),device,command,calibration,
         exclusive_audio,channels,stream=impl_->capture_stream(!receive_tuning),

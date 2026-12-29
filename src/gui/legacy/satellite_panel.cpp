@@ -260,7 +260,7 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     // Request the wider receive filter even when the paired uplink is not
     // available. This changes RX only, independently of the FT dial.
     const bool ft_search=op=="ft4"||op=="ft8";
-    RigPlan listen{rx,0,false,true};
+    RigPlan listen{rx,0,false,true,{},mic?RigProfile::ssb_voice:RigProfile::data};
     listen.wide_rx=ft_search;
     if(preset&&preset->receive_only)return listen;
     // The IC-7100 panel supports QO-100 reception only. Keep its configured
@@ -642,6 +642,7 @@ bool SatellitePanel::refresh_predictions(double utc,bool force) {
 }
 void SatellitePanel::invalidate() {
     if(lease_)lease_->valid.store(false);
+    plan_.operator_matrix_if=false;
     ready_=false;next_update_=0;map_.invalidate();
 }
 void SatellitePanel::release(bool restore) {
@@ -679,6 +680,26 @@ void SatellitePanel::show(bool value,bool observe) {
         f(F::legacy_sat_status).text=observe?"Map only · Matrix controls tuning":"Checking local USB and pass geometry…";
     }
     setup_visibility();
+}
+void SatellitePanel::external_operator(bool external,bool matrix_console) {
+    matrix_console=external&&matrix_console;
+    if(external_operator_==external&&external_matrix_console_==matrix_console)return;
+    external_operator_=external;
+    external_matrix_console_=matrix_console;
+    if(!wide_if_enabled()&&receive_shoulder())clear_scale_offset();
+    // Never expose a previous external IF route while ownership or the
+    // consumer type is changing; the next poll must confirm the new plan.
+    invalidate();
+}
+std::uint64_t SatellitePanel::external_if_dial() const {
+    if(!external_operator_||!external_matrix_console_||
+       !plan_.operator_matrix_if||
+       !(plan_.legacy_if_hz>0)||!radio_confirmed(true))return 0;
+    return static_cast<std::uint64_t>(std::llround(plan_.legacy_if_hz));
+}
+audio::ReceiveTuning SatellitePanel::external_if_tuning() const {
+    if(!external_if_dial())return {};
+    return Monitor::legacy_if_tuning(hardware_.monitor);
 }
 void SatellitePanel::show_screensaver(bool value,std::optional<Site> station,
                                       std::optional<unsigned> radius,std::uint64_t receiver) {
@@ -795,6 +816,10 @@ std::string SatellitePanel::radio_mode() const {
     return plan_.profile==RigProfile::data?"USB-D":"USB";
 }
 std::string SatellitePanel::radio_audio(bool external) const {
+    // Matrix Console can consume the station audio only after its current
+    // radio plan has been confirmed. During a path/consumer handoff, an old
+    // 12 kHz IF stream must not be presented as ordinary AF.
+    if(external&&plan_.legacy_if_hz&&!external_if_dial())return {};
     return target_&&radio_confirmed(external&&external_operator_)?usb_.pcm:"";
 }
 bool SatellitePanel::operator_audio_tx() const {
@@ -944,6 +969,7 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
     auto config=scale_config_;
     std::optional<double> offset;
     if(point.mark==ScaleMark::receive) {
+        if(!wide_if_enabled())return false;
         if(!on_receive_shoulder(m,hz))return false;
         if(m.beacon_only) {
             op="beacon";config={Profile::morse,700.};
@@ -1744,7 +1770,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         const double q=p?1-p->range_rate_km_s/299792.458:1.;
         const auto channel=offset_source_!=OffsetSource::field&&id!=wanted?std::nullopt:offset_;
         auto candidate=p&&!geo_idle?radio_plan(m,*p,op,config,channel,power,station_gain,
-            calibration(i,utc,q),utc,geo,external_operator_,id==wanted&&receive_shoulder()):std::nullopt;
+            calibration(i,utc,q),utc,geo,external_operator_,wide_if_enabled()&&id==wanted&&receive_shoulder()):std::nullopt;
         const bool below_horizon=p&&!transmit_elevation_allowed(p->elevation_deg);
         if(candidate&&below_horizon) {
             // The Legacy receive window can extend below the geometric
@@ -1862,9 +1888,15 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         }
     }
     if(target_!=best||utc<target_since_)target_since_=utc;
-    plan.operator_ptt=!maintaining&&external_operator_&&plan.profile==RigProfile::data;
+    // When Matrix borrows a receive-only survey, keep its physical PTT
+    // guard and IF ownership. The survey still has no TX dial or power.
+    plan.operator_ptt=external_operator_&&plan.profile==RigProfile::data&&(!maintaining||external_matrix_console_);
     if(plan.operator_ptt||plan.receive_only||plan.profile!=RigProfile::data)plan.track_tx_power=false;
-    if(best&&tracking()&&usb_&&!hold_split&&!plan.operator_ptt&&plan.profile==RigProfile::data) {
+    // A borrowed linear split is DATA even when the retained Legacy
+    // preset says voice. Actual microphone and FM profiles stay on AF.
+    const bool matrix_external_if=plan.operator_ptt&&external_matrix_console_&&!scan_&&!dirty_;
+    if(wide_if_enabled()&&best&&tracking()&&usb_&&!hold_split&&
+       (!external_operator_||matrix_external_if)&&plan.profile==RigProfile::data) {
         const auto& mode=catalog()[*best];
         auto orbit=tracking_orbits().at(mode.norad);
         auto fit=tracking_fit(mode.norad,utc);
@@ -1896,6 +1928,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         plan.if_band.high+=center;
         plan.if_band.prior+=center;
     }
+    plan.operator_matrix_if=matrix_external_if&&plan.legacy_if_hz>0;
     if_offsets_=if_offsets(plan,beacon_rf>0||(passive_window&&passive_window->probe!=CenterProbe::off));
     target_=best;plan_=plan;
     ready_=false;

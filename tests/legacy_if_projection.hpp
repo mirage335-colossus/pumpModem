@@ -59,6 +59,28 @@ inline void test_legacy_if_projection() {
             throw std::runtime_error("Legacy IF projector admitted the mirrored LSB");
     }
 
+    // With an LSB Console dial, higher audio runs toward lower RF. A
+    // positive audio correction must still raise the demodulated tone.
+    {
+        const int offsets[]{0,-3000};
+        constexpr double dial=900.,shift=-12.;
+        std::vector<float> input(input_rate);
+        for(std::size_t i=0;i<input.size();++i) {
+            const double t=double(i)/input_rate;
+            input[i]=float(std::cos(2.*pi*(12000.+dial-1400.)*t)+
+                           std::cos(2.*pi*(12000.+dial-3000.-2000.)*t)+
+                           std::cos(2.*pi*(12000.+dial+1100.)*t));
+        }
+        SatelliteIf receiver(offsets,0.,shift,true);
+        receiver.process(input,dial,0.);
+        const auto main=receiver.audio(0),next=receiver.audio(1);
+        const std::vector<float> primary(main.begin(),main.end()),adjacent(next.begin(),next.end());
+        if(std::abs(amplitude(primary,0.,1400.+shift)-1.)>.025||
+           std::abs(amplitude(adjacent,0.,2000.+shift)-1.)>.025||
+           amplitude(primary,0.,1100.-shift)>.006)
+            throw std::runtime_error("Console IF LSB inversion, adjacent slice or calibration failed");
+    }
+
     // Nonzero sample-clock, carrier and Doppler calibrations must produce
     // the same phase-continuous output whether capture callbacks are large
     // or split at arbitrary positions.

@@ -171,6 +171,8 @@ const std::vector<Control>& console_screen() {
                 "Choose how Data Pump controls the transceiver. This setting is shared across modems."),
             transceiver(Kind::choice,Field::transceiver_mode,Slot::transceiver_mode,"Radio mode",
                 "Choose the radio mode for manual tuning. Satellite tracking can supply its own mode."),
+            transceiver(Kind::choice,Field::transceiver_receive_path,Slot::transceiver_receive_path,"Fixed RX",
+                "IC-7100 fixed dial. Auto uses ordinary receiver audio. Force WideIF adds digital IF reception. Satellite data reception uses WideIF with every selection, including when following Legacy tracking. WideIF puts the speaker in FM. Legacy voice uses ordinary audio."),
             transceiver(Kind::choice,Field::transceiver_device,Slot::transceiver_device,"Audio device",
                 "Select the audio device for modem input, output and monitoring."),
             transceiver(Kind::choice,Field::transceiver_channels,Slot::transceiver_channels,"Channels",

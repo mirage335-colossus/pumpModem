@@ -1,5 +1,6 @@
 #pragma once
 #include "datapump/satellite/prediction_review.hpp"
+#include "datapump/receive_tuning.hpp"
 
 #include "../ui_contract.hpp"
 #include "../scan_station.hpp"
@@ -83,7 +84,9 @@ public:
     void set_manual_receive_calibration(ManualCalibration);
     // Console can borrow another controller's radio without taking over
     // tuning. Empty PCM reserves the route until pairing succeeds.
-    void set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play=true);
+    void set_console_if_source(std::function<audio::ReceiveTuning()>);
+    void set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play=true,
+                         std::uint64_t console_if_dial=0);
     void set_station_channels(std::string id);
     ui::SimulationStartup simulation_startup() const;
     void set_devices(const std::vector<audio::Device>&);

@@ -417,6 +417,7 @@ bool write_snapshot(std::string_view value) noexcept {++writes;snapshot=value;re
 
 void through_survey_and_file() {
     FtSurvey survey;
+    FtSurvey adjacent;
     CommunityGnss gnss(write_snapshot);
     const auto epoch=system_clock::time_point{seconds(1798070400)};
     constexpr auto mode=legacy::Mode::ft4;
@@ -427,6 +428,7 @@ void through_survey_and_file() {
     };
     survey.source="previous-radio";
     survey.motion.begin(origin,site());
+    adjacent.motion.begin(origin,site());
     for(int slot=0;slot<=4;++slot) {
         const auto t=slot*15s;
         const auto now=origin+t+6s;
@@ -439,13 +441,20 @@ void through_survey_and_file() {
             d.ft_calibration=fit(ids[i],slot?0:grids[i],hz+delta);
             d.ft_calibration->start_samples=0;
             check(survey.observe(d,row,"PRIVATE",0.,now,pair(now),{},{},7),"valid live FT4 observation ignored");
+            d.if_offset_hz=slot%2?-3000:3000;
+            adjacent.observe(d,row,"PRIVATE",0.,now,pair(now),{},{},7);
         }
         survey.motion.advance(now);
+        adjacent.motion.advance(now);
         gnss.update(survey,now,pair(now),false);
         check(!writes,"disabled motion export wrote a snapshot");
         if(slot<4)check(!gnss.snapshot().motion,"motion published without two confirmation slots");
     }
     const auto now=origin+66s;
+    check(!adjacent.motion.hold(row.dial_hz,now)&&!adjacent.motion.estimate(now)&&
+          adjacent.time.count()>0&&adjacent.time.count()==survey.time.count()&&
+          adjacent.frequency.count()>0&&adjacent.frequency.count()==survey.frequency.count(),
+          "IF side-channel pitch entered motion or lost shared timing/sample-rate evidence");
     gnss.update(survey,now,pair(now),true);
     check(writes==1&&gnss.snapshot().motion&&snapshot.size()<=1024&&snapshot.back()=='\n'&&
           snapshot.find("PRIVATE")==snapshot.npos&&snapshot.find("\"motion\":{\"reference\":\"parked\"")!=snapshot.npos&&

@@ -14,8 +14,9 @@ namespace datapump::satellite {
 
 // Voice profiles are for the radio microphone and physical PTT only.
 // Quiet parking is simplex FM with receive tone squelch.
-// Console profiles tune one fixed, simplex dial. Only the two DATA
-// sidebands support explicit software PTT and neither controls RF power.
+// Console profiles use a single logical dial. A wide IF can borrow the
+// second VFO to retain that dial and DATA mode for TX while RX is in FM.
+// Only the two DATA sidebands support software PTT. Neither sets power.
 enum class RigProfile { data, ssb_voice, fm_voice, quiet,
                         console_usb, console_lsb, console_am, console_fm,
                         time_usb, time_am,
@@ -61,12 +62,19 @@ struct RigPlan {
     // the dials across physical PTT and never arm software keying for it.
     bool operator_ptt = false;
     audio::IfBand if_band{}; // RX DSP only, never a CI-V or PTT parameter
-    // Optional physical IC-7100 dial for Legacy satellite reception from the
-    // 12 kHz USB IF. rx_dial_hz remains the logical AF-carrier dial.
+    // Optional physical IC-7100 dial for a Legacy or fixed Console channel
+    // projected from the 12 kHz USB IF. rx_dial_hz is the logical AF dial.
     double legacy_if_hz = 0;
     // Opt in before keying for Auto linear uplinks only. During supervised
     // playback, allow verified RF POWER steps on the active TX band.
     bool track_tx_power = false;
+    // A borrowed Legacy split normally feeds an AF-only consumer. Only
+    // Matrix Console can explicitly accept its tracked IF instead.
+    bool operator_matrix_if = false;
+    bool valid_if_owner() const {
+        if(operator_matrix_if)return operator_ptt&&profile==RigProfile::data&&legacy_if_hz>0;
+        return !legacy_if_hz||!operator_ptt;
+    }
 };
 struct TransmitMeters {
     std::optional<unsigned> forward, alc, swr, vd;

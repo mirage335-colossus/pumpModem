@@ -539,7 +539,9 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
             // its text separate from the selected receiver and key handling.
             if(!detection.observation&&!detection.text.empty()) {
                 const auto pitch=int(std::lround(config.carrier_hz));
-                const auto key=std::pair{config.mode,pitch+detection.if_offset_hz};
+                // Local pitch is positive on either sideband. Adding it to
+                // signed RF would merge different LSB carriers.
+                const auto key=std::tuple{config.mode,detection.if_offset_hz,pitch};
                 if(if_records_.size()>=64&&!if_records_.contains(key))if_records_.clear();
                 auto& record=if_records_[key];
                 if(!record) {

@@ -219,6 +219,27 @@ Manual control leaves the model choices unrestricted. A Matrix satellite
 plan supplies its own models. An active tracker supplies its own dial and
 mode. Check the radio's readback before using PTT.
 
+**Fixed RX** is a session preference for IC-7100 USB in Legacy and Matrix.
+It follows you between these modems. **Auto** is the default and uses
+ordinary demodulated audio on fixed-frequency Console. **Force WideIF**
+uses the 12 kHz IF over USB there. With either choice, eligible satellite
+digital reception uses WideIF, including passive Matrix Listen, Search,
+Beacon and prediction maintenance, plus Matrix Console following Legacy
+satellite tracking. WideIF runs the receiver in FM FIL1, so the speaker
+also sounds like FM.
+
+Legacy voice, FM and AM reception, time-station measurements and Fast keep
+their normal audio paths. PEP calibration and transmit preparation use the
+radio modes required by those operations. Tunnel retains its own scan selection.
+WideIF needs a paired 48 kHz input usable through 19.5 kHz. The row shows
+the requested mode and logical dial. Check the radio status for the actual
+receive path. On a satellite receive path, changing the saved preference
+does not change the wide capture. On fixed-frequency Console, changing
+Fixed RX discards incompatible receiver history and IF-only tuner offsets.
+The control is locked during a scan, a transmission or an armed Matrix pass.
+It never changes the agreed waveform, power
+declaration or the operator's oscillator settings.
+
 **Audio device** sets the ordinary modem input, monitor source and playback
 path. **Developer mode** reveals **Channels**. The selection survives hiding
 the control. **Left** and **Right** select the corresponding

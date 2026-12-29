@@ -1957,6 +1957,37 @@ interruption and Matrix GUI reruns also passed. All 61 cases passed
 across these runs. These are development checks, without on-air testing
 or release qualification.
 
+## IC-7100 RX path selection
+
+The [Matrix audio test](../tests/test_matrix_audio.cpp) exercises Console
+acquisition through the 48 ksample/s IF input without supplying the frequency
+error to the detector. In `matrix_satellite_if` the CPU receiver recovered
+the expected content and quiet completion at +4800 Hz RF on USB and
+−4400 Hz RF on LSB with a stationary interferer 20 dB above DATA.
+The LSB control with only noise and the interferer produced no message.
+Separate synthetic tones check sample-clock and RF corrections in both
+sidebands. These cases establish acquisition at the tested displacements,
+without establishing a sensitivity limit across the full IF.
+
+`gui_matrix_duplex` checks switching AF and IF on the same PCM device
+and keeping one receiver through tracked dial updates. `gui_legacy_rig`
+uses simulated CI-V to check both DATA sidebands, the transmit VFO,
+physical PTT, ordinary audio for time and voice, and restoration.
+The [Legacy browser test](../tests/test_legacy_satellite_if.cpp) checks
+LSB frequency signs and merging one FT report visible in overlapping
+channels. These checks used synthetic audio and simulated devices.
+
+The [transceiver tests](../tests/test_satellite_transceiver.cpp) check
+that the two Fixed RX choices preserve the satellite tuning shoulders,
+a pinned receive-only offset and an in-progress frequency edit.
+The [capture fixture](../tests/test_legacy_satellite_if.cpp) also checks
+the survey input with a signal in the +6 kHz channel. A narrow input
+must fail before supplying any samples. The [Matrix radio fixture](../tests/test_satellite_live.cpp)
+caught a capture restart between maintenance and beacon monitoring.
+The controller now keeps the same projected input across survey changes
+and switches workers at a Matrix DATA handoff. These are device-free
+checks of routing and audio delivery.
+
 ## Legacy satellite wide acquisition
 
 The [native IF fixture](../tests/test_legacy_satellite_if.cpp) sends

@@ -34,6 +34,8 @@ struct TuningSegment {
     // offset_hz is relative to the 12 kHz IF rather than the AF carrier.
     bool satellite_if=false;
     IfBand if_band{};
+    // An LSB virtual dial needs the conjugate of the RF-oriented IF.
+    bool if_lsb=false;
 };
 // No callback means ordinary capture. A configured callback returning no
 // segment means that the corresponding audio cannot be assigned to a dial.

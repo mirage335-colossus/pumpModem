@@ -481,7 +481,10 @@ public:
         if(dispute!=disputes_.end()&&now>=dispute->at&&now-dispute->at<lifetime)return false;
         if(!sat&&fit.grid4)region.observe(id,fit.grid4,row.dial_hz,f.slot,f.measured,f.matched);
         bool added=time.add(fit.station_id,f);
-        if(motion.active()&&!sat&&!d.ft_corrected&&row.radio_mode=="USB"&&!fit.catalog_ineligible)
+        // The parked reference compares local pitch on one fixed dial. A
+        // side channel at that pitch may be many kHz away. Its timestamp
+        // and sample spacing are still useful on the shared capture clock.
+        if(motion.active()&&!sat&&!d.ft_corrected&&!d.if_offset_hz&&row.radio_mode=="USB"&&!fit.catalog_ineligible)
             added=motion.observe(fit,f.dial,f.ft4,f.slot,f.measured,now,segment,shift_hz,applied_ppm,f.matched)||added;
         if(sat&&relay)
             added=footprints.observe(f.relay,fit.station_id,f.slot,*relay,f.measured,f.matched)||added;

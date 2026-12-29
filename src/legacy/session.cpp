@@ -1,4 +1,5 @@
 #include "datapump/legacy/session.hpp"
+#include "datapump/legacy/if_capture.hpp"
 #include "datapump/legacy/clock_pair.hpp"
 #include "datapump/legacy/fec.hpp"
 #include "datapump/legacy/receive_calibration.hpp"
@@ -52,6 +53,103 @@ void check_text(const std::string& text) {
     if(text.empty()||text.size()>text_byte_limit||text.find('\0')!=std::string::npos)
         throw std::invalid_argument("Legacy text must contain 1 to 32768 non-NUL bytes");
 }
+struct CaptureSegment {
+    const audio::CaptureMonitor& observer;
+    explicit CaptureSegment(const audio::CaptureMonitor& cb):observer(cb) {
+        if(observer)observer({},sample_rate);
+    }
+    ~CaptureSegment() {if(observer)try {observer({},0);}catch(...) {}}
+};
+using InputDelivery=std::function<bool(std::span<const float>,std::chrono::steady_clock::time_point,CaptureTiming)>;
+
+// One implementation owns the physical capture, calibration, IF projection,
+// timestamping and discontinuity behavior shared by Session and the
+// synchronous satellite survey API.
+void capture_input(const Settings& s,std::stop_token stop,
+                   const std::function<void()>& on_ready,
+                   const InputDelivery& output,
+                   const std::function<void()>& on_gap) {
+    auto options=options_for(s);
+    const auto input_rate=s.satellite_if?detail::SatelliteIfCapture::rate:sample_rate;
+    std::optional<detail::SatelliteIfCapture> wide;
+    if(s.satellite_if) {
+        wide.emplace(s);
+        options.resampling_band=audio::ResamplingBand::wide_audio;
+    }
+    auto calibration=std::make_unique<ReceiveCalibration>(s.rx_sample_ppm,s.rx_shift_hz);
+    ReceiveCalibrationCalendar calendar(s.rx_sample_ppm);
+    std::optional<audio::TimePrediction> stamp;
+    if(wide||(s.observer&&(s.timed_observer||s.capture_observer))) {
+        options.request_capture_timing=true;
+        options.capture_timing=[&](const auto& prediction){stamp=prediction;};
+    }
+    const auto gap=[&] {
+        if(s.observer)s.observer({},sample_rate);
+        if(on_gap)on_gap();
+    };
+    options.capture_discontinuity=[&] {
+        stamp.reset();
+        if(wide)wide->reset();
+        calibration=std::make_unique<ReceiveCalibration>(s.rx_sample_ppm,s.rx_shift_hz);
+        calendar.reset();
+        gap();
+    };
+    const auto deliver=[&](std::span<const float> block,std::span<const Monitor::IfSlice> extra,
+                           std::chrono::steady_clock::time_point end,CaptureTiming timing) {
+        if(wide&&s.if_observer)s.if_observer(block,extra,end,timing);
+        else if(s.observer&&s.capture_observer)
+            s.capture_observer(block,sample_rate,end,timing);
+        else if(s.observer&&s.timed_observer)
+            s.timed_observer(block,sample_rate,end);
+        else if(s.observer)s.observer(block,sample_rate);
+        return output?output(block,end,timing):!stop.stop_requested();
+    };
+    bool ready_called=false;
+    const auto mark_ready=[&] {
+        if(on_ready&&!std::exchange(ready_called,true))on_ready();
+    };
+    audio::capture(input_rate,s.device,[&](std::span<const float> block) {
+        if(block.empty())return !stop.stop_requested();
+        mark_ready();
+        using namespace std::chrono;
+        const auto arrival=steady_clock::now();
+        auto end=arrival;
+        using Source=CaptureTiming::Source;
+        CaptureTiming timing{Source::arrival};
+        std::optional<steady_clock::time_point> input_anchor;
+        if(stamp&&stamp->quality!=audio::TimingQuality::unavailable) {
+            const auto pair=detail::clock_pair();
+            const auto wall=duration<long double>(pair.wall.time_since_epoch()).count();
+            const auto first_offset=stamp->utc_seconds-wall;
+            const auto physical_rate=input_rate*(wide?1+s.rx_sample_ppm*1.e-6:1.);
+            const auto end_offset=first_offset+static_cast<long double>(block.size())/physical_rate;
+            if(pair.reliable&&std::isfinite(end_offset)&&end_offset>=-2&&end_offset<=.01L) {
+                input_anchor=pair.steady+duration_cast<steady_clock::duration>(duration<long double>(first_offset));
+                end=pair.steady+duration_cast<steady_clock::duration>(duration<long double>(end_offset));
+                timing.source=Source::provider;
+                timing.callback_lag_us=static_cast<std::int32_t>(std::llround(-end_offset*1e6L));
+            } else timing.source=Source::uncertain;
+        }
+        stamp.reset();
+        if(wide)return wide->push(block,end,timing,deliver,gap);
+        std::vector<float> corrected;
+        if(calibration->active()) {
+            if(timing.source==Source::arrival)timing.source=Source::extrapolated;
+            calendar.input(input_anchor,block.size(),end);
+            corrected=calibration->process(block);
+            block=corrected;
+            end=calendar.output(block.size(),calibration->delay());
+            if(block.empty())return !stop.stop_requested();
+        }
+        return deliver(block,{},end,timing);
+    },stop,[&](const auto& format){
+        if(wide&&(format.logical_rate!=input_rate||format.hardware_rate<input_rate||
+                  !(format.usable_passband_hz>=19500)))
+            throw std::runtime_error("Legacy satellite IF requires 48 kHz capture through 19.5 kHz");
+        check_format(s,format);
+        mark_ready();
+    },std::move(options));
+}
 // The output worker owns one interlock for each physical send. Its normal
 // release can report a failure. During unwinding preserve the first error.
 struct PlaybackGate {
@@ -64,6 +162,17 @@ struct PlaybackGate {
     }
     ~PlaybackGate() {try{finish();}catch(...){}}
 };
+}
+void capture_if(const Settings& s,std::stop_token stop,std::function<void()> on_ready) {
+    if(!s.satellite_if||!s.if_observer||!s.observer)
+        throw std::invalid_argument("Legacy IF capture requires satellite IF settings and both observers");
+    check(s);
+    CaptureSegment segment{s.observer};
+    try {
+        capture_input(s,stop,on_ready,{},{});
+    } catch(...) {
+        if(!stop.stop_requested())throw;
+    }
 }
 struct Session::Impl {
     mutable execution::Mutex mutex;
@@ -111,98 +220,24 @@ struct Session::Impl {
                 const auto mark=s.config.mode==Mode::morse?receiver->morse_observation().sample_end:0;
                 append(text,false,{},mark?mark:decoded_end);
             });
-        struct Segment {
-            const audio::CaptureMonitor& observer;
-            ~Segment(){if(observer)observer({},0);}
-        } segment{s.observer};
-        if(s.observer)s.observer({},sample_rate);
+        CaptureSegment segment{s.observer};
         execution::Mutex queue_mutex;execution::StopCondition changed;
         std::deque<std::vector<float>> queue;std::size_t queued_samples=0;
         bool done=false,overrun=false;std::string capture_error;
         execution::Task capture([&](std::stop_token capture_stop) {
             try {
-                auto options=options_for(s);
-                const auto input_rate=s.satellite_if?detail::SatelliteIfCapture::rate:sample_rate;
-                std::optional<detail::SatelliteIfCapture> wide;
-                if(s.satellite_if) {
-                    wide.emplace(s);
-                    options.resampling_band=audio::ResamplingBand::wide_audio;
-                }
-                auto calibration=std::make_unique<ReceiveCalibration>(s.rx_sample_ppm,s.rx_shift_hz);
-                ReceiveCalibrationCalendar calendar(s.rx_sample_ppm);
-                std::optional<audio::TimePrediction> stamp;
-                if(wide||(s.observer&&(s.timed_observer||s.capture_observer))) {
-                    options.request_capture_timing=true;
-                    options.capture_timing=[&](const auto& prediction){stamp=prediction;};
-                }
-                const auto gap=[&] {
-                    if(s.observer)s.observer({},sample_rate);
-                    std::lock_guard lock(queue_mutex);
-                    if(queue.empty()||!queue.back().empty())queue.emplace_back();
-                    changed.notify_all();
-                };
-                options.capture_discontinuity=[&] {
-                    stamp.reset();
-                    if(wide)wide->reset();
-                    calibration=std::make_unique<ReceiveCalibration>(s.rx_sample_ppm,s.rx_shift_hz);
-                    calendar.reset();
-                    gap();
-                };
-                const auto deliver=[&](std::span<const float> block,std::span<const Monitor::IfSlice> extra,
-                                       std::chrono::steady_clock::time_point end,CaptureTiming timing) {
-                    if(wide&&s.if_observer)s.if_observer(block,extra,end,timing);
-                    else if(s.observer&&s.capture_observer)s.capture_observer(block,sample_rate,end,timing);
-                    else if(s.observer&&s.timed_observer)s.timed_observer(block,sample_rate,end);
-                    else if(s.observer)s.observer(block,sample_rate);
+                capture_input(s,capture_stop,{},[&](std::span<const float> block,
+                                                    std::chrono::steady_clock::time_point,
+                                                    CaptureTiming) {
                     std::lock_guard lock(queue_mutex);
                     if(block.size()>sample_rate-queued_samples) {overrun=true;changed.notify_all();return false;}
                     queue.emplace_back(block.begin(),block.end());queued_samples+=block.size();changed.notify_all();
                     return !stop.stop_requested();
-                };
-                audio::capture(input_rate,s.device,[&](std::span<const float> block) {
-                    if(block.empty())return !stop.stop_requested();
-                    // Calibrate once, before either receive consumer sees PCM.
-                    // The zero setting retains the original capture path.
-                    using namespace std::chrono;
-                    const auto arrival=steady_clock::now();
-                    auto end=arrival;
-                    using Source=CaptureTiming::Source;
-                    CaptureTiming timing{Source::arrival};
-                    std::optional<steady_clock::time_point> input_anchor;
-                    if(stamp&&stamp->quality!=audio::TimingQuality::unavailable) {
-                        const auto pair=detail::clock_pair();
-                        const auto wall=duration<long double>(pair.wall.time_since_epoch()).count();
-                        // The provider dates the first input sample directly.
-                        const auto first_offset=stamp->utc_seconds-wall;
-                        const auto physical_rate=input_rate*(wide?1+s.rx_sample_ppm*1.e-6:1.);
-                        const auto end_offset=first_offset+static_cast<long double>(block.size())/physical_rate;
-                        if(pair.reliable&&std::isfinite(end_offset)&&end_offset>=-2&&end_offset<=.01L) {
-                            input_anchor=pair.steady+duration_cast<steady_clock::duration>(duration<long double>(first_offset));
-                            end=pair.steady+duration_cast<steady_clock::duration>(duration<long double>(end_offset));
-                            timing.source=Source::provider;
-                            timing.callback_lag_us=static_cast<std::int32_t>(std::llround(-end_offset*1e6L));
-                        } else timing.source=Source::uncertain;
-                    }
-                    stamp.reset();
-                    if(wide)return wide->push(block,end,timing,deliver,gap);
-                    std::vector<float> corrected;
-                    if(calibration->active()) {
-                        if(timing.source==Source::arrival)timing.source=Source::extrapolated;
-                        calendar.input(input_anchor,block.size(),end);
-                        corrected=calibration->process(block);
-                        block=corrected;
-                        // The analytic filter delays the nominal physical
-                        // output calendar by 64 samples when enabled.
-                        end=calendar.output(block.size(),calibration->delay());
-                        if(block.empty())return !stop.stop_requested();
-                    }
-                    return deliver(block,{},end,timing);
-                },capture_stop,[&](const auto& format){
-                    if(wide&&(format.logical_rate!=input_rate||format.hardware_rate<input_rate||
-                              !(format.usable_passband_hz>=19500)))
-                        throw std::runtime_error("Legacy satellite IF requires 48 kHz capture through 19.5 kHz");
-                    check_format(s,format);
-                },std::move(options));
+                },[&] {
+                    std::lock_guard lock(queue_mutex);
+                    if(queue.empty()||!queue.back().empty())queue.emplace_back();
+                    changed.notify_all();
+                });
             }catch(const std::exception& e) {
                 std::lock_guard lock(queue_mutex);if(!capture_stop.stop_requested()&&!stop.stop_requested())capture_error=e.what();
             }

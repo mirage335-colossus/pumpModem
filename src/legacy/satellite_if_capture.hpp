@@ -68,7 +68,7 @@ public:
                 continue;
             }
             if(!bank_) {
-                bank_.emplace(settings_.if_offsets,settings_.rx_sample_ppm,settings_.rx_shift_hz);
+                bank_.emplace(settings_.if_offsets,settings_.rx_sample_ppm,settings_.rx_shift_hz,segment->if_lsb);
                 if(settings_.rx_sample_ppm!=0)
                     for(std::size_t i=0;i<settings_.if_offsets.size();++i)
                         resamplers_.emplace_back(settings_.rx_sample_ppm,0);
@@ -89,7 +89,7 @@ public:
             const auto primary=lane(0);
             std::array<Monitor::IfSlice,audio::IfSlice::max_adjacent> others;
             for(std::size_t i=1;i<settings_.if_offsets.size();++i) {
-                others[i-1]={settings_.if_offsets[i],lane(i)};
+                others[i-1]={settings_.if_offsets[i],lane(i),segment->if_lsb};
                 if(others[i-1].pcm.size()!=primary.size())
                     throw std::runtime_error("Legacy IF channel clocks diverged");
             }

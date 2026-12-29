@@ -388,9 +388,18 @@ void oscillator_limits(matrix_ui::SatelliteHardware hardware) {
     };
     check(allowed(base,"off")&&allowed(rf,"gpsdo-ocxo")&&allowed(rf,"baseband-clock"),
           "Manual station inherited a hardware limit");
+    const auto& path=row(F::transceiver_receive_path);
+    check(!app.control(path).visible&&app.field(path.field).selected=="auto",
+          "Manual input inherited the IC-7100 receive selector");
     app.select(base,"gpsdo-xo");
     app.select(rf,"cb-ssb");
     app.select(F::transceiver_radio,"usb");
+    check(app.control(path).visible&&app.control(path).enabled&&app.field(path.field).options.size()==2&&
+          allowed(path.field,"auto")&&allowed(path.field,"wide"),
+          "IC-7100 Console lacks the shared receive policy");
+    app.select(path,"wide");
+    app.select(path,"invalid");
+    check(app.field(path.field).selected=="wide","An invalid selection replaced Force WideIF");
     check(app.field(base).selected=="crystal"&&app.field(rf).selected=="ic-7100"&&
           !allowed(base,"off")&&!allowed(base,"gpsdo-xo")&&allowed(rf,"crystal")&&
           allowed(rf,"cb-ssb")&&allowed(rf,"ic-7100")&&!allowed(rf,"baseband-clock")&&
@@ -401,6 +410,8 @@ void oscillator_limits(matrix_ui::SatelliteHardware hardware) {
     app.tick();
     check(app.field(rf).selected=="cb-ssb","Direct selection bypassed a grey option or lost peer allowance");
     app.select(F::fast_mode,"legacy");
+    check(app.control(path).visible&&app.field(path.field).selected=="wide","Legacy lost the Matrix receive policy");
+    app.select(path,"auto");
     app.navigate(P::legacy_map);
     check(!app.control(prior).visible,"Prior calibration leaked outside Developer mode");
     app.select(prior.field,"ic-7100");
@@ -419,11 +430,13 @@ void oscillator_limits(matrix_ui::SatelliteHardware hardware) {
     check(app.field(prior.field).selected=="ic-7100","Valid prior expired early");
     app.toggle(F::developer_mode,false);
     app.select(F::fast_mode,"fast");
+    check(!app.control(path).visible,"Fast borrowed a WideIF selector");
     now+=1s;
     app.tick();
     check(app.field(base).selected=="crystal"&&app.field(rf).selected=="cb-ssb"&&
           !allowed(rf,"gpsdo-ocxo"),"Unexpected hardware models after modem handoff");
     app.select(F::fast_mode,"legacy");
+    check(app.field(path.field).selected=="auto","Fast changed the shared receiver selection");
     app.navigate(P::legacy_map);app.toggle(F::developer_mode,true);
     app.tick();
     check(app.field(prior.field).selected=="auto","Expired declaration still displayed");
@@ -723,6 +736,25 @@ void sweep(Application& app) {
     check(readout()=="Offset frequency 29901 Hz"&&app.field(F::satellite_operation).selected=="listen",
           "Crossing into the passband armed a paired channel");
     point(ScaleMark::matrix,true);
+    const auto& path=row(F::transceiver_receive_path);
+    // Satellite reception always retains IF acquisition, regardless of the
+    // shared Console path preference. Each selection preserves the shoulder
+    // geometry and the operator's exact frequency draft.
+    for(const auto choice:{"wide","auto"}) {
+        app.edit(tuning,"+30001");
+        app.select(path,choice);
+        check(app.field(path.field).selected==choice,
+              "RX path selection was not retained during satellite reception");
+        check(app.submit(tuning,false,false)&&app.field(F::satellite_operation).selected=="listen"&&
+              readout()=="Offset frequency 30001 Hz",
+              "Satellite path preference discarded the WideIF frequency draft");
+        point(ScaleMark::receive,true);
+        check(app.field(path.field).selected==choice&&
+              app.field(F::satellite_operation).selected=="listen"&&
+              std::stod(app.field(F::transceiver_tuning).text)<-30000,
+              "Satellite receive shoulder or pointer was lost for "+std::string(choice));
+    }
+    point(ScaleMark::matrix,true);
     const auto usb_revision=view().revision;
     app.edit(tuning,"1234");
     const auto& radio=row(F::transceiver_radio);
@@ -773,6 +805,9 @@ void reservation(Application& app) {
     check(plan.starts_with("Sim TX scheduled")&&app.enabled(C::matrix_cancel)&&!app.control(cancel).visible,
           "Did not arm a simulation at the fixture epoch · "+plan+" / "+app.field(F::matrix_status).text);
     check(review(),"Missing scrollable read-only preview of scheduled message");
+    app.select(F::transceiver_receive_path,"wide");
+    check(!app.control(row(F::transceiver_receive_path)).enabled&&app.field(F::transceiver_receive_path).selected=="auto",
+          "An armed Matrix pass allowed changing the receiver route");
     app.edit(F::satellite_queued_message,"changed");
     check(review(),"Scheduled preview accepted edits");
     const auto observe=[&] {
@@ -850,6 +885,23 @@ void reservation(Application& app) {
         const auto& m=satellite::catalog()[i];
         if(m.receive_only())continue;
         app.select(F::legacy_sat_target,std::to_string(i));
+        if(m.norad==43803) {
+            const auto& path=row(F::transceiver_receive_path);
+            const auto receive=marker(ScaleMark::receive,i);
+            app.select(F::legacy_sat_operation,"ft4");
+            app.bitmap_pointer(bar,receive,10,width,height,true,app.bitmap(bar,width,height).revision);
+            const auto pinned=app.field(F::transceiver_tuning).text;
+            check(std::abs(std::stod(pinned))>m.bandwidth_hz/2,"Missing JO-97 acquisition shoulder");
+            for(const auto choice:{"auto","wide"}) {
+                app.select(path,choice);
+                check(app.field(path.field).selected==choice,
+                      "Legacy satellite did not retain the selected Console receive preference");
+                check(app.field(F::legacy_sat_operation).selected=="ft4"&&
+                      app.field(F::transceiver_tuning).text==pinned,
+                      "Legacy satellite lost its WideIF receive-only search shoulder for "+std::string(choice));
+            }
+            app.bitmap_pointer(bar,marker(ScaleMark::ft,i),10,width,height,true,app.bitmap(bar,width,height).revision);
+        }
         const auto x=marker(ScaleMark::ft,i);
         for(const auto* op:{"ft4","ft8"}) {
             app.select(F::legacy_sat_operation,op);

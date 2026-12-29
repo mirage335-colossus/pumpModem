@@ -219,6 +219,17 @@ void satellite_ft_transcript() {
     check(side_traffic.annotations(false).empty()&&
           side_transcript.text.find("IF down 3000 Hz  CQ TEST")!=std::string::npos,
           "Off-dial Morse text lost its IF offset, continuity or channel isolation");
+    // These have equal RF offset plus pitch but represent separate LSB
+    // carriers. Neither should append its characters to the other's line.
+    browser.config.carrier_hz=3400;browser.if_offset_hz=-6000;browser.text="HIGH";
+    rx.detections={browser};
+    browser.config.carrier_hz=400;browser.if_offset_hz=-3000;browser.text="LOW";
+    rx.detections.push_back(browser);
+    side_traffic.consume(rx,{M::ft8,1500},true,2,true,true);
+    side_traffic.present(side_transcript,side_draft,side_status,false);
+    check(side_transcript.text.find("3400 Hz / IF down 6000 Hz  HIGH")!=std::string::npos&&
+          side_transcript.text.find("400 Hz / IF down 3000 Hz  LOW")!=std::string::npos,
+          "Different LSB side-channel records merged at equal offset plus pitch");
     traffic.block_unsigned(true,transcript);
     check(transcript.text.find("RX ")==std::string::npos&&transcript.text.find("W1XYZ")==std::string::npos&&
           transcript.text.find("Local FT4 playback")!=std::string::npos,

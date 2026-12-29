@@ -11,6 +11,7 @@
 #include "../src/matrix/fm_exciter.hpp"
 #include "../src/search_fft.hpp"
 #include "../src/gui/matrix/satellite_if_plan.hpp"
+#include "datapump/matrix/console_if.hpp"
 #include "../src/matrix/satellite_if.hpp"
 
 #include <algorithm>
@@ -2781,6 +2782,70 @@ void require_if_continuous_shift() {
     }
 }
 
+datapump::audio::ReceiveTuning console_dial(const datapump::matrix::Profile& p,bool lsb) {
+    using namespace datapump;
+    // No DATA carrier or residual in this callback, only the offset of
+    // the requested SSB dial from the actual FM receive VFO.
+    return matrix::console_if_tuning([lsb](double utc)->std::optional<audio::TuningSegment> {
+        if(utc<0)return {};
+        return audio::TuningSegment{lsb?900.:-2800.,0,utc+.1,1,0,utc>0,{},lsb};
+    },p);
+}
+
+void require_console_if_calibration() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    // A single stationary line must stay put. Test an ordinal Console
+    // receiver without a satellite calendar or a satellite tracking prior.
+    const Profile p;
+    const auto key=Crypto::amateur();
+    Search search;
+    search.workers=1;
+    search.compute=Compute::cpu;
+    search.keep_detector=search.spread=false;
+    constexpr double offset=347.25,tau=2*std::numbers::pi;
+    const auto audio_center=p.receive_audio_center_hz();
+    for(const bool lsb:{false,true}) {
+        const auto tuning=console_dial(p,lsb);
+        const auto segment=tuning(1);
+        const auto center=lsb?900.-audio_center:-2800.+audio_center;
+        if(tuning(-1)||tuning(0)||!segment||!segment->satellite_if||segment->if_lsb!=lsb||
+           segment->offset_hz!=center)
+            throw std::runtime_error("Matrix Console IF accepted an unassigned dial or misplaced its sideband");
+        const ReceiveCalibration calibration{lsb?-173.:187.,lsb?53.:-67.};
+        const double step=calibration.source_step();
+        capture_segments={{0,UtcTime{std::chrono::seconds{12345}},false,step}};
+        captured.resize(4*rate/5);
+        // The physical RF oscillator moves both IFs in the same sense.
+        const auto hz=12000+center+(lsb?-offset:offset)-calibration.shift_hz;
+        for(std::size_t i=0;i<captured.size();++i)
+            captured[i]=float(.2*std::cos(tau*hz*i/(rate*step)));
+        std::vector<CaptureRow> rows;
+        std::vector<float> monitor;
+        bool wrong_rate=false;
+        listen(p,key,search,"satellite-if-fixture",{},{},{},
+            [&](CaptureRow row){rows.push_back(std::move(row));},{},false,tuning,
+            audio::ChannelMode::left_mono,calibration,{},[&](std::span<const float> block,unsigned hz) {
+                if(!block.empty()&&hz!=8000)wrong_rate=true;
+                monitor.insert(monitor.end(),block.begin(),block.end());
+            });
+        if(rows.size()<4||wrong_rate||monitor.size()!=captured.size()/6)
+            throw std::runtime_error("Matrix Console IF lost calibrated IQ or its Legacy monitor");
+        for(const auto& row:rows) {
+            const auto first=row.iq[64];
+            if(std::abs(std::abs(first)-.2)>.001)throw std::runtime_error("Matrix Console IF lost tone");
+            for(std::size_t i=65;i<row.sample_count;++i)
+                if(std::abs(row.iq[i]-first*Sample(std::polar(1.,tau*offset*(i-64)/p.iq_rate_hz())))>.001f)
+                    throw std::runtime_error("Matrix Console IF lost oscillator correction or mirrored DATA");
+        }
+        std::complex<double> peak{};
+        for(std::size_t i=0;i<monitor.size();++i)
+            peak+=std::polar(1.,-tau*(audio_center+offset)*i/8000)*double(monitor[i]);
+        if(std::abs(peak)<.09*monitor.size())
+            throw std::runtime_error("Legacy monitor did not receive the requested Console sideband");
+    }
+}
+
 void require_satellite_if() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -2894,7 +2959,10 @@ void require_satellite_if() {
     search.carrier_slew_hz_per_second=.05f;
     search.keep_detector=false;
     search.satellite_carrier_tracking=true;
-    const auto test=[&](double residual,bool with_data,double dial_bias=0,double loss_db=0) {
+    enum class Input { satellite,console_usb,console_lsb };
+    const auto test=[&](double residual,bool with_data,double dial_bias=0,double loss_db=0,
+                        Input input=Input::satellite) {
+        const bool console=input!=Input::satellite,lsb=input==Input::console_lsb;
         std::mt19937 rng(482);
         const double gain=std::pow(10.,-loss_db/20.);
         std::normal_distribution<float> noise(0,.02f*std::sqrt(rate/(4*std::pow(10.,3.5))));
@@ -2903,23 +2971,28 @@ void require_satellite_if() {
             // CW 20 dB above DATA, in the IF but outside the selected grid.
             captured[i]=noise(rng)+float(.2*std::cos(2*std::numbers::pi*13233*t));
             if(!with_data||i<lead||i>=lead+data.size())continue;
-            const double phase=2*std::numbers::pi*((12000-dial_bias+residual-p.receive_audio_center_hz()+81)*t-2*t*t);
-            captured[i]+=float(gain*(data[i-lead]*std::cos(phase)+quad[i-lead]*std::sin(phase)));
+            const double translation=console?(lsb?900.:-2800.):-dial_bias-p.receive_audio_center_hz()+81-2*t;
+            const double phase=2*std::numbers::pi*(12000+residual+translation)*t;
+            captured[i]+=float(gain*(data[i-lead]*std::cos(phase)+(lsb?-1:1)*quad[i-lead]*std::sin(phase)));
         }
         const auto epoch=duration<double>(capture_segments[0].utc->time_since_epoch()).count();
         std::vector<std::uint16_t> decoded;
         unsigned complete=0;
         std::size_t audio_samples=0;
         bool stopped=false,invalid_audio=false;
-        listen(p,key,search,"satellite-if-fixture",[&](SessionUpdate update) {
+        audio::ReceiveTuning tuning=[&](double utc) {
+            return audio::TuningSegment{81-dial_bias-4*(utc-epoch),-4,utc+.1,1,0,true,{-6000,6000,0}};
+        };
+        if(console)tuning=console_dial(p,lsb);
+        auto rx=search;
+        rx.satellite_carrier_tracking=!console;
+        listen(p,key,rx,"satellite-if-fixture",[&](SessionUpdate update) {
             processed_iq_samples.store(update.processing.received);
             for(const auto& r:update.receipts) {
                 if(r.decision==Decision::data&&r.payload)decoded.push_back(*r.payload);
                 if(r.decision==Decision::complete)++complete;
             }
-        },{},{},{},{},false,[&](double utc) {
-            return audio::TuningSegment{81-dial_bias-4*(utc-epoch),-4,utc+.1,1,0,true,{-6000,6000,0}};
-        },audio::ChannelMode::left_mono,{},{},[&](std::span<const float> pcm,unsigned hz) {
+        },{},{},{},{},false,tuning,audio::ChannelMode::left_mono,{},{},[&](std::span<const float> pcm,unsigned hz) {
             if(!hz)stopped=true;
             if(!pcm.empty()&&(hz!=8000||stopped))invalid_audio=true;
             audio_samples+=pcm.size();
@@ -2939,12 +3012,20 @@ void require_satellite_if() {
     test(-6000,true,700,3);
     test(6000,true,700,3);
     test(0,false);
+    // Same waveform, receiver search radius and 20 dB birdie. The Console
+    // has no knowledge of the displacement or even its sign.
+    test(4800,true,0,0,Input::console_usb);
+    test(-4400,true,0,0,Input::console_lsb);
+    test(0,false,0,0,Input::console_lsb);
     capture_passband=4000;
     bool rejected=false;
     try {test(0,true);}catch(const datapump::Error& error) {
         rejected=std::string_view(error.what()).find("19.5 kHz")!=std::string_view::npos;
     }
     if(!rejected)throw std::runtime_error("Matrix IF accepted an AF-only capture format");
+    capture_passband=22000;
+    require_console_if_calibration();
+    capture_passband=4000;
     captured.clear();
     capture_segments.clear();
     fixture_iq_rate=sample_rate;
