@@ -33,10 +33,25 @@ class SatelliteIf {
     std::size_t write_=0, size_=0;
     std::uint64_t frames_=0;
     double frequency_=0,phase_=0,clock_scale_;
-    bool locked_=false;
+    bool locked_=false, short_fm_;
+    static constexpr unsigned settled_looks=rows/8; // 1.024 s at four frames per decision
+    unsigned supported_looks_=0;
     unsigned empty_intervals_=0;
     double proposal_=0;
     unsigned confirmations_=0;
+
+    void confirm(double hz,unsigned required) {
+        if(!confirmations_||std::abs(hz-proposal_)>110) {
+            proposal_=hz;
+            confirmations_=1;
+        } else {
+            proposal_+=(hz-proposal_)/++confirmations_;
+            if(confirmations_>=required) {
+                frequency_=proposal_;
+                confirmations_=0;
+            }
+        }
+    }
 
     bool steer(const audio::IfBand& band,std::span<const Peaks> history,int slow=0) {
         // Cap the contribution of each spectral cell. Continuous peaks,
@@ -126,6 +141,52 @@ class SatelliteIf {
             return true;
         }
         const double step=std::abs(hz-frequency_);
+        if(short_fm_ && fm && locked_ && supported_looks_==settled_looks) {
+            // Ten or eleven 32 ms placements fit into the newest 341 ms.
+            // A fading sideband can leave a strong old grid in the FIFO.
+            // Require changing fresh positions before extending its lock.
+            const auto stride=rows/history.size();
+            const int carrier=(first+last)/2-int(std::lround(900/bin));
+            std::bitset<bins> recent,outside,paired;
+            for(unsigned i=1;i<=16/stride;++i) {
+                const auto& row=history[(frames_/stride-i)%history.size()];
+                for(int j=first-r;j<=last+r;++j) {
+                    if(!votes[j]||!row[j])continue;
+                    recent.set(j);
+                    if(std::abs((j-edge)*bin-frequency_)>band.half_span+bin)outside.set(j);
+                    // A new, overlapping grid can fit inside the old one.
+                    // Accept its carrier only with simultaneous symmetric
+                    // peaks at several offsets. Allow one FFT cell of rounding.
+                    const int mirror=2*carrier-j;
+                    if(mirror>0&&mirror+1<bins&&persistent[carrier]&&
+                       (row[mirror-1]||row[mirror]||row[mirror+1]))paired.set(j);
+                }
+            }
+            if(recent.count()<3)return false;
+            if(step>190) {
+                // One displaced estimate can be a moving interferer,
+                // even if it wins by a large margin. Require half a
+                // FIFO of consistent proposals, or a full FIFO if an
+                // overlapping grid has no visible opposite sideband.
+                const bool distinct=outside.count()>=3||paired.count()>=3;
+                if(best>1.08*baseline)confirm(hz,distinct?settled_looks:2*settled_looks);
+                else confirmations_=0;
+                return true;
+            }
+        } else if(!short_fm_&&fm&&!slow&&locked_&&step>190) {
+            // As a train leaves the 2 s history, its mirror can briefly
+            // outscore the upper sideband. Moving the LO then would also
+            // corrupt the buffered end of DATA. Require a nonstationary
+            // peak on the proposed grid in the most recent 171 ms.
+            const auto stride=rows/history.size();
+            bool recent=false;
+            for(unsigned i=1;i<=8/stride&&!recent;++i) {
+                const auto& row=history[(frames_/stride-i)%history.size()];
+                for(int j=first-r;j<=last+r;++j)
+                    recent|=votes[j]>0&&row[j]>0;
+            }
+            if(!recent)return false;
+        }
         if(!locked_||best>1.4*baseline) {
             if(step>((locked_||slow)?190:70))frequency_=hz;
             confirmations_=0;
@@ -142,16 +203,7 @@ class SatelliteIf {
                         outside+=votes[j];
                 if(outside<2) {confirmations_=0;return true;}
             }
-            if(!confirmations_||std::abs(hz-proposal_)>110) {
-                proposal_=hz;
-                confirmations_=1;
-            } else {
-                proposal_+=(hz-proposal_)/++confirmations_;
-                if(confirmations_>=(slow?4u:9u)) {
-                    frequency_=proposal_;
-                    confirmations_=0;
-                }
-            }
+            confirm(hz,slow?4u:9u);
         } else confirmations_=0;
         return true;
     }
@@ -190,7 +242,7 @@ class SatelliteIf {
         // noise. It never adds votes to the short look at the same PCM.
         if(frames_%2)project<2>(sustained_[(frames_%rows)/2],stop);
         ++frames_;
-        if(frames_%8==0) {
+        if(!short_fm_&&frames_%8==0) {
             // The lowest default long-word C/N0 can be below the
             // single-look threshold at 43 ms. Accumulate a coherent
             // 171 ms view and require recurrence in consecutive views.
@@ -205,21 +257,29 @@ class SatelliteIf {
             }
         }
         if(frames_<rows||frames_%4)return;
-        bool found=steer(band,peaks_)||steer(band,sustained_);
-        if(!found&&frames_%8==0&&(!band.intermittent||!locked_)) {
+        // For short SO-50 FM placements, prefer the 42.7 ms view for
+        // frequency resolution and use the 21.3 ms view as a fallback.
+        // The multi-second held-tone votes can follow a sweeping line
+        // through a fade long after the actual positions have changed.
+        bool found=short_fm_ ? steer(band,sustained_)||steer(band,peaks_) :
+                               steer(band,peaks_)||steer(band,sustained_);
+        if(!short_fm_&&!found&&frames_%8==0&&(!band.intermittent||!locked_)) {
             const int horizon=int(std::min<std::uint64_t>(slow_rows,frames_/8));
             if(horizon>=144&&band.half_span==1000&&!band.intermittent)
                 found=steer(band,{},horizon);
             if(!found)for(int window:{24,48,96})
                 if(frames_>=8u*window&&steer(band,{},window)) {found=true;break;}
         }
+        if(short_fm_&&!found)confirmations_=0;
         if(found) {
             empty_intervals_=0;
             locked_=true;
-        } else if(++empty_intervals_>=(band.intermittent?rows:rows/4)) {
-            // Keep the LO during a dropout. After a full interval without
-            // diverse peaks allow the next page to start elsewhere.
+            if(supported_looks_<settled_looks)++supported_looks_;
+        } else if(++empty_intervals_>=(band.intermittent?rows:short_fm_?rows/2:rows/4)) {
+            // Keep the LO during a dropout. After 4.096 s without support
+            // on short FM (normally 2.048 s) allow free acquisition again.
             locked_=false;
+            supported_looks_=0;
             empty_intervals_=0;
             confirmations_=0;
         }
@@ -237,13 +297,16 @@ class SatelliteIf {
 public:
     static constexpr double center_hz=12000;
     static constexpr std::size_t workspace=1200*1024;
-    explicit SatelliteIf(double raw_scale=1):clock_scale_(raw_scale) {
+    explicit SatelliteIf(double raw_scale=1,bool short_fm=false):clock_scale_(raw_scale),short_fm_(short_fm) {
         for(int i=0;i<8*n;++i)window_[i]=float(.5-.5*std::cos(std::numbers::pi*i/(4*n)));
     }
     double offset_hz() const {return frequency_;}
     std::size_t process(std::span<float> re,std::span<float> im,const audio::IfBand& band,std::stop_token stop={}) {
-        if(re.size()!=im.size()||!(band.low>=-6000&&band.low<=band.prior&&band.prior<=band.high&&
-           band.high<=6000&&band.half_span>=200&&band.half_span<=1250))
+        // The compact FM grid can use another 500 Hz on each side
+        // within the same ±7.5 kHz history and 500 Hz tracking reserve.
+        const double limit=band.half_span==500?edge*bin-500.-band.half_span:6000.;
+        if(re.size()!=im.size()||!(band.low>=-limit&&band.low<=band.prior&&band.prior<=band.high&&
+           band.high<=limit&&band.half_span>=200&&band.half_span<=1250))
             throw std::invalid_argument("Invalid Matrix IF acquisition band");
         if(!frames_&&!size_)frequency_=band.prior;
         std::size_t out=0;

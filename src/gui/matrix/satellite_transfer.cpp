@@ -460,6 +460,10 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         }
         const double begin=seconds(start);
         duration=satellite_airtime(profile,words,lead,quiet,matrix::utc_transmit_word_address(profile,start,0));
+        // A fresh timer carrier precedes every controlled SO-50 train.
+        // No length field or peer observation can extend its ten minutes.
+        if(schedule==SatelliteSchedule::conditional&&mode.norad==27607&&
+           duration+slack>so50_timer_seconds)return {};
         // A recoverable cyclic gate is distinct from a bus trip, mode
         // change or command outage. The latter still invalidate a train.
         if(begin+duration+slack>last||(schedule==SatelliteSchedule::simulated&&
@@ -854,6 +858,7 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
        !std::isfinite(utc)||!std::isfinite(transfer.start_utc)||!std::isfinite(transfer.latest_end_utc)||
        utc<transfer.start_utc||utc>transfer.latest_end_utc)return false;
     const auto& mode=catalog()[transfer.index];
+    if(mode.norad==27607&&transfer.latest_end_utc-transfer.start_utc>so50_timer_seconds)return false;
     const auto channel=matrix::SatelliteChannel::scheduled(mode.norad);
     if(transfer.power!=TxPower{budget.watts,budget.auto_scale}||transfer.usb_power!=budget.automatic_power||
        orbit.norad()!=mode.norad||!transfer.link.inputs.carrier_hz||

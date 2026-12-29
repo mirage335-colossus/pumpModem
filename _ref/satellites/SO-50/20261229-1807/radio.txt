@@ -1,0 +1,87 @@
+Unkeyed check before arming
+2026-12-29 17:58:03.316Z WideIF RX-only VFO acknowledged 436804232 predicted FM carrier 436803631.54 search -7500..+5500 Hz first mixer 11299.54 Hz
+Capture passband 24000.00
+IF samples 48240 peak 0.209320 rms 0.027677
+74.4 Hz split FM-D, 255/255, USB MOD 44 verified in RX. No PTT.
+Paired 48 kHz RX 48192 frames rms=0.010688 peak=0.045258
+Temporary paired mixer PCM 116/128 (-12.00 dB, on), 116/128 (-12.00 dB, on)
+Output format verified at 48 kHz with zero samples. Restored RX and mixer. No PTT.
+
+Rising-pass monitoring ended early
+Scheduled receive only 2026-12-29 18:11:40.000Z to 2026-12-29 18:12:45.000Z | expected dial 4.36801e+08 | search -7500 to 5500
+2026-12-29 18:11:40.705Z RX only FM 12 kHz IF 436801488
+2026-12-29 18:11:40.728Z passband 24000
+2026-12-29 18:11:41.742Z el 16.71 dial 436801446 rms 0.0309 peak 0.1442 offset -3098 dB 6.8 offset -2728 dB 10.9 offset 1442 dB 4.5 frames 48000
+2026-12-29 18:11:59.747Z el 18.13 dial 436800945 rms 0.0313 peak 0.1445 offset -3341 dB 7.1 offset -2691 dB 12.6 offset 2569 dB 4.2 frames 912000
+audio operation cancelled
+
+Unkeyed recheck
+2026-12-29 18:12:21.965Z WideIF RX-only VFO acknowledged 436800238 predicted FM carrier 436799637.53 search -7500..+5500 Hz first mixer 11299.53 Hz
+Capture passband 24000.00
+IF samples 48480 peak 0.136139 rms 0.030283
+74.4 Hz split FM-D, 255/255, USB MOD 44 verified in RX. No PTT.
+Paired 48 kHz RX 48432 frames rms=0.012201 peak=0.046875
+Temporary paired mixer PCM 116/128 (-12.00 dB, on), 116/128 (-12.00 dB, on)
+Output format verified at 48 kHz with zero samples. Restored RX and mixer. No PTT.
+
+A
+A 2026-12-29 18:13:46.112Z ab3pi=1004 ordinal=878207044 DATA 20.480s peak 0.84, ends with CW AB3PI 2026-12-29 18:14:10.525Z
+Memory-only IC-7100 74.4 Hz auto-key, release, split, switching, 67 Hz access, early/late gates, TX Doppler and restoration passed
+2026-12-29 17:58:23.779Z ARMED slot A under supervision. Wake 2026-12-29 18:13:26.112Z, DATA 2026-12-29 18:13:46.112Z. STOP cancels. No retries.
+Remote capture so50-AR-2026-12-29T18-09-21-454Z-a1
+2026-12-29 18:13:11.740Z WideIF RX-only VFO acknowledged 436798242 predicted FM carrier 436797642.35 search -7500..+5500 Hz first mixer 11300.35 Hz
+Capture passband 24000.00
+IF samples 48431 peak 0.138123 rms 0.029904
+2026-12-29 18:13:23.043Z 74.4 Hz FM-D verified before activation at 145849377 Hz, power 255/255
+2026-12-29 18:13:26.839Z 74.4 Hz PTT confirmed
+2026-12-29 18:13:28.897Z 74.4 Hz RX confirmed after 2.058 s Po 217
+Paired 48 kHz RX 48384 frames rms=0.012 peak=0.052
+Temporary paired mixer PCM 116/128 (-12.00 dB, on), 116/128 (-12.00 dB, on)
+2026-12-29 18:13:44.485Z PTT confirmed, 67 Hz, FM-D, power 255/255
+2026-12-29 18:13:44.703Z TX 145849649 Po 214 ALC 95
+2026-12-29 18:13:45.531Z TX 145849663 Po 212 ALC 92
+2026-12-29 18:13:46.112Z Matrix UTC schedule committed; start error 0.000 s
+2026-12-29 18:13:46.579Z TX 145849680 Po 210 ALC 91
+2026-12-29 18:13:47.409Z TX 145849694 Po 210 ALC 90
+2026-12-29 18:13:48.237Z TX 145849708 Po 210 ALC 91
+2026-12-29 18:13:49.063Z TX 145849721 Po 210 ALC 91
+2026-12-29 18:13:49.898Z TX 145849735 Po 210 ALC 91
+2026-12-29 18:13:50.731Z TX 145849749 Po 209 ALC 91
+2026-12-29 18:13:51.777Z TX 145849767 Po 208 ALC 90
+2026-12-29 18:13:52.609Z TX 145849780 Po 208 ALC 91
+2026-12-29 18:13:53.438Z TX 145849794 Po 207 ALC 91
+2026-12-29 18:13:54.261Z TX 145849808 Po 208 ALC 90
+2026-12-29 18:13:55.096Z TX 145849822 Po 208 ALC 91
+2026-12-29 18:13:55.928Z TX 145849836 Po 209 ALC 91
+2026-12-29 18:13:56.975Z TX 145849854 Po 208 ALC 91
+2026-12-29 18:13:57.809Z TX 145849868 Po 208 ALC 91
+2026-12-29 18:13:58.641Z TX 145849881 Po 208 ALC 91
+2026-12-29 18:13:59.473Z TX 145849895 Po 208 ALC 90
+2026-12-29 18:14:00.305Z TX 145849909 Po 208 ALC 91
+2026-12-29 18:14:01.141Z TX 145849923 Po 207 ALC 91
+2026-12-29 18:14:02.205Z TX 145849937 Po 208 ALC 90
+2026-12-29 18:14:03.033Z TX 145849955 Po 208 ALC 91
+2026-12-29 18:14:03.863Z TX 145849969 Po 207 ALC 91
+2026-12-29 18:14:04.700Z TX 145849983 Po 208 ALC 91
+2026-12-29 18:14:05.529Z TX 145849997 Po 208 ALC 91
+2026-12-29 18:14:06.353Z TX 145850011 Po 208 ALC 91
+2026-12-29 18:14:06.649Z Matrix DATA drained 983040 frames; Morse AB3PI follows
+2026-12-29 18:14:07.183Z TX 145850025 Po 208 ALC 92
+2026-12-29 18:14:08.239Z TX 145850043 Po 208 ALC 90
+2026-12-29 18:14:09.067Z TX 145850057 Po 208 ALC 91
+2026-12-29 18:14:09.901Z TX 145850071 Po 209 ALC 92
+2026-12-29 18:14:10.731Z TX 145850084 Po 208 ALC 90
+2026-12-29 18:14:12.269Z RX, restored. No retry.
+
+B (stop during activation)
+B 2026-12-29 18:16:15.616Z ab3pi=1004 ordinal=878207117 DATA 20.480s peak 0.84, ends with CW AB3PI 2026-12-29 18:16:40.029Z
+Memory-only IC-7100 74.4 Hz auto-key, release, split, switching, 67 Hz access, early/late gates, TX Doppler and restoration passed
+2026-12-29 17:58:33.702Z ARMED slot B under supervision. Wake 2026-12-29 18:15:55.616Z, DATA 2026-12-29 18:16:15.616Z. STOP cancels. No retries.
+Remote capture so50-AR-2026-12-29T18-09-21-454Z-a1
+2026-12-29 18:15:41.247Z WideIF RX-only VFO acknowledged 436791301 predicted FM carrier 436790701.35 search -7500..+5500 Hz first mixer 11300.35 Hz
+Capture passband 24000.00
+IF samples 48336 peak 0.140320 rms 0.033773
+2026-12-29 18:15:52.551Z 74.4 Hz FM-D verified before activation at 145851629 Hz, power 255/255
+2026-12-29 18:15:56.345Z 74.4 Hz PTT confirmed
+2026-12-29 18:15:57.243Z 74.4 Hz RX confirmed after 0.898 s Po 217
+activation timing or cancellation

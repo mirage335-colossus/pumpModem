@@ -1,5 +1,7 @@
 #include "datapump/satellite/monitor.hpp"
 #include "datapump/satellite/uplink.hpp"
+#include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/so50.hpp"
 #include "analytic.hpp"
 #include "dial_history.hpp"
 #include "matrix_tuning_history.hpp"
@@ -30,6 +32,10 @@ double utc_now() {
 constexpr bool fsk_data_profile(RigProfile profile) {
     return profile==RigProfile::data||profile==RigProfile::matrix_fm_data;
 }
+constexpr double fm_setup_budget_seconds=4., key_budget_seconds=2.,
+    tx_proof_budget_seconds=.65, rx_budget_seconds=1.;
+constexpr double so50_after_setup_budget_seconds=key_budget_seconds+so50_activation_seconds+
+    tx_proof_budget_seconds+rx_budget_seconds+fm_setup_budget_seconds+key_budget_seconds;
 // This profile is deliberately narrow: wide USB-D reception, a 67 Hz
 // repeater access tone on the FM-D uplink, and CI-V PTT only.  In
 // particular, a receive-only survey or externally keyed split must never
@@ -38,6 +44,10 @@ bool valid_matrix_fm_data(const RigPlan& p) {
     return p.profile==RigProfile::matrix_fm_data&&!p.receive_only&&!p.operator_ptt&&!p.tx_lsb&&
         p.wide_rx&&p.tone_tenths_hz==670&&p.tx_power_watts&&
         std::isfinite(*p.tx_power_watts)&&*p.tx_power_watts>0;
+}
+bool valid_so50_activation(std::size_t mode,const RigPlan& p) {
+    return mode<catalog().size()&&catalog()[mode].norad==27607&&valid_matrix_fm_data(p)&&
+        std::abs(p.tx_dial_hz-catalog()[mode].uplink_hz)<5000.;
 }
 // The pre-demodulator IF is a separate receive path. It must never be
 // included in fsk_data_profile(), which also controls TX authorization.
@@ -146,6 +156,7 @@ struct Monitor::Impl {
     std::uint64_t key_ticket=0, key_done=0, finish_ticket=0, finish_done=0;
     std::stop_token key_stop;
     std::function<bool()> current_pass;
+    std::optional<So50Activation> activation;
     Steady::time_point lease{}, manual_deadline{}, next_key_check{};
     Steady::time_point next_meter_check{};
     TransmitMeters peaks;
@@ -292,6 +303,85 @@ struct Monitor::Impl {
             snapshot_lost|=ready;
             retry_receive(lock);
         }
+    }
+    // One serial owner retains the activation and DATA handoff. Ordinary
+    // Doppler updates may replace desired. A stop or receive-window change
+    // invalidates the ticket and always returns the radio to RX.
+    std::string activate_so50(Rig& rig,std::uint64_t ticket,std::uint64_t this_window,
+                             std::stop_token stop,const So50Activation& limits) {
+        const auto began=Steady::now();
+        const double began_utc=utc_now();
+        std::optional<double> verified_watts;
+        std::optional<unsigned> verified_usb_mod;
+        {
+            std::lock_guard lock(mutex);
+            verified_watts=applied.tx_power_watts;
+            verified_usb_mod=usb_mod;
+        }
+        const auto current=[&](bool before_ptt=false) {
+            std::lock_guard lock(mutex);
+            const double utc=utc_now();
+            const double elapsed=std::chrono::duration<double>(Steady::now()-began).count();
+            return !stop.stop_requested()&&ticket==key_ticket&&window==this_window&&
+                requested&&automatic&&transmitting&&key_actions&&key_requested&&!manual_key&&
+                !finish_requested&&!closing&&!tx_fault&&!radio_failed&&!detector_failed&&
+                valid_so50_activation(mode,desired)&&
+                desired.tx_power_watts==verified_watts&&applied.tx_power_watts==verified_watts&&
+                utc>=limits.earliest_utc&&utc<limits.latest_ready_utc&&
+                std::abs(utc-began_utc-elapsed)<.5&&
+                (!before_ptt||(utc+so50_after_setup_budget_seconds<limits.latest_ready_utc&&
+                    (!current_pass||current_pass())));
+        };
+        RigPlan wake_plan;
+        {
+            std::lock_guard lock(mutex);
+            wake_plan=tuning_plan();
+            state="SO-50 · checking 74.4 Hz timer activation";
+        }
+        if(!current())return "SO-50 activation cancelled or outside its scheduled window";
+        // The output device is already owned and has supplied no Matrix
+        // samples. The radio's encoder provides the activation carrier.
+        wake_plan.profile=RigProfile::tunnel_fm_data;
+        wake_plan.wide_rx=false;
+        wake_plan.tone_tenths_hz=so50_wake_tone_tenths_hz;
+        if(auto error=rig.tune(wake_plan,true,false);!error.empty())return "SO-50 wake setup · "+error;
+        if(rig.usb_mod_level()!=verified_usb_mod)return "SO-50 USB MOD changed during wake setup";
+        if(!current())return "SO-50 activation cancelled before PTT";
+        // Bound the remaining serial exchanges before emitting the carrier.
+        // Key readback, dwell, RX, FM split restore and DATA keying each keep
+        // the Rig deadlines. An activation that cannot leave room is unused.
+        auto error=rig.key_transmit([&] {return current(true);});
+        if(!error.empty())return "SO-50 wake PTT · "+error;
+        const auto wake_start=Steady::now();
+        {
+            std::lock_guard lock(mutex);
+            state="SO-50 · 74.4 Hz timer carrier · 2 s";
+        }
+        while(current()&&Steady::now()-wake_start<std::chrono::duration<double>(so50_activation_seconds)) {
+            std::unique_lock lock(mutex);
+            wake.wait_for(lock,std::chrono::milliseconds(10));
+        }
+        const bool elapsed=current()&&Steady::now()-wake_start>=std::chrono::duration<double>(so50_activation_seconds);
+        bool carrier=false;
+        if(elapsed)error=rig.transmit_state(carrier);
+        // Cancellation also uses a verified return to RX.
+        const auto rx_error=rig.finish_transmit();
+        if(!rx_error.empty())return "SO-50 wake RX verification · "+rx_error;
+        if(!elapsed||!current())
+            return "SO-50 activation cancelled; radio returned to RX";
+        if(!error.empty())return "SO-50 wake carrier verification · "+error;
+        if(!carrier)return "SO-50 wake carrier ended before activation completed";
+        RigPlan data_plan;
+        {
+            std::lock_guard lock(mutex);
+            data_plan=tuning_plan();
+            state="SO-50 · timer carrier complete · verifying 67 Hz DATA";
+        }
+        if(!current())return "SO-50 DATA cancelled before split restoration";
+        if(auto error=rig.tune(data_plan,true,false);!error.empty())return "SO-50 DATA restore · "+error;
+        if(rig.usb_mod_level()!=verified_usb_mod)return "SO-50 USB MOD changed during DATA restore";
+        if(!current())return "SO-50 DATA cancelled after timer activation";
+        return {};
     }
     void radio_session() {
             std::unique_ptr<Rig> rig;
@@ -465,6 +555,7 @@ struct Monitor::Impl {
                     const bool initial_manual=manual&&!manual_checked;
                     const auto key_plan=tuning_plan();
                     const auto key_stop_token=key_stop;
+                    const auto wake_limits=activation;
                     radio_busy=true;
                     lock.unlock();
                     bool physical=false;
@@ -479,15 +570,23 @@ struct Monitor::Impl {
                         if(error.empty())error=rig->transmit_state(physical,true);
                         if(error.empty()&&physical)error="Release manual PTT before preparing satellite playback";
                     } else if(!already_keyed&&!manual) {
-                        error=rig->key_transmit([this,ticket,this_window,key_stop_token] {
+                        if(wake_limits)error=activate_so50(*rig,ticket,this_window,key_stop_token,*wake_limits);
+                        if(error.empty())error=rig->key_transmit([this,ticket,this_window,key_stop_token,wake_limits] {
                             std::lock_guard authorize(mutex);
-                            return !key_stop_token.stop_requested()&&(!current_pass||current_pass())&&ticket==key_ticket&&window==this_window&&
+                            const double utc=utc_now();
+                            const bool access=!wake_limits||(utc>=wake_limits->earliest_utc&&utc+key_budget_seconds<wake_limits->latest_ready_utc&&
+                                valid_so50_activation(mode,desired)&&desired.tx_power_watts==applied.tx_power_watts);
+                            return access&&!key_stop_token.stop_requested()&&(!current_pass||current_pass())&&ticket==key_ticket&&window==this_window&&
                                 requested&&automatic&&transmitting&&key_actions&&key_requested&&!manual_key&&
                                 !finish_requested&&!closing&&!tx_fault&&!radio_failed&&!detector_failed;
                         });
                         physical=error.empty();
                     } else error=rig->transmit_state(physical,manual);
                     lock.lock();radio_busy=false;
+                    if(wake_limits&&!error.empty()) {
+                        ready=false;
+                        matrix.reset();physical_ack_utc=0;
+                    }
                     if(initial_manual)manual_checked=true;
                     if(physical&&error.empty())keyed=true;
                     if(closing||!requested||!transmitting||window!=this_window||ticket!=key_ticket) {
@@ -987,7 +1086,8 @@ bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts,bool 
     else s.clear_meters(extended_meters);
     return verified;
 }
-bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::function<bool()> current) {
+bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::function<bool()> current,
+                           std::optional<So50Activation> activation) {
     auto& s=*impl_;
     std::unique_lock lock(s.mutex);
     if(stop.stop_requested()||!s.transmitting||!s.ready||!s.requested||!s.automatic||
@@ -998,9 +1098,24 @@ bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::funct
        (!fsk_data_profile(s.applied.profile)&&
         (!console_data(s.applied.profile)||keying!=TransmitKeying::civ||!same(s.desired,s.applied)))||
        s.key_actions||s.tx_fault||s.radio_failed||s.detector_failed||s.closing)return false;
+    if(activation) {
+        const double utc=utc_now();
+        const auto& a=*activation;
+        // The entire DATA reservation must fit the independently started
+        // ten-minute timer. Never substitute an assumed prior activation.
+        if(keying!=TransmitKeying::civ||!valid_so50_activation(s.mode,s.desired)||!valid_so50_activation(s.mode,s.applied)||
+           !std::isfinite(a.earliest_utc)||!std::isfinite(a.latest_ready_utc)||!std::isfinite(a.latest_end_utc)||
+           !(a.earliest_utc>=0&&a.latest_ready_utc>a.earliest_utc&&a.latest_end_utc>a.latest_ready_utc)||
+           a.latest_end_utc-a.earliest_utc>so50_timer_seconds||utc<a.earliest_utc||
+           utc+fm_setup_budget_seconds+so50_after_setup_budget_seconds>=a.latest_ready_utc||
+           s.desired.tx_power_watts!=s.applied.tx_power_watts) {
+            s.tx_error="SO-50 activation does not fit its authorized DATA window";
+            return false;
+        }
+    }
     const auto ticket=++s.key_ticket;
     s.clear_meters(s.extended_meters);
-    s.key_stop=stop;s.current_pass=std::move(current);
+    s.key_stop=stop;s.current_pass=std::move(current);s.activation=activation;
     s.manual_key=keying==TransmitKeying::manual;
     s.manual_checked=false;
     s.key_requested=s.key_actions=true;s.keyed=false;
@@ -1245,7 +1360,7 @@ bool Monitor::physical_ptt() const {return false;}
 RadioRelease Monitor::stop(bool) {return RadioRelease::no_session;}
 bool Monitor::begin_transmit(std::size_t,double,bool) {return false;}
 bool Monitor::begin_console_transmit(std::size_t) {return false;}
-bool Monitor::key_transmit(TransmitKeying,std::stop_token,std::function<bool()>) {return false;}
+bool Monitor::key_transmit(TransmitKeying,std::stop_token,std::function<bool()>,std::optional<So50Activation>) {return false;}
 bool Monitor::transmit_heartbeat() {return false;}
 bool Monitor::transmit_ready() const {return false;}
 std::string Monitor::transmit_error() const {return {};}

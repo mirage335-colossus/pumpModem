@@ -1,0 +1,45 @@
+Source so50-AR-2026-12-29T18-09-21-454Z-a1 UTC origin 2026-12-29 18:09:22.307Z
+A UTC 2026-12-29 18:13:46.112Z lag 64.000 ms, prediction + -3187.500 Hz; verified fit 1
+A plot dBFS percentiles 0.100/-43.930 0.250/-39.510 0.500/-35.410 0.750/-31.820 0.900/-27.627 0.950/-22.985 0.990/-14.884 0.999/-12.442 1.000/-9.720
+A USB carrier estimate 1806.308..1825.560 Hz. All possible USB first-order centers 2206.308..3163.060 Hz. Real schedule 2208.172..3161.176 Hz
+A in band 640/640 strongest line within 31.25 Hz 443/640, odd only 225/320, median peak absolute error 17.702 Hz, median wanted level -24.096 dBFS, wanted vs local median 11.733 dB
+A held-out peak matches/held-out in band and all matched/in band/scheduled by center
+400.0 7/15 12/31/31
+462.5 11/19 33/52/52
+525.0 15/26 21/43/43
+587.5 17/22 27/36/36
+650.0 13/21 25/42/42
+712.5 17/24 29/41/41
+775.0 12/16 22/28/28
+837.5 15/19 27/44/44
+900.0 11/21 25/42/42
+962.5 15/19 23/30/30
+1025.0 19/26 34/44/44
+1087.5 20/24 39/46/46
+1150.0 11/14 27/37/37
+1212.5 16/20 35/45/45
+1275.0 15/22 36/47/47
+1337.5 11/12 28/32/32
+A segment 0.000..1.024 s even 7/16 odd 8/16 median even contrast 5.531
+A segment 1.024..2.048 s even 15/16 odd 15/16 median even contrast 13.604
+A segment 2.048..3.072 s even 15/16 odd 16/16 median even contrast 10.833
+A segment 3.072..4.096 s even 15/16 odd 15/16 median even contrast 12.881
+A segment 4.096..5.120 s even 16/16 odd 16/16 median even contrast 12.397
+A segment 5.120..6.144 s even 16/16 odd 16/16 median even contrast 13.826
+A segment 6.144..7.168 s even 16/16 odd 16/16 median even contrast 14.194
+A segment 7.168..8.192 s even 16/16 odd 16/16 median even contrast 14.831
+A segment 8.192..9.216 s even 16/16 odd 16/16 median even contrast 14.425
+A segment 9.216..10.240 s even 16/16 odd 16/16 median even contrast 11.826
+A segment 10.240..11.264 s even 13/16 odd 14/16 median even contrast 9.302
+A segment 11.264..12.288 s even 12/16 odd 14/16 median even contrast 11.144
+A segment 12.288..13.312 s even 12/16 odd 11/16 median even contrast 16.232
+A segment 13.312..14.336 s even 9/16 odd 9/16 median even contrast 15.551
+A segment 14.336..15.360 s even 0/16 odd 1/16 median even contrast -2.317
+A segment 15.360..16.384 s even 1/16 odd 0/16 median even contrast -1.921
+A segment 16.384..17.408 s even 1/16 odd 0/16 median even contrast 0.642
+A segment 17.408..18.432 s even 5/16 odd 9/16 median even contrast 11.481
+A segment 18.432..19.456 s even 7/16 odd 9/16 median even contrast 11.821
+A segment 19.456..20.480 s even 10/16 odd 8/16 median even contrast 10.523
+A selected segment from evens 224..255 at 7.168s
+A time control -28 s, odd-only matches 20/320
+A time control 28 s, odd-only matches 19/320

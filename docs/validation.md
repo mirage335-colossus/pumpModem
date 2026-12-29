@@ -2230,6 +2230,58 @@ on a single acknowledged dial. The AO-73 New York replay through
 `--ao73-if` yielded one word and five quiet slots with score 11.1748
 against a 9.10737 cutoff. That replay starts after IF placement.
 
+For [SO-50 WideIF](matrix-satellite.md#automatic-matrix-reception),
+`satellite_panel_fm` drives controlled Track through an in-memory IC-7100
+at two points in a pass. The physical VFO follows the predicted FM carrier
+plus 600 Hz and the digital search covers carrier errors from −7500 to
++5500 Hz. The tuning needle and nominal uplink stay fixed. The 48 ksample/s
+real IF test in `matrix_satellite_if` uses two distinct UTC words at −3250
+and +5000 Hz in a single capture. Both decoded at their own addresses with
+five scored quiet slots each. This test models the upper sideband and
+residual carrier on the 5.12 s, 31.25 Hz grid with five copies. An initial
+2.048 s, one-copy test on the 62.5 Hz grid missed the second word even
+though the tracker was within 24 Hz. This shorter test configuration is
+outside the two SO-50 pass calendars. Coarse lock alone cannot establish
+decoding sensitivity. A separate reverse step from +5000 to −3250 Hz
+also recovered both words and both completions on each of the 5.12 s
+and 20.48 s grids. That check used synthetic upper sidebands with a
+residual carrier, the same five quiet slots and no gap in the IF stream.
+
+With a weaker reflected sideband and a stationary interferer, the coarse
+tracker could shift from +6468.75 to +5109.375 Hz relative to the digital
+center late in the quiet interval after a +5500 Hz return. Stale peaks
+from the mirror outlasted the evidence for the wanted grid. A locked
+compact FM receiver now requires a recent peak on a proposed displaced
+grid before retuning. Both compact spacings are exercised across the
+range, including the transitions through quiet. The [December SO-50
+checks](../_ref/satellites/SO-50/20261229-1629/README.md#wider-automatic-search-after-the-pass)
+also cover the longer 20.48 s calendar with modeled FM audio. The original
+clipped USB recordings still required guided replay.
+
+The [second SO-50 field test](../_ref/satellites/SO-50/20261229-1807/README.md#automatic-receiver-results)
+used the native UTC transmitter and separate timed CI-V activation.
+The recorded sideband covered all 640 placements. Both the single-calendar
+check and a two-calendar `matrix::listen` replay recovered the scheduled
+word with five quiet intervals and no reported gaps. The latter passed
+with 24 s of preceding audio and missed with 2.5 s and 86.112 s. A
+timestamp-only change preserved the single-calendar decode while shifting
+the audio cut by the same 64 ms lost it. Retain these aligned and
+misaligned inputs together for acquisition work. This leaves continuous
+pass acquisition, sustained physical UHF tracking and independent
+measurement of the uplink tones unqualified.
+
+During that earlier field work the shared contract group passed 28/28.
+The broader Matrix run spanned
+the tracker correction and ended after 74 of 75 results. The initial
+IF failure above passed on the final serial rerun, as did
+`satellite_panel_fm`, `satellite_scale` and the remaining
+`satellite_panel` check. `satellite_fm` exceeded the registered 180 s
+limit twice after both SO-50 cases. The same standalone executable
+finished in 211.36 s, including the last SO-131 case. `gui_matrix`
+failed the unchanged weak-HF wording check in `test_gui_matrix.cpp`.
+It received “8 × 320 ms coherent sections combined by power” with the
+expected rate, hold and copy count. The full group remains incomplete.
+
 The original 2.048 s search missed strong 640, 1280 and 2560 ms
 positions as persistent tones. It also held the old center after a
 516 Hz shift with no interruption. With sparse history and repeated
@@ -2314,6 +2366,121 @@ With gain and time constant changed together to (1.30, 0.45 s) or
 versus 11 and 6 respectively before it. This is evidence of partial correction under
 model error. The [December field captures](../_ref/satellites/SO-131/README.md)
 subsequently demonstrated the earlier compensated uplink on one pass.
+
+## SO-50 scheduled access and recorded reception
+
+The [scheduled IC-7100 path](matrix-satellite.md#matrix-fm-repeater-experiment) now owns
+the sequence that previously ran in a pass-specific controller.
+The native `satellite_monitor` fixture traces CI-V commands and checks
+the 74.4 Hz FM-D key interval from TX acknowledgement, a verified
+return to receive and a second key with 67 Hz FM-D FIL2. It checks
+restoration and rejects stale or too-short reservations, excessive
+timer duration, manual PTT, a wrong satellite or a wrong uplink.
+Cancellation, changed authorization, power or USB MOD, a lost key
+acknowledgement, an interrupted carrier and failed 67 Hz setup each
+prevent DATA and any automatic retry. The panel fixture checks the
+applied site's Doppler dials against a fixed element set, reserves the
+extra launch time and verifies that the playback callback cannot key
+the fake radio for an expired pass. The in-memory `satellite_live_fm`
+test launches a current one-click message through the GUI controller,
+verifies two SO-50 key commands with the tone change and RX handoff,
+drains the planned PCM and returns to paired capture. The same test
+checks one DATA key and no timer activation for ISS and SO-131.
+Mixer policy checks exercise the separate
+50 W, USB MOD 44, weak-pair fallback and its exclusions.
+
+In `matrix_satellite_if`, the production UTC transmitter schedules a
+5.12 s word through that in-memory radio. Each playback callback checks
+67 Hz encoding with PTT active. The actual playback samples drive the
+native FM repeater model at a −3250 Hz return offset. WideIF decodes
+the word, closes it on five physical quiet intervals and acquires a
+second, independently generated word at +5000 Hz on the same stream.
+This verifies the software handoff. Neither a simulated PTT readback nor
+the relay model measures the radio's deviation or the spacecraft timer.
+
+The [December 29 Arkansas recording](../_ref/satellites/SO-50/20261229-1807/README.md)
+contains one confirmed 20.48 s return. The original two-calendar receiver
+missed it with both 2.5 and 86.112 s of preceding audio. A change to the
+cut moves the FFT cells in time relative to the 32 ms placements and
+crossing interference. An isolated winning estimate could then move the
+LO several hundred hertz. During the fade the 8.192 s held-tone history
+could even select a cluster more than 1 kHz away, affecting samples still
+in the 2.048 s FIFO.
+
+There was also a separate front-end effect. Holding the independently
+measured −3187.5 Hz residual in the two-calendar `matrix::listen` path
+gave 8.962 against 9.015 at a 2.5 s lead. Bypassing the 4 kHz AF stage
+on the 12 kHz IF gave 10.684. These **guided diagnostic** scores do not
+establish clipping of wanted tones. The wider complex input also changes
+the interference seen by the detector. Normal audio keeps its image
+filter. The [production changes](matrix-satellite.md#automatic-matrix-reception)
+preserve the two public calendars, fine searches, decision thresholds and
+full frequency range.
+
+The [native replay](../tests/test_so50_replay.cpp) projects the recorded
+USB spectrum to real IF using the logged dial and Arkansas orbit table.
+It uses the public amateur key, FEC 0, two CPU workers and 200 ms of
+timestamp uncertainty. The receiver has no fitted frequency, payload
+or configured start. Every positive replay decoded **ab3pi** once,
+word 1004 at UTC ordinal 878207044, with five scored quiet intervals
+ending at 878207094 and zero input gaps. The acquisition cutoff was
+9.01508 throughout.
+
+The **entire 457.748 s recording**, starting at PCM frame zero and
+extending through the cancelled B opening, yielded just that one word
+and completion. Its DATA score was 11.486. This continuous replay uses
+no message-relative cut. The additional cuts below test sensitivity to
+where capture starts and where callbacks divide the input.
+
+| Lead before DATA | Original peak | Revised peak | Maximum callback frames |
+|---:|---:|---:|---:|
+| 2.5 s | 8.191 | 10.530 | 2400 and 997 |
+| 24 s | 9.782 | 11.172 | 2400 |
+| 86.112 s | 6.615 | 10.897 | 2400 |
+| 2.436 s | — | 10.556 | 2400 |
+| 2.513 s | — | 10.402 | 2400 |
+| 11.079 s | — | 9.979 | 1373 |
+| 43.777 s | — | 10.698 | 1024 |
+| 6.4 s | — | 11.159 | 2400 |
+| 17.321 s | — | 10.144 | 2400 |
+
+The first three rows reproduce the original lead times. Revised runs
+retain 128 s after onset. An interim tracker missed at 2.513 s (8.117)
+and barely passed at 43.777 s (9.028). Both made brief displaced retunes.
+Requiring consistent proposals fixed those cases. Holding indefinitely
+unless a mirror was visible failed a synthetic 400 Hz shift fully inside
+the old grid. The longer one-sided confirmation recovered it. The final
+two rows were first tested after that change. Re-dating the 24 s cut by
++28 s gave 5.951. The cancelled B opening gave 5.569 over 63 s of actual
+audio. Neither produced DATA, completion or gaps. These are repeated views
+of one return and two negative controls, insufficient for a success rate.
+
+The modeled FM checks used the native repeater, scheduled A or B fixture
+audio, a 68 dB-Hz uplink, 100 Hz uplink error and the New York orbit table.
+All six offsets (−7500, −7000, −3266, 0, +5000 and +5500 Hz) decoded
+at their respective addresses and closed after five quiet intervals.
+The modeled B audio is independent of the cancelled physical opening.
+The synthetic `matrix_satellite_if` checks also cover a 36 Hz/s crossing,
+a three-second dropout on both spacings, one-sided overlapping signals
+and reacquisition on the same stream after a completed message.
+
+The native desktop application built successfully. All 28 contract
+checks passed, as did 15 focused tests covering Matrix audio, IF and
+FM excitation, satellite controls, scheduling and the simulated radio.
+The rebuilt standalone `test_satellite_fm` passed in 162.74 s, including
+both 25.6 s SO-50 pages at 0 and 6 dBi receive gain with five-word
+recovery and closure. These focused reruns do not constitute a complete
+Matrix test group run.
+
+Keep the original Arkansas ADPCM, packet timeline and orbit table under
+`local-evidence/so50-20261229b` as the field regression input while this
+is the only full-band recorded return. The [field hashes](../_ref/satellites/SO-50/20261229-1807/local-sha256.txt)
+identify the inputs and the original experimental code. Replace local
+inputs only when equivalent retained evidence covers the alignment
+failure and cancelled window. Temporary derivatives and binaries are
+unnecessary for the [current replay](matrix-satellite.md#checking-the-wide-receiver).
+This offline work does not qualify a new live pass, sustained local
+UHF tracking, RF deviation, or the state of the spacecraft timer.
 
 ## SO-131 scheduled FSK
 

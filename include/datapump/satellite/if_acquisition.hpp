@@ -26,7 +26,7 @@ struct IfAcquisition {
 inline IfAcquisition if_acquisition(const Mode& m,double thermal_hz,
                                     double prediction_hz,bool centered,
                                     bool beacon=false) {
-    double shift=0, radius=3000, prior=0;
+    double shift=0, radius=3000, prior=0, limit=6000;
     switch(m.norad) {
     case 44909: break; // RS-44 has a separate measured RX correction.
     case 43803: radius=3500;prior=-1700;break;
@@ -37,10 +37,15 @@ inline IfAcquisition if_acquisition(const Mode& m,double thermal_hz,
     case 24278: shift=2000;radius=4000;break;
     case 101101: radius=3000;prior=-500;break;
     case 25544: radius=2500;break;
-    case 27607: shift=-4000;radius=6000;prior=-4000;break;
+    case 27607:
+        // Center the compact upper sideband window between the reported
+        // -7 and +5 kHz returns. Keep the initial estimate at nominal.
+        if(!beacon&&m.matrix_fm_audio()) {shift=-1000;limit=6500;}
+        radius=limit;
+        break;
     }
     if(centered||beacon) {shift=0;prior=0;}
-    radius=std::min(6000.,radius+std::max(0.,prediction_hz));
+    radius=std::min(limit,radius+std::max(0.,prediction_hz));
     return {shift,{-radius,radius,prior-shift,
                    !beacon&&m.matrix_fm_audio()?500.:1000.,
                    !beacon&&m.norad==44881}};

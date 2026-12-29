@@ -2,6 +2,7 @@
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/monitor.hpp"
+#include "datapump/satellite/so50.hpp"
 #include "../src/satellite/dial_history.hpp"
 #include "../src/satellite/matrix_tuning_history.hpp"
 #include <algorithm>
@@ -47,6 +48,51 @@ public:
         return radio_.write(frame,end);
     }
     bool read(std::uint8_t& b,Deadline end) override {return radio_.read(b,end);}
+};
+struct ActivationTrace {
+    struct Edge {
+        std::chrono::steady_clock::time_point at;
+        bool on;
+        FakeRadio::Bytes tone,mode,receive_mode;
+    };
+    std::mutex mutex;
+    std::vector<Edge> edges;
+    bool wake_ack_failure=false,restore_failure=false;
+    std::atomic<bool> wake_seen=false;
+};
+class ActivationRadio final:public CivTransport {
+    std::shared_ptr<FakeRadio> state_;
+    std::shared_ptr<ActivationTrace> trace_;
+    LocalRadio radio_;
+public:
+    ActivationRadio(std::shared_ptr<FakeRadio> radio,std::shared_ptr<ActivationTrace> trace)
+        :state_(radio),trace_(std::move(trace)),radio_(std::move(radio)) {}
+    bool open(std::string& error) override {return radio_.open(error);}
+    void close() noexcept override {radio_.close();}
+    bool write(std::span<const std::uint8_t> bytes,Deadline end) override {
+        const FakeRadio::Bytes cmd(bytes.begin()+4,bytes.end()-1);
+        if(trace_->restore_failure&&trace_->wake_seen&&cmd==FakeRadio::Bytes{0x1b,0,0,6,0x70})
+            return false;
+        const bool result=radio_.write(bytes,end);
+        if(cmd==FakeRadio::Bytes{0x1c,0,1}||cmd==FakeRadio::Bytes{0x1c,0,0}) {
+            ActivationTrace::Edge edge;
+            {
+                std::lock_guard lock(state_->mutex);
+                edge={std::chrono::steady_clock::now(),bool(cmd.back()),
+                    state_->tones[1].frequencies[0],state_->mode[1],state_->mode[0]};
+            }
+            {
+                std::lock_guard lock(trace_->mutex);
+                trace_->edges.push_back(edge);
+            }
+            if(edge.on&&edge.tone==FakeRadio::Bytes{0,7,0x44}) {
+                trace_->wake_seen=true;
+                if(trace_->wake_ack_failure){radio_.close();return false;}
+            }
+        }
+        return result;
+    }
+    bool read(std::uint8_t& byte,Deadline end) override {return radio_.read(byte,end);}
 };
 void matrix_tuning_history() {
     detail::MatrixTuningHistory h;
@@ -492,6 +538,104 @@ void matrix_fm_data_monitor() {
     {std::lock_guard lock(receive_radio->mutex);check(!receive_radio->key_entered,
           "receive-only Matrix FM plan reached CI-V PTT");}
     receive.stop(false);
+}
+void so50_activation_monitor() {
+    using Bytes=FakeRadio::Bytes;
+    const auto utc=[] {return std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();};
+    const auto found=std::ranges::find(catalog(),27607,&Mode::norad);
+    check(found!=catalog().end(),"SO-50 activation catalog missing");
+    const auto mode=std::size_t(found-catalog().begin());
+    const RigPlan plan{436795000,145850000,false,false,50.,RigProfile::matrix_fm_data,670,true};
+    const auto limits=[&] {const double now=utc();return So50Activation{now-.1,now+25.,now+130.};};
+    const auto count=[](const auto& trace) {
+        std::lock_guard lock(trace->mutex);
+        return std::count_if(trace->edges.begin(),trace->edges.end(),[](const auto& e){return e.on;});
+    };
+    for(int test=0;test<9;++test) {
+        auto radio=std::make_shared<FakeRadio>();
+        radio->usb_mod_level=44;
+        const auto original_mode=radio->mode,original_frequency=radio->frequency,original_power=radio->power;
+        const auto original_tones=radio->tones;
+        auto trace=std::make_shared<ActivationTrace>();
+        trace->wake_ack_failure=test==3;
+        trace->restore_failure=test==4;
+        Monitor monitor([radio,trace]{return std::make_unique<ActivationRadio>(radio,trace);});
+        monitor.tune(mode,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(mode,50.),"SO-50 activation could not prepare full-power split");
+        bool result=false;
+        std::atomic<unsigned> key_checks=0;
+        auto bounds=limits();
+        std::jthread playback([&](std::stop_token stop){
+            result=monitor.key_transmit(TransmitKeying::civ,stop,[&] {
+                return ++key_checks==1||test!=7;
+            },bounds);
+        });
+        await([&]{return trace->wake_seen.load();},"SO-50 activation never emitted its carrier");
+        if(test==1)playback.request_stop();
+        if(test==2) {
+            auto changed=plan;changed.receive_only=true;
+            monitor.tune(mode,changed,0,true,0,"fake-local");
+        }
+        if(test==5) {
+            std::lock_guard lock(radio->mutex);
+            radio->keyed=0;
+        }
+        if(test==6) {
+            auto changed=plan;changed.tx_power_watts=25.;
+            monitor.tune(mode,changed,0,true,0,"fake-local");
+        }
+        if(test==8) {
+            std::lock_guard lock(radio->mutex);
+            radio->usb_mod_level=45;
+        }
+        playback.join();
+        if(test==0) {
+            check(result&&count(trace)==2&&key_checks==2&&monitor.transmit_heartbeat(),
+                  "SO-50 activation did not hand the verified radio to DATA");
+            std::lock_guard lock(trace->mutex);
+            const auto first=std::find_if(trace->edges.begin(),trace->edges.end(),[](const auto& e){return e.on;});
+            check(first!=trace->edges.end(),"SO-50 missing first carrier");
+            const auto off=std::find_if(first+1,trace->edges.end(),[](const auto& e){return !e.on;});
+            check(off!=trace->edges.end(),"SO-50 missing RX handoff");
+            const auto next=std::find_if(off+1,trace->edges.end(),[](const auto& e){return e.on;});
+            check(next!=trace->edges.end()&&first->tone==Bytes{0,7,0x44}&&first->mode==Bytes{5,1,1}&&
+                  first->receive_mode==Bytes{5,1,1}&&next->receive_mode==Bytes{1,1,1}&&
+                  next->tone==Bytes{0,6,0x70}&&next->mode==Bytes{5,1,2}&&
+                  off->at-first->at>=std::chrono::seconds(2)&&off->at-first->at<std::chrono::milliseconds(2500),
+                  "SO-50 wake duration, RX handoff, access tone or FM-D filter incorrect");
+        } else {
+            check(!result&&count(trace)==1,"SO-50 cancellation or failed activation keyed DATA or retried wake");
+            check(!monitor.key_transmit(TransmitKeying::civ,{}, {},bounds),
+                  "SO-50 failed or cancelled activation was replayed");
+        }
+        monitor.transmitting(false);
+        monitor.stop();
+        {
+            std::lock_guard lock(radio->mutex);
+            check(!radio->keyed,"SO-50 activation left the transmitter keyed");
+            if(test==0)check(radio->mode==original_mode&&radio->frequency==original_frequency&&
+                radio->power==original_power&&radio->tones==original_tones,"SO-50 activation lost the radio snapshot");
+        }
+    }
+    // These exclusions must run before even a wake carrier is sent.
+    for(int test=0;test<6;++test) {
+        auto radio=std::make_shared<FakeRadio>();
+        auto trace=std::make_shared<ActivationTrace>();
+        Monitor monitor([radio,trace]{return std::make_unique<ActivationRadio>(radio,trace);});
+        const auto index=test==0?0:mode;
+        auto tuned=plan;
+        if(test==5)tuned.tx_dial_hz=145960000.;
+        monitor.tune(index,tuned,0,true,0,"fake-local");
+        check(monitor.begin_transmit(index,50.),"SO-50 ineligible activation fixture preflight");
+        auto bounds=limits();
+        if(test==1)bounds.latest_ready_utc=utc()+1.;
+        if(test==2)bounds.earliest_utc=utc()+10.;
+        if(test==3)bounds.latest_end_utc=bounds.earliest_utc+601.;
+        check(!monitor.key_transmit(test==4?TransmitKeying::manual:TransmitKeying::civ,{}, {},bounds)&&!count(trace),
+              "SO-50 activation keyed outside its explicit mode, timing or timer bounds");
+        monitor.transmitting(false);monitor.stop();
+    }
 }
 void explicit_transmission() {
     using Bytes=FakeRadio::Bytes;
@@ -1263,9 +1407,12 @@ void stepped_dial() {
     check(second_step,"stepped dial physical frequency mapping");
 }
 }
-int main() {
+int main(int argc,char**argv) {
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
     try {
+        if(argc==2&&std::string_view(argv[1])=="--so50-activation") {
+            so50_activation_monitor();std::cout<<"SO-50 activation checks passed\n";return 0;
+        }
         Monitor monitor;
         check(monitor.status().find("off")!=std::string::npos,"initially off");
         monitor.tune(4,{435600000,0,true,true},0,false);
@@ -1342,6 +1489,7 @@ int main() {
         release_outcomes();
         voice_monitor();
         matrix_fm_data_monitor();
+        so50_activation_monitor();
         receive_only_scan();console_reconnect();
         explicit_transmission();
         ft_corrector();

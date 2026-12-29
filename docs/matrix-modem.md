@@ -5013,6 +5013,14 @@ rules. The workspace estimate includes the sliding sums and delay rings.
 The additional state is independent of the number of words, keys and
 start times. Transmission, interleaving and link-budget credit are unchanged.
 
+An [offline comparison of section lengths](../_ref/algorithms-matrixModem/fsk-hf-section-length.md)
+found missed weak signals when declaring a small carrier slew or crossing
+the seven-cycle tuning limit. Longer sections helped on stable synthetic
+carriers and lost some signals with changing phase. The [tests with a
+shared schedule](../_ref/algorithms-matrixModem/fsk-hf-section-length.md#what-the-agreed-pattern-changes)
+hold the agreed waveform fixed. They compare exact timing with simulated
+UTC acquisition and identify which plans could benefit.
+
 For narrow noncoherent coded spread searches and the long centre-only path, the receiver also
 limits the influence of a high-variance row during acquisition. All
 positions in that row get the same scale, including its mean and corresponding

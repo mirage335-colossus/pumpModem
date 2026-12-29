@@ -1103,6 +1103,17 @@ void fm_transfer() {
         require(live&&live->pass_target_seconds==transfer->pass_target_seconds&&
                 live_path_fits(orbit,*live,{},station,station,0,choice,live->start_utc),
                 "FM live launch recheck lost the same public window or captured path");
+        if(id==27607) {
+            auto expired_timer=*live;
+            expired_timer.latest_end_utc=expired_timer.start_utc+so50_timer_seconds+1.;
+            require(!live_path_fits(orbit,expired_timer,{},station,station,0,choice,expired_timer.start_utc),
+                    "SO-50 live train outlasted a newly activated ten-minute timer");
+            auto setup=op;setup.launch_slack_seconds=so50_launch_slack_seconds;
+            const auto prepared=plan_transfer(orbit,setup,station,station,choice,now,1,
+                matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional);
+            require(prepared&&std::abs(prepared->latest_end_utc-prepared->end_utc-so50_launch_slack_seconds)<.001,
+                    "SO-50 preparation allowance was absent from the full pass reservation");
+        }
         const auto spectrum=matrix_courtesy_spectrum(*found,0.,choice,live->link.plan.profile);
         require(spectrum.low_hz<0&&spectrum.high_hz>0&&
                 (!found->matrix_fm_audio()||(spectrum.low_hz<-matrix::fm::deviation_hz&&

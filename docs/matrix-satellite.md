@@ -48,7 +48,7 @@ satellite message.
 | Repeater | Uplink MHz | Downlink MHz | Setup and checks |
 |---|---:|---:|---|
 | ISS | 145.990 | 437.800 | FM-D with 67.0 Hz access, upper sideband receive. Verify ARISS mode and operations. |
-| SO-50 | 145.850 | 436.795 | FM-D with 67.0 Hz access, upper sideband receive. Confirm its ten-minute timer is active first. A separate two-second 74.4 Hz activation is required for a dormant timer. |
+| SO-50 | 145.850 | 436.795 | Scheduled IC-7100 Auto or CI-V sends a two-second 74.4 Hz activation before each train, then switches to FM-D with 67.0 Hz throughout DATA. Receive the upper sideband. |
 | SO-131 / UNNE-1B | 145.925 | 436.888 | Experimental USB-D uplink, upper sideband receive, no subtone. Requires active, non-regenerative Mode 1 and a compatible transfer function. |
 
 These are spacecraft carrier frequencies. Doppler shifts the actual dials.
@@ -78,6 +78,25 @@ sideband. The wider IF helps find that sideband when the relay drifts.
 The total transmitted FM signal
 occupies more spectrum than the wanted tones.
 
+On the [29 December SO-50 pass](../_ref/satellites/SO-50/20261229-1629/README.md),
+both short messages decoded in an Arkansas recording after offline
+recentering roughly 3.1–3.3 kHz below the site prediction. A 2.5 kHz
+lower recording margin clipped the wanted sideband. For independent
+wide recordings, include at least 4 kHz below nominal as well as the
+alternate channel above it. The apparent offsets from that pass include
+SDR error and are unsuitable as a fixed correction. For controlled Matrix
+**Track**, leave RX trim on **Auto**. The [SO-50 WideIF search](#automatic-matrix-reception)
+covers −7.5 to +5.5 kHz in one capture, including the alternate channel.
+
+On the [second Cedar Park pass](../_ref/satellites/SO-50/20261229-1807/README.md),
+the Arkansas recorder tuned 5 kHz below prediction and retained all 16
+tone positions. The original receiver recovered `ab3pi` at one of
+three capture starts. The [revised two-calendar receiver](validation.md#so-50-scheduled-access-and-recorded-reception)
+recovered the same transmission at all three starts from a 12 kHz IF
+projection of the recording. Keep RX trim on **Auto** for an unknown
+return. These replays cannot establish a preferred lead time, a fixed
+downlink correction or the probability of reception on another pass.
+
 Use matching versions at both ends. This experimental FM-D change affects
 tone placement and the keyed schedule. Retuning a receiver with the older
 full grid cannot make it decode the new grid. The ciphertext has no added
@@ -97,11 +116,29 @@ The [AMSAT FM list](https://www.amsat.org/live-fm-satellites/) and
 describe voice service. Neither the presence of an orbit record nor an open
 squelch establishes permission for Matrix data.
 
-For a cold SO-50 timer, enable and pin its row, then select
-**SO-50 · arm tone 74.4 Hz** during a visible pass. This sets the split for
-manual microphone PTT and blocks Matrix scheduling. If needed, hold PTT
-for two seconds, release it, then choose **Track Matrix** to restore 67 Hz
-FM-D access and USB-D reception. No arming carrier is sent automatically.
+**Scheduled SO-50 access.** Enable SO-50, choose **Track Matrix** with
+IC-7100 control and **PTT → Auto** or **CI-V**, then schedule the message.
+The displayed opening begins the launch window. The scheduler reserves at
+least 25 s for setup and selection of a public UTC opening. It rejects a
+train whose reservation would exceed the ten-minute timer. Each new
+scheduled train gets its own activation, even if the relay was recently
+heard. No timer carrier interrupts a multiword train.
+
+Once playback is ready, the controller verifies the Doppler-corrected
+FM-D split and radio-generated 74.4 Hz tone, keys for two seconds, checks
+TX and confirms the return to RX. It restores the Matrix split with
+67.0 Hz access before keying DATA on the next available public opening.
+The [two tones serve different purposes](https://www.amsat.org/two-way-satellites/so-50-satellite-information/).
+Cancellation, failed checks or too little time left prevent a new DATA
+keying attempt. The software cannot read the spacecraft timer. Radio
+readback does not measure tone deviation or confirm relay access.
+
+**Manual activation** remains a separate operation. Pin SO-50 and select
+**SO-50 · arm tone 74.4 Hz** during a visible pass to prepare manual
+microphone PTT. This blocks Matrix scheduling. After two seconds of
+manual PTT, release it and choose **Track Matrix** to restore 67 Hz
+FM-D access and USB-D reception. A manually controlled station handles
+its own timer and access tones.
 
 The [AMSAT-EA operating overview](https://www.amsat-ea.org/app/download/14192756/AMSAT%2BEA%2B-%2BTransmissions%2Boverview%2Bfor%2BUNNE-1B.pdf)
 distinguishes non-regenerative FM/FSK/AFSK Mode 1 from regenerative FSK
@@ -1536,7 +1573,8 @@ for the uplink and the destination for the downlink. With no RX target it
 uses your station for both legs. The actual equipment and relay availability
 are unknown.
 The forecast checks the message plus a launch allowance of 15 seconds,
-or 60 seconds for manual PTT on the controlled radio. This includes time
+at least 25 seconds for automatic SO-50 activation, or 60 seconds for
+manual PTT on the controlled radio. This includes time
 for UTC alignment and the 45-second manual keying prompt. The allowance
 is part of the checked path and courtesy interval.
 
@@ -1630,6 +1668,15 @@ It leaves a subsequent operator change alone. Check the mixer after
 a disconnect or restoration warning. The change from −23 dB to −8 dB
 is a 15 dB audio adjustment. RF output and linearity still need measurement.
 See the [paired 70 cm readings](../_ref/satellite/Astra-6.3/measurements/ic7100-drive-20261227/README.md).
+
+**SO-50 has a separate FM-D reference.** The
+[successful field transmission](../_ref/satellites/SO-50/20261229-1807/README.md#observed-radio-operation)
+used the paired codec at **−12 dB** and USB MOD **44**. At Auto 100%
+and an actual 50 W setting, a scheduled compact SO-50 train can borrow
+that level from a recognized weaker, matched pair under the same native
+playback and volume checks. It requires USB MOD exactly 44 and leaves
+that control unchanged. The 70 cm boost does not apply. This is one
+station's field reference. The deviation at another radio can differ.
 
 <a id="peak-limited-ic-7100-playback"></a>
 
@@ -2311,7 +2358,8 @@ reserves 500 Hz beyond the DATA grid for tracking. If the upper edge
 including that reserve exceeds +6.8 kHz, the IC-7100 dial moves up by
 the excess. A full ±6 kHz search with a ±1 kHz grid uses a +700 Hz
 dial offset, placing the guarded interval at −8.2 to +6.8 kHz relative
-to 12 kHz. With a ±500 Hz grid the maximum offset is +200 Hz.
+to 12 kHz. The compact ±500 Hz grid leaves room for a ±6.5 kHz
+center search with the same +700 Hz bias and guarded interval.
 The first mixer accounts for the actual acknowledged dial, including
 rounding and Doppler steps. The nominal channel, search limits, uplink
 and number of decoder trials stay the same. The host capture must
@@ -2319,7 +2367,8 @@ still pass 19.5 kHz.
 
 These are initial engineering ranges **after** the normal RX trim and
 Doppler correction. The prediction allowance expands the search up to
-±6 kHz about the digital search center. Unknown LEO uncertainty uses the
+±6 kHz about the digital search center. SO-50 DATA always uses the full
+±6.5 kHz available to its compact grid. Unknown LEO uncertainty uses the
 full interval. A numeric RX trim or an accepted local correction centers
 the interval on that correction. Neither sets the transmitter.
 
@@ -2331,9 +2380,22 @@ the interval on that correction. Neither sets the transmitter.
 | AO-7 A / B | ±2500 / ±3600 | 0 |
 | TO-108 | ±2500 | 0, includes the tentative +800 Hz correction |
 | QO-100 | ±1500 | 0 after converter adjustments |
-| ISS / SO-50 | ±2500 / −10000 to +2000 | 0 / −4000 |
+| ISS | ±2500 | 0 |
+| SO-50 | −7500 to +5500 | 0 |
 | SO-131 | ±3000 | −500 |
 | FO-29 | −2000 to +6000 | 0, SSB/CW restrictions still apply |
+
+For SO-50, the range is centered between the [436.788 MHz operator
+report](https://mail.amsat.org/archives/pipermail/amsat-bb/2014-June/049513.html)
+and [436.800 MHz alternate](https://amsat-uk.org/beginners/how-to-work-fm-satellites/).
+The receiver starts at the nominal 436.795 MHz carrier and searches the
+whole range simultaneously. The +900 Hz upper sideband reference, −1000 Hz
+search displacement and +700 Hz IF bias place the physical VFO **600 Hz
+above the Doppler-corrected carrier** before local oscillator correction
+and rounding. The tuning needle stays at the +900 Hz reference. A numeric
+trim replaces the −1000 Hz displacement and centers the same 13 kHz
+window on the trimmed reference. The former −10 to −7.5 kHz portion of
+the automatic search now requires such a trim. The uplink is unchanged.
 
 LASARsat has no Matrix channel. Beacon and FT surveys keep their own
 receive profiles. The programmed VFO can differ from the nominal
@@ -2367,6 +2429,19 @@ the acquisition stage, independent of word length.
 Repeated displaced estimates can move the mixer when there is no quiet
 gap between overlapping signals. When the tones disappear, the mixer
 keeps its last frequency while the receiver waits for a new lock.
+For the two **SO-50** 32 ms calendars, the receiver prefers the 2048-point
+view and falls back to the 1024-point view. It skips the long held-tone
+votes. An established track needs at least three changing positions in
+the last 341 ms. Moving more than 190 Hz requires consistent proposals
+over 12 updates, about one second, when fresh positions extend past the
+old grid or the residual carrier has simultaneous mirrored peaks at
+several offsets. An overlapping one-sided signal can qualify over 24
+updates. After 4.096 s without support, acquisition can start anywhere
+in the search band again. The 2.048 s FIFO and fine searches are unchanged.
+For these calendars an acknowledged 48 kHz IF converts to 8 kHz complex
+samples without the extra 4 kHz audio image filter and interpolation.
+An ordinary audio input still needs that filter. Other compact FM
+profiles keep the 171 ms recent-peak check for displaced retunes.
 TO-108 holds for 8.192 s without a clear estimate to bridge its
 approximately 5 s off interval. Reacquiring from scratch on each opening
 lost an otherwise recoverable page in a gated injection test.
@@ -2404,6 +2479,28 @@ the search. AO-73 in New York, JO-97 in New Mexico and SO-131 in
 Arkansas each yielded one correct word followed by five scored quiet
 slots. The SO-131 control without jump recovery yielded no word.
 These are software replays and cannot measure the IC-7100's RF bandwidth.
+
+The optional [SO-50 replay](validation.md#so-50-scheduled-access-and-recorded-reception)
+requires single-precision FFTW and the local Arkansas packet capture.
+The test provides the audio callbacks in memory and rejects playback.
+Use `full` to process the recording from its first sample to its last.
+A numeric argument selects seconds of recorded audio before A. The B
+control uses its own 63 s excerpt. Changing `--chunk` changes delivery
+boundaries while keeping each 200 ms synthetic dial step intact.
+
+```sh
+cmake --build build/dev --target test_so50_replay
+dir=local-evidence/so50-20261229b
+stem=$dir/so50-AR-2026-12-29T18-09-21-454Z-a1
+replay_so50_recording() { build/dev/test_so50_replay "$stem" "$dir/AR.orbit.tsv" "$@"; }
+for lead in full 2.5 24 86.112 2.436 2.513 6.4 17.321 B; do
+    replay_so50_recording "$lead" || break
+done
+replay_so50_recording 11.079 --chunk 1373
+replay_so50_recording 43.777 --chunk 1024
+replay_so50_recording 2.5 --chunk 997
+replay_so50_recording 24 --utc-shift 28
+```
 
 Neither 75 s TO-108 clip from West Virginia yielded a word. As a
 positive control, two different synthetic words were mixed separately

@@ -59,6 +59,34 @@ int main() {
         check(!ic7100_matrix_drive_requested(false,false,.5)&&!ic7100_matrix_drive_requested(true,true,.5),
               "manual or calibrated playback requested mixer change");
         check(ic7100_matrix_drive_allowed(allowed),"ordinary scheduled native drive was excluded");
+        auto so50=allowed;
+        so50.routine_relay=false;so50.coded_mfsk=true;so50.tx_dial_hz=145850000.;so50.applied_watts=50.;
+        check(ic7100_so50_drive_allowed(so50,27607,true,44),"SO-50 field-reference fallback excluded");
+        for(auto member:{&Ic7100MatrixDrivePolicy::requested,&Ic7100MatrixDrivePolicy::native,
+                         &Ic7100MatrixDrivePolicy::automatic_radio,&Ic7100MatrixDrivePolicy::automatic_ptt,
+                         &Ic7100MatrixDrivePolicy::full_envelope,&Ic7100MatrixDrivePolicy::scheduled,
+                         &Ic7100MatrixDrivePolicy::fixed_channel,&Ic7100MatrixDrivePolicy::coded_mfsk}) {
+            auto denied=so50;denied.*member=false;
+            check(!ic7100_so50_drive_allowed(denied,27607,true,44),"SO-50 fallback lost a required eligibility condition");
+        }
+        for(int id:{25544,101101,44909})
+            check(!ic7100_so50_drive_allowed(so50,id,true,44),"SO-50 PCM reference leaked to another relay");
+        check(!ic7100_so50_drive_allowed(so50,27607,false,44)&&
+              !ic7100_so50_drive_allowed(so50,27607,true,{})&&
+              !ic7100_so50_drive_allowed(so50,27607,true,43)&&
+              !ic7100_so50_drive_allowed(so50,27607,true,45),"SO-50 waveform or USB MOD reference was guessed");
+        for(double watts:{0.,25.,49.9,100.}) {
+            auto denied=so50;denied.applied_watts=watts;
+            check(!ic7100_so50_drive_allowed(denied,27607,true,44),"SO-50 fallback ignored actual Auto 50 W setting");
+        }
+        for(double watts:{1.,50.,std::numeric_limits<double>::quiet_NaN()}) {
+            auto denied=so50;denied.selected_watts=watts;
+            check(!ic7100_so50_drive_allowed(denied,27607,true,44),"SO-50 fallback overwrote an explicit RF policy");
+        }
+        for(double hz:{145840000.,435850000.,std::numeric_limits<double>::quiet_NaN()}) {
+            auto denied=so50;denied.tx_dial_hz=hz;
+            check(!ic7100_so50_drive_allowed(denied,27607,true,44),"SO-50 fallback ignored the actual uplink band");
+        }
         auto strong=allowed;
         strong.coded_mfsk=true;
         strong.tx_dial_hz=435.1e6;

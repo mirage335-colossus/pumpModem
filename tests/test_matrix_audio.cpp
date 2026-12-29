@@ -7,8 +7,11 @@
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/radio.hpp"
 #include "datapump/resampler.hpp"
+#include "datapump/satellite/monitor.hpp"
+#include "fixture_satellite_radio.hpp"
 #include "../src/matrix/tone_observation.hpp"
 #include "../src/matrix/fm_exciter.hpp"
+#include "../src/matrix/fm_relay.hpp"
 #include "../src/search_fft.hpp"
 #include "../src/gui/matrix/satellite_if_plan.hpp"
 #include "datapump/matrix/console_if.hpp"
@@ -2848,6 +2851,233 @@ void require_console_if_calibration() {
     }
 }
 
+datapump::matrix::Search satellite_if_search() {
+    using namespace datapump::matrix;
+    Search search;
+    search.carrier_radius_hz=290.f;
+    search.quiet_slots=satellite_quiet_slots;
+    search.workers=2;
+    search.compute=Compute::cpu;
+    search.wide_offset_guard_hz=85;
+    search.spread=true;
+    search.spread_bins=10;
+    search.mfsk_offset_windows=true;
+    search.carrier_slew_hz_per_second=.05f;
+    search.keep_detector=false;
+    search.satellite_carrier_tracking=true;
+    return search;
+}
+
+// Let the real UTC scheduler select the opening *after* the monitor's
+// activation. Both the serial transport and audio device are in memory.
+datapump::matrix::UtcTime scheduled_so50_pcm(const datapump::matrix::Profile& profile,
+                                           const datapump::Crypto& key,std::uint16_t word) {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    using satellite::fixture::FakeRadio;
+    const auto modes=satellite::catalog();
+    const auto found=std::ranges::find(modes,27607,&satellite::Mode::norad);
+    const auto index=std::size_t(found-modes.begin());
+    auto radio=std::make_shared<FakeRadio>();
+    satellite::Monitor monitor([radio]{return std::make_unique<satellite::fixture::LocalRadio>(radio);});
+    monitor.tune(index,{436795000,145850000,false,false,50.,satellite::RigProfile::matrix_fm_data,670,true},
+                 0,true,0,"fake-local");
+    if(!monitor.begin_transmit(index,50.))throw std::runtime_error("SO-50 fake split preflight failed");
+    const auto now=time_point_cast<nanoseconds>(system_clock::now());
+    const auto epoch=duration<double>(now.time_since_epoch()).count();
+    const auto before=playback_epochs.size();
+    TransmitPower tx;
+    tx.fm_audio=true;
+    tx.window=TransmitWindow{now,now+seconds(31)};
+    tx.ready=[&](std::stop_token stop) {
+        return monitor.key_transmit(satellite::TransmitKeying::civ,stop,{},
+            satellite::So50Activation{epoch,epoch+24.,epoch+31.});
+    };
+    unsigned blocks=0;
+    tx.heartbeat=[&] {
+        if(!monitor.transmit_heartbeat())return false;
+        std::lock_guard lock(radio->mutex);
+        ++blocks;
+        return radio->keyed&&radio->tones[1].encode&&
+            radio->tones[1].frequencies[0]==FakeRadio::Bytes{0,6,0x70};
+    };
+    tx.finish=[&]{monitor.transmitting(false);};
+    transmit(profile,key,0,std::span(&word,1),"fixture",fm::playback_amplitude,{},{},{},{},1.,0,{},{},tx);
+    monitor.stop();
+    const auto keys=std::ranges::count(radio->commands,FakeRadio::Bytes{0x1c,0,1});
+    if(keys!=2||radio->keyed||!blocks||playback_epochs.size()!=before+1||
+       playback_epochs.back()<epoch+2.||transmitted.back().size()!=profile.audio_samples(profile.max_word_samples()))
+        throw std::runtime_error("SO-50 activation, DATA key or scheduled playback length incorrect");
+    return scheduled_data_time(profile);
+}
+
+void require_so50_wideif_reacquisition(const datapump::satellite::Mode& mode,bool scheduled=false) {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const auto plan=gui::matrix_ui::matrix_if_plan(mode,0,0,false);
+
+    // A public SO-50 compact FM-D profile and dated UTC words. Place the
+    // emitted USB sideband at its physical RF residual, then let the real
+    // 48 kHz WideIF controller acquire it from the plan's dial placement.
+    const Profile profile{.copies=5,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_31,
+                          .audio_carrier_hz=fm::audio_center_hz,.satellite_channel=SatelliteChannel::scheduled(mode.norad),
+                          .coded_mfsk=true,.mfsk_looks=1,.fm_compact=true,.mfsk_blind_limit=5};
+    const auto key=Crypto::amateur();
+    constexpr std::array<std::uint16_t,2> words{0x12d,0x2a5};
+    const auto first=scheduled?scheduled_so50_pcm(profile,key,words.front()):
+        utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}},profile);
+    auto search=satellite_if_search();
+    search.spread_bins=19; // 15.625 Hz bins on the public 5.12 s calendar.
+    const auto second=utc_data_start_at_or_after(first+(1+search.quiet_slots)*profile.utc_slot(),profile);
+    const std::array starts{first,second};
+    const auto word_samples=profile.audio_samples(profile.max_word_samples());
+    const auto carrier=mode.downlink_hz;
+    const auto dial=plan.tune(carrier+fm::sideband_center_hz,{},{},{});
+    const double dial_delta=dial.radio_hz-carrier;
+    const double rx_offset=dial.model_hz-dial.radio_hz;
+    constexpr double tau=2*std::numbers::pi;
+    constexpr std::array<double,2> residuals{-3250.,5000.};
+
+    capture_segments.clear();
+    capture_segments.push_back({0,first-milliseconds(250)});
+    const auto frames_to=[&](UtcTime when) {
+        return static_cast<std::size_t>(std::llround(duration<double>(when-(first-milliseconds(250))).count()*rate));
+    };
+    const auto tail=profile.receive_tail_slots(1,search.quiet_slots)*profile.block_samples();
+    captured.assign(frames_to(second)+word_samples+profile.audio_samples(tail)+rate/4,0.f);
+    for(std::size_t episode=0;episode<words.size();++episode) {
+        const auto begin=frames_to(starts[episode]);
+        const double base=12000.+residuals[episode]-dial_delta;
+        if(scheduled&&!episode) {
+            // Only the PCM that reached the playback device may enter
+            // this relay. Mix its sampled SSB projection to real IF.
+            matrix::detail::FmRepeater relay(FmRelay{.uplink_cn0_db_hz=68.,.uplink_error_hz=100.},profile,27607);
+            for(std::size_t i=0;i<word_samples;++i) {
+                relay.push(transmitted.back()[i]);
+                const auto phase=tau*(base+fm::sideband_center_hz)*i/rate;
+                captured[begin+i]=.2f*std::real(relay.sample()*std::polar(1.f,float(std::remainder(phase,tau))));
+            }
+            transmitted.pop_back();
+            continue;
+        }
+        auto schedule=expected_utc_schedule(profile,key,starts[episode],0);
+        const auto data=modulate_audio(profile,schedule,words[episode],.18f);
+        for(auto& tone:schedule.tones)tone.phase_quarters=(tone.phase_quarters+1)%4;
+        const auto quadrature=modulate_audio(profile,schedule,words[episode],.18f);
+        if(data.size()!=word_samples||quadrature.size()!=word_samples||begin+word_samples>captured.size())
+            throw std::runtime_error("SO-50 compact FM-D episode exceeded its dated capture");
+        const double occupied=base+fm::translation_hz;
+        for(std::size_t i=0;i<word_samples;++i) {
+            const double t=double(begin+i)/rate;
+            const double phase=tau*occupied*t;
+            const double carrier_phase=tau*base*t;
+            // Model the wanted upper sideband and a residual FM carrier.
+            captured[begin+i]+=data[i]*std::cos(phase)+quadrature[i]*std::sin(phase);
+            captured[begin+i]+=.045f*std::cos(carrier_phase);
+        }
+    }
+
+    std::vector<std::uint16_t> decoded;
+    std::vector<std::uint64_t> ordinals;
+    unsigned completed=0,quiet=0;
+    audio::ReceiveTuning tuning=[&](double utc) {
+        return audio::TuningSegment{rx_offset,0,utc+.1,1,0,true,plan.band};
+    };
+    fixture_iq_rate=0;
+    capture_passband=22000;
+    listen(profile,key,search,"satellite-if-fixture",[&](SessionUpdate update) {
+        processed_iq_samples.store(update.processing.received);
+        if(update.processing.input_gaps)throw std::runtime_error("Gap in continuous SO-50 IF capture");
+        for(const auto& receipt:update.receipts) {
+            if(receipt.decision==Decision::data&&receipt.payload) {
+                decoded.push_back(*receipt.payload);
+                ordinals.push_back(receipt.ordinal);
+            }
+            if(receipt.decision==Decision::quiet)++quiet;
+            if(receipt.decision==Decision::complete) {
+                if(quiet+1!=search.quiet_slots||decoded.size()!=completed+1)
+                    throw std::runtime_error("SO-50 IF closed without the required quiet slots");
+                ++completed;
+                quiet=0;
+            }
+        }
+    },{},{},{},{},false,tuning,audio::ChannelMode::left_mono);
+    const auto first_ordinal=utc_transmit_word_address(profile,first,0);
+    const auto second_ordinal=utc_transmit_word_address(profile,second,0);
+    if(decoded!=std::vector(words.begin(),words.end())||ordinals!=std::vector{first_ordinal,second_ordinal}||completed!=2)
+        throw std::runtime_error("SO-50 WideIF reacquisition failed, decoded "+std::to_string(decoded.size())+
+                                 " completed "+std::to_string(completed));
+    capture_segments.clear();
+    captured.clear();
+    capture_passband=4000;
+    fixture_iq_rate=sample_rate;
+}
+
+// A synthetic compact train, with a weak mirror, a sweeping stronger
+// carrier and a dropout. The carrier can outlast the buffered signal.
+void require_short_fm_tracking() {
+    using namespace datapump;
+    constexpr double tau=2*std::numbers::pi;
+    const audio::IfBand band{-6500,6500,1000,500};
+    for(const auto spacing:{31.25,62.5}) {
+        const double target=spacing==31.25?3980.:-5110.;
+        for(const auto start:{0u,557u}) {
+            auto scout=std::make_unique<matrix::detail::SatelliteIf>(1.,true);
+            std::array<float,1024> re{},im{};
+            std::mt19937 rng(91823);
+            double phase=0;
+            for(unsigned block=0;block<576;++block) {
+                for(unsigned i=0;i<1024;++i) {
+                    const auto sample=block*1024+i+start;
+                    const double t=sample/48000.;
+                    const auto hz=400.+spacing*((sample/1536*7)%16);
+                    phase=std::remainder(phase+tau*hz/48000.,tau);
+                    auto x=std::polar(.002,tau*rng()/rng.max())+
+                           std::polar(.14,tau*t*(target-900.+18.*(t-8.)));
+                    if(t<5.||t>=8.) {
+                        const auto carrier=std::polar(1.,tau*t*(target-900.));
+                        x+=carrier*(.035+std::polar(.08,phase)+std::polar(.035,-phase));
+                    }
+                    re[i]=x.real();im[i]=x.imag();
+                }
+                scout->process(re,im,band);
+                // Allow the initial 2.048 s of input plus four updates.
+                if(block>=112&&std::abs(scout->offset_hz()-target)>290)
+                    throw std::runtime_error("SO-50 WideIF lost compact grid during crossing or fade at "+
+                                             std::to_string(block)+" for "+std::to_string(spacing)+" Hz");
+            }
+        }
+    }
+
+    // No quiet between trains. All positions of the second, narrower
+    // grid fit in the first grid, even with the 400 Hz step. Its mirror
+    // can be outside the capture, so persistent one-sided evidence must
+    // eventually move the LO.
+    for(const auto target:{-6290.,2120.}) {
+        auto scout=std::make_unique<matrix::detail::SatelliteIf>(1.,true);
+        std::array<float,1024> re{},im{};
+        std::mt19937 rng(71823);
+        double phase=0;
+        for(unsigned block=0;block<512;++block) {
+            for(unsigned i=0;i<1024;++i) {
+                const auto sample=block*1024+i;
+                const double t=sample/48000.;
+                const auto hz=400.+(block<288?62.5:31.25)*((sample/1536*7)%16);
+                phase=std::remainder(phase+tau*hz/48000.,tau);
+                auto x=std::polar(.002,tau*rng()/rng.max());
+                const auto carrier=std::polar(1.,tau*t*(target-900.+(block<288?0.:400.)));
+                x+=carrier*(.055+std::polar(.08,phase));
+                re[i]=x.real();im[i]=x.imag();
+            }
+            scout->process(re,im,band);
+            if((block==287||block==511)&&std::abs(scout->offset_hz()-target-(block<288?0.:400.))>190)
+                throw std::runtime_error("SO-50 missed an overlapping one-sided grid");
+        }
+    }
+}
+
 void require_satellite_if() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -2876,9 +3106,10 @@ void require_satellite_if() {
             if(sampled!=center+bias||tuned.radio_hz!=std::round(center+bias-54.25)||
                tuned.model_hz!=center-54.25)
                 throw std::runtime_error("IF dial bias leaked into the tracked RF center");
+            const bool so50=m.norad==27607;
             if(bias<0||band.high+band.half_span+500-bias>6800||
                band.low-band.half_span-500-bias< -8500||
-               (uncertainty==6000&&bias!=(m.matrix_fm_audio()?200.:700.))||
+               (uncertainty==6000&&bias!=(m.matrix_fm_audio()&&!so50?200.:700.))||
                (band.high+band.half_span<=6300&&bias!=0))
                 throw std::runtime_error("Matrix DATA outside the guarded IC-7100 IF response");
             if(!(band.low<=band.prior&&band.prior<=band.high&&
@@ -2889,23 +3120,49 @@ void require_satellite_if() {
             if(!centered&&m.norad==39444&&
                (shift+band.prior!=1000||shift+band.high<10900))
                 throw std::runtime_error("Missing AO-73 warm or cooling search");
+            if(so50) {
+                // The predicted FM carrier already includes any explicit RX trim.
+                const double carrier=m.downlink_hz+(centered?-3200.:0.);
+                const auto placement=plan.tune(carrier+fm::sideband_center_hz,{},{},{});
+                if(shift!=(centered?0.:-1000.)||shift+band.prior!=0||
+                   band.low!=-6500||band.high!=6500||band.half_span!=500||bias!=700||
+                   placement.radio_hz!=carrier+(centered?1600.:600.)||
+                   placement.model_hz!=carrier+fm::sideband_center_hz+shift)
+                    throw std::runtime_error("SO-50 WideIF lost the simultaneous downlink window");
+            }
         }
         for(double uncertainty:{0.,65.,6000.}) {
             const auto beacon=if_acquisition(m,1000,uncertainty,false,true);
             const auto standard=if_acquisition(m,1000,uncertainty,false,false);
             if(beacon.shift_hz!=0||beacon.band.prior!=0||beacon.band.half_span!=1000||
-               beacon.band.intermittent||beacon.band.low!=standard.band.low||
-               beacon.band.high!=standard.band.high||beacon.dial_bias_hz()<
+               beacon.band.intermittent||beacon.band.low!=std::max(-6000.,standard.band.low)||
+               beacon.band.high!=std::min(6000.,standard.band.high)||beacon.dial_bias_hz()<
                    std::max(0.,beacon.band.high+beacon.band.half_span-6300.))
                 throw std::runtime_error("Independent beacon did not retain a shared centered acquisition range");
         }
     }
+    const auto so50=std::ranges::find(satellite::catalog(),27607,&satellite::Mode::norad);
+    if(so50==satellite::catalog().end())throw std::runtime_error("Missing SO-50 catalog entry");
+    require_short_fm_tracking();
+    require_so50_wideif_reacquisition(*so50);
+#if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
+    require_so50_wideif_reacquisition(*so50,true);
+#endif
+    const auto plan=matrix_if_plan(*so50,0,0,false);
+    for(const auto bad:{audio::IfBand{-6501,6500,0,500},audio::IfBand{-6500,6501,0,500},
+                        audio::IfBand{-6500,6500,0,1000}}) {
+        auto scout=std::make_unique<matrix::detail::SatelliteIf>();
+        try {scout->process({},{},bad);}
+        catch(const std::invalid_argument&) {continue;}
+        throw std::runtime_error("Matrix IF accepted a search beyond the guarded spectrum");
+    }
     // Crossing a quiet interval must allow a new offset even inside
     // the previous grid. Include the residual FM carrier and a weaker
     // reflected sideband. A single stationary line alone cannot steer.
-    for(const auto width:{0,16,32}) {
-        auto scout=std::make_unique<matrix::detail::SatelliteIf>();
-        audio::IfBand band{-6000,6000,0,width?500.:1000.};
+    for(const auto width:{0,16,32})for(bool short_fm:{false,true}) {
+        if(!width&&short_fm)continue;
+        auto scout=std::make_unique<matrix::detail::SatelliteIf>(1.,short_fm);
+        const auto band=width?plan.band:audio::IfBand{-6000,6000,0,1000};
         std::array<float,1024> real,imag;
         std::mt19937 rng(1701);
         auto run=[&](double target,bool present) {
@@ -2928,11 +3185,15 @@ void require_satellite_if() {
                 throw std::runtime_error("Wrong IF centre for grid "+std::to_string(width)+" at "+
                     std::to_string(target)+" Hz, got "+std::to_string(scout->offset_hz()));
         };
-        run(0,false);
+        run(band.prior,false);
         run(-2120,true);
         const auto held=scout->offset_hz();
         run(held,false);
         run(-1604,true);
+        if(width)for(double offset:{-7500.,5000.,-7000.,5500.,-3265.625,0.}) {
+            run(scout->offset_hz(),false);
+            run(offset-plan.shift_hz,true);
+        }
     }
     // A dated, real USB IF stream, including the image at negative RF.
     // The IF controller gets neither the incoming offset nor the page.
@@ -2946,21 +3207,9 @@ void require_satellite_if() {
     for(auto& t:schedule.tones)t.phase_quarters=(t.phase_quarters+1)%4;
     const auto quad=modulate_audio(p,schedule,word,.02f);
     constexpr unsigned lead=rate/4;
-    constexpr unsigned slots=5;
+    const auto search=satellite_if_search();
     capture_segments={{0,start-milliseconds(250)}};
-    captured.resize(lead+data.size()+p.audio_samples((p.receive_tail_slots(1,slots)+1)*p.block_samples()));
-    Search search;
-    search.carrier_radius_hz=290.f;
-    search.quiet_slots=slots;
-    search.workers=2;
-    search.compute=Compute::cpu;
-    search.wide_offset_guard_hz=85;
-    search.spread=true;
-    search.spread_bins=10;
-    search.mfsk_offset_windows=true;
-    search.carrier_slew_hz_per_second=.05f;
-    search.keep_detector=false;
-    search.satellite_carrier_tracking=true;
+    captured.resize(lead+data.size()+p.audio_samples((p.receive_tail_slots(1,search.quiet_slots)+1)*p.block_samples()));
     enum class Input { satellite,console_usb,console_lsb };
     const auto test=[&](double residual,bool with_data,double dial_bias=0,double loss_db=0,
                         Input input=Input::satellite) {

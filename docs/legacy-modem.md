@@ -204,8 +204,10 @@ for SO-50 and the ISS cross-band repeater. SO-50 may need separate timer
 activation. **SO-50 · arm tone 74.4 Hz** pins SO-50 and sets the uplink
 tone only. Listen first. If needed, wait for tuning confirmation, use
 physical PTT for two seconds and release it, then select **FM voice** to
-restore 67 Hz for the ten-minute window. Data Pump never sends the burst. If
-the SO-50 downlink steps up, try +5000 Hz on RX. Leave the uplink alone.
+restore 67 Hz for the ten-minute window. Legacy voice leaves the burst to
+the operator. [Scheduled Matrix messages](matrix-satellite.md#matrix-fm-repeater-experiment)
+have their own automatic activation. If the SO-50 downlink steps up, try
++5000 Hz on RX. Leave the uplink alone.
 Inverting linear transponders use USB down and LSB up. Noninverting ones
 use USB both ways. Detected microphone PTT holds both tuning and RF power
 until you release it, so use short overs when Doppler is changing rapidly.

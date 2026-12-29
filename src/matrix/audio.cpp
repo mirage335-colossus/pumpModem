@@ -895,16 +895,20 @@ class CaptureConverter {
     std::uint32_t interpolation_clock_scale_;
     std::optional<double> mix_phase_;
     ReceiveCalibration calibration_;
+    bool short_fm_if_;
     std::unique_ptr<detail::SatelliteIf> scout_;
     std::optional<detail::IfSideband> sideband_;
 
 public:
-    explicit CaptureConverter(const Profile& profile, ReceiveCalibration calibration = {})
+    explicit CaptureConverter(const Profile& profile, ReceiveCalibration calibration = {},
+                              bool short_fm_if = false)
         : input_(audio_sample_rate, profile.sub9() ? sub9_intermediate_rate :
-                 profile.wide_audio_capture() || profile.iq_rate() == sample_rate ? profile.iq_rate() : baseband_rate,
+                 short_fm_if || profile.wide_audio_capture() || profile.iq_rate() == sample_rate ?
+                     profile.iq_rate() : baseband_rate,
                  profile.wide_audio_capture() ? audio::ResamplingBand::wide_audio : audio::ResamplingBand::standard,
                  calibration.sample_ppm),
-          interpolation_clock_scale_(profile.sub9() ? sub9_clock_scale : 1), calibration_(calibration) {
+          interpolation_clock_scale_(profile.sub9() ? sub9_clock_scale : 1), calibration_(calibration),
+          short_fm_if_(short_fm_if) {
         // The second stage selects the exact 1:75 ratio. Express both of its
         // rates in units of 1/25 Hz to reuse the integer-rate kernel.
         if (profile.sub9())
@@ -912,7 +916,7 @@ public:
         // A wide IF has enough separation from the conjugate image to use
         // the full complex capture band. Ordinary audio still needs the
         // narrow image filter before interpolation to its FFT clock.
-        else if (!profile.wide_audio_capture() && profile.iq_rate() != sample_rate)
+        else if (!short_fm_if && !profile.wide_audio_capture() && profile.iq_rate() != sample_rate)
             interpolation_.emplace(baseband_rate, profile.iq_rate());
     }
 
@@ -960,7 +964,7 @@ public:
                 sideband_->observe(real,imag,offset/calibration_.source_step(),audio_hz,observer);
             }
             if (steer) {
-                if (!scout_) scout_=std::make_unique<detail::SatelliteIf>(1./calibration_.source_step());
+                if (!scout_) scout_=std::make_unique<detail::SatelliteIf>(1./calibration_.source_step(),short_fm_if_);
                 const auto ready=scout_->process(real,imag,band,stop);
                 real.resize(ready);
                 imag.resize(ready);
@@ -1546,6 +1550,14 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     std::atomic<bool> ended{false};
     std::atomic<bool> capture_may_block{false};
     const double center_frequency = profile.receive_audio_center_hz();
+    // Both public SO-50 calendars change positions every 32 ms. A longer
+    // custom calendar can still need the held-tone acquisition windows.
+    const auto short_fm = [](const Profile& p) {
+        return p.fm_compact && p.satellite_channel == SatelliteChannel::scheduled(27607) &&
+            p.audio_samples(p.tone_samples()) <= 2048;
+    };
+    const bool short_fm_bank = short_fm(profile) && std::ranges::all_of(alternatives,
+        [&](const auto& alt) { return short_fm(alt.profile); });
     CaptureConverter converter(profile, calibration);
     std::optional<detail::PilotTuner> pilot_tuner;
     if (detail::PilotTuner::eligible(profile, search))
@@ -1642,6 +1654,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::uint64_t tuning_clock_frame = 0;
             std::uint64_t stream_origin = 0;
             std::optional<std::uint64_t> tuning_generation;
+            bool short_fm_if = false;
             int capture_correction_ms = 0;
             bool tuning_gap = false;
             const auto deliver_iq = [&](std::vector<Sample> iq) {
@@ -1684,6 +1697,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 if (!iq_queue.put(std::move(gap), capture_may_block.load(), stop) && !stop.stop_requested())
                     throw CaptureOverflow("Matrix converted-IQ queue overflowed at capture discontinuity");
                 converter = CaptureConverter(profile, calibration);
+                short_fm_if = false;
                 if (pilot_tuner) pilot_tuner.emplace(profile, search.carrier_radius_hz, true);
                 next_iq = 0;
                 date.reset();
@@ -1761,9 +1775,17 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                             break_tuning();
                             input_frame += count;
                         } else {
-                            if (tuning_generation && *tuning_generation != segment->generation) break_tuning();
+                            const bool use_fm_if = short_fm_bank && segment->satellite_if;
+                            if (tuning_generation && (*tuning_generation != segment->generation ||
+                                                      use_fm_if != short_fm_if)) break_tuning();
                             const bool new_stream = tuning_gap || !tuning_generation;
                             if (new_stream) {
+                                // Only an acknowledged IF can bypass the narrow
+                                // AF image filter. Never splice filter histories.
+                                if (use_fm_if) {
+                                    converter = CaptureConverter(profile, calibration, true);
+                                    short_fm_if = true;
+                                }
                                 stream_origin = input_frame;
                                 // Freeze the date mapping through DATA and quiet. Never
                                 // move a dial boundary or change the PCM sample clock.

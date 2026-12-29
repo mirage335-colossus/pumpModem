@@ -698,6 +698,27 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
     require(output_attempts==initial_outputs+1&&nonzero_blocks>0&&!keyed(),
             "One-click message did not play once and return to RX");
     if(mode.matrix_fm()) {
+        // Exercise the real Controller -> SatellitePanel -> Monitor route.
+        // Only SO-50 gets a separate timer carrier before the one DATA key.
+        using Bytes=FakeRadio::Bytes;
+        std::vector<Bytes> commands;
+        {
+            std::lock_guard lock(tx_radio->mutex);
+            commands=tx_radio->commands;
+        }
+        const Bytes key{0x1c,0,1},rx{0x1c,0,0},wake{0x1b,0,0,7,0x44},access{0x1b,0,0,6,0x70};
+        const bool so50=mode.norad==27607;
+        require(std::ranges::count(commands,key)==(so50?2:1),
+                "One-click FM launch keyed the wrong number of times");
+        if(so50) {
+            const auto first=std::ranges::find(commands,key);
+            const auto off=std::find(first+1,commands.end(),rx);
+            const auto second=std::find(first+1,commands.end(),key);
+            require(std::find(commands.begin(),first,wake)!=first&&off<second&&
+                    std::find(off,second,access)!=second,
+                    "One-click SO-50 launch lost the 74.4 Hz, RX, 67 Hz sequence");
+        } else require(std::ranges::find(commands,wake)==commands.end(),
+                       "SO-50 activation leaked to another FM satellite");
         wait_for(controller,[&]{return controller.radio_audio()=="fake-output"&&active==1&&
             controller.listening();},"FM playback did not return to paired USB capture");
         fixture_usb_available=false;

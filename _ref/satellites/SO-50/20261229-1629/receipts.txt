@@ -1,0 +1,16 @@
+native narrow trial radius 31.25 original cutoff 9.01508  analytic audio [40,684.375]AR slot A downlink nominal first sample estimate 2026-12-29 16:30:04.818Z lag 56 ms residual -3265.625 Hz, DATA 2026-12-29 16:33:45.472Z waveform 20.48 s
+receipt data ordinal 878204114 first 20056 through 184387 score 9.52595806 cutoff 9.29524708 DATA payload=1004 ordinal=878204114 expected=878204114 score=9.52595806 cutoff=9.29524708 peak=9.52595806 threshold=9.29524708
+receipt quiet ordinal 878204124 first 183896 through 348355 score 3.63617492 cutoff 7.07247448
+receipt quiet ordinal 878204134 first 347736 through 512195 score 3.77848291 cutoff 7.07247448
+receipt quiet ordinal 878204144 first 511576 through 676035 score 4.29430676 cutoff 7.07247448
+receipt quiet ordinal 878204154 first 675416 through 839875 score 4.46687222 cutoff 7.07247448
+receipt complete ordinal 878204164 first 839256 through 1003715 score 4.27073574 cutoff 7.07247448
+ words=1 quiet=5 complete=1 gaps=0 seconds=146.36
+native narrow trial radius 31.25 original cutoff 9.01508  analytic audio [40,856.25]AR slot B downlink nominal first sample estimate 2026-12-29 16:30:04.818Z lag 56 ms residual -3093.75 Hz, DATA 2026-12-29 16:36:35.456Z waveform 20.48 s
+receipt data ordinal 878204197 first 19928 through 184131 score 14.2350092 cutoff 9.29524708 DATA payload=1004 ordinal=878204197 expected=878204197 score=14.2350092 cutoff=9.29524708 peak=14.2350092 threshold=9.29524708
+receipt quiet ordinal 878204207 first 183768 through 348227 score 4.18988466 cutoff 7.07247448
+receipt quiet ordinal 878204217 first 347608 through 512067 score 3.44219732 cutoff 7.07247448
+receipt quiet ordinal 878204227 first 511448 through 675907 score 4.18869543 cutoff 7.07247448
+receipt quiet ordinal 878204237 first 675288 through 839747 score 3.90184188 cutoff 7.07247448
+receipt complete ordinal 878204247 first 839128 through 1003587 score 3.85179329 cutoff 7.07247448
+ words=1 quiet=5 complete=1 gaps=0 seconds=146.36

@@ -37,6 +37,7 @@ struct FakeRadio {
     unsigned key_delay_ms=0;
     unsigned vox_queries=0, throw_vox_query=0;
     bool muted_usb_mod=false, held_ptt=false, unsupported_po=false, unsupported_alc=false;
+    unsigned usb_mod_level=128;
     Bytes po_meter{0,0}, alc_meter{0,0x38}, swr_meter{0,0x42}, vd_meter{0,0x83};
 };
 class LocalRadio final:public CivTransport {
@@ -115,6 +116,8 @@ public:
         else if(c.size()==4&&c[0]==0x1a&&c[1]==5) {
             r=c;
             if(c.back()==0x89&&radio->muted_usb_mod)r.insert(r.end(),{0,0});
+            else if(c.back()==0x89)r.insert(r.end(),{std::uint8_t(radio->usb_mod_level/100),
+                std::uint8_t((radio->usb_mod_level/10%10)*16+radio->usb_mod_level%10)});
             else if(c.back()==0x84)r.push_back(radio->if_output);
             else if(c.back()==0x85||c.back()==0x86||c.back()==0x89)r.insert(r.end(),{1,0x28});
             else r.push_back(c.back()==0x91?3:0);

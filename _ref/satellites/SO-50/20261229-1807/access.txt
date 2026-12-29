@@ -1,0 +1,42 @@
+tone-AR-A.log
+AR A DATA 2026-12-29 18:13:46.112Z carrier -3187.50 Hz lag 64 ms so50-AR-2026-12-29T18-09-21-454Z-a1
+Recorded nominal-relative search -4790/5500 Hz. Near peak ±70 Hz over median ±120..360 Hz, per 100 ms Hann. Histogram is strongest mean clipped positive dB vs whole-band median, capped at 30.
+pre          t -35.00 -25.00  near dB 8.42   >=14 13/100 near Hz -3190.00 broadpeak dB 27.47 histogram Hz -4240 avgPosdB 6.26 | 67.00 level 6.53 dBvsMed 6.03 rank 25/342 highest 60.00 | 74.40 level 5.12 dBvsMed 3.92 rank 60/342 highest 60.00
+wake-early   t -24.17 -22.37  near dB 12.24  >=14 7/18 near Hz -3190.00 broadpeak dB 26.89 histogram Hz -4190 avgPosdB 17.67 | 67.00 level 11.77 dBvsMed 5.12 rank 18/148 highest 53.33 | 74.40 level 7.96 dBvsMed 1.72 rank 48/148 highest 53.33
+wake         t -19.17 -17.37  near dB 6.03   >=14 0/18 near Hz -3160.00 broadpeak dB 26.97 histogram Hz -4060 avgPosdB 18.41 | 67.00 level 22.42 dBvsMed 8.66 rank 3/148 highest 56.11 | 74.40 level 1.36 dBvsMed -15.67 rank 142/148 highest 56.11
+wake-late    t -14.17 -12.37  near dB 5.93   >=14 0/18 near Hz -3200.00 broadpeak dB 27.68 histogram Hz -3930 avgPosdB 17.24 | 67.00 level 11.48 dBvsMed 2.61 rank 41/148 highest 86.11 | 74.40 level 14.32 dBvsMed 4.53 rank 21/148 highest 86.11
+interim      t -13.00 -4.00   near dB 7.69   >=14 8/90 near Hz -3190.00 broadpeak dB 28.02 histogram Hz -4300 avgPosdB 6.86 | 67.00 level 4.26 dBvsMed 2.73 rank 100/342 highest 123.00 | 74.40 level 2.39 dBvsMed -2.31 rank 220/342 highest 123.00
+lead-early   t -6.53  -5.10   near dB 8.84   >=14 2/14 near Hz -3170.00 broadpeak dB 28.12 histogram Hz -4240 avgPosdB 20.70 | 67.00 level 3.69 dBvsMed -7.44 rank 105/116 highest 44.20 | 74.40 level 6.08 dBvsMed -3.10 rank 82/116 highest 44.20
+67-lead      t -1.53  -0.10   near dB 16.47  >=14 12/14 near Hz -3180.00 broadpeak dB 27.08 histogram Hz -4090 avgPosdB 16.52 | 67.00 level 3.97 dBvsMed -1.22 rank 69/116 highest 124.09 | 74.40 level 3.14 dBvsMed -3.25 rank 85/116 highest 124.09
+DATA1        t 0.00   10.24   near dB 17.01  >=14 91/102 near Hz -3190.00 broadpeak dB 26.50 histogram Hz -3180 avgPosdB 11.52 | 67.00 level 4.29 dBvsMed 7.66 rank 9/342 highest 95.75 | 74.40 level 2.04 dBvsMed 1.21 rank 140/342 highest 95.75
+DATA2        t 10.24  20.48   near dB 22.72  >=14 77/103 near Hz -3160.00 broadpeak dB 27.29 histogram Hz -3150 avgPosdB 13.25 | 67.00 level 2.39 dBvsMed 6.43 rank 25/342 highest 116.00 | 74.40 level 1.99 dBvsMed 4.83 rank 57/342 highest 116.00
+CW           t 20.70  24.20   near dB 12.85  >=14 17/35 near Hz -3140.00 broadpeak dB 27.59 histogram Hz -3130 avgPosdB 15.31 | 67.00 level 6.89 dBvsMed 5.32 rank 34/294 highest 60.00 | 74.40 level 0.74 dBvsMed -14.10 rank 285/294 highest 60.00
+post         t 26.00  36.00   near dB 20.25  >=14 83/100 near Hz -3150.00 broadpeak dB 26.78 histogram Hz -3140 avgPosdB 12.22 | 67.00 level 1.48 dBvsMed -1.24 rank 201/342 highest 60.00 | 74.40 level 3.39 dBvsMed 5.94 rank 22/342 highest 60.00
+tone-AR-B.log
+PTT 2026-12-29 18:15:56.345Z, 0.898 s activation only, selected carrier -3050.00 Hz; lag 64 ms assumed from A; positive bins over 14 dB per 100 ms Hann
+pre          t -12.00 -2.00   near dB 15.07  >=14 54/100 near Hz -3060.00 broadpeak dB 26.16 histogram Hz -3060 avgPosdB 9.95 | 67.00 level 2.75 dBvsMed 1.10 rank 138/342 highest 94.75 | 74.40 level 1.17 dBvsMed -6.36 rank 293/342 highest 94.75
+before       t -4.90  -4.20   near dB 18.00  >=14 6/7 near Hz -3060.00 broadpeak dB 25.40 histogram Hz 1250 avgPosdB 18.14 | 67.00 level 2.93 dBvsMed -8.85 rank 48/54 highest 40.00 | 74.40 level 13.72 dBvsMed 4.56 rank 10/54 highest 40.00
+wake         t 0.10   0.80    near dB 21.83  >=14 5/7 near Hz -3050.00 broadpeak dB 27.02 histogram Hz 1610 avgPosdB 20.06 | 67.00 level 2.78 dBvsMed -2.04 rank 33/54 highest 114.29 | 74.40 level 6.09 dBvsMed 4.78 rank 12/54 highest 114.29
+after        t 5.10   5.80    near dB 22.67  >=14 6/7 near Hz -3050.00 broadpeak dB 27.88 histogram Hz 1830 avgPosdB 17.90 | 67.00 level 13.87 dBvsMed 4.91 rank 3/54 highest 70.00 | 74.40 level 11.33 dBvsMed 3.16 rank 12/54 highest 70.00
+surrounding  t 2.00   12.00   near dB 10.90  >=14 42/100 near Hz -3050.00 broadpeak dB 27.53 histogram Hz -3050 avgPosdB 9.25 | 67.00 level 2.88 dBvsMed 1.52 rank 126/342 highest 109.75 | 74.40 level 0.96 dBvsMed -8.06 rank 308/342 highest 109.75
+bin          t -15.00 -14.00  near dB 17.78  >=14 8/10 near Hz -3080.00 broadpeak dB 27.33 histogram Hz 900 avgPosdB 16.70
+bin          t -14.00 -13.00  near dB 7.52   >=14 4/10 near Hz -3060.00 broadpeak dB 28.08 histogram Hz 950 avgPosdB 19.90
+bin          t -13.00 -12.00  near dB 7.07   >=14 1/10 near Hz -3090.00 broadpeak dB 28.47 histogram Hz 990 avgPosdB 18.71
+bin          t -12.00 -11.00  near dB 10.26  >=14 2/10 near Hz -3090.00 broadpeak dB 27.49 histogram Hz 1040 avgPosdB 17.03
+bin          t -11.00 -10.00  near dB 12.75  >=14 4/10 near Hz -3080.00 broadpeak dB 26.67 histogram Hz 1080 avgPosdB 17.26
+bin          t -10.00 -9.00   near dB 16.45  >=14 5/10 near Hz -3060.00 broadpeak dB 26.23 histogram Hz 1140 avgPosdB 15.55
+bin          t -9.00  -8.00   near dB 6.84   >=14 0/10 near Hz -3010.00 broadpeak dB 26.91 histogram Hz 1180 avgPosdB 18.30
+tone-NY-B.log
+PTT 2026-12-29 18:15:56.345Z, 0.898 s activation only, selected carrier -3050.00 Hz; lag 64 ms assumed from A; positive bins over 14 dB per 100 ms Hann
+pre          t -12.00 -2.00   near dB 5.95   >=14 0/100 near Hz -3060.00 broadpeak dB 10.31 histogram Hz -2130 avgPosdB 2.47 | 67.00 level 2.61 dBvsMed -2.64 rank 233/342 highest 54.00 | 74.40 level 3.33 dBvsMed -0.52 rank 185/342 highest 54.00
+before       t -4.90  -4.20   near dB 5.58   >=14 0/7 near Hz -3040.00 broadpeak dB 10.05 histogram Hz -3690 avgPosdB 4.15 | 67.00 level 10.62 dBvsMed -3.23 rank 38/54 highest 50.00 | 74.40 level 2.63 dBvsMed -15.36 rank 54/54 highest 50.00
+wake         t 0.10   0.80    near dB 4.77   >=14 0/7 near Hz -3020.00 broadpeak dB 10.61 histogram Hz -1920 avgPosdB 4.32 | 67.00 level 18.15 dBvsMed 2.33 rank 18/54 highest 92.86 | 74.40 level 15.15 dBvsMed 0.76 rank 24/54 highest 92.86
+after        t 5.10   5.80    near dB 5.76   >=14 0/7 near Hz -3010.00 broadpeak dB 10.11 histogram Hz -2850 avgPosdB 6.63 | 67.00 level 10.58 dBvsMed -2.24 rank 36/54 highest 50.00 | 74.40 level 31.80 dBvsMed 7.32 rank 2/54 highest 50.00
+surrounding  t 2.00   12.00   near dB 6.13   >=14 0/100 near Hz -3040.00 broadpeak dB 10.39 histogram Hz -2840 avgPosdB 3.23 | 67.00 level 3.90 dBvsMed 0.73 rank 151/342 highest 58.25 | 74.40 level 0.96 dBvsMed -11.45 rank 321/342 highest 58.25
+bin          t -15.00 -14.00  near dB 6.90   >=14 0/10 near Hz -3050.00 broadpeak dB 10.55 histogram Hz 3510 avgPosdB 4.28
+bin          t -14.00 -13.00  near dB 5.85   >=14 0/10 near Hz -3060.00 broadpeak dB 11.08 histogram Hz -4260 avgPosdB 4.01
+bin          t -13.00 -12.00  near dB 5.05   >=14 0/10 near Hz -3010.00 broadpeak dB 10.28 histogram Hz -1900 avgPosdB 4.18
+bin          t -12.00 -11.00  near dB 6.52   >=14 0/10 near Hz -3050.00 broadpeak dB 10.08 histogram Hz 900 avgPosdB 4.32
+bin          t -11.00 -10.00  near dB 4.92   >=14 0/10 near Hz -3050.00 broadpeak dB 10.61 histogram Hz -5480 avgPosdB 4.51
+bin          t -10.00 -9.00   near dB 6.39   >=14 0/10 near Hz -3060.00 broadpeak dB 10.85 histogram Hz -4200 avgPosdB 4.56
+bin          t -9.00  -8.00   near dB 6.21   >=14 0/10 near Hz -3050.00 broadpeak dB 10.24 histogram Hz -3280 avgPosdB 4.54

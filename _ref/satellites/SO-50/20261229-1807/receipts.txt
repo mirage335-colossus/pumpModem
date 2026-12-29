@@ -1,0 +1,240 @@
+
+===== native-AR-A-full-24.log =====
+Auto SO-50 bank, no frequency or word assistance. AR so50-AR-2026-12-29T18-09-21-454Z-a1 A
+Plan 20.4800 s fine radius 291.5312 Hz, quiet 5
+Plan 5.1200 s fine radius 291.4844 Hz, quiet 5
+Origin 1798567762.30708337, alternatives 1 rounded dial held for 200 ms, interpolated Doppler
+Input 152.00000000 s, 2026-12-29 18:13:22.112Z date shift 0.00000000 s, estimated timing uncertainty 0.2 s
+observed peak 9.78174114 cutoff 9.01508331
+data ordinal 878207044 score 9.78174114 cutoff 9.01508331 word 1004
+quiet ordinal 878207054 score 3.41627479 cutoff 7.07247448
+quiet ordinal 878207064 score 3.93101573 cutoff 7.07247448
+quiet ordinal 878207074 score 3.56200838 cutoff 7.07247448
+quiet ordinal 878207084 score 3.40071535 cutoff 7.07247448
+complete ordinal 878207094 score 3.57151866 cutoff 7.07247448 decoded ab3pi
+Words 1 quiet 5 completed 1 gaps 0
+AUTOMATIC FULL MATCH
+
+===== native-AR-A-full-2.5.log =====
+Auto SO-50 bank, no frequency or word assistance. AR so50-AR-2026-12-29T18-09-21-454Z-a1 A
+Plan 20.4800 s fine radius 291.5312 Hz, quiet 5
+Plan 5.1200 s fine radius 291.4844 Hz, quiet 5
+Origin 1798567762.30708337, alternatives 1 rounded dial held for 200 ms, interpolated Doppler
+Input 128.00000000 s, 2026-12-29 18:13:43.612Z date shift 0.00000000 s, estimated timing uncertainty 0.2 s
+observed peak 8.19098377 cutoff 9.01508331
+Words 0 quiet 0 completed 0 gaps 0
+NO FULL MATCH
+
+===== native-AR-A-rising.log =====
+Auto SO-50 bank, no frequency or word assistance. AR so50-AR-2026-12-29T18-09-21-454Z-a1 A
+Plan 20.4800 s fine radius 291.5312 Hz, quiet 5
+Plan 5.1200 s fine radius 291.4844 Hz, quiet 5
+Origin 1798567762.30708337, alternatives 1 rounded dial held for 200 ms, interpolated Doppler
+Input 214.00000000 s, 2026-12-29 18:12:20.000Z date shift 0.00000000 s, estimated timing uncertainty 0.2 s
+observed peak 6.61522770 cutoff 9.01508331
+Words 0 quiet 0 completed 0 gaps 0
+NO FULL MATCH
+
+===== native-AR-A-redated.log =====
+Auto SO-50 bank, no frequency or word assistance. AR so50-AR-2026-12-29T18-09-21-454Z-a1 A
+Plan 20.4800 s fine radius 291.5312 Hz, quiet 5
+Plan 5.1200 s fine radius 291.4844 Hz, quiet 5
+Origin 1798567762.30708337, alternatives 1 rounded dial held for 200 ms, interpolated Doppler
+Input 152.00000000 s, 2026-12-29 18:13:50.112Z date shift 28.00000000 s, estimated timing uncertainty 0.2 s
+Words 0 quiet 0 completed 0 gaps 0
+
+===== native-AR-B-blank.log =====
+Auto SO-50 bank, no frequency or word assistance. AR so50-AR-2026-12-29T18-09-21-454Z-a1 B
+Plan 20.4800 s fine radius 291.5312 Hz, quiet 5
+Plan 5.1200 s fine radius 291.4844 Hz, quiet 5
+Origin 1798567762.30708337, alternatives 1 rounded dial held for 200 ms, interpolated Doppler
+Input 63.00000000 s, 2026-12-29 18:15:51.616Z date shift 0.00000000 s, estimated timing uncertainty 0.2 s
+Words 0 quiet 0 completed 0 gaps 0
+NO FULL MATCH
+
+===== replay-AR-A-frozen.log =====
+slot A AR recorded USB source so50-AR-2026-12-29T18-09-21-454Z-a1 origin 2026-12-29 18:09:22.307Z lag_ms 0.000 time_offset 0.000 DATA 2026-12-29 18:13:46.112Z post-onset available 193.943 s
+replay AUTOMATIC center shift -1000.000 Hz, search -7500.000 to 5500.000 Hz, prior 0.000 Hz, bias 700.000 Hz, fine ±291.531 Hz
+nominal carrier audio in DATA 4993.693 .. 5013.159 Hz; recorded dial history applied
+configured USB passband allows all 16 first-order positions over -5313.693 .. 5149.341 Hz around nominal, before filter roll-off
+ IF 0.060 s 0.000 Hz
+ IF 1.340 s -3578.125 Hz
+ IF 2.535 s -3062.500 Hz
+ IF 15.761 s -3625.000 Hz
+ IF 15.932 s -4351.562 Hz
+ IF 18.236 s -3578.125 Hz
+ IF 18.492 s -2968.750 Hz
+ IF 20.625 s -3296.875 Hz
+ IF 20.881 s -2734.375 Hz
+ IF 21.052 s -2968.750 Hz
+ IF 21.564 s -2734.375 Hz
+ IF 21.905 s -3484.375 Hz
+coarse seen min/median/max -4351.562 / -3062.500 / -2734.375 Hz
+
+receipt data ordinal 878207044 first 20504 through 184899 score 10.437748909 cutoff 9.015083313 DATA payload=1004 ordinal=878207044 expected=878207044 score=10.437748909 cutoff=9.015083313
+receipt quiet ordinal 878207054 first 184344 through 348803 score 3.614955187 cutoff 7.072474480
+receipt quiet ordinal 878207064 first 348184 through 512643 score 3.570356607 cutoff 7.072474480
+receipt quiet ordinal 878207074 first 512024 through 676483 score 3.645802736 cutoff 7.072474480
+receipt quiet ordinal 878207084 first 675864 through 840323 score 3.973950863 cutoff 7.072474480
+receipt complete ordinal 878207094 first 839704 through 1004163 score 4.288797379 cutoff 7.072474480
+observed energy peak 10.437748909 threshold 9.015083313
+ words=1 quiet=5 complete=1 gaps=0 seconds=128.000000000
+MATCHED word 1004, expected UTC address, five physical quiet intervals and closure
+
+===== replay-AR-A-clock.log =====
+slot A AR recorded USB source so50-AR-2026-12-29T18-09-21-454Z-a1 origin 2026-12-29 18:09:22.307Z lag_ms 0.000 time_offset 0.000 DATA 2026-12-29 18:13:46.112Z post-onset available 193.943 s
+replay AUTOMATIC center shift -1000.000 Hz, search -7500.000 to 5500.000 Hz, prior 0.000 Hz, bias 700.000 Hz, fine ±291.531 Hz
+nominal carrier audio in DATA 4993.693 .. 5013.159 Hz; recorded dial history applied
+configured USB passband allows all 16 first-order positions over -5313.693 .. 5149.341 Hz around nominal, before filter roll-off
+ IF 0.060 s 0.000 Hz
+ IF 1.340 s -3578.125 Hz
+ IF 2.535 s -3062.500 Hz
+ IF 15.761 s -3625.000 Hz
+ IF 15.932 s -4351.562 Hz
+ IF 18.236 s -3578.125 Hz
+ IF 18.492 s -2968.750 Hz
+ IF 20.625 s -3296.875 Hz
+ IF 20.881 s -2734.375 Hz
+ IF 21.052 s -2968.750 Hz
+ IF 21.564 s -2734.375 Hz
+ IF 21.905 s -3484.375 Hz
+coarse seen min/median/max -4351.562 / -3062.500 / -2734.375 Hz
+Clock-only check: same samples, same IF blocks; receiver UTC minus 64 ms
+
+receipt data ordinal 878207044 first 20504 through 184899 score 10.437748909 cutoff 9.015083313 DATA payload=1004 ordinal=878207044 expected=878207044 score=10.437748909 cutoff=9.015083313
+receipt quiet ordinal 878207054 first 184344 through 348803 score 3.614955187 cutoff 7.072474480
+receipt quiet ordinal 878207064 first 348184 through 512643 score 3.570356607 cutoff 7.072474480
+receipt quiet ordinal 878207074 first 512024 through 676483 score 3.645802736 cutoff 7.072474480
+receipt quiet ordinal 878207084 first 675864 through 840323 score 3.973950863 cutoff 7.072474480
+receipt complete ordinal 878207094 first 839704 through 1004163 score 4.288797379 cutoff 7.072474480
+observed energy peak 10.437748909 threshold 9.015083313
+ words=1 quiet=5 complete=1 gaps=0 seconds=128.000000000
+MATCHED word 1004, expected UTC address, five physical quiet intervals and closure
+
+===== replay-AR-A-timing-only.log =====
+slot A AR recorded USB source so50-AR-2026-12-29T18-09-21-454Z-a1 origin 2026-12-29 18:09:22.243Z lag_ms 64.000 time_offset 0.000 DATA 2026-12-29 18:13:46.112Z post-onset available 193.879 s
+replay TIMING-ADJUSTED center shift -1000.000 Hz, search -7500.000 to 5500.000 Hz, prior 0.000 Hz, bias 700.000 Hz, fine ±291.531 Hz
+nominal carrier audio in DATA 4993.693 .. 5013.159 Hz; recorded dial history applied
+configured USB passband allows all 16 first-order positions over -5313.693 .. 5149.341 Hz around nominal, before filter roll-off
+ IF 0.060 s 0.000 Hz
+ IF 1.169 s -3906.250 Hz
+ IF 1.511 s -3156.250 Hz
+ IF 1.767 s -3578.125 Hz
+ IF 2.449 s -3250.000 Hz
+ IF 3.815 s -2781.250 Hz
+ IF 4.583 s -3135.417 Hz
+ IF 15.761 s -4351.562 Hz
+ IF 18.151 s -3156.250 Hz
+ IF 18.833 s -3390.625 Hz
+ IF 19.260 s -2968.750 Hz
+ IF 21.479 s -3531.250 Hz
+ IF 21.649 s -3906.250 Hz
+ IF 22.417 s -3625.000 Hz
+coarse seen min/median/max -4351.562 / -3135.417 / -2781.250 Hz
+
+observed energy peak 6.038 threshold 9.015
+ words=0 quiet=0 complete=0 gaps=0 seconds=128.000
+NO COMPLETE MATCH
+
+===== replay-AR-A-guided.log =====
+slot A AR recorded USB source so50-AR-2026-12-29T18-09-21-454Z-a1 origin 2026-12-29 18:09:22.243Z lag_ms 64.000 time_offset 0.000 DATA 2026-12-29 18:13:46.112Z post-onset available 155.879 s
+replay FREQUENCY-GUIDED center shift -1000.000 Hz, search -7500.000 to 5500.000 Hz, prior 0.000 Hz, bias 700.000 Hz, fine ±291.531 Hz fixed guided center -3187.500 Hz
+nominal carrier audio in DATA 4993.693 .. 5013.159 Hz; recorded dial history applied
+configured USB passband allows all 16 first-order positions over -5313.693 .. 5149.341 Hz around nominal, before filter roll-off
+
+receipt data ordinal 878207044 first 19928 through 184131 score 10.784577370 cutoff 9.015083313 DATA payload=1004 ordinal=878207044 expected=878207044 score=10.784577370 cutoff=9.015083313
+receipt quiet ordinal 878207054 first 183768 through 348227 score 3.022397995 cutoff 7.072474480
+receipt quiet ordinal 878207064 first 347608 through 512067 score 4.334300518 cutoff 7.072474480
+receipt quiet ordinal 878207074 first 511448 through 675907 score 3.287862301 cutoff 7.072474480
+receipt quiet ordinal 878207084 first 675288 through 839747 score 3.756061077 cutoff 7.072474480
+receipt complete ordinal 878207094 first 839128 through 1003587 score 3.760514259 cutoff 7.072474480
+observed energy peak 10.784577370 threshold 9.015083313
+ words=1 quiet=5 complete=1 gaps=0 seconds=128.000000000
+MATCHED word 1004, expected UTC address, five physical quiet intervals and closure
+
+===== replay-AR-A-frequency-only.log =====
+slot A AR recorded USB source so50-AR-2026-12-29T18-09-21-454Z-a1 origin 2026-12-29 18:09:22.307Z lag_ms 0.000 time_offset 0.000 DATA 2026-12-29 18:13:46.112Z post-onset available 193.943 s
+replay FREQUENCY-GUIDED center shift -1000.000 Hz, search -7500.000 to 5500.000 Hz, prior 0.000 Hz, bias 700.000 Hz, fine ±291.531 Hz fixed guided center -3187.500 Hz
+nominal carrier audio in DATA 4993.693 .. 5013.159 Hz; recorded dial history applied
+configured USB passband allows all 16 first-order positions over -5313.693 .. 5149.341 Hz around nominal, before filter roll-off
+
+receipt data ordinal 878207044 first 20440 through 184643 score 10.534893990 cutoff 9.015083313 DATA payload=1004 ordinal=878207044 expected=878207044 score=10.534893990 cutoff=9.015083313
+receipt quiet ordinal 878207054 first 184280 through 348739 score 3.124931812 cutoff 7.072474480
+receipt quiet ordinal 878207064 first 348120 through 512579 score 4.354128838 cutoff 7.072474480
+receipt quiet ordinal 878207074 first 511960 through 676419 score 3.347071171 cutoff 7.072474480
+receipt quiet ordinal 878207084 first 675800 through 840259 score 3.689089537 cutoff 7.072474480
+receipt complete ordinal 878207094 first 839640 through 1004099 score 3.864207029 cutoff 7.072474480
+observed energy peak 10.534893990 threshold 9.015083313
+ words=1 quiet=5 complete=1 gaps=0 seconds=128.000000000
+MATCHED word 1004, expected UTC address, five physical quiet intervals and closure
+
+===== replay-AR-A-fixed-nominal.log =====
+slot A AR recorded USB source so50-AR-2026-12-29T18-09-21-454Z-a1 origin 2026-12-29 18:09:22.307Z lag_ms 0.000 time_offset 0.000 DATA 2026-12-29 18:13:46.112Z post-onset available 193.943 s
+replay FREQUENCY-GUIDED center shift -1000.000 Hz, search -7500.000 to 5500.000 Hz, prior 0.000 Hz, bias 700.000 Hz, fine ±291.531 Hz fixed guided center 0.000 Hz
+nominal carrier audio in DATA 4993.693 .. 5013.159 Hz; recorded dial history applied
+configured USB passband allows all 16 first-order positions over -5313.693 .. 5149.341 Hz around nominal, before filter roll-off
+
+observed energy peak 5.888 threshold 9.015
+ words=0 quiet=0 complete=0 gaps=0 seconds=128.000
+NO COMPLETE MATCH
+
+===== replay-AR-B-early.log =====
+slot B AR recorded USB source so50-AR-2026-12-29T18-09-21-454Z-a1 origin 2026-12-29 18:09:22.307Z lag_ms 0.000 time_offset 0.000 DATA 2026-12-29 18:16:15.616Z post-onset available 28.127 s
+replay AUTOMATIC center shift -1000.000 Hz, search -7500.000 to 5500.000 Hz, prior 0.000 Hz, bias 700.000 Hz, fine ±291.531 Hz
+nominal carrier audio in DATA 4992.146 .. 5017.995 Hz; recorded dial history applied
+configured USB passband allows all 16 first-order positions over -5312.146 .. 5144.505 Hz around nominal, before filter roll-off
+ IF 0.060 s 0.000 Hz
+ IF 1.596 s 1320.312 Hz
+ IF 7.228 s 1531.250 Hz
+ IF 12.007 s 1765.625 Hz
+ IF 17.297 s 2046.875 Hz
+coarse seen min/median/max 1320.312 / 1765.625 / 2046.875 Hz
+
+observed energy peak 5.576 threshold 9.015
+ words=0 quiet=0 complete=0 gaps=0 seconds=28.000
+PRELIMINARY ONLY, insufficient input for physical completion
+
+===== replay-NY-B-early.log =====
+slot B NY recorded USB source so50-NY-2026-12-29T18-14-34-969Z-a1 origin 2026-12-29 18:14:35.181Z lag_ms 0.000 time_offset 0.000 DATA 2026-12-29 18:16:15.616Z post-onset available 28.562 s
+replay AUTOMATIC center shift -1000.000 Hz, search -7500.000 to 5500.000 Hz, prior 0.000 Hz, bias 700.000 Hz, fine ±291.531 Hz
+nominal carrier audio in DATA 7989.855 .. 8006.440 Hz; recorded dial history applied
+configured USB passband allows all 16 first-order positions over -8309.855 .. 6656.060 Hz around nominal, before filter roll-off
+ IF 0.060 s 0.000 Hz
+coarse seen min/median/max 0.000 / 0.000 / 0.000 Hz
+
+observed energy peak 5.809 threshold 9.015
+ words=0 quiet=0 complete=0 gaps=0 seconds=28.000
+PRELIMINARY ONLY, insufficient input for physical completion
+
+===== native-check-A.log =====
+Auto SO-50 bank, no frequency or word assistance. NY offline-fixture-A A
+Plan 20.4800 s fine radius 291.5312 Hz, quiet 5
+Plan 5.1200 s fine radius 291.4844 Hz, quiet 5
+Origin 1798568023.61199999, alternatives 1 rounded dial held for 200 ms, interpolated Doppler
+Input 128.00000000 s, 2026-12-29 18:13:43.612Z date shift 0.00000000 s, estimated timing uncertainty 0.2 s
+observed peak 13.35562992 cutoff 9.01508331
+data ordinal 878207044 score 13.35562992 cutoff 9.01508331 word 1004
+quiet ordinal 878207054 score 3.44120884 cutoff 7.07247448
+quiet ordinal 878207064 score 3.32056928 cutoff 7.07247448
+quiet ordinal 878207074 score 3.68005705 cutoff 7.07247448
+quiet ordinal 878207084 score 3.69290209 cutoff 7.07247448
+complete ordinal 878207094 score 3.66501856 cutoff 7.07247448 decoded ab3pi
+Words 1 quiet 5 completed 1 gaps 0
+AUTOMATIC FULL MATCH
+
+===== native-check-B.log =====
+Auto SO-50 bank, no frequency or word assistance. NY offline-fixture-B B
+Plan 20.4800 s fine radius 291.5312 Hz, quiet 5
+Plan 5.1200 s fine radius 291.4844 Hz, quiet 5
+Origin 1798568173.11599994, alternatives 1 rounded dial held for 200 ms, interpolated Doppler
+Input 128.00000000 s, 2026-12-29 18:16:13.116Z date shift 0.00000000 s, estimated timing uncertainty 0.2 s
+observed peak 6.04065371 cutoff 9.01508331
+observed peak 13.87025261 cutoff 9.01508331
+data ordinal 878207117 score 13.87025261 cutoff 9.01508331 word 1004
+quiet ordinal 878207127 score 4.25228786 cutoff 7.07247448
+quiet ordinal 878207137 score 3.27857208 cutoff 7.07247448
+quiet ordinal 878207147 score 3.56244564 cutoff 7.07247448
+quiet ordinal 878207157 score 3.79580331 cutoff 7.07247448
+complete ordinal 878207167 score 4.90256071 cutoff 7.07247448 decoded ab3pi
+Words 1 quiet 5 completed 1 gaps 0
+AUTOMATIC FULL MATCH

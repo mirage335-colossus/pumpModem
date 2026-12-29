@@ -2249,6 +2249,111 @@ void panel_fm_schedule() {
               "Disabled FM repeater could still be scheduled");
     }
 
+    // Exercise controlled Track through the in-memory CI-V transport.
+    // One VFO follows Doppler while the acquisition window covers both
+    // historical SO-50 centers. The channel and tuning needle stay put.
+    {
+        std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+        auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+        auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+        SatelliteHardware hardware;
+        hardware.monitor=std::make_shared<satellite::Monitor>([radio] {
+            return std::make_unique<satellite::fixture::LocalRadio>(radio);
+        });
+        SatellitePanel panel(fields,hardware);
+        const double peak=next_fm_peak(9);
+        panel.poll(peak,true,false,false);
+        const auto el=builtin_elements().at(27607);
+        get(F::satellite_import).text=el.line1+"\n"+el.line2;
+        check(panel.activate(C::satellite_load),"Could not freeze SO-50 geometry fixture elements");
+        get(F::satellite_serial).text="fixture";
+        check(panel.select(F::satellite_place,"Cedar Park TX")&&panel.activate(C::satellite_set_site)&&
+              panel.activate(C::satellite_apply_tx)&&panel.select(F::satellite_list,"mode-9")&&
+              panel.select(F::satellite_target,"mode-9")&&panel.select(F::satellite_operation,"track"),
+              "Could not select SO-50 Track on the fixture radio");
+        panel.poll(peak,true,true,false);
+        panel.commit_link(panel.channel());
+        const Orbit orbit(el.line1,el.line2);
+        const auto applied_site=panel.scan_station();
+        check(applied_site.has_value(),"SO-50 fixture has no applied station");
+        const Site site=applied_site->site;
+        const matrix::Profile applied{.copies=1,.address_mode=matrix::AddressMode::utc,
+            .waveform=matrix::Waveform::mid_15_62,.audio_carrier_hz=matrix::fm::audio_center_hz,
+            .coded_mfsk=true,.mfsk_looks=4,.fm_compact=true};
+        for(double utc:{peak+1.,peak+16.}) {
+            panel.poll(utc,true,true,false,290.,1.,&applied);
+            const auto wide=panel.scale_windows().matrix;
+            const double predicted=436795000.*(1.-orbit.at(utc,site)->range_rate_km_s/299792.458);
+            check(wide&&!wide->forecast&&wide->center_hz==436794900.&&wide->radius_hz==6500.&&
+                  panel.radio_dial()==std::round(predicted+600.)&&panel.scale_hz()==436795900.&&
+                  panel.channel()==145850000.&&!radio->key_entered,
+                  "SO-50 controlled WideIF placement failed, search "+(wide?std::to_string(wide->center_hz)+
+                  " / "+std::to_string(wide->radius_hz)+" forecast "+std::to_string(wide->forecast):"missing")+
+                  " dial "+std::to_string(panel.radio_dial())+" expected "+std::to_string(std::round(predicted+600.))+
+                  " needle "+std::to_string(panel.scale_hz())+" "+get(F::satellite_status).text);
+        }
+        panel.stop();
+    }
+
+    // The live GUI route must pass its accepted SO-50 window to the serial
+    // activation interlock. Historical UTC intentionally expires here. A
+    // callback that omitted the activation policy would key the fake radio.
+    {
+        std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+        auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+        get(F::matrix_source).selected="live";
+        auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+        SatelliteHardware hardware;
+        hardware.monitor=std::make_shared<satellite::Monitor>([radio] {
+            return std::make_unique<satellite::fixture::LocalRadio>(radio);
+        });
+        hardware.discover=[](std::string_view,std::string_view) {
+            return Ic7100Usb{"fake-local","fixture-pcm","fixture-serial","fixture-generation",{}};
+        };
+        hardware.playback=[](const Ic7100Usb&) {return Ic7100Playback{"fixture unchanged"};};
+        SatellitePanel panel(fields,hardware);
+        // The controller discovers the USB pair before polling the panel.
+        get(F::satellite_serial).text="fake-local";
+        check(panel.select(F::satellite_place,"Cedar Park TX")&&
+              panel.activate(C::satellite_set_site)&&panel.activate(C::satellite_apply_tx)&&
+              panel.select(F::satellite_peer,"Cedar Park TX")&&
+              panel.select(F::satellite_gain,"18")&&panel.select(F::satellite_margin,"0")&&
+              panel.select(F::satellite_courtesy,"100"),"Could not configure live SO-50 fixture");
+        panel.refresh_usb(true);
+        const double utc=next_fm_peak(9)-60.;
+        panel.poll(utc,true,true,false);
+        const auto el=builtin_elements().at(27607);
+        get(F::satellite_import).text=el.line1+"\n"+el.line2;
+        check(panel.activate(C::satellite_load),"Could not freeze live SO-50 fixture elements");
+        disable_linear(panel,fields);
+        check(panel.select(F::satellite_list,"mode-9")&&panel.select(F::satellite_target,"mode-9")&&
+              panel.select(F::satellite_operation,"track"),"Could not select live SO-50 target");
+        panel.poll(utc+.2,true,true,false);
+        panel.commit_link(panel.channel());
+        check(panel.queue_live(utc+.2,1,{},true),"Could not reserve live SO-50 activation");
+        const auto* transfer=panel.live_transfer();
+        check(transfer&&transfer->latest_end_utc-transfer->end_utc>=so50_launch_slack_seconds-.001&&
+              get(F::satellite_tx_plan).text.find("74.4 Hz for 2 s")!=std::string::npos&&
+              get(F::satellite_tx_plan).text.find("DATA after activation")!=std::string::npos,
+              "Live SO-50 plan omitted activation or its preparation allowance");
+        panel.poll(transfer->start_utc+.2,true,true,false);
+        panel.commit_link(panel.channel());
+        panel.poll(transfer->start_utc+.4,true,true,false);
+        check(panel.transmit_configured(50.),"Live SO-50 GUI did not configure 50 W playback: "+
+              get(F::satellite_status).text);
+        bool prepared=false;
+        for(unsigned n=0;n<250&&!prepared;++n) {
+            prepared=panel.begin_transmit(50.,transfer->link.plan.profile);
+            if(!prepared)std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        check(prepared,"Live SO-50 GUI did not prepare fake playback: "+panel.console_notice());
+        auto power=panel.transmit_power();
+        check(power.ready&&power.heartbeat&&power.finish&&!power.ready({})&&!radio->key_entered,
+              "Live SO-50 playback omitted or bypassed its activation timing interlock");
+        power.finish();panel.end_transmit();panel.stop();
+        check(!radio->keyed,"Expired SO-50 GUI operation left PTT active");
+    }
+
     // Each FM repeater is enabled independently. The same 50-bit request
     // must produce a full five-word, five-quiet-slot Matrix reservation at
     // the station's maximum supported IC-7100 uplink setting.

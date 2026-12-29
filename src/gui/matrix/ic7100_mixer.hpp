@@ -113,6 +113,15 @@ inline bool ic7100_matrix_strong_drive_allowed(const Ic7100MatrixDrivePolicy& p)
     return ic7100_matrix_drive_allowed(p)&&p.coded_mfsk&&
         p.tx_dial_hz>=420.e6&&p.tx_dial_hz<=450.e6&&std::abs(p.applied_watts-35.)<1.e-6;
 }
+inline bool ic7100_so50_drive_allowed(const Ic7100MatrixDrivePolicy& p,int norad,
+                                      bool compact,std::optional<unsigned> usb_mod) {
+    // The supervised SO-50 field reference used this radio's 44/255 USB
+    // MOD and a paired -12 dB PCM setting. A known weaker native pair can
+    // borrow that fallback for a scheduled Auto 50 W compact FM-D train.
+    return norad==27607&&compact&&usb_mod==44&&p.requested&&p.native&&p.automatic_radio&&
+        p.selected_watts==0&&p.automatic_ptt&&p.full_envelope&&p.scheduled&&p.fixed_channel&&
+        p.coded_mfsk&&std::abs(p.tx_dial_hz-145850000.)<5000.&&p.applied_watts==50.;
+}
 
 // The description includes both channels, the switch and the actual dB
 // metadata, so it can be used as part of a calibration key.

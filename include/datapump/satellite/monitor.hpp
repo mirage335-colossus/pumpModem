@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
@@ -16,6 +17,14 @@
 namespace datapump::satellite {
 enum class TransmitKeying { manual, civ };
 enum class RadioRelease { no_session, restored, released, unknown };
+
+// A single explicitly scheduled SO-50 playback. These UTC limits come
+// from the accepted pass reservation, never from received content.
+struct So50Activation {
+    double earliest_utc=0;
+    double latest_ready_utc=0;
+    double latest_end_utc=0;
+};
 
 struct Reception {
     std::size_t mode_index;
@@ -93,7 +102,11 @@ public:
     // verifies RX before keying. Neither may create a logical TX session.
     // An optional live-pass check runs on the serial thread just before
     // CI-V PTT. It must not block or call the monitor except connection_epoch.
-    bool key_transmit(TransmitKeying, std::stop_token = {}, std::function<bool()> current = {});
+    // A scheduled SO-50 CI-V action can first send the timer carrier,
+    // verify RX, then restore the 67 Hz DATA split before final keying.
+    // It is unavailable to other relays, manual PTT and receive profiles.
+    bool key_transmit(TransmitKeying, std::stop_token = {}, std::function<bool()> current = {},
+                      std::optional<So50Activation> = {});
     // Call from playback callbacks while the keyed source is advancing.
     // A stalled source expires after three seconds and requests RX.
     bool transmit_heartbeat();
