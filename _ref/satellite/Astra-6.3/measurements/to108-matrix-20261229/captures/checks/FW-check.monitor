@@ -1,0 +1,11 @@
+1798513086949 FW FW-check endpoint wss://sdr2.hamencounters.com/ws/ nominal_dial_hz 145913500 USB_Hz 90 23000 requested_audio_rate 48000 capture_end_utc 2026-12-29T02:58:26.000Z
+1798513087321 FW FW-check clients 1
+1798513087322 FW FW-check config {"vessel_url":"https://www.vesselfinder.com/vessels/details/{}","waterfall_auto_min_range":50,"receiver_gps":{"lat":32.82179606253518,"lon":-97.31970057388764},"ui_theme":"black","callsign_url":"https://www.qrzcq.com/call/{}","max_clients":20,"allow_chat":true,"waterfall_scheme":"EclipseWaterfall","modes_url":"https://flightaware.com/live/modes/{}/redirect","allow_audio_recording":true,"tuning_precision":2,"waterfall_auto_levels":{"min":3,"max":10},"flight_url":"https://flightaware.com/live/flight/{}","allow_center_freq_changes":true,"fft_compression":"adpcm","fft_size":4096,"audio_compression":"none","waterfall_colors":[32,48,80,145,2003199,16777215,16776960,16674070,16711680,12976128,10420224,7667712,4849664]}
+1798513087361 FW FW-check config {"waterfall_levels":{"min":-88,"max":-20},"squelch_auto_margin":10,"waterfall_auto_level_default_mode":true}
+1798513088665 FW FW-check config {"profile_id":"d4fbe8fc-8fdb-45a8-b5d7-a1fa336796c2","tuning_step":100,"sdr_id":"4c38a70d-511e-4f9d-bcc2-1a896c7c4a0c","initial_squelch_level":-62,"start_mod":"nfm","start_freq":145490000,"center_freq":146500000,"samp_rate":2048000,"start_offset_freq":-1010000}
+1798513088773 FW FW-check dial 145911005 bytes 0 el -40.5
+1798513095642 FW FW-check audio 5800 145911005
+1798513099187 FW FW-check dial 145911017 bytes 347800 el -40.8
+1798513105679 FW FW-check audio 971800 145911017
+1798513106193 FW FW-check capture-end
+1798513106195 FW FW-check closed 1006 bytes 1019800

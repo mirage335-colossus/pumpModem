@@ -38,6 +38,13 @@ compares historical tuning offsets with within-pass drift, sudden steps and
 tone distortion for every Matrix catalog entry. It includes station and
 beacon cross-checks and identifies which uncertainties remain unmeasured.
 
+**TO-108 Matrix FSK, 29 December UTC.** The [field report](measurements/to108-matrix-20261229/README.md)
+covers a 55-copy word, stepped survey and two marker pairs. No receiver
+confirmed a return. The [recordings and replay guide](measurements/to108-matrix-20261229/replay.md)
+include three sites, matched blank intervals and the corrected frequency
+comparisons. See the [TO-108 research index](../../satellites/TO-108/README.md)
+for both earlier attempts and the studies that motivated the experiment.
+
 **AO-7 Matrix FSK, 28 December UTC.** The [Mode A and B recordings](measurements/ao7-matrix-20261228/README.md)
 preserve seven transmission attempts with verified keying and no confirmed
 return. The [replay notes](measurements/ao7-matrix-20261228/replay.md)

@@ -810,6 +810,21 @@ to Fort Worth with 0 dBi antennas, a 35 W ceiling and 13 dB reserve.
 The 4 W control still fails the link budget. Both ends need matching
 calendars.
 
+**TO-108 field evidence.** On [29 December 2026 UTC](../_ref/satellite/Astra-6.3/measurements/to108-matrix-20261229/README.md),
+the actual pass forecast gave only 10.938 dB minimum modeled margin at
+35 W and 0 dBi. The 13 dB reserve rejected that transfer. The supervised
+56.32 s attempt completed playback, with no confirmed relay at three
+receivers. No offset or reserve change follows from these measurements.
+
+Use the [original recordings and offline checks](../_ref/satellite/Astra-6.3/measurements/to108-matrix-20261229/replay.md)
+when changing acquisition or satellite tracking. Compare logged tuning
+against the ideal track, move all 32 normalization bins with each frequency
+hypothesis, and match every active probe to a blank at the same frequency.
+Keep the five real quiet slots in replay coverage. Count independent sites
+separately from overlapping channels on one receiver. A useful detector must
+also distinguish the known AO-73 signal from fixed ground lines and the
+off-time bursts in this dataset.
+
 **TO-108 short pages.** Auto can also use 98.304 s per word for one
 or two words when the 286.720 s option runs into a weak pass edge
 and 56.320 s gives too little energy. Both stations need a version

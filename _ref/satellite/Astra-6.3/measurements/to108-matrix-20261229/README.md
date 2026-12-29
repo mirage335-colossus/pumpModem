@@ -5,6 +5,11 @@ setting. Three WebSDRs recorded the pass. None yielded a confirmed relay
 of `ab3pi`, a matching fragment or a measured transponder correction.**
 The experiment does not establish whether TO-108 heard the uplink.
 
+[Restore the full recordings and rerun the searches](replay.md) ·
+[Original input inventory](inventory.tsv) ·
+[Actual GRID execution](station/grid-execution.tsv) ·
+[TO-108 research index](../../../../satellites/TO-108/README.md)
+
 This was the evening of **28 December in Texas**. Cedar Park had a predicted
 58.96° culmination at 22:10:09 CST during eclipse. The [orbit and site
 predictions](geometry.txt) give 04:03:45–04:16:34 UTC for Cedar Park.
@@ -349,18 +354,25 @@ the uplink search alone cannot make that distinction.
 The [source plan](plan.txt), [forecast](forecast.txt), [status query result](amsat-reports.json),
 [preflight hashes](preflight.sha256) and [later build hashes](executed.sha256)
 identify the dated settings, assets and revisions of the pass programs.
-The [capture hashes](captures.sha256) use paths relative to the
-[local recording directory](../../../../../local-evidence/to108-20261229/).
-These include the original schedule bank, even its unused entries.
-The extra marker was generated directly in memory. The
-[transmit reference](../../../../../local-evidence/to108-20261229/matrix-tx-reference.wav)
-is an exact WAV wrapping of the prepared Matrix plus ID PCM. It is not
-an off-air observation.
+The [recordings](captures/), [orbit snapshot and tracks](orbits/), [station
+files](station/) and [search measurements](analysis/) are versioned here.
+The [replay guide](replay.md) explains how to recover the 131 original files
+listed in the [inventory](inventory.tsv), verify all 80 [field hashes](captures.sha256)
+and reproduce the packet audit and pooled comparisons. The [archive
+checksums](SHA256SUMS) cover the files as stored. The earlier preflight
+and execution hashes also identify transient radio programs. They are
+historical receipts, separate from the restore checks.
 
-The seven original audio streams, timing and dial logs, main FFTs, orbit
-tracks and native offline analysis inputs remain local and outside Git.
-These unique observations support unresolved timing, weak-fragment and
-translation comparisons. Preserve the originals while that work is open.
-After an equivalent verified research archive exists, retire redundant
-local copies and derived work files. The three short listening excerpts
-and plots here provide a portable view of the field result.
+The [prepared Matrix and ID waveform](station/matrix-tx-reference.wav)
+contains the exact scheduled PCM. The [late marker](station/SHIFT-reconstructed.s16)
+is a reconstruction of an in-memory waveform. Neither measures RF at the
+antenna. The [survey execution table](station/grid-execution.tsv) identifies
+which bank entries played and gives the corresponding blank frequencies.
+
+Keep the original samples, including the silent intervals and receiver checks,
+as research measurements. The open question is whether a weak, intermittent
+or frequency-shifted relay can be distinguished from interference using
+different timing, frequency or acquisition models. The short listening
+excerpts and peak tables cannot answer that question. Temporary restored
+copies, projections and build products can be discarded after verification
+or after the analysis using them is complete.
