@@ -4,11 +4,12 @@ Fort Worth [Ham Encounters](https://sdr2.hamencounters.com/) and Alamogordo [KD5
 
 The tracks use the [AMSAT element set](https://www.amsat.org/tle/current/nasabare.txt) preserved in [elements.tle](../orbits/ao73-amsat-26361_93323210.tle), epoch 27 December 2026 22:23:51.253 UTC. Site coordinates used receiver-reported latitude and longitude where available. Altitudes are approximate. The propagation and sunlight fraction use Data Pump's native SGP4 and illumination functions. The approximate Cedar Park point is 30.5052° N, 97.8203° W, 240 m. These predictions describe geometry and geometric range/relative motion. They cannot measure antenna response, relay gain or received watts.
 
-- **Fort Worth wide.** `FW-wide-1.s16` contains signed little-endian mono PCM, 48,000 samples/s. First received packet 22:13:26.757 UTC. The earlier 12,000 samples/s center-band baseline ended at 22:13:36 UTC when the wide capture was verified. The wide capture used the same receiver profile.
+- **Fort Worth baseline.** The [12 ksample/s pre-pass recording](FW-center-1.s16.zst) used a nominal 145.958250 MHz dial with orbital correction and a 90–5,500 Hz USB filter. Its [packet times](FW-center-1.packets.tsv.gz), [meter samples](FW-center-1.smeter.tsv.gz) and [receiver commands](FW-center.monitor) allow comparisons with the start of the wide recording. Only the last 9.56 seconds overlap in packet arrival time. The baseline ends before the first transmission and supplies no relay measurement.
+- **Fort Worth wide.** `FW-wide-1.s16` contains signed little-endian mono PCM, 48,000 samples/s. First received packet 22:13:26.757 UTC. The wide capture used the same receiver profile as the baseline.
 - **Alamogordo wide.** `NM-wide-1.adpcm` contains 48,000 samples/s mono IMA ADPCM. 1,009-byte framing uses an 8-byte SYNC header and 1,001 encoded bytes. First received packet 22:11:44.399 UTC. The existing [native field decoder](../../../../../../tests/matrix_rs44_replay.cpp) preserves the framing.
 - **Timestamp and level.** Each `*.packets.tsv` records local packet arrival in Unix milliseconds, cumulative bytes and commanded RF dial in hertz. Each `*.smeter.tsv` records arrival time, raw linear OpenWebRX S-meter and commanded dial. The monitor logs record acquisition, receiver profile, commanded dial updates and final status. Receiver audio and S-meter units are uncalibrated. Receiver AGC, band-edge response, packet delay and sound processing can affect apparent response.
 - **Spectral scan.** Native `scan.cpp` computes one-second Hann spectra over the mono audio and logs the strongest 1 Hz bin and median bin level within each 500 Hz band. The nominal coordinate uses the orbital tracking dial and audio offset. For approximate UTC it uses the low percentile packet-derived origin and historical transport allowances of 0.100 seconds for Fort Worth and 0.170 seconds for Alamogordo. Remaining delay and station sample clocks were not independently calibrated. Concurrent candidate lines require corroborating drift, timing or modulation.
-- **Retention.** The captures and timestamp metadata support the pass graphs and replays. Keep these files until the outcome and relevant diagnostic limits are retained with the experiment evidence. Intermediate out-of-view controls can be removed after that validation.
+- **Retention.** The seven original audio streams in the [capture inventory](capture-inventory.tsv) and their timing and tuning records are the field evidence for the Auto TX study. The retention guidance for temporary processing files applies to redundant working copies and derived intermediates.
 
 Both first connection attempts at 22:11:32 UTC ended before recording because orbit tables initially began at 22:12. The regenerated tables cover 22:10–22:30 UTC and both reconnections succeeded before acquisition.
 
@@ -16,6 +17,7 @@ Both first connection attempts at 22:11:32 UTC ended before recording because or
 
 | Capture | First packet UTC | Last packet UTC | Recorded audio |
 |---|---:|---:|---:|
+| Fort Worth center baseline | 22:11:48.963 | 22:13:36.316 | 107.429 s |
 | Fort Worth wide passband | 22:13:26.757 | 22:28:45.121 | 918.435 s |
 | Alamogordo wide passband | 22:11:44.399 | 22:29:29.827 | 1065.040 s |
 | Fort Worth beacon | 22:18:43.072 | 22:28:45.125 | 602.123 s |

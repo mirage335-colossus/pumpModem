@@ -1,0 +1,11 @@
+# Keep archived samples and checksums stable across checkout platforms.
+* text eol=lf
+*.adpcm binary
+*.gz binary
+*.png binary
+*.wav binary
+*.zst binary
+# Native tables include both CRLF and LF. Preserve each original file.
+*.csv -text
+*.kvn -text whitespace=-blank-at-eof
+*.tle -text

@@ -44,7 +44,13 @@ return. The [replay notes](measurements/ao7-matrix-20261228/replay.md)
 pair the 10 m noise recordings with reconstructed test waveforms and
 show how packet arrival times ruled out a convincing Morse match.
 
-**AO-73 Matrix FSK, 28 December UTC.** The [field recordings and replay](measurements/ao73-matrix-20261228/README.md)
+**AO-73 power sweep, 28 December UTC.** The [evening recordings and Auto TX findings](measurements/ao73-power-sweep-20261228/README.md#implications-for-auto-tx-power)
+include seven keyed tests, separate DATA and identifier meter readings and
+the [two-pass SNR comparison](measurements/ao73-power-sweep-20261228/comparison/README.md).
+One 8.75 W replay completed. Its sensitivity to added noise and the changing
+geometry leave the reliable minimum and operating reserve unknown.
+
+**AO-73 Matrix FSK, 28 December UTC.** The [morning recordings and replay](measurements/ao73-matrix-20261228/README.md)
 show two New York detections and one complete message. The return moved
 about 516 Hz in 114 seconds after orbital Doppler correction. Matched
 replays isolate the effects of stale tuning and recording time error.

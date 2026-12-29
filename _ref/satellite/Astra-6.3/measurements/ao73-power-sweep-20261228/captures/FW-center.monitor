@@ -1,0 +1,33 @@
+1798495892800 FW FW-center endpoint wss://sdr2.hamencounters.com/ws/ nominal_dial_hz 145958250 USB_Hz 90 5500 requested_audio_rate 12000 capture_end_utc 2026-12-28T22:28:45.000Z
+1798495893319 FW FW-center clients 1
+1798495893319 FW FW-center config {"vessel_url":"https://www.vesselfinder.com/vessels/details/{}","waterfall_auto_min_range":50,"receiver_gps":{"lat":32.82179606253518,"lon":-97.31970057388764},"ui_theme":"black","callsign_url":"https://www.qrzcq.com/call/{}","max_clients":20,"allow_chat":true,"waterfall_scheme":"EclipseWaterfall","modes_url":"https://flightaware.com/live/modes/{}/redirect","allow_audio_recording":true,"tuning_precision":2,"waterfall_auto_levels":{"min":3,"max":10},"flight_url":"https://flightaware.com/live/flight/{}","allow_center_freq_changes":true,"fft_compression":"adpcm","fft_size":4096,"audio_compression":"none","waterfall_colors":[32,48,80,145,2003199,16777215,16776960,16674070,16711680,12976128,10420224,7667712,4849664]}
+1798495893359 FW FW-center config {"waterfall_levels":{"min":-88,"max":-20},"squelch_auto_margin":10,"waterfall_auto_level_default_mode":true}
+1798495894653 FW FW-center config {"profile_id":"d4fbe8fc-8fdb-45a8-b5d7-a1fa336796c2","tuning_step":100,"sdr_id":"4c38a70d-511e-4f9d-bcc2-1a896c7c4a0c","initial_squelch_level":-62,"start_mod":"nfm","start_freq":145490000,"center_freq":146500000,"samp_rate":2048000,"start_offset_freq":-1010000}
+1798495894656 FW FW-center ephemeris-unavailable
+1798495894659 FW FW-center closed 1006 bytes 0
+1798495900404 FW FW-center endpoint wss://sdr2.hamencounters.com/ws/ nominal_dial_hz 145958250 USB_Hz 90 5500 requested_audio_rate 12000 capture_end_utc 2026-12-28T22:28:45.000Z
+1798495900740 FW FW-center clients 1
+1798495900741 FW FW-center config {"vessel_url":"https://www.vesselfinder.com/vessels/details/{}","waterfall_auto_min_range":50,"receiver_gps":{"lat":32.82179606253518,"lon":-97.31970057388764},"ui_theme":"black","callsign_url":"https://www.qrzcq.com/call/{}","max_clients":20,"allow_chat":true,"waterfall_scheme":"EclipseWaterfall","modes_url":"https://flightaware.com/live/modes/{}/redirect","allow_audio_recording":true,"tuning_precision":2,"waterfall_auto_levels":{"min":3,"max":10},"flight_url":"https://flightaware.com/live/flight/{}","allow_center_freq_changes":true,"fft_compression":"adpcm","fft_size":4096,"audio_compression":"none","waterfall_colors":[32,48,80,145,2003199,16777215,16776960,16674070,16711680,12976128,10420224,7667712,4849664]}
+1798495900775 FW FW-center config {"waterfall_levels":{"min":-88,"max":-20},"squelch_auto_margin":10,"waterfall_auto_level_default_mode":true}
+1798495902099 FW FW-center config {"profile_id":"d4fbe8fc-8fdb-45a8-b5d7-a1fa336796c2","tuning_step":100,"sdr_id":"4c38a70d-511e-4f9d-bcc2-1a896c7c4a0c","initial_squelch_level":-62,"start_mod":"nfm","start_freq":145490000,"center_freq":146500000,"samp_rate":2048000,"start_offset_freq":-1010000}
+1798495902239 FW FW-center dial 145961594 bytes 0 el -13.6
+1798495908963 FW FW-center audio 1300 145961594
+1798495918983 FW FW-center audio 241300 145961594
+1798495920200 FW FW-center clients 2
+1798495922263 FW FW-center dial 145961606 bytes 319300 el -12.7
+1798495923026 FW FW-center clients 1
+1798495923027 FW FW-center clients 1
+1798495929029 FW FW-center audio 482800 145961606
+1798495939037 FW FW-center audio 722800 145961606
+1798495944087 FW FW-center dial 145961618 bytes 842800 el -11.8
+1798495949077 FW FW-center audio 964300 145961618
+1798495959123 FW FW-center audio 1204300 145961618
+1798495969104 FW FW-center dial 145961630 bytes 1444300 el -10.6
+1798495969158 FW FW-center audio 1445800 145961630
+1798495979207 FW FW-center audio 1687300 145961630
+1798495989211 FW FW-center audio 1927300 145961630
+1798495995123 FW FW-center dial 145961642 bytes 2068300 el -9.4
+1798495999235 FW FW-center audio 2167300 145961642
+1798496004914 FW FW-center clients 2
+1798496009283 FW FW-center audio 2408800 145961642
+1798496016342 FW FW-center closed 1005 bytes 2578300

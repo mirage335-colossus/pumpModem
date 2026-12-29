@@ -1808,7 +1808,10 @@ an automatic feedback loop.
 Record the settings, geometry, measured levels and uncertainties separately.
 The [Cedar Park examples](../_ref/satellite/Astra-6.3/one-way-link-margin.md#interpreting-evidence-during-a-pass)
 show why a missing spot and a low meter reading are poor reasons to increase
-drive on their own.
+drive on their own. The [AO-73 power sweep](../_ref/satellite/Astra-6.3/measurements/ao73-power-sweep-20261228/README.md#implications-for-auto-tx-power)
+separates Matrix DATA from the Morse identifier in the radio meter log.
+It also shows why a complete 8.75 W replay at one elevation cannot establish
+an Auto power floor for the pass.
 
 ### Average power courtesy
 

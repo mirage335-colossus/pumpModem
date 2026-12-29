@@ -1,5 +1,12 @@
 # Automatic uplink power and mean transponder demand
 
+**AO-73 field evidence, 28 December 2026 UTC.** The
+[power sweep and Auto TX assessment](measurements/ao73-power-sweep-20261228/README.md#implications-for-auto-tx-power)
+compare nominal radio settings, actual meter readings, aligned Matrix
+replays and [measured versus predicted SNR](measurements/ao73-power-sweep-20261228/comparison/README.md).
+One 8.75 W full-envelope burst completed. These manual trials leave the
+spacecraft demand fraction, reliable minimum and required reserve uncalibrated.
+
 **Later implementation.** See [one-way link margin](one-way-link-margin.md)
 for the expanded two-radio search, current duration examples and the
 conditional preflight targets above 20%. Earlier comparisons below retain

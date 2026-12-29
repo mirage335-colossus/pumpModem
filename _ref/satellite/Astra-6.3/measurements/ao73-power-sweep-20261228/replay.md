@@ -23,4 +23,8 @@ The diagnostic searches use the known 96-tone public schedule over feasible tone
 
 ## Conditional receiver-noise check
 
+The [noise replay guide](analysis/noise-replay.md) includes the native
+noise generator, the earlier New York control and the per-seed results
+for comparison with the evening recording.
+
 Use the Alamogordo 8.75 W recording projected at +1481 Hz and +0.192 s receiver clock adjustment. The 30-second excerpt starts at UTC Unix 1798496622. Reuse the native settings above. The unmodified excerpt yielded DATA 9.90457 and COMPLETE. The quiet reference covers seconds 15–29 of the excerpt. Estimate its spectrum from 512-point Hann FFTs and match circular complex Gaussian noise in the bins within ±1.4 kHz. With paired seeds 39444, 50003 and 7100, add independent shaped noise at +1 and +3 dB target increases relative to the recorded in-band background. The [individual noise outcomes](analysis/margin-evening-8p75W-replay.csv) and their [native logs](analysis/) preserve the matched control and variant results. These are perturbations of one recording with fixed alignment, giving conditional receiver robustness under that noise model.

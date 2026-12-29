@@ -23,6 +23,62 @@ verticals and 0.13 dB more than predicted from slant ranges alone.
 
 Fort Worth Ham Encounters independently identified the first 35 W Morse and Matrix pattern, with no complete native decode established. At the last 35 W opening, Alamogordo ranked word 1004 first in the matched diagnostic at +1396 Hz residual and +192 ms capture adjustment. The [event table](analysis/analysis-transmit-events.csv) covers the seven completed playback events. The [22:24:21.504 candidate](station/tx-222420-4p9W.log) arrived inside the helper's ten-second preparation window and was unkeyed.
 
+## Implications for Auto TX power
+
+**Use these trials to check the model before choosing a floor or a reserve.**
+The [Auto demand calculation](../../automatic-demand.md) predicts a share
+of transponder output. These measurements test whether a particular
+receiver could recover a word. They give no calibrated conversion from
+the requested share to received SNR. The seven trials used **manual RF
+settings and the full Matrix envelope**. Automatic power selection and
+automatic courtesy were both off. A given RF setting with reduced mean
+audio power is a different experiment.
+
+| Decision | What the recordings support |
+|---|---|
+| Minimum power | 8.75 W was the lowest nominal setting with a complete aligned replay. The two 4.9 W trials changed either drive or geometry. They cannot bracket a minimum with the 8.75 W result. |
+| Reserve for fading | The [paired noise tests](analysis/noise-replay.md) use one 35 W morning return in New York and one 8.75 W evening return in New Mexico. Even a 1 dB background increase caused one of three 8.75 W replays to fail. These trials cannot establish a reliable reserve in dB or a reception probability. |
+| Elevation correction | The [two-leg comparison](comparison/README.md) gives a 9.07 dB late DATA shortfall under the ideal vertical model, but only 0.13 dB using slant ranges alone. Neither is a universal correction. No full-power observation covered the rising side or the zenith null. |
+| Relay headroom | The [power-response plot](comparison/power-response.png) and [telemetry](analysis/telemetry-methods.md) give no isolated spacecraft input or output power for this signal. The last 35 W return was identifiable yet failed the native decoder. Neither more drive nor a low FT4 activity estimate guarantees successful delivery. |
+
+For a repeat, [preprogram the stepped callsigns and tone descents](comparison/high-pass-protocol.md)
+before rise. Measure actual forward RF separately during DATA and the tone,
+record receiver gain and noise, and repeat power levels close together on
+both sides of culmination. A new Auto setting needs repeatable **complete
+messages** with reserve under the intended waveform and receiver conditions.
+
+### What the transmitter meters sampled
+
+The [per-sample meter log](analysis/analysis-rig-meters.csv) shows why an
+overall Po peak can misrepresent the Matrix word. The rows below list
+every raw Po sample classified as DATA, in time order, and the maximum
+classified as ID. Samples between those phases are excluded. Values are
+uncalibrated radio units. Meter lag, keying and sparse reads limit the
+comparison. At 8.75 W, for example, the reported peak of 77 came during
+the identifier. The highest DATA reading was 42.
+
+| Opening UTC | Nominal W | PCM dB | DATA Po readings | ID peak Po |
+|---|---:|---:|---|---:|
+| 22:19:02.016 | 2.1 | −12 | 0, 0, 0, 0 | 0 |
+| 22:20:28.032 | 4.9 | −12 | 17, 0, 21 | 49 |
+| 22:22:15.552 | 35 | −8 | 206, 163, 189 | 213 |
+| 22:22:55.488 | 17.5 | −8 | 118, 82, 75 | 134 |
+| 22:23:47.712 | 8.75 | −8 | 42, 26, 18 | 77 |
+| 22:24:39.936 | 4.9 | −8 | 0, 11, 41, 4 | 51 |
+| 22:25:13.728 | 35 | −8 | 187, 201, 194, 169 | 208 |
+
+The [station helper hashes](station/build-provenance.txt) identify four
+versions with the same audio construction. The native waveform used
+amplitude 1.0 and the actual public UTC schedule for word 1004. At 48 kHz,
+147,456 mono samples were rounded to signed 16-bit PCM after multiplying by
+32,500. After 9,600 silent samples, the AB3PI identifier used a 1,531.25 Hz
+sine with peak coefficient 31,000, 180-sample linear edges and 3,200 samples
+per dot. A dash lasted three dots. Each element had one dot of space and
+each letter two extra dots, followed at the end by 2,400 silent samples.
+The two peak coefficients differ by about 0.41 dB. This describes the
+digital drive before the mixer, radio filtering and ALC. There was no
+calibrated recording of transmitted RF.
+
 ## Interpreting the sweep
 
 The 4.9 W same-drive miss occurred after the 8.75 W success. Nominal power fell 2.52 dB while modeled free-space loss increased 2.32 dB on the uplink and 1.88 dB on the Alamogordo downlink. The later 35 W reference establishes late relay activity under still weaker geometry. Its fitted Alamogordo 100 Hz Morse SNR was −0.23 dB, compared with 15.03 dB for the first 35 W, as the modeled two-leg loss increased 13.02 dB. These measurements link the outcomes to the specific pass and receiver. Antenna pattern, foliage, polarization, modem and transponder response, receiver processing and noise can also affect the result. [Morse echoes](analysis/analysis-morse-echoes.csv) · [Raw meter samples](analysis/analysis-rig-meters.csv) · [Measurement methods](analysis/analysis-methods.md)
@@ -47,7 +103,7 @@ explain the filtering and inserted gaps. The originals below retain the full wid
 
 - [Fort Worth wide USB](captures/FW-wide-1.s16.zst) and [Alamogordo wide USB](captures/NM-wide-1.adpcm) preserve both primary 48 ksample/s OpenWebRX streams from before rise through the pass. The commanded nominal dial was 145.948 MHz and the USB filter was 90–23,000 Hz. The files are demodulated audio. The receiver levels are in recorder or digital units and may include AGC. Packet and meter tables give local packet receipt time and commanded tuning. [SDR setup](captures/SDR-method.md)
 - [Cedar Park early](captures/CP-beacon.s16.zst), [near-peak](captures/CP-beacon-post.s16.zst) and [late](captures/CP-beacon-end.s16.zst) are 48 ksample/s 16-bit mono 12 kHz IF recordings. The associated timestamps and dials identify receive segments and discontinuities. The IC-7100 was half-duplex. Reception gaps include deliberate changes from local IF observation to TX readiness. [Verified radio release](station/receive-release.txt)
-- [Fort Worth dedicated beacon USB](captures/FW-beacon-peak-1.s16.zst) is the independently recorded beacon context. The wide streams include prepass noise used as diagnostics, so short overlapping narrow setup recordings are omitted.
+- [Fort Worth dedicated beacon USB](captures/FW-beacon-peak-1.s16.zst) is the independently recorded beacon context. The [Fort Worth center-band baseline](captures/FW-center-1.s16.zst) preserves the earlier 107.429 seconds of pre-pass background at 12 ksample/s. Its different passband and rate must be accounted for when comparing noise.
 
 The retained field inputs allow the positive and negative replays, offset searches and receiver-response timing to be checked after the temporary work directories are retired. Keep the ignored original captures through independent replay acceptance of the archived inputs. After acceptance the identical ignored copies and unused experimental binaries can be removed. Compare the [earlier Cedar Park to Highland pass](../ao73-matrix-20261228/README.md), which needed a different frequency and time alignment and had one complete ordinary replay at the full setting.
 
