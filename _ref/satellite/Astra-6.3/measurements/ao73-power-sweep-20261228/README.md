@@ -28,7 +28,9 @@ Fort Worth Ham Encounters independently identified the first 35 W Morse and Matr
 The [direct PEP study](cap-study/README.md) evaluates a proposed replacement
 for Auto. Elevation alone sets 35 / 25 / 20 / 25 / 35 W on the original
 waveform with no further reduction. It compares four relays at 20°,
-the modeled pass and the six measured DATA returns. The [partial-loss trials](fade-study/README.md)
+the modeled pass and the six measured DATA returns. The [fixed-power
+comparison](cap-study/fixed.md) examines the worst parts of the links
+at 35 W UHF and 50 W VHF. The [partial-loss trials](fade-study/README.md)
 test which two recorded words still completed when selected tone intervals
 were replaced by background. Both are offline studies.
 

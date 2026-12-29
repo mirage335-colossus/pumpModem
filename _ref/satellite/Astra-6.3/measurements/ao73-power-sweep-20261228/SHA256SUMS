@@ -1,5 +1,5 @@
 c70abc694845f44930708e37b2771795db754d3d0d6e5ce1c8661619ad565439  ./.gitattributes
-e7247a04aed54542c2168f33002062f265fe5ba8513ce714cdd8dd2a692ab34a  ./README.md
+76bb0ccef7469b91e9098add70be25c654f31921e367383589f36c0a01ffd4ac  ./README.md
 d10911bac747262e8daa29e1ca661768922c9157e122caa6be1210dbe6860496  ./analysis/analysis-beacon-tracks.csv
 6fa7ee52b9937d1147342dd77e25c4083648a2fa59ec499554e40a14449fd4f5  ./analysis/analysis-methods.md
 8cc4ad0f3dca89c5764feaa35fcad5600a47718a2594bbe641976ddabf127117  ./analysis/analysis-morse-echoes.csv
@@ -53,13 +53,17 @@ cae7978379455787a1b1ee92315ad8167dfdbb1ea1ce6c204a7993808f775839  ./analysis/mar
 60768ec4a836cc1a56dbe684d470603bf7705ed3a0db808596a5a6a369aab077  ./analysis/noise-replay.md
 115cd7cb19f4a683b631b24dd26231188a7774701ad365e70b924d85164d4981  ./analysis/telemetry-frames.csv
 968b078ec92b40f68805ad7f62700d75b6a8b129e4c2165e201d2720f2c521af  ./analysis/telemetry-methods.md
-c34e55c67ff41ac14e5f86cb8dde70f68a2d2ba5ac4468508795a0fd9563db41  ./cap-study/README.md
-af0dd956d876a59bc088b05b95cc991226e4e273d2ab611495a2bbdd4da01507  ./cap-study/ao73.csv
-c9770713ea11a263d2e659108d7b7fe518a43f6b12999c54219dec761461567a  ./cap-study/caps.cpp
+416b40f833d7a4df42f1067240935cbb6143fdfdb036640320cecffddc871bbf  ./cap-study/README.md
+54cf0160a136dd9e4b5d092cb2c1b29e85cd74d8e860f7018ae2e4888cf50589  ./cap-study/ao73.csv
+061bf5298634da435733298ba987b4b8bc5e45fa5beecf0ef415c1b32fd1bbfa  ./cap-study/caps.cpp
 c0b56419471055dba2650ee1da84c76266093e35cf5ca08f4de6b4d852fcca79  ./cap-study/elevation.png
 f0145de4210f5a58afdc363166348fadf4a1db8d913ce148973336db24695c5c  ./cap-study/examples.csv
+012861369c6d62f1aa5cad3b8ed058a12a1227b3cc5c1676c07cd8c370dff95f  ./cap-study/fixed.md
+c80a25de3b9d84aa38c0a78cf9332f1d3af2dac0b4dc3173310a535909349c7a  ./cap-study/fixed.png
+40ba01dedc8e50ba9d15aa8e4b0cd9fc9c32e64fecdb30b4f7b7828951482462  ./cap-study/fixed.py
 d3f1b9ebedef2bf7341db07029c2822d7e623f207a58f3b27e6ea7a335b10729  ./cap-study/ny-direct.txt
 bd3d1a357c619817e1e9131ed9ae7bada41059c9eea202a455544e60e06bcdcd  ./cap-study/plot.py
+41f0aeba5a4c0f847732cdd30a7bd1304066f8ddefd12a0772b807ef781976f6  ./cap-study/windows.csv
 46571cc15eab6aac29aca7c8c36d425f79078d2aebbb375079c8e2b3b23bd02c  ./captures/CP-beacon-end.s16.zst
 f51fa7fc0e9ddd07de7ba652868d354bf49fd7ebb689783b972bf56363618ecf  ./captures/CP-beacon-end.tsv.gz
 da424976e4c3f61cdf8a051b86e7da2a3a227041029137c645ef3f81c59f6a1a  ./captures/CP-beacon-post.s16.zst

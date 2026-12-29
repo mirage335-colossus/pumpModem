@@ -15,6 +15,7 @@ the direct settings. The distinction matters most for AO-73, where a
 steady Auto in the comparison below. On three other relays it **decreases**
 it by 2.44–3.98 dB. The recordings do not demonstrate a common 3 dB reserve.
 
+[Weakest portions versus fixed 35 W, including VHF scaling](fixed.md) ·
 [Pass calculation](ao73.csv) · [Other relays at 20°](examples.csv) ·
 [Native fade replays](../fade-study/README.md) · [Field evidence](../README.md#implications-for-auto-tx-power)
 
