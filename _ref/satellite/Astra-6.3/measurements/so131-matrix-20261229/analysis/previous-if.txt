@@ -1,0 +1,2 @@
+SO-131 AR2 bandlimited IF jumps=0 seconds=208 words=0 quiet=0 complete=0
+SO-131 AR2 bandlimited IF jumps=1 DATA ordinal=878140052 sample=43160 score=12.1896 cutoff=9.47028 seconds=208 words=1 quiet=5 complete=1

@@ -1,0 +1,2 @@
+1798515896588 select {"id":"6ff59c6b-9ecc-4cc5-ad9d-d782b459ba69|442a0813-3e51-4947-8228-f2f0b5bc8c2f","name":"RTL-SDR v3 70cm Satellites"}
+1798515897059 config 436500000 2400000 adpcm true 6ff59c6b-9ecc-4cc5-ad9d-d782b459ba69 442a0813-3e51-4947-8228-f2f0b5bc8c2f

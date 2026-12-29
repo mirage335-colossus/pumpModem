@@ -1,0 +1,2 @@
+WV UTC=1798515946.00000 lag=0.17000 IF=1 center=10.37600 jumps_enabled=1
+seconds=179.89575 words=0 quiet=0 complete=0 gaps=0

@@ -1,0 +1,2 @@
+AR UTC=1798515946.00000 lag=0.17000 IF=0 center=0.00000 jumps_enabled=0
+seconds=180.00000 words=0 quiet=0 complete=0 gaps=0

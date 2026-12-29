@@ -1,0 +1,6 @@
+* text eol=lf
+*.adpcm binary
+*.wav binary
+*.png binary
+*.kvn -text whitespace=-blank-at-eof
+*.pcm binary

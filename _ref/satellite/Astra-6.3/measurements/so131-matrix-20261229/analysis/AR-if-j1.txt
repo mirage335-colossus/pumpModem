@@ -1,0 +1,9 @@
+AR UTC=1798515946.00000 lag=0.17000 IF=1 center=0.27100 jumps_enabled=1
+1798515951.49100 DATA ordinal=878181617 score=10.51867 threshold=9.47028 carrier=0.00000 jumps=1 scored_through=209956 word=1004
+1798515971.97100 QUIET ordinal=878181627 score=3.80050 threshold=7.12593 carrier=0.00000 jumps=0 scored_through=373540
+1798515992.45100 QUIET ordinal=878181637 score=3.01974 threshold=7.12593 carrier=0.00000 jumps=0 scored_through=537380
+1798516012.93100 QUIET ordinal=878181647 score=3.29041 threshold=7.12593 carrier=0.00000 jumps=0 scored_through=701220
+1798516033.41100 QUIET ordinal=878181657 score=3.28053 threshold=7.12593 carrier=0.00000 jumps=0 scored_through=865060
+1798516053.89100 COMPLETE ordinal=878181667 score=3.02041 threshold=7.12593 carrier=0.00000 jumps=0 scored_through=1028900
+decoded=ab3pi
+seconds=180.00000 words=1 quiet=5 complete=1 gaps=0

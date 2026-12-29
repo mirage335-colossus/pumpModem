@@ -175,6 +175,16 @@ distortion. The scheduled simulation includes both the correction and
 the assumed relay response. Matching those two models cannot establish
 on-air performance.
 
+In the [29 December compensated field test](../_ref/satellite/Astra-6.3/measurements/so131-matrix-20261229/README.md),
+the Arkansas recording yielded `ab3pi` and five scored quiet slots in
+native wide-acquisition replay. Disabling jump recovery lost the word.
+Median movement over the central 96 ms of a tone was about 12 Hz across
+108 retained tones, compared with 82 Hz across 28 on the preceding pass.
+The passes used different receivers and keyed sequences. Substantial
+sweeps remained when the correction reached the edge of the tone grid.
+Keep jump recovery enabled. The measured frequency offset applies to
+that recording and should not become a general dial correction.
+
 ## Work on the Satellite tab
 
 Select **Satellite Matrix** immediately below **Matrix Modem** in the modem

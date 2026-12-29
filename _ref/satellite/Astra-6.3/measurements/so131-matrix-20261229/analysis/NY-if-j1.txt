@@ -1,0 +1,2 @@
+NY UTC=1798515946.00000 lag=0.17000 IF=1 center=0.16600 jumps_enabled=1
+seconds=180.00000 words=0 quiet=0 complete=0 gaps=0

@@ -1,0 +1,17 @@
+Tue Dec 29 03:45:54 UTC 2026
+       Server: 74.50.48.56 (0.debian.pool.ntp.org)
+Poll interval: 17min 4s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: CC093677
+    Precision: 1us (-24)
+Root distance: 51.017ms (max: 5s)
+       Offset: +64.887ms
+        Delay: 82.050ms
+       Jitter: 106.393ms
+ Packet count: 1678
+74.50.48.56 74.50.48.56 stratum 2 offset_ms 64.7 path_ms 52.66
+time.cloudflare.com 162.159.200.123 stratum 3 offset_ms 57.97 path_ms 42.13
+time.google.com 216.239.35.0 stratum 1 offset_ms 60.1 path_ms 42.36
+time.nist.gov TimeoutError timed out

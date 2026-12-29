@@ -1,0 +1,16 @@
+Tue Dec 29 03:46:45 UTC 2026
+fuser result 1 (1 means no users)
+Simple mixer control 'PCM',0
+  Capabilities: pvolume pswitch pswitch-joined
+  Playback channels: Front Left - Front Right
+  Limits: Playback 0 - 128
+  Mono:
+  Front Left: Playback 105 [82%] [-23.00dB] [on]
+  Front Right: Playback 105 [82%] [-23.00dB] [on]
+               Local time: Mon 2026-12-28 21:46:45 CST
+           Universal time: Tue 2026-12-29 03:46:45 UTC
+                 RTC time: Tue 2026-12-29 03:46:45
+                Time zone: America/Chicago (CST, -0600)
+System clock synchronized: yes
+              NTP service: active
+          RTC in local TZ: no
