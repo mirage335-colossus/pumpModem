@@ -532,7 +532,9 @@ void Search::validate(std::uint32_t iq_rate) const {
     if (const auto slew = carrier_slew_hz_per_second;
         slew && !(*slew >= 0.f && *slew <= maximum_declared_carrier_slew_hz_per_second))
         throw Error("Matrix carrier slew must be between 0 and 1000 Hz/s.");
-    if (const auto width = mfsk_fhss_doppler_hz; width && (!(*width >= 0) || !std::isfinite(*width)))
+    if (const auto width = mfsk_fhss_doppler_hz;
+        (width && (!(*width >= 0) || !std::isfinite(*width))) ||
+        !(mfsk_section_doppler_hz >= 0.f && std::isfinite(mfsk_section_doppler_hz)))
         throw Error("Matrix MFSK Doppler width must be finite and nonnegative.");
     if (long_diffuse_translations && (!long_diffuse_projection || iq_rate != sample_rate ||
         long_diffuse_doppler_hz != .5f || carrier_radius_hz > long_diffuse_max_carrier_hz ||
@@ -965,7 +967,8 @@ struct Receiver::Impl {
                 start_partial_search();
             }
             input.reserve(detail::MfskBank::input_capacity(p, s));
-            stats.projection_route = s.mfsk_coherent_symbol ? "CPU MFSK coherent symbols" : "CPU MFSK short-look power";
+            stats.projection_route = s.mfsk_section_looks(p) ? "CPU MFSK section power" :
+                s.mfsk_coherent_symbol ? "CPU MFSK coherent symbols" : "CPU MFSK short-look power";
             stats.route = "CPU";
         }
         // Exposure and throughput probes must first fill the longest
@@ -4809,7 +4812,8 @@ struct Receiver::Impl {
             // Ordered power and conditional-moment updates stay on the CPU.
             ++stats.host_projection_assignments;
             if (strategy == detail::Strategy::cpu || failed) {
-                stats.projection_route = search.mfsk_coherent_symbol ? "CPU MFSK coherent symbols" : "CPU MFSK short-look power";
+                stats.projection_route = search.mfsk_section_looks(profile) ? "CPU MFSK section power" :
+                    search.mfsk_coherent_symbol ? "CPU MFSK coherent symbols" : "CPU MFSK short-look power";
                 if (stats.projection_vulkan.assignments && !mfsk_projection_retry_after)
                     stats.projection_status = "Automatic CPU selection · Vulkan FFT used on earlier batches";
             }

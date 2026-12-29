@@ -1890,6 +1890,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
             if (inputs.fhss.enabled()) search.mfsk_fhss_doppler_hz = upward_float_bound(channel.doppler_hz);
         }
         search.mfsk_coherent_symbol = !profile.so131_narrow && coherent_mfsk(profile, search, channel.doppler_hz, diffusion);
+        search.mfsk_section_doppler_hz = upward_float_bound(channel.doppler_hz);
         search.validate(profile.iq_rate());
         return search;
     }

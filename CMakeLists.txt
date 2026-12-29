@@ -255,7 +255,7 @@ target_include_directories(datapump_helper PUBLIC include PRIVATE src)
 target_link_libraries(datapump_helper PUBLIC datapump)
 include(cmake/TriadVulkan.cmake)
 add_library(datapump_matrix STATIC EXCLUDE_FROM_ALL
-  src/matrix/modem.cpp src/matrix/receiver.cpp src/matrix/interference.cpp src/matrix/link_plan.cpp src/matrix/data_observer.cpp
+  src/matrix/modem.cpp src/matrix/receiver.cpp src/matrix/interference.cpp src/matrix/mfsk_sections.cpp src/matrix/link_plan.cpp src/matrix/data_observer.cpp
   src/matrix/workspace.cpp src/matrix/coherent.cpp src/matrix/statistical.cpp src/matrix/helper.cpp
   src/matrix/carrier.cpp src/matrix/auxiliary_monitor.cpp
   src/matrix/energy_search.cpp src/matrix/assignment.cpp src/matrix/scoring_vulkan.cpp src/matrix/projection_vulkan.cpp

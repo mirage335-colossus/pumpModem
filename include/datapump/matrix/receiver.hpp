@@ -178,6 +178,9 @@ struct Search {
     std::optional<ClockSync> clock_sync{};
     // Combine the disjoint complex looks of each symbol before taking power.
     bool mfsk_coherent_symbol = false;
+    // Receiver-only coherent section length in base FFT looks. Zero retains
+    // the ordinary detector. No change to the transmitted tone or schedule.
+    unsigned mfsk_section_looks(const Profile&) const;
     // Public propagation width for the optional guarded MFSK continuation
     // search. This is independent of the much larger RF tuning uncertainty.
     std::optional<float> mfsk_fhss_doppler_hz;
@@ -189,6 +192,9 @@ struct Search {
     bool suppress_interference = true;
     // SO-131 only. Retry missed MFSK words using within-hold peak jumps.
     bool so131_jump_recovery = false;
+    // Fixed-dial propagation spread. This sets the duration of phase
+    // integration independently of the radio's absolute tuning error.
+    float mfsk_section_doppler_hz = 0.f;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.

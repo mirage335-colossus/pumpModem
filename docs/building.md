@@ -633,6 +633,7 @@ in place or supply `--archive PATH` before the mode.
 ```sh
 cmake --build build/dev --target test_matrix_hf_recordings test_matrix_interference
 build/dev/test_matrix_hf_recordings --all
+build/dev/test_matrix_interference --section-sensitivity
 build/dev/test_matrix_interference --long-continuous
 build/dev/test_matrix_interference --long-continuous-hours
 ```
@@ -645,6 +646,16 @@ The last line separates deliveries from failed checks. The long synthetic
 tests exercise a blocked opening and a change of interference source.
 The hours case synthesizes 13,223 seconds of input and can take several
 minutes to generate. These tests do not open audio devices or transmit.
+
+The [coherent section comparison](validation.md#coherent-sections-on-30-m)
+uses the same generated samples and interference filters in both runs.
+The ordinary interference test also checks phase reversals, a missing
+quarter of the page, noise, reset, input chunking and long rolling sums.
+To replay the **separate** 29 December field archive, extract
+`AB3PI-30m-evidence.zip`, verify its `SHA256SUMS` and run
+`build/dev/test_matrix_hf_recordings --archive /path/to/extracted --sections`.
+The path must contain `B/va.be`, `B2/va.be` and `A2/va.be`. These external
+recordings are optional. The regular tests and `--all` do not need them.
 
 ### Matrix Modem accelerators
 

@@ -4975,6 +4975,44 @@ or new search dimension. Coherent, hopping, Helper-assisted, satellite
 tracking, wider spread and multiple-window searches keep their own
 estimators. See [long HF replay results](validation.md#long-hf-interference-and-drifting-sub9-lines).
 
+**Coherent sections for slow HF tones.** A carrier can stay coherent
+for much longer than a 16 or 32 ms FFT look and still lose phase
+within a 2.56 s tone. The [section integrator](../src/matrix/mfsk_sections.cpp)
+uses up to 640 ms of phase at a time. It sums powers of disjoint
+sections inside each candidate tone. It never carries phase across a
+keyed tone transition. The 640 ms limit comes from a
+[30 m field comparison](validation.md#coherent-sections-on-30-m).
+It is a working compromise for slow fading.
+
+On fixed channels with interference suppression on, the receiver can
+use sections for coded MFSK with 16–64 positions, at least 20 looks,
+one window and at most one padded bin of tuning error. It chooses an
+exact divisor of the tone length with at least four looks. The planner
+limits the declared Doppler spread to half a cycle per section. Fast
+spread can shorten the section or restore the original short looks.
+Wide-offset, hopping, Helper-assisted, satellite and very long
+full-symbol coherent searches retain their existing estimators.
+Where the planner also requests full-symbol integration, the receiver
+keeps 35% of that power and 65% of the section estimate before scaling.
+Where just one frequency fits the section grid in power mode, the
+original short-look power also contributes on a matched noise scale.
+This protects against phase cancellation from a residual frequency
+offset. Exact clean-grid sums and an active long-tone background
+correction take priority.
+
+Each frequency trial uses the nearest existing padded FFT coefficient
+and a rolling phase rotation. The grid spacing is half a cycle per
+section, with at most 29 offsets. A shared frequency preference follows
+repeated excess across the physical positions over about 48 sections.
+It has at most a 3:1 weight ratio. Every offset stays eligible after
+a fade. The receiver limits individual powers to five times the row
+mean and bounds the row variance before scoring. All of this precedes
+the keyed mapping. CPU and accelerator scoring share one physical row
+and its measured moments, with the same tail test and quiet completion
+rules. The workspace estimate includes the sliding sums and delay rings.
+The additional state is independent of the number of words, keys and
+start times. Transmission, interleaving and link-budget credit are unchanged.
+
 For narrow noncoherent coded spread searches and the long centre-only path, the receiver also
 limits the influence of a high-variance row during acquisition. All
 positions in that row get the same scale, including its mean and corresponding

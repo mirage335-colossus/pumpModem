@@ -2322,7 +2322,14 @@ struct Controller::Impl {
                         <<launch_command::format_number(symbol_ms)<<" ms each · ";
                     if(const auto depth=plan.profile.mfsk_interleave_depth();depth>1)
                         display<<(plan.profile.mfsk_message_words?"Agreed ":"up to ")<<depth<<"-word interleaving · ";
-                    if(plan.search.mfsk_coherent_symbol)
+                    if(const auto section=plan.search.mfsk_section_looks(plan.profile)) {
+                        display<<plan.profile.mfsk_looks/section<<" × "
+                            <<launch_command::format_number(section*look_ms)
+                            <<" ms coherent sections combined by power";
+                        if(plan.search.mfsk_coherent_symbol && section<plan.profile.mfsk_looks)
+                            display<<" + full-symbol phase";
+                        display<<" · ";
+                    } else if(plan.search.mfsk_coherent_symbol)
                         display<<launch_command::format_number(symbol_ms)<<" ms full-symbol coherent integration · ";
                     else if(plan.profile.mfsk_looks==1)
                         display<<launch_command::format_number(look_ms)<<" ms coherent integration · ";

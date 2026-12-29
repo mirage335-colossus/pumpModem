@@ -4,6 +4,7 @@
 #include "guard_projection.hpp"
 #include "interference.hpp"
 #include "mfsk_frequency.hpp"
+#include "mfsk_sections.hpp"
 #include "so131_jumps.hpp"
 #include "scoring.hpp"
 #include "search_fft.hpp"
@@ -81,6 +82,7 @@ class MfskBankData {
     const bool coherent_, fhss_, weight_interference_, center_hold_;
     SpectralGuard guard_;
     std::unique_ptr<LongToneGuard> long_guard_;
+    std::unique_ptr<MfskSections> sections_;
     std::unique_ptr<So131Jumps> jumps_;
     const double variance_limit_;
     const unsigned windows_;
@@ -372,6 +374,7 @@ class MfskBankData {
             if (centered) guard_.weight(*centered, edge_bins_, looks_, energy.centered, false);
             guard_.weight(coefficients, edge_bins_, looks_, energy.full, next_ % phases_ == 0);
         }
+        if (sections_) sections_->observe(coefficients, low_bins_, step_, next_);
         // next_ counts FFT looks. Publish a row at each *end* of a
         // stride so row zero is the sum ending at look stride_ - 1.
         // Never touch the oldest retained row before its replacement.
@@ -465,8 +468,13 @@ class MfskBankData {
         const bool clean_grid = long_guard_ && !side_bins_ &&
             (squares >= .99 * total * total ||
              (total >= .95 * look * look * looks_ && squares >= .45 * total * total));
-        if (long_guard_ && !clean_grid && (next_ + 1) % stride_ == 0 &&
-            long_guard_->refine(row.power, side_bins_ != 0)) {
+        const bool refined = long_guard_ && !clean_grid && (next_ + 1) % stride_ == 0 &&
+            long_guard_->refine(row.power, side_bins_ != 0);
+        // The same exact-grid exception applies to section normalization.
+        // Leave calibrated clean-bin sums on their original power scale.
+        const bool sectioned = sections_ && !clean_grid && !refined && (next_ + 1) % stride_ == 0;
+        if (sectioned) sections_->combine(row.power, next_);
+        if (refined || sectioned) {
             total = squares = 0.;
             for (unsigned i = 0; i < positions_; ++i) {
                 total += row.power[i];
@@ -569,7 +577,8 @@ public:
         // The spectral ring can exceed 4 GiB on a wide, hours-long
         // aperture. Quote in 64 bits even when size_t is 32 bits.
         const std::uint64_t rows = history_samples(p) / p.mfsk_history_step() + 1;
-        return sizeof(MfskBankData) + LongToneGuard::workspace(p, s) + So131Jumps::workspace(p,s,rows) +
+        return sizeof(MfskBankData) + LongToneGuard::workspace(p, s) + MfskSections::workspace(p, s) +
+            So131Jumps::workspace(p,s,rows) +
             (uses_satellite_floor(p, s) ? sizeof(SatelliteFloor) + p.mfsk_looks * bins * sizeof(float) : 0) +
             (s.compute != Compute::cpu && s.projection_compute != StageCompute::cpu ?
                 maximum_device_looks * bins * sizeof(Sample) : 0) + rows *
@@ -594,6 +603,7 @@ public:
           center_hold_(!coherent_ && !fhss_ && !search.configured_start && search.mfsk_windows() == 1 && side_bins_ == 1 &&
                        2 * positions_ <= capacity && looks_ >= 2 && looks_ <= 10),
           long_guard_(LongToneGuard::eligible(p, search) ? std::make_unique<LongToneGuard>(p) : nullptr),
+          sections_(search.mfsk_section_looks(p) ? std::make_unique<MfskSections>(p, search) : nullptr),
           jumps_(So131Jumps::eligible(p,search) ?
               std::make_unique<So131Jumps>(p,history_samples(p)/p.mfsk_history_step()+1) : nullptr),
           // The long guard can also encounter strong lines before its
@@ -662,6 +672,7 @@ public:
         background_ = {};
         guard_ = {};
         if (long_guard_) long_guard_->reset();
+        if (sections_) sections_->reset();
         if (jumps_) jumps_->reset();
         if (satellite_floor_) satellite_floor_->reset();
         // Leave the ring neutral for a possible partial opening. Only

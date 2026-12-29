@@ -642,6 +642,82 @@ and compound interference checks, the 170 archival trials, the shifted
 Maryland replays and the Radeon MFSK checks above passed again. The
 final receiver also passed the new ten-look and dropout regressions.
 
+### Coherent sections on 30 m
+
+The 29 December 2026 Cedar Park recordings compare the same native
+receiver on the same 339 s of audio beginning 24 s into each file.
+The Virginia SDR recorded 12 kHz mono audio at K1RA. Each transmission
+used 16 positions at 31.25 Hz spacing and 163.84 s of DATA. The
+[offline replay](../tests/test_matrix_hf_recordings.cpp) tests all
+1,024 words at ordinal zero, a four-second opening region, a single
+±10.2 Hz carrier envelope and one observed quiet slot. It does not give
+the receiver an individual carrier correction, onset, callsign or
+transmitted reference. The control limits phase integration to the
+original short looks by setting only the section spread bound to
+10 Hz. Both branches keep the ordinary interference filters.
+
+| Capture | Tone | Control | Sections, accepted DATA score |
+|---|---:|---|---:|
+| B | 2.56 s | Miss | 11.05 |
+| B2 | 2.56 s | Miss | 10.67 |
+| A2 | 0.64 s | 9.66 | 18.13 |
+
+All four deliveries were word 1004 (`ab3pi`) with physical closure
+and no input gaps. The original on-air analysis also recovered B2
+after separate narrow carrier trials. The one-search comparison here
+holds tuning uncertainty fixed. Other sites in this 15-recording set
+produced no deliveries. In separate earlier Oregon recordings the
+same ±10.2 Hz profile delivered W7PUA and missed KK6PR. The stations
+and captures are correlated. These examples informed the design.
+RF power and the site noise densities were uncalibrated.
+
+In an additional stress replay using the archive's provisional
+openings and scaled background from the other two Virginia tails, the
+±10.2 Hz search missed B at +1 dB, delivered B2 through +2 dB and
+delivered A2 through +3 dB. All three missed at +6 dB. No background
+alone produced DATA. These are individual noise mixtures. The measured
+scores depend on the chosen time window and can change nonmonotonically
+as more noise is added. The observations cannot establish a path-loss
+record or the power required to reproduce them.
+
+The [paired synthetic check](../tests/matrix_interference_sections.hpp)
+uses eight different words, offsets, noise draws and arrivals per
+condition. The first two cases rotate phase at two slow sinusoidal
+rates and remove the wanted signal between 32% and 52% of the word.
+The last uses a stable +0.018 Hz carrier and full-symbol phase in the
+control. The same samples, thresholds, public timing and interference
+filters feed both branches.
+
+| Carrier radius | C/N₀ before interruption | Control | Sections |
+|---|---:|---:|---:|
+| ±10.2 Hz | 8 dB-Hz | 4/8 | 8/8 |
+| ±3 Hz | 5 dB-Hz | 0/8 | 8/8 |
+| ±0.09 Hz | 1 dB-Hz | 8/8 | 8/8 |
+
+These small, fixed regressions measure specific conditions. There were
+no wrong or incomplete deliveries. A separate test reverses polarity
+every 640 ms, erases 25% and verifies identical scores with different
+input chunking. Direct sums check the rolling implementation through
+10,240 looks, including wrap, reset and large time indices. The
+[blocked opening](#continuous-interference-through-a-blocked-opening)
+regression at 2,560 looks, 9 dB-Hz and +30 dB mixed interference
+also recovered all five words with two physical quiet slots, zero gaps
+and 13.32 s in two-worker receiver calls over 13,223.3 s of simulated
+input. This excludes channel generation and does not measure continuous
+live throughput. See the [replay instructions](building.md#matrix-hf-recording-checks).
+
+Two regression failures helped define the fallback. Normalizing
+already clean, centred rows changed their exact FFT power, so the
+receiver keeps those sums intact. A single fine frequency also
+missed a 7 Hz residual with zero declared carrier error. Restoring
+short-look power alongside that frequency recovered both
+[late HF replays](../tests/matrix_deep_replay.hpp), each missing
+45% of its opening, at +73 and −95 ppm. Both delivered all five words
+and closed after two quiet slots. The Vulkan MFSK check passed on
+AMD Radeon Graphics (RADV RENOIR), including 40- and 320-look
+interference cases. This checks the hardware FFT and shared receiver
+path. Section accumulation itself runs on the CPU.
+
 ### Continuous interference through a blocked opening
 
 The [long-page check](../tests/matrix_interference_long.hpp) erases

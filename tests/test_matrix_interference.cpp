@@ -2,6 +2,7 @@
 #include "matrix_interference_channel.hpp"
 #include "matrix_interference_hf.hpp"
 #include "matrix_interference_center.hpp"
+#include "matrix_interference_sections.hpp"
 #include "matrix_interference_composite.hpp"
 #include "matrix_interference_long.hpp"
 #include "matrix_interference_terrestrial.hpp"
@@ -362,6 +363,7 @@ int main(int argc, char** argv) try {
     if(option=="--composite") { hf_trials::composite(); return 0; }
     if(option=="--repeat-composite") { hf_trials::composite(hf_trials::CompositeSet::replication); return 0; }
     if(option=="--front-end") { hf_trials::composite(hf_trials::CompositeSet::front_end); return 0; }
+    if(option=="--section-sensitivity") { hf_trials::section_sensitivity(); return 0; }
     if(option=="--long-uncertain") { hf_trials::long_uncertain_mixed(); return 0; }
     if(option=="--long-continuous") { hf_trials::long_continuous(); return 0; }
     if(option=="--long-continuous-hours") {
@@ -442,6 +444,8 @@ int main(int argc, char** argv) try {
     satellite_routing();
     spectral_history();
     hf_trials::center_hold_checks();
+    hf_trials::section_history();
+    hf_trials::section_reception();
     strong_short_tones();
     long_tone_history();
     sub9_phase_confirmation();

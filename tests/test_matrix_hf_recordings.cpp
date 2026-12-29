@@ -124,7 +124,8 @@ enum class Expect { complete, absent, measure };
 struct Trials {
     unsigned runs = 0, delivered = 0, failed = 0;
 
-    void check(const std::string& name, char run, const IQ& input, Expect expected) {
+    void check(const std::string& name, const Profile& p, const IQ& input, Expect expected,
+               bool compare_sections = false) {
         const std::vector<Sample> samples(input.begin(), input.end());
         for (bool guard : {false, true}) {
             Search s;
@@ -133,16 +134,23 @@ struct Trials {
             s.first_ordinal = 0;
             s.ordinal_count = 1;
             s.quiet_slots = 1;
-            s.carrier_radius_hz = 15;
+            s.carrier_radius_hz = compare_sections ? 10.2f : 15.f;
             s.keep_detector = false;
-            s.suppress_interference = guard;
+            s.suppress_interference = compare_sections || guard;
+            if (compare_sections) {
+                // Cap phase integration below four looks for the control.
+                // Both branches keep the same interference suppression.
+                s.mfsk_section_doppler_hz = guard ? .1f : 10.f;
+                if (bool(s.mfsk_section_looks(p)) != guard)
+                    throw std::runtime_error("Expected a matched section comparison");
+            }
             s.configured_start = false;
             s.acquisition_window_samples = 32000;
-            const auto p = profile(run);
             Receiver rx(p, datapump::Crypto::amateur(), s);
             bool data = false, closed = false, invalid = false;
             std::uint64_t end = 0;
-            std::cout << name << (guard ? " guarded" : " raw");
+            std::cout << name << (compare_sections ? (guard ? " sections" : " control") :
+                                                       (guard ? " guarded" : " raw"));
             for (std::size_t i = 0; i < samples.size(); i += 800) {
                 for (const auto& r : rx.push(std::span(samples).subspan(i, 800))) {
                     if (r.decision == Decision::data) {
@@ -168,7 +176,42 @@ struct Trials {
             std::cout << (invalid ? " FAIL" : data ? "" : " no data") << '\n';
         }
     }
+
+    void check(const std::string& name, char run, const IQ& input, Expect expected) {
+        check(name, profile(run), input, expected);
+    }
 };
+
+// The 29 December 30 m archive holds big-endian Kiwi audio. Use the
+// *same* four-second opening region for every run. No per-reception
+// carrier adjustment, measured onset, reference waveform or zero padding.
+void sections(Trials& trials) {
+    constexpr int hz = 12000, seconds = 339;
+    for (const std::string name : {"B", "B2", "A2"}) {
+        const auto path = archive / name / "va.be";
+        std::ifstream file(path, std::ios::binary);
+        if (!file || std::filesystem::file_size(path) != 415 * hz * 2)
+            throw std::runtime_error("Missing or incomplete 30 m capture " + path.string());
+        std::vector<unsigned char> bytes(2 * hz * seconds);
+        file.seekg(24 * hz * 2);
+        if (!file.read(reinterpret_cast<char*>(bytes.data()), bytes.size()))
+            throw std::runtime_error("Short 30 m capture");
+        std::vector<double> audio(hz * seconds);
+        unsigned zeros = 0;
+        for (std::size_t i = 0; i < audio.size(); ++i) {
+            const int raw = bytes[2*i] * 256 + bytes[2*i+1];
+            if ((zeros = raw ? 0 : zeros + 1) > hz / 2)
+                throw std::runtime_error("Digital silence in 30 m capture");
+            audio[i] = (raw >= 32768 ? raw - 65536 : raw) / 32768.;
+        }
+        const bool slow = name.front() == 'B';
+        const Profile p{.copies=slow ? 2u : 8u, .waveform=Waveform::mid_15_31,
+                        .audio_carrier_hz=1550., .coded_mfsk=true, .mfsk_looks=slow ? 80u : 20u,
+                        .fm_compact=true, .mfsk_blind_limit=1};
+        const auto iq = translate(std::move(audio), hz, 1550, seconds);
+        trials.check(name + " Virginia", p, iq, Expect::complete, true);
+    }
+}
 
 void injection(Trials& trials) {
     // The archived float word is used only to construct post-capture mixtures.
@@ -270,11 +313,13 @@ int main(int argc, char** argv) try {
         arg = 3;
     }
     const std::string_view mode = arg == argc ? "--all" : argv[arg];
-    if (argc > arg + 1 || (mode != "--all" && mode != "--air" && mode != "--margin" && mode != "--if"))
-        throw std::runtime_error("Usage: test_matrix_hf_recordings [--archive PATH] [--all|--air|--margin|--if]");
+    if (argc > arg + 1 || (mode != "--all" && mode != "--air" && mode != "--margin" &&
+                          mode != "--if" && mode != "--sections"))
+        throw std::runtime_error("Usage: test_matrix_hf_recordings [--archive PATH] [--all|--air|--margin|--if|--sections]");
     Trials trials;
     if (mode == "--if" || mode == "--all") injection(trials);
-    if (mode != "--if") air(trials, mode != "--margin", mode != "--air");
+    if (mode == "--sections") sections(trials);
+    else if (mode != "--if") air(trials, mode != "--margin", mode != "--air");
     std::cout << trials.runs << " trials, " << trials.delivered << " delivered, " << trials.failed << " failed\n";
     return trials.failed ? 1 : 0;
 } catch (const std::exception& e) {
