@@ -16,6 +16,140 @@ constexpr int hold=1280;  // 160 ms at 8 ksample/s
 constexpr int per_word=128;
 constexpr std::array<int,3> probes{256,640,1024};
 
+// Theoretical lower bound for exact inversion of this one smoothed word.
+// In the unclamped inverse a constant target shift and an initial state
+// add an affine function of time. Three-point interpolation cancels both.
+int report_span() {
+    const Trial trial(1,0,false);
+    const auto& z=trial.ideal;
+    constexpr int left=10, middle=33, right=123;
+    constexpr double weight=double(middle-left)/(right-left);
+    const auto midpoint=[](int tone) { return tone*hold+hold/2; };
+    std::cout<<"gain\ttau_s\tminimum_required_span_bound_Hz\tavailable_span_Hz\n"
+             <<std::fixed<<std::setprecision(5);
+    for (auto [g,t]:{std::pair{gain,relaxation},std::pair{1.20631,.545},std::pair{1.38,.51}}) {
+        const double a=std::exp(-1./(8000*t));
+        const auto bound=[&](double b, double offset) {
+            double first=0., mid=0., last=0.;
+            for (int i=midpoint(left);i<=midpoint(right);++i) {
+                if (z.at(i)==Sample{} || z.at(i-1)==Sample{})
+                    throw std::runtime_error("Interrupted inverse span calculation");
+                const double f=std::arg(std::complex<double>(z[i])*std::conj(std::complex<double>(z[i-1])))/rad;
+                const double u=b+(f+offset)/(g*a);
+                if (i==midpoint(left)) first=u;
+                if (i==midpoint(middle)) mid=u;
+                if (i==midpoint(right)) last=u;
+                b+=(1.-a)*(u-b);
+            }
+            return std::abs(mid-std::lerp(first,last,weight));
+        };
+        const double span=bound(0.,0.);
+        if (!(std::abs(span-bound(70.35,125.))<1.e-6))
+            throw std::runtime_error("Inverse span depends on affine terms");
+        const auto low=trial.p.position_begin();
+        const double width=trial.p.position_hz(low+trial.p.position_extent()-1)-trial.p.position_hz(low);
+        std::cout<<g<<'\t'<<t<<'\t'<<span<<'\t'<<width<<'\n';
+    }
+    return 0;
+}
+
+// Keep the original command range. Optimize a constant target shift
+// over the entire smoothed train from zero state. All command slopes
+// versus offset are positive, so the two extremes balance at the optimum.
+struct Headroom { double shift, low, high, margin; };
+Headroom command_room(const Trial& trial, double scale) {
+    constexpr double low=-1000., high=937.5;
+    const double a=std::exp(-1./(8000*relaxation));
+    struct Step { double base, slope; };
+    std::vector<Step> commands;
+    commands.reserve(trial.ideal.size());
+    double b=0., slope=0.;
+    Sample prev{};
+    for (auto z:trial.ideal) {
+        if (z==Sample{}) { b=slope=0.; prev={}; continue; }
+        if (prev!=Sample{}) {
+            const double f=std::arg(std::complex<double>(z)*std::conj(std::complex<double>(prev)))/rad;
+            const double u=b+scale*f/(gain*a), v=slope+1./(gain*a);
+            commands.push_back({u,v});
+            b+=(1.-a)*(u-b);
+            slope+=(1.-a)*(v-slope);
+        }
+        prev=z;
+    }
+    const auto evaluate=[&](double shift) {
+        double lo=1.e20, hi=-1.e20;
+        for (auto [u,v]:commands) {
+            const double drive=u+shift*v;
+            lo=std::min(lo,drive);
+            hi=std::max(hi,drive);
+        }
+        return Headroom{shift,lo,hi,std::min(lo-low,high-hi)};
+    };
+    double left=-2000., right=2000.;
+    for (int i=0;i<45;++i) {
+        const auto m=evaluate(std::midpoint(left,right));
+        if (m.low-low<high-m.high) left=m.shift;
+        else right=m.shift;
+    }
+    const auto best=evaluate(std::midpoint(left,right));
+    if (!(std::abs(best.low+best.high-low-high)<1.e-5))
+        throw std::runtime_error("Failed to bracket narrow target shift");
+    return best;
+}
+
+int report_narrow() {
+    std::cout<<"words\tsequence\tgrid\tshift_Hz\tunclamped_min_Hz\tunclamped_max_Hz\tmargin_Hz\n"
+             <<std::fixed<<std::setprecision(3);
+    for (int count:{1,3,9}) for (int seq=0;seq<4;++seq) {
+        const auto print=[&](const char* label, const Headroom& m) {
+            std::cout<<count<<'\t'<<seq<<'\t'<<label<<'\t'<<m.shift<<'\t'<<m.low<<'\t'
+                     <<m.high<<'\t'<<m.margin<<'\n';
+        };
+        const Trial original(count,seq,false);
+        print("32x62.5",command_room(original,1.));
+        print("32x31.25-scaled",command_room(original,.5));
+        print("16x62.5",command_room(Trial(count,seq,false,Grid::compact),1.));
+        print("16x31.25",command_room(Trial(count,seq,false,Grid::dense),1.));
+    }
+    return 0;
+}
+
+int check_narrow() {
+    Trial narrow(1,0,false,Grid::compact), dense(1,0,false,Grid::dense), original(1,0,false);
+    const auto room=command_room(narrow,1.), half=command_room(dense,1.);
+    std::cout<<"grid\tcase\tseed\tdB_Hz\tcomplete\tcorrect\twrong\tjumps\tquiet\tfirst_score\n";
+    for (int seed=1;seed<=4;++seed) {
+        original.plan.search.mfsk_offset_windows=false;
+        narrow.plan.search.mfsk_offset_windows=false;
+        for (double db:{20.,22.}) {
+            std::cout<<"32x62.5\t";
+            original.check("selected",seed,db,125.,0);
+            std::cout<<"16x62.5\t";
+            narrow.check("clean",seed,db,0.,0);
+            std::cout<<"16x62.5\t";
+            narrow.check("selected",seed,db,room.shift,0);
+        }
+        std::cout<<"16x62.5\t";
+        narrow.check("shifted_alt",seed,22.,room.shift,0);
+        original.plan.search.mfsk_offset_windows=true;
+        std::cout<<"32x62.5-local\t";
+        original.check("selected",seed,22.,125.,0);
+        narrow.plan.search.mfsk_offset_windows=true;
+        for (auto* trial:{&narrow,&dense}) {
+            const auto label=trial==&dense ? "16x31.25-local\t" : "16x62.5-local\t";
+            const double shift=trial==&dense ? half.shift : room.shift;
+            if (trial->plan.search.mfsk_windows()!=6) throw std::runtime_error("Missing local windows");
+            std::cout<<label;
+            trial->check("clean",seed,22.,0.,0);
+            std::cout<<label;
+            trial->check("selected",seed,22.,shift,0);
+            std::cout<<label;
+            trial->check("shifted_alt",seed,22.,shift,0);
+        }
+    }
+    return 0;
+}
+
 // Check the two derived receive files against the original stream, then
 // the DATA-only reconstruction against both its bytes and the field table.
 int check_references() {

@@ -38,6 +38,14 @@ the input, UTC address, payload and completion before updating the baseline.
 
 ## Implications for the next implementation
 
+The [exact inverse bound and narrower tone trials](../../satellite/Astra-6.3/measurements/so131-matrix-20261229/sensitivity/README.md#narrower-tones-for-so-131-only)
+support testing **16 positions spaced 31.25 Hz apart for SO-131 only**.
+Keep the full command range for compensation. The matched receiver
+needs the same keyed alphabet and benefits from local frequency windows.
+All four short schedules fit in the model, but none of the 184 s
+schedules did. This is an offline candidate. Leave other satellites,
+ordinary Matrix FSK and FM-D unchanged.
+
 1. Keep [transmit correction](../../../src/matrix/so131_exciter.hpp)
    separate from ground Doppler and receiver tuning. The [bounded inverse](../../../include/datapump/satellite/so131.hpp)
    must advance with the drive actually emitted across glides, interleaved

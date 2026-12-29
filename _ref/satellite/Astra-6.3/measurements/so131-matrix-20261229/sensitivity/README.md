@@ -72,6 +72,96 @@ a 2.0 dB ideal-trajectory gain and a 1.25 dB combined gain at both offsets
 in the four-seed check. These small samples support an approximate
 **1–1.6 dB recovery** on this message.
 
+### Can the original tones be reproduced exactly?
+
+**Theoretical bound for this word.** Even if the fitted one-pole relay
+were exact and noiseless, reproducing the full smoothed frequency trajectory
+of this `ab3pi` word would require **at least 2,763 Hz of command span**.
+The current Matrix limits provide 1,937.5 Hz. This result allows any
+constant downlink frequency shift and any initial filter state. It does
+not bound the sensitivity of a decoder that tolerates distorted tones.
+
+Use the [native limiter model](../../../../../../src/matrix/fm_relay.hpp)
+with fixed gain `g`, relaxation time `τ` and `a = exp(−1/(8000 τ))`.
+Let `f[i]` be the instantaneous frequency of the ideal keyed waveform,
+including transitions, and let `c` be any constant offset. An exact inverse
+must satisfy
+
+```text
+u[i]   = b[i] + (f[i] + c)/(g a)
+b[i+1] = b[i] + (1−a)(u[i]−b[i])
+```
+
+Changing the initial state adds a constant to the unrestricted command
+`u`. Changing `c` adds a constant and a linear ramp. Both disappear when
+subtracting the line between two commands from a third command between
+them in time. The absolute difference cannot exceed the total command
+span, since any point on the line lies between the two endpoint values.
+
+The [calculation](reconstruct.hpp) uses every 8 ksample/s step between
+the midpoints of zero-based tones 10 and 123, with no reset. At tone 33
+the difference is `abs(u33 − (90 u10 + 23 u123)/113)`. These three points
+were selected by inspecting the recorded order. The [results](span.tsv)
+use the study's rounded gain 1.25 and 0.555 s, then the late fit and the
+deployed coefficients as separate constant-channel hypotheses. All three
+exceed the configured span. This is a sufficient test for infeasibility
+under those assumptions. It does not establish a spacecraft bandwidth,
+a need to widen the uplink, or a result for other tone orders.
+
+### Narrower tones for SO-131 only
+
+The [offline comparison](narrow.tsv) keeps the **uplink command limits**
+at −1000 and +937.5 Hz. It reduces the range of **desired downlink tones**
+so that the compensator can use the remaining range. The command can still
+sweep well outside the desired tones. The spans below are distances between
+outer tone centers. They do not measure occupied RF bandwidth.
+
+| Target grid | Tone span | Best shift for one `ab3pi` word | Remaining command margin on each side | Schedules fitting the limits, 1 / 3 / 9 words |
+|---|---:|---:|---:|---:|
+| Field order, 32 × 62.5 Hz | 1937.50 Hz | +63.6 Hz | −1112 Hz | 0/4 · 0/4 · 0/4 |
+| Same instantaneous frequency trajectory scaled by ½ | 968.75 Hz | +31.0 Hz | −80 Hz | 3/4 · 4/4 · 0/4 |
+| 16 × 62.5 Hz | 937.50 Hz | +36.6 Hz | +173 Hz | 2/4 · 0/4 · 0/4 |
+| 16 × 31.25 Hz | 468.75 Hz | +267.5 Hz | **+420 Hz** | **4/4 · 3/4 · 0/4** |
+
+For each uninterrupted train, start the fitted inverse at zero. Before
+clamping, each command depends linearly on the common shift with a positive
+slope. Bisect the shift until the two extreme commands are equally far
+from their limits. A negative margin means the required commands exceed
+the limits. This optimizes worst-case headroom. The earlier +125 Hz
+screen instead optimized the average tone response with clipping allowed.
+
+The last two rows reuse existing 16-position alphabets in the research
+driver. Each has a different keyed order. The 31.25 Hz grid starts at
+−500 Hz and ends at −31.25 Hz, so most of its shift recenters the grid.
+Both ends use the same profile, 10-bit word, UTC address, four copies,
+160 ms tones and 20.48 s DATA duration. The denser grid uses five
+32 ms looks in place of ten 16 ms looks. The half-scaled 32-position
+trajectory tests only the inverse. It has no matching decoder in this test.
+
+**Receiver check.** The [paired trials](narrow-decode.tsv) use the
+direct limiter model and equal mean DATA power. They exercise the full
+post-IF receiver with the field carrier radius, blind depth seven and
+five quiet intervals. The `-local` rows retain the broad search and add
+five overlapping local frequency windows. The field grid uses its earlier
++125 Hz candidate. The two 16-position grids use their respective
+headroom shifts. The decoder receives no measured offset. Each narrow grid
+has its own clean control. The `shifted_alt` rows use the late relay
+hypothesis with the original early-fit inverse.
+
+At 22 dB-Hz, both narrow grids completed all four noise trials with
+local windows, on the clean control, the fitted channel and the late
+channel. With the broad search alone the 16 × 62.5 Hz grid completed
+only one of four even on the clean control. The field grid already
+completed four of four with the broad search. These few trials demonstrate
+decodability, with no evidence of a sensitivity advantage at this level.
+The four nine-word schedules still needed clipping on every grid.
+
+This experiment uses synthetic IQ. The alternative tone orders were
+never transmitted. The live SO-131 exciter excludes the compact profiles.
+Any operational use would require a matching direct-FSK transmit and
+receive selection for NORAD 101101 alone. Keep the ordinary Matrix
+waveforms, other satellites and FM-D audio paths unchanged.
+
 ### Longer continuous transmissions
 
 Each row compares the whole message against its own undistorted version.
@@ -223,11 +313,14 @@ does not establish a decode.
 
 ```sh
 "$out/study" --references
+"$out/study" --span > "$out/span.tsv"
+"$out/study" --narrow > "$out/narrow.tsv"
+"$out/study" --narrow-decode > "$out/narrow-decode.tsv"
 "$out/study" --fit > "$out/fit.tsv"
 "$out/study" --screen > "$out/screen.tsv"
 "$out/study" --tracks > "$out/tracks.tsv"
 "$out/study" --blocks > "$out/long-runs.tsv"
-for table in fit screen tracks long-runs; do
+for table in span narrow narrow-decode fit screen tracks long-runs; do
   cmp "$out/$table.tsv" "$study/$table.tsv" || exit 1
 done
 python3 "$study/summary.py"

@@ -16,6 +16,7 @@ constexpr double rad = 2 * std::numbers::pi / 8000;
 constexpr double gain = 1.25, relaxation = .555;
 constexpr auto archive = SATELLITE_ARCHIVE "/so131-matrix-20261229";
 
+enum class Grid { field, compact, dense };
 struct Trial {
     LinkPlan plan = field_plan(145925000.,436888000.,4,10,7);
     const Profile& p = plan.profile;
@@ -26,7 +27,37 @@ struct Trial {
     std::vector<double> targets;
     IQ ideal;
 
-    Trial(int count, int sequence, bool adverse) {
+    Trial(int count, int sequence, bool adverse, Grid grid=Grid::field) {
+        // Offline SO-131 comparison only. Reuse the 16-position keyed
+        // alphabet at the same clock. The relay path remains direct FSK.
+        if (grid!=Grid::field) {
+            plan.profile.fm_compact=true;
+            if (grid==Grid::dense) {
+                plan.profile.waveform=Waveform::mid_15_31;
+                plan.profile.mfsk_looks=5;
+            }
+            p.validate();
+            const double up=145925000., down=436888000., dial=up-1650.;
+            LinkInputs in{.shift_hz=dial,.shift_oscillator="ic-7100",.spread="hf-best",.carrier_hz=up,
+                .nominal_rf_shift_hz=dial,.rf_reference_hz=.5*(up+down)};
+            in.allow_dense_mfsk=in.fm_compact=true;
+            auto s=plan_search_for_profile(in,p);
+            s.compute=Compute::cpu;
+            s.keep_detector=false;
+            s.quiet_slots=satellite_quiet_slots;
+            s.satellite_carrier_tracking=true;
+            s.track_helper=false;
+            s.clock_sync=ClockSync{};
+            s.mfsk_offset_windows=grid==Grid::dense;
+            s.reserve_satellite_calendars();
+            // The clock allowance at the outer audio tone shrinks on a
+            // narrower grid. Preserve the full field search radius.
+            s.carrier_radius_hz=std::max(s.carrier_radius_hz,plan.search.carrier_radius_hz);
+            if (p.position_count()!=16 || p.tone_spacing_hz()!=(grid==Grid::dense?31.25:62.5) ||
+                s.spread_bins*p.mfsk_frequency_bin_hz()<s.carrier_radius_hz)
+                throw std::runtime_error("Unexpected narrow target grid");
+            plan.search=std::move(s);
+        }
         plan.search.so131_jump_recovery = true;
         plan.search.workers = 1;
         opening = utc_data_start_at_or_after(UtcTime(std::chrono::seconds(1798515950+sequence*360)),p);
@@ -204,12 +235,15 @@ int main(int argc, char** argv) try {
     if (argc==2) {
         const std::string_view mode=argv[1];
         if (mode=="--references") return check_references();
+        if (mode=="--span") return report_span();
+        if (mode=="--narrow") return report_narrow();
+        if (mode=="--narrow-decode") return check_narrow();
         if (mode=="--fit") return report_fits();
         if (mode=="--screen") return report_offsets();
         if (mode=="--tracks") return report_tracks();
         if (mode=="--blocks") return report_blocks();
     }
-    if (argc!=8) throw std::invalid_argument("usage: study --references|--fit|--screen|--tracks|--blocks or study words sequence case seed dB shift_Hz field_start_or_0");
+    if (argc!=8) throw std::invalid_argument("usage: study --references|--span|--narrow|--narrow-decode|--fit|--screen|--tracks|--blocks or study words sequence case seed dB shift_Hz field_start_or_0");
     const int count=std::stoi(argv[1]), sequence=std::stoi(argv[2]), start=std::stoi(argv[7]);
     const std::string model=argv[3];
     if ((count!=1 && count!=3 && count!=9) || sequence<0 || sequence>3 ||
