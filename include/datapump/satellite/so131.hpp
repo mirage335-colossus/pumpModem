@@ -25,16 +25,20 @@ inline constexpr double so131_low_hz=-1000., so131_high_hz=937.5;
 inline constexpr double so131_max_bias_hz=62.5;
 inline constexpr double so131_fitted_gain=1.25, so131_fitted_tau_seconds=.555;
 inline constexpr double so131_fitted_highpass_hz=1./(2.*std::numbers::pi*so131_fitted_tau_seconds);
+// Regularize the inverse's slow correction so a weaker or absent relay
+// high-pass does not turn accumulated compensation into a large new chirp.
+// This is a transmitter choice, distinct from the fitted spacecraft pole.
+inline constexpr double so131_inverse_leak_seconds=1.11;
 
-// The relay model maps a frequency u to g*a*(u-b), where b is the
-// preceding low-pass state. Invert it locally at each sample, including
-// the keyed phase glides. When full inversion is impossible, advance the
-// model with the *actual* bounded drive so the error does not accumulate.
-// The public Matrix tone limits bound both drive and filter state.
+// The relay hypothesis maps a frequency u to g*a*(u-b), where b is the
+// preceding low-pass state. The archival inverse follows that pole.
+// The narrow path leaks its estimate to remain useful if relaxation
+// weakens. Both follow the keyed phase glides and update from the actual
+// bounded drive. Public Matrix limits bound drive and estimated state.
 class So131Precompensation {
     static constexpr double tau=2.*std::numbers::pi;
     const bool narrow_;
-    const double a_, center_, low_, high_, gain_, radians_, slew_;
+    const double a_, center_, low_, high_, gain_, radians_, slew_, leak_;
     double background_=0., phase_=0., shift_=0., destination_=0.;
     std::complex<float> previous_{};
     bool whole_word_=false;
@@ -43,19 +47,30 @@ public:
         : narrow_(narrow), a_(std::exp(-1./(rate*(narrow?so131_fitted_tau_seconds:so131_tau_seconds)))),
           center_(tau*center/rate), low_(tau*low/rate), high_(tau*high/rate),
           gain_(narrow?so131_fitted_gain:so131_gain), radians_(tau/rate),
-          slew_(1.-std::exp(-1./(.008*rate))) {}
+          slew_(1.-std::exp(-1./(.008*rate))),
+          leak_(narrow?std::exp(-1./(rate*so131_inverse_leak_seconds)):1.) {}
     void reset() { background_=phase_=shift_=destination_=0.; previous_={}; whole_word_=false; }
     bool narrow() const { return narrow_; }
     double background_hz() const { return background_/radians_; }
     bool whole_word() const { return whole_word_; }
-    // With an unclipped inverse db/dt = (f + shift)/(gain * tau).
-    // Choose a common offset that brings the physical state back toward
-    // centre over this section. Never erase the accumulated state here.
-    void center_section(double cycles,double seconds,bool whole=false,
-                        double low=-so131_max_bias_hz,double high=so131_max_bias_hz) {
+    struct Forecast { double decay, frequency_gain; };
+    // Exact flat-hold recurrence before limiting. The forecast is affine
+    // in a common target offset and uses the same leakage as correction().
+    Forecast forecast(double seconds) const {
+        const double samples=seconds*tau/radians_;
+        if (leak_==1.) return {1.,samples*(1.-a_)/(a_*gain_)};
+        const double decay=std::pow(leak_,samples);
+        return {decay,(1.-decay)*leak_*(1.-a_)/((1.-leak_)*a_*gain_)};
+    }
+    double command_scale() const { return 1./(a_*gain_); }
+    // A keyed phase turn has a known frequency area. Its short glide
+    // is approximated as an impulse only in the bounded preview.
+    double phase_background_hz(double cycles) const {
+        return cycles*tau/radians_*leak_*(1.-a_)/(a_*gain_);
+    }
+    void section_offset(double hz,bool whole=false) {
         whole_word_=whole;
-        const double bias=background_hz()*gain_*so131_fitted_tau_seconds;
-        destination_=radians_*std::clamp(-(cycles+bias)/seconds,low,high);
+        destination_=radians_*std::clamp(hz,-so131_max_bias_hz,so131_max_bias_hz);
         if (previous_==std::complex<float>{}) shift_=destination_;
     }
     // Return the additional phase only. Apply ground radio Doppler
@@ -71,7 +86,7 @@ public:
             const double x=std::arg(std::complex<double>(sample)*std::conj(std::complex<double>(previous_)))-center_;
             shift_+=slew_*(destination_-shift_);
             const double u=std::clamp(background_+(x+shift_)/(a_*gain_),low_,high_);
-            background_+=(1.-a_)*(u-background_);
+            background_=(background_+(1.-a_)*(u-background_))*leak_;
             phase_=std::remainder(phase_+(u-x),tau);
         }
         previous_=sample;

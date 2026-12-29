@@ -7,26 +7,34 @@
 #include <array>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace datapump::matrix::detail {
+
+// The desired alphabet can be narrower than the physical USB drive.
+// Preflight the full inverse command range before arming the transmitter.
+inline std::pair<double,double> so131_command_band(const Profile& p) {
+    if (p.so131_narrow) return {satellite::so131_low_hz,satellite::so131_high_hz};
+    const auto first=p.position_begin();
+    return {p.position_hz(first),p.position_hz(first+p.position_extent()-1)};
+}
 
 inline satellite::So131Precompensation so131_precompensation(const Profile& p,bool pcm) {
     if (!p.coded_mfsk || p.fm_compact || p.hopping || p.fhss.enabled() || p.guarded_hops())
         throw std::invalid_argument("SO-131 compensation requires direct, fixed-channel Matrix FSK");
-    if (p.so131_narrow) {
-        p.validate();
-        return {pcm ? audio_rate : p.iq_rate_hz(), pcm ? p.transmit_audio_center_hz() : 0.,
-                satellite::so131_low_hz,satellite::so131_high_hz,true};
-    }
-    const auto first=p.position_begin();
+    if (p.so131_narrow) p.validate();
+    const auto [low,high]=so131_command_band(p);
+    const double center=pcm ? p.transmit_audio_center_hz() : 0.;
+    if (pcm && (!std::isfinite(center) || center+low<175. || center+high>=audio_rate/2.))
+        throw std::invalid_argument("SO-131 USB-D command band exceeds the usable audio range");
     return {pcm ? audio_rate : p.iq_rate_hz(), pcm ? p.transmit_audio_center_hz() : 0.,
-            p.position_hz(first),p.position_hz(first+p.position_extent()-1)};
+            low,high,p.so131_narrow};
 }
 
-// A word's frequency area is known from the already interleaved tones.
-// The symmetric frequency glide preserves area. The phase glide contributes
-// the shortest keyed turn. Ignore the partial glides at the two ends of
-// the preview only. The sample-level inverse still follows both exactly.
+// The already interleaved tones determine a bounded affine forecast of
+// the inverse background. The phase glide contributes the shortest keyed
+// turn. Its short support and the two partial glides at the preview edges
+// are approximated here. The sample-level inverse follows both exactly.
 // Try one offset for the entire word before moving the received grid
 // between sections. Each predicted command is affine in that offset.
 // Intersect its feasible intervals at the two ends of each hold. This
@@ -41,29 +49,31 @@ void so131_sections(satellite::So131Precompensation& inverse,std::size_t tones,
     const auto frames=width*hold;
     const double duration=double(hold)/rate;
     const auto plan=[&](std::size_t start,std::size_t end,bool whole) {
-        constexpr double gain=satellite::so131_fitted_gain;
-        constexpr double tau=satellite::so131_fitted_tau_seconds;
-        const auto base=inverse.background_hz();
-        double cycles=0.,low=-satellite::so131_max_bias_hz,high=satellite::so131_max_bias_hz;
+        const auto step=inverse.forecast(duration);
+        const double scale=inverse.command_scale();
+        double base=inverse.background_hz(),response=0.;
+        double low=-satellite::so131_max_bias_hz,high=satellite::so131_max_bias_hz;
         int last=0;
         for (auto i=start;i<end;++i) {
             const auto tone=select(i);
             const double hz=(first_bin+int(tone.position))*(8000./cell_samples);
-            if (i!=start) cycles+=.25*shortest_turn(int(tone.phase_quarters)-last);
+            if (i!=start)
+                base+=inverse.phase_background_hz(.25*shortest_turn(int(tone.phase_quarters)-last));
             last=tone.phase_quarters;
-            const auto constrain=[&](double t) {
-                const double u=base+(hz+cycles/tau)/gain;
-                const double slope=(1.+t/tau)/gain;
+            const auto constrain=[&] {
+                const double u=base+hz*scale;
+                const double slope=response+scale;
                 low=std::max(low,(satellite::so131_low_hz-u)/slope);
                 high=std::min(high,(satellite::so131_high_hz-u)/slope);
             };
-            constrain((i-start)*duration);
-            cycles+=hz*duration;
-            constrain((i+1-start)*duration);
+            constrain();
+            base=step.decay*base+step.frequency_gain*hz;
+            response=step.decay*response+step.frequency_gain;
+            constrain();
             if (whole && low>high) return false;
         }
-        if (low<=high) inverse.center_section(cycles,(end-start)*duration,whole,low,high);
-        else inverse.center_section(cycles,(end-start)*duration);
+        if (low<=high) inverse.section_offset(std::clamp(0.,low,high),whole);
+        else inverse.section_offset(-base/response);
         return true;
     };
     // Bound the lookahead even for manually configured long trains.

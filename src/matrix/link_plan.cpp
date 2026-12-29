@@ -7,6 +7,7 @@
 #include "datapump/tuning.hpp"
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/long_diffuse.hpp"
+#include "matrix/so131_tracks.hpp"
 #include "matrix/tone_transition.hpp"
 #include "illustrative_fhss.hpp"
 
@@ -632,8 +633,19 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
         // per position, in the same word-normalized units as row deposits.
         const double extra = (search.mfsk_windows() - 1) * (2. * Search::mfsk_local_bins(profile) + 1.) *
             profile.position_count() / words;
+        // The track retry shares the FFT but can need every placement
+        // and all 1024 words on a miss. Include it at every start.
+        // Each label lookup deposits all seven centers in one packed
+        // vector. Also charge the two running confidence updates, center
+        // selection and the two likelihood tables made per projection.
+        const auto track_trials = detail::So131Tracks::eligible(profile,search) ?
+            searches / search.mfsk_windows() : 0.;
+        const auto track_work = track_trials ? track_trials *
+            (rows + 3.*tones*detail::So131Tracks::centers/words) +
+            detail::So131Tracks::projection_work(profile)*projections : 0.;
         const auto fft_cost = profile.mfsk_base_look_samples() == 256 ? 2.25 : 1.;
-        return {(searches * rows + (projection_weight * fft_cost + extra) * projections) / reference, searches * words};
+        return {(searches * rows + (projection_weight * fft_cost + extra) * projections + track_work) / reference,
+                (searches + track_trials*detail::So131Tracks::centers) * words};
     }
     if (profile.sub9()) {
         // Budget full independent FFTs even when adjacent starts can reuse a cell.
@@ -2802,7 +2814,9 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         const bool periodic = !inputs.fm_compact && period > 0. && inputs.mfsk_min_depth == 2;
         const bool so50 = inputs.fm_compact && profile.satellite_channel == SatelliteChannel::scheduled(27607) &&
             period == 0. && gap > 0. && inputs.mfsk_min_depth == 1;
-        if (!(minimum > 0.) || inputs.mfsk_message_words || !(periodic || so50))
+        const bool so131 = !inputs.fm_compact && profile.satellite_channel == SatelliteChannel::scheduled(101101) &&
+            period == 0. && inputs.mfsk_min_depth == 2;
+        if (!(minimum > 0.) || inputs.mfsk_message_words || !(periodic || so50 || so131))
             throw std::invalid_argument("Invalid sparse Matrix UTC relay search.");
     }
     if (inputs.interruption != Interruption{} &&

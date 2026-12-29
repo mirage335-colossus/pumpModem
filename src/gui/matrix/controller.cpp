@@ -6923,7 +6923,9 @@ void Controller::activate_impl(Command command,bool scheduled) {
             "Checking and transmitting calibrated random DATA…":"Checking and transmitting the calibrated composite…";
     auto courtesy=transmit&&impl_->on_satellite?
         impl_->satellites.transmit_power(noise,
-            ic7100_matrix_drive_requested(scheduled,radio_power.has_value(),playback_gain)):
+            profile.so131_narrow?
+                ic7100_so131_drive_requested(scheduled,radio_power.has_value(),playback_gain):
+                ic7100_matrix_drive_requested(scheduled,radio_power.has_value(),playback_gain)):
         datapump::matrix::TransmitPower{};
     if(scheduled) {
         const auto deadline=datapump::matrix::UtcTime{std::chrono::floor<std::chrono::nanoseconds>(

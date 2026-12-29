@@ -60,6 +60,11 @@ The archive pairs each SDR stream with its packet timing, dial history
 and site prediction. It distinguishes guided decodes, automatic WideIF
 replay and the modeled 13 dB link reserve.
 
+The [SO-131 recordings and scheduled FSK evidence](../_ref/satellites/SO-131/README.md)
+cover the earlier 32-position passes and the first 16-position return.
+See [receiver and scheduling checks](../_ref/satellites/SO-131/readiness.md)
+for the native decode, failure cases, service cost and weak-pass option.
+
 The [satellite Auto TX power evaluation](../_ref/satellite/Astra-6.3/auto-tx-elevation.md)
 records the antenna, terrain and pass-geometry reasoning behind the shared
 LEO elevation profiles. Auto uses direct station PEP limits with a five-degree

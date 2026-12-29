@@ -183,6 +183,17 @@ void so131_waveform_contract() {
         require(std::abs(p.position_hz(p.position_begin())-low)<1.e-9 &&
                 std::abs(p.position_hz(p.position_begin()+15*p.position_stride())-high)<1.e-9,
                 "SO-131 alphabet escaped its centered narrow frequency extent");
+        require(detail::so131_command_band(p)==std::pair{datapump::satellite::so131_low_hz,
+                                                       datapump::satellite::so131_high_hz},
+                "SO-131 physical command band shrank with its desired tone alphabet");
+        auto low_audio=p;
+        low_audio.audio_carrier_hz=1000.;
+        low_audio.validate(); // Its desired tones still fit positive audio.
+        rejects([&]{(void)detail::so131_precompensation(low_audio,true);},
+                "SO-131 PCM inverse accepted commands below the usable USB audio band");
+        (void)detail::so131_precompensation(low_audio,false);
+        low_audio.audio_carrier_hz=1175.;
+        (void)detail::so131_precompensation(low_audio,true);
         require(p.mean_word_seconds()>10.24,"SO-131 test no longer exercises a multi-section word");
         auto console_bound=p;
         console_bound.satellite_channel=SatelliteChannel::console(101101);
@@ -258,8 +269,30 @@ void so131_waveform_contract() {
             }
             return count;
         };
-        require(pinned(train)<pinned(sample_only),
-                "SO-131 section planner did not reduce edge pinning on a biased train");
+        require(pinned(train)<=pinned(sample_only),
+                "SO-131 section planner increased edge pinning on a biased train");
+        // The regularized inverse can itself eliminate all limiting on
+        // these keyed words. A sustained legal target still exercises an
+        // offset that the bounded forecast must find on the wider grid.
+        if (spacing==62.5) {
+            const DataTone held{static_cast<std::uint16_t>(p.position_begin()+p.position_stride()),0};
+            const auto size=p.max_word_samples();
+            std::vector<Sample> planned(size),fixed(size);
+            const double hz=p.position_hz(held.position);
+            for (std::size_t i=0;i<size;++i)
+                planned[i]=fixed[i]=std::polar(1.f,float(std::remainder(
+                    2.*std::numbers::pi*hz*i/p.iq_rate_hz(),2.*std::numbers::pi)));
+            auto bounded=detail::so131_precompensation(p,false);
+            auto unshifted=detail::so131_precompensation(p,false);
+            detail::so131_sections(bounded,p.tone_count(),p.tone_samples(),p.iq_rate(),0,size,
+                [&](std::size_t){return held;},[&](std::size_t at,std::size_t count) {
+                    for (auto& z:std::span(planned).subspan(at,count))
+                        z*=Sample(std::polar(1.,bounded.correction(z)));
+                });
+            for (auto& z:fixed) z*=Sample(std::polar(1.,unshifted.correction(z)));
+            require(bounded.whole_word() && pinned(planned)<pinned(fixed),
+                    "SO-131 regularized forecast missed a feasible common offset");
+        }
 
         const auto render=[&](std::size_t chunk,double doppler,double phase=0.) {
             auto inverse=detail::so131_precompensation(p,true);
@@ -315,12 +348,104 @@ void so131_waveform_contract() {
     };
     exercise(Waveform::mid_15_31,5,31.25);
     exercise(Waveform::mid_15_62,10,62.5);
+
+    // Forecast and emitted recurrence agree at both native output rates,
+    // including a reversal and the state retained from the preceding hold.
+    const auto p=so131_profile(Waveform::mid_15_62,10);
+    for (const bool pcm : {false,true}) {
+        auto inverse=detail::so131_precompensation(p,pcm);
+        const double rate=pcm?audio_rate:p.iq_rate_hz();
+        const double center=pcm?p.transmit_audio_center_hz():0.;
+        const auto step=inverse.forecast(1.);
+        require(step.decay>0. && step.decay<1.,"SO-131 inverse lost its background regularization");
+        double phase=0.,expected=0.;
+        (void)inverse.correction({1.f,0.f});
+        for (double hz : {125.,-125.}) {
+            expected=step.decay*expected+step.frequency_gain*hz;
+            for (unsigned i=0;i<unsigned(rate);++i) {
+                phase=std::remainder(phase+2.*std::numbers::pi*(center+hz)/rate,2.*std::numbers::pi);
+                (void)inverse.correction(Sample(std::polar(1.,phase)));
+            }
+            require(std::abs(inverse.background_hz()-expected)<.001,
+                    "SO-131 section forecast diverged from the emitted regularized state");
+        }
+    }
+}
+// Exercise the native hold likelihood without giving it a word, shift,
+// fade or chirp hypothesis. The field replay separately tests selection
+// by the streaming receiver and its physical quiet observations.
+void check_tracks() {
+    const auto key=datapump::Crypto::amateur();
+    for (const auto waveform:{Waveform::mid_15_31,Waveform::mid_15_62}) {
+        const bool dense=waveform==Waveform::mid_15_31;
+        auto p=so131_profile(waveform,dense?5:10);
+        p.mfsk_blind_limit=2;
+        Search s;
+        s.so131_jump_recovery=true;
+        s.mfsk_offset_windows=true;
+        s.spread=true;
+        s.spread_bins=dense?19:12;
+        const auto step=p.tone_spacing_hz();
+        const auto hold=p.tone_samples();
+        const auto address=utc_transmit_word_address(p,utc_data_start_at_or_after(
+            UtcTime(std::chrono::seconds(1'800'000'000)),p),0);
+        std::uint16_t mask,unused;
+        const auto code=make_mfsk_code(p,key,address,mask);
+        const auto other=make_mfsk_code(p,key,address+1,unused);
+        auto ordinary=s;
+        ordinary.so131_jump_recovery=false;
+        require(detail::So131Tracks::workspace(p,s,1000)>0 &&
+                !detail::So131Tracks::workspace(p,ordinary,1000),
+                "Missing or unconditional SO-131 hold workspace");
+        auto generic=p;
+        generic.so131_narrow=false;
+        require(!detail::So131Tracks::eligible(generic,s),
+                "Narrow hold search leaked into ordinary FSK");
+        detail::MfskBank bank(p,s);
+        // Each test reverses the slope halfway through. The middle run
+        // alone is present. Detection must survive silent edges, and
+        // losing the entire middle must clear any earlier evidence.
+        constexpr float cutoff=9.7f;
+        for (int shift:{-3,-1,0,1,3}) {
+            const unsigned word=unsigned(689+shift*17);
+            auto iq=modulate(p,make_schedule(p,key,address),word);
+            double phase=0.;
+            const double sweep=shift ? (dense ? 80. : std::abs(shift)==1 ? 160. : 320.) : 0.;
+            for (std::size_t i=0;i<iq.size();++i) {
+                const double t=(double(i%hold)+.5)/hold-.5;
+                const auto hz=shift*step+(i<iq.size()/2?sweep:-sweep)*t/.6;
+                if (i<iq.size()/4 || i>=3*iq.size()/4) iq[i]={};
+                else iq[i]*=Sample(std::polar(1.,phase));
+                phase=std::remainder(phase+2.*std::numbers::pi*hz/p.iq_rate_hz(),2.*std::numbers::pi);
+            }
+            bank.reset(0);
+            bank.update(0,iq,{});
+            const auto hit=bank.score_tracks(code,0,0.,cutoff);
+            require(hit.score>cutoff && (hit.word^mask)==word && hit.work==words*detail::So131Tracks::centers,
+                    "SO-131 hold tracks lost a reversing sweep or shifted grid");
+            require(bank.score_tracks(other,0,0.,cutoff).score<=cutoff,
+                    "SO-131 tracks accepted an unrelated UTC address");
+            const auto prefix=iq.size()/4;
+            bank.reset(0);
+            bank.omit_prefix(prefix,0);
+            bank.update(prefix,std::span(iq).subspan(prefix),{});
+            const auto partial=bank.score_tracks(code,0,0.,cutoff);
+            require(partial.score==hit.score && partial.word==hit.word,
+                    "An omitted quiet prefix altered the observed hold evidence");
+            std::ranges::fill(iq,Sample{});
+            bank.reset(0);
+            bank.update(0,iq,{});
+            require(!bank.score_tracks(code,0,0.,cutoff).work,
+                    "SO-131 retained evidence across reset or scored empty holds");
+        }
+    }
 }
 } // namespace
 
 int main() try {
     check();
     so131_waveform_contract();
+    check_tracks();
     return 0;
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

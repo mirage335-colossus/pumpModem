@@ -171,16 +171,17 @@ void quote_plan(SatelliteLink& quote) {
         quote.plan=shared_satellite_plan(channel,*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db,in.interruption,
                                       in.mfsk_min_depth,in.fm_compact);
     else if(in.interruption.minimum_word_seconds>0) {
-        // The public reference selects a calendar only. SO-50 Auto has
-        // fixed geometry, so compare directly against the physical budget
-        // just as for a shared reference. An integer loss bin can reject
-        // a whole pass with a fractional dB left above the requested margin.
+        // The public reference selects a calendar only. The SO-50 and
+        // SO-131 scheduled alphabets fix the geometry, so compare against
+        // the physical budget just as for a shared reference. An integer
+        // loss bin can reject a pass with reserve still available.
         auto& plan=quote.plan;
         plan=pass_word_plan(channel,*in.carrier_hz,in.interruption,in.mfsk_min_depth,in.fm_compact);
         if(plan.fits) {
-            const bool so50_auto=channel==matrix::SatelliteChannel::scheduled(27607)&&
-                in.fm_compact&&in.mfsk_min_depth==satellite_page_depth;
-            const double actual=so50_auto?quote.cn0_db_hz:in.transmit_dbm-in.path_loss_db-in.noise_dbm_hz;
+            const bool fixed_relay=(channel==matrix::SatelliteChannel::scheduled(27607)&&
+                in.fm_compact&&in.mfsk_min_depth==satellite_page_depth)||
+                channel==matrix::SatelliteChannel::scheduled(101101);
+            const double actual=fixed_relay?quote.cn0_db_hz:in.transmit_dbm-in.path_loss_db-in.noise_dbm_hz;
             plan.received_dbm=actual+in.noise_dbm_hz;
             const double correction=actual-plan.cn0_db_hz;
             plan.cn0_db_hz=actual;
@@ -358,7 +359,11 @@ matrix::LinkPlan shared_satellite_plan(matrix::SatelliteChannel channel,double c
     if(!(cn0>=20&&cn0<=55&&cn0==std::floor(cn0)))
         throw std::invalid_argument("Invalid shared C/N₀.");
     auto in=satellite_inputs(carrier,reserve,fm_compact);
-    in.mfsk_min_depth=minimum_depth;
+    // A fixed, public two-lane search gives the longer SO-131 word room
+    // to integrate weak tones without adding all ordinary UTC addresses.
+    const bool sensitive=channel==matrix::SatelliteChannel::scheduled(101101)&&!fm_compact&&
+        interruption.period_seconds==0.&&interruption.minimum_word_seconds==so131_sensitive_floor;
+    in.mfsk_min_depth=sensitive?2:minimum_depth;
     in.interruption=interruption;
     // A canonical pair avoids step rounding or local wattage selecting
     // different rates at the same declared reference. Never send this
@@ -366,8 +371,10 @@ matrix::LinkPlan shared_satellite_plan(matrix::SatelliteChannel channel,double c
     in.transmit_dbm=30;
     in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-cn0;
     // Bind the returned copy, never the cached geometry shared across relays.
-    auto plan=cached_plan(in,{},false,channel);
+    auto plan=cached_plan(in,{},sensitive,channel);
     plan.profile.satellite_channel=channel;
+    if(sensitive&&plan.fits)
+        plan.preferred_rate_note="Two-word SO-131 sensitivity calendar. Set 24 s/word at both stations.";
     return plan;
 }
 namespace {
@@ -444,10 +451,10 @@ bool matrix_receive_window(const satellite::Pass& pass,const satellite::Mode& mo
     if(pass.continuous||target<=0||!std::isfinite(utc)||!std::isfinite(uncertainty_seconds)||
        uncertainty_seconds<0||!std::isfinite(length)||length<=0||
        !(pass.peak_utc>=pass.start_utc&&pass.peak_utc<=pass.end_utc))return true;
-    // A distant SO-50 sender can reserve an entire long word or several
-    // short ones near either edge. Protect the whole local visibility
-    // window from surveys, including setup and acquisition guards.
-    if(mode.norad==27607)return utc>=pass.start_utc-15.-uncertainty_seconds&&
+    // A distant SO-50 or SO-131 sender can reserve a complete word near
+    // either edge. Protect all local visibility from surveys, including
+    // setup and acquisition guards.
+    if(mode.norad==27607||mode.norad==101101)return utc>=pass.start_utc-15.-uncertainty_seconds&&
         utc<=pass.end_utc+15.+uncertainty_seconds;
     // Center the public DATA target on culmination like the planner. When
     // one side is short, preserve the duration by borrowing the other side.
@@ -480,7 +487,9 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
         const bool extra=count==3&&interruption.period_seconds>0&&!settings.shared_cn0_db_hz;
         if(count==3&&!extra)continue;
         const double floor=extra?short_page_seconds:*std::ranges::min_element(pass_word_floors,{},[seconds](int value){
-            return std::abs(value-seconds);
+            // The SO-131 sensitivity option is added separately after
+            // pricing the established automatic calendars.
+            return value==so131_sensitive_floor?std::numeric_limits<double>::infinity():std::abs(value-seconds);
         });
         if(floor<2*interruption.gap_seconds)break;
         interruption.minimum_word_seconds=floor;
@@ -525,6 +534,19 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
             admit({floor,pass_word_plan(channel,carrier,interruption,satellite_page_depth,true)});
         }
         return accepted;
+    }
+    if(mode.norad==101101&&!settings.shared_cn0_db_hz) {
+        // Keep the established calendars first. An additional sensitivity
+        // search may use remaining work, with the same bank at both ends.
+        double remaining=1.;
+        for(const auto& entry:calendars)remaining-=entry.plan.estimated_receiver_work;
+        auto gap=interruption;
+        gap.minimum_word_seconds=so131_sensitive_floor;
+        auto extra=pass_word_plan(channel,carrier,gap,satellite_page_depth,false);
+        if(extra.fits&&extra.estimated_receiver_work<=remaining&&calendars.size()<matrix::satellite_calendar_limit) {
+            extra.search.quiet_slots=matrix::satellite_quiet_slots;
+            calendars.push_back({so131_sensitive_floor,std::move(extra)});
+        }
     }
     if(calendars.empty())return {};
     double remaining=1.-calendars.front().plan.estimated_receiver_work;

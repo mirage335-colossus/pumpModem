@@ -5,7 +5,7 @@
 #include "interference.hpp"
 #include "mfsk_frequency.hpp"
 #include "mfsk_sections.hpp"
-#include "so131_jumps.hpp"
+#include "so131_tracks.hpp"
 #include "scoring.hpp"
 #include "search_fft.hpp"
 #include "../fsk_history.hpp"
@@ -84,6 +84,7 @@ class MfskBankData {
     std::unique_ptr<LongToneGuard> long_guard_;
     std::unique_ptr<MfskSections> sections_;
     std::unique_ptr<So131Jumps> jumps_;
+    std::unique_ptr<So131Tracks> tracks_;
     const double variance_limit_;
     const unsigned windows_;
     const std::size_t rows_;
@@ -367,6 +368,7 @@ class MfskBankData {
         LookEnergy energy;
         auto coefficients = transform(samples, stop, {}, raw, windows_ > 1 ? &centered : nullptr, &energy);
         if (jumps_) jumps_->observe(next_,coefficients);
+        if (tracks_) tracks_->observe(next_,first_complete_,coefficients);
         if (long_guard_) long_guard_->observe(coefficients, low_bins_, step_, next_, first_complete_);
         if (weight_interference_) {
             // CPU and accelerator projections meet here. Only the full
@@ -578,7 +580,7 @@ public:
         // aperture. Quote in 64 bits even when size_t is 32 bits.
         const std::uint64_t rows = history_samples(p) / p.mfsk_history_step() + 1;
         return sizeof(MfskBankData) + LongToneGuard::workspace(p, s) + MfskSections::workspace(p, s) +
-            So131Jumps::workspace(p,s,rows) +
+            So131Jumps::workspace(p,s,rows) + So131Tracks::workspace(p,s,rows) +
             (uses_satellite_floor(p, s) ? sizeof(SatelliteFloor) + p.mfsk_looks * bins * sizeof(float) : 0) +
             (s.compute != Compute::cpu && s.projection_compute != StageCompute::cpu ?
                 maximum_device_looks * bins * sizeof(Sample) : 0) + rows *
@@ -606,6 +608,8 @@ public:
           sections_(search.mfsk_section_looks(p) ? std::make_unique<MfskSections>(p, search) : nullptr),
           jumps_(So131Jumps::eligible(p,search) ?
               std::make_unique<So131Jumps>(p,history_samples(p)/p.mfsk_history_step()+1) : nullptr),
+          tracks_(So131Tracks::eligible(p,search) ?
+              std::make_unique<So131Tracks>(p,history_samples(p)/p.mfsk_history_step()+1) : nullptr),
           // The long guard can also encounter strong lines before its
           // delayed background is ready, even with a single centre bin.
           // Keep coherent and wide-aperture estimators on their own scales.
@@ -642,6 +646,11 @@ public:
     }
 
     bool center_hold() const { return center_hold_; }
+    So131Jumps::Result score_tracks(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
+        if (!tracks_ || start < origin_) return {};
+        return tracks_->score(code,evidence_index(start,1./(1.+ppm*1.e-6)),cutoff);
+    }
+
     So131Jumps::Result score_jumps(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
         if (!jumps_ || start < origin_) return {};
         const auto index = [&](std::size_t offset) {
@@ -674,6 +683,7 @@ public:
         if (long_guard_) long_guard_->reset();
         if (sections_) sections_->reset();
         if (jumps_) jumps_->reset();
+        if (tracks_) tracks_->reset();
         if (satellite_floor_) satellite_floor_->reset();
         // Leave the ring neutral for a possible partial opening. Only
         // real projections can dirty rows. Charging the whole (possibly
@@ -1169,6 +1179,10 @@ public:
     void forget_frequency() { std::visit([](auto& d) { d.forget_frequency(); }, data_); }
     std::uint64_t origin() const { return std::visit([](const auto& d) { return d.origin(); }, data_); }
     unsigned tracking_bins() const { return std::visit([](const auto& d) { return d.tracking_bins(); }, data_); }
+    So131Jumps::Result score_tracks(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
+        return std::visit([&](const auto& d) { return d.score_tracks(code,start,ppm,cutoff); },data_);
+    }
+
     So131Jumps::Result score_jumps(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
         return std::visit([&](const auto& d) { return d.score_jumps(code,start,ppm,cutoff); },data_);
     }

@@ -102,7 +102,10 @@ matrix::LinkPlan satellite_profile_plan(const matrix::LinkInputs&,const matrix::
                                         std::optional<matrix::Waveform> waveform={});
 // Public LEO calendars. The peer can reproduce any of them without knowing
 // the sender's location, power, message size or remaining visibility.
-inline constexpr std::array pass_word_floors{2,5,10,15,20,30,45,60,90,120,150,180,225,270,300,360,420,480,540,600,750,900};
+// The 24 s floor selects a 24.576 s sparse SO-131 calendar. The integer
+// setting uses the existing persisted seconds-per-word field.
+inline constexpr double so131_sensitive_floor=24.;
+inline constexpr std::array pass_word_floors{2,5,10,15,20,24,30,45,60,90,120,150,180,225,270,300,360,420,480,540,600,750,900};
 matrix::LinkPlan pass_word_plan(matrix::SatelliteChannel,double carrier_hz,matrix::Interruption,unsigned minimum_depth=1,
                                 bool fm_compact=false);
 double pass_data_target(const satellite::Mode&);

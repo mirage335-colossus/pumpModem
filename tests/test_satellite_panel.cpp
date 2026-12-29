@@ -2439,6 +2439,32 @@ void panel_fm_schedule() {
             check(status.find("Experimental USB-D TX · transparent Mode 1 only, no regeneration.")!=std::string::npos,
                   "SO-131 transparent Mode 1 instructions missing");
         panel.finish_transfer();
+        if(catalog()[i].norad==101101) {
+            // The fixed Cedar Park fixture fits Auto at 16 dB reserve.
+            // At 17 dB, suggest the coordinated calendar without booking it.
+            check(panel.select(F::satellite_indoor_loss,"20")&&
+                  panel.select(F::satellite_margin,"16")&&panel.queue_transfer(1),
+                  "SO-131 Auto lost a feasible pass");
+            panel.finish_transfer();
+            check(panel.select(F::satellite_margin,"17"),"Could not set SO-131 cutoff");
+            const bool queued=panel.queue_transfer(1);
+            check(!queued&&!panel.pending()&&
+                  get(F::satellite_feedback).text.find("24 s at both stations")!=std::string::npos,
+                  "Missing verified SO-131 sensitivity suggestion or unexpected reservation: "+
+                  get(F::satellite_feedback).text);
+            check(panel.select(F::satellite_pass_use,"24"),"Missing coordinated SO-131 sensitivity choice");
+            panel.poll(utc+.2,true,false,false);
+            check(!panel.automatic_pass_rx()&&panel.tracking_interruption().minimum_word_seconds==24.&&
+                  panel.queue_transfer(1),"SO-131 sensitivity choice did not reach scheduled TX and RX");
+            panel.poll(utc+.3,true,false,false);
+            check(panel.pending()&&panel.pending()->link.plan.profile.mfsk_sparse_utc&&
+                  panel.pending()->link.plan.profile.so131_narrow&&
+                  panel.pending()->link.plan.word_seconds==24.576&&
+                  get(F::satellite_status).text.find("24 s/word at both stations")!=std::string::npos,
+                  "SO-131 sensitivity reservation omitted its waveform or matching peer setting");
+            panel.finish_transfer();
+            check(panel.select(F::satellite_pass_use,"auto"),"Could not restore SO-131 automatic calendars");
+        }
     }
 }
 void private_file() {

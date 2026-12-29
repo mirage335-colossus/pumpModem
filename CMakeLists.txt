@@ -378,7 +378,7 @@ if(NOT DATAPUMP_BUILD_WASM)
     add_test(NAME matrix_so131 COMMAND test_matrix_so131)
     add_executable(test_matrix_satellite_recordings EXCLUDE_FROM_ALL tests/test_matrix_satellite_recordings.cpp)
     target_include_directories(test_matrix_satellite_recordings PRIVATE src)
-    target_link_libraries(test_matrix_satellite_recordings PRIVATE datapump_matrix datapump_satellite)
+    target_link_libraries(test_matrix_satellite_recordings PRIVATE datapump_gui_application datapump_matrix datapump_satellite)
     target_compile_definitions(test_matrix_satellite_recordings PRIVATE
       SATELLITE_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements")
     # Explicit offline field replay only. Neither capture support library
@@ -527,6 +527,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
       add_test(NAME satellite_panel_maps COMMAND test_satellite_panel --maps)
       add_test(NAME satellite_panel_application COMMAND test_satellite_panel --application)
       set_tests_properties(satellite_panel_fm satellite_panel_maps satellite_panel_application PROPERTIES TIMEOUT 60)
+      set_tests_properties(satellite_panel_application PROPERTIES RUN_SERIAL TRUE)
     else()
       add_test(NAME satellite_${component} COMMAND test_satellite_${component})
     endif()
@@ -574,7 +575,9 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_satellite_fm PRIVATE datapump_gui_application datapump_matrix datapump)
   target_include_directories(test_satellite_fm PRIVATE src)
   add_test(NAME satellite_so131_edges COMMAND test_satellite_fm --so131-edges)
-  set_tests_properties(satellite_fm satellite_so131_edges PROPERTIES TIMEOUT 180)
+  # Each complete replay fits its deadline alone. Running them beside
+  # the full Matrix simulation can exhaust the same wall-clock limit.
+  set_tests_properties(satellite_fm satellite_so131_edges PROPERTIES RUN_SERIAL TRUE TIMEOUT 180)
   target_link_libraries(test_satellite_interruptions PRIVATE datapump_gui_application datapump_matrix datapump)
   # Includes blind acquisition across all seven interleaver depths.
   set_tests_properties(satellite_interruptions PROPERTIES TIMEOUT 180)

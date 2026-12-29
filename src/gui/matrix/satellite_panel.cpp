@@ -296,7 +296,8 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     auto& pass_use=field(F::satellite_pass_use);
     pass_use.options={{"auto","Auto · 50%"},{"shortest","Shortest"}};
     for(const auto seconds:pass_word_floors)
-        pass_use.options.push_back({std::to_string(seconds),std::to_string(seconds)+" s"});
+        pass_use.options.push_back({std::to_string(seconds),std::to_string(seconds)+
+            (seconds==so131_sensitive_floor?" s · SO-131 sensitivity (both stations)":" s")});
     pass_use.selected="auto";
     field(F::satellite_power).selected=ui::satellite_auto_power_id;
     power_options();
@@ -692,7 +693,8 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
         power=matrix::TransmitPower{};
         power.fm_audio=fm_audio();
         power.so131_compensation=!noise&&catalog()[*active_].norad==101101;
-        allow_drive=allow_drive&&!noise&&catalog()[*active_].norad==27607&&live_transfer();
+        allow_drive=allow_drive&&!noise&&live_transfer()&&
+            (catalog()[*active_].norad==27607||catalog()[*active_].norad==101101);
     }
     if(!noise&&active_&&*active_<catalog().size()&&catalog()[*active_].norad==7530)
         power.edge_ramp_seconds=.1;
@@ -720,7 +722,8 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
             const auto original=usb_mixer_;
             const auto envelope=power.automatic;
             const bool strong_eligible=strong_drive_eligible_;
-            power.ready=[owner=monitor_,key,drive,device,original,envelope,strong_eligible,activation](std::stop_token stop) {
+            const bool so131=active_&&catalog()[*active_].norad==101101;
+            power.ready=[owner=monitor_,key,drive,device,original,envelope,strong_eligible,activation,so131](std::stop_token stop) {
                 if(stop.stop_requested()||ic7100_playback(device)!=original||
                    (envelope&&envelope->load(std::memory_order_relaxed)!=matrix::AveragePower::full))return false;
                 Ic7100Playback actual;
@@ -728,7 +731,7 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
                     std::lock_guard lock(drive->mutex);
                     if(drive->finished)return false;
                     const auto usb_mod=owner->usb_mod_level();
-                    if(activation&&usb_mod!=44)return false;
+                    if((activation||so131)&&usb_mod!=44)return false;
                     actual=ic7100_prepare_drive(device,drive->lease,original,usb_mod,true,strong_eligible);
                     drive->target=ic7100_drive_target(original,usb_mod,true,strong_eligible);
                     if(drive->target!=Ic7100DriveTarget::none)drive->prepared=actual;
@@ -855,7 +858,7 @@ bool SatellitePanel::begin_transmit(double applied_watts,const matrix::Profile& 
         drive_eligible_=ic7100_matrix_drive_allowed(policy);
         strong_drive_eligible_=ic7100_matrix_strong_drive_allowed(policy);
     }
-    if(active_&&catalog()[*active_].norad==27607&&native_mixer_&&monitor_&&
+    if(active_&&(catalog()[*active_].norad==27607||catalog()[*active_].norad==101101)&&native_mixer_&&monitor_&&
        transmitting_watts_&&usb_&&*usb_&&live_transfer()) {
         const auto budget=settings();
         const Ic7100MatrixDrivePolicy policy{
@@ -865,9 +868,11 @@ bool SatellitePanel::begin_transmit(double applied_watts,const matrix::Profile& 
             .scheduled=transfer_->index==*active_,.fixed_channel=profile.address_mode==matrix::AddressMode::utc&&
                 !profile.hopping&&!profile.fhss.enabled(),.coded_mfsk=profile.coded_mfsk,
             .tx_dial_hz=tx_dial_,.applied_watts=applied_watts};
-        drive_eligible_=budget.auto_scale==1.&&
-            ic7100_so50_drive_allowed(policy,catalog()[*active_].norad,profile.fm_compact,monitor_->usb_mod_level());
-        strong_drive_eligible_=false;
+        const bool so131=catalog()[*active_].norad==101101;
+        drive_eligible_=budget.auto_scale==1.&&(so131?
+            ic7100_so131_drive_allowed(policy,101101,profile.so131_narrow,monitor_->usb_mod_level()):
+            ic7100_so50_drive_allowed(policy,27607,profile.fm_compact,monitor_->usb_mod_level()));
+        strong_drive_eligible_=so131&&drive_eligible_;
     }
     return true;
 }
@@ -2589,6 +2594,25 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
         best=std::move(offer);
     }
     if(!best) {
+        // The deeper SO-131 calendar may not fit alongside the ordinary
+        // Auto bank. Show an independently checked option without silently
+        // reserving a waveform the remote receiver may not be searching.
+        if(!paired&&budget.fill_pass&&!budget.minimum_word_seconds&&budget.gap_seconds!=0.) {
+            auto coordinated=budget;
+            coordinated.fill_pass=false;
+            coordinated.minimum_word_seconds=so131_sensitive_floor;
+            for(const auto& op:opportunities) {
+                const auto& mode=catalog()[op.index];
+                if(mode.norad!=101101)continue;
+                const auto offer=plan_transfer(orbits_.at(mode.norad),op,*predictions_.site,destination(),
+                    coordinated,earliest,words,matrix::satellite_quiet_slots,repeats,kind);
+                if(!offer||!offer->link.plan.profile.mfsk_sparse_utc||
+                   (live&&!prediction_covers(op,offer->start_utc,offer->latest_end_utc)))continue;
+                error("No Auto pass fits. SO-131 meets the reserve with Pass use set to 24 s at both stations. "
+                      "Match this setting with the peer before scheduling.");
+                return false;
+            }
+        }
         if(paired)error("No pass fits both AO-7 trains and quiet. Select A or B for a single mode.");
         else if(geo_only())error(opportunities.empty()?
             "No current GEO path. Check station and destination coverage above 5°.":
@@ -3290,7 +3314,10 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 s<<number(t.payload_words*t.link.plan.word_seconds,1)<<" s planned DATA\n";
                 if(floor>0) {
                     s<<"Peer RX · ";
-                    if(t.link.plan.profile.mfsk_sparse_utc)
+                    if(t.link.plan.profile.mfsk_sparse_utc&&t.link.plan.profile.so131_narrow)
+                        s<<(t.pass_target_seconds>0?"Auto or ":"")<<compact(floor)
+                         <<" s/word at both stations · "<<compact(t.grid_seconds())<<" s UTC grid · ";
+                    else if(t.link.plan.profile.mfsk_sparse_utc)
                         s<<"Auto · "<<compact(t.grid_seconds())<<" s UTC grid · ";
                     else s<<(t.pass_target_seconds>0?"Auto or ":"")<<compact(floor)<<" s/word · ";
                     s<<(t.link.shared_cn0_db_hz?compact(*t.link.shared_cn0_db_hz)+" dB-Hz":"Auto")
@@ -3303,7 +3330,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
              <<number(t.min_margin_db,1)<<" dB\n"
              <<"Extra RX loss after reserve "<<number(std::max(0.,t.downlink_headroom_db),1)
              <<" dB est.\n";
-            if(catalog()[t.index].norad==27607&&t.link.plan.profile.mfsk_sparse_utc) {
+            if((catalog()[t.index].norad==27607||catalog()[t.index].norad==101101)&&
+               t.link.plan.profile.mfsk_sparse_utc) {
                 const auto slots=t.link.plan.profile.receive_tail_slots(t.payload_words,t.quiet);
                 s<<"Peer RX · keep listening for "<<number(t.link.plan.word_seconds*slots,1)
                  <<" s after DATA · "<<slots<<" quiet slots\n";

@@ -273,41 +273,67 @@ room for both residual motion and the transmitter's ±62.5 Hz centering
 adjustment. If no protected plan fits, check the budget and schedule.
 The planner will leave the link unavailable.
 
-**SO-131 reception.** If ordinary Matrix scoring misses, the receiver
-also compares frequency changes across successive tones against each
-candidate's keyed sequence. It reuses the native spectra, omits missing
-observations and charges the extra response hypotheses against the
-decision threshold. It never adds these scores to the ordinary score.
-A jump decision cannot train fine frequency tracking. This retry supports
-fixed coded FSK with full-resolution history, up to seven interleaved
-words, 64 positions and a 512-point projection FFT. The regular search
-remains available outside that range. In the archived Arkansas AR2
-recording this recovered a word and reached five scored quiet slots where
-ordinary processing missed it. A weaker attempt in the same interval
-illustrates why a quiet decision alone cannot prove RF silence.
+**For a weak predicted pass**, set **Pass use → 24 s · SO-131
+sensitivity** at **both stations** before scheduling. Keep the satellite,
+shared C/N₀, margin and relay-gap settings matched. In the reference setup,
+this gives 24.576 s per ten-bit word, two interleaved lanes and an opening
+every 12.288 s. It needs about 3.77 dB less *modeled* C/N₀ than the 20.48 s
+calendar. If Auto cannot reserve a pass, the panel checks this alternative
+and suggests it only when the forecast fits. It leaves both station
+settings and the queue unchanged. The tradeoff is a longer wait and less DATA per
+pass. Keep receiving for the indicated quiet tail, 122.88 s after a single
+word. This choice uses a different UTC placement sequence. An Auto peer
+with the two default calendars will miss it.
+
+**Auto** retains the 6.144 s and 20.48 s calendars in the reference setup.
+It only adds a search when both peers can fit the public set in the
+receiver work budget. A fixed SO-131 schedule uses the actual fractional
+C/N₀ when checking reserve. If the usual pass samples miss, the planner
+also checks legal UTC starts that could still meet the request. It retains
+the full uplink, downlink, occupied band, launch allowance and duration
+checks. During reception the station protects the whole visible pass
+against survey retunes.
+
+**SO-131 reception.** Wide IF acquisition uses the actual 16-tone span
+and keeps 4.096 s of samples while it checks the initial estimate. The
+RF search still covers ±3 kHz. With the narrower grid a partial set of
+tones can suggest several centers. The receiver waits for eight time
+views and allows for the half-spacing between the alphabet midpoint and
+the nominal reference.
+
+Ordinary Matrix scoring runs first. The jump retry compares changes across
+successive tones with the keyed sequence. It works with full-resolution
+fixed coded FSK, up to seven interleaved words and 64 positions. The long
+narrow schedule has another option when fades or weak peaks defeat those
+checks. It integrates energy within a hold along flat, rising and falling
+frequency paths and checks seven residual centers. The amount and direction
+of sweep can change from tone to tone. On the two-look brief and four-look
+sensitivity schedules the ordinary and jump receivers cover the short holds.
+
+Both retries share the original FFTs. They omit missing observations,
+use their own charged thresholds and cannot train fine frequency tracking.
+A quiet decision alone cannot prove that the relay was silent.
 
 **SO-131 transmit compensation.** The transmitter previews the actual
-interleaved tone order and phase turns. It first tries one common offset
-for the word. If that would exhaust the available range, it recalculates
-over shorter sections of at most 10.24 s. It smooths offset changes and
-updates the relay model from the bounded command on every sample, including
-transitions across words. The new estimates are gain 1.25 and relaxation
-time 0.555 s, based on the early part of the 29 December return.
+interleaved tone order and keyed phase turns. It prefers a common offset
+near zero and falls back to sections of at most 10.24 s when necessary.
+The model uses gain 1.25 and a 0.555 s relaxation time from the 29 December
+return. The correction now decays with a 1.11 s time constant, reducing
+the error when the relay produces much less chirp. The [paired trials](../_ref/satellites/SO-131/20261229-1652/tx-robustness.md)
+show the cost near the fitted relay's weak-signal limit.
 
-The narrower target grid leaves room to correct sustained tones. **Allow
-for the full −1000 to +937.5 Hz transmit command range**, plus filter
-skirts and ground Doppler. The transmitter applies ground Doppler separately.
-Sustained low or high tones can still exhaust the range. The
-[scheduled simulations](validation.md#so-131-scheduled-fsk) include a
-second relay fit to test sensitivity to model error.
+**Allow for the full −1000 to +937.5 Hz transmit command range**, plus
+filter skirts and ground Doppler. Playback checks that range before keying.
+The exciter smooths offset changes, updates its state from the bounded
+command across words, and applies ground Doppler separately. A sustained
+run at one edge can still reach the limit.
 
-In the [first 16-position field test](../_ref/satellites/SO-131/20261229-1652/field/README.md),
-the expected word ranked first among 1,024 candidates when analyzed offline
-at the known opening. Most of the evidence came from the second half of
-the 20.48 s recording. The standard receiver missed the word, including
-with three fixed-center controls. Sensitivity and longer transmissions
-remain unqualified. Preserve the original USB bandwidth when investigating
-weak returns near the edge of the converted recording.
+The [original 16-position test](../_ref/satellites/SO-131/20261229-1652/field/README.md)
+returned evidence mainly in the second half of 20.48 s of DATA. The
+receiver at the time missed the word. The [updated native replay](../_ref/satellites/SO-131/README.md#replaying-the-receiver)
+recovers `ab3pi` and five quiet intervals with automatic tuning. It uses
+the original recording, which predates the new transmit correction. This
+one return cannot establish on-air sensitivity or longer-pass behavior.
 
 **Earlier 32-position grid.** In the [29 December compensated field test](../_ref/satellite/Astra-6.3/measurements/so131-matrix-20261229/README.md),
 the Arkansas recording yielded `ab3pi` and five scored quiet slots in
@@ -1726,6 +1752,18 @@ playback and volume checks. It requires USB MOD exactly 44 and leaves
 that control unchanged. The 70 cm boost does not apply. This is one
 station's field reference. The deviation at another radio can differ.
 
+**SO-131 has a separate USB-D reference.** For a scheduled narrow-grid
+transmission with Auto at 100%, an actual 50 W setting near 145.925 MHz,
+automatic CI-V keying, uncalibrated output and TX Volume exactly 100%,
+the app can temporarily raise a recognized, matched native IC-7100
+playback pair to **−8 dB**. It requires USB MOD **44** at setup and
+rechecks that value before preparing the mixer. The same pairing and
+restoration checks apply. It leaves USB MOD and stronger settings alone.
+A reduced volume, calibrated audio, manual PTT or fixed watt setting
+does not authorize this adjustment. The [trial C station record](../_ref/satellites/SO-131/20261229-1652/field/README.md)
+used this mixer level with a higher digital peak. Measure the RF output
+separately when changing the radio or audio chain.
+
 <a id="peak-limited-ic-7100-playback"></a>
 
 **Adaptive playback.** Satellite and Console use the same
@@ -2532,7 +2570,8 @@ to the simulated 12 kHz IF. It has no samples from outside the SDR's
 filter. It checks the expected word and UTC address independently of
 the search. AO-73 in New York, JO-97 in New Mexico and SO-131 in
 Arkansas each yielded one correct word followed by five scored quiet
-slots. The SO-131 control without jump recovery yielded no word.
+slots. The earlier SO-131 controls without jump recovery yielded no word.
+Use `--so131-narrow` for the 16-position return and its shifted-UTC control.
 These are software replays and cannot measure the IC-7100's RF bandwidth.
 
 The optional [SO-50 replay](validation.md#so-50-scheduled-access-and-recorded-reception)

@@ -1530,9 +1530,29 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
         }
         handoff += 16384;
     }
+    // A bank shares one coarse IF owner. Use the widest SO-131 target
+    // grid present, retaining the full RF uncertainty independently.
+    using Tracking = detail::SatelliteIf::Tracking;
+    bool so131 = profile.so131_narrow;
+    double so131_spacing = profile.tone_spacing_hz();
+    for (const auto& alt : alternatives) {
+        so131 &= alt.profile.so131_narrow;
+        so131_spacing = std::max(so131_spacing,alt.profile.tone_spacing_hz());
+    }
+    Tracking tracking = Tracking::so50;
+    const auto inspect_profile = [&](const Profile& p) {
+        const auto samples = p.audio_samples(p.tone_samples());
+        if (!p.fm_compact || p.satellite_channel != SatelliteChannel::scheduled(27607) || samples > 3072)
+            tracking = Tracking::general;
+        else if (tracking != Tracking::general && samples == 3072)
+            tracking = Tracking::so50_64ms;
+    };
+    inspect_profile(profile);
+    for (const auto& alt : alternatives) inspect_profile(alt.profile);
+    if (so131) tracking = so131_spacing<=31.25 ? Tracking::so131_31 : Tracking::so131;
     const auto monitor = observe ? AuxiliaryMonitor::working_bytes(auxiliary_radius) : 0;
     ReceiveBank receiver(profile, key, search, alternatives, monitor + IqQueue::extra_bytes(handoff) +
-                         (tuning ? detail::SatelliteIf::workspace : 0));
+                         (tuning ? detail::SatelliteIf::workspace_for(tracking) : 0));
     bool if_capable=false, af_capable=true;
     double required_below=0, required_above=0, capture_limit=0;
     constexpr auto unsupported_band =
@@ -1552,21 +1572,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     std::atomic<bool> ended{false};
     std::atomic<bool> capture_may_block{false};
     const double center_frequency = profile.receive_audio_center_hz();
-    // The 32 and 64 ms SO-50 calendars share one IF scout. Preserve the
-    // fast tracker across the bank and allow both longer grids to
-    // acquire below the single-peak threshold. Custom held tones keep
-    // the general acquisition windows.
-    using Tracking = detail::SatelliteIf::Tracking;
-    Tracking tracking = Tracking::so50;
-    const auto inspect_profile = [&](const Profile& p) {
-        const auto samples = p.audio_samples(p.tone_samples());
-        if (!p.fm_compact || p.satellite_channel != SatelliteChannel::scheduled(27607) || samples > 3072)
-            tracking = Tracking::general;
-        else if (tracking != Tracking::general && samples == 3072)
-            tracking = Tracking::so50_64ms;
-    };
-    inspect_profile(profile);
-    for (const auto& alt : alternatives) inspect_profile(alt.profile);
+    // Begin with the AF image filter. A confirmed IF segment below
+    // installs the specialized converter, including after a discontinuity.
     CaptureConverter converter(profile, calibration);
     std::optional<detail::PilotTuner> pilot_tuner;
     if (detail::PilotTuner::eligible(profile, search))
@@ -2356,6 +2363,11 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
         }, stop,
         [&](const audio::StreamFormat& format) {
             auto [low_edge, high_edge] = audio_band_edges(profile, profile.transmit_audio_center_hz());
+            if (so131) {
+                const auto [low,high]=detail::so131_command_band(profile);
+                low_edge=profile.transmit_audio_center_hz()+low;
+                high_edge=profile.transmit_audio_center_hz()+high;
+            }
             if(tuning) {
                 const auto [lo,hi]=std::ranges::minmax(courtesy.window->audio_offsets_hz);
                 low_edge+=lo;

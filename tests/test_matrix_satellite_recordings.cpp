@@ -5,10 +5,14 @@
 #include "datapump/crypto.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/receiver.hpp"
+#include "datapump/matrix/session.hpp"
 #include "datapump/resampler.hpp"
 #include "gui/matrix/satellite_if_plan.hpp"
+#include "gui/matrix/satellite_link.hpp"
 #include "matrix/satellite_if.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -77,7 +81,8 @@ Capture convert(const fs::path& root, const Excerpt& cut, std::optional<double> 
 
 // Reconstruct the archived public waveform independent of subsequent Auto
 // planner changes. Preserve the blind onset, interleave and frequency search.
-LinkPlan field_plan(double up, double down, unsigned copies, unsigned looks, unsigned depth) {
+LinkPlan field_plan(double up, double down, unsigned copies, unsigned looks, unsigned depth,
+                    bool so131_narrow=false) {
     const double dial = up - (up < 300e6 ? 1650. : 1775.);
     LinkInputs in{.shift_hz=dial, .shift_oscillator="ic-7100", .spread="hf-best", .carrier_hz=up,
                   .nominal_rf_shift_hz=dial, .rf_reference_hz=std::max(up-grid_center_hz,.5*(up+down))};
@@ -86,6 +91,10 @@ LinkPlan field_plan(double up, double down, unsigned copies, unsigned looks, uns
     p = Profile{.copies=copies,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_62,
                 .coded_mfsk=true,.mfsk_looks=looks,.mfsk_blind_limit=depth};
     p.fec_channel = FecChannel::parse("0");
+    if(so131_narrow) {
+        p.so131_narrow=true;
+        p.satellite_channel=SatelliteChannel::scheduled(101101);
+    }
     in.apply_channel(p);
     p.validate();
     auto& s = plan.search;
@@ -108,22 +117,23 @@ LinkPlan field_plan(double up, double down, unsigned copies, unsigned looks, uns
     return plan;
 }
 
-struct Result { unsigned words=0, quiet=0, complete=0, jumps=0; };
+struct Result { unsigned words=0, quiet=0, complete=0, jumps=0, tracks=0; };
 
-Result replay(const LinkPlan& plan, std::span<const Complex> samples, double epoch, unsigned expected,
-              std::optional<double> capture_uncertainty_seconds = {}, unsigned payload=1004) {
-    Receiver rx(plan.profile,datapump::Crypto::amateur(),plan.search);
+Result evaluate(auto& rx, std::span<const Complex> samples, double epoch, unsigned expected,
+                std::optional<double> capture_uncertainty_seconds, unsigned payload) {
     rx.set_capture_utc(UtcTime(std::chrono::nanoseconds(std::llround(epoch * 1e9))),capture_uncertainty_seconds);
     Result out;
     for (std::size_t i = 0; i < samples.size(); i += 16000) {
         const auto count = std::min<std::size_t>(16000,samples.size()-i);
         for (const auto& r : rx.push(samples.subspan(i,count))) {
+            if (r.scored_through>i+count) throw std::runtime_error("Satellite replay scored unobserved input");
             if (r.decision == Decision::data) {
                 std::cout << " DATA ordinal=" << r.ordinal << " sample=" << r.first_sample
                           << " score=" << r.score << " cutoff=" << r.cutoff;
                 if (++out.words > 1 || r.payload != payload || r.ordinal != expected)
                     throw std::runtime_error("Incorrect satellite word or UTC address");
                 if (r.so131_jumps) ++out.jumps;
+                if (r.so131_tracks) ++out.tracks;
             }
             if (r.decision == Decision::quiet || r.decision == Decision::complete) {
                 ++out.quiet;
@@ -142,6 +152,12 @@ Result replay(const LinkPlan& plan, std::span<const Complex> samples, double epo
     return out;
 }
 
+Result replay(const LinkPlan& plan, std::span<const Complex> samples, double epoch, unsigned expected,
+              std::optional<double> capture_uncertainty_seconds = {}, unsigned payload=1004) {
+    Receiver rx(plan.profile,datapump::Crypto::amateur(),plan.search);
+    return evaluate(rx,samples,epoch,expected,capture_uncertainty_seconds,payload);
+}
+
 std::vector<float> resample(std::span<const float> samples, unsigned from, unsigned to) {
     datapump::audio::Resampler resampler(from,to);
     std::vector<float> out(samples.size()*to/from + 1);
@@ -156,7 +172,8 @@ std::vector<float> resample(std::span<const float> samples, unsigned from, unsig
 // 48 ksps IF coordinate system using the dial and prediction, not the
 // measured signal center. This exercises acquisition on real distortions
 // but cannot establish the noise or full RF bandwidth of an IC-7100.
-std::vector<Complex> acquire(Capture capture, int norad, double thermal_hz=0.) {
+std::vector<Complex> acquire(Capture capture, int norad, double thermal_hz=0.,
+        detail::SatelliteIf::Tracking tracking=detail::SatelliteIf::Tracking::general) {
     const auto catalog=datapump::satellite::catalog();
     const auto mode=std::ranges::find(catalog,norad,&datapump::satellite::Mode::norad);
     if (mode==catalog.end()) throw std::runtime_error("Missing satellite IF profile");
@@ -174,7 +191,7 @@ std::vector<Complex> acquire(Capture capture, int norad, double thermal_hz=0.) {
         const auto x = Complex(re[i],im[i])*Complex(float(std::cos(step*i)),float(std::sin(step*i)));
         re[i]=x.real(); im[i]=x.imag();
     }
-    auto scout = std::make_unique<detail::SatelliteIf>();
+    auto scout = std::make_unique<detail::SatelliteIf>(1.,tracking);
     std::size_t count=0;
     for (std::size_t i=0; i<re.size(); i+=4096) {
         const auto frames=std::min<std::size_t>(4096,re.size()-i);
@@ -284,6 +301,80 @@ void so131_compensated(const fs::path& archive) {
     check({"WVc-01","WV131.orbit",3661,1383801,epoch,180,0},{},skip,missed,1439166);
 }
 
+// The first transmitted sixteen-position SO-131 word. Preserve its public
+// calendar, raw USB capture, orbit and packet clock, independently of newer
+// automatic choices. The exciter's payload is available only to replay().
+void so131_narrow(const fs::path& archive) {
+    const auto root=(archive/"../../../satellites/SO-131/20261229-1652/field").lexically_normal();
+    const auto stem=(root/"captures/AR-02").string();
+    const auto audio=read_adpcm(stem+".adpcm",1551629);
+    const auto t0=origin_from_packets(stem+".tsv",.170,4105);
+    constexpr double epoch=1798563455.024;
+    constexpr std::size_t count=1642560;
+    const auto first=std::llround((epoch-t0)*input_rate);
+    if(first<64 || first+count+64>audio.size())throw std::runtime_error("Short SO-131 C capture");
+    const auto dials=read_dials(stem+".dials");
+    std::ifstream input(root/"AR.orbit.tsv");
+    std::string line;std::getline(input,line);
+    double origin=0,t,az,el,range,rate,sun;
+    std::vector<OrbitPoint> orbit;
+    while(input>>t>>az>>el>>range>>rate>>sun) {
+        if(orbit.empty())origin=t;
+        if(t!=origin+orbit.size())throw std::runtime_error("Missing narrow SO-131 orbit sample");
+        orbit.push_back({436888000.*(1.-rate/299792.458)});
+    }
+    if(orbit.empty())throw std::runtime_error("Missing narrow SO-131 orbit");
+    auto dial=dials.front().hz;
+    for(const auto d:dials)if(d.utc<=epoch)dial=d.hz;
+    const double center=dial+2400.-interpolated_center(orbit,origin,epoch);
+    auto iq=recenter_audio(audio,t0,dials,orbit,origin,first,count,center);
+    iq=acquire({std::move(iq),center},101101,0.,detail::SatelliteIf::Tracking::so131);
+    const auto plan=field_plan(145925000.,436888000.,4,10,2,true);
+    std::cout<<"SO-131 narrow C automatic IF";
+    const auto result=replay(plan,iq,epoch,878204813,.150);
+    if(result.words!=1 || result.complete!=1 || result.quiet!=satellite_quiet_slots || !result.tracks)
+        throw std::runtime_error("SO-131 narrow field reception missed complete track recovery");
+    std::cout<<"SO-131 narrow C shifted UTC";
+    const auto shifted=replay(plan,iq,epoch+60.,878204813,.150);
+    if(shifted.words || shifted.complete || shifted.quiet)
+        throw std::runtime_error("SO-131 narrow field accepted the wrong UTC schedule");
+
+    // Test the live Auto choice independently of the archived profile.
+    // Both calendars compete for the same IQ until one admits DATA.
+    using namespace datapump::gui::matrix_ui;
+    const auto modes=datapump::satellite::catalog();
+    const auto mode=std::ranges::find(modes,101101,&datapump::satellite::Mode::norad);
+    if(mode==modes.end())throw std::runtime_error("Missing SO-131");
+    SatelliteSettings settings;
+    settings.fill_pass=true;
+    auto plans=pass_receive_plans(*mode,mode->uplink_hz,settings);
+    if(plans.size()!=2 || plans[0].word_seconds!=20.48 || plans[1].word_seconds!=6.144)
+        throw std::runtime_error("SO-131 Auto recording fixture lost its competing calendars");
+    for(auto& entry:plans) {
+        entry.profile.fec_channel=FecChannel::parse("0");
+        auto& search=entry.search;
+        search.compute=Compute::cpu;
+        search.workers=2;
+        search.track_helper=false;
+        search.satellite_carrier_tracking=true;
+        search.so131_jump_recovery=entry.profile.so131_narrow;
+        search.clock_sync=ClockSync{};
+        search.quiet_slots=satellite_quiet_slots;
+    }
+    const std::array alternative{ReceiveAlternative{plans[1].profile,plans[1].search}};
+    for(const int late:{0,60}) {
+        const auto start=std::chrono::steady_clock::now();
+        ReceiveBank bank(plans[0].profile,datapump::Crypto::amateur(),plans[0].search,alternative);
+        std::cout<<"SO-131 C Auto bank, UTC displacement "<<late<<" s";
+        const auto outcome=evaluate(bank,iq,epoch+late,878204813,.150,1004);
+        const auto wall=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+        std::cout<<"Auto post-IF bank including setup, wall seconds="<<wall<<std::endl;
+        if(late ? outcome.words || outcome.quiet || outcome.complete :
+           outcome.words!=1 || outcome.quiet!=satellite_quiet_slots || outcome.complete!=1)
+            throw std::runtime_error("SO-131 Auto bank lost field recovery or accepted displaced UTC");
+    }
+}
+
 void to108(const fs::path& archive) {
     const auto root=archive / "cedar-park-matrix-20261228";
     // Reproduce the 57.344 s five-way blind profile in analysis/search.tsv.
@@ -333,8 +424,8 @@ int main(int argc,char** argv) try {
     const std::string_view mode = argc > 1 ? argv[1] : "--all";
     if (argc > 2 || (mode != "--so131" && mode != "--ao73" && mode != "--jo97" &&
                      mode != "--ao73-if" && mode != "--jo97-if" && mode != "--so131-if" &&
-                     mode != "--so131-compensated" && mode != "--to108" && mode != "--all"))
-        throw std::runtime_error("Usage: test_matrix_satellite_recordings [--so131|--ao73|--jo97|--so131-if|--so131-compensated|--ao73-if|--jo97-if|--to108|--all]");
+                     mode != "--so131-compensated" && mode != "--so131-narrow" && mode != "--to108" && mode != "--all"))
+        throw std::runtime_error("Usage: test_matrix_satellite_recordings [--so131|--ao73|--jo97|--so131-if|--so131-compensated|--so131-narrow|--ao73-if|--jo97-if|--to108|--all]");
     if (mode == "--all" || mode == "--ao73") ao73(SATELLITE_ARCHIVE,false);
     if (mode == "--all" || mode == "--jo97") jo97(SATELLITE_ARCHIVE,false);
     if (mode == "--all" || mode == "--ao73-if") ao73(SATELLITE_ARCHIVE,true);
@@ -342,6 +433,7 @@ int main(int argc,char** argv) try {
     if (mode == "--all" || mode == "--so131") so131(SATELLITE_ARCHIVE,false);
     if (mode == "--all" || mode == "--so131-if") so131(SATELLITE_ARCHIVE,true);
     if (mode == "--all" || mode == "--so131-compensated") so131_compensated(SATELLITE_ARCHIVE);
+    if (mode == "--all" || mode == "--so131-narrow") so131_narrow(SATELLITE_ARCHIVE);
     if (mode == "--all" || mode == "--to108") to108(SATELLITE_ARCHIVE);
     return 0;
 } catch(const std::exception& e) {

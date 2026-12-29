@@ -190,7 +190,7 @@ struct Search {
     bool satellite_carrier_tracking = false;
     // Receiver-local matched comparison switch. Never signalled on air.
     bool suppress_interference = true;
-    // SO-131 only. Retry missed MFSK words using within-hold peak jumps.
+    // SO-131 only. Retry missed MFSK words using peak jumps and narrow hold tracks.
     bool so131_jump_recovery = false;
     // Fixed-dial propagation spread. This sets the duration of phase
     // integration independently of the radio's absolute tuning error.
@@ -363,6 +363,7 @@ struct Receipt {
     // This DATA independently established a UTC receive alignment.
     bool acquired = false;
     bool so131_jumps = false; // Differential peak evidence admitted this DATA.
+    bool so131_tracks = false; // Soft hold tracks admitted this DATA.
     AddressMode address_mode = AddressMode::ordinal;
     // Score and cutoff are negative log10 conditional placement tails.
     bool keyed_placement = false;

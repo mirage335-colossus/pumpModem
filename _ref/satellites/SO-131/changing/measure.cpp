@@ -2,6 +2,8 @@
 #define main original_scheduled_experiment
 #include "../scheduled.cpp"
 #undef main
+#include "matrix/coded_mfsk.hpp"
+#include <chrono>
 #include <fstream>
 #include <string>
 
@@ -49,6 +51,7 @@ std::vector<Sample> signal(const Case& c,const std::string& which) {
     auto z=relay(c,drive,1.25,.555);
     const size_t hold=c.p.tone_samples(), mid=z.size()/2;
     if (mid%hold) throw std::runtime_error("midpoint is not a tone boundary");
+    if (which=="noise") return std::vector<Sample>(z.size());
     if (which=="fit") return z;
     if (which=="late" || which=="step" || which=="fast" || which=="fastest") {
         // Both filters run from t=0. At the switch, align only constant phase.
@@ -74,7 +77,7 @@ std::vector<Sample> signal(const Case& c,const std::string& which) {
     }
     return z;
 }
-void run(Case c,const std::string& which,double cn0,unsigned seed,bool jumps) {
+void run(Case c,const std::string& which,double cn0,unsigned seed,bool jumps,bool service) {
     const auto data=signal(c,which);
     c.search.so131_jump_recovery=jumps;
     Receiver rx(c.p,c.key,c.search);
@@ -86,6 +89,8 @@ void run(Case c,const std::string& which,double cn0,unsigned seed,bool jumps) {
     unsigned decoded=0,bad=0,quiet=0,retries=0,early=0;
     bool complete=false;
     std::vector<Sample> buf(16000);
+    unsigned tracks=0;
+    const auto before=std::chrono::steady_clock::now();
     for (size_t at=0;at<end && !complete;at+=buf.size()) {
         size_t n=std::min(buf.size(),end-at);
         for (size_t i=0;i<n;++i) {
@@ -100,16 +105,22 @@ void run(Case c,const std::string& which,double cn0,unsigned seed,bool jumps) {
                     r.ordinal!=utc_transmit_word_address(c.p,c.opening,decoded)) ++bad;
                 ++decoded;
                 retries+=r.so131_jumps;
+                tracks+=r.so131_tracks;
                 early+=r.scored_through<=lead+data.size()/2;
             }
             quiet+=r.decision==Decision::quiet || r.decision==Decision::complete;
             if (r.decision==Decision::complete) complete=true;
         }
     }
+    const auto wall=std::chrono::duration<double>(std::chrono::steady_clock::now()-before).count();
     if (rx.processing().input_gaps) throw std::runtime_error("dropped input");
+    if (which=="noise" && (decoded || quiet || complete)) throw std::runtime_error("false noise decision");
     const bool pass=decoded==c.words.size() && !bad && quiet==5 && complete;
     std::cout<<c.words.size()<<'\t'<<c.p.tone_samples()/8.<<'\t'<<which<<'\t'<<cn0<<'\t'<<seed
-        <<'\t'<<jumps<<'\t'<<decoded<<'\t'<<bad<<'\t'<<early<<'\t'<<retries<<'\t'<<quiet<<'\t'<<complete<<'\t'<<pass<<std::endl;
+        <<'\t'<<jumps<<'\t'<<decoded<<'\t'<<bad<<'\t'<<early<<'\t'<<retries<<'\t'<<quiet<<'\t'<<complete<<'\t'<<pass;
+    if (service) std::cout<<'\t'<<tracks<<'\t'<<rx.processing().received<<'\t'<<wall
+                          <<'\t'<<detail::MfskBank::workspace(c.p,c.search);
+    std::cout<<std::endl;
 }
 }
 int main(int argc,char** argv) try {
@@ -117,7 +128,8 @@ int main(int argc,char** argv) try {
         std::cout<<"words\thold_ms\tcase\tcn0_dBHz\tseed\tjumps_enabled\tdecoded\twrong\tby_midpoint\tvia_jumps\tquiet\tcomplete\texact\n";
         return 0;
     }
-    if (argc!=6) throw std::runtime_error("words case cn0 seed jump_switch");
-    run(trial(std::stoul(argv[1])),argv[2],std::stod(argv[3]),std::stoul(argv[4]),std::stoi(argv[5])!=0);
+    const bool service=argc==7 && std::string_view(argv[6])=="--service";
+    if (argc!=6 && !service) throw std::runtime_error("words case cn0 seed jump_switch [--service]");
+    run(trial(std::stoul(argv[1])),argv[2],std::stod(argv[3]),std::stoul(argv[4]),std::stoi(argv[5])!=0,service);
     return 0;
 } catch (const std::exception& e) {std::cerr<<e.what()<<'\n'; return 2;}

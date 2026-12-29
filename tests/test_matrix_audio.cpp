@@ -1010,6 +1010,60 @@ void require_scheduled_adaptive_transitions() {
     require_scheduled_audio_translation(true,4);
 }
 
+void require_so131_command_band() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    enum Trial { full_band, target_only, positive_doppler, negative_doppler, low_center };
+    const auto saved_rate=fixture_iq_rate;
+    const auto saved_lead=std::exchange(playback_schedule_lead,.5);
+    const auto saved_band=playback_passband;
+    for (const auto waveform : {Waveform::mid_15_31,Waveform::mid_15_62}) {
+        for (const auto trial : {full_band,target_only,positive_doppler,negative_doppler,low_center}) {
+            Profile profile;
+            profile.copies=1;
+            profile.address_mode=AddressMode::utc;
+            profile.waveform=waveform;
+            profile.satellite_channel=SatelliteChannel::scheduled(101101);
+            profile.coded_mfsk=true;
+            profile.mfsk_looks=waveform==Waveform::mid_15_31?5:10;
+            profile.so131_narrow=true;
+            profile.audio_carrier_hz=trial==low_center?1000.:1531.25;
+            fixture_iq_rate=profile.iq_rate();
+            playback_passband=trial==target_only?2100.:2600.;
+            const auto before=transmitted.size(),epochs=playback_epochs.size();
+            const auto now=time_point_cast<nanoseconds>(system_clock::now());
+            unsigned ready=0,beats=0,finished=0;
+            TransmitPower tx;
+            tx.so131_compensation=true;
+            tx.window=TransmitWindow{now-seconds(10),now+seconds(60),2};
+            if (trial==positive_doppler) tx.window->audio_offsets_hz={200.,200.};
+            if (trial==negative_doppler) tx.window->audio_offsets_hz={-400.,-400.};
+            tx.ready=[&](std::stop_token){++ready;return true;};
+            tx.heartbeat=[&]{++beats;return true;};
+            tx.finish=[&]{++finished;};
+            constexpr std::array<std::uint16_t,1> word{1004};
+            std::string error;
+            try {
+                transmit(profile,Crypto::temporary(),0,word,"fixture",.22f,std::stop_token{},
+                         {},{},{},1.,0,{},{},tx);
+            } catch (const std::exception& e) {error=e.what();}
+            const bool success=trial==full_band;
+            if (finished!=1 || ready!=unsigned(success) || error.empty()!=success ||
+                (beats>0)!=success || transmitted.size()!=before+success ||
+                playback_epochs.size()!=epochs+success ||
+                (!success && error.find(trial==low_center?"SO-131 USB-D command band":
+                                       "Selected audio device cannot pass")==std::string::npos))
+                throw std::runtime_error("SO-131 did not validate its full compensated USB-D band before keying");
+            transmitted.resize(before);
+            playback_epochs.resize(epochs);
+        }
+    }
+    fixture_iq_rate=saved_rate;
+    playback_schedule_lead=saved_lead;
+    playback_passband=saved_band;
+}
+
 void require_playback_interlock() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -2712,6 +2766,7 @@ void require_satellite_calendar_capture(bool grouped) {
 }
 
 #include "matrix_if_held.hpp"
+#include "matrix_if_so131.hpp"
 
 // Optional, bounded acquisition contrast. The narrowest public Auto
 // bank is AO-7 A. Check its actual fine radius on two different grids.
@@ -3290,12 +3345,82 @@ void require_short_fm_tracking() {
     }
 }
 
+// Exercise the actual 48 kHz PCM converter and its SO-131 profile selection.
+// A displacement larger than the old 1,925 Hz converter corner makes a
+// tracker-only unit test insufficient to establish that the tones reach RX.
+void require_so131_wideif() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const auto saved_rate=std::exchange(fixture_iq_rate,0u);
+    const auto saved_passband=std::exchange(capture_passband,22000.);
+    for(const auto waveform:{Waveform::mid_15_62,Waveform::mid_15_31}) {
+        Profile p{.copies=2,.address_mode=AddressMode::utc,.waveform=waveform,
+                  .audio_carrier_hz=1650.,.satellite_channel=SatelliteChannel::scheduled(101101),
+                  .coded_mfsk=true,.mfsk_looks=4,.so131_narrow=true,.mfsk_blind_limit=5};
+        p.validate();
+        const auto key=Crypto::amateur();
+        const auto start=utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}},p);
+        constexpr std::uint16_t word=0x16b;
+        auto schedule=expected_utc_schedule(p,key,start,0);
+        const auto data=modulate_audio(p,schedule,word,.12f);
+        for(auto& tone:schedule.tones)tone.phase_quarters=(tone.phase_quarters+1)%4;
+        const auto quadrature=modulate_audio(p,schedule,word,.12f);
+        auto search=satellite_if_search();
+        const double bin=p.mfsk_frequency_bin_hz();
+        search.spread_bins=std::clamp(unsigned(std::ceil((search.carrier_radius_hz+satellite::so131_max_bias_hz)/bin)),
+            Search::mfsk_local_bins(p),Profile::mfsk_max_side_bins);
+        search.wide_offset_guard_hz=std::max<double>(search.wide_offset_guard_hz,
+            search.mfsk_edge_bins(p)*bin+50.-search.carrier_radius_hz);
+        search.so131_jump_recovery=true;
+        constexpr unsigned lead=rate/4;
+        capture_segments={{0,start-milliseconds(250)}};
+        captured.assign(lead+data.size()+p.audio_samples((p.receive_tail_slots(1,search.quiet_slots)+1)*
+                                                        p.max_word_samples()),0.f);
+        std::mt19937 rng(20311);
+        for(auto& x:captured)x=float((double(rng())/rng.max()-.5)*.0001);
+        const double residual=waveform==Waveform::mid_15_62?-2610.:2440.;
+        for(std::size_t i=0;i<data.size();++i) {
+            const double phase=2*std::numbers::pi*(12000+residual-p.receive_audio_center_hz())*(lead+i)/rate;
+            captured[lead+i]+=float(data[i]*std::cos(phase)+quadrature[i]*std::sin(phase));
+        }
+        unsigned decoded=0,quiet=0,complete=0;
+        const audio::ReceiveTuning tuning=[](double utc) {
+            return audio::TuningSegment{0,0,utc+.1,1,0,true,{-3000,3000,-500,1000}};
+        };
+        listen(p,key,search,"satellite-if-fixture",[&](SessionUpdate update) {
+            processed_iq_samples.store(update.processing.received);
+            if(update.processing.input_gaps)throw std::runtime_error("SO-131 IF dropped capture samples");
+            for(const auto& r:update.receipts) {
+                if(r.decision==Decision::data) {
+                    if(decoded++||r.payload!=word||r.ordinal!=utc_transmit_word_address(p,start,0))
+                        throw std::runtime_error("SO-131 IF delivered an incorrect word or UTC address");
+                } else if(r.decision==Decision::quiet||r.decision==Decision::complete) {
+                    if(!decoded||complete||r.scored_through>captured.size()/6)
+                        throw std::runtime_error("SO-131 IF scored unobserved quiet");
+                    ++quiet;
+                    complete+=r.decision==Decision::complete;
+                }
+            }
+        },{},{},{},{},false,tuning,audio::ChannelMode::left_mono);
+        if(decoded!=1||complete!=1||quiet!=satellite_quiet_slots)
+            throw std::runtime_error("SO-131 narrow IF did not complete its short transmission");
+        std::cout<<"SO-131 IF "<<p.tone_spacing_hz()<<" Hz spacing, "<<residual
+                 <<" Hz residual: one word and five quiet observations"<<std::endl;
+    }
+    captured.clear();capture_segments.clear();
+    capture_passband=saved_passband;
+    fixture_iq_rate=saved_rate;
+}
+
 void require_satellite_if() {
     using namespace datapump;
     using namespace datapump::matrix;
     using namespace std::chrono;
     using gui::matrix_ui::matrix_if_plan;
     using satellite::if_acquisition;
+    require_so131_if();
+    require_so131_wideif();
     require_if_continuous_shift();
     require_satellite_if_held(1,{0,0});
     require_satellite_if_held(2,{-2120,-1604});
@@ -4289,6 +4414,11 @@ int main(int argc, char* argv[]) {
             std::cout << "SO-50 sparse activation and scheduled PCM passed.\n";
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--so131-transmit-band") {
+            require_so131_command_band();
+            std::cout << "SO-131 full command band and Doppler preflight passed.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--so50-long-if") {
             // About 13 dB below the recorded pass's modeled RF link.
             require_so50_sparse_if(false,-3187.5,26.5);
@@ -4313,6 +4443,7 @@ int main(int argc, char* argv[]) {
             require_average_power_courtesy();
             require_live_average_power();
             require_playback_interlock();
+            require_so131_command_band();
             std::cout << "Matrix satellite courtesy PCM passed.\n";
             return 0;
         }
@@ -4884,6 +5015,7 @@ int main(int argc, char* argv[]) {
         require_average_power_courtesy();
         require_live_average_power();
         require_playback_interlock();
+        require_so131_command_band();
         require_scheduled_transmit_window();
         require_short_page_launch();
         require_scheduled_audio_translation();

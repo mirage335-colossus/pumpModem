@@ -7,21 +7,25 @@
 #include <bitset>
 #include <numbers>
 #include <stdexcept>
+#include <vector>
 
 namespace datapump::matrix::detail {
 
 // A receiver-only coarse LO, ahead of the ordinary decimator. Keep one
 // look-ahead interval of actual PCM so acquisition also corrects the onset.
+// The SO-131 narrow grids retain two intervals because a weak return can
+// reveal enough distinct positions only near the end of the first interval.
 // The FFT never votes on DATA, quiet, keys, addresses or transmitter state.
 class SatelliteIf {
 public:
-    enum class Tracking { general, so50, so50_64ms };
+    enum class Tracking { general, so50, so50_64ms, so131, so131_31 };
 private:
     using Complex = std::complex<float>;
     static constexpr int n=1024, rows=96, edge=160, bins=2*edge+1;
     static constexpr double rate=48000, bin=rate/n;
     static constexpr std::size_t capacity=rows*n;
-    std::array<Complex,capacity> delay_{};
+    std::size_t delay_capacity_;
+    std::vector<Complex> delay_;
     std::array<Complex,8*n> spectrum_{};
     std::array<float,8*n> window_{};
     using Peaks=std::array<float,bins>;
@@ -37,6 +41,7 @@ private:
     std::uint64_t frames_=0;
     double frequency_=0,phase_=0,clock_scale_;
     bool locked_=false, short_fm_, integrate_fm_;
+    double train_half_span_;
     static constexpr int grid_scale=4, grid_radius=edge*grid_scale;
     std::array<float,2*grid_radius+1> grid_power_{};
     static constexpr unsigned settled_looks=rows/8; // 1.024 s at four frames per decision
@@ -44,6 +49,7 @@ private:
     unsigned empty_intervals_=0;
     double proposal_=0;
     unsigned confirmations_=0;
+    std::uint64_t proposal_frame_=0;
 
     void confirm(double hz,unsigned required) {
         if(!confirmations_||std::abs(hz-proposal_)>110) {
@@ -83,7 +89,7 @@ private:
         // the relay carrier. Both start 500 Hz below that reference.
         // The shorter grid uses only the lower half of the longer grid.
         const bool fm=band.half_span==500;
-        const int r=std::lround(band.half_span/bin);
+        const int r=std::lround((train_half_span_ ? train_half_span_ : band.half_span)/bin);
         const int lo=std::max(r,int(std::ceil(band.low/bin))+edge);
         const int hi=std::min(bins-1-r,int(std::floor(band.high/bin))+edge);
         double best=0,baseline=0;
@@ -128,7 +134,10 @@ private:
         // Flat maxima occur when the outermost tones have not occurred.
         // A marginally different estimate must not cause a phase walk
         // within every word. Reacquire only on convincing displacement.
-        const double hz=(.5*(first+last)-edge)*bin;
+        // The sixteen target centres run from -8 to +7 spacings. The
+        // geometric midpoint is half a spacing below their RF reference.
+        const double hz=std::clamp((.5*(first+last)-edge)*bin+
+                                  train_half_span_/16.,band.low,band.high);
         if(best<16)return false;
         if(slow) {
             // Do not keep reporting a previous train into quiet.
@@ -149,6 +158,15 @@ private:
             if(std::abs(center-frequency_)>=2*bin)frequency_=center;
             confirmations_=0;
             return true;
+        }
+        if(train_half_span_ && !locked_) {
+            // A partial narrow alphabet gives a plateau of plausible centres.
+            // Wait for independent time views before releasing its buffered
+            // onset. Short and sustained spectra from one view count once.
+            if(proposal_frame_==frames_)return false;
+            proposal_frame_=frames_;
+            confirm(hz,8);
+            return confirmations_==0;
         }
         const double step=std::abs(hz-frequency_);
         if(short_fm_ && fm && locked_ && supported_looks_==settled_looks) {
@@ -221,7 +239,7 @@ private:
     template<int scale>
     void transform(std::stop_token stop) {
         constexpr int count=n*scale;
-        const auto start=(write_+capacity-count)%capacity;
+        const auto start=(write_+delay_capacity_-count)%delay_capacity_;
         for(int j=0;j<count;++j)spectrum_[j]=delay_[start+j]*window_[j*(8/scale)];
         modem::detail::search_fft::fft(std::span(spectrum_).first(count),false,plan_,stop);
     }
@@ -348,6 +366,7 @@ private:
                 if(frames_>=8u*window&&steer(band,{},window)) {found=true;break;}
         }
         if(short_fm_&&!found)confirmations_=0;
+        if(train_half_span_&&!locked_&&proposal_frame_!=frames_)confirmations_=0;
         if(found) {
             empty_intervals_=0;
             locked_=true;
@@ -363,7 +382,7 @@ private:
     }
 
     Complex extract() {
-        const auto x=delay_[(write_+capacity-size_)%capacity];
+        const auto x=delay_[(write_+delay_capacity_-size_)%delay_capacity_];
         --size_;
         const auto result=x*Complex(float(std::cos(phase_)),float(-std::sin(phase_)));
         phase_+=2*std::numbers::pi*frequency_*clock_scale_/rate;
@@ -374,8 +393,18 @@ private:
 public:
     static constexpr double center_hz=12000;
     static constexpr std::size_t workspace=1200*1024;
+    static constexpr std::size_t lookahead_samples(Tracking tracking=Tracking::general) {
+        return capacity*(tracking==Tracking::so131 || tracking==Tracking::so131_31 ? 2 : 1);
+    }
+    static constexpr std::size_t workspace_for(Tracking tracking=Tracking::general) {
+        return workspace+(lookahead_samples(tracking)-capacity)*sizeof(Complex);
+    }
     explicit SatelliteIf(double raw_scale=1,Tracking tracking=Tracking::general):
-        clock_scale_(raw_scale),short_fm_(tracking!=Tracking::general),integrate_fm_(tracking==Tracking::so50_64ms) {
+        delay_capacity_(lookahead_samples(tracking)),
+        delay_(delay_capacity_),clock_scale_(raw_scale),
+        short_fm_(tracking==Tracking::so50 || tracking==Tracking::so50_64ms),
+        integrate_fm_(tracking==Tracking::so50_64ms),
+        train_half_span_(tracking==Tracking::so131 ? 500. : tracking==Tracking::so131_31 ? 250. : 0.) {
         for(int i=0;i<8*n;++i)window_[i]=float(.5-.5*std::cos(std::numbers::pi*i/(4*n)));
     }
     double offset_hz() const {return frequency_;}
@@ -390,12 +419,12 @@ public:
         std::size_t out=0;
         for(std::size_t i=0;i<re.size();++i) {
             Complex x{re[i],im[i]};
-            if(size_==capacity) {
+            if(size_==delay_capacity_) {
                 auto y=extract();
                 re[out]=y.real();im[out++]=y.imag();
             }
             delay_[write_]=x;
-            write_=(write_+1)%capacity;
+            write_=(write_+1)%delay_capacity_;
             ++size_;
             if(write_%n==0)inspect(band,stop);
         }
@@ -410,7 +439,8 @@ public:
         return count;
     }
 };
-static_assert(sizeof(SatelliteIf)+96*1024<SatelliteIf::workspace);
+static_assert(sizeof(SatelliteIf)+96*1024+
+              SatelliteIf::lookahead_samples()*sizeof(std::complex<float>)<SatelliteIf::workspace);
 
 // A virtual USB receiver for the shared Legacy audio monitor. Run before
 // look-ahead, using the last coarse estimate. In particular a timing decoder

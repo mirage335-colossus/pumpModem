@@ -11,10 +11,12 @@ and [Matrix satellite guide](../../../docs/matrix-satellite.md).
 | [28 December, uncompensated](../../satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/SO-131-chirps.md) | Strong sweeps within a tone. Changes between adjacent tones retained information. Five selected jumps also gave a wrong word a high correlation. |
 | [29 December, compensated](../../satellite/Astra-6.3/measurements/so131-matrix-20261229/README.md) | Original SDR audio from three sites, on-air settings, timing, oscillator corrections, meter readings and full receiver outcomes. Arkansas returned one complete message. |
 | [29 December, sensitivity study](../../satellite/Astra-6.3/measurements/so131-matrix-20261229/sensitivity/README.md) | Model fit with a chronological holdout, paired noise trials, candidate shifts and sustained 61 and 184 second simulations. Only 20.48 seconds of DATA were on air. |
-| [Scheduled grid comparison](#scheduled-grid-comparison) | Synthetic trials with the two default public schedules, the earlier and current inverse, and an uncorrected control. |
-| [29 December, 16:52 UTC pass](20261229-1652/field/README.md) | First 16-position field test. The completed short transmission led all 1,024 candidates in the known-opening comparison. The normal receiver missed it. Includes the [original plan](20261229-1652/README.md), recordings, radio logs and replay tools. |
+| [Scheduled grid comparison](#scheduled-grid-comparison) | Original synthetic trials with the two default public schedules, two earlier inverse designs and an uncorrected control. |
+| [29 December, 16:52 UTC pass](20261229-1652/field/README.md) | First 16-position field test. The completed short transmission led all 1,024 candidates in the known-opening comparison. The original receiver missed it. The updated receiver completes the message on replay. Includes the [original plan](20261229-1652/README.md), recordings, radio logs and replay tools. |
 | [Downlink waterfalls and residual chirp](20261229-1652/field/waterfall/README.md) | The 16-position recording shows a likely downward sweep in tone 87. A larger arc near the end did not track the scheduled tone sequence. |
 | [Receiver under changing chirp](changing/README.md) | Mid-message changes in sweep direction and relay response, missing first halves, and fresh field replays with the normal receiver. |
+| [Regularized inverse and paired controls](20261229-1652/tx-robustness.md) | Reduced correction when the satellite relaxes less or stops chirping. Includes fitted-boundary losses and longer trains. |
+| [Current receiver and scheduling checks](readiness.md) | Native field replay, changing sweeps, CPU service cost, tuning error, weak passes and calendar selection. |
 
 ## Replaying the receiver
 
@@ -24,6 +26,7 @@ From the repository root with the development build configured, run
 cmake --build build/dev --target test_matrix_satellite_recordings
 build/dev/test_matrix_satellite_recordings --so131-if
 build/dev/test_matrix_satellite_recordings --so131-compensated
+build/dev/test_matrix_satellite_recordings --so131-narrow
 ```
 
 The [recording test](../../../tests/test_matrix_satellite_recordings.cpp)
@@ -32,6 +35,18 @@ Arkansas pass. The second checks all eight comparisons from 29 December.
 The receiver uses packet timing and orbital predictions for automatic IF
 acquisition. Only the evaluator checks the expected payload and address.
 Each successful run must close on five scored quiet intervals.
+
+The last command starts from Arkansas AR-02 ADPCM, dial history, packet
+times and orbit samples. It exercises the narrow IF path, all word labels,
+automatic onset and the original public UTC calendar. It also runs the
+same samples through the two simultaneous calendars selected by Auto.
+The new receiver
+returned word 1004 (`ab3pi`), ordinal 878204813, score 9.91018 against
+9.65231, and all five quiet observations. Repeating on the same IQ with
+UTC displaced by one minute gave no word or completion. The historical
+[known-opening analysis](20261229-1652/field/README.md) and the [earlier
+receiver comparison](changing/README.md) record what was possible before
+these changes. The field data informed development and are not a holdout.
 
 For the compensated Arkansas capture, automatic acquisition succeeded
 with [jump recovery](../../../src/matrix/so131_jumps.hpp) enabled. The
@@ -96,8 +111,15 @@ less than 0.01%. All four fixed-offset controls also decoded at
 26 dB-Hz. That layout did not meet the full public motion and search
 budget. Its limiting figures do not describe the selected schedules.
 
-The inverse previews actual transmitted order, including interleaving,
-and chooses an offset of at most ±62.5 Hz. A constant target offset
+### Earlier inverse used for this comparison
+
+The following calculation and results describe `e397705f`. The
+[current inverse](20261229-1652/tx-robustness.md) uses a 1.11 s decay
+in its affine forecast and chooses the feasible offset nearest zero.
+This limits excess correction on a relay with little or no chirp.
+
+The earlier inverse previewed actual transmitted order, including interleaving,
+and chose an offset of at most ±62.5 Hz. A constant target offset
 preserves relative frequencies across the word. At each end of a hold,
 the approximate required drive for offset `x` is
 `b₀ + (f + A/τ + x(1 + t/τ))/g`, where `A` is the accumulated frequency
@@ -129,7 +151,7 @@ Biased payloads select the logical word whose mean lies closest to
 determines the actual transmitted order. These stress messages are
 deliberately unusual.
 
-All methods use the same narrow grid. `adaptive` uses the new inverse,
+All methods use the same narrow grid. Here `adaptive` uses the original scheduled inverse,
 `fixed` sets its target shift to zero, `previous` uses the earlier
 1.38 and 0.51 s inverse, and `off` sends the unmodified grid through
 the same distorting relay. The fitted channel uses gain 1.25 and τ
@@ -173,8 +195,9 @@ probability or a sensitivity advantage over the fixed and off controls.
 
 ### Reproducing the scheduled comparison
 
-From the repository root with the native development build configured
-on Linux, run the following. The normal variates use the host C++
+From the repository root at `e397705f` with the native development build
+configured on Linux, run the following. Building the driver against a
+newer exciter changes the comparison. The normal variates use the host C++
 standard library. Compare paired outcomes on the same build. The
 retained run used GCC 14.2.0, a Release Ninja build, Ryzen 5 PRO 5650U
 and 15,677,412 KiB visible memory. The linked Matrix static library

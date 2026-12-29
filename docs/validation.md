@@ -2595,11 +2595,53 @@ keying deadline and test updates.
 ## SO-131 scheduled FSK
 
 The [scheduled direct USB-D grid](matrix-satellite.md#so-131-scheduled-fsk)
-uses the 29 December measurements. All evidence for the new grid is
-offline. The archived Arkansas captures still decode on the earlier grid
-with jump recovery and five quiet intervals. The automatic acquisition
-controls without jump recovery still miss. The other sites' misses remain
-part of the [replay record](../_ref/satellites/SO-131/README.md#replaying-the-receiver).
+uses the 29 December measurements. The original Arkansas receiver missed
+the 16-position trial C. The updated native `--so131-narrow` replay
+recovers `ab3pi` at UTC address 878204813 with a hold-track score of
+9.91018 against 9.65231, then observes five quiet intervals. The
+archived profile and the two-calendar Auto bank each pass. Neither
+decodes the audio dated one minute late. The earlier automatic
+32-position replays still require jump recovery. Preserve the negative
+sites and original outcomes in the [replay record](../_ref/satellites/SO-131/README.md#replaying-the-receiver).
+These are offline checks. Trial C predates transmitter regularization.
+
+* The [response study](../_ref/satellites/SO-131/20261229-1652/tx-robustness.md)
+  includes a cost near the sensitivity limit. The regularized inverse
+  recovered 11/12 fitted 18 dB-Hz trials, down from 12/12. The paired
+  transparent 21 dB-Hz trials improved from 0/6 to 6/6. Neither result
+  is a measured RF threshold.
+* The [receiver and scheduling study](../_ref/satellites/SO-131/readiness.md)
+  includes synthetic reversal of a 320 Hz sweep, faster relaxation
+  failures, automatic IF, public-calendar coverage and failed-search CPU
+  cost. The two default schedules now total about 0.995 modeled work.
+  The coordinated 24 s option uses a separate placement sequence and
+  0.100 work. Its modeled 3.77 dB advantage applies to the reference
+  20.48 s comparison with equal reserve.
+* [Placement](../tests/matrix_so131_placement.hpp) and
+  [sparse-calendar regressions](../tests/matrix_so131_sparse.hpp)
+  exercise single feasible openings, insufficient capture, weak paths,
+  explicit reserve, peer loss, wrong calendar, noise and shifted-carrier
+  reception through five quiet observations. [The mixer checks](../tests/test_satellite_mixer.cpp)
+  use synthetic paired controls. No physical radio is required or
+  qualified by these tests.
+* In the Cedar Park panel fixture with 20 dB of peer loss, Auto booked
+  one word at 16 dB of reserve. At 17 dB it suggested the 24 s setting
+  without reserving a transmission. Selecting that setting booked the
+  24.576 s profile with matching peer instructions. The initial test
+  tried to reselect an active value. The regression now checks both
+  sides of the boundary directly.
+
+The Linux development Matrix run at five jobs passed 77 of 80 checks.
+`satellite_panel_application`, `satellite_fm` and `satellite_so131_edges`
+timed out under contention. All three passed separately in 32.06, 167.30
+and 94.67 s. CTest now runs those three serially with the same 60, 180
+and 180 s limits. The rebuilt panel and nine audio, GUI, receiver and
+satellite checks passed, as did all 28 shared contract checks. Together
+with the reruns, all 80 Matrix checks passed. The final build reproduced
+the 82-row [transmitter comparison](../_ref/satellites/SO-131/20261229-1652/tx-robustness.tsv)
+byte for byte and the 61-row [changing-response table](../_ref/satellites/SO-131/changing/readiness.tsv)
+for all decisions, input sample counts and MFSK bank sizes. All 69 checksums
+in the field archive matched.
 
 In the default public pass bank, one word uses 128 holds of 160 ms
 (4 copies, 10 looks, depth 2). A five-word page takes 30.72 s

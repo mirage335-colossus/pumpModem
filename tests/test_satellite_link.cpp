@@ -44,6 +44,13 @@ void receive_windows() {
     for(double utc:{1000.,1050.,1850.,1900.})
         check(matrix_receive_window(typical,mode(27607),utc,0.),
               "An asymmetric SO-50 reservation could lose IF capture near a pass edge");
+    for(double utc:{985.,1000.,1050.,1850.,1900.,1915.})
+        check(matrix_receive_window(typical,mode(101101),utc,0.),
+              "An asymmetric SO-131 reservation could lose IF capture near a pass edge");
+    check(!matrix_receive_window(typical,mode(101101),984.,0.)&&
+          !matrix_receive_window(typical,mode(101101),1916.,0.)&&
+          matrix_receive_window(typical,mode(101101),980.,5.),
+          "SO-131 receive guard did not preserve its configured uncertainty");
     const auto& rs=mode(44909);
     // The public 480 s duration dominates the 450 s middle half.
     check(!matrix_receive_window(typical,rs,1194,0)&&matrix_receive_window(typical,rs,1195,0)&&
@@ -600,6 +607,24 @@ void fm_repeater_budget() {
               ordinary.plan.profile.fm_compact==relay.matrix_fm_audio(),
               "FM capture did not distinguish translated audio and transparent SSB");
         if(id==101101) {
+            auto fixed_budget=s;
+            fixed_budget.fill_pass=true;
+            fixed_budget.minimum_word_seconds=20.;
+            const auto gap=matrix::Interruption{2.,0.,0.,20.};
+            const auto selected=pass_word_plan(matrix::SatelliteChannel::scheduled(id),relay.uplink_hz,
+                                                gap,satellite_page_depth,false);
+            check(selected.fits,"Missing fixed SO-131 reference");
+            const double required=selected.cn0_db_hz-selected.margin_db+fixed_budget.margin_db;
+            fixed_budget.indoor_loss_db=ordinary.cn0_db_hz-required-.05;
+            const auto marginal=satellite_link(relay,reference,reference,fixed_budget);
+            check(fixed_budget.indoor_loss_db>0.&&marginal.plan.fits&&
+                  std::abs(marginal.plan.cn0_db_hz-marginal.cn0_db_hz)<1.e-9&&
+                  std::abs(marginal.plan.margin_db-fixed_budget.margin_db-.05)<1.e-8,
+                  "SO-131 rejected reserve between integer path-loss bins");
+            fixed_budget.indoor_loss_db+=.1;
+            const auto below=satellite_link(relay,reference,reference,fixed_budget);
+            check(!below.plan.fits&&std::abs(below.plan.margin_shortfall_db-.05)<1.e-8,
+                  "SO-131 fractional pricing weakened the requested reserve");
             auto in=ordinary.inputs;
             in.oscillator_environment=matrix::OscillatorEnvironment::offset_only;
             bool refused=false;
@@ -617,6 +642,19 @@ void fm_repeater_budget() {
                   dense.search.mfsk_edge_bins(dense.profile)*dense.profile.mfsk_frequency_bin_hz()>=
                       dense.search.carrier_radius_hz+62.5&&dense.search.so131_jump_recovery,
                   "SO-131 lost motion coverage on the dense long-word calendar");
+            auto sensitive_gap=gap;
+            sensitive_gap.minimum_word_seconds=so131_sensitive_floor;
+            const auto sensitive=pass_word_plan(matrix::SatelliteChannel::scheduled(id),relay.uplink_hz,
+                                                  sensitive_gap,1,false);
+            check(sensitive.fits&&sensitive.profile.so131_narrow&&sensitive.profile.mfsk_sparse_utc&&
+                  sensitive.word_seconds==24.576&&sensitive.profile.tone_spacing_hz()==62.5&&
+                  sensitive.profile.mfsk_looks==4&&sensitive.profile.copies==12&&
+                  sensitive.profile.mfsk_interleave_depth()==2&&sensitive.estimated_receiver_work<.12&&
+                  sensitive.cn0_db_hz-sensitive.margin_db+3.<selected.cn0_db_hz-selected.margin_db&&
+                  sensitive.search.carrier_radius_hz>=290.&&sensitive.search.mfsk_offset_windows&&
+                  sensitive.search.mfsk_edge_bins(sensitive.profile)*sensitive.profile.mfsk_frequency_bin_hz()>=
+                      sensitive.search.carrier_radius_hz+62.5,
+                  "SO-131 explicit sensitivity calendar lost its gain, budget or complete carrier search");
         }
         auto bank_settings=s;
         bank_settings.fill_pass=true;
@@ -624,6 +662,12 @@ void fm_repeater_budget() {
             if(shared)bank_settings.shared_cn0_db_hz=55.;
             const auto plans=pass_receive_plans(relay,relay.uplink_hz,bank_settings);
             check(!plans.empty(),"FM relay has no public receive calendar");
+            if(id==101101&&!shared)
+                check(std::ranges::any_of(plans,[](const auto& plan) {
+                          return !plan.profile.mfsk_sparse_utc&&plan.word_seconds==20.48;
+                      })&&std::ranges::any_of(plans,[](const auto& plan) {
+                          return !plan.profile.mfsk_sparse_utc&&plan.word_seconds==6.144;
+                      }),"SO-131 sensitivity search displaced an established public calendar");
             if(id==27607&&!shared)
                 check(plans.size()==4&&plans[0].word_seconds==20.48&&plans[1].word_seconds==5.12&&
                       plans[2].word_seconds==147.456&&plans[3].word_seconds==12.288,
@@ -640,7 +684,13 @@ void fm_repeater_budget() {
                           matrix::SatelliteChannel::scheduled(relay.norad),
                       "automatic/shared satellite RX calendar lost its scheduled Matrix identity");
                 const bool short_train=profile.so131_narrow&&plan.word_seconds>=20.;
-                if(profile.mfsk_sparse_utc) {
+                if(profile.mfsk_sparse_utc&&profile.so131_narrow) {
+                    check(!shared&&id==101101&&!profile.fm_compact&&profile.mfsk_interleave_depth()==2&&
+                          profile.utc_opening_period()==std::chrono::milliseconds(12288)&&
+                          plan.word_seconds==24.576&&profile.mfsk_looks==4&&profile.copies==12,
+                          "Unexpected sparse SO-131 sensitivity calendar");
+                    profile.validate();
+                } else if(profile.mfsk_sparse_utc) {
                     check(!shared&&id==27607&&profile.fm_compact&&profile.mfsk_interleave_depth()==1&&
                           profile.utc_opening_period()==std::chrono::milliseconds(12288)&&
                           profile.tone_samples()==512&&plan.search.carrier_radius_hz>=290.&&

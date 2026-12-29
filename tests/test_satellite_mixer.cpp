@@ -87,6 +87,43 @@ int main() {
             auto denied=so50;denied.tx_dial_hz=hz;
             check(!ic7100_so50_drive_allowed(denied,27607,true,44),"SO-50 fallback ignored the actual uplink band");
         }
+        auto so131=so50;
+        so131.tx_dial_hz=145925000.;
+        check(ic7100_so131_drive_requested(true,false,1.),"SO-131 full-volume native request excluded");
+        for(double gain:{.0001,.5,.95,0.,-1.,1.05,std::numeric_limits<double>::quiet_NaN()})
+            check(!ic7100_so131_drive_requested(true,false,gain),"SO-131 changed a user TX Volume setting");
+        check(!ic7100_so131_drive_requested(false,false,1.)&&
+              !ic7100_so131_drive_requested(true,true,1.),"SO-131 manual or calibrated playback requested a codec loan");
+        check(ic7100_so131_drive_allowed(so131,101101,true,44),"SO-131 measured paired-codec reference excluded");
+        for(auto member:{&Ic7100MatrixDrivePolicy::requested,&Ic7100MatrixDrivePolicy::native,
+                         &Ic7100MatrixDrivePolicy::automatic_radio,&Ic7100MatrixDrivePolicy::automatic_ptt,
+                         &Ic7100MatrixDrivePolicy::full_envelope,&Ic7100MatrixDrivePolicy::scheduled,
+                         &Ic7100MatrixDrivePolicy::fixed_channel,&Ic7100MatrixDrivePolicy::coded_mfsk}) {
+            auto denied=so131;denied.*member=false;
+            check(!ic7100_so131_drive_allowed(denied,101101,true,44),"SO-131 codec loan lost a required guard");
+        }
+        for(int id:{25544,27607,44909})
+            check(!ic7100_so131_drive_allowed(so131,id,true,44),"SO-131 codec reference leaked to another satellite");
+        check(!ic7100_so131_drive_allowed(so131,101101,false,44)&&
+              !ic7100_so131_drive_allowed(so131,101101,true,{})&&
+              !ic7100_so131_drive_allowed(so131,101101,true,43)&&
+              !ic7100_so131_drive_allowed(so131,101101,true,45),"SO-131 grid or USB MOD reference was guessed");
+        for(double watts:{0.,25.,49.9,100.,std::numeric_limits<double>::quiet_NaN()}) {
+            auto denied=so131;denied.applied_watts=watts;
+            check(!ic7100_so131_drive_allowed(denied,101101,true,44),"SO-131 reference ignored applied Auto 50 W");
+        }
+        for(double watts:{-1.,1.,50.,std::numeric_limits<double>::quiet_NaN()}) {
+            auto denied=so131;denied.selected_watts=watts;
+            check(!ic7100_so131_drive_allowed(denied,101101,true,44),"SO-131 reference overrode an explicit watt policy");
+        }
+        for(double hz:{145850000.,145920000.,145930000.,435925000.,std::numeric_limits<double>::quiet_NaN()}) {
+            auto denied=so131;denied.tx_dial_hz=hz;
+            check(!ic7100_so131_drive_allowed(denied,101101,true,44),"SO-131 reference ignored its measured uplink");
+        }
+        for(double hz:{145921000.,145928000.}) {
+            auto doppler=so131;doppler.tx_dial_hz=hz;
+            check(ic7100_so131_drive_allowed(doppler,101101,true,44),"SO-131 reference rejected normal uplink Doppler");
+        }
         auto strong=allowed;
         strong.coded_mfsk=true;
         strong.tx_dial_hz=435.1e6;
@@ -128,11 +165,15 @@ int main() {
         const auto higher=ic7100_pcm_description(0,128,1,-12800,100,{121,121},{1});
         check(ready.weak_drive&&ready.strong_drive&&at_minus12.strong_drive&&at_minus9.strong_drive&&
               at_minus8.strong_drive&&!higher.strong_drive,"paired PCM reference recognition boundaries");
-        check(ic7100_drive_target(ready,44,true,true)==Ic7100DriveTarget::uhf_full_power_minus_8_db&&
-              ic7100_drive_target(at_minus12,44,true,true)==Ic7100DriveTarget::uhf_full_power_minus_8_db&&
-              ic7100_drive_target(at_minus9,44,true,true)==Ic7100DriveTarget::uhf_full_power_minus_8_db&&
-              ic7100_drive_target(at_minus8,44,true,true)==Ic7100DriveTarget::uhf_full_power_minus_8_db,
+        check(ic7100_drive_target(ready,44,true,true)==Ic7100DriveTarget::full_power_minus_8_db&&
+              ic7100_drive_target(at_minus12,44,true,true)==Ic7100DriveTarget::full_power_minus_8_db&&
+              ic7100_drive_target(at_minus9,44,true,true)==Ic7100DriveTarget::full_power_minus_8_db&&
+              ic7100_drive_target(at_minus8,44,true,true)==Ic7100DriveTarget::full_power_minus_8_db,
               "USB MOD 44 eligible UHF cases choose −8 dB target");
+        check(ic7100_drive_target(ready,44,true,ic7100_so131_drive_allowed(so131,101101,true,44))==
+                  Ic7100DriveTarget::full_power_minus_8_db&&
+              ic7100_drive_target_db(Ic7100DriveTarget::full_power_minus_8_db)==-8,
+              "SO-131 eligible playback did not select its measured −8 dB reference");
         check(ic7100_drive_target(ready,43,true,true)==Ic7100DriveTarget::fallback_minus_12_db&&
               ic7100_drive_target(ready,45,true,true)==Ic7100DriveTarget::none&&
               ic7100_drive_target(ready,44,true,false)==Ic7100DriveTarget::fallback_minus_12_db&&
