@@ -200,7 +200,7 @@ enum class Command {
     recovery_show_tle, recovery_save, recovery_discard, recovery_export_tle,
     tunnel_suggest_channel, tunnel_open_key, tunnel_generate_key, tunnel_attach_file,
     tunnel_use_text, tunnel_transmit, tunnel_transmit_noise, tunnel_cancel, tunnel_save,
-    tunnel_clear_received, tunnel_listen, tunnel_full_map, tunnel_pick_up, tunnel_pick_down, tunnel_clear_down, tunnel_suite_sonate2, tunnel_suite_ao129,
+    tunnel_clear_received, tunnel_listen, tunnel_full_map, tunnel_pick_up, tunnel_pick_down, tunnel_clear_down, tunnel_suite_sonate2, tunnel_suite_ao129, // Retired; numeric ID remains reserved.
     tunnel_suite_iss, tunnel_suite_all, tunnel_suite_stop, satellite_pick_tx, satellite_apply_tx
 };
 enum class Bitmap {

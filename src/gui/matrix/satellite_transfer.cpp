@@ -90,9 +90,21 @@ double stepped_tx_dial(const MatrixUplink& path,const satellite::Orbit& orbit,sa
 
 satellite::CourtesySpectrum matrix_courtesy_spectrum(const satellite::Mode& mode,double offset,
         const SatelliteSettings& settings,const matrix::Profile& profile) {
-    if(mode.matrix_fm())return {}; // One-sided RX projection is not an uplink allocation.
     const auto placement=satellite_placement(mode,offset,settings,profile);
-    if(placement.kind==SatellitePlacementKind::invalid)return {};
+    if(placement.kind==SatellitePlacementKind::invalid) {
+        const double invalid=std::numeric_limits<double>::quiet_NaN();
+        return {invalid,invalid};
+    }
+    if(mode.matrix_fm()) {
+        // The placement is the listener's one-sided projection. Compare the
+        // emitted direct FSK tones or both FM-D sidebands instead.
+        const auto tones=satellite_tone_range(profile);
+        const double skirt=std::max(.5*profile.tone_spacing_hz(),profile.fsk_rate_hz());
+        if(!mode.matrix_fm_audio())return {tones.low_hz-skirt,tones.high_hz+skirt};
+        const double half=matrix::fm::deviation_hz+profile.transmit_audio_center_hz()+
+            matrix::fm::translation_hz+tones.high_hz+skirt;
+        return {-half,half};
+    }
     const double carrier=mode.uplink_hz+offset+matrix_tx_trim_hz(mode,settings);
     return {placement.low_hz-carrier,placement.high_hz-carrier};
 }
@@ -235,10 +247,6 @@ namespace {
 // receiver at the center, with its own Doppler and propagation delay.
 void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOpportunity op,
                    Site station,Site peer,SatelliteSettings settings) {
-    // The radio uses one verified setting for the entire transmission.
-    // A moving path changes the received level, never the simulated knob.
-    settings.automatic_power=false;
-    settings.watts=transfer.link.effective_watts;
     settings.minimum_word_seconds=transfer.link.inputs.interruption.minimum_word_seconds;
     const auto& mode=catalog()[op.index];
     if(mode.matrix_fm()) {
@@ -247,6 +255,18 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         settings.courtesy=matrix::AveragePower::full;
         settings.automatic_courtesy=false;
     } else settings.courtesy=transfer.link.courtesy;
+    // Control follows the station's prediction, never the simulated orbit
+    // error, displaced physical site or observed relay response. Evaluate
+    // the physical path with that instant's command at the actual geometry.
+    const auto physical_budget=[&](double utc,const Legs& path) {
+        const auto predicted=adjusted_position(orbit,utc,station,op.correction);
+        if(!predicted)return RelayBudget{};
+        auto fixed=settings;
+        fixed.watts=satellite_drive_watts(mode,*predicted,settings,op.offset);
+        if(!(fixed.watts>0))return RelayBudget{};
+        fixed.automatic_power=false;
+        return satellite_budget(mode,path.up,path.down,fixed,op.offset);
+    };
     const auto physical=simulated_station(station,op.radius_miles);
     const auto duration=transfer.end_utc-transfer.start_utc;
     const bool fades=(mode.matrix_fm()||mode.norad==44909)&&
@@ -297,7 +317,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
             settings.health=matrix_spacecraft_state(orbit,mode,t,settings.scenario,
                 mode.matrix_fm()?RelayView::instantaneous:RelayView::powered);
             if(!actual||!settings.health.relay) {db.reset();break;}
-            const double level=satellite_cn0(mode,actual->up,actual->down,settings);
+            const double level=physical_budget(t,*actual).cn0_db_hz;
             if(!std::isfinite(level)) {db.reset();break;}
             db=std::min(db.value_or(100.),std::clamp(level-transfer.link.cn0_db_hz-drive_db,-100.,100.));
         }
@@ -353,7 +373,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
             if(variable||settings.health.load_response_hz!=0) {
                 const auto path=legs(orbit,physical,peer,utc,simulated_orbit_error(orbit,utc,settings.orbit_scenario));
                 if(path&&settings.health.load_response_hz!=0)
-                    hz+=satellite_budget(mode,path->up,path->down,settings).pulling_hz;
+                    hz+=physical_budget(utc,*path).pulling_hz;
                 if(variable)hz+=residual(utc,path)-transfer.residual_hz;
             }
             transfer.frequencies.push_back({dt,hz});
@@ -361,57 +381,10 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
     }
 }
 
-double interval_watts(const Orbit& orbit,SatelliteOpportunity op,Site station,
-                      SatelliteSettings settings,double first,double last,
-                      UplinkTarget target=UplinkTarget::normal) {
-    if(!(first<=last&&std::isfinite(first)&&std::isfinite(last)))return 0;
-    const auto& mode=catalog()[op.index];
-    // Decide the possible drive envelope before freezing RF. Otherwise
-    // the later courtesy check would attenuate a self-exposed relay twice.
-    if(op.courtesy_orbits&&!mode.matrix_fm())settings.automatic_courtesy=true;
-    if(mode.matrix_fm()) {
-        // FM repeaters are single-user capture devices. Never apply the
-        // linear-transponder courtesy attenuation or power-target ladder.
-        settings.courtesy=matrix::AveragePower::full;
-        settings.automatic_courtesy=false;
-        target=UplinkTarget::normal;
-    }
-    // Each sample applies the operator policy and actual exciter scale.
-    // The nominal watts representing Auto must not cap the minimum over the pass.
-    double watts=std::numeric_limits<double>::infinity();
-    const auto sample=[&](double t) {
-        const auto p=adjusted_position(orbit,t,station,op.correction);
-        if(p)watts=std::min(watts,satellite_drive_watts(mode,*p,settings,op.offset,target));
-        else watts=0;
-        return p;
-    };
-    // Sample the two endpoints and refine any bracketed closest approach.
-    // An opening can slide anywhere in its launch allowance. The fixed
-    // percentage must satisfy every possible emission time.
-    auto previous=sample(first);
-    for(int i=1;i<=32&&watts>0;++i) {
-        const double a=first+(last-first)*(i-1)/32.,b=first+(last-first)*i/32.;
-        const auto current=sample(b);
-        if(previous&&current&&previous->range_rate_km_s<0&&current->range_rate_km_s>=0) {
-            double left=a,right=b;
-            for(int j=0;j<20;++j) {
-                const double middle=(left+right)*.5;
-                const auto p=sample(middle);
-                if(!p)return 0;
-                if(p->range_rate_km_s<0)left=middle;
-                else right=middle;
-            }
-            sample((left+right)*.5);
-        }
-        previous=current;
-    }
-    return watts>0&&std::isfinite(watts)?watts:0;
-}
-
 std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpportunity op,
     Site station,Site peer,SatelliteSettings settings,double utc,std::size_t words,
     unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule,
-    UplinkTarget target,bool immediate=false) {
+    bool immediate=false) {
     if(!words||words>matrix::private_train_limit||op.index>=catalog().size()||!std::isfinite(utc)||
        !std::isfinite(op.window.start_utc)||!std::isfinite(op.window.end_utc)||
        !std::isfinite(op.window.peak_utc)||
@@ -433,25 +406,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     const auto reference=immediate?first:peak;
     auto p=legs(orbit,station,peer,reference,op.correction,op.reception_radius_miles);
     if(!p)return {};
-    if(op.courtesy_orbits&&!mode.matrix_fm())settings.automatic_courtesy=true;
-    if(mode.matrix_fm()) {
-        // FM repeaters are single-user capture devices. Never apply the
-        // linear-transponder courtesy attenuation or power-target ladder.
-        settings.courtesy=matrix::AveragePower::full;
-        settings.automatic_courtesy=false;
-        target=UplinkTarget::normal;
-        settings.watts=satellite_drive_watts(mode,p->up,settings,op.offset,target);
-        if(!(settings.watts>0))return {};
-        settings.automatic_power=false;
-    }
-    const auto station_policy=settings;
-    if(settings.automatic_power) {
-        // Start with the local constraint at the proposed contact. A later
-        // culmination need not limit a train that has already ended.
-        settings.watts=satellite_drive_watts(mode,p->up,station_policy,op.offset,target);
-        if(!(settings.watts>0))return {};
-        settings.automatic_power=false;
-    }
+    if(op.courtesy_orbits&&!mode.matrix_fm()&&!settings.avoid_fragile)settings.automatic_courtesy=true;
     const auto condition=[&](double at) {
         auto budget=settings;
         if(schedule!=SatelliteSchedule::simulated)budget.relay_model={};
@@ -502,34 +457,24 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
                 spacecraft_covers(orbit,mode,begin,duration,settings.scenario,RelayView::powered))))return {};
         if((schedule==SatelliteSchedule::conditional||mode.norad==39444)&&
            !live_illumination_covers(orbit,mode,begin,begin+duration+slack,op.correction))return {};
-        // Check this proposed emission interval, not a whole orbit or the
-        // interval spent waiting for the pass. Replan at most once for the
-        // shared 20% setting, even if several vulnerable relays are present.
-        const auto* check=mode.matrix_fm()?nullptr:(op.courtesy_orbits?op.courtesy_orbits:
-                          target!=UplinkTarget::normal?op.headroom_orbits:nullptr);
-        if(check&&!affected) {
-            affected=courtesy_overlap(op.index,op.offset+matrix_tx_trim_hz(mode,settings),*check,station,
-                                      op.radius_miles,begin,begin+duration+slack,op.correction,op.courtesy_adjustments,
-                                      matrix_courtesy_spectrum(mode,op.offset,settings,profile));
+        // Check the entire candidate, including a possible late launch.
+        // A new profile can change both the interval and occupied spectrum.
+        const auto offset=op.offset+matrix_tx_trim_hz(mode,settings);
+        if(settings.avoid_fragile) {
+            static const std::map<int,Orbit> missing;
+            if(fragile_overlap(op.index,offset,op.courtesy_orbits?*op.courtesy_orbits:missing,
+                station,op.radius_miles,begin,begin+duration+slack,op.correction,op.courtesy_adjustments,
+                matrix_courtesy_spectrum(mode,op.offset,settings,profile)))return {};
+        } else if(op.courtesy_orbits&&!mode.matrix_fm()&&!affected) {
+            affected=courtesy_overlap(op.index,offset,*op.courtesy_orbits,station,op.radius_miles,
+                begin,begin+duration+slack,op.correction,op.courtesy_adjustments,
+                matrix_courtesy_spectrum(mode,op.offset,settings,profile));
             if(affected) {
-                if(target!=UplinkTarget::normal)return {};
                 settings.courtesy=budget.courtesy=matrix::AveragePower::voice;
                 continue;
             }
         }
-        if(station_policy.automatic_power) {
-            const double allowed=interval_watts(orbit,op,station,station_policy,begin,begin+duration+slack,target);
-            if(!(allowed>0))return {};
-            // Power and duration are coupled. Never turn a previously
-            // computed drive back into a user setting (above 4 W means
-            // Auto). Converge downwards and recheck after every change of
-            // profile, UTC alignment or courtesy, before accepting the plan.
-            if(allowed<settings.watts) {
-                settings.watts=allowed;
-                budget=condition(evaluated);
-                continue;
-            }
-        }
+        double opening_watts=0.;
         double lowest=link.cn0_db_hz;
         double min_cn0=std::numeric_limits<double>::infinity(),min_carrier=min_cn0,min_demand=min_cn0;
         double downlink_headroom=min_cn0,required_carrier=-min_cn0;
@@ -546,8 +491,8 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
             const auto sample=legs(orbit,station,peer,when,op.correction,op.reception_radius_miles);
             if(!sample||std::min(sample->up.elevation_deg,sample->down.elevation_deg)<5.)return {};
             const auto current=condition(when);
-            const auto legs_budget=satellite_budget(mode,sample->up,sample->down,current);
-            if(target!=UplinkTarget::normal&&legs_budget.compression_db>0)return {};
+            if(i==0)opening_watts=satellite_drive_watts(mode,sample->up,current,op.offset);
+            const auto legs_budget=satellite_budget(mode,sample->up,sample->down,current,op.offset);
             const auto power=legs_budget.with_rx_improvement(credit);
             if(!std::isfinite(power))return {};
             min_cn0=std::min(min_cn0,power);
@@ -561,10 +506,19 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         // Preserve the actual weakest physical quote even if it stays in
         // the same rounded planner bin. A long word can span much of a dB.
         if(lowest+1e-8<link.cn0_db_hz)continue;
+        // Express the same conservative C/N0 at the opening PEP for
+        // display and playback. Preserve the weakest physical relay budget.
+        if(!(opening_watts>0))return {};
+        const double change=10.*std::log10(opening_watts/link.effective_watts);
+        link.effective_watts=opening_watts;
+        link.inputs.transmit_dbm+=change;
+        link.path_loss_db+=change;
+        link.inputs.path_loss_db=link.path_loss_db;
         SatelliteTransfer result{op.index,std::move(link),start,begin,begin+duration,lead,quiet,{}};
+        result.power={settings.watts,settings.auto_scale};
+        result.usb_power=settings.automatic_power;
         result.payload_words=words;
         result.schedule=schedule;
-        result.target=target;
         result.min_margin_db=result.link.plan.margin_db+min_cn0-result.link.plan.cn0_db_hz;
         result.downlink_headroom_db=downlink_headroom;
         if(edge_loss_db>0.) {
@@ -592,11 +546,11 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
 }
 
 // Maximum common elevation need not give the strongest link. In particular
-// the uplink can be close to its target while the remote downlink is still
+// the uplink can be near culmination while the remote downlink is still
 // low. Find a second candidate using the two receivers, actual RF steps and
 // the far edge of the RX area. Only a full forecast can accept it.
 std::optional<double> signal_peak(const Orbit& orbit,SatelliteOpportunity op,Site station,
-                                  Site peer,SatelliteSettings settings,double utc,UplinkTarget target) {
+                                  Site peer,SatelliteSettings settings,double utc) {
     const auto& mode=catalog()[op.index];
     const double start=std::max(utc,op.window.start_utc+.25),end=op.window.end_utc-.25;
     if(!(end>start&&end-start<7200&&std::isfinite(op.window.peak_utc)))return {};
@@ -604,15 +558,12 @@ std::optional<double> signal_peak(const Orbit& orbit,SatelliteOpportunity op,Sit
     // fade, a burst of other users or a temporary change in hardware gain.
     settings.health={};
     settings.relay_model={};
-    if(op.courtesy_orbits)settings.automatic_courtesy=true;
-    auto fixed=settings;
-    fixed.automatic_power=false;
+    if(op.courtesy_orbits&&!settings.avoid_fragile)settings.automatic_courtesy=true;
     const auto strength=[&](double t) {
         auto p=legs(orbit,station,peer,t,op.correction,op.reception_radius_miles);
         if(!p||std::min(p->up.elevation_deg,p->down.elevation_deg)<5.)
             return -std::numeric_limits<double>::infinity();
-        fixed.watts=satellite_drive_watts(mode,p->up,settings,op.offset,target);
-        return satellite_cn0(mode,p->up,p->down,fixed);
+        return satellite_budget(mode,p->up,p->down,settings,op.offset).cn0_db_hz;
     };
     double at=std::clamp(op.window.peak_utc,start,end);
     const double original=strength(at);
@@ -634,48 +585,20 @@ std::optional<double> signal_peak(const Orbit& orbit,SatelliteOpportunity op,Sit
 
 double airtime(const SatelliteTransfer& t) {return t.end_utc-t.start_utc;}
 
-// A modest extra cushion for a one-way contact. This is a preference,
-// never a second admission threshold. A shared waveform still has a real
-// link margin, even though higher drive cannot change its DATA rate.
-constexpr double preferred_surplus_db=3.;
-bool thin_reserve(const SatelliteTransfer& t,double reserve) {
-    return t.min_margin_db<reserve+preferred_surplus_db;
-}
-
-// Compare actual UTC reservations. A shorter train starting later may
-// still miss the earlier plan's finish time. At equal drive policy use
-// the stronger equivalent opening. Extra RF needs a larger justification.
-bool improves(const SatelliteTransfer& offer,const SatelliteTransfer& original,double reserve) {
+// Compare complete UTC reservations. A shorter train starting later may
+// still miss the earlier plan's finish time.
+bool improves(const SatelliteTransfer& offer,const SatelliteTransfer& original) {
     if(offer.end_utc>original.end_utc+.001||airtime(offer)>airtime(original)+.001)return false;
-    if(airtime(offer)<airtime(original)-.001)return true;
-    if(offer.target==original.target)return offer.min_margin_db>original.min_margin_db+.05;
-    return thin_reserve(original,reserve)&&offer.link.effective_watts>original.link.effective_watts&&
-           offer.min_margin_db>=original.min_margin_db+.5&&
-           offer.downlink_headroom_db>=original.downlink_headroom_db+.5;
+    return airtime(offer)<airtime(original)-.001||offer.min_margin_db>original.min_margin_db+.05;
 }
 
-std::optional<SatelliteTransfer> forecast_at_target(const Orbit& orbit,SatelliteOpportunity op,
+std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteOpportunity op,
     Site station,Site peer,SatelliteSettings settings,double utc,std::size_t words,
-    unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule,UplinkTarget target) {
+    unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule) {
     if(op.index>=catalog().size())return {};
     const auto& mode=catalog()[op.index];
-    // GEO has a separate attended drive policy. Leave it on the existing
-    // whole-window bound, including multiple possible minima.
-    if(mode.geostationary()&&settings.automatic_power) {
-        settings.watts=satellite_pass_watts(orbit,op,station,settings,utc);
-        if(!(settings.watts>0))return {};
-        settings.automatic_power=false;
-    }
     const auto try_window=[&](SatelliteOpportunity window,bool immediate=false) {
-        auto result=forecast_window(orbit,window,station,peer,settings,utc,words,quiet,repeats,credit,schedule,target,immediate);
-        if(result||!settings.automatic_power||target!=UplinkTarget::normal)return result;
-        // A waveform switch can exhaust the bounded fixed-point search.
-        // Preserve a previously feasible conservative reservation.
-        auto fixed=settings;
-        fixed.watts=satellite_pass_watts(orbit,window,station,settings,utc);
-        if(!(fixed.watts>0))return result;
-        fixed.automatic_power=false;
-        return forecast_window(orbit,window,station,peer,fixed,utc,words,quiet,repeats,credit,schedule,target,immediate);
+        return forecast_window(orbit,window,station,peer,settings,utc,words,quiet,repeats,credit,schedule,immediate);
     };
     // GEO has a single attended opportunity, with no later peak or pass fallback.
     if(mode.geostationary()) {
@@ -690,7 +613,7 @@ std::optional<SatelliteTransfer> forecast_at_target(const Orbit& orbit,Satellite
     // The strongest two-leg budget can precede or follow the peak of
     // common visibility even for a single distant receiver. Its peak
     // elevation can occur minutes after the transmitter's. Give each
-    // candidate its own complete interval and fixed drive check.
+    // candidate its own complete interval and drive checks.
     const bool remote=station.latitude_deg!=peer.latitude_deg||station.longitude_deg!=peer.longitude_deg;
     if(!result&&(op.reception_radius_miles||remote)) {
         const double first=std::max(op.window.start_utc,utc);
@@ -702,22 +625,22 @@ std::optional<SatelliteTransfer> forecast_at_target(const Orbit& orbit,Satellite
             // copies as the next one. Give Auto one more grid point if
             // that train could still finish earlier. Keep the original
             // full-interval checks and the earlier finish requirement.
-            if(result&&(!settings.automatic_power||at>=result->end_utc))break;
+            if(result&&(settings.watts!=0.||at>=result->end_utc))break;
             auto candidate=forecast_window(orbit,op,station,peer,settings,at,words,
-                                           quiet,repeats,credit,schedule,target,true);
+                                           quiet,repeats,credit,schedule,true);
             if(result) {
-                if(candidate&&improves(*candidate,*result,settings.margin_db))result=std::move(candidate);
+                if(candidate&&improves(*candidate,*result))result=std::move(candidate);
                 break;
             }
             result=std::move(candidate);
         }
     }
-    if(settings.automatic_power&&(remote||op.reception_radius_miles)) {
-        if(auto peak=signal_peak(orbit,op,station,peer,settings,utc,target)) {
+    if(settings.watts==0.&&(remote||op.reception_radius_miles)) {
+        if(auto peak=signal_peak(orbit,op,station,peer,settings,utc)) {
             auto alternate=op;
             alternate.window.peak_utc=*peak;
             auto fit=try_window(alternate);
-            if(fit&&(!result||improves(*fit,*result,settings.margin_db)))
+            if(fit&&(!result||improves(*fit,*result)))
                 result=std::move(fit);
         }
     }
@@ -786,88 +709,18 @@ std::optional<SatelliteTransfer> forecast_at_target(const Orbit& orbit,Satellite
     return {};
 }
 
-std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteOpportunity op,
-    Site station,Site peer,SatelliteSettings settings,double utc,std::size_t words,
-    unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule) {
-    const auto attempt=[&](UplinkTarget target) {
-        return forecast_at_target(orbit,op,station,peer,settings,utc,words,quiet,repeats,credit,schedule,target);
-    };
-    auto best=attempt(UplinkTarget::normal);
-    if(op.index>=catalog().size()||!settings.automatic_power||
-       !(settings.watts>satellite_power_limit_threshold_watts)||
-       settings.courtesy!=matrix::AveragePower::full)return best;
-    const auto& mode=catalog()[op.index];
-    if(mode.matrix_fm())return best;
-    if(!routine_linear_relay(mode))return best;
-    const auto immediate=[&](const SatelliteTransfer& t) {
-        return op.prefer_current&&utc>=op.window.start_utc&&
-            t.opening==opening(std::max(utc,op.window.start_utc+.25),t.link.plan.profile);
-    };
-    const auto sufficient=[&] {
-        if(!best)return false;
-        if(op.prefer_current&&utc>=op.window.start_utc&&!immediate(*best))return false;
-        // A 1.024 s word can still improve to 32 tones at 62.5 Bd
-        // (0.512 s). An agreed waveform must keep its exact calendar.
-        return (best->link.shared_cn0_db_hz||best->link.plan.word_seconds<=.512001)&&
-            !thin_reserve(*best,settings.margin_db);
-    };
-    if(sufficient())return best;
-    // If even the closest point requires full scale there is no higher
-    // radio step to try anywhere in the pass. Zero can also mean the
-    // ordinary target falls below 1% at closest approach. Recheck each
-    // eligible target over its own complete window in that case.
-    const double minimum=satellite_pass_watts(orbit,op,station,settings,utc);
-    if(minimum>=ic7100_power_scale_watts(mode.uplink_hz))return best;
-    // A simulated outage, adverse gain or extra traffic cannot increase
-    // the target beyond what the conditional planner would choose.
-    const bool variable=schedule==SatelliteSchedule::simulated&&
-        (settings.scenario!=SpacecraftScenario::reference||settings.relay_model!=RelayModel{});
-    auto ceiling=UplinkTarget::rescue40;
-    if(variable) {
-        const auto reference=forecast_transfer(orbit,op,station,peer,settings,utc,words,quiet,
-                                               repeats,credit,SatelliteSchedule::conditional);
-        if(!reference)return best;
-        ceiling=reference->target;
-    }
-    // Compare complete, UTC-aligned messages before the first emission.
-    // Do not escalate after a missed reply or to chase a received fade.
-    for(const auto target:{UplinkTarget::marginal25,UplinkTarget::marginal30,UplinkTarget::rescue40}) {
-        if(target>ceiling||sufficient()||(best&&target==UplinkTarget::rescue40))break;
-        auto fit=attempt(target);
-        if(!fit)continue;
-        if(best) {
-            if(immediate(*best)&&!immediate(*fit))continue;
-            const bool now=immediate(*fit)&&!immediate(*best);
-            if(!now&&!improves(*fit,*best,settings.margin_db))continue;
-        }
-        best=std::move(fit);
-    }
-    return best;
-}
 }
 
 double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site station,
                             SatelliteSettings settings,double utc) {
-    if(op.index>=catalog().size()||catalog()[op.index].matrix_receive_only())return 0;
-    if(catalog()[op.index].geostationary()&&
-       (!std::isfinite(utc)||utc<op.window.start_utc||utc>=op.window.end_utc))return 0;
-    if(!satellite_in_bands(catalog()[op.index],settings.bands))return 0;
-    if(catalog()[op.index].matrix_fm()) {
-        const auto& mode=catalog()[op.index];
-        if(orbit.norad()!=mode.norad||!std::isfinite(utc)||
-           !std::isfinite(op.window.start_utc)||!std::isfinite(op.window.end_utc)||
-           op.window.end_utc-op.window.start_utc<.5)return 0;
-        const double at=std::clamp(utc,op.window.start_utc+.25,op.window.end_utc-.25);
-        const auto p=adjusted_position(orbit,at,station,op.correction);
-        return p?satellite_drive_watts(mode,*p,settings,op.offset,UplinkTarget::normal):0.;
-    }
-    if(!settings.automatic_power)return settings.watts;
-    if(op.index>=catalog().size()||orbit.norad()!=catalog()[op.index].norad||
-       !std::isfinite(utc)||!std::isfinite(op.window.start_utc)||
-       !std::isfinite(op.window.end_utc))return 0;
-    const double first=std::max(utc,op.window.start_utc+.25),last=op.window.end_utc-.25;
-    if(!(first<last))return 0;
-    return interval_watts(orbit,op,station,settings,first,last);
+    if(op.index>=catalog().size()||!std::isfinite(utc)||
+       !std::isfinite(op.window.start_utc)||!std::isfinite(op.window.end_utc)||
+       op.window.end_utc<=op.window.start_utc||utc>=op.window.end_utc)return 0;
+    const auto& mode=catalog()[op.index];
+    if(mode.matrix_receive_only()||orbit.norad()!=mode.norad||!satellite_in_bands(mode,settings.bands)||
+       (mode.geostationary()&&utc<op.window.start_utc))return 0;
+    const auto p=adjusted_position(orbit,std::max(utc,op.window.start_utc),station,op.correction);
+    return p?satellite_drive_watts(mode,*p,settings,op.offset):0.;
 }
 namespace {
 std::optional<SatelliteTransfer> forecast_configured(const Orbit& orbit,SatelliteOpportunity op,
@@ -875,6 +728,9 @@ std::optional<SatelliteTransfer> forecast_configured(const Orbit& orbit,Satellit
     unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule) {
     if(!words||words>matrix::private_train_limit||op.index>=catalog().size())return {};
     const auto& mode=catalog()[op.index];
+    // A directed AO-7 train always illuminates the receiver we are
+    // avoiding. No waveform or sensitivity search can clear that conflict.
+    if(settings.avoid_fragile&&mode.norad==7530)return {};
     const auto target=pass_data_target(mode);
     std::optional<SatelliteTransfer> result;
     if(settings.fill_pass&&!settings.minimum_word_seconds&&target>0&&settings.gap_seconds!=0.) {
@@ -923,6 +779,7 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
     if(op.index>=catalog().size()||!std::isfinite(utc)||
        !std::isfinite(op.window.start_utc)||!std::isfinite(op.window.end_utc)||
        !std::isfinite(op.window.peak_utc)||catalog()[op.index].matrix_receive_only()||
+       (settings.avoid_fragile&&catalog()[op.index].norad==7530)||
        orbit.norad()!=catalog()[op.index].norad) {
         result.failure=SatellitePassAssessment::unsupported_or_timing;
         return result;
@@ -974,7 +831,8 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
        !std::isfinite(utc)||!std::isfinite(transfer.start_utc)||!std::isfinite(transfer.latest_end_utc)||
        utc<transfer.start_utc||utc>transfer.latest_end_utc)return false;
     const auto& mode=catalog()[transfer.index];
-    if(orbit.norad()!=mode.norad||!transfer.link.inputs.carrier_hz||
+    if(transfer.power!=TxPower{budget.watts,budget.auto_scale}||transfer.usb_power!=budget.automatic_power||
+       orbit.norad()!=mode.norad||!transfer.link.inputs.carrier_hz||
        transfer.link.inputs.fm_compact!=mode.matrix_fm_audio()||
        transfer.link.plan.profile.fm_compact!=mode.matrix_fm_audio())return false;
     auto expected=matrix_interruption(mode,budget.gap_seconds);
@@ -1000,18 +858,10 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
     } else if(transfer.pass_target_seconds)return false;
     if(transfer.link.inputs.interruption!=expected)return false;
     if(!live_illumination_covers(orbit,mode,utc,transfer.latest_end_utc,adjustment))return false;
-    if(transfer.target!=UplinkTarget::normal&&(!budget.automatic_power||
-       !(budget.watts>satellite_power_limit_threshold_watts)||transfer.affected||
-       budget.courtesy!=matrix::AveragePower::full||transfer.link.courtesy!=matrix::AveragePower::full))
-        return false;
-    if(budget.automatic_power) {
-        const double offset=*transfer.link.inputs.carrier_hz-mode.uplink_hz;
-        const SatelliteOpportunity op{transfer.index,{},offset,adjustment};
-        const auto allowed=interval_watts(orbit,op,station,budget,utc,transfer.latest_end_utc,transfer.target);
-        if(!(transfer.link.effective_watts>0&&transfer.link.effective_watts<=allowed))return false;
-    }
-    budget.automatic_power=false;
-    budget.watts=transfer.link.effective_watts;
+    const double offset=*transfer.link.inputs.carrier_hz-mode.uplink_hz;
+    const auto opening=adjusted_position(orbit,transfer.start_utc,station,adjustment);
+    if(!opening||!(transfer.link.effective_watts>0)||
+       transfer.link.effective_watts!=satellite_drive_watts(mode,*opening,budget,offset))return false;
     budget.minimum_word_seconds=expected.minimum_word_seconds;
     budget.courtesy=transfer.link.courtesy;
     budget.health={};
@@ -1024,7 +874,7 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
         if(!sample||std::min(sample->up.elevation_deg,sample->down.elevation_deg)<5.)return false;
         if(mode.matrix_fm())
             budget.health=matrix_spacecraft_state(orbit,mode,at,budget.scenario,RelayView::powered);
-        const double cn0=satellite_cn0(mode,sample->up,sample->down,budget);
+        const double cn0=satellite_budget(mode,sample->up,sample->down,budget,offset).cn0_db_hz;
         if(!std::isfinite(cn0)||cn0+1e-8<transfer.link.plan.cn0_db_hz)return false;
     }
     return true;

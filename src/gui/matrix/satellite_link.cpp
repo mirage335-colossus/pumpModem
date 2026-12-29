@@ -568,42 +568,36 @@ SatelliteDials satellite_dials(const satellite::Mode& mode,double offset,const S
             (mode.matrix_receive_only()||satellite::civ_dial_hz(tx_dial)),rx_frequency};
 }
 double satellite_drive_watts(const satellite::Mode& mode,const satellite::Position& up,
-                             const SatelliteSettings& settings,double offset,satellite::UplinkTarget target) {
-    if(mode.matrix_fm()) {
-        if(!satellite_in_bands(mode,settings.bands)||!satellite_channel_in_passband(mode,offset,settings))return 0.;
-        if(!(std::isfinite(settings.watts)&&settings.watts>0&&
-             std::isfinite(settings.fm_max_watts)&&settings.fm_max_watts>0))return 0.;
-        const double station_limit=std::min(150.,settings.fm_max_watts);
-        if(!settings.automatic_power)return std::min(settings.watts,station_limit);
-        if(settings.watts>satellite::satellite_power_limit_threshold_watts)return station_limit;
-        // FM repeaters are single-user and their output does not scale with
-        // input after capture. This is a bounded station setpoint, not a
-        // claim of greater relay output or immunity to overload.
-        return std::min(settings.watts,station_limit);
-    }
-    if(!settings.automatic_power)return settings.watts;
+                             const SatelliteSettings& settings,double offset) {
+    if(mode.matrix_receive_only()||!(mode.uplink_hz>0))return 0.;
+    if(mode.norad==43700&&settings.automatic_power)return 0.;
+    if(mode.matrix_fm()&&!satellite_channel_in_passband(mode,offset,settings))return 0.;
+    if((settings.automatic_power||mode.matrix_fm())&&!satellite_in_bands(mode,settings.bands))return 0.;
+    // Select the profile on the satellite RF band. A converter can place
+    // the exciter on another band, with a different full-scale setting.
+    const auto ramp=mode.matrix_fm()?satellite::PowerRamp::flat50:satellite::PowerRamp::matrix;
+    satellite::TxPower power{settings.watts,settings.auto_scale};
+    if(mode.geostationary()&&power.automatic())power.watts=satellite::geo_default_watts;
+    const double watts=satellite::power_watts(power,mode.uplink_hz,up.elevation_deg,ramp);
+    if(!settings.automatic_power)return watts;
     const auto dials=satellite_dials(mode,offset,settings,up.range_rate_km_s);
-    if(!dials.supported||mode.receive_only()||!satellite_in_bands(mode,settings.bands))return 0;
-    const auto gain=mode.norad==43700&&settings.qo100?settings.qo100->tx_gain_db:settings.gain_db;
-    // Reserve for the highest possible mean while RF is held. A sensitive
-    // target remains exposed for its whole pass. On other targets a
-    // temporary overlap can clear, restoring full amplitude during TX.
-    const auto level=settings.automatic_courtesy?
-        (satellite::power_sensitive(mode)?matrix::AveragePower::voice:matrix::AveragePower::full):
-        settings.courtesy;
-    return satellite::uplink_watts(mode,up,settings.watts,gain,dials.tx_hz,
-                                  matrix::average_fraction(level),matrix::peak_fraction(level),target);
+    return dials.supported?satellite::ic7100_drive_watts(dials.tx_hz,watts):0.;
+}
+namespace {
+matrix::AveragePower target_courtesy(const satellite::Mode& mode,const SatelliteSettings& settings) {
+    using matrix::AveragePower;
+    if(mode.matrix_fm())return AveragePower::full;
+    // AO-7 avoidance is a scheduling decision. Only a deliberate FO-29
+    // target uses a reduced envelope in this mode, regardless of overlap.
+    if(settings.avoid_fragile)return mode.norad==24278?AveragePower::voice:AveragePower::full;
+    if(settings.automatic_courtesy&&satellite::power_sensitive(mode))return AveragePower::voice;
+    return settings.courtesy;
+}
 }
 satellite::RelayBudget satellite_budget(const satellite::Mode& mode,const satellite::Position& up,
-                    const satellite::Position& down,SatelliteSettings settings) {
-    if(mode.matrix_fm()) {
-        const double watts=satellite_drive_watts(mode,up,settings,0.);
-        return path_budget(mode,up,down,settings,watts);
-    }
-    if(mode.matrix_receive_only())return {};
-    if(settings.automatic_courtesy&&satellite::power_sensitive(mode))settings.courtesy=matrix::AveragePower::voice;
-    const double watts=satellite_drive_watts(mode,up,settings);
-    return path_budget(mode,up,down,settings,watts);
+                    const satellite::Position& down,SatelliteSettings settings,double offset) {
+    settings.courtesy=target_courtesy(mode,settings);
+    return path_budget(mode,up,down,settings,satellite_drive_watts(mode,up,settings,offset));
 }
 double satellite_cn0(const satellite::Mode& mode,const satellite::Position& up,
                      const satellite::Position& down,SatelliteSettings settings,double rx_improvement_db) {
@@ -621,9 +615,7 @@ double satellite_airtime(const matrix::Profile& p,std::size_t payload_words,unsi
 SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Position& up,
                              const satellite::Position& down,SatelliteSettings settings,double offset) {
     SatelliteLink result;
-    if(mode.matrix_fm())settings.courtesy=matrix::AveragePower::full;
-    if(settings.automatic_courtesy&&satellite::power_sensitive(mode))settings.courtesy=matrix::AveragePower::voice;
-    result.courtesy=settings.courtesy;
+    result.courtesy=settings.courtesy=target_courtesy(mode,settings);
     if(mode.matrix_receive_only()) {
         result.cn0_db_hz=result.relay.cn0_db_hz;
         result.plan.limit="Receive-only target has no Matrix relay.";
@@ -692,46 +684,60 @@ double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
     const auto watts=[&](double angle) {
         return satellite_drive_watts(mode,path(angle),settings,offset);
     };
-    const auto fits=[&](double angle,double drive) {
+    const auto fits=[&](double angle,double drive,double upper) {
+        if(!(drive>0))return false;
         auto budget=settings;
         budget.automatic_power=false;
         budget.watts=drive;
         const auto p=path(angle);
         try {
-            return satellite_link(mode,p,p,budget,offset).plan.fits;
+            auto link=satellite_link(mode,p,p,budget,offset);
+            if(upper>drive&&!link.plan.fits&&std::isfinite(link.cn0_db_hz)) {
+                // Bound an interval, including any USB steps. Its best
+                // equivalent loss uses the shortest path and least drive
+                // (least compression). Price that loss at the largest PEP.
+                // Only an actual point can establish a usable boundary.
+                const double gain=10.*std::log10(upper/drive);
+                link.inputs.transmit_dbm+=gain;
+                link.cn0_db_hz+=gain;
+                link.effective_watts=upper;
+                quote_plan(link);
+            }
+            return link.plan.fits;
         } catch(const std::invalid_argument&) {
             // A quote outside the planner's range cannot stop radio tracking.
             return false;
         }
     };
-
-    // Auto's allowed power increases in discrete steps with range. A
-    // near-overhead signal may need less than the smallest available
-    // step. Search from the outside, splitting at each power transition.
-    // Both legs weaken monotonically within a constant-power interval.
-    const double minimum=watts(0);
-    while(outer>0) {
-        const double drive=watts(outer);
-        if(!(drive>0))return 0;
-        if(fits(outer,drive))return outer;
-        double previous=0,inner=0;
-        if(drive>minimum) {
-            inner=outer;
-            for(int step=0;step<32;++step) {
-                const double mid=(previous+inner)*.5;
-                if(watts(mid)<drive)previous=mid;else inner=mid;
+    const double edge=watts(outer);
+    if(fits(outer,edge,edge))return outer;
+    // Within each elevation band the drive is monotone, but the overall
+    // curve turns twice. Search from the outside, retaining possible fits
+    // on both sides of a power step or a rounded link loss.
+    const auto search=[&](auto&& self,double low,double high,int steps)->double {
+        const auto a=watts(low),b=watts(high);
+        if(!steps)return fits(low,a,a)?low:0.;
+        if(!fits(low,std::min(a,b),std::max(a,b)))return 0.;
+        if(a==b) {
+            while(steps--) {
+                const double mid=(low+high)*.5;
+                if(fits(mid,a,a))low=mid;else high=mid;
             }
+            return low;
         }
-        if(fits(inner,drive)) {
-            for(int step=0;step<16;++step) {
-                const double mid=(inner+outer)*.5;
-                if(fits(mid,drive))inner=mid;else outer=mid;
-            }
-            return inner;
+        const double mid=(low+high)*.5;
+        if(const auto found=self(self,mid,high,steps-1);found>0)return found;
+        return self(self,low,mid,steps-1);
+    };
+    if(settings.watts==0&&!mode.matrix_fm()&&!mode.geostationary()) {
+        for(const auto boundary:satellite::power_boundaries_deg) {
+            const double e=boundary*rad;
+            const double inner=std::acos(radius*std::cos(e)/orbital)-e;
+            if(const auto found=search(search,inner,outer,16);found>0)return found;
+            outer=inner;
         }
-        outer=previous;
     }
-    return 0;
+    return search(search,0.,outer,16);
 }
 SatelliteLink detail::sensitivity_quote(SatelliteLink quote,double rx_improvement_db) {
     if(!(std::isfinite(quote.cn0_db_hz)&&std::isfinite(rx_improvement_db)&&rx_improvement_db>=0))

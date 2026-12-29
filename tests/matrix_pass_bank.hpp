@@ -623,6 +623,7 @@ void replay_fm_pass(int norad,bool weak) {
     SatelliteOpportunity op{std::size_t(mode-catalog().begin()),*pass,0.,{}};
     op.prefer_current=true;
     SatelliteSettings tx;
+    tx.watts=0;
     tx.automatic_power=tx.fill_pass=true;
     tx.orbit_scenario=OrbitScenario::exact;
     const auto transfer=plan_transfer(orbit,op,site,site,tx,now,5,

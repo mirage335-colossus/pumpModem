@@ -133,7 +133,8 @@ BitmapSource plot(std::vector<SweepRow> rows) {
 bool Maintenance::matches(const Settings& s,std::uint64_t tag,double now) const {
     if(s.live!=live||site!=s.sky.site||radius!=s.seed.radius_miles||utc<=0||!std::isfinite(utc))return false;
     if(live)return tag&&tag==receiver&&now>=utc&&now-utc<=arc_history_seconds;
-    return no_orbit(s.scenario)&&scenario==s.scenario&&watts==s.watts&&antenna==s.antenna;
+    return no_orbit(s.scenario)&&scenario==s.scenario&&watts==s.watts&&
+           power.watts==s.power.watts&&power.scale==s.power.scale&&antenna==s.antenna;
 }
 void Maintenance::resume(const Settings& s,std::uint64_t tag,double now,std::map<int,Acquisition>& active) const {
     if(!s.maintain||!matches(s,tag,now))return;
@@ -148,7 +149,7 @@ void Maintenance::remember(const Settings& s,std::uint64_t tag,double now,std::m
     if(active.empty()||!std::isfinite(now)||(s.live&&!tag))return;
     if(!matches(s,tag,now)||(!s.live&&!s.maintain))tracks.clear();
     live=s.live;receiver=tag;site=s.sky.site;radius=s.seed.radius_miles;
-    utc=now;scenario=s.scenario;watts=s.watts;antenna=s.antenna;
+    utc=now;scenario=s.scenario;watts=s.watts;power=s.power;antenna=s.antenna;
     for(auto& [id,track]:active)tracks.insert_or_assign(id,std::move(track));
 }
 
@@ -170,7 +171,7 @@ void discover(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& st
     std::optional<DiscoveryProbes> probes;
     if(s.discovery_tx) {
         if(s.discovery_tx->bands!=s.bands||!(s.duty>=.1&&s.duty<=5.)||
-           !s.cq.starts_with("CQ ")||s.cq.size()>35||!(s.watts>0&&s.watts<=1500)||
+           !s.cq.starts_with("CQ ")||s.cq.size()>35||(s.live&&s.power.automatic())||!(s.watts>0&&s.watts<=1500)||
            legacy::transmit_samples({.mode=legacy::Mode::ft4},s.cq)!=legacy::ftx_waveform_samples(legacy::Mode::ft4))
             throw std::invalid_argument("Invalid operator FT4 discovery plan");
         probes.emplace(*s.discovery_tx,s.live?std::random_device{}():71u);
@@ -220,15 +221,18 @@ void discover(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& st
             auto clock=[&]{return s.live?elapsed(h):t;};
             if(probes&&row.visits&&budget.remaining(clock())<=0.) {
                 const double rf=probes->take();
+                const double probe_watts=s.live?
+                    satellite::ic7100_drive_watts(rf-1500.,s.watts):s.watts;
+                if(!(probe_watts>0))throw std::runtime_error("Selected TX power is below the IC-7100 setting floor.");
                 std::ostringstream line;
                 line<<stamp(t)<<(s.live?" UTC":" sim UTC")<<" · FT4 probe · "<<s.cq<<" · "
-                    <<std::fixed<<std::setprecision(0)<<rf<<" Hz · "<<std::setprecision(1)<<s.watts<<" W";
+                    <<std::fixed<<std::setprecision(0)<<rf<<" Hz · "<<std::setprecision(1)<<probe_watts<<" W";
                 report.status=line.str()+"\nStop to disarm";
                 publish(report);
                 if(stop.stop_requested())break;
                 if(s.live) {
                     auto charge=[&]{budget.charge(clock(),radio.last_keyed_seconds(),s.duty);};
-                    try {radio.transmit_discovery(*s.discovery_tx,rf,s.watts,s.cq,stop);}
+                    try {radio.transmit_discovery(*s.discovery_tx,rf,probe_watts,s.cq,stop);}
                     catch(...) {charge();throw;}
                     charge();t=wall_utc(h);
                 } else {
@@ -420,15 +424,32 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             if(visits&&probing&&budget.remaining(monotonic())<=0.) {
                 const auto p=probes.take();
                 if(!p)throw std::runtime_error("No probe-capable targets");
+                double probe_watts=s.watts;
+                if(s.live) {
+                    const auto& mode=satellite::catalog()[p->target];
+                    double requested=s.power.watts;
+                    if(s.power.automatic()) {
+                        const auto position=sky.at(p->target,now()+7.5);
+                        if(!position)
+                            throw std::runtime_error("Auto needs a current satellite position. Select an explicit TX power or wait for a valid prediction.");
+                        requested=satellite::power_watts(s.power,mode.uplink_hz,position->elevation_deg,
+                                                         satellite::PowerRamp::legacy);
+                        if(!(requested>0))
+                            throw std::runtime_error("Auto TX power is unavailable at the current elevation. Select an explicit TX power.");
+                    }
+                    const double dial=p->tone0_hz+(mode.inverting?1500.:-1500.);
+                    probe_watts=satellite::ic7100_drive_watts(dial,requested);
+                    if(!(probe_watts>0))throw std::runtime_error("Selected TX power is below the IC-7100 setting floor.");
+                }
                 std::ostringstream line;
                 line<<source<<" · single CQ · "<<name(p->target)<<" · "<<std::fixed<<std::setprecision(0)
-                    <<p->tone0_hz<<" Hz · "<<std::setprecision(1)<<s.watts<<" W";
+                    <<p->tone0_hz<<" Hz · "<<std::setprecision(1)<<probe_watts<<" W";
                 report.status=line.str()+"\n"+s.cq+" · stop to disarm";
                 publish(report);
                 if(token.stop_requested())break;
                 if(s.live) {
                     auto charge=[&]{budget.charge(monotonic(),radio.last_keyed_seconds(),s.duty);};
-                    try {radio.transmit(p->target,p->tone0_hz,s.watts,s.cq,token);}
+                    try {radio.transmit(p->target,p->tone0_hz,probe_watts,s.cq,token);}
                     catch(...) {charge();throw;}
                     charge();
                 } else {

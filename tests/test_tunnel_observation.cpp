@@ -259,21 +259,6 @@ void packet_reference_visit() {
     require(found, "no ISS packet-carrier visit could be scheduled outside the protected center");
 }
 
-void ao129_cw_is_a_direct_reference() {
-    Fixture fixture(false, 101098);
-    require(fixture.target.id == "ao-129-cw" && fixture.target.direct_reference,
-            "AO-129 CW did not receive its dedicated direct-reference path");
-    double phase = 0.;
-    unsigned seed = 902;
-    for (int second = 0; second < 23; ++second) {
-        const auto pcm = fixture.audio(fixture.start + second, true, phase, seed);
-        fixture.observer.consume(fixture.mission, fixture.start + second, pcm);
-    }
-    require(fixture.count() > 0, "moving AO-129 CW did not contribute numeric Doppler observations");
-    require(!fixture.mission.correction(101098, fixture.start + 23.),
-            "one AO-129 CW visit promoted an orbital correction");
-}
-
 void iss_supplemental_fm_visits() {
     tunnel::Mission mission;
     mission.station({40., -78., 0.});
@@ -321,7 +306,6 @@ int main() try {
     boundaries();
     preferred_target_and_pause_rotation();
     packet_reference_visit();
-    ao129_cw_is_a_direct_reference();
     iss_supplemental_fm_visits();
 } catch(const std::exception& error) {
     std::cerr << error.what() << '\n';

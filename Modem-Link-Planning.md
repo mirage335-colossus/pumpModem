@@ -337,7 +337,7 @@ The power settings above are model inputs. They give no direct conversion to a v
 
 For Matrix FSK, plan for the complete message to reach the intended omnidirectional receiver. Allow for building entry loss **in addition to** the desired reserve if reception indoors matters. Work forward from actual station output through uplink loss, satellite receiver noise, conversion gain and shared output limiting, then downlink loss and receiver noise. A large ground power setting alone cannot establish the available downlink margin.
 
-**During a supervised test, use the current pass.** An assisting agent should check whether the ground station is delivering enough drive for the existing relay demand target before considering a larger target. Follow the [in-pass checks](docs/matrix-satellite.md#power-decisions-during-a-pass). The [one-way transfer rule](docs/security.md#one-way-transfers) applies throughout. Data Pump must never use an answer or its absence to trigger a retry or power increase.
+**During a supervised test, use the current pass.** Compare measured output with the requested PEP and monitor the return and other users. [Linear LEO Auto](docs/matrix-satellite.md#choosing-tx-power) uses uplink band and transmitter elevation. Estimated transponder demand informs the link budget without changing that request. Follow the [in-pass checks](docs/matrix-satellite.md#power-decisions-during-a-pass). The [one-way transfer rule](docs/security.md#one-way-transfers) applies throughout. Data Pump must never use an answer or its absence to trigger a retry or power increase.
 
 Matrix can trade airtime for sensitivity. A few words may get through with fixed omnidirectional antennas when a higher-rate Fast link needs a directional antenna to achieve enough SNR. Either modem can use either antenna type. Extra gain helps most on the weaker leg. If local noise limits the downlink, better receiving gain or a quieter receiving site can help without adding any load to the spacecraft.
 
@@ -354,6 +354,8 @@ An intended contact through one transponder can also reach another. **Incidental
 | MO-122 | 145.910–145.940 | 435.810–435.840 | 30 kHz |
 
 Both narrower uplinks fall entirely inside FO-29's nominal uplink. RS-44 and MO-122 share **5 kHz** of uplink, from 145.935 to 145.940 MHz. MO-122's downlink sits inside FO-29's, while RS-44's is separate. These [AMSAT frequency listings](https://www.amsat.org/live-linear-satellites-2/) describe nominal coverage. Actual overlap depends on Doppler, occupied signal width, which transponders are active and the antenna paths to each.
+
+Matrix Satellite defaults to [Auto (Avoid Fragile)](docs/matrix-satellite.md#average-power-courtesy). A possible overlap with a visible AO-7 uplink excludes the proposed transmit window. Incidental FO-29 overlap leaves the waveform at full drive. [FO-29's published SSB/CW restriction](https://www.amsat.org/ans-081-amsat-news-service-bulletins/) still applies.
 
 A faint signal at one ground receiver can be strong at another. Monitoring the return signal and nearby activity can reveal overload, distortion or interference. Lower drive, shorter bursts, a clearer frequency within the intended passband or different pointing can help. A long weak transmission and a brief strong one occupy the shared resource differently.
 

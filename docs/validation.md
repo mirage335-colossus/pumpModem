@@ -3253,6 +3253,28 @@ again from scratch. The rebuilt native Web bridge, inherited-pipe
 worker and renderer checks also passed. No radio, network service or
 remote reporting site was used for these tests.
 
+## Satellite elevation power and AO-7 avoidance, 29 December 2026 UTC
+
+The [shared station profile](matrix-satellite.md#choosing-tx-power)
+supersedes the demand-based Auto control described in the December 22
+record below. The [power tests](../tests/test_satellite_planning.cpp)
+cover menu order, fixed and scaled selections, ramp continuity, radio
+steps and the static GEO menu. The [transfer tests](../tests/test_satellite_transfer.cpp)
+distinguish possible AO-7 exposure from an incidental FO-29 overlap
+and a deliberately targeted FO-29 transmission. Only the latter selects
+a reduced envelope under the default. The [interruption replay](../tests/test_satellite_interruptions.cpp)
+also shows why the planner rechecks the entire train. The modeled TO-108
+page needed 1.75 dB of additional receiver sensitivity at Auto, while
+the fixed 35 W control met its 13 dB reserve.
+
+In the [mock live-radio test](../tests/test_satellite_live.cpp), one
+CI-V transmit session followed the VHF setting from 50 W through an
+intermediate step to 35 W. Checks include the active register, no VFO
+swap, no rekey and unchanged RX-band power. [Rig fault tests](../tests/test_satellite_rig.cpp)
+exercise loss of PTT, a changed power setting and failed readback.
+These native Linux tests used simulated radio and orbit data. Actual
+keyed split-register behavior, PEP and satellite loading remain unmeasured.
+
 ## Automatic satellite power and RS-44 return pass, 22 December 2026 UTC
 
 The [Auto calculation](../_ref/satellite/Astra-6.3/automatic-demand.md)

@@ -253,6 +253,19 @@ void courtesy() {
     check(hit&&hit->index==3&&!hit->uncertain,"actual uplink overlap");
     check(!courtesy_overlap(0,0,orbits,site,5,t,t+10),"offset ignored");
     check(!courtesy_overlap(2,0,orbits,site,5,t,t+10),"unrelated GEO band");
+    check(fragile_overlap(0,-15000,orbits,site,5,t-600,t)&&
+          !fragile_overlap(0,0,orbits,site,5,t,t+10)&&
+          fragile_overlap(0,0,orbits,site,5,t,t+10,{},nullptr,{-20000,500}),
+          "AO-7 avoidance missed a partial window or the occupied RF edge");
+    check(fragile_overlap(3,0,orbits,site,5,t,t)&&fragile_overlap(4,0,orbits,site,5,t,t)&&
+          !fragile_overlap(5,0,orbits,site,5,t,t)&&!fragile_overlap(2,0,orbits,site,5,t,t),
+          "AO-7 modes were not isolated from AO-73 and the GEO band");
+    check(!fragile_overlap(10,0,orbits,site,5,t,t)&&fragile_overlap(11,0,orbits,site,5,t,t),
+          "FM frequencies were not checked against the AO-7 passband");
+    check(fragile_overlap(0,0,orbits,site,5,t,t,{},nullptr,{100,-100})&&
+          fragile_overlap(0,0,orbits,site,5,t,t,{},nullptr,{0,std::numeric_limits<double>::quiet_NaN()})&&
+          fragile_overlap(0,0,orbits,site,5,t,t-1)&&fragile_overlap(999,0,orbits,site,5,t,t),
+          "invalid geometry or spectrum incorrectly cleared the AO-7 guard");
     // Just after the nominal AO-7 set, a still-current fit for AO-7
     // alone puts it above the horizon. RS-44's own track is unchanged.
     const double after=1797698132.;
@@ -261,7 +274,8 @@ void courtesy() {
     check(ao7.at(after,site)->elevation_deg<0&&
           adjusted_position(ao7,after,site,fits.at(7530))->elevation_deg>0&&
           !courtesy_overlap(0,-24500,orbits,site,5,after,after+.5)&&
-          courtesy_overlap(0,-24500,orbits,site,5,after,after+.5,{},&fits),
+          courtesy_overlap(0,-24500,orbits,site,5,after,after+.5,{},&fits)&&
+          fragile_overlap(0,-24500,orbits,site,5,after,after+.5,{},&fits),
           "candidate's independent phase correction ignored");
     fits.at(7530).reference_utc-=Adjustment::lifetime+1.;
     check(!courtesy_overlap(0,-24500,orbits,site,5,after,after+.5,{},&fits),
@@ -269,7 +283,8 @@ void courtesy() {
     const auto during=courtesy_overlap(0,-15000,orbits,site,5,t-600,t);
     check(during&&during->index==3,"overlap later in the window missed");
     const auto hidden=courtesy_overlap(0,-15000,orbits,site,5,t+4950,t+4960);
-    check(!hidden,"below-horizon spacecraft counted as illuminated");
+    check(!hidden&&!fragile_overlap(0,-15000,orbits,site,5,t+4950,t+4960),
+          "below-horizon spacecraft counted as illuminated");
     check(!courtesy_overlap(0,-15000,orbits,site,5,t+8*86400.,t+8*86400.),
           "stale elements alone triggered attenuation below the horizon");
     check(!courtesy_overlap(0,0,orbits,site,5,t,std::numeric_limits<double>::infinity()),
@@ -292,7 +307,13 @@ void courtesy() {
     const auto p=orbits.at(7530).at(late,{});
     const auto old=courtesy_overlap(4,0,orbits,{p->latitude_deg,p->longitude_deg,0},5,late,late);
     check(old&&old->uncertain,"stale visible mode omitted or treated as certain");
+    check(fragile_overlap(0,-15000,orbits,site,5,late,late)&&
+          !fragile_overlap(0,4000,orbits,site,5,late,late),
+          "stale elements must block only possible AO-7 overlaps");
     orbits.erase(7530);
+    check(fragile_overlap(0,-15000,orbits,site,5,t,t)&&
+          !fragile_overlap(0,4000,orbits,site,5,t,t),
+          "missing elements must block only possible AO-7 overlaps");
     const auto missing=courtesy_overlap(0,-15000,orbits,site,5,t,t);
     check(missing&&missing->index==3&&missing->uncertain,"missing disabled candidate");
     check(!courtesy_overlap(999,0,orbits,site,5,t,t),"invalid target");

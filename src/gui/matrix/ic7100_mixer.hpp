@@ -93,7 +93,7 @@ struct Ic7100MatrixDrivePolicy {
     bool requested=false, native=false, automatic_radio=false;
     double selected_watts=0;
     bool routine_relay=false, automatic_ptt=false, full_envelope=false;
-    bool exposed=false, scheduled=false, fixed_channel=false;
+    bool scheduled=false, fixed_channel=false;
     bool coded_mfsk=false;
     double tx_dial_hz=0, applied_watts=0;
 };
@@ -104,13 +104,12 @@ inline bool ic7100_matrix_drive_requested(bool scheduled,bool calibrated,double 
 }
 inline bool ic7100_matrix_drive_allowed(const Ic7100MatrixDrivePolicy& p) {
     return p.requested&&p.native&&p.automatic_radio&&std::isfinite(p.selected_watts)&&
-        p.selected_watts>satellite::satellite_power_limit_threshold_watts&&
+        p.selected_watts==0&&
         p.routine_relay&&p.automatic_ptt&&p.full_envelope&&
-        !p.exposed&&p.scheduled&&p.fixed_channel;
+        p.scheduled&&p.fixed_channel;
 }
 inline bool ic7100_matrix_strong_drive_allowed(const Ic7100MatrixDrivePolicy& p) {
-    // Auto is a menu value (40), not the actual RF command. Only the
-    // applied power and the active uplink identify the measured case.
+    // The applied power and the active uplink identify the measured case.
     return ic7100_matrix_drive_allowed(p)&&p.coded_mfsk&&
         p.tx_dial_hz>=420.e6&&p.tx_dial_hz<=450.e6&&std::abs(p.applied_watts-35.)<1.e-6;
 }

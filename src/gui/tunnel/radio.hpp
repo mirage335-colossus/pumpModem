@@ -70,8 +70,9 @@ public:
     // or transmit call resumes input; this is not successful reception.
     void pause_receive();
 
-    // One finite, explicitly operator-approved FM-D transmission. Percent
-    // is the fixed integer RF POWER control, 1..100, independent of unity
+    // One finite, explicitly operator-approved FM-D transmission. Requested
+    // watts are station-side PEP and are capped/quantized for the selected
+    // IC-7100 band, independent of unity
     // PCM gain. The PCM block is mono 48 kHz, finite, within [-1,1], and
     // at most 2.5 seconds (120000 samples), matching short relay packets.
     // Optional Doppler correction is resolved once, immediately before PTT,
@@ -83,7 +84,7 @@ public:
     // after confirmed PTT release so a delayed simplex echo can be heard.
     // Cancellation/error always attempts PTT release; an unconfirmed
     // physical return to RX is reported as an error and requires inspection.
-    void transmit(RadioTuning,unsigned power_percent,std::span<const float> pcm,
+    void transmit(RadioTuning,double requested_power_watts,std::span<const float> pcm,
                   bool operator_approved,std::stop_token={},
                   std::function<RadioTuning()> doppler={},
                   std::function<bool()> still_authorized={});

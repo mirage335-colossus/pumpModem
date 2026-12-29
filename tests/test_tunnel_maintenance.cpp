@@ -430,17 +430,12 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
 
     // Actually exercise the live Auto page selector on the corrected
     // rise and set times, before the as-yet-unobserved following pass.
-    if (c.norad == 101098) {
-        check(!available(*relay(c.relay_a), 1) && !status.passes.empty(),
-              "Tracking an AO-129 orbit changed packet support or lost its pass list");
-    } else {
-        gui::tunnel_ui::Settings settings;
-        settings.live = true;
-        const auto plan = gui::tunnel_ui::schedule(settings, *relay(c.relay_a), status.passes,
-                                                   checked_utc+3., 5, false);
-        check(plan.window.repetitions && mission.prediction_valid(c.norad, plan.window.open,
-            plan.window.open+plan.exchanges()*plan.train.exchange), "No usable Auto page on the maintained orbit");
-    }
+    gui::tunnel_ui::Settings settings;
+    settings.live = true;
+    const auto plan = gui::tunnel_ui::schedule(settings, *relay(c.relay_a), status.passes,
+                                               checked_utc+3., 5, false);
+    check(plan.window.repetitions && mission.prediction_valid(c.norad, plan.window.open,
+        plan.window.open+plan.exchanges()*plan.train.exchange), "No usable Auto page on the maintained orbit");
     check(std::abs(mission.receive_bias(c.target, checked_utc)-35.)<6.,
           "Lost the fitted reference intercept");
     const auto tuning = doppler_tuning(*relay(c.relay_a),status.look->range_rate_km_s);
@@ -627,7 +622,6 @@ int main() try {
     run_case({"sonate-2", "sonate-2", 59112, 145825000., false}, scratch.path / "sonate-packet");
     run_case({"iss-vhf", "iss-vhf", 25544, 145825000., false, 0.}, scratch.path / "unchanged");
     run_case({"iss-uhf", "iss-uhf", 25544, 437825000., false}, scratch.path / "iss-secondary");
-    run_case({"ao-129-cw", "ao-129", 101098, 435900000., true}, scratch.path / "ao-129");
     for (int phase : {0, 10, 20})
         run_case({"sonate-cw", "sonate-2", 59112, 145840000., true, 4., phase},
                  scratch.path / ("keyed-"+std::to_string(phase)));

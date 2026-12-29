@@ -3,6 +3,7 @@
 #include "datapump/tunnel/mission.hpp"
 #include "datapump/tunnel/simulation.hpp"
 #include "datapump/tunnel/stream.hpp"
+#include "datapump/satellite/uplink.hpp"
 #include <array>
 #include <functional>
 #include <map>
@@ -22,7 +23,8 @@ struct Settings {
     std::optional<tunnel::Site> destination;
     unsigned radius_miles=5;
     std::string channel="0",target="auto",callsign;
-    unsigned divider=0,power_percent=100; // zero selects by pass
+    unsigned divider=0;
+    satellite::TxPower tx_power{}; // Tunnel Auto is a flat 50 W station limit.
     double volume=1;
     bool live=false,approved=false,echo=false,save_predictions=false;
     // A manually tuned receiver owns audio only. RF shift is a display

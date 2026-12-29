@@ -38,6 +38,7 @@ struct Settings {
     Scenario scenario=Scenario::intermittent;
     Antenna antenna=Antenna::omni;
     double speed=25,watts=50,duty=1,lo_hz=0;
+    satellite::TxPower power{50};
     bool live=false,maintain=false;
     Maintenance* maintenance=nullptr;
     satellite::Predictions seed;
@@ -60,6 +61,7 @@ struct Maintenance {
     Scenario scenario{};
     Antenna antenna{};
     double watts=0;
+    satellite::TxPower power{};
     bool matches(const Settings&,std::uint64_t receiver_tag,double now) const;
     void remember(const Settings&,std::uint64_t receiver_tag,double now,std::map<int,Acquisition>&);
     void resume(const Settings&,std::uint64_t receiver_tag,double now,std::map<int,Acquisition>&) const;

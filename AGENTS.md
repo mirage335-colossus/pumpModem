@@ -13,6 +13,17 @@ notable positive, negative and conditional findings in the relevant maintained
 guide, including their source/geometry limits and when an alternative merits
 reconsideration; a temporary benchmark directory is not durable documentation.
 
+## US satellite uplink checks
+
+Before raising an antenna concern under 47 CFR §97.313(f), read the
+[station's interpretation](AmateurRadioRegulations.md#satellite-uplink-antenna)
+and the [rulemaking history and current wording](_ref/satellite/Astra-6.3/operating-boundaries.md#geographic-power-limits-and-antenna-elevation).
+The project reads the antenna condition in the context of the regional
+exception for operation above 50 W PEP. Do not infer a blanket prohibition
+on fixed verticals or confuse spacecraft elevation with the antenna pattern.
+Use the operator's confirmation for the stated setup. Revisit it only when
+new evidence or a material change in the station, operation or rules matters.
+
 ## Prioritize receiver computational ceiling in automatic mode
 
 **Automatic mode must prioritize complete-receiver throughput and DSP workspace

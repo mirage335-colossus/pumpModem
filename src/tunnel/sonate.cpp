@@ -126,7 +126,7 @@ SonateExchange sonate_exchange(const SonateGeometry& g,const SonateScenario& s,c
     bound(s.spin_deg_s,-30,30);
     bound(s.spacecraft_loss_db,0,60);
     bound(s.vertical_tecu,0,200);
-    bound(s.tx_watts,.001,1500);
+    bound(s.tx_watts,1e-6,1500);
     bound(s.tx_gain_dbi,-100,100);
     bound(s.uplink_midpoint_dbm,-160,-50);
     bound(s.greeting_seconds,0,120);

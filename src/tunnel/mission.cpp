@@ -41,9 +41,6 @@ constexpr std::array relay_catalog{
     Relay{"sonate-2", "SONATE-2 DP0SNX", 59112, 145825000, 145825000, "DP0SNX", 1200,
           RelayFormat::ax25_afsk1200_fm, true, true,
           "APRS digipeater activates only during operator-announced windows. Telemetry and CW are separate services."},
-    Relay{"ao-129", "AO-129 ERMINAZ-2U", 101098, 435900000, 435900000, "", 9600,
-          RelayFormat::gmsk9600_ccsds, false, true,
-          "Track only: 9600 GMSK with a special CCSDS frame structure is unsupported by the generic AFSK Tunnel modem."},
 };
 constexpr std::array targets{
     AcquisitionTarget{"iss-vhf", "ISS VHF packet carrier", 25544, 145825000, false,
@@ -58,10 +55,6 @@ constexpr std::array targets{
                       "Intermittent packet service. Keep its RF intercept separate from CW."},
     AcquisitionTarget{"sonate-cw", "SONATE-2 CW beacon", 59112, 145840000, true,
                       "Sporadic CW beacon, not a continuously available reference; require measured Doppler motion and later passes."},
-    AcquisitionTarget{"ao-129", "AO-129 GMSK carrier", 101098, 435900000, false,
-                      "Numeric carrier observation only; no CCSDS or packet decoding is performed."},
-    AcquisitionTarget{"ao-129-cw", "AO-129 CW beacon", 101098, 435900000, true,
-                      "Listen for narrow CW only. No GMSK center estimate from a partial sideband."},
     AcquisitionTarget{"rs-44-cw", "RS-44 CW beacon", 44909, 435605000, true,
                       "Additional receive-only direct reference; not a Tunnel relay."},
     AcquisitionTarget{"ao-7-cw", "AO-7 CW beacon", 7530, 145977500, true,

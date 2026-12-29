@@ -132,6 +132,12 @@ void developer_route() {
     check(app.field(F::recovery_source).selected=="simulation"&&app.field(F::recovery_range).selected=="amateur"&&
           !app.field(F::recovery_probe).checked&&!app.field(F::recovery_warning).text.empty(),
           "Recovery defaults or warning changed");
+    const std::vector<std::string> standard_power_ids={"auto","auto400","auto200","auto150","auto125","auto75","auto50",
+        "1500","150","50","40","35","30","25","20","15","10","4","1","0.5","0.35","0.1",
+        "0.05","0.01","0.004","0.002","0.001","0.00003","0.000001"};
+    std::vector<std::string> visible_power_ids;
+    for(const auto& option:app.field(F::recovery_power).options)visible_power_ids.push_back(option.id);
+    check(visible_power_ids==standard_power_ids,"Recovery power menu diverged from the shared satellite choices");
     check(tle_text.read_only&&tle_text.copy_selection&&tle_text.multiline&&tle_text.scrollable&&
           !tle_number.read_only&&tle_number.byte_limit==5,
           "TLE preview must be copyable text with an editable bounded identifier");

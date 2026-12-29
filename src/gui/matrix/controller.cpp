@@ -8,6 +8,7 @@
 #include "../plot_render.hpp"
 #include "../service_queue.hpp"
 #include "../satellite_scale.hpp"
+#include "../satellite_power.hpp"
 #include "activity_window.hpp"
 #include "message_history.hpp"
 #include "pending_updates.hpp"
@@ -849,8 +850,9 @@ struct Controller::Impl {
     };
     std::optional<ConsoleSnapshot> before_satellite;
     struct SatelliteLink {
-        double carrier, gain, watts, margin, requested_watts;
-        bool automatic_power;
+        double carrier, gain, watts, margin;
+        satellite::TxPower power;
+        bool usb_control;
         std::optional<double> loss;
         std::string noise,courtesy,peer_gain;
         std::optional<Qo100Station> converter;
@@ -4671,9 +4673,11 @@ void Controller::update_satellite(bool visible) {
             std::from_chars(id.data(),id.data()+id.size(),value); // Validated option IDs only.
             return value;
         };
+        const auto power=ui::satellite_power_selection(p.fields[index(Field::satellite_power)].selected);
+        if(!power)throw std::invalid_argument("Check satellite TX power");
         request=Impl::SatelliteLink{*desired,choice(Field::satellite_gain),
-            p.satellites.effective_watts().value_or(choice(Field::satellite_power)),choice(Field::satellite_margin),
-            choice(Field::satellite_power),p.fields[index(Field::satellite_rig)].selected=="auto",p.satellites.path_loss(),
+            p.satellites.effective_watts().value_or(power->watts),choice(Field::satellite_margin),
+            *power,p.fields[index(Field::satellite_rig)].selected=="auto",p.satellites.path_loss(),
             p.fields[index(Field::satellite_noise)].selected,p.fields[index(Field::satellite_courtesy)].selected,
             p.fields[index(Field::satellite_peer_gain)].selected,
             p.satellites.tracking_converter(),
@@ -4694,13 +4698,13 @@ void Controller::update_satellite(bool visible) {
        (request->loss||(completing&&rx_available))) {
         auto changing=*p.satellite_attempt;changing.loss=request->loss;
         if(changing==*request)return;
-        // After closest approach, Auto can change the RF command at
+        // During a ramp, Auto can change the RF command at
         // every quantized step. Refresh the complete power declaration,
         // calibration and readback without losing the accepted RX
         // train. Explicit configuration changes still restart acquisition.
         changing.watts=request->watts;
         if(!request->loss&&changing==*request)return; // Stay in RX through horizon loss.
-        keep_receiver=changing==*request&&request->automatic_power&&
+        keep_receiver=changing==*request&&request->power.automatic()&&
             p.applied_link&&p.applied_link->profile.absolute_carrier_hz==desired&&
             p.live_listener&&p.running&&rx_available&&
             !p.link_apply_at&&!p.link_draft_changed;

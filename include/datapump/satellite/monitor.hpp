@@ -80,7 +80,8 @@ public:
     // Reports the completed serial handoff, without asserting the physical
     // PTT or receive state. A failed restore requires checking the radio.
     RadioRelease stop(bool restore_radio = true);
-    // Keep power and VFO assignment fixed while tuning through local TX.
+    // Keep VFO assignment and fixed power unchanged through local TX.
+    // Auto tracking holds the preflight level until PTT is verified.
     // begin_transmit waits for in-flight configuration and atomically checks
     // the acknowledged active mode and ceiling. It never keys the radio.
     bool begin_transmit(std::size_t mode_index, double maximum_watts, bool extended_meters = false);
@@ -110,7 +111,7 @@ public:
     void transmitting(bool active);
     bool power_ready(std::size_t mode_index, double maximum_watts) const;
     // Permission to pause capture for a scheduled Matrix preflight only.
-    // A pending Doppler step still requires an exact begin_transmit readback.
+    // Pending Doppler and Auto steps require exact begin_transmit readback.
     bool can_prepare_transmit(std::size_t mode_index, double maximum_watts) const;
     std::optional<unsigned> usb_mod_level() const;
     // Last verified TX-band RF POWER control value (0-255), when available.

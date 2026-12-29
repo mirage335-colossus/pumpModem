@@ -1,5 +1,18 @@
 # Matrix Auto TX power by elevation
 
+**Implementation update.** The [operating profile](../../../docs/matrix-satellite.md#choosing-tx-power)
+now uses the five UHF values below and **50 / 35 / 30 / 35 / 50 W** on VHF.
+Matrix and Legacy interpolate in watts over **5°** on opposite sides of
+each boundary. The [default Matrix courtesy](../../../docs/matrix-satellite.md#average-power-courtesy)
+skips possible AO-7 uplink overlap and reduces the envelope only for a
+deliberate FO-29 target. FM and Tunnel use a flat 50 W Auto setting.
+GEO uses a fixed setting starting at 100 mW. The evaluation below
+preserves the original stepped model, the earlier VHF scaling and the
+then-current demand-based baseline. Its graphs and comparisons do not
+measure the implemented ramps or establish a safe EIRP.
+
+---
+
 **Evaluation only · AO-73 observations from 28 December 2026 UTC.**
 For a station with an uncertain vertical antenna, the five steps are a
 promising way to preserve reception through difficult parts of a pass

@@ -871,6 +871,61 @@ void minimum_power_monitor() {
               "minimum setting did not restore original radio state");
     }
 }
+void tracked_power_monitor() {
+    using Bytes=FakeRadio::Bytes;
+    const auto radio=std::make_shared<FakeRadio>();
+    const auto original_power=radio->power;
+    Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+    RigPlan plan{435612123,145965123,true,false,50.};
+    plan.track_tx_power=true;
+    const auto tune=[&]{monitor.tune(0,plan,0,true,0,"fake-local");};
+    tune();
+    await([&]{return monitor.power_ready(0,50.);},"Auto setup not acknowledged");
+    {
+        std::lock_guard lock(radio->mutex);
+        plan.tx_power_watts=35.;tune();
+        check(monitor.can_prepare_transmit(0,35.)&&!monitor.can_prepare_transmit(0,34.)&&
+              !monitor.power_ready(0,35.)&&!monitor.transmit_ready(),
+              "pending Auto step granted TX or blocked preparation");
+    }
+    check(monitor.begin_transmit(0,35.)&&monitor.rf_power_level()==179,"Auto preflight used stale power");
+    plan.tx_power_watts=30.;plan.tx_dial_hz+=10;tune();
+    await([&]{
+        std::lock_guard lock(radio->mutex);
+        return radio->frequency[1]==Bytes({0x33,0x51,0x96,0x45,1});
+    },"pending Auto change stopped pre-key Doppler");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(!radio->keyed&&radio->power[0]==Bytes({1,0x79})&&!monitor.rf_power_level()&&
+              !monitor.power_ready(0,30.),"preflight level changed or stale readback exposed before PTT");
+    }
+    check(monitor.key_transmit(TransmitKeying::civ),"Auto preflight did not authorize PTT");
+    await([&]{return monitor.rf_power_level()==153;},"pending Auto change was lost after keying");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->keyed&&radio->power[0]==Bytes({1,0x53})&&radio->power[1]==original_power[1],
+              "Auto step touched the wrong split band");
+        radio->commands.clear();
+    }
+    radio->pause_power=true;
+    plan.tx_power_watts=35.;tune();
+    await([&]{return radio->power_waiting.load();},"keyed Auto rise skipped active register check");
+    for(double watts:{40.,45.,50.}) {plan.tx_power_watts=watts;plan.tx_dial_hz+=2;tune();}
+    check(!monitor.rf_power_level()&&!monitor.power_ready(0,50.),"in-flight Auto step advertised as verified");
+    radio->pause_power=false;
+    await([&]{return monitor.rf_power_level()==255;},"latest keyed Auto rise was not acknowledged");
+    check(monitor.transmit_heartbeat()&&monitor.transmit_ready(),"Auto update lost keying lease");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->keyed&&radio->power[0]==Bytes({2,0x55})&&radio->frequency[1]==Bytes({0x39,0x51,0x96,0x45,1})&&
+              std::none_of(radio->commands.begin(),radio->commands.end(),[](const Bytes& c){
+            return c[0]==7||(c[0]==0x0f&&c.size()>1)||(c[0]==0x1c&&c.size()>2);
+        }),"Auto step disturbed PTT or split");
+    }
+    monitor.transmitting(false);
+    check(monitor.stop()==RadioRelease::restored&&radio->power==original_power&&!radio->keyed,
+          "Auto session left borrowed RF controls or PTT active");
+}
 void full_power_monitor() {
     const auto radio=std::make_shared<FakeRadio>();
     const auto original_power=radio->power;
@@ -1283,6 +1338,7 @@ int main() {
         extended_power_monitor();
         minimum_power_monitor();
         full_power_monitor();
+        tracked_power_monitor();
         release_outcomes();
         voice_monitor();
         matrix_fm_data_monitor();

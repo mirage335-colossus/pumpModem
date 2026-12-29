@@ -3,6 +3,7 @@
 #include "../src/gui/tunnel/controller.hpp"
 #include "../src/gui/legacy/ft_region.hpp"
 #include "../src/gui/satellite_ft_activity.hpp"
+#include "../src/gui/satellite_power.hpp"
 #include "../src/gui/legacy/ft_scan.hpp"
 #include "../src/gui/satellite_clock_evidence.hpp"
 #include "../src/gui/matrix/satellite_panel.hpp"
@@ -136,8 +137,7 @@ void test_ft_uplink_trajectory(const std::filesystem::path& output={}) {
             auto p=orbit->at(slot,site);
             check(p.has_value(),"JO-97 trajectory fixture");
             p->range_rate_km_s=0;
-            const auto nominal=legacy_ui::radio_plan(jo,*p,profile==legacy::Mode::ft4?"ft4":"ft8",config,
-                                                      high?std::optional(0.):std::nullopt,40);
+            const auto nominal=legacy_ui::radio_plan(jo, *p, profile==legacy::Mode::ft4?"ft4":"ft8", config, high?std::optional(0.):std::nullopt, satellite::TxPower{});
             check(nominal&&nominal->tx_lsb&&!nominal->receive_only,"JO-97 nominal split");
             const double begin=slot+(profile==legacy::Mode::ft4?.452:.5);
             const double duration=profile==legacy::Mode::ft4?5.04:12.64;
@@ -189,7 +189,7 @@ void test_ft_uplink_trajectory(const std::filesystem::path& output={}) {
     auto p=rs.at(1797954300.,site);
     check(p.has_value(),"RS-44 trajectory fixture");p->range_rate_km_s=0;
     const legacy::Config config{legacy::Mode::ft4,1500};
-    const auto nominal=legacy_ui::radio_plan(mode(44909),*p,"ft4",config,{},40);
+    const auto nominal=legacy_ui::radio_plan(mode(44909), *p, "ft4", config, {}, satellite::TxPower{});
     check(nominal.has_value(),"RS-44 nominal split");
     const auto trajectory=legacy_ui::ft_uplink(rs,site,{},*nominal,config,1797954300.452);
     check(trajectory.has_value(),"RS-44 trajectory");
@@ -204,7 +204,7 @@ void test_ft_uplink_trajectory(const std::filesystem::path& output={}) {
     const auto zenith=historical.at(1797913080.,site);
     const Site overhead{zenith->latitude_deg,zenith->longitude_deg};
     const legacy::Config ft8{legacy::Mode::ft8,1500};
-    const auto split=legacy_ui::radio_plan(jo,*p,"ft8",ft8,{},40);
+    const auto split=legacy_ui::radio_plan(jo, *p, "ft8", ft8, {}, satellite::TxPower{});
     check(split&&!legacy_ui::ft_uplink(historical,overhead,{},*split,ft8,1797913073.),
           "a too-wide FT8 sweep would be clipped");
 }
@@ -216,47 +216,40 @@ void test_fm_power() {
         const auto& m=mode(id);
         auto watts=[&](double range,double gain,double limit,std::string_view op="fm") {
             p.range_km=range;
-            auto plan=radio_plan(m,p,op,cw,{},limit,gain);
+            const auto selected=limit==40.?satellite::TxPower{}:satellite::TxPower{limit};
+            auto plan=radio_plan(m,p,op,cw,{},selected,gain);
             check(plan&&plan->profile==RigProfile::fm_voice&&plan->tx_power_watts,
                   "missing FM power plan");
             return *plan->tx_power_watts;
         };
-        for(double range:{300.,700.}) {
-            check(std::abs(watts(range,0,40)-25)<1e-8,"FM near power");
-            check(std::abs(watts(range,10,40)-2.5)<1e-8,"FM gain compensation");
-        }
-        check(std::abs(watts(840,0,40)-36)<1e-8,"FM range compensation");
-        for(double range:{1000.,1500.}) {
-            check(std::abs(watts(range,0,40)-50)<1e-8,"FM far power");
-            check(std::abs(watts(range,10,40)-5)<1e-8,"FM far gain compensation");
-            check(std::abs(watts(range,-10,40)-50)<1e-8,"FM negative gain ceiling");
-        }
-        check(std::abs(watts(700,40,40)-0.5)<1e-8,"FM hardware minimum");
+        for(double range:{300.,700.,840.,1000.,1500.})for(double gain:{-10.,0.,10.,40.})
+            check(std::abs(watts(range,gain,40)-50)<1e-8,"FM Auto must use flat 50 W PEP");
+        check(std::abs(watts(700,40,0.5)-0.5)<1e-8,"FM manual low power");
         check(std::abs(watts(1000,0,4)-4)<1e-8&&
               std::abs(watts(1000,0,0.5)-0.5)<1e-8&&
               std::abs(watts(1000,0,0.002)-0.002)<1e-8,"FM operator ceilings");
         if(id==27607)
             check(std::abs(watts(840,0,40,"so50-tone")-watts(840,0,40))<1e-8,
                   "SO-50 activation tone power differs from voice");
-        const auto maintenance=radio_plan(m,p,"maintain",cw,{},40);
+        const auto maintenance=radio_plan(m, p, "maintain", cw, {}, satellite::TxPower{});
         check(maintenance&&maintenance->receive_only&&!maintenance->tx_power_watts&&
               maintenance->tx_dial_hz==0,
               "FM satellite prediction maintenance produced an uplink");
         p.range_km=0;
-        check(!radio_plan(m,p,"fm",cw,{},40,0),"invalid FM range accepted");
+        check(radio_plan(m, p, "fm", cw, {}, satellite::TxPower{}, 0).has_value(),"FM power must not depend on modeled range");
         p.range_km=700;
-        check(!radio_plan(m,p,"fm",cw,{},40,std::numeric_limits<double>::quiet_NaN())&&
-              !radio_plan(m,p,"data",cw,{},40,0),"invalid FM gain or data accepted");
+        check(radio_plan(m, p, "fm", cw, {}, satellite::TxPower{}, std::numeric_limits<double>::quiet_NaN()).has_value(),
+              "antenna gain must not restrict automatic power");
     }
     const auto& so131=mode(101101);
-    const auto monitor=radio_plan(so131,p,"fm",cw,{},40);
-    const auto maintenance=radio_plan(so131,p,"maintain",cw,{},40);
+    const auto monitor=radio_plan(so131, p, "fm", cw, {}, satellite::TxPower{});
+    const auto maintenance=radio_plan(so131, p, "maintain", cw, {}, satellite::TxPower{});
     check(so131.fm_only&&so131.receive_only()&&so131.uplink_hz>0&&monitor&&
           monitor->receive_only&&!monitor->tx_power_watts&&monitor->tx_dial_hz==0&&
           monitor->profile==RigProfile::fm_voice&&maintenance&&maintenance->receive_only&&
           !maintenance->tx_power_watts&&maintenance->tx_dial_hz==0,
           "SO-131 catalog uplink accidentally enabled a Legacy transmit plan");
-    check(!radio_plan(so131,p,"data",cw,{},40)&&!radio_plan(so131,p,"ssb",cw,{},40),
+    check(!radio_plan(so131, p, "data", cw, {}, satellite::TxPower{})&&!radio_plan(so131, p, "ssb", cw, {}, satellite::TxPower{}),
           "SO-131 Matrix-specific modes leaked into Legacy operation");
 }
 
@@ -269,7 +262,7 @@ void test_dials() {
         for(int id:{44909,43803,39444,44881}) {
             const auto& m=mode(id);
             const auto* preset=legacy::satellite_frequency(id,ft.mode);
-            auto plan=radio_plan(m,p,"ft8",ft,125,1);
+            auto plan=radio_plan(m, p, "ft8", ft, 125, satellite::TxPower{1});
             check(preset&&plan&&plan->tx_lsb&&plan->tx_power_watts&&*plan->tx_power_watts<=1,"FT8 plan");
             const double rf=preset->dial_hz+1500+125;
             check(std::abs((plan->rx_dial_hz+1500)/q-rf)<0.001,"corrected USB receiver dial");
@@ -279,7 +272,7 @@ void test_dials() {
         for(const auto& m:catalog())if(m.norad==7530||m.norad==24278) {
             for(const auto profile:{legacy::Mode::ft4,legacy::Mode::ft8}) {
                 const auto op=profile==legacy::Mode::ft4?"ft4":"ft8";
-                const auto plan=radio_plan(m,p,op,{profile,1500},0,40);
+                const auto plan=radio_plan(m, p, op, {profile,1500}, 0, satellite::TxPower{});
                 check(plan&&plan->receive_only&&plan->wide_rx&&!plan->tx_power_watts&&plan->tx_dial_hz==0&&
                       std::abs((plan->rx_dial_hz+1500)/q-m.downlink_hz+500)<.001,
                       "proposed receive-only search window or Doppler dial "+std::string(m.name));
@@ -288,25 +281,25 @@ void test_dials() {
         const auto& rs=mode(44909);
         for(const auto profile:{legacy::Mode::ft4,legacy::Mode::ft8}) {
             const auto op=profile==legacy::Mode::ft4?"ft4":"ft8";
-            const auto fallback=radio_plan(rs,p,op,{profile,1500},{},40,0,{{},50000.});
+            const auto fallback=radio_plan(rs, p, op, {profile,1500}, {}, satellite::TxPower{}, 0, {{},50000.});
             check(fallback&&fallback->receive_only&&fallback->wide_rx&&
                   !fallback->tx_power_watts&&fallback->tx_dial_hz==0,
                   "FT receive fallback must retain wide RX without arming TX");
         }
-        const auto voice_plan=radio_plan(rs,p,"ssb",cw,0,1);
-        const auto data_plan=radio_plan(rs,p,"data",cw,0,1);
+        const auto voice_plan=radio_plan(rs, p, "ssb", cw, 0, satellite::TxPower{1});
+        const auto data_plan=radio_plan(rs, p, "data", cw, 0, satellite::TxPower{1});
         check(voice_plan&&!voice_plan->wide_rx&&data_plan&&!data_plan->wide_rx,
               "FT filter selection must not change voice or Morse");
         for(const auto operation:{"voice","ssb","ft8"}) {
-            const auto standard=radio_plan(rs,p,operation,ft,500.,1);
-            const auto borrowed=radio_plan(rs,p,operation,ft,500.,1,0,{},{},{},true);
+            const auto standard=radio_plan(rs, p, operation, ft, 500., satellite::TxPower{1});
+            const auto borrowed=radio_plan(rs, p, operation, ft, 500., satellite::TxPower{1}, 0, {}, {}, {}, true);
             check(standard&&borrowed&&borrowed->profile==RigProfile::data&&!borrowed->receive_only&&
                   borrowed->tx_dial_hz==standard->tx_dial_hz&&borrowed->rx_dial_hz==standard->rx_dial_hz&&
                   borrowed->tx_power_watts==standard->tx_power_watts,
                   "Borrowing a Legacy voice/FT split changed its frequency or missed DATA mode");
         }
-        const auto borrowed_fo=radio_plan(mode(24278),p,"voice",cw,{},1,0,{},{},{},true);
-        const auto borrowed_fm=radio_plan(mode(27607),p,"so50-tone",cw,{},1,0,{},{},{},true);
+        const auto borrowed_fo=radio_plan(mode(24278), p, "voice", cw, {}, satellite::TxPower{1}, 0, {}, {}, {}, true);
+        const auto borrowed_fm=radio_plan(mode(27607), p, "so50-tone", cw, {}, satellite::TxPower{1}, 0, {}, {}, {}, true);
         check(borrowed_fo&&borrowed_fo->receive_only&&borrowed_fm&&
               borrowed_fm->profile==RigProfile::fm_voice&&borrowed_fm->tone_tenths_hz==670,
               "Borrowed audio inherited a Morse exemption or converted an FM repeater to data");
@@ -316,9 +309,9 @@ void test_dials() {
             // the same audio cursor, with no offset entering Doppler twice.
             for(double audio:{790.,1500.,1690.}) {
                 const legacy::Config c{profile,audio};
-                const auto automatic=radio_plan(rs,p,op,c,std::nullopt,1);
-                const auto manual=radio_plan(rs,p,op,c,-1700,1);
-                const auto nominal=radio_plan(rs,p,op,c,0,1);
+                const auto automatic=radio_plan(rs, p, op, c, std::nullopt, satellite::TxPower{1});
+                const auto manual=radio_plan(rs, p, op, c, -1700, satellite::TxPower{1});
+                const auto nominal=radio_plan(rs, p, op, c, 0, satellite::TxPower{1});
                 check(automatic&&manual&&nominal&&automatic->wide_rx&&manual->wide_rx&&nominal->wide_rx&&
                       automatic->tx_lsb&&!automatic->receive_only&&
                       std::abs((automatic->rx_dial_hz+audio)/q-(435610300+audio))<.001&&
@@ -327,13 +320,13 @@ void test_dials() {
                       std::abs((manual->tx_dial_hz-audio)*q-(145994700-audio))<.001&&
                       std::abs((nominal->tx_dial_hz-audio)*q-(145993000-audio))<.001,
                       "RS-44 automatic translation or manual FT pairing");
-                const auto jo=radio_plan(mode(43803),p,op,c,std::nullopt,1);
+                const auto jo=radio_plan(mode(43803), p, op, c, std::nullopt, satellite::TxPower{1});
                 check(jo&&std::abs((jo->rx_dial_hz+audio)/q-(145855800+audio))<.001&&
                       std::abs((jo->tx_dial_hz-audio)*q-(435119200-audio))<.001,
                       "RS-44 offset leaked into JO-97");
-                const auto measured=radio_plan(mode(43803),p,op,c,{},1,0,{{},250});
-                const auto other=radio_plan(rs,p,op,c,{},1);
-                const auto outside=radio_plan(mode(43803),p,op,c,{},1,0,{{},5000});
+                const auto measured=radio_plan(mode(43803), p, op, c, {}, satellite::TxPower{1}, 0, {{},250});
+                const auto other=radio_plan(rs, p, op, c, {}, satellite::TxPower{1});
+                const auto outside=radio_plan(mode(43803), p, op, c, {}, satellite::TxPower{1}, 0, {{},5000});
                 check(measured&&measured->rx_dial_hz==jo->rx_dial_hz&&
                       std::abs((measured->tx_dial_hz-jo->tx_dial_hz)*q-250)<.001&&
                       other&&other->tx_dial_hz==automatic->tx_dial_hz&&
@@ -341,17 +334,17 @@ void test_dials() {
                       "JO-97 TX trim changed RX, another relay or crossed the transponder edge");
             }
         }
-        const auto rs_beacon=radio_plan(rs,p,"beacon",cw,std::nullopt,0);
-        const auto nominal_beacon=radio_plan(rs,p,"beacon",cw,0,0);
+        const auto rs_beacon=radio_plan(rs, p, "beacon", cw, std::nullopt, satellite::TxPower{0});
+        const auto nominal_beacon=radio_plan(rs, p, "beacon", cw, 0, satellite::TxPower{0});
         check(rs_beacon&&nominal_beacon&&rs_beacon->receive_only&&rs_beacon->tx_dial_hz==0&&
               std::abs((rs_beacon->rx_dial_hz+700)/q-435602400)<.001&&
               std::abs((nominal_beacon->rx_dial_hz+700)/q-435605000)<.001,
               "RS-44 beacon correction or manual zero");
         const auto& to=mode(44881);
-        const auto primary=radio_plan(to,p,"beacon",cw,{},0,0,{},3000.);
-        const auto auxiliary=radio_plan(to,p,"beacon",cw,{},0,0,{},3030.);
-        const auto telemetry=radio_plan(to,p,"beacon",cw,-20000,0,0,{},3000.);
-        const auto fixed=radio_plan(to,p,"beacon",cw,123,0,0,{},3030.);
+        const auto primary=radio_plan(to, p, "beacon", cw, {}, satellite::TxPower{0}, 0, {}, 3000.);
+        const auto auxiliary=radio_plan(to, p, "beacon", cw, {}, satellite::TxPower{0}, 0, {}, 3030.);
+        const auto telemetry=radio_plan(to, p, "beacon", cw, -20000, satellite::TxPower{0}, 0, {}, 3000.);
+        const auto fixed=radio_plan(to, p, "beacon", cw, 123, satellite::TxPower{0}, 0, {}, 3030.);
         check(primary&&auxiliary&&fixed&&primary->receive_only&&auxiliary->receive_only&&
               primary->tx_dial_hz==0&&auxiliary->tx_dial_hz==0&&
               std::abs((primary->rx_dial_hz+700)/q-to.beacon_hz)<.001&&
@@ -360,35 +353,36 @@ void test_dials() {
               telemetry->rx_dial_hz==auxiliary->rx_dial_hz&&
               std::abs((fixed->rx_dial_hz+700)/q-to.beacon_hz-123)<.001&&
               !direct_carrier(to),"TO-108 alternating telemetry or manual primary search");
-        check(!radio_plan(rs,p,"ft4",{legacy::Mode::ft4,58000},std::nullopt,1),
+        check(!radio_plan(rs, p, "ft4", {legacy::Mode::ft4,58000}, std::nullopt, satellite::TxPower{1}),
               "translated uplink outside the catalog passband");
-        const auto full=radio_plan(rs,p,"ft8",ft,0,40);
-        const auto limit=radio_plan(rs,p,"ft8",ft,0,4);
-        const auto beam=radio_plan(rs,p,"ft8",ft,0,40,15);
-        const auto capped=radio_plan(rs,p,"ft8",ft,0,1,15);
-        check(beam&&beam->tx_power_watts&&*beam->tx_power_watts>1&&*beam->tx_power_watts<50&&
+        const auto full=radio_plan(rs, p, "ft8", ft, 0, satellite::TxPower{});
+        const auto limit=radio_plan(rs, p, "ft8", ft, 0, satellite::TxPower{4});
+        const auto beam=radio_plan(rs, p, "ft8", ft, 0, satellite::TxPower{}, 15);
+        const auto capped=radio_plan(rs, p, "ft8", ft, 0, satellite::TxPower{1}, 15);
+        check(beam&&beam->tx_power_watts&&full&&beam->tx_power_watts==full->tx_power_watts&&
               capped&&capped->tx_power_watts==1&&full&&full->tx_dial_hz==beam->tx_dial_hz&&
-              full->rx_dial_hz==beam->rx_dial_hz,"net TX gain must adjust station drive only");
-        check(full&&full->tx_power_watts==50&&limit&&limit->tx_power_watts==4&&
+              full->rx_dial_hz==beam->rx_dial_hz,"antenna gain must not adjust station drive");
+        check(full&&full->tx_power_watts==30&&limit&&limit->tx_power_watts==4&&
               full->rx_dial_hz==limit->rx_dial_hz&&full->tx_dial_hz==limit->tx_dial_hz,
-              "Auto or the 4 W ceiling changed the RS-44 split");
-        const auto original=radio_plan(rs,p,"data",cw,0,1);
-        const auto moved=radio_plan(rs,p,"data",{legacy::Mode::morse,1200},0,1);
+              "Auto elevation PEP or the 4 W option changed the RS-44 split");
+        const auto original=radio_plan(rs, p, "data", cw, 0, satellite::TxPower{1});
+        const auto moved=radio_plan(rs, p, "data", {legacy::Mode::morse,1200}, 0, satellite::TxPower{1});
         check(original&&moved&&std::abs(moved->rx_dial_hz-original->rx_dial_hz)<.02&&
               std::abs((moved->tx_dial_hz-1200)*q-rs.uplink_hz+500)<.001,
               "waterfall click must select the received CW signal without shifting it away");
         Position close=p;close.range_km=100;
-        const auto floor=radio_plan(rs,close,"ft8",ft,0,40);
-        check(floor&&floor->tx_power_watts==2,"VHF Auto floor must round up to 4%");
-        check(!radio_plan(rs,close,"ssb",cw,0,1),"no simplex mic invite below power floor");
-        const auto low=radio_plan(rs,close,"ft8",ft,0,.5);
-        check(low&&low->receive_only&&!low->tx_power_watts,"minimum RF cannot bypass the drive estimate");
-        const auto a=radio_plan(mode(7530),p,"ssb",ft,-300,1);
+        const auto floor=radio_plan(rs, close, "ft8", ft, 0, satellite::TxPower{});
+        check(floor&&floor->tx_power_watts==30,"VHF Auto power follows the 15°–30° region");
+        check(radio_plan(rs, close, "ssb", cw, 0, satellite::TxPower{1}).has_value(),
+              "operator-selected low PEP was rejected by a modeled power floor");
+        const auto low=radio_plan(rs,close,"ft8",ft,0,satellite::TxPower{.5});
+        check(low&&low->tx_power_watts==.5&&!low->receive_only,"fixed 500 mW option was not applied directly");
+        const auto a=radio_plan(mode(7530), p, "ssb", ft, -300, satellite::TxPower{1});
         check(a&&!a->tx_lsb&&a->profile==RigProfile::ssb_voice&&
               std::abs((a->tx_dial_hz+1500)*q-145899700)<.001,"non-inverting AO-7 A");
         for(int id:{27607,25544}) {
-            const auto fm=radio_plan(mode(id),p,"voice",cw,0,1);
-            const auto arm=radio_plan(mode(id),p,"so50-tone",cw,0,1);
+            const auto fm=radio_plan(mode(id), p, "voice", cw, 0, satellite::TxPower{1});
+            const auto arm=radio_plan(mode(id), p, "so50-tone", cw, 0, satellite::TxPower{1});
             if(id==27607)
                 check(arm&&fm&&arm->tone_tenths_hz==744&&arm->profile==RigProfile::fm_voice&&
                       arm->tx_dial_hz==fm->tx_dial_hz&&arm->rx_dial_hz==fm->rx_dial_hz,
@@ -397,22 +391,22 @@ void test_dials() {
             check(fm&&fm->profile==RigProfile::fm_voice&&fm->tone_tenths_hz==670&&
                 std::abs(fm->rx_dial_hz/q-mode(id).downlink_hz)<.001&&
                 std::abs(fm->tx_dial_hz*q-(id==27607?145850000:145990000))<.001,"FM voice Doppler");
-            check(!radio_plan(mode(id),p,"data",cw,0,1)&&mode(id).receive_only(),"no FM data or Matrix change");
+            check(!radio_plan(mode(id), p, "data", cw, 0, satellite::TxPower{1})&&mode(id).receive_only(),"no FM data or Matrix change");
         }
-        check(!radio_plan(mode(43700),p,"ft8",ft,0,1),"no direct microwave tuning");
-        check(!radio_plan(mode(43803),p,"ft8",ft,-5000,1),"outside transponder");
+        check(!radio_plan(mode(43700), p, "ft8", ft, 0, satellite::TxPower{1}),"no direct microwave tuning");
+        check(!radio_plan(mode(43803), p, "ft8", ft, -5000, satellite::TxPower{1}),"outside transponder");
         // The 1% choice evaluates to zero on an RX-only catalog row.
-        const auto beacon=radio_plan(mode(62391),p,"beacon",cw,290,0);
+        const auto beacon=radio_plan(mode(62391), p, "beacon", cw, 290, satellite::TxPower{0});
         check(beacon&&beacon->receive_only&&std::abs((beacon->rx_dial_hz+700)/q-436925290)<.001,"beacon adjustment");
         for(const auto id:{43803,39444}) {
             const auto& relay=mode(id);
-            const auto t=radio_plan(relay,p,"beacon",cw,{},0,0,{},3030.);
+            const auto t=radio_plan(relay, p, "beacon", cw, {}, satellite::TxPower{0}, 0, {}, 3030.);
             check(t&&t->receive_only&&!t->tx_power_watts&&!direct_carrier(relay)&&
                   std::abs((t->rx_dial_hz+1550)/q-(id==43803?145840000.:145935000.))<.001,
                   "telemetry center, direct reference or split");
         }
-        const auto fo=radio_plan(mode(24278),p,"data",cw,0,1);
-        check(fo&&!fo->receive_only&&radio_plan(mode(24278),p,"data",ft,0,1)->receive_only,"FO-29 CW");
+        const auto fo=radio_plan(mode(24278), p, "data", cw, 0, satellite::TxPower{1});
+        check(fo&&!fo->receive_only&&radio_plan(mode(24278), p, "data", ft, 0, satellite::TxPower{1})->receive_only,"FO-29 CW");
     }
 }
 void test_frequency_trims() {
@@ -421,8 +415,8 @@ void test_frequency_trims() {
     const double q=1-p.range_rate_km_s/299792.458;
     const legacy::Config psk{legacy::Mode::bpsk31,1500};
     const auto& ao73=mode(39444);
-    const auto cold=radio_plan(ao73,p,"data",psk,{},40,0,{{},15000.});
-    const auto wrong=radio_plan(ao73,p,"data",psk,{},40,0,{{},-15000.});
+    const auto cold=radio_plan(ao73, p, "data", psk, {}, satellite::TxPower{}, 0, {{},15000.});
+    const auto wrong=radio_plan(ao73, p, "data", psk, {}, satellite::TxPower{}, 0, {{},-15000.});
     check(cold&&!cold->receive_only&&wrong&&wrong->receive_only&&
           std::abs((cold->tx_dial_hz-1500.)*q-ao73.uplink_hz-15000.)<.001&&
           cold->rx_dial_hz==wrong->rx_dial_hz,"cold AO-73 input correction or sign");
@@ -430,9 +424,9 @@ void test_frequency_trims() {
         if(m.geostationary()||m.receive_only())continue;
         for(const auto op:{"ssb","data"})for(const auto cfg:{psk,legacy::Config{legacy::Mode::morse,700}}) {
             if(m.norad==24278&&std::string_view(op)=="data"&&cfg.mode!=legacy::Mode::morse)continue;
-            const auto base=radio_plan(m,p,op,cfg,{},40);
-            const auto rx=radio_plan(m,p,op,cfg,{},40,0,{350.,0});
-            const auto tx=radio_plan(m,p,op,cfg,{},40,0,{{},-250.});
+            const auto base=radio_plan(m, p, op, cfg, {}, satellite::TxPower{});
+            const auto rx=radio_plan(m, p, op, cfg, {}, satellite::TxPower{}, 0, {350.,0});
+            const auto tx=radio_plan(m, p, op, cfg, {}, satellite::TxPower{}, 0, {{},-250.});
             check(base&&rx&&tx&&!base->receive_only&&!rx->receive_only&&!tx->receive_only,
                   "linear mode lost its split");
             const double reference=m.norad==44909?-2600.:0.;
@@ -447,10 +441,10 @@ void test_frequency_trims() {
         const auto op=profile==legacy::Mode::ft4?"ft4":"ft8";
         const auto& rs=mode(44909);
         const legacy::Config cfg{profile,1500};
-        const auto base=radio_plan(rs,p,op,cfg,{},40);
-        const auto trim=radio_plan(rs,p,op,cfg,{},40,0,{-1900.,125.});
-        const auto manual=radio_plan(rs,p,op,cfg,0.,40);
-        const auto manual_trim=radio_plan(rs,p,op,cfg,0.,40,0,{-1900.,125.});
+        const auto base=radio_plan(rs, p, op, cfg, {}, satellite::TxPower{});
+        const auto trim=radio_plan(rs, p, op, cfg, {}, satellite::TxPower{}, 0, {-1900.,125.});
+        const auto manual=radio_plan(rs, p, op, cfg, 0., satellite::TxPower{});
+        const auto manual_trim=radio_plan(rs, p, op, cfg, 0., satellite::TxPower{}, 0, {-1900.,125.});
         check(base&&trim&&manual&&manual_trim&&
               std::abs((trim->rx_dial_hz-base->rx_dial_hz)/q-700.)<.001&&
               std::abs((trim->tx_dial_hz-base->tx_dial_hz)*q-125.)<.001&&
@@ -468,7 +462,7 @@ void test_frequency_trims() {
           "AO-7 mode calibration leaked");
     trims.set(*a,{});
     check(trims.get(*a)==FrequencyTrim{},"clearing calibration failed");
-    check(!radio_plan(mode(43803),p,"ssb",psk,{},40,0,{{},std::numeric_limits<double>::quiet_NaN()}),
+    check(!radio_plan(mode(43803), p, "ssb", psk, {}, satellite::TxPower{}, 0, {{},std::numeric_limits<double>::quiet_NaN()}),
           "nonfinite trim accepted");
 }
 void test_converted_station() {
@@ -492,31 +486,18 @@ void test_converted_station() {
             const auto op=voice?"ssb":config.mode==M::ft4?"ft4":config.mode==M::ft8?"ft8":"data";
             const double down=voice?10489700000.:legacy::is_ft(config.mode)?10489541500.:
                 config.mode==M::morse?10489520000.:10489600000.;
-            const auto split=radio_plan(m,p,op,config,0,1,42,{{75.},-125.},start,chain);
-            check(split&&split->tx_power_watts&&*split->tx_power_watts==1&&!split->receive_only&&
-                  !split->tx_lsb&&(split->profile==RigProfile::ssb_voice)==voice&&
-                  std::abs((split->rx_dial_hz+chain.rx_lo_hz+config.carrier_hz)/q-down-75.)<.001&&
-                  std::abs((split->tx_dial_hz+chain.tx_lo_hz+config.carrier_hz)*q-
-                           (down-m.downlink_hz+m.uplink_hz-125.))<.001,
-                  "QO-100 mode-specific RF, independent trims, IF power or Doppler");
-            if(rate==0&&legacy::is_ft(config.mode)) {
-                const auto path=legacy_ui::ft_uplink(orbit,site,{},*split,config,start,chain.tx_lo_hz);
-                check(path&&!legacy_ui::ft_uplink(orbit,site,{},*split,config,start),"missing QO-100 LO on FT sweep");
-                for(std::size_t k=0;k<path->tone_hz.size();++k) {
-                    const auto point=orbit.at(start+.04*k,site);
-                    const auto rf=path->dial_hz+chain.tx_lo_hz+path->tone_hz[k];
-                    check(point&&std::abs(rf*(1-point->range_rate_km_s/299792.458)-2400041375.)<.001,
-                          "FT sweep applied Doppler to IF instead of microwave RF");
-                }
-            }
+            const auto split=radio_plan(m, p, op, config, 0, satellite::TxPower{1}, 42, {{75.},-125.}, start, chain);
+            check(split&&split->receive_only&&!split->tx_dial_hz&&!split->tx_power_watts&&
+                  std::abs((split->rx_dial_hz+chain.rx_lo_hz+config.carrier_hz)/q-down-75.)<.001,
+                  "QO-100 must remain receive-only on the IC-7100 path");
         }
         for(const auto& incomplete:{legacy_ui::GeoConverters{chain.rx_lo_hz,0.,{},true},
                                    legacy_ui::GeoConverters{chain.rx_lo_hz,chain.tx_lo_hz,{},true},
                                    legacy_ui::GeoConverters{chain.rx_lo_hz,chain.tx_lo_hz,10.,false}}) {
-            const auto rx=radio_plan(m,p,"ft4",ft,{},1,0,{},start,incomplete);
+            const auto rx=radio_plan(m, p, "ft4", ft, {}, satellite::TxPower{1}, 0, {}, start, incomplete);
             check(rx&&rx->receive_only&&!rx->tx_dial_hz&&!rx->tx_power_watts,"incomplete GEO chain armed");
         }
-        const auto beacon=radio_plan(m,p,"beacon",ft,{},1,0,{},start,chain);
+        const auto beacon=radio_plan(m, p, "beacon", ft, {}, satellite::TxPower{1}, 0, {}, start, chain);
         check(beacon&&beacon->receive_only&&
               std::abs((beacon->rx_dial_hz+700+chain.rx_lo_hz)/q-m.beacon_hz)<.001,"converted beacon");
     }
@@ -542,6 +523,11 @@ void test_converted_station() {
     panel.preset(*preset);
     check(field(F::legacy_sat_qo_rx_lo).visible&&field(F::legacy_sat_gain).selected=="0"&&
           field(F::legacy_sat_qo_monitor).selected=="rx","missing explicit QO-100 setup");
+    check(field(F::legacy_sat_power).selected==ui::satellite_geo_power_id&&
+          field(F::legacy_sat_power).options.size()==22&&
+          std::ranges::none_of(field(F::legacy_sat_power).options,[](const auto& item) {
+              return item.id.starts_with("auto");
+          }),"GEO power menu must omit automatic options and default to 100 mW");
     panel.edit(F::legacy_sat_latitude,"51.50");panel.edit(F::legacy_sat_longitude,"-0.12");
     panel.edit(F::legacy_sat_qo_rx_lo,"10050");panel.apply();
     double t=start;
@@ -554,26 +540,25 @@ void test_converted_station() {
         throw std::runtime_error("GEO fixture timeout: "+field(F::legacy_sat_status).text);
     };
     wait([&]{return monitor->tuned(index_of(43700));});
-    check(!panel.can_send()&&!radio->key_entered,"RX LO alone permitted TX");
+    check(!panel.can_send()&&!radio->key_entered,"QO-100 receive-only plan armed TX");
     panel.edit(F::legacy_sat_qo_tx_lo,"2256");
     panel.select(F::legacy_sat_gain,"6");
     panel.select(F::legacy_sat_qo_monitor,"duplex");panel.apply();
-    wait([&]{return panel.can_send();});
-    check(field(F::legacy_sat_status).text.find("TX gain 6 dB")!=std::string::npos,
-          "GEO blank override did not follow shared gain");
+    wait([&]{return monitor->tuned(index_of(43700));});
+    check(!panel.can_send()&&!radio->key_entered,
+          "QO-100 transmit converter setup enabled IC-7100 TX");
     panel.edit(F::legacy_sat_qo_gain,"10");panel.apply();
-    wait([&]{return panel.can_send()&&field(F::legacy_sat_status).text.find("TX gain 10 dB")!=std::string::npos;});
-    check(field(F::legacy_sat_status).text.find("Full duplex")!=std::string::npos&&!radio->key_entered,
-          "GEO monitor reminder or unwanted PTT");
+    wait([&]{return monitor->tuned(index_of(43700));});
+    check(!panel.can_send()&&!radio->key_entered,"QO-100 full-duplex preference enabled TX");
     legacy::Settings prepared;prepared.config=ft;
     const auto slot=std::chrono::system_clock::time_point{std::chrono::seconds(static_cast<long long>(t)+3)};
     prepared.ft_slot=legacy::FtSlot{slot,std::chrono::steady_clock::now()+2s};
-    check(panel.configure(prepared,true)&&prepared.ft_tone_hz.size()==127&&!radio->key_entered,
-          "GEO FT4 playback failed to prepare converted sweep");
+    check(!panel.configure(prepared,true)&&!radio->key_entered,
+          "QO-100 FT4 playback prepared an IC-7100 uplink");
     panel.edit(F::legacy_sat_qo_tx_lo,"invalid");panel.apply();
-    check(!panel.can_send()&&!prepared.playback_ready({})&&!radio->key_entered,
+    check(!panel.can_send()&&!prepared.playback_ready&&!radio->key_entered,
           "stale GEO send after converter edit");
-    prepared.playback_finish();
+    if(prepared.playback_finish)prepared.playback_finish();
     panel.show(false);
     check(radio->frequency==saved&&!radio->key_entered&&field(F::legacy_sat_qo_monitor).selected=="rx",
           "GEO release retained split or TX permission");
@@ -582,27 +567,50 @@ void test_shared_power() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     matrix_ui::SatellitePanel matrix_panel(fields);
     legacy_ui::SatellitePanel legacy_panel(fields);
+    legacy_panel.show(true);
+    check(legacy_panel.select(F::legacy_sat_power,"1500"),"could not select a fixed LEO power");
+    check(legacy_panel.select(F::legacy_sat_target,std::to_string(index_of(43700)))&&
+          fields[static_cast<std::size_t>(F::legacy_sat_power)].selected==ui::satellite_geo_power_id,
+          "GEO did not use its independent 100 mW default");
+    check(legacy_panel.select(F::legacy_sat_target,std::to_string(index_of(44909)))&&
+          fields[static_cast<std::size_t>(F::legacy_sat_power)].selected=="1500",
+          "returning from GEO did not restore the LEO power selection");
+    legacy_panel.select(F::legacy_sat_power,"0.1");
+    legacy_panel.select(F::legacy_sat_target,std::to_string(index_of(43700)));
+    check(fields[static_cast<std::size_t>(F::legacy_sat_power)].selected==ui::satellite_geo_power_id&&
+          legacy_panel.select(F::legacy_sat_target,std::to_string(index_of(44909)))&&
+          fields[static_cast<std::size_t>(F::legacy_sat_power)].selected=="0.1",
+          "100 mW LEO selection did not survive a GEO visit");
+    legacy_panel.select(F::legacy_sat_target,"auto");
+    legacy_panel.select(F::legacy_sat_power,ui::satellite_auto_power_id);
+    legacy_panel.show(false);
     const auto& legacy_power=fields[static_cast<std::size_t>(F::legacy_sat_power)];
     const auto& matrix_power=fields[static_cast<std::size_t>(F::satellite_power)];
-    check(legacy_power.selected==matrix_power.selected&&legacy_power.options.size()==14&&
+    check(legacy_power.selected==matrix_power.selected&&legacy_power.options.size()==29&&
           std::ranges::equal(legacy_power.options,matrix_power.options,[](const auto& a,const auto& b) {
               return a.enabled&&b.enabled&&a.id==b.id&&a.label==b.label;
           }),"Legacy TX menu differs from Matrix USB menu");
-    // Compare the two production planners at the same instant. No Matrix
-    // courtesy, link rescue, FT slot wait or receiver feedback is involved.
-    matrix_ui::SatelliteSettings settings;
-    settings.automatic_power=true;
+    constexpr std::array<std::string_view,29> menu_ids={"auto","auto400","auto200","auto150","auto125",
+        "auto75","auto50","1500","150","50","40","35","30","25","20","15","10","4","1",
+        "0.5","0.35","0.1","0.05","0.01","0.004","0.002","0.001","0.00003","0.000001"};
+    check(std::ranges::equal(legacy_power.options,menu_ids,{},&ui::Option::id),
+          "shared satellite power menu order changed");
+    // Legacy uses the common direct PEP profile and applies no Matrix
+    // courtesy, link rescue or antenna-gain reduction.
     const legacy::Config cw{legacy::Mode::morse,700};
     for(const auto& m:catalog())if(!m.receive_only()&&!m.geostationary()) {
         for(double gain:{0.,10.,20.})for(double range:{700.,2200.}) {
             const Position p{0,0,600,0,20,range,-3};
             for(const auto& option:legacy_power.options) {
-                settings.gain_db=gain;
-                settings.watts=std::stod(option.id);
-                const auto expected=matrix_ui::satellite_drive_watts(m,p,settings);
-                const auto plan=legacy_ui::radio_plan(m,p,"data",cw,0,settings.watts,gain);
-                check(plan&&plan->tx_power_watts.value_or(0)==expected&&plan->receive_only==(expected==0),
-                      "Legacy CW and full-drive Matrix disagree on "+std::string(m.name)+" "+option.label);
+                const auto selected=ui::satellite_power_selection(option.id);
+                check(selected.has_value(),"shared menu option has no power mapping");
+                const auto requested=satellite::power_watts(*selected,m.uplink_hz,p.elevation_deg,
+                    m.fm_only?satellite::PowerRamp::flat50:satellite::PowerRamp::legacy);
+                const auto expected=satellite::ic7100_drive_watts(m.uplink_hz,requested);
+                const auto plan=legacy_ui::radio_plan(m,p,"data",cw,0,*selected,gain);
+                check(plan&&plan->tx_power_watts.value_or(0)==expected&&plan->receive_only==(expected==0)&&
+                      plan->track_tx_power==(selected->automatic()&&!m.fm_only),
+                      "Legacy did not apply shared PEP option on "+std::string(m.name)+" "+option.label);
             }
         }
     }
@@ -748,7 +756,8 @@ void test_search_windows() {
         legacy_ui::SatellitePanel panel(fields,hw);
         panel.show(true);
         const auto& power=field(F::legacy_sat_power);
-        check(power.selected=="40"&&field(F::legacy_sat_gain).selected=="0","Legacy default power or net gain");
+        check(power.selected==ui::satellite_auto_power_id&&field(F::legacy_sat_gain).selected=="0",
+              "Legacy default power or net gain");
         panel.edit(F::legacy_sat_latitude,std::to_string(p->latitude_deg));
         panel.edit(F::legacy_sat_longitude,std::to_string(p->longitude_deg));
         panel.apply();
@@ -767,25 +776,23 @@ void test_search_windows() {
         Site station{std::stod(field(F::legacy_sat_latitude).text),std::stod(field(F::legacy_sat_longitude).text)};
         station.altitude_m=terrain_height_m(station.latitude_deg,station.longitude_deg)+geoid_undulation_m(station);
         if(fm) {
-            const auto expected=legacy_ui::radio_plan(mode(norad),*orbit.at(utc,station),"fm",ft,{},40,0);
+            const auto expected=legacy_ui::radio_plan(mode(norad), *orbit.at(utc,station), "fm", ft, {}, satellite::TxPower{}, 0);
             check(expected&&expected->tx_power_watts&&
                   std::abs(target_watts()-*expected->tx_power_watts)<.0051&&
-                  target_watts()>=25&&detail.find("relay demand")==detail.npos,
-                  "FM Auto did not use its independent power plan");
+                  target_watts()==50&&detail.find("relay demand")==detail.npos,
+                  "FM Auto did not use its flat 50 W profile");
             panel.select(F::legacy_sat_power,"0.5");
             panel.poll(utc+1,ft,false);
             check(status.find("0.50 W target")!=status.npos,"FM minimum RF");
         } else if(norad==39444) {
-            // Compare the whole FT4 window against full-amplitude Matrix.
-            // The Auto floor is a minimum, not the expected pass power.
-            matrix_ui::SatelliteSettings settings;
-            settings.automatic_power=true;
-            double expected=35.;
+            double expected=50.;
             for(int n=0;n<=103;++n)
-                expected=std::min(expected,matrix_ui::satellite_drive_watts(mode(norad),*orbit.at(utc+n*.25,station),settings));
-            check(expected>=1.75&&expected<=peak_eirp_limit(mode(norad))&&
-                  std::abs(target_watts()-expected)<.0051&&detail.find("relay demand")!=detail.npos,
-                  "AO-73 Auto differs from full-drive Matrix in "+status);
+                expected=std::min(expected,satellite::ic7100_drive_watts(mode(norad).uplink_hz,
+                    satellite::power_watts({},mode(norad).uplink_hz,orbit.at(utc+n*.25,station)->elevation_deg,
+                                           satellite::PowerRamp::legacy)));
+            check(expected>0&&std::abs(target_watts()-expected)<.0051&&
+                  detail.find("relay demand")==detail.npos,
+                  "AO-73 Auto does not follow the Legacy direct elevation profile in "+status);
             panel.select(F::legacy_sat_operation,"ssb");
             panel.edit(F::legacy_sat_offset,"9500");panel.apply();
             panel.poll(utc+2,ft,false);
@@ -796,8 +803,7 @@ void test_search_windows() {
                   status.find(std::string("Auto ")+trim+" Hz")!=status.npos,"missing automatic FT window");
             check((status.find("-900 Hz TX")!=status.npos)==(norad==44909),
                   "automatic RS-44 transmit trim visibility");
-            check(detail.find("0 dBi tone · est. relay demand")!=detail.npos&&
-                  detail.find("20% target")!=detail.npos,"Auto did not describe the modeled tone demand");
+            check(detail.find("relay demand")==detail.npos,"Legacy exposed an automatic modeled-demand restriction");
             panel.edit(F::legacy_sat_offset,"0");panel.apply();
             panel.poll(utc+1,ft,false);
             check(field(F::legacy_sat_detail).text.find("FT offset 0 Hz")!=status.npos&&
@@ -811,46 +817,38 @@ void test_search_windows() {
                 panel.show_tab(ui::Command::legacy_sat_setup);
                 panel.select(F::legacy_sat_gain,"6");
                 panel.select(F::legacy_sat_operation,"ft8");
-                // A rising pass and a window straddling closest approach.
-                // Check every quarter-second independently of the bisection.
+                // Power follows the current elevation directly. The FT
+                // reservation must not replace it with a future closest-range estimate.
                 for(double lead:{70.,24.}) {
                     const auto when=utc-lead;
                     panel.poll(when,{legacy::Mode::ft8,1500},false);
-                    const auto watts=target_watts();
                     const auto& m=mode(norad);
-                    const auto initial=uplink_watts(m,*orbit.at(when,station),40.,6.);
-                    double allowed=initial;
-                    for(int n=0;n<=193;++n) {
-                        const auto sample=*orbit.at(when+n*.25,station);
-                        allowed=std::min(allowed,uplink_watts(m,sample,40.,6.));
-                        check(nominal_demand_fraction(m,sample.range_km,6.,watts)<=nominal_output_target+1.e-8,
-                              "FT8 wait and burst exceeded modeled target on approach");
-                    }
-                    check(watts<initial&&std::abs(watts-allowed)<1.e-8,
-                          "FT8 used instantaneous drive or lost a usable step");
+                    const auto p=orbit.at(when,station);
+                    const double expected=p?satellite::ic7100_drive_watts(m.uplink_hz,
+                        satellite::power_watts({},m.uplink_hz,p->elevation_deg,satellite::PowerRamp::legacy)):0.;
+                    check(expected>0&&std::abs(target_watts()-expected)<.0051,
+                          "FT8 power did not follow instantaneous elevation");
                 }
             }
             if(norad==44909) {
-                check(status.find("50.00 W target · RF 100%")!=status.npos,"RS-44 Auto did not reach full power");
+                check(status.find("50.00 W target · RF 100%")!=status.npos,"RS-44 Auto did not reach its elevation power");
                 panel.show_tab(ui::Command::legacy_sat_setup);
                 check(panel.select(F::legacy_sat_gain,"10"),"net TX gain selector");
                 panel.select(F::legacy_sat_operation,"ft8");
                 panel.poll(utc+3,{legacy::Mode::ft8,1500},false);
-                check(status.find("50.00 W target")==status.npos&&status.find("TX gain 10 dBi")!=status.npos&&
-                      detail.find("10 dBi tone · est. relay demand")!=detail.npos,"FT8 did not apply net gain");
+                check(status.find("50.00 W target")!=status.npos&&status.find("TX gain 10 dBi")!=status.npos&&
+                      detail.find("relay demand")==detail.npos,"antenna gain restricted FT8 power");
                 panel.select(F::legacy_sat_operation,"ssb");
                 panel.poll(utc+4,ft,false);
-                check(status.find(" W target")!=status.npos&&detail.find("relay demand")!=detail.npos&&
+                check(status.find(" W target")!=status.npos&&detail.find("relay demand")==detail.npos&&
                       status.find("TX gain 10 dBi")!=status.npos,"Auto did not apply to voice");
-                // A fixed choice through 4 W is a ceiling. With a high-gain
-                // antenna the common relay calculation can request less.
+                // A fixed power is applied directly, without gain compensation.
                 panel.select(F::legacy_sat_gain,"20");
                 panel.select(F::legacy_sat_power,"4");
                 panel.poll(utc+5,ft,false);
-                const double expected_watts=uplink_watts(mode(norad),*orbit.at(utc+5,station),4.,20.);
-                check(expected_watts>0&&expected_watts<4&&std::abs(target_watts()-expected_watts)<.0051,
-                      "4 W ceiling did not allow a lower common relay request");
-                panel.select(F::legacy_sat_power,"40");
+                check(std::abs(target_watts()-4.)<.0051,
+                      "4 W option did not map to the IC-7100 PEP step");
+                panel.select(F::legacy_sat_power,ui::satellite_auto_power_id);
                 panel.select(F::legacy_sat_gain,"0");
                 panel.select(F::legacy_sat_operation,"ft4");
                 panel.edit(F::legacy_sat_latitude,"30.5129");
@@ -858,19 +856,29 @@ void test_search_windows() {
                 panel.edit(F::legacy_sat_offset,"11500"); // 145.980 MHz uplink
                 panel.apply();
                 constexpr double overlap=1797902710.;
+                Site overlap_site{30.5129,-97.8187};
+                overlap_site.altitude_m=terrain_height_m(overlap_site.latitude_deg,overlap_site.longitude_deg)+
+                                        geoid_undulation_m(overlap_site);
+                const auto expected_auto=[&](double when) {
+                    const auto position=orbit.at(when,overlap_site);
+                    return position?satellite::ic7100_drive_watts(mode(norad).uplink_hz,
+                        satellite::power_watts({},mode(norad).uplink_hz,position->elevation_deg,
+                                               satellite::PowerRamp::legacy)):0.;
+                };
                 panel.poll(overlap,ft,false);
-                check(status.find("50.00 W target")!=status.npos&&detail.find("relay demand")!=detail.npos&&
+                check(std::abs(target_watts()-expected_auto(overlap))<.0051&&detail.find("relay demand")==detail.npos&&
                       detail.find("1 W max")==detail.npos,"Legacy applied a separate FT overlap cap");
                 for(const auto op:{"ssb","data"}) {
                     panel.select(F::legacy_sat_operation,op);
-                    panel.poll(overlap+(op==std::string_view("ssb")?2:3),{legacy::Mode::bpsk31,1500},false);
-                    check(status.find("50.00 W target")!=status.npos&&detail.find("relay demand")!=detail.npos&&
+                    const double when=overlap+(op==std::string_view("ssb")?2:3);
+                    panel.poll(when,{legacy::Mode::bpsk31,1500},false);
+                    check(std::abs(target_watts()-expected_auto(when))<.0051&&detail.find("relay demand")==detail.npos&&
                           detail.find("1 W max")==detail.npos,"Legacy applied a separate voice or PSK overlap cap");
                 }
                 panel.select(F::legacy_sat_operation,"ft4");
-                panel.select(F::legacy_sat_power,"2");
+                panel.select(F::legacy_sat_power,"1");
                 panel.poll(overlap+4,ft,false);
-                check(status.find("2.00 W target")!=status.npos&&detail.find("relay demand")==detail.npos,
+                check(status.find("1.00 W target")!=status.npos&&detail.find("relay demand")==detail.npos,
                       "operator ceiling unavailable in overlapping pass");
                 panel.select(F::legacy_sat_power,"0.002");
                 panel.poll(overlap+5,ft,false);
@@ -981,7 +989,7 @@ void test_screensaver() {
         });
         check(pass_row!=rows.end(),"LEO Tunnel omitted physical spacecraft NORAD "+std::to_string(norad));
     }
-    for(const auto name:{"ISS ARISS","SONATE-2","AO-129","RS-44 V/u","JO-97 U/v","SO-50 FM"}) {
+    for(const auto name:{"ISS ARISS","SONATE-2","RS-44 V/u","JO-97 U/v","SO-50 FM"}) {
         const auto& rows=field(F::legacy_sat_passes).records;
         const auto relay=std::ranges::find_if(rows,[&](const auto& row){
             return row.enabled&&row.cells.front().text.starts_with(name);
@@ -2199,20 +2207,27 @@ void test_station() {
           status.find("W target")!=std::string::npos,"paired playback, raw MOD and planned watts before first TX");
     // Wait between GUI polls for the serial worker's readback. A fresh
     // Doppler request can briefly invalidate the last RF observation.
-    const auto verify_power=[&](const char* choice,const char* label,unsigned raw) {
+    const auto verify_power=[&](const char* choice,const char* label) {
         panel.select(F::legacy_sat_power,choice);
         advance([&]{return panel.can_send()&&status.find(label)!=status.npos;});
-        for(int i=0;i<100&&monitor->rf_power_level()!=raw;++i)std::this_thread::sleep_for(5ms);
-        check(monitor->rf_power_level()==raw&&!radio->key_entered,"wrong transmit VFO power or premature PTT");
+        const auto selected=ui::satellite_power_selection(choice);
+        const auto position=orbit.at(utc-.26,site);
+        check(selected&&position,"missing live power selection or geometry");
+        const auto requested=satellite::power_watts(*selected,mode(44909).uplink_hz,
+            position->elevation_deg,satellite::PowerRamp::legacy);
+        const auto delivered=satellite::ic7100_drive_watts(mode(44909).uplink_hz,requested);
+        const auto percent=satellite::ic7100_power_percent(mode(44909).uplink_hz,delivered);
+        const auto expected=static_cast<unsigned>((percent*255+50)/100);
+        for(int i=0;i<100&&monitor->rf_power_level()!=expected;++i)std::this_thread::sleep_for(5ms);
+        check(monitor->rf_power_level()==expected&&!radio->key_entered,
+              "wrong elevation-driven transmit VFO power or premature PTT");
     };
-    verify_power("40","50.00 W target",255);
-    check(detail.find("below 20% target")!=detail.npos&&detail.find("Full RF setting")!=detail.npos,
-          "Auto did not show the RS-44 demand shortfall at full RF");
-    verify_power("0.5","0.50 W target",3);
+    verify_power(ui::satellite_auto_power_id,"Auto elevation tracking");
+    check(detail.find("relay demand")==detail.npos,"Auto exposed obsolete relay-demand limiting");
+    verify_power("0.5","0.50 W target");
     check(detail.find("relay demand")==detail.npos,"manual maximum inherited Auto demand");
-    verify_power("1","1.00 W target",5);
-    verify_power("3","3.00 W target",15);
-    verify_power("0.002","2 mW declared",3);
+    verify_power("1","1.00 W target");
+    verify_power("0.002","2 mW declared");
     panel.show_tab(ui::Command::legacy_sat_satellites);
     legacy::Settings tx;tx.config=cw;
     check(panel.configure(tx,true)&&tx.exclusive&&tx.device==usb.pcm,"data station owns playback");
@@ -2286,7 +2301,7 @@ void test_station() {
     check(last_serial=="paired"&&rx.device==usb.pcm&&!tx.playback_ready({}),
           "re-pair by serial after device renumbering, never resume old TX");
     check(panel.configure(tx,true),"explicit send on reconnected device");
-    const auto plan=legacy_ui::radio_plan(mode(44909),*orbit.at(utc-.26,site),"data",cw,123,1);
+    const auto plan=legacy_ui::radio_plan(mode(44909), *orbit.at(utc-.26,site), "data", cw, 123, satellite::TxPower{1});
     check(plan&&plan->tx_power_watts,"reconnected station still has an uplink");
     radio->key_entered=false;
     monitor->stop(false);
@@ -2364,7 +2379,7 @@ void test_live_prediction_refresh() {
         }
         const auto pos=orbit.at(utc,*p.site);
         check(panel.can_send()&&pos,"Missing test radio or pass");
-        const auto plan=legacy_ui::radio_plan(m,*pos,"data",tx.config,{},40.);
+        const auto plan=legacy_ui::radio_plan(m, *pos, "data", tx.config, {}, satellite::TxPower{});
         check(plan&&panel.radio_dial()==std::to_string(std::llround(plan->rx_dial_hz)),
               "Legacy tuned an obsolete orbit or reapplied the parent phase to a full fit");
     };

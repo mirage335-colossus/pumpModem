@@ -270,13 +270,14 @@ RadioBlock Radio::receive_manual(const std::string& device,std::string_view chan
     return p.read(count,stop);
 }
 
-void Radio::transmit(RadioTuning requested,unsigned percent,std::span<const float> pcm,
+void Radio::transmit(RadioTuning requested,double requested_power_watts,std::span<const float> pcm,
                      bool approved,std::stop_token token,std::function<RadioTuning()> doppler,
                      std::function<bool()> still_authorized) {
     check_stop(token);
     if(!approved)throw std::runtime_error("Satellite Tunnel transmission requires explicit operator approval");
     requested=tuning(requested);
-    if(!percent||percent>100)throw std::runtime_error("Satellite Tunnel RF power must be 1..100 percent");
+    if(!std::isfinite(requested_power_watts)||requested_power_watts<=0)
+        throw std::runtime_error("Satellite Tunnel RF power must be positive finite watts");
     if(pcm.empty()||pcm.size()>radio_max_transmit_samples||
        std::ranges::any_of(pcm,[](float value){return !std::isfinite(value)||std::abs(value)>1;}))
         throw std::runtime_error("Invalid Satellite Tunnel 48 kHz transmit PCM block");
@@ -285,7 +286,7 @@ void Radio::transmit(RadioTuning requested,unsigned percent,std::span<const floa
     plan.profile=satellite::RigProfile::tunnel_fm_data;
     plan.wide_rx=requested.ssb_rx;
     plan.rx_dial_hz=requested.rx_hz;plan.tx_dial_hz=requested.tx_hz;
-    plan.tx_power_watts=satellite::ic7100_power_scale_watts(requested.tx_hz)*percent/100.;
+    plan.tx_power_watts=satellite::ic7100_drive_watts(requested.tx_hz,requested_power_watts);
     // Construct the full split/power once. It remains in RX after this send,
     // so the delayed echo does not pay another mode/power setup or audio open.
     s.tune(plan,token);

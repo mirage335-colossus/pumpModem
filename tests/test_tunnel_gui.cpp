@@ -2,6 +2,7 @@
 #include "gui/tunnel/session.hpp"
 #include "gui/tunnel/screen.hpp"
 #include "gui/tunnel/controller.hpp"
+#include "../src/gui/satellite_power.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -775,7 +776,7 @@ void run(bool all) {
           "Simulation allowed active probe arming");
     app.toggle(F::tunnel_probes,true);
     check(!app.field(F::tunnel_probes).checked,"A direct toggle bypassed probe approval");
-    check(app.field(F::tunnel_channel).text=="0"&&app.field(F::tunnel_power).selected=="100"&&
+    check(app.field(F::tunnel_channel).text=="0"&&app.field(F::tunnel_power).selected==ui::satellite_auto_power_id&&
           app.field(F::tunnel_divider).selected=="auto"&&app.field(F::tunnel_gain).selected=="0"&&
           app.field(F::tunnel_margin).selected=="13"&&app.field(F::tunnel_spread).selected=="hf"&&
           app.field(F::tunnel_sim_pass).selected=="0"&&!app.field(F::tunnel_simulated_rx).checked,
@@ -818,7 +819,7 @@ void run(bool all) {
     app.select(F::tunnel_target,"auto");
     app.select(F::tunnel_source,"live");
     check(app.field(F::tunnel_source).selected=="simulation","Simulation claimed radio");
-    app.select(F::tunnel_target,"ao-129");
+    app.select(F::tunnel_target,"unsupported-target");
     check(app.field(F::tunnel_target).selected=="auto","Unsupported relay was scheduled");
     app.toggle(F::developer_mode,true);
     app.activate(C::tunnel_full_map);

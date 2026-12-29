@@ -259,8 +259,8 @@ const std::vector<Control>& console_screen() {
             "Filter targets by RF range. Verify authorization and equipment coverage before enabling probes.");
         recovery(Kind::choice,Field::recovery_span,"Velocity search",
             "Include both signs of radial velocity across the entire passband to cover uncertain Doppler.");
-        recovery(Kind::choice,Field::recovery_power,"Fixed TX power",
-            "Simulation sets the remote station’s EIRP. Radio mode requests fixed power without courtesy attenuation. Verify actual output.");
+        recovery(Kind::choice,Field::recovery_power,"TX power",
+            "Tracked Auto uses the Legacy elevation profile per probe. Unknown uplinks require fixed power. Simulation uses remote EIRP (50 W for Auto). Check actual output and any attenuation below 1%.");
         recovery(Kind::choice,Field::recovery_duty,"TX duty (total)",
             "Average probe airtime shared by all selected satellites. Adding satellites does not increase the total.");
         recovery(Kind::choice,Field::recovery_projection,"Map view",

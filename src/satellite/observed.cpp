@@ -31,7 +31,6 @@ bool observed_reference(int id,double hz) {
     // Tunnel-only spacecraft. Listing a receive reference here does not
     // enable the corresponding radio mode in another modem.
     if(id==59112)return hz==145825000.||hz==145840000.;
-    if(id==101098)return hz==435900000.;
     return hz>0&&std::ranges::any_of(catalog(),[&](const Mode& mode) {
         if(mode.geostationary()||id!=mode.norad)return false;
         bool found=false;

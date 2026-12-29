@@ -249,7 +249,7 @@ private:
     satellite::Site destination() const {return reception_?reception_->center:peer();}
     SatelliteBands bands() const;
     void power_options();
-    std::string manual_power_;
+    std::string leo_power_,geo_power_;
     void target_options();
     void access_options();
     void model_controls();
@@ -260,6 +260,7 @@ private:
     satellite::RelayModel relay_model() const;
     void update_relay_model(double utc);
     bool automatic_courtesy() const;
+    bool avoid_fragile() const;
     matrix::AveragePower manual_courtesy() const;
     std::optional<satellite::CourtesyOverlap> exposure(std::optional<std::size_t> target,
         double offset_hz,satellite::Site site,unsigned radius,double utc,
@@ -280,7 +281,7 @@ private:
         std::vector<satellite::Pass> local,common;
         std::optional<satellite::Adjustment> reference;
         struct Row {
-            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario,satellite::RelayModel,std::optional<Qo100Station>,SatelliteBands,std::optional<double>,satellite::FrequencyTrim,std::optional<double>,double> key;
+            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario,satellite::RelayModel,std::optional<Qo100Station>,SatelliteBands,std::optional<double>,satellite::FrequencyTrim,std::optional<double>,double,double,bool> key;
             std::string duration;
         };
         std::map<std::size_t,Row> rows;

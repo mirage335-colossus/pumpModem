@@ -27,9 +27,6 @@ struct SatelliteOpportunity {
     bool prefer_current=false;
     // Downlink service disk about peer. Independent of TX site uncertainty.
     unsigned reception_radius_miles=0;
-    // Even manual full-duty operation must check vulnerable overlaps
-    // before spending additional headroom. This never sets audio levels.
-    const std::map<int,satellite::Orbit>* headroom_orbits=nullptr;
 };
 // Conditional planning assumes the selected relay is available. Its actual
 // operational state must be confirmed separately from visibility or budget.
@@ -70,6 +67,8 @@ FmPathSamples so131_path(const satellite::Orbit&,const satellite::Mode&,
     double start,double duration,double reference_cn0,So131Conditions);
 struct SatelliteTransfer {
     std::size_t index;
+    // Power is the planned opening setting. C/N0 and the waveform
+    // reflect the weakest sampled two-leg path over the reservation.
     SatelliteLink link;
     matrix::UtcTime opening;
     double start_utc, end_utc;
@@ -88,7 +87,6 @@ struct SatelliteTransfer {
     // Physical GEO uplink plus downlink light time at the train midpoint.
     // Other simulated paths retain the caller's configured arrival delay.
     std::optional<double> propagation_seconds{};
-    satellite::UplinkTarget target=satellite::UplinkTarget::normal;
     // Average receive-energy loss from the AO-7 keyed edge envelope. The
     // simulator restores this before applying the sample-domain ramp.
     double edge_ramp_loss_db=0;
@@ -109,6 +107,10 @@ struct SatelliteTransfer {
     std::size_t payload_words=0;
     double pass_target_seconds=0; // Desired total DATA time, independent of closing silence.
     FmPathSamples fm_path{};
+    // A fixed setting and an Auto profile can agree at the opening yet
+    // produce different drives later. Launch must retain both decisions.
+    satellite::TxPower power{};
+    bool usb_power=false;
 };
 // Physical, local TX translation only. A fixed split gets the Doppler
 // trajectory in the audio. Otherwise track with the radio as usual and
@@ -124,12 +126,10 @@ inline constexpr double satellite_tracking_seconds=.20;
 double stepped_tx_dial(const MatrixUplink&,const satellite::Orbit&,satellite::Site,
                        satellite::Adjustment,const satellite::Mode&,double offset,
                        const SatelliteSettings&,double utc,double current_dial_hz);
-// Conservative preset while tracking without a known message duration.
-// Reservations check one fixed setting across the actual train and its
-// launch allowance. Zero denotes an unachievable setting.
+// Instantaneous tracking setting. Zero denotes an unavailable setting.
 double satellite_pass_watts(const satellite::Orbit&,SatelliteOpportunity,
     satellite::Site station,SatelliteSettings,double utc);
-// Recheck the reserved waveform and fixed power at the actual live opening.
+// Recheck the opening drive, waveform and remaining path at live launch.
 bool live_path_fits(const satellite::Orbit&,const SatelliteTransfer&,satellite::Adjustment,
     satellite::Site station,satellite::Site peer,unsigned reception_radius_miles,SatelliteSettings,double utc);
 // Planning uses only the forecast. Simulation adds an independently perturbed

@@ -908,7 +908,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                             const auto tune=[&]{return transmit_tuning(.5*duration);};
                             const auto initial=tune();
                             report_tuning("FM-D TX",initial.tx_hz);
-                            radio->transmit(initial,s.power_percent,up,s.approved,stop,tune,allowed);
+                            radio->transmit(initial,satellite::power_watts(s.tx_power,initial.tx_hz,0.,
+                                satellite::PowerRamp::flat50),up,s.approved,stop,tune,allowed);
                             // The pre-tuned USB-D VFO listens immediately after
                             // release, before any return to an IF capture.
                             probe_return_until=now()+duration+2.+.001*applied_ms;
@@ -965,7 +966,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     if(sonate_geometry) {
         scenario.seed=s.downlink.seed;
         scenario.spin_deg_s=s.simulation_sonate_tumble?5.:0.;
-        scenario.tx_watts=50.*s.power_percent/100.;
+        scenario.tx_watts=satellite::power_watts(s.tx_power,relay->uplink_hz,0.,
+            satellite::PowerRamp::flat50);
         scenario.tx_gain_dbi=s.downlink.antenna_gain_db;
     }
     while(!stop.stop_requested()&&sent<total) {
@@ -1000,7 +1002,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             const double midpoint=up.size()/96000.;
             const auto t=transmit_tuning(midpoint);
             report_tuning("FM-D TX",t.tx_hz);
-            radio->transmit(t,s.power_percent,up,s.approved,stop,[&]{return transmit_tuning(midpoint);},[&] {
+            radio->transmit(t,satellite::power_watts(s.tx_power,t.tx_hz,0.,
+                satellite::PowerRamp::flat50),up,s.approved,stop,[&]{return transmit_tuning(midpoint);},[&] {
                 // Radio preparation can span seconds. Recheck with the
                 // actual clock after VFO and power verification, at PTT.
                 refresh(now(),sent==0);

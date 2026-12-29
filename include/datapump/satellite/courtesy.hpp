@@ -13,8 +13,8 @@
 
 namespace datapump::satellite {
 
-// A possible overlap selects one voice-equivalent level, irrespective of
-// how many affected spacecraft are present. It never vetoes transmission.
+// Legacy Auto uses the first sensitive overlap to select voice drive.
+// Avoid Fragile checks AO-7 independently and excludes the whole candidate.
 struct CourtesyOverlap {
     std::size_t index;
     bool uncertain;
@@ -35,26 +35,29 @@ inline bool power_sensitive(const Mode& mode) {
 // Check the target itself and every potentially illuminated sensitive
 // receiver, even when disabled as a target. A missing operating schedule
 // and an absent beacon do not establish that a relay is off.
+enum class OverlapPolicy { sensitive, fragile };
 inline std::optional<CourtesyOverlap> courtesy_overlap(
     std::size_t target, double offset_hz, const std::map<int,Orbit>& orbits,
     Site site, unsigned radius_miles, double first_utc, double last_utc,
     Adjustment correction={},const std::map<int,Adjustment>* adjustments=nullptr,
-    CourtesySpectrum spectrum={}) {
+    CourtesySpectrum spectrum={},OverlapPolicy policy=OverlapPolicy::sensitive) {
     constexpr double c=299792.458, vmax=12.1, accel=.04, step=10.;
     constexpr double rad=std::numbers::pi/180.;
     constexpr double day=86400.;
     const auto modes=catalog();
+    const bool fragile=policy==OverlapPolicy::fragile;
+    const auto invalid=fragile?std::optional<CourtesyOverlap>{{target,true}}:std::nullopt;
     if(target>=modes.size() || !std::isfinite(offset_hz) || !std::isfinite(first_utc) ||
-       !std::isfinite(last_utc) || last_utc<first_utc) return {};
+       !std::isfinite(last_utc) || last_utc<first_utc) return invalid;
     const auto& selected=modes[target];
-    if(selected.receive_only())return {};
+    if(fragile?selected.matrix_receive_only():selected.receive_only())return invalid;
     const double rf=selected.uplink_hz+offset_hz;
-    if(!std::isfinite(rf)||rf<=0) return {};
+    if(!std::isfinite(rf)||rf<=0) return invalid;
     if(!std::isfinite(spectrum.low_hz)||!std::isfinite(spectrum.high_hz)||
-       spectrum.low_hz>spectrum.high_hz)return {};
+       spectrum.low_hz>spectrum.high_hz)return invalid;
     const double low=std::min(-1600.,spectrum.low_hz);
     const double high=std::max(1600.,spectrum.high_hz);
-    if(rf+low<=0)return {};
+    if(rf+low<=0)return invalid;
     const double max_rf=rf+high;
     const auto current=[&](const Orbit& orbit) {
         const double epoch=orbit.epoch_utc();
@@ -65,7 +68,7 @@ inline std::optional<CourtesyOverlap> courtesy_overlap(
     // operator reports an uplink shift up to 15 kHz when cold.
     for(std::size_t i=0;i<modes.size();++i) {
         const auto& candidate=modes[i];
-        if(!power_sensitive(candidate)) continue;
+        if(fragile?candidate.norad!=7530:!power_sensitive(candidate))continue;
         // Two legs can differ by up to twice the assumed Earth-fixed speed.
         // Exclude distant bands even when elements or time are unavailable.
         const double half_shift=.5*cold_uplink_shift_hz(candidate.norad);
@@ -78,9 +81,10 @@ inline std::optional<CourtesyOverlap> courtesy_overlap(
         if(tx==orbits.end()||other==orbits.end()||tx->second.norad()!=selected.norad||
            other->second.norad()!=candidate.norad)
             return CourtesyOverlap{i,true};
-        // Old elements still predict a horizon. Flag the confidence loss,
-        // but don't attenuate every pass for weeks solely due to TLE age.
+        // An uncertain horizon cannot clear a potentially overlapping AO-7
+        // uplink. Historical Auto still uses the predicted horizon.
         const bool stale=!current(tx->second)||!current(other->second);
+        if(stale&&fragile)return CourtesyOverlap{i,true};
         const auto intervals=static_cast<int>(std::clamp(std::ceil((last_utc-first_utc)/step),1.,720.));
         const double dt=(last_utc-first_utc)/intervals;
         Adjustment fit{};
@@ -130,5 +134,14 @@ inline std::optional<CourtesyOverlap> courtesy_overlap(
         }
     }
     return {};
+}
+
+inline bool fragile_overlap(
+    std::size_t target,double offset_hz,const std::map<int,Orbit>& orbits,
+    Site site,unsigned radius_miles,double first_utc,double last_utc,
+    Adjustment correction={},const std::map<int,Adjustment>* adjustments=nullptr,
+    CourtesySpectrum spectrum={}) {
+    return courtesy_overlap(target,offset_hz,orbits,site,radius_miles,first_utc,last_utc,
+                            correction,adjustments,spectrum,OverlapPolicy::fragile).has_value();
 }
 } // namespace datapump::satellite

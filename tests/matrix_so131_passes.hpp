@@ -27,8 +27,7 @@ void so131_passes(bool replay) {
     require(!passes.empty(),"SO-131 has no local common pass in the seven-day fixture");
 
     SatelliteSettings outdoor;
-    outdoor.watts=50.;
-    outdoor.fm_max_watts=50.;
+    outdoor.watts=0.; // Flat 50 W FM Auto profile.
     outdoor.gain_db=0.;
     outdoor.margin_db=13.;
     outdoor.automatic_power=true;

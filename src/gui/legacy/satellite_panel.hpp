@@ -5,6 +5,7 @@
 #include "../satellite_scale.hpp"
 #include "../satellite_timeline.hpp"
 #include "../ui_contract.hpp"
+#include "../satellite_power.hpp"
 #include "../scan_station.hpp"
 #include "../matrix/ic7100_hardware.hpp"
 #include "datapump/legacy/session.hpp"
@@ -17,6 +18,7 @@
 #include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/passive.hpp"
 #include "datapump/satellite/observation_exchange.hpp"
+#include "datapump/satellite/uplink.hpp"
 #include <atomic>
 
 namespace datapump::gui { class SatelliteClockEvidence; }
@@ -45,10 +47,9 @@ struct GeoConverters {
 // translation correction. A numeric offset preserves manual dial pairing.
 // The catalog's two FM rows remain receive-only in Matrix.
 std::optional<satellite::RigPlan> radio_plan(const satellite::Mode&, const satellite::Position&,
-    std::string_view operation, const legacy::Config&, std::optional<double> offset_hz, double limit_watts,
+    std::string_view operation, const legacy::Config&, std::optional<double> offset_hz, satellite::TxPower,
     double tx_gain_dbi=0,satellite::FrequencyTrim trim={},std::optional<double> utc={},
     GeoConverters geo={},bool operator_audio=false);
-
 // One explicit FT slot. The nominal split is evaluated at zero radial
 // velocity. The returned integer TX dial and tone trajectory are a pair.
 struct FtUplink {
@@ -308,6 +309,7 @@ private:
     bool visible_=false,observing_=false,external_operator_=false,tracking_=true,screensaver_=false;
     bool initialized_=false,dirty_=false,ready_=false,baseline_valid_=false;
     bool automatic_file_saving_=false;
+    std::string leo_power_selection_{ui::satellite_auto_power_id};
     void save_validated_learning();
     struct LivePass;
     std::shared_ptr<LivePass> lease_;

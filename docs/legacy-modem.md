@@ -472,86 +472,53 @@ adjustment. A missing spot or another caller's drift cannot establish this
 correction. See the [JO-97 comparison and limitations](../_ref/satellite/Astra-6.3/jo97-uplink.md).
 
 **RF power and audio drive.** Legacy Satellite and Matrix Satellite
-offer the same **TX power** choices under USB control. Each tab keeps
-its own selection. The default **Auto** can request full radio power
-for FM voice and for SSB voice, Morse, FT4, FT8 and other data on linear relays.
-The 13 numeric choices from **1 µW** through **4 W** are ceilings.
-For example, selecting 4 W lets the planner request 2 W if that is
-enough for the selected relay. Before transmitting, check **Gain (dBi)** on
-the [shared radio bar](gui-contract.md#shared-transceiver-controls). Enter
-antenna gain toward the spacecraft less feedline and other station losses.
-The default is **0 dBi**. Higher gain reduces the radio power needed to
-reach the same target. Changing this value also changes Matrix satellite
-planning and its local receive estimate.
+use the same ordered **TX power** menu. Each tab keeps its own selection.
+**Auto** uses the physical uplink frequency and transmitter elevation for
+LEO linear transponders. Its UHF station PEP limits are 35 W from 60° to
+90°, 25 W from 30° to 60°, 20 W from 15° to 30°, 25 W from 10° to 15°,
+and 35 W from −5° to 10°. VHF uses 50, 35, 30, 35 and 50 W over those
+same regions. Legacy ramps over five degrees on the lower-power side of
+each boundary, increasing during entry to the higher-power region. This
+reduces clipped portions of continuous, noninterleaved radiotelegraphy.
+Outside the Auto elevation interval the profile does not authorize an
+automatic transmit level.
 
-Legacy preserves each mode's native waveform. Matrix courtesy settings
-have no effect here. Legacy does not lower drive automatically for
-other satellites with overlapping uplinks. Check the passbands and use
-a lower ceiling when necessary. AO-7 and FO-29 FT presets remain
-receive-only. Scans leave RF power alone. Hearing a call cannot start
-a transmission or change the power setting.
+The **Auto 400%**, **Auto 200%**, **Auto 150%**, **Auto 125%**,
+**Auto 75%** and **Auto 50%** choices scale those PEP limits. For FM and
+digipeater/tunnel services, Auto is a fixed 50 W PEP limit. GEO links use
+a static selection and default to **100 mW**. QO-100 is not available for
+IC-7100 transmission. Fixed watt selections are station PEP declarations.
+The IC-7100 drive is quantized in one-percent steps and capped at the
+radio's nominal output for its dial. The radio's displayed scale is not a
+calibrated measurement of antenna output.
 
-For FT4 and FT8 the planner checks the closest predicted approach during
-radio preparation, the longest wait for the selected slot parity and a
-whole frame. This covers 25.75 seconds for FT4 and 48.25 seconds for FT8,
-including a one-second guard. The radio holds the selected RF step through
-the send. The displayed demand uses the current range and can be lower
-on approach. Voice and open-ended data use the current range before PTT.
+Operators remain responsible for selecting a suitable limit for their
+station, antenna, path, service and local rules. The documentation's
+−3 dBi planning assumption does not describe every antenna. Measurements
+in the Cedar Park tests may be closer to −6 dBi, while at least 1.5 dB
+attenuation was requested for AO-73. Vertical antennas can put substantial
+energy near the horizon and have a zenith null. Auto does not inspect an
+attached antenna or enforce an antenna-gain limit. For a directional or
+otherwise higher-gain antenna, select an appropriate lower limit.
 
-On LEO linear relays Legacy estimates the drive for a continuous tone to demand **20% of
-nominal sustained satellite output** before shared compression. Legacy
-has no scheduled two-station budget and does not raise that target after
-a missed reply. There is no blanket 10 W LEO EIRP limit. AO-73 retains a
-modeled peak EIRP limit of about 25 W. Choose a lower station limit as
-needed, especially for a directional antenna.
+Legacy has no courtesy power modulation. Its radio telegraphy modes rely on
+continuous level, and operators should check nearby satellite use manually.
+AO-7 and FO-29 FT presets remain receive-only. Scans leave RF power alone.
+Hearing a call cannot start a transmission or change the power setting.
 
-During an attended test, [check the uplink and the return separately](matrix-satellite.md#power-decisions-during-a-pass)
-while the pass is still usable. The higher demand comparisons described
-there belong to Matrix scheduling. Legacy **Tune / reply** still needs an
-operator-selected signal, a local draft and an explicit **Transmit**.
-An FT report is evidence for the experimenter. It cannot authorize another
-send or change the power target. See [one-way transfers](security.md#one-way-transfers).
 
-For LEO linear relays at 0 dBi the Auto minimum is 1.75 W, rounded up to **2 W on 2 m** or
-**1.75 W on 70 cm**, except **AO-7 B** at **0.35 W**. Positive net gain
-reduces these minima. Numeric ceilings bypass the Auto minimum.
-Console preserves the operator's RF setting.
+**FM voice on the ISS and SO-50.** Auto uses the fixed 50 W PEP
+station limit for these FM services and the manually keyed SO-50 timer
+tone. The limit does not change with range, elevation, activity or missed
+replies. Use a lower fixed selection when appropriate. Listen first and
+wait for a clear channel. See the
+[FM reception assumptions](../_ref/satellite/Astra-6.3/fm-receive-targets.md).
 
-**FM voice on the ISS and SO-50.** Both uplinks use 2 m. At 0 dBi,
-**Auto** requests **25 W** through 700 km of slant range, **36 W** at
-840 km and **50 W** from about 990 km onward. Between the limits the
-target grows with range squared. With +10 dBi net gain the corresponding
-radio targets span **2.5–5 W**. Negative gain can bring the radio to full
-power sooner. The radio's maximum and any selected watt ceiling still
-apply. The same rule covers the manually keyed SO-50 timer tone.
-
-Check the planned RF percentage, then **Setup** for the range and estimated
-ground EIRP. A stronger uplink can help the repeater hear you. It does
-not set the repeater's downlink power. Auto uses geometry and station
-settings only. It never raises drive in response to activity or a missed
-reply. Listen first, wait for a clear channel and use the minimum power
-needed. Choose a lower ceiling when appropriate. See the
-[FM assumptions and limits](../_ref/satellite/Astra-6.3/fm-receive-targets.md#legacy-fm-voice-uplink-power).
-
-The pass display shows the planned RF setting as a percentage. Below
-the first radio step, a selection such as **2 mW** declares the station's
-effective output at **RF 1%**. Verify that output with the station's
-attenuation in place. The software cannot command a fraction of a radio
-step. If a linear plan needs less than one step with an ordinary
-ceiling, the split may be unavailable. FM holds at **RF 1%** and warns
-when that step would put the estimated EIRP above 50 W. Check gain and
-attenuation before keying.
-
-For linear Auto, check **Setup** for the chosen gain and the estimated
-demand at the current range and held setting. Hardware limits can leave
-demand below target. At full RF setting the display gives the remaining
-shortfall in dB against the modeled target. This does not measure the
-receiver's decoding margin. Minimum steps or a changing range can put
-demand above target.
-Speech and keyed Morse may average much less. These values describe the
-[nominal power model](../_ref/satellite/Astra-6.3/automatic-demand.md).
-Verify the RF output and monitor the return. Uncertain relay gain and
-other users' signals can change the available headroom substantially.
+The pass display reports the planned radio setting. The IC-7100 command
+uses whole-percent RF steps, so settings below the first step require
+external attenuation or calibration to achieve the declared station
+output. Confirm output at the station. Estimates do not measure the
+antenna output or the repeater's available downlink power.
 
 Use **TX volume** at 100% for the normal modem waveform. Direct Legacy
 data playback sends the same signal to both codec channels. Reducing RF
@@ -582,40 +549,20 @@ noise, access to a relay or remote reception.
 Monitor the radio and be prepared to stop transmission independently.
 Use only SSB or CW on FO-29.
 
-### QO-100 with converters
+### QO-100 receive
 
-Select **QO-100 NB** explicitly and open **Setup**. Auto and unattended
-scans skip this GEO target. Choose a site inside the footprint. Enter
-the low-side **RX LO MHz** and press **Apply** to listen. The converter
-must deliver a frequency your receiver can tune. For example, with a
-10050 MHz LO the 10489.540 MHz FT dial becomes approximately 439.540 MHz.
-This example assumes a non-inverting converter and a suitable reference.
+QO-100 transmission is not supported through the IC-7100. Data Pump's
+IC-7100 support does not include an external frequency converter, and no
+converter-backed transmit path is assumed. This receive-only view can
+monitor the downlink through an externally provided receive conversion
+path. The converter frequency and receive calibration remain operator
+settings.
 
-To prepare a split, supply **TX LO MHz**. Leave **TX net dB** blank
-to follow **Gain (dBi)** on the radio bar. If the converter, amplifier
-or feed changes the effective gain, enter the measured total from exciter
-output to uplink EIRP, including the antenna and losses. This replaces
-the bar value for this uplink only. A 2256 MHz LO would put the
-2400.040 MHz USB dial near 144.040 MHz. Confirm tuning, linearity and the
-lowest usable drive independently. The station estimate cannot predict
-your return relative to the beacon.
+GEO automatic elevation power is unavailable. Where another supported
+GEO transmit path is implemented, select a static station PEP, with
+**100 mW** as the default. Do not treat the IC-7100 radio power display
+as a calibrated antenna-output reading.
 
-Choose **Full duplex** only while independently monitoring your own
-return, then press **Apply**. The IC-7100 split alone cannot do this.
-Releasing Legacy satellite control or choosing a different spacecraft returns this
-control to **RX only**. Stay below beacon strength, reduce power
-immediately on LEILA and keep the station attended. See the
-[operator's band plan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/).
-No software check can verify the external monitor or actual output.
-
-At the default cursor, blank or zero **Offset** starts SSB near
-10489.700 MHz, Morse at 10489.520 MHz and general data at 10489.600 MHz.
-FT starts at the 10489.540 MHz USB dial. Numeric offsets are relative
-to these channels. **Beacon** follows the lower beacon. Choose
-**Trim for → QO-100 NB** to calibrate the two paths separately. Check
-the full occupied signal against the operating segment before using PTT,
-especially after moving the cursor or changing an offset. Segment
-warnings use a nominal voice width or modem bandwidth estimate.
 
 ## Tune and send
 

@@ -4,6 +4,7 @@
 #include "tunnel_sonate_wave.hpp"
 
 #include <string>
+#include <cmath>
 
 namespace {
 using namespace datapump;
@@ -234,6 +235,20 @@ void simulated_session(const satellite::Orbit& orbit) {
        status.find("reply C/N₀")==std::string::npos)
         throw std::logic_error("Predicted SONATE-2 session failed");
 }
+void tiny_station_powers(const satellite::Orbit& orbit) {
+    const auto passes=week(orbit,0);
+    if(passes.empty())throw std::logic_error("Missing SONATE-2 test pass");
+    const auto& pass=passes.front();
+    const auto geometry=sonate_geometry(orbit,{},cedar,cedar,pass.start_utc,1.,1.);
+    DownlinkConfig config;
+    for(const double watts:{1e-6,30e-6}) {
+        SonateScenario scenario;
+        scenario.tx_watts=watts;
+        const auto exchange=sonate_exchange(geometry,scenario,config);
+        if(!std::isfinite(exchange.eirp_dbm)||!std::isfinite(exchange.cn0_db_hz))
+            throw std::logic_error("SONATE-2 rejected or mishandled a shared minimum station power");
+    }
+}
 } // namespace
 int main(int argc,char** argv) try {
     const auto orbit=datapump::tunnel::Mission{}.orbit(59112).value();
@@ -253,6 +268,7 @@ int main(int argc,char** argv) try {
     const auto t=edge(orbit,5,50);
     if(t.window.page_exchanges!=40||page(orbit,t,50,10,1,"inactive"))
         throw std::logic_error("Invalid geometry or decoded inactive relay");
+    tiny_station_powers(orbit);
     simulated_session(orbit);
     return 0;
 } catch(const std::exception& e) {

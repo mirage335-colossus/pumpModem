@@ -45,9 +45,9 @@ enum class SatelliteBands { amateur, extended, microwave };
 bool satellite_in_bands(const satellite::Mode&,SatelliteBands);
 
 struct SatelliteSettings {
-    double watts=40,gain_db=0,margin_db=13;
+    double watts=40,gain_db=0,margin_db=13; // Zero watts selects the Auto profile.
     satellite::NoiseEnvironment noise=satellite::NoiseEnvironment::typical;
-    bool automatic_power=false;
+    bool automatic_power=false; // IC-7100 USB control, including fixed PEP selections.
     satellite::SpacecraftScenario scenario=satellite::SpacecraftScenario::reference;
     satellite::SpacecraftState health{};
     matrix::AveragePower courtesy=matrix::AveragePower::full;
@@ -63,9 +63,8 @@ struct SatelliteSettings {
     std::optional<double> gap_seconds{}; // Auto, explicit zero for continuous, or single fade.
     double minimum_word_seconds=0; // Shared lower bound on useful coded DATA.
     bool fill_pass=false; // Set only for a finite scheduled LEO transfer.
-    // Operator's FM uplink ceiling. Kept last to preserve positional aggregate
-    // initializers. This is separate from modeled relay output EIRP.
-    double fm_max_watts=50;
+    double auto_scale=1;
+    bool avoid_fragile=false;
 };
 
 struct SatelliteLink {
@@ -140,7 +139,7 @@ bool overlaps_ft_window(const satellite::Mode&,const SatellitePlacement&,double 
 SatellitePlacement satellite_placement(const satellite::Mode&,double offset,
                                       const SatelliteSettings&,const matrix::Profile&);
 satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::Position& up,
-                    const satellite::Position& down,SatelliteSettings);
+                    const satellite::Position& down,SatelliteSettings,double offset=0);
 // Matrix SSB dials, including the audio offset and any low-side converters.
 struct SatelliteDials {
     double rx_hz,tx_hz;
@@ -149,9 +148,9 @@ struct SatelliteDials {
 };
 SatelliteDials satellite_dials(const satellite::Mode&,double offset,const SatelliteSettings&,
                                double range_rate_km_s=0);
-// Requested radio PEP after the reference-power and radio-step limits.
+// Instantaneous PEP. Only an IC-7100 applies a band ceiling and radio steps.
 double satellite_drive_watts(const satellite::Mode&,const satellite::Position&,const SatelliteSettings&,
-                             double offset=0,satellite::UplinkTarget=satellite::UplinkTarget::normal);
+                             double offset=0);
 // Common illustrative relay model for the forecast, active plan and simulated
 // signal level. The destination gain can be configured independently.
 double satellite_cn0(const satellite::Mode&,const satellite::Position& up,

@@ -93,10 +93,12 @@ operation. Confirm the current mode and schedule.
 Mode 1 can distort sustained tones. A successful link still depends on
 the actual repeater response.
 
-**Auto power** requests the station maximum up to 150 W. The controlled
-IC-7100 limit for these three VHF uplinks is [50 W](https://www.icomjapan.com/lineup/products/129/).
-Lower explicit ceilings
-remain in force. Manual dials use the declared wattage for planning.
+**TX power → Auto** requests **50 W** throughout the pass on all three
+repeaters, including SO-131 in USB-D. The same rule covers
+[Satellite Tunnel](satellite-tunnel.md). The [power menu](#choosing-tx-power)
+also offers scaled Auto and fixed choices. IC-7100 control caps these
+VHF uplinks at 50 W. The Matrix FM waveform keeps its normal envelope.
+[AO-7 avoidance](#average-power-courtesy) still checks the occupied uplink.
 The forecast distinguishes uplink capture from the reference downlink
 EIRP of 5 W for ISS or 0.25 W for SO-50 and SO-131. SO-50's published
 250 mW is transmitter output. The reference assumes 0 dBi spacecraft gain.
@@ -305,8 +307,9 @@ live operation and simulation. Both map sizes share the setting.
   you do, no relay is selected. The map shows its geometric footprint
   at 5° minimum elevation even outside coverage or without a converter.
   Use the equipment and link checks in the list to assess local operation. Click again or return to **Select GEO**
-  to clear it. Check local elevation and use **Transmit** for an attended
-  contact inside the [QO-100 footprint](#qo-100-narrowband).
+  to clear it. GEO uses fixed power, initially **100mW**. A
+  [QO-100 contact](#qo-100-narrowband) requires a separately equipped
+  station with **Radio control → Manual**.
 
 Returning to LEO restores the previous LEO target and enabled list. Each
 visit to GEO starts with a fresh choice. Cancel a pending transfer before
@@ -325,7 +328,7 @@ in Matrix Console, Fast or Legacy.
 |---|---|
 | **Amateur HF/VHF/UHF** | Uses the standard US amateur transceiver bands. This covers the built-in VHF/UHF and 10 m linear modes. |
 | **HF/VHF/UHF** | Includes general coverage below 1 GHz, including gaps between published radio bands. |
-| **Incl. microwave** | Includes microwave RF pairs. For USB control, configure compatible converter frequencies. For a separately controlled station, use **Radio control → Manual**. |
+| **Incl. microwave** | Includes microwave RF pairs. Use **Radio control → Manual** for a separately equipped QO-100 station. The IC-7100 profile does not support QO-100 transmission. |
 
 **Outside range** keeps the satellite in the list without a Matrix FSK
 range or send time. The QO-100 geometric footprint remains visible. The filter uses the two catalog center frequencies.
@@ -335,8 +338,8 @@ keeps tracking and lets the radio confirm the requested dials. A failed
 command or unexpected readback stops automatic operation.
 
 **Needs converter** means a required dial cannot be encoded for USB
-control. Check the LO settings or use **Radio control → Manual** with independent
-equipment. A displayed footprint or a successful dial readback cannot
+control. Check the receive LO for listening. For QO-100 transmission,
+use **Radio control → Manual** with independent equipment. A displayed footprint or a successful dial readback cannot
 establish actual RF coverage, output power or permission to transmit.
 See [frequency and power assumptions](../_ref/satellite/Astra-6.3/qo100-matrix.md#station-frequency-ranges).
 
@@ -377,8 +380,8 @@ and selection unchanged.
 
 Use **Pass and radio** to check your actual link. The ring estimates the
 outer limit for comparable equipment. Even inside it, a radio power step,
-an overlapping uplink that calls for lower average power, or time left
-in a pass can prevent a complete transfer. The [coverage calculation](../_ref/satellite/Astra-6.3/matrix-coverage.md)
+an AO-7 exclusion, reduced envelope power or time left in a pass
+can prevent a complete transfer. The [coverage calculation](../_ref/satellite/Astra-6.3/matrix-coverage.md)
 explains the reference stations and the separate checks for a real pass.
 
 In **LEO only**, the **Receive only** section stays at the bottom of the
@@ -520,8 +523,8 @@ predictions clears this history. The scrollbar does not replay audio.
   sensitivity at the selected reserve and unchanged uplink noise. It is a [modeled shortfall](../_ref/satellite/Astra-6.3/pass-deficit.md),
   not an instruction to increase output. It may include the cost of needing
   a faster waveform to finish before the pass ends. **No fit** means the
-  bounded check found no workable train even with extra sensitivity or
-  that automatic power could not reach a low enough setting. **No path**
+  bounded check found no eligible train even with extra sensitivity.
+  Check the band, power, courtesy and common window. **No path**
   means shared visibility is missing. **Off band** flags a center outside
   the relay. **High** can refer to a different pass. A real draft usually
   needs more than one word. During a pass the list refreshes this estimate
@@ -554,13 +557,14 @@ can make the closer spacing ineligible even with a small instantaneous
 Doppler residual.
 
 For the bundled RS-44 example at Unix second 1797778980, Cedar Park to
-a station 3° south, Typical noise, 0 dBi and 13 dB reserve, set a
-**3 W** limit to reproduce the reference calculation. In this scenario the
+a station 3° south, Typical noise, 0 dBi and 13 dB reserve, the historical
+reference calculation used **3 W** of station output. This value is a test
+input outside today's fixed menu. In this scenario the
 uplink is strong and the modeled downlink sets the limit. Auto selects
 31.25 Bd at **62.5 Hz spacing**. A raw ten-bit word occupies
 **4.10 s** of RF time. The [pass test](../tests/test_satellite_transfer.cpp)
 starts the search 20 minutes earlier and uses **2.5 W** as a fixed
-comparison, taking **6.14 s** on air. Both examples hold drive low to isolate
+test input, taking **6.14 s** on air. Both examples hold drive low to isolate
 the waveform choice. **Auto** TX power can request much more.
 At a manually declared 1 W the instantaneous quote becomes
 6.25 Bd at 62.5 Hz and 15.36 s. With 1 W and 18 dB reserve the
@@ -608,7 +612,7 @@ following before the pass.
 
 **Auto** remains the default. The two applications exchange no settings.
 The reference selects an existing Matrix waveform. It adds no cleartext
-header or extra transmission. It can change the required drive, but
+header or extra transmission. It can change the required signal level, but
 provides no credit in the physical link budget. While listening with
 either profile selection, a change in Auto radio power alone leaves
 the current receive stream running.
@@ -792,8 +796,10 @@ an active relay and gives no guarantee of coverage.
 
 ### AO-7 mode diversity
 
-Use **AO-7 A then B · two TX** only when both antenna paths and frequencies
-are suitable. [AO-7 can switch modes on a 24-hour cycle in continuous
+The default [Auto (Avoid Fragile)](#average-power-courtesy) excludes
+direct scheduling on either AO-7 uplink, including the pair. The following
+describes the two-mode plan when an operator chooses another courtesy
+policy. Both antenna paths and frequencies must be suitable. [AO-7 can switch modes on a 24-hour cycle in continuous
 sunlight](https://www.amsat.org/two-way-satellites/ao-7/). Neither a
 mode change during a pass nor activation in sunlight is assured. When
 the mode is known, select just A or B. Keep uplink demand low.
@@ -977,7 +983,7 @@ choices increases a radio power setting.
 Try Reference spacecraft conditions and vary only gain first. In the
 RS-44 pass test above, −10 dB gives a **3.25 dB shortfall**, −6 dB takes
 **30.72 s**, 0 dB takes **6.14 s** and +10 dB takes **1.02 s** at
-the same 2.5 W station limit. Reserving an additional word for silence
+the same 2.5 W test input. Reserving an additional word for silence
 used to give 3.5 dB, 92.16 s, 12.29 s and 2.05 s respectively. A shorter
 RF window can admit a faster waveform. These are examples of uncertainty.
 A received call does not determine which gain fits your own uplink.
@@ -1167,16 +1173,16 @@ link settings. **Run simulation** never arms the live transmitter.
    In **Pass and radio**, check **Playback** for both channels of the
    paired Linux USB codec. During split setup, compare **USB MOD** with
    the radio's calibrated input level. The controls affect different
-   points along the path. Matrix reads the mixer without raising
-   its gain. [Legacy direct playback](legacy-modem.md#live-satellite-operation)
+   points along the path. Matrix reads the mixer during setup. Some
+   [controlled transmissions](#transmitting-under-direct-control) can
+   temporarily raise its gain. [Legacy direct playback](legacy-modem.md#live-satellite-operation)
    can temporarily raise a recognized low setting. A muted channel or a change since the last display check
    prevents starting direct satellite playback. If the level is
    unavailable, verify it separately. A missing readout cannot confirm
    automatic Linux calibration.
-4. For QO-100, enter the actual low-side RX and TX converter oscillator
-   frequencies in Hz. Zero means direct RF. The IC-7100 alone cannot cover the
-   microwave links. Check converter sign, frequency limits, full-duplex
-   monitoring and current band-plan restrictions before using the mode.
+4. For [QO-100](#qo-100-narrowband), use a separately controlled
+   microwave station. Entering oscillator frequencies for a dial
+   calculation does not add a converter to the IC-7100 profile.
 
 ### QO-100 narrowband
 
@@ -1198,23 +1204,23 @@ controls, watch your return and use **Cancel** to disarm. Live planning
 checks the local station and any specified RX destination. Simulation
 uses the same target when set.
 
-For the RF path, select **Incl. microwave**. A working downconverter alone
-permits listening. USB-controlled Matrix tracking and coverage require
-encodable dials on both sides, including in Simulation. A direct
-10.4896 GHz downlink exceeds the ten digits in this CI-V command.
-**Radio control → Manual** leaves tuning and power to an independently equipped station.
+For the RF path, select **Incl. microwave** and **Radio control → Manual**.
+**QO-100 has no IC-7100 transmit path.** The radio profile declares no
+converter. A translated dial in range cannot enable transmission on
+this satellite. For a separately controlled station, verify its actual
+tuning and final output yourself. GEO offers **fixed TX power only**,
+starting at **100mW**. Check the complete EIRP chain before selecting
+any setting. Directional gain and amplifier gain can be substantial.
 
-To try this without hardware, select **Simulation**, **GEO only**, **Incl. microwave**,
-**QO-100 NB** and **IC-7100 USB**. On the full map choose **London** for the station and
-**Amsterdam** for the destination. Under **Pass and radio**, leave **QO
-reference** at **Model only**. For this directional example set **QO TX net dB**
-to **12 dB** and **QO RX dBi** to **35 dBi**. Enter RX LO `10345000000`
-and TX LO `2256000000` in Hz, leave the uplink offset at **Auto** and
-click **Apply radio**.
-Type `Hi` and click **Run simulation**. The continuous pass allows the
-next suitable waveform opening. Both endpoints must see the satellite.
-Cedar Park, Texas is outside the footprint even though the map shows
-the worldwide estimate.
+To compare links without hardware, select **Simulation**, **GEO only**,
+**Incl. microwave**, **QO-100 NB** and **Manual** radio control. On the
+full map choose London and Amsterdam as the two stations. In **Pass and
+radio**, try **QO reference → Model only**, **QO TX net dB → 12 dB** and
+**QO RX dBi → 35 dBi**. Leave the uplink offset on **Auto** and apply
+the radio settings. Type `Hi` and check the forecast with **Run simulation**.
+Both endpoints must see the satellite and the link must support the
+message. The starting power does not guarantee a fit. Cedar Park, Texas
+is outside the footprint.
 
 | QO reference | Assumed remaining frequency error | Maximum slew | Intended use |
 |---|---:|---:|---|
@@ -1233,16 +1239,16 @@ an LNB automatically. The preview never qualifies a live transmission.
   the shared radio bar. If a path differs, set its total effective gain.
   Each override replaces the bar value for that path. Do not add the
   antenna gain twice. **QO TX net dB** converts the radio's PEP to microwave
-  EIRP. Include converter and amplifier gain, feeder loss and dish gain. Set an upper
-  bound for power limiting. **QO RX dBi** is the receiving antenna gain
+  EIRP. Include converter and amplifier gain, feeder loss and dish gain.
+  The estimate does not enforce an EIRP ceiling. **QO RX dBi** is the receiving antenna gain
   toward the spacecraft after losses. Measure your own chain before
   relying on the forecast. The example assumes a directional station.
 - Enter effective low-side RX and TX LOs in Hz and click **Apply radio**.
   For example, 10345000000 and 2256000000 translate the default downlink
   and uplink to 144.600 and 144.100 MHz respectively, before subtracting
   the USB audio center and applying Doppler. A 9.75 GHz LNB by itself
-  gives a 739.6 MHz receive IF. Data Pump can request this dial.
-  A stock IC-7100 needs further conversion to receive it.
+  gives a 739.6 MHz receive IF. These are frequency examples for
+  independent equipment.
 - The [operator's band plan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/)
   requires simultaneous monitoring of your own downlink. A split IC-7100
   alone cannot provide this. Arrange an independent receive path. Keep
@@ -1336,7 +1342,8 @@ see [QO-100 narrowband](#qo-100-narrowband).
    fits, the message stays in the editor and nothing is armed.
 3. Keep the application running and the station supervised. You can
    [observe from Legacy](#work-on-the-satellite-tab) without disarming.
-   The scheduled relay and power plan stay reserved. Before the final
+   The scheduled relay and power selection stay reserved. The actual
+   Auto setting can vary with elevation. Before the final
    30 seconds of preparation, the radio can still receive a Matrix message
    or survey other passes. Matrix continues updating Auto courtesy.
    With radio calibration enabled, check the PEP confirmation for that
@@ -1387,7 +1394,7 @@ If you prefer time to prepare, select **Track Matrix** and use **Schedule
 TX** beside the destination and radius above the map. This allows at
 least 30 seconds and looks for a window near
 the peak of a fitting pass. Both actions search the cached seven-day forecast
-for the earliest finishing fit among enabled linear relays. For a selected
+for the earliest finishing fit among eligible enabled relays. For a selected
 [RX destination](#set-a-reception-area), the forecast uses your station
 for the uplink and the destination for the downlink. With no RX target it
 uses your station for both legs. The actual equipment and relay availability
@@ -1469,8 +1476,10 @@ See the [attended test and mixer readings](../_ref/satellite/Astra-6.3/ic7100-fi
 coexist with low playback volume. On native Linux, a scheduled Auto
 message on RS-44, JO-97 or TO-108 can temporarily raise the paired
 IC-7100 PCM control. This applies at positive TX Volume up to 100% with
-uncalibrated audio, automatic CI-V keying, full envelope, no predicted
-sensitive overlap and no explicit station power ceiling. It requires
+uncalibrated audio, automatic CI-V keying, full envelope and an Auto
+power selection. **Incidental overlap never suppresses the mixer
+adjustment.** AO-7 avoidance acts when scheduling and rechecking the
+transmission. It requires
 equal, unmuted channels on the recognized 1 dB scale, initially at
 least −30 dB. The usual target is −12 dB with USB MOD 1–44 of 255.
 For fixed-channel coded MFSK at an actual **35 W setting** with a
@@ -1549,8 +1558,8 @@ all processes running as that UID. To revoke persistent access, have an
 administrator remove only the printed file, reload the rules and reconnect
 the idle radio. Remove the rule before reassigning the UID.
 
-The **Gain (dBi)**, **TX power** and **Margin** menus default to **0 dBi**, **Auto** and
-**13 dB**. The [two-leg budget](../_ref/satellite/Astra-6.3/transponder-budget.md)
+For LEO, **Gain (dBi)**, **TX power** and **Margin** default to
+**0 dBi**, **Auto** and **13 dB**. The [two-leg budget](../_ref/satellite/Astra-6.3/transponder-budget.md)
 uses both slant ranges, actual nominal frequencies, a low-elevation allowance
 and a linear relay gain with a shared power limit. Gain is in dBi at each
 ground end. Passive listening simulation applies it to the local receiver
@@ -1560,44 +1569,98 @@ the transmit or receive path in **Pass and radio**.
 
 ### Choosing TX power
 
-The [Auto TX elevation study](../_ref/satellite/Astra-6.3/auto-tx-elevation.md)
-evaluates a proposed alternative for linear LEO passes. It explains why a
-weak return can coincide with a strong uplink and how antenna patterns
-affect other callers. The five elevation steps are experimental. The
-controls below describe current Auto behavior.
+**TX power** specifies peak envelope power (PEP) at the station. For
+linear low Earth orbit (LEO) satellites, **Auto** reads the spacecraft's
+elevation **at the transmitter** and the physical uplink band. Matrix and
+Legacy share these [base settings](../include/datapump/satellite/uplink.hpp).
 
-With **IC-7100 USB**, leave **TX power** on **Auto** to let Data Pump
-choose the drive for the pass. Choose a numeric limit if you want a
-lower ceiling. Simulation, extended dials and converter IFs use the same rule.
+| Local elevation | UHF PEP | VHF PEP |
+|---|---:|---:|
+| −5° to below 10° | 35 W | 50 W |
+| 10° to below 15° | 25 W | 35 W |
+| 15° to below 30° | 20 W | 30 W |
+| 30° to below 60° | 25 W | 35 W |
+| 60° through 90° | 35 W | 50 W |
 
-| Selection | What Auto can request |
-|---|---|
-| **Auto** (default) | Up to **100%** of the radio’s range. Check the modeled demand and the actual return. |
-| **4 W or less** | At most the selected station power in the model. Auto can reduce it further for a closer pass or higher antenna gain. |
-| **Below the first radio step** | The radio uses **1%**. The selection declares the station output you expect at that setting. |
+**Each transition spans 5° and is linear in watts.** Use the table outside
+the intervals below. Follow the same curve in reverse on descent.
 
-For example, if you normally use 2 W with a directional antenna, select
-**2 W** and enter its net gain toward the spacecraft. Auto can select a
-lower setting to protect the relay. **Pass and radio** shows the actual
-requested percentage and estimated watts. Tracking with an unknown
-message length uses a conservative setting for the remaining pass.
-For a scheduled LEO message, Auto chooses one setting for the actual
-message window, including the launch allowance. It checks the closest
-approach in that interval and recalculates if rate, timing or courtesy
-changes the required drive. A short message early in a pass can use
-more power than a message spanning closest approach. Live launch
-rechecks the selected setting and both propagation legs.
+| Boundary | Matrix ramps on the higher-power side | Legacy ramps on the lower-power side |
+|---|---|---|
+| 10° | 5°–10° | 10°–15° |
+| 15° | 10°–15° | 15°–20° |
+| 30° | 30°–35° | 25°–30° |
+| 60° | 60°–65° | 55°–60° |
 
-For linear LEO relays the initial goal is **20% of nominal sustained output
-averaged over active words**. This is the estimated demand of your carrier
-before compression. It is a planning choice, with no reserved share for
-anyone. **TX power** is the ground radio setting. **Average power courtesy**
-sets the mean signal power relative to that setting. When a reduction
-will stay in effect, Auto can raise the RF setting to recover the same
-mean demand. See [how the percentages interact](#average-power-courtesy).
+For example, at 12.5° Matrix requests 22.5 W UHF and Legacy requests
+30 W UHF. Interleaving lets Matrix spread some lost energy across a
+message. A gap in unbroken radiotelegraphy can lose characters, so Legacy
+retains the higher setting for more of the pass. The curve extends to
+−5° for tracking. Matrix still requires at least 5° at each end
+and sufficient reserve for the whole train.
+A low pass may never reach the lower-power part of the curve.
 
-**Choosing an opening.** For a remote receiver or an RX area under power
-control, the planner also looks for the strongest combined link. The
+**FM, digipeater and Tunnel** Auto requests 50 W at every elevation.
+This includes ISS FM, SO-50, SO-131, SONATE-2 and ISS ARISS. **GEO**
+uses only fixed power with a 100 mW default. Switching orbit restores
+each orbit's previous power choice. See [QO-100](#qo-100-narrowband).
+
+All satellite pages use the [same power menu](../src/gui/satellite_power.hpp).
+**Auto 400%, 200%, 150%, 125%, 75% and 50%** multiply the Auto watts,
+including the 50 W setting for FM and Tunnel. Use these only after
+checking the losses or calibration they are meant to correct. Every
+numeric selection from **1.5kW** down to **1uW** requests that fixed
+power, including **40W**. For example, Auto 75% of 20 W requests 15 W.
+The 75% applies to *power*, independently of the signal's
+[average power courtesy](#average-power-courtesy).
+
+Neither slant range, predicted relay demand, antenna gain, receiver
+noise nor courtesy rescales these PEP values. Those factors still matter
+to the forecast, waveform, choice of pass and actual return. The old
+[demand targets](../_ref/satellite/Astra-6.3/automatic-demand.md) are
+historical. A failed fit cannot promote the request to a higher target.
+
+**Warning — check the antenna and the spacecraft's limits.** This profile
+assumes roughly **−3 dBi net gain** toward a LEO satellite and a vertical
+with a moderate zenith null. The station operator estimated that some
+test paths could be nearer −6 dBi. Neither figure is a measured upper
+bound. The **Gain (dBi)** field starts at 0 dBi for the link estimate.
+It does not protect the satellite. A finite ground plane can form a strong
+lobe just above the trees. Tilt, reflections, a collinear antenna or a
+directional array can weaken or move the overhead null. Near culmination
+a short path and a filled null can combine with the highest power setting.
+Use a characterized antenna with a null or reduce power to account for
+the highest plausible gain, including any amplifier and feed losses.
+
+For **AO-73**, [FUNcube specifies 5 W into a 7 dBi antenna](https://funcube.org.uk/space-segment/rf-board/),
+about 25.1 W EIRP. At an actual 35 W, **−1.5 dBi or less** in that
+direction gives about 24.8 W EIRP or less, with almost no allowance for
+measurement error. Allow additional margin and check the operator's
+current guidance. This calculation compares EIRP only. Data Pump cannot
+measure antenna gain, apply the operator's limits for you or guarantee
+that a given PEP is harmless.
+
+The [AO-73 elevation study](../_ref/satellite/Astra-6.3/auto-tx-elevation.md)
+compares an earlier stepped proposal with a constant 35 W. Reducing 35 W
+to 20 W gives up 2.43 dB of uplink budget on a linear path. Neither
+policy repairs a deep null. A weak downlink can also coincide with a
+strong uplink. Monitor the return and other callers. Sustained FSK near
+PEP can demand much more average power than SSB voice at the same PEP.
+A high-gain station or a low pass can keep other signals attenuated for
+a substantial part of the contact. Review new relays individually.
+
+**A pass can fit at fixed power and miss at Auto.** In the
+[TO-108 page test](../tests/test_satellite_interruptions.cpp), the
+transmitter near Cedar Park and the receiver near Fort Worth both have
+0 dBi gain. The single 10-bit page plus 15 s of launch allowance crosses
+the 65°–60° ramp on descent. With a 13 dB reserve, Auto needs an estimated
+**1.75 dB of additional receive sensitivity** to fit. Fixed 35 W and
+Auto 150% give the same viable window because both reach the IC-7100
+ceiling on that segment. This is a simulated sensitivity deficit, distinct
+from a measured RF shortfall or a power recommendation for other passes.
+
+**Choosing an opening.** With Auto power and a remote receiver or an RX
+area, the planner also looks for the strongest combined link. The
 best downlink can be minutes away from the highest common elevation.
 It checks the complete message again at the alternative opening,
 including radio steps, UTC alignment and launch slack.
@@ -1605,28 +1668,10 @@ It keeps the faster train if it finishes no later. At equal airtime a
 stronger opening can improve reserve. **Transmit now** retains priority
 for the first usable UTC opening in a current pass.
 
-**Extra power for a marginal message.** Before the first transmission,
-Auto compares **20%, 25% and 30%** modeled demand on RS-44, JO-97 and
-TO-108. A higher target can make a message fit, permit an immediate
-opening, or shorten the train while still meeting **Margin**. At the
-same duration, when less than 3 dB remains above the requested reserve,
-a higher radio step must improve both minimum margin and extra RX loss
-tolerance by at least 0.5 dB without finishing later. This preference
-also applies to a shared waveform without changing its rate or copies.
-**40%** is available only when the planner
-finds no complete fit through 30%. The launch is checked again.
-
-Extra demand requires full courtesy amplitude, available radio headroom
-and no predicted sensitive overlap during that opening. Explicit watt
-limits, sensitive relays and QO-100 retain their ordinary policies.
-The percentages are engineering choices, with no verified safe share.
-Going from 30% to 40% adds at most 1.25 dB at fixed geometry before
-limiting. At full radio output the additional gain is zero. A higher
-target cannot repair an interruption in relay service.
-
 Read **Planned RF**, **Min relay demand**, **min carrier** and **min RX
 margin** together. These are separate estimates over the reserved window.
-The weakest demand can fall short of the target even at full radio drive.
+The opening RF setting can differ from later Auto settings. The weakest
+modeled demand and weakest received signal may occur at different times.
 **Extra RX loss after reserve** estimates how much further loss the
 destination alone could tolerate after the selected building loss,
 margin and any shared level. It accounts for noise at both receivers.
@@ -1647,29 +1692,30 @@ loss. If it cannot, select a more robust common profile or a better path.
 **A failed fit is a forecast.** The planner can compare complete candidate
 windows in the current pass before the first emission. There is no need
 to wait for a pass to end or for an on-air failure. It sends no probe,
-waits for no acknowledgment and never retransmits or raises the target
-because the receiver was silent. See the [preflight calculation](../_ref/satellite/Astra-6.3/one-way-link-margin.md#decision-before-a-single-emission).
+waits for no acknowledgment and never retries or raises power in response
+to silence. See the [preflight calculation](../_ref/satellite/Astra-6.3/one-way-link-margin.md#decision-before-a-single-emission).
 
-**Radio control → Manual** uses the selected watts directly for planning. Set
-and measure the radio output yourself. When switching from **Auto** to
-**Radio control → Manual**, the last manual wattage returns (initially **40 W**).
-Values through **4 W** carry over in either direction. A higher manual
-setting becomes **Auto** under USB control. Matrix Console keeps its
-own fixed power and unit when you release Matrix tuning.
+**Radio control → Manual** leaves RF output to you. Auto still models
+the selected curve. Choose a numeric setting if the station will run
+at constant power. Measure its actual output. Matrix Console keeps its
+own fixed power and unit when you release satellite tuning.
 
-**For power below the radio’s first step**, choose the output you expect
-from your station at **1% RF POWER**. For example, selecting **2 mW** on
-2 m commands **1%** and uses **2 mW** in the link estimate. The nominal
-radio output at that setting is **500 mW**. No extra attenuation setting
-or confirmation is needed. Verify actual output with your equipment.
-Data Pump cannot tell how much attenuation is present. If you included
-antenna losses in TX power, avoid counting them again in antenna gain.
+**IC-7100 USB** limits requests to the radio's nominal range and rounds
+down to whole percentage steps. The [IC-7100 ratings](https://www.icomjapan.com/lineup/products/131/?open=4)
+are 50 W on 144 MHz and 35 W on 430/440 MHz. A 20 W UHF request gives
+57% or 19.95 W in the model. A 40 W UHF request saturates at 100%.
+On extended dials the [scale is an estimate](../_ref/satellite/Astra-6.3/ic7100-power.md#extended-dials).
 
-In **Pass and radio**, **Est. relay demand** gives the mean and peak
-of the modeled envelope at the current range. It uses nominal gain and
-the selected radio step. **Auto target** is the goal. A floor, a ceiling,
-a changing range or temporary overlap can put these numbers apart.
-The estimate cannot measure the satellite's remaining headroom.
+**Below the first step the radio still receives 1%.** A smaller numeric
+value declares the output you expect after station attenuation. For
+example, **2mW** on 2 m uses 2 mW in the estimate but still commands 1%,
+nominally 500 mW in this model. At 70 cm the modeled first step is 350 mW.
+Actual RF power can differ greatly. Verify attenuation and power into a
+load. Avoid charging the same loss again in antenna gain.
+
+In **Pass and radio**, **Est. relay demand** estimates mean and peak
+demand before limiting, using nominal relay gain and the planned radio
+setting. It cannot measure the satellite's remaining headroom.
 
 Read **Sat RX** and **Sat S/N** for the signal
 reaching the satellite. The estimated gain translates that input into
@@ -1681,72 +1727,28 @@ when there is room. When the sum of demands exceeds available power,
 the model reduces gain for everyone. Spare capacity does not increase
 a weak signal automatically. Excessive drive can interfere with other
 users. Most of the catalog lacks measured input-to-output curves.
+For example, the [RS-44 comparison](../_ref/satellite/Astra-6.3/automatic-demand.md)
+at about 2,135 km puts 50 W into 0 dBi at 5.85% nominal demand. With
+13 dB more gain the same signal requests about 117% before limiting.
 
-The [automatic power model and examples for every LEO mode](../_ref/satellite/Astra-6.3/automatic-demand.md)
-use nominal conversion gain, uplink frequency and range, antenna gains
-and a 3 dB polarization allowance. The forecast can use the extra targets
-above. A missed decode or a measured fade cannot raise the request. Simulated gain changes, degraded power and
-other traffic affect the link estimate independently of the RF command.
-For example, at 2,135 km from RS-44, 50 W into 0 dBi at full
-drive implies about 5.85% demand. If actual gain is 13 dB higher, the same
-signal would request about 117% before limiting. Monitor the downlink
-and reduce drive if necessary.
-
-* **AO-7 A and B** use historical sustained references of 1.3 and 1.6 W,
-  giving goals of 0.26 and 0.32 W respectively. The 8 W figure for B
-  is peak envelope power. Illumination, other users and equipment aging
-  can leave much less headroom than these reference values suggest.
-* **AO-73** retains a modeled peak EIRP limit of about 25 W, based on
-  the [operator's 5 W into 7 dBi guidance](https://funcube.org.uk/working-documents/latest-two-line-elements/).
-  Auto accounts for the declared gain and maximum envelope level.
-  There is no general 10 W LEO EIRP ceiling.
-* **QO-100** keeps its own −123.45 dBm input target and 100 W station
-  EIRP ceiling. Its illustrative beam budget supplies no percentage
-  target. [Monitor your return against the beacons](#qo-100-narrowband).
-
-**USB target** shows the control setting and distinguishes a
-lower declared output from the nominal radio output. The [IC-7100 specifications](https://www.icomjapan.com/lineup/products/131/?open=4)
-rate the SSB output at up to 50 W on 144 MHz and 35 W on 430 MHz.
-At 1% the nominal values are 0.50 and 0.35 W respectively. These scales
-also apply just below 144 and 430 MHz. On extended frequencies the
-[scale is an estimate](../_ref/satellite/Astra-6.3/ic7100-power.md#extended-dials).
-
-At 0 dBi, **Auto** uses a 1.75 W minimum RF setting for LEO, except
-**AO-7 B** at 0.35 W. Rounding the minimum up to a whole radio step
-gives **4% (2 W)** on 2 m, **5% (1.75 W)** on 70 cm and **1% (0.35 W)**
-for AO-7 B. Positive net gain lowers the minimum. Ordinary drive and
-limits round down. These minima apply before courtesy and can put demand
-above the goal on a close pass. They give no assurance of a harmless
-uplink. Selecting a numeric limit through **4 W** removes the Auto minimum.
-
-If you selected an output below the nominal first step, 1% remains
-available even if the model recommends still less power. **Pass and
-radio** warns when your declaration exceeds the current target. Check
-attenuation and your return level. The planner keeps the declared
-output in the estimate. With ordinary power selections, Auto still
-skips paths that would require a setting below 1%. A weak link may
-lack a usable pass even when the radio can supply the requested setting.
-On QO-100 the radio controls the exciter only. Check converter and
-amplifier gain separately.
-
-For a live automatic transmission, including **Transmit noise**, select
-**Track Matrix**, apply a local USB port and wait for the verified split
-and power setting. A fresh readback precedes playback. Frequency tracking
-continues with the radio's RF POWER control held steady during playback.
-The courtesy setting below can still vary the audio drive. Leaving tracking attempts
-to restore the previous settings when safe. Verify the dials, split and RF
-POWER after an interrupted handoff. [CI-V readback](../_ref/satellite/Astra-6.3/ic7100-power.md)
-confirms a control setting. Check forward power with a meter and monitor
-the return against the relay's actual limits. The software cannot measure
-transponder headroom or guarantee linear operation.
+**For live direct control**, including **Transmit noise**, choose
+**Track Matrix**, apply the USB port and wait for confirmed split and
+power. A fresh readback precedes playback. Linear LEO Auto can step RF
+POWER during a keyed transmission as the elevation changes. Fixed
+selections and flat FM power do not ramp. On release the controller
+attempts to restore the previous settings when safe. Check dials, split
+and power after an interrupted handoff. [CI-V readback](../_ref/satellite/Astra-6.3/ic7100-power.md)
+confirms a setting only. Check actual output with a meter.
 
 With **Radio calibration** enabled for live automatic tracking, first
 verify the indicated setting, measure the PEP reference at that setting
 and enter it on Transmission. Use **Apply + PEP** on Satellite to confirm
 it. Changing the USB or audio device, band, mode, power setting, gain,
 USB MOD, reported playback level, limit or measured reference requires
-a matching confirmation. Ordinary
-Doppler changes within the band preserve the confirmation.
+a matching confirmation. Doppler changes within the band preserve the
+confirmation. With Auto, preflight confirms the opening setting only.
+Later steps during a train have CI-V readback but no new PEP measurement.
+Choose fixed power when a single measured reference must apply throughout.
 
 In USB-D or LSB-D, keying alone with silent audio does not generate the
 intended SSB signal. Confirm the correct USB source, nonzero waveform and
@@ -1785,15 +1787,12 @@ an automatic feedback loop.
    with measured RF output if available. Include antenna gain and feed
    loss. A power setting, Po indication or successful audio playback
    alone cannot establish radiated power.
-2. **Check whether the current target is being reached.** Use measured
-   or estimated ground output, net gain and range at the time of the test
-   to estimate spacecraft input. **Sat RX** and **Sat S/N** show the
-   modeled input and its ratio to receiver noise in 2.5 kHz. Compare
-   demand before compression with **Auto target**.
-   Check **Carrier** for estimated output after shared limiting.
-   Correct routing or tuning errors first. If the uplink is underdriven
-   and there is headroom, raise ground RF power toward the existing
-   target for the next authorized test. Recheck as the range closes.
+2. **Check the uplink.** Use measured or estimated output, net gain
+   and current range to estimate spacecraft input. **Sat RX** and
+   **Sat S/N** show the modeled input and its ratio to receiver noise
+   in 2.5 kHz. Compare demand before compression with **Carrier** after
+   shared limiting. Correct routing or tuning errors first. Check again
+   as elevation changes and the path shortens.
 3. **Check what reaches the intended listener.** Compare a time-matched
    independent return, if available, with the downlink estimate for that
    receiver. Hearing another strong caller does not establish your uplink.
@@ -1801,15 +1800,12 @@ an automatic feedback loop.
    and receiver losses. In a Matrix plan, check **min RX margin** and
    **Extra RX loss after reserve** with realistic peer gain and indoor
    loss across the message.
-4. **Consider a higher demand target only if needed.** If the uplink
-   appears to meet the target yet the receiver still lacks margin, assess
-   a higher target now. Matrix Auto compares [eligible targets](#choosing-tx-power)
-   during preflight. Respect station limits, relay operator guidance,
-   courtesy and overlapping passbands. Reduce drive if the return shows
-   overload. If the radio or relay is already at its limit, consider a
-   more robust shared waveform, a better opening or a better receive path.
-   Make adjustments between tests. Matrix holds the radio's RF setting
-   through each send while courtesy can still vary the audio envelope.
+4. **Protect other users.** Check a stable independent signal before,
+   during and after a test. Reduce drive or stop if other signals fade
+   with your transmission, the beacon weakens or the return distorts.
+   When the downlink limits reception, consider a more robust shared
+   waveform, a better opening or a better receiver. Make any manual
+   adjustments between authorized tests within the applicable limits.
 
 Record the settings, geometry, measured levels and uncertainties separately.
 The [Cedar Park examples](../_ref/satellite/Astra-6.3/one-way-link-margin.md#interpreting-evidence-during-a-pass)
@@ -1821,70 +1817,56 @@ an Auto power floor for the pass.
 
 ### Average power courtesy
 
-On **Satellite**, **Average power courtesy** defaults to **Auto**. It changes
-the transmitted audio for text, files and **Transmit noise**. The setting
-does not carry into a new Console transmission. Receive processing is the
-same at every setting.
+**Auto (Avoid Fragile)** is the Matrix Satellite default. It checks
+whether a proposed transmission could reach either visible **AO-7**
+uplink, including a transmission aimed at AO-7 itself. A possible overlap
+excludes that opening. A different time or relay can still qualify.
+The rule applies to Matrix FM plans as well as linear ones, even with
+AO-7 disabled in the list. It leaves receive monitoring available.
+[AMSAT describes AO-7's solar-only operation](https://www.amsat.org/two-way-satellites/ao-7/).
 
-| Selection | Mean signal power at the same RF setting |
+| Selection | Effect on a linear Matrix signal |
 |---|---|
-| Auto | **20%** if at least one power-sensitive relay could receive the uplink, **100%** otherwise |
-| 10% | One tenth, about −10 dB |
-| 50% | One half, about −3 dB |
-| 100% | Ordinary Matrix waveform |
+| **Auto (Avoid Fragile)** | Skip possible AO-7 overlap. Use **20%** mean power only for a deliberate **FO-29** target. Use **100%** for other eligible targets, including incidental FO-29 overlap and AO-73. |
+| **Auto** | Use **20%** when AO-7, AO-73 or FO-29 could receive the uplink and **100%** otherwise. This older option reduces the envelope without the AO-7 scheduling veto. |
+| **10%**, **50%**, **100%** | Use the selected mean fraction without automatic avoidance. |
 
-Auto counts **AO-7** (both modes), **AO-73** and **FO-29** because of
-[reported power limitations](../_ref/satellite/Astra-6.3/courtesy-operators.md).
-Several matches still give **20%**. This fraction approximates conversational
-SSB without speech processing. At fixed RF power it costs about **7 dB**
-on a linear path. The link estimate applies the resulting mean input
-before calculating relay gain, limiting and noise.
+A deliberate FO-29 target means that Matrix plans and tracks its channel
+on that relay. **FO-29 starts disabled.** [AMSAT reports that its license
+permits only SSB and CW](https://www.amsat.org/ans-081-amsat-news-service-bulletins/).
+The 20% behavior provides no permission for digital operation.
+Check operator guidance and authorization before any transmission.
 
-With a steady reduction, the LEO planner divides the ideal RF setting by
-the selected fraction before applying radio steps and limits. At 20%
-that means up to five times the original setting. For example, on AO-7 B
-at 1,450 km and 0 dBi, **1.05 W** at full drive and **5.25 W** with Auto
-courtesy both give about **19.4%** modeled mean demand. Actual output
-depends on the radio and the relay. A station limit or insufficient radio
-range can leave the mean well below target. Check **Full drive** and
-**avg** in **Pass and radio**.
+Matrix checks the proposed transmit window and launch allowance before
+scheduling and checks again before keying. It considers the station
+radius, predicted horizon, Doppler for both spacecraft, channel and TX trim.
+For a known waveform it allows for tone placement, occupied width and
+spectral edges with a minimum center guard of ±1600 Hz. FM-D includes
+both sidebands. If the frequencies could overlap AO-7, missing or
+unusable orbit data prevents clearance under the default. The
+[age check](../include/datapump/satellite/courtesy.hpp) requires the
+entire interval to lie between one day before and seven days after
+each relevant orbit epoch. Refresh [local predictions](#import-and-save-local-predictions) and
+check UTC before scheduling. A disabled row, eclipse or absent beacon
+cannot establish that an uplink is safe to ignore. Manual tracking
+assumes you follow the displayed channel.
 
-Check **TX courtesy** in **Pass and radio**. Auto includes disabled targets,
-the station radius, predicted horizon and Doppler at each input passband.
-For a known DATA profile the interval includes the full tone allocation,
-the estimated edge skirt, hopping, FHSS extremes, sideband and uplink
-trim. The minimum center guard remains ±1600 Hz. This can include gaps
-between hops and does not measure actual emissions.
-It assumes a tracked manual dial follows the displayed RF plan. Without a
-tracked channel, a manual transmitter could be on any frequency, so every
-sensitive relay in view counts. A **possible** match includes uncertain
-geometry or tuning. Old predictions can miss a pass. Neither a disabled
-target nor an absent beacon proves a relay is off.
+**TX courtesy** in **Pass and radio** reports envelope power relative to
+the current RF setting. Several matches in the older Auto mode still
+mean one 20% reduction. At fixed drive this costs about 7 dB on a
+linear path. The planner charges the mean to the link and never increases
+the RF command to compensate. The older Auto envelope can return to
+full power as an incidental overlap ends. Reduced settings shape the
+audio, with 50 ms blends between levels and no extra silent slots.
+At a fixed 4 W, 20% aims for 0.8 W averaged over active words. The
+settled **±2% relative power variation** gives a peak of 0.816 W from
+this shaping alone. See the [voice comparison and envelope study](../_ref/satellite/Astra-6.3/courtesy-operators.md).
 
-When targeting a relay outside the sensitive group, Auto courtesy can
-return to full drive as an overlap ends. The planner then sizes the fixed RF command for full
-drive and accepts lower demand during the overlap. During live playback
-Auto follows changing overlap, even for a long noise transmission on
-manual dials. When automatic RF control compensates for a sensitive
-target, the reduced envelope stays in place through the end of playback.
-This avoids a sudden rise to full amplitude at the higher RF setting.
-The simulator reserves link margin for the lowest planned drive and
-restores full drive in clear time intervals. The setting never
-prohibits a digital transmission. The existing radio setup and calibration
-checks still apply.
-
-At a fixed 4 W setting, 20% aims for 0.8 W averaged over active words.
-The reduced envelope varies smoothly by **±2% of its mean power**,
-giving at most 0.816 W from that shaping alone. Auto changes blend over
-50 ms. Tones keep their ordinary schedule without extra silent slots.
-The full-drive waveform and receiver are unchanged.
-
-Compensating for courtesy can use up the entire saving in average load.
-For a given mean, a constant envelope already has the lowest possible
-peak. Shaping alone cannot establish a reduction in spacecraft supply
-surges. Check actual peak and mean output into a load, including compression,
-ALC and any converter or amplifier. Monitor the return and follow the
-operator's limits. Software cannot set a satellite's duty cycle.
+These envelope choices apply to Matrix Satellite linear transmissions.
+They leave the receiver, Console, FM audio and Legacy radiotelegraphy
+unchanged. Legacy operators check overlapping satellites themselves.
+Verify actual mean and peak RF into a load. Compression and ALC can
+change both. Software cannot control the spacecraft's duty cycle.
 
 ### Work within an area
 
@@ -1946,10 +1928,10 @@ The other LEO plans start enabled. [QO-100](#qo-100-narrowband) is a
 separate attended choice under **GEO only**. Check the operator's current
 instructions and your authorization before transmitting.
 
-**Average power courtesy** still considers FO-29 while it is off in the
-list. With courtesy set to **Auto**, a possible overlap with its visible
-uplink selects 20% mean signal power relative to the current RF setting
-even when using another relay. Check [how Auto sets the RF power](#average-power-courtesy).
+The default [Auto (Avoid Fragile)](#average-power-courtesy) leaves
+other targets at full envelope during incidental FO-29 overlap. The
+older **Auto** option also considers FO-29 when disabled and reduces
+the envelope on a possible match.
 
 Ordinary Auto listening favors the least recently served plan, using
 elevation to break ties. It can change targets
@@ -2611,12 +2593,12 @@ fails the update before publication.
 ### Precision and its limits
 
 Matrix, Legacy, Screensaver, Satellite Recovery and [Satellite Tunnel](satellite-tunnel.md#offline-prediction-maintenance)
-start with the [same twelve published orbits](../_ref/satellite/Astra-6.3/compiled-catalog.md#25-december-2026-shared-gp-refresh).
-The 25 December 2026 snapshot preserves the extra GP digits for eight
-objects. For the other four including ISS, the TLE already carries every
-available numerical digit. SONATE-2 and AO-129 have shared orbital records
-without adding a new Matrix or Legacy radio mode. A single local update
-applies to every user of that orbit.
+start with the [shared orbital records](../src/satellite/elements.cpp).
+The [25 December 2026 snapshot](../_ref/satellite/Astra-6.3/compiled-catalog.md#25-december-2026-shared-gp-refresh)
+is historical. The current twelve records include SO-131. Eight carry
+extra GP digits and the other four, including ISS, use TLE precision.
+SONATE-2 has a shared orbit without a Matrix or Legacy radio mode.
+A single local update applies to every user of that orbit.
 
 The `-OMM.kvn` file uses the [AMSAT GP key/value format](https://orbdata.amsat.org/)
 with OMM keywords, Earth, TEME, UTC and SGP4. This is a numeric subset.

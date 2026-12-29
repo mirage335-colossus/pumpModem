@@ -58,11 +58,14 @@ bool valid(RigPlan p,bool automatic) {
     };
     if(p.profile==RigProfile::matrix_fm_data&&!valid_matrix_fm_data(p))return false;
     if(p.profile==RigProfile::tunnel_if&&!valid_matrix_if(p))return false;
+    if(p.track_tx_power&&(p.profile!=RigProfile::data||p.receive_only||p.operator_ptt||
+       !p.tx_power_watts||!std::isfinite(*p.tx_power_watts)||*p.tx_power_watts<=0||
+       (automatic&&*p.tx_power_watts>ic7100_power_scale_watts(p.tx_dial_hz))))return false;
     if(p.legacy_if_hz&&(!automatic||p.profile!=RigProfile::data||p.operator_ptt||!dial(p.legacy_if_hz)))return false;
     return dial(p.rx_dial_hz)&&(p.receive_only||(p.profile!=RigProfile::quiet&&dial(p.tx_dial_hz)));
 }
 bool same(RigPlan a,RigPlan b) {
-    return a.profile==b.profile&&a.operator_ptt==b.operator_ptt&&
+    return a.profile==b.profile&&a.operator_ptt==b.operator_ptt&&a.track_tx_power==b.track_tx_power&&
         std::round(a.legacy_if_hz)==std::round(b.legacy_if_hz)&&
         a.tone_tenths_hz==b.tone_tenths_hz&&a.wide_rx==b.wide_rx&&
         std::round(a.rx_dial_hz)==std::round(b.rx_dial_hz)&&
@@ -201,6 +204,15 @@ struct Monitor::Impl {
             (applied.profile!=RigProfile::matrix_fm_data||valid_matrix_fm_data(applied))&&
             !applied.receive_only&&!applied.operator_ptt&&usb_mod.value_or(0)&&
             applied.tx_power_watts&&*applied.tx_power_watts>0&&*applied.tx_power_watts<=watts;
+    }
+    // Between preflight and verified PTT keep the checked power, but
+    // continue to follow both Doppler dials. The newest pending Auto step
+    // becomes actionable as soon as the serial owner confirms TX.
+    RigPlan tuning_plan() const {
+        auto plan=desired;
+        if(transmitting&&!keyed&&plan.track_tx_power&&applied.track_tx_power)
+            plan.tx_power_watts=applied.tx_power_watts;
+        return plan;
     }
     void boundary(bool keep_display=false) {
         ++connection_epoch;
@@ -389,10 +401,10 @@ struct Monitor::Impl {
                 }
                 const auto verification=verify_request;
                 const bool arming=verification>verify_done;
-                const bool unchanged=rig&&ready&&same(desired,applied);
+                const auto plan=tuning_plan();
+                const bool unchanged=rig&&ready&&same(plan,applied);
                 if(!unchanged||arming||now>=next_check) {
                     open_device=device;
-                    const auto plan=desired;
                     const auto rate=dial_slope;
                     const auto this_window=window;
                     const auto logical_tx=transmitting;
@@ -450,7 +462,7 @@ struct Monitor::Impl {
                     const bool already_keyed=keyed;
                     const bool manual=manual_key;
                     const bool initial_manual=manual&&!manual_checked;
-                    const auto key_plan=desired;
+                    const auto key_plan=tuning_plan();
                     const auto key_stop_token=key_stop;
                     radio_busy=true;
                     lock.unlock();
@@ -541,7 +553,7 @@ struct Monitor::Impl {
                 const auto current_key=key_ticket;
                 wake.wait_until(lock,deadline,[&]{return closing||finish_requested||!requested||!automatic||
                     detector_failed||tx_fault||device!=open_device||!ready||verify_request>verify_done||
-                    window!=current_window||key_ticket!=current_key||!same(desired,applied);});
+                    window!=current_window||key_ticket!=current_key||!same(tuning_plan(),applied);});
             }
     }
     // Under mutex, with the capture generation verified. A historical decode
@@ -772,6 +784,8 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     if((s.transmitting||s.key_actions)&&
         (console_profile(p.profile)||console_profile(s.desired.profile) ? new_window :
             (!fsk_data_profile(p.profile)||p.receive_only||p.operator_ptt||
+             p.track_tx_power!=s.desired.track_tx_power||
+             (p.track_tx_power&&(mode!=s.mode||device!=s.device||automatic!=s.automatic))||
              (p.profile==RigProfile::matrix_fm_data&&!valid_matrix_fm_data(p))||
              p.wide_rx!=s.desired.wide_rx||bool(p.legacy_if_hz)!=bool(s.desired.legacy_if_hz)))) {
         s.transmitting=false;
@@ -1077,12 +1091,17 @@ bool Monitor::power_ready(std::size_t mode,double watts) const {
 bool Monitor::can_prepare_transmit(std::size_t mode,double watts) const {
     const auto& s=*impl_;
     std::lock_guard lock(s.mutex);
-    if(!s.acknowledged_power(mode,watts)||s.closing||s.external_ptt||s.tx_fault||
+    // A pending drop may have a lower ceiling than the last acknowledged
+    // level. Only Auto can prepare that transition. begin_transmit still
+    // has to verify the requested level before PTT is available.
+    const bool tracking=s.applied.track_tx_power&&s.desired.track_tx_power;
+    if(tracking&&(!std::isfinite(watts)||!s.desired.tx_power_watts||*s.desired.tx_power_watts>watts))return false;
+    if(!s.acknowledged_power(mode,tracking?s.applied.tx_power_watts.value_or(0):watts)||s.closing||s.external_ptt||s.tx_fault||
        s.key_actions||s.transmitting)return false;
     if(!s.radio_busy&&same(s.desired,s.applied))return true;
     // A paired CI-V update can take longer than the 200 ms tracking tick.
-    // Admit only small dial movements on a recently verified split, never
-    // a changed power, RF group, mode or sideband. No PTT is authorized
+    // Admit small dial movements and opted-in Auto steps on a recently
+    // verified split, never a new RF group, mode or sideband. No PTT is authorized
     // here. verify_transmit holds control and verifies the exact latest
     // request after the in-flight transaction, before playback can key.
     const double age=utc_now()-s.physical_ack_utc;
@@ -1091,6 +1110,7 @@ bool Monitor::can_prepare_transmit(std::size_t mode,double watts) const {
        std::abs(s.desired.tx_dial_hz-s.applied.tx_dial_hz)>100.||
        ic7100_power_group(s.desired.tx_dial_hz)!=ic7100_power_group(s.applied.tx_dial_hz))return false;
     auto pending=s.desired;
+    if(tracking)pending.tx_power_watts=s.applied.tx_power_watts;
     pending.rx_dial_hz=s.applied.rx_dial_hz;
     pending.tx_dial_hz=s.applied.tx_dial_hz;
     return same(pending,s.applied);

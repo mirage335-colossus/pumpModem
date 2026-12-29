@@ -38,7 +38,7 @@ public:
     std::array<Bytes,5> power{Bytes{0,0x70},Bytes{0,0x80},Bytes{0,0x90},Bytes{1,0x80},Bytes{1,0x60}};
     int band() const {
         long hz=0,scale=1;
-        for (const auto b:freq[0]) {hz+=((b&15)+10*(b>>4))*scale;scale*=100;}
+        for (const auto b:freq[keyed&&split==1?1:0]) {hz+=((b&15)+10*(b>>4))*scale;scale*=100;}
         return hz<30000000?0:hz<60000000?1:hz<100000000?2:hz<200000000?3:4;
     }
     std::uint8_t split = 0, keyed = 0;
@@ -951,6 +951,74 @@ void extended_radio() {
         check(!rig.tune(extended).empty()&&!f->keyed,"extended TX readback failure ignored");
     }
 }
+void tracked_power() {
+    RigPlan plan{145965123,435612123,true,false,35.};
+    plan.track_tx_power=true;
+    const auto writes_power=[](const Bytes& c){return c.size()==4&&c[0]==0x14;};
+    for(bool manual:{false,true}) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        const auto saved_power=f->power;
+        const auto saved_freq=f->freq;
+        check(rig.tune(plan).empty(),"Auto uplink setup failed");
+        auto step=plan;step.tx_power_watts=20.;step.rx_dial_hz-=10;step.tx_dial_hz+=20;
+        f->commands.clear();f->keyed=1;
+        check(!rig.tune(step,false,true).empty()&&f->commands.empty(),
+              "unmanaged external PTT authorized power tracking");
+        f->keyed=0;
+        if(manual) {
+            bool active=false;
+            check(rig.transmit_state(active,true).empty()&&!active,"manual preparation failed");
+            f->keyed=1;f->commands.clear();
+            check(!rig.tune(step,false,true).empty()&&f->commands.empty(),
+                  "manual preparation was treated as verified TX");
+            check(rig.transmit_state(active,true).empty()&&active,"manual TX was not verified");
+        } else check(rig.key_transmit().empty(),"CI-V Auto keying failed");
+        f->commands.clear();
+        auto changed=step;changed.tx_dial_hz=145850000;
+        check(!rig.tune(changed,false,true).empty()&&f->commands.empty(),
+              "tracked power permitted a keyed band change");
+        changed=step;changed.track_tx_power=false;
+        check(!rig.tune(changed,false,true).empty()&&f->commands.empty(),
+              "tracking permission changed during TX");
+        check(rig.tune(step,false,true).empty()&&f->keyed&&rig.rf_power_level()==145&&
+              f->power[4]==Bytes({1,0x45})&&f->power[3]==saved_power[3],
+              "tracked split power or Doppler step failed");
+        step.tx_power_watts=20.01;
+        check(rig.tune(step,false,true).empty()&&std::count_if(f->commands.begin(),f->commands.end(),writes_power)==1,
+              "sub-step change rewrote the RF register");
+        step.tx_power_watts=25.;
+        check(rig.tune(step,false,true).empty()&&rig.rf_power_level()==181&&f->keyed&&
+              std::count_if(f->commands.begin(),f->commands.end(),writes_power)==2&&
+              std::none_of(f->commands.begin(),f->commands.end(),[](const Bytes& c){
+                  return c[0]==7||(c[0]==0x0f&&c.size()>1)||(c[0]==0x1c&&c.size()>2);
+              }),"tracked rise disturbed PTT, VFOs or split");
+        f->keyed=manual?0:1;
+        check(rig.finish_transmit(manual).empty()&&rig.release().empty()&&
+              f->power==saved_power&&f->freq==saved_freq&&!f->keyed,
+              "tracked power did not restore the borrowed controls");
+    }
+    for(int failure=0;failure<5;++failure) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        check(rig.tune(plan).empty()&&rig.key_transmit().empty(),"power failure setup failed");
+        if(failure==0)f->power[4]={0,9};
+        if(failure==1)f->wrong_tx=true;
+        if(failure==2)f->keyed=0;
+        if(failure==3)f->reject_power=true;
+        if(failure==4)f->ignore_power=true;
+        f->commands.clear();
+        auto step=plan;step.tx_power_watts=25.;
+        check(!rig.tune(step,false,true).empty()&&!f->keyed&&!rig.rf_power_level()&&
+              std::count_if(f->commands.begin(),f->commands.end(),writes_power)==(failure>=3?1:0),
+              "unverified TX power accepted or retried");
+        if(failure==0)check(f->power[4]==Bytes({0,9}),"operator's lower RF level was overwritten");
+        check(!rig.release().empty(),"uncertain TX power reported successful restoration");
+    }
+    auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+    auto fixed=plan;fixed.track_tx_power=false;
+    check(rig.tune(fixed).empty()&&rig.key_transmit().empty(),"fixed power setup failed");
+    f->commands.clear();
+    check(!rig.tune(plan,false,true).empty()&&f->commands.empty(),"enabled tracking after keying");
+}
 void controlled_power() {
     const RigPlan plan{435612123,145965123,true,false,2.};
     const auto writes_power=[](const Bytes& cmd){return cmd.size()==4&&cmd[0]==0x14;};
@@ -1193,6 +1261,7 @@ void handoff() {
 int main() {
     try {
         handoff();voice_profiles();matrix_fm_profile();console_profiles();
+        tracked_power();
         blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();time_receive_only();tunnel_if_receive_only();legacy_satellite_if();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
         {
             auto transport = std::make_unique<FakeCiv>();

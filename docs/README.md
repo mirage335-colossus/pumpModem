@@ -54,10 +54,12 @@ six SDR sites and seven clean Matrix reference signals. The
 [replay notes](../_ref/satellite/Astra-6.3/measurements/ao7-matrix-20261228/replay.md)
 explain why none of the observed candidates establishes delivery.
 
-The [Matrix Auto TX power evaluation](../_ref/satellite/Astra-6.3/auto-tx-elevation.md)
-compares proposed UHF and VHF elevation settings with fixed power and
-current Auto. It connects uncertain antenna patterns and observed path
-loss to whole-pass reception and the effect on other callers.
+The [satellite Auto TX power evaluation](../_ref/satellite/Astra-6.3/auto-tx-elevation.md)
+records the antenna, terrain and pass-geometry reasoning behind the shared
+LEO elevation profiles. Auto uses direct station PEP limits with a five-degree
+linear-in-watts transition. Antenna gain assumptions and relay output limits
+remain uncertain, so the profile is an operating choice rather than a measured
+link guarantee.
 
 The [AO-73 field power sweep](../_ref/satellite/Astra-6.3/measurements/ao73-power-sweep-20261228/README.md)
 preserves full-pass recordings, native `ab3pi` replays down to a nominal 8.75 W
@@ -68,9 +70,12 @@ uncertain. The [high-pass procedure](../_ref/satellite/Astra-6.3/measurements/ao
 pairs repeated callsigns with straight-tone power sweeps from rise to set.
 
 The [Satellite tab guide](matrix-satellite.md) covers local orbital files,
-single-radio tracking and passive searches, USB control, and the limits of
-satellite identification and prediction recovery. For supervised tests,
-see [power decisions during a pass](matrix-satellite.md#power-decisions-during-a-pass)
+single-radio tracking, passive searches and satellite Auto power and courtesy.
+Legacy uses the shared power menu and elevation breakpoints with a five-degree
+ramp that raises power while entering the higher-power region. Tunnel Auto is
+a fixed 50 W PEP station limit. GEO Auto is unavailable and starts at a static
+100 mW choice. QO-100 is not supported for IC-7100 transmission. For supervised
+Matrix tests, see [power decisions during a pass](matrix-satellite.md#power-decisions-during-a-pass)
 and the [one-way transfer requirement](security.md#one-way-transfers).
 
 The [human-curated regression suites study](../_ref/algorithms-matrixModem/human-curated-test-suites/README.md)

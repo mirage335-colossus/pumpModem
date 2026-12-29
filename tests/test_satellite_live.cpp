@@ -8,6 +8,7 @@
 #include "../src/gui/matrix/satellite_panel.hpp"
 #include "../src/gui/satellite_clock_evidence.hpp"
 #include "fixture_satellite_radio.hpp"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -420,9 +421,9 @@ void receding_live_receiver(bool shared) {
     const auto initial_watts=watts();
     const auto initial_opens=opens.load();
     wall=peak+200.;
-    wait_for(controller,[&]{return watts()>initial_watts&&ready();},
+    wait_for(controller,[&]{return watts()<initial_watts&&ready();},
              "Auto RF readback or Matrix power did not advance as the satellite receded");
-    if(shared)check(initial_watts<40&&watts()>=40,"fixture did not cross the Console pilot power");
+    if(shared)check(initial_watts==50&&watts()<=35,"VHF Auto did not leave the zenith boost and cross the Console pilot power");
     else check(original_waveform.find("independently keyed MFSK")!=std::string::npos,
                "guarded Console pool prevented Auto satellite MFSK");
     check(opens==initial_opens&&active==1&&output_attempts==outputs&&!tx_radio->key_entered&&!keyed()&&
@@ -523,7 +524,9 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
               "missing active Console auxiliary carrier");
     }
     controller.satellite_page(true);
-    if(start==ClickStart::tracking)controller.select(F::satellite_courtesy,"100");
+    // Force the designated FM opening for this one-click playback test.
+    // AO-7 visibility and stale-orbit rejection have independent fixtures.
+    if(start==ClickStart::tracking||mode.matrix_fm())controller.select(F::satellite_courtesy,"100");
     controller.toggle(F::matrix_gpu,false);
     controller.edit(F::satellite_latitude,std::to_string(point->latitude_deg));
     controller.edit(F::satellite_longitude,std::to_string(point->longitude_deg));
@@ -927,8 +930,9 @@ void controlled_playback() {
     gui::matrix_ui::SatellitePanel panel(fields,{.monitor=owner});
     get(F::matrix_source).selected="live";
     const auto elements=builtin_elements().at(44909);
-    const auto epoch=Orbit(elements.line1,elements.line2).epoch_utc();
-    const auto point=Orbit(elements.line1,elements.line2).at(epoch,{});
+    const Orbit orbit(elements.line1,elements.line2);
+    const auto epoch=orbit.epoch_utc();
+    const auto point=orbit.at(epoch,{});
     check(point.has_value(),"missing test geometry");
     panel.poll(epoch,true,true,false);
     get(F::satellite_latitude).text=std::to_string(point->latitude_deg);
@@ -972,6 +976,44 @@ void controlled_playback() {
         check(tx_radio->key_entered==!denied&&(nonzero_blocks>0)==!denied,"failed open keyed or good playback emitted no PCM");
     }
     wait_for_if(5.);
+    // Move the fixture clock across the descending 65–60° Matrix ramp
+    // while a single CI-V transmit lease holds the VHF uplink.
+    using Bytes=FakeRadio::Bytes;
+    check(panel.effective_watts()==50.&&panel.begin_transmit(50.,profile),
+          "high-elevation Auto did not prepare full VHF drive");
+    auto drive=panel.transmit_power();
+    check(drive.ready&&drive.ready({})&&drive.heartbeat&&drive.heartbeat()&&keyed()&&
+          owner->rf_power_level()==255,"Auto ramp did not start with a keyed, verified 50 W split");
+    Bytes rx_power;
+    {
+        std::lock_guard lock(tx_radio->mutex);
+        rx_power=tx_radio->power[1];
+        tx_radio->commands.clear();
+    }
+    const Site site{point->latitude_deg,point->longitude_deg};
+    double offset=5.;
+    for(double elevation:{62.5,50.}) {
+        while(offset<300.&&orbit.at(epoch+offset,site).value().elevation_deg>elevation)offset+=.5;
+        check(offset<300.,"fixture did not cross the Matrix ramp");
+        panel.poll(epoch+offset,true,true,true,{},0,&profile);
+        const auto watts=panel.effective_watts();
+        check(watts&&(elevation>60.?*watts>35.&&*watts<50.:*watts==35.),
+              "keyed Matrix Auto did not follow transmitter elevation");
+        const auto raw=(unsigned(ic7100_power_percent(145969000.,*watts))*255+50)/100;
+        const auto deadline=std::chrono::steady_clock::now()+2s;
+        while(owner->rf_power_level()!=raw&&std::chrono::steady_clock::now()<deadline)
+            std::this_thread::sleep_for(5ms);
+        check(owner->rf_power_level()==raw&&drive.heartbeat(),"keyed Auto readback or lease lost");
+        std::lock_guard lock(tx_radio->mutex);
+        const Bytes bcd{std::uint8_t(raw/100),std::uint8_t((raw/10%10)*16+raw%10)};
+        check(tx_radio->keyed&&tx_radio->split==1&&tx_radio->power[0]==bcd&&tx_radio->power[1]==rx_power&&
+              std::ranges::none_of(tx_radio->commands,[](const Bytes& c) {
+                  return c[0]==0x07||(c[0]==0x0f&&c.size()>1)||(c[0]==0x1c&&c.size()>2);
+              }),"Matrix ramp rekeyed, swapped VFOs or wrote the wrong split power register");
+    }
+    drive.finish();
+    check(panel.end_transmit().empty()&&!keyed(),"Matrix ramp did not release PTT");
+    wait_for_if(offset+1.);
     {
         std::lock_guard lock(tx_radio->mutex);
         tx_radio->muted_usb_mod=true;

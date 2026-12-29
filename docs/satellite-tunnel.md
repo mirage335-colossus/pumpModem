@@ -11,6 +11,23 @@ Choosing **Simulation** for an offline test switches all three views
 until you change the source or restart. Sessions without hardware
 access show live audio as unavailable and keep radio actions disabled.
 
+## Current satellite support and power
+
+Tunnel currently supports the ISS ARISS and SONATE-2 packet services
+listed below. AO-129 / ERMINAZ-2U was removed from tracking, receive
+and transmit selection because Data Pump has no safe receive path for
+its native packet format. References to AO-129 below describe historical
+development measurements only.
+
+Tunnel Auto applies a fixed 50 W PEP station limit to supported FM,
+digipeater and tunnel transmissions. The limit is independent of LEO
+elevation. The common power menu also provides scaled Auto choices and
+fixed PEP selections. The IC-7100 caps output at its nominal band rating
+and quantizes it by configured RF dial, so the 50 W station limit does
+not mean the UHF radio can produce 50 W. Below the first step the
+station must provide the necessary attenuation. Verify actual output
+independently. See the [shared PEP choices](matrix-satellite.md#choosing-tx-power).
+
 ## Continuous reception
 
 Live reception resumes automatically after a send, cancellation or test.
@@ -124,8 +141,8 @@ negative gain. Power remains the operator's fixed selection.
    for a relay using the same nominal frequency both ways. Automatic target selection
    is for listening. Choose a specific active service for transmission.
    Verify your callsign, station, frequencies, authorization, RF power,
-   deviation, and relay availability. **Max** requests 100% RF POWER.
-   The setting is fixed. Neither the RF percentage nor audio volume measures
+   deviation, and relay availability. **TX power → Auto** requests
+   50 W throughout the pass, subject to the radio’s band limit. Neither the RF percentage nor audio volume measures
    radiated power. Review the displayed UTC window. **Transmit** or
    **Transmit noise** authorizes that send. **Cancel** disarms it.
 5. **Decode live echoes** on **Live / Test** is off by default, including
@@ -151,7 +168,6 @@ can lose the entire transmission.
 |---|---|---|
 | [ISS ARISS](https://www.ariss.org/contact-the-iss.html) | 145.825 or 437.825 MHz | ARISS path. Verify which service is actually active. Both entries share one orbit. |
 | [SONATE-2](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/) | 145.825 MHz | DP0SNX path. The operators announce individual half-duplex activation windows. |
-| [AO-129 ERMINAZ-2U](https://www.amsat.org/ans-340-amsat-news-service-weekly-bulletins/) | 435.900 MHz | Track only. This service uses a different 9600 bit/s CCSDS format. The suite explains the unavailable cases. |
 
 [AMSAT lists the ISS and SONATE-2 packet services as 1k2 AFSK](https://www.amsat.org/live-digipeater-satellites/).
 [The SONATE-2 operator specifies F2D on both legs](https://www.informatik.uni-wuerzburg.de/index.php?id=260207).
@@ -162,7 +178,8 @@ An uplink using direct RF FSK would need its own verified modem profile.
 The receiving station can choose a different demodulator because the
 spacecraft has already decoded the uplink and generated a new waveform.
 
-The [Erminaz ground terminal](https://community.libre.space/t/erminaz-2-digipeaters/15503)
+The historically examined Erminaz ground terminal
+([operator discussion](https://community.libre.space/t/erminaz-2-digipeaters/15503))
 converts addresses and payloads to a custom transfer format. Its one-byte
 length fields and text handling give insufficient evidence for transparent
 regeneration of these fixed analog codewords. Enabling that radio path
@@ -229,10 +246,6 @@ the monitored channel. A count alone does not establish a usable orbit.
   0.5° and the 5° packet cutoff, joining compatible keyed observations over
   90 seconds once motion is confirmed. This opportunity depends on an open
   horizon. The threshold for packet operation stays at 5°.
-  [AO-129](https://db.satnogs.org/satellite/98207/) can supply narrow CW
-  on 435.900 MHz. Its packet service remains track only. A partial 9,600 bit/s
-  GMSK spectrum in the narrow USB-D filter cannot establish a reliable center.
-
 The [shared orbit fitter](../src/satellite/fitting.cpp) requires moving RF
 and at least three training passes plus two later checks. It freezes the
 frequency offset before either check. A model must improve both predictions.
@@ -1140,8 +1153,8 @@ specifies a 500 mW half-duplex digipeater, activated separately from the
 other payloads. All forecasts assume that it is active. Check its status
 independently. Simulation uses the selected sites, orbit, common visibility
 and ground antenna gain. It calculates the two paths separately and disables
-manual **Downlink loss**. **Max** models 50 W into a ground vertical and
-smaller percentages scale that power. **TX Volume** affects live audio
+manual **Downlink loss**. **Auto** models 50 W into a ground vertical.
+Auto percentages scale that power. Fixed settings use the selected watts. **TX Volume** affects live audio
 only. Simulations assume nominal uplink AFSK deviation, since actual
 deviation depends on the transmitter and audio chain. Indoor loss
 applies only to the receiving station. The calculated power radiated toward the receiver varies

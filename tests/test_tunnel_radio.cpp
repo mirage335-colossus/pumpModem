@@ -23,7 +23,7 @@ std::vector<float> manual_pcm;
 std::atomic<unsigned> capture_opens=0;
 std::atomic<unsigned> capture_passband_hz=20000;
 unsigned playback_opens=0,keyed_frames=0;
-unsigned expected_percent=10;
+double expected_power_watts=10.;
 bool expected_ssb_rx=false;
 std::atomic<bool> gap=false,capture_error=false,overflow=false;
 std::atomic<unsigned> serial_delay_ms=0;
@@ -168,10 +168,14 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
               rig->mode[1]==Fake::Bytes{5,1,1}&&
               rig->filter_width==(expected_ssb_rx?0x40:0x34),
               "Tunnel did not retain USB-D receive and FM-D transmit split");
-        const auto raw=(expected_percent*255+50)/100;
+        const auto requested=datapump::satellite::ic7100_drive_watts(
+            hz(rig->frequency[1]),expected_power_watts);
+        const auto limit=datapump::satellite::ic7100_power_scale_watts(hz(rig->frequency[1]));
+        const auto percent=unsigned(std::lround(100.*requested/limit));
+        const auto raw=(percent*255+50)/100;
         const Fake::Bytes expected{std::uint8_t(raw/100),std::uint8_t((raw/10%10)*16+raw%10)};
         check(rig->power[hz(rig->frequency[1])>=400000000?1:0]==expected,
-              "Tunnel did not set the fixed RF POWER percentage on its TX band");
+          "Tunnel did not set the requested station watts on its TX band");
     }
     if(cancel) {cancel->request_stop();playback_returned=true;return;}
     std::array<float,480> pcm;
@@ -209,8 +213,8 @@ int main() try {
     std::array<float,1440> pcm;pcm.fill(.25f);
     const auto send=[&] {radio.transmit(dials,10,pcm,true);};
     rejects([&]{radio.transmit(dials,10,pcm,false);},"approval");
-    rejects([&]{radio.transmit(dials,0,pcm,true);},"percent");
-    rejects([&]{radio.transmit(dials,101,pcm,true);},"percent");
+    rejects([&]{radio.transmit(dials,0,pcm,true);},"watts");
+    rejects([&]{radio.transmit(dials,std::numeric_limits<double>::infinity(),pcm,true);},"watts");
     rejects([&]{radio.receive(145825000,0);},"samples");
     rejects([&]{radio.receive(145825000,48001);},"samples");
     rejects([&]{radio.receive_ssb(145825000,0);},"samples");
@@ -331,9 +335,9 @@ int main() try {
     }
     check(key_count()==before_doppler+1,"Doppler update retried PTT");
     radio.transmit({435825000,145825000},10,pcm,true);unkeyed();
-    expected_percent=1;radio.transmit({145825000,435825000},1,pcm,true);unkeyed();
-    expected_percent=100;radio.transmit({145825000,435825000},100,pcm,true);unkeyed();
-    expected_percent=10;
+    expected_power_watts=1.;radio.transmit({145825000,435825000},1,pcm,true);unkeyed();
+    expected_power_watts=50.;radio.transmit({145825000,435825000},50,pcm,true);unkeyed();
+    expected_power_watts=10.;
     const auto before_error=key_count();
     fail_playback=true;rejects(send,"underrun");fail_playback=false;unkeyed();
     check(key_count()==before_error+1,"Failed TX retried PTT");

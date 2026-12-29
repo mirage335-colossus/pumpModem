@@ -266,12 +266,11 @@ one net antenna gain toward the spacecraft, including feedline loss.
 It defaults to **0 dBi** and accepts whole dBi from **−12** through **+40**.
 Changing owners preserves this setting. Lock it during an armed Matrix
 send. Ordinary fixed-dial operation has no satellite gain control.
-The [Legacy power plan](legacy-modem.md#live-satellite-operation) and
-[Matrix link budget](matrix-satellite.md#choosing-tx-power) use this gain.
-[Tunnel](satellite-tunnel.md#station-and-map) uses it for the downlink
-estimate and holds it while a job owns the settings.
-The Matrix peer and QO-100 paths follow it by default. Explicit path
-settings replace the corresponding gain and leave the shared value alone.
+Legacy and Matrix retain a gain estimate for link diagnostics. Tunnel
+uses it for the downlink estimate. None of these controls detects the
+attached antenna or enforces a transmit limit based on its gain. Operators
+choose a suitable fixed or automatic PEP limit for their station and path.
+QO-100 is not supported for IC-7100 transmission.
 
 Give the remaining width to the
 [satellite tuning bar](matrix-satellite.md#satellite-tuning-bar).

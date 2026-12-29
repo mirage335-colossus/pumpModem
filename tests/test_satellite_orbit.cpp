@@ -207,15 +207,15 @@ void full_precision_gp() {
     // A recovery fit may retain a real Alpha-5 spacecraft identity while
     // remaining an observed, unpublished orbit. Do not let a temporary
     // five-digit recovery number get silently promoted into Alpha-5.
-    constexpr int ao129=101098;
+    constexpr int synthetic_alpha5=101234;
     const MeanElements observed_mean{97.4384,65.5275,.0004861,173.1825,186.9476,15.18256293};
-    const auto observed=Orbit::from_observed_elements(ao129,1798154071.456032038,
+    const auto observed=Orbit::from_observed_elements(synthetic_alpha5,1798154071.456032038,
         observed_mean,1.0759e-4);
-    check(observed.norad()==ao129&&!observed.published()&&!observed.receive_only(),
+    check(observed.norad()==synthetic_alpha5&&!observed.published()&&!observed.receive_only(),
           "observed Alpha-5 fit was marked as a publication");
-    const auto observed_tle=observed.tle(ao129);
-    check(observed_tle.line1.substr(2,5)=="A1098"&&observed_tle.line2.substr(2,5)=="A1098"&&
-          Orbit(observed_tle.line1,observed_tle.line2).norad()==ao129,
+    const auto observed_tle=observed.tle(synthetic_alpha5);
+    check(observed_tle.line1.substr(2,5)=="A1234"&&observed_tle.line2.substr(2,5)=="A1234"&&
+          Orbit(observed_tle.line1,observed_tle.line2).norad()==synthetic_alpha5,
           "observed Alpha-5 identity did not round-trip through TLE");
     const auto observed_pair=Elements{observed_tle.line1,observed_tle.line2,observed.gp()};
     check(Orbit(observed_pair).gp()==observed.gp(),
@@ -225,8 +225,8 @@ void full_precision_gp() {
     catch(const std::invalid_argument&) { observed_alpha5_renumber_rejected=true; }
     check(observed_alpha5_renumber_rejected,"observed Alpha-5 fit was exported under a different identity");
 
-    const auto curve=Orbit::receive_curve(ao129,1798154071.456032038,observed_mean,1.e-3);
-    check(curve.norad()==ao129&&curve.receive_only()&&!curve.published(),
+    const auto curve=Orbit::receive_curve(synthetic_alpha5,1798154071.456032038,observed_mean,1.e-3);
+    check(curve.norad()==synthetic_alpha5&&curve.receive_only()&&!curve.published(),
           "Alpha-5 receive curve changed publication or receive-only state");
     check(curve.at(curve.epoch_utc(),{30.5,-97.8,0}).has_value(),
           "Alpha-5 receive curve failed at its fit epoch");

@@ -290,6 +290,7 @@ struct Rig::Impl {
     unsigned tone_tenths_hz = 0;
     bool wide_rx = false;
     bool if_output = false;
+    bool track_tx_power = false, manual_tx_verified = false;
     struct Power { Bytes frequency, original, applied; };
     std::optional<Power> power;
     // 1A 03 belongs to the selected mode/filter. The 1A 05 connector
@@ -424,6 +425,7 @@ struct Rig::Impl {
         return true;
     }
     bool return_rx(bool manual, Deadline end, std::string& error) {
+        manual_tx_verified=false;
         if(!cat_keyed&&!manual&&!manual_session)return true;
         if(!opened) {error="Cannot verify RX after USB control loss";return false;}
         const bool wait_for_operator=manual||manual_session;
@@ -668,6 +670,36 @@ struct Rig::Impl {
         uncertain = !ok;
         return ok;
     }
+    bool write_power(const Bytes& target, Deadline end, std::string& error) {
+        Bytes command{0x14, 0x0a}, actual;
+        command.insert(command.end(), target.begin(), target.end());
+        if (!set(std::move(command), end, error) || !get({0x14, 0x0a}, actual, end, error))
+            return false;
+        if (actual != target) { error = "CI-V power readback mismatch"; return false; }
+        return true;
+    }
+    // During split TX never exchange VFOs. Require the actual uplink, the
+    // last verified RF POWER value and live PTT immediately before writing.
+    // If PTT drops or readback fails, the affected register is uncertain.
+    bool active_tx_power(const Bytes& target, Deadline end, std::string& error) {
+        const auto keyed = [&] {
+            Bytes status;
+            if (!get({0x1c, 0}, status, end, error)) return false;
+            if (status != Bytes{1}) { error = "Cannot verify radio is in TX"; return false; }
+            return true;
+        };
+        Bytes value, vox;
+        if (!get({0x16, 0x46}, vox, end, error)) return false;
+        if (vox != Bytes{0}) { error = "Disable VOX before satellite playback"; return false; }
+        if (!keyed() || !verify_tx_frequency(end, error) || !get({0x14, 0x0a}, value, end, error))
+            return false;
+        if (value != power->applied) { error = "Radio power changed outside Satellite"; return false; }
+        if (!keyed()) return false;
+        uncertain = true;
+        if (!write_power(target, end, error) || !keyed()) return false;
+        uncertain = false;
+        return true;
+    }
     bool other_power(Bytes& value, const Bytes* target, Deadline end, std::string& error) {
         if (!exchange_vfos(true, end, error)) return false;
         const auto finish = [&](bool success, bool known_power) {
@@ -690,12 +722,7 @@ struct Rig::Impl {
         }
         if (matched && target && value != *target) {
             if (!receiving(end, error)) return false;
-            Bytes command{0x14, 0x0a};
-            command.insert(command.end(), target->begin(), target->end());
-            Bytes actual;
-            if (!set(std::move(command), end, error) || !get({0x14, 0x0a}, actual, end, error))
-                return finish(false, false);
-            if (actual != *target) { error = "CI-V power readback mismatch"; return finish(false, false); }
+            if (!write_power(*target, end, error)) return finish(false, false);
         }
         return finish(matched, true);
     }
@@ -758,6 +785,7 @@ std::string Rig::transmit_state(bool& active,bool manual) {
     active=false;
     if(!r.opened||!r.configured||r.uncertain)return "Radio TX session is unavailable";
     if(manual)r.manual_session=true;
+    r.manual_tx_verified=false;
     std::string error;
     const auto end=Clock::now()+std::chrono::milliseconds(650);
     Bytes vox,status;
@@ -765,6 +793,7 @@ std::string Rig::transmit_state(bool& active,bool manual) {
     if(vox!=Bytes{0})return "Disable VOX before satellite playback";
     if(status!=Bytes{0}&&status!=Bytes{1})return "Invalid IC-7100 TX state";
     active=status[0]==1;
+    r.manual_tx_verified=manual&&active;
     return {};
 }
 
@@ -876,6 +905,9 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const bool am = plan.profile == RigProfile::console_am || plan.profile == RigProfile::time_am;
     const bool rx_data = plan.profile == RigProfile::time_usb;
     const bool data = tunnel || matrix_fm_data || plan.profile == RigProfile::data || simplex_data;
+    if (plan.track_tx_power && (plan.profile != RigProfile::data || plan.receive_only ||
+        plan.operator_ptt || !plan.tx_power_watts))
+        return "Power tracking requires a controlled satellite DATA uplink";
     if (!data && !rx_data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
     if (tunnel_if && (!plan.receive_only || plan.tx_dial_hz != 0 || plan.tx_power_watts))
         return "IC-7100 12 kHz IF is receive-only";
@@ -982,8 +1014,12 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const bool power_transition = r.power.has_value() != (!plan.receive_only && plan.tx_power_watts.has_value()) ||
         (r.power && !tx.empty() && power_band(r.power->frequency) != power_band(tx));
     const bool change_power = r.power && wanted_power && r.power->applied != *wanted_power;
-    const bool verify_power = r.power && !transmitting && (force_check || reopening);
-    if (transmitting && (!r.configured || setup || power_transition || change_power || (console && change_rx)))
+    const bool tracking_change = r.track_tx_power != plan.track_tx_power;
+    const bool verify_power = r.power && !transmitting && (force_check || reopening || tracking_change);
+    const bool track_keyed = plan.track_tx_power && !tracking_change && !reopening && !r.key_failed &&
+        (r.cat_keyed || (r.manual_session && r.manual_tx_verified));
+    if (transmitting && (!r.configured || setup || power_transition || tracking_change ||
+        (change_power && !track_keyed) || (console && change_rx)))
         return "Return to RX before changing satellite mode, band or power";
     const bool check_audio = setup || force_check || reopening || Clock::now() >= r.next_check;
     if (!r.configured) {
@@ -1013,9 +1049,12 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         if (!r.restore_power(end, error)) return fail();
     } else if (verify_power || change_power) {
         Bytes value;
-        if (!r.other_power(value, change_power ? &*wanted_power : nullptr, end, error)) return fail();
+        if (transmitting) {
+            if (!r.active_tx_power(*wanted_power, end, error)) return fail();
+        } else if (!r.other_power(value, change_power ? &*wanted_power : nullptr, end, error)) return fail();
         if (change_power) r.power->applied = *wanted_power;
     }
+    r.track_tx_power = plan.track_tx_power;
     if (!change_rx && !change_tx && !power_transition && !change_power) {
         if (!transmitting && ((split && (force_check || reopening)) || (simplex_data && !plan.receive_only && force_check)) &&
             !r.verify_tx_frequency(end, error)) return fail();

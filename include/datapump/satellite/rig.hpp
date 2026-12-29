@@ -64,6 +64,9 @@ struct RigPlan {
     // Optional physical IC-7100 dial for Legacy satellite reception from the
     // 12 kHz USB IF. rx_dial_hz remains the logical AF-carrier dial.
     double legacy_if_hz = 0;
+    // Opt in before keying for Auto linear uplinks only. During supervised
+    // playback, allow verified RF POWER steps on the active TX band.
+    bool track_tx_power = false;
 };
 struct TransmitMeters {
     std::optional<unsigned> forward, alc, swr, vd;
@@ -97,9 +100,9 @@ public:
     Rig& operator=(const Rig&) = delete;
     // Empty on verified/acknowledged success, otherwise a diagnostic.
     // force_check reads back the complete radio state without rewriting an
-    // unchanged plan. During TX only same-band frequency corrections are
-    // allowed. Power inspection resumes in RX. The controller uses periodic
-    // checks to detect front-panel changes.
+    // unchanged plan. During TX only same-band frequency corrections and
+    // explicitly opted-in power steps are allowed. The controller uses
+    // periodic checks to detect front-panel changes.
     std::string tune(RigPlan, bool force_check = false, bool transmitting = false);
     // Explicit data playback action. Requires a verified satellite split or
     // a verified Console simplex dial, RX and VOX off. A failed or

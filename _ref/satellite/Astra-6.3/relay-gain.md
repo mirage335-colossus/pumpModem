@@ -275,6 +275,11 @@ checks that live controls remain independent.
 
 ### Reproduction and better measurements
 
+**Historical calculation.** Use the source, headers and any linked
+libraries together from revision `71af71f4` for the demand-based baseline.
+The [current elevation profile](../../../docs/matrix-satellite.md#choosing-tx-power)
+replaced that controller and its calculation API.
+
 From the repository root, use the following commands.
 
 ```sh

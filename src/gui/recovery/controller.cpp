@@ -3,6 +3,7 @@
 #include "outlook.hpp"
 #include "simulation_store.hpp"
 #include "../legacy/satellite_map.hpp"
+#include "../satellite_power.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/satellite/observation_exchange.hpp"
@@ -386,13 +387,12 @@ struct Controller::Impl {
         f(id).options=std::move(items);f(id).selected=std::move(selected);
     }
     void power_options() {
-        if(live()||discovery_radio())options(F::recovery_power,"5",{{"0.5","0.5 W"},{"1","1 W"},{"2","2 W"},{"5","5 W"},
-            {"10","10 W"},{"20","20 W"},{"25","25 W"},{"35","35 W"},{"50","50 W"}});
-        else options(F::recovery_power,"50",{{"50","50 W"},{"150","150 W"},{"1500","1.5 kW"}});
+        options(F::recovery_power,live()?ui::satellite_auto_power_id:discovery_radio()?"4":"50",
+                ui::satellite_power_options());
     }
     Impl(matrix_ui::SatelliteHardware input,bool allow_radio):hardware(std::move(input)) {
         f(F::recovery_warning).text_tone=Tone::caution;
-        f(F::recovery_warning).text="Experimental · Each rescue is an untested live situation and may require further development.\nVerify authorization, relay rules, antenna and fixed power. Supervise every probe.";
+        f(F::recovery_warning).text="Experimental · Each rescue is an untested live situation and may require further development.\nVerify authorization, relay rules, antenna and TX power. Supervise every probe.";
         options(F::recovery_source,"simulation",{{"simulation","Simulation"},
             {"discover_sim","Unknown transponder · simulation"}});
         if(allow_radio) {
@@ -427,7 +427,11 @@ struct Controller::Impl {
         result.sky=sky;result.targets=discovery()?std::vector<unsigned>{}:targets;result.bands=bands();
         result.scenario=live()?Scenario::intermittent:Scenario(ordinal(F::recovery_scenario));
         result.antenna=Antenna(ordinal(F::recovery_antenna));
-        result.speed=number(choice(F::recovery_span));result.watts=number(choice(F::recovery_power));
+        result.speed=number(choice(F::recovery_span));
+        result.power=ui::satellite_power_selection(choice(F::recovery_power)).value_or(satellite::TxPower{50});
+        // Recovery simulations model remote caller EIRP, not this station's
+        // radio setting. Preserve their fixed reference even when Auto is selected.
+        result.watts=result.power.automatic()?(live()?4.:50.):result.power.watts;
         result.duty=number(choice(F::recovery_duty));result.lo_hz=lo_hz;result.live=live()||discovery_radio();
         result.discovery_center_hz=discovery()?number(f(F::recovery_center).text):0.;
         result.discovery_width_hz=discovery()?number(f(F::recovery_width).text):10000.;
@@ -463,9 +467,12 @@ struct Controller::Impl {
         const auto w=probe_window(tx);
         if(!w)return "Optional FT4 probes need a valid TX center and width inside the selected range and HF policy.";
         if(cq.empty())return "To probe, set your callsign and grid in Legacy Templates.";
-        if(discovery_radio()&&number(choice(F::recovery_power))>
-           std::min(satellite::ic7100_power_scale_watts(w->low_hz-1500.),satellite::ic7100_power_scale_watts(w->high_hz-1500.)))
-            return "Reduce the fixed probe power for this TX band.";
+        const auto selected=ui::satellite_power_selection(choice(F::recovery_power));
+        if(!selected)return "Select a supported probe power.";
+        if(discovery_radio()&&selected->automatic())
+            return "Unknown relay elevation is unavailable. Select an explicit TX power before arming a probe.";
+        if(discovery_radio()&&satellite::ic7100_drive_watts(w->low_hz-1500.,selected->watts)<=0.)
+            return "Selected probe power is below the IC-7100 setting floor.";
         return {};
     }
     bool can_probe() const {
@@ -490,6 +497,8 @@ struct Controller::Impl {
         }
         if(targets.empty())return "Select a target in the list or on the map.";
         if(armed()&&!can_probe())return "Set your callsign and grid in Legacy Templates and select a probe-capable relay.";
+        const auto selected=ui::satellite_power_selection(choice(F::recovery_power));
+        if(!selected)return "Select a supported TX power.";
         if(live())for(auto i:targets) {
             const auto& m=satellite::catalog()[i];
             if(m.geostationary()) {
@@ -497,8 +506,17 @@ struct Controller::Impl {
                 if(lo_hz<=0||w.low_hz-lo_hz<1500.||w.high_hz-lo_hz>=1e9)
                     return "Set a low-side receive LO in Legacy Satellite for the QO-100 converter.";
             }
-            if(armed()&&probe_allowed(i,bands())&&number(choice(F::recovery_power))>satellite::ic7100_power_scale_watts(m.uplink_hz))
-                return "Reduce fixed TX power for "+std::string(m.name)+" or deselect this target.";
+            if(armed()&&probe_allowed(i,bands())) {
+                double watts=selected->watts;
+                if(selected->automatic()) {
+                    const auto position=display().at(i,wall_utc(hardware));
+                    if(!position)return "Auto needs a current satellite position. Select an explicit TX power or wait for a valid prediction.";
+                    watts=satellite::power_watts(*selected,m.uplink_hz,position->elevation_deg,satellite::PowerRamp::legacy);
+                    if(!(watts>0))return "Auto TX power is unavailable at the current elevation. Select an explicit TX power.";
+                }
+                if(satellite::ic7100_drive_watts(m.uplink_hz,watts)<=0.)
+                    return "Selected TX power is below the IC-7100 setting floor.";
+            }
         }
         return {};
     }

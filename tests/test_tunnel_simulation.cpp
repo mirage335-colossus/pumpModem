@@ -416,14 +416,20 @@ void budgets_and_unavailable_grid() {
           "pass budget spent time beyond the actual window to finish a train");
     rejected([]{pass_use(11);},"pass-use helper accepted an unsupported percentage");
     SuiteOptions options;
-    options.relay_id="ao-129";
-    const auto unavailable=run_suite(options);
-    check(unavailable.trials.empty()&&unavailable.cases.size()==8*10*2*5,
-          "unsupported target lost mandatory grid rows or fabricated trials");
-    check(std::ranges::all_of(unavailable.cases,[](const auto& row) {
-        return row.outcome==TrialOutcome::unavailable&&!row.trial_id&&!row.detail.empty();
-    }),"unsupported CCSDS target claimed AFSK reception");
-    check(summarize_suite(unavailable).find("0 actual native downlink trials")!=std::string::npos,
+    // No unsupported spacecraft remain in the catalog. A short pass on
+    // a supported relay still needs one unavailable row per pass budget.
+    options.relay_id="iss-vhf";
+    options.pass_seconds=.01;
+    std::stop_source stop;
+    const auto unavailable=run_suite(options,stop.get_token(),
+        [&](const auto&,auto,auto){stop.request_stop();});
+    check(unavailable.trials.size()==1&&unavailable.cases.size()==5,
+          "short pass lost budget rows or fabricated trials");
+    check(std::ranges::all_of(unavailable.cases,[&](const auto& row) {
+        return row.outcome==TrialOutcome::unavailable&&row.trial_id==unavailable.trials.front().id&&
+               row.pass.complete_exchanges==0&&!row.detail.empty();
+    }),"short pass claimed a complete exchange");
+    check(summarize_suite(unavailable).find("1 actual native downlink trials")!=std::string::npos,
           "suite summary counted unavailable rows as receive trials");
     options.losses_db.pop_back();
     rejected([&]{run_suite(options);},"suite accepted fewer than ten loss levels");

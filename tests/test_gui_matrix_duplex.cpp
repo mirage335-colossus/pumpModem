@@ -453,7 +453,7 @@ void scheduled_playback() {
     session.select(F::satellite_place,"London");
     session.select(F::satellite_orbit,"geo");
     session.select(F::satellite_bands,"microwave");
-    session.select(F::satellite_power,"2");
+    session.select(F::satellite_power,"4");
     session.select(F::satellite_qo_reference,"stable");
     session.select(F::satellite_target,"mode-2");
     // The previous LEO transmission still owns its five-slot quiet

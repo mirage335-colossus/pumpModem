@@ -1,11 +1,14 @@
 #include "datapump/satellite/orbit_error.hpp"
 #include "datapump/satellite/uplink.hpp"
+#include "../src/gui/satellite_power.hpp"
 
 #include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
+#include <utility>
 
 using namespace datapump::satellite;
 namespace {
@@ -37,88 +40,120 @@ void radio_coverage() {
         check(!amateur_rf_hz(hz)&&ic7100_power_percent(hz,4)>0,"extended TX lost power control");
 }
 void power() {
+    // Retain the old reference-plane diagnostic independently of the new
+    // elevation schedule. It is useful for comparing measured demand without
+    // making it an Auto power limiter.
+    constexpr double nan=std::numeric_limits<double>::quiet_NaN();
+    constexpr double inf=std::numeric_limits<double>::infinity();
     const auto& vhf=catalog()[0];
-    const auto& uhf=catalog()[1];
     Position p{0,0,600,0,30,1000,0};
-    const double target=target_drive_watts(vhf,p.range_km,0);
-    check(std::abs(target-37.5237)<.0001&&uplink_watts(vhf,p,40,0)==37.5&&
-          uplink_watts(vhf,p,1,0)==1,"nominal output target or station ceiling");
+    const double target=std::pow(10.,target_eirp_dbw(vhf,p.range_km)/10.);
     check(std::abs(nominal_demand_fraction(vhf,p.range_km,0,target)-.20)<1e-12&&
           std::abs(nominal_demand_fraction(vhf,p.range_km,10,target/10)-.20)<1e-12&&
-          nominal_demand_fraction(vhf,p.range_km,0,37.5)<.2&&
-          nominal_demand_fraction(vhf,p.range_km,0,38)>.2,"mean demand reference plane");
-    const double boosted=uplink_watts(vhf,p,5,-6);
-    check(uplink_watts(vhf,p,40,3)==18.5&&boosted==50&&boosted==uplink_watts(vhf,p,40,-6)&&
-          boosted<target_drive_watts(vhf,p.range_km,-6),
-          "automatic antenna loss compensation or illumination limit");
-    check(uplink_watts(uhf,p,40,0)==35&&uplink_watts(uhf,p,4,0)==3.85&&
-          uplink_watts(uhf,p,.5,0)==.35,"UHF percentage steps");
-    check(uplink_watts(vhf,p,2,13)==1.5&&uplink_watts(vhf,p,3,-6)==3&&
-          uplink_watts(vhf,p,4,-6)==4&&uplink_watts(vhf,p,std::nextafter(4.,5.),-6)==boosted,
-          "the controller must reduce a low ceiling and honor the exact 4 W boundary");
-    p.range_km=600;
-    check(uplink_watts(vhf,p,40,0)==13.5&&uplink_watts(uhf,p,40,0)==35,"near pass");
-    const auto& funcube=catalog()[5];
-    check(uplink_watts(funcube,p,40,0)==24.85&&
-          uplink_watts(funcube,p,40,0,funcube.uplink_hz,.2,.204)==35&&
-          uplink_watts(funcube,p,40,7,funcube.uplink_hz,.2,.204)==24.5,
-          "AO-73 peak limit must account for the power envelope and antenna");
-    p.range_km=100;
-    check(uplink_watts(vhf,p,40,0)==2&&uplink_watts(uhf,p,40,0)==1.75&&
-          uplink_watts(catalog()[4],p,40,0)==.35&&uplink_watts(vhf,p,40,3)==1&&
-          uplink_watts(vhf,p,1,0)==0,"Auto floors, explicit maximum or gain discount");
-    check(target_drive_watts(vhf,p.range_km,10)<.1&&uplink_watts(vhf,p,40,10)==0&&
-          uplink_watts(vhf,p,.1,0)==.1&&uplink_watts(vhf,p,.1,10)==.1&&
-          ic7100_power_percent(vhf.uplink_hz,.1)==1&&uplink_watts(vhf,p,.002,10)==.002,
-          "minimum setting lost the declared drive or assumed undeclared attenuation");
-    p.range_km=1450;
-    check(uplink_watts(catalog()[3],p,40,0)==4.5&&uplink_watts(catalog()[4],p,40,0)==1.05&&
-          uplink_watts(catalog()[3],p,40,0,vhf.uplink_hz,.2,.204)==23.5&&
-          uplink_watts(catalog()[4],p,40,0,uhf.uplink_hz,.2,.204)==5.25,
-          "AO-7 channel-specific power targets");
-    p.range_km=3000;
-    check(uplink_watts(vhf,p,40,10)==33.5&&uplink_watts(vhf,p,40,0)==50,"far pass gain or radio limit");
-    check(!uplink_watts(vhf,p,40,0,145e6,.2,.1)&&!uplink_watts(vhf,p,40,0,145e6,0,.1)&&
-          !uplink_watts(vhf,p,40,0,145e6,1,1.01),"invalid courtesy envelope");
-    for(double dial:{28e6,144e6,170e6,430e6}) {
-        const double scale=ic7100_power_scale_watts(dial);
-        for(double selected:{5.,10.,40.,100.})
-            check(uplink_watts(vhf,p,selected,-12,dial)==scale&&
-                  ic7100_power_percent(dial,scale)==100,"auto did not reach the actual exciter scale");
-        for(int n=1;n<=100;++n) {
-            const double w=n*scale/100.;
-            check(ic7100_power_percent(dial,w)==n&&
-                  ic7100_power_percent(dial,std::nextafter(w,0.))==std::max(n-1,1),
-                  "percentage boundary rounded an actual drive incorrectly");
-        }
-        check(ic7100_power_percent(dial,1.e250)==100,"a radio setting exceeded 100%");
+          nominal_demand_fraction(vhf,p.range_km,0,37.5)<.20&&
+          nominal_demand_fraction(vhf,p.range_km,0,38)>.20,"mean demand reference plane diagnostic");
+
+    using namespace datapump::gui::ui;
+    const std::array<std::string_view,29> labels{
+        "Auto","Auto 400%","Auto 200%","Auto 150%","Auto 125%","Auto 75%","Auto 50%",
+        "1.5kW","150W","50W","40W","35W","30W","25W","20W","15W","10W","4W",
+        "1W","500mW","350mW","100mW","50mW","10mW","4mW","2mW","1mW","30uW","1uW"};
+    const auto options=satellite_power_options(false);
+    check(options.size()==labels.size(),"satellite power option count");
+    for(std::size_t i=0;i<labels.size();++i)
+        check(options[i].label==labels[i]&&options[i].enabled,"satellite power option order/label");
+    const auto geo_options=satellite_power_options(true);
+    check(geo_options.size()==options.size()-7,"GEO power options exclude Auto variants");
+    for(std::size_t i=0;i<geo_options.size();++i)
+        check(geo_options[i].id==options[i+7].id&&geo_options[i].label==options[i+7].label,
+              "GEO power option order");
+    const auto auto_power=satellite_power_selection(satellite_auto_power_id);
+    check(auto_power&&auto_power->automatic(),"Auto selection ID");
+    const std::array<std::pair<std::string_view,double>,6> auto_ids{{
+        {"auto400",4.},{"auto200",2.},{"auto150",1.5},{"auto125",1.25},{"auto75",.75},{"auto50",.5}}};
+    for(const auto& [id,scale]:auto_ids) {
+        const auto selection=satellite_power_selection(id);
+        check(selection&&selection->automatic()&&std::abs(selection->scale-scale)<1e-12,
+              "scaled Auto selection");
     }
-    for(const auto& mode:{vhf,uhf})for(int i=1;i<=4000;++i) {
-        const double requested=i/1000.;
-        const double watts=uplink_watts(mode,p,requested,0);
-        const auto percent=ic7100_power_percent(mode.uplink_hz,watts);
-        const double step=ic7100_power_scale_watts(mode.uplink_hz)/100.;
-        check(watts<=requested&&watts<=4&&percent>=1&&
-              (requested<step?(percent==1&&watts==requested):
-                  percent*ic7100_power_scale_watts(mode.uplink_hz)/100.==watts),
-              "unstable power quantization");
+    const std::array<double,22> explicit_watts{1500,150,50,40,35,30,25,20,15,10,4,1,
+        .5,.35,.1,.05,.01,.004,.002,.001,.00003,.000001};
+    for(std::size_t i=0;i<explicit_watts.size();++i) {
+        const auto selection=satellite_power_selection(options[i+7].id);
+        check(selection&&!selection->automatic()&&selection->watts==explicit_watts[i],
+              "explicit satellite power selection");
     }
-    for(double invalid:{-1.,0.,std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()})
-        check(!ic7100_power_percent(145e6,invalid)&&!uplink_watts(vhf,p,invalid,0),
-              "invalid power limit acquired a minimum radio setting");
-    for(double dial:{12345000.,143998450.,170e6,220e6,399999980.,429998450.,470001550.,739600000.}) {
-        const double step=ic7100_power_scale_watts(dial)/100.;
-        for(double limit:{.002,.35,.5,1.,1.1,2.,4.,40.}) {
-            const double output=uplink_watts(vhf,p,limit,0,dial);
-            const auto percent=ic7100_power_percent(dial,output);
-            check(output<=(limit<=4?limit:ic7100_power_scale_watts(dial))&&percent>=1&&
-                  (limit<step?(output==limit&&percent==1):
-                      output==percent*ic7100_power_scale_watts(dial)/100.),
-                  "extended dial power ceiling or quantization");
-        }
-        check(uplink_watts(vhf,p,40,10,dial)<uplink_watts(vhf,p,40,0,dial),
-              "extended dial bypassed satellite illumination protection");
+    for(std::string_view id:{"", "not-a-power", "auto0", "auto401"})
+        check(!satellite_power_selection(id),"invalid satellite power selection");
+
+    const auto get=[](double hz,double el,PowerRamp ramp=PowerRamp::matrix,double scale=1.) {
+        return power_watts(TxPower{0,scale},hz,el,ramp);
+    };
+    const std::array<double,9> matrix_uhf{35,35,25,20,20,25,25,35,35};
+    const std::array<double,9> matrix_vhf{50,50,35,30,30,35,35,50,50};
+    const std::array<double,9> elevations{-5,5,10,15,30,35,60,65,90};
+    for(std::size_t i=0;i<elevations.size();++i) {
+        check(std::abs(get(435e6,elevations[i])-matrix_uhf[i])<1e-9&&
+              std::abs(get(145e6,elevations[i])-matrix_vhf[i])<1e-9,
+              "Matrix UHF/VHF schedule endpoint");
     }
+    const std::array<double,8> matrix_transition_edges{5,10,10,15,30,35,60,65};
+    for(const double edge:matrix_transition_edges) {
+        const double before=get(435e6,std::nextafter(edge,-INFINITY));
+        const double at=get(435e6,edge);
+        const double after=get(435e6,std::nextafter(edge,INFINITY));
+        check(std::abs(before-at)<1e-8&&std::abs(after-at)<1e-8,
+              "Matrix ramp discontinuity at transition edge");
+    }
+    const std::array<std::pair<double,double>,9> legacy_expected{{
+        {-5,35},{10,35},{15,25},{20,20},{25,20},{30,25},{55,25},{60,35},{90,35}}};
+    for(const auto& [el,watts]:legacy_expected)
+        check(std::abs(get(435e6,el,PowerRamp::legacy)-watts)<1e-9,
+              "Legacy UHF schedule endpoint");
+    const std::array<double,8> legacy_transition_edges{10,15,15,20,25,30,55,60};
+    for(const double edge:legacy_transition_edges) {
+        const double before=get(145e6,std::nextafter(edge,-INFINITY),PowerRamp::legacy);
+        const double at=get(145e6,edge,PowerRamp::legacy);
+        const double after=get(145e6,std::nextafter(edge,INFINITY),PowerRamp::legacy);
+        check(std::abs(before-at)<1e-8&&std::abs(after-at)<1e-8,
+              "Legacy ramp discontinuity at transition edge");
+    }
+    for(double scale:{.5,.75,1.25,1.5,2.,4.})
+        check(std::abs(get(435e6,12,PowerRamp::matrix,scale)-23.0*scale)<1e-9,
+              "Auto multiplier did not scale the PEP schedule");
+    for(double hz:{145e6,435e6})
+        check(power_watts(TxPower{12.5,1},hz,-100,PowerRamp::matrix)==12.5&&
+              power_watts(TxPower{12.5,1},hz,100,PowerRamp::legacy)==12.5,
+              "explicit power depends on elevation");
+    for(double el:{-100.,-5.,0.,45.,90.,100.})
+        check(power_watts(TxPower{},145e6,el,PowerRamp::flat50)==50,
+              "flat FM/tunnel Auto power");
+    for(double el:{-5.,90.})
+        check(get(435e6,el)==35,"linear schedule includes its supported endpoints");
+    for(double el:{std::nextafter(-5.,-INFINITY),std::nextafter(90.,INFINITY)})
+        check(get(435e6,el)==0,"linear Auto power outside supported elevations");
+    for(double hz:{0.,-1.,nan,inf})
+        check(get(hz,30)==0&&power_watts(TxPower{10,1},hz,30,PowerRamp::matrix)==0,
+              "invalid uplink frequency");
+    for(double el:{nan,inf})
+        check(get(145e6,el)==0,"invalid elevation");
+    for(double scale:{0.,-1.,nan,inf})
+        check(get(435e6,30,PowerRamp::matrix,scale)==0,"invalid Auto multiplier");
+    check(power_watts(TxPower{},435e6,30,PowerRamp::matrix)==20&&
+          power_watts(TxPower{},145e6,30,PowerRamp::matrix)==30,
+          "UHF/VHF middle elevation limits");
+
+    // IC-7100 USB drive follows the requested output with the radio's
+    // frequency-group full-scale ceiling and one-percent hardware steps.
+    check(ic7100_drive_watts(435e6,20)==19.95&&ic7100_drive_watts(145e6,30)==30&&
+          ic7100_drive_watts(435e6,35)==35&&ic7100_drive_watts(145e6,50)==50,
+          "IC-7100 PEP cap or step quantization");
+    check(ic7100_drive_watts(435e6,1500)==35&&ic7100_drive_watts(145e6,1500)==50&&
+          ic7100_drive_watts(435e6,.002)==.002,"IC-7100 cap / subminimum declared setting");
+    for(double hz:{0.,-1.,nan,inf})
+        check(ic7100_drive_watts(hz,20)==0,"invalid IC-7100 dial");
+    for(double watts:{-1.,0.,nan,inf})
+        check(ic7100_drive_watts(435e6,watts)==0,"invalid IC-7100 requested power");
 }
 void doppler() {
     const auto& mode=catalog().front();

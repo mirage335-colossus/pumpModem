@@ -198,7 +198,9 @@ center (Hz)** and **Probe width (Hz)** for an operator-chosen interval
 part lies below 30 MHz. It leaves HF reception available. Entering live
 discovery clears both TX fields and restores the exclusion.
 
-Verify the local CQ, fixed power and shared duty, then check **FT4
+Unknown-transponder discovery has no reliable satellite elevation.
+Choose a fixed TX power (initially **4 W**) to enable live probes. Auto
+still allows listening. Verify the local CQ and shared duty, then check **FT4
 probes** last. Confirm the live button reads **Start RX + TX**. Each
 probe uses a randomly selected guarded frequency in that TX interval.
 Received callsigns, motion and estimated orbits never decide what or
@@ -232,7 +234,7 @@ return with a second receiver or independent observer. See
    leave the ordinary map and forecast on the real catalog. For a full
    multi-day experiment use [No orbit](#recover-a-pass-without-predictions).
 4. For live reception, choose **IC-7100 USB**, then select targets again.
-   This resets the radio power choice to 5 W and clears the probe checkbox.
+   This resets the radio power choice to **Auto** and clears the probe checkbox.
    Leave **FT4 probes** off. **Start search** claims the paired serial port
    and built-in USB audio after the other controllers release them. It
    receives in wide USB-D. The search stays active until stopped or a
@@ -459,12 +461,18 @@ use the ordinary Legacy or Matrix satellite page for communications.
 ## Optional supervised probes
 
 Configure your own callsign and four-character grid in **Legacy Modem →
-Templates**. Verify the displayed **CQ** in Recovery. Choose fixed power
+Templates**. Verify the displayed **CQ** in Recovery. Choose TX power
 and duty, check **FT4 probes** last and start the run. The probe contains
 only the local CQ, e.g. `CQ AB3PI EM10`. There is no reply, repetition
-train, automatic power adjustment or courtesy envelope. Received text,
-reception success and inferred corrections never supply a probe message,
-frequency or transmit power.
+train or courtesy envelope.
+
+Tracked radio probes default to **Auto**. Each uses the [Legacy elevation
+profile](legacy-modem.md) at the predicted station elevation near the next
+FT4 slot and holds that setting through the probe. A fixed selection needs
+no elevation estimate. Verify actual RF power, especially below the
+IC-7100’s first step, where the selected output requires station attenuation.
+Simulation uses a remote caller EIRP of 50 W for Auto or the selected fixed
+watts. Reception success and received text never control probe power.
 
 The first probe becomes eligible after a receive visit. Catalog probes
 rotate through eligible targets and use their nominal uplinks and

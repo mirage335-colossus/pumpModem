@@ -90,7 +90,7 @@ int main() try {
     unsupported.symbol_rate_hz=9600;
     check(!available(unsupported,1)&&!available(unsupported,100),"Wrong native uplink accepted");
     const auto before = satellite::catalog().size();
-    check(relays().size() == 4, "Independent Tunnel catalog has wrong RF profile count");
+    check(relays().size() == 3, "Independent Tunnel catalog has wrong RF profile count");
     for (const auto& r : relays()) {
         check(r.activation_required && !r.advisory.empty(), "Relay activation warning missing");
         for (unsigned divider : {1U, 2U, 3U, 5U, 10U, 25U, 50U, 100U}) {
@@ -102,10 +102,9 @@ int main() try {
     check(relay("iss-vhf")->uplink_hz == 145825000 && relay("iss-uhf")->downlink_hz == 437825000,
           "ARISS frequencies wrong");
     check(relay("sonate-2")->norad == 59112 && relay("sonate-2")->digipeater_path == "DP0SNX", "SONATE profile wrong");
-    check(relay("ao-129")->norad == 101098 && !available(*relay("ao-129"), 1) && !relay("missing"),
-          "Unsupported AO-129 was made operational");
+    check(!relay("unsupported-target") && !relay("missing"), "Unsupported target was added to the relay catalog");
     check(satellite::catalog().size() == before && std::ranges::none_of(satellite::catalog(), [](const auto& m) {
-        return m.norad == 59112 || m.norad == 101098;
+        return m.norad == 59112;
     }), "Tunnel targets leaked into shared catalog");
 
     const auto zero = doppler_tuning(*relay("iss-vhf"), 0);
@@ -119,12 +118,12 @@ int main() try {
     Mission mission;
     mission.station({30.5052, -97.8203, 240});
     mission.receiver(873);
-    check(mission.orbit(101098)->norad() == 101098 && mission.orbit(59112)->norad() == 59112,
-          "Fallback Tunnel elements missing or Alpha-5 identity lost");
+    check(mission.orbit(25544)->norad() == 25544 && mission.orbit(59112)->norad() == 59112,
+          "Fallback elements for the two Tunnel spacecraft are missing");
     const double utc = mission.orbit(25544)->epoch_utc();
     const auto map = mission.map_positions(utc);
-    check(map.size() == 3 && std::ranges::count(map, 25544, &MapPosition::norad) == 1,
-          "Map duplicated ISS frequencies or invented a ground station");
+    check(map.size() == 2 && std::ranges::count(map, 25544, &MapPosition::norad) == 1,
+          "Map duplicated ISS frequencies or retained a removed spacecraft");
     const auto forecast = mission.forecast("iss-vhf", utc);
     check(forecast.look && forecast.tuning && (forecast.current || forecast.next) && !forecast.passes.empty(),
           "ISS pass forecast unavailable");
@@ -161,18 +160,18 @@ int main() try {
     rejects([&] { mission.import_elements(fresh + "CCSDS_OMM_VERS = 2.0\nNORAD_CAT_ID = malformed\n"); },
             "Incomplete GP accepted");
     check(mission.orbit(59112)->gp() == saved_parent, "Invalid import changed orbit");
-    auto ao = mission.orbit(101098)->gp();
-    ao.epoch_utc += 86400.;
-    ao.mean_anomaly_deg += .0000123;
-    const auto precise_ao = satellite::parse_gp_kvn(satellite::gp_kvn(ao)).at(101098);
-    const auto tle = precise_ao.line1 + '\n' + precise_ao.line2 + '\n';
-    check(mission.import_elements(tle) == 1 && !mission.elements().at(101098).precise, "Alpha-5 TLE import failed");
-    const auto ao_promoted = mission.import_elements(satellite::gp_kvn(ao));
-    check(ao_promoted == 1 && mission.elements().at(101098).precise &&
-          mission.orbit(101098)->gp() == satellite::Orbit(precise_ao).gp(), "Matching TLE companion did not gain GP precision");
+    auto iss = mission.orbit(25544)->gp();
+    iss.epoch_utc += 86400.;
+    iss.mean_anomaly_deg += .0000123;
+    const auto precise_iss = satellite::parse_gp_kvn(satellite::gp_kvn(iss)).at(25544);
+    const auto tle = precise_iss.line1 + '\n' + precise_iss.line2 + '\n';
+    check(mission.import_elements(tle) == 1 && !mission.elements().at(25544).precise, "ISS TLE import failed");
+    const auto iss_promoted = mission.import_elements(satellite::gp_kvn(iss));
+    check(iss_promoted == 1 && mission.elements().at(25544).precise &&
+          mission.orbit(25544)->gp() == satellite::Orbit(precise_iss).gp(), "Matching TLE companion did not gain GP precision");
     const auto exported = mission.export_elements();
-    check(satellite::parse_gp_kvn(exported.kvn).size() == 3 && exported.tle.find("A1098") != std::string::npos,
-          "Tunnel export omitted Alpha-5 or exported maintenance targets");
+    check(satellite::parse_gp_kvn(exported.kvn).size() == 2 && exported.tle.find("25544") != std::string::npos,
+          "Tunnel export omitted a supported spacecraft or exported maintenance targets");
 
     // Exercise the shared file editor and the normal live reader together.
     // A manager import is effective before an explicit save, even during a
@@ -194,16 +193,16 @@ int main() try {
         exchange->publish_imports(edited, baseline);
         check(reader.reload(offline.path, utc) == 1 && reader.orbit(59112)->gp() == sonate &&
               reader.elements().at(25544) == original.at(25544), "Partial session import did not reach Tunnel");
-        check(satellite::import_elements(edited, satellite::gp_kvn(ao)) == 1, "Shared import skipped AO-129");
+        check(satellite::import_elements(edited, satellite::gp_kvn(iss)) == 1, "Shared import skipped ISS");
         exchange->publish_imports(edited, baseline);
-        check(reader.reload(offline.path, utc) == 1 && reader.elements().at(101098) == precise_ao &&
+        check(reader.reload(offline.path, utc) == 1 && reader.elements().at(25544) == precise_iss &&
               reader.orbit(59112)->gp() == sonate && std::filesystem::is_empty(offline.path),
               "Successive pending imports lost the first object or wrote to disk");
         Mission simulation;
         simulation.exchange(exchange->imports_only());
         exchange->clear_imports();
         simulation.reload(offline.path, utc);
-        check(simulation.orbit(59112)->gp() == sonate && simulation.elements().at(101098) == precise_ao,
+        check(simulation.orbit(59112)->gp() == sonate && simulation.elements().at(25544) == precise_iss,
               "Simulated pass did not retain its isolated imported orbit snapshot");
         check(reader.reload(offline.path, utc) == 2 && reader.elements() == original,
               "Discard failed to return Tunnel to the actual disk set");
@@ -212,7 +211,7 @@ int main() try {
         satellite::save_prediction_changes(offline.path, edited, baseline, utc);
         exchange->clear_imports();
         reader.reload(offline.path, utc);
-        check(reader.orbit(59112)->gp() == sonate && reader.orbit(101098)->gp() == satellite::Orbit(precise_ao).gp(),
+        check(reader.orbit(59112)->gp() == sonate && reader.orbit(25544)->gp() == satellite::Orbit(precise_iss).gp(),
               "Clearing committed imports exposed a stale disk snapshot");
     }
 

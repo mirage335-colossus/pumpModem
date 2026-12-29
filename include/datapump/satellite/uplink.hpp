@@ -5,6 +5,8 @@
 #include "datapump/satellite/transponder.hpp"
 
 #include <algorithm>
+#include <array>
+#include <limits>
 #include <cmath>
 
 namespace datapump::satellite {
@@ -58,13 +60,51 @@ inline int ic7100_power_percent(double hz,double watts) {
     return percent;
 }
 
-// Nominal demand at the spacecraft, before shared limiting. Invert the
-// reference slope only. Neither an observed fade nor a simulated gain,
-// battery, background load or output scenario may raise the RF request.
+// A positive setting is a fixed station PEP. Only Auto has a multiplier.
+// Elevation is at the transmitter, and band means the physical uplink.
+struct TxPower {
+    double watts=0;
+    double scale=1;
+    bool automatic() const { return watts==0; }
+    bool operator==(const TxPower&) const = default;
+};
+enum class PowerRamp { matrix, legacy, flat50 };
+inline constexpr double geo_default_watts=.1;
+inline constexpr double power_ramp_deg=5.;
+inline constexpr std::array<double,4> power_boundaries_deg{10,15,30,60};
+inline constexpr std::array<double,5> uhf_power_watts{35,25,20,25,35};
+inline constexpr std::array<double,5> vhf_power_watts{50,35,30,35,50};
+
+inline double power_watts(TxPower selection,double uplink_hz,double elevation_deg,PowerRamp ramp) {
+    if(!(std::isfinite(uplink_hz)&&uplink_hz>0))return 0;
+    if(!selection.automatic())
+        return std::isfinite(selection.watts)&&selection.watts>0?selection.watts:0;
+    if(!(selection.scale>0&&selection.scale<=4))return 0;
+    if(ramp==PowerRamp::flat50)return 50.*selection.scale;
+    if(!(elevation_deg>=-5&&elevation_deg<=90))return 0;
+    const auto& watts=uplink_hz>=300e6?uhf_power_watts:vhf_power_watts;
+    for(std::size_t i=0;i<power_boundaries_deg.size();++i) {
+        // Matrix spends the transition in the higher-power region. Legacy
+        // spends it in the lower. The same curve applies in either direction.
+        const bool before=(ramp==PowerRamp::matrix)==(watts[i]>watts[i+1]);
+        const double lo=power_boundaries_deg[i]-(before?power_ramp_deg:0.);
+        if(elevation_deg<=lo)return watts[i]*selection.scale;
+        if(elevation_deg<lo+power_ramp_deg)
+            return std::lerp(watts[i],watts[i+1],(elevation_deg-lo)/power_ramp_deg)*selection.scale;
+    }
+    return watts.back()*selection.scale;
+}
+
+// Apply hardware limits only at the radio boundary. Below one percent
+// the station declaration requires external attenuation or calibration.
+inline double ic7100_drive_watts(double tx_dial_hz,double requested_watts) {
+    const int percent=ic7100_power_percent(tx_dial_hz,requested_watts);
+    if(!percent)return 0;
+    return std::min(requested_watts,percent*ic7100_power_scale_watts(tx_dial_hz)/100.);
+}
+
+// Reference demand for link diagnostics and simulated traffic only.
 inline constexpr double nominal_output_target=.20;
-// Preflight targets for complete Matrix reservations only. These are
-// hypotheses about uncompressed demand, never measured payload power.
-enum class UplinkTarget { normal, marginal25, marginal30, rescue40 };
 // The catalog contains sensitive payloads, intermittent service and
 // receive-only references. New entries need an explicit review before
 // inheriting higher defaults. This list is not an availability assertion.
@@ -72,12 +112,6 @@ inline bool routine_linear_relay(const Mode& mode) {
     return !mode.receive_only()&&!mode.geostationary()&&
            (mode.norad==44909||mode.norad==43803||mode.norad==44881);
 }
-inline constexpr double demand_target(UplinkTarget target) {
-    return target==UplinkTarget::marginal25?.25:
-           target==UplinkTarget::marginal30?.30:
-           target==UplinkTarget::rescue40?.40:nominal_output_target;
-}
-inline constexpr double satellite_power_limit_threshold_watts=4.;
 inline double target_input_dbm(const Mode& mode) {
     if(mode.receive_only()||!(mode.uplink_hz>0))return std::numeric_limits<double>::quiet_NaN();
     // No measured shared RF rating for QO-100. The illustrative beam
@@ -99,57 +133,4 @@ inline double nominal_demand_fraction(const Mode& mode,double range_km,double ga
     return nominal_output_target*emitted_watts*std::pow(10.,(gain_dbi-target)/10.);
 }
 
-// Retain the separate GEO station bound and AO-73's published maximum
-// of 5 W into 7 dBi. No generic 10 W ceiling on LEO operation.
-inline double peak_eirp_limit(const Mode& mode) {
-    if(mode.norad==43700)return 100.;
-    if(mode.norad==39444)return 5.*std::pow(10.,.7);
-    return std::numeric_limits<double>::infinity();
-}
-inline double target_drive_watts(const Mode& mode,double range_km,double gain_dbi) {
-    return std::min(std::pow(10.,target_eirp_dbw(mode,range_km)/10.),peak_eirp_limit(mode))*
-           std::pow(10.,-gain_dbi/10.);
-}
-
-// The floor concerns Auto on an omnidirectional station. Positive net
-// gain reduces it so a high-gain station does not inherit an omni floor.
-inline double auto_floor_watts(const Mode& mode,double gain_dbi) {
-    if(mode.receive_only()||mode.geostationary())return 0;
-    const bool ao7b=mode.norad==7530&&mode.inverting;
-    return (ao7b?.35:1.75)*std::pow(10.,-std::max(0.,gain_dbi)/10.);
-}
-
-// mean and peak describe the transmitted envelope in power units relative
-// to the radio's nominal full-drive setting. Do not divide by an overlap
-// reduction when the waveform may return to full during a fixed RF train.
-inline double uplink_watts(const Mode& mode,const Position& up,double requested_watts,
-                           double gain_dbi,double tx_dial_hz,double mean=1.,double peak=1.,
-                           UplinkTarget demand=UplinkTarget::normal) {
-    if(mode.receive_only()||!(mode.uplink_hz>0)||
-       !(std::isfinite(up.range_km)&&up.range_km>0&&std::isfinite(requested_watts)&&
-         requested_watts>0&&std::isfinite(gain_dbi)&&mean>0&&mean<=peak&&peak<=1.))return 0;
-    const double scale=ic7100_power_scale_watts(tx_dial_hz);
-    const double target=target_eirp_dbw(mode,up.range_km);
-    if(!(scale>0&&std::isfinite(target)))return 0;
-    const bool automatic=requested_watts>satellite_power_limit_threshold_watts;
-    if(demand!=UplinkTarget::normal&&(!automatic||mean!=1.||!routine_linear_relay(mode)))return 0;
-    // An explicit sub-minimum selection declares station output at 1%.
-    if(requested_watts<scale/100.)return requested_watts;
-    if(mode.geostationary())mean=peak=1.;
-    const double limit=std::min(automatic?scale:requested_watts,
-        peak_eirp_limit(mode)*std::pow(10.,-gain_dbi/10.)/peak);
-    if(!(limit>=scale/100.))return 0;
-    const double desired=std::pow(10.,(target-gain_dbi)/10.)/mean*
-                         (demand_target(demand)/nominal_output_target);
-    // Round a floor up (1.75 W -> 4% on 50 W VHF). Other settings and
-    // limits round down. Never round a lower operator limit up to a floor.
-    const double minimum=automatic?auto_floor_watts(mode,gain_dbi):0.;
-    const double floor=minimum>=scale/100.?std::ceil(minimum*100./scale)*scale/100.:0.;
-    const double watts=std::min(limit,std::max(desired,floor));
-    if(!(watts>=scale/100.))return 0;
-    return ic7100_power_percent(tx_dial_hz,watts)*scale/100.;
-}
-inline double uplink_watts(const Mode& mode,const Position& up,double requested_watts,double gain_dbi) {
-    return uplink_watts(mode,up,requested_watts,gain_dbi,mode.uplink_hz);
-}
 } // namespace datapump::satellite

@@ -48,8 +48,8 @@ int main() {
         check(!ic7100_weak_drive_profile({})&&!ic7100_weak_drive_profile(0)&&ic7100_weak_drive_profile(44)&&
               !ic7100_weak_drive_profile(45),"USB drive guard");
         const Ic7100MatrixDrivePolicy allowed{
-            .requested=true,.native=true,.automatic_radio=true,.selected_watts=40,
-            .routine_relay=true,.automatic_ptt=true,.full_envelope=true,.exposed=false,
+            .requested=true,.native=true,.automatic_radio=true,.selected_watts=0,
+            .routine_relay=true,.automatic_ptt=true,.full_envelope=true,
             .scheduled=true,.fixed_channel=true};
         for(double gain:{.0001,.5,.95,1.})
             check(ic7100_matrix_drive_requested(true,false,gain),
@@ -86,10 +86,7 @@ int main() {
             check(!ic7100_matrix_drive_allowed(denied)&&!ic7100_matrix_strong_drive_allowed(denied),"missing drive condition accepted");
         }
         auto denied=strong;
-        denied.exposed=true;
-        check(!ic7100_matrix_drive_allowed(denied)&&!ic7100_matrix_strong_drive_allowed(denied),"exposed relay accepted");
-        denied=strong;
-        for(double watts:{0.,.002,1.,4.,std::numeric_limits<double>::quiet_NaN(),
+        for(double watts:{-1.,.002,1.,4.,35.,40.,1500.,std::numeric_limits<double>::quiet_NaN(),
                           std::numeric_limits<double>::infinity()}) {
             denied.selected_watts=watts;
             check(!ic7100_matrix_drive_allowed(denied)&&!ic7100_matrix_strong_drive_allowed(denied),"explicit or invalid watt limit accepted");

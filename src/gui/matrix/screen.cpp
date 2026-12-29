@@ -283,7 +283,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::text,F::satellite_serial,{371,22,224,28},"USB port",
         "On Linux, leave blank for one IC-7100 or enter its A port such as /dev/ttyUSB0. On Windows, enter e.g. COM4 and select radio audio. Disable RTS/DTR keying. Select Apply radio.");
     setting(Kind::choice,F::satellite_power,{595,22,105,28},"TX power",
-        "With USB control, Auto can use full radio power. Before TX it checks 20% modeled relay demand, then 25% and 30% for eligible marginal links. No reply or test transmission is used. Choose a value through 4 W to limit station power. USB control can reduce drive further to protect the satellite. Below the first step, declare output at 1%. Manual dials uses the selected watts directly.");
+        "Auto follows uplink elevation on linear LEO passes. FM Auto uses 50 W. Auto percentages scale PEP before hardware limits. Fixed watts are station PEP. Verify actual output, attenuation below 1% and antenna gain. GEO uses fixed power.");
     setting(Kind::choice,F::satellite_margin,{700,22,97,28},"Margin",
         "Required additional link margin for Matrix planning while tracking.");
     setting(Kind::choice,F::satellite_noise,{797,22,113,28},"RX noise",
@@ -363,7 +363,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_ptt,{953,264,247,28},"PTT",
         "Live IC-7100 only. Auto keys for messages, including future passes. Noise needs manual PTT. Manual waits for you on every transmission. CI-V also keys for noise. Supervise the radio. Leaving Satellite stops controlled TX.");
     setting(Kind::choice,F::satellite_courtesy,{953,170,247,28},"Average power courtesy",
-        "Satellite TX only. Auto uses 20% average drive when AO-7, AO-73 or FO-29 could receive this uplink, including disabled targets. Otherwise 100%. Check actual RF and return level.");
+        "Auto (Avoid Fragile) skips possible AO-7 uplink overlaps and uses 20% average power only when targeting FO-29. Auto uses 20% for possible AO-7, AO-73 or FO-29 overlaps. FM stays at full envelope.");
     controls.back().developer_only=true;
     button(C::satellite_set_site,{953,297,123,28},"Apply radio",
         "Apply USB port, converter and offset. Apply + PEP also confirms the entered full-scale reference at this verified radio power.");

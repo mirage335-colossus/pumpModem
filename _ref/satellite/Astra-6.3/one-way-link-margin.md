@@ -345,6 +345,11 @@ the changes, 240 of 360 cases with two 0 dBi antennas had no fit.
   It fits at 30% only after checking that step across the train.
   Unknown overlap with a sensitive relay still prevents the increase.
 
+**Historical calculation.** Use the source, headers and any linked
+libraries together from revision `71af71f4` for the demand-based baseline.
+The [current elevation profile](../../../docs/matrix-satellite.md#choosing-tx-power)
+replaced that controller and its calculation API.
+
 To reproduce the grid, build `test_satellite_transfer` in the native
 Ninja dev profile. From the repository root, link the same application
 libraries and fixed fixture object as that test. For comparison, run the

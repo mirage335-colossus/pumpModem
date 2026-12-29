@@ -220,8 +220,8 @@ void scheduled_cycle() {
 }
 
 void to108_public_pages() {
-    // High common pass of the fixed test orbit. The former public
-    // reference missed the 13 dB reserve even for one ten-bit word.
+    // High common pass of the fixed test orbit. DATA plus 15 s of launch slack
+    // cross from the 35 W plateau into the lower 25 W region.
     using namespace satellite;
     const auto& relay=mode(44881);
     const auto elements=builtin_elements().at(relay.norad);
@@ -233,17 +233,29 @@ void to108_public_pages() {
     const auto offset=matrix_channel(relay).offset_hz;
     SatelliteOpportunity op{std::size_t(&relay-catalog().data()),windows.front(),offset,{},5};
     op.launch_slack_seconds=15.;
-    SatelliteSettings settings{40,0,13};
+    SatelliteSettings settings{0,0,13};
     settings.automatic_power=true;
     settings.fill_pass=true;
     const auto schedule=[&](SatelliteSettings s) {
         return plan_transfer(orbit,op,tx,rx,s,op.window.start_utc,1,matrix::satellite_quiet_slots,0,
                              SatelliteSchedule::conditional);
     };
+    const auto auto_path=assess_transfer(orbit,op,tx,rx,settings,op.window.start_utc,1,
+        matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
+    check(!auto_path.transfer&&auto_path.sensitivity_deficit_db==1.75,
+          "TO-108 Auto omitted the end-of-window power reduction");
+    settings.watts=35.;
     const auto live=schedule(settings);
-    check(live&&live->min_margin_db>=settings.margin_db&&live->link.effective_watts<=35.&&
+    check(live&&live->min_margin_db>=settings.margin_db&&live->link.effective_watts==35.&&
           live_path_fits(orbit,*live,{},tx,rx,0,settings,live->start_utc),
           "TO-108 failed to admit a viable omnidirectional page");
+    settings.watts=0.;
+    settings.auto_scale=1.5;
+    const auto scaled=schedule(settings);
+    check(scaled&&scaled->opening==live->opening&&scaled->end_utc==live->end_utc&&
+          scaled->min_margin_db==live->min_margin_db&&
+          live_path_fits(orbit,*scaled,{},tx,rx,0,settings,scaled->start_utc),
+          "TO-108 scaled Auto and fixed full power disagree after the USB limit");
     settings.watts=4.;
     check(!schedule(settings),"TO-108 admitted a page without the physical reserve");
     const auto plans=pass_receive_plans(relay,relay.uplink_hz+offset,settings);

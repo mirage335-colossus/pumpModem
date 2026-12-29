@@ -63,7 +63,7 @@ public:
         }
         if(c==Bytes{0x16,0x46}&&radio->throw_vox.exchange(false))
             throw std::runtime_error("injected local transport failure");
-        const int band=radio->frequency[0].back()>=4?1:0;
+        const int band=radio->frequency[radio->keyed&&radio->split==1?1:0].back()>=4?1:0;
         if(c==Bytes{0x1c,0})r={0x1c,0,radio->keyed};
         else if(c==Bytes{0x1c,0,1}||c==Bytes{0x1c,0,0}) {
             if(c[2]||!radio->held_ptt)radio->keyed=c[2];

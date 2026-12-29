@@ -129,7 +129,7 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
     button(C::legacy_sat_apply,{627,22,101,28},"Apply",
         "Apply the downlink offset and station settings. Reload local predictions.");
     setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",
-        "Auto uses Matrix's full-amplitude model on linear relays. FM targets 25–50 W EIRP by range and antenna gain. Use the minimum needed. A watt selection limits drive. Below the first step, declare station output at 1% RF. Verify gain and output. Legacy does not reduce power for overlapping satellites.");
+        "Auto applies the shared VHF/UHF elevation power profile to linear relays with the Legacy 5° ramp. FM and digipeater uplinks use 50 W PEP. Percent options scale those automatic levels. Fixed watt options request the selected PEP; actual RF depends on radio calibration and the station antenna. QO-100 remains receive-only on the IC-7100 path. Legacy does not apply automatic courtesy.");
     button(C::legacy_sat_listen,{856,22,164,28},"Start tracking",
         "Follow the selected pass over USB. Tracking alone never keys the transmitter.");
     auto scope=placed(Kind::choice,F::legacy_sat_pass_scope,"Pass list",Slot::none,page,

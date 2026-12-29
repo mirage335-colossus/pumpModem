@@ -183,8 +183,8 @@ struct Controller::Impl {
             {"sonate-tumble","Tumble · 10° mask",false},
             {"sonate-clear","Tumble · 5° mask",false}});
         choices(f(F::tunnel_blocked_edges),"0",numbers({0,5,10,15,20,25},"%"));
-        choices(f(F::tunnel_power),"100",numbers({100,75,50,25,10,5,2,1},"%"));
-        f(F::tunnel_power).options.front().label="Max";
+        f(F::tunnel_power).options=ui::satellite_power_options();
+        f(F::tunnel_power).selected=ui::satellite_auto_power_id;
         choices(f(F::tunnel_downlink_loss),"135",numbers({100,110,115,120,125,130,135,140,145,150,155,160,170,180,190,200}," dB"));
         choices(f(F::tunnel_gain),"0",ui::satellite_gain_options());
         choices(f(F::tunnel_margin),"13",numbers({0,3,6,10,13,15,20,23,30}," dB"));
@@ -246,7 +246,7 @@ struct Controller::Impl {
         s.divider=divider();
         s.live=live();s.manual=s.live&&manual;
         s.input_device=input_device;s.input_channels=input_channels;s.shift_hz=shift_hz;
-        s.power_percent=value(F::tunnel_power);
+        s.tx_power=ui::satellite_power_selection(f(F::tunnel_power).selected).value();
         if(!s.live)s.simulation_imports=simulation_imports;
         const auto& policy=f(F::tunnel_pass_use).selected;
         if(policy=="auto")s.sweep_policy=SweepPolicy::automatic;
@@ -726,7 +726,6 @@ struct Controller::Impl {
                     if(stop.stop_requested()) {cancelled=true;break;}
                     if(c==C::tunnel_suite_iss&&r.norad!=25544)continue;
                     if(c==C::tunnel_suite_sonate2&&r.norad!=59112)continue;
-                    if(c==C::tunnel_suite_ao129&&r.norad!=101098)continue;
                     auto relay_settings=s;
                     if(relay_settings.simulation_seconds==0) {
                         if(!pass_predictions) {

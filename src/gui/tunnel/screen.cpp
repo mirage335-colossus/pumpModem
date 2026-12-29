@@ -80,9 +80,10 @@ const Screen& definitions() {
         button(Command::tunnel_generate_key,regular_page,{974,24,134,28},"Generate key…");
 
         field(Kind::choice,Field::tunnel_target,regular_page,{0,88,272,28},"Target / tracking",
-              "Auto follows supported visible Tunnel targets. Targets include ISS 145, ISS 437, SONATE-2 and AO-129. No ground digipeater has been verified for this list. Unsupported rate dividers are disabled for each satellite.");
+              "Auto follows supported visible Tunnel targets. Targets include ISS 145, ISS 437 and SONATE-2. No ground digipeater has been verified for this list. Unsupported rate dividers are disabled for each satellite.");
         field(Kind::choice,Field::tunnel_divider,regular_page,{280,88,150,28},"Rate divider",rate_help);
-        field(Kind::choice,Field::tunnel_power,regular_page,{438,88,128,28},"TX power");
+        field(Kind::choice,Field::tunnel_power,regular_page,{438,88,128,28},"TX power",
+              "Auto requests 50 W PEP throughout the pass. Percentages scale that request before radio limits. Verify output and station attenuation below the first hardware step.");
         field(Kind::choice,Field::tunnel_downlink_loss,regular_page,{574,88,188,28},"Downlink loss");
         field(Kind::choice,Field::tunnel_margin,regular_page,{770,88,198,28},"Margin");
         field(Kind::choice,Field::tunnel_indoor,regular_page,{976,88,216,28},"Indoor loss");
@@ -131,7 +132,7 @@ const Screen& definitions() {
         add(files,{520,642,352,33});
         button(Command::tunnel_save,regular_page,{520,680,148,28},"Save selected…");
         field(Kind::choice,Field::tunnel_sim_pass,regular_page,{676,696,196,28},"Simulated pass",
-              "Predicted pass assumes a 10° tree line. Clear horizon uses 5°. SONATE-2 assumes an active 500 mW relay, ground verticals and a 50 W uplink at Max. Tumble adds 5°/s rotation. Fixed durations use the manual loss.");
+              "Predicted pass assumes a 10° tree line. Clear horizon uses 5°. SONATE-2 assumes an active 500 mW relay, ground verticals and a 50 W uplink on Auto. Tumble adds 5°/s rotation. Fixed durations use the manual loss.");
         field(Kind::choice,Field::tunnel_blocked_edges,regular_page,{888,690,146,28},"Blocked each end",
               "Extra simulated loss at each horizon. Auto favors 50× when the clear interval is too short for 100× and both meet reserve. Simulation also removes those replies.");
         field(Kind::choice,Field::tunnel_volume,regular_page,{1046,690,146,28},"TX Volume",
@@ -160,7 +161,6 @@ const Screen& definitions() {
         live_action(Command::tunnel_listen,{1002,24,190,28},"Restart RX");
         live_action(Command::tunnel_suite_sonate2,{0,88,162,30},"Test SONATE-2",
                     "Run each supported rate divider and at least ten downlink-loss points across shortest, 10%, 25%, 50% and 75% pass use.");
-        live_action(Command::tunnel_suite_ao129,{170,88,162,30},"Test AO-129");
         live_action(Command::tunnel_suite_iss,{340,88,162,30},"Test ISS");
         live_action(Command::tunnel_suite_all,{510,88,162,30},"Test all targets");
         live_action(Command::tunnel_suite_stop,{680,88,126,30},"Stop tests");

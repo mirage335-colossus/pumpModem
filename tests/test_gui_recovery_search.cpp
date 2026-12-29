@@ -83,14 +83,18 @@ void actions() {
     Controller c({},true);c.set_cq("CQ MY_CALLSIGN GRID");c.show(true);c.poll(true);
     require(!c.field(F::recovery_probe).enabled,"Placeholder CQ armed");
     c.select(F::recovery_source,"radio");
-    require(!c.enabled(C::recovery_start)&&c.field(F::recovery_power).selected=="5","Simulation power or targets leaked");
+    require(!c.enabled(C::recovery_start)&&c.field(F::recovery_power).selected=="auto","Radio Auto power or targets leaked");
     c.select(F::recovery_targets,"7");c.set_cq("CQ AB3PI EM10");
     c.select(F::recovery_span,"50");
     require(c.field(F::recovery_probe).enabled&&c.field(F::recovery_duty).selected=="1","No legacy CQ or wrong duty");
     c.select(F::recovery_power,"1500");
-    require(c.field(F::recovery_power).selected=="5","Simulation power on real radio");
-    c.select(F::recovery_power,"50");c.toggle(F::recovery_probe,true);
-    require(!c.enabled(C::recovery_start),"Excess UHF setting");
+    require(c.field(F::recovery_power).selected=="1500","Standard fixed power selection was rejected");
+    c.select(F::recovery_power,"auto");c.toggle(F::recovery_probe,true);
+    require(c.field(F::recovery_probe).checked&&
+            (c.enabled(C::recovery_start)||
+             c.field(F::recovery_status).text.find("Auto needs a current satellite position")!=std::string::npos||
+             c.field(F::recovery_status).text.find("Auto TX power is unavailable at the current elevation")!=std::string::npos),
+            "Auto did not either schedule a known pass or explain its missing position");
     c.select(F::recovery_power,"10");require(!c.field(F::recovery_probe).checked,"Edit retained arm");
     c.toggle(F::recovery_probe,true);
     require(c.enabled(C::recovery_start),"Valid probe unavailable");
@@ -142,13 +146,18 @@ void discovery_controls() {
             "Live discovery did not select its receive-only path");
     c.set_cq("CQ AB3PI EM10");
     require(c.field(F::recovery_no_hf).checked&&!c.field(F::recovery_probe).enabled&&
-            c.field(F::recovery_power).selected=="5","Unknown probes must require explicit TX frequencies");
+            c.field(F::recovery_power).selected=="4","Unknown probes must require explicit TX frequencies");
     c.edit(F::recovery_tx_center,"14200000");
     c.edit(F::recovery_tx_width,"10000");
     require(!c.field(F::recovery_probe).enabled&&c.enabled(C::recovery_start),
             "Default HF exclusion must leave reception available");
     c.toggle(F::recovery_no_hf,false);
     require(c.field(F::recovery_probe).enabled,"Operator HF override did not enable a valid TX interval");
+    c.select(F::recovery_power,"auto");
+    require(c.enabled(C::recovery_start)&&!c.field(F::recovery_probe).enabled&&
+            c.field(F::recovery_status).text.find("Unknown relay elevation is unavailable")!=std::string::npos,
+            "Unknown-frequency Auto blocked reception or enabled an unidentifiable probe");
+    c.select(F::recovery_power,"4");
     c.toggle(F::recovery_probe,true);
     require(c.field(F::recovery_probe).checked&&c.command_label(C::recovery_start)=="Start RX + TX",
             "Discovery failed to arm an explicit valid operator plan");

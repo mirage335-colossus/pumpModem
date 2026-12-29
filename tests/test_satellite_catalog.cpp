@@ -48,8 +48,8 @@ int main() {
         {43700,{2400250000.0,10489750000.0}}, {39444,{435140000,145960000}},
         {24278,{145950000,435850000}}, {44881,{435280000,145925000}}
     };
-    if (modes.size() != expected.size() || elements.size() != 13 || !elements.contains(59112) ||
-        !elements.contains(101098) || !elements.contains(101101)) return 1;
+    if (modes.size() != expected.size() || elements.size() != 12 || !elements.contains(59112) ||
+        !elements.contains(101101)) return 1;
     const std::map<std::string_view, std::pair<double,double>> widths_and_beacons{
         {"RS-44 V/u",{60000,435605000}}, {"JO-97 U/v",{20000,0}},
         {"QO-100 NB",{500000,10489500000.0}}, {"AO-7 A",{100000,29502000}},
@@ -59,8 +59,8 @@ int main() {
         {"SO-131 / UNNE-1B FM",{0,0}}
     };
     std::set<std::string_view> names;
-    // SONATE-2 and AO-129 have only Tunnel profiles. The ISS is shared.
-    std::set<int> used{59112,101098};
+    // SONATE-2 has only a Tunnel profile. The ISS is shared.
+    std::set<int> used{59112};
     for (const auto& m : modes) {
         if (m.geostationary() != (m.norad == 43700)) return 12;
         if (!names.insert(m.name).second || !expected.contains(m.name) ||
