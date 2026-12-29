@@ -24,6 +24,9 @@ struct So50Activation {
     double earliest_utc=0;
     double latest_ready_utc=0;
     double latest_end_utc=0;
+    // Nonzero for sparse SO-50 DATA. latest_ready_utc already excludes
+    // the playback provider's lead. Earlier deadlines are one grid apart.
+    double opening_period_seconds=0;
 };
 
 struct Reception {

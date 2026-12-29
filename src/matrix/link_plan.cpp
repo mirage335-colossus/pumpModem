@@ -2798,9 +2798,13 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         inputs.fhss.enabled() || profile.fhss.enabled() || profile.hopping))
         throw std::invalid_argument("An agreed Matrix span requires Auto waveform, fixed RF and 2–1024 DATA words.");
     const auto [gap, period, on, minimum, frequency_restart] = inputs.interruption;
-    if (profile.mfsk_sparse_utc && (!(minimum > 0.) || !(period > 0.) || inputs.fm_compact ||
-        inputs.mfsk_message_words || inputs.mfsk_min_depth != 2))
-        throw std::invalid_argument("Sparse Matrix UTC requires a two-word periodic relay search.");
+    if (profile.mfsk_sparse_utc) {
+        const bool periodic = !inputs.fm_compact && period > 0. && inputs.mfsk_min_depth == 2;
+        const bool so50 = inputs.fm_compact && profile.satellite_channel == SatelliteChannel::scheduled(27607) &&
+            period == 0. && gap > 0. && inputs.mfsk_min_depth == 1;
+        if (!(minimum > 0.) || inputs.mfsk_message_words || !(periodic || so50))
+            throw std::invalid_argument("Invalid sparse Matrix UTC relay search.");
+    }
     if (inputs.interruption != Interruption{} &&
         (!(minimum >= 0. && minimum <= 1800.) ||
          !(gap >= 0. && gap <= 86400.) ||

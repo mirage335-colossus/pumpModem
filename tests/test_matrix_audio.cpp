@@ -8,12 +8,14 @@
 #include "datapump/matrix/radio.hpp"
 #include "datapump/resampler.hpp"
 #include "datapump/satellite/monitor.hpp"
+#include "datapump/satellite/so50.hpp"
 #include "fixture_satellite_radio.hpp"
 #include "../src/matrix/tone_observation.hpp"
 #include "../src/matrix/fm_exciter.hpp"
 #include "../src/matrix/fm_relay.hpp"
 #include "../src/search_fft.hpp"
 #include "../src/gui/matrix/satellite_if_plan.hpp"
+#include "../src/gui/matrix/satellite_link.hpp"
 #include "datapump/matrix/console_if.hpp"
 #include "../src/matrix/satellite_if.hpp"
 
@@ -2885,17 +2887,39 @@ datapump::matrix::UtcTime scheduled_so50_pcm(const datapump::matrix::Profile& pr
                  0,true,0,"fake-local");
     if(!monitor.begin_transmit(index,50.))throw std::runtime_error("SO-50 fake split preflight failed");
     const auto now=time_point_cast<nanoseconds>(system_clock::now());
-    const auto epoch=duration<double>(now.time_since_epoch()).count();
+    const bool sparse=profile.mfsk_sparse_utc;
+    const auto grid=profile.utc_opening_period();
+    const auto opening=sparse?utc_data_start_at_or_after(now-seconds(1),profile):now;
+    if(sparse)std::this_thread::sleep_until(opening);
+    const auto epoch=duration<double>(opening.time_since_epoch()).count();
     const auto before=playback_epochs.size();
     TransmitPower tx;
     tx.fm_audio=true;
-    tx.window=TransmitWindow{now,now+seconds(31)};
+    tx.so50_activation=true;
+    const auto slack=duration_cast<nanoseconds>(duration<double>(satellite::so50_launch_slack_seconds));
+    const auto end=opening+(sparse?slack+profile.utc_slot():seconds(31));
+    tx.window=TransmitWindow{opening,end};
+    const auto deadline=sparse?epoch+duration<double>(grid*(slack/grid)).count()-audio::minimum_lead_seconds()-.05:
+                               epoch+24.;
+    double keyed=0.;
     tx.ready=[&](std::stop_token stop) {
-        return monitor.key_transmit(satellite::TransmitKeying::civ,stop,{},
-            satellite::So50Activation{epoch,epoch+24.,epoch+31.});
+        if(sparse&&system_clock::now()-opening>seconds(3))
+            throw std::runtime_error("SO-50 delayed wake setup until the next DATA opening");
+        const bool ok=monitor.key_transmit(satellite::TransmitKeying::civ,stop,{},
+            satellite::So50Activation{epoch,deadline,duration<double>(end.time_since_epoch()).count(),
+                                      sparse?duration<double>(grid).count():0.});
+        keyed=duration<double>(system_clock::now().time_since_epoch()).count();
+        return ok;
     };
     unsigned blocks=0;
     tx.heartbeat=[&] {
+        if(sparse&&!blocks) {
+            // Emulate the raw provider's blocking UTC handoff. No heartbeat
+            // renews the three-second watchdog between DATA key and PCM.
+            if(playback_epochs.size()!=before+1||playback_epochs.back()-keyed>2.9||
+               scheduled_data_time(profile)!=opening+grid)return false;
+            std::this_thread::sleep_until(opening+grid);
+        }
         if(!monitor.transmit_heartbeat())return false;
         std::lock_guard lock(radio->mutex);
         ++blocks;
@@ -2910,6 +2934,44 @@ datapump::matrix::UtcTime scheduled_so50_pcm(const datapump::matrix::Profile& pr
        playback_epochs.back()<epoch+2.||transmitted.back().size()!=profile.audio_samples(profile.max_word_samples()))
         throw std::runtime_error("SO-50 activation, DATA key or scheduled playback length incorrect");
     return scheduled_data_time(profile);
+}
+
+void require_so50_sparse_activation() {
+    using namespace datapump;
+    using namespace datapump::gui::matrix_ui;
+    const auto modes=satellite::catalog();
+    const auto mode=std::ranges::find(modes,27607,&satellite::Mode::norad);
+    if(mode==modes.end())throw std::runtime_error("Missing SO-50 activation target");
+    SatelliteSettings settings;
+    settings.fill_pass=true;
+    const auto bank=pass_receive_plans(*mode,mode->uplink_hz,settings);
+    const auto previous=std::exchange(playback_schedule_lead,0.);
+    for(bool brief:{true,false}) {
+        const auto plan=std::ranges::find_if(bank,[&](const auto& link) {
+            return link.profile.mfsk_sparse_utc&&link.profile.fm_half_khz()==brief;
+        });
+        if(plan==bank.end())throw std::runtime_error("Missing SO-50 activation calendar");
+        const auto& p=plan->profile;
+        const auto key=Crypto::temporary();
+        const auto opening=scheduled_so50_pcm(p,key,1004);
+        // Check the complete waveform delivered to the device against
+        // the same exciter that drives the blind IF replay. In particular
+        // DATA must be addressed to the opening after activation.
+        const matrix::AudioWaveform reference(p,expected_utc_schedule(p,key,opening,0),1004);
+        matrix::detail::FmExciter exciter;
+        std::array<float,4096> expected;
+        const auto actual=std::span(transmitted.back());
+        for(std::size_t i=0;i<actual.size();i+=expected.size()) {
+            auto block=std::span(expected).first(std::min(expected.size(),actual.size()-i));
+            if(exciter.render(reference,block,i,matrix::fm::playback_amplitude)!=block.size()||
+               !std::equal(block.begin(),block.end(),actual.begin()+i,
+                           [](float a,float b){return std::abs(a-b)<1.e-6f;}))
+                throw std::runtime_error("SO-50 DATA did not match the post-activation UTC waveform");
+        }
+        transmitted.pop_back();
+        playback_epochs.pop_back();
+    }
+    playback_schedule_lead=previous;
 }
 
 void require_so50_wideif_reacquisition(const datapump::satellite::Mode& mode,bool scheduled=false) {
@@ -3015,16 +3077,165 @@ void require_so50_wideif_reacquisition(const datapump::satellite::Mode& mode,boo
     fixture_iq_rate=sample_rate;
 }
 
+// Optional full-duration sensitivity check. The 12 kHz real IF observes
+// only the relay's USB projection. All calendars receive the same noisy
+// stream and the nominal orbit, without a hint about the DATA offset.
+void require_so50_sparse_if(bool brief,double residual,double cn0) {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace datapump::gui::matrix_ui;
+    using namespace std::chrono;
+    const auto modes=satellite::catalog();
+    const auto mode=std::ranges::find(modes,27607,&satellite::Mode::norad);
+    if(mode==modes.end())throw std::runtime_error("Missing SO-50");
+    SatelliteSettings settings;
+    settings.fill_pass=true;
+    settings.watts=0.;
+    settings.automatic_power=true;
+    auto bank=pass_receive_plans(*mode,mode->uplink_hz,settings);
+    auto target=std::ranges::find_if(bank,[&](const auto& link) {
+        const auto& p=link.profile;
+        return p.mfsk_sparse_utc && p.fm_half_khz()==brief;
+    });
+    if(target==bank.end()||bank.size()<4||target->profile.mfsk_interleave_depth()!=1)
+        throw std::runtime_error("Missing automatic SO-50 sparse calendar");
+    for(auto& link:bank) {
+        link.search.workers=2;
+        link.search.compute=Compute::cpu;
+        link.search.keep_detector=false;
+        link.profile.fec_channel=FecChannel::parse("0");
+    }
+    std::vector<ReceiveAlternative> alternatives;
+    for(std::size_t i=1;i<bank.size();++i)
+        alternatives.push_back({bank[i].profile,bank[i].search});
+    const auto& p=target->profile;
+    const auto calendar=std::size_t(target-bank.begin());
+    const auto key=Crypto::amateur();
+    constexpr std::uint16_t word=1004; // ab3pi
+    const auto start=utc_data_start_at_or_after(UtcTime{seconds{1'798'568'050}},p);
+    constexpr auto lead=rate/4;
+    const auto origin=start-milliseconds(250);
+    const auto epoch=duration<double>(origin.time_since_epoch()).count();
+    const AudioWaveform tx(p,expected_utc_schedule(p,key,start,0),word);
+    const auto frames=tx.size_samples();
+    if(frames!=(brief?589'824:7'077'888))throw std::runtime_error("SO-50 sparse word duration changed");
+    const auto count=lead+(1+satellite_quiet_slots)*frames+4*rate;
+    const auto plan=matrix_if_plan(*mode,0,0,false);
+    const double center=mode->downlink_hz+fm::sideband_center_hz;
+    constexpr double slope=-23.5, tau=2*std::numbers::pi;
+    constexpr std::size_t hold=rate/5;
+    const auto dial=[&](std::size_t frame) {
+        const auto held=frame/hold*hold;
+        return plan.tune(center+slope*held/rate,{},{},{}).radio_hz;
+    };
+    audio::ReceiveTuning tuning=[&](double utc) {
+        const auto frame=std::size_t(std::max(0LL,std::llround((utc-epoch)*rate)));
+        const auto until=(frame/hold+1)*hold;
+        const auto model=plan.tune(center+slope*frame/rate,{},{},{}).model_hz;
+        // ceil() in the converter assigns the first sample at the
+        // acknowledged radio step to the new segment.
+        return audio::TuningSegment{model-dial(frame),slope,epoch+(until-.25)/rate,1,0,true,plan.band};
+    };
+    // Total RF level before the sampled repeater's sideband loss. A
+    // real tone has power A²/2 and a white floor of 2 sigma²/Fs.
+    constexpr double peak=.012;
+    std::mt19937 rng(27607);
+    std::normal_distribution<float> noise(0,peak*std::sqrt(rate/(4*std::pow(10.,cn0/10))));
+    matrix::detail::FmRepeater relay(FmRelay{.uplink_cn0_db_hz=68.,.uplink_error_hz=100.},p,27607);
+    matrix::detail::FmExciter exciter;
+    const auto saved_rate=std::exchange(fixture_iq_rate,0u);
+    const auto saved_passband=std::exchange(capture_passband,22000.);
+    capture_segments={{0,origin}};
+    double phase=0;
+    streaming_capture=StreamingCaptureFixture{count,[&](std::span<float> out,std::size_t first) {
+        std::fill(out.begin(),out.end(),0.f);
+        const auto begin=std::max(first,std::size_t(lead)),end=std::min(first+out.size(),lead+frames);
+        if(end>begin) {
+            auto block=out.subspan(begin-first,end-begin);
+            if(exciter.render(tx,block,begin-lead,fm::playback_amplitude)!=block.size())
+                throw std::runtime_error("Truncated SO-50 DATA");
+            for(std::size_t j=0;j<block.size();++j) {
+                const auto frame=begin+j;
+                relay.push(block[j]);
+                block[j]=float(peak)*std::real(relay.sample()*std::polar(1.f,float(phase)));
+                const double hz=12000.+center+residual+slope*(frame+.5)/rate-dial(frame);
+                phase=std::remainder(phase+tau*hz/rate,tau);
+            }
+        }
+        for(auto& sample:out)sample+=noise(rng);
+    }};
+    const auto wall=steady_clock::now();
+    unsigned decoded=0,quiet=0,complete=0;
+    listen(bank.front().profile,key,bank.front().search,"satellite-if-fixture",[&](SessionUpdate update) {
+        if(update.processing.input_gaps)throw std::runtime_error("SO-50 sparse IF lost continuous capture");
+        for(const auto& r:update.receipts) {
+            if(r.decision==Decision::data) {
+                if(decoded++||r.payload!=word||r.ordinal!=utc_transmit_word_address(p,start,0)||
+                   update.receive_calendar!=calendar)
+                    throw std::runtime_error("SO-50 sparse IF wrong payload, UTC address or calendar");
+                std::cout<<"SO-50 IF calendar "<<calendar+1<<"/"<<bank.size()
+                         <<" DATA score "<<r.score<<" cutoff "<<r.cutoff<<std::endl;
+            } else if(r.decision==Decision::quiet||r.decision==Decision::complete) {
+                ++quiet;
+                if(!decoded||complete||update.receive_calendar!=calendar||r.scored_through>count/6||
+                   r.ordinal!=utc_transmit_word_address(p,start,quiet)||
+                   (r.decision==Decision::complete)!=(quiet==satellite_quiet_slots))
+                    throw std::runtime_error("SO-50 sparse IF quiet or closure error");
+                complete+=r.decision==Decision::complete;
+            }
+        }
+    },{},{},{},{},true,tuning,audio::ChannelMode::left_mono,{},alternatives);
+    streaming_capture.reset();
+    capture_segments.clear();
+    capture_passband=saved_passband;
+    fixture_iq_rate=saved_rate;
+    std::cout<<"SO-50 IF "<<residual<<" Hz, "<<cn0<<" dB-Hz, "<<count/double(rate)<<" s input, "
+             <<duration<double>(steady_clock::now()-wall).count()<<" s elapsed, DATA "<<decoded
+             <<", quiet "<<quiet<<", complete "<<complete<<std::endl;
+    if(decoded!=1||complete!=1||quiet!=satellite_quiet_slots)
+        throw std::runtime_error("Incomplete SO-50 sparse IF reception");
+}
+
 // A synthetic compact train, with a weak mirror, a sweeping stronger
 // carrier and a dropout. The carrier can outlast the buffered signal.
 void require_short_fm_tracking() {
     using namespace datapump;
+    using Tracker=matrix::detail::SatelliteIf;
     constexpr double tau=2*std::numbers::pi;
     const audio::IfBand band{-6500,6500,1000,500};
+    // At 23 dB-Hz in the first sideband the ordinary peak tracker
+    // can see only the stronger stationary line. The 64 ms grid must
+    // move between both band edges without moving on the line alone.
+    {
+        auto scout=std::make_unique<Tracker>(1.,Tracker::Tracking::so50_64ms);
+        scout->process({},{},band);
+        std::array<float,1024> re{},im{};
+        std::mt19937 rng(276072);
+        std::normal_distribution<float> gaussian(0,std::sqrt(48000./(2*std::pow(10.,2.3))));
+        for(double target:{0.,-6500.,6500.,-2187.5,0.}) {
+            const auto prior=scout->offset_hz();
+            for(unsigned block=0;block<576;++block) {
+                const double tone=target-500.+62.5*(block/3*7%16);
+                for(unsigned i=0;i<1024;++i) {
+                    const double t=(block*1024.+i)/48000.;
+                    std::complex<double> x{gaussian(rng),gaussian(rng)};
+                    x+=std::polar(2.,tau*3547.*t);
+                    if(target)x+=std::polar(1.,tau*tone*t);
+                    re[i]=x.real(); im[i]=x.imag();
+                }
+                scout->process(re,im,band);
+                if(!target&&scout->offset_hz()!=prior)
+                    throw std::runtime_error("SO-50 weak scout moved on an isolated carrier");
+            }
+            if(target&&std::abs(scout->offset_hz()-target)>290)
+                throw std::runtime_error("SO-50 weak long grid missed the fine aperture");
+        }
+    }
+    for(auto tracking:{Tracker::Tracking::so50,Tracker::Tracking::so50_64ms})
     for(const auto spacing:{31.25,62.5}) {
         const double target=spacing==31.25?3980.:-5110.;
         for(const auto start:{0u,557u}) {
-            auto scout=std::make_unique<matrix::detail::SatelliteIf>(1.,true);
+            auto scout=std::make_unique<Tracker>(1.,tracking);
             std::array<float,1024> re{},im{};
             std::mt19937 rng(91823);
             double phase=0;
@@ -3055,8 +3266,9 @@ void require_short_fm_tracking() {
     // grid fit in the first grid, even with the 400 Hz step. Its mirror
     // can be outside the capture, so persistent one-sided evidence must
     // eventually move the LO.
+    for(auto tracking:{Tracker::Tracking::so50,Tracker::Tracking::so50_64ms})
     for(const auto target:{-6290.,2120.}) {
-        auto scout=std::make_unique<matrix::detail::SatelliteIf>(1.,true);
+        auto scout=std::make_unique<Tracker>(1.,tracking);
         std::array<float,1024> re{},im{};
         std::mt19937 rng(71823);
         double phase=0;
@@ -3159,9 +3371,10 @@ void require_satellite_if() {
     // Crossing a quiet interval must allow a new offset even inside
     // the previous grid. Include the residual FM carrier and a weaker
     // reflected sideband. A single stationary line alone cannot steer.
-    for(const auto width:{0,16,32})for(bool short_fm:{false,true}) {
-        if(!width&&short_fm)continue;
-        auto scout=std::make_unique<matrix::detail::SatelliteIf>(1.,short_fm);
+    using Tracking=matrix::detail::SatelliteIf::Tracking;
+    for(const auto width:{0,16,32})for(auto tracking:{Tracking::general,Tracking::so50,Tracking::so50_64ms}) {
+        if(!width&&tracking!=Tracking::general)continue;
+        auto scout=std::make_unique<matrix::detail::SatelliteIf>(1.,tracking);
         const auto band=width?plan.band:audio::IfBand{-6000,6000,0,1000};
         std::array<float,1024> real,imag;
         std::mt19937 rng(1701);
@@ -4071,6 +4284,23 @@ int main(int argc, char* argv[]) {
             std::cout << "AO-7 A long IF word and physical closure passed.\n";
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--so50-activation") {
+            require_so50_sparse_activation();
+            std::cout << "SO-50 sparse activation and scheduled PCM passed.\n";
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--so50-long-if") {
+            // About 13 dB below the recorded pass's modeled RF link.
+            require_so50_sparse_if(false,-3187.5,26.5);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--so50-brief-if") {
+            // Near the brief profile's quoted floor and a stronger
+            // case where the wide grid can win on a narrow return.
+            require_so50_sparse_if(true,5000.,29.7);
+            require_so50_sparse_if(true,-3187.5,32.52);
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--satellite-if") {
             require_satellite_if();
             return 0;
@@ -4183,7 +4413,7 @@ int main(int argc, char* argv[]) {
         }
         if (argc != 1) throw std::invalid_argument(
             "Usage: test_matrix_audio [--hf-fsk-spectrum|--coded-audio|--wide-long|--wide-if|--eme-wide|--eme-train|--uhf-audio|--vhf-cb-audio|"
-            "--vhf-aurora-audio|--sub9-audio|--satellite-if|--noise]");
+            "--vhf-aurora-audio|--sub9-audio|--satellite-if|--so50-activation|--so50-long-if|--so50-brief-if|--noise]");
         require_hf_fsk_spectrum();
         require_passive_capture_observer();
         require_calibrated_capture();

@@ -188,7 +188,8 @@ std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::st
         // Distinct public placement domain. No extra bits on the air.
         // A different UTC address quantum needs a distinct domain even
         // when another schedule happens to use identical tones and copies.
-        context.push_back(profile.so131_narrow ? 0xc5 :
+        context.push_back(profile.fm_compact && profile.mfsk_sparse_utc ? (profile.fm_half_khz() ? 0xc7 : 0xc6) :
+                          profile.so131_narrow ? 0xc5 :
                           profile.mfsk_sparse_utc ? 0xc4 :
                           profile.fm_half_khz() ? 0xc3 : profile.fm_compact ? 0xc2 : 0xc1);
         if (profile.mfsk_looks != 10) append_u32(context, profile.mfsk_looks);
@@ -690,7 +691,8 @@ void Profile::validate() const {
                                                   "Matrix copies must be from 1 through 64");
     if (!mfsk_blind_limit || mfsk_blind_limit > mfsk_max_depth)
         throw std::invalid_argument("Invalid Matrix MFSK blind width.");
-    if (mfsk_sparse_utc && (!coded_mfsk || address_mode != AddressMode::utc || fm_compact ||
+    if (mfsk_sparse_utc && (!coded_mfsk || address_mode != AddressMode::utc ||
+        (fm_compact && (satellite_channel != SatelliteChannel::scheduled(27607) || mfsk_blind_limit != 1)) ||
         mfsk_message_words || mfsk_page_search || fhss.enabled() || utc_slot() % sparse_opening_period !=
         std::chrono::nanoseconds::zero()))
         throw std::invalid_argument("Invalid sparse Matrix MFSK UTC calendar.");

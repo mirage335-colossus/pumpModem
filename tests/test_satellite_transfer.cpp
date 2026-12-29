@@ -1694,6 +1694,7 @@ void geo_transfer() {
 }
 #include "matrix_pass_bank.hpp"
 #include "matrix_so50_coverage.hpp"
+#include "matrix_so50_placement.hpp"
 #include "matrix_so131_passes.hpp"
 #include "matrix_so131_coverage.hpp"
 #include "matrix_ao7_diversity.hpp"
@@ -1716,8 +1717,12 @@ int main(int argc, char** argv) try {
     }
     if(argc==2&&std::string_view(argv[1])=="--timing-pass"){measure_pass_bank();return 0;}
     if(argc==2&&std::string_view(argv[1])=="--timing-fm-pass"){measure_pass_bank(25544);measure_pass_bank(27607);return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--so50-sparse"){check_so50_auto(true);return 0;}
+    if(argc==3&&std::string_view(argv[1])=="--so50-week"){check_so50_auto(false,argv[2]);return 0;}
     check_matrix_pass_bank();
     check_so50_path();
+    check_so50_placement();
+    check_so50_auto();
     check_so131_path();
     check_ao7_diversity();
     ao73_thermal_windows();

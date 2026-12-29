@@ -211,7 +211,8 @@ int main(int argc, char** argv) try {
     settings.watts = 50.;
     settings.courtesy = AveragePower::full;
     auto bank = pass_receive_plans(*mode, mode->uplink_hz, settings);
-    require(bank.size() == 2 && bank[0].word_seconds == 20.48 && bank[1].word_seconds == 5.12,
+    require(bank.size() == 4 && bank[0].word_seconds == 20.48 && bank[1].word_seconds == 5.12 &&
+            bank[2].word_seconds == 147.456 && bank[3].word_seconds == 12.288,
             "SO-50 receive plan bank is incomplete");
     for (auto& link : bank) {
         link.profile.fec_channel = FecChannel::parse("0");

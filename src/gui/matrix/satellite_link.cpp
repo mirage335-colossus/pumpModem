@@ -22,9 +22,10 @@ namespace {
 matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::Waveform> waveform={},
                              bool sparse_utc=false,
                              std::optional<matrix::SatelliteChannel> satellite_channel={}) {
-    // Only SO-131 changes direct-FSK geometry. Retain the common cache
-    // for all other relays and bind the channel on the returned copy.
-    if(satellite_channel!=matrix::SatelliteChannel::scheduled(101101))satellite_channel.reset();
+    // SO-131 direct FSK and the SO-50 sparse FM grid require the channel
+    // during validation. Other profiles can share the geometry cache.
+    if(satellite_channel!=matrix::SatelliteChannel::scheduled(101101)&&
+       !(sparse_utc&&in.fm_compact))satellite_channel.reset();
     // A full Auto search costs roughly a millisecond on the desktop. Forecasts
     // and moving readouts revisit the same conservative bins many times. Only
     // these budget inputs, residual limits, minimum layout and requested
@@ -52,7 +53,7 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     base.address_mode=matrix::AddressMode::utc;
     base.mfsk_sparse_utc=sparse_utc;
     base.satellite_channel=satellite_channel;
-    auto plan=sparse_utc?matrix::plan_link(in,base):satellite_profile_plan(in,base,waveform);
+    auto plan=sparse_utc&&!in.fm_compact?matrix::plan_link(in,base):satellite_profile_plan(in,base,waveform);
     // Full-range Auto visits many more distinct drive/loss combinations
     // across the relays. Keep enough exact quotes for a moving map and
     // its history view without discarding the last sweep on every tick.
@@ -170,13 +171,17 @@ void quote_plan(SatelliteLink& quote) {
         quote.plan=shared_satellite_plan(channel,*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db,in.interruption,
                                       in.mfsk_min_depth,in.fm_compact);
     else if(in.interruption.minimum_word_seconds>0) {
-        // The public reference selects a calendar only. Charge every dB
-        // of the actual (conservatively rounded) path before admitting TX.
+        // The public reference selects a calendar only. SO-50 Auto has
+        // fixed geometry, so compare directly against the physical budget
+        // just as for a shared reference. An integer loss bin can reject
+        // a whole pass with a fractional dB left above the requested margin.
         auto& plan=quote.plan;
         plan=pass_word_plan(channel,*in.carrier_hz,in.interruption,in.mfsk_min_depth,in.fm_compact);
         if(plan.fits) {
-            plan.received_dbm=in.transmit_dbm-in.path_loss_db;
-            const double actual=plan.received_dbm-in.noise_dbm_hz;
+            const bool so50_auto=channel==matrix::SatelliteChannel::scheduled(27607)&&
+                in.fm_compact&&in.mfsk_min_depth==satellite_page_depth;
+            const double actual=so50_auto?quote.cn0_db_hz:in.transmit_dbm-in.path_loss_db-in.noise_dbm_hz;
+            plan.received_dbm=actual+in.noise_dbm_hz;
             const double correction=actual-plan.cn0_db_hz;
             plan.cn0_db_hz=actual;
             plan.block_en0_db+=correction;
@@ -369,12 +374,31 @@ namespace {
 // Eight public openings per word. This additional calendar only serves
 // one- and two-word pages. Retain the full five-word calendar for longer DATA.
 constexpr double short_page_seconds=8.*std::chrono::duration<double>(matrix::Profile::sparse_opening_period).count();
+// Exact multiples of the 12.288 s address quantum. Convert after integer
+// multiplication so a rounded-up floor cannot skip a whole legal opening.
+constexpr double so50_brief=std::chrono::duration<double>(matrix::Profile::sparse_opening_period).count();
+constexpr double so50_deep=std::chrono::duration<double>(12*matrix::Profile::sparse_opening_period).count();
 }
 matrix::LinkPlan pass_word_plan(matrix::SatelliteChannel channel,double carrier,matrix::Interruption interruption,unsigned minimum_depth,bool fm_compact) {
     if(!(interruption.minimum_word_seconds>0))throw std::invalid_argument("Missing pass word duration.");
     // Quote the calendar at a public reference. The sender checks its
     // actual reserve separately and the receiver needs no peer wattage.
     const bool intermittent=interruption.period_seconds>0.;
+    if(channel==matrix::SatelliteChannel::scheduled(27607)&&fm_compact&&
+       minimum_depth==satellite_page_depth&&!intermittent&&interruption.gap_seconds>0.&&
+       (interruption.minimum_word_seconds==so50_deep||interruption.minimum_word_seconds==so50_brief)) {
+        // One searchable width per additional calendar. The physical word
+        // spans an integer number of openings, so subsequent words can use
+        // the same grid without a message length or a private RX hint.
+        auto in=satellite_inputs(carrier,13.,true);
+        in.interruption=interruption;
+        in.mfsk_min_depth=1;
+        in.transmit_dbm=30;
+        in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-55.;
+        auto plan=cached_plan(in,{},true,channel);
+        if(plan.fits)plan.preferred_rate_note+=" Satellite interleave minimum 5 words unavailable on this additional single-lane SO-50 calendar.";
+        return plan;
+    }
     if(intermittent&&minimum_depth==satellite_page_depth&&!fm_compact&&
        interruption.minimum_word_seconds==short_page_seconds) {
         auto in=satellite_inputs(carrier,13.,false);
@@ -420,6 +444,11 @@ bool matrix_receive_window(const satellite::Pass& pass,const satellite::Mode& mo
     if(pass.continuous||target<=0||!std::isfinite(utc)||!std::isfinite(uncertainty_seconds)||
        uncertainty_seconds<0||!std::isfinite(length)||length<=0||
        !(pass.peak_utc>=pass.start_utc&&pass.peak_utc<=pass.end_utc))return true;
+    // A distant SO-50 sender can reserve an entire long word or several
+    // short ones near either edge. Protect the whole local visibility
+    // window from surveys, including setup and acquisition guards.
+    if(mode.norad==27607)return utc>=pass.start_utc-15.-uncertainty_seconds&&
+        utc<=pass.end_utc+15.+uncertainty_seconds;
     // Center the public DATA target on culmination like the planner. When
     // one side is short, preserve the duration by borrowing the other side.
     // Also reserve the central half of unusually long or asymmetric passes.
@@ -474,6 +503,29 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
     // Keep the long single-word plan AND reserve a fast calendar for
     // many-word messages before filling in intermediate lengths. Both
     // peers do this from public geometry without knowing the draft.
+    if(mode.norad==27607&&!settings.shared_cn0_db_hz) {
+        // Keep both original short calendars. Spend the remaining work on
+        // long integration first and a faster half-width grid second.
+        // Neither the local budget nor the sender's message selects the bank.
+        std::vector<Calendar> accepted;
+        double remaining=1.;
+        const auto admit=[&](Calendar entry) {
+            if(!entry.plan.fits||!(entry.plan.estimated_receiver_work<=remaining)||
+               accepted.size()>=matrix::satellite_calendar_limit)return;
+            remaining-=entry.plan.estimated_receiver_work;
+            entry.plan.search.quiet_slots=matrix::satellite_quiet_slots;
+            accepted.push_back(std::move(entry));
+        };
+        if(!calendars.empty())admit(std::move(calendars.front()));
+        for(std::size_t i=calendars.size();i>1&&accepted.size()<2;--i)
+            admit(std::move(calendars[i-1]));
+        for(double floor:{so50_deep,so50_brief}) {
+            if(floor<2.*interruption.gap_seconds)continue;
+            interruption.minimum_word_seconds=floor;
+            admit({floor,pass_word_plan(channel,carrier,interruption,satellite_page_depth,true)});
+        }
+        return accepted;
+    }
     if(calendars.empty())return {};
     double remaining=1.-calendars.front().plan.estimated_receiver_work;
     std::size_t last=calendars.size()-1;

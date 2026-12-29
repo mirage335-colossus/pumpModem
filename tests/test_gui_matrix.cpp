@@ -5768,7 +5768,7 @@ void matrix_console_applies_link_presets() {
               "Matrix rejected the Console link preset");
     };
     const auto check_auto_command=[&](std::string_view input,double rate,unsigned copies,double tone_seconds,
-                                      std::string_view label) {
+                                      std::string_view label,std::string_view sections={}) {
         const auto requested=launch_command::parse_matrix_link(input);
         const auto inspect=[&] {
             const auto& status=app.field(F::matrix_console_status).text;
@@ -5781,8 +5781,9 @@ void matrix_console_applies_link_presets() {
                     " s MFSK tone (Auto)"&&
                 app.field(F::matrix_copies).display_text==std::to_string(copies)+" (Auto)"&&
                 plan.find("symbols · ")!=std::string::npos&&plan.find(" ms each · ")!=std::string::npos&&
-                (plan.find("coherent integration · ")!=std::string::npos||
-                 plan.find("coherent looks combined by power · ")!=std::string::npos)&&
+                (sections.empty()?(plan.find("coherent integration · ")!=std::string::npos||
+                 plan.find("coherent looks combined by power · ")!=std::string::npos):
+                 plan.find(sections)!=std::string::npos)&&
                 plan.find("per 10-bit word · ")!=std::string::npos;
             if(!accepted)
                 throw std::runtime_error(std::string("Matrix Console ")+std::string(label)+
@@ -5843,7 +5844,7 @@ void matrix_console_applies_link_presets() {
     check_auto_command("--modem matrix --tx-power 2mW --path-loss-db 130 --noise-dbm-hz -137 --extra-margin-db 10 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed --waveform auto "
         "--shift 1.4e+07 --carrier auto --oscillator-environment auto",.390625,108,2.56,
-        "weak HF command");
+        "weak HF command","8 × 320 ms coherent sections combined by power · ");
 
     const auto rolling=matrix::plan_link({.transmit_dbm=10.*std::log10(13.),.path_loss_db=120.,
         .noise_dbm_hz=-108.,.reserve_db=10.,.shift_hz=1.e6,.shift_oscillator="ic-7100",

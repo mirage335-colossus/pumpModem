@@ -59,6 +59,8 @@ struct ActivationTrace {
     std::vector<Edge> edges;
     bool wake_ack_failure=false,restore_failure=false;
     std::atomic<bool> wake_seen=false;
+    std::chrono::steady_clock::time_point delay_vox_after=std::chrono::steady_clock::time_point::max();
+    bool delayed=false;
 };
 class ActivationRadio final:public CivTransport {
     std::shared_ptr<FakeRadio> state_;
@@ -71,6 +73,11 @@ public:
     void close() noexcept override {radio_.close();}
     bool write(std::span<const std::uint8_t> bytes,Deadline end) override {
         const FakeRadio::Bytes cmd(bytes.begin()+4,bytes.end()-1);
+        if(!trace_->delayed&&std::chrono::steady_clock::now()>=trace_->delay_vox_after&&
+           cmd==FakeRadio::Bytes{0x16,0x46}) {
+            trace_->delayed=true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(350));
+        }
         if(trace_->restore_failure&&trace_->wake_seen&&cmd==FakeRadio::Bytes{0x1b,0,0,6,0x70})
             return false;
         const bool result=radio_.write(bytes,end);
@@ -539,6 +546,37 @@ void matrix_fm_data_monitor() {
           "receive-only Matrix FM plan reached CI-V PTT");}
     receive.stop(false);
 }
+void so50_last_opening() {
+    using namespace std::chrono;
+    const auto utc=[] {return duration<double>(system_clock::now().time_since_epoch()).count();};
+    const auto found=std::ranges::find(catalog(),27607,&Mode::norad);
+    check(found!=catalog().end(),"Missing SO-50 last-opening target");
+    const auto mode=std::size_t(found-catalog().begin());
+    auto radio=std::make_shared<FakeRadio>();
+    auto trace=std::make_shared<ActivationTrace>();
+    // Open the output 7 s into a 25 s reservation. Wake and full split
+    // checks now fit only the second grid deadline. Delay the final VOX
+    // read inside the radio's 2 s transaction, past the 200 ms guard.
+    trace->delay_vox_after=steady_clock::now()+seconds(14);
+    Monitor monitor([radio,trace]{return std::make_unique<ActivationRadio>(radio,trace);});
+    monitor.tune(mode,{436795000,145850000,false,false,50.,RigProfile::matrix_fm_data,670,true},
+                 0,true,0,"fake-local");
+    check(monitor.begin_transmit(mode,50.),"SO-50 last-opening preparation failed");
+    const double start=utc()-7.;
+    const So50Activation bounds{start,start+2*12.288-.05,start+25.+12.288,12.288};
+    auto missed=bounds;
+    missed.latest_ready_utc-=12.288;
+    check(!monitor.key_transmit(TransmitKeying::civ,{}, {},missed)&&!trace->wake_seen,
+          "SO-50 woke the repeater without setup time left");
+    const bool ready=monitor.key_transmit(TransmitKeying::civ,{}, {},bounds);
+    const double keyed=utc();
+    const bool beat=ready&&monitor.transmit_heartbeat();
+    monitor.transmitting(false);
+    monitor.stop();
+    check(trace->delayed&&beat&&keyed>bounds.latest_ready_utc-2.&&keyed<bounds.latest_ready_utc&&
+          std::ranges::count(trace->edges,true,&ActivationTrace::Edge::on)==2&&!radio->keyed,
+          "SO-50 dropped the last valid opening during DATA key preflight");
+}
 void so50_activation_monitor() {
     using Bytes=FakeRadio::Bytes;
     const auto utc=[] {return std::chrono::duration<double>(
@@ -552,7 +590,7 @@ void so50_activation_monitor() {
         std::lock_guard lock(trace->mutex);
         return std::count_if(trace->edges.begin(),trace->edges.end(),[](const auto& e){return e.on;});
     };
-    for(int test=0;test<9;++test) {
+    for(int test=0;test<10;++test) {
         auto radio=std::make_shared<FakeRadio>();
         radio->usb_mod_level=44;
         const auto original_mode=radio->mode,original_frequency=radio->frequency,original_power=radio->power;
@@ -566,6 +604,7 @@ void so50_activation_monitor() {
         bool result=false;
         std::atomic<unsigned> key_checks=0;
         auto bounds=limits();
+        if(test==9)bounds.opening_period_seconds=12.288;
         std::jthread playback([&](std::stop_token stop){
             result=monitor.key_transmit(TransmitKeying::civ,stop,[&] {
                 return ++key_checks==1||test!=7;
@@ -588,6 +627,13 @@ void so50_activation_monitor() {
         if(test==8) {
             std::lock_guard lock(radio->mutex);
             radio->usb_mod_level=45;
+        }
+        if(test==9) {
+            await([&] {
+                std::lock_guard guard(trace->mutex);
+                return trace->edges.size()>=2&&!trace->edges.back().on;
+            },"SO-50 did not wait in RX after activation",500);
+            playback.request_stop();
         }
         playback.join();
         if(test==0) {
@@ -619,7 +665,7 @@ void so50_activation_monitor() {
         }
     }
     // These exclusions must run before even a wake carrier is sent.
-    for(int test=0;test<6;++test) {
+    for(int test=0;test<7;++test) {
         auto radio=std::make_shared<FakeRadio>();
         auto trace=std::make_shared<ActivationTrace>();
         Monitor monitor([radio,trace]{return std::make_unique<ActivationRadio>(radio,trace);});
@@ -632,6 +678,7 @@ void so50_activation_monitor() {
         if(test==1)bounds.latest_ready_utc=utc()+1.;
         if(test==2)bounds.earliest_utc=utc()+10.;
         if(test==3)bounds.latest_end_utc=bounds.earliest_utc+601.;
+        if(test==6)bounds.opening_period_seconds=1.;
         check(!monitor.key_transmit(test==4?TransmitKeying::manual:TransmitKeying::civ,{}, {},bounds)&&!count(trace),
               "SO-50 activation keyed outside its explicit mode, timing or timer bounds");
         monitor.transmitting(false);monitor.stop();
@@ -1410,6 +1457,9 @@ void stepped_dial() {
 int main(int argc,char**argv) {
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
     try {
+        if(argc==2&&std::string_view(argv[1])=="--so50-last-opening") {
+            so50_last_opening();std::cout<<"SO-50 last opening passed\n";return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--so50-activation") {
             so50_activation_monitor();std::cout<<"SO-50 activation checks passed\n";return 0;
         }

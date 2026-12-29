@@ -40,7 +40,7 @@ individually. **ISS FM**, **SO-50 FM** and **SO-131 / UNNE-1B FM** start
 off every day, including Wednesday. Only enabled FM rows appear in the
 target selector or enter Auto scheduling. Each offers one shared channel
 with no user-set frequency offset or hopping. The on-air data remains
-keyed, interleaved Matrix FSK. The automatic plan targets about 25 seconds
+keyed Matrix FSK. The automatic plan targets about 25 seconds
 of DATA, subject to complete word groups, the link reserve and the pass.
 Both ends must enable the same repeater. Five scored quiet slots close a
 satellite message.
@@ -67,7 +67,7 @@ The uplink dial still tracks the FM carrier.
 | 500 Hz, 16 positions, 31.25 Hz apart | 400–868.75 Hz | 1150–1618.75 Hz |
 | 1 kHz, 16 positions, 62.5 Hz apart | 400–1337.5 Hz | 1150–2087.5 Hz |
 
-For a typical 50-bit page Auto uses the 500 Hz grid at 31.25 baud. Its
+For a strong 50-bit page Auto can use the 500 Hz grid at 31.25 baud. Its
 lower frequencies concentrate more power in the wanted sideband. Longer
 interleaves may need the 1 kHz grid to accommodate frequency drift. The
 blind receiver checks both schedules on one dial. The **900 Hz RF reference**
@@ -118,6 +118,10 @@ squelch establishes permission for Matrix data.
 
 **Scheduled SO-50 access.** Enable SO-50, choose **Track Matrix** with
 IC-7100 control and **PTT → Auto** or **CI-V**, then schedule the message.
+On both ends leave **Pass use**, **Shared C/N₀**, **Relay gaps** and
+**RX trim** on **Auto** for the [four public waveforms](#so-50-sensitivity-and-airtime).
+Keep the same key, satellite address and FEC channel. The sender can
+leave **Margin** at 13 dB. Check the displayed duration before scheduling.
 The displayed opening begins the launch window. The scheduler reserves at
 least 25 s for setup and selection of a public UTC opening. It rejects a
 train whose reservation would exceed the ten-minute timer. Each new
@@ -128,6 +132,8 @@ Once playback is ready, the controller verifies the Doppler-corrected
 FM-D split and radio-generated 74.4 Hz tone, keys for two seconds, checks
 TX and confirms the return to RX. It restores the Matrix split with
 67.0 Hz access before keying DATA on the next available public opening.
+For the 12.288 s grid, the controller starts activation promptly and
+waits in RX for the split restoration and DATA keying deadlines.
 The [two tones serve different purposes](https://www.amsat.org/two-way-satellites/so-50-satellite-information/).
 Cancellation, failed checks or too little time left prevent a new DATA
 keying attempt. The software cannot read the spacecraft timer. Radio
@@ -203,6 +209,47 @@ one interval. Offline analysis matched the jumps between tones to the
 sent word on one attempt. The standard receiver missed all three attempts.
 A fixed trim cannot correct this effect. Treat the simulated coverage
 as conditional on how the repeater handles sustained tones.
+
+### SO-50 sensitivity and airtime
+
+With **Auto** at both ends the receiver searches four UTC schedules
+on one wide IF capture. No message length, power setting, pass selection
+or predicted start is sent to the receiver. Older versions can still
+hear the original 32 ms placements. Upgrade both ends for the 64 ms
+placements.
+
+| DATA per ten-bit word | Tone interval | Grid | Purpose |
+|---:|---:|---:|---|
+| 20.480 s | 32 ms | 1 kHz | Original longer word |
+| 5.120 s | 32 ms | 500 Hz | Original short word, including a 25.6 s five-word page |
+| 12.288 s | 64 ms | 500 Hz | Six copies per word for a stronger pass |
+| 147.456 s | 64 ms | 1 kHz | 72 copies when the shorter choices miss the reserve |
+
+The last two schedules start on multiples of 12.288 s from the Unix
+epoch. This is longer than the entire ±6 s arrival search. Each uses
+one interleaving lane, with successive words one or twelve openings
+apart. This limits the number of candidate addresses and permits the
+longer integration alongside the original schedules. Extra payload
+words do not add energy to the preceding word.
+
+The model requires about **42.67** and **39.35 dB-Hz** of total
+downlink C/N₀ for the 12.288 s and 147.456 s words respectively at
+**13 dB Margin**, with the default one-second gap. Both assume
+uplink capture. The scheduler tries complete trains closest to the
+25 s target first. If preferred placements fail, it checks the remaining
+eligible UTC starts for each fixed public waveform. It charges the weaker
+edge of the whole reservation including setup, checks both legs and the
+destination area, and retains the selected reserve. A weak pass may
+support only one word or none. **Shared C/N₀**, an explicit word minimum,
+**Shortest**, and **Relay gaps → Off** keep their separate meanings.
+
+**Keep listening after DATA.** Five scored quiet slots take 61.440 s
+on the 12.288 s grid or 737.280 s on the 147.456 s grid. PTT is off
+during closure. A long reception can finish below the horizon, so
+leave the paired receiver running. The scheduler protects the whole
+local SO-50 pass from survey retunes. The [reference week and replay
+checks](validation.md#so-50-automatic-sensitivity) distinguish predicted
+reserve from demonstrated reception.
 
 ### SO-131 scheduled FSK
 
@@ -2429,7 +2476,7 @@ the acquisition stage, independent of word length.
 Repeated displaced estimates can move the mixer when there is no quiet
 gap between overlapping signals. When the tones disappear, the mixer
 keeps its last frequency while the receiver waits for a new lock.
-For the two **SO-50** 32 ms calendars, the receiver prefers the 2048-point
+For **SO-50** with 32 or 64 ms tones, the receiver prefers the 2048-point
 view and falls back to the 1024-point view. It skips the long held-tone
 votes. An established track needs at least three changing positions in
 the last 341 ms. Moving more than 190 Hz requires consistent proposals
@@ -2438,6 +2485,13 @@ old grid or the residual carrier has simultaneous mirrored peaks at
 several offsets. An overlapping one-sided signal can qualify over 24
 updates. After 4.096 s without support, acquisition can start anywhere
 in the search band again. The 2.048 s FIFO and fine searches are unchanged.
+When a 64 ms waveform is in the bank, a second estimate combines 48
+disjoint 4096-point spectra over 4.096 s. It compares the power on the
+16 tone positions with the intervening gaps at both spacings. A single
+line cannot establish a grid. The peak tracker also requires activity
+in more than one cell in each outer third of a full-width candidate.
+This prevents an intermittent residual carrier from widening a strong
+half-width return. Both estimates steer the same buffered stream.
 For these calendars an acknowledged 48 kHz IF converts to 8 kHz complex
 samples without the extra 4 kHz audio image filter and interpolation.
 An ordinary audio input still needs that filter. Other compact FM

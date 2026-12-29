@@ -544,7 +544,8 @@ void replay_pass(int norad,bool short_page=false) {
 // the uplink/downlink traces remain independent of the receiver's calendar.
 bool blind_fm_page(const Mode& mode,const matrix::LinkPlan& plan,matrix::UtcTime start,
                    matrix::Simulation sim,double cn0,std::size_t missed,
-                   std::uint32_t noise_seed,bool verbose=false,unsigned word_count=5) {
+                   std::uint32_t noise_seed,bool verbose=false,unsigned word_count=5,
+                   std::chrono::milliseconds skew=std::chrono::milliseconds(230)) {
     using namespace std::chrono_literals;
     constexpr std::array<std::uint16_t,5> payload{173,841,39,388,415};
     require(word_count&&word_count<=payload.size(),"Invalid FM page length");
@@ -586,7 +587,7 @@ bool blind_fm_page(const Mode& mode,const matrix::LinkPlan& plan,matrix::UtcTime
     }
     matrix::ReceiveBank bank(plans.front().profile,key,plans.front().search,others);
     constexpr std::size_t prefix=8731;
-    bank.set_capture_utc(start-std::chrono::nanoseconds(prefix*p.iq_sample_period_ns())+230ms);
+    bank.set_capture_utc(start-std::chrono::nanoseconds(prefix*p.iq_sample_period_ns())+skew);
     std::mt19937 rng(noise_seed);
     std::normal_distribution<float> noise(0.f,float(std::sqrt(.5*rate*std::pow(10.,-.1*cn0))));
     std::array<matrix::Sample,2048> block;
@@ -688,8 +689,9 @@ void measure_pass_bank(int fm_norad=0) {
     std::size_t fill=0;
     for(auto& p:selected) {
         if(fm_norad) {
-            require(p.profile.fm_compact&&p.profile.mfsk_interleave_depth()>=satellite_page_depth,
-                    "FM timing lost the public grid or five-word interleaving");
+            require(p.profile.fm_compact&&(p.profile.mfsk_interleave_depth()>=satellite_page_depth||
+                    (fm_norad==27607&&p.profile.mfsk_sparse_utc&&p.profile.mfsk_interleave_depth()==1)),
+                    "FM timing lost its public calendar geometry");
             p.search.compute=matrix::Compute::cpu;
         }
         p.search.keep_detector=p.search.keep_tone_scope=true;

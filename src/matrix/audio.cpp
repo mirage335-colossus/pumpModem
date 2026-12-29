@@ -895,20 +895,21 @@ class CaptureConverter {
     std::uint32_t interpolation_clock_scale_;
     std::optional<double> mix_phase_;
     ReceiveCalibration calibration_;
-    bool short_fm_if_;
+    detail::SatelliteIf::Tracking tracking_;
     std::unique_ptr<detail::SatelliteIf> scout_;
     std::optional<detail::IfSideband> sideband_;
 
 public:
     explicit CaptureConverter(const Profile& profile, ReceiveCalibration calibration = {},
-                              bool short_fm_if = false)
+                              detail::SatelliteIf::Tracking tracking = detail::SatelliteIf::Tracking::general)
         : input_(audio_sample_rate, profile.sub9() ? sub9_intermediate_rate :
-                 short_fm_if || profile.wide_audio_capture() || profile.iq_rate() == sample_rate ?
+                 tracking != detail::SatelliteIf::Tracking::general ||
+                         profile.wide_audio_capture() || profile.iq_rate() == sample_rate ?
                      profile.iq_rate() : baseband_rate,
                  profile.wide_audio_capture() ? audio::ResamplingBand::wide_audio : audio::ResamplingBand::standard,
                  calibration.sample_ppm),
           interpolation_clock_scale_(profile.sub9() ? sub9_clock_scale : 1), calibration_(calibration),
-          short_fm_if_(short_fm_if) {
+          tracking_(tracking) {
         // The second stage selects the exact 1:75 ratio. Express both of its
         // rates in units of 1/25 Hz to reuse the integer-rate kernel.
         if (profile.sub9())
@@ -916,7 +917,8 @@ public:
         // A wide IF has enough separation from the conjugate image to use
         // the full complex capture band. Ordinary audio still needs the
         // narrow image filter before interpolation to its FFT clock.
-        else if (!short_fm_if && !profile.wide_audio_capture() && profile.iq_rate() != sample_rate)
+        else if (tracking == detail::SatelliteIf::Tracking::general &&
+                 !profile.wide_audio_capture() && profile.iq_rate() != sample_rate)
             interpolation_.emplace(baseband_rate, profile.iq_rate());
     }
 
@@ -964,7 +966,7 @@ public:
                 sideband_->observe(real,imag,offset/calibration_.source_step(),audio_hz,observer);
             }
             if (steer) {
-                if (!scout_) scout_=std::make_unique<detail::SatelliteIf>(1./calibration_.source_step(),short_fm_if_);
+                if (!scout_) scout_=std::make_unique<detail::SatelliteIf>(1./calibration_.source_step(),tracking_);
                 const auto ready=scout_->process(real,imag,band,stop);
                 real.resize(ready);
                 imag.resize(ready);
@@ -1550,14 +1552,21 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     std::atomic<bool> ended{false};
     std::atomic<bool> capture_may_block{false};
     const double center_frequency = profile.receive_audio_center_hz();
-    // Both public SO-50 calendars change positions every 32 ms. A longer
-    // custom calendar can still need the held-tone acquisition windows.
-    const auto short_fm = [](const Profile& p) {
-        return p.fm_compact && p.satellite_channel == SatelliteChannel::scheduled(27607) &&
-            p.audio_samples(p.tone_samples()) <= 2048;
+    // The 32 and 64 ms SO-50 calendars share one IF scout. Preserve the
+    // fast tracker across the bank and allow both longer grids to
+    // acquire below the single-peak threshold. Custom held tones keep
+    // the general acquisition windows.
+    using Tracking = detail::SatelliteIf::Tracking;
+    Tracking tracking = Tracking::so50;
+    const auto inspect_profile = [&](const Profile& p) {
+        const auto samples = p.audio_samples(p.tone_samples());
+        if (!p.fm_compact || p.satellite_channel != SatelliteChannel::scheduled(27607) || samples > 3072)
+            tracking = Tracking::general;
+        else if (tracking != Tracking::general && samples == 3072)
+            tracking = Tracking::so50_64ms;
     };
-    const bool short_fm_bank = short_fm(profile) && std::ranges::all_of(alternatives,
-        [&](const auto& alt) { return short_fm(alt.profile); });
+    inspect_profile(profile);
+    for (const auto& alt : alternatives) inspect_profile(alt.profile);
     CaptureConverter converter(profile, calibration);
     std::optional<detail::PilotTuner> pilot_tuner;
     if (detail::PilotTuner::eligible(profile, search))
@@ -1775,7 +1784,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                             break_tuning();
                             input_frame += count;
                         } else {
-                            const bool use_fm_if = short_fm_bank && segment->satellite_if;
+                            const bool use_fm_if = tracking != Tracking::general && segment->satellite_if;
                             if (tuning_generation && (*tuning_generation != segment->generation ||
                                                       use_fm_if != short_fm_if)) break_tuning();
                             const bool new_stream = tuning_gap || !tuning_generation;
@@ -1783,7 +1792,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                                 // Only an acknowledged IF can bypass the narrow
                                 // AF image filter. Never splice filter histories.
                                 if (use_fm_if) {
-                                    converter = CaptureConverter(profile, calibration, true);
+                                    converter = CaptureConverter(profile, calibration, tracking);
                                     short_fm_if = true;
                                 }
                                 stream_origin = input_frame;
@@ -2014,7 +2023,10 @@ public:
             throw Error("Matrix scheduled transmission requires a finite UTC message.");
         if (!power.ready && !power.window) return;
         if (armed_) throw Error("Matrix audio output was reopened during transmission.");
-        if (power.ready && profile.address_mode == AddressMode::utc &&
+        // The SO-50 serial worker must wake the relay first. It approaches
+        // a sparse DATA opening in verified RX, before taking the PTT lease.
+        const bool serial_approach = power.so50_activation && power.window && profile.mfsk_sparse_utc;
+        if (power.ready && !serial_approach && profile.address_mode == AddressMode::utc &&
             (audio::minimum_lead_seconds() == 0. || profile.mfsk_sparse_utc)) {
             // Approach the opening unkeyed for raw PCM and for long UTC
             // grids even with buffered audio. The actual reservation is selected

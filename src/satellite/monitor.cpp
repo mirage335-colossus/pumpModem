@@ -36,6 +36,13 @@ constexpr double fm_setup_budget_seconds=4., key_budget_seconds=2.,
     tx_proof_budget_seconds=.65, rx_budget_seconds=1.;
 constexpr double so50_after_setup_budget_seconds=key_budget_seconds+so50_activation_seconds+
     tx_proof_budget_seconds+rx_budget_seconds+fm_setup_budget_seconds+key_budget_seconds;
+// Rig::key_transmit has one two-second deadline for preflight, PTT
+// and TX acknowledgement. Its authorization callback is after preflight.
+// Charge only the remainder there and still reject an expired transaction.
+bool so50_key_fits(Steady::time_point began,double utc,double deadline) {
+    const double left=key_budget_seconds-std::chrono::duration<double>(Steady::now()-began).count();
+    return left>0.&&utc+left<deadline;
+}
 // This profile is deliberately narrow: wide USB-D reception, a 67 Hz
 // repeater access tone on the FM-D uplink, and CI-V PTT only.  In
 // particular, a receive-only survey or externally keyed split must never
@@ -318,7 +325,7 @@ struct Monitor::Impl {
             verified_watts=applied.tx_power_watts;
             verified_usb_mod=usb_mod;
         }
-        const auto current=[&](bool before_ptt=false) {
+        const auto current=[&](std::optional<Steady::time_point> key_began={}) {
             std::lock_guard lock(mutex);
             const double utc=utc_now();
             const double elapsed=std::chrono::duration<double>(Steady::now()-began).count();
@@ -329,7 +336,8 @@ struct Monitor::Impl {
                 desired.tx_power_watts==verified_watts&&applied.tx_power_watts==verified_watts&&
                 utc>=limits.earliest_utc&&utc<limits.latest_ready_utc&&
                 std::abs(utc-began_utc-elapsed)<.5&&
-                (!before_ptt||(utc+so50_after_setup_budget_seconds<limits.latest_ready_utc&&
+                (!key_began||(so50_key_fits(*key_began,utc,limits.latest_ready_utc-
+                    (so50_after_setup_budget_seconds-key_budget_seconds))&&
                     (!current_pass||current_pass())));
         };
         RigPlan wake_plan;
@@ -350,7 +358,8 @@ struct Monitor::Impl {
         // Bound the remaining serial exchanges before emitting the carrier.
         // Key readback, dwell, RX, FM split restore and DATA keying each keep
         // the Rig deadlines. An activation that cannot leave room is unused.
-        auto error=rig.key_transmit([&] {return current(true);});
+        const auto wake_key_began=Steady::now();
+        auto error=rig.key_transmit([&] {return current(wake_key_began);});
         if(!error.empty())return "SO-50 wake PTT · "+error;
         const auto wake_start=Steady::now();
         {
@@ -371,6 +380,26 @@ struct Monitor::Impl {
             return "SO-50 activation cancelled; radio returned to RX";
         if(!error.empty())return "SO-50 wake carrier verification · "+error;
         if(!carrier)return "SO-50 wake carrier ended before activation completed";
+        // Do not start the 3 s keyed playback lease while waiting for
+        // a 12.288 s opening. Reserve the split restoration and keying
+        // deadlines first. Take the most recent Doppler dials near DATA.
+        const auto wait_in_rx=[&](double until) {
+            while(current()&&utc_now()<until) {
+                std::unique_lock lock(mutex);
+                wake.wait_for(lock,std::chrono::milliseconds(10));
+            }
+        };
+        double key_at=0.;
+        if(const double period=limits.opening_period_seconds;period>0.) {
+            const double latest_key=limits.latest_ready_utc-key_budget_seconds-.2;
+            const double ready_by=utc_now()+fm_setup_budget_seconds;
+            key_at=latest_key-period*std::max(0.,std::floor((latest_key-ready_by)/period));
+            {
+                std::lock_guard lock(mutex);
+                state="SO-50 · timer active · waiting in RX for DATA";
+            }
+            wait_in_rx(key_at-fm_setup_budget_seconds);
+        }
         RigPlan data_plan;
         {
             std::lock_guard lock(mutex);
@@ -380,6 +409,7 @@ struct Monitor::Impl {
         if(!current())return "SO-50 DATA cancelled before split restoration";
         if(auto error=rig.tune(data_plan,true,false);!error.empty())return "SO-50 DATA restore · "+error;
         if(rig.usb_mod_level()!=verified_usb_mod)return "SO-50 USB MOD changed during DATA restore";
+        if(key_at>0.)wait_in_rx(key_at);
         if(!current())return "SO-50 DATA cancelled after timer activation";
         return {};
     }
@@ -571,10 +601,14 @@ struct Monitor::Impl {
                         if(error.empty()&&physical)error="Release manual PTT before preparing satellite playback";
                     } else if(!already_keyed&&!manual) {
                         if(wake_limits)error=activate_so50(*rig,ticket,this_window,key_stop_token,*wake_limits);
-                        if(error.empty())error=rig->key_transmit([this,ticket,this_window,key_stop_token,wake_limits] {
+                        const auto key_began=Steady::now();
+                        if(wake_limits&&error.empty()&&utc_now()+key_budget_seconds>=wake_limits->latest_ready_utc)
+                            error="SO-50 DATA keying no longer fits the scheduled window";
+                        if(error.empty())error=rig->key_transmit([this,ticket,this_window,key_stop_token,wake_limits,key_began] {
                             std::lock_guard authorize(mutex);
                             const double utc=utc_now();
-                            const bool access=!wake_limits||(utc>=wake_limits->earliest_utc&&utc+key_budget_seconds<wake_limits->latest_ready_utc&&
+                            const bool access=!wake_limits||(utc>=wake_limits->earliest_utc&&
+                                so50_key_fits(key_began,utc,wake_limits->latest_ready_utc)&&
                                 valid_so50_activation(mode,desired)&&desired.tx_power_watts==applied.tx_power_watts);
                             return access&&!key_stop_token.stop_requested()&&(!current_pass||current_pass())&&ticket==key_ticket&&window==this_window&&
                                 requested&&automatic&&transmitting&&key_actions&&key_requested&&!manual_key&&
@@ -1105,6 +1139,7 @@ bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::funct
         // ten-minute timer. Never substitute an assumed prior activation.
         if(keying!=TransmitKeying::civ||!valid_so50_activation(s.mode,s.desired)||!valid_so50_activation(s.mode,s.applied)||
            !std::isfinite(a.earliest_utc)||!std::isfinite(a.latest_ready_utc)||!std::isfinite(a.latest_end_utc)||
+           !(a.opening_period_seconds==0.||a.opening_period_seconds==12.288)||
            !(a.earliest_utc>=0&&a.latest_ready_utc>a.earliest_utc&&a.latest_end_utc>a.latest_ready_utc)||
            a.latest_end_utc-a.earliest_utc>so50_timer_seconds||utc<a.earliest_utc||
            utc+fm_setup_budget_seconds+so50_after_setup_budget_seconds>=a.latest_ready_utc||

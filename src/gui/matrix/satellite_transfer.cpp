@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 
@@ -391,7 +392,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
 std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpportunity op,
     Site station,Site peer,SatelliteSettings settings,double utc,std::size_t words,
     unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule,
-    bool immediate=false,bool preceding_grid=false) {
+    bool immediate=false,bool preceding_grid=false,std::optional<matrix::UtcTime> fixed_opening={}) {
     if(!words||words>matrix::private_train_limit||op.index>=catalog().size()||!std::isfinite(utc)||
        !std::isfinite(op.window.start_utc)||!std::isfinite(op.window.end_utc)||
        !std::isfinite(op.window.peak_utc)||
@@ -410,7 +411,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     // Aim around culmination. Re-evaluate the weakest part of the WHOLE
     // train after each rate change, including any shorter retry.
     // The short fixed search deliberately makes no global optimum claim.
-    const auto reference=immediate?first:peak;
+    const auto reference=fixed_opening?seconds(*fixed_opening):immediate?first:peak;
     auto p=legs(orbit,station,peer,reference,op.correction,op.reception_radius_miles);
     if(!p)return {};
     if(op.courtesy_orbits&&!mode.matrix_fm()&&!settings.avoid_fragile)settings.automatic_courtesy=true;
@@ -453,12 +454,13 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
             const double cadence=std::chrono::duration<double>(profile.utc_opening_period()).count();
             desired=std::min(desired,last-duration-slack-cadence);
         }
-        auto start=opening(std::max(first,desired),profile);
+        auto start=fixed_opening?*fixed_opening:opening(std::max(first,desired),profile);
         if(preceding_grid) {
             start-=profile.utc_opening_period();
             if(seconds(start)<first)return {};
         }
         const double begin=seconds(start);
+        if(fixed_opening&&begin<first)return {};
         duration=satellite_airtime(profile,words,lead,quiet,matrix::utc_transmit_word_address(profile,start,0));
         // A fresh timer carrier precedes every controlled SO-50 train.
         // No length field or peer observation can extend its ten minutes.
@@ -607,9 +609,86 @@ bool improves(const SatelliteTransfer& offer,const SatelliteTransfer& original) 
     return airtime(offer)<airtime(original)-.001||offer.min_margin_db>original.min_margin_db+.05;
 }
 
+// A long SO-50 word can fit on only one or two UTC openings. The common
+// peak, the downlink peak and the best complete reservation need not agree.
+// This fallback is only for an agreed, fixed-duration FM calendar. Keep the
+// short search above for ordinary fits and for locally adaptive waveforms.
+std::optional<SatelliteTransfer> so50_openings(const Orbit& orbit,SatelliteOpportunity op,
+    Site station,Site peer,SatelliteSettings settings,double utc,std::size_t words,
+    unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule,
+    const matrix::LinkPlan& plan) {
+    const auto& mode=catalog()[op.index];
+    const auto& profile=plan.profile;
+    const double first=std::max(utc,op.window.start_utc+.25),last=op.window.end_utc-.25;
+    const double slack=schedule==SatelliteSchedule::conditional?op.launch_slack_seconds:0.;
+    if(!plan.fits||!profile.fm_compact||profile.packed()||!matrix::valid_quiet_slots(quiet)||
+       !(first>=0.&&last>first&&last-first<7200.&&last<1.e10&&slack>=0.)||
+       !std::isfinite(utc)||!std::isfinite(op.window.peak_utc)||orbit.norad()!=mode.norad||
+       !satellite_in_bands(mode,settings.bands)||!satellite_channel_in_passband(mode,op.offset,settings))
+        return {};
+    const double span=satellite_airtime(profile,words,0,quiet)+slack;
+    if(span>last-first||(schedule==SatelliteSchedule::conditional&&span>so50_timer_seconds))return {};
+    auto start=opening(first,profile);
+    const auto step=profile.utc_opening_period();
+    // An exactly aligned time converted from double may round upward by
+    // a fraction of a microsecond when converted back to nanoseconds.
+    if(seconds(start-step)>=first)start-=step;
+    const double required=settings.shared_cn0_db_hz.value_or(plan.cn0_db_hz-plan.margin_db+settings.margin_db);
+    settings.health={};
+
+    // Bound the downlink over a batch of starts. As in courtesy_overlap,
+    // 12.1 km/s bounds Earth-fixed travel including the time correction.
+    // Moving the satellite closer AND higher, dropping the area penalty,
+    // ignoring uplink capture and allowing a clear relay can only improve
+    // SO-50's fixed-output UHF downlink. A whole batch can fail on either
+    // endpoint. No instantaneous estimate alone can admit a transmission.
+    const auto possible=[&](double t,double travel) {
+        auto down=adjusted_position(orbit,t,peer,op.correction);
+        if(!down||!(down->range_km>travel))return true;
+        down->elevation_deg=std::min(90.,down->elevation_deg+
+            std::asin(travel/down->range_km)*180./std::numbers::pi);
+        if(down->elevation_deg<5.)return false;
+        down->range_km-=travel;
+        const auto best=satellite_budget(mode,*down,*down,settings,op.offset);
+        return !best.fm_repeater||best.downlink_cn0_db_hz+credit-best.fm_loss_db+1.e-8>=required;
+    };
+    const auto level=[&](double t) {
+        const auto p=legs(orbit,station,peer,t,op.correction,op.reception_radius_miles);
+        if(!p||std::min(p->up.elevation_deg,p->down.elevation_deg)<5.)
+            return -std::numeric_limits<double>::infinity();
+        return satellite_budget(mode,p->up,p->down,settings,op.offset).with_rx_improvement(credit);
+    };
+    struct Choice {matrix::UtcTime at;double level;};
+    std::vector<Choice> choices;
+    constexpr int batch=12;
+    for(auto lo=start;seconds(lo)+span<=last;lo+=step*batch) {
+        auto hi=lo+step*(batch-1);
+        while(hi>lo&&seconds(hi)+span>last)hi-=step;
+        const double middle=(seconds(lo)+seconds(hi))*.5;
+        const double travel=12.1*((seconds(hi)-seconds(lo))*.5+1.e-5);
+        if(!possible(middle,travel)||!possible(middle+span,travel))continue;
+        for(auto at=lo;at<=hi;at+=step) {
+            const double begin=seconds(at);
+            const double left=level(begin);
+            if(left+1.e-8<required)continue;
+            const double worst=std::min(left,level(begin+span));
+            if(worst+1.e-8>=required)choices.push_back({at,worst});
+        }
+    }
+    std::ranges::sort(choices,[](const auto& a,const auto& b) {
+        return a.level==b.level?a.at<b.at:a.level>b.level;
+    });
+    for(const auto& candidate:choices) {
+        if(auto fit=forecast_window(orbit,op,station,peer,settings,utc,words,quiet,repeats,credit,
+                                    schedule,false,false,candidate.at))return fit;
+    }
+    return {};
+}
+
 std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteOpportunity op,
     Site station,Site peer,SatelliteSettings settings,double utc,std::size_t words,
-    unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule) {
+    unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule,
+    const matrix::LinkPlan* calendar=nullptr) {
     if(op.index>=catalog().size())return {};
     const auto& mode=catalog()[op.index];
     const auto try_window=[&](SatelliteOpportunity window,bool immediate=false) {
@@ -663,6 +742,19 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
             if(fit&&(!result||improves(*fit,*result)))
                 result=std::move(fit);
         }
+    }
+    if(!result&&mode.norad==27607&&(calendar||settings.minimum_word_seconds>0.||settings.shared_cn0_db_hz)) {
+        const auto search=[&](const matrix::LinkPlan& plan) {
+            return so50_openings(orbit,op,station,peer,settings,utc,words,quiet,repeats,credit,schedule,plan);
+        };
+        if(calendar)return search(*calendar);
+        auto gap=matrix_interruption(mode,settings.gap_seconds);
+        gap.minimum_word_seconds=settings.minimum_word_seconds;
+        const auto channel=matrix::SatelliteChannel::scheduled(mode.norad);
+        const double carrier=mode.uplink_hz+op.offset;
+        return search(settings.shared_cn0_db_hz?
+            shared_satellite_plan(channel,carrier,*settings.shared_cn0_db_hz,settings.margin_db,gap,1,true):
+            pass_word_plan(channel,carrier,gap,1,true));
     }
     if(!result&&((schedule==SatelliteSchedule::conditional&&mode.norad==7530)||mode.norad==39444)) {
         // A pass may enter or leave shadow. Search the eligible fragments
@@ -768,7 +860,7 @@ std::optional<SatelliteTransfer> forecast_configured(const Orbit& orbit,Satellit
         for(std::size_t i=0;i<plans.size();++i) {
             const auto& profile=plans[i].profile;
             if(profile.mfsk_sparse_utc) {
-                if(words>profile.mfsk_interleave_depth())continue;
+                if(!profile.fm_compact&&words>profile.mfsk_interleave_depth())continue;
                 if(schedule==SatelliteSchedule::conditional&&
                    op.launch_slack_seconds<std::chrono::duration<double>(profile.utc_opening_period()).count())continue;
             }
@@ -783,7 +875,7 @@ std::optional<SatelliteTransfer> forecast_configured(const Orbit& orbit,Satellit
         });
         for(const auto i:order) {
             settings.minimum_word_seconds=options[i];
-            result=forecast_transfer(orbit,op,station,peer,settings,utc,words,quiet,repeats,credit,schedule);
+            result=forecast_transfer(orbit,op,station,peer,settings,utc,words,quiet,repeats,credit,schedule,&plans[i]);
             if(!result)continue;
             result->pass_target_seconds=target;
             break;
@@ -825,13 +917,20 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
         result.failure=SatellitePassAssessment::no_path;
         return result;
     }
+    // SO-50 can use a different UTC opening when the common peak misses
+    // the edge of a destination area. Try the full reservation first.
+    if(mode.norad==27607) {
+        result.transfer=plan_transfer(orbit,op,station,peer,settings,utc,words,quiet,repeats,schedule);
+        if(result.transfer)return result;
+    }
     const auto p=legs(orbit,station,peer,mode.geostationary()?first:
         std::clamp(op.window.peak_utc,first,last),op.correction,op.reception_radius_miles);
     if(!p||std::min(p->up.elevation_deg,p->down.elevation_deg)<5) {
         result.failure=SatellitePassAssessment::no_path;
         return result;
     }
-    result.transfer=plan_transfer(orbit,op,station,peer,settings,utc,words,quiet,repeats,schedule);
+    if(mode.norad!=27607)
+        result.transfer=plan_transfer(orbit,op,station,peer,settings,utc,words,quiet,repeats,schedule);
     if(result.transfer)return result;
     result.failure=SatellitePassAssessment::unsupported_or_timing;
     // The same window, reserve, UTC calendar, oscillator search, relay
@@ -858,7 +957,11 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
        !std::isfinite(utc)||!std::isfinite(transfer.start_utc)||!std::isfinite(transfer.latest_end_utc)||
        utc<transfer.start_utc||utc>transfer.latest_end_utc)return false;
     const auto& mode=catalog()[transfer.index];
-    if(mode.norad==27607&&transfer.latest_end_utc-transfer.start_utc>so50_timer_seconds)return false;
+    if(mode.norad==27607&&
+       (transfer.latest_end_utc-transfer.start_utc>so50_timer_seconds||
+        transfer.link.inputs.reserve_db!=budget.margin_db||
+        !(transfer.min_margin_db+1.e-8>=budget.margin_db)||
+        transfer.link.shared_cn0_db_hz!=budget.shared_cn0_db_hz))return false;
     const auto channel=matrix::SatelliteChannel::scheduled(mode.norad);
     if(transfer.power!=TxPower{budget.watts,budget.auto_scale}||transfer.usb_power!=budget.automatic_power||
        orbit.norad()!=mode.norad||!transfer.link.inputs.carrier_hz||
@@ -885,7 +988,7 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
         const auto& rx=peer.profile;
         if(!peer.fits||tx.satellite_channel!=rx.satellite_channel||!tx.coded_mfsk||tx.mfsk_message_words||tx.fm_compact!=rx.fm_compact||tx.so131_narrow!=rx.so131_narrow||tx.waveform!=rx.waveform||
            tx.mfsk_sparse_utc!=rx.mfsk_sparse_utc||
-           (tx.mfsk_sparse_utc&&transfer.payload_words>rx.mfsk_interleave_depth())||
+           (tx.mfsk_sparse_utc&&!tx.fm_compact&&transfer.payload_words>rx.mfsk_interleave_depth())||
            tx.copies!=rx.copies||tx.mfsk_looks!=rx.mfsk_looks||
            tx.mfsk_interleave_depth()!=rx.mfsk_interleave_depth())return false;
     } else if(transfer.pass_target_seconds)return false;

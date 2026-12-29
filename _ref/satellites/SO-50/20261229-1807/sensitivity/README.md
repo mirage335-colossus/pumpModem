@@ -5,6 +5,16 @@ for this pass.** The short field transmission used a different waveform.
 The 145 s result is a calculation and a simulation using Matrix at
 `0514de20`. Only the 20.48 s word was sent.
 
+**Later comparison and correction.** The [four-calendar Auto
+study](../../../../../docs/validation.md#so-50-automatic-sensitivity)
+uses the same orbit and sites with the new receiver. The 0/29 Auto
+result below belongs to the earlier two-calendar bank. In the 145.408 s
+simulation below, the fixed seed selected the channel and oscillator
+realization. The native simulator generates fresh background noise.
+The paired settings share timing and channel assumptions, with no
+guarantee of identical receiver noise. The separate recorded-audio noise
+injections use their own explicit seeds.
+
 [Field record](../README.md) · [Native estimates and simulation results](estimate.txt) ·
 [Receiver noise trials](noise.csv)
 

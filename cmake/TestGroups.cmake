@@ -111,6 +111,9 @@ set(_aliases
   "matrix_simulation_replay=matrix_simulation"
   "matrix_audio_sub9=test_matrix_audio"
   "matrix_satellite_if=test_matrix_audio"
+  "matrix_so50_activation=test_matrix_audio"
+  "matrix_so50_brief_if=test_matrix_audio"
+  "matrix_so50_long_if=test_matrix_audio"
   "matrix_vulkan_core_plan=test_matrix_vulkan_core"
   "matrix_interference_compound=test_matrix_interference"
   "matrix_long_interleave=test_matrix_interleave"
@@ -178,6 +181,8 @@ set(_prerequisites_gui_legacy_reference_scan test_gui_legacy_live)
 set(_prerequisites_gui_legacy_time_scan test_gui_legacy_live)
 set(_prerequisites_gui_legacy_sos test_gui_legacy_live)
 set(_prerequisites_satellite_panel_fm test_satellite_panel)
+set(_prerequisites_satellite_so50_sparse test_satellite_transfer)
+set(_prerequisites_satellite_so50_last_opening test_satellite_monitor)
 set(_prerequisites_satellite_so131_edges test_satellite_fm)
 set(_prerequisites_satellite_live_fm test_satellite_live)
 set(_prerequisites_satellite_panel_maps test_satellite_panel)

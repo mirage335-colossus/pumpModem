@@ -14,6 +14,9 @@ namespace datapump::matrix::detail {
 // look-ahead interval of actual PCM so acquisition also corrects the onset.
 // The FFT never votes on DATA, quiet, keys, addresses or transmitter state.
 class SatelliteIf {
+public:
+    enum class Tracking { general, so50, so50_64ms };
+private:
     using Complex = std::complex<float>;
     static constexpr int n=1024, rows=96, edge=160, bins=2*edge+1;
     static constexpr double rate=48000, bin=rate/n;
@@ -33,7 +36,9 @@ class SatelliteIf {
     std::size_t write_=0, size_=0;
     std::uint64_t frames_=0;
     double frequency_=0,phase_=0,clock_scale_;
-    bool locked_=false, short_fm_;
+    bool locked_=false, short_fm_, integrate_fm_;
+    static constexpr int grid_scale=4, grid_radius=edge*grid_scale;
+    std::array<float,2*grid_radius+1> grid_power_{};
     static constexpr unsigned settled_looks=rows/8; // 1.024 s at four frames per decision
     unsigned supported_looks_=0;
     unsigned empty_intervals_=0;
@@ -74,7 +79,7 @@ class SatelliteIf {
             }
             if(!persistent[j])votes[j]=std::min(score,4.f);
         }
-        // The two compact FM calendars share a reference 900 Hz above
+        // The compact FM calendars share a reference 900 Hz above
         // the relay carrier. Both start 500 Hz below that reference.
         // The shorter grid uses only the lower half of the longer grid.
         const bool fm=band.half_span==500;
@@ -96,6 +101,11 @@ class SatelliteIf {
                     if(j>mid+span/3)right+=votes[j];
                 }
                 if(!fm&&std::abs((k-edge)*bin-frequency_)<=bin)baseline=std::max(baseline,strength);
+                // A half-width train plus an intermittent FM carrier
+                // can masquerade as a full grid displaced by ~450 Hz.
+                // Require more than one cell's capped vote on each
+                // outer third before accepting a full-width proposal.
+                if(integrate_fm_&&fm&&!width&&std::min(left,right)<=4)continue;
                 if(distinct<std::min(slow?5:7,span)||std::min(left,right)<3)continue;
                 if(fm) {
                     // Use a residual carrier and mirrored sideband only to
@@ -142,7 +152,7 @@ class SatelliteIf {
         }
         const double step=std::abs(hz-frequency_);
         if(short_fm_ && fm && locked_ && supported_looks_==settled_looks) {
-            // Ten or eleven 32 ms placements fit into the newest 341 ms.
+            // At least five 32 or 64 ms placements fit in the newest 341 ms.
             // A fading sideband can leave a strong old grid in the FIFO.
             // Require changing fresh positions before extending its lock.
             const auto stride=rows/history.size();
@@ -209,11 +219,76 @@ class SatelliteIf {
     }
 
     template<int scale>
-    void project(Peaks& row,std::stop_token stop) {
-        constexpr int count=n*scale, radius=edge*scale, width=2*radius+1;
+    void transform(std::stop_token stop) {
+        constexpr int count=n*scale;
         const auto start=(write_+capacity-count)%capacity;
         for(int j=0;j<count;++j)spectrum_[j]=delay_[start+j]*window_[j*(8/scale)];
         modem::detail::search_fft::fft(std::span(spectrum_).first(count),false,plan_,stop);
+    }
+
+    // A weak 64 ms train may have no individual peaks above the ordinary
+    // threshold. Accumulate 48 disjoint spectra (4.096 s) before measuring
+    // the excess at the 16 public tones over the gaps halfway between them.
+    // A narrow grid fits entirely inside the full grid. Refine a recent
+    // lock only within that overlap, never jump to a competing cluster.
+    void integrate_grid(const audio::IfBand& band,std::stop_token stop) {
+        constexpr int count=n*grid_scale;
+        constexpr double step=rate/count;
+        transform<grid_scale>(stop);
+        for(int j=-grid_radius;j<=grid_radius;++j)
+            grid_power_[grid_radius+j]+=std::norm(spectrum_[(count+j)%count]);
+        if(frames_%(2*rows))return;
+        const bool recent=locked_&&empty_intervals_<rows/4;
+        // Ignore periodic sidelobes far below the dominant grid. Use
+        // the 16th strongest bin so one persistent carrier cannot set
+        // the floor for all 16 positions.
+        auto sorted=grid_power_;
+        const auto top=sorted.end()-16;
+        std::nth_element(sorted.begin(),top,sorted.end());
+        const auto floor=std::max(1.e-30f,.2f* *top);
+        const int lo=int(std::ceil(band.low/step)), hi=int(std::floor(band.high/step));
+        constexpr double threshold=2.;
+        double best=threshold, center=frequency_;
+        for(double spacing:{62.5,31.25}) {
+            if(recent&&spacing==62.5)continue;
+            for(int k=lo;k<=hi;++k) {
+                if(recent&&std::abs(k*step-frequency_)>band.half_span)continue;
+                const auto power=[&](double j) {
+                    return grid_power_[grid_radius+k+std::lround((j*spacing-500.)/step)];
+                };
+                double left=0,right=0;
+                unsigned hits=0;
+                for(int j=0;j<16;++j) {
+                    const auto tone=2*power(j), gap=power(j-.5)+power(j+.5);
+                    if(tone+gap<=floor)continue;
+                    // Cap individual lines and require activity on both
+                    // sides of the grid. One carrier cannot steer the LO.
+                    const auto contrast=std::clamp((tone-gap)/(tone+gap),-1.f/3,1.f/3);
+                    (j<8?left:right)+=contrast;
+                    hits+=contrast>0;
+                }
+                if(hits>=11&&std::min(left,right)>.6&&left+right>best) {
+                    best=left+right;
+                    center=k*step;
+                }
+            }
+        }
+        // Different subsets of tones can displace the maximum by
+        // one or two positions while still in the fine search.
+        const bool moved=std::abs(center-frequency_)>190;
+        if(best>threshold&&(!recent||moved)) {
+            if(moved)frequency_=center;
+            locked_=true;
+            supported_looks_=settled_looks;
+            empty_intervals_=confirmations_=0;
+        }
+        grid_power_.fill(0);
+    }
+
+    template<int scale>
+    void project(Peaks& row,std::stop_token stop) {
+        constexpr int count=n*scale, radius=edge*scale, width=2*radius+1;
+        transform<scale>(stop);
         std::array<float,width> power;
         for(int j=0;j<width;++j)power[j]=std::norm(spectrum_[(count+j-radius)%count]);
         // Estimate the noise *locally*. A sloping IF response or a much
@@ -256,6 +331,8 @@ class SatelliteIf {
                 previous_long_[j]=longer[j]>0;
             }
         }
+        if(integrate_fm_&&frames_%grid_scale==0&&band.half_span==500)
+            integrate_grid(band,stop);
         if(frames_<rows||frames_%4)return;
         // For short SO-50 FM placements, prefer the 42.7 ms view for
         // frequency resolution and use the 21.3 ms view as a fallback.
@@ -297,7 +374,8 @@ class SatelliteIf {
 public:
     static constexpr double center_hz=12000;
     static constexpr std::size_t workspace=1200*1024;
-    explicit SatelliteIf(double raw_scale=1,bool short_fm=false):clock_scale_(raw_scale),short_fm_(short_fm) {
+    explicit SatelliteIf(double raw_scale=1,Tracking tracking=Tracking::general):
+        clock_scale_(raw_scale),short_fm_(tracking!=Tracking::general),integrate_fm_(tracking==Tracking::so50_64ms) {
         for(int i=0;i<8*n;++i)window_[i]=float(.5-.5*std::cos(std::numbers::pi*i/(4*n)));
     }
     double offset_hz() const {return frequency_;}

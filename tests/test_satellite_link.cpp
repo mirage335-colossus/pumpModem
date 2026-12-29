@@ -41,6 +41,9 @@ satellite::Position path(double range,double elevation) {
 }
 void receive_windows() {
     constexpr satellite::Pass typical{1000,1900,1450,50};
+    for(double utc:{1000.,1050.,1850.,1900.})
+        check(matrix_receive_window(typical,mode(27607),utc,0.),
+              "An asymmetric SO-50 reservation could lose IF capture near a pass edge");
     const auto& rs=mode(44909);
     // The public 480 s duration dominates the 450 s middle half.
     check(!matrix_receive_window(typical,rs,1194,0)&&matrix_receive_window(typical,rs,1195,0)&&
@@ -621,6 +624,10 @@ void fm_repeater_budget() {
             if(shared)bank_settings.shared_cn0_db_hz=55.;
             const auto plans=pass_receive_plans(relay,relay.uplink_hz,bank_settings);
             check(!plans.empty(),"FM relay has no public receive calendar");
+            if(id==27607&&!shared)
+                check(plans.size()==4&&plans[0].word_seconds==20.48&&plans[1].word_seconds==5.12&&
+                      plans[2].word_seconds==147.456&&plans[3].word_seconds==12.288,
+                      "SO-50 lost a short or high-sensitivity public calendar");
             double work=0.;
             bool long_word=false, short_page=false, full_page=false;
             for(const auto& plan:plans) {
@@ -633,10 +640,20 @@ void fm_repeater_budget() {
                           matrix::SatelliteChannel::scheduled(relay.norad),
                       "automatic/shared satellite RX calendar lost its scheduled Matrix identity");
                 const bool short_train=profile.so131_narrow&&plan.word_seconds>=20.;
+                if(profile.mfsk_sparse_utc) {
+                    check(!shared&&id==27607&&profile.fm_compact&&profile.mfsk_interleave_depth()==1&&
+                          profile.utc_opening_period()==std::chrono::milliseconds(12288)&&
+                          profile.tone_samples()==512&&plan.search.carrier_radius_hz>=290.&&
+                          plan.search.quiet_slots==matrix::satellite_quiet_slots&&
+                          ((profile.fm_half_khz()&&profile.copies==6&&profile.address_step()==1)||
+                           (!profile.fm_half_khz()&&profile.copies==72&&profile.address_step()==12)),
+                          "Unexpected sparse SO-50 grid or carrier coverage");
+                    profile.validate();
+                }
                 full_page|=profile.mfsk_interleave_depth()>=satellite_page_depth;
                 check(profile.fm_compact==relay.matrix_fm_audio()&&profile.coded_mfsk&&
                       profile.so131_narrow==(relay.norad==101101)&&
-                      profile.mfsk_interleave_depth()>=(short_train?2:satellite_page_depth),
+                      (profile.mfsk_sparse_utc||profile.mfsk_interleave_depth()>=(short_train?2:satellite_page_depth)),
                       "Automatic or shared FM calendar lost its public alphabet or 50-bit interleaving");
                 if(profile.so131_narrow) {
                     const auto tones=satellite_tone_range(profile);

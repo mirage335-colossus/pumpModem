@@ -2482,6 +2482,113 @@ unnecessary for the [current replay](matrix-satellite.md#checking-the-wide-recei
 This offline work does not qualify a new live pass, sustained local
 UHF tracking, RF deviation, or the state of the spacecraft timer.
 
+### SO-50 automatic sensitivity
+
+The [four-schedule receiver](matrix-satellite.md#so-50-sensitivity-and-airtime)
+adds 147.456 s and 12.288 s words to the original 20.480 s and 5.120 s
+choices. At the default one-second gap, their predicted total downlink
+floors including FM loss are 26.35 and 29.67 dB-Hz respectively. Automatic
+admission now compares the unrounded physical C/N₀ with each waveform's
+requirement. The displayed equivalent loss is still rounded up. The sender
+keeps the full reserve, uplink capture requirement, five quiet slots,
+ten-minute activation timer and 25 s automatic launch allowance.
+
+Use this offline command from the repository root after building the
+transfer test.
+
+```sh
+build/dev/test_satellite_transfer --so50-week _ref/satellites/SO-50/20261229-1807/SO-50.kvn
+```
+
+For the [archived reference week](../_ref/satellites/SO-50/20261229-1807/sensitivity/README.md)
+starting 29 December 2026 UTC from Cedar Park to Sherwood, the baseline
+Auto planner admitted no one-word transfers at 13 dB. With the same
+50 W, 0 dBi sites, typical noise and 250 mW reference EIRP, **19 of 29**
+shared passes admit one word. Fourteen use 12.288 s and five use
+147.456 s. Fourteen also admit a five-word 61.44 s train. Each accepted
+reservation passes the launch path recheck. On the recorded pass the
+new planner places 147.456 s of DATA 28.672 s later than the original
+opening and predicts **13.2774 dB** minimum margin including setup. Only
+the earlier 20.48 s burst was transmitted. These are dated reference
+forecasts, conditional on availability, with no traffic, obstruction
+or rotation model. They do not estimate a field success probability.
+
+The regular `satellite_transfer` check includes a different orbit and
+an asymmetric 25-mile destination disk. An independent scan of the
+agreed UTC grid finds a viable opening more than 30 s from the centered
+placement, missed by the earlier heuristic. It checks both sides of the
+loss boundary, exact alignment at the last viable opening, stale settings
+and the full reservation. The scheduler uses optimistic downlink bounds
+to skip groups of impossible starts. An endpoint check alone cannot
+admit a candidate.
+
+`matrix_so50_activation` uses the production playback gate and in-memory
+IC-7100. Waiting for a sparse opening before starting activation left
+less than the 15.65 s serial budget. Starting the DATA key immediately
+after wake could instead exhaust the three-second heartbeat lease. The
+serial owner now waits in RX, preserving both deadlines. Both new
+waveforms reached the next opening with the 67 Hz encoder active, two
+key events and verified cleanup. Every sample sent to the test device
+matched the FM exciter for the post-activation UTC address within
+10⁻⁶. `satellite_monitor` also cancels during the RX wait.
+
+`satellite_so50_last_opening` starts seven seconds into the reservation
+and delays the DATA VOX readback by 350 ms. The initial implementation
+rejected this case by counting two full seconds for keying again after
+preflight. Charging the time remaining in the same transaction allowed
+the second opening while retaining the three-second lease and refusing
+a reservation without enough time to wake the repeater.
+
+`satellite_so50_sparse` recovered all five words through the
+native FM model with a 5.5 s timestamp displacement, 53 Hz carrier error
+and 30 dB-Hz total downlink, then completed on five quiet observations.
+
+The new 48 kHz WideIF tests stream the FM exciter and repeater, a
+68 dB-Hz uplink with 100 Hz error, a −23.5 Hz/s slope and 200 ms dial
+holds. The CPU receiver has all four schedules, the amateur key and
+FEC 0. Each case recovered word 1004 at its UTC address and completed
+after five quiet observations with no input gaps.
+
+| DATA seconds | RF offset | Total C/N₀ | Score | Cutoff |
+|---:|---:|---:|---:|---:|
+| 12.288 | +5000 Hz | 29.70 dB-Hz | 14.29 | 8.93 |
+| 12.288 | −3187.5 Hz | 32.52 dB-Hz | 16.30 | 8.93 |
+| 147.456 | −3187.5 Hz | 26.50 dB-Hz | 21.36 | 8.73 |
+
+The second case initially failed. A half-width train plus an intermittent
+carrier won a false full-width fit for 7.424 s. Requiring more than one
+cell's maximum vote in each outer third fixed the displacement. A
+separate 4.096 s grid comparison enables weaker acquisition. Rejecting
+weak periodic sidelobes relative to the 16th strongest cell preserved
+the 32 ms crossing, dropout and 400 Hz handoff controls. These examples
+test acquisition and closure at particular levels and offsets. They
+cannot qualify sensitivity over the entire RF window.
+
+The final four-calendar replay of the full 457.748 s Arkansas capture
+decoded `ab3pi` once at the original address, with score 11.518 above
+9.015 and physical closure. Cuts with 2.5, 24 and 86.112 s of preceding
+audio scored 10.582, 11.159 and 11.772. The 24 s cut also passed with
+127-frame callbacks. The cancelled B interval and a +20 s timestamp
+shift produced no DATA or completion. All seven runs had zero input
+gaps. Only the original 20.48 s waveform is present in this recording.
+
+On the Ryzen 5 PRO 5650U, native CPU `--timing-fm-pass` used 24 workers.
+The four schedules total 0.996739 of the planning budget. The first
+1,196,032 dated noise samples took 22.30 s of receiver service. All
+four schedules then advanced 40,960 samples in 1.01 s (0.197 s per
+input second), without gaps, acquisition exhaustion or GPU work. This
+bounded IQ search check excludes IF conversion and live radio overhead.
+
+The desktop build and all 28 shared contract checks passed. The Matrix
+run passed 78 of 79 checks. The sole failure was the earlier weak-HF
+Console wording assertion above. Its fixture now checks the exact eight
+320 ms sections, with the same copy, rate, hold and reload checks. The
+rebuilt GUI test passed separately. The last-opening regression was
+added during that run. It passed alongside the final activation, sparse
+page, live FM and panel FM tests. All 80 currently registered Matrix
+checks passed across runs. The full group was not repeated after the
+keying deadline and test updates.
+
 ## SO-131 scheduled FSK
 
 The [scheduled direct USB-D grid](matrix-satellite.md#so-131-scheduled-fsk)

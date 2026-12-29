@@ -706,7 +706,9 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
                 const double cadence=pass->grid_seconds();
                 const double slack=pass->latest_end_utc-pass->end_utc;
                 const double final_opening=pass->start_utc+std::floor(slack/cadence)*cadence;
-                activation=So50Activation{pass->start_utc,final_opening,pass->latest_end_utc};
+                activation=So50Activation{pass->start_utc,final_opening,pass->latest_end_utc,
+                    pass->link.plan.profile.mfsk_sparse_utc?cadence:0.};
+                power.so50_activation=true;
             }
         }
         if(allow_drive&&drive_eligible_&&!noise&&key==TransmitKeying::civ&&usb_&&*usb_&&
@@ -3059,6 +3061,8 @@ std::string SatellitePanel::channel_summary(SatellitePlacement placement) {
                 <<" Hz below carrier · "<<matrix::fm::audio_center_hz<<" Hz audio · 2.2 kHz SSB.\n";
             if(m.norad==27607)
                 info<<"SO-50 timer · scheduled Auto/CI-V sends 74.4 Hz for 2 s, then 67 Hz DATA.\n"
+                    <<"Auto · match Pass use, Shared C/N₀ and Relay gaps at both stations.\n"
+                    <<"Check DATA duration · a weak path can take 147.456 s per word.\n"
                     <<"Manual station · activate its ten-minute timer before DATA.\n"
                     <<"250 mW nominal TX · attitude fades and vertical antenna nulls can interrupt a pass.\n";
         } else info<<"Experimental USB-D TX · transparent Mode 1 only, no regeneration.\n";
@@ -3299,6 +3303,11 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
              <<number(t.min_margin_db,1)<<" dB\n"
              <<"Extra RX loss after reserve "<<number(std::max(0.,t.downlink_headroom_db),1)
              <<" dB est.\n";
+            if(catalog()[t.index].norad==27607&&t.link.plan.profile.mfsk_sparse_utc) {
+                const auto slots=t.link.plan.profile.receive_tail_slots(t.payload_words,t.quiet);
+                s<<"Peer RX · keep listening for "<<number(t.link.plan.word_seconds*slots,1)
+                 <<" s after DATA · "<<slots<<" quiet slots\n";
+            }
             if(catalog()[t.index].matrix_fm()) {
                 s<<"Single-user repeater · requires capture and active access\n";
             } else {

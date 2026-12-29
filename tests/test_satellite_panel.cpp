@@ -2317,7 +2317,7 @@ void panel_fm_schedule() {
         check(panel.select(F::satellite_place,"Cedar Park TX")&&
               panel.activate(C::satellite_set_site)&&panel.activate(C::satellite_apply_tx)&&
               panel.select(F::satellite_peer,"Cedar Park TX")&&
-              panel.select(F::satellite_gain,"18")&&panel.select(F::satellite_margin,"0")&&
+              get(F::satellite_gain).selected=="0"&&get(F::satellite_margin).selected=="13"&&
               panel.select(F::satellite_courtesy,"100"),"Could not configure live SO-50 fixture");
         panel.refresh_usb(true);
         const double utc=next_fm_peak(9)-60.;
@@ -2330,12 +2330,30 @@ void panel_fm_schedule() {
               panel.select(F::satellite_operation,"track"),"Could not select live SO-50 target");
         panel.poll(utc+.2,true,true,false);
         panel.commit_link(panel.channel());
+        const auto receive=panel.receive_plans();
         check(panel.queue_live(utc+.2,1,{},true),"Could not reserve live SO-50 activation");
         const auto* transfer=panel.live_transfer();
-        check(transfer&&transfer->latest_end_utc-transfer->end_utc>=so50_launch_slack_seconds-.001&&
+        check(transfer&&transfer->link.plan.profile.fm_compact&&
+              transfer->link.plan.profile.mfsk_sparse_utc&&
+              transfer->link.plan.profile.utc_opening_period()==std::chrono::milliseconds(12288)&&
+              std::abs(transfer->link.plan.word_seconds-12.288)<.001&&
+              transfer->min_margin_db>=13.&&
+              transfer->latest_end_utc-transfer->end_utc>=so50_launch_slack_seconds-.001&&
+              transfer->latest_end_utc-transfer->start_utc<=so50_timer_seconds&&
+              transfer->end_utc-transfer->start_utc>12.&&
               get(F::satellite_tx_plan).text.find("74.4 Hz for 2 s")!=std::string::npos&&
-              get(F::satellite_tx_plan).text.find("DATA after activation")!=std::string::npos,
-              "Live SO-50 plan omitted activation or its preparation allowance");
+              get(F::satellite_tx_plan).text.find("DATA after activation")!=std::string::npos&&
+              get(F::satellite_tx_plan).text.find("duration 12.3 s")!=std::string::npos,
+              "Live SO-50 plan missed the 13 dB calendar or its activation allowance: "+get(F::satellite_tx_plan).text);
+        check(std::ranges::any_of(receive,[&](const matrix::LinkPlan& plan) {
+                  const auto& sent=transfer->link.plan.profile;
+                  const auto& heard=plan.profile;
+                  return heard.mfsk_sparse_utc&&heard.fm_compact&&
+                         heard.utc_opening_period()==sent.utc_opening_period()&&
+                         heard.waveform==sent.waveform&&heard.mfsk_looks==sent.mfsk_looks&&
+                         heard.copies==sent.copies&&
+                         heard.mfsk_interleave_depth()==sent.mfsk_interleave_depth();
+              }),"Live SO-50 receiver did not load the public sparse waveform");
         panel.poll(transfer->start_utc+.2,true,true,false);
         panel.commit_link(panel.channel());
         panel.poll(transfer->start_utc+.4,true,true,false);
@@ -2348,7 +2366,7 @@ void panel_fm_schedule() {
         }
         check(prepared,"Live SO-50 GUI did not prepare fake playback: "+panel.console_notice());
         auto power=panel.transmit_power();
-        check(power.ready&&power.heartbeat&&power.finish&&!power.ready({})&&!radio->key_entered,
+        check(power.so50_activation&&power.ready&&power.heartbeat&&power.finish&&!power.ready({})&&!radio->key_entered,
               "Live SO-50 playback omitted or bypassed its activation timing interlock");
         power.finish();panel.end_transmit();panel.stop();
         check(!radio->keyed,"Expired SO-50 GUI operation left PTT active");
