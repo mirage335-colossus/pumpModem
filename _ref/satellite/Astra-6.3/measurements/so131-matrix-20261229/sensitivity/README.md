@@ -213,3 +213,38 @@ mkdir -p "$out"
 "$out/study" 9 0 stress 1 22 0 0
 "$out/study" 9 0 stress 1 23 0 0
 ```
+
+### Checking the archive
+
+After the build above, run these checks from the repository root. The four
+endpoint examples above should report success flags `1, 1, 0, 1` in order.
+The fourth output column carries that result. A normal program exit alone
+does not establish a decode.
+
+```sh
+"$out/study" --references
+"$out/study" --fit > "$out/fit.tsv"
+"$out/study" --screen > "$out/screen.tsv"
+"$out/study" --tracks > "$out/tracks.tsv"
+"$out/study" --blocks > "$out/long-runs.tsv"
+for table in fit screen tracks long-runs; do
+  cmp "$out/$table.tsv" "$study/$table.tsv" || exit 1
+done
+python3 "$study/summary.py"
+```
+
+The [native reconstruction](reconstruct.hpp) uses the deployed waveform,
+the measured peaks and the saved command table. The [fits](fit.tsv) show
+the early fit, that fit evaluated on later tones without a reset, and a
+separate late fit. The [offset screen](screen.tsv) records the best shift,
+zero-shift score and leakage controls for each varied schedule. The
+reconstructed track and long-run tables matched the original tables byte
+for byte on the archiving host. The reference check verifies the listening
+WAV, the separately normalized IQ and the reconstructed DATA described in
+the [field report](../README.md#reference-files-for-implementation).
+Exact byte comparisons can be sensitive to compiler and math library changes.
+
+The [paired summary](summary.py) checks 240 unique brackets, their step
+sizes, matched trial counts and the reported mean differences. It uses
+the Python standard library and reads only the saved table. It does not
+rerun the decoder. Use the native endpoint examples to test decoding.

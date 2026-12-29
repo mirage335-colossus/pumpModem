@@ -1,0 +1,5 @@
+# max_8k_vs_48k_command_error_Hz 0.151075
+fit	first	end_exclusive	points	gain	tau_s	center_Hz	initial_Hz	RMSE_Hz	median_residual_Hz	median_abs_movement_error_Hz
+early	5	80	198	1.2499	0.555	-8.53317	70.3548	15.8593	-1.12807	4.72588
+early_on_holdout	80	128	126	1.2499	0.555	-8.53317	70.3548	27.8707	22.3967	4.57185
+late_refit	80	128	126	1.20631	0.545	13.7345	-557.215	11.8948	-0.656575	5.40025

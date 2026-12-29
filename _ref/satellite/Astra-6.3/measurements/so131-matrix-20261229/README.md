@@ -10,6 +10,8 @@ although several still swept when the transmitter ran out of correction range.
 [Listen to the 29-second USB recording](captures/SO-131-NG5P-034551-UTC.wav)
 · [Receiver decisions](analysis/AR-if-j1.txt)
 · [Station log](station/first.log)
+· [Sensitivity and longer transmissions](sensitivity/README.md)
+· [Implementation notes](../../../../satellites/SO-131/README.md)
 · [Checksums](SHA256SUMS)
 
 ![SO-131 received tone tracks before and after compensation, with a detail of intervals 88 through 99](downlink.png)
@@ -165,5 +167,33 @@ intervals needed for independent tests of acquisition and completion.
    concurrent GUI and planner work. [Provenance](station/provenance.txt)
    records the hashes observed during this test. The shared GUI library
    was rebuilt afterwards. No exact clean-build identity is inferred.
-   Verify the retained inputs and measurements with `sha256sum -c SHA256SUMS`
-   in this directory.
+   Run the [eight receiver checks](../../../../satellites/SO-131/README.md#replaying-the-receiver)
+   from the repository root. To verify the whole archive from this directory, run
+   `sha256sum -c SHA256SUMS && (cd sensitivity && sha256sum -c SHA256SUMS)`.
+
+## Reference files for implementation
+
+The three ADPCM streams and the five-second station check are the original
+recordings. Use the following derived files for repeatable comparisons.
+
+* [Arkansas IQ](analysis/matched.cf32) contains the separately normalized
+  36 s cut from step 3, with 288,000 little-endian float32 pairs, I then Q,
+  at 8 ksample/s. Regeneration from the archived stream matched the original
+  `matched.cf32` SHA-256 in [provenance](station/provenance.txt). Use the
+  longer conversion in step 2 for receiver completion and noise measurements.
+* [Reconstructed transmit DATA](station/DATA-reconstructed.s16) contains
+  983,040 mono signed little-endian 16-bit samples at 48 ksample/s. It
+  covers only the 20.480 s Matrix signal. The native exciter used a 1650 Hz
+  profile center, a −118.75 Hz shift, continuous state across 1024-sample
+  blocks and rounding after multiplication by 32500 in single precision.
+  Each of the 128 mean-square levels agrees with [the field table](analysis/command.tsv)
+  within 0.000005 dB, its rounding precision.
+
+The original full playback file `tx1798515951.s16` was unavailable during
+archiving. Its original hash remains in the provenance record. A later
+render including an assumed Morse tail did **not** reproduce that hash.
+The earlier DATA comparison above was made during the experiment. The new
+per-tone check cannot independently establish sample identity with the
+original playback, or measure the transmitted RF. The listening WAV retains
+the received identifier. The [offline reference check](sensitivity/README.md#checking-the-archive)
+rebuilds the IQ and DATA and compares the WAV with the raw recording.

@@ -38,6 +38,13 @@ compares historical tuning offsets with within-pass drift, sudden steps and
 tone distortion for every Matrix catalog entry. It includes station and
 beacon cross-checks and identifies which uncertainties remain unmeasured.
 
+**SO-131 Matrix FSK, 29 December UTC.** The [recordings and receiver comparisons](measurements/so131-matrix-20261229/README.md)
+show a complete Arkansas return with transmit compensation and jump recovery.
+The [sensitivity study](measurements/so131-matrix-20261229/sensitivity/README.md)
+estimates the residual loss and compares longer simulated transmissions.
+The [implementation notes](../../satellites/SO-131/README.md) connect both
+passes to the native replay checks.
+
 **TO-108 Matrix FSK, 29 December UTC.** The [field report](measurements/to108-matrix-20261229/README.md)
 covers a 55-copy word, stepped survey and two marker pairs. No receiver
 confirmed a return. The [recordings and replay guide](measurements/to108-matrix-20261229/replay.md)

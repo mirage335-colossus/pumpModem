@@ -221,6 +221,14 @@ separately from common oscillator wander. A fitted relaxation time near
 five pairs in a control. Neither the fit nor the apparent center is a
 universal correction. Ordinary native replay missed the word.
 
+On [29 December with transmit compensation](measurements/so131-matrix-20261229/README.md),
+the corresponding full-band median was 11.72 Hz over 108 selected tones.
+Different tone orders, fading and hardware limit the comparison. The
+[early and late fits](measurements/so131-matrix-20261229/sensitivity/README.md)
+gave 0.555 and 0.545 s. More commands reached the lower limit late in the
+word. The held-out median frequency residual was +22.4 Hz. Neither that
+residual nor the −1290 Hz receiver correction isolates spacecraft drift.
+
 ### LASARsat
 
 The [Cedar Park CW replay](lasarsat-live-reception.md) found the identifier

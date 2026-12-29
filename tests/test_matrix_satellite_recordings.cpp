@@ -248,6 +248,42 @@ void so131(const fs::path& archive, bool scout) {
     }
 }
 
+// 29 December 2026. Keep blind IF acquisition separate from the center
+// measured after reception. Both must use the same public UTC search.
+void so131_compensated(const fs::path& archive) {
+    const auto root=archive / "so131-matrix-20261229";
+    constexpr double epoch=1798515946.;
+    const Excerpt ar{"ARc-01","AR131.orbit",3724,1407618,epoch,180,0};
+    auto plan=field_plan(145925000.,436888000.,4,10,7);
+    enum class Outcome { skip, missed, ordinary, via_jumps };
+    using enum Outcome;
+    const auto check=[&](const Excerpt& site, std::optional<double> fixed, Outcome without, Outcome with,
+                         std::size_t samples=180*modem_rate) {
+        auto capture=convert(root,site,fixed);
+        const auto iq=fixed ? std::move(capture.iq) : acquire(std::move(capture),101101);
+        if (iq.size()!=samples) throw std::runtime_error("Changed compensated SO-131 capture extent");
+        for (bool jumps : {false,true}) {
+            const auto expected=jumps ? with : without;
+            if (expected==skip) continue;
+            std::cout << "SO-131 " << site.station << (fixed ? " fixed " + std::to_string(*fixed) : " automatic IF")
+                      << " jumps=" << jumps;
+            plan.search.so131_jump_recovery=jumps;
+            const auto result=replay(plan,iq,epoch,878181617,.150);
+            if (expected!=missed) {
+                if (result.complete!=1 || result.jumps!=unsigned(expected==via_jumps))
+                    throw std::runtime_error("Changed compensated SO-131 acquisition or completion");
+            } else if (result.words) {
+                throw std::runtime_error("New SO-131 control reception, review archived comparison");
+            }
+        }
+    };
+    check(ar,{},missed,via_jumps);
+    check(ar,0.,missed,missed);
+    check(ar,-1290.,ordinary,ordinary);
+    check({"NYc-01","NY131.orbit",3630,1378511,epoch,180,0},{},skip,missed);
+    check({"WVc-01","WV131.orbit",3661,1383801,epoch,180,0},{},skip,missed,1439166);
+}
+
 void to108(const fs::path& archive) {
     const auto root=archive / "cedar-park-matrix-20261228";
     // Reproduce the 57.344 s five-way blind profile in analysis/search.tsv.
@@ -297,14 +333,15 @@ int main(int argc,char** argv) try {
     const std::string_view mode = argc > 1 ? argv[1] : "--all";
     if (argc > 2 || (mode != "--so131" && mode != "--ao73" && mode != "--jo97" &&
                      mode != "--ao73-if" && mode != "--jo97-if" && mode != "--so131-if" &&
-                     mode != "--to108" && mode != "--all"))
-        throw std::runtime_error("Usage: test_matrix_satellite_recordings [--so131|--ao73|--jo97|--so131-if|--ao73-if|--jo97-if|--to108|--all]");
+                     mode != "--so131-compensated" && mode != "--to108" && mode != "--all"))
+        throw std::runtime_error("Usage: test_matrix_satellite_recordings [--so131|--ao73|--jo97|--so131-if|--so131-compensated|--ao73-if|--jo97-if|--to108|--all]");
     if (mode == "--all" || mode == "--ao73") ao73(SATELLITE_ARCHIVE,false);
     if (mode == "--all" || mode == "--jo97") jo97(SATELLITE_ARCHIVE,false);
     if (mode == "--all" || mode == "--ao73-if") ao73(SATELLITE_ARCHIVE,true);
     if (mode == "--all" || mode == "--jo97-if") jo97(SATELLITE_ARCHIVE,true);
     if (mode == "--all" || mode == "--so131") so131(SATELLITE_ARCHIVE,false);
     if (mode == "--all" || mode == "--so131-if") so131(SATELLITE_ARCHIVE,true);
+    if (mode == "--all" || mode == "--so131-compensated") so131_compensated(SATELLITE_ARCHIVE);
     if (mode == "--all" || mode == "--to108") to108(SATELLITE_ARCHIVE);
     return 0;
 } catch(const std::exception& e) {

@@ -23,6 +23,7 @@ struct Trial {
     UtcTime opening;
     uint64_t first;
     std::vector<uint16_t> words;
+    std::vector<double> targets;
     IQ ideal;
 
     Trial(int count, int sequence, bool adverse) {
@@ -51,6 +52,8 @@ struct Trial {
         detail::TransmissionWordContext train(p,key,first,utc_opening_address(opening,p),words);
         for (int k=0; k<count; ++k) {
             const auto w=train.prepare(k);
+            for (const auto& tone:w.schedule.tones)
+                targets.push_back(p.position_hz(tone.position[w.payload^w.schedule.word_mask]));
             const auto z=modulate(p,w.schedule,w.payload,1.f,w.adjacent);
             ideal.insert(ideal.end(),z.begin(),z.end());
         }
@@ -195,8 +198,18 @@ struct Trial {
 };
 }
 
+#include "reconstruct.hpp"
+
 int main(int argc, char** argv) try {
-    if (argc!=8) throw std::invalid_argument("usage: study words sequence case seed dB shift_Hz field_start_or_0");
+    if (argc==2) {
+        const std::string_view mode=argv[1];
+        if (mode=="--references") return check_references();
+        if (mode=="--fit") return report_fits();
+        if (mode=="--screen") return report_offsets();
+        if (mode=="--tracks") return report_tracks();
+        if (mode=="--blocks") return report_blocks();
+    }
+    if (argc!=8) throw std::invalid_argument("usage: study --references|--fit|--screen|--tracks|--blocks or study words sequence case seed dB shift_Hz field_start_or_0");
     const int count=std::stoi(argv[1]), sequence=std::stoi(argv[2]), start=std::stoi(argv[7]);
     const std::string model=argv[3];
     if ((count!=1 && count!=3 && count!=9) || sequence<0 || sequence>3 ||
