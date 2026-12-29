@@ -937,6 +937,27 @@ or move the following slot. Received AX.25 headers and lengths never
 enter this path. Only a verified protected page can deliver content.
 These trial formats are experimental and have no automatic mode switch.
 
+The [scheduled 96-byte trial](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/README.md)
+uses one coherent eight-bit decision per reply. The receiver scans
+7,670 samples at 12 ksample/s for each fixed field alignment. The
+calendar supplies the byte coordinate even when earlier replies are
+absent. A 54-byte interleave and 96 distinct repair bytes allow a
+later pass to continue the same protected page. A separate replay can
+estimate a common tone and timing offset from the entire recording
+and rescore the original windows. Only the first pass through the
+audio provides evidence of live completion time. Verification of an
+unsigned page still grants no sender authentication or export rights.
+
+The [field recordings and maintenance checks](../_ref/satellites/SONATE-2/README.md)
+preserve all three IC-7100 passes and selected remote IF. In live testing
+the later pass verified only with 25 earlier observations. Preserve a
+local-only branch when combining sites and count remote outages separately
+from failed detections. The [few-byte trials](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md#few-byte-sensitivity)
+measure the slow analog symbol decision before page verification.
+Their +17 dB-Hz post-FM design point assumes resolved common tone error
+and replies present. At −17 dB-Hz the same test failed. The [native replay](building.md#satellite-tunnel)
+checks the actual combined result and the failure of standalone delivery.
+
 The relay always regenerates native 1,200 baud AX.25. Stuffing and NRZI
 constrain uninterrupted tone lengths. At 5× and slower the
 printable characters `<` and `{` hold opposite tones for five native

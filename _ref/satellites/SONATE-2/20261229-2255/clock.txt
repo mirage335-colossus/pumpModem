@@ -1,0 +1,15 @@
+2026-12-29 22:15 UTC
+Systemd-timesyncd last reported -25.963 ms, root distance 40.374 ms, delay 12.258 ms, jitter 38.997 ms. Server 74.50.48.56 stratum 2, leap normal.
+Independent matching NTP samples 22:15:36 UTC (server, peer, estimated offset ms, round trip ms)
+74.50.48.56 74.50.48.56 -10.178 11.242
+time.google.com 216.239.35.4 -12.135 9.661
+time.windows.com 40.119.6.228 -8.608 16.363
+time.cloudflare.com 162.159.200.123 -19.561 25.501
+time.nist.gov 132.163.96.2 -10.104 30.927
+No clock step made. Timings used internally are UTC plus steady-clock comparison.
+22:43:28 UTC, OS NTP synchronized, IC-7100 pair and CODEC enumerated. Independent NTP recheck (offset and round trip ms):
+74.50.48.56 74.50.48.56 16.093 24.170
+time.google.com 216.239.35.12 7.605 16.012
+time.windows.com 40.119.6.228 12.095 17.119
+time.cloudflare.com 162.159.200.1 2.830 29.456
+time.nist.gov 132.163.96.2 8.442 25.967

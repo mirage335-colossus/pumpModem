@@ -1,5 +1,9 @@
 # SONATE-2 packet lengths and analog sensitivity, December 29, 2026
 
+The [subsequent pass](../scheduled96/field.md) retained the 25 analog
+decisions below and completed the same protected page with new repair
+positions using only 96-byte fields.
+
 This experiment follows the [earlier 17-byte observation](../short-pages.md).
 The [operator](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/)
 describes a 1,200-baud half-duplex APRS service on 145.825 MHz via DP0SNX.
@@ -297,6 +301,61 @@ a 1.1-second timing search. The analog-only detector recovered all 60
 bytes, with the first verified message at 54. The wider search in real
 recordings exposes more competing hypotheses than the noise trials.
 
+## Few-byte sensitivity
+
+One 96-character information field takes 640 ms at 1,200 baud. Its
+waveform conveys one of 256 choices, or **8 protected bits at 12.5 bit/s**
+during the field. The detector integrates 7,670 samples (639.17 ms).
+Framing, turnaround, missed repeats and page protection reduce the
+delivered user rate. The ten-bit token in this experiment still needs
+54 protected byte positions for a complete verified message.
+
+The [individual decision trains](few-byte-trains.csv) preserve the
+96-byte `confirmed` runs above. Each row holds 60 signal decisions in
+slot order with the SHA-256 of the original simulation output. Uppercase
+means the strict gate admitted the winner. `C` and `c` are correct,
+`W` and `w` incorrect. For width *n*, divide each row independently into
+nonoverlapping groups starting at slots 0, *n*, 2*n* and so on. Count
+groups with all winners correct, then those with all winners correct
+and admitted. Pool the three seeds without crossing train boundaries.
+
+| Post-FM C/N₀ | 1 byte, best / strict | 2 bytes, best / strict | 3 bytes, best / strict | 4 bytes, best / strict |
+|---|---:|---:|---:|---:|
+| Groups tested per level | 180 | 90 | 60 | 45 |
+| −17 dB-Hz | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| +15.8 dB-Hz | 176 / 144 | 86 / 57 | 56 / 31 | 41 / 20 |
+| +17 dB-Hz | 180 / 171 | 90 / 81 | 60 / 51 | 45 / 36 |
+| +19 dB-Hz | 180 / 180 | 90 / 90 | 60 / 60 | 45 / 45 |
+| +21 dB-Hz | 180 / 180 | 90 / 90 | 60 / 60 | 45 / 45 |
+
+The four columns reuse the same decisions. The strict gate here is
+vote > 40 and ratio > 1.025. The [later receiver](../scheduled96/README.md)
+uses > 65 and > 1.055 for its strong branch. The two control counts per
+row measure strict admissions in blank noise and a different 25× waveform
+clipped to the selected length. Two alternate decisions passed at +21
+dB-Hz. No blank decision passed and neither control produced a page.
+
+The [recorded trials](few-byte-recordings.csv) group three **previously
+successful**, nonadjacent local replies by seed and added power. Compare
+`got` with [slots](slots.csv) 15, 27 and 37 (222, 17 and 145). At each
+of +3, +6 and +9 dB all nine winners passed correctly. At +12 dB all
+nine were correct, seven passed and only one seed admitted the entire
+triple. At +15 dB five were correct and three passed correctly. At
++18 dB one was correct and none passed correctly. The last two levels
+had no fully correct triples. This checks conditional demodulation on
+three real replies. It excludes the two missing 96-byte replies and
+does not represent a contiguous three-byte delivery.
+
+For a few scheduled bytes with resolved common tone, **+17 dB-Hz** is
+a provisional post-FM design point and **+19 dB-Hz** a more conservative
+test point. +17 dB-Hz corresponds to about −17 dB SNR in 2,500 Hz of
+flat noise (subtract 10 log₁₀ 2500). The −17 dB-Hz control failed.
+Neither calculation calibrates RF sensitivity. A future compact format
+would still need fixed public geometry, initialization, freshness and
+replay handling, integrity and trust checks before delivery. Raw
+decisions cannot authorize content. The [later verified continuation](../scheduled96/field.md)
+used the original protected format across two passes.
+
 ## Reproduction and retention
 
 The experiment used native C++ with the existing Tunnel transmitter,
@@ -304,8 +363,11 @@ protected page joiner and project build at base
 `e397705f244ad417a52ad910b9b6741442e3ab80` plus the in-tree short-page
 test work. [Input hashes](inputs.sha256) are relative to
 `local-evidence/sonate-rapid-20261229/`. The transmit plan has 60 rows.
-The final row was synthetic only. Keep the original receiver audio,
-clock maps, event log, local C++ measurement sources and tested record
+The final row was synthetic only. The [versioned recordings](../../../../../satellites/SONATE-2/README.md)
+include the original local recording and the Alamogordo wide IF covering
+the three additional remote-only positions. Keep the remaining local
+working copies of receiver audio, clock maps, event log, local C++
+measurement sources and tested record
 while the 256-byte shortening and station-specific acquisition questions
 remain unresolved. Retire regenerable outputs and temporary probes once
 the measurements are checked. Retain this research summary and its tables.

@@ -488,6 +488,16 @@ measurements and [offline endurance checks](satellite-tunnel.md#offline-maintena
 For SONATE-2, `build/dev/test_tunnel_sonate --survey` reports coverage by
 elevation and complete-page feasibility. The [study](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
 gives individual USB-D waveform replay commands and their distinct limits.
+
+The [SONATE-2 field fixture](../_ref/satellites/SONATE-2/README.md#replay-from-the-repository)
+replays the IC-7100 FM-D audio and verifies the two-pass continuation.
+To rerun only this check after building the group, use
+`ctest --test-dir build/dev -R '^tunnel_sonate_recording$' --output-on-failure`.
+The optional measurement
+`build/dev/test_tunnel_sonate_recording _ref/satellites/SONATE-2/20261229-2255 9 731`
+adds noise for a 9 dB expected rise in total window power with seed 731.
+The measurement reports failures without requiring a delivery.
+
 The Matrix group also covers the shared catalog, GP precision, mixed-frequency
 fitting, and exchange of checked trajectories between modems. To run just
 those checks after building their test targets, use

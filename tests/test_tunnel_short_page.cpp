@@ -1,9 +1,12 @@
 // Test-only short frames. Nothing here is an application profile or a radio command.
 #include "tunnel_slow_page.hpp"
 #include "tunnel_packet_symbol.hpp"
+#include "tunnel_scheduled96_replay.hpp"
+#include "tunnel_scheduled96_usb.hpp"
 #include <iostream>
 #include <numbers>
 #include <random>
+#include <set>
 #include <string_view>
 using namespace slow_page;
 
@@ -12,7 +15,7 @@ void check(bool ok,const char* why) {if(!ok)throw std::runtime_error(why);}
 constexpr std::int64_t epoch=1798539330;
 const Bytes call{'a','b','3','p','i'};
 constexpr double central=133.6,eligible=323.164;
-void verify(const Message& msg,const Bytes& expected=call) {
+void verify(const datapump::tunnel::Message& msg,const Bytes& expected=call) {
     check(msg.bytes==expected&&msg.utc==epoch,"incorrect page");
     check(!msg.authenticated&&!msg.file&&!msg.save_allowed(),"unsigned page gained trust");
 }
@@ -53,6 +56,225 @@ void geometry(const Record& record) {
             check(h.size()==f.header()&&h[3]!=normal[3],"overlapping prefix");
         }
     }
+}
+
+// Only analog field samples appear here, with a known local observation
+// window around them. A decoy occupies the middle of that same window.
+std::vector<float> scheduled96_window(unsigned slot,unsigned value,bool decoy=false) {
+    auto field=scheduled96::field(slot,value);
+    if(decoy)field.resize(17);
+    const auto audio=synthesize_payload(field,true,.7f);
+    DownlinkConfig config;
+    config.front_end=FrontEnd::fm;config.rf_offset_hz=125;
+    config.reply_delay_seconds=0;config.add_noise=false;config.spread=Spread::none;
+    const auto downlink=simulate_downlink(audio,config).samples;
+    std::vector<float> result(scheduled96::extent+2400);
+    const auto count=field.size()*scheduled96::width-scheduled96::skip;
+    const auto offset=600u+(scheduled96::extent-count)/2;
+    check(downlink.size()>=4*(count+scheduled96::skip),"scheduled waveform size");
+    for(unsigned i=0;i<count;++i)result[offset+i]=downlink[4*(i+scheduled96::skip)];
+    return result;
+}
+
+void scheduled96_checks(const Record& record) {
+    using namespace scheduled96;
+    const auto code=encode(record);
+    check(code.size()==150,"96-byte RS repair geometry");
+
+    std::array<Bytes,slots> pilot{};
+    std::set<std::string> identities;
+    for(unsigned slot=0;slot<slots;++slot) {
+        pilot[slot]=field(slot,0);
+        check(pilot[slot].size()==field_size,"96-byte scheduled field size");
+        check(identities.insert(std::string(pilot[slot].begin(),pilot[slot].begin()+10)).second,
+              "scheduled slot pilot collision");
+        for(unsigned value=1;value<choices;++value) {
+            const auto info=field(slot,value);
+            check(info.size()==field_size&&
+                  std::equal(pilot[slot].begin(),pilot[slot].begin()+10,info.begin()),
+                  "public pilot changed with protected byte");
+        }
+    }
+
+    Observations observations;
+    for(unsigned i=0;i<25;++i)observations.at[i]=code[i];
+    check(!observations.verify(),"25 old bytes alone verified a page");
+    Observations fifty_three;
+    for(unsigned i=0;i<25;++i)fifty_three.at[i]=code[i];
+    for(unsigned i=0;i<28;++i)fifty_three.at[54+i]=code[54+i];
+    check(!fifty_three.verify(),"53 fixed byte positions verified a page");
+    for(unsigned i=0;i<29;++i)observations.at[54+i]=code[54+i];
+    const auto msg=observations.verify();
+    check(msg.has_value(),"25 old bytes plus 29 new repair bytes did not verify");
+    verify(*msg);
+    check(!observations.verify("1"),"repair page crossed its fixed channel");
+
+    Observations sparse;
+    for(unsigned i=0;i<25;++i)sparse.at[(i*17)%54]=code[(i*17)%54];
+    for(unsigned i=0;i<29;++i)sparse.at[54+(i*29)%96]=code[54+(i*29)%96];
+    const auto sparse_message=sparse.verify();
+    check(sparse_message.has_value(),"nonconsecutive erasures broke fixed repair coordinates");
+    verify(*sparse_message);
+
+    Observations one_error;
+    for(unsigned i=0;i<25;++i)one_error.at[i]=code[i];
+    one_error.at[7]=std::uint8_t(*one_error.at[7]^0x80u);
+    for(unsigned i=0;i<31;++i)one_error.at[54+i]=code[54+i];
+    const auto repaired=one_error.verify();
+    check(repaired.has_value(),"one incorrect byte plus 31 repair bytes failed integrity");
+    verify(*repaired);
+
+    // One low-reliability error among exactly 54 decisions must not
+    // deliver. The next intact observation can displace it by confidence.
+    scheduled96::Session weighted;
+    for(unsigned i=0;i<54;++i) {
+        const auto v=unsigned(code[coordinate(i)])^(i==3?8u:0u);
+        weighted.accept({i,v,42.,i==3?1.004:1.5});
+    }
+    check(!weighted.alone&&!weighted.softAlone,"wrong candidate passed protected page");
+    weighted.accept({54,code[coordinate(54)],42.,1.5});
+    check(!weighted.alone&&weighted.softAlone,"ranked erasure recovery failed");
+    verify(*weighted.softAlone);
+
+    constexpr unsigned target=23,value=0xa6;
+    Bank detector(target);
+    const auto audio=scheduled96_window(target,value);
+    Ranked result;
+    detector.search(audio,result,0);
+    if(result.best()!=value||result.ratio()<=1.02f)
+        throw std::runtime_error("headerless 96-byte analog waveform result "+
+            std::to_string(result.best())+" expected "+std::to_string(value)+
+            " vote "+std::to_string(result.hits[result.best()].vote)+
+            " ratio "+std::to_string(result.ratio()));
+
+    // A real 17-character field embedded in the scheduled slot's silence
+    // can produce at most one local candidate. It cannot change its fixed
+    // coordinate or the following 96-character window.
+    constexpr unsigned next_slot=24,next_value=0x53;
+    const auto nested=scheduled96_window(target,value,true);
+    const auto next=scheduled96_window(next_slot,next_value);
+    scheduled96::Session session;
+    scheduled96::Detector scheduled;
+    const auto first=scheduled.decide(target,nested,1.44,1.49,.05,0.);
+    session.accept(first);
+    const auto previous=session.independent.at[coordinate(target)];
+    const auto second=scheduled.decide(next_slot,next,1.44,1.49,.05,0.);
+    session.accept(second);
+    check(second.strong()&&session.independent.at[coordinate(next_slot)]==next_value,
+          "nested short waveform moved following fixed slot");
+    check(session.independent.at[coordinate(target)]==previous&&session.ranked.size()<=2,
+          "scheduled coordinates moved after a short field");
+    check(!session.alone&&!session.softAlone,"decoy and one later byte verified a page");
+
+    // Revisit the original bounded audio only after the scheduled train.
+    // The fit ignores candidate values. Missing samples stay erasures.
+    common::Train anchors{};
+    common::Windows windows{};
+    for(unsigned i=0;i<5;++i)anchors[i]={i,255u-i,100.,1.5,1.49,0.};
+    anchors[4].slot=3;
+    windows[next_slot]={next,1.44};
+    check(common::estimate(anchors).support==0,"duplicate anchor counted twice");
+    anchors[4].slot=4;
+    const auto fit=common::estimate(anchors);
+    check(fit.support==5&&fit.hz==0&&std::abs(fit.delay-1.49)<1e-9,"calendar fit");
+    windows[target]={std::span{nested}.first(scheduled96::extent-1),1.44};
+    const auto replay=common::rescore(windows,anchors);
+    for(unsigned i=0;i<slots;++i) {
+        check(replay[i].slot==i,"replay changed coordinate");
+        if(i==next_slot)check(replay[i].strong()&&replay[i].value==next_value,"replay missed following byte");
+        else check(!replay[i].weak(),"replay filled an absent or short recording");
+    }
+
+    // The USB projection only gets an interval of audio and a local slot.
+    const auto sent=transmit("AB3PI","DP0SNX",scheduled96::field(target,value),{true,18,13,.57});
+    DownlinkConfig cfg;
+    cfg.front_end=FrontEnd::usb;cfg.spread=Spread::none;cfg.add_noise=false;
+    cfg.rf_offset_hz=513.3;cfg.reply_delay_seconds=0;
+    const auto down=simulate_downlink(sent,cfg);
+    check(down.samples.size()>=usb::input_count,"short USB fixture");
+    usb::Projection projection;
+    const auto projected=projection(target,std::span{down.samples}.first(usb::input_count));
+    check(projected.strong()&&projected.value==value,"USB scheduled field recovery");
+}
+
+// Optional single-train replay. Use the exact earlier coordinate mask on
+// a newly sealed record. These are ideal known prior bytes in simulation.
+void scheduled96_trial(const Record& record,double cn0,unsigned seed,std::string_view mode) {
+    namespace sched=scheduled96;
+    const bool blank=mode=="blank",shortened=mode=="short";
+    check(std::isfinite(cn0)&&cn0>=-30&&cn0<=60,"trial C/N0 out of range");
+    check(blank||shortened||mode=="regular"||mode=="missing"||mode=="patchy",
+          "unknown scheduled96 test case");
+    const auto code=sched::encode(record);
+    sched::Observations prior;
+    for(unsigned i:{8,9,11,12,14,15,17,19,21,23,25,26,27,28,29,30,31,32,33,34,36,37,38,39,43})
+        prior.at[i]=code[i];
+    sched::Session session(prior);
+    sched::Detector detector;
+    sched::common::Train initial{};
+    sched::common::Windows windows{};
+    std::array<std::vector<float>,sched::slots> retained;
+    std::array<bool,sched::slots> present{};
+    std::mt19937_64 rng(seed);
+    constexpr double tau=2*std::numbers::pi;
+    const double shift=seed%3==0?-17.35:seed%3==1?-12.15:-14.55;
+    std::cout<<"slot,value,got,vote,ratio,delay,hz,tracking,strict_single,strict_both,"
+                "weighted_single,weighted_both,served_s,erasure\n";
+    for(unsigned i=0;i<sched::slots;++i) {
+        const auto value=code[sched::coordinate(i)];
+        const double phase=(rng()%62800)*.0001;
+        auto info=sched::field(i,value);
+        if(shortened)info.resize(17);
+        const auto x=transmit("AB3PI","DP0SNX",info,{true,18,4,phase});
+        const auto y=transmit("AB3PI","DP0SNX",info,{true,18,4,std::fmod(phase+tau/4,tau)});
+        std::normal_distribution<float> noise(0,std::sqrt(.245*6000/std::pow(10.,cn0*.1)));
+        auto& samples=retained[i];
+        samples.resize(18000);
+        for(auto& f:samples)f=noise(rng);
+        const unsigned lead=120+rng()%540;
+        // 'patchy' models the earlier sequence of good and missed
+        // opportunities once, then repeats that same 59-slot mask.
+        const bool drop=(mode=="missing"&&(41*i+13)%96<24)||
+            (mode=="patchy"&&!prior.at[i%59].has_value());
+        if(!blank&&!drop)for(unsigned k=0;k<x.size()/4;++k) {
+            const auto a=tau*shift*k/sched::sample_rate;
+            samples.at(k+lead)+=x[k*4]*std::cos(a)+y[k*4]*std::sin(a);
+        }
+        const auto start=std::chrono::steady_clock::now();
+        const auto decision=detector.decide(i,samples,1.185);
+        initial[i]=decision;
+        windows[i]={samples,1.185};
+        present[i]=!drop&&!blank&&!shortened;
+        session.accept(decision);
+        const auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+        for(auto msg:{&session.alone,&session.both,&session.softAlone,&session.softBoth}) {
+            if(!*msg)continue;
+            check(!blank&&!shortened,"control waveform delivered a page");
+            verify(**msg);
+        }
+        std::cout<<i<<','<<unsigned(value)<<','<<decision.value<<','<<decision.vote<<','
+                 <<decision.ratio<<','<<decision.delay<<','<<decision.hz<<','<<decision.tracked<<','
+                 <<bool(session.alone)<<','<<bool(session.both)<<','<<bool(session.softAlone)<<','
+                 <<bool(session.softBoth)<<','<<elapsed<<','<<drop<<'\n';
+    }
+    const auto fit=sched::common::estimate(initial);
+    const auto replay=sched::common::rescore(windows,initial);
+    sched::Session refined(prior);
+    unsigned exact=0;
+    for(const auto& d:replay) {
+        refined.accept(d);
+        exact+=present[d.slot]&&d.vote>0&&d.value==code[sched::coordinate(d.slot)];
+    }
+    for(auto msg:{&refined.alone,&refined.both,&refined.softAlone,&refined.softBoth}) {
+        if(!*msg)continue;
+        check(!blank&&!shortened,"whole-train control delivered a page");
+        verify(**msg);
+    }
+    // These are final, retrospective results. No earlier live completion
+    // time may be inferred from a fit using the entire train.
+    std::cerr<<"replay anchors="<<fit.support<<" delay="<<fit.delay<<" correction="<<fit.hz
+             <<" exact="<<exact<<" standalone="<<bool(refined.softAlone)
+             <<" with_prior="<<bool(refined.softBoth)<<'\n';
 }
 
 void clean(Format f,const Record& record) {
@@ -327,6 +549,15 @@ void compare(const Record& record,double cn0,unsigned seed) {
 
 int main(int argc,char** argv) try {
     const auto record=seal_page({},"0",call,epoch);
+    if(argc==6&&std::string_view(argv[1])=="--scheduled96-usb") {
+        scheduled96::usb::run(record,call,epoch,std::stod(argv[2]),std::stoull(argv[3]),
+                              argv[4],std::stod(argv[5]));
+        return 0;
+    }
+    if(argc==5&&std::string_view(argv[1])=="--scheduled96") {
+        scheduled96_trial(record,std::stod(argv[2]),std::stoul(argv[3]),argv[4]);
+        return 0;
+    }
     const std::string_view option=argc==2?argv[1]:"";
     if(option=="--gates"||option=="--binary-holdout") {
         std::cout<<"bits,cn0,seed,slot,type,winner,runner_up,decision,g004,g005,g006,g0075\n";
@@ -352,8 +583,9 @@ int main(int argc,char** argv) try {
         }
         return 0;
     }
-    check(argc==1,"usage: test_tunnel_short_page [--compare|--stress|--gates|--binary-holdout]");
-    geometry(record);controls(record);
+    check(argc==1,"usage: test_tunnel_short_page [--compare|--stress|--gates|--binary-holdout|"
+                  "--scheduled96 CN0 SEED CASE|--scheduled96-usb RF_CN0 SEED CASE AUDIO_HZ]");
+    geometry(record);scheduled96_checks(record);controls(record);
     for(auto f:formats)clean(f,record);
     for(unsigned bits:{1,4,6,8})whole(record,bits);
     return 0;

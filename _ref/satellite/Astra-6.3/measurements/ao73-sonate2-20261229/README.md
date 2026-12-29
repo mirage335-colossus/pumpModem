@@ -109,7 +109,16 @@ extrapolation particularly uncertain.
 
 ## SONATE-2
 
-The later [11:47 UTC packet-length experiment](lengths/README.md)
+The [recordings and maintenance guide](../../../../satellites/SONATE-2/README.md)
+links the three local audio streams, selected remote inputs, timing
+maps, checksums and the native scheduled replay.
+
+The [22:55 UTC scheduled experiment](scheduled96/field.md) verified
+the unsigned `ab3pi` page at the moving Cedar Park station. It used
+25 earlier observations plus 29 of the 31 new strong repair bytes.
+The two passes together supplied enough data. Neither did on its own.
+
+The [11:47 UTC packet-length experiment](lengths/README.md)
 recovered 25 protected bytes from 59 attempts across eleven field
 lengths. A 128-byte waveform matched through its end. No complete
 protected page verified. The next paragraphs describe the earlier pass.

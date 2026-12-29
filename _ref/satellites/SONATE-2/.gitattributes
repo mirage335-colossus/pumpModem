@@ -1,0 +1,10 @@
+# The original radio and timing bytes must survive checkout unchanged.
+* text=auto eol=lf
+*.f32 binary
+*.raw binary
+*.adpcm binary
+*.bin binary
+*.kvn binary
+# Raw station events include a blank final detail column.
+events.tsv whitespace=-blank-at-eol
+station.log whitespace=-blank-at-eol

@@ -895,6 +895,40 @@ rerun of every Matrix test or a new on-air experiment.
 
 ## Satellite Tunnel short replies, 29 December 2026 UTC
 
+The [96-byte field trial](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/field.md)
+verified the unsigned `ab3pi` message live at opportunity 81 by combining
+25 earlier analog observations with 29 new repair bytes. The IC-7100
+recovered 31 correct strong bytes over 96 exchanges on a moving route.
+No standalone page verified. Replay matched every local decision. The
+web receiver outage prevented independent coverage of all 31 matches.
+
+After adding the [versioned recording test](../tests/test_tunnel_sonate_recording.cpp),
+all **25/25** native Linux Release Tunnel tests passed. The
+[archived inputs](../_ref/satellites/SONATE-2/README.md) reproduced the 31 strong
+decisions and first verification at 81 on both live-order branches.
+The independent and wrong-channel controls failed to deliver as expected.
+With earlier decisions frozen and +9 dB expected total post-FM power
+rise, the ranked path verified at 82, 83 and 83 for seeds 731, 557
+and 991. Strong-only delivery failed in all three. The corresponding
+[few-byte study](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md#few-byte-sensitivity)
+measures individual decisions on different data and does not qualify
+complete delivery or RF sensitivity.
+
+All 24 native Linux Release Tunnel tests passed with the
+[experimental receiver](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/README.md).
+The checks cover fixed
+analog coordinates, nested short fields, missing data, erasure and
+error recovery, channel integrity, read-only trust and USB projection.
+With 46 simulated replies and 25 earlier protected bytes, the last
++15 dB-Hz post-FM holdout verified one of three pages in streaming
+order and three of three after a whole-recording fit. The separate
+USB-D RF holdout with 64 replies and no prior bytes improved from
+three to eight of eight at +24 dB-Hz. Neither branch delivered at
++22 dB-Hz RF in three such trials. The USB model assumes a bounded
+reply start, no multipath and successful uplinks for the unmasked
+positions. These simulated thresholds cannot be transferred to FM-D
+radio recordings. No default application profile has changed.
+
 The [second SONATE-2 pass](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md)
 used 59 interleaved 17–256 byte fields. Offline fixed-window combining
 gave 25 matching protected bytes, 16 at multiple sites, and no verified
