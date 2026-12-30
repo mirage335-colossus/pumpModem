@@ -48,7 +48,7 @@ private:
     mutable std::array<ui::FieldState,3> virtual_states;
     std::vector<ui::Option> monitor_outputs;
     std::uint32_t spread_index=0;
-    std::string pass_status;
+    std::string pass_status,pass_detail;
     void attach_virtual();
     std::string modem,force="auto";
     satellite::ReceivePath receive_path_=satellite::ReceivePath::automatic;
@@ -78,7 +78,10 @@ public:
         (field>=F::transceiver_time_acceleration&&field<=F::transceiver_spread);}
     bool virtual_controls() const;
     void configure_virtual(virtual_radio::Radio) const;
-    void pass_message(std::string value) {pass_status=std::move(value);}
+    void pass_message(std::string status,std::string detail={}) {
+        pass_status=std::move(status);
+        pass_detail=std::move(detail);
+    }
     void set_simple_mode(bool simple) {simple_mode=simple;}
     void view(const std::string& selected,P visible,bool live);
     void tunnel_profile(std::string mode,std::string dial,std::string device,bool locked,bool live=true);

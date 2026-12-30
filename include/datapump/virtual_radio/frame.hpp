@@ -5,13 +5,14 @@
 #include <cstdint>
 
 namespace datapump::virtual_radio {
+inline constexpr unsigned default_dial_hz = 1'853'500;
 inline constexpr unsigned sample_rate = 48000;
 inline constexpr std::size_t block_size = 960;
 inline constexpr std::size_t max_stations = 8;
 using Samples = std::array<float, block_size>;
 enum class Mode : std::uint32_t { usb, lsb, am, fm, if12 };
 struct Radio {
-    double rx_hz = 14074000, tx_hz = 14074000;
+    double rx_hz = default_dial_hz, tx_hz = default_dial_hz;
     double latitude = 0, longitude = 0, altitude_m = 0;
     double tx_latitude = 0, tx_longitude = 0, tx_altitude_m = 0;
     std::uint32_t tx_site_valid = 0;

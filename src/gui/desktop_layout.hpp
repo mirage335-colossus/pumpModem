@@ -216,6 +216,9 @@ struct DesktopLayout {
 
         // The scale replaces only the hopping bounds. Manual receivers need
         // both oscillator models even while following a satellite.
+        // Closed values at 10 px Courier. Allow 6 px per character plus
+        // the native choice arrow and insets. Popups retain the full text.
+        constexpr int acceleration_width=60, noise_width=52, spread_width=11*6+30;
         struct Column {Slot slot;int minimum,weight;};
         const auto row=[&](int gap,std::initializer_list<Column> columns,bool replace_channels=false) {
             const auto skip=[&](Slot slot) {
@@ -275,8 +278,8 @@ struct DesktopLayout {
                     {Slot::transceiver_receive_path,compact_receive?46:70,3},{Slot::transceiver_device,60,10},
                     {Slot::transceiver_channels,46,4},{Slot::transceiver_rf_shift,63,10},
                     {Slot::transceiver_baseband,50,8},{Slot::transceiver_shift,40,8},
-                    {Slot::transceiver_gain,43,5},{Slot::transceiver_time_acceleration,65,13},
-                    {Slot::transceiver_added_noise,50,8},{Slot::transceiver_scale,320,14}},compact_receive);
+                    {Slot::transceiver_gain,43,5},{Slot::transceiver_time_acceleration,acceleration_width,0},
+                    {Slot::transceiver_added_noise,noise_width,0},{Slot::transceiver_scale,320,35}},compact_receive);
             else row(compact_receive?1:2,{{Slot::transceiver_radio,radio,4},{Slot::transceiver_mode,mode,2},
                     {Slot::transceiver_receive_path,compact_receive?70:76,2},{Slot::transceiver_device,device,7},
                     {Slot::transceiver_channels,channels,2},{Slot::transceiver_rf_shift,rf,7},
@@ -288,8 +291,8 @@ struct DesktopLayout {
                     {Slot::transceiver_receive_path,64,1},{Slot::transceiver_device,receive_path_visible?72:82,3},
                     {Slot::transceiver_channels,44,1},{Slot::transceiver_rf_shift,68,13},
                     {Slot::transceiver_baseband,70,14},{Slot::transceiver_shift,58,12},
-                    {Slot::transceiver_time_acceleration,receive_path_visible?75:90,4},
-                    {Slot::transceiver_added_noise,receive_path_visible?60:70,3},{Slot::transceiver_spread,receive_path_visible?78:99,6},
+                    {Slot::transceiver_time_acceleration,acceleration_width,0},
+                    {Slot::transceiver_added_noise,noise_width,0},{Slot::transceiver_spread,spread_width,0},
                     {Slot::transceiver_fhss_lower,40,0},{Slot::transceiver_fhss_upper,40,0}});
             else row(4,{{Slot::transceiver_radio,96,receive_path_visible?4:6},{Slot::transceiver_mode,64,2},
                     {Slot::transceiver_receive_path,76,2},{Slot::transceiver_device,104,5},

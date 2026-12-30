@@ -12,10 +12,12 @@ before starting either station.**
 
 1. Start the regular desktop app, choose Legacy, then choose **Virtual (host)**
    in **Radio control** in the [shared transceiver row](gui-contract.md#shared-transceiver-controls).
-   Use the ordinary listening controls. Simulation-only launches have different
-   device restrictions.
+   New virtual hosts and guests start with **RF shift (Hz)** set to
+   **1853500** (1.853500 MHz). Each station tunes independently. Starting
+   a guest leaves the host on its current frequency. Simulation-only
+   launches have different device restrictions.
 2. Choose [FT8 20 m](legacy-frequencies.md#wspr-ft8-and-ft4) at 14.074 MHz
-   USB. Leave the speed at 1× and added noise at −60 dB. Allow a complete FT8
+   USB. Leave **Acc** at 1× and **Noise** at −60 dB. Allow a complete FT8
    slot to pass after tuning. Without a matching recording, the program
    generates overlapping practice signals from the native encoder. There is
    also FT4 practice at 14.080 MHz. The normal decoder works from the audio.
@@ -60,7 +62,7 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   transmit controls. A keyed radio cannot listen. Other radios hear the mix,
   including overlapping guest transmissions. Leaving host mode or closing
   the host disconnects the guests and ends their sessions.
-* **Time acceleration** is controlled by the host. All stations share 1×,
+* **Acc** sets time acceleration on the host. All stations share 1×,
   2 s/1 s (2×), 6 s/1 s (6×), 1 h/1 min (60×), or 1 day/1 min (1,440×).
   These are upper limits. The host advances in 960-sample intervals at
   48 kHz and waits for each station. A slow decoder or an active transmitter
@@ -69,7 +71,7 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   See the [measured single-station example](validation.md#virtual-transceiver).
   Returning to 1× starts a new sample timeline at system UTC and resets
   propagation history. This does not set the computer clock.
-* **Skip to satellite** in the host's time menu jumps every station to the
+* **Skip to satellite** in the host's **Acc** menu jumps every station to the
   earliest future rise in the next seven days. It uses the relevant
   satellite tab's site, selected or enabled satellites, local predictions
   and elevation cutoff. Legacy supplies the tracker for Fast and for
@@ -80,7 +82,7 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   problem and time continues normally.
   The jump skips intervening samples, clears channel and monitor history
   and keeps the selected rate. Select **1×** to return to system UTC,
-  even if the display already shows **1× (shifted)**.
+  even if the display already shows **1×\***. The star marks shifted UTC.
 * **Baseband osc.** controls sample timing and **Shift osc.** controls
   the RF reference for both receive and transmit. Each new station draws
   independent uniform offsets. The declared limits cover a pair of radios,
@@ -91,14 +93,16 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   frequencies retain their original reference.
 * **Spread** sets the receiving station's terrestrial live path. It
   starts at None and offers the same [delay and Doppler models](channel-models.md)
-  as Fast. A nonzero setting uses two independent diffuse paths with
+  as Fast. The closed selector shows a short name such as **HF moderate**.
+  Open the menu for the full Doppler width and delay of each choice.
+  A nonzero setting uses two independent diffuse paths with
   the declared Doppler width and differential delay. A change takes
   effect on a new transmission after the previous tail has drained.
   Recordings already contain their own propagation effects.
   Satellite tuning hides this control and turns off the extra multipath.
   Returning to terrestrial tuning restores the choice. Satellite Doppler,
   obstruction and fading still apply.
-* **Added noise** is per receiver. The choices are 0, +3, +6, +10, +20,
+* **Noise** sets added noise per receiver. The choices are 0, +3, +6, +10, +20,
   +30, −3, −10, −30 and −60 dB. This sets the strength of an independent
   flat noise contribution relative to the background. Even at 0 dB it adds
   noise. The −60 dB default keeps that contribution small. Reducing it cannot

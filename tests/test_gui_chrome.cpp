@@ -80,7 +80,7 @@ void virtual_row_geometry() {
         for(bool rx_path:{false,true})for(bool developer:{false,true}) {
             const DesktopLayout terrestrial(width,legacy_min_height,true,false,false,false,developer,false,rx_path,true);
             const auto spread=terrestrial[Slot::transceiver_spread];
-            require(spread.w>=70&&spread.h==field_height&&spread.x>=margin&&spread.x+spread.w<=width-margin,
+            require(spread.w==11*6+30&&spread.h==field_height&&spread.x>=margin&&spread.x+spread.w<=width-margin,
                     "Virtual terrestrial spread selector does not fit the row");
             constexpr std::array slots{Slot::transceiver_radio,Slot::transceiver_mode,Slot::transceiver_receive_path,
                 Slot::transceiver_device,Slot::transceiver_channels,Slot::transceiver_rf_shift,Slot::transceiver_baseband,
@@ -101,9 +101,11 @@ void virtual_row_geometry() {
                 right=rect.x+rect.w+3;
             }
             const DesktopLayout satellite(width,legacy_min_height,true,false,false,true,developer,false,rx_path,true);
+            for(const auto* row:{&terrestrial,&satellite})
+                require((*row)[Slot::transceiver_time_acceleration].w==60&&
+                        (*row)[Slot::transceiver_added_noise].w==52,
+                        "Virtual Acc or Noise expands beyond its compact width");
             require(satellite[Slot::transceiver_spread]==Rect{}&&
-                satellite[Slot::transceiver_time_acceleration].w>0&&
-                satellite[Slot::transceiver_added_noise].w>0&&
                 satellite[Slot::transceiver_scale].w>=320,
                 "Satellite mode lost its tuning bar or showed terrestrial spread");
         }

@@ -33,11 +33,12 @@ void pump(Application& app,auto until,std::chrono::seconds timeout=4s) {
         app.field(F::transceiver_radio).display_text+" / "+app.field(F::legacy_profile).selected+" / "+
         app.field(F::legacy_transcript).text.substr(0,150));
 }
-void select_legacy(Application& app) {
-    app.select(F::fast_mode,"legacy");
-    app.select(F::legacy_profile,"ft8");
-    app.edit(F::transceiver_rf_shift,"14074000");
-    app.select(F::transceiver_mode,"USB");
+void check_default_dial(Application& app) {
+    check(app.field(F::transceiver_rf_shift).text=="1853500"&&
+          app.field(F::legacy_dial).text=="1853500"&&
+          app.field(F::fast_sim_shift_hz).text=="1853500"&&
+          app.field(F::matrix_link_rf_shift).text=="1853500",
+          "New virtual station did not share the 1.853500 MHz dial across modems");
 }
 int exercise(Launch launch) {
     const auto initial_monitor=launch.virtual_speaker.empty()?"disabled":launch.virtual_speaker;
@@ -49,8 +50,11 @@ int exercise(Launch launch) {
         return matrix_ui::Ic7100Usb{};
     };
     Application app(launch,hardware);
-    select_legacy(app);
+    check(vr::Radio{}.rx_hz==1'853'500&&vr::Radio{}.tx_hz==1'853'500,
+          "Untuned virtual RX/TX did not start on 1.853500 MHz");
+    app.select(F::fast_mode,"legacy");
     if(vr::guest()) {
+        check_default_dial(app);
         check(app.field(F::transceiver_radio).selected=="virtual-guest","Child is not a virtual guest");
         check(app.field(F::transceiver_device).selected==initial_monitor,"Guest monitor launch choice lost");
         check(!offered(app,F::transceiver_radio,"usb"),"Guest can select a physical device");
@@ -64,10 +68,15 @@ int exercise(Launch launch) {
     }
     check(!app.field(F::transceiver_time_acceleration).visible,"Manual shows virtual controls");
     check(!offered(app,F::transceiver_radio,"virtual-guest"),"Guest without host");
+    app.edit(F::transceiver_rf_shift,"7100000");
     app.select(F::transceiver_radio,"virtual-host");
     check(vr::active(),"Virtual endpoint must own the station before test startup");
     app.start();
     pump(app,[&]{return vr::active()&&app.field(F::transceiver_device).selected=="disabled";});
+    check_default_dial(app);
+    app.select(F::legacy_profile,"ft8");
+    app.edit(F::transceiver_rf_shift,"14074000");
+    app.select(F::transceiver_mode,"USB");
     check(offered(app,F::transceiver_device,"default")&&offered(app,F::transceiver_device,"disabled")&&
           !offered(app,F::transceiver_device,vr::device_id),"Audio device does not select the virtual monitor");
     check(app.field(F::transceiver_spread).selected=="none","terrestrial spread must start at None");
@@ -76,6 +85,11 @@ int exercise(Launch launch) {
     for(std::size_t i=0;i<options.size();++i)
         check(options[i].id==fast_spread_presets()[i].id&&options[i].label==fast_spread_presets()[i].name,
               "transceiver and Fast spread declarations diverged");
+    app.select(F::transceiver_spread,"hf-moderate");
+    const auto& spread=app.field(F::transceiver_spread);
+    const auto selected=std::ranges::find(spread.options,spread.selected,&ui::Option::id);
+    check(spread.display_text=="HF moderate"&&selected!=spread.options.end()&&
+          selected->label=="HF moderate 10Hz 6ms","Full spread menu text or compact selection lost");
     app.select(F::transceiver_spread,"hf-best");
     check(app.field(F::transceiver_spread).selected=="hf-best","cannot select HF best");
     check(app.field(F::transceiver_radio).selected=="virtual-host","Virtual host selection");
@@ -86,17 +100,26 @@ int exercise(Launch launch) {
         app.field(F::transceiver_added_noise).options.size()==10,"Virtual settings missing");
     for(auto& c:ui::console_screen())if(c.field==F::transceiver_time_acceleration||
             c.field==F::transceiver_added_noise||c.field==F::transceiver_spread) {
-        check(app.control(c).visible,"Virtual controls hidden");
+        const auto view=app.control(c);
+        check(view.visible,"Virtual controls hidden");
+        if(c.field==F::transceiver_time_acceleration)
+            check(view.label=="Acc"&&view.state.display_text=="1×","Acceleration not compact");
+        if(c.field==F::transceiver_added_noise)
+            check(view.label=="Noise"&&view.state.display_text=="-60","Noise not compact");
         for(int w:{ui::legacy_min_width,ui::default_width,1920}) {
             const auto rect=app.control_layout(c,w,900).frame;
             check(rect.w>40&&rect.x>=0&&rect.x+rect.w<=w,"Virtual control outside transceiver row");
         }
     }
+    app.select(F::transceiver_time_acceleration,"1440");
+    pump(app,[]{return vr::speed()==1440;});
+    check(app.field(F::transceiver_time_acceleration).display_text=="1440×","Long rate does not fit Acc");
     app.select(F::transceiver_time_acceleration,"6");
     pump(app,[&] {
         return app.field(F::legacy_transcript).text.find("K1ABC")!=std::string::npos||
                app.field(F::legacy_labels).text.find("K1ABC")!=std::string::npos;
     },15s);
+    check(app.field(F::transceiver_rf_shift).text=="14074000","Retuning did not survive GUI refresh");
     app.select(F::transceiver_device,"default");
     pump(app,[&]{return app.field(F::transceiver_device).selected=="default";});
     const auto started=vr::utc_now();
@@ -113,6 +136,7 @@ int exercise(Launch launch) {
     app.select(F::transceiver_added_noise,"3");
     app.select(F::transceiver_time_acceleration,"2");
     pump(app,[]{return vr::speed()==2&&vr::noise_db()==3;});
+    check(app.field(F::transceiver_added_noise).display_text=="+3","Noise lost its positive sign");
     app.select(F::transceiver_radio,"virtual-guest");
     check(vr::guests()==1,"No guest was launched");
     const double before=vr::utc_now();
@@ -125,6 +149,7 @@ int exercise(Launch launch) {
     const double restored=vr::utc_now();
     pump(app,[&]{return vr::utc_now()>restored+.2;});
     check(vr::guests()==2,"Shared clock reset disconnected a guest");
+    check(app.field(F::transceiver_rf_shift).text=="14074000","Launching guests reset the host dial");
     app.navigate(ui::Page::legacy_satellite);
     const auto modes=datapump::satellite::catalog();
     const auto rs=std::ranges::find(modes,44909,&datapump::satellite::Mode::norad);
@@ -141,6 +166,7 @@ int exercise(Launch launch) {
         const auto previous=vr::utc_now();
         app.select(F::transceiver_time_acceleration,"skip");
         pump(app,[&]{return vr::endpoint()->epoch()>epoch;},6s);
+        check(app.field(F::transceiver_time_acceleration).display_text=="1×*","Shifted UTC indicator lost");
         check(vr::utc_now()>previous&&vr::speed()==1&&vr::guests()==2,
               "repeated satellite skip lost the shared virtual session");
     }

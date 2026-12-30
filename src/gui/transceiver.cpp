@@ -90,8 +90,11 @@ void Transceiver::attach_virtual() {
         matrix.select(F::matrix_link_baseband,ic7100.baseband);
         matrix.select(F::matrix_link_shift_oscillator,ic7100.shift);
     }
+    // Initialize the shared terrestrial dial once per host or guest.
+    // Tracking supplies its own live dial while a satellite owns the row.
+    if(!satellite())set_dial(std::to_string(virtual_radio::default_dial_hz));
     spread_index=0;
-    pass_status.clear();
+    pass_message({});
     ui::FieldState outputs;
     audio_controls::set_device_options(outputs,virtual_radio::speaker_devices());
     monitor_outputs=std::move(outputs.options);
@@ -265,8 +268,12 @@ const ui::FieldState& Transceiver::field(F id) const {
                        {"60","1 h / 1 min (60×)"},{"1440","1 day / 1 min (1,440×)"},
                        {"skip","Skip to satellite",!virtual_radio::guest(),ui::TextTone::normal,false}};
         state.selected=std::to_string(virtual_radio::speed());
-        if(!pass_status.empty())state.display_text=pass_status;
-        else if(state.selected=="1"&&virtual_radio::time_shifted())state.display_text="1× (shifted)";
+        state.display_text=state.selected+"×";
+        if(!pass_status.empty()) {
+            state.display_text=pass_status;
+            state.text=pass_detail;
+            state.options.back().label+=" · "+pass_detail;
+        } else if(state.selected=="1"&&virtual_radio::time_shifted())state.display_text+="*";
         state.visible=virtual_active;
         state.enabled=virtual_active&&!virtual_radio::guest()&&editable;
         return state;
@@ -275,13 +282,19 @@ const ui::FieldState& Transceiver::field(F id) const {
                        {"20","+20 dB"},{"30","+30 dB"},{"-3","−3 dB"},{"-10","−10 dB"},
                        {"-30","−30 dB"},{"-60","−60 dB"}};
         state.selected=std::to_string(virtual_radio::noise_db());
+        state.display_text=(virtual_radio::noise_db()>0?"+":"")+state.selected;
         state.visible=virtual_active;
         state.enabled=virtual_active&&editable;
         return state;
     case F::transceiver_spread: {
         const auto presets=fast_spread_presets();
         for(const auto& p:presets)state.options.push_back({std::string(p.id),std::string(p.name)});
-        state.selected=std::string(presets[spread_index].id);
+        const auto& preset=presets[spread_index];
+        state.selected=preset.id;
+        // The shared titles end in "<Doppler>Hz <delay>ms". Only shorten
+        // the closed choice, keeping every menu label and selection intact.
+        const auto name=preset.name.substr(0,preset.name.rfind(' ',preset.name.find("Hz")));
+        state.display_text=name.size()>11?std::string(name.substr(0,10))+"…":std::string(name);
         state.visible=virtual_active&&!satellite();
         state.enabled=state.visible&&editable;
         return state;
@@ -515,7 +528,7 @@ void Transceiver::select(F id,const std::string& value) {
     const auto& current=field(id);
     if(!current.enabled||!std::ranges::any_of(current.options,[&](const auto& item){return item.enabled&&item.id==value;}))return;
     if(id==F::transceiver_time_acceleration) {
-        pass_status.clear();
+        pass_message({});
         unsigned speed=0;
         const auto [end,error]=std::from_chars(value.data(),value.data()+value.size(),speed);
         if(error==std::errc{}&&end==value.data()+value.size()&&

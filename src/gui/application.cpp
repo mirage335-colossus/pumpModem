@@ -321,7 +321,7 @@ struct Application::Impl {
             if(auto owner=searching_station.lock();owner&&owner==virtual_radio::endpoint()) {
                 if(!rise) {
                     cancel_skip();
-                    station.pass_message("No next pass");
+                    station.pass_message("None","No next pass");
                 } else if(virtual_radio::skip_to(*rise)) {
                     last_skip=*rise;
                     station.pass_message({});
@@ -342,10 +342,10 @@ struct Application::Impl {
                 fast_mode.selected,station.satellite(),station.matrix_satellite());
             if(targets.empty()) {
                 cancel_skip();
-                station.pass_message("No enabled pass");
+                station.pass_message("None","No enabled pass");
                 return;
             }
-            station.pass_message("Finding pass…");
+            station.pass_message("Wait…","Finding pass…");
             searching_station=owner;
             const double start=std::max(owner->utc(),last_skip);
             pass_search=std::async(std::launch::async,[targets=std::move(targets),start] {
@@ -353,7 +353,7 @@ struct Application::Impl {
             });
         } catch(const std::exception&) {
             cancel_skip();
-            station.pass_message("Prediction unavailable");
+            station.pass_message("Error","Prediction unavailable");
         }
     }
     std::optional<std::string> radio_change;
@@ -1852,6 +1852,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
     if(declaration.field==ui::Field::transceiver_radio&&!state.display_text.empty())
         view.contextual_help=state.display_text+"\n"+declaration.help;
+    if(declaration.field==ui::Field::transceiver_time_acceleration&&!state.text.empty())
+        view.contextual_help=state.text+"\n"+declaration.help;
     if(declaration.field==ui::Field::transceiver_receive_path&&impl_->fast_selected())
         view.label="Satellite RX";
     if(declaration.page==ui::Page::predictions_matrix&&declaration.field==ui::Field::satellite_feedback)
