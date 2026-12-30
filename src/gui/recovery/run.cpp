@@ -7,6 +7,7 @@
 #include "recurrence.hpp"
 #include "relay.hpp"
 #include "datapump/legacy/ftx.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -55,7 +56,7 @@ std::string evidence(const legacy::Ft4Evidence& e,unsigned id,bool reversed=fals
 }
 
 double wall_utc(const matrix_ui::SatelliteHardware& h) {
-    return h.satellite_clock?h.satellite_clock():duration<double>(system_clock::now().time_since_epoch()).count();
+    return h.satellite_clock?h.satellite_clock():virtual_radio::utc_now();
 }
 std::optional<satellite::Position> Sky::at(unsigned target,double t) const {
     const int id=satellite::catalog()[target].norad;

@@ -133,7 +133,9 @@ const std::vector<PageDefinition>& pages() {
         {Page::predictions_matrix,"predictions-matrix","Satellite Matrix",false,174},
         {Page::predictions_tunnel,"predictions-tunnel","Satellite Tunnel",false,174},
         {.id=Page::recovery,.name="recovery",.title="Satellite Recovery",
-         .tab_width=172,.developer_only=true}
+         .tab_width=172,.developer_only=true},
+        {.id=Page::virtual_recording,.name="virtual-recording",.title="Virtual Transceiver Recording",
+         .tab_width=205,.scrollable=true}
     };
     return definitions;
 }
@@ -168,7 +170,11 @@ const std::vector<Control>& console_screen() {
                 "Clear received Satellite Tunnel blocks and files.");
                 c.instance=2;c.purpose=ControlPurpose::operation;return c;}(),
             transceiver(Kind::choice,Field::transceiver_radio,Slot::transceiver_radio,"Radio control",
-                "Choose how Data Pump controls the transceiver. This setting is shared across modems."),
+                "Choose Manual, an IC-7100 USB radio or an isolated virtual simplex station. Virtual guests are separate Data Pump processes connected to the host by private inherited pipes. Leaving Virtual (host) shuts down its guests."),
+            transceiver(Kind::choice,Field::transceiver_time_acceleration,Slot::transceiver_time_acceleration,
+                "Time acceleration","All virtual stations share the simulated UTC. Select 1× to reset it to system UTC. Receiver work is preserved and may limit the achieved rate."),
+            transceiver(Kind::choice,Field::transceiver_added_noise,Slot::transceiver_added_noise,
+                "Added noise","Add independent flat cryptographic noise at this receiver. The default −60 dB keeps virtual path sensitivity adjustments usable."),
             transceiver(Kind::choice,Field::transceiver_mode,Slot::transceiver_mode,"Radio mode",
                 "Choose the radio mode for manual tuning. Satellite tracking can supply its own mode."),
             transceiver(Kind::choice,Field::transceiver_receive_path,Slot::transceiver_receive_path,"Fixed RX",
@@ -329,6 +335,8 @@ const std::vector<Control>& console_screen() {
         recovery(Kind::text,Field::recovery_tle_status,"Export status",
             "Shows fit evidence, epoch, precision limits, export location and whether the numeric identifier is temporary.").copy_selection=true;
         add_prediction_controls(result);
+        const auto& recording=virtual_recording_screen();
+        result.insert(result.end(),recording.begin(),recording.end());
         return result;
     }();
     return controls;

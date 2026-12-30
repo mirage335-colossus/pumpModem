@@ -321,10 +321,11 @@ private:
     double next_update_=0,next_usb_=0;
     bool visible_=false,observing_=false,external_operator_=false,external_if_consumer_=false,
          tracking_=true,screensaver_=false;
-    bool initialized_=false,dirty_=false,ready_=false,baseline_valid_=false;
+    bool initialized_=false,dirty_=false,ready_=false,baseline_valid_=false,virtual_source_=false;
     bool automatic_file_saving_=false;
     std::string leo_power_selection_{ui::satellite_auto_power_id};
     void save_validated_learning();
+    void source_changed();
     struct LivePass;
     std::shared_ptr<LivePass> lease_;
     struct TxHistory;

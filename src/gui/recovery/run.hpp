@@ -80,6 +80,9 @@ struct Report {
     explicit Report(const Settings&);
     std::vector<SweepRow> rows;
     std::string status,events,progress;
+    // Set if any part of this run consumed the virtual radio input. Such
+    // results remain visible for practice but cannot enter saved learning.
+    bool virtual_source=false;
     std::shared_ptr<const satellite::Predictions> learned;
     std::map<int,satellite::Orbit> recovered; // Local RX candidates only, never shared elements.
     std::vector<CheckedOrbit> checked_orbits; // Blind fits with independent later reception only.

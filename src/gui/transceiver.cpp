@@ -8,6 +8,7 @@
 #include "fhss_profile.hpp"
 #include "../frequency_parse.hpp"
 #include "datapump/matrix/session.hpp"
+#include "datapump/virtual_radio/station.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -45,8 +46,11 @@ std::string ats_input(const legacy_ui::Controller& legacy,const matrix_ui::Contr
     return legacy.ats_source();
 }
 }
-Transceiver::Transceiver(fast_ui::Controller& f,legacy_ui::Controller& l,matrix_ui::Controller& m,bool simulation_only)
+Transceiver::Transceiver(fast_ui::Controller& f,legacy_ui::Controller& l,matrix_ui::Controller& m,bool simulation_only,
+                         bool native_stations,bool separate_windows)
     :fast(f),legacy(l),matrix(m),lab(simulation_only) {
+    offer_virtual=native_stations&&virtual_radio::supported()&&!lab;
+    offer_guests=offer_virtual&&separate_windows;
     matrix.set_console_if_source([&l]{return l.console_if_tuning();});
     matrix.set_receive_calibration([&l,&m] {
         const auto serial=m.radio_serial();
@@ -72,6 +76,9 @@ Transceiver::Transceiver(fast_ui::Controller& f,legacy_ui::Controller& l,matrix_
         calibration={correction.sample_ppm,correction.translation(double(dial),l.field(F::legacy_sideband).selected)};
         return true;
     });
+    // A child process establishes its isolated endpoint before constructing
+    // the GUI. Acquire the synthetic USB rig through the normal controller.
+    if(virtual_radio::guest())legacy.select(F::legacy_rig,"usb");
 }
 bool Transceiver::legacy_satellite() const {
     return modem!="tunnel"&&(force=="legacy"||(force=="auto"&&modem=="legacy"&&page==P::legacy_satellite));
@@ -101,6 +108,7 @@ std::uint64_t Transceiver::tunnel_shift() const {
     return whole_hz(plain_hz(tunnel_fixed_dial).value_or(""));
 }
 bool Transceiver::observing_tx() const {return observing()&&matrix.station_armed();}
+bool Transceiver::virtual_controls() const {return virtual_radio::active();}
 bool Transceiver::locked() const {
     return matrix.station_armed()||legacy.transmitting()||legacy.scanning()||fast.transmitting();
 }
@@ -215,7 +223,8 @@ void Transceiver::check_oscillators() {
     }
 }
 const ui::FieldState& Transceiver::field(F id) const {
-    auto& state=states[static_cast<unsigned>(id)-first];
+    auto& state=(id==F::transceiver_time_acceleration||id==F::transceiver_added_noise)?
+        virtual_states[id==F::transceiver_time_acceleration?0:1]:states[static_cast<unsigned>(id)-first];
     state={};
     const bool editable=!locked()&&!(modem=="tunnel"&&tunnel_locked);
     const bool automatic=satellite()||legacy.scanning();
@@ -223,8 +232,24 @@ const ui::FieldState& Transceiver::field(F id) const {
     const bool in_legacy=modem=="legacy"&&!observing();
     const bool in_tunnel=modem=="tunnel";
     const bool manual_input=in_tunnel&&tunnel_live&&tunnel_manual();
+    const bool virtual_active=virtual_radio::active();
     const auto paired=radio_audio();
     switch(id) {
+    case F::transceiver_time_acceleration:
+        state.options={{"1","1×"},{"2","2 s / 1 s (2×)"},{"6","6 s / 1 s (6×)"},
+                       {"60","1 h / 1 min (60×)"},{"1440","1 day / 1 min (1,440×)"}};
+        state.selected=std::to_string(virtual_radio::speed());
+        state.visible=virtual_active;
+        state.enabled=virtual_active&&!virtual_radio::guest()&&editable;
+        return state;
+    case F::transceiver_added_noise:
+        state.options={{"0","0 dB"},{"3","+3 dB"},{"6","+6 dB"},{"10","+10 dB"},
+                       {"20","+20 dB"},{"30","+30 dB"},{"-3","−3 dB"},{"-10","−10 dB"},
+                       {"-30","−30 dB"},{"-60","−60 dB"}};
+        state.selected=std::to_string(virtual_radio::noise_db());
+        state.visible=virtual_active;
+        state.enabled=virtual_active&&editable;
+        return state;
     case F::transceiver_receive_path:
         state.options={{"auto","Auto"},{"wide","Force WideIF"}};
         state.selected=receive_path_==satellite::ReceivePath::wide_if?"wide":"auto";
@@ -266,19 +291,28 @@ const ui::FieldState& Transceiver::field(F id) const {
         break;
     }
     case F::transceiver_radio:
-        if(in_tunnel) {
-            state.options={{"manual","Manual"},{ic7100.control,ic7100.name}};
-            state.selected=manual_input?"manual":ic7100.control;
-            state.enabled=tunnel_live&&!lab&&editable;
+        if(virtual_radio::guest()) {
+            state.options={{"manual","Manual",false},{ic7100.control,ic7100.name,false},
+                           {"virtual-host","Virtual (host)",false},{"virtual-guest","Virtual (guest)"}};
+            state.selected="virtual-guest";
+            state.display_text="Virtual (guest) · "+virtual_radio::status();
+            state.enabled=false;
             break;
         }
-        for(auto option:legacy.field(F::legacy_rig).options) {
+        if(in_tunnel)state.options={{"manual","Manual"},{ic7100.control,ic7100.name}};
+        else for(auto option:legacy.field(F::legacy_rig).options) {
             if(option.id==ats_mini.control&&(automatic||lab))continue;
             if(option.id==ic7100.control)option.enabled=!lab||matrix_satellite();
             state.options.push_back(std::move(option));
         }
-        state.selected=ats()?ats_mini.control:direct()?"usb":"manual";
-        state.enabled=editable&&!observing()&&(!lab||matrix_satellite());
+        if(offer_virtual) {
+            state.options.push_back({"virtual-host","Virtual (host)"});
+            state.options.push_back({"virtual-guest","Virtual (guest)",virtual_active&&offer_guests});
+        }
+        state.selected=virtual_active?"virtual-host":in_tunnel?(manual_input?"manual":ic7100.control):
+            ats()?ats_mini.control:direct()?"usb":"manual";
+        if(virtual_active)state.display_text="Virtual (host) · "+(virtual_notice.empty()?virtual_radio::status():virtual_notice);
+        state.enabled=editable&&(in_tunnel?tunnel_live&&!lab:!observing()&&(!lab||matrix_satellite()));
         break;
     case F::transceiver_mode:
         if(in_tunnel) {
@@ -437,10 +471,59 @@ void Transceiver::edit(F id,const std::string& value) {
 void Transceiver::select(F id,const std::string& value) {
     const auto& current=field(id);
     if(!current.enabled||!std::ranges::any_of(current.options,[&](const auto& item){return item.enabled&&item.id==value;}))return;
+    if(id==F::transceiver_time_acceleration) {
+        unsigned speed=0;
+        const auto [end,error]=std::from_chars(value.data(),value.data()+value.size(),speed);
+        if(error==std::errc{}&&end==value.data()+value.size()&&
+           (speed==1||speed==2||speed==6||speed==60||speed==1440))virtual_radio::set_speed(speed);
+        return;
+    }
+    if(id==F::transceiver_added_noise) {
+        int db=0;
+        const auto [end,error]=std::from_chars(value.data(),value.data()+value.size(),db);
+        if(error==std::errc{}&&end==value.data()+value.size()&&
+           (db==0||db==3||db==6||db==10||db==20||db==30||db==-3||db==-10||db==-30||db==-60))
+            virtual_radio::set_noise_db(db);
+        return;
+    }
+    if(id==F::transceiver_radio&&value=="virtual-guest") {
+        if(virtual_radio::active()&&!virtual_radio::guest())try {
+            virtual_radio::launch_guest();virtual_notice.clear();
+        } catch(const std::exception& error) {virtual_notice=error.what();}
+        return;
+    }
+    if(id==F::transceiver_radio&&value=="virtual-host") {
+        if(virtual_radio::guest())return;
+        if(!virtual_radio::active()) {
+            // Release the selected physical rig before attaching the virtual
+            // one, then let the ordinary controller reacquire its USB route.
+            legacy.select(F::legacy_rig,"manual");
+            try {
+                virtual_radio::start_host();
+                virtual_notice.clear();
+                if(modem=="tunnel")tunnel_manual_selected=false;
+                if(matrix_satellite())matrix.select(F::satellite_rig,"auto");
+                else if(legacy_satellite())legacy.set_satellite_tracking(true);
+                legacy.select(F::legacy_rig,"usb");
+            } catch(const std::exception& error) {virtual_notice=error.what();}
+        }
+        reconcile();
+        return;
+    }
     if(modem=="tunnel") {
         // The Tunnel session alone owns capture. Never activate the Legacy
         // console rig or propagate a fixed receive dial to another modem.
-        if(id==F::transceiver_radio) {tunnel_manual_selected=value=="manual";return;}
+        if(id==F::transceiver_radio) {
+            if(virtual_radio::active()) {
+                legacy.select(F::legacy_rig,"manual");
+                virtual_radio::stop();
+                virtual_notice.clear();
+            }
+            tunnel_manual_selected=value=="manual";
+            if(value=="usb")legacy.select(F::legacy_rig,"usb");
+            reconcile();
+            return;
+        }
         if(id==F::transceiver_device) {tunnel_inputs.text=tunnel_inputs.selected=value;return;}
         if(id==F::transceiver_channels) {tunnel_channel=value;return;}
     }
@@ -468,6 +551,11 @@ void Transceiver::select(F id,const std::string& value) {
                 matrix.select(F::matrix_link_baseband,radio.baseband);
                 matrix.select(F::matrix_link_shift_oscillator,radio.shift);
             }
+        if(virtual_radio::active()) {
+            legacy.select(F::legacy_rig,"manual");
+            virtual_radio::stop();
+            virtual_notice.clear();
+        }
         if(matrix_satellite())matrix.select(F::satellite_rig,value=="usb"?"auto":"manual");
         else if(legacy_satellite())legacy.set_satellite_tracking(value=="usb");
         else {

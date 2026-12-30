@@ -18,6 +18,7 @@ struct SatelliteHardware {
 
     void use_local_defaults() {
         if(!discover)discover=[](std::string_view port,std::string_view serial) {
+            if(virtual_radio::active())return virtual_ic7100_usb();
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
             return ic7100_usb(port,serial);
 #else

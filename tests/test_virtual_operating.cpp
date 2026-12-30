@@ -1,0 +1,190 @@
+#include "datapump/audio.hpp"
+#include "datapump/legacy/ftx.hpp"
+#include "datapump/satellite/rig.hpp"
+#include "datapump/virtual_radio/device.hpp"
+#include "datapump/virtual_radio/station.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <iostream>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace std::chrono_literals;
+namespace vr = datapump::virtual_radio;
+
+namespace {
+void check(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+int guest_main() {
+    try {
+        vr::start_guest();
+        auto station = vr::endpoint();
+        check(station && station->guest(), "guest process did not receive a virtual station");
+        datapump::satellite::RigPlan plan;
+        plan.rx_dial_hz = 14'124'000;
+        plan.tx_dial_hz = 14'124'000;
+        plan.tx_lsb = false;
+        plan.profile = datapump::satellite::RigProfile::console_usb;
+        station->tune(plan);
+        station->key(true);
+
+        constexpr std::uint32_t rate = 8'000;
+        constexpr std::size_t tone_frames = 8'000;
+        constexpr std::size_t leading_silence = 16'000;
+        constexpr std::size_t trailing_silence = 24'000;
+        const auto baseband = datapump::legacy::ftx_baseband(
+            datapump::legacy::Mode::ft8, "CQ K1ABC FN42");
+        std::vector<float> transmission(tone_frames + leading_silence + baseband.size() +
+                                        trailing_silence, 0.f);
+        for (std::size_t i = 0; i < tone_frames; ++i)
+            transmission[i] = .35f * std::sin(2.0 * std::numbers::pi * 1'000.0 *
+                                              static_cast<double>(i) / rate);
+        for (std::size_t i = 0; i < baseband.size(); ++i) {
+            const auto phase = 2.0 * std::numbers::pi * 1'500.0 *
+                               static_cast<double>(i) / rate;
+            transmission[tone_frames + leading_silence + i] =
+                .35f * std::imag(baseband[i] * std::polar(1.0f, static_cast<float>(phase)));
+        }
+        std::size_t cursor = 0;
+        const auto start = std::chrono::steady_clock::now();
+        datapump::audio::playback(
+            rate, std::string(vr::device_id),
+            [&](std::span<float> output) {
+                if(cursor==output.size()) {
+                    const auto before=station->utc();
+                    std::this_thread::sleep_for(85ms);
+                    check(station->utc()-before<.025,
+                          "slow playback callback inserted silent RF blocks");
+                }
+                const auto count = std::min(output.size(), transmission.size() - cursor);
+                std::copy_n(transmission.begin() + static_cast<std::ptrdiff_t>(cursor), count,
+                            output.begin());
+                cursor += count;
+                return count;
+            });
+        station->key(false);
+        check(cursor == transmission.size(), "guest playback did not deliver all requested samples");
+        check(std::chrono::steady_clock::now() - start < 25s,
+              "guest playback exceeded its bounded operating interval");
+        vr::stop();
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "virtual guest test failed: " << error.what() << '\n';
+        vr::stop();
+        return 2;
+    }
+}
+
+double tone_correlation(std::span<const float> pcm, double hz, std::uint32_t rate) {
+    if (pcm.empty()) return 0;
+    long double in_phase = 0, quadrature = 0, power = 0;
+    for (std::size_t n = 0; n < pcm.size(); ++n) {
+        const auto phase = 2.0 * std::numbers::pi * hz * static_cast<double>(n) / rate;
+        in_phase += pcm[n] * std::cos(phase);
+        quadrature += pcm[n] * std::sin(phase);
+        power += static_cast<long double>(pcm[n]) * pcm[n];
+    }
+    if (power <= 1e-24L) return 0;
+    return static_cast<double>(std::hypot(in_phase, quadrature) /
+                               std::sqrt(power * static_cast<long double>(pcm.size())));
+}
+
+void process_audio_round_trip() {
+    vr::start_host();
+    auto host = vr::endpoint();
+    check(host && !host->guest(), "host process has no host virtual station");
+    datapump::satellite::RigPlan plan;
+    // Offset the receiver by 500 Hz. The 1 kHz probe must arrive at 500 Hz
+    // and the native FT8 waveform at 1 kHz after the ordinary RF translation.
+    plan.rx_dial_hz = 14'124'500;
+    plan.tx_dial_hz = 14'124'000;
+    plan.tx_lsb = false;
+    plan.profile = datapump::satellite::RigProfile::console_usb;
+    host->tune(plan);
+
+    vr::set_noise_db(-60);
+    check(vr::noise_db() == -60, "default receiver noise did not retain -60 dB");
+    vr::set_speed(2);
+    const auto rate_deadline = std::chrono::steady_clock::now() + 1s;
+    while (vr::speed() != 2 && std::chrono::steady_clock::now() < rate_deadline)
+        std::this_thread::sleep_for(1ms);
+    check(vr::speed() == 2, "host acceleration did not reach the shared station clock");
+    vr::set_speed(1);
+    const auto reset_deadline = std::chrono::steady_clock::now() + 1s;
+    while (vr::speed() != 1 && std::chrono::steady_clock::now() < reset_deadline)
+        std::this_thread::sleep_for(1ms);
+    const auto wall_now = std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    check(vr::speed() == 1 && std::abs(host->utc() - wall_now) < .25,
+          "return to real-time acceleration did not reset simulated UTC");
+
+    vr::set_speed(6);
+    vr::launch_guest();
+    check(vr::guests() == 1, "host did not register its separate guest process");
+
+    std::vector<float> received;
+    constexpr std::size_t frames = 8'000 * 23;
+    received.reserve(frames);
+    bool blocking_contract = false;
+    datapump::audio::capture(
+        8'000, std::string(vr::device_id),
+        [&](std::span<const float> samples) {
+            const auto count = std::min(samples.size(), frames - received.size());
+            received.insert(received.end(), samples.begin(),
+                            samples.begin() + static_cast<std::ptrdiff_t>(count));
+            return received.size() < frames;
+        }, {}, [&](const datapump::audio::StreamFormat& format) {
+            blocking_contract = format.capture_callback_may_block &&
+                                format.logical_rate == 8'000;
+        });
+
+    check(blocking_contract, "virtual capture did not publish its bounded backpressure contract");
+    check(received.size() == frames, "host did not receive a complete guest audio interval");
+    check(std::all_of(received.begin(), received.end(), [](float x) { return std::isfinite(x); }),
+          "virtual radio delivered non-finite PCM");
+    check(tone_correlation(std::span<const float>(received).first(8'000), 500, 8'000) > .08,
+          "receiver tuning did not translate the guest transmission by 500 Hz");
+
+    std::string decoded;
+    datapump::legacy::FtxBrowser receiver(false, [&](datapump::legacy::Config,
+                                                       std::string_view text) {
+        decoded.assign(text);
+    });
+    for (std::size_t offset = 0; offset < received.size(); offset += 733)
+        receiver.push(std::span<const float>(received).subspan(
+            offset, std::min<std::size_t>(733, received.size() - offset)));
+    check(decoded == "CQ K1ABC FN42",
+          "ordinary native FT8 receiver did not decode the guest transmission");
+
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (vr::guests() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(10ms);
+    check(vr::guests() == 0, "completed guest process was not reaped by the host");
+    check(!vr::disconnected(), "normal guest shutdown was reported as a broken pipe");
+    vr::stop();
+}
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--virtual-guest") return guest_main();
+    try {
+        check(vr::supported(), "virtual station transport is unavailable on this test platform");
+        process_audio_round_trip();
+        std::cout << "virtual operating path passed\n";
+        return 0;
+    } catch (const std::exception& error) {
+        vr::stop();
+        std::cerr << "virtual operating path failed: " << error.what() << '\n';
+        return 1;
+    }
+}

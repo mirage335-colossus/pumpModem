@@ -44,6 +44,7 @@ private:
     static constexpr auto first=static_cast<unsigned>(F::transceiver_radio);
     static constexpr auto last=static_cast<unsigned>(F::transceiver_gain);
     mutable std::array<ui::FieldState,last-first+1> states;
+    mutable std::array<ui::FieldState,2> virtual_states;
     std::string modem,force="auto";
     satellite::ReceivePath receive_path_=satellite::ReceivePath::automatic;
     std::string tunnel_mode,tunnel_dial,tunnel_device;
@@ -52,6 +53,8 @@ private:
     ui::FieldState tunnel_inputs{.selected="default",.options={{"default","Default audio device"}}};
     std::string tunnel_channel="left",tunnel_fixed_dial="0";
     bool tunnel_locked=false,tunnel_live=true,tunnel_manual_selected=false;
+    std::string virtual_notice;
+    bool offer_virtual=false,offer_guests=false;
     P page=P::console;
     bool running=false,lab=false,simple_mode=false;
     bool legacy_satellite() const;
@@ -64,8 +67,11 @@ private:
     void reconcile();
     void set_dial(const std::string&);
 public:
-    Transceiver(fast_ui::Controller&,legacy_ui::Controller&,matrix_ui::Controller&,bool lab);
-    static bool owns(F field) {return field>=F::transceiver_radio&&field<=F::transceiver_gain;}
+    Transceiver(fast_ui::Controller&,legacy_ui::Controller&,matrix_ui::Controller&,bool lab,
+                bool native_stations=true,bool separate_windows=true);
+    static bool owns(F field) {return (field>=F::transceiver_radio&&field<=F::transceiver_gain)||
+        field==F::transceiver_time_acceleration||field==F::transceiver_added_noise;}
+    bool virtual_controls() const;
     void set_simple_mode(bool simple) {simple_mode=simple;}
     void view(const std::string& selected,P visible,bool live);
     void tunnel_profile(std::string mode,std::string dial,std::string device,bool locked,bool live=true);

@@ -10,7 +10,7 @@
 namespace datapump::gui::ui {
 // Numeric identities are stable across frontends. Retired names reserve their
 // existing values and have no page or control declarations.
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, screensaver, legacy_templates, recovery, tunnel_satellite, tunnel_live, predictions_files, predictions_matrix, predictions_tunnel, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, screensaver, legacy_templates, recovery, tunnel_satellite, tunnel_live, predictions_files, predictions_matrix, predictions_tunnel, virtual_recording, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -133,7 +133,10 @@ enum class Field {
     tunnel_place, tunnel_peer, tunnel_area, tunnel_country, tunnel_region, tunnel_place_filter, tunnel_matches, satellite_tx_status,
     prediction_summary, prediction_sources, prediction_save_status,
     simple_mode, legacy_sat_orbit, legacy_sat_radius, tunnel_radius, screensaver_terrain,
-    matrix_mfsk_message_words, tunnel_relays, tunnel_outlook, count
+    matrix_mfsk_message_words, tunnel_relays, tunnel_outlook,
+    transceiver_time_acceleration, transceiver_added_noise,
+    virtual_recording_csv, virtual_recording_consent, virtual_recording_status, virtual_recording_stop,
+    count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -201,7 +204,8 @@ enum class Command {
     tunnel_suggest_channel, tunnel_open_key, tunnel_generate_key, tunnel_attach_file,
     tunnel_use_text, tunnel_transmit, tunnel_transmit_noise, tunnel_cancel, tunnel_save,
     tunnel_clear_received, tunnel_listen, tunnel_full_map, tunnel_pick_up, tunnel_pick_down, tunnel_clear_down, tunnel_suite_sonate2, tunnel_suite_ao129, // Retired; numeric ID remains reserved.
-    tunnel_suite_iss, tunnel_suite_all, tunnel_suite_stop, satellite_pick_tx, satellite_apply_tx
+    tunnel_suite_iss, tunnel_suite_all, tunnel_suite_stop, satellite_pick_tx, satellite_apply_tx,
+    virtual_recording_stop
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
@@ -387,6 +391,7 @@ struct FieldState {
     std::vector<TextSpan> spans;
     bool text_bold = false;
 };
+const std::vector<Control>& virtual_recording_screen();
 inline TextTone choice_text_tone(const FieldState& state) {
     if(state.display_text.empty())
         for(const auto& option:state.options)

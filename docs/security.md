@@ -103,7 +103,7 @@ the operator. A received report is evidence, never an instruction to act.
   let the operator select an FT signal and the opposite time slot.
   Each reply uses a local draft and an explicit **Transmit** action.
   No automatic handshake follows.
-* **Virtual practice.** In the proposed [Codex guest session](virtual-transceiver.md#codex-as-a-guest-operator),
+* **Virtual practice.** In the [Codex guest session](virtual-transceiver.md#codex-as-a-guest-operator),
   Codex acts as a separate operator within the simulation. Each reply
   requires its own operator decision. This grants no permission for an
   automatic return path or a physical transmission.
@@ -113,6 +113,28 @@ recipient takes no action. Data Pump must send no response, even if the
 sender could use it to improve delivery. This design reduces propagation
 risk. It cannot make a saved file safe to open or guarantee physical
 isolation of a station equipped to transmit and receive.
+
+## Virtual radio isolation
+
+On native Linux a host launches its own executable using two anonymous,
+nonblocking pipes per guest. The child checks the pipe type, direction and
+identity. It cannot switch to a physical station. There is no listening
+socket, network service, named rendezvous, station discovery or reconnect.
+A command-line switch without the inherited pipes cannot start a guest.
+The fixed-size exchanges carry station settings, timing and sample blocks.
+They contain no received file contents, decoded traffic, remote commands
+or acknowledgments of successful reception. Pipe closure ends a guest.
+Treat each station as a local process with the user's existing privileges.
+The pipes do not create a sandbox against malicious local code.
+
+Virtual audio must stay out of radio discovery, physical PTT, entropy
+collection, system-clock changes and saved live prediction learning.
+The optional speaker accepts only an explicit, checked local hardware
+output. Keep untrusted replay material separate from physical operation.
+Only [supervised recording](virtual-transceiver.md#supervised-recording)
+can append from the radio. Archive access is executable-relative, refuses
+symlinks and nonregular files, bounds the index, checks every referenced
+extent and decodes only bounded mono 48 kHz signed-16 FLAC chunks.
 
 ## Unauthenticated radio time
 

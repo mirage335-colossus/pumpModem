@@ -1,4 +1,5 @@
 #include "controller.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "datapump/capture_observer.hpp"
 #include "datapump/matrix/console_if.hpp"
 
@@ -2667,7 +2668,7 @@ struct Controller::Impl {
         double elapsed;
         if(schedule.utc_opening) {
             const auto onset=datapump::matrix::utc_opening_time(*schedule.utc_opening,profile);
-            elapsed=std::chrono::duration<double>(std::chrono::system_clock::now()-onset).count()+
+            elapsed=std::chrono::duration<double>(virtual_radio::now()-onset).count()+
                 static_cast<double>(schedule.leading_frames)/datapump::matrix::audio_rate;
         } else elapsed=std::chrono::duration<double>(ReplayClock::now()-transmit_fhss_started).count();
         if(!(elapsed>=0.)) {clear();return;}
@@ -6660,7 +6661,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         try {
             if(pass)apply_transfer(simulation,*pass);
             else simulation.scheduled_data_utc=datapump::matrix::utc_data_start_at_or_after(
-                std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now()),
+                std::chrono::time_point_cast<std::chrono::nanoseconds>(virtual_radio::now()),
                 profile);
             scheduled_address=datapump::matrix::utc_transmit_word_address(profile,*simulation.scheduled_data_utc,0);
         } catch(const std::exception& error) {report_error(error.what());return;}
@@ -7226,6 +7227,12 @@ std::string Controller::command_label(Command command) const {
             return "Cancel ("+std::to_string(delay->count())+")";
         }
     }
+    return {};
+}
+std::optional<std::pair<double,double>> Controller::virtual_link_budget() const {
+    if(impl_->on_satellite)return impl_->satellites.virtual_link_budget();
+    if(const auto& plan=impl_->applied_link)
+        return std::pair{plan->cn0_db_hz,plan->margin_db};
     return {};
 }
 std::optional<double> Controller::observer_time_ratio() const {

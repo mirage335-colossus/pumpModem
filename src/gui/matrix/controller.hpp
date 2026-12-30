@@ -137,6 +137,7 @@ public:
     std::string command_label(ui::Command) const;
     const ui::FieldState& field(ui::Field) const;
     std::optional<double> observer_time_ratio() const;
+    std::optional<std::pair<double,double>> virtual_link_budget() const;
     void report_error(std::string);
     std::uint64_t revision() const;
     BitmapSource bitmap(ui::Bitmap,bool expanded=false) const;

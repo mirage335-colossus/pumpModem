@@ -1,45 +1,70 @@
-# Virtual transceiver proposal
+# Virtual transceiver
 
-**Design only.** Someone with a noisy apartment, no place for an antenna
-or no compatible radio should be able to tune across an active band,
-hear stations, find them on the waterfall and try decoding them. One
-person with one computer should be enough. A useful first session needs
-neither a guest nor a recording made by the listener.
+Use the native Linux GUI to listen, decode and practise with other stations
+on one computer. You can use it in an apartment with high RF noise, where
+antennas are restricted, or without a compatible radio. One station can
+listen on its own. You need neither a microphone nor a recording to try it.
 
-Today [Matrix can simulate a satellite pass](matrix-satellite.md#try-a-pass-without-radio-hardware)
-and feed its detector, with no speaker output. [Legacy still requires
-live audio](robust-retirement.md). The proposed virtual radio would
-provide a shared source for ordinary listening in the regular interface.
+**For Codex practice, read [Codex as a guest operator](#codex-as-a-guest-operator)
+before starting either station.**
+
+## First listening session
+
+1. Start the regular desktop app, choose Legacy, then choose **Virtual (host)**
+   in **Radio control** in the [shared transceiver row](gui-contract.md#shared-transceiver-controls).
+   Use the ordinary listening controls. Simulation-only launches have different
+   device restrictions.
+2. Choose [FT8 20 m](legacy-frequencies.md#wspr-ft8-and-ft4) at 14.074 MHz
+   USB. Leave the speed at 1× and added noise at −60 dB. Allow a complete FT8
+   slot to pass after tuning. Without a matching recording, the program
+   generates overlapping practice signals from the native encoder. There is
+   also FT4 practice at 14.080 MHz. The normal decoder works from the audio.
+3. Try tuning up 1 kHz. An RF tone at 14.0755 MHz moves from 1,500 Hz to
+   500 Hz. Tuning above the tone rejects it on USB. Returning to the preset
+   rejoins the current activity. Tuning never rewinds a recording.
+4. Hover over **Radio control** in the desktop GUI to see the simulated UTC,
+   source, replay warnings and speaker status. Recorded activity repeats.
+   Generated activity runs independently of the operator. Neither can reply.
+
+The waterfall and decoder work with the speaker off. For optional listening,
+launch with `--virtual-speaker DEVICE`, specifying a listed direct ALSA
+`hw:` output on an onboard PCI audio controller. Check that this is your
+local speaker or headphones. USB audio, virtual devices and unverified
+routes are refused. The host can monitor at normal pitch at 1× and with
+raised pitch at 2× and 6×. Faster rates mute this monitor. A full monitor
+queue can drop speaker audio without dropping modem samples.
 
 ## GUI scope
 
-Keep every existing modem's interface unchanged. The proposed feature
-has only two places in the GUI.
+The radio choices and two additional dropdowns share the existing IC-7100
+row. Other modem pages retain their controls. The only added modem entry is
+[Virtual Transceiver Recording](#supervised-recording), with its own page.
+Use a native Linux desktop build for separate guest windows. The terminal
+interface cannot open a second window. The browser and pipe worker do not
+host stations. See the [runtime requirements](building.md#virtual-radio-on-native-linux).
 
-* **Shared transceiver row.** Add **Virtual (host)** and **Virtual (guest)**
-  to the existing **Radio control** dropdown. Reuse the IC-7100 controls.
-  Only virtual stations show two additional dropdowns, **Time acceleration**
-  and **Added noise**.
-  * **Time acceleration** is shared across instances. Offer 1× (default),
-    2 s/1 s (2×), 6 s/1 s (6×), 1 h/1 min (60×) and 1 day/1 min
-    (1,440×). Returning to 1× resets the simulation to system UTC.
-  * **Added noise** is local to each receiver. Offer 0, +3, +6, +10,
-    +20, +30, −3, −10, −30 and −60 dB. Default to −60 dB.
-* **Modem dropdown.** Add one entry, **Virtual Transceiver Recording**.
-  Keep the CSV list, recording consent and all recording controls on its
-  own page. Selecting any other entry leaves that modem's usual controls,
-  tabs and layout intact.
-
-Keep **Virtual (guest)** disabled until **Virtual (host)** is selected.
-Choosing it on the host starts a separate guest process and leaves the
-host selected. In the guest, disable the other radio choices. Switching
-the host away from virtual operation shuts down its guests. This needs
-no guest manager, separate launch button or Codex-specific interface.
-
-Use the virtual row controls and their help text for source identification,
-replay information and library warnings. Keep the existing tuning, map,
-monitor, waterfall and transmit controls in their usual places. Add no
-per-modem virtual settings, indicators, dialogs or simulator panels.
+* **Virtual (host)** starts an independent simplex station. Choose
+  **Virtual (guest)** on the running host for each additional station, up to
+  seven. The host stays selected. Each new process runs the same executable,
+  has its own controls and can use only the guest radio. Select a modem,
+  tune the stations to overlapping RF passbands, then operate their usual
+  transmit controls. A keyed radio cannot listen. Other radios hear the mix,
+  including overlapping guest transmissions. Leaving host mode or closing
+  the host disconnects the guests and ends their sessions.
+* **Time acceleration** is controlled by the host. All stations share 1×,
+  2 s/1 s (2×), 6 s/1 s (6×), 1 h/1 min (60×), or 1 day/1 min (1,440×).
+  These are upper limits. The host advances in 960-sample intervals at
+  48 kHz and waits for each station. A slow decoder or an active transmitter
+  waiting for its next samples slows the group. The 1,440× setting asks for
+  as much acceleration as the current work permits, up to that limit.
+  See the [measured single-station example](validation.md#virtual-transceiver).
+  Returning to 1× starts a new sample timeline at system UTC and resets
+  propagation history. This does not set the computer clock.
+* **Added noise** is per receiver. The choices are 0, +3, +6, +10, +20,
+  +30, −3, −10, −30 and −60 dB. This sets the strength of an independent
+  flat noise contribution relative to the background. Even at 0 dB it adds
+  noise. The −60 dB default keeps that contribution small. Reducing it cannot
+  clean up a historical recording.
 
 ## Codex as a guest operator
 
@@ -77,80 +102,111 @@ background activity independent of what the user sends. Do not add
 response code, a receive-triggered script or a feedback channel for
 delivery reports.
 
-## First listening session
+## Supervised recording
 
-Select **Virtual (host)** in the [shared transceiver row](gui-contract.md#shared-transceiver-controls).
-It starts as an independent simplex radio. Keep the familiar IC-7100
-controls, 1× time and −60 dB added flat noise. The virtual station can
-use a quiet location independent of the listener's actual home. A map
-change affects simulated paths. It cannot relocate the antenna or remove
-interference in a historical recording.
+Select **Virtual Transceiver Recording** from the modem dropdown and select
+a physical IC-7100 in **Radio control**. Check the recording list and the
+radio before ticking **I consent to record from the physical IC-7100**.
+Ticking the box starts one supervised run immediately. Leave it unchecked
+to review or edit the list. Only start a run when you are comfortable
+processing and storing untrusted radio input. Remain present throughout.
 
-For example, select [FT8 20 m](legacy-frequencies.md#wspr-ft8-and-ft4)
-and listen on 14.074 MHz USB. A signal at 14.0755 MHz starts at
-1,500 Hz audio. Tune up 1 kHz and it moves to 500 Hz. Tune beyond it and
-the receiver filter should reject it. Returning to the preset should
-reveal whatever is on the band **then**, without restarting the scene.
-The ordinary receiver must find the signal from the samples. Route the
-same tuned passband to optional local speakers or headphones, independent
-of any paired radio audio device. Keep the waterfall and decoding usable
-with speaker monitoring off.
+```csv
+frequency_hz,low_hz,high_hz
+7075500,7074000,7074000
+14200000,14000000,14350000
+```
 
-## What the listener hears
+The first column is the actual tuned RF reference. Equal bounds name a
+preset, here 40 m FT8. Different bounds name the band for which the clip
+supplies representative background. Use integer Hz, the exact header and
+1–32 ordered rows within 8 KiB. Duplicate rows are intentional separate
+captures. The recorder uses receive-only tuning and collects 30 seconds
+per row at a 12 kHz IF, retaining the original signed 16-bit mono 48 kHz
+samples. An IF offset of +500 Hz represents RF 500 Hz above the dial.
 
-* **Recorded activity.** Prefer a matching capture in the single optional
-  `.dpvtr` library beside the executable. A manually distributed starter
-  library should include ordinary successful reception, quiet intervals
-  and crowded conditions. Priorities include HF FT8 and FT4, satellite
-  passes, time stations and representative band noise. Identify covered
-  frequencies and useful listening intervals in the human-readable index
-  so someone with only a few minutes can find a signal. Preserve the RF
-  reference, original timing, gaps and background. Cover a quiet receiving
-  site as well as an urban one. Lowering the added noise cannot make a
-  noisy recording quiet. Show when material repeats. Historical stations
-  cannot answer the listener.
-* **Generated practice.** With no library, provide a clearly marked
-  example at a supported preset so the first session can still work
-  offline. Start with a few overlapping [native FT signals](../include/datapump/legacy/ftx.hpp)
-  at different levels, including one reliably decodable example. The
-  [satellite traffic generator](../include/datapump/satellite/traffic.hpp)
-  also provides callers for suitable simulated passes. Generate waveforms
-  on the shared sample clock. Do not invent decodes, claim present-day
-  band activity or place a caller at every dial setting.
-* **Uncovered frequencies.** Use a nearby representative noise recording
-  from the same band where available. Fill uncovered spectrum with flat
-  noise matched to the background, using temporary random keys. The
-  added-noise control is a separate contribution. Distinguish a noise-only
-  region from an active recording. An invalid library should produce a
-  visible warning without starting capture or silently changing sources.
-* **Other operators.** A guest is optional for interactive experiments.
-  Each guest runs the same executable as a separate simplex station.
-  The host receives each guest's simulated transmissions through private
-  inherited pipes and mixes overlapping signals on the shared clock.
-  No remote radio, network service or station discovery is needed.
+**Stop recording**, editing the list, leaving the page, changing radios or
+closing the app cancels the run and clears consent. A capture gap, incomplete
+clip or detected radio change stops the run. Completed rows remain saved.
+Returning to the page cannot restart it. A virtual station cannot record.
 
-## Keep everyday listening and adverse tests distinct
+## Recording library
 
-Leave the recorded signal levels and natural fades intact for ordinary
-listening. Include strong, weak and missed calls. Reserve the near-threshold
-adjustment for simulated links. Keep the [installed verticals and adverse
-satellite passes](../_ref/satellite/Astra-6.3/virtual-pass.md) as the design
-target for demanding receiver tests. Someone learning to tune should also
-be able to hear a good pass. Use the same receiver for both.
+Install one optional file named **`datapump.dpvtr` beside the executable**.
+There is no search path or download. Restart the virtual host to pick up
+a replaced library. The [local starter guide](virtual-starter.md) lists
+example source material and its limitations. Keep recordings out of Git.
+Share them separately and manually, for example as a GitHub release asset,
+only with the necessary rights and provenance.
 
-Identify virtual operation, simulated UTC and the source of the activity
-within the [transceiver row](#gui-scope). Keep [replayed time signals](legacy-clock.md#automatic-satellite-clock-adjustments)
-out of system-clock adjustments and live station calibration. A virtual
-transmission stays inside the simulation. Listening must never open a
-physical radio, key a transmitter, require a microphone, or start a
-recording. Only the separate **Virtual Transceiver Recording** page with
-explicit consent can capture to the library. Stop capture on leaving it.
-Follow the [lossless storage and manual distribution rules](development.md#material-lifecycle).
+Each preset preserves its RF reference, coverage and sample timing. The
+receiver translates the overlapping spectrum into the tuned passband,
+even when the dial itself lies outside the clip. Repeated captures with
+the same CSV row, IF and coverage play in file order on one repeating
+timeline anchored to the first clip's sample-zero UTC. A nearby
+same-band background clip can supply representative noise elsewhere.
+The simulator fills missing spectrum with cryptographic flat noise at an
+estimated background level. The recorder uses the lower decile of 250 ms
+RMS measurements. The mixer divides that power by the recorded bandwidth
+to estimate the noise power per Hz. Strong continuous signals or an
+incorrect coverage estimate can bias that level.
+An invalid library or failed decode is a replay error. It never starts a
+recording or switches to live radio.
 
-The first implementation check should run with hardware and networking
-unavailable. Verify the tuning example with generated traffic, then with
-a known recording from a read-only library. Check that a real decode is
-possible in each, that retuning changes the audio as expected, and that
-neither session writes a recording. When the shared virtual source is
-available, update the operating instructions and retain the verbatim
-guest-operator requirement above.
+The container is specific to Data Pump. Each audio block is a standard
+lossless FLAC stream. Writers use **level 3 only**, with verification and
+no lossy conversion, gain normalization or precision reduction. The file
+starts with the same CSV through a blank line. To inspect just the index,
+use `sed '/^$/q' datapump.dpvtr`. Do not edit it in place.
+
+The [binary index](../src/virtual_radio/archive.cpp) follows the blank line.
+It starts with `DPVTR1\r\n` and a little-endian 32-bit clip count. In CSV
+order each clip has three signed 64-bit frequencies, binary64 sample-zero
+Unix UTC, three signed 32-bit IF and RF offset values, binary32 normalized
+background RMS, a 64-bit sample count and a 32-bit chunk count. Each chunk
+then has 32-bit sample and byte counts and a 64-bit absolute file offset.
+Full chunks hold one second. Only the last can be shorter. This permits
+direct seeking without decoding earlier clips. File size is limited to
+512 MiB. Appending stages a complete replacement in the same directory.
+Allow free space for that copy. A reader keeps its original open snapshot.
+See the [storage contract](development.md#material-lifecycle) and
+[measured codec costs](../_ref/interference_distortion-matrixModem/measurements/recording-compression.md).
+
+## What the propagation model covers
+
+Live virtual transmissions use each station’s radio mode, power and
+tuning. The mixer applies passband filtering, propagation delay from the
+selected sites, and signal tails. Where a receiver supplies a link estimate,
+the model aims for about 2 dB of usable margin. This applies to an accepted
+Matrix link budget and to Fast's Generous SSB or FM admission reserve when
+available. It assumes a flat reference noise density over the 24 kHz
+Nyquist band and attenuates only when the link has surplus margin. It
+holds the gain through fades. A new terrestrial transmission can apply
+an updated budget. This is a stress target, with no guarantee
+of a decode or an absolute sensitivity calibration for every modem.
+Recordings retain their original levels and obstructions. Moving a site on
+a map cannot change the conditions under which a clip was recorded.
+
+For an analog satellite link, select the same catalogued spacecraft on
+both stations and use its uplink and downlink during a common pass.
+The model uses local orbital predictions, the two ranges and Doppler
+shifts, mode-specific translation or inversion, spacecraft health and
+frequency errors, and signed vertical-antenna fields. It adds fixed
+site-dependent directional shadows of up to 15 dB and narrow nulls of up
+to 25 dB on each leg so a moving pass can cross the failure threshold
+repeatedly. This deliberately tests adverse
+installed verticals. See the [field evidence and stress assumptions](../_ref/satellite/Astra-6.3/virtual-pass.md),
+including the moving SONATE-2 tests.
+
+When no matching preset recording is available, the existing native
+satellite traffic model can supply scheduled FT4 signals on RS-44,
+JO-97, AO-73 and QO-100 during supported, visible relay operation.
+This is generated activity independent of the operator. It gives no
+evidence of a real reception or a spacecraft's current service status.
+
+These extra shadows are synthetic. They do not reconstruct a particular
+street, building, tree canopy or worst-case probability from the recordings.
+AM and FM use simplified detectors after filtering the combined recorded
+and live RF. A regenerative digital relay such as SONATE-2
+does not become a transparent analog repeater. The simulator supplies no
+automatic answers, delivery reports or duplex loopback cable.

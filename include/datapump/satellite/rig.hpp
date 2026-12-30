@@ -118,6 +118,9 @@ public:
     // The optional authorization is checked after final power readback and
     // VFO restoration, immediately before the TX write.
     std::string key_transmit(const std::function<bool()>& authorized = {});
+    // A user-started virtual simplex transmission can stand in for the
+    // physical footswitch required by an operator-PTT satellite plan.
+    std::string key_virtual_operator(const std::function<bool()>& authorized = {});
     // Read physical TX and verify VOX off. manual=true explicitly owns cleanup
     // of an external-key session, including if a transport throws.
     std::string transmit_state(bool& transmitting, bool manual = false);

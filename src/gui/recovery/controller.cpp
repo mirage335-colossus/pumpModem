@@ -1,4 +1,5 @@
 #include "controller.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "discovery_fit.hpp"
 #include "outlook.hpp"
 #include "simulation_store.hpp"
@@ -701,9 +702,11 @@ struct Controller::Impl {
             config.maintain?"Starting maintenance simulation…":"Starting simulation…";
         worker=execution::Task([this,config](std::stop_token token) {
             std::string error;
+            bool virtual_source=config.live&&virtual_radio::active();
             try {
                 run(config,hardware,station,token,[&](const Report& report) {
-                    std::lock_guard lock(mutex);pending=report;
+                    virtual_source|=config.live&&virtual_radio::active();
+                    std::lock_guard lock(mutex);pending=report;pending->virtual_source=virtual_source;
                 });
             } catch(const std::exception& e) {error=e.what();}
             catch(...) {error="Unexpected recovery error";}
@@ -725,12 +728,13 @@ struct Controller::Impl {
             if(discovery()) {
                 auto& status=f(F::recovery_status).text;
                 status=sample->status;
-                const bool changed=found.size()!=sample->discoveries.size()||!std::ranges::equal(
+                const bool changed=!sample->virtual_source&&(found.size()!=sample->discoveries.size()||!std::ranges::equal(
                     found,sample->discoveries,[](const auto& a,const auto& b){
                         return a.id==b.id&&a.verified_utc==b.verified_utc&&a.orbit.same_propagator(b.orbit);
-                    });
-                found=std::move(sample->discoveries);simulated_utc=sample->simulated_utc;
-                if(discovery_radio()) {
+                    }));
+                if(!sample->virtual_source)found=std::move(sample->discoveries);
+                simulated_utc=sample->simulated_utc;
+                if(discovery_radio()&&!sample->virtual_source) {
                     for(const auto& fit:found)if(unsaved(fit)) {
                         std::erase_if(unsaved_fits,[&](const auto& old){return old.id==fit.id;});
                         if(unsaved_fits.size()<32)unsaved_fits.push_back(fit);
@@ -744,14 +748,14 @@ struct Controller::Impl {
                 rows=std::move(sample->rows);
                 ++revision;
             } else {
-                checked_orbits=std::move(sample->checked_orbits);
+                if(!sample->virtual_source)checked_orbits=std::move(sample->checked_orbits);
                 if(cold()&&!live()) {
                     cold_orbits=std::move(sample->recovered);
                     simulated_utc=sample->simulated_utc;
                     redraw(true);
                 }
                 bool refreshed=false;
-                if(live()&&sample->learned&&
+                if(!sample->virtual_source&&live()&&sample->learned&&
                    (receiver!=sample->learned->receiver_tag||session_learning_changed(*sample->learned,learned))) {
                     refreshed=receiver!=sample->learned->receiver_tag||sky.adjustments!=sample->learned->adjustments;
                     learned=*sample->learned;

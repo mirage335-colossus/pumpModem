@@ -1,4 +1,5 @@
 #include "controller.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "plots.hpp"
 #include "../satellite_power.hpp"
 #include "../satellite_locations.hpp"
@@ -42,7 +43,7 @@ std::span<const std::uint8_t> draft_bytes(std::string_view text) {
 }
 using Clock=execution::Clock;
 double utc_now() {
-    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return virtual_radio::utc_now();
 }
 std::filesystem::path path(const std::string& utf8) {
     return std::filesystem::path(std::u8string(utf8.begin(),utf8.end()));
@@ -1180,7 +1181,8 @@ void Controller::radio_input(bool manual,std::string device,std::string channels
 void Controller::service_clock(SatelliteClock& clock,bool armed,bool visible,double host) {
     auto& p=*impl_;
     auto& link=p.memory.clock;
-    const bool active=p.allow_radio&&p.visible&&p.live()&&!p.manual&&p.listening();
+    const bool active=!virtual_radio::active()&&p.allow_radio&&p.visible&&p.live()&&!p.manual&&p.listening();
+    if(virtual_radio::active()&&clock.applying())clock.cancel();
     const bool enabled=active&&armed;
     std::lock_guard handoff(link.handoff);
     const auto tick=std::chrono::steady_clock::now();
@@ -1201,7 +1203,7 @@ void Controller::service_clock(SatelliteClock& clock,bool armed,bool visible,dou
             fix.reset();
         }
     }
-    if(enabled||clock.applying()) {
+    if(enabled||(!virtual_radio::active()&&clock.applying())) {
         std::filesystem::path root;
         try {root=satellite::prediction_directory();}catch(const std::exception&){}
         clock.tick(tick,host,enabled&&visible,link.idle,armed,root,fast_ui::system_clock_control());

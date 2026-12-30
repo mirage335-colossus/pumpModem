@@ -1,0 +1,317 @@
+#include "datapump/virtual_radio/satellite.hpp"
+
+#include "datapump/satellite/health.hpp"
+#include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/storage.hpp"
+#include "datapump/satellite/traffic.hpp"
+#include "datapump/satellite/transponder.hpp"
+#include "datapump/satellite/vertical.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <filesystem>
+#include <limits>
+#include <numbers>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace datapump::virtual_radio {
+namespace {
+using satellite::Orbit;
+using satellite::Position;
+using satellite::Site;
+constexpr double c_km_s=299792.458;
+constexpr double default_lat=30.503322, default_lon=-97.801092;
+
+bool finite_site(const Radio& r) {
+    return std::isfinite(r.latitude)&&std::isfinite(r.longitude)&&std::isfinite(r.altitude_m)&&
+        std::abs(r.latitude)<=90&&std::abs(r.longitude)<=180&&std::abs(r.altitude_m)<100000;
+}
+Site site_of(const Radio& r) {
+    if(!r.site_valid)return {default_lat,default_lon,0};
+    return {r.latitude,r.longitude,r.altitude_m};
+}
+double wrap_delta(double a,double b) {
+    return std::remainder(a-b,360.);
+}
+std::uint64_t mix(std::uint64_t x) {
+    x+=0x9e3779b97f4a7c15ULL;
+    x=(x^(x>>30))*0xbf58476d1ce4e5b9ULL;
+    x=(x^(x>>27))*0x94d049bb133111ebULL;
+    return x^(x>>31);
+}
+std::uint64_t site_key(Site s) {
+    const auto lat=static_cast<std::int64_t>(std::llround(s.latitude_deg*1000));
+    const auto lon=static_cast<std::int64_t>(std::llround(s.longitude_deg*1000));
+    return mix(static_cast<std::uint64_t>(lat)^std::rotl(static_cast<std::uint64_t>(lon),29));
+}
+double bearing(std::uint64_t key,unsigned shift) {
+    return static_cast<double>((key>>shift)&0xffffu)*(360./65536.);
+}
+double raised_cosine(double distance,double half_width) {
+    if(distance>=half_width)return 0;
+    return .5+.5*std::cos(std::numbers::pi*distance/half_width);
+}
+
+// Stable per-location obstructions. These are deliberately adverse test
+// guards inspired by the virtual-pass calculations, not fitted terrain or a
+// measured probability law. Layout stays fixed while the spacecraft moves.
+double installed_site_loss_db(Site site,const Position& p) {
+    const auto key=site_key(site);
+    double loss=0;
+    const double roof_bearing=bearing(key,0);
+    const double roof=raised_cosine(std::abs(wrap_delta(p.azimuth_deg,roof_bearing)),11.);
+    const double roof_elevation=raised_cosine(std::abs(p.elevation_deg-12.5),7.5);
+    loss+=15.*roof*roof_elevation;
+
+    // A narrow directional null stresses an installed vertical without
+    // forcing an arbitrary minimum field or changing the station layout.
+    const double null_bearing=bearing(key,16);
+    const double notch=raised_cosine(std::abs(wrap_delta(p.azimuth_deg,null_bearing)),.5);
+    const double elevation_gate=std::clamp((p.elevation_deg-5.)/7.,0.,1.);
+    loss+=25.*notch*elevation_gate;
+    return loss;
+}
+
+double band_tolerance(const satellite::Mode& m) {
+    if(m.fm_only)return 25000.;
+    return std::max(1000.,m.bandwidth_hz*.5);
+}
+bool matches(double frequency,double center,double tolerance) {
+    return std::isfinite(frequency)&&std::abs(frequency-center)<=tolerance;
+}
+
+double antenna_field(const satellite::Mode& m,const Site& tx,const Position& up,
+                     const Site& rx,const Position& down,double utc) {
+    const auto seed=mix(static_cast<std::uint64_t>(static_cast<unsigned>(m.norad))^0x5654524144494fULL);
+    satellite::VerticalAttitude attitude(seed,m.uplink_hz,m.downlink_hz,0.,0.);
+    const auto fields=attitude.fields(tx,up,rx,down,m.norad==44909?utc/83.:0.,5.);
+    const double shadows=installed_site_loss_db(tx,up)+installed_site_loss_db(rx,down);
+    return fields.uplink*fields.downlink*std::pow(10.,-shadows/20.);
+}
+
+// Traffic renders real 8 kHz USB. Interpolate only the positive sideband
+// before translating to the receiver dial, including a signed 12 kHz IF.
+// Direct real mixing would produce a second, mirrored caller.
+struct Listener {
+    using IQ=std::complex<double>;
+    static constexpr unsigned ratio=sample_rate/8000,taps=49;
+    static constexpr double tau=2*std::numbers::pi;
+    Site site;
+    satellite::CallerPopulation population;
+    satellite::Traffic traffic;
+    std::array<float,taps> history{};
+    std::int64_t next=0;
+    double phase=0;
+    unsigned norad=0;
+    explicit Listener(Site s) : site(s),population(s) {}
+
+    bool mix(std::span<const float> audio,double shift,double gain,Samples& out) {
+        const auto silent=[](float sample){return sample==0;};
+        if(std::ranges::all_of(audio,silent)&&std::ranges::all_of(history,silent)) {
+            phase=std::remainder(phase+tau*shift*out.size()/sample_rate,tau);
+            return false;
+        }
+        static const auto coeff=[] {
+            std::array<std::array<IQ,taps>,ratio> table{};
+            for(unsigned p=0;p<ratio;++p)for(unsigned i=0;i<taps;++i) {
+                const double x=i+double(p)/ratio-taps/2;
+                // Analytic passband from 0 to 4 kHz on the original grid.
+                const double sinc=x==0?1.:std::sin(std::numbers::pi*x/2)/(std::numbers::pi*x/2);
+                const double window=.5+.5*std::cos(tau*x/taps);
+                table[p][i]=sinc*window*std::polar(1.,tau*x/4);
+            }
+            return table;
+        }();
+        const IQ step=std::polar(1.,tau*shift/sample_rate);
+        auto osc=std::polar(1.,phase);
+        bool present=false;
+        std::size_t n=0;
+        for(const auto sample:audio) {
+            std::move_backward(history.begin(),history.end()-1,history.end());
+            history.front()=sample;
+            for(const auto& row:coeff) {
+                IQ z{};
+                for(unsigned i=0;i<taps;++i)z+=row[i]*double(history[i]);
+                const auto value=static_cast<float>(gain*(osc*z).real());
+                out[n++]+=value;
+                present|=value!=0;
+                osc*=step;
+            }
+        }
+        phase=std::arg(osc);
+        return present;
+    }
+};
+} // namespace
+
+struct SatellitePaths::Impl {
+    struct Entry {satellite::Mode mode; Orbit orbit;};
+    std::vector<Entry> entries;
+    std::array<std::unique_ptr<Listener>,max_stations> listeners{};
+    std::filesystem::path directory;
+    satellite::PredictionWatcher watcher;
+    std::chrono::steady_clock::time_point next_refresh{};
+
+    void replace(std::map<int,satellite::Elements> records) {
+        auto next=std::vector<Entry>{};
+        // SONATE-2 (59112) has no catalogued analog transponder. Its native
+        // Tunnel model is regenerative and consumes decoded APRS frames. It
+        // intentionally remains outside this waveform-only link list.
+        for(const auto& mode:satellite::catalog()) {
+            if(!(mode.uplink_hz>0&&mode.downlink_hz>0))continue;
+            const auto found=records.find(mode.norad);
+            if(found==records.end())continue;
+            try {next.push_back({mode,Orbit(found->second)});} catch(...) {}
+        }
+        if(!next.empty())entries=std::move(next);
+    }
+    Impl() {
+        replace(satellite::builtin_elements());
+        try {
+            directory=satellite::prediction_directory();
+            if(auto data=watcher.read_if_changed(directory,true))replace(std::move(data->elements));
+        } catch(...) {
+            // User orbit files are optional. Keep the validated built-in set
+            // when the local directory is unavailable or contains bad data.
+        }
+        next_refresh=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    }
+    void refresh() {
+        const auto now=std::chrono::steady_clock::now();
+        if(directory.empty()||now<next_refresh)return;
+        next_refresh=now+std::chrono::seconds(5);
+        try {if(auto data=watcher.read_if_changed(directory,false))replace(std::move(data->elements));}
+        catch(...) {}
+    }
+};
+
+SatellitePaths::SatellitePaths():impl_(std::make_unique<Impl>()) {}
+SatellitePaths::~SatellitePaths()=default;
+SatellitePaths::SatellitePaths(SatellitePaths&&) noexcept=default;
+SatellitePaths& SatellitePaths::operator=(SatellitePaths&&) noexcept=default;
+
+std::optional<SatelliteLink> SatellitePaths::path(const Radio& tx,const Radio& rx,double utc) {
+    if(!impl_||!std::isfinite(utc)||!std::isfinite(tx.tx_hz)||!std::isfinite(rx.rx_hz)||
+       !finite_site(tx)||!finite_site(rx)||!std::isfinite(tx.power_w)||tx.power_w<0||tx.power_w>5000)return {};
+    impl_->refresh();
+    const Impl::Entry* chosen=nullptr;
+    double tx_offset=0;
+    double best=std::numeric_limits<double>::infinity();
+    for(const auto& item:impl_->entries) {
+        const auto& m=item.mode;
+        if(tx.norad&&tx.norad!=static_cast<std::uint32_t>(m.norad))continue;
+        if(rx.norad&&rx.norad!=static_cast<std::uint32_t>(m.norad))continue;
+        if(!matches(tx.tx_hz,m.uplink_hz,band_tolerance(m))||
+           !matches(rx.rx_hz,m.downlink_hz,band_tolerance(m)))continue;
+        const double score=std::abs(tx.tx_hz-m.uplink_hz)+std::abs(rx.rx_hz-m.downlink_hz);
+        if(score<best){best=score;chosen=&item;tx_offset=tx.tx_hz-m.uplink_hz;}
+    }
+    if(!chosen)return {};
+    const auto& m=chosen->mode;
+    const auto tx_site=site_of(tx),rx_site=site_of(rx);
+    auto up=chosen->orbit.at(utc,tx_site);
+    if(!up||!(up->range_km>0)||up->elevation_deg<0)return {};
+    double flight=up->range_km/c_km_s;
+    auto down=chosen->orbit.at(utc+flight,rx_site);
+    if(!down||!(down->range_km>0)||down->elevation_deg<0)return {};
+    // One fixed-point update accounts for the spacecraft moving during the
+    // uplink flight. This is comfortably smaller than the sample-block clock.
+    const double delay=(up->range_km+down->range_km)/c_km_s;
+    up=chosen->orbit.at(utc,tx_site);
+    down=chosen->orbit.at(utc+delay*.5,rx_site);
+    if(!up||!down)return {};
+
+    satellite::SpacecraftState state;
+    if(m.fm_only)state=satellite::matrix_spacecraft_state(chosen->orbit,m,utc+delay*.5,
+        satellite::SpacecraftScenario::stressed);
+    else state=satellite::spacecraft_state(chosen->orbit,m,utc+delay*.5,
+        satellite::SpacecraftScenario::stressed);
+    if(!state.relay)return {};
+
+    const double sign=m.inverting?-1.:1.;
+    // Linear transponders preserve and possibly invert the RF offset. An FM
+    // repeater remodulates onto its downlink channel, so uplink channel error
+    // must not become a false downlink carrier shift.
+    const double uplink_shift=m.fm_only?0.:tx_offset-(m.uplink_hz*up->range_rate_km_s/c_km_s);
+    const double downlink_doppler=-(m.downlink_hz*down->range_rate_km_s/c_km_s);
+    double carrier=m.downlink_hz+sign*uplink_shift+downlink_doppler+state.frequency_hz;
+    if(!(carrier>0)||!std::isfinite(carrier))return {};
+
+    // The built-in link budget's common FSPL law supplies the ordinary
+    // range/elevation terms. Normalize each leg to 1,000 km so normalized PCM
+    // gain can be combined with the scene's receiver-relative link calibration.
+    const double uplink_loss=satellite::path_loss_db(m.uplink_hz,up->range_km,up->elevation_deg)-
+        satellite::free_space_loss_db(m.uplink_hz,1000.);
+    const double downlink_loss=satellite::path_loss_db(m.downlink_hz,down->range_km,down->elevation_deg)-
+        satellite::free_space_loss_db(m.downlink_hz,1000.);
+    const double signed_field=antenna_field(m,tx_site,*up,rx_site,*down,utc);
+    double gain=std::sqrt(tx.power_w/10.)*std::abs(signed_field)*
+        std::pow(10.,-(uplink_loss+downlink_loss-state.fade_db)/20.);
+    if(!std::isfinite(gain))return {};
+    const double delay_s=(up->range_km+down->range_km)/c_km_s;
+    const double phase=signed_field<0?std::numbers::pi:0.;
+    return SatelliteLink{carrier,delay_s,gain,phase,m.inverting};
+}
+
+bool SatellitePaths::listen(const Radio& rx,double utc,Samples& out,std::uint32_t id) {
+    if(!impl_||id>=max_stations||!(utc>0&&utc<1e11)||!finite_site(rx)||
+       !std::isfinite(rx.rx_hz)||rx.rx_mode==Mode::fm||rx.rx_mode==Mode::am)return false;
+    // Only modes with contemporary FT4 slots in satellite::Traffic.
+    if(rx.norad!=44909&&rx.norad!=43803&&rx.norad!=39444&&rx.norad!=43700)return false;
+    impl_->refresh();
+    const auto it=std::ranges::find_if(impl_->entries,[&](const auto& item) {
+        return static_cast<unsigned>(item.mode.norad)==rx.norad&&!item.mode.receive_only();
+    });
+    if(it==impl_->entries.end())return false;
+    const auto& [m,orbit]=*it;
+    if(satellite::traffic_demand(m,utc)==0)return false;
+    const auto site=site_of(rx);
+    const auto down=orbit.at(utc,site);
+    if(!down||down->elevation_deg<=0)return false;
+    const auto health=satellite::spacecraft_state(orbit,m,utc,satellite::SpacecraftScenario::stressed);
+    if(!health.relay)return false;
+    // The existing generator's auxiliary path supplies only scheduled FT4,
+    // with no second receiver noise floor or beacon. Center its USB window
+    // on that caller so a wide IF can hear either side of the station dial.
+    const double target=m.norad==44909?435611250.:m.norad==43803?145858350.:
+                        satellite::listening_center_hz(m)+350.;
+    const double carrier=target*(1-down->range_rate_km_s/c_km_s)+health.frequency_hz;
+    const double offset=carrier-rx.rx_hz;
+    const double width=rx.bandwidth_hz;
+    if((rx.rx_mode==Mode::if12&&std::abs(offset)>width/2.)||
+       (rx.rx_mode==Mode::usb&&(offset<0||offset>width))||
+       (rx.rx_mode==Mode::lsb&&(offset>0||offset< -width)))return false;
+    auto& state=impl_->listeners[id];
+    if(!state||state->site!=site)state=std::make_unique<Listener>(site);
+    const auto peer=satellite::traffic_peer(m,utc);
+    const auto caller=state->population.caller(m,utc,peer);
+    const auto up=orbit.at(utc,caller.site);
+    if(!up||up->elevation_deg<=0)return false;
+    const auto first=std::llround(utc*8000);
+    if(state->next!=first||state->norad!=rx.norad) {
+        state->history.fill(0);
+        state->traffic.reset();
+        state->phase=0;
+        state->norad=rx.norad;
+    }
+    const double dial=carrier-1500.;
+    satellite::TrafficFrame frame{m,utc,dial,down->range_rate_km_s,0.,down->range_km,
+        down->elevation_deg,true,up->range_rate_km_s,0.};
+    frame.sender=caller.site;frame.peer=peer;frame.caller_id=caller.id;
+    frame.uplink_range_km=up->range_km;frame.uplink_elevation_deg=up->elevation_deg;
+    frame.altitude_km=down->altitude_km;frame.health=health;frame.auxiliary=true;
+    std::array<float,block_size/Listener::ratio> audio{};
+    state->traffic.render(frame,audio);
+    state->next=first+static_cast<std::int64_t>(audio.size());
+    // Match Traffic's 0.06 RMS over 4 kHz to the generated 48 kHz floor.
+    const double gain=.00045/(.06*std::sqrt(6.))*antenna_field(m,caller.site,*up,site,*down,utc);
+    return state->mix(audio,dial-rx.rx_hz+(rx.rx_mode==Mode::if12?12000.:0.),gain,out);
+}
+
+} // namespace datapump::virtual_radio

@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/station_clock.hpp"
 #include <chrono>
 
 namespace datapump::legacy::detail {
@@ -23,6 +24,15 @@ inline auto clock_pair(const auto& steady,const auto& wall) {
     return result;
 }
 inline auto clock_pair() {
-    return clock_pair(std::chrono::steady_clock::now,std::chrono::system_clock::now);
+    using namespace std::chrono;
+    if(auto source=station_clock::endpoint()) {
+        // Legacy dates successive buffers by subtracting their steady points.
+        // Both coordinates must advance at the sample rate, including at 6×.
+        const auto elapsed=duration<double>(source->utc());
+        return ClockPair<system_clock::time_point>{
+            steady_clock::time_point(duration_cast<steady_clock::duration>(elapsed)),
+            system_clock::time_point(duration_cast<system_clock::duration>(elapsed)),{},true};
+    }
+    return clock_pair(steady_clock::now,system_clock::now);
 }
 }

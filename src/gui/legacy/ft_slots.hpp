@@ -1,6 +1,7 @@
 #pragma once
 #include "datapump/legacy/session.hpp"
 #include "datapump/legacy/monitor.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -24,7 +25,7 @@ class Ft8Cue {
 public:
     void reset() noexcept {size_=0;segment_=samples_=0;}
     std::optional<int> update(const legacy::MonitorSnapshot& snapshot,
-                             Clock::time_point now=Clock::now()) {
+                             Clock::time_point now=virtual_radio::now()) {
         using namespace std::chrono;
         if(!snapshot.active||snapshot.loss||snapshot.segment!=snapshot.capture_segment) {
             reset();return {};
@@ -97,7 +98,7 @@ inline std::string ft_slot_label(legacy::Mode mode,std::chrono::system_clock::ti
 }
 
 inline std::string ft_rx_label(const legacy::Detection& detection,bool current,
-                               std::chrono::system_clock::time_point now=std::chrono::system_clock::now()) {
+                               std::chrono::system_clock::time_point now=virtual_radio::now()) {
     using namespace std::chrono;
     using legacy::FtSlot;
     const auto mode=detection.config.mode;

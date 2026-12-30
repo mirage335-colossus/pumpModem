@@ -116,6 +116,10 @@ struct BackgroundNoiseReport {
 // device PCM and does not change receiver samples.
 // Keep this callback bounded; it cannot consume samples or finish reception.
 using CaptureMonitor = std::function<void(std::span<const float>,std::uint32_t)>;
+// Exact mono signed-16 PCM at providers that expose native S16 frames. This
+// observation runs before float conversion and resampling. Other providers
+// leave it unused.
+using CaptureMonitorS16 = std::function<void(std::span<const std::int16_t>,std::uint32_t)>;
 // Exact coordinates used by the native converter for the immediately following
 // logical PCM callback. Offsets are relative to an integer native-frame origin
 // so multi-day coordinates do not discard fractional timing in a large double.
@@ -148,7 +152,11 @@ enum class CaptureRateMode { logical, native };
 struct Options {
     double transmit_gain=1.0;
     bool exclusive=false;
+    // Explicit local speaker monitoring for a virtual station. Accepted only
+    // by playback with a named onboard non-USB ALSA hw endpoint.
+    bool virtual_monitor=false;
     CaptureMonitor capture_monitor={};
+    CaptureMonitorS16 capture_monitor_s16={};
     CaptureDiscontinuity capture_discontinuity={};
     // Internal, unforgeable ownership token for the short keyfile input capture.
     // A normal capture leaves this empty. It does not grant a source of entropy.

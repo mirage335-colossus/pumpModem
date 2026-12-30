@@ -249,7 +249,14 @@ void presentation_and_isolation() {
     app.select(F::fast_expected_snr,"70");
     app.select(F::fast_constellation,"256");app.select(F::fast_encryption,"private");
     app.select(F::fast_mode,"legacy");
-    check(app.field(F::fast_mode).options.size()==10&&app.field(F::fast_mode).options[2].label=="Satellite Tunnel"&&
+    const auto& choices=app.field(F::fast_mode).options;
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    check(choices.size()==11&&choices.back().id=="virtual-recording"&&
+          choices.back().label=="Virtual Transceiver Recording","Missing recording choice after existing modems");
+#else
+    check(choices.size()==10,"Unexpected Legacy dropdown size");
+#endif
+    check(app.field(F::fast_mode).options[2].label=="Satellite Tunnel"&&
           app.field(F::fast_mode).options[5].label=="Legacy Modem"&&
           app.field(F::fast_mode).options[6].id=="legacy-satellite"&&
           app.field(F::fast_mode).options[7].label=="Legacy Monitor"&&

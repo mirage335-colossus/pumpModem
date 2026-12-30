@@ -94,6 +94,7 @@ struct Runtime::Impl {
             gui::Launch launch;
             launch.simulation=simulation||simulation_only;
             launch.simulation_only=simulation_only;
+            launch.native_stations=false;
             return launch;
         }()),bridge(application) {application.start();}
     void send(Type type,Writer body={}) {send_frame({type,std::move(body.bytes)});}

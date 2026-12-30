@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include "datapump/virtual_radio/device.hpp"
 
 namespace datapump::gui::matrix_ui {
 
@@ -22,9 +23,22 @@ struct Ic7100Usb {
     explicit operator bool() const {return !pcm.empty()&&!port.empty();}
 };
 
+inline constexpr std::string_view virtual_ic7100_port = "virtual:datapump";
+inline Ic7100Usb virtual_ic7100_usb() {
+    if (!virtual_radio::active()) return {};
+    return {std::string(virtual_ic7100_port), std::string(virtual_ic7100_port),
+            "virtual", "virtual", {}};
+}
+
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 inline Ic7100Usb ic7100_usb(std::string_view requested,std::string_view previous_serial={},
                             const std::filesystem::path& sys="/sys") {
+    if (virtual_radio::active()) return virtual_ic7100_usb();
+    if (requested == virtual_ic7100_port) {
+        Ic7100Usb result;
+        result.error = "Virtual radio is unavailable";
+        return result;
+    }
     namespace fs=std::filesystem;
     const auto read=[](const fs::path& file) {
         std::string value;

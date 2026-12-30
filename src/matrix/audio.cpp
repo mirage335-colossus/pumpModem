@@ -8,6 +8,8 @@
 #include "matrix/so131_exciter.hpp"
 #include "matrix/satellite_if.hpp"
 #include "datapump/audio.hpp"
+#include "datapump/station_clock.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/helper_carrier.hpp"
 #include "datapump/matrix/helper.hpp"
@@ -283,7 +285,13 @@ void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_ke
     const auto lead = ceil<nanoseconds>(duration<double>(audio::minimum_lead_seconds())) + handoff_slack;
     const auto helper_duration = nanoseconds(helper_lead * profile.iq_sample_period_ns());
     const auto period = profile.utc_opening_period();
-    const auto clock = [] { return time_point_cast<nanoseconds>(system_clock::now()); };
+    const auto source=station_clock::endpoint();
+    const auto epoch=source?source->epoch():0;
+    const auto clock = [&] {
+        if (station_clock::endpoint()!=source||(source&&source->epoch()!=epoch))
+            throw Error("Matrix station clock changed before the UTC opening");
+        return time_point_cast<nanoseconds>(station_clock::now());
+    };
     const auto check_stop = [&] {
         if (stop.stop_requested()) throw Error("Matrix transmission stopped");
     };
@@ -315,8 +323,8 @@ void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_ke
         // happen when a retry's preparation is faster than a previous attempt.
         while (first_pcm - now > lead + period) {
             check_stop();
-            execution::sleep_for(std::min(first_pcm - now - lead - period,
-                                          duration_cast<nanoseconds>(milliseconds(20))));
+            const auto poll=source?microseconds(100):milliseconds(20);
+            execution::sleep_for(std::min(first_pcm - now - lead - period,duration_cast<nanoseconds>(poll)));
             const auto next = clock();
             if (next < now) throw Error("Matrix transmit clock moved backwards while scheduling output");
             now = next;
@@ -498,6 +506,12 @@ public:
             timing->uncertainty_seconds >= 0;
         std::optional<CaptureDate> date;
         bool clock_step = false;
+        const auto station=station_clock::endpoint();
+        const bool simulated=bool(station);
+        const auto epoch=station?station->epoch():0;
+        if(simulated!=simulated_||station.get()!=source_.get()||(simulated&&epoch!=source_epoch_))reset();
+        simulated_=simulated;source_epoch_=epoch;
+        source_=station;
         if (dated && provider_) {
             const auto elapsed = double(frame_ - provider_->frame) * provider_->timing.seconds_per_frame;
             const auto observed = timing->utc_seconds - provider_->timing.utc_seconds;
@@ -519,8 +533,8 @@ public:
             ingress_clock_.reset();
             ingress_review_.reset();
         } else {
-            const ClockRead clock{std::chrono::system_clock::now(), std::chrono::steady_clock::now()};
-            if (ingress_clock_) {
+            const ClockRead clock{station_clock::now(), std::chrono::steady_clock::now()};
+            if (ingress_clock_&&!simulated) {
                 const auto wall_elapsed = clock.wall - ingress_clock_->wall;
                 const auto steady_elapsed = clock.steady - ingress_clock_->steady;
                 clock_step = std::chrono::abs(wall_elapsed - steady_elapsed) > wall_step;
@@ -579,6 +593,9 @@ private:
     std::optional<IngressReview> ingress_review_;
     std::uint64_t frame_ = 0;
     std::uint64_t anchor_frame_ = 0;
+    bool simulated_=false;
+    std::uint64_t source_epoch_=0;
+    std::shared_ptr<station_clock::Source> source_;
 };
 
 class AudioQueue {
@@ -1997,8 +2014,11 @@ class PlaybackGate {
     std::optional<UtcTime> wall_anchor_;
     std::chrono::steady_clock::time_point steady_anchor_{}, last_block_{};
     bool have_block_ = false;
+    bool simulated_clock_=false;
+    std::uint64_t clock_epoch_=0;
+    const station_clock::Source* clock_source_=nullptr;
     static UtcTime wall_now() {
-        return std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
+        return std::chrono::time_point_cast<std::chrono::nanoseconds>(station_clock::now());
     }
     void check_clock(bool block) {
         if (!power.window || !wall_anchor_) return;
@@ -2006,7 +2026,9 @@ class PlaybackGate {
         const auto wall = wall_now();
         const auto steady = steady_clock::now();
         const auto drift = (wall - *wall_anchor_) - duration_cast<nanoseconds>(steady - steady_anchor_);
-        if (abs(drift) > seconds(1) || wall >= power.window->latest_end ||
+        const auto source=station_clock::endpoint();
+        if (bool(source)!=simulated_clock_||source.get()!=clock_source_||(source&&source->epoch()!=clock_epoch_)||
+            (!simulated_clock_&&abs(drift)>seconds(1)) || wall >= power.window->latest_end ||
             (block && have_block_ && steady - last_block_ > seconds(3)))
             throw Error("Matrix scheduled playback lost its UTC window or audio clock.");
         if (block) { have_block_ = true; last_block_ = steady; }
@@ -2038,16 +2060,24 @@ public:
             // Approach the opening unkeyed for raw PCM and for long UTC
             // grids even with buffered audio. The actual reservation is selected
             // after readiness, since manual keying may take much longer.
-            const auto target = time_point_cast<nanoseconds>(system_clock::now()) +
+            const auto source=station_clock::endpoint();
+            const auto epoch=source?source->epoch():0;
+            const auto initial=wall_now();
+            const auto target = initial +
                 nanoseconds(helper_lead * profile.iq_sample_period_ns()) +
                 ceil<nanoseconds>(duration<double>(audio::minimum_lead_seconds())) +
                 milliseconds(profile.mfsk_sparse_utc ? 1000 : 500);
-            auto delay = utc_data_start_at_or_after(target, profile) - target;
-            while (delay > nanoseconds::zero() && !stop.stop_requested()) {
-                const auto step = std::min(delay, duration_cast<nanoseconds>(milliseconds(20)));
-                execution::sleep_for(step);
-                delay -= step;
+            // Keep the helper, provider and operator lead before DATA.
+            const auto deadline=initial+(utc_data_start_at_or_after(target,profile)-target);
+            while (!stop.stop_requested()) {
+                if(station_clock::endpoint()!=source||(source&&source->epoch()!=epoch))
+                    throw Error("Matrix clock changed while approaching UTC opening.");
+                const auto delay=deadline-wall_now();
+                if(delay<=nanoseconds::zero())break;
+                const auto poll=source?microseconds(100):milliseconds(20);
+                execution::sleep_for(std::min(delay,duration_cast<nanoseconds>(poll)));
             }
+            if(stop.stop_requested())throw Error("Matrix playback cancelled while approaching UTC opening.");
         }
         const auto preflight = [&] {
             if (!power.window) return;
@@ -2068,6 +2098,10 @@ public:
         if (power.window) {
             wall_anchor_ = wall_now();
             steady_anchor_ = steady_clock::now();
+            if(auto source=station_clock::endpoint()) {
+                simulated_clock_=true;clock_epoch_=source->epoch();
+                clock_source_=source.get();
+            } else {simulated_clock_=false;clock_epoch_=0;clock_source_=nullptr;}
         }
         if (!power.ready) { armed_ = true; return; }
         if (stop.stop_requested() || !power.ready(stop) || stop.stop_requested())
@@ -2082,7 +2116,13 @@ public:
         if ((power.ready || power.heartbeat || power.finish) &&
             !(power.ready && power.heartbeat && power.finish))
             throw Error("Matrix playback interlock is incomplete.");
+        std::optional<virtual_radio::ScopedOperatorPtt> virtual_ptt;
         try {
+            auto on_format=[&](const audio::StreamFormat& info) {
+                std::forward<Format>(format)(info);
+                if(stop.stop_requested())throw Error("Matrix playback cancelled before virtual PTT.");
+                if(device==virtual_radio::device_id)virtual_ptt.emplace(true);
+            };
             audio::playback(audio_sample_rate, std::string(device), [&](std::span<float> output) {
                 if (power.ready && !armed_) throw Error("Matrix audio output is not ready.");
                 const auto count = render(output);
@@ -2092,7 +2132,7 @@ public:
                     throw Error("Matrix transmitter lost readiness during playback.");
                 if (count) check_clock(true);
                 return count;
-            }, stop, std::forward<Format>(format), gain, channels_);
+            }, stop, std::move(on_format), gain, channels_);
         } catch (...) {
             cleanup();
             throw;
@@ -2204,7 +2244,7 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
         data_gain = courtesy.fm_audio ? 1. : amplitude;
         if (carrier) {
             const auto when = opening_address ? utc_opening_time(*opening_address, profile) :
-                std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
+                std::chrono::time_point_cast<std::chrono::nanoseconds>(station_clock::now());
             const auto samples = noise ? std::nullopt : std::optional{profile.word_offset(address, payloads.size())};
             playback_carrier.emplace(profile, carrier, address, samples, when, noise ? Crypto::amateur() : key);
             const auto required = amplitude * (1 + playback_carrier->peak());

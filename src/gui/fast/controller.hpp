@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <stop_token>
+#include <utility>
 namespace datapump::gui::fast_ui {
 // Owns fast settings, key loading, file selections and the independent session.
 // The mode host supplies exclusive audio acquisition; no toolkit enters here.
@@ -31,6 +32,8 @@ public:
     void set_radio_audio(std::optional<std::string> device,bool can_play=true,
                          audio::ReceiveTuning tuning={},std::uint64_t epoch=0,double radius_hz=0.);
     double satellite_search_radius() const;
+    // Declared C/N0 (dB-Hz) and reserve over Fast's admitted preset (dB).
+    std::optional<std::pair<double,double>> virtual_link_budget() const;
     // Explicit station choices override per-profile defaults across changes.
     void set_station_field(ui::Field fast_field,std::string value);
     // Passive native-rate live input; see fast::Session's segment events.

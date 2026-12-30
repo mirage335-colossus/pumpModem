@@ -1,4 +1,5 @@
 #include "traffic.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "ft_slots.hpp"
 #include "time_display.hpp"
 #include "datapump/legacy/fec.hpp"
@@ -53,12 +54,13 @@ std::chrono::sys_seconds capture_utc(const MonitorSnapshot& snapshot,std::uint64
     const auto invalid=sys_seconds::min();
     if(historical||snapshot.loss||!snapshot.active||!snapshot.capture_segment||
        snapshot.segment!=snapshot.capture_segment)return invalid;
-    if(!sample_end||!snapshot.sample_origin)return floor<seconds>(system_clock::now());
+    if(!sample_end||!snapshot.sample_origin)return floor<seconds>(virtual_radio::now());
     const auto sample_tick=*snapshot.sample_origin+duration_cast<steady_clock::duration>(
         duration<double>(static_cast<double>(sample_end)/sample_rate));
     // The last sample cannot be later than this local observation. Buffered
     // sources can advance their sample count faster than the wall clock.
     const auto age=std::max(steady_clock::duration::zero(),steady_clock::now()-sample_tick);
+    if(virtual_radio::active())return floor<seconds>(virtual_radio::now());
     return floor<seconds>(system_clock::now()-age);
 }
 }

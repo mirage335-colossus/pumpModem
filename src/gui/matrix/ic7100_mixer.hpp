@@ -218,6 +218,11 @@ private:
 
 inline Ic7100Playback ic7100_pcm_access(const Ic7100Usb& usb,Ic7100PcmLease* lease,int target_db,
                                        const Ic7100Playback* expected=nullptr) {
+    if (usb.port == virtual_ic7100_port) {
+        if (!virtual_radio::active() || virtual_ic7100_usb() != usb) return {};
+        if (lease || expected || target_db != 0) return {};
+        return {"Virtual simplex audio · no physical mixer",false,false,false};
+    }
 #ifdef DATAPUMP_IC7100_ALSA_MIXER
     namespace fs = std::filesystem;
     if (!usb || usb.serial.empty() || ic7100_usb(usb.port, usb.serial) != usb) return {};
@@ -314,6 +319,10 @@ inline Ic7100Playback ic7100_pcm_access(const Ic7100Usb& usb,Ic7100PcmLease* lea
 #endif
 }
 inline Ic7100Playback ic7100_playback(const Ic7100Usb& usb) {
+    if (usb.port == virtual_ic7100_port) {
+        if (!virtual_radio::active() || virtual_ic7100_usb() != usb) return {};
+        return {"Virtual simplex audio · host and guest mix",false,false,false};
+    }
     return ic7100_pcm_access(usb,nullptr,0);
 }
 

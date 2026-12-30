@@ -1411,9 +1411,10 @@ private:
         const auto& c=*b.control;
         const auto& state=view.control.state;
         visible(b.group,view.visible);enabled(b.group,view.enabled);
+        const char* help=view.control.contextual_help.empty()?c.help:view.control.contextual_help.c_str();
         for(int i=0;i<b.group->children();++i) {
             auto* child=b.group->child(i);
-            if(!child->tooltip()||std::string_view(child->tooltip())!=c.help)child->copy_tooltip(c.help);
+            if(!child->tooltip()||std::string_view(child->tooltip())!=help)child->copy_tooltip(help);
         }
         if(b.label) {
             label(b.label,view.control.label);

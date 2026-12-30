@@ -4,6 +4,7 @@
 
 #include "datapump/types.hpp"
 #include "datapump/fast/session.hpp"
+#include "datapump/virtual_radio/device.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -87,6 +88,7 @@ private:
 };
 
 void check_stop(std::stop_token stop) {
+    if (virtual_radio::active()) throw Error("virtual time cannot change the system clock");
     if (stop.stop_requested()) throw Error("system clock synchronization was cancelled");
 }
 
@@ -119,6 +121,7 @@ ClockReadback set_windows_time(std::int64_t target_us,
 constexpr auto max_clock_request_age = std::chrono::hours(1);
 
 void check_stop(std::stop_token stop) {
+    if (virtual_radio::active()) throw Error("virtual time cannot change the system clock");
     if (stop.stop_requested()) throw Error("system clock synchronization was cancelled");
 }
 

@@ -1,4 +1,5 @@
 #include "datapump/audio_entropy.hpp"
+#include "datapump/station_clock.hpp"
 #include "datapump/execution.hpp"
 #ifdef DATAPUMP_AUDIO_ENTROPY_PROCESS
 #include "audio_entropy_process.hpp"
@@ -217,6 +218,8 @@ KeyfileAudioSource make_source(std::string device,bool exclusive,Timing timing) 
     return [device=capture_identity(std::move(device)),exclusive,timing=std::move(timing)]
         (AudioEntropySink& sink,std::stop_token stop) {
         if(stop.stop_requested())throw Error("keyfile audio collection cancelled");
+        // The isolated physical-capture helper cannot see the parent station.
+        if(station_clock::endpoint())throw AudioEntropyUnavailable("virtual receivers cannot supply keyfile entropy");
 #ifdef DATAPUMP_AUDIO_ENTROPY_PROCESS
         reap_quarantined_entropy_process();
 #endif

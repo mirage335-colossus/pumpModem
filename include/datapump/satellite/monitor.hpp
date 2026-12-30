@@ -68,6 +68,8 @@ public:
     // The radio acknowledged the current window. Small follow-up Doppler
     // corrections may still be in flight. This is not TX authorization.
     bool tuned(std::size_t mode_index) const;
+    // Fixed-reference recording must not admit a pending Doppler step.
+    bool tuned_exactly(std::size_t mode_index,const RigPlan& plan) const;
     // Opt in to bounded, receive-only reacquisition of the current station
     // after a lost or stale session. A failed transmission never resumes.
     void set_auto_reconnect(bool enabled);

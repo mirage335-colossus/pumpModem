@@ -2618,7 +2618,12 @@ void presentation_and_retention() {
         {"satellite","Satellite Matrix"},{"legacy","Legacy Modem"},
         {"legacy-satellite","Satellite Radiotellegraphy"},{"legacy-monitor","Legacy Monitor"},
         {"predictions","Satellite Predictions"}}};
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    check(options.size()==expected.size()+1&&options.back().id=="virtual-recording"&&
+          options.back().label=="Virtual Transceiver Recording","Missing recording choice after existing modems");
+#else
     check(options.size()==expected.size(),"Modem selector option count changed");
+#endif
     for(std::size_t i=0;i<expected.size();++i)
         check(options[i].id==expected[i].first&&options[i].label==expected[i].second,
               "Modem selector choices changed");

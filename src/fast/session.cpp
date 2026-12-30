@@ -26,6 +26,7 @@
 #include "datapump/fast/modem.hpp"
 #include "datapump/fast/preset.hpp"
 #include "datapump/audio.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "datapump/resampler.hpp"
 #include "datapump/received_text.hpp"
 #include "datapump/serpent.hpp"
@@ -1271,6 +1272,7 @@ struct Session::Impl {
         auto buffer=detail::needs_playback_buffer(s.profile)?std::make_unique<Buffer>(
             stop,produce,detail::playback_buffer_block_count(s.profile)):nullptr;
         std::uint64_t posted=0;
+        std::optional<virtual_radio::ScopedOperatorPtt> virtual_ptt;
         audio::Options audio_options;
         audio_options.transmit_gain=s.transmit_gain;
         audio_options.exclusive=s.exclusive_playback();
@@ -1321,6 +1323,9 @@ struct Session::Impl {
             return next.samples;
         },stop,[&](const auto& format){
             check_format(s,format);
+            if(stop.stop_requested())throw Error("Fast playback cancelled before virtual PTT");
+            if(s.device==virtual_radio::device_id)
+                virtual_ptt.emplace(true);
             update([&](auto& out){out.playback_hardware_sample_rate=format.hardware_rate;});
             if(!transmitter) {
                 const auto anchor=schedule_time_anchor(s,source,stop);

@@ -1,4 +1,5 @@
 #include "console_rig.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "../if_browser.hpp"
 #include "../oscillator_access.hpp"
 #include "datapump/satellite/uplink.hpp"
@@ -44,7 +45,7 @@ struct ConsoleRig::Playback {
     satellite::TransmitMeters peaks;
     matrix_ui::Ic7100PcmLease mixer_lease;
     static double now() {
-        return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
     std::atomic<double> last{now()};
     bool current() const {return valid.load()&&std::abs(now()-last.load())<3;}
@@ -157,7 +158,7 @@ bool ConsoleRig::current(bool operator_ptt) const {
 bool ConsoleRig::poll(double utc,bool sending) {
     if(!direct())return false;
     const bool was_ready=ready_;
-    const bool time_jump=last_poll_!=0&&(utc<last_poll_||utc-last_poll_>3);
+    const bool time_jump=last_poll_!=0&&(utc<last_poll_||(!virtual_radio::active()&&utc-last_poll_>3));
     last_poll_=utc;
     auto& label=f(F::legacy_rig_status);
     label.text_tone=ui::TextTone::normal;

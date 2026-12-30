@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "radio.hpp"
 #include "observation.hpp"
 #include "packet_carrier.hpp"
@@ -59,7 +60,7 @@ using namespace tunnel;
 constexpr double forecast_seconds=86400;
 constexpr std::array auto_dividers{100u,50u};
 double clock_now() {
-    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return virtual_radio::utc_now();
 }
 void pause(std::stop_token stop,double seconds) {
     const auto until=execution::Clock::now()+std::chrono::duration<double>(seconds);
@@ -933,11 +934,15 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             std::to_string(selected.exchanges())+" exchanges remaining · Cancel disarms");
     }
 
+    bool virtual_source=s.live&&virtual_radio::active();
     double next_reload=now()+2,next_save=now()+60;
     const auto save=[&] {
-        if(s.save_predictions&&mission.learning_changed())mission.save_learning(folder,now());
+        virtual_source|=s.live&&virtual_radio::active();
+        if(!virtual_source&&s.save_predictions&&mission.learning_changed())mission.save_learning(folder,now());
     };
     const auto refresh=[&](double utc,bool force=false) {
+        virtual_source|=s.live&&virtual_radio::active();
+        if(virtual_source)return;
         bool changed=mission.poll_learning();
         if(force||utc>=next_reload) {
             mission.reload(folder,utc,force);

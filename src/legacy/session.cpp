@@ -1,4 +1,5 @@
 #include "datapump/legacy/session.hpp"
+#include "datapump/station_clock.hpp"
 #include "datapump/legacy/if_capture.hpp"
 #include "datapump/legacy/clock_pair.hpp"
 #include "datapump/legacy/fec.hpp"
@@ -112,7 +113,7 @@ void capture_input(const Settings& s,std::stop_token stop,
         if(block.empty())return !stop.stop_requested();
         mark_ready();
         using namespace std::chrono;
-        const auto arrival=steady_clock::now();
+        const auto arrival=station_clock::endpoint()?detail::clock_pair().steady:steady_clock::now();
         auto end=arrival;
         using Source=CaptureTiming::Source;
         CaptureTiming timing{Source::arrival};
@@ -122,7 +123,9 @@ void capture_input(const Settings& s,std::stop_token stop,
             const auto wall=duration<long double>(pair.wall.time_since_epoch()).count();
             const auto first_offset=stamp->utc_seconds-wall;
             const auto physical_rate=input_rate*(wide?1+s.rx_sample_ppm*1.e-6:1.);
-            const auto end_offset=first_offset+static_cast<long double>(block.size())/physical_rate;
+            const auto sample_step=station_clock::endpoint()&&std::isfinite(stamp->seconds_per_frame)&&stamp->seconds_per_frame>0?
+                static_cast<long double>(stamp->seconds_per_frame):1.L/physical_rate;
+            const auto end_offset=first_offset+static_cast<long double>(block.size())*sample_step;
             if(pair.reliable&&std::isfinite(end_offset)&&end_offset>=-2&&end_offset<=.01L) {
                 input_anchor=pair.steady+duration_cast<steady_clock::duration>(duration<long double>(first_offset));
                 end=pair.steady+duration_cast<steady_clock::duration>(duration<long double>(end_offset));
@@ -323,14 +326,19 @@ struct Session::Impl {
             // Allow a pending dial step, audio open and PTT confirmation.
             const auto lead=s.playback_ready?FtSlot::radio_lead:s.ft_slot?FtSlot::audio_lead:milliseconds(0);
             std::optional<system_clock::time_point> slot_start;
+            const auto clock_source=station_clock::endpoint();
+            const auto clock_epoch=clock_source?clock_source->epoch():0;
             const auto check_clock=[&] {
-                if(s.ft_slot&&!s.ft_slot->clock_valid(system_clock::now(),steady_clock::now()))
+                const auto current=station_clock::endpoint();
+                if(current!=clock_source||(current&&current->epoch()!=clock_epoch))
+                    throw std::runtime_error("Station clock changed before FT playback");
+                if(!current&&s.ft_slot&&!s.ft_slot->clock_valid(station_clock::now(),steady_clock::now()))
                     throw std::runtime_error("Legacy clock moved before FT playback");
             };
             if(is_ft(s.config.mode)) {
-                slot_start=s.ft_slot?s.ft_slot->utc:FtSlot::audio_start(s.config.mode,system_clock::now()+lead);
+                slot_start=s.ft_slot?s.ft_slot->utc:FtSlot::audio_start(s.config.mode,station_clock::now()+lead);
             }
-            const auto planned_start=slot_start.value_or(system_clock::now()+lead);
+            const auto planned_start=slot_start.value_or(station_clock::now()+lead);
             std::chrono::sys_seconds signed_completion{};
             const auto signed_body=[&](system_clock::time_point completion) {
                 if(!signing)return text;
@@ -397,24 +405,24 @@ struct Session::Impl {
             if(is_ft(s.config.mode)) {
                 // Never roll a reserved handoff into a later slot.
                 update([](auto& out){out.status="Waiting for UTC transmit slot…";});
-                while(!stop.stop_requested()&&system_clock::now()<*slot_start-lead) {
+                while(!stop.stop_requested()&&station_clock::now()<*slot_start-lead) {
                     check_clock();
-                    execution::sleep_for(milliseconds(2));
+                    execution::sleep_for(clock_source?microseconds(100):milliseconds(2));
                 }
                 check_clock();
-                if(s.ft_slot&&system_clock::now()>*slot_start-lead+FtSlot::tolerance)
+                if(s.ft_slot&&station_clock::now()>*slot_start-lead+FtSlot::tolerance)
                     throw std::runtime_error("Legacy audio handoff missed the FT slot");
             }
             if(stop.stop_requested())return;
             update([&](auto& out){out.status=signing?action+" · 0% encoded":action;});
             const auto opened=[&](const audio::StreamFormat& format) {
                 check_format(s,format);
-                if(signing&&abs(system_clock::now()-planned_start)>seconds(10))
+                if(signing&&abs(station_clock::now()-planned_start)>seconds(10))
                     throw std::runtime_error("Legacy signed UTC became stale before playback");
                 if(!s.playback_ready&&!s.ft_slot)return;
                 if(gate.ready)throw std::runtime_error("Legacy playback device reopened during transmission");
                 check_clock();
-                if(s.playback_ready&&slot_start&&system_clock::now()>=*slot_start)
+                if(s.playback_ready&&slot_start&&station_clock::now()>=*slot_start)
                     throw std::runtime_error("Legacy audio missed the FT slot before keying");
                 const auto deadline=steady_clock::now()+lead;
                 if(s.playback_ready&&(stop.stop_requested()||!s.playback_ready(stop)||stop.stop_requested()))
@@ -422,16 +430,16 @@ struct Session::Impl {
                 if(slot_start) {
                     // Bound the keyed wait even if UTC steps backward. Refuse
                     // to start late if keying itself overran the opening.
-                    if(s.playback_ready&&system_clock::now()>=*slot_start)
+                    if(s.playback_ready&&station_clock::now()>=*slot_start)
                         throw std::runtime_error("Legacy transmitter missed the FT slot while keying");
-                    while(!stop.stop_requested()&&system_clock::now()<*slot_start) {
+                    while(!stop.stop_requested()&&station_clock::now()<*slot_start) {
                         check_clock();
-                        if(steady_clock::now()>=deadline)
+                        if(!clock_source&&steady_clock::now()>=deadline)
                             throw std::runtime_error("Legacy clock moved during FT keying");
-                        execution::sleep_for(milliseconds(2));
+                        execution::sleep_for(clock_source?microseconds(100):milliseconds(2));
                     }
                     check_clock();
-                    if(system_clock::now()>*slot_start+FtSlot::tolerance)
+                    if(station_clock::now()>*slot_start+FtSlot::tolerance)
                         throw std::runtime_error("Legacy FT slot lost before playback");
                 }
                 gate.ready=true;

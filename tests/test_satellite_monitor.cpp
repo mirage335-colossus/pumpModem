@@ -178,6 +178,10 @@ void matrix_if_monitor() {
     plan.if_band={-6000,6000,0};
     monitor->tune(0,plan,0,true,0,"fake-local");
     await([&]{return monitor->tuned(0);},"Matrix IF was not acknowledged");
+    auto different_dial=plan;
+    different_dial.rx_dial_hz+=10;
+    check(monitor->tuned_exactly(0,plan)&&!monitor->tuned_exactly(0,different_dial),
+          "Fixed-reference capture accepted a different dial within one tracking window");
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
     check(!tuning(now()),"Unmodeled IF exposed a Matrix segment");
     const auto epoch=now();

@@ -118,6 +118,10 @@ public:
     void update_transmit_power(double utc);
     std::string end_transmit();
     std::optional<double> cn0() const {return cn0_;}
+    std::optional<std::pair<double,double>> virtual_link_budget() const {
+        if(!cn0_||!link_margin_||!std::isfinite(*cn0_)||!std::isfinite(*link_margin_))return {};
+        return std::pair{*cn0_,*link_margin_};
+    }
     const std::string& tracking_error() const {return link_error_;}
     bool queue_transfer(std::size_t words,std::optional<unsigned> repeats={});
     bool geo_only() const;
@@ -345,7 +349,7 @@ private:
                   bool prefer_current,double remaining_quiet_seconds=0);
     std::vector<satellite::Detection> fixes_;
     std::string link_summary_,handoff_warning_;
-    std::optional<double> cn0_,watts_,transmitting_watts_;
+    std::optional<double> cn0_,link_margin_,watts_,transmitting_watts_;
     std::optional<double> path_loss_;
     unsigned excellent_=60;
     satellite::Predictions predictions_;
@@ -436,7 +440,7 @@ private:
     void start_monitor();
     SatelliteAcquisition acquisition_;
     ReceiverShift receiver_shift_;
-    bool dirty_=true,initialized_=false,monitoring_=false,baseline_valid_=false;
+    bool dirty_=true,initialized_=false,monitoring_=false,baseline_valid_=false,virtual_source_=false;
     bool automatic_file_saving_=false;
     bool height_edited_=false,location_edited_=false;
     bool native_mixer_=false,drive_eligible_=false,strong_drive_eligible_=false;

@@ -2,6 +2,8 @@
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/so50.hpp"
+#include "datapump/station_clock.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "analytic.hpp"
 #include "dial_history.hpp"
 #include "matrix_tuning_history.hpp"
@@ -27,7 +29,7 @@ namespace datapump::satellite {
 namespace {
 using Steady = std::chrono::steady_clock;
 double utc_now() {
-    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return station_clock::utc_now();
 }
 constexpr bool fsk_data_profile(RigProfile profile) {
     return profile==RigProfile::data||profile==RigProfile::matrix_fm_data;
@@ -599,6 +601,14 @@ struct Monitor::Impl {
                         if(error.empty())error=rig->tune(key_plan,true,false);
                         if(error.empty())error=rig->transmit_state(physical,true);
                         if(error.empty()&&physical)error="Release manual PTT before preparing satellite playback";
+                    } else if(manual&&virtual_radio::active()) {
+                        error=rig->key_virtual_operator([this,ticket,this_window,key_stop_token] {
+                            std::lock_guard authorize(mutex);
+                            return !key_stop_token.stop_requested()&&ticket==key_ticket&&window==this_window&&
+                                requested&&automatic&&transmitting&&key_actions&&key_requested&&manual_key&&
+                                !finish_requested&&!closing&&!tx_fault&&!radio_failed&&!detector_failed;
+                        });
+                        physical=error.empty();
                     } else if(!already_keyed&&!manual) {
                         if(wake_limits)error=activate_so50(*rig,ticket,this_window,key_stop_token,*wake_limits);
                         const auto key_began=Steady::now();
@@ -917,7 +927,7 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
         probe!=s.center_probe;
     if((s.transmitting||s.key_actions)&&
         (console_profile(p.profile)||console_profile(s.desired.profile) ? new_window :
-            (!fsk_data_profile(p.profile)||p.receive_only||p.operator_ptt||
+            (!fsk_data_profile(p.profile)||p.receive_only||(p.operator_ptt&&!virtual_radio::active())||
              p.track_tx_power!=s.desired.track_tx_power||
              (p.track_tx_power&&(mode!=s.mode||device!=s.device||automatic!=s.automatic))||
              (p.profile==RigProfile::matrix_fm_data&&!valid_matrix_fm_data(p))||
@@ -956,6 +966,13 @@ bool Monitor::tuned(std::size_t mode) const {
     std::lock_guard lock(s.mutex);
     return s.requested&&s.automatic&&s.ready&&!s.closing&&!s.tx_fault&&!s.radio_failed&&
         !s.detector_failed&&s.mode==mode&&same_window(s.desired,s.applied);
+}
+bool Monitor::tuned_exactly(std::size_t mode,const RigPlan& plan) const {
+    const auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    return s.requested&&s.automatic&&s.ready&&s.radio_owned&&!s.closing&&!s.tx_fault&&!s.radio_failed&&
+        !s.detector_failed&&!s.external_ptt&&!s.transmitting&&s.mode==mode&&
+        same(plan,s.desired)&&same(plan,s.applied);
 }
 std::uint64_t Monitor::connection_epoch() const noexcept {
     return impl_->connection_epoch.load();
@@ -1095,7 +1112,7 @@ bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts,bool 
     if(s.transmitting)return false;
     s.tx_error.clear();
     const auto eligible=[watts](const RigPlan& p) {
-        if(p.receive_only||p.operator_ptt)return false;
+        if(p.receive_only||(p.operator_ptt&&!virtual_radio::active()))return false;
         if(!watts)return console_data(p.profile)&&!p.tx_power_watts&&
             std::round(p.rx_dial_hz)==std::round(p.tx_dial_hz)&&
             p.tx_lsb==(p.profile==RigProfile::console_lsb);
@@ -1123,9 +1140,11 @@ bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts,bool 
 bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::function<bool()> current,
                            std::optional<So50Activation> activation) {
     auto& s=*impl_;
+    const bool virtual_manual=virtual_radio::active()&&keying==TransmitKeying::manual;
     std::unique_lock lock(s.mutex);
     if(stop.stop_requested()||!s.transmitting||!s.ready||!s.requested||!s.automatic||
-       s.external_ptt||s.desired.receive_only||s.applied.receive_only||s.desired.operator_ptt||s.applied.operator_ptt||
+       s.external_ptt||s.desired.receive_only||s.applied.receive_only||
+       ((!virtual_manual)&&(s.desired.operator_ptt||s.applied.operator_ptt))||
        !s.usb_mod.value_or(0)||s.desired.profile!=s.applied.profile||
        (s.applied.profile==RigProfile::matrix_fm_data&&
         (keying!=TransmitKeying::civ||!valid_matrix_fm_data(s.applied)))||
@@ -1155,7 +1174,8 @@ bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::funct
     s.manual_checked=false;
     s.key_requested=s.key_actions=true;s.keyed=false;
     s.next_key_check=Steady::now();s.manual_deadline=Steady::now()+std::chrono::seconds(45);
-    s.state=s.manual_key?"Output ready · verifying manual PTT setup (remain in RX)":"Output ready · verifying CI-V PTT";
+    s.state=virtual_manual?"Output ready · virtual operator PTT":
+        s.manual_key?"Output ready · verifying manual PTT setup (remain in RX)":"Output ready · verifying CI-V PTT";
     s.wake.notify_all();
     // The UI stop/tune methods can acquire control while this callback waits.
     // All actual serial traffic remains with radio_loop.
@@ -1225,7 +1245,8 @@ void Monitor::transmitting(bool active) {
     auto& s=*impl_;
     std::lock_guard control(s.control);
     std::unique_lock lock(s.mutex);
-    if(active&&(s.external_ptt||s.desired.receive_only||s.applied.receive_only||s.desired.operator_ptt||s.applied.operator_ptt||
+    if(active&&(s.external_ptt||s.desired.receive_only||s.applied.receive_only||
+       ((!virtual_radio::active())&&(s.desired.operator_ptt||s.applied.operator_ptt))||
        (s.automatic&&s.usb_mod==0)||!fsk_data_profile(s.desired.profile)||
        !fsk_data_profile(s.applied.profile)||
        (s.desired.profile==RigProfile::matrix_fm_data&&
@@ -1386,6 +1407,7 @@ audio::ReceiveTuning Monitor::legacy_if_tuning(std::weak_ptr<Monitor>,bool) {
 }
 void Monitor::set_auto_reconnect(bool) {}
 void Monitor::set_ft_intensive(bool) {}
+bool Monitor::tuned_exactly(std::size_t,const RigPlan&) const {return false;}
 std::uint64_t Monitor::connection_epoch() const noexcept {return 0;}
 Monitor::FtCorrector Monitor::ft_corrector(std::weak_ptr<Monitor>,std::size_t) {
     return [](std::span<const float>,double,std::span<float>){return false;};

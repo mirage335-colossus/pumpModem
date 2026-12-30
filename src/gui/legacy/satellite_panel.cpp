@@ -1,4 +1,5 @@
 #include "satellite_panel.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "../satellite_views.hpp"
 #include "ft_calibration_quality.hpp"
 #include "ft_region.hpp"
@@ -337,7 +338,7 @@ std::optional<FtUplink> ft_uplink(const Orbit& orbit,Site site,Adjustment fit,
 struct SatellitePanel::LivePass {
     explicit LivePass(const Monitor& radio):connection(radio.connection_epoch()) {}
     static double now() {
-        return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        return virtual_radio::utc_now();
     }
     const std::uint64_t connection;
     std::atomic<double> last{now()};
@@ -416,16 +417,17 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,matrix_ui::Satel
 }
 
 void SatellitePanel::set_automatic_file_saving(bool enabled) {
+    if(virtual_radio::active())enabled=false;
     if(automatic_file_saving_==enabled)return;
     automatic_file_saving_=enabled;
     save_validated_learning();
 }
 
 void SatellitePanel::save_validated_learning() {
+    if(virtual_radio::active())return;
     if(!automatic_file_saving_||!baseline_valid_||predictions_.validations.empty())return;
     try {
-        const double utc=std::chrono::duration<double>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
+        const double utc=virtual_radio::utc_now();
         const auto path=save_validated_prediction_learning(prediction_directory(),predictions_,baseline_,utc);
         survey_.persisted_phases(baseline_);
         if(!path.empty())error_="Validated satellite prediction saved · "+path.filename().string();
@@ -619,10 +621,10 @@ bool SatellitePanel::refresh_predictions(double utc,bool force) {
                 }
             }
         }
-        const bool write=automatic_file_saving_&&baseline_valid_&&visible_&&!observing_&&
+        const bool write=!virtual_radio::active()&&automatic_file_saving_&&baseline_valid_&&visible_&&!observing_&&
             !screensaver_&&!dirty_&&!ft_station_&&!scan_&&tracking()&&usb_;
         if(baseline_valid_)survey_.persisted_phases(baseline_);
-        changed|=survey_.schedule(root,predictions_,parents_,orbits_,utc,write,force);
+        if(!virtual_radio::active())changed|=survey_.schedule(root,predictions_,parents_,orbits_,utc,write,force);
     } catch(const std::exception& e) {
         error_=std::string("Prediction refresh failed · ")+e.what();
         // Never use an expired local fit just because its file is unavailable.
@@ -764,7 +766,7 @@ void SatellitePanel::show_screensaver(bool value,std::optional<Site> station,
 }
 double SatellitePanel::observation_utc() const {
     return hardware_.satellite_clock?hardware_.satellite_clock():
-        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        virtual_radio::utc_now();
 }
 void SatellitePanel::poll_screensaver() {
     if(!screensaver_||!visible_)return;
@@ -1666,6 +1668,15 @@ bool SatellitePanel::poll(double utc,const legacy::Config& config,bool sending) 
 }
 
 void SatellitePanel::update_references(double utc,bool observe,bool sending) {
+    const bool virtual_source=virtual_radio::active();
+    if(virtual_source_!=virtual_source) {
+        source_changed();
+        virtual_source_=virtual_source;
+    }
+    if(virtual_source) {
+        if(hardware_.monitor)(void)hardware_.monitor->take();
+        return;
+    }
     const bool maintaining=f(F::legacy_sat_operation).selected=="maintain";
     const double observed=clock_&&maintaining?clock_->observation_utc(utc):utc;
     // Monitor epochs also change on every deliberate retune. Its audio
@@ -1747,6 +1758,13 @@ void SatellitePanel::update_references(double utc,bool observe,bool sending) {
             error_=std::string("Cannot start passive fit · ")+e.what();
         }
     }
+}
+void SatellitePanel::source_changed() {
+    if(hardware_.monitor)(void)hardware_.monitor->take();
+    survey_.reset();
+    recovery_.reset();
+    references_.clear();
+    forecast_.reset();
 }
 FrequencyTrim SatellitePanel::calibration(std::size_t index,double utc,double q) const {
     const auto& m=catalog()[index];

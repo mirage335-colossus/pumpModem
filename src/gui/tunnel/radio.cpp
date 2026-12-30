@@ -1,6 +1,7 @@
 #include "../oscillator_access.hpp"
 #include "../matrix/ic7100_mixer.hpp"
 #include "radio.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include <algorithm>
@@ -28,7 +29,7 @@ RadioTuning tuning(RadioTuning value) {
     return {dial(value.rx_hz),dial(value.tx_hz),value.ssb_rx,value.scheduled_fm,value.allow_drive};
 }
 double utc_now() {
-    return duration<double>(system_clock::now().time_since_epoch()).count();
+    return virtual_radio::utc_now();
 }
 }
 

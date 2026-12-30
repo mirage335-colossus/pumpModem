@@ -1,4 +1,5 @@
 #include "controller.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "screen.hpp"
 #include "traffic.hpp"
 #include "ft_slots.hpp"
@@ -264,6 +265,7 @@ struct Controller::Impl {
     bool check_pressed{};
     std::function<bool()> acquire_audio;
     std::optional<Submission> pending_tx;
+    std::uint64_t scheduled_epoch=0;
     struct FtAttempt {
         legacy::FtSlot slot;
         Mode mode;
@@ -278,6 +280,7 @@ struct Controller::Impl {
     Waterfall::Clock::time_point last_satellite_audio{};
     std::string satellite_wait;
     bool selected=false,watch_keys=false,closing=false,suspended=false,valid=true,failed=false,reconfigure=false,cancelling=false;
+    bool virtual_source=false;
     std::uint64_t revision=1;
     ui::FieldState& f(F field) {return fields.at(static_cast<std::size_t>(field));}
     const ui::FieldState& f(F field) const {return fields.at(static_cast<std::size_t>(field));}
@@ -512,7 +515,7 @@ struct Controller::Impl {
         const auto& choice=f(F::legacy_ft_slot).selected;
         const auto parity=choice=="even"?FtParity::even:
                           choice=="odd"?FtParity::odd:FtParity::any;
-        return legacy::FtSlot::next(settings.config.mode,std::chrono::system_clock::now(),
+        return legacy::FtSlot::next(settings.config.mode,virtual_radio::now(),
                                     Waterfall::Clock::now(),parity,ft_lead());
     }
     void tx_time() {
@@ -1139,7 +1142,7 @@ struct Controller::Impl {
         ++revision;
     }
     void accumulate_ft(const legacy::MonitorSnapshot& observed) {
-        if(!ft_measurement()||!selected||borrowed()||reconfigure||!snapshot.listening||
+        if(virtual_radio::active()||!ft_measurement()||!selected||borrowed()||reconfigure||!snapshot.listening||
            pending_tx||snapshot.transmitting||!session.active()||capture_source.empty()||
            observed.loss||!observed.active||!observed.sample_origin||
            observed.segment!=observed.capture_segment||observed.detections.empty())return;
@@ -1196,15 +1199,15 @@ struct Controller::Impl {
             p.time_status.reset();
             p.clock.invalidate_latest();p.time_readout();
         }
-        const bool own_time=!p.ats()||(p.selected&&!p.borrowed()&&!p.reconfigure&&
-            !p.suite_running&&!p.practicing&&p.snapshot.listening&&p.capture_source==p.ats_key());
+        const bool own_time=!virtual_radio::active()&&(!p.ats()||(p.selected&&!p.borrowed()&&!p.reconfigure&&
+            !p.suite_running&&!p.practicing&&p.snapshot.listening&&p.capture_source==p.ats_key()));
         if(own_time&&observed.segment==observed.capture_segment&&observed.time_status) {
             p.time_status=observed.time_status;
             if(!p.clock.has_reading())p.time_readout();
         }
         p.ft_replies.update(observed,p.satellite_ft()&&p.snapshot.listening&&!p.pending_tx&&
             !p.snapshot.transmitting&&!p.hidden&&!p.blocked?std::optional{p.settings.config.mode}:std::nullopt,
-            p.f(F::legacy_callsign).text,std::chrono::system_clock::now());
+            p.f(F::legacy_callsign).text,virtual_radio::now());
         p.reply_options();
         if(observed.segment==observed.capture_segment) {
             bool added=false;
@@ -1215,7 +1218,7 @@ struct Controller::Impl {
                 const auto site=p.satellites.time_site();
                 return legacy::detail::time_distance_km(row->time_preset,source,site.latitude_deg,site.longitude_deg,hz).value_or(0.);
             };
-            if(p.scan&&p.scan->timing()&&p.scan->entry&&p.scan->receiving&&!observed.loss) {
+            if(!virtual_radio::active()&&p.scan&&p.scan->timing()&&p.scan->entry&&p.scan->receiving&&!observed.loss) {
                 if(observed.time_phase)p.scan->dwell.observe_phase();
                 if(observed.time)p.scan->dwell.observe(*observed.time);
                 if(observed.time_status)p.scan->dwell.observe(*observed.time_status);
@@ -1241,7 +1244,7 @@ struct Controller::Impl {
             }
             // FT8 is a phase cue only. Keep replay, acquisition tests and
             // simulated input out of the operator's clock choices.
-            if(!p.ft_measurement()&&!p.suite_running&&!p.practicing&&observed.sample_origin&&
+            if(!virtual_radio::active()&&!p.ft_measurement()&&!p.suite_running&&!p.practicing&&observed.sample_origin&&
                std::abs(std::chrono::duration<double>(Waterfall::Clock::now()-*observed.sample_origin).count()-
                         double(observed.sample_end)/legacy::sample_rate)<.5) {
                 if(auto offset=p.ft8_cue.update(observed))added=p.choices.ft8(*offset)||added;
@@ -2180,6 +2183,13 @@ void Controller::set_shellcode_mode(bool enabled) {
 }
 void Controller::poll() {
     auto& p=*impl_;
+    const bool virtual_source=virtual_radio::active();
+    if(p.virtual_source!=virtual_source) {
+        p.virtual_source=virtual_source;
+        p.clock.cancel();p.clock.invalidate_latest();
+        p.time_status.reset();p.ft8_cue.reset();
+        p.stop_guide();
+    }
     if(p.copy_feedback_until!=std::chrono::steady_clock::time_point{}&&
        std::chrono::steady_clock::now()>=p.copy_feedback_until) {p.forget_copy();++p.revision;}
     if(p.declared||p.frequency_refs.active())p.calibration_readout();
@@ -2210,12 +2220,17 @@ void Controller::poll() {
     p.overlay();
     if(p.waterfall.advance_replay()) {p.history_state();++p.revision;}
     const auto utc=p.scan&&p.scan->ft()?p.satellites.observation_utc():
-        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        virtual_radio::utc_now();
     if(p.scan&&!p.prepare_scan(utc)) {p.update_ft_map();return;}
     if(p.pending_tx&&(p.controlled()||p.pending_tx->slot)) {
-        const bool jumped=p.pending_tx->slot&&
-            !p.pending_tx->slot->clock_valid(std::chrono::system_clock::now(),Waterfall::Clock::now());
-        if(jumped||Waterfall::Clock::now()>=p.send_deadline) {
+        const auto station=virtual_radio::endpoint();
+        const auto& slot=p.pending_tx->slot;
+        const bool jumped=slot&&(station ? station->epoch()!=p.scheduled_epoch :
+            p.scheduled_epoch!=0||!slot->clock_valid(virtual_radio::now(),Waterfall::Clock::now()));
+        const bool expired=station&&slot ?
+            virtual_radio::now()>=slot->utc-p.ft_lead()+legacy::FtSlot::tolerance :
+            Waterfall::Clock::now()>=p.send_deadline;
+        if(jumped||expired) {
             p.pending_tx.reset();p.refresh();
             report_error(jumped?"Clock changed before FT transmission. Draft retained.":
                                 "Live audio handoff timed out. Draft retained.");
@@ -2248,8 +2263,9 @@ void Controller::poll() {
     if(p.closing||p.borrowed()||(!p.selected&&!p.detached)||!p.valid||(p.offline_suite()&&!p.pending_tx))return;
     // Keep the receiver and its continuous FT observation intact until the
     // last capture-release interval. The live pass remains pinned above.
-    const bool keep_rx=p.pending_tx&&p.pending_tx->slot&&p.simplex()&&Waterfall::Clock::now()<
-        p.pending_tx->slot->start-p.ft_lead()-legacy::FtSlot::capture_release;
+    const bool keep_rx=p.pending_tx&&p.pending_tx->slot&&p.simplex()&&
+        (virtual_radio::active()?virtual_radio::now()<p.pending_tx->slot->utc-p.ft_lead()-legacy::FtSlot::capture_release:
+         Waterfall::Clock::now()<p.pending_tx->slot->start-p.ft_lead()-legacy::FtSlot::capture_release);
     if(p.session.active()) {
         // A USB stream can stay open through a handoff but never supply
         // another block. Silent PCM still advances audio_revision. Cancel
@@ -2509,7 +2525,7 @@ void Controller::select(F field,std::string value) {
             p.tx_time();++p.revision;
         } else if(p.satellite_ft()&&p.snapshot.listening&&!p.pending_tx&&!p.snapshot.transmitting&&
                   !p.hidden&&!p.blocked) {
-            const auto reply=p.ft_replies.select(value,std::chrono::system_clock::now(),p.f(F::legacy_callsign).text);
+            const auto reply=p.ft_replies.select(value,virtual_radio::now(),p.f(F::legacy_callsign).text);
             if(!reply||reply->config.mode!=p.settings.config.mode)return;
             const auto parity=reply->parity==legacy::FtParity::even?"even":"odd";
             edit(F::legacy_carrier,std::to_string(reply->config.carrier_hz));
@@ -3016,6 +3032,8 @@ void Controller::queue_transmission() {
         try { (void)legacy::transmit_samples(p.settings.config,message.text); }
         catch(const std::invalid_argument& e) {report_error(e.what());return;}
         message.slot=p.next_ft();
+        const auto clock=virtual_radio::endpoint();
+        p.scheduled_epoch=clock?clock->epoch():0;
         p.send_deadline=message.slot->start-p.ft_lead()+legacy::FtSlot::tolerance;
     } else if(p.controlled())p.send_deadline=Waterfall::Clock::now()+std::chrono::seconds(3);
     if(p.controlled())p.radio_tx_error.clear();

@@ -1,6 +1,9 @@
 #include "application.hpp"
 #include "prediction_manager.hpp"
 #include "transceiver.hpp"
+#include "virtual_recording.hpp"
+#include "virtual_settings.hpp"
+#include "datapump/virtual_radio/station.hpp"
 #include "satellite_scale.hpp"
 #include "satellite_clock.hpp"
 #include "satellite_views.hpp"
@@ -48,7 +51,14 @@ namespace datapump::gui {
 using Clock=std::chrono::steady_clock;
 namespace {
 double host_utc() {
-    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return virtual_radio::utc_now();
+}
+matrix_ui::SatelliteHardware station_hardware(matrix_ui::SatelliteHardware hardware) {
+    const auto original=hardware.satellite_clock;
+    hardware.satellite_clock=[original] {
+        return original&&!virtual_radio::active()?original():host_utc();
+    };
+    return hardware;
 }
 bool is_matrix_page(ui::Page page) {
     return page==ui::Page::matrix_satellite||page==ui::Page::matrix_setup||page==ui::Page::matrix_simulation||
@@ -220,9 +230,11 @@ struct Application::Impl {
         },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();},
            hardware.satellite_clock,std::make_shared<const matrix_ui::SatelliteHardware>(hardware)),
         tunnel_controller(hardware,!launch.smoke&&!launch.simulation_only),
-        station(fast_controller,legacy_controller,matrix_controller,launch.simulation_only||launch.smoke),
-        viewer(viewer_fields,{.satellite_clock=hardware.satellite_clock}),
+        station(fast_controller,legacy_controller,matrix_controller,launch.simulation_only||launch.smoke,
+                launch.native_stations,launch.separate_windows),
+        recorder(hardware),viewer(viewer_fields,{.satellite_clock=hardware.satellite_clock}),
         recovery(std::move(hardware),!launch.smoke&&!launch.simulation_only) {
+        speaker_device=launch.virtual_speaker;
         models=std::make_shared<satellite::ObservationExchange>();
         matrix_controller.exchange(models);
         legacy_controller.exchange(models);
@@ -284,6 +296,80 @@ struct Application::Impl {
         tunnel_controller.station_callsign(legacy_controller.field(ui::Field::legacy_callsign).text);
     }
     Transceiver station;
+    VirtualRecording recorder;
+    std::string speaker_device;
+    std::optional<std::string> radio_change;
+    // Drain with the old station and its clock still installed. Only then
+    // publish the new source and let the ordinary receiver reacquire it.
+    static bool legacy_live(ui::Page p) {
+        return p==ui::Page::console||p==ui::Page::legacy_satellite||p==ui::Page::legacy_templates;
+    }
+    void restore_subpage(ui::Page target) {
+        if(legacy_selected()) {
+            if(target==ui::Page::legacy_map)
+                legacy_controller.set_scan_station(matrix_controller.scan_station());
+            legacy_controller.radio_page(target==ui::Page::legacy_radio,target==ui::Page::legacy_map);
+            legacy_controller.console_page(legacy_live(target));
+        }
+        if(target!=ui::Page::legacy_suites)legacy_controller.suite_page(false);
+        legacy_controller.practice_page(target==ui::Page::legacy_practice);
+        if(target==ui::Page::legacy_suites)legacy_controller.suite_page(true);
+    }
+    void switch_radio() {
+        if(!radio_change || draining())return;
+        const auto choice=std::move(*radio_change);
+        radio_change.reset();
+        const bool operating=!tunnel_selected()&&!recording();
+        if(operating) {
+            controller.resume();
+            legacy_controller.resume();
+            fast_controller.resume();
+            matrix_controller.resume();
+        }
+        station.select(ui::Field::transceiver_radio,choice);
+        if(virtual_radio::active())virtual_radio::monitor(speaker_device);
+        if(operating) {
+            station.view(fast_mode.selected,page,started_session);
+            // Suspension hides the satellite panel. Apply the user's radio
+            // selection once the owner is visible, before its next poll.
+            if(station.satellite()&&!station.matrix_satellite())
+                legacy_controller.set_satellite_tracking(choice=="usb"||virtual_radio::active());
+            if(legacy_selected())restore_subpage(page);
+            if(fast_selected()&&started_session)fast_controller.set_selected(true);
+        } else if(tunnel_selected())show_tunnel(false);
+        else recording_view();
+        next=next_presentation={};
+        ++presentation_revision;
+    }
+    void request_radio(std::string choice) {
+        if(radio_change)return;
+        const auto& state=station.field(ui::Field::transceiver_radio);
+        if(!state.enabled||!std::ranges::any_of(state.options,[&](const auto& item) {
+            return item.id==choice&&item.enabled;
+        }))return;
+        radio_change=std::move(choice);
+        satellite_clock.cancel();
+        clock_armed=false;
+        legacy_controller.set_satellite_clock(nullptr);
+        matrix_controller.set_satellite_clock(nullptr);
+        allow_automatic_saving(false);
+        if(recording())recorder.view(false,false);
+        if(tunnel_selected()) {
+            tunnel_controller.stop();
+            tunnel_controller.show(false);
+        }
+        controller.suspend();
+        legacy_controller.suspend();
+        fast_controller.suspend();
+        matrix_controller.suspend();
+        switch_radio();
+    }
+    bool recording() const {return fast_mode.selected=="virtual-recording";}
+    void recording_view() {
+        const auto radio=station.field(ui::Field::transceiver_radio).selected;
+        recorder.view(recording() && page==ui::Page::virtual_recording,
+            started_session && radio=="usb" && !virtual_radio::active() && !draining() && !tunnel_controller.running());
+    }
     // Keep display positions, previews and clicks independent of both live
     // controllers. Share the applied sites and elevation criterion.
     std::vector<ui::FieldState> viewer_fields=std::vector<ui::FieldState>(std::size_t(ui::Field::count));
@@ -313,6 +399,7 @@ struct Application::Impl {
     bool recovering() const {return fast_mode.selected=="recovery";}
     bool map_mode() const {return screensaver()||recovering();}
     std::vector<ui::Option> modem_options;
+    bool offer_recorder=false;
     void update_modem_options() {
         fast_mode.options=modem_options;
         if(simple_mode.checked)
@@ -321,6 +408,9 @@ struct Application::Impl {
             });
         else if(developer_mode.checked)
             fast_mode.options.push_back({"recovery","Satellite Recovery",true,ui::TextTone::normal,false});
+        if(offer_recorder)
+            fast_mode.options.push_back({"virtual-recording","Virtual Transceiver Recording",
+                                         !virtual_radio::guest(),ui::TextTone::normal,false});
         fast_mode.enabled=std::ranges::count_if(fast_mode.options,&ui::Option::enabled)>1;
         monitor_choice=fast_mode;
         monitor_choice.selected="legacy-monitor";
@@ -503,6 +593,7 @@ struct Application::Impl {
     ui::FieldState automatic_file_saving;
     bool automatic_saving_armed=false;
     void allow_automatic_saving(bool enabled) {
+        enabled=enabled&&!virtual_radio::active();
         automatic_saving_armed=enabled;
         legacy_controller.set_automatic_file_saving(enabled);
         matrix_controller.set_automatic_file_saving(enabled);
@@ -515,7 +606,7 @@ const Application::Impl::Modem Application::Impl::modems[]={
 };
 Application::Application(Launch options):Application(std::move(options),{}) {}
 Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
-    :launch(std::move(options)),impl_(std::make_unique<Impl>(launch,std::move(hardware))) {
+    :launch(std::move(options)),impl_(std::make_unique<Impl>(launch,station_hardware(std::move(hardware)))) {
     // Smoke runs exercise every page; ordinary launches start with the simpler view.
     impl_->developer_mode.checked=launch.smoke;
     impl_->automatic_file_saving.checked=true;
@@ -543,6 +634,7 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
     impl_->fast_mode.options.push_back({"legacy-monitor",launch.simulation_only?
         "Legacy Monitor · live audio only":"Legacy Monitor",!launch.simulation_only});
     impl_->fast_mode.options.push_back({"predictions","Satellite Predictions",true,ui::TextTone::normal,false});
+    impl_->offer_recorder=launch.native_stations&&virtual_radio::supported()&&!launch.smoke&&!launch.simulation_only;
     impl_->modem_options=std::move(impl_->fast_mode.options);
     impl_->update_modem_options();
     impl_->update_shellcode_availability();
@@ -554,7 +646,10 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
     if(prediction_page(launch.page))select(ui::Field::fast_mode,"predictions");
     if(!impl_->screensaver())select_page(launch.page);
 }
-Application::~Application()=default;
+Application::~Application() {
+    impl_.reset();
+    if(virtual_radio::active())virtual_radio::stop();
+}
 ui::SimulationStartup Application::simulation_startup() const {
     if(!impl_->started_session)return {};
     const auto mode=std::ranges::find(Impl::modems,impl_->fast_mode.selected,&Impl::Modem::id);
@@ -584,7 +679,7 @@ void Application::start() {
     }
     impl_->started_session=true;
     impl_->next=impl_->next_presentation=impl_->started=Clock::now();
-    if(impl_->map_mode()||impl_->predictions())return;
+    if(impl_->map_mode()||impl_->predictions()||impl_->recording())return;
     if(impl_->tunnel_selected()) {
         impl_->show_tunnel(!launch.smoke);
         impl_->resources.start();
@@ -599,11 +694,31 @@ bool Application::idle_view() const {
     return impl_->screensaver()&&!closing()&&!impl_->draining();
 }
 bool Application::audio_allowed() const {
-    return !impl_->map_mode()&&!impl_->tunnel_selected()&&!impl_->predictions()&&!closing()&&!launch.smoke&&!launch.simulation_only;
+    return !impl_->recording()&&!impl_->map_mode()&&!impl_->tunnel_selected()&&!impl_->predictions()&&!closing()&&!launch.smoke&&!launch.simulation_only;
 }
 bool Application::tick() {
     const auto now=Clock::now();
+    if(virtual_radio::guest()&&virtual_radio::disconnected()&&!closing())close();
+    if(impl_->radio_change&&!closing()) {
+        impl_->controller.poll(false,{});
+        impl_->legacy_controller.poll();
+        impl_->fast_controller.poll();
+        impl_->matrix_controller.poll(false);
+        impl_->switch_radio();
+        return true;
+    }
+    if(virtual_radio::active()&&!closing()&&now>=impl_->next)
+        virtual_radio::configure(virtual_settings(impl_->legacy_controller,impl_->matrix_controller,
+            impl_->fast_controller,impl_->tunnel_controller,impl_->fast_mode.selected,
+            impl_->station.satellite(),impl_->station.matrix_satellite()));
     impl_->settle_rotation(now);
+    if(impl_->recording()&&!closing()&&!impl_->draining()&&!impl_->tunnel_controller.running()) {
+        if(now<impl_->next_presentation)return false;
+        impl_->recording_view();
+        impl_->recorder.tick();
+        impl_->next_presentation=now+std::chrono::milliseconds(80);
+        return true;
+    }
     if(impl_->recovering()&&!closing()) {
         if(now<impl_->next) {
             if(impl_->next_presentation!=Clock::time_point{})return false;
@@ -666,7 +781,7 @@ bool Application::tick() {
                 }
             }
             impl_->tunnel_controller.service_clock(impl_->satellite_clock,
-                impl_->auto_clock.checked&&impl_->clock_armed&&!launch.smoke&&!launch.simulation_only,
+                !virtual_radio::active()&&impl_->auto_clock.checked&&impl_->clock_armed&&!launch.smoke&&!launch.simulation_only,
                 !impl_->overlay&&!impl_->draining(),host_utc());
             impl_->tunnel_controller.poll(impl_->started_session&&!impl_->draining()&&
                                           !impl_->station.radio_audio());
@@ -710,7 +825,7 @@ bool Application::tick() {
             impl_->previous_devices=devices;
         }
         impl_->sync_matrix_key();
-        const bool clock_page=audio_allowed()&&!impl_->overlay&&impl_->started_session&&
+        const bool clock_page=!virtual_radio::active()&&audio_allowed()&&!impl_->overlay&&impl_->started_session&&
             (page()==ui::Page::legacy_satellite||
              (page()==ui::Page::matrix_satellite&&field(ui::Field::matrix_source).selected!="simulation"));
         const bool gathering=clock_page&&impl_->auto_clock.checked&&impl_->clock_armed;
@@ -769,6 +884,8 @@ bool Application::tick() {
 bool Application::finished() const { return impl_->controller.ready_to_close()&&impl_->fast_controller.ready_to_close()&&impl_->legacy_controller.ready_to_close()&&impl_->matrix_controller.ready_to_close()&&!impl_->tunnel_controller.running(); }
 int Application::result() const { return launch.smoke&&!impl_->passed?1:0; }
 void Application::close() {
+    impl_->radio_change.reset();
+    impl_->recorder.view(false,false);
     impl_->satellite_clock.cancel();
     if(impl_->recovering())impl_->recovery.stop();
     dismiss_overlay();
@@ -780,6 +897,11 @@ void Application::close() {
 }
 bool Application::closing() const { return impl_->controller.closing(); }
 void Application::edit(ui::Field field,std::string text) {
+    if(impl_->recording()) {
+        if(!closing()&&field==ui::Field::virtual_recording_csv)
+            impl_->recorder.select(field,std::move(text));
+        return;
+    }
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
     if(impl_->predictions()) {
         if(!this->field(field).enabled)return;
@@ -884,9 +1006,18 @@ void Application::select(ui::Field field,std::string id) {
         }
         return;
     }
+    if(impl_->radio_change)return;
+    if(impl_->recording()&&field!=ui::Field::fast_mode&&field!=ui::Field::transceiver_radio)return;
+    if(field==ui::Field::transceiver_radio&&id!="virtual-guest"&&
+       ((id=="virtual-host")!=virtual_radio::active())) {
+        impl_->request_radio(std::move(id));
+        return;
+    }
     if(Transceiver::owns(field)) {
+        if(impl_->recording())impl_->recorder.view(false,false);
         if(impl_->tunnel_selected())impl_->sync_tunnel_row();
         impl_->station.select(field,id);
+        if(impl_->recording())impl_->recording_view();
         if(impl_->tunnel_selected())impl_->sync_tunnel_input();
         if(impl_->tunnel_selected()&&field==ui::Field::transceiver_gain&&
            impl_->station.field(field).selected==id)impl_->tunnel_controller.select(ui::Field::tunnel_gain,id);
@@ -898,7 +1029,8 @@ void Application::select(ui::Field field,std::string id) {
         const auto option=std::ranges::find(mode.options,id,&ui::Option::id);
         if(!mode.enabled||option==mode.options.end()||!option->enabled)return;
         auto destination=ui::Page::console;
-        if(id=="satellite") {id="matrix";destination=ui::Page::matrix_satellite;}
+        if(id=="virtual-recording")destination=ui::Page::virtual_recording;
+        else if(id=="satellite") {id="matrix";destination=ui::Page::matrix_satellite;}
         else if(id=="tunnel")destination=ui::Page::tunnel_satellite;
         else if(id=="legacy-satellite") {id="legacy";destination=ui::Page::legacy_satellite;}
         else if(id=="screensaver")destination=ui::Page::screensaver;
@@ -913,7 +1045,7 @@ void Application::select(ui::Field field,std::string id) {
         if(id=="legacy-monitor") {
             // A detached monitor needs an operating owner. Never leave a
             // device open behind a page that promises map-only operation.
-            if(impl_->map_mode()||impl_->predictions())select(field,"legacy");
+            if(impl_->map_mode()||impl_->predictions()||impl_->recording())select(field,"legacy");
             impl_->legacy_controller.open_monitor();
             ++impl_->monitor_request;
             impl_->monitor_confirmation=Clock::now()+std::chrono::seconds(1);
@@ -931,12 +1063,13 @@ void Application::select(ui::Field field,std::string id) {
         impl_->share_positions();
         impl_->revoke_clipboard();
         const bool leaving_screensaver=impl_->screensaver();
+        if(impl_->recording())impl_->recorder.view(false,false);
         if(id=="screensaver") {
             impl_->allow_automatic_saving(false);
             impl_->clock_armed=false;
         }
         // A received-content exception must be explicitly enabled in Matrix.
-        const bool leave_station=id=="screensaver"||id=="recovery"||id=="tunnel"||id=="predictions";
+        const bool leave_station=id=="virtual-recording"||id=="screensaver"||id=="recovery"||id=="tunnel"||id=="predictions";
         if(leave_station||impl_->tunnel_selected())impl_->satellite_clock.cancel();
         if(impl_->predictions())impl_->matrix_controller.predictions_page(false);
         // A direct round-trip is how the operator configures the next Listen.
@@ -954,7 +1087,7 @@ void Application::select(ui::Field field,std::string id) {
             impl_->recovery.show(false);
         }
         if(impl_->screensaver())impl_->viewer.show_screensaver(false);
-        if((impl_->map_mode()||impl_->tunnel_selected()||impl_->predictions())&&!leave_station) {
+        if((impl_->map_mode()||impl_->tunnel_selected()||impl_->predictions()||impl_->recording())&&!leave_station) {
             impl_->controller.resume();
             impl_->fast_controller.resume();
             impl_->legacy_controller.resume();
@@ -965,7 +1098,7 @@ void Application::select(ui::Field field,std::string id) {
         impl_->fast_mode.selected=std::move(id);
         // Only an accepted selector change can activate the two writers.
         // Enabling them also saves eligible work accumulated in memory.
-        if(leaving_screensaver&&!launch.smoke) {
+        if(leaving_screensaver&&!launch.smoke&&!impl_->recording()&&!virtual_radio::active()) {
             if(impl_->automatic_file_saving.checked)impl_->allow_automatic_saving(true);
             impl_->clock_armed=impl_->auto_clock.checked;
         }
@@ -981,6 +1114,7 @@ void Application::select(ui::Field field,std::string id) {
             impl_->legacy_controller.suspend();
             impl_->fast_controller.suspend();
             impl_->matrix_controller.suspend();
+            if(impl_->recording())impl_->recording_view();
             if(impl_->recovering()) {
                 impl_->recovery_view=ui::Command::recovery_overview;
                 impl_->recovery.set_cq(impl_->legacy_controller.field(ui::Field::legacy_template_cq).text,
@@ -1039,6 +1173,13 @@ void Application::select(const ui::Control& declaration,std::string id) {
         select(declaration.field,std::move(id));
 }
 void Application::toggle(ui::Field field,bool value) {
+    if(impl_->recording()) {
+        if(!closing()&&field==ui::Field::virtual_recording_consent) {
+            impl_->recording_view();
+            impl_->recorder.select(field,value?"on":"off");
+        }
+        return;
+    }
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
     if(field==ui::Field::simple_mode) {
         // Change operating modes only from the passive viewer. Entry into
@@ -1153,6 +1294,11 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
     else if(declaration.field==ui::Field::legacy_practice_scroll)impl_->legacy_controller.seek_practice(position,dragging);
 }
 void Application::activate(ui::Command command) {
+    if(impl_->recording()) {
+        if(command==ui::Command::virtual_recording_stop)impl_->recorder.select(ui::Field::virtual_recording_stop,"stop");
+        return;
+    }
+    if(impl_->radio_change||(virtual_radio::active()&&command==ui::Command::satellite_save))return;
     if(closing()||impl_->screensaver())return;
     if(impl_->predictions()) {
         if(!enabled(command))return;
@@ -1530,7 +1676,7 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
                               false,false,
                               page_bounds(width,height),impl_->matrix_selected()&&impl_->developer_mode.checked,
                               impl_->station.satellite(),impl_->developer_mode.checked,impl_->simple_mode.checked,
-                              impl_->station.receive_path_visible());
+                              impl_->station.receive_path_visible(),impl_->station.virtual_controls());
 }
 ui::Rect Application::page_bounds(int width,int height) const {
     if(impl_->predictions())return {ui::margin,86,width-2*ui::margin,height-86};
@@ -1538,7 +1684,7 @@ ui::Rect Application::page_bounds(int width,int height) const {
         const int top=impl_->screensaver()&&width<2000?78:54;
         return {ui::margin,top,width-2*ui::margin,height-top};
     }
-    if(impl_->legacy_selected())return {ui::margin,ui::fast_page_top,width-2*ui::margin,height-ui::fast_page_top};
+    if(impl_->legacy_selected()||impl_->recording())return {ui::margin,ui::fast_page_top,width-2*ui::margin,height-ui::fast_page_top};
     if(impl_->fast_selected())return ui::fast_page_rect(width,height);
     if(impl_->matrix_selected())return ui::matrix_page_rect(width,height);
     if(impl_->tunnel_selected())return {ui::margin,ui::fast_page_top,width-2*ui::margin,height-ui::fast_page_top};
@@ -1585,6 +1731,7 @@ std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
     return result;
 }
 bool Application::page_visible(ui::Page page) const {
+    if(impl_->recording())return page==ui::Page::virtual_recording;
     if(impl_->simple_mode.checked&&(page==ui::Page::matrix_satellite||page==ui::Page::tunnel_satellite||
        page==ui::Page::tunnel_live||prediction_page(page)||page==ui::Page::recovery))return false;
     if(impl_->predictions())return prediction_page(page);
@@ -1618,6 +1765,9 @@ bool Application::accepts_input(const ui::Control& declaration) const {
 }
 ControlPresentation Application::control(const ui::Control& declaration) const {
     static const ui::FieldState empty;
+    if(impl_->recording()&&declaration.page!=ui::Page::virtual_recording&&
+       declaration.slot!=ui::Slot::header&&declaration.field!=ui::Field::fast_mode&&
+       declaration.field!=ui::Field::transceiver_radio)return {empty,{},false,false};
     if(impl_->predictions()&&!prediction_page(declaration.page)&&declaration.slot!=ui::Slot::header&&
        declaration.field!=ui::Field::fast_mode&&declaration.field!=ui::Field::developer_mode)
         return {empty,{},false,false};
@@ -1632,6 +1782,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         return {empty,{},false,false};
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
+    if(declaration.field==ui::Field::transceiver_radio&&!state.display_text.empty())
+        view.contextual_help=state.display_text+"\n"+declaration.help;
     if(declaration.field==ui::Field::transceiver_receive_path&&impl_->fast_selected())
         view.label="Satellite RX";
     if(declaration.page==ui::Page::predictions_matrix&&declaration.field==ui::Field::satellite_feedback)
@@ -1762,6 +1914,8 @@ void Application::select_menu(std::span<const ui::Control* const> items,const st
     for(std::size_t i=0;i<items.size();++i)if(id==std::to_string(i)) {activate(*items[i]);return;}
 }
 const ui::FieldState& Application::field(ui::Field field) const {
+    if(field>=ui::Field::virtual_recording_csv&&field<=ui::Field::virtual_recording_stop)
+        return impl_->recorder.state(field);
     if(recovery_field(field)) {
         static const ui::FieldState inactive{.enabled=false,.visible=false};
         return impl_->recovering()?impl_->recovery.field(field):inactive;
@@ -1838,6 +1992,8 @@ const ui::FieldState& Application::field(ui::Field field) const {
     return unbound;
 }
 bool Application::enabled(ui::Command command) const {
+    if(impl_->recording())return !closing()&&command==ui::Command::virtual_recording_stop&&impl_->recorder.running();
+    if(impl_->radio_change||(virtual_radio::active()&&command==ui::Command::satellite_save))return false;
     using C=ui::Command;
     if(impl_->predictions()) {
         if(closing()||impl_->draining())return false;
@@ -2021,25 +2177,14 @@ void Application::select_page(ui::Page page) {
     }
     if(impl_->map_mode())return;
     if(page_visible(page)) {
-        const auto legacy_live=[](ui::Page p) {
-            return p==ui::Page::console||p==ui::Page::legacy_satellite||p==ui::Page::legacy_templates;
-        };
-        if(impl_->legacy_selected()&&legacy_live(impl_->page)&&page!=impl_->page)
+        if(impl_->legacy_selected()&&Impl::legacy_live(impl_->page)&&page!=impl_->page)
             impl_->legacy_controller.end_history_drag();
         const bool leaving_tunnel_live=impl_->tunnel_selected()&&impl_->page==ui::Page::tunnel_live&&
             page!=ui::Page::tunnel_live;
         if(impl_->page!=page) {
             impl_->share_positions();
-            if(impl_->legacy_selected()) {
-                if(impl_->page==ui::Page::legacy_map)impl_->revoke_clipboard();
-                if(page==ui::Page::legacy_map)
-                    impl_->legacy_controller.set_scan_station(impl_->matrix_controller.scan_station());
-                impl_->legacy_controller.radio_page(page==ui::Page::legacy_radio,page==ui::Page::legacy_map);
-                impl_->legacy_controller.console_page(legacy_live(page));
-            }
-            if(page!=ui::Page::legacy_suites)impl_->legacy_controller.suite_page(false);
-            impl_->legacy_controller.practice_page(page==ui::Page::legacy_practice);
-            if(page==ui::Page::legacy_suites)impl_->legacy_controller.suite_page(true);
+            if(impl_->legacy_selected()&&impl_->page==ui::Page::legacy_map)impl_->revoke_clipboard();
+            impl_->restore_subpage(page);
         }
         if(impl_->matrix_selected()&&page!=impl_->page) {
             impl_->matrix_controller.end_history_drag();
@@ -2270,6 +2415,12 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
     bool self_check_requested=false;
     try {
         Launch launch;bool audio_device_option=false;
+        launch.separate_windows=std::string_view(program_name)!="datapump-tui";
+        if(argc==2&&std::string_view(argv[1])=="--virtual-guest") {
+            virtual_radio::start_guest();
+            struct ReleaseGuest {~ReleaseGuest(){virtual_radio::stop();}} cleanup;
+            return run(launch);
+        }
         const auto frontend_label=std::string_view(program_name)=="datapump-gui"?"GUI backend: ":"Frontend: ";
         std::vector<std::string> settings_arguments;
         for(int i=1;i<argc;++i) {
@@ -2299,6 +2450,7 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"  --carrier-slew-hz-per-second 0.005 supplies a measured override in Hz/s.\n"
                     <<"  --experimental-daily-carrier opts into conditional daily-motion planning.\n"
                     <<"Developer trace: --verbose [--verbose-file NEW-PATH]\n"
+                    <<"  --virtual-speaker DEVICE  Monitor a virtual host on a named internal sound card.\n"
                     <<"Physical audio instrument: --audio-timing-test 5..300 [--audio-test-device DEVICE]\n"
                     <<"Smoke controls: --smoke-hold SECONDS --smoke-view NAME --smoke-scroll 0..1\n";
                 return 0;
@@ -2317,6 +2469,7 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
             else if(arg=="--smoke-test")launch.smoke=true;
             else if(arg=="--verbose")launch.verbose=true;
             else if(arg=="--verbose-file"&&i+1<argc){launch.verbose=true;launch.verbose_file=std::filesystem::u8path(argv[++i]);}
+            else if(arg=="--virtual-speaker"&&i+1<argc)launch.virtual_speaker=argv[++i];
             else if(arg=="--audio-test-device"&&i+1<argc){audio_device_option=true;launch.audio_test_device=argv[++i];}
             else if(arg=="--audio-timing-test"&&i+1<argc) {
                 const std::string value=argv[++i];std::size_t used=0;launch.audio_test_seconds=std::stod(value,&used);

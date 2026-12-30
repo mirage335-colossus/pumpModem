@@ -1,5 +1,6 @@
 #include "../satellite_clock_evidence.hpp"
 #include "satellite_panel.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "../if_browser.hpp"
 #include "satellite_if_plan.hpp"
 #include "datapump/satellite/ao73.hpp"
@@ -220,7 +221,7 @@ std::string satellite_tx_plan_text(const SatelliteTransfer& t,Site station,doubl
 }
 
 double SatellitePanel::now() {
-    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return virtual_radio::utc_now();
 }
 SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardware hardware):
     fields_(fields),entries_(catalog().size()),
@@ -486,9 +487,12 @@ bool SatellitePanel::refresh_predictions(double utc,bool force,bool replan) {
                     parents_.at(id),*predictions_.site,catalog()[i],utc,beacon_receiver_tag(receiver_serial_));
             }
         }
-        if(baseline_valid_&&!simulation_)passive_.persisted_phases(prediction_baseline_);
-        const bool updated=passive_.schedule(root,predictions_,parents_,orbits_,utc,
-            automatic_file_saving_&&baseline_valid_&&!simulation_&&!field(F::satellite_import).visible,force);
+        bool updated=false;
+        if(!virtual_radio::active()) {
+            if(baseline_valid_&&!simulation_)passive_.persisted_phases(prediction_baseline_);
+            updated=passive_.schedule(root,predictions_,parents_,orbits_,utc,
+                automatic_file_saving_&&baseline_valid_&&!simulation_&&!field(F::satellite_import).visible,force);
+        }
         if(!changed.empty()||updated) {
             forecasts_.clear();protected_passes_.clear();last_map_=0;history_.clear();
             acquisition_.reset();
@@ -994,7 +998,7 @@ void SatellitePanel::stop() {
     clear_scale();
     release();
     reset_history();
-    clear_reservation();path_loss_.reset();watts_.reset();link_summary_.clear();
+    clear_reservation();path_loss_.reset();watts_.reset();link_summary_.clear();link_margin_.reset();cn0_.reset();
     accepted_channel_.reset();link_error_.clear();
     radio_was_set_=false;wall_utc_=rate_start_=0;
     last_tick_=0;
@@ -1015,6 +1019,7 @@ void SatellitePanel::source_changed() {
     // Neither a simulated tune request nor its diagnostic marks can cross
     // the boundary to the real serial port or prediction history.
     stop();
+    reset_observations();
     clear_diagnostics();
     live_spots_cleared_utc_.reset();
     simulating_=false;simulated_utc_=wall_utc_=rate_start_=0;achieved_=0;
@@ -2049,7 +2054,7 @@ void SatellitePanel::collect_fit() {
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
     using namespace std::chrono_literals;
     if(!fit_.valid()||fit_.wait_for(0s)!=std::future_status::ready)return;
-    const bool current=fit_revision_==context_revision_;
+    const bool current=fit_revision_==context_revision_&&!virtual_radio::active();
     try {
         const auto result=fit_.get();
         if(current&&fit_mode_<entries_.size()&&catalog()[fit_mode_].norad==fit_norad_) {
@@ -2091,6 +2096,10 @@ void SatellitePanel::collect_fit() {
 #endif
 }
 void SatellitePanel::observe(double utc) {
+    if(virtual_radio::active()) {
+        if(monitor_) (void)monitor_->take();
+        return;
+    }
     for(auto& e:entries_)e.relay_track.advance(utc);
     if(!monitoring_||!predictions_.site)return;
     for(const auto& r:monitor_->take()) {
@@ -3139,6 +3148,11 @@ std::string SatellitePanel::channel_summary(SatellitePlacement placement) {
 bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                           std::optional<double> matrix_radius_hz,double receiving_word_seconds,
                           const matrix::Profile* applied_profile,bool completing_rx) {
+    const bool virtual_source=virtual_radio::active();
+    if(virtual_source_!=virtual_source) {
+        source_changed();
+        virtual_source_=virtual_source;
+    }
     collect_fit();
     const auto& operation=field(F::satellite_operation).selected;
     const bool preview=operation=="preview";
@@ -3236,7 +3250,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         }
         // A pinned receive-only reference has no DATA window. Honor its
         // own dial rather than handing every second to unrelated surveys.
-        if(free&&(dedicated||(controlled_track&&!priority&&!tracking_reference()))) {
+        if(!virtual_radio::active()&&free&&(dedicated||(controlled_track&&!priority&&!tracking_reference()))) {
             std::vector<std::size_t> allowed;
             for(std::size_t i=0;i<entries_.size();++i) {
                 const auto& mode=catalog()[i];
@@ -3285,7 +3299,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 entries_[*active_].last_use=utc;
             } else choose(utc,transmitting,field(F::satellite_rig).selected=="auto");
         }
-        channel_.reset();path_loss_.reset();cn0_.reset();watts_.reset();
+        channel_.reset();path_loss_.reset();cn0_.reset();link_margin_.reset();watts_.reset();
         matrix_search_.reset();
         needle_hz_=rx_dial_=0;
         link_summary_=predictions_.site?"No shared path now · awaiting a satellite":"Set a station on the map to plan a link";
@@ -3888,6 +3902,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 if(scheduled||(budget.health.relay&&budget.watts>0&&rx&&p.elevation_deg>0&&rx->elevation_deg>0)) {
                     const auto quote=scheduled?scheduled->link:satellite_link(m,p,*rx,budget,x);
                     path_loss_=quote.path_loss_db;cn0_=quote.cn0_db_hz;
+                    const double adjusted_margin=quote.plan.margin_db+
+                        (quote.shared_cn0_db_hz?quote.cn0_db_hz-quote.plan.cn0_db_hz:0.);
+                    link_margin_=adjusted_margin;
                     if(live&&channel_&&rx&&!quote.shared_cn0_db_hz&&budget.courtesy!=matrix::AveragePower::full&&!quote.plan.fits) {
                         // Losing the requested margin is not a TX prohibition.
                         // Keep a viable nominal tuning declaration, but publish

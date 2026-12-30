@@ -390,7 +390,7 @@ Keep duplicate working copies, generated conversions and unrelated logs
 out of the fixture set.
 
 Reserve the `.dpvtr` extension for Virtual Transceiver Recording libraries.
-The planned writer uses **lossless FLAC level 3 only** for new recordings
+The native writer uses **lossless FLAC level 3 only** for new recordings
 and appends. Keep the preset fixed, with no compression selector or
 automatic escalation. Preserve every original integer PCM sample,
 including the background. Exclude lossy preprocessing, precision reduction

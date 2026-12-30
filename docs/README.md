@@ -45,7 +45,7 @@ preserves the user's exact requirements for realistic Morse and other
 virtual practice, including when to stay silent and why Data Pump must
 never generate automatic replies.
 
-The [offline listening proposal](virtual-transceiver.md) describes how
+The [native Linux listening guide](virtual-transceiver.md) describes how
 to tune and decode ordinary activity without a radio, antenna or guest.
 It covers recorded stations, generated practice and adverse tests.
 The [GUI scope](virtual-transceiver.md#gui-scope) limits additions to the
@@ -56,7 +56,7 @@ explain the choice of lossless FLAC level 3 for virtual recordings. The
 [Ryzen 5 PRO 5650U replay measurements](../_ref/interference_distortion-matrixModem/measurements/recording-compression.md#flac-replay-on-the-ryzen-5-pro-5650u)
 separate decoding from tuned audio and FT8/FT4 reception.
 
-The [virtual satellite pass proposal](../_ref/satellite/Astra-6.3/virtual-pass.md)
+The [virtual satellite pass analysis](../_ref/satellite/Astra-6.3/virtual-pass.md)
 compares the moving SONATE-2 field test with a stationary shadow and shows
 how antenna direction and spacecraft rotation interrupt an RS-44 link.
 

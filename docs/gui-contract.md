@@ -227,7 +227,7 @@ and have no effect on scheduling or power.
 
 ### Shared transceiver controls
 
-**Proposed [virtual transceiver GUI scope](virtual-transceiver.md#gui-scope).**
+**[Virtual transceiver GUI scope](virtual-transceiver.md#gui-scope).**
 Limit additions to the host and guest choices in **Radio control** and
 the two virtual-only dropdowns in this row. The sole exception is one
 **Virtual Transceiver Recording** entry in the Modem dropdown with its

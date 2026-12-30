@@ -3,6 +3,7 @@
 #include "../text_policy.hpp"
 #include "datapump/legacy/session.hpp"
 #include "datapump/legacy/sos.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "datapump/received_text.hpp"
 #include <algorithm>
 #include <chrono>
@@ -61,7 +62,7 @@ public:
                     const auto& match=*event.sos;
                     const auto label="\nMorse "+std::to_string(std::lround(match.carrier_hz))+
                         " Hz  SOS "+legacy::sos_snr_label(match.snr_db)+" "+
-                        sos_time(match.received_at.value_or(std::chrono::system_clock::now()))+"\n";
+                        sos_time(match.received_at.value_or(virtual_radio::now()))+"\n";
                     span(false,{},label.size(),0,true);
                     restricted_transcript_+=label;shellcode_transcript_+=label;
                     changed=true;continue;

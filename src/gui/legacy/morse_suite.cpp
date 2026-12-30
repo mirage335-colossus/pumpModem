@@ -1,4 +1,5 @@
 #include "morse_suite.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "../executable_checksum.hpp"
 #include "../ui_contract.hpp"
 #include "datapump/received_text.hpp"
@@ -22,7 +23,7 @@ void MorseSuiteLog::start(unsigned pitch,bool repeat,std::string settings,
     pitch_=pitch;repeat_=repeat;prior_loss_segment_=prior_loss_segment;simulation_=simulation;
     const auto checksum=executable_sha256();
     using namespace std::chrono;
-    const auto now=floor<seconds>(system_clock::now());
+    const auto now=floor<seconds>(virtual_radio::now());
     const auto day=floor<days>(now);
     const year_month_day date{day};
     const hh_mm_ss time{now-day};

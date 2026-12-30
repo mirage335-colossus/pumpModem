@@ -435,6 +435,22 @@ coverage and the `speculation` / `build_speculation_codegen` checks.
 Ninja/Make profiles also export `compile_commands.json` for editors and code
 analysis, avoiding guesswork about include paths and compiler options.
 
+## Virtual radio on native Linux
+
+The [virtual transceiver](virtual-transceiver.md) is part of the normal
+desktop build. Guests require Linux process handles and safe descriptor
+closure at spawn (glibc 2.34 or later). The host needs no library to
+generate FT practice. To replay or record a `.dpvtr` library, install the
+native libFLAC runtime (`libFLAC.so.14`, `libFLAC.so.12` or `libFLAC.so`).
+The application loads it in process. The [starter importer](virtual-starter.md)
+is a separate, explicitly built tool. Neither the GUI build nor packaging
+should create a library, fetch recordings or publish them.
+
+The GUI test group includes `virtual_*` checks for process lifecycle, tuned
+audio, real FT decode, recording consent, archive validation and propagation.
+Their test executables have separate directories to avoid opening an
+operator's library beside the GUI. No physical radio is needed.
+
 ## Test selection without stale executables
 
 Tests are excluded from the default application build. Build a group's

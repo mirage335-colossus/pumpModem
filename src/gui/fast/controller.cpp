@@ -2997,6 +2997,22 @@ ui::SimulationStartup Controller::simulation_startup() const {
 void Controller::set_devices(const std::vector<audio::Device>& devices) {
     auto& p=*impl_;p.audio_devices=devices;p.refresh_audio_device_options();++p.revision;
 }
+std::optional<std::pair<double,double>> Controller::virtual_link_budget() const {
+    const auto& p=*impl_;
+    const auto channel=p.settings.profile.channel;
+    if((channel!=fast::Channel::ssb&&channel!=fast::Channel::fm)||
+       !p.live_audio_mode()||!p.receiver_ready()||!p.preset_error.empty()||
+       p.manual_waveform||!p.expected_budget||!p.settings.expected_snr_db)return {};
+    // Only Generous distinguishes the declared SNR from the level used
+    // to admit the selected waveform. Use the full-bank equivalent retained
+    // by apply_expected(), so a lost tone group isn't charged a second time.
+    const double declared=p.expected_budget->declared_snr_db;
+    const double reserve=declared-*p.settings.expected_snr_db;
+    const auto bandwidth=fast::expected_snr_reference_band(channel).bandwidth_hz();
+    const double cn0=declared+10.*std::log10(bandwidth);
+    if(!std::isfinite(cn0)||!std::isfinite(reserve)||reserve<=0||cn0<=reserve)return {};
+    return std::pair{cn0,reserve};
+}
 double Controller::satellite_search_radius() const {
     const auto& p=*impl_;
     const auto& state=p.snapshot;

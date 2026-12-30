@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/station_clock.hpp"
 
 #include "datapump/audio.hpp"
 #include "datapump/execution.hpp"
@@ -40,7 +41,7 @@ class ReceiveTimeCapture {
 public:
     void stamp(const audio::TimePrediction& prediction) {
         const auto begin=TimeClock::now();
-        const std::chrono::duration<long double> utc=std::chrono::system_clock::now().time_since_epoch();
+        const std::chrono::duration<long double> utc=station_clock::now().time_since_epoch();
         const auto end=TimeClock::now();
         const std::chrono::duration<long double> local=(begin+(end-begin)/2).time_since_epoch();
         std::lock_guard lock(mutex_);

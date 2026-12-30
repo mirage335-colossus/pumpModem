@@ -58,6 +58,51 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Virtual transceiver
+
+The [native Linux station](virtual-transceiver.md) was exercised with the
+Release FLTK build on a Ryzen 5 PRO 5650U. The 12 `virtual_*` checks cover
+the host and two guest processes, lifecycle and physical-radio isolation,
+the shared clock and reset, recorded and generated FT8, simplex operation,
+RF filtering, delay, noise, link margins, satellite propagation, exact FLAC,
+archive handling and supervised recording with injected samples. A separate
+guest sent a known waveform through the audio path. The host tuned 500 Hz
+away and decoded it with the ordinary FT8 receiver.
+
+The first broader runs exposed stale modem-choice assertions and a Matrix
+satellite scheduling regression. Waiting until the DATA opening consumed
+the required operator, audio and Helper lead. The corrected wait retains
+that lead, checks the station epoch and passes the short-page window case
+and the complete `matrix_audio` test. All 28 shared contract checks,
+28 selected GUI, virtual station and timing checks, and seven additional
+radio and clock checks passed, as did the native GUI smoke check. Running
+`test_tunnel_radio` directly had rejected a changed pass prediction.
+Use CTest for its isolated satellite data directory. The configured check
+passed with prediction validation intact. The Legacy and Fast live
+regression fixtures use test devices.
+
+All seven clips of the [local starter library](virtual-starter.md) decoded
+through the indexed reader. The two 41-second HF captures produced 13
+and 5 distinct FT8 messages respectively at 7.074 and 10.136 MHz through
+the tuned IF, native projector and FT8 browser. The remaining clips cover
+three time stations and two satellite-band backgrounds. No satellite
+reception is inferred from those two samples. The library is an ignored
+local operator asset. Keep it beside the executable while needed for
+practice, replace or remove it separately from source releases.
+
+In one short run with other tests active, a single host replaying the
+7.074 MHz clip with a 20 kHz IF, one projected slice and the FT8 browser
+maintained a continuous 20 ms sample grid. A requested 6× gave 6× over
+3 simulated seconds. Over 41 seconds per trial, 60× gave 44.4× and two
+1,440× requests gave 42.4× and 43.4×. This measures the station and that
+decoder with a warm file cache. It excludes the desktop, speaker, guests
+and other modems. The [codec measurements](../_ref/interference_distortion-matrixModem/measurements/recording-compression.md)
+describe a separate experiment. Neither establishes a general speed limit.
+
+No physical radio capture, on-air transmission, speaker playback or
+redistribution was performed. The vertical antenna and obstruction
+stress cases are synthetic and do not establish field success rates.
+
 ## Matrix interference reception
 
 The [native receiver](matrix-modem.md#automatic-interference-suppression)

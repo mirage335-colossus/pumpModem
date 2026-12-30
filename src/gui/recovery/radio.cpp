@@ -5,6 +5,7 @@
 #include "datapump/execution.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/legacy/session.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -99,7 +100,7 @@ Recording Radio::capture(unsigned target,double dial,std::stop_token token) {
     audio::capture(legacy::sample_rate,usb_.pcm,[&](std::span<const float> block) {
         if(token.stop_requested()||epoch!=radio.connection_epoch())return false;
         if(recording.pcm.empty()&&!block.empty()) {
-            const auto now=duration<double>(system_clock::now().time_since_epoch()).count();
+            const auto now=virtual_radio::utc_now();
             const auto first=now-double(block.size())/legacy::sample_rate;
             recording.start_utc=first;
             if(stamp&&stamp->quality!=audio::TimingQuality::unavailable&&
@@ -180,7 +181,7 @@ void Radio::transmit_plan(unsigned target,satellite::RigPlan plan,std::string_vi
     settings.exclusive=true;
     settings.mono=false;
     settings.channel_mode=audio::ChannelMode::stereo;
-    const auto slot=legacy::FtSlot::next(ft,system_clock::now(),steady_clock::now());
+    const auto slot=legacy::FtSlot::next(ft,virtual_radio::now(),steady_clock::now());
     settings.ft_slot=slot;
     const auto current=[token,epoch,monitor=&radio] {
         return !token.stop_requested()&&monitor->connection_epoch()==epoch;
@@ -194,7 +195,7 @@ void Radio::transmit_plan(unsigned target,satellite::RigPlan plan,std::string_vi
         if(!current()||internal.stop_requested())return false;
         requested=steady_clock::now();
         return radio.key_transmit(satellite::TransmitKeying::civ,internal,[current,slot] {
-            const auto now=system_clock::now();
+            const auto now=virtual_radio::now();
             return current()&&now<slot.utc&&slot.clock_valid(now,steady_clock::now());
         });
     };

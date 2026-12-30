@@ -16,11 +16,14 @@ struct Launch {
     std::filesystem::path verbose_file;
     double audio_test_seconds=0;
     std::string audio_test_device="default";
+    std::string virtual_speaker;
     double hold=0,timeout=100,scroll=0;
     ui::Page page=ui::Page::console;
     std::filesystem::path smoke_directory;
     std::optional<launch_command::MatrixLinkPatch> matrix_link;
     bool simulation_only=false; // Lab embedding: no physical-audio mode.
+    bool native_stations=true; // A pipe worker has a separate host audio provider.
+    bool separate_windows=true;
 };
 struct WindowSizing {
     int width=ui::default_width,height=ui::default_height;
@@ -50,6 +53,7 @@ struct ControlPresentation {
     const ui::FieldState& state;
     std::string label;
     bool enabled=true,visible=true;
+    std::string contextual_help;
 };
 struct MenuPresentation {
     std::vector<ui::Option> options;

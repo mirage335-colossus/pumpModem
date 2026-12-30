@@ -1,4 +1,5 @@
 #include "datapump/satellite/rig.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "datapump/satellite/uplink.hpp"
 #if defined(__linux__)
 #include "../gui/local_access.hpp"
@@ -70,6 +71,10 @@ public:
     ~Serial() override { close(); }
     bool disconnected() const noexcept override { return lost_; }
     bool open(std::string& error) override {
+        if (virtual_radio::active()) {
+            error = "Physical IC-7100 is unavailable during virtual radio operation";
+            return false;
+        }
         lost_=false;
         if (!valid_device(device_)) { error = "Select a local USB serial device"; return false; }
 #if defined(__EMSCRIPTEN__)
@@ -278,8 +283,16 @@ bool valid_tone(unsigned tenths) {
 
 struct Rig::Impl {
     explicit Impl(std::unique_ptr<CivTransport> t) : transport(std::move(t)) {}
+    explicit Impl(std::string device)
+        : device_name(std::move(device)),
+          transport(device_name == virtual_radio::device_id ? nullptr :
+                    std::make_unique<Serial>(device_name)),
+          virtual_endpoint(device_name == virtual_radio::device_id ? virtual_radio::endpoint() : nullptr) {}
     ~Impl() { if (transport) transport->close(); }
+    std::string device_name;
     std::unique_ptr<CivTransport> transport;
+    std::shared_ptr<virtual_radio::Endpoint> virtual_endpoint;
+    RigPlan virtual_plan{};
     struct State {
         std::array<Bytes,2> frequency, mode;
         Bytes split;
@@ -755,7 +768,7 @@ struct Rig::Impl {
     }
 };
 
-Rig::Rig(std::string device) : Rig(std::make_unique<Serial>(std::move(device))) {}
+Rig::Rig(std::string device) : impl_(std::make_unique<Impl>(std::move(device))) {}
 Rig::Rig(std::unique_ptr<CivTransport> transport) : impl_(std::make_unique<Impl>(std::move(transport))) {}
 bool Rig::previous_state_lost() const noexcept { return impl_->snapshot_lost; }
 Rig::~Rig() {
@@ -764,6 +777,9 @@ Rig::~Rig() {
 
 std::optional<unsigned> Rig::usb_mod_level() const {
     const auto& r=*impl_;
+    if(r.device_name==virtual_radio::device_id)
+        return r.configured&&r.virtual_endpoint&&virtual_radio::endpoint()==r.virtual_endpoint?
+            std::optional<unsigned>{100}:std::nullopt;
     if(!r.configured||!r.opened||r.uncertain)return {};
     for(const auto& setting:r.audio) {
         if(setting.query.size()!=4||setting.query.back()!=0x89||setting.applied.size()!=2)continue;
@@ -775,6 +791,9 @@ std::optional<unsigned> Rig::usb_mod_level() const {
 
 std::optional<unsigned> Rig::rf_power_level() const {
     const auto& r=*impl_;
+    if(r.device_name==virtual_radio::device_id)
+        return r.configured&&r.virtual_endpoint&&virtual_radio::endpoint()==r.virtual_endpoint?
+            std::optional<unsigned>{100}:std::nullopt;
     if(!r.configured||!r.opened||r.uncertain||!r.power)return {};
     const auto& value=r.power->applied;
     if(value.size()!=2)return {};
@@ -784,6 +803,13 @@ std::optional<unsigned> Rig::rf_power_level() const {
 std::string Rig::transmit_state(bool& active,bool manual) {
     auto& r=*impl_;
     active=false;
+    if(r.device_name==virtual_radio::device_id) {
+        if(!r.virtual_endpoint||virtual_radio::endpoint()!=r.virtual_endpoint||!r.configured)
+            return "Virtual radio session is unavailable";
+        active=r.virtual_endpoint->keyed();
+        return {};
+    }
+    if(virtual_radio::active())return "Physical IC-7100 is unavailable during virtual radio operation";
     if(!r.opened||!r.configured||r.uncertain)return "Radio TX session is unavailable";
     if(manual)r.manual_session=true;
     r.manual_tx_verified=false;
@@ -800,6 +826,23 @@ std::string Rig::transmit_state(bool& active,bool manual) {
 
 std::string Rig::key_transmit(const std::function<bool()>& authorized) {
     auto& r=*impl_;
+    if(r.device_name==virtual_radio::device_id) {
+        if(!r.virtual_endpoint||virtual_radio::endpoint()!=r.virtual_endpoint||!r.configured)
+            return "Virtual radio session is unavailable";
+        if(r.receive_only)return "Receive-only radio session cannot transmit";
+        if(r.operator_ptt)return "Operator-controlled split requires manual PTT";
+        const bool data=r.profile==RigProfile::data||r.profile==RigProfile::tunnel_fm_data||
+                        r.profile==RigProfile::matrix_fm_data||console_data(r.profile);
+        if(!data)return "Virtual radio profile does not allow data transmission";
+        if(authorized&&!authorized())return "Virtual transmission cancelled before keying";
+        try { r.virtual_endpoint->key(true); }
+        catch(const std::exception& error) {return error.what();}
+        catch(...) {return "Virtual radio rejected the transmit request";}
+        if(r.virtual_endpoint->keyed())return {};
+        r.virtual_endpoint->key(false);
+        return "Virtual radio did not confirm TX";
+    }
+    if(virtual_radio::active())return "Physical IC-7100 is unavailable during virtual radio operation";
     if(r.receive_only)return "Receive-only radio session cannot transmit";
     if(r.operator_ptt)return "Operator-controlled split requires manual PTT";
     const bool split=(r.profile==RigProfile::data||r.profile==RigProfile::tunnel_fm_data||
@@ -838,9 +881,35 @@ std::string Rig::key_transmit(const std::function<bool()>& authorized) {
     return cause+(cleanup.empty()?"":" · "+cleanup);
 }
 
+std::string Rig::key_virtual_operator(const std::function<bool()>& authorized) {
+    auto& r=*impl_;
+    if(r.device_name!=virtual_radio::device_id||!r.virtual_endpoint||
+       virtual_radio::endpoint()!=r.virtual_endpoint||!r.configured)
+        return "Virtual operator PTT is unavailable";
+    const bool data=r.profile==RigProfile::data||console_data(r.profile);
+    if(!data||r.receive_only)
+        return "Virtual operator PTT requires a transmit-capable data plan";
+    if(authorized&&!authorized())return "Virtual transmission cancelled before PTT";
+    try {r.virtual_endpoint->key(true);}
+    catch(const std::exception& error) {
+        try {r.virtual_endpoint->key(false);} catch(...) {}
+        return error.what();
+    } catch(...) {
+        try {r.virtual_endpoint->key(false);} catch(...) {}
+        return "Virtual radio rejected the operator PTT request";
+    }
+    if(r.virtual_endpoint->keyed())return {};
+    r.virtual_endpoint->key(false);
+    return "Virtual radio did not confirm operator PTT";
+}
+
 std::string Rig::finish_transmit(bool manual) {
     std::string error;
     auto& r=*impl_;
+    if(r.device_name==virtual_radio::device_id) {
+        if(r.virtual_endpoint)r.virtual_endpoint->key(false);
+        return {};
+    }
     const bool external=manual||r.manual_session;
     if(!r.return_rx(manual,Clock::now()+std::chrono::seconds(external?2:1),error)&&!r.cat_keyed)
         r.manual_session=false;
@@ -850,6 +919,8 @@ std::string Rig::finish_transmit(bool manual) {
 TransmitMeters Rig::transmit_meters(std::chrono::milliseconds budget,bool extended) {
     auto& r=*impl_;
     TransmitMeters result;
+    if(r.device_name==virtual_radio::device_id)return result;
+    if(virtual_radio::active())return result;
     if(!r.opened||!r.configured||r.uncertain||budget.count()<=0)return result;
     const auto end=Clock::now()+std::min(budget,std::chrono::milliseconds(100));
     const auto read=[&](std::uint8_t meter)->std::optional<unsigned> {
@@ -877,6 +948,13 @@ TransmitMeters Rig::transmit_meters(std::chrono::milliseconds budget,bool extend
 
 std::string Rig::release(bool restore) {
     auto& r = *impl_;
+    if(r.device_name==virtual_radio::device_id) {
+        if(r.virtual_endpoint)r.virtual_endpoint->key(false);
+        r.configured=r.opened=false;
+        r.power.reset();r.audio.clear();r.rx_tones.clear();r.tx_tones.clear();
+        r.manual_session=r.key_failed=false;r.snapshot_lost=false;
+        return {};
+    }
     std::string error;
     if(!r.return_rx(false,Clock::now()+std::chrono::seconds(r.manual_session?2:1),error))restore=false;
     if (restore) {
@@ -953,6 +1031,21 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         wanted_power = Bytes{std::uint8_t(raw / 100), std::uint8_t((raw / 10 % 10) * 16 + raw % 10)};
     }
     auto& r = *impl_;
+    if(r.device_name==virtual_radio::device_id) {
+        if(!r.virtual_endpoint||virtual_radio::endpoint()!=r.virtual_endpoint)
+            return "Virtual radio endpoint changed or is unavailable";
+        if(r.uncertain)return "Virtual radio session is unavailable";
+        try { r.virtual_endpoint->tune(plan); }
+        catch(const std::exception& error) {return error.what();}
+        catch(...) {return "Virtual radio rejected the tuning plan";}
+        r.virtual_plan=plan;
+        r.profile=plan.profile;
+        r.receive_only=plan.receive_only;
+        r.operator_ptt=plan.operator_ptt;
+        r.configured=r.opened=true;
+        return {};
+    }
+    if(virtual_radio::active())return "Physical IC-7100 is unavailable during virtual radio operation";
     if (!r.transport) return "Serial transport is unavailable";
     // Once a write fails, automatic retries cannot assume which changes
     // reached the device. Require a new session and a fresh snapshot.

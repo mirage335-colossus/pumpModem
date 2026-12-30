@@ -1,4 +1,5 @@
 #include "stations.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "datapump/received_text.hpp"
 #include <algorithm>
 #include <chrono>
@@ -12,7 +13,7 @@ constexpr std::array sources{F::legacy_map_ft,F::legacy_map_psk,F::legacy_map_ol
     F::legacy_map_morse,F::legacy_map_contestia};
 std::string utc_now() {
     using namespace std::chrono;
-    const auto now=floor<seconds>(system_clock::now());
+    const auto now=floor<seconds>(virtual_radio::now());
     const hh_mm_ss time(now-floor<days>(now));
     char out[16]{};
     std::snprintf(out,sizeof out,"%02d:%02d:%02d",int(time.hours().count()),
