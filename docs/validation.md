@@ -61,13 +61,39 @@ already overlap, so Helper overlap is inapplicable to that profile.
 ## Virtual transceiver
 
 The [native Linux station](virtual-transceiver.md) was exercised with the
-Release FLTK build on a Ryzen 5 PRO 5650U. The 12 `virtual_*` checks cover
+Release FLTK build on a Ryzen 5 PRO 5650U. The 14 `virtual_*` checks cover
 the host and two guest processes, lifecycle and physical-radio isolation,
 the shared clock and reset, recorded and generated FT8, simplex operation,
 RF filtering, delay, noise, link margins, satellite propagation, exact FLAC,
 archive handling and supervised recording with injected samples. A separate
 guest sent a known waveform through the audio path. The host tuned 500 Hz
 away and decoded it with the ordinary FT8 receiver.
+
+The oscillator and pass tests use the same station clock as the GUI.
+A 20-second 48 kHz transmission with fixed endpoint offsets of +50 and
+−50 ppm differed by 96 samples between runs. The capture test also
+compares source coordinates with UTC timestamps. The GUI test skipped
+from a fresh terrestrial console at 6×, then advanced twice at 1× with
+two connected guests and returned to system UTC. The pass test covers
+an earlier disabled candidate, a negative elevation cutoff, a rise already
+in progress and a continuously visible GEO satellite. The monitor tests
+use injected sample consumers and a private ALSA null output. They check
+RX and TX playback, the first guest's default, a subsequent guest after
+the first closes, and switching the host monitor off.
+
+These tests exposed an epoch publication race and a guest starting a
+transmission before synchronizing with an already shifted clock. The host
+now publishes UTC before its epoch and the guest waits for its first
+clock update. Exercising all 13 spread settings caught a rounding error
+at the 35 ms acoustic delay limit. The channel test also checks delayed
+energy after key release across independent fading realizations.
+Desktop layout checks cover the absence of virtual-only fields on
+physical radios and preserve the 320 px satellite tuning bar at 880 px.
+The first layout run still assumed that every station had the extra
+fields. After correcting the layout test, all 14 virtual checks, the
+two layout checks and the GUI self-check passed together. All 28 shared
+contract checks, the Matrix audio regression and the FLTK smoke test
+also passed.
 
 The first broader runs exposed stale modem-choice assertions and a Matrix
 satellite scheduling regression. Waiting until the DATA opening consumed
@@ -90,7 +116,8 @@ reception is inferred from those two samples. The library is an ignored
 local operator asset. Keep it beside the executable while needed for
 practice, replace or remove it separately from source releases.
 
-In one short run with other tests active, a single host replaying the
+In one short run before the oscillator and monitor changes, with other
+tests active, a single host replaying the
 7.074 MHz clip with a 20 kHz IF, one projected slice and the FT8 browser
 maintained a continuous 20 ms sample grid. A requested 6× gave 6× over
 3 simulated seconds. Over 41 seconds per trial, 60× gave 44.4× and two

@@ -20,24 +20,33 @@ before starting either station.**
    generates overlapping practice signals from the native encoder. There is
    also FT4 practice at 14.080 MHz. The normal decoder works from the audio.
 3. Try tuning up 1 kHz. An RF tone at 14.0755 MHz moves from 1,500 Hz to
-   500 Hz. Tuning above the tone rejects it on USB. Returning to the preset
+   500 Hz, apart from small oscillator errors. Tuning above the tone rejects it on USB. Returning to the preset
    rejoins the current activity. Tuning never rewinds a recording.
 4. Hover over **Radio control** in the desktop GUI to see the simulated UTC,
    source, replay warnings and speaker status. Recorded activity repeats.
    Generated activity runs independently of the operator. Neither can reply.
 
-The waterfall and decoder work with the speaker off. For optional listening,
-launch with `--virtual-speaker DEVICE`, specifying a listed direct ALSA
-`hw:` output on an onboard PCI audio controller. Check that this is your
-local speaker or headphones. USB audio, virtual devices and unverified
-routes are refused. The host can monitor at normal pitch at 1× and with
-raised pitch at 2× and 6×. Faster rates mute this monitor. A full monitor
-queue can drop speaker audio without dropping modem samples.
+**Audio device** controls listening while the radio is virtual. The modem
+always uses the internal virtual device. **DISABLED** silences just the
+local monitor. The first guest you launch from a host's radio menu starts
+with system default audio. The host and subsequent guests start disabled,
+even if you close the first guest. A new host session resets this choice.
+You can also supply an initial host output with `--virtual-speaker DEVICE`.
+
+**Check the system default output before launching the first guest.** Set
+it to local speakers or headphones. The operating system chooses that
+route and can change it. Direct hardware choices are limited to verified
+onboard PCI audio outputs. The monitor plays received audio while listening
+and your own transmitted audio while keyed. The receiver stays simplex.
+Listening uses normal pitch at 1× and raised pitch at 2× and 6×. Faster
+rates mute the monitor. A full monitor queue can drop speaker audio
+without dropping modem samples.
 
 ## GUI scope
 
-The radio choices and two additional dropdowns share the existing IC-7100
-row. Other modem pages retain their controls. The only added modem entry is
+The radio choices, time, noise and terrestrial spread controls share the
+existing IC-7100 row. Other modem pages retain their controls. The only
+added modem entry is
 [Virtual Transceiver Recording](#supervised-recording), with its own page.
 Use a native Linux desktop build for separate guest windows. The terminal
 interface cannot open a second window. The browser and pipe worker do not
@@ -60,6 +69,35 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   See the [measured single-station example](validation.md#virtual-transceiver).
   Returning to 1× starts a new sample timeline at system UTC and resets
   propagation history. This does not set the computer clock.
+* **Skip to satellite** in the host's time menu jumps every station to the
+  earliest future rise in the next seven days. It uses the relevant
+  satellite tab's site, selected or enabled satellites, local predictions
+  and elevation cutoff. Legacy supplies the tracker for Fast and for
+  explicit Legacy tracking. Matrix and Tunnel use their own selections.
+  A pass already in progress and a continuously visible spacecraft have
+  no new rise at the current instant. Choose the command again to advance
+  to the following pass. With no eligible rise, the menu reports the
+  problem and time continues normally.
+  The jump skips intervening samples, clears channel and monitor history
+  and keeps the selected rate. Select **1×** to return to system UTC,
+  even if the display already shows **1× (shifted)**.
+* **Baseband osc.** controls sample timing and **Shift osc.** controls
+  the RF reference for both receive and transmit. Each new station draws
+  independent uniform offsets. The declared limits cover a pair of radios,
+  so the IC-7100 shift model gives each station up to ±0.5 ppm. Choosing
+  the baseband clock as the RF reference shares its offset. Off gives
+  zero error. Changing a declaration rescales the same draw. Retuning,
+  skipping and changing speed keep the station's offsets. Recorded RF
+  frequencies retain their original reference.
+* **Spread** sets the receiving station's terrestrial live path. It
+  starts at None and offers the same [delay and Doppler models](channel-models.md)
+  as Fast. A nonzero setting uses two independent diffuse paths with
+  the declared Doppler width and differential delay. A change takes
+  effect on a new transmission after the previous tail has drained.
+  Recordings already contain their own propagation effects.
+  Satellite tuning hides this control and turns off the extra multipath.
+  Returning to terrestrial tuning restores the choice. Satellite Doppler,
+  obstruction and fading still apply.
 * **Added noise** is per receiver. The choices are 0, +3, +6, +10, +20,
   +30, −3, −10, −30 and −60 dB. This sets the strength of an independent
   flat noise contribution relative to the background. Even at 0 dB it adds

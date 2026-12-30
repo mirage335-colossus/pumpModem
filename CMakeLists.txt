@@ -1049,7 +1049,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     add_executable(virtual_starter EXCLUDE_FROM_ALL tools/virtual_starter.cpp)
     target_link_libraries(virtual_starter PRIVATE datapump_gui_application datapump)
     set_target_properties(virtual_starter PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/starter")
-    foreach(_case audio archive flac gui operating recording replay rig satellite scene speaker transport)
+    foreach(_case audio archive flac gui operating pass recording replay rig sample_clock satellite scene speaker transport)
       add_executable(test_virtual_${_case} tests/test_virtual_${_case}.cpp)
       target_compile_options(test_virtual_${_case} PRIVATE -UNDEBUG)
       target_link_libraries(test_virtual_${_case} PRIVATE datapump_gui_application

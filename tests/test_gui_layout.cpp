@@ -634,6 +634,9 @@ void supported_sizes() {
             // test_satellite_transceiver checks both header arrangements.
             case Slot::automatic_file_saving:case Slot::satellite_auto_clock:case Slot::simple_mode:
             case Slot::reserved_legacy_history:case Slot::reserved_legacy_gpu:
+            // The default layout has no virtual radio. The separate virtual
+            // geometry checks cover both satellite and terrestrial rows.
+            case Slot::transceiver_time_acceleration:case Slot::transceiver_added_noise:case Slot::transceiver_spread:
             case Slot::transceiver_scale:case Slot::transceiver_gain:case Slot::transceiver_receive_path:
             case Slot::legacy_console_dial:case Slot::legacy_rig:case Slot::legacy_console_sideband:
             case Slot::legacy_mono:case Slot::legacy_device:case Slot::legacy_suite_input:

@@ -140,7 +140,7 @@ enum class Slot {
     legacy_map_ft_time, legacy_map_ft_frequency, legacy_map_gnss, legacy_ft_satellites, legacy_ft_cal_scan,
     legacy_gnss_write, legacy_gnss_status, legacy_gnss_apply, legacy_gnss_park,
     automatic_file_saving, satellite_auto_clock, simple_mode, matrix_mfsk_message_words,
-    transceiver_time_acceleration, transceiver_added_noise,
+    transceiver_time_acceleration, transceiver_added_noise, transceiver_spread,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -152,6 +152,7 @@ inline constexpr bool persistent_slot(Slot slot) {
     case Slot::transceiver_baseband: case Slot::transceiver_shift: case Slot::transceiver_tuning:
     case Slot::transceiver_fhss_lower: case Slot::transceiver_fhss_upper: case Slot::transceiver_scale:
     case Slot::transceiver_gain: case Slot::transceiver_time_acceleration: case Slot::transceiver_added_noise:
+    case Slot::transceiver_spread:
         return true;
     case Slot::header: case Slot::fast_mode: case Slot::gpu: case Slot::ft_intensive:
     case Slot::developer_mode: case Slot::shellcode_mode: case Slot::clear:
@@ -267,12 +268,15 @@ struct DesktopLayout {
             // column for RX path. Wider windows show both controls. The tuner
             // keeps its 320 px minimum in either arrangement.
             if(virtual_controls)
-                row(compact_receive?1:2,{{Slot::transceiver_radio,radio,3},{Slot::transceiver_mode,mode,1},
-                    {Slot::transceiver_receive_path,compact_receive?64:70,1},{Slot::transceiver_device,device,4},
-                    {Slot::transceiver_channels,channels,1},{Slot::transceiver_rf_shift,rf,4},
-                    {Slot::transceiver_baseband,baseband,4},{Slot::transceiver_shift,shift,3},
-                    {Slot::transceiver_gain,60,0},{Slot::transceiver_time_acceleration,102,4},
-                    {Slot::transceiver_added_noise,91,3},{Slot::transceiver_scale,220,receive_path_visible?38:40}},compact_receive);
+                // Fit a full 320 px passband even on an 880 px Legacy
+                // window. The optional RX path shares the channel column
+                // at narrow widths. Restore label space as the row grows.
+                row(1,{{Slot::transceiver_radio,60,12},{Slot::transceiver_mode,40,5},
+                    {Slot::transceiver_receive_path,compact_receive?46:70,3},{Slot::transceiver_device,60,10},
+                    {Slot::transceiver_channels,46,4},{Slot::transceiver_rf_shift,63,10},
+                    {Slot::transceiver_baseband,50,8},{Slot::transceiver_shift,40,8},
+                    {Slot::transceiver_gain,43,5},{Slot::transceiver_time_acceleration,65,13},
+                    {Slot::transceiver_added_noise,50,8},{Slot::transceiver_scale,320,14}},compact_receive);
             else row(compact_receive?1:2,{{Slot::transceiver_radio,radio,4},{Slot::transceiver_mode,mode,2},
                     {Slot::transceiver_receive_path,compact_receive?70:76,2},{Slot::transceiver_device,device,7},
                     {Slot::transceiver_channels,channels,2},{Slot::transceiver_rf_shift,rf,7},
@@ -280,12 +284,13 @@ struct DesktopLayout {
                     {Slot::transceiver_gain,68,0},{Slot::transceiver_scale,320,receive_path_visible?64:66}},compact_receive);
         } else {
             if(virtual_controls)
-                row(3,{{Slot::transceiver_radio,89,receive_path_visible?3:4},{Slot::transceiver_mode,56,1},
-                    {Slot::transceiver_receive_path,68,1},{Slot::transceiver_device,88,3},
-                    {Slot::transceiver_channels,58,1},{Slot::transceiver_rf_shift,94,18},
-                    {Slot::transceiver_baseband,90,18},{Slot::transceiver_shift,76,15},
-                    {Slot::transceiver_gain,55,0},{Slot::transceiver_time_acceleration,101,4},
-                    {Slot::transceiver_added_noise,89,3},{Slot::transceiver_fhss_lower,54,0},{Slot::transceiver_fhss_upper,54,0}});
+                row(3,{{Slot::transceiver_radio,receive_path_visible?89:100,receive_path_visible?3:4},{Slot::transceiver_mode,50,1},
+                    {Slot::transceiver_receive_path,64,1},{Slot::transceiver_device,receive_path_visible?72:82,3},
+                    {Slot::transceiver_channels,44,1},{Slot::transceiver_rf_shift,68,13},
+                    {Slot::transceiver_baseband,70,14},{Slot::transceiver_shift,58,12},
+                    {Slot::transceiver_time_acceleration,receive_path_visible?75:90,4},
+                    {Slot::transceiver_added_noise,receive_path_visible?60:70,3},{Slot::transceiver_spread,receive_path_visible?78:99,6},
+                    {Slot::transceiver_fhss_lower,40,0},{Slot::transceiver_fhss_upper,40,0}});
             else row(4,{{Slot::transceiver_radio,96,receive_path_visible?4:6},{Slot::transceiver_mode,64,2},
                     {Slot::transceiver_receive_path,76,2},{Slot::transceiver_device,104,5},
                     {Slot::transceiver_channels,70,4},{Slot::transceiver_rf_shift,110,28},

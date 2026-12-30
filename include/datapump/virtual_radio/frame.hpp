@@ -21,6 +21,7 @@ struct Radio {
     std::uint32_t site_valid = 0, norad = 0;
     Mode rx_mode = Mode::usb, tx_mode = Mode::usb;
     std::int32_t noise_db = -60;
+    std::uint32_t spread = 0; // Index into the complete shared Fast spread list.
     std::uint32_t bandwidth_hz = 3000, tone_tenths_hz = 0;
 };
 struct Input {

@@ -138,7 +138,7 @@ void close_fd(int& fd) noexcept {
 Channel::Channel(int reader, int writer, int child_pid, int child_pidfd) noexcept
     : reader_(reader), writer_(writer), child_pid_(child_pid), child_pidfd_(child_pidfd) {}
 
-std::unique_ptr<Channel> Channel::launch() {
+std::unique_ptr<Channel> Channel::launch(bool default_monitor) {
 #if !defined(__linux__) || !defined(DATAPUMP_VIRTUAL_CLOSEFROM)
     throw std::runtime_error("safe virtual guest launch is unavailable on this platform");
 #else
@@ -174,7 +174,8 @@ std::unique_ptr<Channel> Channel::launch() {
         ::close(guest_to_host[0]); ::close(guest_to_host[1]);
         throw;
     }
-    std::array<char*, 3> argv{exe.data(), const_cast<char*>("--virtual-guest"), nullptr};
+    std::array<char*, 4> argv{exe.data(), const_cast<char*>("--virtual-guest"),
+        default_monitor?const_cast<char*>("--default-monitor"):nullptr, nullptr};
     pid_t pid = -1;
     if (!error) error = ::posix_spawn(&pid, "/proc/self/exe", &actions, nullptr, argv.data(), environ);
     ::posix_spawn_file_actions_destroy(&actions);

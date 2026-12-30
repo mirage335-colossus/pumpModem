@@ -3,6 +3,9 @@
 #include "datapump/virtual_radio/speaker.hpp"
 #include "datapump/virtual_radio/transport.hpp"
 #include "datapump/satellite/rig.hpp"
+#include "oscillator_access.hpp"
+#include "spread_presets.hpp"
+#include <openssl/rand.h>
 
 #include <algorithm>
 #include <cmath>
@@ -20,11 +23,17 @@ namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 constexpr double interval = double(block_size) / sample_rate;
-constexpr std::uint32_t version = 0x44505601;
+constexpr std::uint32_t version = 0x44505602;
 constexpr int noise_levels[] = {0,3,6,10,20,30,-3,-10,-30,-60};
 constexpr unsigned rates[] = {1,2,6,60,1440};
 bool valid_rate(unsigned rate) { return std::ranges::find(rates,rate)!=std::end(rates); }
 bool valid_noise(int db) { return std::ranges::find(noise_levels,db)!=std::end(noise_levels); }
+double oscillator_fraction() {
+    std::uint64_t bits{};
+    if(RAND_bytes(reinterpret_cast<unsigned char*>(&bits),sizeof bits)!=1)
+        throw std::runtime_error("Cannot initialize the virtual station oscillators.");
+    return static_cast<double>(bits>>11)*0x1p-52-1.;
+}
 double system_utc() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
@@ -65,6 +74,7 @@ bool valid(const Input& input) {
         std::abs(r.latitude)<=90 && std::abs(r.longitude)<=180 && r.altitude_m>=-1000 && r.altitude_m<=100000 &&
         r.tx_site_valid<=1 && std::abs(r.tx_latitude)<=90 && std::abs(r.tx_longitude)<=180 &&
         std::abs(r.tx_altitude_m)<=1e6 && valid_noise(r.noise_db) && r.tone_tenths_hz<=10000 &&
+        r.spread<gui::fast_spread_presets().size() &&
         r.bandwidth_hz>=100 && r.bandwidth_hz<=sample_rate/2 && valid_samples(input.samples);
 }
 
@@ -79,6 +89,7 @@ class Station final : public Endpoint {
     std::mutex joining;
     std::array<std::unique_ptr<Channel>,max_stations> pending;
     std::atomic_size_t population=0;
+    bool launched_user_guest=false;
 
     // Only the station worker moves the sample clock. One pending receive
     // block and one pending transmit block bound look-ahead at every rate.
@@ -88,6 +99,9 @@ class Station final : public Endpoint {
     bool playing=false, streaming=false;
     std::uint64_t capture_id=0, output_id=0;
     Radio dial,settings;
+    const double base_fraction=oscillator_fraction(), shift_fraction=oscillator_fraction();
+    std::atomic<double> sample_error=0;
+    double rf_error=0;
     bool planned_power=false;
     Samples tx{},rx{};
     double rx_time=0;
@@ -98,7 +112,10 @@ class Station final : public Endpoint {
     std::atomic<int> noise=-60;
     std::atomic<virtual_radio::Source> source=virtual_radio::Source::quiet;
     std::atomic_bool ended=false, reset=false;
+    double jump_utc=0;
+    bool shifted=false;
     std::unique_ptr<Speaker> speaker;
+    std::string output_device="disabled";
     bool speaker_unavailable=false;
     std::jthread worker;
 
@@ -112,7 +129,11 @@ class Station final : public Endpoint {
         Input& in=e.input;
         in.radio=settings;
         auto& r=in.radio;
-        r.rx_hz=dial.rx_hz; r.tx_hz=dial.tx_hz; r.rx_mode=dial.rx_mode; r.tx_mode=dial.tx_mode;
+        // The same reference drives RX and TX. Recorded RF and the
+        // spacecraft's own translation remain in their original frames.
+        const double ratio=1.+rf_error*1e-6;
+        r.rx_hz=dial.rx_hz*ratio; r.tx_hz=dial.tx_hz*ratio;
+        r.rx_mode=dial.rx_mode; r.tx_mode=dial.tx_mode;
         r.tone_tenths_hz=dial.tone_tenths_hz;
         r.bandwidth_hz=dial.bandwidth_hz;
         r.noise_db=noise;
@@ -133,10 +154,18 @@ class Station final : public Endpoint {
     }
     void deliver(const Input& in,const Reception& result) {
         std::lock_guard guard(lock);
-        if(result.epoch!=generation)readable=false;
-        generation=result.epoch;
-        rate=result.rate;
+        const bool discontinuity=result.epoch!=generation.load();
+        if(discontinuity) {
+            readable=false;
+            if(speaker)speaker->reset();
+        }
+        // Publish the new UTC before advertising a rate change or a new epoch.
         time=result.utc+interval;
+        rate=result.rate;
+        generation=result.epoch;
+        if(discontinuity)ready.notify_all();
+        if(speaker&&in.transmitting&&!discontinuity&&!speaker->failed())
+            speaker->push_transmit(in.samples,result.rate);
         if(in.listening && capturing && output_id==capture_id) {
             if(!in.transmitting)source=result.output.source;
             rx=result.output.samples;
@@ -153,7 +182,7 @@ class Station final : public Endpoint {
             e.sequence=seq;
             Reception r{};
             if(!send(*upstream,e,token) || !receive(*upstream,r,token) ||
-               r.format!=version || r.sequence!=seq || !valid_rate(r.rate) ||
+               r.format!=version || r.sequence!=seq || !r.epoch || !valid_rate(r.rate) ||
                !(r.utc>0 && r.utc<1e12) || r.output.source>virtual_radio::Source::invalid ||
                !valid_samples(r.output.samples))break;
             deliver(e.input,r);
@@ -168,7 +197,7 @@ class Station final : public Endpoint {
         auto scene=std::make_unique<Scene>();
         auto deadline=Clock::now();
         double origin=system_utc();
-        std::uint64_t frames=0;
+        std::uint64_t frames=0, current_epoch=generation;
         unsigned previous=1;
         std::array<Input,max_stations> inputs{};
         std::array<Output,max_stations> outputs{};
@@ -195,10 +224,19 @@ class Station final : public Endpoint {
                 inputs[count++]=e.input;
             }
             if(token.stop_requested())break;
-            if(reset.exchange(false)) {
-                origin=system_utc();
+            if(reset.load()) {
+                {
+                    std::lock_guard guard(lock);
+                    origin=jump_utc>0?jump_utc:system_utc();
+                    reset=false;
+                }
                 frames=0;
-                ++generation;
+                ++current_epoch;
+                deadline=Clock::now();
+                for(auto& input:std::span(inputs).first(count)) {
+                    input.transmitting=0;
+                    input.samples={};
+                }
                 scene=std::make_unique<Scene>();
             }
             const unsigned speed=requested;
@@ -214,7 +252,7 @@ class Station final : public Endpoint {
             for(std::size_t j=0;j<count;++j) {
                 const auto& in=inputs[j];
                 Reception r{};
-                r.utc=utc; r.epoch=generation; r.rate=speed; r.output=outputs[j];
+                r.utc=utc; r.epoch=current_epoch; r.rate=speed; r.output=outputs[j];
                 if(in.transmitting)r.output.samples={};
                 // Overloading a simulated ADC clips instead of breaking a
                 // guest connection at high receive power or added noise.
@@ -237,7 +275,10 @@ class Station final : public Endpoint {
         }
     }
 public:
-    explicit Station(std::unique_ptr<Channel> parent) : child(bool(parent)),upstream(std::move(parent)) {}
+    explicit Station(std::unique_ptr<Channel> parent) : child(bool(parent)),upstream(std::move(parent)) {
+        if(child)generation=0;
+        declare(gui::ic7100.baseband,gui::ic7100.shift);
+    }
     ~Station() override { close(); }
     void start() {
         worker=std::jthread([this](std::stop_token token) {
@@ -251,6 +292,13 @@ public:
             ended=true;
             ready.notify_all();
         });
+        if(child) {
+            // A guest can join after any number of skips or 1× resets.
+            // Do not let its first TX start against a guessed clock epoch.
+            std::unique_lock guard(lock);
+            if(!ready.wait_for(guard,std::chrono::seconds(10),[&]{return ended||generation!=0;})||ended)
+                throw std::runtime_error("Virtual guest could not synchronize with its host.");
+        }
     }
     void close() noexcept {
         ended=true;
@@ -264,20 +312,38 @@ public:
         population=0;
     }
     void monitor(std::string device) {
-        std::lock_guard guard(lock);
-        try {speaker=std::make_unique<Speaker>(std::move(device));}
-        catch(const std::exception&){speaker_unavailable=true;}
+        // Closing a sound device can block. Do not hold the station mutex
+        // while the monitor worker drains or joins.
+        std::unique_ptr<Speaker> previous;
+        {
+            std::lock_guard guard(lock);
+            previous=std::move(speaker);
+            output_device=device;
+            speaker_unavailable=false;
+        }
+        previous.reset();
+        if(device=="disabled")return;
+        try {
+            auto next=std::make_unique<Speaker>(device);
+            std::lock_guard guard(lock);
+            if(!ended&&output_device==device)speaker=std::move(next);
+        } catch(const std::exception&){
+            std::lock_guard guard(lock);
+            speaker_unavailable=true;
+        }
     }
+    std::string monitor_device() const {std::lock_guard guard(lock);return output_device;}
     bool monitor_failed() const {
         std::lock_guard guard(lock);
         return speaker_unavailable||(speaker&&speaker->failed());
     }
-    void launch() {
+    void launch(bool user_started) {
         if(child || ended)throw std::runtime_error("Select a running virtual host first.");
         std::lock_guard guard(joining);
         if(population>=max_stations-1)throw std::runtime_error("Seven virtual guests are already connected.");
         for(auto& pipe:pending)if(!pipe) {
-            pipe=Channel::launch();
+            pipe=Channel::launch(user_started&&!launched_user_guest);
+            if(user_started)launched_user_guest=true;
             ++population;
             return;
         }
@@ -288,18 +354,44 @@ public:
     unsigned speed() const noexcept override {return rate;}
     double utc() const noexcept override {return time;}
     std::uint64_t epoch() const noexcept override {return generation;}
+    double sample_clock_ppm() const noexcept override {return sample_error;}
+    void declare(std::string_view base,std::string_view shift) {
+        std::lock_guard guard(lock);
+        const double sample=base_fraction*gui::OscillatorAccess::local_ppm(base);
+        rf_error=shift=="baseband-clock"?sample:shift_fraction*gui::OscillatorAccess::local_ppm(shift);
+        sample_error=sample;
+    }
+    OscillatorErrors oscillators() const {
+        std::lock_guard guard(lock);
+        return {sample_error,rf_error};
+    }
     int noise_db() const noexcept {return noise;}
     virtual_radio::Source origin() const noexcept {return source;}
     void set_noise(int db) {noise=db;}
     void change_speed(unsigned factor) {
         if(child)return;
-        if(requested.exchange(factor)!=1 && factor==1) {
-            std::lock_guard guard(lock);
+        std::lock_guard guard(lock);
+        const auto previous=requested.exchange(factor);
+        if(factor==1 && (previous!=1||shifted)) {
+            shifted=false;
+            jump_utc=0;
             readable=false;
             reset=true;
         }
         ready.notify_all();
     }
+    bool jump(double target) {
+        std::lock_guard guard(lock);
+        if(child||ended||!std::isfinite(target)||target<=time||target>=1e10||
+           (reset&&target<=jump_utc))return false;
+        jump_utc=target;
+        shifted=true;
+        readable=false;
+        reset=true;
+        ready.notify_all();
+        return true;
+    }
+    bool time_shifted() const {std::lock_guard guard(lock);return shifted;}
     void configure(const Radio& values) {
         std::lock_guard guard(lock);
         settings=values;
@@ -402,8 +494,8 @@ bool supported() noexcept {
 }
 void start_host() {start({});}
 void start_guest() {start(Channel::accept_guest());}
-void launch_guest() {
-    if(auto s=current())s->launch();
+void launch_guest(bool user_started) {
+    if(auto s=current())s->launch(user_started);
     else throw std::runtime_error("Select Virtual (host) first.");
 }
 void stop() noexcept {
@@ -418,6 +510,14 @@ void set_speed(unsigned rate) {
     if(!valid_rate(rate))throw std::invalid_argument("Invalid virtual time acceleration");
     if(auto s=current())s->change_speed(rate);
 }
+bool skip_to(double utc) {auto s=current();return s&&s->jump(utc);}
+bool time_shifted() noexcept {auto s=current();return s&&s->time_shifted();}
+void declare_oscillators(std::string_view baseband,std::string_view shift) {
+    if(auto s=current())s->declare(baseband,shift);
+}
+OscillatorErrors oscillator_errors() noexcept {
+    auto s=current();return s?s->oscillators():OscillatorErrors{};
+}
 void set_noise_db(int db) {
     if(!valid_noise(db))throw std::invalid_argument("Invalid virtual added noise");
     if(auto s=current())s->set_noise(db);
@@ -427,6 +527,9 @@ void configure(const Radio& r) {
 }
 void monitor(std::string device) {
     if(auto s=current();s&&!device.empty())s->monitor(std::move(device));
+}
+std::string monitor_device() {
+    auto s=current();return s?s->monitor_device():"disabled";
 }
 std::string status() {
     const auto s=current();

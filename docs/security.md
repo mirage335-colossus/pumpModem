@@ -129,8 +129,14 @@ The pipes do not create a sandbox against malicious local code.
 
 Virtual audio must stay out of radio discovery, physical PTT, entropy
 collection, system-clock changes and saved live prediction learning.
-The optional speaker accepts only an explicit, checked local hardware
-output. Keep untrusted replay material separate from physical operation.
+Virtual **Audio device** controls local playback only. The first guest
+launched from the host's radio menu uses the system default output.
+The operating system can redirect this alias. Before launching a guest,
+ensure that the default plays through local speakers or headphones and
+cannot feed a radio. Explicit hardware outputs must pass the onboard PCI
+check. **DISABLED** stops the monitor. No monitor selection can change
+the modem's capture or transmit endpoint. Keep untrusted replay material
+separate from physical operation.
 Only [supervised recording](virtual-transceiver.md#supervised-recording)
 can append from the radio. Archive access is executable-relative, refuses
 symlinks and nonregular files, bounds the index, checks every referenced

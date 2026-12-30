@@ -25,14 +25,20 @@ void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-int guest_main() {
+int guest_main(bool default_monitor) {
     try {
         vr::start_guest();
         auto station = vr::endpoint();
         check(station && station->guest(), "guest process did not receive a virtual station");
+        check(!vr::skip_to(station->utc()+600.),"guest moved the shared clock");
+        vr::declare_oscillators("crystal","cb-ssb");
+        const auto error=vr::oscillator_errors();
+        check(std::abs(error.rf_ppm)<=20.&&std::abs(error.sample_ppm)<=50.,"guest oscillator exceeds declaration");
         datapump::satellite::RigPlan plan;
         plan.rx_dial_hz = 14'124'000;
-        plan.tx_dial_hz = 14'124'000;
+        // Correct the independently drawn RF error at the dial. A mixer
+        // missing either radio's LO would miss the fixed correlation bin.
+        plan.tx_dial_hz = 14'124'000/(1.+error.rf_ppm*1e-6);
         plan.tx_lsb = false;
         plan.profile = datapump::satellite::RigProfile::console_usb;
         station->tune(plan);
@@ -47,7 +53,7 @@ int guest_main() {
         std::vector<float> transmission(tone_frames + leading_silence + baseband.size() +
                                         trailing_silence, 0.f);
         for (std::size_t i = 0; i < tone_frames; ++i)
-            transmission[i] = .35f * std::sin(2.0 * std::numbers::pi * 1'000.0 *
+            transmission[i] = .35f * std::sin(2.0 * std::numbers::pi * (default_monitor ? 1'000.0 : 2'500.0) *
                                               static_cast<double>(i) / rate);
         for (std::size_t i = 0; i < baseband.size(); ++i) {
             const auto phase = 2.0 * std::numbers::pi * 1'500.0 *
@@ -55,6 +61,9 @@ int guest_main() {
             transmission[tone_frames + leading_silence + i] =
                 .35f * std::imag(baseband[i] * std::polar(1.0f, static_cast<float>(phase)));
         }
+        // Use a distinct short probe to make the later guest's launch
+        // default observable through the radio, without opening a speaker.
+        if(!default_monitor)transmission.resize(tone_frames);
         std::size_t cursor = 0;
         const auto start = std::chrono::steady_clock::now();
         datapump::audio::playback(
@@ -103,14 +112,41 @@ void process_audio_round_trip() {
     vr::start_host();
     auto host = vr::endpoint();
     check(host && !host->guest(), "host process has no host virtual station");
+    const auto initial=vr::oscillator_errors();
+    check(std::abs(initial.rf_ppm)<=.5&&std::abs(initial.sample_ppm)<=50.,
+          "IC-7100 oscillator range must be per station");
+    vr::declare_oscillators("crystal","baseband-clock");
+    check(vr::oscillator_errors().rf_ppm==initial.sample_ppm,"shared oscillator did not follow the sample clock");
+    vr::declare_oscillators("off","off");
+    check(vr::oscillator_errors().rf_ppm==0&&host->sample_clock_ppm()==0,"Off oscillator added error");
+    vr::declare_oscillators("crystal","cb-ssb");
+    const auto error=vr::oscillator_errors();
+    check(error.sample_ppm==initial.sample_ppm&&std::abs(error.rf_ppm-initial.rf_ppm*40.)<1e-10,
+          "changing oscillator bounds rerolled the station");
     datapump::satellite::RigPlan plan;
     // Offset the receiver by 500 Hz. The 1 kHz probe must arrive at 500 Hz
     // and the native FT8 waveform at 1 kHz after the ordinary RF translation.
-    plan.rx_dial_hz = 14'124'500;
+    plan.rx_dial_hz = 14'124'500/(1.+error.rf_ppm*1e-6);
     plan.tx_dial_hz = 14'124'000;
     plan.tx_lsb = false;
     plan.profile = datapump::satellite::RigProfile::console_usb;
     host->tune(plan);
+    check(vr::oscillator_errors().rf_ppm==error.rf_ppm,"tuning rerolled the RF reference");
+    auto epoch=host->epoch();
+    const auto future=host->utc()+86400.;
+    check(vr::skip_to(future),"host rejected a future UTC");
+    const auto jump_deadline=std::chrono::steady_clock::now()+1s;
+    while(host->epoch()==epoch&&std::chrono::steady_clock::now()<jump_deadline)
+        std::this_thread::sleep_for(1ms);
+    check(host->utc()>=future&&host->utc()<future+.5&&vr::speed()==1&&vr::time_shifted(),
+          "jump did not move directly to future UTC at the current rate");
+    epoch=host->epoch();
+    vr::set_speed(1);
+    const auto resync_deadline=std::chrono::steady_clock::now()+1s;
+    while(host->epoch()==epoch&&std::chrono::steady_clock::now()<resync_deadline)
+        std::this_thread::sleep_for(1ms);
+    check(!vr::time_shifted()&&host->utc()<future-86000.&&vr::oscillator_errors().rf_ppm==error.rf_ppm,
+          "explicit 1x did not restore UTC with the same oscillator");
 
     vr::set_noise_db(-60);
     check(vr::noise_db() == -60, "default receiver noise did not retain -60 dB");
@@ -129,7 +165,7 @@ void process_audio_round_trip() {
           "return to real-time acceleration did not reset simulated UTC");
 
     vr::set_speed(6);
-    vr::launch_guest();
+    vr::launch_guest(true);
     check(vr::guests() == 1, "host did not register its separate guest process");
 
     std::vector<float> received;
@@ -171,12 +207,24 @@ void process_audio_round_trip() {
         std::this_thread::sleep_for(10ms);
     check(vr::guests() == 0, "completed guest process was not reaped by the host");
     check(!vr::disconnected(), "normal guest shutdown was reported as a broken pipe");
+
+    vr::launch_guest(true);
+    received.clear();
+    datapump::audio::capture(8'000,std::string(vr::device_id),[&](std::span<const float> samples) {
+        received.insert(received.end(),samples.begin(),samples.end());
+        return received.size()<16'000;
+    });
+    check(tone_correlation(std::span<const float>(received).first(8'000),2'000,8'000)>.08,
+          "a later guest inherited default monitoring after the first guest closed");
     vr::stop();
 }
 }
 
 int main(int argc, char** argv) {
-    if (argc == 2 && std::string_view(argv[1]) == "--virtual-guest") return guest_main();
+    if (argc >= 2 && std::string_view(argv[1]) == "--virtual-guest") {
+        if(argc!=2&&(argc!=3||std::string_view(argv[2])!="--default-monitor"))return 3;
+        return guest_main(argc==3);
+    }
     try {
         check(vr::supported(), "virtual station transport is unavailable on this test platform");
         process_audio_round_trip();

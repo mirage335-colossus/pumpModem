@@ -1,4 +1,5 @@
 #include "satellite_panel.hpp"
+#include "datapump/station_clock.hpp"
 #include "datapump/virtual_radio/device.hpp"
 #include "../satellite_views.hpp"
 #include "ft_calibration_quality.hpp"
@@ -1136,6 +1137,30 @@ bool SatellitePanel::edit(F field,std::string_view value) {
     if(field==F::legacy_sat_latitude||field==F::legacy_sat_longitude)location_edited_=true;
     if(field==F::legacy_sat_offset) {offset_source_=OffsetSource::field;show_offset();}
     dirty_=true;error_="Pending edits · click Apply";invalidate();return true;
+}
+std::vector<PassTarget> SatellitePanel::virtual_pass_targets() {
+    if(!initialized_)reload();
+    std::vector<PassTarget> out;
+    const auto& selected=f(F::legacy_sat_target).selected;
+    const auto& operation=f(F::legacy_sat_operation).selected;
+    const auto& models=tracking_orbits();
+    const auto site=tracking_site();
+    const double utc=station_clock::utc_now();
+    const double minimum=std::stod(f(F::legacy_sat_minimum).selected);
+    for(std::size_t i=0;i<catalog().size();++i) {
+        const auto& mode=catalog()[i];
+        if(selected=="auto") {
+            if(!compatible(mode,operation)||
+               mode.geostationary()!=(f(F::legacy_sat_orbit).selected=="geo"))continue;
+        } else if(selected!=std::to_string(i))continue;
+        const auto orbit=models.find(mode.norad);
+        if(orbit==models.end()||std::ranges::find(out,mode.norad,&PassTarget::norad)!=out.end())continue;
+        auto model=orbit->second;
+        auto fit=tracking_fit(mode.norad,utc);
+        if(operation=="maintain")std::tie(model,fit)=survey_.reception(predictions_,model,utc);
+        out.push_back({mode.norad,std::move(model),site,fit,minimum,true});
+    }
+    return out;
 }
 void SatellitePanel::profile(Profile mode) {
     if(screensaver_)return;

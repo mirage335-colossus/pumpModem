@@ -1,4 +1,5 @@
 #include "datapump/virtual_radio/scene.hpp"
+#include "../src/gui/spread_presets.hpp"
 
 #include <cmath>
 #include <complex>
@@ -312,6 +313,57 @@ void am_envelope_uses_the_filtered_rf() {
           "off-channel AM signal bypassed the receive passband");
 }
 
+double spread_echo_energy(std::uint32_t spread) {
+    Scene scene;
+    std::array<Input, 2> stations{};
+    std::array<Output, 2> outputs{};
+    auto& tx = stations[0];
+    tx.id = 1;
+    tx.transmitting = 1;
+    tx.radio.tx_hz = 28000000;
+    tx.samples[900] = 0.8f;
+    auto& rx = stations[1];
+    rx.id = 2;
+    rx.listening = 1;
+    rx.radio.rx_hz = tx.radio.tx_hz;
+    rx.radio.spread = spread;
+    rx.radio.noise_db = -60;
+    for (unsigned block = 0; block < 3; ++block) {
+        tx.transmitting = block == 0;
+        if (block != 0) tx.samples.fill(0.f);
+        scene.mix(stations, outputs, 1'800'000'000. + block * .02);
+        if (block != 1) continue;
+        double energy = 0;
+        // HF Worst declares a 7 ms excess path. The direct pulse and the
+        // analytic-converter decay have ended before this echo window.
+        // The 31-sample analytic converter and 64-sample receive filter
+        // centre the echo at 900 + 336 + 31 + 64 - 960 = 371.
+        for (std::size_t n = 320; n < 424; ++n)
+            energy += double(outputs[1].samples[n]) * outputs[1].samples[n];
+        return energy;
+    }
+    return 0;
+}
+
+void terrestrial_spread_uses_shared_profiles_and_keeps_echo_tail() {
+    const auto presets = datapump::gui::fast_spread_presets();
+    check(presets.size() == 13, "virtual spread menu does not share every Fast choice");
+    check(presets[0].id == "none", "virtual spread Off baseline moved");
+    std::uint32_t worst = 0;
+    for (std::size_t i = 0; i < presets.size(); ++i)
+        if (presets[i].id == "hf-worst") worst = static_cast<std::uint32_t>(i);
+    check(worst != 0, "shared HF Worst preset is missing");
+    for(std::uint32_t i=0;i<presets.size();++i)
+        check(std::isfinite(spread_echo_energy(i)), "spread produced a nonfinite signal at station UTC");
+    const double baseline = spread_echo_energy(0);
+    // One independent diffuse ray can be arbitrarily close to a deep
+    // null. Check aggregate tail energy across independent scenes.
+    double echo=0;
+    for(int i=0;i<8;++i)echo+=spread_echo_energy(worst);
+    check(baseline < 1e-4 && echo/8 > baseline + 1e-4,
+          "shared terrestrial spread did not produce its delayed echo");
+}
+
 void simplex_and_station_limit_are_enforced() {
     Scene scene;
     Input only;
@@ -351,6 +403,7 @@ int main() {
         fm_fades_reduce_demodulated_signal_quality();
         fm_capture_depends_on_the_combined_rf();
         am_envelope_uses_the_filtered_rf();
+        terrestrial_spread_uses_shared_profiles_and_keeps_echo_tail();
         simplex_and_station_limit_are_enforced();
         std::cout << "virtual RF scene checks passed\n";
     } catch (const std::exception& error) {

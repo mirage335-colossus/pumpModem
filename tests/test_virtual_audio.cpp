@@ -40,7 +40,8 @@ int main() {
     try {audio::playback(48000,"default",[](std::span<float>){return std::size_t{0};});}
     catch(const Error&) {physical_playback_rejected=true;}
     audio::Options monitor_options;monitor_options.virtual_monitor=true;
-    try {audio::playback(48000,"default",[](std::span<float>){return std::size_t{0};},{},{},audio::ChannelMode::left_mono,monitor_options);}
+    try {audio::playback(48000,"virtual-radio-output-not-available",
+        [](std::span<float>){return std::size_t{0};},{},{},audio::ChannelMode::left_mono,monitor_options);}
     catch(const Error&) {alias_monitor_rejected=true;}
     assert(physical_capture_rejected&&physical_playback_rejected&&alias_monitor_rejected);
     unsigned callbacks=0;

@@ -1,3 +1,4 @@
+#include "datapump/station_clock.hpp"
 #include "../satellite_clock_evidence.hpp"
 #include "satellite_panel.hpp"
 #include "datapump/virtual_radio/device.hpp"
@@ -1855,6 +1856,20 @@ const std::map<int,Adjustment>& SatellitePanel::adjustments() const {
     scoped_adjustments_=base;
     std::erase_if(scoped_adjustments_,[&](const auto& a){return !orbits_.at(a.first).published();});
     return scoped_adjustments_;
+}
+std::vector<PassTarget> SatellitePanel::virtual_pass_targets() {
+    initialize();
+    std::vector<PassTarget> out;
+    if(!predictions_.site)return out;
+    const auto utc=station_clock::utc_now();
+    for(std::size_t i=0;i<entries_.size()&&i<catalog().size();++i) {
+        if(!eligible(i))continue;
+        const auto norad=catalog()[i].norad;
+        const auto orbit=orbits_.find(norad);
+        if(orbit==orbits_.end()||std::ranges::find(out,norad,&PassTarget::norad)!=out.end())continue;
+        out.push_back({norad,orbit->second,*predictions_.site,correction(norad,utc),5.,true});
+    }
+    return out;
 }
 Adjustment SatellitePanel::correction(int id,double utc) const {
     const auto& current=adjustments();

@@ -17,7 +17,7 @@ public:
 
     // Starts this executable with --virtual-guest. The child receives only
     // the two pipe descriptors 3 (host to guest) and 4 (guest to host).
-    static std::unique_ptr<Channel> launch();
+    static std::unique_ptr<Channel> launch(bool default_monitor=false);
 
     // Accepts the inherited pipe pair in a process started with the arguments
     // above. Throws when arguments or descriptor types do not match.

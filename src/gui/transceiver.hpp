@@ -9,6 +9,7 @@
 #include <vector>
 
 namespace datapump::audio {struct Device;}
+namespace datapump::virtual_radio {struct Radio;}
 namespace datapump::gui {
 namespace fast_ui {class Controller;}
 namespace legacy_ui {class Controller;}
@@ -44,7 +45,11 @@ private:
     static constexpr auto first=static_cast<unsigned>(F::transceiver_radio);
     static constexpr auto last=static_cast<unsigned>(F::transceiver_gain);
     mutable std::array<ui::FieldState,last-first+1> states;
-    mutable std::array<ui::FieldState,2> virtual_states;
+    mutable std::array<ui::FieldState,3> virtual_states;
+    std::vector<ui::Option> monitor_outputs;
+    std::uint32_t spread_index=0;
+    std::string pass_status;
+    void attach_virtual();
     std::string modem,force="auto";
     satellite::ReceivePath receive_path_=satellite::ReceivePath::automatic;
     std::string tunnel_mode,tunnel_dial,tunnel_device;
@@ -70,8 +75,10 @@ public:
     Transceiver(fast_ui::Controller&,legacy_ui::Controller&,matrix_ui::Controller&,bool lab,
                 bool native_stations=true,bool separate_windows=true);
     static bool owns(F field) {return (field>=F::transceiver_radio&&field<=F::transceiver_gain)||
-        field==F::transceiver_time_acceleration||field==F::transceiver_added_noise;}
+        (field>=F::transceiver_time_acceleration&&field<=F::transceiver_spread);}
     bool virtual_controls() const;
+    void configure_virtual(virtual_radio::Radio) const;
+    void pass_message(std::string value) {pass_status=std::move(value);}
     void set_simple_mode(bool simple) {simple_mode=simple;}
     void view(const std::string& selected,P visible,bool live);
     void tunnel_profile(std::string mode,std::string dial,std::string device,bool locked,bool live=true);

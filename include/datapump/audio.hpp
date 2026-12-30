@@ -153,7 +153,7 @@ struct Options {
     double transmit_gain=1.0;
     bool exclusive=false;
     // Explicit local speaker monitoring for a virtual station. Accepted only
-    // by playback with a named onboard non-USB ALSA hw endpoint.
+    // by playback with the system default or an enumerated safe ALSA output.
     bool virtual_monitor=false;
     CaptureMonitor capture_monitor={};
     CaptureMonitorS16 capture_monitor_s16={};

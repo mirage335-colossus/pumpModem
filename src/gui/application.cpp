@@ -3,6 +3,7 @@
 #include "transceiver.hpp"
 #include "virtual_recording.hpp"
 #include "virtual_settings.hpp"
+#include "virtual_pass.hpp"
 #include "datapump/virtual_radio/station.hpp"
 #include "satellite_scale.hpp"
 #include "satellite_clock.hpp"
@@ -30,6 +31,7 @@
 #include "../audio_trace.hpp"
 #include "audio_diagnostic.hpp"
 #include <condition_variable>
+#include <future>
 #include <thread>
 #include <cstdio>
 #include <cstdlib>
@@ -235,6 +237,7 @@ struct Application::Impl {
         recorder(hardware),viewer(viewer_fields,{.satellite_clock=hardware.satellite_clock}),
         recovery(std::move(hardware),!launch.smoke&&!launch.simulation_only) {
         speaker_device=launch.virtual_speaker;
+        if(virtual_radio::guest()&&!speaker_device.empty())virtual_radio::monitor(speaker_device);
         models=std::make_shared<satellite::ObservationExchange>();
         matrix_controller.exchange(models);
         legacy_controller.exchange(models);
@@ -298,6 +301,61 @@ struct Application::Impl {
     Transceiver station;
     VirtualRecording recorder;
     std::string speaker_device;
+    std::future<std::optional<double>> pass_search;
+    std::weak_ptr<virtual_radio::Endpoint> searching_station;
+    unsigned pending_skips=0;
+    double last_skip=0;
+    void cancel_skip() {
+        searching_station.reset();
+        pending_skips=0;
+        last_skip=0;
+        station.pass_message({});
+    }
+    void poll_skip() {
+        // Keep prediction off the GUI and sample threads. The worker owns
+        // immutable copies of the selected orbits, never the controllers.
+        if(pass_search.valid()) {
+            if(pass_search.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+            std::optional<double> rise;
+            try {rise=pass_search.get();} catch(const std::exception&) {}
+            if(auto owner=searching_station.lock();owner&&owner==virtual_radio::endpoint()) {
+                if(!rise) {
+                    cancel_skip();
+                    station.pass_message("No next pass");
+                } else if(virtual_radio::skip_to(*rise)) {
+                    last_skip=*rise;
+                    station.pass_message({});
+                } else if(*rise<=owner->utc()) {
+                    // A high acceleration may have crossed this rise while
+                    // the prediction was running. Find the next future one.
+                    ++pending_skips;
+                }
+                ++presentation_revision;
+            }
+        }
+        if(!pending_skips)return;
+        --pending_skips;
+        const auto owner=virtual_radio::endpoint();
+        if(!owner||owner->guest()) {cancel_skip();return;}
+        try {
+            auto targets=virtual_pass_targets(legacy_controller,matrix_controller,tunnel_controller,
+                fast_mode.selected,station.satellite(),station.matrix_satellite());
+            if(targets.empty()) {
+                cancel_skip();
+                station.pass_message("No enabled pass");
+                return;
+            }
+            station.pass_message("Finding pass…");
+            searching_station=owner;
+            const double start=std::max(owner->utc(),last_skip);
+            pass_search=std::async(std::launch::async,[targets=std::move(targets),start] {
+                return next_enabled_pass_start(targets,start);
+            });
+        } catch(const std::exception&) {
+            cancel_skip();
+            station.pass_message("Prediction unavailable");
+        }
+    }
     std::optional<std::string> radio_change;
     // Drain with the old station and its clock still installed. Only then
     // publish the new source and let the ordinary receiver reacquire it.
@@ -348,6 +406,7 @@ struct Application::Impl {
             return item.id==choice&&item.enabled;
         }))return;
         radio_change=std::move(choice);
+        cancel_skip();
         satellite_clock.cancel();
         clock_armed=false;
         legacy_controller.set_satellite_clock(nullptr);
@@ -707,8 +766,9 @@ bool Application::tick() {
         impl_->switch_radio();
         return true;
     }
+    if(!closing()&&(impl_->pass_search.valid()||impl_->pending_skips))impl_->poll_skip();
     if(virtual_radio::active()&&!closing()&&now>=impl_->next)
-        virtual_radio::configure(virtual_settings(impl_->legacy_controller,impl_->matrix_controller,
+        impl_->station.configure_virtual(virtual_settings(impl_->legacy_controller,impl_->matrix_controller,
             impl_->fast_controller,impl_->tunnel_controller,impl_->fast_mode.selected,
             impl_->station.satellite(),impl_->station.matrix_satellite()));
     impl_->settle_rotation(now);
@@ -1016,7 +1076,15 @@ void Application::select(ui::Field field,std::string id) {
     if(Transceiver::owns(field)) {
         if(impl_->recording())impl_->recorder.view(false,false);
         if(impl_->tunnel_selected())impl_->sync_tunnel_row();
-        impl_->station.select(field,id);
+        if(field==ui::Field::transceiver_time_acceleration&&id=="skip") {
+            if(impl_->station.field(field).enabled) {
+                ++impl_->pending_skips;
+                impl_->poll_skip();
+            }
+        } else {
+            if(field==ui::Field::transceiver_time_acceleration)impl_->cancel_skip();
+            impl_->station.select(field,id);
+        }
         if(impl_->recording())impl_->recording_view();
         if(impl_->tunnel_selected())impl_->sync_tunnel_input();
         if(impl_->tunnel_selected()&&field==ui::Field::transceiver_gain&&
@@ -2416,9 +2484,11 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
     try {
         Launch launch;bool audio_device_option=false;
         launch.separate_windows=std::string_view(program_name)!="datapump-tui";
-        if(argc==2&&std::string_view(argv[1])=="--virtual-guest") {
+        if((argc==2||(argc==3&&std::string_view(argv[2])=="--default-monitor"))&&
+           std::string_view(argv[1])=="--virtual-guest") {
             virtual_radio::start_guest();
             struct ReleaseGuest {~ReleaseGuest(){virtual_radio::stop();}} cleanup;
+            if(argc==3)launch.virtual_speaker="default";
             return run(launch);
         }
         const auto frontend_label=std::string_view(program_name)=="datapump-gui"?"GUI backend: ":"Frontend: ";
@@ -2450,7 +2520,7 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"  --carrier-slew-hz-per-second 0.005 supplies a measured override in Hz/s.\n"
                     <<"  --experimental-daily-carrier opts into conditional daily-motion planning.\n"
                     <<"Developer trace: --verbose [--verbose-file NEW-PATH]\n"
-                    <<"  --virtual-speaker DEVICE  Monitor a virtual host on a named internal sound card.\n"
+                    <<"  --virtual-speaker DEVICE  Set a virtual host's initial local monitor output.\n"
                     <<"Physical audio instrument: --audio-timing-test 5..300 [--audio-test-device DEVICE]\n"
                     <<"Smoke controls: --smoke-hold SECONDS --smoke-view NAME --smoke-scroll 0..1\n";
                 return 0;

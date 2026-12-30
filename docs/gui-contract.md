@@ -229,7 +229,9 @@ and have no effect on scheduling or power.
 
 **[Virtual transceiver GUI scope](virtual-transceiver.md#gui-scope).**
 Limit additions to the host and guest choices in **Radio control** and
-the two virtual-only dropdowns in this row. The sole exception is one
+time acceleration, added noise and terrestrial spread in this row. Hide
+spread for satellite tuning. While virtual, **Audio device** selects only
+the local RX and TX monitor output. The sole exception is one
 **Virtual Transceiver Recording** entry in the Modem dropdown with its
 own page. Preserve the interface of every existing modem.
 

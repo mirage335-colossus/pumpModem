@@ -2,6 +2,7 @@
 #include "../bitmap.hpp"
 #include "../matrix/ic7100_hardware.hpp"
 #include "../scan_station.hpp"
+#include "../virtual_pass.hpp"
 #include "../ui_contract.hpp"
 #include <chrono>
 #include <memory>
@@ -22,6 +23,7 @@ public:
     void poll(bool station_available);
     void station_callsign(std::string_view);
     std::optional<ScanStation> scan_station() const;
+    std::vector<PassTarget> virtual_pass_targets() const;
     StationDestination station_destination() const;
     void adopt_destination(const StationDestination&);
     void radio_input(bool manual,std::string device,std::string channels,std::uint64_t shift_hz);

@@ -134,7 +134,7 @@ enum class Field {
     prediction_summary, prediction_sources, prediction_save_status,
     simple_mode, legacy_sat_orbit, legacy_sat_radius, tunnel_radius, screensaver_terrain,
     matrix_mfsk_message_words, tunnel_relays, tunnel_outlook,
-    transceiver_time_acceleration, transceiver_added_noise,
+    transceiver_time_acceleration, transceiver_added_noise, transceiver_spread,
     virtual_recording_csv, virtual_recording_consent, virtual_recording_status, virtual_recording_stop,
     count
 };

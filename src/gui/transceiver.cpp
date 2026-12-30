@@ -6,9 +6,11 @@
 #include "launch_command.hpp"
 #include "satellite_scale.hpp"
 #include "fhss_profile.hpp"
+#include "spread_presets.hpp"
 #include "../frequency_parse.hpp"
 #include "datapump/matrix/session.hpp"
 #include "datapump/virtual_radio/station.hpp"
+#include "datapump/virtual_radio/speaker.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -78,7 +80,29 @@ Transceiver::Transceiver(fast_ui::Controller& f,legacy_ui::Controller& l,matrix_
     });
     // A child process establishes its isolated endpoint before constructing
     // the GUI. Acquire the synthetic USB rig through the normal controller.
-    if(virtual_radio::guest())legacy.select(F::legacy_rig,"usb");
+    if(virtual_radio::guest())attach_virtual();
+}
+void Transceiver::attach_virtual() {
+    legacy.select(F::legacy_rig,"usb");
+    if(!matrix_satellite()) {
+        fast.set_station_field(F::fast_sim_baseband_oscillator,ic7100.baseband);
+        fast.set_station_field(F::fast_sim_shift_oscillator,ic7100.shift);
+        matrix.select(F::matrix_link_baseband,ic7100.baseband);
+        matrix.select(F::matrix_link_shift_oscillator,ic7100.shift);
+    }
+    spread_index=0;
+    pass_status.clear();
+    ui::FieldState outputs;
+    audio_controls::set_device_options(outputs,virtual_radio::speaker_devices());
+    monitor_outputs=std::move(outputs.options);
+    monitor_outputs.insert(monitor_outputs.begin(),{"disabled","DISABLED"});
+}
+void Transceiver::configure_virtual(virtual_radio::Radio radio) const {
+    const auto& base=field(F::transceiver_baseband).selected;
+    const auto& shift=field(F::transceiver_shift).selected;
+    virtual_radio::declare_oscillators(base,shift);
+    radio.spread=satellite()?0:spread_index;
+    virtual_radio::configure(radio);
 }
 bool Transceiver::legacy_satellite() const {
     return modem!="tunnel"&&(force=="legacy"||(force=="auto"&&modem=="legacy"&&page==P::legacy_satellite));
@@ -223,8 +247,9 @@ void Transceiver::check_oscillators() {
     }
 }
 const ui::FieldState& Transceiver::field(F id) const {
-    auto& state=(id==F::transceiver_time_acceleration||id==F::transceiver_added_noise)?
-        virtual_states[id==F::transceiver_time_acceleration?0:1]:states[static_cast<unsigned>(id)-first];
+    auto& state=(id>=F::transceiver_time_acceleration&&id<=F::transceiver_spread)?
+        virtual_states[static_cast<unsigned>(id)-static_cast<unsigned>(F::transceiver_time_acceleration)]:
+        states[static_cast<unsigned>(id)-first];
     state={};
     const bool editable=!locked()&&!(modem=="tunnel"&&tunnel_locked);
     const bool automatic=satellite()||legacy.scanning();
@@ -237,8 +262,11 @@ const ui::FieldState& Transceiver::field(F id) const {
     switch(id) {
     case F::transceiver_time_acceleration:
         state.options={{"1","1×"},{"2","2 s / 1 s (2×)"},{"6","6 s / 1 s (6×)"},
-                       {"60","1 h / 1 min (60×)"},{"1440","1 day / 1 min (1,440×)"}};
+                       {"60","1 h / 1 min (60×)"},{"1440","1 day / 1 min (1,440×)"},
+                       {"skip","Skip to satellite",!virtual_radio::guest(),ui::TextTone::normal,false}};
         state.selected=std::to_string(virtual_radio::speed());
+        if(!pass_status.empty())state.display_text=pass_status;
+        else if(state.selected=="1"&&virtual_radio::time_shifted())state.display_text="1× (shifted)";
         state.visible=virtual_active;
         state.enabled=virtual_active&&!virtual_radio::guest()&&editable;
         return state;
@@ -250,6 +278,14 @@ const ui::FieldState& Transceiver::field(F id) const {
         state.visible=virtual_active;
         state.enabled=virtual_active&&editable;
         return state;
+    case F::transceiver_spread: {
+        const auto presets=fast_spread_presets();
+        for(const auto& p:presets)state.options.push_back({std::string(p.id),std::string(p.name)});
+        state.selected=std::string(presets[spread_index].id);
+        state.visible=virtual_active&&!satellite();
+        state.enabled=state.visible&&editable;
+        return state;
+    }
     case F::transceiver_receive_path:
         state.options={{"auto","Auto"},{"wide","Force WideIF"}};
         state.selected=receive_path_==satellite::ReceivePath::wide_if?"wide":"auto";
@@ -333,6 +369,13 @@ const ui::FieldState& Transceiver::field(F id) const {
         state.enabled=editable&&!automatic;
         break;
     case F::transceiver_device:
+        if(virtual_active) {
+            state.options=monitor_outputs;
+            state.selected=virtual_radio::monitor_device();
+            if(state.selected=="default")state.display_text="Default";
+            state.enabled=true;
+            break;
+        }
         if(manual_input) {
             state=tunnel_inputs;
             state.enabled=editable;
@@ -472,10 +515,21 @@ void Transceiver::select(F id,const std::string& value) {
     const auto& current=field(id);
     if(!current.enabled||!std::ranges::any_of(current.options,[&](const auto& item){return item.enabled&&item.id==value;}))return;
     if(id==F::transceiver_time_acceleration) {
+        pass_status.clear();
         unsigned speed=0;
         const auto [end,error]=std::from_chars(value.data(),value.data()+value.size(),speed);
         if(error==std::errc{}&&end==value.data()+value.size()&&
            (speed==1||speed==2||speed==6||speed==60||speed==1440))virtual_radio::set_speed(speed);
+        return;
+    }
+    if(id==F::transceiver_spread) {
+        const auto presets=fast_spread_presets();
+        const auto selected=std::ranges::find(presets,value,&tuning::SpreadPreset::id);
+        if(selected!=presets.end())spread_index=static_cast<std::uint32_t>(selected-presets.begin());
+        return;
+    }
+    if(id==F::transceiver_device&&virtual_radio::active()) {
+        virtual_radio::monitor(value);
         return;
     }
     if(id==F::transceiver_added_noise) {
@@ -488,7 +542,7 @@ void Transceiver::select(F id,const std::string& value) {
     }
     if(id==F::transceiver_radio&&value=="virtual-guest") {
         if(virtual_radio::active()&&!virtual_radio::guest())try {
-            virtual_radio::launch_guest();virtual_notice.clear();
+            virtual_radio::launch_guest(true);virtual_notice.clear();
         } catch(const std::exception& error) {virtual_notice=error.what();}
         return;
     }
@@ -504,7 +558,7 @@ void Transceiver::select(F id,const std::string& value) {
                 if(modem=="tunnel")tunnel_manual_selected=false;
                 if(matrix_satellite())matrix.select(F::satellite_rig,"auto");
                 else if(legacy_satellite())legacy.set_satellite_tracking(true);
-                legacy.select(F::legacy_rig,"usb");
+                attach_virtual();
             } catch(const std::exception& error) {virtual_notice=error.what();}
         }
         reconcile();

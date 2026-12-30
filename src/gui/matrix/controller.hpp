@@ -4,6 +4,7 @@
 
 #include "../ui_contract.hpp"
 #include "../scan_station.hpp"
+#include "../virtual_pass.hpp"
 #include "datapump/matrix/receiver.hpp"
 #include "../bitmap.hpp"
 #include "datapump/audio.hpp"
@@ -64,6 +65,7 @@ public:
     bool station_armed() const;
     std::optional<std::size_t> scale_index() const;
     std::optional<ScanStation> scan_station() const;
+    std::vector<PassTarget> virtual_pass_targets() const;
     StationDestination station_destination() const;
     void adopt_station(const ScanStation&);
     void adopt_destination(const StationDestination&);

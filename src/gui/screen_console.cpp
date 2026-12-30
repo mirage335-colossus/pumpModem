@@ -17,7 +17,8 @@ Control shared(Kind kind,Field field,Command command,const char* label,Slot slot
 Control transceiver(Kind kind,Field field,Slot slot,const char* label,const char* help) {
     auto control=shared(kind,field,Command::none,label,slot,help);
     if(field==Field::transceiver_mode||field==Field::transceiver_rf_shift||
-       field==Field::transceiver_baseband||field==Field::transceiver_shift||field==Field::transceiver_gain)
+       field==Field::transceiver_baseband||field==Field::transceiver_shift||field==Field::transceiver_gain||
+       field==Field::transceiver_spread)
         control.purpose=ControlPurpose::operating_parameter;
     control.font_size=10;
     if(field==Field::transceiver_channels||field==Field::transceiver_fhss_lower||
@@ -172,15 +173,17 @@ const std::vector<Control>& console_screen() {
             transceiver(Kind::choice,Field::transceiver_radio,Slot::transceiver_radio,"Radio control",
                 "Choose Manual, an IC-7100 USB radio or an isolated virtual simplex station. Virtual guests are separate Data Pump processes connected to the host by private inherited pipes. Leaving Virtual (host) shuts down its guests."),
             transceiver(Kind::choice,Field::transceiver_time_acceleration,Slot::transceiver_time_acceleration,
-                "Time acceleration","All virtual stations share the simulated UTC. Select 1× to reset it to system UTC. Receiver work is preserved and may limit the achieved rate."),
+                "Time acceleration","All virtual stations share the simulated UTC. Select 1× to reset it to system UTC. Skip to satellite advances to the next beginning of a pass for an enabled spacecraft. Receiver work is preserved and may limit the achieved rate."),
             transceiver(Kind::choice,Field::transceiver_added_noise,Slot::transceiver_added_noise,
                 "Added noise","Add independent flat cryptographic noise at this receiver. The default −60 dB keeps virtual path sensitivity adjustments usable."),
+            transceiver(Kind::choice,Field::transceiver_spread,Slot::transceiver_spread,
+                "Spread","Declare the expected terrestrial Doppler and delay spread using the shared channel choices. Off keeps a direct path. The selected spread applies to virtual live transmissions; recorded captures retain their recorded channel."),
             transceiver(Kind::choice,Field::transceiver_mode,Slot::transceiver_mode,"Radio mode",
                 "Choose the radio mode for manual tuning. Satellite tracking can supply its own mode."),
             transceiver(Kind::choice,Field::transceiver_receive_path,Slot::transceiver_receive_path,"Fixed RX",
                 "IC-7100 USB. For Fast following a Legacy satellite and for fixed Legacy or Matrix dials, Auto uses ordinary receiver audio. Force WideIF selects the 12 kHz IF and puts the speaker in FM. Legacy and Matrix satellite data always use WideIF. Legacy voice uses ordinary audio."),
             transceiver(Kind::choice,Field::transceiver_device,Slot::transceiver_device,"Audio device",
-                "Select the audio device for modem input, output and monitoring."),
+                "With a virtual transceiver, this selects local monitoring for received and transmitted audio. DISABLED mutes the local speaker while the virtual modem device remains connected internally."),
             transceiver(Kind::choice,Field::transceiver_channels,Slot::transceiver_channels,"Channels",
                 "Select the audio channels for the shared device. The paired IC-7100 uses left-channel RX and stereo TX."),
             transceiver(Kind::text,Field::transceiver_rf_shift,Slot::transceiver_rf_shift,"RF shift (Hz)",

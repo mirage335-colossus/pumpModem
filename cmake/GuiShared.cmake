@@ -38,7 +38,7 @@ if(NOT TARGET datapump_gui_application)
   add_library(datapump_gui_application STATIC EXCLUDE_FROM_ALL
     src/virtual_radio/transport.cpp src/virtual_radio/station.cpp src/virtual_radio/scene.cpp src/virtual_radio/speaker.cpp
     src/virtual_radio/archive.cpp src/virtual_radio/flac.cpp src/gui/virtual_replay.cpp src/virtual_radio/satellite.cpp
-    src/gui/virtual_recording.cpp src/gui/screen_virtual_recording.cpp src/gui/virtual_settings.cpp
+    src/gui/virtual_recording.cpp src/gui/screen_virtual_recording.cpp src/gui/virtual_settings.cpp src/gui/virtual_pass.cpp
     src/gui/tunnel/screen.cpp src/gui/tunnel/plots.cpp src/gui/tunnel/controller.cpp
     src/gui/tunnel/session.cpp src/gui/tunnel/sonate_schedule.cpp src/gui/tunnel/radio.cpp src/gui/tunnel/observation.cpp src/gui/tunnel/packet_carrier.cpp
     src/gui/tunnel/time_scan.cpp src/gui/tunnel/probe.cpp

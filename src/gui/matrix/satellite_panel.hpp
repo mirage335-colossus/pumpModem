@@ -14,6 +14,7 @@
 #include "datapump/satellite/passive.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
+#include "../virtual_pass.hpp"
 #include <atomic>
 #include <memory>
 #include <deque>
@@ -178,6 +179,7 @@ public:
     void commit_link(std::optional<double> accepted,std::string error={});
     std::string console_notice() const;
     static double now();
+    std::vector<PassTarget> virtual_pass_targets();
 private:
     struct Entry {
         bool enabled=true;

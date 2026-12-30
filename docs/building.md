@@ -448,7 +448,9 @@ should create a library, fetch recordings or publish them.
 
 The GUI test group includes `virtual_*` checks for process lifecycle, tuned
 audio, real FT decode, recording consent, archive validation and propagation.
-Their test executables have separate directories to avoid opening an
+The native virtual GUI test sets a private ALSA configuration with only
+a null output. It checks monitor switching without using a real speaker.
+The test executables have separate directories to avoid opening an
 operator's library beside the GUI. No physical radio is needed.
 
 ## Test selection without stale executables

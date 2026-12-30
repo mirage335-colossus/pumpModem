@@ -3,9 +3,13 @@
 #include "datapump/background_noise.hpp"
 #include "datapump/virtual_radio/replay.hpp"
 #include "datapump/virtual_radio/satellite.hpp"
+#include "datapump/tuning.hpp"
+#include "../gui/spread_presets.hpp"
+#include "../channel_random_process.hpp"
 
 #include <algorithm>
 #include <array>
+#include <openssl/rand.h>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -23,6 +27,8 @@ constexpr double tau = 2 * pi;
 constexpr std::size_t analytic_taps = 63;
 constexpr std::size_t band_taps = 129;
 constexpr std::size_t delay_capacity = sample_rate / 2;
+// Longest shared profile is Acoustic worst (35 ms), plus interpolation.
+constexpr std::size_t spread_delay_capacity = 35 * sample_rate / 1000 + 2;
 constexpr double pass_low_hz = 80;
 
 bool lsb(Mode mode) { return mode == Mode::lsb; }
@@ -86,6 +92,11 @@ double clamp_finite(double value, double low, double high, const char* what) {
 }
 
 struct Scene::Impl {
+    std::uint64_t spread_seed{};
+    Impl() {
+        if(RAND_bytes(reinterpret_cast<unsigned char*>(&spread_seed),sizeof spread_seed)!=1)
+            throw std::runtime_error("Cannot initialize the virtual propagation model.");
+    }
     struct Transmitter {
         std::array<double, analytic_taps> history{};
         std::size_t write = 0;
@@ -211,6 +222,12 @@ struct Scene::Impl {
         std::size_t delay_write = 0;
         double carrier_phase = 0, if_phase = 0;
         std::size_t tail = 0;
+        std::array<Complex, spread_delay_capacity> spread_delay_history{};
+        std::size_t spread_write = 0;
+        std::uint32_t spread_index = std::numeric_limits<std::uint32_t>::max();
+        double spread_delay_samples = 0;
+        std::optional<channel_model::detail::FixedGaussianRay> spread_direct_ray;
+        std::optional<channel_model::detail::FixedGaussianRay> spread_echo_ray;
         double calibrated_margin_db = std::numeric_limits<double>::quiet_NaN();
         double calibrated_requirement = 0;
         double calibrated_margin_gain = 1;
@@ -243,6 +260,49 @@ struct Scene::Impl {
             }
             last_path_phase = phase;
             phase_offset = continuous_path_phase;
+        }
+        static std::uint64_t scramble(std::uint64_t value) {
+            value += 0x9e3779b97f4a7c15ULL;
+            value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
+            value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
+            return value ^ (value >> 31);
+        }
+        void configure_spread(std::uint32_t selected, std::uint64_t identity,
+                              std::uint64_t scene_seed) {
+            const auto options = gui::fast_spread_presets();
+            if (selected >= options.size())
+                throw std::invalid_argument("virtual spread selection is invalid");
+            if (spread_index == selected) return;
+            const auto& preset = options[selected];
+            spread_index = selected;
+            spread_delay_samples = preset.delay_ms * sample_rate / 1000.;
+            if(spread_delay_samples>spread_delay_history.size()-2)
+                throw std::invalid_argument("Virtual spread exceeds the delay buffer");
+            spread_delay_history.fill({});
+            spread_write = 0;
+            spread_direct_ray.reset();
+            spread_echo_ray.reset();
+            // Match the operating Fast and Matrix simulations. Each nonzero
+            // declaration gives the full two-sigma width of both diffuse rays.
+            if (preset.doppler_hz > 0) {
+                const auto seed = scramble(scene_seed ^ identity ^ (std::uint64_t(selected) << 32));
+                spread_direct_ray.emplace(preset.doppler_hz, scramble(seed));
+                spread_echo_ray.emplace(preset.doppler_hz, scramble(seed + 1));
+            }
+        }
+        Complex spread(Complex input, double seconds) {
+            spread_delay_history[spread_write] = input;
+            const auto whole = static_cast<std::size_t>(spread_delay_samples);
+            const double fraction = spread_delay_samples - whole;
+            const auto first = (spread_write + spread_delay_history.size() - whole) % spread_delay_history.size();
+            const auto second = (first + spread_delay_history.size() - 1) % spread_delay_history.size();
+            const Complex delayed = spread_delay_history[first] * (1 - fraction) +
+                                    spread_delay_history[second] * fraction;
+            spread_write = (spread_write + 1) % spread_delay_history.size();
+            const auto direct = spread_direct_ray->value(seconds);
+            const auto echo = spread_echo_ray->value(seconds);
+            constexpr double path_gain = .7071067811865475244;
+            return path_gain * (direct * input + echo * delayed);
         }
         bool calibrate_margin(const Radio& transmitter, const Radio& receiver, double utc,
                               double signal_rms, double background_rms, double channel_gain) {
@@ -309,6 +369,8 @@ struct Scene::Impl {
         }
         void clear_samples() {
             delay.fill({});
+            spread_delay_history.fill({});
+            spread_write=0;
             band.filter.fill({});
             delay_write = band.filter_write = 0;
             tail = 0;
@@ -351,6 +413,7 @@ struct Scene::Impl {
             clamp_finite(input.radio.altitude_m, -1000., 100000., "virtual altitude is invalid");
             if (input.radio.rx_mode > Mode::if12 || input.radio.tx_mode > Mode::fm ||
                 input.radio.bandwidth_hz < 100 || input.radio.bandwidth_hz > 24000 ||
+                input.radio.spread >= gui::fast_spread_presets().size() ||
                 input.transmitting > 1 || input.listening > 1)
                 throw std::invalid_argument("virtual radio mode or bandwidth is invalid");
             if (input.radio.noise_db != 0 && input.radio.noise_db != 3 &&
@@ -421,6 +484,9 @@ struct Scene::Impl {
                 bool path_live = !draining;
                 double delay_seconds = light_delay(transmitter.radio, receiver.radio);
                 auto& link = links[link_id];
+                if (link.spread_index == std::numeric_limits<std::uint32_t>::max() ||
+                    (!link.tail && link.spread_index != receiver.radio.spread))
+                    link.configure_spread(receiver.radio.spread, link_id, spread_seed);
                 // A new terrestrial transmission can use a newly accepted
                 // budget. Never follow changing estimates within a burst or
                 // recalibrate at every key during a fading satellite pass.
@@ -488,7 +554,8 @@ struct Scene::Impl {
                         tx_rms[t], replay_rms, channel_gain);
                 if (transmitter.transmitting && path_live && block_gain > 0)
                     link.tail = std::min(delay_capacity, static_cast<std::size_t>(
-                        std::ceil(link.delay_samples + band_taps + analytic_taps)));
+                        std::ceil(link.delay_samples + (satellite_path ? 0 : link.spread_delay_samples) +
+                                  band_taps + analytic_taps)));
                 if (nonlinear && link.band.filter_bandwidth) link.band = {};
                 const double path_gain = channel_gain * link.calibrated_margin_gain;
                 for (std::size_t n = 0; n < block_size; ++n) {
@@ -496,6 +563,8 @@ struct Scene::Impl {
                         analytic_complex[t][n] : Complex{};
                     if (tx_lower != lsb(transmitter.radio.tx_mode)) signal = std::conj(signal);
                     signal = link.delayed(signal);
+                    if(!satellite_path&&link.spread_direct_ray)
+                        signal = link.spread(signal, utc + static_cast<double>(n) / sample_rate);
                     const double dphi = tau * delta / sample_rate;
                     link.carrier_phase = std::remainder(link.carrier_phase + dphi, tau);
                     signal *= std::polar(path_gain, link.carrier_phase + link.phase_offset);

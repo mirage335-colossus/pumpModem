@@ -1118,6 +1118,28 @@ std::optional<ScanStation> Controller::scan_station() const {
     try {return ScanStation{p.self_site(),p.radius_miles,p.site_chosen};}
     catch(const Error&) {return {};} // Incomplete coordinate edits stay local.
 }
+std::vector<PassTarget> Controller::virtual_pass_targets() const {
+    const auto& p=*impl_;
+    const tunnel::Mission* mission=p.operational_mission?&*p.operational_mission:
+                                    p.mission?&*p.mission:nullptr;
+    if(!mission)return {};
+    satellite::Site site;
+    try {site=p.self_site();} catch(...) {return {};}
+    const auto selected=p.f(F::tunnel_target).selected;
+    std::vector<std::string_view> enabled;
+    if(selected!="auto")enabled.push_back(selected);
+    else for(const auto& id:p.auto_relays)enabled.push_back(id);
+    const double now=virtual_radio::utc_now();
+    std::vector<PassTarget> out;
+    for(const auto id:enabled) {
+        const auto* relay=datapump::tunnel::relay(id);
+        if(!relay||!datapump::tunnel::available(*relay,5))continue;
+        const auto orbit=mission->tracking_orbit(relay->norad,now);
+        if(!orbit)continue;
+        out.push_back({relay->norad,*orbit,site,{},5.,true});
+    }
+    return out;
+}
 StationDestination Controller::station_destination() const {
     const auto& p=*impl_;
     if(p.destination.chosen==Clock::time_point{})return {};

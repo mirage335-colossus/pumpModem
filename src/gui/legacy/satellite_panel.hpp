@@ -16,6 +16,7 @@
 #include <cmath>
 #include <utility>
 #include "datapump/satellite/passes.hpp"
+#include "../virtual_pass.hpp"
 #include "datapump/satellite/passive.hpp"
 #include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/uplink.hpp"
@@ -96,6 +97,7 @@ public:
         return (tracking_||(scan_&&ft_station_))&&!observing_&&!screensaver_;
     }
     std::optional<int> satellite_norad() const;
+    std::vector<PassTarget> virtual_pass_targets();
     void external_operator(bool external,bool if_consumer=false);
     std::uint64_t external_if_dial() const;
     double external_if_radius() const {return .5*(plan_.if_band.high-plan_.if_band.low);}

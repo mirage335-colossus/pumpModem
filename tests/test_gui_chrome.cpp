@@ -1,4 +1,5 @@
 #include "../src/gui/chrome_layout.hpp"
+#include "../src/gui/desktop_layout.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -73,8 +74,43 @@ void control_chrome() {
         require(contains(area,empty_record_rect(area.w,area.h)),"Empty record message extends beyond its area");
     }
 }
+void virtual_row_geometry() {
+    using namespace datapump::gui::ui;
+    for(const int width:{legacy_min_width,900,legacy_default_width,default_width,1920}) {
+        for(bool rx_path:{false,true})for(bool developer:{false,true}) {
+            const DesktopLayout terrestrial(width,legacy_min_height,true,false,false,false,developer,false,rx_path,true);
+            const auto spread=terrestrial[Slot::transceiver_spread];
+            require(spread.w>=70&&spread.h==field_height&&spread.x>=margin&&spread.x+spread.w<=width-margin,
+                    "Virtual terrestrial spread selector does not fit the row");
+            constexpr std::array slots{Slot::transceiver_radio,Slot::transceiver_mode,Slot::transceiver_receive_path,
+                Slot::transceiver_device,Slot::transceiver_channels,Slot::transceiver_rf_shift,Slot::transceiver_baseband,
+                Slot::transceiver_shift,Slot::transceiver_time_acceleration,
+                Slot::transceiver_added_noise,Slot::transceiver_spread,
+                Slot::transceiver_fhss_lower,Slot::transceiver_fhss_upper};
+            int right=margin;
+            for(const auto slot:slots) {
+                const auto rect=terrestrial[slot];
+                if((slot==Slot::transceiver_receive_path&&!rx_path)||
+                   (!developer&&(slot==Slot::transceiver_channels||slot==Slot::transceiver_fhss_lower||
+                                 slot==Slot::transceiver_fhss_upper))) {
+                    require(rect==Rect{},"Hidden virtual row field retained space");
+                    continue;
+                }
+                require(rect.w>0&&rect.x>=right&&rect.x+rect.w<=width-margin,
+                        "Virtual terrestrial control falls beyond or overlaps the row");
+                right=rect.x+rect.w+3;
+            }
+            const DesktopLayout satellite(width,legacy_min_height,true,false,false,true,developer,false,rx_path,true);
+            require(satellite[Slot::transceiver_spread]==Rect{}&&
+                satellite[Slot::transceiver_time_acceleration].w>0&&
+                satellite[Slot::transceiver_added_noise].w>0&&
+                satellite[Slot::transceiver_scale].w>=320,
+                "Satellite mode lost its tuning bar or showed terrestrial spread");
+        }
+    }
+}
 }
 int main() {
-    try {service_chrome();popup_chrome();tooltip_chrome();control_chrome();std::cout<<"gui chrome contract passed\n";return 0;}
+    try {service_chrome();popup_chrome();tooltip_chrome();control_chrome();virtual_row_geometry();std::cout<<"gui chrome contract passed\n";return 0;}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

@@ -4432,6 +4432,9 @@ bool Controller::listening() const {return impl_->receiving();}
 bool Controller::transmitting() const {return impl_->transmit_worker||impl_->queued_transmit.has_value();}
 bool Controller::station_armed() const {return impl_->satellites.pending()||impl_->scheduled_tx.has_value()||transmitting();}
 std::optional<ScanStation> Controller::scan_station() const {return impl_->satellites.scan_station();}
+std::vector<PassTarget> Controller::virtual_pass_targets() const {
+    return impl_->satellites.virtual_pass_targets();
+}
 StationDestination Controller::station_destination() const {
     return impl_->satellites.station_destination();
 }

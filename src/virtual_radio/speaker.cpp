@@ -4,9 +4,15 @@
 #include "datapump/audio.hpp"
 
 #include <algorithm>
+#include "monitor_route.hpp"
 #include <cmath>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <numbers>
 #include <stdexcept>
+#include <string_view>
+#include <thread>
 
 namespace datapump::virtual_radio {
 namespace {
@@ -30,6 +36,12 @@ std::array<double, hilbert_taps> hilbert_coefficients() {
 
 class IfDemodulator {
 public:
+    void reset() {
+        delay_.fill(0);
+        position_=0;
+        phase_index_=0;
+        low_i_=low_q_=0;
+    }
     Samples process(const Samples& input) {
         Samples output{};
         constexpr double omega = 2.0 * std::numbers::pi * 12000.0 / sample_rate;
@@ -92,6 +104,10 @@ public:
         history_[position_] = std::isfinite(input) ? input : 0.f;
         position_ = (position_ + 1) % history_.size();
     }
+    void reset() {
+        history_.fill(0.f);
+        position_=0;
+    }
 
     float sample() const {
         double output = 0;
@@ -107,70 +123,97 @@ private:
 };
 }
 
-Speaker::Speaker(std::string device) : device_(std::move(device)) {
-    if (device_.empty() || device_ == device_id || device_.starts_with("plughw:"))
-        throw std::invalid_argument("Choose an enumerated local speaker or headphone output.");
-    const auto devices = audio::devices();
-    if (std::ranges::none_of(devices, [&](const auto& item) { return item.id == device_; }))
-        throw std::invalid_argument("The selected local speaker output is unavailable.");
-    worker_ = std::jthread([this](std::stop_token stop) { run(stop); });
-}
-
-Speaker::~Speaker() {
-    worker_.request_stop();
-    ready_.notify_all();
-    if (worker_.joinable()) worker_.join();
-}
-
-void Speaker::push(const Samples& samples, const Radio& radio, unsigned speed) {
-    speed_.store(speed, std::memory_order_relaxed);
-    if (speed != 1 && speed != 2 && speed != 6) {
-        ready_.notify_one();
-        return;
-    }
-    Samples rendered = samples;
-    if (radio.rx_mode == Mode::if12) {
-        // The IF mixer and ordinary receiver both use 12 kHz USB. This tap
-        // produces the corresponding audible AF without changing station PCM.
-        static thread_local IfDemodulator demodulator;
-        rendered = demodulator.process(samples);
-    }
-    {
-        std::lock_guard lock(mutex_);
-        if (queue_.size() == queue_blocks) queue_.pop_front();
-        queue_.push_back(std::move(rendered));
-    }
-    speed_.store(speed, std::memory_order_relaxed);
-    ready_.notify_one();
-}
-
-void Speaker::run(std::stop_token stop) {
+std::vector<audio::Device> speaker_devices() {
+    std::vector<audio::Device> result{{"default","System default audio"}};
     try {
+        for(auto& item:audio::devices()) {
+            if(item.id=="default"||!monitor_route_allowed(item.id))continue;
+            result.push_back(std::move(item));
+        }
+    } catch(...) {}
+    return result;
+}
+
+struct Speaker::Impl {
+    struct Block {Samples samples;std::uint64_t generation;};
+    std::string device;
+    std::mutex mutex;
+    std::condition_variable_any ready;
+    std::deque<Block> queue;
+    std::jthread worker;
+    std::atomic_bool failed{false};
+    std::atomic_uint speed{1};
+    std::atomic_uint64_t generation{0};
+    IfDemodulator demodulator;
+    Speaker::Hooks hooks;
+
+    explicit Impl(std::string selected,Speaker::Hooks injected):device(std::move(selected)),hooks(std::move(injected)) {
+        const auto devices=speaker_devices();
+        if(std::ranges::none_of(devices,[&](const auto& item){return item.id==device;}))
+            throw std::invalid_argument("The selected local speaker output is unavailable.");
+        worker=std::jthread([this](std::stop_token stop){run(stop);});
+    }
+    ~Impl() {
+        worker.request_stop();ready.notify_all();
+        if(worker.joinable())worker.join();
+    }
+
+    void enqueue(const Samples& input,const Radio* radio,unsigned factor) {
+        std::lock_guard lock(mutex);
+        if(speed.exchange(factor,std::memory_order_relaxed)!=factor) {
+            queue.clear();++generation;demodulator.reset();
+        }
+        if(factor!=1&&factor!=2&&factor!=6) {ready.notify_one();return;}
+        Samples rendered=input;
+        if(radio&&radio->rx_mode==Mode::if12)rendered=demodulator.process(input);
+        if(queue.size()==queue_blocks)queue.pop_front();
+        queue.push_back({std::move(rendered),generation});
+        ready.notify_one();
+    }
+    void reset() {
+        std::lock_guard lock(mutex);
+        queue.clear();++generation;demodulator.reset();
+        ready.notify_all();
+    }
+    void run(std::stop_token stop) {
+      try {
         // Keep the local device at 48 kHz. A fixed anti-alias low pass before
         // stride selection keeps accelerated listening within its passband.
         std::size_t sample_index = 0;
         Samples current{};
         bool have_block = false;
+        std::uint64_t current_generation=0,active_generation=~std::uint64_t{};
+        unsigned previous_speed=0;
         AudioDecimator decimator;
         const auto count = [&](std::span<float> out) -> std::size_t {
             std::size_t produced = 0;
             while (produced < out.size() && !stop.stop_requested()) {
-                const auto factor = speed_.load(std::memory_order_relaxed);
+                const auto factor = speed.load(std::memory_order_relaxed);
                 if (factor != 1 && factor != 2 && factor != 6) {
+                    have_block=false;sample_index=0;decimator.reset();
                     std::fill(out.begin() + static_cast<std::ptrdiff_t>(produced), out.end(), 0.f);
                     return out.size();
+                }
+                if(factor!=previous_speed) {
+                    previous_speed=factor;have_block=false;sample_index=0;decimator.reset();
                 }
                 decimator.configure(factor);
                 float filtered = 0;
                 for (unsigned n = 0; n < factor; ++n) {
                     if (!have_block) {
-                        std::unique_lock lock(mutex_);
-                        ready_.wait(lock, stop, [&] { return !queue_.empty(); });
+                        std::unique_lock lock(mutex);
+                        ready.wait(lock, stop, [&] { return !queue.empty(); });
                         if (stop.stop_requested()) return 0;
-                        current = std::move(queue_.front());
-                        queue_.pop_front();
+                        auto next=std::move(queue.front());queue.pop_front();
+                        if(next.generation!=active_generation) {
+                            active_generation=next.generation;
+                            sample_index=0;decimator.reset();
+                        }
+                        current=std::move(next.samples);
+                        current_generation=next.generation;
                         have_block = true;
                     }
+                    if(current_generation!=generation) {have_block=false;continue;}
                     decimator.push(current[sample_index]);
                     if (++sample_index == block_size) {
                         sample_index = 0;
@@ -184,11 +227,18 @@ void Speaker::run(std::stop_token stop) {
         };
         audio::Options options;
         options.virtual_monitor = true;
-        audio::playback(sample_rate, device_, count, stop, {}, audio::ChannelMode::left_mono,
-                        std::move(options));
-    } catch (...) {
-        failed_.store(true, std::memory_order_relaxed);
+        if(hooks.playback)hooks.playback(count,stop);
+        else audio::playback(sample_rate, device, count, stop, {}, audio::ChannelMode::left_mono,
+                             std::move(options));
+      } catch (...) {failed.store(true,std::memory_order_relaxed);}
     }
-}
+};
+
+Speaker::Speaker(std::string device,Hooks hooks):impl_(std::make_unique<Impl>(std::move(device),std::move(hooks))){}
+Speaker::~Speaker()=default;
+void Speaker::push(const Samples& samples,const Radio& radio,unsigned speed){impl_->enqueue(samples,&radio,speed);}
+void Speaker::push_transmit(const Samples& samples,unsigned speed){impl_->enqueue(samples,nullptr,speed);}
+void Speaker::reset() noexcept {try{impl_->reset();}catch(...){}}
+bool Speaker::failed() const noexcept{return impl_->failed.load(std::memory_order_relaxed);}
 
 } // namespace datapump::virtual_radio

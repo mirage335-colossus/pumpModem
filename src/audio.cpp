@@ -1,6 +1,7 @@
 #include "datapump/audio.hpp"
 #include "datapump/audio_output.hpp"
 #include "datapump/virtual_radio/audio.hpp"
+#include "virtual_radio/monitor_route.hpp"
 #include "datapump/virtual_radio/device.hpp"
 #ifdef DATAPUMP_AUDIO_ENTROPY_ENABLED
 #include "datapump/audio_entropy.hpp"
@@ -2359,59 +2360,10 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     if(virtual_radio::active()) throw Error("physical audio playback is unavailable during virtual radio operation");
     playback_device(rate,device,next_samples,stop,std::move(on_format),channels,transmit_gain);
 }
-namespace {
-bool onboard_monitor_device(const std::string& device) {
-#if defined(__linux__) && !defined(__EMSCRIPTEN__)
-    if(!device.starts_with("hw:"))return false;
-    std::string selector=device.substr(3);
-    if(const auto comma=selector.find(',');comma!=std::string::npos)selector.resize(comma);
-    std::filesystem::path card;
-    if(selector.starts_with("CARD=")) {
-        const auto wanted=selector.substr(5);
-        if(wanted.empty()||wanted.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=std::string::npos)
-            return false;
-        std::error_code ec;
-        unsigned matches=0;
-        for(const auto& entry:std::filesystem::directory_iterator("/sys/class/sound",ec)) {
-            if(ec) return false;
-            const auto name=entry.path().filename().string();
-            if(!name.starts_with("card"))continue;
-            std::ifstream id(entry.path()/"id");std::string value;
-            if(id>>value&&value==wanted){card=entry.path();++matches;}
-        }
-        if(matches!=1)return false;
-    } else if(!selector.empty()&&std::ranges::all_of(selector,[](unsigned char c){return std::isdigit(c);})) {
-        card=std::filesystem::path("/sys/class/sound")/("card"+selector);
-    } else return false;
-    if(card.empty())return false;
-    std::error_code ec;
-    const auto physical=std::filesystem::canonical(card/"device",ec);
-    if(ec)return false;
-    bool pci=false;
-    for(const auto& part:physical) {
-        const auto name=part.string();
-        if(name.starts_with("usb")||name.starts_with("USB"))return false;
-        if(name.starts_with("pci"))pci=true;
-    }
-    if(!pci)return false;
-    std::ifstream klass(card/"device"/"class");std::string class_value;
-    if(!(klass>>class_value)||class_value!="0x040300")return false;
-    const auto slot_path=card/"device"/"physical_slot";
-    if(std::filesystem::exists(slot_path,ec)) {
-        if(ec)return false;
-        std::ifstream slot(slot_path);std::string slot_value;
-        if(!(slot>>slot_value)||!slot_value.empty())return false;
-    }
-    return true;
-#else
-    (void)device;return false;
-#endif
-}
-}
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& next_samples,std::stop_token stop,StreamFormatCallback on_format,ChannelMode channels,Options options) {
     if(options.virtual_monitor) {
-        if(device==virtual_radio::device_id||!virtual_radio::active()||!onboard_monitor_device(device))
-            throw Error("virtual speaker monitoring requires an active station and an onboard non-USB ALSA output");
+        if(!virtual_radio::active()||!virtual_radio::monitor_route_allowed(device))
+            throw Error("virtual speaker monitoring requires the system default or a listed local output");
         check_cancelled(stop);validate_option_values(options);
         playback_device(rate,device,next_samples,stop,std::move(on_format),channels,options.transmit_gain);
         return;

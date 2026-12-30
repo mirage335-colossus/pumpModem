@@ -3278,6 +3278,9 @@ ScanStation Controller::prediction_station(std::optional<ScanStation> matrix) {
 }
 unsigned Controller::satellite_radius() const {return impl_->satellites.applied_radius();}
 std::optional<satellite::Site> Controller::satellite_site() const {return impl_->satellites.applied_site();}
+std::vector<PassTarget> Controller::virtual_pass_targets() const {
+    return impl_->satellites.virtual_pass_targets();
+}
 BitmapSource Controller::satellite_map(bool expanded) const {return impl_->satellites.map_bitmap(expanded);}
 std::uint64_t Controller::satellite_map_revision() const {return impl_->satellites.map_revision();}
 std::string Controller::satellite_map_caption() const {return impl_->satellites.map_caption();}

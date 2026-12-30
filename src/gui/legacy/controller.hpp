@@ -4,6 +4,7 @@
 #include "datapump/receive_tuning.hpp"
 #include "../ui_contract.hpp"
 #include "../scan_station.hpp"
+#include "../virtual_pass.hpp"
 #include "../oscillator_access.hpp"
 #include "../matrix/ic7100_hardware.hpp"
 #include "../bitmap.hpp"
@@ -49,6 +50,7 @@ public:
     bool scanning() const;
     bool satellite_tracking() const;
     std::optional<int> satellite_norad() const;
+    std::vector<PassTarget> virtual_pass_targets() const;
     void set_satellite_tracking(bool);
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
