@@ -74,6 +74,12 @@ void approved_offer_is_concrete_and_frozen() {
     settings.site=cedar;
     settings.callsign="AB3PI";
     settings.target="auto";
+    const auto link=tunnel::link_budget(budget(settings,*sonate));
+    check(settings.downlink.loss_db==145&&settings.downlink.margin_db==13&&
+          settings.downlink.indoor_loss_db==0&&settings.downlink.antenna_gain_db==0&&
+          std::abs(link.cn0_db_hz-46)<.02&&std::abs(link.planning_cn0_db_hz-33)<.02&&
+          std::abs(link.planning_cn0_db_hz-tunnel::sonate::planning_cn0-9)<.02,
+          "typical SONATE-2 budget lost its independent operator reserve or scheduling headroom");
     const auto automatic=offer_pass(mission,settings,epoch,5,false);
     check(automatic&&automatic->relay_id=="sonate-2",
           "default Auto selected a disabled ISS service");

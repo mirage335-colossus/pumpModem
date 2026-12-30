@@ -98,9 +98,12 @@ const Screen& definitions() {
         field(Kind::choice,Field::tunnel_divider,regular_page,{280,88,150,28},"Rate divider",rate_help);
         field(Kind::choice,Field::tunnel_power,regular_page,{438,88,128,28},"TX power",
               "Auto requests 50 W PEP throughout the pass. Percentages scale that request before radio limits. Verify output and station attenuation below the first hardware step.");
-        field(Kind::choice,Field::tunnel_downlink_loss,regular_page,{574,88,188,28},"Downlink loss");
-        field(Kind::choice,Field::tunnel_margin,regular_page,{770,88,198,28},"Margin");
-        field(Kind::choice,Field::tunnel_indoor,regular_page,{976,88,216,28},"Indoor loss");
+        field(Kind::choice,Field::tunnel_downlink_loss,regular_page,{574,88,300,28},"Downlink loss",
+              "Estimated outdoor loss from the spacecraft, including antenna and polarization effects. Predicted SONATE-2 simulations calculate loss from geometry.");
+        field(Kind::choice,Field::tunnel_margin,regular_page,{882,88,138,28},"Margin",
+              "Reserve for your reception conditions. Subtracted from the planning estimate only. Simulated signal strength stays the same.");
+        field(Kind::choice,Field::tunnel_indoor,regular_page,{1028,88,164,28},"Indoor loss",
+              "Extra attenuation at the receiver in both planning and simulation. Avoid counting the same loss here and in Margin.");
 
         field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,220,28},"Packet callsign",packet_help);
         field(Kind::choice,Field::tunnel_pass_use,regular_page,{228,152,228,28},"Pass use",

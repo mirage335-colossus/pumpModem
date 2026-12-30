@@ -242,7 +242,10 @@ struct Controller::Impl {
         choices(f(F::tunnel_blocked_edges),"0",numbers({0,5,10,15,20,25},"%"));
         f(F::tunnel_power).options=ui::satellite_power_options();
         f(F::tunnel_power).selected=ui::satellite_auto_power_id;
-        choices(f(F::tunnel_downlink_loss),"135",numbers({100,110,115,120,125,130,135,140,145,150,155,160,170,180,190,200}," dB"));
+        auto& loss=f(F::tunnel_downlink_loss);
+        choices(loss,std::to_string(tunnel::DownlinkConfig::typical_loss_db),
+                numbers({100,110,115,120,125,130,135,140,145,150,155,160,170,180,190,200}," dB"));
+        for(auto& option:loss.options)if(option.id==loss.selected)option.label+=" (typical expectation)";
         choices(f(F::tunnel_gain),"0",ui::satellite_gain_options());
         choices(f(F::tunnel_margin),"13",numbers({0,3,6,10,13,15,20,23,30}," dB"));
         choices(f(F::tunnel_indoor),"0",numbers({0,10,13,20,23}," dB"));
@@ -547,6 +550,11 @@ struct Controller::Impl {
                     line<<" · standard field · relay may shorten long packets";
                 if(tx.extra_repair)line<<(tx.sonate_required?" · extra repair for fades":" · Auto chose extra repair for fades");
                 if(tx.limited_repair)line<<" · limited interruption reserve";
+                if(tx.sonate_required&&(s.live||s.simulation_seconds)) {
+                    const auto link=tunnel::link_budget(budget(s,*target));
+                    line<<" · "<<sonate_budget_label(link);
+                    if(link.planning_cn0_db_hz<tunnel::sonate::planning_cn0)line<<" · below reserve";
+                }
                 if(s.live) {
                     if(!plan.repetitions)line<<(tx.sonate_required?" · no scheduled field window in 24 h":" · no schedulable window in 24 h");
                     else if(!tx_offer)line<<" · "<<schedule_time_label(s.site,plan.open);
@@ -576,8 +584,8 @@ struct Controller::Impl {
                         line<<" · predicted only · conditional on activation · 500 mW conducted · "
                             <<(s.simulation_sonate_tumble?"5°/s tumble stress":"steady attitude")
                             <<" · geometric uplink/downlink";
-                    else if(tx.sonate_required?tunnel::link_budget(budget(s,*target)).planning_cn0_db_hz<tunnel::sonate::planning_cn0:
-                            tunnel::planning_margin_db(budget(s,*target),tx.divider)<0)line<<" · below reserve";
+                    else if(!tx.sonate_required&&tunnel::planning_margin_db(budget(s,*target),tx.divider)<0)
+                        line<<" · below reserve";
                 }
                 label=line.str();
                 if(tx.sonate_required&&!s.live)modes=s.sonate_fm?" · simulated FM receiver":" · simulated USB-D receiver";

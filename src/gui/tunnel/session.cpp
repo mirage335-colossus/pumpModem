@@ -134,6 +134,16 @@ tunnel::DownlinkConfig budget(const Settings& s,const tunnel::Relay& r) {
     tunnel::configure_relay_channel(result,r.id);
     return result;
 }
+std::string sonate_budget_label(const tunnel::LinkBudget& link) {
+    // The 500 mW model can give 23.99 dB-Hz. Don't round a rejected
+    // estimate up to the displayed admission threshold.
+    const auto threshold=tunnel::sonate::planning_cn0;
+    const int digits=std::abs(link.planning_cn0_db_hz-threshold)<.05?2:1;
+    std::ostringstream text;
+    text<<std::fixed<<std::setprecision(digits)<<"modeled C/N₀ "<<link.planning_cn0_db_hz
+        <<" dB-Hz after margin ("<<std::setprecision(1)<<threshold<<" dB-Hz required for live TX)";
+    return text.str();
+}
 const tunnel::Relay* choose(const tunnel::Mission& mission,const Settings& s,double utc,
                             std::size_t bytes,bool file,bool noise) {
     if(s.target!="auto")return tunnel::relay(s.target);
@@ -364,8 +374,12 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
     if(scheduled) {
         // USB-D model reference, including the operator's requested reserve.
         // It is not an RF sensitivity claim for the FM discriminator.
-        if(s.live&&link_budget(budget(s,relay)).planning_cn0_db_hz<tunnel::sonate::planning_cn0)
-            throw Error("SONATE-2 below the scheduled USB-D planning reserve. Check loss, gain and margin.");
+        if(s.live) {
+            const auto link=link_budget(budget(s,relay));
+            if(link.planning_cn0_db_hz<tunnel::sonate::planning_cn0)
+                throw Error("SONATE-2 below the scheduled USB-D planning reserve · "+sonate_budget_label(link)+
+                            ". Check loss, gain and margin.");
+        }
         if(!resume&&ready>=137438953472.-forecast_seconds)bytes=std::max<std::size_t>(5,bytes);
         return schedule_sonate(s,relay,passes,ready,bytes,resume,predictions,unmasked_geometry);
     }

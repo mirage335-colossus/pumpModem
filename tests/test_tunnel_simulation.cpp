@@ -52,6 +52,7 @@ void exact_and_delayed() {
 void link_budget_and_noise() {
     const auto input=tone();
     DownlinkConfig config;
+    config.loss_db=140; // Keep this 54 dB-Hz noise calibration independent of the operating default.
     config.spread=Spread::none;config.reply_delay_seconds=0;
     const auto a=simulate_downlink(input,config);
     const auto again=simulate_downlink(input,config);

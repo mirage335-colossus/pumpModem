@@ -162,9 +162,21 @@ negative gain. Power remains the operator's fixed selection.
    50× (24 Hz) to fit the pass or provide extra repair through obstruction.
    Auto reception covers both, even when the stations see different pass
    durations. To use 1× through 25×, select the same rate manually at both
-   stations. The defaults are 0 dBi receive gain, 13 dB reserve, no indoor
-   loss and **HF Best**. **None** removes the simulated two-path spread.
-   Enter the loss on the path *from* the spacecraft. Live Auto requires a
+   stations.
+
+   **Downlink loss** defaults to **145 dB (typical expectation)**. This
+   estimates outdoor loss *from* the spacecraft over useful parts of a pass,
+   including propagation, antenna pattern and polarization effects. Adjust it
+   for your path. **Margin** reserves another **13 dB** for your receiving
+   conditions, such as moderate indoor reception. It affects planning only.
+   **Indoor loss** starts at **0 dB** and attenuates the modeled signal as
+   well. Count each loss only once. Receive gain starts at **0 dBi**.
+   Fixed-duration simulations use the selected loss. Predicted SONATE-2
+   simulations [calculate both paths](#sonate-2-coverage) and leave the
+   selection intact. **HF Best** is the default simulated two-path spread.
+   **None** removes it.
+
+   For standard packets, Live Auto requires a
    modeled downlink C/N₀ of at least 12 dB plus 10 log₁₀(nominal rate)
    plus the requested reserve. This engineering estimate gives 100× a
    nominal 3 dB advantage. It cannot predict which individual replies
@@ -184,8 +196,13 @@ negative gain. Power remains the operator's fixed selection.
    retain the standard packet path. The field record includes a shortened
    standard packet attempt, so use scheduled fields for small high-sensitivity
    SONATE-2 text. Live scheduling requires at least 24 dB-Hz modeled USB-D
-   C/N₀ after subtracting the requested reserve. This admission estimate does not measure RF sensitivity
-   or guarantee a successful satellite relay.
+   C/N₀ after subtracting the requested reserve. The scheduled preview shows
+   this comparison. At the defaults, about 46 dB-Hz before the reserve leaves
+   **33 dB-Hz after margin**, about **9 dB** above the threshold. Live planning
+   checks this estimate separately from pass visibility. The
+   [antenna and propagation model](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
+   does not establish the actual loss at a given site or predict whether the
+   satellite will repeat a particular uplink.
 3. Set **Packet callsign** for the outer AX.25 source address only.
    Tunnel encodes exactly the draft. Type a callsign in the message if
    you want one there. It can differ from the packet address and never
@@ -717,10 +734,15 @@ A busy-channel control transmitted nothing.
 | 90% | 104 | 95 | 81 | 67 |
 | 100% | 98 | 98 | 81 | 65 |
 
-A −4.80 dB planning margin translated through an illustrative 4 dB
-logistic scale gave 5.93% capture. Only 23 of 228 attempts returned,
-leaving four retained samples and the original 28 valid passes. This
-curve is uncalibrated. With fixed sampling around culmination and only
+The sweep also maps the **1× probe** planning margin through an
+illustrative 4 dB logistic scale. At 145 dB loss, −9.80 dB margin gave
+a 0.353% capture assumption. One of 228 attempts returned, leaving no
+retained samples. At the former 140 dB simulation default, −4.80 dB
+margin gave 5.93% capture, 23 of 228 returns and four retained samples.
+Both left the original 28 valid passes. This curve is uncalibrated and
+does not describe scheduled 96-character pages.
+
+With fixed sampling around culmination and only
 the narrow confirmation test, even 100% returns had left 28 valid
 passes. Some arcs already agreed too closely to justify changing the
 orbit while others failed the strict test for retaining it unchanged.

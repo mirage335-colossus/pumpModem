@@ -89,6 +89,8 @@ void layout(Application& app,std::initializer_list<P> pages={P::tunnel_satellite
             for(const auto& c:ui::console_screen())if(c.page==page&&!c.persistent&&app.control(c).visible) {
                 const auto box=app.control_layout(c,w,h);
                 auto item=box.frame;
+                if(c.field==F::tunnel_downlink_loss)
+                    check(item.w>=250,"Downlink loss control clips the typical expectation label");
                 if(c.field==F::tunnel_acquisition)scan=c.kind==ui::Kind::choice&&item.w>=140;
                 if(c.field==F::tunnel_probes)probes=c.kind==ui::Kind::toggle&&item.w>=140;
                 if(c.field==F::tunnel_prior_quiet) {
@@ -502,6 +504,23 @@ void offline_transmit_schedule() {
     check(concrete&&ready.find("SONATE-2")!=std::string::npos&&ready.find("UTC")!=std::string::npos&&
           outlook.find("TX preview")!=std::string::npos&&outlook.find("ISS")==std::string::npos,
           "Auto transmit offer did not identify its concrete relay and approved UTC window");
+    const auto& loss=panel.field(F::tunnel_downlink_loss);
+    check(loss.selected=="145"&&std::ranges::count_if(loss.options,[](const auto& option) {
+              return option.label.find("typical expectation")!=std::string::npos;
+          })==1&&std::ranges::any_of(loss.options,[](const auto& option) {
+              return option.id=="145"&&option.label=="145 dB (typical expectation)";
+          })&&ready.find("33.0 dB-Hz after margin (24.0 dB-Hz required for live TX)")!=std::string::npos,
+          "Typical downlink default, label or scheduled SONATE-2 budget missing");
+    panel.select(F::tunnel_indoor,"10");
+    check(!panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_outlook).text.find("23.0 dB-Hz after margin")!=std::string::npos,
+          "Auto lost the separate indoor loss or failed to explain the excluded pass");
+    panel.select(F::tunnel_downlink_loss,"135");
+    check(panel.enabled(C::tunnel_transmit)&&panel.field(F::tunnel_indoor).selected=="10"&&
+          panel.field(F::tunnel_rate).text.find("33.0 dB-Hz after margin")!=std::string::npos,
+          "Manual outdoor loss no longer overrides the typical estimate independently");
+    panel.select(F::tunnel_indoor,"0");
+    panel.select(F::tunnel_downlink_loss,"145");
 
     panel.select(F::tunnel_relays,"sonate-2");
     check(relay_row("sonate-2").cells.at(0).text=="OFF"&&
@@ -512,6 +531,21 @@ void offline_transmit_schedule() {
     check(panel.enabled(C::tunnel_transmit)&&
           panel.field(F::tunnel_rate).text.find("SONATE-2")!=std::string::npos,
           "Explicit SONATE-2 target did not override the Auto relay list");
+    panel.select(F::tunnel_downlink_loss,"155");
+    check(!panel.enabled(C::tunnel_transmit)&&panel.field(F::tunnel_rate).text.find(
+              "23.0 dB-Hz after margin (24.0 dB-Hz required for live TX)")!=std::string::npos,
+          "Insufficient SONATE-2 budget did not explain the blocked schedule");
+    panel.select(F::tunnel_gain,"1");
+    check(!panel.enabled(C::tunnel_transmit)&&panel.field(F::tunnel_rate).text.find(
+              "23.99 dB-Hz after margin")!=std::string::npos,
+          "Rejected SONATE-2 estimate rounded up to the live threshold");
+    panel.select(F::tunnel_gain,"0");
+    panel.select(F::tunnel_margin,"10");
+    check(panel.enabled(C::tunnel_transmit)&&panel.field(F::tunnel_downlink_loss).selected=="155"&&
+          panel.field(F::tunnel_rate).text.find("26.0 dB-Hz after margin")!=std::string::npos,
+          "Changing the reserve did not independently update the scheduled budget");
+    panel.select(F::tunnel_downlink_loss,"145");
+    panel.select(F::tunnel_margin,"13");
     panel.select(F::tunnel_target,"auto");
     panel.select(F::tunnel_relays,"sonate-2");
     check(relay_row("sonate-2").cells.at(0).text=="ON"&&panel.enabled(C::tunnel_transmit),
@@ -1147,6 +1181,7 @@ void run(bool all) {
     check(!app.field(F::tunnel_probes).checked,"A direct toggle bypassed probe approval");
     check(app.field(F::tunnel_channel).text=="0"&&app.field(F::tunnel_power).selected==ui::satellite_auto_power_id&&
           app.field(F::tunnel_divider).selected=="auto"&&app.field(F::tunnel_gain).selected=="0"&&
+          app.field(F::tunnel_downlink_loss).selected=="145"&&app.field(F::tunnel_indoor).selected=="0"&&
           app.field(F::tunnel_margin).selected=="13"&&app.field(F::tunnel_spread).selected=="hf"&&
           app.field(F::tunnel_sim_pass).selected=="0"&&!app.field(F::tunnel_simulated_rx).checked,
           "Bad defaults");
@@ -1195,6 +1230,17 @@ void run(bool all) {
     check(app.field(F::tunnel_sim_pass).selected=="0"&&app.field(F::tunnel_downlink_loss).enabled&&
           app.field(F::tunnel_downlink_loss).disabled_text.empty(),
           "SONATE-specific simulation controls leaked to another relay");
+    app.select(F::tunnel_downlink_loss,"150");
+    app.select(F::tunnel_target,"sonate-2");
+    check(!app.field(F::tunnel_downlink_loss).enabled&&
+          app.field(F::tunnel_rate).text.find("dB-Hz after margin")==std::string::npos,
+          "Geometric simulation displayed the manual downlink estimate");
+    app.select(F::tunnel_sim_pass,"400");
+    check(app.field(F::tunnel_downlink_loss).enabled&&app.field(F::tunnel_downlink_loss).selected=="150"&&
+          app.field(F::tunnel_rate).text.find("28.0 dB-Hz after margin")!=std::string::npos,
+          "Fixed-duration simulation did not restore the operator's downlink setting");
+    app.select(F::tunnel_downlink_loss,"145");
+    app.select(F::tunnel_sim_pass,"0");
     app.select(F::tunnel_target,"auto");
     app.select(F::tunnel_source,"live");
     check(app.field(F::tunnel_source).selected=="simulation","Simulation claimed radio");

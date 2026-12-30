@@ -162,6 +162,7 @@ double masked_seconds(const satellite::Pass& visible,std::span<const satellite::
 std::vector<satellite::Pass> pass_geometry(const Settings&,const tunnel::Mission&,
     const tunnel::Relay&,double ready,double horizon_seconds=86400,double minimum_elevation_deg=10);
 tunnel::DownlinkConfig budget(const Settings&,const tunnel::Relay&);
+std::string sonate_budget_label(const tunnel::LinkBudget&);
 struct Schedule {
     unsigned divider=0;
     Train train;

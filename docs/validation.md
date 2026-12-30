@@ -993,6 +993,25 @@ rerun of every Matrix test or a new on-air experiment.
 
 ## Satellite Tunnel scheduling and reception controls, 30 December 2026 UTC
 
+The [scheduled link check](../tests/test_tunnel_sonate_schedule.cpp)
+uses the same **145 dB (typical expectation)** outdoor loss as the
+Satellite dropdown. With the SONATE-2 model at 500 mW, −164 dBm/Hz noise
+density, 0 dBi receive gain and no extra indoor loss, it gives 45.99 dB-Hz
+before the separate 13 dB reserve and 32.99 dB-Hz afterward. That leaves
+8.99 dB over the 24 dB-Hz scheduled reference. The
+[noise calibration](../tests/test_tunnel_simulation.cpp) retains its
+explicit 140 dB path and checks that planning reserve leaves the samples
+unchanged. These are software estimates. The recordings do not establish
+absolute outdoor path loss.
+
+With the new default, Linux Release passed 28/28 Tunnel tests and 28/28
+shared contract tests. After refining the preview near the threshold, the
+Tunnel GUI, schedule, simulation and radio checks passed again, along
+with six shared desktop checks and the application build. The disconnected
+GUI fixture checks that a 23.99 dB-Hz estimate still shows the deficit,
+that changing only indoor loss can exclude an Auto pass and that predicted
+simulation preserves a manual override for a later fixed-duration run.
+
 An offline replay at 01:18:39 UTC used the Cedar Park station with 5 mi
 uncertainty, local coverage, the short unsigned example draft and SONATE-2
 as the only enabled Auto service. The installed elements agreed with
