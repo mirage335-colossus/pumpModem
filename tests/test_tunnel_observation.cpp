@@ -26,7 +26,8 @@ struct Fixture {
     tunnel::AcquisitionTarget target{};
     double start = 0, dial_hz = 0, bias = 0;
 
-    explicit Fixture(bool nominal = false, int requested_norad = 0) {
+    explicit Fixture(bool nominal = false, int requested_norad = 0,bool wide=false,bool inverted=false) {
+        observer.wide_if(wide,inverted);
         const int orbit_norad = requested_norad ? requested_norad : 44909;
         mission.station({40., -78., 0.});
         mission.receiver(873);
@@ -51,7 +52,7 @@ struct Fixture {
             const double excursion = found->target.frequency_hz *
                 std::abs(found->look.range_rate_km_s - after->range_rate_km_s) / light;
             if(excursion < 80. || excursion > 500.)continue;
-            const double tuning_bias = *dial + 1500. - found->predicted_hz;
+            const double tuning_bias = *dial + (wide?0.:1500.) - found->predicted_hz;
             if(nominal && std::abs(tuning_bias) > 1.)continue;
             target = found->target;
             start = utc;
@@ -70,15 +71,19 @@ struct Fixture {
     }
 
     std::vector<float> audio(double utc, bool moving, double& phase, unsigned& seed,
-                             double seconds = 1.) const {
+                             double seconds = 1.,bool raw_if=false,bool inverted=false) const {
         std::vector<float> result(static_cast<std::size_t>(seconds * rate));
         constexpr int chunk = rate / 10;
         for(std::size_t at = 0; at < result.size(); at += chunk) {
             const auto count = std::min<std::size_t>(chunk, result.size() - at);
-            const double low = moving ? rf(utc + double(at) / rate) - dial_hz : 1500.;
-            const double high = moving ? rf(utc + double(at + count) / rate) - dial_hz : low;
-            require(low >= 300. && high >= 300. && low <= 2700. && high <= 2700.,
-                    "test tone left physical USB passband");
+            const double direction=inverted?-1.:1.;
+            const double low=raw_if?12000.+direction*(moving?rf(utc+double(at)/rate)-dial_hz:0.):
+                moving?rf(utc+double(at)/rate)-dial_hz:1500.;
+            const double high=raw_if?12000.+direction*(moving?rf(utc+double(at+count)/rate)-dial_hz:0.):
+                moving?rf(utc+double(at+count)/rate)-dial_hz:low;
+            require(raw_if?(low>=9500.&&high>=9500.&&low<=14500.&&high<=14500.):
+                    (low>=300.&&high>=300.&&low<=2700.&&high<=2700.),
+                    "test tone left the physical passband");
             for(std::size_t j = 0; j < count; ++j) {
                 seed = 1664525U * seed + 1013904223U;
                 result[at + j] = float(.1 * std::sin(phase) + .004 * (double(seed) / 4294967296. - .5));
@@ -118,6 +123,25 @@ void moving_and_stationary() {
         require(!fixture.observer.target_id().empty() &&
                 fixture.observer.status().find("Passive direct reference") != std::string::npos,
                 "active reference status is missing");
+    }
+}
+
+void wide_if_direct_references() {
+    for(const bool inverted:{false,true}) {
+        Fixture moving(false,0,true,inverted);
+        require(moving.observer.using_if(),"direct reference ignored selected IF input");
+        double phase=0.;unsigned seed=902;
+        for(int second=0;second<23;++second)
+            moving.observer.consume(moving.mission,moving.start+second,
+                moving.audio(moving.start+second,true,phase,seed,1.,true,inverted));
+        require(moving.count()>0,"wide IF did not recover moving direct beacon measurements");
+
+        Fixture stationary(false,0,true,inverted);
+        double fixed_phase=0.;unsigned fixed_seed=51;
+        for(int second=0;second<23;++second)
+            stationary.observer.consume(stationary.mission,stationary.start+second,
+                stationary.audio(stationary.start+second,false,fixed_phase,fixed_seed,1.,true,inverted));
+        require(stationary.count()==0,"stationary IF spur entered direct-beacon orbit fit");
     }
 }
 
@@ -227,10 +251,12 @@ void preferred_target_and_pause_rotation() {
 }
 
 void packet_reference_visit() {
+  for(const bool wide:{false,true}) {
     tunnel::Mission mission;
     mission.station({40., -78., 0.});
     mission.receiver(875);
     Observation observer;
+    observer.wide_if(wide);
     bool found = false;
     for (double utc = epoch; utc < epoch + 2 * 86400. && !found; utc += 60.) {
         const auto candidates = mission.acquisition(utc);
@@ -246,8 +272,10 @@ void packet_reference_visit() {
         });
         require(active != candidates.end() && !active->target.direct_reference,
                 "packet-only ISS visit was treated as a CW reference");
-        require(std::abs(*dial + 550. - active->predicted_hz) <= 1.1,
-                "packet visit did not place the predicted FM center in the physical audio slice");
+        require(wide?std::abs(*dial-active->predicted_hz)<=1.1:
+                     std::abs(*dial+550.-active->predicted_hz)<=1.1,
+                "packet visit did not place the predicted FM center in the selected receive path");
+        require(observer.using_if()==wide,"packet visit did not report the selected receive mode");
         require(observer.status().find("Passive packet carrier") != std::string::npos,
                 "packet visit status did not identify receive-centering evidence");
         std::vector<float> quiet(rate, 0.f);
@@ -257,15 +285,18 @@ void packet_reference_visit() {
         found = true;
     }
     require(found, "no ISS packet-carrier visit could be scheduled outside the protected center");
+  }
 }
 
 void iss_supplemental_fm_visits() {
-    tunnel::Mission mission;
-    mission.station({40., -78., 0.});
-    mission.receiver(876);
-    Observation observer;
-    bool found = false;
-    for (double utc = epoch; utc < epoch + 2 * 86400. && !found; utc += 60.) {
+    for(const bool wide:{false,true}) {
+      tunnel::Mission mission;
+      mission.station({40., -78., 0.});
+      mission.receiver(876);
+      Observation observer;
+      observer.wide_if(wide);
+      bool found = false;
+      for (double utc = epoch; utc < epoch + 2 * 86400. && !found; utc += 60.) {
         const auto candidates = mission.acquisition(utc);
         const auto voice = std::ranges::find_if(candidates, [](const auto& a) {
             return a.target.id == "iss-voice" && a.outside_pass_center;
@@ -287,8 +318,10 @@ void iss_supplemental_fm_visits() {
         });
         require(active != candidates.end() && !active->target.direct_reference,
                 "ISS FM supplement was treated as a direct reference");
-        require(std::abs(*dial + 1500. - active->predicted_hz) <= 1.1,
-                "ISS supplemental FM center was placed incorrectly in the USB slice");
+        require(wide?std::abs(*dial-active->predicted_hz)<=1.1:
+                     std::abs(*dial+1500.-active->predicted_hz)<=1.1,
+                "ISS supplemental FM center was placed incorrectly for the selected receive path");
+        require(observer.using_if()==wide,"supplemental FM mode did not report the selected IF");
         require(observer.status().find("Passive FM center") != std::string::npos,
                 "ISS supplemental visit status does not describe an FM center");
         std::vector<float> quiet(rate, 0.f);
@@ -296,8 +329,9 @@ void iss_supplemental_fm_visits() {
         require(mission.observation_count(observer.target_id()) == 0,
                 "quiet supplemental FM audio became a center observation");
         found = true;
+      }
+      require(found, "ISS supplemental FM visit was not offered when its RF geometry was eligible");
     }
-    require(found, "ISS supplemental FM visit was not offered when its RF geometry was eligible");
 }
 } // namespace
 
@@ -307,6 +341,7 @@ int main() try {
     preferred_target_and_pause_rotation();
     packet_reference_visit();
     iss_supplemental_fm_visits();
+    wide_if_direct_references();
 } catch(const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

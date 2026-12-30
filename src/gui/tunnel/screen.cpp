@@ -48,8 +48,17 @@ Control readout(Field field,Page page,const char* label) {
 const Screen& definitions() {
     static const Screen data=[] {
         Screen out;
-        constexpr auto rate_help="Auto listens for both 100× and 50×. It prefers 100× on the first usable pass and can use 50× for extra repair through obstructions. Auto and 5× or slower use historical sideband search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
+        constexpr auto rate_help="Auto listens for both 100× and 50× for existing relays. SONATE-2 Auto schedules eligible unsigned text as 96-character analog fields at 12.5 bit/s during each field. Explicit dividers retain their selected mode. Auto and 5× or slower use historical sideband search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
         constexpr auto packet_help="AX.25 packet source only. Enter uppercase letters and digits with an optional SSID from -0 to -15. Include any callsign you want in the message separately.";
+        constexpr auto target_help="Auto schedules the next usable pass among enabled relays. A specific target overrides the Auto schedule list. Passive tracking can listen to all supported relays in Auto.";
+        constexpr auto send_help="Check the displayed relay, UTC time and service activation before sending. Live Transmit arms only that pass and can wait for the IC-7100. Cancel disarms.";
+        constexpr auto noise_help="Select a specific relay for a live noise test.";
+        auto relay_list=[](Page page) {
+            auto c=setting(Kind::list,Field::tunnel_relays,page,"Auto schedule · click to toggle",
+                "Choose relays for automatic scheduling this session. A specific target overrides this list. Both ISS services start off.");
+            c.list_row_height=26;c.scrollable=true;c.purpose=ControlPurpose::operating_parameter;
+            return c;
+        };
         auto add=[&](Control c,Rect cell) {
             c.row=static_cast<unsigned>(cell.y);
             c.unslotted_height=cell.h;
@@ -79,8 +88,7 @@ const Screen& definitions() {
         button(Command::tunnel_open_key,regular_page,{834,24,132,28},"Open keyfile…");
         button(Command::tunnel_generate_key,regular_page,{974,24,134,28},"Generate key…");
 
-        field(Kind::choice,Field::tunnel_target,regular_page,{0,88,272,28},"Target / tracking",
-              "Auto follows supported visible Tunnel targets. Targets include ISS 145, ISS 437 and SONATE-2. No ground digipeater has been verified for this list. Unsupported rate dividers are disabled for each satellite.");
+        field(Kind::choice,Field::tunnel_target,regular_page,{0,88,272,28},"Target / tracking",target_help);
         field(Kind::choice,Field::tunnel_divider,regular_page,{280,88,150,28},"Rate divider",rate_help);
         field(Kind::choice,Field::tunnel_power,regular_page,{438,88,128,28},"TX power",
               "Auto requests 50 W PEP throughout the pass. Percentages scale that request before radio limits. Verify output and station attenuation below the first hardware step.");
@@ -90,7 +98,7 @@ const Screen& definitions() {
 
         field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,220,28},"Packet callsign",packet_help);
         field(Kind::choice,Field::tunnel_pass_use,regular_page,{228,152,228,28},"Pass use",
-              "Auto uses read-only pages at 5× and slower. Up to 50 dictionary bits or 7 literal bytes get extra parity. Other unsigned pages fit up to 16 encoded bytes.");
+              "SONATE-2 Auto and Page schedule eligible unsigned text in 96-character analog fields. 12.5 bit/s applies during a field. A scheduled page uses one pass and continuation requires renewed operator approval. Other relays use their existing page and pass-use rules.");
         field(Kind::choice,Field::tunnel_source,regular_page,{464,152,238,28},"Source",
               "Simulation uses a virtual receiving station. Live uses the paired IC-7100. Verify the active service and authorization before sending.");
         field(Kind::choice,Field::tunnel_spread,regular_page,{710,152,216,28},"Sim. spread");
@@ -110,14 +118,15 @@ const Screen& definitions() {
         auto message=setting(Kind::text,Field::tunnel_message,regular_page,"Message");
         message.multiline=true;message.scrollable=true;message.tab_navigation=true;
         message.submit=Command::tunnel_transmit;message.byte_limit=65536;
-        add(message,{520,212,672,126});
+        add(message,{520,212,418,126});
+        add(relay_list(regular_page),{944,212,248,126});
         auto attachment=setting(Kind::text,Field::tunnel_attachment,regular_page,"Attachment");
         attachment.read_only=true;add(attachment,{520,358,474,28});
         button(Command::tunnel_attach_file,regular_page,{1002,358,190,28},"Attach file…");
         button(Command::tunnel_use_text,regular_page,{520,404,110,28},"Use text");
         button(Command::tunnel_listen,regular_page,{638,404,112,28},"Restart RX");
-        button(Command::tunnel_transmit,regular_page,{758,404,120,28},"Transmit");
-        button(Command::tunnel_transmit_noise,regular_page,{886,404,156,28},"Transmit noise");
+        button(Command::tunnel_transmit,regular_page,{758,404,120,28},"Transmit",send_help);
+        button(Command::tunnel_transmit_noise,regular_page,{886,404,156,28},"Transmit noise",noise_help);
         button(Command::tunnel_cancel,regular_page,{1050,404,142,28},"Cancel");
         auto status=readout(Field::tunnel_status,regular_page,"Status");
         status.hide_label=true;add(status,{520,466,672,42});
@@ -132,7 +141,7 @@ const Screen& definitions() {
         add(files,{520,642,352,33});
         button(Command::tunnel_save,regular_page,{520,680,148,28},"Save selected…");
         field(Kind::choice,Field::tunnel_sim_pass,regular_page,{676,696,196,28},"Simulated pass",
-              "Predicted pass assumes a 10° tree line. Clear horizon uses 5°. SONATE-2 assumes an active 500 mW relay, ground verticals and a 50 W uplink on Auto. Tumble adds 5°/s rotation. Fixed durations use the manual loss.");
+              "Predicted pass assumes a 10° tree line. Clear horizon uses 5°. SONATE-2 geometry assumes a 500 mW spacecraft output and modeled ground verticals. Check relay activation separately. Tumble adds 5°/s rotation. Fixed durations use the manual loss.");
         field(Kind::choice,Field::tunnel_blocked_edges,regular_page,{888,690,146,28},"Blocked each end",
               "Extra simulated loss at each horizon. Auto favors 50× when the clear interval is too short for 100× and both meet reserve. Simulation also removes those replies.");
         field(Kind::choice,Field::tunnel_volume,regular_page,{1046,690,146,28},"TX Volume",
@@ -150,7 +159,7 @@ const Screen& definitions() {
         auto live_action=[&](Command c,Rect r,const char* label,const char* help="") {
             dev(action(c,live_page,label,help),r);
         };
-        live_field(Kind::choice,Field::tunnel_target,{0,24,260,28},"Target");
+        live_field(Kind::choice,Field::tunnel_target,{0,24,260,28},"Target",target_help);
         live_field(Kind::choice,Field::tunnel_divider,{268,24,154,28},"Rate divider",rate_help);
         live_field(Kind::toggle,Field::tunnel_test_to_fail,{430,24,156,28},"Test to fail",
                    "Repeat the selected tests until Stop tests. Only failed trials are logged.");
@@ -160,7 +169,7 @@ const Screen& definitions() {
         live_field(Kind::toggle,Field::tunnel_simulated_rx,{594,24,198,28},"Show simulated RX");
         live_action(Command::tunnel_listen,{1002,24,190,28},"Restart RX");
         live_action(Command::tunnel_suite_sonate2,{0,88,162,30},"Test SONATE-2",
-                    "Run each supported rate divider and at least ten downlink-loss points across shortest, 10%, 25%, 50% and 75% pass use.");
+                    "Test the standard divider grid. For a scheduled 96-character page select Simulation, SONATE-2 and Auto, then Transmit.");
         live_action(Command::tunnel_suite_iss,{340,88,162,30},"Test ISS");
         live_action(Command::tunnel_suite_all,{510,88,162,30},"Test all targets");
         live_action(Command::tunnel_suite_stop,{680,88,126,30},"Stop tests");
@@ -170,9 +179,10 @@ const Screen& definitions() {
         auto live_message=setting(Kind::text,Field::tunnel_message,live_page,"Message draft");
         live_message.multiline=true;live_message.scrollable=true;live_message.tab_navigation=true;
         live_message.submit=Command::tunnel_transmit;live_message.byte_limit=65536;
-        dev(live_message,{0,196,680,88});
-        live_action(Command::tunnel_transmit,{0,292,130,28},"Transmit");
-        live_action(Command::tunnel_transmit_noise,{138,292,160,28},"Transmit noise");
+        dev(live_message,{0,196,426,88});
+        dev(relay_list(live_page),{432,196,248,88});
+        live_action(Command::tunnel_transmit,{0,292,130,28},"Transmit",send_help);
+        live_action(Command::tunnel_transmit_noise,{138,292,160,28},"Transmit noise",noise_help);
         live_action(Command::tunnel_cancel,{306,292,112,28},"Cancel");
         auto live_status=readout(Field::tunnel_status,live_page,"Live status");
         live_status.hide_label=true;dev(live_status,{0,326,680,42});
@@ -211,7 +221,7 @@ Rect bounds(const Control& c,Rect page) {
 }
 
 bool owns(Field f) {return (f>=Field::tunnel_channel&&f<=Field::tunnel_matches&&f!=Field::retired_tunnel_converter)||
-    f==Field::tunnel_radius;}
+    f==Field::tunnel_radius||f==Field::tunnel_relays;}
 bool owns(Command c) {return c>=Command::tunnel_suggest_channel&&c<=Command::tunnel_suite_stop;}
 const std::vector<Control>& screen() {return definitions().controls;}
 }

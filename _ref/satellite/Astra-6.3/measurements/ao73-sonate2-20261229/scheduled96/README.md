@@ -39,7 +39,12 @@ require independent instrumentation.
 
 ## Receiver design
 
-The [native experimental code](../../../../../../tests/tunnel_scheduled96.hpp)
+The current native implementation is in
+[`sonate_signal.cpp`](../../../../../../src/tunnel/sonate_signal.cpp),
+[`sonate_page.cpp`](../../../../../../src/tunnel/sonate_page.cpp) and
+[`sonate_receiver.cpp`](../../../../../../src/tunnel/sonate_receiver.cpp).
+Historical command-line measurements remain in test helpers adapted to the
+production waveform, detector, calendar and page verifier. The detector
 integrates 7,670 real post-FM samples at 12 ksample/s, or 639.17 ms.
 One 96-character waveform carries one 8-bit decision. The final 86
 characters use the measured long-tone sign sequence. Two projection
@@ -58,6 +63,19 @@ Three sufficiently consistent observations allow a local ±60 ms and
 A missing window contributes no observation. Sample time and receiver
 gaps are the only inputs from the local audio stream. The modem receives
 neither actual key or return times nor the transmit manifest.
+
+### Production integration note
+
+The current application uses the same native 96-character waveform and
+fixed page verifier for eligible unsigned SONATE-2 messages. Its receiver
+uses the sample timestamp and a bounded start search through 1.85 s after
+the public key, covering later regenerated replies while retaining the next
+four-second boundary. USB-D projection and post-FM audio feed the same
+detector. The scheduler checks fixed four-second opportunities against
+pass edges and prediction validity. Live samples can contribute decisions
+across passes. The earlier 1.33–1.65 s interval above describes the
+recorded station experiment and its replay inputs, not the full current
+acquisition window.
 
 ### Independent delivery and continuation
 
@@ -181,7 +199,8 @@ demonstrates why a large vote alone does not justify delivery.
 
 ### Whole-recording refinement
 
-A second, [offline branch](../../../../../../tests/tunnel_scheduled96_replay.hpp)
+A second, offline branch in the production
+[`sonate_receiver.cpp`](../../../../../../src/tunnel/sonate_receiver.cpp)
 takes the 20 strongest candidates above 38 and a ratio of 1.10, at
 most one per scheduled position. Find the largest cluster within 50 ms
 and 0.75 Hz of one member. At least five must agree. Average their tone

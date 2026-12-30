@@ -201,14 +201,14 @@ void survey(const satellite::Orbit& orbit) {
     }
 }
 // Exercise the production worker with an offline clock and no radio.
-void simulated_session(const satellite::Orbit& orbit) {
+void simulated_session(const satellite::Orbit& orbit,unsigned divider) {
     ui::Job job;
     job.settings.site=cedar;
     job.settings.callsign="AB3PI";
     job.settings.target="sonate-2";
     job.settings.simulation_clear_horizon=true;
     job.settings.simulation_sonate_tumble=true;
-    job.settings.divider=50;
+    job.settings.divider=divider;
     job.settings.downlink.spread=Spread::none;
     job.settings.downlink.antenna_gain_db=6;
     job.action=ui::Action::send;
@@ -231,6 +231,8 @@ void simulated_session(const satellite::Orbit& orbit) {
     hw.satellite_clock=[&]{return orbit.epoch_utc();};
     ui::run(std::move(job),memory,std::move(hw),events,{});
     std::cout<<status<<'\n';
+    if(!divider&&status.find("scheduled 96-character fields")==std::string::npos)
+        throw std::logic_error("Predicted Auto simulation bypassed the scheduled analog path");
     if(decoded!=1||!windows||status.find("SONATE-2 losses")==std::string::npos||
        status.find("reply C/N₀")==std::string::npos)
         throw std::logic_error("Predicted SONATE-2 session failed");
@@ -269,7 +271,8 @@ int main(int argc,char** argv) try {
     if(t.window.page_exchanges!=40||page(orbit,t,50,10,1,"inactive"))
         throw std::logic_error("Invalid geometry or decoded inactive relay");
     tiny_station_powers(orbit);
-    simulated_session(orbit);
+    simulated_session(orbit,50);
+    simulated_session(orbit,0);
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';

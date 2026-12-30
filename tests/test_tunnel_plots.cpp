@@ -10,6 +10,10 @@
 using namespace datapump::gui;
 
 namespace {
+void check(bool value, const char* message) {
+    if (!value) throw std::runtime_error(message);
+}
+
 std::vector<unsigned char> render(const tunnel_ui::Waterfall& waterfall) {
     BitmapImage image(320, 160, PixelFormat::rgb24);
     waterfall.bitmap().paint(full_bitmap_request(320, 160, false, true),
@@ -17,15 +21,42 @@ std::vector<unsigned char> render(const tunnel_ui::Waterfall& waterfall) {
     return image.pixels();
 }
 
+bool row_differs(const std::vector<unsigned char>& left,
+                 const std::vector<unsigned char>& right,unsigned y) {
+    constexpr unsigned width=320,channels=3;
+    const auto begin=std::size_t(y)*width*channels;
+    return !std::equal(left.begin()+begin,left.begin()+begin+width*channels,
+                       right.begin()+begin);
+}
+
+void live_history_scrolls_in_from_bottom() {
+    std::vector<float> tone(1024),quiet(1024);
+    for(std::size_t i=0;i<tone.size();++i)
+        tone[i]=static_cast<float>(.5*std::sin(2*3.141592653589793*1200*i/48000));
+    tunnel_ui::Waterfall signal,silence;
+    signal.append(tone,true);
+    silence.append(quiet,true);
+    const auto first=render(signal),blank=render(silence);
+    check(!row_differs(first,blank,158)&&row_differs(first,blank,159),
+          "first live waterfall row stretched across the plot instead of appearing at the bottom");
+
+    tone.resize(1536);
+    quiet.resize(1536);
+    for(std::size_t i=0;i<tone.size();++i)
+        tone[i]=static_cast<float>(.5*std::sin(2*3.141592653589793*1200*i/48000));
+    signal.clear();silence.clear();
+    signal.append(tone,true);silence.append(quiet,true);
+    const auto growing=render(signal),quiet_growing=render(silence);
+    check(row_differs(growing,quiet_growing,158)&&row_differs(growing,quiet_growing,159)&&
+          !row_differs(growing,quiet_growing,157),
+          "live waterfall did not retain one row per sample interval while growing upward");
+}
+
 std::vector<unsigned char> render_map(const BitmapSource& source) {
     BitmapImage image(480, 260, PixelFormat::rgb24);
     source.paint(full_bitmap_request(480, 260, false, true),
         [&](unsigned x, unsigned y, PixelBlock block) { image.blit(x, y, block); });
     return image.pixels();
-}
-
-void check(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
 }
 
 void large_append_keeps_early_signal() {
@@ -105,6 +136,7 @@ void map_snapshot_views() {
 }
 
 int main() try {
+    live_history_scrolls_in_from_bottom();
     large_append_keeps_early_signal();
     receiver_views();
     map_snapshot_views();

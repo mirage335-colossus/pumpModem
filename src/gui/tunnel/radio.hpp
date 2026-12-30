@@ -5,9 +5,11 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace datapump::gui::tunnel_ui {
@@ -19,6 +21,19 @@ inline constexpr std::size_t radio_max_transmit_samples=5*radio_sample_rate/2;
 struct RadioTuning {
     double rx_hz=0,tx_hz=0;
     bool ssb_rx=false;
+    // An explicitly scheduled SONATE-2 short FM-D field. Enables only the
+    // calibrated paired-codec drive preparation for this transmission.
+    bool scheduled_fm=false;
+    // Keep the operator-selected digital level. This disables only the
+    // automatic paired-codec increase for this scheduled field.
+    bool allow_drive=true;
+};
+
+// The UTC slot expired at the final pre-PTT authorization check. No audio
+// was keyed. Callers may skip this one exchange while keeping the calendar.
+class MissedSlot final : public std::runtime_error {
+public:
+    explicit MissedSlot(std::string message):std::runtime_error(std::move(message)){}
 };
 struct RadioBlock {
     double start_utc=0,rx_hz=0;
@@ -35,7 +50,8 @@ struct RadioBlock {
 class Radio {
 public:
     using TransportFactory=std::function<std::unique_ptr<satellite::CivTransport>()>;
-    explicit Radio(matrix_ui::SatelliteHardware hardware={},TransportFactory transport={});
+    explicit Radio(matrix_ui::SatelliteHardware hardware={},TransportFactory transport={},
+                   matrix_ui::Ic7100Usb expected={});
     ~Radio();
     Radio(const Radio&)=delete;
     Radio& operator=(const Radio&)=delete;

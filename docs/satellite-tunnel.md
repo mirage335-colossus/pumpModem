@@ -11,6 +11,13 @@ Choosing **Simulation** for an offline test switches all three views
 until you change the source or restart. Sessions without hardware
 access show live audio as unavailable and keep radio actions disabled.
 
+On first entry, Tunnel copies a valid Legacy station callsign if available.
+Otherwise a live-capable session checks `tunnel-callsign.txt` in the application
+data directory, alongside the `satellites-predictions` directory. On Linux
+the default path is `~/.local/share/datapump/tunnel-callsign.txt`. Use one
+uppercase packet callsign with an optional SSID. This fills only the editable
+outer AX.25 source address. The message text stays independent.
+
 ## Current satellite support and power
 
 Tunnel currently supports the ISS ARISS and SONATE-2 packet services
@@ -41,21 +48,57 @@ Between predicted passes, the IC-7100 listens at the nominal downlink
 when no reference or clock survey is due. Those samples cannot confirm
 a quiet pass or update the orbit.
 
+The waterfall adds each new row at the bottom and scrolls previous rows
+upward. Unused history stays blank, including after **Clear received**.
+
 For an independently tuned receiver, choose **Manual** under **Radio
 control**. Select **Audio device** and, if needed, **Channels** in
 Developer mode. The decoder runs continuously, including outside predicted
 passes. **RF shift (Hz)** records the dial for display. Tune the radio
-yourself and follow Doppler as needed.
+yourself and follow Doppler as needed. Manual starts in **USB-D** unless
+you have explicitly chosen a scan profile. Manual cannot tune the radio, key
+PTT, send probes, collect orbital measurements or scan for time codes.
 
-* For **Auto** or 5× through 100×, use USB-D with the downlink carrier
-  near 550 Hz in the audio. For a wide IF input, choose **IF 12 kHz** or
-  **IF inverted** under [RX scan](#receiving-a-displaced-signal) and tune
-  the signal to IF center.
+* For controlled **Auto** reception or 5× through 100×, Tunnel defaults to
+  **IF 12 kHz**, preserving the raw passband for Doppler and carrier searches.
+  Choose **USB-D** for demodulated audio with the downlink carrier near 550 Hz,
+  or **IF inverted** for a receiver that reverses the spectrum. See
+  [RX scan](#receiving-a-displaced-signal).
 * For 1× through 3×, feed demodulated FM audio to the selected input.
 
-Manual is receive-only. It does not tune the radio, key PTT, send probes,
-collect orbital measurements or scan for time codes. The map and predictions
-remain available as tuning aids.
+With **Rate divider → Auto**, **SONATE-2 FM-D** remains an optional scan of the
+145.825 MHz analog audio. IF 12 kHz is the default controlled IC-7100 scan and
+can receive scheduled fields. USB-D remains available for demodulated audio.
+Scheduled uplinks use paired FM-D and leave the receive VFO on the
+Doppler-adjusted FM-D return dial. Echo decoding remains opt-in.
+
+## Automatic target schedule
+
+The **Auto schedule** list controls which relays Auto may choose for a
+live or simulated send. It appears on Satellite and Developer **Live / Test**. Click a
+row to switch it between **ON** and **OFF**. The initial choices are SONATE-2
+ON and ISS ARISS 145.825 / ISS ARISS 437.825 OFF. The selection is kept for
+the current application session.
+
+With **Target / tracking → Auto**, the planner considers only enabled relays
+that support the selected rate and have a valid transmission plan. It prefers
+the earliest complete feasible pass, then uses a permitted partial plan if no
+complete plan fits. An empty enabled list prevents Auto scheduling and the
+status gives an actionable reason. Choosing a concrete target explicitly
+overrides the Auto schedule list for that target. The list does not filter
+passive tracking or reception.
+
+Before pressing **Transmit**, review the concrete relay and UTC window in the
+preview. The button can be used to approve a schedule while the IC-7100 is
+disconnected. After approval, the application waits for station ownership and
+the IC-7100 USB connection. SONATE-2 skips expired grid slots and keeps the
+original UTC keys. A one-pass page still needs enough keys for completion.
+Standard trains require their original start. If the pass expires, the
+application needs a new approval. A clock jump, conflicting radio identity
+or changed trajectory also stops the job for review. **Cancel** disarms a
+waiting or active schedule. Closing the application ends the approval.
+Check the reason beside **Transmit** if it is unavailable. Live **Transmit
+noise** and active probes always require a specific target.
 
 ## Station and map
 
@@ -99,8 +142,9 @@ negative gain. Power remains the operator's fixed selection.
    **Suggest** draws a number from 10000 through 99999. This group selector
    separates the keys used on air. Anyone with the same keyfile can try other
    channels. It gives no routing, personal addressing or access control.
-2. Leave **Rate divider** and **Pass use** on **Auto** for short pages.
-   On the earliest usable pass Auto prefers 100× (12 Hz). It can choose
+2. Leave **Rate divider** on **Auto**. On other relays, leave **Pass use**
+   on **Auto** for short pages. On the ISS the earliest usable pass prefers
+   100× (12 Hz). It can choose
    50× (24 Hz) to fit the pass or provide extra repair through obstruction.
    Auto reception covers both, even when the stations see different pass
    durations. To use 1× through 25×, select the same rate manually at both
@@ -111,6 +155,23 @@ negative gain. Power remains the operator's fixed selection.
    plus the requested reserve. This engineering estimate gives 100× a
    nominal 3 dB advantage. It cannot predict which individual replies
    will arrive. Simulation permits testing below reserve and flags it.
+   For SONATE-2, **Pass use → Auto**, **Page · one pass** and a percentage
+   schedule use fixed 96-character analog fields for unsigned text up to
+   16 packed source bytes. One field carries one byte position at 12.5 bit/s
+   during the coherent interval. Each opportunity uses a shared four-second
+   UTC grid. Missing positions stay erasures, and a received packet header or
+   declared length never changes a page class or block boundary. Auto searches
+   for a complete page across the forecast before choosing partial progress.
+   Page requires a complete one-pass page. A percentage caps airtime and may
+   leave a partial page. Auto and percentage sends can continue the same
+   locally sealed text at a later pass after pressing **Transmit** to approve
+   one continuation. **Cancel** discards it. Keep the same text, key and
+   channel. Signed text, attachments, larger text and an explicit divider
+   retain the standard packet path. The field record includes a shortened
+   standard packet attempt, so use scheduled fields for small high-sensitivity
+   SONATE-2 text. Live scheduling requires at least 24 dB-Hz modeled USB-D
+   C/N₀ after subtracting the requested reserve. This admission estimate does not measure RF sensitivity
+   or guarantee a successful satellite relay.
 3. Set **Packet callsign** for the outer AX.25 source address only.
    Tunnel encodes exactly the draft. Type a callsign in the message if
    you want one there. It can differ from the packet address and never
@@ -118,10 +179,14 @@ negative gain. Power remains the operator's fixed selection.
    and digits, including at least one of each, with an optional SSID from
    -0 to -15. Empty, malformed and placeholder sources block message,
    file, noise and probe sends. Passive listening needs no callsign.
-   For the shortest diagnostic page, use an unsigned key selection,
-   leave **Pass use** on **Auto** and type exactly `ab3pi` in the message.
-   The preview should show **extra parity (10-bit)**. The **12-bit code**
-   label alongside it describes the error correction used on the air.
+   For the minimum scheduled page, use an unsigned key selection, leave
+   **Rate divider** and **Pass use** on **Auto**, and type exactly `ab3pi` in
+   the message. The preview should show scheduled analog fields and K=54.
+   The fixed protected page uses the existing 54-position source mapping and
+   RS parity across 150 public positions. Longer eligible text selects K=56,
+   58, 60 or 72. On the ISS, the same diagnostic draft shows **extra
+   parity (10-bit)**. Its **12-bit code** label describes the standard
+   error correction on air.
    For an offline test, select **Simulation** before using **Transmit**. The simulation reports whether the
    modeled peer decoded the original bytes. Check **Show simulated RX**
    to show the latest decoded text or attachment in the corresponding
@@ -131,19 +196,22 @@ negative gain. Power remains the operator's fixed selection.
    no inbox entry. **Transmit noise** uses one random
    stripe in the usual outer framing.
    **Simulated pass** defaults to **Predicted pass**. For a repeatable
-   comparison, select 415 s and compare **Blocked each end** at 0% and
+   ISS comparison, select 415 s and compare **Blocked each end** at 0% and
    10%. With sufficient reserve the preview changes from 100× to 50×.
    Each uses 62 exchanges.
 4. With **Live audio** and **IC-7100 USB**, Tunnel uses paired 48 kHz
-   audio. Auto and 5× through 100× default to USB-D and offer 12 kHz IF. The 1× through
-   3× profiles listen in FM-D. All supported uplinks use FM-D. Doppler
+   audio. Auto and 5× through 100× default to IF 12 kHz and offer USB-D.
+   The 1× through
+   3× profiles listen in FM-D. Scheduled SONATE-2 fields use FM-D uplink
+   and leave the return receive dial ready after each simplex transmission.
+   All supported uplinks use FM-D. Doppler
    tracking sets the transmit and receive dials independently, including
-   for a relay using the same nominal frequency both ways. Automatic target selection
-   is for listening. Choose a specific active service for transmission.
-   Verify your callsign, station, frequencies, authorization, RF power,
-   deviation, and relay availability. **TX power → Auto** requests
-   50 W throughout the pass, subject to the radio’s band limit. Neither the RF percentage nor audio volume measures
-   radiated power. Review the displayed UTC window. **Transmit** or
+   for a relay using the same nominal frequency both ways. Auto scheduling
+   uses the enabled **Auto schedule** list above. Verify your callsign,
+   station, frequencies, authorization, RF power, deviation and relay
+   availability. **TX power → Auto** requests 50 W throughout the pass,
+   subject to the radio’s band limit. Neither the RF percentage nor audio
+   volume measures radiated power. Review the displayed UTC window. **Transmit** or
    **Transmit noise** authorizes that send. **Cancel** disarms it.
 5. **Decode live echoes** on **Live / Test** is off by default, including
    when opening the tab. Enable it explicitly for a loopback test. Each exchange
@@ -152,7 +220,9 @@ negative gain. Power remains the operator's fixed selection.
    its expected reply intervals, including the final one. FEC can complete
    before the final stripe. Other traffic overlapping those intervals can
    also be missed. There is no sent-message matching cache, automatic reply,
-   delivery-driven retry or network service.
+   delivery-driven retry or network service. The scheduled SONATE-2 analog
+   receiver processes the return only with **Decode live echoes** enabled. Verified page content
+   cannot request another pass or a transmission.
 
 Use only traffic and power authorized for the operator, service and relay.
 In the US, [47 CFR 97.113(a)(4)](https://www.law.cornell.edu/cfr/text/47/97.113)
@@ -224,14 +294,14 @@ The preview distinguishes the published orbit, a checked timing correction
 and a checked orbital fit. The live display counts accepted measurements for
 the monitored channel. A count alone does not establish a usable orbit.
 
-* With Auto or another USB-D receive profile, Tunnel measures the residual
+* With wide IF or USB-D, Tunnel measures the residual
   carrier of regenerated FM packet bursts before software Doppler removal.
   It uses the actual receive dial and sample time. The FM-D audio profiles
   cannot recover this RF measurement. Audio gaps, retunes and keyed intervals
   break the measurement window. Overlapping ISS and SONATE-2 predictions
   within 1 kHz of a shared 145.825 MHz detection make the identification
   ambiguous and exclude it from learning.
-* Idle USB-D visits last up to 24 seconds. On a selected pass lasting at
+* Idle reference visits last up to 24 seconds. On a selected pass lasting at
   least five minutes the first and last 24 seconds can be used for other
   references on that spacecraft. Arming a transmission or detecting payload
   activity protects the remaining pass. Between selected passes the tuner
@@ -394,7 +464,8 @@ checked full orbits produce new element pairs.
 ### Receiving a displaced signal
 
 Configure **RX scan** on **Satellite Predictions → Satellite Tunnel**. Satellite and Live / Test use the shared selection.
-Use **USB-D** for a conventional receiver. Each carrier measurement searches
+Controlled IC-7100 reception defaults to **IF 12 kHz**. Choose **USB-D**
+for a conventional receiver with demodulated audio. Each carrier measurement searches
 up to 700 Hz either side of the local prediction within the actual passband.
 If recent publications disagree enough to push the estimated error beyond
 700 Hz, Tunnel expands its search before the publication's nominal expiry.
@@ -412,10 +483,12 @@ the IF output yourself. With IC-7100 control, Tunnel borrows the output
 selector and level, restores AF for other profiles and restores the
 original settings on release. Verify the actual radio's spectrum and levels
 before relying on it. See the [IC-7100 manual](https://www.icomamerica.com/api/download.php?fl=JTJGdXBsb2FkcyUyRnN1cHBvcnQlMkZtYW51YWwlMkZJQy03MTAwX0VOR19GTV81LnBkZg%3D%3D&post_id=2288#page=36).
-Raw IF provides a simultaneous ±4 kHz carrier search. A separate filtered
-projection feeds the existing historical USB-D payload search. Its payload
-bandwidth stays narrower. FM-D uplinks and the preset USB-D return VFO
-continue to work independently of this choice.
+The IC-7100 can display FM while delivering the raw 12 kHz IF over USB.
+This receive-only setup uses the IF output with data mode off. The packet
+carrier search covers ±4 kHz simultaneously. A separate filtered projection
+feeds the narrower upper-sideband payload search. Direct beacons and
+auxiliary FM centers use a fixed slice centered on 1,500 Hz in the software
+detector. Scheduled SONATE-2 sends switch to FM-D for both legs.
 
 A wide spectral peak is only a candidate. For a displaced stale FM signal
 the receiver tests a local timing displacement within ±180 seconds, holds
@@ -763,8 +836,10 @@ flags and path state. No AX.25 address, control, length, flag or FCS is decoded.
 The [native receiver](../src/tunnel/receiver.cpp) correlates internal training
 and a protected stripe identity in bounded raw audio. Live listening searches
 both bulk and page training sequences, including while waiting for a
-scheduled send. Auto feeds the same capture to four local decoders, one
-per format at each of 100× and 50×. A manual choice runs only the two
+scheduled send. Standard Auto feeds the same capture to four local decoders,
+one per format at each of 100× and 50×. SONATE-2 Auto also checks fixed
+scheduled fields in the projected IF or USB-D audio. Its FM-D option listens for scheduled fields
+alone. A manual choice runs only the two
 formats at that rate. All have fixed local geometry. Most use
 16 training and 40 identity characters. The 1× bulk format uses 8 and 8,
 25× and 50× bulk use 24 and 40, and 100× bulk uses 48 and 80.
@@ -779,7 +854,7 @@ timing never authorize a transmission.
 
 ### How the USB-D search works
 
-The IC-7100 setup selects wide USB-D FIL1 for slow reception, disables
+With USB-D explicitly selected, the IC-7100 uses FIL1 for slow reception, disables
 the noise blanker and manual notch, and restores the borrowed settings
 when leaving that mode. The [tracking code](../src/tunnel/tracking.cpp) places the predicted
 carrier near 550 Hz, with first upper sidebands near 1,750 and 2,750 Hz.
@@ -935,18 +1010,26 @@ Missing windows stay erasures. A shorter waveform inside a block can
 disturb its decision, but cannot start another block, change its extent,
 or move the following slot. Received AX.25 headers and lengths never
 enter this path. Only a verified protected page can deliver content.
-These trial formats are experimental and have no automatic mode switch.
+The 96-character field profile is now the scheduled SONATE-2 path for eligible
+short unsigned text when the rate divider is **Auto**. The shorter historical
+field experiments remain research inputs, not active scheduler profiles.
 
 The [scheduled 96-byte trial](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/README.md)
-uses one coherent eight-bit decision per reply. The receiver scans
-7,670 samples at 12 ksample/s for each fixed field alignment. The
-calendar supplies the byte coordinate even when earlier replies are
-absent. A 54-byte interleave and 96 distinct repair bytes allow a
-later pass to continue the same protected page. A separate replay can
-estimate a common tone and timing offset from the entire recording
-and rescore the original windows. Only the first pass through the
-audio provides evidence of live completion time. Verification of an
-unsigned page still grants no sender authentication or export rights.
+and the production [page receiver](../src/tunnel/sonate_receiver.cpp) use
+one coherent eight-bit decision per fixed analog field. The public calendar
+supplies an independent pilot and page coordinate for each four-second UTC
+opportunity, including after missed replies or pass gaps. USB-D projection
+and post-FM audio use the same bounded native detector. The receiver keeps
+position-indexed observations across passes, tries a new pass independently,
+then tries bounded combinations with prior passes. Each candidate still passes
+the existing protected page verifier. The live decision uses current samples.
+At the end of a segment the receiver can rescore the stored analog windows
+against a common timing and frequency fit. If a stronger nearby USB-D line
+pulls the carrier estimate more than 2 Hz away from the expected 550 Hz,
+the receiver also checks the nominal projection independently. Disagreement
+reduces confidence and the slot contributes at most one byte.
+Verification
+of an unsigned page still grants no sender authentication or export rights.
 
 The [field recordings and maintenance checks](../_ref/satellites/SONATE-2/README.md)
 preserve all three IC-7100 passes and selected remote IF. In live testing
@@ -954,9 +1037,11 @@ the later pass verified only with 25 earlier observations. Preserve a
 local-only branch when combining sites and count remote outages separately
 from failed detections. The [few-byte trials](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md#few-byte-sensitivity)
 measure the slow analog symbol decision before page verification.
-Their +17 dB-Hz post-FM design point assumes resolved common tone error
-and replies present. At −17 dB-Hz the same test failed. The [native replay](building.md#satellite-tunnel)
-checks the actual combined result and the failure of standalone delivery.
+Their +15 to +17 dB-Hz post-FM results assume resolved common tone error
+and replies present. At −17 dB-Hz the same test failed. The saved recording
+replay verifies one continuation, not a calibrated RF sensitivity or current
+relay availability. The [native tests](building.md#satellite-tunnel) exercise
+the compiled detector and receiver.
 
 The relay always regenerates native 1,200 baud AX.25. Stuffing and NRZI
 constrain uninterrupted tone lengths. At 5× and slower the
@@ -1014,14 +1099,38 @@ geometry. Both ends must also support the selected bulk rate.
 **Pass use → Auto** sends unsigned text up to 16 encoded bytes as a page at
 5× or slower. **Page · one pass** also permits the faster rates and
 rejects attachments, longer text and signing keys. The application never
-truncates the source or removes a chosen signature. Live page scheduling
-searches the full 24-hour local forecast above 5° and selects the first
-pass that can fit the page. Auto takes an earlier 50× opportunity before
-waiting for a longer 100× pass. If neither rate fits, the preview reports
-the shortfall and Auto never drops to a faster profile. At manual rates
-through 5× the planner prefers three complete sweeps, and at 10× and 25×
-it prefers two. It can reduce these counts to one. A page interrupted by an equipment fault
-or cancellation has no queued continuation. A Transmit action covers one pass.
+truncates the source or removes a chosen signature. For standard pages,
+Auto takes an earlier 50× opportunity before waiting for a longer 100× pass.
+If neither fits, the preview reports the shortfall. Auto never drops to a
+faster profile. At manual rates through 5× the planner prefers three complete
+sweeps, and at 10× and 25× it prefers two. It can reduce these counts to one.
+
+SONATE-2 uses its
+separate fixed analog page when the rate divider is Auto and the text is
+eligible. Its scheduler searches the full 24-hour local forecast above 5°,
+accounts for prediction validity and chooses complete windows before partial
+ones. An Auto or percentage send retains the same locally sealed text
+after transmission. Each continuation needs its own approval. **Cancel** discards it. **Page · one
+pass** does not continue. A station reset or other equipment failure can still
+end a page attempt and require operator review.
+
+The key times are Unix UTC seconds congruent to 2 modulo 4. For grid
+index `i = (key − 2) / 4`, pilot `(i + 56) mod 96` and code position
+`(i + 20) mod 150` advance independently. Use both updated endpoints
+and check the station clocks before arming. A late key is skipped.
+An OS clock jump during transmission disarms the schedule. The receiver
+searches field starts from 1.33 to 1.85 seconds after the key and refines
+consistent tone and time estimates. It keeps at most three previous
+segments for up to 48 hours in memory. Keep the receiver, channel and
+key selection stable between passes. Clear received or leaving Tunnel
+discards this evidence. Approving a continuation prioritizes untried
+positions, while allowing previously attempted positions to be repeated.
+The transmitter never knows which ones arrived.
+
+The IC-7100 path verifies its paired playback device and applies the
+existing weak-drive correction only on a recognized native profile with
+TX volume at or below 100%. The original mixer setting is restored on
+release. A higher digital volume does not add a mixer increase.
 
 At 100× the first 60 replies contain 15 initialization equations and
 45 encrypted symbols. Every extra reply through 80 adds one distinct
@@ -1133,11 +1242,18 @@ separately verified signature.
 
 ## Simulation and evidence
 
-The developer suites exercise all eight dividers at ten downlink losses from
+The generic developer suites exercise all eight dividers at ten downlink losses from
 110 to 200 dB. Five pass-use projections share each measured waveform trial.
 An ordinary run reports received, failed and stopped trials separately
 from unavailable pass-use rows and skipped relays. Missing coverage or an
 unsupported-only run cannot establish a successful test.
+
+The **Test SONATE-2** grid measures the existing packet modes. Use the
+scheduled simulation through **Simulation → SONATE-2 → Predicted pass** to
+exercise the 96-character field transmitter and analog sample receiver.
+`tunnel_sonate_live` also runs a local clean receive-path check. Neither
+simulation establishes that SONATE-2 is currently activated or that an uplink
+will be relayed.
 
 **Test to fail** repeats the selected grid until **Stop tests**, even after
 a miss. Each round uses a fresh deterministic noise realization. Only

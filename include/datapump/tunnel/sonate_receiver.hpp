@@ -1,0 +1,53 @@
+#pragma once
+#include "datapump/tunnel/sonate_page.hpp"
+#include <memory>
+
+namespace datapump::tunnel::sonate {
+// Repeated visits cannot add equations. Try hard decisions and ranked
+// erasure trials independently before accepting a verified message.
+struct Evidence {
+    std::array<Decision,coordinates> decisions{};
+    void add(unsigned position,const Decision&);
+    unsigned strong() const;
+    Observations accepted() const;
+    std::optional<Recovery> decode(const Keys&,std::string_view channel,
+                                   bool ranked,unsigned required=0) const;
+};
+namespace common {
+struct Window {
+    std::span<const float> audio;
+    double origin{};
+};
+using Windows=std::array<Window,slots>;
+using Train=std::array<Decision,slots>;
+struct Fit {double delay{},hz{}; unsigned support{};};
+Fit estimate(const Train&);
+Train rescore(const Windows&,const Train&);
+}
+enum class Input { fm, usb };
+struct Reception {
+    Slot slot{};
+    Decision decision{};
+    unsigned strong=0;
+    bool continuation=false,ranked=false,refined=false;
+    std::optional<Message> message;
+};
+
+// Serial owner of 48 kHz capture blocks. UTC denotes the first sample.
+// Acquisition receives no transmitter state, packet fields or text class.
+class PageReceiver {
+public:
+    PageReceiver(Keys,std::string channel,Observations history={});
+    ~PageReceiver();
+    PageReceiver(const PageReceiver&)=delete;
+    PageReceiver& operator=(const PageReceiver&)=delete;
+    std::optional<Reception> consume(double utc,std::span<const float>,bool gap,Input);
+    void discontinuity(); // drop incomplete PCM only
+    std::optional<Reception> finish_pass();
+    unsigned strong() const;
+    Reception observe(double key_utc,const Decision&);
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+}

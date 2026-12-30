@@ -31,12 +31,13 @@ if(NOT TARGET datapump_gui_application)
   add_library(datapump_tunnel STATIC EXCLUDE_FROM_ALL
     src/tunnel/security.cpp src/tunnel/transmit.cpp src/tunnel/symbols.cpp
     src/tunnel/receiver.cpp src/tunnel/sideband.cpp src/tunnel/tracking.cpp src/tunnel/stream.cpp src/tunnel/mission.cpp src/tunnel/simulation.cpp
-    src/tunnel/sonate.cpp)
+    src/tunnel/sonate.cpp src/tunnel/sonate_signal.cpp src/tunnel/sonate_page.cpp
+    src/tunnel/sonate_projection.cpp src/tunnel/sonate_receiver.cpp)
   target_include_directories(datapump_tunnel PUBLIC include)
   target_link_libraries(datapump_tunnel PRIVATE datapump_fast datapump_satellite datapump_fft datapump OpenSSL::Crypto)
   add_library(datapump_gui_application STATIC EXCLUDE_FROM_ALL
     src/gui/tunnel/screen.cpp src/gui/tunnel/plots.cpp src/gui/tunnel/controller.cpp
-    src/gui/tunnel/session.cpp src/gui/tunnel/radio.cpp src/gui/tunnel/observation.cpp src/gui/tunnel/packet_carrier.cpp
+    src/gui/tunnel/session.cpp src/gui/tunnel/sonate_schedule.cpp src/gui/tunnel/radio.cpp src/gui/tunnel/observation.cpp src/gui/tunnel/packet_carrier.cpp
     src/gui/tunnel/time_scan.cpp src/gui/tunnel/probe.cpp
     src/gui/application.cpp src/gui/prediction_manager.cpp src/gui/controller.cpp src/gui/executable_checksum.cpp src/gui/gui_smoke.cpp src/gui/launch_command.cpp
     src/gui/screen_console.cpp src/gui/plot_render.cpp src/gui/resource_monitor.cpp src/gui/state.cpp

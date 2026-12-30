@@ -3,6 +3,7 @@
 #include "../src/gui/tunnel/session.hpp"
 #include "fixture_satellite_radio.hpp"
 #include "datapump/audio.hpp"
+#include "datapump/tunnel/sonate_signal.hpp"
 #include "datapump/tunnel/transmit.hpp"
 #include <array>
 #include <atomic>
@@ -20,6 +21,7 @@ const auto rig=std::make_shared<Fake>();
 const std::string codec="hw:CARD=TUNNEL_FIXTURE,DEV=0";
 const std::string manual_device="Tunnel manual fixture";
 std::vector<float> manual_pcm;
+std::span<const float> expected_field_pcm;
 std::atomic<unsigned> capture_opens=0;
 std::atomic<unsigned> capture_passband_hz=20000;
 unsigned playback_opens=0,keyed_frames=0;
@@ -191,12 +193,17 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
         }
         if(!count)break;
         check(count<=pcm.size(),"Unbounded tunnel playback copy");
-        for(std::size_t i=0;i<count;++i)check(pcm[i]==.25f,"Tunnel altered the supplied transmit PCM");
+        for(std::size_t i=0;i<count;++i) {
+            if(expected_field_pcm.empty())check(pcm[i]==.25f,"Tunnel altered the supplied transmit PCM");
+            else check(samples+i<expected_field_pcm.size()&&pcm[i]==expected_field_pcm[samples+i],
+                       "Tunnel altered the scheduled DP0SNX waveform");
+        }
         samples+=count;
         if(fail_playback)throw std::runtime_error("Injected output underrun");
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    check(samples==1440,"Tunnel did not emit exactly one supplied PCM block");
+    check(samples==(expected_field_pcm.empty()?1440:expected_field_pcm.size()),
+          "Tunnel did not emit exactly one supplied PCM block");
     ++keyed_frames;
     playback_returned=true;
 }
@@ -211,6 +218,14 @@ int main() try {
     tunnel_ui::Radio radio(hardware,[]{auto result=std::make_unique<Transport>();active_transport=result.get();return result;});
     const tunnel_ui::RadioTuning dials{145825000,145825000};
     std::array<float,1440> pcm;pcm.fill(.25f);
+    {
+        auto expected=matrix_ui::Ic7100Usb{"/dev/ttyUSB4",codec,"TEST","different-generation",{}};
+        tunnel_ui::Radio bound(hardware,tunnel_ui::Radio::TransportFactory{},expected);
+        const auto before=key_count();
+        rejects([&]{bound.transmit(dials,10,pcm,true);},"station changed");
+        check(key_count()==before&&!capture_opens,"Mismatched prebound USB device reached capture or PTT");
+        bound.stop();
+    }
     const auto send=[&] {radio.transmit(dials,10,pcm,true);};
     rejects([&]{radio.transmit(dials,10,pcm,false);},"approval");
     rejects([&]{radio.transmit(dials,0,pcm,true);},"watts");
@@ -355,6 +370,45 @@ int main() try {
         check(!rig->keyed&&rig->frequency==original_frequency&&rig->mode==original_modes&&rig->power==original_power,
               "Tunnel did not restore borrowed radio controls");
     }
+    {
+        tunnel_ui::Radio scheduled(hardware,[]{auto result=std::make_unique<Transport>();active_transport=result.get();return result;});
+        const tunnel_ui::RadioTuning field_dials{145825000,145825000,false,true};
+        auto quiet_field=field_dials;quiet_field.allow_drive=false;
+        const auto up=tunnel::transmit("AB3PI","DP0SNX",tunnel::sonate::field(0,166));
+        expected_field_pcm=up;
+        scheduled.transmit(quiet_field,10,up,true,{},[&]{return quiet_field;});
+        expected_field_pcm={};
+        const auto after_scheduled=key_count();
+        rejects([&]{scheduled.transmit(dials,10,pcm,true);},"profile changed");
+        check(key_count()==after_scheduled,"Changed scheduled FM-D profile reached PTT");
+        scheduled.stop();
+    }
+    {
+        auto unknown=hardware;
+        unknown.native_mixer=true;
+        unknown.playback=[](const auto&) {return matrix_ui::Ic7100Playback{};};
+        tunnel_ui::Radio scheduled(unknown,[]{auto result=std::make_unique<Transport>();active_transport=result.get();return result;});
+        const tunnel_ui::RadioTuning field_dials{145825000,145825000,false,true};
+        const auto before=key_count();
+        rejects([&]{scheduled.transmit(field_dials,10,pcm,true);},"playback level is unknown");
+        check(key_count()==before,"Unknown paired codec metadata reached PTT");
+        scheduled.stop();
+    }
+    {
+        tunnel_ui::Radio scheduled(hardware,[]{auto result=std::make_unique<Transport>();active_transport=result.get();return result;});
+        const tunnel_ui::RadioTuning field_dials{145825000,145825000,false,true};
+        const auto before_missed=key_count();
+        bool typed=false;
+        try {
+            scheduled.transmit(field_dials,10,pcm,true,{},[&]{return field_dials;},[]()->bool {
+                throw tunnel_ui::MissedSlot("scheduled slot expired before PTT");
+            });
+        } catch(const tunnel_ui::MissedSlot& error) {
+            typed=std::string_view(error.what())=="scheduled slot expired before PTT";
+        }
+        check(typed&&key_count()==before_missed,"Missed slot lost its type or reached PTT");
+        scheduled.stop();
+    }
     radio.receive(dials.rx_hz,480);
     generation="2";rejects([&]{radio.receive(dials.rx_hz,480);},"changed");generation="1";
     radio.stop();
@@ -471,6 +525,63 @@ int main() try {
         panel.poll(true);
         check(!panel.running()&&key_count()==keys_before&&played==playback_opens,
               "Prediction settings left the Manual stream running or keyed the radio");
+    }
+    {
+        // Resume a known sealed page. Attach with just the last original
+        // key left and verify the emitted waveform, including its pilot.
+        using namespace tunnel_ui;
+        Memory memory;
+        Job job;
+        auto& settings=job.settings;
+        settings.site={30.5052,-97.8203,240};
+        settings.live=settings.approved=true;
+        settings.target="sonate-2";settings.callsign="AB3PI";settings.tx_power.watts=10;
+        job.action=Action::send;job.data={'a','b','3','p','i'};
+        memory.mission.station(settings.site);
+        const auto epoch=memory.mission.orbit(59112)->epoch_utc();
+        const auto record=tunnel::seal_page({},"0",job.data,static_cast<std::int64_t>(epoch));
+        auto& prior=memory.tx;
+        prior.records.push_back(record);prior.divider=100;prior.page=true;
+        prior.sonate_required=54;prior.attempted.set(0);prior.relay_id=settings.target;
+        job.pass=offer_pass(memory.mission,settings,epoch,2,false,&prior);
+        check(job.pass&&job.pass->plan.exchanges()>3,"Missing late-attachment fixture pass");
+        const auto& plan=job.pass->plan;
+        const auto last=tunnel::sonate::slot_at(plan.exchange_start(plan.exchanges()-1));
+        const auto code=tunnel::sonate::encode(record);
+        const auto up=tunnel::transmit("AB3PI","DP0SNX",tunnel::sonate::field(last.pilot,code.at(last.position)));
+        const auto before=key_count();
+        auto station=hardware;
+        const auto start=std::chrono::steady_clock::now();
+        station.satellite_clock=[&] {
+            return last.utc-2.85+std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+        };
+        const auto transport=[] {
+            auto result=std::make_unique<Transport>();active_transport=result.get();return result;
+        };
+        std::string status;
+        bool waiting=false;
+        Events events;
+        events.status=[&](std::string message) {
+            if(message.starts_with("Waiting for IC-7100 USB"))waiting=true;
+            status=std::move(message);
+        };
+        auto stale=job;
+        stale.pass->correction=satellite::Adjustment{1.,0.,epoch};
+        rejects([&]{run(stale,memory,station,events,{},transport);},"prediction changed");
+        check(key_count()==before&&!active_transport,"Changed prediction reached physical setup");
+        unsigned discovers=0;
+        station.discover=[&](auto port,auto serial) {
+            if(!discovers++)return matrix_ui::Ic7100Usb{.error="Disconnected"};
+            return hardware.discover(port,serial);
+        };
+        expected_field_pcm=up;
+        run(job,memory,station,events,{},transport);
+        expected_field_pcm={};
+        check(waiting&&key_count()==before+1&&prior.last_key==last.utc&&prior.next==1&&
+              prior.attempted.test(last.position)&&status.find("1 scheduled 96-character field")!=std::string::npos&&
+              status.find(std::to_string(plan.exchanges()-1)+" missed UTC keys")!=std::string::npos,
+              "Late attachment moved a key, lost the remaining slot or sent a catch-up burst");
+        unkeyed();
     }
     std::cout<<"Tunnel FM-D radio fixture passed\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

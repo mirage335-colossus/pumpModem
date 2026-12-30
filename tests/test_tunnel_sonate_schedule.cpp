@@ -1,0 +1,329 @@
+#include "gui/tunnel/session.hpp"
+#include "datapump/satellite/beacon_history.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <stop_token>
+#include <thread>
+#include <vector>
+
+namespace {
+using namespace datapump;
+using namespace datapump::gui::tunnel_ui;
+namespace matrix_ui=datapump::gui::matrix_ui;
+using datapump::satellite::Pass;
+void check(bool ok,const char* why) {if(!ok)throw std::runtime_error(why);}
+
+struct Ref {
+    double open=0,close=0,edge=0,peak=0;
+    unsigned fresh=0,count=0;
+};
+
+bool preferred(const Ref& a,const Ref& b) {
+    if(a.fresh!=b.fresh)return a.fresh>b.fresh;
+    if(a.count!=b.count)return a.count>b.count;
+    if(std::abs(a.edge-b.edge)>1e-6)return a.edge>b.edge;
+    return a.peak<b.peak;
+}
+
+std::optional<Ref> brute(const Pass& pass,double ready,unsigned budget,unsigned needed,
+                         const std::bitset<150>* attempted=nullptr) {
+    std::optional<Ref> best;
+    for(double key=2.;key+4<=pass.end_utc;key+=4) {
+        if(key+1e-6<std::max(pass.start_utc,ready))continue;
+        const unsigned cap=std::min<unsigned>({96,budget,
+            unsigned(std::floor((pass.end_utc-key+1e-6)/4))});
+        for(unsigned n=1;n<=cap;++n) {
+            unsigned fresh=0;
+            for(unsigned i=0;i<n;++i) {
+                const auto coordinate=tunnel::sonate::slot_at(key+i*4).position;
+                if(!attempted||!attempted->test(coordinate))++fresh;
+            }
+            Ref candidate{key,key+n*4,std::min(key-pass.start_utc,pass.end_utc-key-n*4),
+                std::abs(key+n*2-pass.peak_utc),fresh,n};
+            if(n>=needed&&(!best||preferred(candidate,*best)))best=candidate;
+        }
+    }
+    if(best&&best->count>=needed)return best;
+    return {};
+}
+
+void compare(const Schedule& actual,const Ref& expected) {
+    check(actual.window.repetitions==1,"expected an admitted scheduled window");
+    check(std::abs(actual.window.open-expected.open)<1e-6&&
+          actual.exchanges()==expected.count&&
+          std::abs(actual.window.close-expected.close)<1e-6&&
+          actual.fresh_positions==expected.fresh,
+          "production schedule differed from brute-force candidate order");
+}
+
+void approved_offer_is_concrete_and_frozen() {
+    constexpr satellite::Site cedar{30.5052,-97.8203,240};
+    tunnel::Mission mission;
+    mission.station(cedar);
+    const auto* sonate=tunnel::relay("sonate-2");
+    check(sonate,"missing SONATE-2 relay");
+    const auto epoch=mission.orbit(sonate->norad)->epoch_utc();
+    Settings settings;
+    settings.live=true;
+    settings.site=cedar;
+    settings.callsign="AB3PI";
+    settings.target="auto";
+    const auto automatic=offer_pass(mission,settings,epoch,5,false);
+    check(automatic&&automatic->relay_id=="sonate-2",
+          "default Auto selected a disabled ISS service");
+    const auto* selected=tunnel::relay(automatic->relay_id);
+    check(automatic->plan.window.repetitions&&automatic->end()>automatic->plan.window.open&&
+          automatic->receiver==mission.receiver(),
+          "live Auto returned an incomplete or unbound approved pass");
+    const auto parent=mission.orbit(selected->norad);
+    check(parent&&parent->gp()==automatic->orbit.gp(),
+          "approved pass did not retain its selected orbit");
+
+    settings.auto_relays.clear();
+    check(!offer_pass(mission,settings,epoch,5,false),"empty Auto list still offered a pass");
+    settings.target=automatic->relay_id;
+    const auto explicit_target=offer_pass(mission,settings,epoch,5,false);
+    check(explicit_target&&explicit_target->relay_id==automatic->relay_id&&
+          explicit_target->plan.window.open==automatic->plan.window.open&&
+          explicit_target->plan.exchanges()==automatic->plan.exchanges(),
+          "explicit target preview differed from the approved Auto offer");
+
+    settings.target="auto";
+    settings.auto_relays={"iss-vhf","iss-uhf","sonate-2"};
+    const auto all=offer_pass(mission,settings,epoch,5,false);
+    check(bool(all),"enabling ISS lost a usable SONATE-2 pass");
+    bool iss=false;
+    for(const auto& r:tunnel::relays()) {
+        settings.auto_relays={std::string(r.id)};
+        const auto single=offer_pass(mission,settings,epoch,5,false);
+        settings.target=r.id;
+        const auto pinned=offer_pass(mission,settings,epoch,5,false);
+        settings.target="auto";
+        check(bool(single)==bool(pinned),"one-service Auto disagreed with an explicit target");
+        if(!single)continue;
+        check(single->relay_id==r.id&&single->plan.window.open==pinned->plan.window.open,
+              "one-service Auto leaked to a different pass");
+        iss|=r.norad==25544;
+        check((!all->plan.partial&&single->plan.partial)||
+              (all->plan.partial==single->plan.partial&&all->plan.window.open<=single->plan.window.open),
+              "Auto skipped an earlier usable pass of an enabled service");
+    }
+    check(iss,"fixture did not include a usable ISS opportunity");
+    settings.auto_relays={"iss-vhf","iss-uhf","sonate-2"};
+    Outgoing resume;
+    resume.records.resize(1);
+    resume.page=true;
+    resume.sonate_required=54;
+    resume.attempted.set(0);
+    resume.relay_id=sonate->id;
+    settings.target="auto";
+    const auto resumed=offer_pass(mission,settings,epoch,2,false,&resume);
+    check(resumed&&resumed->relay_id==resume.relay_id,
+          "approved continuation changed relay while resolving its pass");
+}
+
+void wait_for_same_station_and_cancel() {
+    constexpr satellite::Site cedar{30.5052,-97.8203,240};
+    tunnel::Mission mission;
+    mission.station(cedar);
+    const auto* relay=tunnel::relay("sonate-2");
+    const double epoch=mission.orbit(relay->norad)->epoch_utc();
+    mission.receiver(satellite::beacon_receiver_tag("fixture-radio"));
+    ApprovedPass pass{std::string(relay->id),{},*mission.orbit(relay->norad),
+                      mission.correction(relay->norad,epoch),mission.receiver()};
+    pass.plan.divider=100;
+    pass.plan.train={96,1,4.,true,54};
+    pass.plan.sonate_required=54;
+    pass.plan.window={epoch+40.,epoch+440.,1,96};
+    check(mission.prediction_valid(relay->norad,pass.plan.window.open,pass.end()),
+          "fixture pass exceeded the bundled prediction validity");
+
+    const auto make_station=[](std::string serial,std::string generation) {
+        return matrix_ui::Ic7100Usb{.port="/dev/ttyUSB-fixture",.pcm="hw:fixture",
+            .serial=std::move(serial),.generation=std::move(generation)};
+    };
+    std::atomic<unsigned> discoveries=0;
+    std::atomic<unsigned> discoveries_while_busy=0;
+    Memory memory;
+    memory.station_available=false;
+    matrix_ui::SatelliteHardware hardware;
+    const auto clock_origin=std::chrono::steady_clock::now();
+    hardware.satellite_clock=[epoch,clock_origin] {
+        return epoch+std::chrono::duration<double>(std::chrono::steady_clock::now()-clock_origin).count();
+    };
+    hardware.elapsed_clock=[] {return std::chrono::steady_clock::now();};
+    hardware.discover=[&](std::string_view,std::string_view) {
+        ++discoveries;
+        if(!memory.station_available)++discoveries_while_busy;
+        return make_station("fixture-radio","generation-2");
+    };
+    Events events;
+    std::string status;
+    events.status=[&](std::string text){status=std::move(text);};
+    std::stop_source stop;
+    std::jthread release_owner([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        memory.station_available=true;
+    });
+    const auto attached=await_station(pass,hardware,memory,events,stop.get_token());
+    release_owner.join();
+    check(attached&&attached.serial=="fixture-radio"&&
+          attached.generation=="generation-2"&&discoveries>0&&discoveries_while_busy==0,
+          "waiting schedule did not admit the same radio after a pre-acquisition reboot");
+    check(status.find("Waiting")!=std::string::npos,
+          "station ownership wait did not report its blocked state");
+
+    hardware.discover=[&](std::string_view,std::string_view) {
+        ++discoveries;
+        return make_station("different-radio","generation-1");
+    };
+    bool changed=false;
+    try {(void)await_station(pass,hardware,memory,events,stop.get_token());}
+    catch(const Error& error){changed=std::string_view(error.what()).find("changed")!=std::string_view::npos;}
+    check(changed,"waiting approval silently attached a different physical radio");
+
+    hardware.discover=[&](std::string_view,std::string_view) {
+        return make_station("fixture-radio","generation-2");
+    };
+    hardware.satellite_clock=[epoch]{return epoch+600.;};
+    bool expired=false;
+    try {(void)await_station(pass,hardware,memory,events,stop.get_token());}
+    catch(const Error& error){expired=std::string_view(error.what()).find("expired")!=std::string_view::npos;}
+    check(expired,"expired approved window still acquired the station");
+
+    unsigned clock_reads=0;
+    hardware.satellite_clock=[&epoch,&clock_reads] {
+        return epoch+(clock_reads++?80.:40.);
+    };
+    bool jumped=false;
+    try {(void)await_station(pass,hardware,memory,events,stop.get_token());}
+    catch(const Error& error){jumped=std::string_view(error.what()).find("Clock changed")!=std::string_view::npos;}
+    check(jumped,"clock jump while waiting retained an old approved window");
+
+    stop.request_stop();
+    hardware.discover=[&](std::string_view,std::string_view) -> matrix_ui::Ic7100Usb {
+        ++discoveries;
+        return {.error="Disconnected fixture"};
+    };
+    const auto before=discoveries.load();
+    const auto cancelled=await_station(pass,hardware,memory,events,stop.get_token());
+    check(!cancelled&&discoveries==before,
+          "cancelled wait performed radio discovery or continued acquiring");
+}
+
+void checks() {
+    const auto* relay=tunnel::relay("sonate-2");
+    check(relay,"missing SONATE-2 relay");
+    Settings s;s.live=true;s.pass_percent=0;
+    const Pass long_pass{1001,1600,1300,35};
+    const std::vector<Pass> one{long_pass};
+    auto actual=schedule_sonate(s,*relay,one,1000,5,nullptr,nullptr,one);
+    auto expected=brute(long_pass,1000,96,58);
+    check(expected.has_value(),"reference failed to find the long-pass fit");
+    compare(actual,*expected);
+    check(actual.divider==100&&actual.train.page&&actual.train.exchange==4&&
+          actual.sonate_required==58&&!actual.partial,
+          "fixed analog field train metadata changed");
+
+    // A first pass can make partial progress while a later pass can fit the
+    // complete protected page. The planner must search before returning it.
+    const std::vector<Pass> two{{1000,1180,1090,20},{2000,2420,2210,40}};
+    actual=schedule_sonate(s,*relay,two,1000,5,nullptr,nullptr,two);
+    expected=brute(two[1],1000,96,58);
+    check(expected.has_value(),"later complete reference was not feasible");
+    compare(actual,*expected);
+    check(actual.window.open>=2000,"partial earlier pass displaced a complete later pass");
+
+    // Readiness is rounded up to the next shared UTC slot. A partial pass
+    // remains useful in Auto and carries the exact number of available slots.
+    const std::vector<Pass> short_pass{{1000,1199,1099,15}};
+    actual=schedule_sonate(s,*relay,short_pass,1111,5,nullptr,nullptr,short_pass);
+    check(actual.partial&&actual.exchanges()==21&&actual.window.open==1114&&
+          actual.window.close==1198&&actual.fresh_positions==21,
+          "late short pass did not preserve public slot boundaries");
+    s.sweep_policy=SweepPolicy::page;
+    const auto declined=schedule_sonate(s,*relay,short_pass,1111,5,nullptr,nullptr,short_pass);
+    check(!declined.window.repetitions&&declined.sonate_required==58,
+          "explicit Page policy admitted a partial protected page");
+
+    // Pass-use is an airtime ceiling and never rounds a request beyond it.
+    s.sweep_policy=SweepPolicy::automatic;s.pass_percent=50;
+    const std::vector<Pass> percentage{{1000,1400,1200,15}};
+    actual=schedule_sonate(s,*relay,percentage,1000,5,nullptr,nullptr,percentage);
+    check(actual.partial&&actual.exchanges()==50&&
+          actual.window.close-actual.window.open<=200.000001,
+          "SONATE schedule exceeded its requested pass-use percentage");
+
+    // Attempts are not reception evidence. A previously attempted public
+    // coordinate can still be scheduled when no new coordinate is available.
+    Outgoing resume;resume.page=true;resume.sonate_required=58;
+    resume.attempted.set();
+    s.pass_percent=0;
+    const std::vector<Pass> resume_pass{{3000,3230,3115,15}};
+    actual=schedule_sonate(s,*relay,resume_pass,3000,5,&resume,nullptr,resume_pass);
+    check(actual.partial&&actual.window.repetitions&&actual.fresh_positions==0&&
+          actual.exchanges()==57,
+          "previously attempted coordinates were incorrectly treated as received");
+
+    // A continuation starts after the last public key already scheduled even
+    // when its input-ready time is earlier. This is independent of coordinate
+    // attempts, which remain eligible to repair a missed observation.
+    resume.last_key=4010;
+    const std::vector<Pass> resumed_later{{4000,4230,4115,15}};
+    actual=schedule_sonate(s,*relay,resumed_later,4000,5,&resume,nullptr,resumed_later);
+    check(actual.window.repetitions&&actual.window.open==4014&&actual.fresh_positions==0,
+          "resume timeline did not advance past its previous public key");
+
+    // Compare the public scheduler to exhaustive selection with an
+    // asymmetric set of attempts. More opportunities near the peak can
+    // duplicate earlier positions, even though a later interval is fresh.
+    resume.last_key=0;
+    resume.divider=100;
+    resume.records.resize(1);
+    resume.attempted.reset();
+    check(!resume.pending(),"never-played scheduled page left a pending send");
+    for(unsigned i=0;i<65;++i)
+        resume.attempted.set(tunnel::sonate::slot_at(1002.+4.*i).position);
+    check(resume.pending(),"approved continuation lost the sealed record");
+    expected=brute(long_pass,1000,96,58,&resume.attempted);
+    check(expected.has_value(),"no reference for asymmetrical continuation");
+    compare(schedule(s,*relay,one,1000,5,false,&resume),*expected);
+
+    // Integration controls exercise the same entry point as GUI preview.
+    check(!schedule(s,*relay,one,1000,5,false,nullptr,true).sonate_required&&
+          !schedule(s,*relay,one,1000,17,false).sonate_required&&
+          !schedule(s,*relay,one,1000,2,true).sonate_required,
+          "noise, larger messages or files entered the scheduled text profile");
+    s.divider=50;
+    check(!schedule(s,*relay,one,1000,5,false).sonate_required,"manual rate was ignored");
+    s.divider=0;
+    s.downlink.loss_db=160;
+    bool insufficient=false;
+    try {(void)schedule(s,*relay,one,1000,5,false);}
+    catch(const Error&) {insufficient=true;}
+    check(insufficient,"live scheduled profile dropped the operator reserve");
+    s.live=false;
+    s.simulation_seconds=400;
+    auto fixture=schedule(s,*relay,{},1000,5,false);
+    check(fixture.sonate_required==58&&fixture.exchanges()==96&&!fixture.predicted_geometry,
+          "fixed-duration simulation used predicted geometry or the live reserve");
+
+    bool rejected=false;
+    try { (void)schedule_sonate(s,*tunnel::relay("iss-vhf"),one,1000,5,nullptr,nullptr,one); }
+    catch(const Error&) {rejected=true;}
+    check(rejected,"SONATE analog scheduler accepted a different relay");
+}
+}
+
+int main() try {
+    checks();
+    approved_offer_is_concrete_and_frozen();
+    wait_for_same_station_and_cancel();
+    std::cout<<"SONATE-2 scheduled pass checks passed\n";return 0;
+}
+catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

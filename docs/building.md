@@ -493,10 +493,29 @@ The [SONATE-2 field fixture](../_ref/satellites/SONATE-2/README.md#replay-from-t
 replays the IC-7100 FM-D audio and verifies the two-pass continuation.
 To rerun only this check after building the group, use
 `ctest --test-dir build/dev -R '^tunnel_sonate_recording$' --output-on-failure`.
+The `tunnel_sonate_live`, `tunnel_sonate_page` and `tunnel_sonate_schedule`
+tests cover the integrated sample receiver, the five fixed page sizes and
+bounded UTC pass planning. `tunnel_short_page` keeps the historical sensitivity
+and USB projection measurements on adapters to the production detector. To run
+the relevant SONATE-2 native checks together, use
+`ctest --test-dir build/dev --output-on-failure -R '^tunnel_(sonate_live|sonate_page|sonate_schedule|sonate_recording|short_page|gui)$'`.
 The optional measurement
 `build/dev/test_tunnel_sonate_recording _ref/satellites/SONATE-2/20261229-2255 9 731`
 adds noise for a 9 dB expected rise in total window power with seed 731.
-The measurement reports failures without requiring a delivery.
+The measurement reports failures without requiring a delivery. It is a
+post-FM recording perturbation, not calibrated RF C/N₀ or a receiver
+qualification at a claimed satellite link margin.
+
+Use `build/dev/test_tunnel_short_page --scheduled96-capture 15.8 4067 regular`
+for a synthetic post-FM UTC replay. It prints the positions, the first
+verified opportunity with 25 prior positions and a separate common fit.
+Use `15 3403 patchy` for the sparse mask and `-17 3403 regular` for the
+negative control. The distinct
+`build/dev/test_tunnel_sonate_live --rf 24 1453 15` runs the full simulated
+USB-D session with 15% blocked at each end and no prior positions. Inspect
+the reported delivery for these measurement modes. The seed controls the
+channel and the page is freshly sealed. See the
+[results and assumptions](validation.md#scheduled-sonate-2-pages-30-december-2026-utc).
 
 The Matrix group also covers the shared catalog, GP precision, mixed-frequency
 fitting, and exchange of checked trajectories between modems. To run just

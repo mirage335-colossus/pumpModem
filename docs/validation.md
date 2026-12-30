@@ -893,6 +893,91 @@ response comparison, GUI self-check and 28 shared contract tests also
 passed on the long-hold change. This was targeted validation, not a
 rerun of every Matrix test or a new on-air experiment.
 
+## Satellite Tunnel scheduling and reception controls, 30 December 2026 UTC
+
+Linux Release passed 28/28 Tunnel tests and 28/28 shared contract tests.
+The six focused GUI checks passed for layout, control contracts, interactions,
+bindings, list reconciliation and the rebuilt application's self-check.
+
+The [Auto schedule](satellite-tunnel.md#automatic-target-schedule) tests
+compare enabled services with individual live offers. They check the
+SONATE-2-only default, both ISS bands, the empty list, an explicit target
+and a continuation pinned to the original relay. The controller tests cover
+disconnected approval, station ownership, waiting, cancellation and a locked
+draft. A temporary offline preview with the local Cedar Park predictions and
+`AB3PI` offered 94 SONATE-2 fields starting at 10:31:10 UTC. Enabling ISS
+VHF changed the preview to the earlier 03:42:56 UTC window. These timestamps
+describe that prediction snapshot and imply no service activation.
+
+The [radio fixture](../tests/test_tunnel_radio.cpp) verifies a changed
+prediction aborts before radio setup. A simulated IC-7100 joining with one
+SONATE-2 opportunity left keyed once, on the last original grid position.
+Additional checks cover clock jumps, identity changes and expired approvals.
+The observation fixtures cover direct and auxiliary references through the
+12 kHz IF path, including inverted spectra. Pixel checks cover initial
+waterfall rows and blank history. These checks involved no new RF operation.
+
+## Scheduled SONATE-2 pages, 30 December 2026 UTC
+
+The [scheduled profile](satellite-tunnel.md#sending-a-page-or-file) now runs
+in the native application. Linux Release passed **28/28** Tunnel tests and
+**28/28** shared contract tests. The native CLI and FLTK application built
+successfully. The GUI check passed again after the last help-text edit.
+
+The [recording test](../tests/test_tunnel_sonate_recording.cpp)
+feeds the original 48 kHz FM-D blocks, gaps and timestamps through the
+application receiver. It reproduced **31 strong positions** from the later
+IC-7100 pass and first verified the page at opportunity **81** with 25
+earlier positions. The second pass alone was insufficient. The earlier
+positions come from the [field record](../_ref/satellites/SONATE-2/README.md).
+The receiver never reads the capture's slot annotations or an AX.25 length.
+Opening the start search to 1.90 s admitted a false strong byte at 1.89982 s.
+The 1.33–1.85 s gate retained all recorded strong decisions and the modeled
+longer turnaround. Recheck it if relay timing or flag padding changes.
+
+The [planner checks](../tests/test_tunnel_sonate_schedule.cpp) compare
+all starts and lengths on bounded fixtures, including overlapping attempted
+positions, percentage limits and a later full fit after a partial pass.
+The GUI test counts guarded, prediction-valid slots independently on every
+5° Cedar Park pass in the bundled epoch week. Eleven windows fit K=72.
+These are geometric opportunities. In one predicted Auto simulation with
+5° horizon, 6 dBi receive gain, 5°/s tumble and no spread, the receiver
+verified the page with 71 strong positions in 84 opportunities. The model
+excluded two greetings, five busy slots and five weak uplinks. A busy or
+inactive service, local obstruction and movement remain outside a planner's
+guarantees. The [radio fixture](../tests/test_tunnel_radio.cpp) checks
+a full DP0SNX waveform, ordered split setup, missed keys, device changes,
+drive checks and restoration. No new over-the-air test was made.
+
+The [native measurement modes](building.md#satellite-tunnel) gave these
+individual synthetic post-FM results. The UTC input repeats each modeled
+12 kHz sample four times for the 48 kHz interface. The prior contains 25
+ideal protected positions. Streaming counts include the prior. The last two
+columns use a separate whole-train fit to the same windows.
+
+| Post-FM C/N₀ | Seed | Replies present | First verified opportunity | Correct bytes after fit | Verified after fit without prior |
+|---|---:|---:|---:|---:|---|
+| +17 dB-Hz | 1128 | 96 | 29 | 96 | yes |
+| +15.8 dB-Hz | 4067 | 96 | 34 | 95 | yes |
+| +15 dB-Hz | 3403 | 46 | 87 | 42 | no |
+| −17 dB-Hz | 3403 | 96 | none | 0 usable anchors | no |
+
+The sparse +15 run also verified with the prior after fitting. At −17 dB-Hz
+neither branch verified. A signal at −17 dB SNR in 2,500 Hz instead has
+about **+17 dB-Hz** C/N₀. These trials do not establish a delivery
+probability or a sensitivity at the antenna.
+
+With USB-D, a simulated stronger 677 Hz interferer originally displaced the
+550 Hz target and produced the wrong byte. The independent nominal
+projection now recovers the expected byte without counting a second
+observation. In separate fixed 400 s USB-D simulations at +22 and +24
+dB-Hz RF (seed 1453, 15% blocked at each end, 70 modeled replies, no spread,
+nominal carrier), both fresh pages verified using ranked evidence.
+The earlier, harder [shifted-carrier trials](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/README.md)
+with fewer replies failed at +22. Keep +24 dB-Hz as the planning reference
+before adding the operator's reserve. These results do not establish an
+equivalent FM-D RF threshold.
+
 ## Satellite Tunnel short replies, 29 December 2026 UTC
 
 The [96-byte field trial](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/field.md)

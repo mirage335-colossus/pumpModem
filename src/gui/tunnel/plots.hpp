@@ -21,7 +21,7 @@ BitmapSource map(const tunnel::Mission&, std::string_view relay_id, double utc,
 BitmapSource tuner(const tunnel::Relay&, const tunnel::Forecast&);
 
 // Auto (0) listens to both slow profiles through the same USB-D front end.
-std::string waterfall_caption(unsigned divider);
+std::string waterfall_caption(unsigned divider,bool wide_if=false);
 
 // PCM is 48 kHz mono. `intensive` selects the longer, higher-resolution
 // narrowband view used by the sensitive receiver.

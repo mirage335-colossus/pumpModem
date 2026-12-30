@@ -1,7 +1,7 @@
-// Test-only short frames. Nothing here is an application profile or a radio command.
+// Offline short-frame experiments and tests of the native scheduled field. No radio commands.
 #include "tunnel_slow_page.hpp"
 #include "tunnel_packet_symbol.hpp"
-#include "tunnel_scheduled96_replay.hpp"
+#include "tunnel_scheduled96.hpp"
 #include "tunnel_scheduled96_usb.hpp"
 #include <iostream>
 #include <numbers>
@@ -192,14 +192,16 @@ void scheduled96_checks(const Record& record) {
     cfg.rf_offset_hz=513.3;cfg.reply_delay_seconds=0;
     const auto down=simulate_downlink(sent,cfg);
     check(down.samples.size()>=usb::input_count,"short USB fixture");
-    usb::Projection projection;
-    const auto projected=projection(target,std::span{down.samples}.first(usb::input_count));
-    check(projected.strong()&&projected.value==value,"USB scheduled field recovery");
+    const auto projected=datapump::tunnel::sonate::project_usb(
+        std::span{down.samples}.first(usb::input_count));
+    const auto projected_decision=Detector{}.decide(target,projected.pcm,0.,.2855,.0385,-14.,false);
+    check(projected_decision.strong()&&projected_decision.value==value,
+          "USB scheduled field recovery");
 }
 
 // Optional single-train replay. Use the exact earlier coordinate mask on
 // a newly sealed record. These are ideal known prior bytes in simulation.
-void scheduled96_trial(const Record& record,double cn0,unsigned seed,std::string_view mode) {
+void scheduled96_trial(const Record& record,double cn0,unsigned seed,std::string_view mode,bool capture) {
     namespace sched=scheduled96;
     const bool blank=mode=="blank",shortened=mode=="short";
     check(std::isfinite(cn0)&&cn0>=-30&&cn0<=60,"trial C/N0 out of range");
@@ -210,6 +212,11 @@ void scheduled96_trial(const Record& record,double cn0,unsigned seed,std::string
     for(unsigned i:{8,9,11,12,14,15,17,19,21,23,25,26,27,28,29,30,31,32,33,34,36,37,38,39,43})
         prior.at[i]=code[i];
     sched::Session session(prior);
+    // Use the same 12 ksample/s post-FM noise samples for the paired UTC
+    // check. The four-sample mean in PageReceiver recovers each one exactly.
+    sched::PageReceiver live({}, "0",prior);
+    unsigned verified=0;
+    double maximum=0;
     sched::Detector detector;
     sched::common::Train initial{};
     sched::common::Windows windows{};
@@ -241,7 +248,25 @@ void scheduled96_trial(const Record& record,double cn0,unsigned seed,std::string
             samples.at(k+lead)+=x[k*4]*std::cos(a)+y[k*4]*std::sin(a);
         }
         const auto start=std::chrono::steady_clock::now();
-        const auto decision=detector.decide(i,samples,1.185);
+        sched::Decision decision;
+        if(capture) {
+            constexpr double first=1798584738.;
+            std::array<float,960> pcm{};
+            std::optional<sched::Reception> result;
+            for(unsigned base=0;base<samples.size();base+=pcm.size()/4) {
+                for(unsigned j=0;j<pcm.size();++j)pcm[j]=samples[base+j/4];
+                if(auto r=live.consume(first+4*i+1.185+double(base)/sched::sample_rate,
+                                       pcm,!base,sched::Input::fm))result=std::move(r);
+            }
+            check(bool(result),"no scheduled decision for complete capture");
+            decision=result->decision;
+            if(result->message) {
+                verify(*result->message);
+                check(!blank&&!shortened&&!verified,"unexpected scheduled capture delivery");
+                verified=i+1;
+            }
+            maximum=std::max(maximum,std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count());
+        } else decision=detector.decide(i,samples,1.185);
         initial[i]=decision;
         windows[i]={samples,1.185};
         present[i]=!drop&&!blank&&!shortened;
@@ -256,6 +281,15 @@ void scheduled96_trial(const Record& record,double cn0,unsigned seed,std::string
                  <<decision.ratio<<','<<decision.delay<<','<<decision.hz<<','<<decision.tracked<<','
                  <<bool(session.alone)<<','<<bool(session.both)<<','<<bool(session.softAlone)<<','
                  <<bool(session.softBoth)<<','<<elapsed<<','<<drop<<'\n';
+    }
+    if(capture) {
+        const auto end=live.finish_pass();
+        if(end&&end->message) {
+            verify(*end->message);
+            check(!blank&&!shortened&&!verified,"unexpected retrospective capture delivery");
+        }
+        std::cerr<<"UTC receiver first="<<verified<<" retrospective="<<bool(end&&end->message)
+                 <<" max_slot_s="<<maximum<<'\n';
     }
     const auto fit=sched::common::estimate(initial);
     const auto replay=sched::common::rescore(windows,initial);
@@ -554,8 +588,8 @@ int main(int argc,char** argv) try {
                               argv[4],std::stod(argv[5]));
         return 0;
     }
-    if(argc==5&&std::string_view(argv[1])=="--scheduled96") {
-        scheduled96_trial(record,std::stod(argv[2]),std::stoul(argv[3]),argv[4]);
+    if(argc==5&&(std::string_view(argv[1])=="--scheduled96"||std::string_view(argv[1])=="--scheduled96-capture")) {
+        scheduled96_trial(record,std::stod(argv[2]),std::stoul(argv[3]),argv[4],std::string_view(argv[1])=="--scheduled96-capture");
         return 0;
     }
     const std::string_view option=argc==2?argv[1]:"";
@@ -584,7 +618,7 @@ int main(int argc,char** argv) try {
         return 0;
     }
     check(argc==1,"usage: test_tunnel_short_page [--compare|--stress|--gates|--binary-holdout|"
-                  "--scheduled96 CN0 SEED CASE|--scheduled96-usb RF_CN0 SEED CASE AUDIO_HZ]");
+                  "--scheduled96[-capture] CN0 SEED CASE|--scheduled96-usb RF_CN0 SEED CASE AUDIO_HZ]");
     geometry(record);scheduled96_checks(record);controls(record);
     for(auto f:formats)clean(f,record);
     for(unsigned bits:{1,4,6,8})whole(record,bits);

@@ -2,53 +2,20 @@
 
 // Bounded synthetic RF replay. Only a public ordinal and a fixed interval
 // of USB audio enter the receiver. No framing or received length is used.
-#include "tunnel_scheduled96_replay.hpp"
-#include "search_fft.hpp"
+#include "tunnel_scheduled96.hpp"
+#include "datapump/tunnel/sonate_projection.hpp"
+#include "datapump/tunnel/sonate_signal.hpp"
 #include <iostream>
 #include <random>
 #include <string_view>
 
 namespace scheduled96::usb {
-namespace fft=datapump::modem::detail::search_fft;
 namespace tunnel=datapump::tunnel;
+namespace sonate=datapump::tunnel::sonate;
+using sonate::Detector;
 constexpr unsigned input_count=46272, fft_size=65536;
-constexpr double step=48000./fft_size;
 constexpr double tau=2*std::numbers::pi;
 static_assert(tunnel::sample_rate==48000&&sample_rate==12000);
-
-class Projection {
-    fft::FloatPlan plan{fft_size};
-    std::vector<Complex> bins=std::vector<Complex>(fft_size),side=std::vector<Complex>(fft_size/4);
-    std::array<float,input_count/4> pcm{};
-public:
-    double carrier_hz=0;  // Estimated separately for each field.
-    std::span<const float> audio() const {return pcm;}
-    Decision operator()(unsigned slot,std::span<const float> input) {
-        if(input.size()!=input_count)throw std::invalid_argument("fixed USB recording size");
-        std::copy(input.begin(),input.end(),bins.begin());
-        std::fill(bins.begin()+input.size(),bins.end(),Complex{});
-        fft::fft(bins,false,plan);
-        // Estimate the FM carrier independently of the modulation. As in
-        // receiver.cpp, retain just the upper sideband at 500–2800 Hz.
-        int carrier=int(std::ceil(350./step));
-        for(int i=carrier+1;i<=int(std::floor(750./step));++i)
-            if(std::norm(bins[i])>std::norm(bins[carrier]))carrier=i;
-        std::fill(side.begin(),side.end(),Complex{});
-        for(int i=int(std::ceil(500./step));i<=int(std::floor(2800./step));++i)
-            side[i]=bins[i+carrier];
-        fft::fft(side,true,plan);
-        for(unsigned i=0;i<pcm.size();++i)pcm[i]=side[i].real();
-
-        // Public 247–324 ms search, with an independent line estimate for
-        // each interval. The normal detector searches -20 through -8 Hz
-        // and zero, then refines by 0.5 Hz. No prior tone lock is assumed.
-        auto d=Detector{}.decide(slot,pcm,0.,.2855,.0385,-14.,false);
-        carrier_hz=carrier*step;d.hz+=carrier_hz;
-        // Approximate white-noise normalization for the retained bandwidth.
-        d.vote*=2300./6000.;
-        return d;
-    }
-};
 
 // Fresh page, no earlier coordinates. The sender and the final evaluator
 // share the reference. The receiver never gets the reference or the mask.
@@ -61,7 +28,6 @@ inline void run(const Record& record,const Bytes& expected,std::int64_t utc,
         throw std::invalid_argument("USB trial needs RF C/N0, seed, regular|blocked|blank|short and audio Hz");
     const auto code=encode(record);
     Session session;
-    Projection project;
     common::Windows windows{};
     common::Train first{};
     std::array<std::vector<float>,slots> audio;
@@ -110,12 +76,17 @@ inline void run(const Record& record,const Bytes& expected,std::int64_t utc,
         if(down.telemetry.cancelled||down.samples.size()<input_count||
            std::abs(down.telemetry.budget.cn0_db_hz-cn0)>1.e-7||
            (drop&&down.telemetry.maximum_scenario_power!=0))throw std::runtime_error("USB trial geometry");
-        const auto d=project(i,std::span{down.samples}.first(input_count));
+        auto projected=sonate::project_usb(std::span{down.samples}.first(input_count));
+        const auto carrier_hz=projected.carrier_hz;
+        const auto raw=Detector{}.decide(i,projected.pcm,0.,.2855,.0385,-14.,false);
+        // Approximate white-noise normalization for the retained bandwidth.
+        const Decision d{raw.slot,raw.value,raw.vote*(2300./6000.),raw.ratio,
+                         raw.delay,raw.hz+carrier_hz,raw.seconds,raw.polarity,raw.tracked};
         session.accept(d);
         // Fit only the residual modulation error across the train.
         // The estimated RF carrier can move separately in every slot.
-        first[i]=d;first[i].hz-=project.carrier_hz;
-        audio[i].assign(project.audio().begin(),project.audio().end());
+        first[i]=d;first[i].hz-=carrier_hz;
+        audio[i]=std::move(projected.pcm);
         windows[i]={audio[i],0.};
         present[i]=!drop&&!shortened;
         const auto reference_hz=cfg.rf_offset_hz+.6*cfg.rf_drift_hz_s;

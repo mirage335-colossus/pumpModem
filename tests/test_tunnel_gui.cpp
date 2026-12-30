@@ -3,16 +3,20 @@
 #include "gui/tunnel/screen.hpp"
 #include "gui/tunnel/controller.hpp"
 #include "../src/gui/satellite_power.hpp"
+#include "datapump/satellite/storage.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 
 using namespace datapump;
@@ -28,6 +32,27 @@ struct Temp {
         ("datapump-tunnel-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     Temp(){check(std::filesystem::create_directory(dir),"Cannot create test folder");}
     ~Temp(){std::error_code ec;std::filesystem::remove_all(dir,ec);}
+};
+struct DataHome {
+    Temp root;
+    std::string variable;
+    std::optional<std::string> previous;
+    explicit DataHome(std::string name):variable(std::move(name)) {
+        if(const auto* value=std::getenv(variable.c_str()))previous=value;
+#ifdef _WIN32
+        check(_putenv_s(variable.c_str(),root.dir.string().c_str())==0,"Could not isolate user data directory");
+#else
+        check(setenv(variable.c_str(),root.dir.c_str(),1)==0,"Could not isolate user data directory");
+#endif
+    }
+    ~DataHome() {
+#ifdef _WIN32
+        (void)_putenv_s(variable.c_str(),previous?previous->c_str():"");
+#else
+        if(previous)(void)setenv(variable.c_str(),previous->c_str(),1);
+        else (void)unsetenv(variable.c_str());
+#endif
+    }
 };
 void wait(Application& app,bool suite=false) {
     const auto end=std::chrono::steady_clock::now()+(suite?600s:50s);
@@ -52,7 +77,7 @@ void layout(Application& app,std::initializer_list<P> pages={P::tunnel_satellite
         for(const auto w:{ui::min_width,ui::default_width,1920}) {
             const int h=w==ui::min_width?ui::min_height:w==ui::default_width?ui::default_height:1080;
             std::vector<std::pair<ui::Rect,std::string>> cells;
-            bool scan=false,probes=false,prior_quiet=false,prior_help=false,clock=false;
+            bool scan=false,probes=false,prior_quiet=false,prior_help=false,clock=false,relays=false;
             for(const auto& c:ui::console_screen())if(c.page==page&&!c.persistent&&app.control(c).visible) {
                 const auto box=app.control_layout(c,w,h);
                 auto item=box.frame;
@@ -65,6 +90,8 @@ void layout(Application& app,std::initializer_list<P> pages={P::tunnel_satellite
                 }
                 if(c.field==F::tunnel_clock_status)
                     clock=c.read_only&&c.multiline&&c.scrollable&&item.h>=28&&item.w>=440;
+                if(c.field==F::tunnel_relays)
+                    relays=c.kind==ui::Kind::list&&item.w>=140&&item.h>=20;
                 if(box.has_label){item.h+=item.y-box.label.y;item.y=box.label.y;}
                 check(item.x>=0&&item.y>=0&&item.x+item.w<=w&&item.y+item.h<=h&&item.w>0&&item.h>0,
                       std::string("Outside window · ")+c.label);
@@ -80,6 +107,7 @@ void layout(Application& app,std::initializer_list<P> pages={P::tunnel_satellite
                 check(cells.size()>=12,"Missing Tunnel controls");
                 check(!scan&&!probes&&!prior_quiet,"Prediction controls duplicated in Tunnel");
                 check(clock==(app.field(F::tunnel_source).selected=="live"),"Tunnel clock status misplaced or clipped");
+                check(relays,"Auto relay list missing or clipped from a Tunnel view");
             }
         }
     }
@@ -255,6 +283,180 @@ void continuous_reception() {
     panel.show(true);
     check(!panel.enabled(C::tunnel_transmit_noise)&&!panel.field(F::tunnel_monitor_echo).visible,
           "Manual allowed radio output");
+    panel.show(false);
+}
+void saved_station_callsign() {
+#ifdef _WIN32
+    DataHome home("LOCALAPPDATA");
+#elif defined(__APPLE__)
+    DataHome home("HOME");
+#else
+    DataHome home("XDG_DATA_HOME");
+#endif
+    const auto profile=datapump::satellite::prediction_directory().parent_path();
+    std::filesystem::create_directories(profile);
+    const auto file=profile/"tunnel-callsign.txt";
+    const auto write=[&](std::string_view contents) {
+        std::ofstream output(file,std::ios::binary|std::ios::trunc);
+        check(bool(output.write(contents.data(),static_cast<std::streamsize>(contents.size()))),
+              "Could not write isolated Tunnel callsign fixture");
+    };
+    matrix_ui::SatelliteHardware hw;
+    hw.discover=[](auto,auto){return matrix_ui::Ic7100Usb{.error="Isolated callsign test"};};
+    tunnel_ui::Controller configured(hw,true);
+    write("AB3PI\r\n");
+    configured.show(true,satellite::Site{30.5052,-97.8203,240.});
+    check(configured.field(F::tunnel_callsign).text=="AB3PI",
+          "Saved valid station callsign was not loaded on first open");
+    configured.show(false);
+
+    tunnel_ui::Controller explicit_station(hw,true);
+    explicit_station.show(true,satellite::Site{30.5052,-97.8203,240.},"N0ABC");
+    check(explicit_station.field(F::tunnel_callsign).text=="N0ABC",
+          "Explicit station callsign did not override the saved call");
+    explicit_station.show(false);
+
+    tunnel_ui::Controller invalid_file(hw,true);
+    write("NOT A CALL\n");
+    invalid_file.show(true,satellite::Site{30.5052,-97.8203,240.});
+    check(invalid_file.field(F::tunnel_callsign).text.empty(),
+          "Invalid saved station callsign was admitted");
+}
+void offline_transmit_schedule() {
+    const auto epoch=tunnel::Mission{}.orbit(59112)->epoch_utc();
+    const auto monotonic=std::chrono::steady_clock::now();
+    std::atomic_uint discoveries=0;
+    matrix_ui::SatelliteHardware hw;
+    hw.satellite_clock=[epoch,monotonic] {
+        return epoch+std::chrono::duration<double>(std::chrono::steady_clock::now()-monotonic).count();
+    };
+    hw.discover=[&](auto,auto) {
+        ++discoveries;
+        return matrix_ui::Ic7100Usb{.error="Disconnected fixture"};
+    };
+    tunnel_ui::Controller panel(hw,true);
+    panel.show(true,satellite::Site{30.5052,-97.8203,240.},"AB3PI");
+    panel.poll(false); // another modem currently owns the shared station
+    const auto relay_row=[&](std::string_view id)->const ui::Record& {
+        const auto& list=panel.field(F::tunnel_relays).records;
+        const auto row=std::ranges::find(list,id,&ui::Record::id);
+        check(row!=list.end(),"Missing Auto relay row · "+std::string(id));
+        return *row;
+    };
+    check(panel.field(F::tunnel_relays).visible&&
+          relay_row("sonate-2").cells.at(0).text=="ON"&&
+          relay_row("iss-vhf").cells.at(0).text=="OFF"&&
+          relay_row("iss-uhf").cells.at(0).text=="OFF",
+          "Auto relay list defaults or visible field changed");
+    check(panel.field(F::tunnel_acquisition).selected=="if"&&
+          panel.caption(ui::Bitmap::tunnel_waterfall).starts_with("IF 12 kHz")&&
+          std::ranges::any_of(panel.field(F::tunnel_acquisition).options,
+              [](const auto& option){return option.id=="usb"&&option.label=="USB-D";}),
+          "Live Tunnel did not default to Wide IF while keeping USB-D selectable");
+    panel.edit(F::tunnel_callsign,"");
+    panel.edit(F::tunnel_message,"ab3pi");
+    panel.poll(false);
+    check(!panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.find("Packet callsign")!=std::string::npos,
+          "A missing packet callsign did not explain the transmit lockout");
+    panel.edit(F::tunnel_callsign,"AB3PI");
+    panel.select(F::tunnel_target,"auto");
+    check(panel.enabled(C::tunnel_transmit),
+          "Valid Auto schedule required an already available radio or explicit target · "+
+          panel.field(F::tunnel_rate).text);
+    const auto ready=panel.field(F::tunnel_rate).text;
+    bool concrete=false;
+    for(const auto& relay:tunnel::relays())
+        concrete=concrete||ready.find(relay.name)!=std::string::npos;
+    check(concrete&&ready.find("SONATE-2")!=std::string::npos&&ready.find("UTC")!=std::string::npos,
+          "Auto transmit offer did not identify its concrete relay and approved UTC window");
+
+    panel.select(F::tunnel_relays,"sonate-2");
+    check(relay_row("sonate-2").cells.at(0).text=="OFF"&&
+          !panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.find("Enable")!=std::string::npos,
+          "An empty Auto relay list did not explain why Transmit was disabled");
+    panel.select(F::tunnel_target,"sonate-2");
+    check(panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.find("SONATE-2")!=std::string::npos,
+          "Explicit SONATE-2 target did not override the Auto relay list");
+    panel.select(F::tunnel_target,"auto");
+    panel.select(F::tunnel_relays,"sonate-2");
+    check(relay_row("sonate-2").cells.at(0).text=="ON"&&panel.enabled(C::tunnel_transmit),
+          "Auto relay could not be enabled again");
+
+    // An operator-selected input mode persists across a radio-input change.
+    panel.select(F::tunnel_acquisition,"usb");
+    check(panel.field(F::tunnel_rate).text.find("USB-D")!=std::string::npos&&
+          panel.caption(ui::Bitmap::tunnel_waterfall).starts_with("USB-D"),
+          "Explicit USB-D choice was not reflected in the preview");
+    panel.select(F::tunnel_acquisition,"if");
+    panel.activate(C::tunnel_transmit);
+    auto until=std::chrono::steady_clock::now()+3s;
+    while(std::chrono::steady_clock::now()<until) {
+        panel.poll(false);
+        if(panel.field(F::tunnel_status).text.find("Waiting for")!=std::string::npos)break;
+        std::this_thread::sleep_for(5ms);
+    }
+    const auto waiting=panel.field(F::tunnel_status).text;
+    check(panel.running()&&waiting.find("Waiting for")!=std::string::npos&&
+          waiting.find("UTC")!=std::string::npos,
+          "Approved Auto pass did not remain armed while the station was unavailable · "+waiting);
+    check(std::ranges::any_of(tunnel::relays(),[&](const auto& relay) {
+        return waiting.find(relay.name)!=std::string::npos;
+    }),"Waiting TX status lost its approved relay");
+    const auto armed_message=panel.field(F::tunnel_message).text;
+    panel.select(F::tunnel_relays,"sonate-2");
+    panel.edit(F::tunnel_message,"changed during approval");
+    check(!panel.field(F::tunnel_relays).enabled&&!panel.field(F::tunnel_message).enabled&&
+          relay_row("sonate-2").cells.at(0).text=="ON"&&
+          panel.field(F::tunnel_message).text==armed_message,
+          "Armed pass allowed its Auto relay set or payload to change");
+    panel.activate(C::tunnel_cancel);
+    check(!panel.running()&&!panel.enabled(C::tunnel_cancel),
+          "Cancelling an offline prepared pass did not release it");
+
+    // With the shared station available but the physical IC-7100 disconnected,
+    // the worker still waits under the same approved SONATE-2 schedule.
+    panel.poll(true);
+    panel.select(F::tunnel_target,"sonate-2");
+    panel.activate(C::tunnel_transmit);
+    until=std::chrono::steady_clock::now()+3s;
+    while(std::chrono::steady_clock::now()<until) {
+        panel.poll(true);
+        if(panel.field(F::tunnel_status).text.find("Waiting for IC-7100 USB")!=std::string::npos)break;
+        std::this_thread::sleep_for(5ms);
+    }
+    const auto waiting_usb=panel.field(F::tunnel_status).text;
+    check(panel.running()&&waiting_usb.find("Waiting for IC-7100 USB")!=std::string::npos&&
+          waiting_usb.find("SONATE-2")!=std::string::npos&&waiting_usb.find("UTC")!=std::string::npos,
+          "SONATE-2 schedule failed to remain armed while its IC-7100 was disconnected · "+waiting_usb);
+    check(discoveries>0,"Disconnected pass never checked paired USB availability");
+    panel.activate(C::tunnel_cancel);
+    check(!panel.running()&&!panel.enabled(C::tunnel_cancel),
+          "Cancelling a disconnected SONATE-2 pass failed");
+
+    panel.select(F::tunnel_source,"simulation");
+    panel.select(F::tunnel_target,"auto");
+    panel.select(F::tunnel_relays,"sonate-2");
+    check(relay_row("sonate-2").cells.at(0).text=="OFF"&&
+          !panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.find("Enable")!=std::string::npos,
+          "Simulation Auto ignored the empty relay set");
+    panel.select(F::tunnel_target,"sonate-2");
+    check(panel.enabled(C::tunnel_transmit),
+          "Explicit simulated SONATE-2 target did not override the Auto relay list");
+
+    tunnel_ui::Controller manual(hw,true);
+    manual.show(true,satellite::Site{30.5052,-97.8203,240.},"AB3PI");
+    manual.radio_input(true,"USB-D fixture","left",0);
+    check(manual.field(F::tunnel_acquisition).selected=="usb",
+          "First manual receive did not start in USB-D");
+    manual.select(F::tunnel_acquisition,"inv");
+    manual.radio_input(false,"","",0);
+    check(manual.field(F::tunnel_acquisition).selected=="inv",
+          "Explicit IF inversion was discarded after changing audio input mode");
+    manual.show(false);
     panel.show(false);
 }
 void interrupted_send() {
@@ -498,6 +700,7 @@ void pass_planning() {
               "UI prediction preview did not expose the published-model expiry boundary");
         const auto norad=tunnel::relay(id)->norad;
         Settings geo;
+        geo.auto_relays={"iss-vhf","iss-uhf","sonate-2"};
         geo.site=mission.station();geo.divider=1;geo.target=id;
         auto plan_for=[&]{return schedule(geo,*tunnel::relay(id),initial.passes,epoch,5,false,nullptr,false,&mission);};
         const auto local=plan_for();
@@ -528,7 +731,8 @@ void pass_planning() {
         const auto chosen=schedule(geo,*simulated,{},epoch+3,5,false,nullptr,false,&mission);
         for(const auto& candidate:tunnel::relays())if(tunnel::available(candidate,100)) {
             auto alt=schedule(geo,candidate,{},epoch+3,5,false,nullptr,false,&mission);
-            check(!alt.window.repetitions||(chosen.window.repetitions&&chosen.window.open<=alt.window.open),
+            check(!alt.window.repetitions||(chosen.window.repetitions&&
+                ((!chosen.partial&&alt.partial)||(chosen.partial==alt.partial&&chosen.window.open<=alt.window.open))),
                   "Auto missed an earlier usable common pass");
         }
         const double edge=initial.valid_until_utc;
@@ -552,24 +756,44 @@ void pass_planning() {
             for(const auto& p:forecast.passes) {
                 longest=std::max(longest,p.end_utc-p.start_utc);
                 const auto fit=complete_window(std::span(&p,1),start+3,0,page);
-                const auto automatic=schedule(s,*tunnel::relay(id),std::span(&p,1),start+3,16,false);
+                const auto automatic=schedule(s,*tunnel::relay(id),std::span(&p,1),start+3,16,false,nullptr,false,
+                    id==std::string_view("sonate-2")?&mission:nullptr);
+                if(id==std::string_view("sonate-2")) {
+                    const double guard=mission.page_guard_seconds(norad,p.end_utc);
+                    const double first=2.+4*std::ceil((std::max(start+3,p.start_utc+guard)-2.)/4.);
+                    unsigned available=0;
+                    while(available<96&&first+(available+1)*4.<=p.end_utc-guard&&
+                          mission.prediction_valid(norad,first,first+(available+1)*4.))++available;
+                    check((automatic.window.repetitions?automatic.exchanges():0)==available,
+                          "Guarded SONATE-2 opportunity missed in the built-in week");
+                    if(automatic.window.repetitions&&!automatic.partial)++opportunities;
+                }
                 if(automatic.window.repetitions) {
-                    check(automatic.divider==(fit.repetitions&&!automatic.extra_repair?100u:50u)&&
-                          (!automatic.extra_repair||fit.repetitions)&&
-                          automatic.window.close<=p.end_utc&&automatic.window.open>=p.start_utc&&
-                          automatic.window.close-automatic.window.open+.001>=automatic.exchanges()*automatic.train.exchange,
-                          "Auto scheduled a page past the horizon or changed rate without a repair deficit");
-                    fallback+=automatic.divider==50;
-                    repaired+=automatic.extra_repair;
-                } else check(p.end_utc-std::max(p.start_utc,start+3)<267.2,"Missed an available 50x pass");
-                if(!fit.repetitions)continue;
+                    if(id==std::string_view("sonate-2")) {
+                        check(automatic.sonate_required>0&&automatic.window.close<=p.end_utc&&
+                              automatic.window.open>=p.start_utc&&automatic.train.exchange==4.0&&
+                              automatic.window.close-automatic.window.open+.001>=automatic.exchanges()*4.0,
+                              "SONATE scheduled analog page lacked complete UTC field timing");
+                    } else {
+                        check(automatic.divider==(fit.repetitions&&!automatic.extra_repair?100u:50u)&&
+                              (!automatic.extra_repair||fit.repetitions)&&
+                              automatic.window.close<=p.end_utc&&automatic.window.open>=p.start_utc&&
+                              automatic.window.close-automatic.window.open+.001>=automatic.exchanges()*automatic.train.exchange,
+                              "Auto scheduled a page past the horizon or changed rate without a repair deficit");
+                        fallback+=automatic.divider==50;
+                        repaired+=automatic.extra_repair;
+                    }
+                } else if(id==std::string_view("iss-vhf")) check(p.end_utc-std::max(p.start_utc,start+3)<267.2,"Missed an available 50x pass");
+                if(!fit.repetitions||id==std::string_view("sonate-2"))continue;
                 check(fit.page_exchanges>=60&&fit.page_exchanges<=80&&fit.close<=p.end_utc&&
                       fit.close-fit.open+.001>=fit.page_exchanges*page.exchange,"Invalid real pass page admission");
                 ++opportunities;
             }
         }
-        std::cout<<id<<" built-in week · "<<opportunities<<" 100x windows · "<<fallback<<" 50x selections ("<<repaired<<" for repair) · longest "<<longest<<" s\n";
-        check(opportunities>0&&fallback>0,"Missing one Auto rate throughout the reference week");
+        std::cout<<id<<" built-in week · "<<opportunities<<(id==std::string_view("sonate-2")?" scheduled windows":" 100x windows")
+                 <<" · "<<fallback<<" 50x selections ("<<repaired<<" for repair) · longest "<<longest<<" s\n";
+        check(opportunities>0&&(id==std::string_view("sonate-2")||fallback>0),
+              "Missing one Auto rate throughout the ISS reference week");
     }
     const auto compact=train_for(s,50,8,false);
     check(complete_window(passes,3,0,compact).page_exchanges==57&&
@@ -678,6 +902,8 @@ void map_and_row(Application& app) {
 void run(bool all) {
     prediction_settings();
     continuous_reception();
+    saved_station_callsign();
+    offline_transmit_schedule();
     // No physical device can be discovered by the disconnected stub.
     {
         matrix_ui::SatelliteHardware hw;
@@ -715,6 +941,13 @@ void run(bool all) {
         panel.edit(F::tunnel_callsign,"AB3PI-15");
         check(panel.field(F::tunnel_rate).text.find("Listen IF 12 kHz")!=std::string::npos,
               "Live preview did not reflect the selected IF scan");
+        panel.select(F::tunnel_acquisition,"sonate-fm");
+        check(panel.field(F::tunnel_acquisition).selected=="sonate-fm"&&
+              panel.field(F::tunnel_rate).text.find("Listen IF")==std::string::npos&&
+              panel.field(F::tunnel_rate).text.find("FM-D")!=std::string::npos&&
+              !panel.field(F::tunnel_probes).enabled,
+              "SONATE-2 FM-D scan was treated as wide IF or enabled incompatible probes");
+        panel.select(F::tunnel_acquisition,"if");
         check(!panel.field(F::tunnel_prior_quiet).checked&&!panel.field(F::tunnel_prior_quiet).enabled,
               "Prior silence confirmation was not opt-in");
         panel.toggle(F::tunnel_prior_quiet,true);
@@ -770,8 +1003,9 @@ void run(bool all) {
           "Tunnel navigation");
     check(!app.enabled(C::tunnel_suite_all)&&!app.enabled(C::tunnel_listen),"Hidden command enabled");
     const auto& scan=app.field(F::tunnel_acquisition);
-    check(scan.options.size()>=3&&scan.selected==scan.options.front().id,
-          "Tunnel scan needs direct USB-D by default");
+    check(scan.options.size()>=4&&scan.selected=="if"&&
+          std::ranges::any_of(scan.options,[](const auto& option){return option.id=="sonate-fm"&&option.label=="SONATE-2 FM-D";}),
+          "Tunnel scan needs wide IF by default and an explicit SONATE-2 FM-D option");
     check(!app.field(F::tunnel_probes).checked&&!app.field(F::tunnel_probes).enabled,
           "Simulation allowed active probe arming");
     app.toggle(F::tunnel_probes,true);
@@ -790,6 +1024,16 @@ void run(bool all) {
     app.select(F::tunnel_source,"simulation");
     check(app.field(F::tunnel_source).selected=="simulation"&&app.field(F::tunnel_spread).visible,
           "Explicit local simulation unavailable");
+    const auto& controls=ui::console_screen();
+    const auto list=std::ranges::find(controls,F::tunnel_relays,&ui::Control::field);
+    check(list!=controls.end()&&list->page==P::tunnel_satellite,"Auto schedule missing from the Satellite page");
+    for(const auto expected:{"ON","OFF"}) {
+        app.select(*list,"iss-uhf");
+        const auto& rows=app.field(F::tunnel_relays).records;
+        const auto row=std::ranges::find(rows,"iss-uhf",&ui::Record::id);
+        check(row!=rows.end()&&row->cells.at(0).text==expected,
+              "Repeated clicks on the ISS UHF row did not reach the Tunnel scheduler");
+    }
     map_and_row(app);
     app.select(F::tunnel_target,"sonate-2");
     app.select(F::tunnel_sim_pass,"sonate-tumble");
@@ -878,7 +1122,6 @@ void run(bool all) {
     check(app.field(F::tunnel_message).text=="ab3pi 1 go","Packet address changed the message");
     app.edit(F::tunnel_channel,"a1");
     check(!app.enabled(C::tunnel_transmit),"Mixed channel accepted");
-    const auto& controls=ui::console_screen();
     const auto combo=std::ranges::find(controls,F::tunnel_channel,&ui::Control::field);
     check(combo!=controls.end(),"Missing editable channel");
     app.preset(*combo,"3");

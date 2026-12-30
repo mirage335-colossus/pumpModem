@@ -1,4 +1,5 @@
 #include "../oscillator_access.hpp"
+#include "../matrix/ic7100_mixer.hpp"
 #include "radio.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/satellite/uplink.hpp"
@@ -24,7 +25,7 @@ double dial(double hz) {
     return std::round(hz);
 }
 RadioTuning tuning(RadioTuning value) {
-    return {dial(value.rx_hz),dial(value.tx_hz),value.ssb_rx};
+    return {dial(value.rx_hz),dial(value.tx_hz),value.ssb_rx,value.scheduled_fm,value.allow_drive};
 }
 double utc_now() {
     return duration<double>(system_clock::now().time_since_epoch()).count();
@@ -38,8 +39,12 @@ struct Radio::Impl {
     std::string manual_device;
     audio::ChannelMode capture_channel=audio::ChannelMode::left_mono;
     std::unique_ptr<satellite::Rig> rig;
+    matrix_ui::Ic7100PcmLease drive_lease;
+    std::optional<matrix_ui::Ic7100Playback> scheduled_playback;
+    bool scheduled_drive_prepared=false;
     satellite::RigPlan plan;
     bool configured=false;
+    std::optional<bool> scheduled_fm;
     std::jthread capture;
     std::mutex mutex;
     std::condition_variable_any ready;
@@ -51,7 +56,8 @@ struct Radio::Impl {
     double capture_passband_hz=0;
     static constexpr std::size_t queue_limit=4*radio_sample_rate;
 
-    Impl(matrix_ui::SatelliteHardware hw,TransportFactory tf):hardware(std::move(hw)),transport(std::move(tf)) {
+    Impl(matrix_ui::SatelliteHardware hw,TransportFactory tf,matrix_ui::Ic7100Usb expected)
+        :hardware(std::move(hw)),transport(std::move(tf)),usb(std::move(expected)) {
         hardware.use_local_defaults();
     }
     void paired() {
@@ -212,22 +218,31 @@ struct Radio::Impl {
             capture.request_stop();ready.notify_all();capture.join();
         }
         std::string error;
+        if(!drive_lease.restore())error="paired mixer restoration unconfirmed";
         if(rig) {
-            try {error=rig->release();}
-            catch(const std::exception& e) {error=e.what();}
+            try {
+                const auto release=rig->release();
+                if(!release.empty())
+                    error=(error.empty()?std::string{}:error+" · ")+"radio restoration unconfirmed: "+release;
+            } catch(const std::exception& e) {
+                error=(error.empty()?std::string{}:error+" · ")+"radio restoration unconfirmed: "+e.what();
+            }
             rig.reset();
         }
         configured=false;manual_device.clear();capture_channel=audio::ChannelMode::left_mono;
+        scheduled_fm.reset();
+        scheduled_playback.reset();
+        scheduled_drive_prepared=false;
         {
             std::lock_guard lock(mutex);
             clear_locked();capture_error={};capture_ready=false;capture_finished=false;suppress=false;capture_passband_hz=0;
         }
-        if(!error.empty())throw std::runtime_error("Check IC-7100. Satellite Tunnel radio restoration unconfirmed: "+error);
+        if(!error.empty())throw std::runtime_error("Check IC-7100. Satellite Tunnel cleanup: "+error);
     }
 };
 
-Radio::Radio(matrix_ui::SatelliteHardware hardware,TransportFactory transport):
-    impl_(std::make_unique<Impl>(std::move(hardware),std::move(transport))) {}
+Radio::Radio(matrix_ui::SatelliteHardware hardware,TransportFactory transport,matrix_ui::Ic7100Usb expected):
+    impl_(std::make_unique<Impl>(std::move(hardware),std::move(transport),std::move(expected))) {}
 Radio::~Radio() {try {stop();}catch(...) {}}
 void Radio::stop() {impl_->stop();}
 void Radio::pause_receive() {impl_->discard(true);}
@@ -278,10 +293,15 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
     requested=tuning(requested);
     if(!std::isfinite(requested_power_watts)||requested_power_watts<=0)
         throw std::runtime_error("Satellite Tunnel RF power must be positive finite watts");
+    if(requested.scheduled_fm&&requested.ssb_rx)
+        throw std::runtime_error("Scheduled SONATE-2 fields require FM-D receive and transmit");
     if(pcm.empty()||pcm.size()>radio_max_transmit_samples||
        std::ranges::any_of(pcm,[](float value){return !std::isfinite(value)||std::abs(value)>1;}))
         throw std::runtime_error("Invalid Satellite Tunnel 48 kHz transmit PCM block");
     auto& s=*impl_;
+    if(s.scheduled_fm&&*s.scheduled_fm!=requested.scheduled_fm)
+        throw std::runtime_error("Satellite Tunnel transmission profile changed during the scheduled pass");
+    if(!s.scheduled_fm)s.scheduled_fm=requested.scheduled_fm;
     satellite::RigPlan plan;
     plan.profile=satellite::RigProfile::tunnel_fm_data;
     plan.wide_rx=requested.ssb_rx;
@@ -297,8 +317,33 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
     std::size_t position=0;
     bool keyed=false;
     try {
-        const auto playback=s.hardware.playback(s.usb);
+        auto playback=s.hardware.playback(s.usb);
         if(playback.muted)throw std::runtime_error("IC-7100 USB playback is muted");
+        if(requested.scheduled_fm&&s.hardware.native_mixer) {
+            const auto paired=s.hardware.discover(s.usb.port,s.usb.serial);
+            if(!paired||paired!=s.usb)
+                throw std::runtime_error("Paired IC-7100 USB device changed before scheduled FM-D playback");
+            if(playback.description.empty())
+                throw std::runtime_error("Paired IC-7100 playback level is unknown for scheduled FM-D");
+            if(s.scheduled_playback&&playback!=*s.scheduled_playback)
+                throw std::runtime_error("Paired IC-7100 playback changed during scheduled FM-D operation");
+            if(s.scheduled_drive_prepared&&!requested.allow_drive) {
+                if(!s.drive_lease.restore())
+                    throw std::runtime_error("Paired mixer restoration unconfirmed");
+                s.scheduled_drive_prepared=false;
+                playback=s.hardware.playback(s.usb);
+                if(playback.muted||playback.description.empty())
+                    throw std::runtime_error("Paired IC-7100 playback readback failed after mixer restore");
+                s.scheduled_playback=playback;
+            } else if(requested.allow_drive&&!s.scheduled_drive_prepared) {
+                playback=matrix_ui::ic7100_prepare_drive(s.usb,s.drive_lease,playback,
+                    s.rig->usb_mod_level(),s.hardware.native_mixer,false);
+                s.scheduled_playback=playback;
+                s.scheduled_drive_prepared=true;
+            } else {
+                s.scheduled_playback=playback;
+            }
+        }
         audio::Options options;
         options.exclusive=true;
         options.minimum_hardware_rate=radio_sample_rate;
@@ -323,12 +368,20 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
             s.paired();
             if(doppler) {
                 const auto corrected=tuning(doppler());
+                if(corrected.scheduled_fm!=requested.scheduled_fm||
+                   corrected.allow_drive!=requested.allow_drive)
+                    throw std::runtime_error("Satellite Tunnel Doppler callback changed the scheduled transmission profile");
                 if(satellite::ic7100_power_group(corrected.rx_hz)!=satellite::ic7100_power_group(requested.rx_hz)||
                    satellite::ic7100_power_group(corrected.tx_hz)!=satellite::ic7100_power_group(requested.tx_hz))
                     throw std::runtime_error("Satellite Tunnel Doppler correction changed radio band");
                 plan.rx_dial_hz=corrected.rx_hz;plan.tx_dial_hz=corrected.tx_hz;
                 s.tune(plan,token);
                 s.discard(true);
+            }
+            if(requested.scheduled_fm&&s.hardware.native_mixer) {
+                const auto current=s.hardware.discover(s.usb.port,s.usb.serial);
+                if(!current||current!=s.usb||s.hardware.playback(s.usb)!=playback)
+                    throw std::runtime_error("Paired IC-7100 device or playback changed during scheduled FM-D preparation");
             }
             const auto error=s.rig->key_transmit([&] {
                 return !token.stop_requested()&&(!still_authorized||still_authorized());
@@ -343,11 +396,21 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
     // the output open, on_format, key acknowledgement or source callback fails.
     try {release_error=s.rig->finish_transmit();}
     catch(const std::exception& error) {release_error=error.what();}
+    std::string mixer_error;
+    if(failure) {
+        const bool restored=s.drive_lease.restore();
+        s.scheduled_playback.reset();
+        s.scheduled_drive_prepared=false;
+        if(!restored)mixer_error="paired mixer restoration unconfirmed";
+    }
     if(release_error.empty())s.discard(false);
-    if(!release_error.empty()) {
-        std::string cause;
-        if(failure)try {std::rethrow_exception(failure);}catch(const std::exception& error){cause=std::string(error.what())+" · ";}
-        throw std::runtime_error(cause+"Check IC-7100. Satellite Tunnel PTT release unconfirmed: "+release_error);
+    if(!release_error.empty()||!mixer_error.empty()) {
+        std::string message="Check IC-7100.";
+        if(!release_error.empty())message+=" Satellite Tunnel PTT release unconfirmed: "+release_error+".";
+        if(!mixer_error.empty())message+=" Satellite Tunnel "+mixer_error+".";
+        if(failure)try {std::rethrow_exception(failure);}
+            catch(const std::exception& error){message+=" Original operation error: "+std::string(error.what())+".";}
+        throw std::runtime_error(std::move(message));
     }
     if(failure)std::rethrow_exception(failure);
 }

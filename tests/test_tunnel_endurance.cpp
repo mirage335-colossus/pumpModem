@@ -82,10 +82,11 @@ void check_auto_page(tunnel::Mission& mission, const satellite::Pass& actual,
     // Only the host clock can open a TX window. Keep its offset at
     // culmination while querying the pass before its actual rise.
     const double host_skew=host_utc-actual.peak_utc;
-    const double ideal_ready=actual.start_utc-pre_rise_seconds+3.;
+    const auto lead=preparation_seconds(settings,*tunnel::relay("sonate-2"));
+    const double ideal_ready=actual.start_utc-pre_rise_seconds+lead;
     const double ready=ideal_ready+host_skew;
     ++score.page_checks;
-    const auto forecast=mission.forecast("sonate-2",ready-3.,minimum_elevation_deg,1500.);
+    const auto forecast=mission.forecast("sonate-2",ready-lead,minimum_elevation_deg,1500.);
     const auto predicted=std::ranges::find_if(forecast.passes,[&](const auto& p) {
         return p.peak_elevation_deg>=minimum_elevation_deg &&
                std::abs(p.peak_utc-actual.peak_utc)<900.;
@@ -95,13 +96,13 @@ void check_auto_page(tunnel::Mission& mission, const satellite::Pass& actual,
     const std::span<const satellite::Pass> ideal_pass(&actual,1);
     const auto ideal=schedule(settings,*tunnel::relay("sonate-2"),ideal_pass,
                               ideal_ready,page_bytes,false,nullptr,false);
-    if(!ideal.window.repetitions||!ideal.train.page)return;
+    if(!ideal.window.repetitions||!ideal.train.page||ideal.partial)return;
     ++score.page_ideal;
     if(predicted==forecast.passes.end())return;
     const std::span<const satellite::Pass> matched_pass(&*predicted,1);
     const auto plan=schedule(settings,*tunnel::relay("sonate-2"),matched_pass,
                              ready,page_bytes,false,nullptr,false,&mission);
-    if(!plan.window.repetitions||!plan.train.page)return;
+    if(!plan.window.repetitions||!plan.train.page||plan.partial)return;
     const double finish=plan.window.open+plan.exchanges()*plan.train.exchange;
     if(!(finish>=plan.window.open&&finish<=plan.window.close+1e-6))return;
     ++score.page_scheduled;

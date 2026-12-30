@@ -89,7 +89,7 @@ void add_prediction_controls(std::vector<Control>& result) {
     item(Kind::choice,F::tunnel_power,{774,56,202,28},"TX power");
     item(Kind::choice,F::tunnel_divider,{986,56,214,28},"Rate divider");
     item(Kind::choice,F::tunnel_acquisition,{0,115,270,28},"RX scan",
-         "Use narrow USB-D or the IC-7100 wide IF output centered at 12 kHz. Select inverted IF for reversed spectrum.");
+         "IC-7100 Auto uses wide IF centered at 12 kHz by default. Manual starts in USB-D. Choose inverted IF for reversed spectrum or SONATE-2 FM-D for scheduled audio.");
     item(Kind::toggle,F::tunnel_probes,{289,115,207,28},"Active probes",
          "Verify authorization, relay activation, callsign and power. Start probes allows short APRS packets when passive measurements are insufficient.");
     item(Kind::toggle,F::tunnel_prior_quiet,{510,115,367,28},"Confirm 3 quiet passes",

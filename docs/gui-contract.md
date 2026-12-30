@@ -105,8 +105,27 @@ of the latest simulated reception have separate switches, both initially
 off. **Packet callsign** is required to send, including noise and probes.
 It sets only the outer packet address. Tunnel preserves the message draft
 independently, including any callsign and its case.
-Select USB-D or 12 kHz IF acquisition under **Satellite Predictions →
-Satellite Tunnel**. Live IC-7100 reception collects inter-pass terrestrial
+
+Tunnel's controlled IC-7100 receiver defaults to **IF 12 kHz** for its wide
+passband and direct-reference searches. USB-D and inverted IF are explicit
+options in the shared **RX scan** selection under **Satellite Predictions →
+Satellite Tunnel**. Scheduled SONATE-2 transmissions still switch to the
+paired FM-D uplink and return profile. The live waterfall adds new history
+at its normal row height and scrolls it into view as history fills.
+
+The **Auto schedule** list on Satellite and Developer **Live / Test** controls
+which services Auto may choose for a transmission. Rows toggle between ON
+and OFF, starting with SONATE-2 enabled and both ISS ARISS bands disabled.
+The list is session-local. A concrete **Target / tracking** selection
+overrides the list, while passive tracking and reception remain available for
+all supported relays. The transmission preview resolves Auto to a concrete
+eligible relay and UTC window. Scheduling can be approved while the IC-7100
+is disconnected. The approved job waits for shared station ownership and USB,
+then skips expired scheduled slots. Clock changes and bound receiver identity
+changes require a new review. Cancel disarms an armed job. The interface
+displays actionable reasons when transmission prerequisites are missing.
+
+Live IC-7100 reception collects inter-pass terrestrial
 clock evidence when Screensaver Auto clock is enabled. See the
 [probe controls](satellite-tunnel.md#optional-active-probes) for prior
 quiet-pass confirmation and authorization.

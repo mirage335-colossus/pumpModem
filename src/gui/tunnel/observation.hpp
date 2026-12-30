@@ -33,8 +33,9 @@ public:
     // carrier measurements only.
     void consume(tunnel::Mission&, double start_utc, std::span<const float>,
                  bool discontinuity = false);
-    // Physical mode of the current visit. CW/voice stay on USB-D.
-    void packet_if(bool enabled,bool inverted=false);
+    // Physical mode of the current visit. CW, packet, and auxiliary FM
+    // references can all use a selected wide IF.
+    void wide_if(bool enabled,bool inverted=false);
     bool using_if() const;
     void reset();
     // End an interrupted survey visit while retaining rotation history so

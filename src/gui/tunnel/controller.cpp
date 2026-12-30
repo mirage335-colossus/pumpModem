@@ -43,6 +43,24 @@ using Clock=execution::Clock;
 double utc_now() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
+// Station-local preference only. Never infer the packet source from a
+// message, a received callsign, or the developer's build configuration.
+std::string configured_packet_call() {
+    try {
+        const auto file=satellite::prediction_directory().parent_path()/"tunnel-callsign.txt";
+        std::error_code error;
+        if(!std::filesystem::is_regular_file(file,error))return {};
+        std::ifstream input(file,std::ios::binary);
+        std::array<char,12> buf{};
+        input.read(buf.data(),buf.size());
+        if(!input.eof()||input.bad())return {};
+        std::string call(buf.data(),std::size_t(input.gcount()));
+        if(call.ends_with('\n'))call.pop_back();
+        if(call.ends_with('\r'))call.pop_back();
+        if(valid_station_callsign(call))return call;
+    } catch(const std::exception&) { /* The editable field remains available. */ }
+    return {};
+}
 std::filesystem::path path(const std::string& utf8) {
     return std::filesystem::path(std::u8string(utf8.begin(),utf8.end()));
 }
@@ -106,7 +124,11 @@ struct Controller::Impl {
     // The live worker owns its operational mission. It passes move-only
     // snapshots through the bounded mailbox; the UI never reads worker state.
     std::optional<tunnel::Mission> operational_mission;
-    bool live_preview_valid=false, noise_preview_valid=false, auto_sonate=false;
+    bool auto_sonate=false,scan_chosen=false;
+    RelaySelection auto_relays=Settings{}.auto_relays;
+    std::optional<ApprovedPass> tx_offer,noise_offer;
+    std::string armed_relay;
+    void invalidate_offers() {tx_offer.reset();noise_offer.reset();}
     double altitude=0;
     Clock::time_point redraw{},reload{};
     BitmapSource sky,expanded_sky,scale;
@@ -162,7 +184,7 @@ struct Controller::Impl {
         // All three views share one source. The session capability gates radio
         // operations independently of the operator's choice of source.
         choices(f(F::tunnel_source),"live",{{"live","Live audio",allow},{"simulation","Simulation"}});
-        choices(f(F::tunnel_acquisition),"usb",{{"usb","USB-D"},{"if","IF 12 kHz"},{"inv","IF inverted"}});
+        choices(f(F::tunnel_acquisition),"if",{{"if","IF 12 kHz"},{"usb","USB-D"},{"inv","IF inverted"},{"sonate-fm","SONATE-2 FM-D"}});
         initialize_place_areas(f(F::tunnel_area));
         f(F::tunnel_place).selected="custom";
         f(F::tunnel_peer).selected="nearby";
@@ -216,7 +238,7 @@ struct Controller::Impl {
         for(const auto& city:satellite::satellite_places)
             if(std::abs(city.site.latitude_deg-site.latitude_deg)<1e-6&&
                std::abs(city.site.longitude_deg-site.longitude_deg)<1e-6) {name=city.name;break;}
-        operational_mission.reset();redraw={};reload={};live_preview_valid=noise_preview_valid=false;
+        operational_mission.reset();redraw={};reload={};invalidate_offers();
         places();
     }
     bool busy() const {return operation!=C::none;}
@@ -243,6 +265,7 @@ struct Controller::Impl {
             rx.altitude_m=satellite::terrain_height_m(rx.latitude_deg,rx.longitude_deg)+satellite::geoid_undulation_m(rx);
         }
         s.target=f(F::tunnel_target).selected;s.callsign=f(F::tunnel_callsign).text;
+        s.auto_relays=auto_relays;
         s.divider=divider();
         s.live=live();s.manual=s.live&&manual;
         s.input_device=input_device;s.input_channels=input_channels;s.shift_hz=shift_hz;
@@ -262,7 +285,8 @@ struct Controller::Impl {
         s.save_predictions=save_predictions;
         s.probes=f(F::tunnel_probes).checked;
         s.prior_quiet=f(F::tunnel_prior_quiet).checked;
-        s.wide_if=f(F::tunnel_acquisition).selected!="usb";
+        s.sonate_fm=f(F::tunnel_acquisition).selected=="sonate-fm";
+        s.wide_if=f(F::tunnel_acquisition).selected=="if"||f(F::tunnel_acquisition).selected=="inv";
         s.if_inverted=f(F::tunnel_acquisition).selected=="inv";
         s.echo=s.live&&f(F::tunnel_monitor_echo).checked;
         s.volume=audio_controls::volume_gain(f(F::tunnel_volume).selected);
@@ -281,6 +305,7 @@ struct Controller::Impl {
         if(!station)return "Waiting for the previous radio operation to stop.";
         if(f(F::tunnel_target).selected=="auto")return "Choose a specific active relay to allow probes.";
         if(!valid_station_callsign(f(F::tunnel_callsign).text))return "Enter a valid station callsign for APRS probes.";
+        if(f(F::tunnel_acquisition).selected=="sonate-fm")return "Choose USB-D or an IF scan for APRS probes. SONATE-2 FM-D is receive only.";
         if(divider()&&divider()<5)return "Choose Auto or 5× or slower for sideband monitoring.";
         return {};
     }
@@ -292,6 +317,17 @@ struct Controller::Impl {
         auto& loss=f(F::tunnel_downlink_loss);
         loss.enabled=configurable()&&!pending&&!paused()&&!geometry;
         loss.disabled_text=geometry?"Predicted SONATE-2 uses geometric loss on both RF legs":"";
+    }
+    void relay_rows() {
+        auto& list=f(F::tunnel_relays);
+        list.records.clear();
+        for(const auto& r:tunnel::relays()) {
+            if(!tunnel::available(r,5))continue;
+            const bool on=auto_relays.contains(r.id);
+            list.records.push_back({std::string(r.id),{
+                {on?"ON":"OFF",5,0,36,25,12,on?ui::TextTone::positive:ui::TextTone::muted,true},
+                {std::string(r.name),45,0,-4,25,12}}});
+        }
     }
     void refresh() {
         for(const auto& c:screen())if(c.field!=F::count&&!c.read_only&&c.kind!=ui::Kind::list)
@@ -308,6 +344,9 @@ struct Controller::Impl {
         const bool may_probe=requirement.empty();
         if(!may_probe&&!probing)probes.checked=false;
         probes.enabled=may_probe&&(idle||(listening()&&probes.checked));
+        auto& relays=f(F::tunnel_relays);
+        if(relays.records.empty())relay_rows();
+        relays.enabled=idle&&!probes.checked;
         f(F::tunnel_message).enabled=(!busy()||listening())&&!paused()&&!pending&&attachment.empty()&&!probes.checked;
         if(paused()&&!busy())f(F::tunnel_power).enabled=true;
         auto& prior=f(F::tunnel_prior_quiet);
@@ -343,17 +382,18 @@ struct Controller::Impl {
         f(F::tunnel_gain).enabled=idle;
         ++revision;
     }
-    void preview() {
+    void preview(bool draw=true) {
         if(!mission||managing)return;
-        scale={};
+        if(draw)scale={};
         preview_radio.mode.clear();preview_radio.dial.clear();
-        live_preview_valid=noise_preview_valid=false;
+        invalidate_offers();
         std::string_view modes;
         try {
             const auto s=settings();
             if(s.site!=mission->station())mission->station(s.site);
             if(mission->radius_miles()!=s.radius_miles)mission->radius_miles(s.radius_miles);
-            const auto now=utc()+(listening()?.001*memory.clock.receive_ms.load():0.);
+            // A receive-only clock correction cannot move a transmit key.
+            const auto now=utc();
             // The live worker publishes the model it actually uses. Avoid a
             // second reader/reloader while it is active.
             if(!busy()&&Clock::now()>=reload) {
@@ -388,16 +428,30 @@ struct Controller::Impl {
                operational_mission->radius_miles()==s.radius_miles)
                 view=&*operational_mission;
             const auto size=attachment.empty()?planning_bytes(s,draft_bytes(f(F::tunnel_message).text),false):attachment.size();
-            const auto* target=choose(*view,s,now,size,!attachment.empty(),operation==C::tunnel_transmit_noise);
+            const auto* resume=paused()?&memory.tx:nullptr;
+            if(s.live&&!s.manual&&armed_relay.empty()&&allow_radio) {
+                if(!resume&&s.target!="auto") {
+                    try {noise_offer=offer_pass(*view,s,now,0,false,nullptr,true);}
+                    catch(const Error&) {noise_offer.reset();}
+                }
+                tx_offer=offer_pass(*view,s,now,size,!attachment.empty(),resume);
+            }
+            const bool no_auto_offer=s.live&&!s.manual&&allow_radio&&s.target=="auto"&&!tx_offer;
+            const auto* target=!armed_relay.empty()?tunnel::relay(armed_relay):
+                tx_offer?tunnel::relay(tx_offer->relay_id):
+                no_auto_offer?nullptr:
+                choose(*view,s,now,size,!attachment.empty(),operation==C::tunnel_transmit_noise);
             auto_sonate=target&&target->id=="sonate-2";
             update_loss_control();
-            sky=map(*view,target?target->id:"",now,s.destination);
-            expanded_sky=map(*view,target?target->id:"",now,s.destination,true);
+            if(draw) {
+                sky=map(*view,target?target->id:"",now,s.destination);
+                expanded_sky=map(*view,target?target->id:"",now,s.destination,true);
+            }
             map_label=s.destination?"Planning for both stations":"Planning for local coverage";
             const auto fc=target?view->forecast(target->id,now,5,86400):tunnel::Forecast{};
             if(target) {
-                scale=tuner(*target,fc);
-                const bool ssb=!s.divider||tunnel::sideband_reception(s.divider);
+                if(draw)scale=tuner(*target,fc);
+                const bool ssb=!(target->id=="sonate-2"&&s.sonate_fm&&!s.divider)&&(!s.divider||tunnel::sideband_reception(s.divider));
                 const bool wide=s.live&&ssb&&s.wide_if;
                 const auto center=fc.tuning?fc.tuning->downlink_hz:target->downlink_hz;
                 const auto dial=ssb&&!wide?tunnel::sideband_dial(center,center,0):std::round(center/100.)*100.;
@@ -410,41 +464,51 @@ struct Controller::Impl {
             auto& label=f(F::tunnel_rate).text;
             if(s.manual) {
                 label="Manual · continuous RX · ";
-                label+=(!s.divider||tunnel::sideband_reception(s.divider))?(s.wide_if?"12 kHz IF":"USB audio"):"FM audio";
+                label+=!s.divider&&s.sonate_fm&&(s.target=="auto"||s.target=="sonate-2")?"SONATE-2 scheduled FM audio":
+                    (!s.divider||tunnel::sideband_reception(s.divider))?(s.wide_if?"12 kHz IF":"USB audio"):"FM audio";
                 label+=" · operator tunes the radio";
-            } else if(!target)label="No compatible Tunnel relay";
+            } else if(!target)label=no_auto_offer?"Auto · no eligible scheduled pass in 24 h":"No compatible Tunnel relay";
             else {
-                if(s.live) {
-                    // A single test exchange is independent of the draft.
-                    const auto noise=schedule(s,*target,fc.passes,now+3,0,false,nullptr,true,view);
-                    noise_preview_valid=noise.window.repetitions&&view->prediction_valid(target->norad,
-                        noise.window.open,noise.window.open+noise.train.exchange);
-                }
-                const auto tx=schedule(s,*target,fc.passes,now+3,size,!attachment.empty(),paused()?&memory.tx:nullptr,false,view);
+                const auto tx=tx_offer?tx_offer->plan:schedule(s,*target,fc.passes,now+preparation_seconds(s,*target),
+                                       size,!attachment.empty(),resume,false,view);
                 const auto& plan=tx.window;
                 const auto seconds=tx.train.exchange*tx.exchanges();
                 std::ostringstream line;
-                line<<target->name<<" · "<<tx.divider<<"× · "<<1200/tx.divider<<" Hz · ";
-                if(paused())line<<tx.train.stripes<<" remaining";
-                else if(tx.train.minimum_stripes)line<<"Page · "<<tx.exchanges()<<(plan.page_exchanges?" frames":" min frames");
-                else {
+                if(tx_offer)line<<"TX "<<target->name<<" · "<<time_label(plan.open)
+                                <<" to "<<time_label(tx_offer->end())<<" · ";
+                if(tx.sonate_required) {
+                    if(!tx_offer)line<<target->name<<" · ";
+                    line<<"scheduled analog · 96-character fields · 12.5 bit/s during field · ";
+                    line<<(plan.repetitions?tx.exchanges():0)<<" fields · K="<<tx.sonate_required<<" · "<<tx.fresh_positions<<" fresh positions";
+                    if(tx.partial)line<<" · partial page";
+                    if(paused())line<<" · press Transmit to approve continuation";
+                    else line<<" · one pass";
+                } else {
+                    if(!tx_offer)line<<target->name<<" · ";
+                    line<<tx.divider<<"× · "<<1200/tx.divider<<" Hz · ";
+                }
+                if(!tx.sonate_required&&paused())line<<tx.train.stripes<<" remaining";
+                else if(!tx.sonate_required&&tx.train.minimum_stripes)line<<"Page · "<<tx.exchanges()<<(plan.page_exchanges?" frames":" min frames");
+                else if(!tx.sonate_required) {
                     const auto sweeps=plan.repetitions?plan.repetitions:std::max(1u,tx.train.sweeps);
                     line<<(tx.train.page?"Page":"Bulk")<<" · "<<sweeps<<(sweeps==1?" sweep":" sweeps");
                 }
                 line<<" · "<<std::fixed<<std::setprecision(1)<<seconds<<" s";
-                if(tx.train.page&&size&&size<=tunnel::short_page_source_bytes)
+                if(!tx.sonate_required&&tx.train.page&&size&&size<=tunnel::short_page_source_bytes)
                     line<<" · compact · extra parity"<<(size<=2?" (10-bit)":size<tunnel::tiny_page_source_bytes?" (26-bit)":
                         size==tunnel::tiny_page_source_bytes?" (34-bit)":" (50-bit)");
-                if(tunnel::coded_page(tx.divider,tx.train.page))line<<" · 12-bit code";
-                if(tx.extra_repair)line<<" · Auto chose extra repair for fades";
+                if(!tx.sonate_required&&tunnel::coded_page(tx.divider,tx.train.page))line<<" · 12-bit code";
+                if(!tx.sonate_required&&target->id=="sonate-2")
+                    line<<" · standard field · relay may shorten long packets";
+                if(tx.extra_repair)line<<(tx.sonate_required?" · extra repair for fades":" · Auto chose extra repair for fades");
                 if(tx.limited_repair)line<<" · limited interruption reserve";
                 if(s.live) {
-                    if(!plan.repetitions)line<<" · no schedulable window in 24 h";
-                    else line<<" · "<<time_label(plan.open)<<(plan.close-plan.open+.001<seconds?" · partial":"");
+                    if(!plan.repetitions)line<<(tx.sonate_required?" · no scheduled field window in 24 h":" · no schedulable window in 24 h");
+                    else if(!tx_offer)line<<" · "<<time_label(plan.open);
+                    if(plan.repetitions&&plan.close-plan.open+.001<seconds)line<<" · partial";
                     const double planned_end=std::min(plan.close,plan.open+seconds);
                     const bool valid=plan.repetitions&&view->prediction_valid(target->norad,
                         plan.open,planned_end);
-                    live_preview_valid=valid;
                     if(fc.receive_hint)line<<" · RX-only orbit hint · TX uses publication";
                     else if(!fc.corrected)line<<" · published orbit only · no validated local fit";
                     else if(fc.observed)line<<" · checked orbital fit";
@@ -464,18 +528,26 @@ struct Controller::Impl {
                                  <<" · peak "<<tx.predicted_peak_deg<<"°";
                     }
                     if(target->id=="sonate-2"&&!s.simulation_seconds)
-                        line<<" · conditional on activation · 500 mW conducted · "
+                        line<<" · predicted only · conditional on activation · 500 mW conducted · "
                             <<(s.simulation_sonate_tumble?"5°/s tumble stress":"steady attitude")
                             <<" · geometric uplink/downlink";
-                    else if(tunnel::planning_margin_db(budget(s,*target),tx.divider)<0)line<<" · below reserve";
+                    else if(tx.sonate_required?tunnel::link_budget(budget(s,*target)).planning_cn0_db_hz<tunnel::sonate::planning_cn0:
+                            tunnel::planning_margin_db(budget(s,*target),tx.divider)<0)line<<" · below reserve";
                 }
                 label=line.str();
-                if(!tunnel::sideband_reception(tx.divider))modes=" · RX/TX FM-D";
+                if(tx.sonate_required&&!s.live)modes=s.sonate_fm?" · simulated FM receiver":" · simulated USB-D receiver";
+                else if(tx.sonate_required&&s.live&&s.wide_if)
+                    modes=s.if_inverted?" · Listen IF inverted · scheduled TX/echo FM-D":
+                                        " · Listen IF 12 kHz · scheduled TX/echo FM-D";
+                else if(tx.sonate_required)modes=s.sonate_fm?" · Listen FM-D · scheduled TX/echo FM-D":
+                                                            " · Listen USB-D · scheduled TX/echo FM-D";
+                else if(!tunnel::sideband_reception(tx.divider))modes=" · RX/TX FM-D";
                 else if(s.live&&s.wide_if)
                     modes=s.if_inverted?" · Listen IF inverted · TX FM-D":" · Listen IF 12 kHz · TX FM-D";
                 else modes=" · RX USB-D · TX FM-D";
             }
         } catch(const std::exception& e) {
+            tx_offer.reset();
             f(F::tunnel_rate).text=e.what();
             map_label=e.what();
         }
@@ -492,7 +564,12 @@ struct Controller::Impl {
             label+=keys.signing->can_sign()?" · SQIsign-I":" · verify only";
         }
         label+=modes;
-        redraw=Clock::now()+std::chrono::seconds(busy()?5:3);++revision;
+        if(configurable()&&!managing) {
+            const auto reason=transmit_requirement(false);
+            if(!reason.empty())label="TX · "+std::string(reason)+"\n"+label;
+        }
+        redraw=draw?Clock::now()+std::chrono::seconds(busy()?5:3):Clock::time_point{};
+        ++revision;
     }
     const Item* current() const {
         if(simulated&&simulated->id==selected&&show_simulated())return &*simulated;
@@ -538,6 +615,33 @@ struct Controller::Impl {
         list.records.push_back(std::move(row));
         inbox.push_back({id,std::move(message)});++revision;
     }
+    std::string_view transmit_requirement(bool noise) const {
+        if(live()&&!allow_radio)return "Live audio unavailable here. Choose Simulation.";
+        if(live()&&manual)return "Manual is receive only. Select IC-7100 to schedule.";
+        if(live()&&check_release)return "Check radio release and choose Retry RX.";
+        if(memory.clock.applying)return "Waiting for the system clock adjustment.";
+        if(!valid_station_callsign(f(F::tunnel_callsign).text))
+            return "Enter your Packet callsign separately from the message.";
+        if(!tunnel::valid_channel(f(F::tunnel_channel).text))
+            return "Use 1–5 lowercase letters or 1–5 digits for Channel.";
+        if(live()&&f(F::tunnel_probes).checked)return "Turn off Active probes to schedule a message.";
+        if(f(F::tunnel_target).selected=="auto"&&auto_relays.empty())
+            return "Enable a relay in Auto schedule or select a specific target.";
+        if(noise) {
+            if(live()&&f(F::tunnel_target).selected=="auto")return "Select a specific relay for a noise test.";
+            if(live()&&!noise_offer)return "No valid test window in the next 24 h.";
+            return {};
+        }
+        if(keys.signing&&!keys.signing->can_sign())return "Select a signing key or an unsigned group.";
+        if(f(F::tunnel_pass_use).selected=="page"&&
+           (keys.signing||!attachment.empty()||
+            tunnel::text_layout(draft_bytes(f(F::tunnel_message).text)).bytes>tunnel::page_source_bytes))
+            return "Page requires short unsigned text. Choose Auto for other messages.";
+        if(!attachment.empty()&&!keys.signing)return "Select a signing key to send a file.";
+        if(attachment.empty()&&f(F::tunnel_message).text.empty())return "Enter a message or attach a signed file.";
+        if(live()&&!tx_offer)return "No valid pass for this draft. Check predictions and link settings.";
+        return {};
+    }
     bool enabled(C c) const {
         if(!visible||managing||!owns(c))return false;
         if(c==C::tunnel_full_map)return true;
@@ -553,20 +657,7 @@ struct Controller::Impl {
         if(c==C::tunnel_save)return current()&&current()->message.save_allowed();
         if(c==C::tunnel_use_text)return !attachment.empty();
         if(c==C::tunnel_listen)return live()&&station&&allow_radio&&tunnel::valid_channel(f(F::tunnel_channel).text);
-        if(c==C::tunnel_transmit||c==C::tunnel_transmit_noise) {
-            if(!valid_station_callsign(f(F::tunnel_callsign).text))return false;
-            if(live()&&(manual||check_release||f(F::tunnel_probes).checked||!allow_radio||!station||
-               f(F::tunnel_target).selected=="auto"))return false;
-            if(!tunnel::valid_channel(f(F::tunnel_channel).text))return false;
-            if(c==C::tunnel_transmit_noise)return !live()||noise_preview_valid;
-            if(live()&&!live_preview_valid)return false;
-            if(keys.signing&&!keys.signing->can_sign())return false;
-            if(f(F::tunnel_pass_use).selected=="page"&&
-               (keys.signing||!attachment.empty()||
-                tunnel::text_layout(draft_bytes(f(F::tunnel_message).text)).bytes>tunnel::page_source_bytes))return false;
-            if(!attachment.empty())return keys.signing.has_value();
-            return !f(F::tunnel_message).text.empty();
-        }
+        if(tx)return transmit_requirement(c==C::tunnel_transmit_noise).empty();
         return true;
     }
     void notify(std::string text) {std::lock_guard lock(mutex);updates.status=std::move(text);}
@@ -594,7 +685,7 @@ struct Controller::Impl {
                 catch(const std::exception& e){worker_failed=true;notify(e.what());}
                 done.store(true,std::memory_order_release);
             });
-        }catch(...){operation=C::none;probing=false;refresh();throw;}
+        }catch(...){operation=C::none;armed_relay.clear();probing=false;refresh();throw;}
     }
     void drain() {
         const bool finished=done.load(std::memory_order_acquire);
@@ -616,12 +707,12 @@ struct Controller::Impl {
                     redraw={};
                 } else {
                     operational_mission.reset();
-                    live_preview_valid=noise_preview_valid=false;
+                    invalidate_offers();
                     status("Station changed · waiting for a matching satellite prediction snapshot.");
                 }
             } catch(...) {
                 operational_mission.reset();
-                live_preview_valid=noise_preview_valid=false;
+                invalidate_offers();
             }
         }
         for(auto& item:ready.messages)add(std::move(item));
@@ -635,7 +726,7 @@ struct Controller::Impl {
         if(ready.key) {
             auto& r=*ready.key;
             if(!r.groups.empty()) {
-                memory.listeners.clear();
+                memory.clear_listeners();
                 loaded=std::move(r.groups);
                 keys=loaded.front().keys;
                 auto& entry=f(F::tunnel_key);
@@ -674,6 +765,8 @@ struct Controller::Impl {
             }
             if(!passive()||check_release)f(F::tunnel_probes).checked=false;
             retry=worker_failed&&listening()?Clock::now()+std::chrono::seconds(3):Clock::time_point{};
+            if(!armed_relay.empty()||ready.key)invalidate_offers();
+            armed_relay.clear();
             done=false;operation=C::none;probing=false;refresh();redraw={};
             if(memory.tx.pending()&&f(F::tunnel_status).text.find("resume")==std::string::npos)
                 status(f(F::tunnel_status).text+" · Press Transmit to resume or Cancel to discard.");
@@ -753,7 +846,7 @@ struct Controller::Impl {
                             " s lost versus 5° mask\n");
                     }
                     if(r.id=="sonate-2")
-                        append_log("SONATE-2 loss grid assumes uplink success. Use Simulation with a predicted pass for both RF paths and attitude.\n");
+                        append_log("SONATE-2 standard divider grid assumes uplink success. To test scheduled 96-character fields and both RF paths, use Simulation, SONATE-2, Auto and a predicted pass.\n");
                     tunnel::SuiteOptions opt;
                     opt.relay_id=r.id;opt.channel=relay_settings.downlink;
                     opt.spreads={relay_settings.downlink.spread};opt.pass_seconds=relay_settings.simulation_seconds;
@@ -858,8 +951,16 @@ struct Controller::Impl {
                 job.data.assign(text.begin(),text.end());
             }
         }
+        if(s.live&&job.action!=Action::monitor) {
+            job.pass=job.action==Action::noise?noise_offer:tx_offer;
+            if(!job.pass)throw Error("Review the updated pass before scheduling.");
+            job.settings.target=job.pass->relay_id;
+            armed_relay=job.pass->relay_id;
+            memory.station_available=station;
+            invalidate_offers();
+        }
         if(!s.live)display_simulated(true);
-        preview();
+        if(armed_relay.empty())preview();
         if(!automatic)status(s.live?"Checking station and predictions…":"Preparing regenerated downlink…");
         probing=c==C::tunnel_listen&&s.probes;
         launch(c,[this,job=std::move(job)](std::stop_token stop) mutable {
@@ -915,8 +1016,8 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::stri
                       unsigned miles,Clock::time_point chosen,bool managing) {
     auto& p=*impl_;
     if(!visible) {
-        stop();p.last_outcome.clear();p.picking=C::none;p.memory.tx={};p.memory.listeners.clear();p.reload={};p.visible=false;p.station=false;p.pending.reset();p.services.clear();
-        p.operational_mission.reset();p.live_preview_valid=p.noise_preview_valid=false;
+        stop();p.last_outcome.clear();p.picking=C::none;p.memory.tx={};p.memory.clear_listeners();p.reload={};p.visible=false;p.station=false;p.pending.reset();p.services.clear();
+        p.operational_mission.reset();p.invalidate_offers();
         {std::lock_guard lock(p.mutex);p.updates.prediction.reset();}
         p.f(F::tunnel_probes).checked=p.f(F::tunnel_monitor_echo).checked=false;
         p.reset_clock_scan();p.memory.clock.enabled=false;
@@ -930,7 +1031,8 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::stri
     p.visible=true;p.managing=managing;p.save_predictions=save;
     if(!p.mission) {
         p.mission.emplace();
-        if(!call.empty())p.f(F::tunnel_callsign).text=std::move(call);
+        if(valid_station_callsign(call))p.f(F::tunnel_callsign).text=std::move(call);
+        else if(p.allow_radio)p.f(F::tunnel_callsign).text=configured_packet_call();
     }
     if(!managing&&p.exchange) {
         p.simulation_imports=p.exchange->imports_only();
@@ -950,6 +1052,7 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::stri
 void Controller::poll(bool available) {
     auto& p=*impl_;
     if(!p.visible)return;
+    p.memory.station_available=available;
     if(p.station!=available){p.station=available;p.reload={};p.redraw={};p.refresh();}
     if(p.busy())p.drain();
     if(!available)p.interrupt_rx();
@@ -975,8 +1078,9 @@ void Controller::radio_input(bool manual,std::string device,std::string channels
     if(!p.configurable()||p.paused()||p.pending)return;
     if(p.manual==manual&&(!manual||(device==p.input_device&&channels==p.input_channels&&shift_hz==p.shift_hz)))return;
     p.interrupt_rx();
+    if(!p.scan_chosen)p.f(F::tunnel_acquisition).selected=manual?"usb":"if";
     p.manual=manual;p.input_device=std::move(device);p.input_channels=std::move(channels);p.shift_hz=shift_hz;
-    p.memory.listeners.clear();p.reset_clock_scan();p.active_radio.reset();p.operational_mission.reset();
+    p.memory.clear_listeners();p.reset_clock_scan();p.active_radio.reset();p.operational_mission.reset();
     p.f(F::tunnel_monitor_echo).checked=p.f(F::tunnel_probes).checked=false;
     p.retry=p.reload=p.redraw={};
     p.refresh();
@@ -1061,7 +1165,7 @@ void Controller::edit(F id,std::string text) {
     auto& state=p.f(id);
     state.text=std::move(text);
     if(id==F::tunnel_channel) {
-        p.memory.listeners.clear();
+        p.memory.clear_listeners();
         state.selected=state.text;
         p.status(tunnel::valid_channel(state.text)?"Group channel selected.":"Use 1–5 lowercase letters or 1–5 digits.");
     }
@@ -1072,7 +1176,7 @@ void Controller::edit(F id,std::string text) {
     if(id==F::tunnel_rx_latitude||id==F::tunnel_rx_longitude) {
         p.f(F::tunnel_peer).selected=p.f(F::tunnel_rx_latitude).text.empty()&&p.f(F::tunnel_rx_longitude).text.empty()?"nearby":"map";
         p.places();
-        p.redraw={};p.live_preview_valid=p.noise_preview_valid=false;
+        p.redraw={};p.invalidate_offers();
     }
     if(id==F::tunnel_latitude||id==F::tunnel_longitude) {
         p.site_chosen=Clock::now();p.altitude=0;
@@ -1082,17 +1186,25 @@ void Controller::edit(F id,std::string text) {
             satellite::Site station{coordinate(p.f(F::tunnel_latitude).text,90),coordinate(p.f(F::tunnel_longitude).text,180)};
             p.altitude=satellite::terrain_height_m(station.latitude_deg,station.longitude_deg)+satellite::geoid_undulation_m(station);
         } catch(const Error&) { /* Draft is incomplete. settings() rejects it until corrected. */ }
-        p.redraw={};p.reload={};p.operational_mission.reset();p.live_preview_valid=p.noise_preview_valid=false;
+        p.redraw={};p.reload={};p.operational_mission.reset();p.invalidate_offers();
         {std::lock_guard lock(p.mutex);p.updates.prediction.reset();}
     }
     p.f(F::tunnel_probes).checked=false;
     p.refresh();
+    if(!p.managing&&p.configurable())p.preview(false);
     ++p.revision;
 }
 void Controller::select(F id,std::string value) {
     auto& p=*impl_;
     if(!p.visible||!owns(id)||!p.f(id).enabled)return;
     auto& state=p.f(id);
+    if(id==F::tunnel_relays) {
+        if(std::ranges::find(state.records,value,&ui::Record::id)==state.records.end())return;
+        if(!p.auto_relays.erase(value))p.auto_relays.insert(value);
+        p.relay_rows();
+        p.preview();
+        return;
+    }
     if(id==F::tunnel_received||id==F::tunnel_files) {
         if(std::ranges::find(state.records,value,&ui::Record::id)==state.records.end())return;
         state.selected=p.selected=value;
@@ -1124,7 +1236,7 @@ void Controller::select(F id,std::string value) {
             p.reload={};
             if(p.mission)p.mission->radius_miles(miles);
             {std::lock_guard lock(p.mutex);p.updates.prediction.reset();}
-            p.live_preview_valid=p.noise_preview_valid=false;
+            p.invalidate_offers();
         }
         state.selected=std::move(value);
         p.refresh();p.preview();
@@ -1147,11 +1259,12 @@ void Controller::select(F id,std::string value) {
         p.interrupt_rx();
         p.retry={};
     }
-    if(id==F::tunnel_divider&&state.selected!=value)p.waterfall.clear();
+    if(id==F::tunnel_acquisition)p.scan_chosen=true;
+    if((id==F::tunnel_divider||id==F::tunnel_acquisition)&&state.selected!=value)p.waterfall.clear();
     state.selected=std::move(value);
-    if(id==F::tunnel_key||id==F::tunnel_divider||id==F::tunnel_source||
-       id==F::tunnel_gain||id==F::tunnel_margin||id==F::tunnel_downlink_loss||id==F::tunnel_indoor)
-        p.memory.listeners.clear();
+    if(id==F::tunnel_key||id==F::tunnel_divider||id==F::tunnel_source||id==F::tunnel_target||
+       id==F::tunnel_gain||id==F::tunnel_margin||id==F::tunnel_downlink_loss||id==F::tunnel_indoor||id==F::tunnel_acquisition)
+        p.memory.clear_listeners();
     if(id==F::tunnel_key) {
         auto index=static_cast<std::size_t>(found-state.options.begin());
         p.keys=index?p.loaded.at(index-1).keys:tunnel::Keys{};
@@ -1170,7 +1283,7 @@ void Controller::select(F id,std::string value) {
         }
         const auto* r=tunnel::relay(p.f(F::tunnel_target).selected);
         p.status(p.live()?(r?std::string(r->advisory)+" Confirm activation and authorization before TX.":
-            "Auto is receive only. For TX, select a confirmed active service."):"Local simulation · no radio.");
+            "Auto offers one relay and UTC window. Check activation before scheduling."):"Local simulation · no radio.");
     }
     if(id!=F::tunnel_acquisition)p.f(F::tunnel_probes).checked=false;
     p.refresh();p.preview();
@@ -1191,7 +1304,7 @@ void Controller::toggle(F id,bool value) {
     if(!value&&p.probing&&id==F::tunnel_probes&&p.f(id).checked)stop();
     p.f(id).checked=value;
     p.refresh();
-    if(id==F::tunnel_probes&&!p.busy())p.preview();
+    if(id==F::tunnel_probes&&p.configurable())p.preview();
 }
 bool Controller::enabled(C c) const {return impl_->enabled(c);}
 void Controller::activate(C command) {
@@ -1225,7 +1338,7 @@ void Controller::activate(C command) {
                 p.pending.reset();p.services.clear();
             }
             for(auto f:{F::tunnel_files,F::tunnel_received}){p.f(f).records.clear();p.f(f).selected.clear();}
-            if(!p.busy()||!p.live()||suite(p.operation))p.memory.listeners.clear();
+            if(!p.busy()||!p.live()||suite(p.operation))p.memory.clear_listeners();
             p.memory.clear_rx=true;
             p.display_simulated(true);p.inbox.clear();p.selected.clear();p.waterfall.clear();
             {std::lock_guard lock(p.mutex);p.updates.messages.clear();p.updates.samples.clear();}
@@ -1269,7 +1382,7 @@ void Controller::complete_service(ui::ServiceResult result) {
         if(!result.error.empty())throw Error(result.error);
         if(result.value.empty()||!ui::edit_error(result.value,false,32768).empty())throw Error("Invalid local path.");
         if(request.command==C::tunnel_attach_file) {
-            p.attachment=read_attachment(result.value);p.redraw={};
+            p.attachment=read_attachment(result.value);p.redraw={};p.invalidate_offers();
             p.f(F::tunnel_attachment).text=std::move(result.value);
             p.status(p.keys.signing?"Attachment ready.":"Select a signing keyfile before sending a file.");
         } else if(request.command==C::tunnel_save) {
@@ -1300,6 +1413,7 @@ void Controller::complete_service(ui::ServiceResult result) {
     } catch(const std::exception& e) {error=e.what();p.status(error);}
     if(result.track_completion)p.completions.push_back({result.id,error});
     p.refresh();
+    if(request.command==C::tunnel_attach_file)p.preview();
 }
 std::uint64_t Controller::revision() const {return impl_->revision;}
 Controller::Profile Controller::profile() const {
@@ -1338,6 +1452,7 @@ std::string Controller::caption(ui::Bitmap id) const {
         if(impl_->picking==C::tunnel_pick_down)return "Click the map to place the downlink site";
         return impl_->map_label;
     }
-    return waterfall_caption(impl_->divider());
+    const auto& mode=impl_->active_radio?impl_->active_radio->mode:impl_->preview_radio.mode;
+    return waterfall_caption(mode=="FM-D"?1:impl_->divider(),mode=="IF 12 kHz");
 }
 }

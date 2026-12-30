@@ -106,10 +106,10 @@ BitmapSource tuner(const tunnel::Relay& relay,const tunnel::Forecast& forecast) 
     return fixed_channel_scale(std::string(relay.name),{relay.downlink_hz,relay.uplink_hz},predicted);
 }
 
-std::string waterfall_caption(unsigned divider) {
+std::string waterfall_caption(unsigned divider,bool wide_if) {
     if(divider&&!tunnel::sideband_reception(divider))return "FM-D · Bell 202 · 1200 / 2200 Hz · CPU";
     const auto carrier=static_cast<unsigned>(tunnel::ssb_carrier_hz);
-    return "USB-D · "+std::to_string(carrier)+" Hz carrier · "+
+    return (wide_if?"IF 12 kHz · ":"USB-D · ")+std::to_string(carrier)+" Hz carrier · "+
         std::to_string(carrier+1200)+" / "+std::to_string(carrier+2200)+" Hz · CPU";
 }
 
@@ -151,7 +151,9 @@ void Waterfall::clear() {
 }
 
 BitmapSource Waterfall::bitmap() const {
-    return plots::PlotSnapshot::waterfall(history_, true);
+    // A live waterfall has no future timeline. Anchor the newest row at the
+    // bottom while retained history fills upward at its normal time scale.
+    return plots::PlotSnapshot::waterfall(history_, false);
 }
 
 } // namespace datapump::gui::tunnel_ui

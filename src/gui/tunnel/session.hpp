@@ -1,13 +1,15 @@
 #pragma once
-#include "../matrix/ic7100_hardware.hpp"
+#include "radio.hpp"
 #include "datapump/tunnel/mission.hpp"
 #include "datapump/tunnel/simulation.hpp"
 #include "datapump/tunnel/stream.hpp"
+#include "datapump/tunnel/sonate_receiver.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include <array>
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include "time_scan.hpp"
 #include "probe.hpp"
 #include <atomic>
@@ -15,6 +17,7 @@
 
 namespace datapump::gui::tunnel_ui {
 enum class SweepPolicy { pass_budget, automatic, page, twice, three_times };
+using RelaySelection=std::set<std::string,std::less<>>;
 struct Settings {
     tunnel::Keys keys;
     std::shared_ptr<satellite::ObservationExchange> simulation_imports;
@@ -23,6 +26,11 @@ struct Settings {
     std::optional<tunnel::Site> destination;
     unsigned radius_miles=5;
     std::string channel="0",target="auto",callsign;
+    // Filters scheduled sends only. A specific target is an explicit override.
+    RelaySelection auto_relays{"sonate-2"};
+    bool schedules(std::string_view id) const {
+        return target=="auto"?auto_relays.contains(id):target==id;
+    }
     unsigned divider=0;
     satellite::TxPower tx_power{}; // Tunnel Auto is a flat 50 W station limit.
     double volume=1;
@@ -33,6 +41,7 @@ struct Settings {
     std::string input_device="default",input_channels="left";
     std::uint64_t shift_hz=0;
     bool probes=false,prior_quiet=false,wide_if=false,if_inverted=false;
+    bool sonate_fm=false; // Explicit demodulated monitor instead of USB/IF.
     tunnel::DownlinkConfig downlink;
     unsigned pass_percent=0;
     SweepPolicy sweep_policy=SweepPolicy::automatic;
@@ -58,12 +67,6 @@ struct Train {
 };
 Train train_for(const Settings&,unsigned divider,std::size_t bytes,bool file);
 enum class Action { monitor, send, noise };
-struct Job {
-    Settings settings;
-    Action action=Action::monitor;
-    Bytes data;
-    bool file=false;
-};
 struct Events {
     std::function<void(std::string)> status;
     std::function<void(std::span<const float>,bool)> samples;
@@ -80,9 +83,13 @@ struct Outgoing {
     std::size_t repetitions=1,next=0;
     bool page=false;
     std::size_t page_exchanges=0;
+    unsigned sonate_required=0;
+    std::bitset<tunnel::sonate::coordinates> attempted;
+    double last_key=0;
+    std::string relay_id{};
     std::size_t total() const;
     Bytes payload() const;
-    bool pending() const {return next<total();}
+    bool pending() const {return sonate_required?(!records.empty()&&attempted.any()):next<total();}
 };
 // The UI owns UTC consensus and system-clock writes. The serial DSP
 // worker lends only an idle interval and publishes numeric fixes. A reset
@@ -114,6 +121,9 @@ struct CaptureClock {
 };
 struct Memory {
     ClockLink clock;
+    // The shared station owner can still be draining when the user arms.
+    // USB discovery alone does not grant access to the radio.
+    std::atomic_bool station_available=true;
     MaintenanceProbe probes;
     // Session-only, per spacecraft, shared by its alternate frequencies.
     std::map<int,ProbeWatch> watch;
@@ -122,6 +132,8 @@ struct Memory {
     // Only the serial DSP worker touches these receivers. The UI can retire
     // their contents during a capture without a concurrent reset.
     std::map<std::string,std::unique_ptr<tunnel::Receiver>> listeners;
+    std::unique_ptr<tunnel::sonate::PageReceiver> sonate_rx;
+    void clear_listeners() { listeners.clear();sonate_rx.reset(); }
     std::atomic_bool clear_rx=false;
     tunnel::Receiver& listen_to(const Settings&,const tunnel::Relay&,unsigned divider,bool page=false);
     // One owner feeds each decoder the same capture. Never select the
@@ -162,9 +174,44 @@ struct Schedule {
     double edge_obstructed_seconds=0;
     double predicted_pass_start_utc=0, predicted_peak_deg=0;
     bool predicted_geometry=false;
+    // Nonzero for the scheduled DP0SNX analog field. This is the minimum
+    // number of distinct equations for the locally selected page class.
+    unsigned sonate_required=0, fresh_positions=0;
+    bool partial=false;
     std::size_t exchanges() const;
     double exchange_start(std::size_t index) const {return window.open+index*train.exchange;}
 };
+// Snapshot the actual proposal shown to the operator. Waiting for hardware
+// must never re-run Auto selection or silently move a send to another pass.
+struct ApprovedPass {
+    std::string relay_id;
+    Schedule plan;
+    satellite::Orbit orbit;
+    std::optional<satellite::Adjustment> correction;
+    std::uint64_t receiver=0;
+    double end() const {
+        return std::min(plan.window.close,plan.window.open+plan.exchanges()*plan.train.exchange);
+    }
+};
+struct Job {
+    Settings settings;
+    Action action=Action::monitor;
+    Bytes data;
+    bool file=false;
+    std::optional<ApprovedPass> pass{};
+};
+std::optional<ApprovedPass> offer_pass(const tunnel::Mission&,const Settings&,double utc,
+                                      std::size_t bytes,bool file,const Outgoing* resume=nullptr,
+                                      bool noise=false);
+matrix_ui::Ic7100Usb await_station(const ApprovedPass&,const matrix_ui::SatelliteHardware&,
+                                   const Memory&,const Events&,std::stop_token);
+inline double preparation_seconds(const Settings& s,const tunnel::Relay& relay,bool noise=false) {
+    return s.live&&!noise&&!s.divider&&relay.id=="sonate-2"?7.:3.;
+}
+Schedule schedule_sonate(const Settings&,const tunnel::Relay&,
+    std::span<const satellite::Pass> passes,double ready,std::size_t planned_bytes,
+    const Outgoing* resume,const tunnel::Mission* predictions,
+    std::span<const satellite::Pass> unmasked);
 // Input passes are chronological. The simulation substitutes its local
 // reference window, using exactly the same rate and page selection.
 Schedule schedule(const Settings&,const tunnel::Relay&,std::span<const satellite::Pass>,
@@ -172,5 +219,6 @@ Schedule schedule(const Settings&,const tunnel::Relay&,std::span<const satellite
                   const tunnel::Mission* predictions=nullptr);
 bool blocked_in_simulation(const Settings&,const Schedule&,std::size_t index);
 std::string time_label(double utc);
-void run(Job,Memory&,matrix_ui::SatelliteHardware,const Events&,std::stop_token);
+void run(Job,Memory&,matrix_ui::SatelliteHardware,const Events&,std::stop_token,
+         Radio::TransportFactory transport={});
 }
