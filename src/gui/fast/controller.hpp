@@ -51,6 +51,7 @@ public:
     void toggle(ui::Field,bool);
     void activate(ui::Command);
     bool enabled(ui::Command) const;
+    std::string transmit_disabled_reason(ui::Command) const;
     std::string command_label(ui::Command,bool include_suite_estimate=true) const;
     const ui::FieldState& field(ui::Field) const;
     void complete_service(ui::ServiceResult);

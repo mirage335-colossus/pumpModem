@@ -3142,14 +3142,22 @@ void matrix_transmit_rejects_invalid_configuration() {
     matrix_ui::Controller controller([&] {++audio_attempts;return false;},
         [] {return std::optional{Crypto::amateur()};});
     controller.selected(true);
+    check(controller.transmit_disabled_reason(C::matrix_run_operation).find("message")!=std::string::npos&&
+          controller.transmit_disabled_reason(C::matrix_transmit_noise).empty()&&
+          controller.transmit_disabled_reason(C::matrix_cancel).empty(),
+          "An empty Matrix draft did not explain the message requirement only for data transmission");
     controller.edit(F::matrix_message_text,"test transmission");
     const auto blocked=[&] {
         return !controller.enabled(C::matrix_transmit)&&!controller.enabled(C::matrix_transmit_noise)&&
             !controller.enabled(C::matrix_run_operation)&&controller.field(F::matrix_link_status).text_tone==ui::TextTone::alert;
     };
-    check(controller.enabled(C::matrix_transmit),"Matrix valid transmission was disabled");
+    check(controller.enabled(C::matrix_transmit)&&controller.transmit_disabled_reason(C::matrix_run_operation).empty(),
+          "Matrix valid transmission was disabled or retained a stale reason");
     controller.edit(F::matrix_fec_channel,"Team");
     check(blocked(),"Matrix accepted an uppercase channel for transmission");
+    for(const auto command:{C::matrix_transmit,C::matrix_transmit_noise,C::matrix_run_operation})
+        check(controller.transmit_disabled_reason(command).find("FEC channel")!=std::string::npos,
+              "A blocked Matrix transmission did not explain the invalid FEC channel");
     controller.edit(F::matrix_fec_channel,"dog25");
     check(blocked(),"Matrix accepted a mixed channel for transmission");
     controller.activate(C::matrix_transmit);
@@ -3159,6 +3167,8 @@ void matrix_transmit_rejects_invalid_configuration() {
     controller.edit(F::matrix_fec_channel,"field");
     check(controller.enabled(C::matrix_transmit),"A corrected FEC name did not restore transmission");
     controller.select(F::matrix_fhss,"fake-list");
+    check(controller.transmit_disabled_reason(C::matrix_transmit_noise).find("FHSS")!=std::string::npos,
+          "Matrix noise transmission did not explain the missing FHSS list");
     check(blocked()&&controller.field(F::matrix_link_status).text=="Apply a list"&&
           controller.field(F::matrix_fhss_status).text_tone==ui::TextTone::alert,
           "An empty FHSS list did not block transmission with a visible warning");
@@ -3190,6 +3200,8 @@ void matrix_transmit_rejects_invalid_configuration() {
     const auto prior_attempts=audio_attempts; // Live reception may independently retry on poll.
     check(blocked()&&controller.field(F::matrix_link_status).text=="Rejected command",
           "A pending valid edit cleared a later rejected command");
+    check(controller.transmit_disabled_reason(C::matrix_run_operation).find("command")!=std::string::npos,
+          "Matrix did not explain the rejected link command");
     controller.activate(C::matrix_transmit);
     controller.activate(C::matrix_transmit_noise);
     check(audio_attempts==prior_attempts,"A rejected Matrix command reached live audio");
@@ -3208,6 +3220,8 @@ void live_is_the_default() {
     check(app.field(F::matrix_source).selected=="live"&&app.control(action).visible&&
           app.control(action).label=="Transmit"&&!app.control(action).enabled,
           "Matrix did not default to one live action requiring a message");
+    check(app.control(action).contextual_help.find("message")!=std::string::npos,
+          "Matrix Console did not expose the missing-message reason as help");
     check(std::ranges::none_of(ui::matrix_screen(),[](const auto& control) {
         return control.page==ui::Page::console&&
             (control.command==C::matrix_start||control.command==C::matrix_transmit);

@@ -568,6 +568,9 @@ void offline_transmit_schedule() {
     check(panel.running()&&waiting.find("Waiting for")!=std::string::npos&&
           waiting.find("UTC")!=std::string::npos,
           "Approved Auto pass did not remain armed while the station was unavailable · "+waiting);
+    check(!panel.enabled(C::tunnel_transmit)&&!panel.transmit_disabled_reason(C::tunnel_transmit).empty()&&
+          panel.enabled(C::tunnel_cancel)&&panel.transmit_disabled_reason(C::tunnel_cancel).empty(),
+          "An armed Tunnel pass should explain the transmit lock and allow cancellation");
     check(std::ranges::any_of(tunnel::relays(),[&](const auto& relay) {
         return waiting.find(relay.name)!=std::string::npos;
     }),"Waiting TX status lost its approved relay");
@@ -609,13 +612,19 @@ void offline_transmit_schedule() {
           !panel.enabled(C::tunnel_transmit)&&
           panel.field(F::tunnel_rate).text.find("Enable")!=std::string::npos,
           "Simulation Auto ignored the empty relay set");
+    for(const auto command:{C::tunnel_transmit,C::tunnel_transmit_noise})
+        check(!panel.enabled(command)&&panel.transmit_disabled_reason(command).find("Enable a relay")!=std::string::npos,
+              "Disabled Tunnel simulation did not explain the empty Auto relay set");
     panel.select(F::tunnel_target,"sonate-2");
-    check(panel.enabled(C::tunnel_transmit),
+    check(panel.enabled(C::tunnel_transmit)&&panel.transmit_disabled_reason(C::tunnel_transmit).empty(),
           "Explicit simulated SONATE-2 target did not override the Auto relay list");
 
     tunnel_ui::Controller manual(hw,true);
     manual.show(true,satellite::Site{30.5052,-97.8203,240.},"AB3PI");
     manual.radio_input(true,"USB-D fixture","left",0);
+    for(const auto command:{C::tunnel_transmit,C::tunnel_transmit_noise})
+        check(!manual.enabled(command)&&manual.transmit_disabled_reason(command).find("Manual is receive only")!=std::string::npos,
+              "Disabled Tunnel transmission did not identify the Manual radio");
     check(manual.field(F::tunnel_acquisition).selected=="usb",
           "First manual receive did not start in USB-D");
     manual.select(F::tunnel_acquisition,"inv");
@@ -1127,6 +1136,17 @@ void run(bool all) {
               !panel.field(F::tunnel_message).enabled&&!panel.enabled(C::tunnel_transmit)&&
               !panel.enabled(C::tunnel_transmit_noise)&&panel.field(F::tunnel_prior_quiet).enabled,
               "Probe consent was not scoped to Listen");
+        const auto valid_channel=panel.field(F::tunnel_channel).text;
+        panel.edit(F::tunnel_channel,"!");
+        check(!panel.field(F::tunnel_probes).checked,"Changing channel retained probe consent");
+        panel.toggle(F::tunnel_probes,true);
+        check(std::string_view(panel.listen_label())=="Start probes"&&!panel.enabled(C::tunnel_listen)&&
+              panel.transmit_disabled_reason(C::tunnel_listen).find("Channel")!=std::string::npos,
+              "Start probes did not explain an invalid channel");
+        panel.edit(F::tunnel_channel,valid_channel);
+        panel.toggle(F::tunnel_probes,true);
+        check(panel.enabled(C::tunnel_listen)&&panel.transmit_disabled_reason(C::tunnel_listen).empty(),
+              "Start probes retained an obsolete channel warning");
         panel.toggle(F::tunnel_prior_quiet,true);
         check(panel.field(F::tunnel_prior_quiet).checked,
               "Explicit prior silence confirmation could not be armed");

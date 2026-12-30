@@ -931,12 +931,20 @@ struct Controller::Impl {
             settings.channel_mode==audio::ChannelMode::right_mono?"right":"stereo";
         sync_profile_fields();sync_rate_options();revalidate_channel_settings();
     }
-    bool editable() const {
+    std::string_view edit_blocker() const {
+        if(closing)return "Fast Modem is closing.";
+        if(suite&&!selecting_suite_case)return "Wait for the test suite to finish or cancel it.";
+        if(key_loading)return "Wait for the key to load.";
+        if(loopback_preflighting)return "Wait for the loopback check to finish or cancel it.";
+        if(clock_worker.joinable())return "Wait for the clock check or adjustment to finish.";
         // The worker can release audio between UI polls. Keep controls locked
         // until the cancelled loopback's terminal result has been observed.
-        return !closing&&(!suite||selecting_suite_case)&&!key_loading&&!loopback_preflighting&&!clock_worker.joinable()&&
-            !stopping_loopback&&!transmit_command(pending_start)&&!session.poll().transmitting;
+        if(stopping_loopback)return "Wait for the loopback test to stop.";
+        if(transmit_command(pending_start))return "A transmission is already queued for audio.";
+        if(session.poll().transmitting)return "Wait for the current transmission to finish or cancel it.";
+        return {};
     }
+    bool editable() const {return edit_blocker().empty();}
     bool active_noise() const {return snapshot.active&&snapshot.transmitting&&snapshot.noise;}
     bool noise_requested() const {return pending_start==C::fast_transmit_noise||active_noise();}
     bool live_audio_mode() const {return f(F::fast_simulation).selected!="simulation";}
@@ -980,17 +988,23 @@ struct Controller::Impl {
     bool receive_time_eligible() const {
         return receive_time_request_allowed()&&receive_time_route_ready();
     }
-    bool signing_ready() const {
-        return key_ready()&&(f(F::fast_encryption).selected!="amateur_auth"||
-            (settings.amateur_key&&settings.amateur_key->can_sign()));
-    }
     bool attachment_permitted() const {
         return f(F::fast_encryption).selected!="amateur_zeros"||
             (shellcode_mode&&fast::public_audio_transfer_profile(settings.profile.channel));
     }
-    bool source_ready() const {
-        return signing_ready()&&!f(f(F::fast_source).selected=="text"?F::fast_text:F::fast_file).text.empty();
+    std::string_view source_requirement(bool noise=false) const {
+        if(!key_ready())return f(F::fast_encryption).selected=="private"?
+            "Load a private key before transmitting.":"Load an amateur signing key before transmitting.";
+        if(f(F::fast_encryption).selected=="amateur_auth"&&!settings.amateur_key->can_sign())
+            return "The loaded key can only verify signatures. Select a signing key.";
+        if(!noise) {
+            const bool text=f(F::fast_source).selected=="text";
+            if(f(text?F::fast_text:F::fast_file).text.empty())
+                return text?"Enter a message on the Console.":"Choose a file on the Console.";
+        }
+        return {};
     }
+    bool source_ready() const {return source_requirement().empty();}
     std::uint64_t attachment_encoded_upper_bound() const {
         if(!file_size||*file_size>settings.quota_bytes)throw Error("Fast source size is unavailable or exceeds its quota");
         const auto prefix=fast::attachment::prefix(fast::attachment::filename_from_path(path_from_text(f(F::fast_file).text)));
@@ -1006,13 +1020,47 @@ struct Controller::Impl {
         const auto found=std::find_if(history.begin(),history.end(),[&](const auto& entry){return entry.id==f(F::fast_history).selected;});
         return found==history.end()?nullptr:found->snapshot.file;
     }
+    std::optional<std::string_view> transmit_blocker(C command) const {
+        const bool test_suite=!suite_scope(command).empty();
+        if(!transmit_command(command)&&!test_suite)return std::nullopt;
+        if(closing)return "Fast Modem is closing.";
+        const bool noise=command==C::fast_transmit_noise;
+        // Stop noise remains a cancellation action even if the live route has changed.
+        if(noise&&noise_requested()) {
+            if((active_noise()&&snapshot.finishing_noise)||!enabled(C::fast_cancel))
+                return "Noise transmission is finishing.";
+            return "";
+        }
+        if(live_audio_mode()) {
+            if(!radio_can_play)return radio_audio&&radio_audio->empty()?
+                "Waiting for radio audio. Check the transceiver connection.":
+                "The radio is receive only. Select a USB data uplink.";
+            if(incompatible_if())return "Satellite WideIF requires IC-7100 SSB at 48 kHz with Mark tape off.";
+            if(satellite_if&&f(F::fast_simulation).selected=="loopback")
+                return "Live loopback is unavailable with satellite WideIF. Select Live audio.";
+        } else if(noise)return simulation_only?"Transmit noise is unavailable in a simulation-only session.":
+            "Transmit noise requires Live audio or Live loopback test.";
+        if(const auto reason=edit_blocker();!reason.empty())return reason;
+        if(test_suite) {
+            if(!selected)return "Select Fast Modem to run the test suite.";
+            if(!pending.empty())return "Finish the open dialog before starting a test suite.";
+            return source_requirement();
+        }
+        if(const auto reason=source_requirement(noise);!reason.empty())return reason;
+        if(!receiver_ready()) {
+            if(!declaration_error.empty())return declaration_error;
+            return "Select receiver channel assumptions.";
+        }
+        if(!simulation_validation_error.empty())return simulation_validation_error;
+        if(!noise&&f(F::fast_source).selected!="text"&&!attachment_permitted())
+            return "Select authenticated security to send a file with this profile.";
+        return "";
+    }
     bool enabled(C command) const {
+        if(const auto reason=transmit_blocker(command))return reason->empty();
         if(closing)return false;
         if(radio_waiting()&&(command==C::fast_listen||
            (command==C::fast_generate_key&&f(F::fast_encryption).selected=="private")))return false;
-        if(live_audio_mode()&&(!radio_can_play||incompatible_if()||(satellite_if&&f(F::fast_simulation).selected=="loopback"))&&(command==C::fast_transmit||
-           (command==C::fast_transmit_noise&&!noise_requested())||command==C::fast_suite_spreads||
-           command==C::fast_suite_expected||command==C::fast_suite_channels))return false;
         const bool edit=editable();
         switch(command) {
         case C::fast_cancel: {
@@ -1022,11 +1070,6 @@ struct Controller::Impl {
             return transmit_command(pending_start)||
                 (current.active&&current.transmitting&&!stopping_loopback&&!current.force_stopping_noise);
         }
-        case C::fast_transmit_noise:
-            if(noise_requested())return (!active_noise()||!snapshot.finishing_noise)&&enabled(C::fast_cancel);
-            return edit&&live_audio_mode()&&signing_ready()&&receiver_ready()&&simulation_validation_error.empty();
-        case C::fast_suite_spreads:case C::fast_suite_expected:case C::fast_suite_channels:
-            return edit&&selected&&pending.empty()&&source_ready();
         case C::fast_save: {
             const auto entry=selected_file_entry();return !suite&&entry&&entry->file()->save_allowed(shellcode_mode)&&!key_loading;
         }
@@ -1037,8 +1080,6 @@ struct Controller::Impl {
         case C::fast_clear_received:return !suite;
         case C::fast_toggle_qr_expanded:return true;
         case C::fast_source_action:case C::fast_use_text:case C::fast_choose_file:return edit;
-        case C::fast_transmit:return edit&&source_ready()&&receiver_ready()&&simulation_validation_error.empty()&&
-            (f(F::fast_source).selected=="text"||attachment_permitted());
         case C::fast_listen:return !suite&&!clock_set_running&&live_audio_mode()&&edit&&key_ready()&&receiver_ready()&&tape_time_valid&&
             pending_start==C::none&&!session.active();
         case C::fast_open_key:case C::fast_generate_key:return edit&&f(F::fast_encryption).selected!="amateur_zeros";
@@ -3514,6 +3555,9 @@ void Controller::activate(C command) {
     }
 }
 bool Controller::enabled(C command) const {return impl_->enabled(command);}
+std::string Controller::transmit_disabled_reason(C command) const {
+    return std::string(impl_->transmit_blocker(command).value_or(""));
+}
 std::string Controller::command_label(C command,bool include_suite_estimate) const {
     if(const auto scope=suite_scope(command);!scope.empty()) {
         auto& p=*impl_;

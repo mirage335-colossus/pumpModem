@@ -129,6 +129,7 @@ struct Session::Impl {
     std::map<Identity,ui::RecordScroll> list_scroll;
     std::map<Identity,ui::RecordInteractions> list_events;
     std::optional<Identity> focus,saved_focus,popup,drag,hover_bitmap;
+    int hover_x=-1,hover_y=-1,hover_action=-1;
     void focus_item(int index) {
         const auto& item=items[index];
         const auto next=identity(item);
@@ -427,6 +428,10 @@ struct Session::Impl {
         if(c.styled_text)drawing_pointers[identity(item)]={geometry.widget,state.text_cursor_end_revision};
         const auto& label=plot&&!plot->title.empty()?plot->title:item.label;
         const bool focused=focus&&*focus==identity(item);paint_clip=item.clip;
+        // A disabled action may explain itself without becoming an input target.
+        if(hover_x>=0&&hover_y>=0&&hover_y<viewport.height-22&&contains(geometry.widget,hover_x,hover_y)&&
+           (!item.clip||contains(*item.clip,hover_x,hover_y)))
+            hover_action=c.kind==ui::Kind::action&&!item.enabled&&!view.contextual_help.empty()?index:-1;
         if(c.kind!=ui::Kind::label&&item.enabled)hit(Hit::Kind::item,geometry.widget,index);
         if(geometry.has_label&&!label.empty()&&item.menu.empty()) {
             if(c.kind==ui::Kind::label) {
@@ -795,6 +800,7 @@ struct Session::Impl {
         }
     }
     void rebuild() {
+        hover_action=-1;
         dirty=false;scene={viewport.width,viewport.height,{},{}};items.clear();hits.clear();pages.clear();paint_clip.reset();document_height=0;
         drawing_pointers.clear();
         const auto monitor=app.detached_monitor();
@@ -894,7 +900,12 @@ struct Session::Impl {
         }
         paint_clip.reset();fill({0,viewport.height-22,viewport.width,22});
         std::string footer=notice.empty()?"Tab focus | Alt+Down presets | F1 help | Ctrl+Q quit":notice;
-        const int selected=find(focus);if(notice.empty()&&selected>=0&&items[selected].control.help[0])footer=items[selected].control.help;
+        const int selected=hover_action>=0&&!help&&!popup&&!dialog&&!host_wait?hover_action:find(focus);
+        if(notice.empty()&&selected>=0) {
+            const auto& c=items[selected].control;
+            const auto view=app.control(c);
+            if(!view.help(c).empty())footer=view.help(c);
+        }
         line_text({4,viewport.height-20,viewport.width-8,20},footer,notice.empty()?Tone::muted:Tone::negative);
         render_popup();
         if(help) {
@@ -1118,11 +1129,17 @@ struct Session::Impl {
         }
     }
     void input(Event event) {
+        const int previous_hover=hover_action;
+        const bool hover=event.type==Event::Type::pointer_move&&!event.left_held&&
+            (!mfd||contains(interior,event.x,event.y));
+        hover_x=hover?event.x-(mfd?interior.x:0):-1;
+        hover_y=hover?event.y-(mfd?interior.y:0):-1;
         if(mfd&&event.type==Event::Type::pointer&&!event.right&&!contains(interior,event.x,event.y))
             for(const auto& key:mfd_keys)if(contains(key.bounds,event.x,event.y)){mfd_dispatch(key.number);return;}
         app.tick();services();
         const auto previous_presentation=presented_revision;
         rebuild();
+        if(previous_hover!=hover_action)dirty=true;
         // Input may arrive between host paints. Keep the last published
         // revision until tick() presents the new scene.
         presented_revision=previous_presentation;

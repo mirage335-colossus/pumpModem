@@ -49,7 +49,8 @@ without dropping modem samples.
 The radio choices, time, noise and terrestrial spread controls share the
 existing IC-7100 row. Other modem pages retain their controls. The only
 added modem entry is
-[Virtual Transceiver Recording](#supervised-recording), with its own page.
+[Virtual Transceiver Recording](#supervised-recording). Its page is available
+only in **Developer mode**. Virtual host and guest operation need no such setting.
 Use a native Linux desktop build for separate guest windows. The terminal
 interface cannot open a second window. The browser and pipe worker do not
 host stations. See the [runtime requirements](building.md#virtual-radio-on-native-linux).
@@ -146,8 +147,9 @@ delivery reports.
 
 ## Supervised recording
 
-Select **Virtual Transceiver Recording** from the modem dropdown and select
-a physical IC-7100 in **Radio control**. Check the recording list and the
+Check **Developer mode**. In the modem dropdown, choose
+**Virtual Transceiver Recording** just after **Legacy Monitor**. Select a
+physical IC-7100 in **Radio control**. Check the recording list and the
 radio before ticking **I consent to record from the physical IC-7100**.
 Ticking the box starts one supervised run immediately. Leave it unchecked
 to review or edit the list. Only start a run when you are comfortable
@@ -168,7 +170,8 @@ per row at a 12 kHz IF, retaining the original signed 16-bit mono 48 kHz
 samples. An IF offset of +500 Hz represents RF 500 Hz above the dial.
 
 **Stop recording**, editing the list, leaving the page, changing radios or
-closing the app cancels the run and clears consent. A capture gap, incomplete
+closing the app cancels the run and clears consent. Turning off **Developer
+mode** also cancels recording and returns to Screensaver. A capture gap, incomplete
 clip or detected radio change stops the run. Completed rows remain saved.
 Returning to the page cannot restart it. A virtual station cannot record.
 

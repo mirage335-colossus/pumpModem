@@ -171,6 +171,20 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     assert.equal(events.at(-1).kind,eventKinds.release_keys);
     assert.equal(timers.size,0);assert.equal(listeners.size,0);
 }
+// The same wrapper stays under the pointer as a disabled action's reason changes.
+{
+    const events=[],r=new Renderer(doc.root,e=>events.push(e));
+    const action={id:'39',kind:'action',label:'Transmit',enabled:false};
+    const apply=patch=>r.apply({...snapshot,controls:[{...action,...patch}]});
+    apply({help:'Choose a source'});
+    const {node,input}=r.views.get(action.id);
+    assert.equal(node.title,'Choose a source');assert.equal(input.disabled,true);
+    apply({help:'Missing key'});
+    assert.equal(node.title,'Missing key');assert.equal(r.views.get(action.id).node,node);
+    input.dispatch('click');assert.equal(events.length,0);
+    apply({enabled:true});assert.equal(node.title,'');assert.equal(input.disabled,false);
+    r.destroy();
+}
 // Momentary controls release on every input-loss path, including withdrawal.
 {
     const events=[],r=new Renderer(doc.root,e=>events.push(e));

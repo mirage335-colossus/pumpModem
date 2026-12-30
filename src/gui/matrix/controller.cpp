@@ -1051,9 +1051,25 @@ struct Controller::Impl {
     bool needs_fhss_list() const {
         return fields[index(Field::matrix_fhss)].selected=="fake-list"&&applied_fhss_list.empty();
     }
-    bool transmit_blocked() const {
-        return !channel_ready()||needs_fhss_list()||transmit_block!=TransmitBlock::none||
-            (link_draft_changed&&(!draft_link||!draft_link->fits));
+    static constexpr std::string_view invalid_channel="Use 1–5 lowercase letters or 1–5 digits for the FEC channel.";
+    std::string_view link_transmit_blocker() const {
+        if(!channel_ready())return invalid_channel;
+        if(needs_fhss_list()||transmit_block==TransmitBlock::list)
+            return "Apply a valid FHSS list or select a different hopping mode.";
+        if(transmit_block==TransmitBlock::command)return "Correct and apply the rejected Matrix link command.";
+        if(transmit_block==TransmitBlock::waveform)return "Correct the rejected waveform settings.";
+        if(transmit_block==TransmitBlock::link||(link_draft_changed&&(!draft_link||!draft_link->fits)))
+            return "Adjust the Matrix link settings until the link fits.";
+        return {};
+    }
+    bool transmit_blocked() const {return !link_transmit_blocker().empty();}
+    std::string_view draft_blocker() const {
+        if(draft_count)return {};
+        if(preparing_file)return "Wait for the file to finish compressing.";
+        if(editor_mode()=="file")return "Attach a valid file with a private keyfile selected.";
+        if(editor_mode()=="bits")return "Enter a valid message in bits.";
+        if(!draft_error.empty())return "Correct the message error shown in the editor.";
+        return "Enter a message before transmitting.";
     }
     bool simulation_search_edited=false;
     bool report_pending_link_result=true;
@@ -7098,35 +7114,81 @@ void Controller::activate_impl(Command command,bool scheduled) {
     }
     ++impl_->revision;
 }
+std::optional<std::string_view> Controller::transmit_blocker(Command command) const {
+    const auto& p=*impl_;
+    const bool primary=command==Command::matrix_run_operation&&p.live_selected();
+    const bool schedule=command==Command::satellite_schedule;
+    const bool noise=command==Command::matrix_transmit_noise;
+    if(!primary&&!schedule&&!noise&&command!=Command::matrix_transmit)return std::nullopt;
+
+    const auto& operation=p.fields[index(Field::satellite_operation)].selected;
+    if(p.on_satellite&&operation=="so50-tone")return "Switch from SO-50 arm tone to Track Matrix to send data.";
+    if((primary||schedule)&&p.satellites.placement_pending())
+        return "Finish placing the station on the map and apply its location.";
+    if(schedule&&p.satellites.geo_only())return "GEO has no upcoming pass to schedule. Use Transmit for live operation.";
+    if(p.satellites.pending()&&(schedule||primary||p.scheduled_tx))
+        return "A satellite operation is scheduled. Wait for it to finish or cancel it.";
+
+    // A live satellite action plans its own link instead of using the Console link draft.
+    if(schedule||(primary&&p.on_satellite)) {
+        if(!p.on_satellite)return "Open the Satellite tab to schedule transmission.";
+        if(!p.live_selected())return "Select Live audio to schedule a satellite transmission.";
+        if(operation=="maintain"||(schedule&&operation!="track"))
+            return "Select Track Matrix to schedule a satellite transmission.";
+        if(!p.preset_available()) {
+            if(!p.selected||p.closing)return "Select Matrix Modem to transmit.";
+            if(p.suite_active())return "Wait for the Matrix test suite to finish.";
+            if(transmitting())return "Wait for the current transmission to finish.";
+            return "Wait for the active Matrix operation to finish.";
+        }
+        if(p.pending_file||p.preparing_file)return "Wait for the file operation to finish.";
+        if(p.editor_mode()=="bits")return "Select a text or file message for satellite transmission.";
+        if(!p.channel_ready())return Impl::invalid_channel;
+        return p.draft_blocker();
+    }
+
+    if(p.waiting_for_target())return "Wait for the satellite target to become available.";
+    // The noise button doubles as Stop. It must remain available during playback.
+    if(noise&&p.noise_active())
+        return enabled(Command::matrix_cancel)?"":"Wait until the noise transmission can be stopped.";
+    if(p.borrowed_usb()) {
+        if(p.station_device->empty())return "Select a connected USB audio device for transmission.";
+        if(!p.station_can_play)return Impl::station_rx_only;
+    }
+    if(!p.live_selected())return p.simulation_only?"Live transmission is unavailable in this simulation-only session.":
+        "Select Live audio or Live duplex audio to transmit.";
+    if(p.suite_active())return "Wait for the Matrix test suite to finish.";
+    if(transmitting())return "Wait for the current transmission to finish.";
+    if(p.running?!p.live_listener:p.worker.joinable())return "Wait for the current Matrix operation to finish.";
+    if(p.duplex_selected()&&!listening())return "Start the duplex receiver before transmitting.";
+    if(const auto reason=p.link_transmit_blocker();!reason.empty())return reason;
+    if(!noise) {
+        if(const auto reason=p.draft_blocker();!reason.empty())return reason;
+    }
+    if(p.tx_quiet_wait(Impl::ReplayClock::now()))return "Wait for the transmit quiet interval to end.";
+    return std::string_view{};
+}
+std::string Controller::transmit_disabled_reason(Command command) const {
+    return std::string(transmit_blocker(command).value_or(std::string_view{}));
+}
 bool Controller::enabled(Command command) const {
+    if(const auto reason=transmit_blocker(command))return reason->empty();
     if(impl_->on_satellite&&impl_->fields[index(Field::satellite_operation)].selected=="so50-tone"&&
-       (command==Command::satellite_schedule||command==Command::matrix_run_operation||
-        command==Command::matrix_transmit||command==Command::matrix_transmit_noise||
-        command==Command::matrix_start))return false;
+       (command==Command::matrix_run_operation||command==Command::matrix_start))return false;
     if(command==Command::satellite_follow)return impl_->on_satellite&&!impl_->closing;
-    if((command==Command::satellite_schedule||command==Command::matrix_run_operation)&&
-       impl_->satellites.placement_pending())return false;
+    if(command==Command::matrix_run_operation&&impl_->satellites.placement_pending())return false;
     if(command==Command::satellite_pick_tx)
         return impl_->on_satellite&&!impl_->closing&&!impl_->satellites.pending()&&!transmitting()&&
             impl_->satellites.can_pick_tx();
     if(command==Command::satellite_apply_tx||command==Command::satellite_pick_rx||command==Command::satellite_apply_rx)
         return impl_->on_satellite&&!impl_->closing&&!impl_->satellites.pending()&&!transmitting();
-    if(command==Command::satellite_schedule&&impl_->satellites.geo_only())return false;
-    if(command==Command::satellite_schedule||
-       (command==Command::matrix_run_operation&&impl_->on_satellite&&impl_->live_selected()))
-        return impl_->on_satellite&&impl_->live_selected()&&impl_->preset_available()&&
-            impl_->fields[index(Field::satellite_operation)].selected!="maintain"&&
-            (command==Command::matrix_run_operation||impl_->fields[index(Field::satellite_operation)].selected=="track")&&
-            !impl_->satellites.pending()&&!impl_->pending_file&&!impl_->preparing_file&&
-            impl_->editor_mode()!="bits"&&impl_->draft_count&&impl_->channel_ready();
     if(impl_->satellites.pending()) {
         if(command==Command::matrix_cancel)return true;
         if(impl_->scheduled_tx) {
             if(command==Command::satellite_set_site)return !transmitting()&&impl_->automatic_satellite_calibration();
             if(command==Command::matrix_start)return !impl_->running&&!impl_->worker.joinable()&&!impl_->queued_transmit&&
                 (!impl_->transmit_worker||impl_->duplex_selected());
-            if(command==Command::matrix_transmit||command==Command::matrix_transmit_noise||
-               command==Command::matrix_preview||command==Command::matrix_replay||
+            if(command==Command::matrix_preview||command==Command::matrix_replay||
                command==Command::matrix_use_text_draft||command==Command::matrix_use_bits_draft||
                command==Command::matrix_fhss_apply||command==Command::matrix_load_link_command||
                selected_suite(command))return false;
@@ -7185,19 +7247,8 @@ bool Controller::enabled(Command command) const {
             (impl_->running&&!impl_->live_listener));
     }
     const bool idle=!impl_->running&&!impl_->worker.joinable()&&!impl_->suite_active()&&!transmitting();
-    if(impl_->waiting_for_target()&&(command==Command::matrix_start||command==Command::matrix_preview||
-        command==Command::matrix_transmit||command==Command::matrix_transmit_noise))return false;
+    if(impl_->waiting_for_target()&&(command==Command::matrix_start||command==Command::matrix_preview))return false;
     if(command==Command::matrix_start)return idle&&(impl_->live_selected()||impl_->channel_ready());
-    if(command==Command::matrix_transmit_noise&&impl_->noise_active())return enabled(Command::matrix_cancel);
-    if((command==Command::matrix_transmit||command==Command::matrix_transmit_noise)&&
-       impl_->borrowed_usb()&&(impl_->station_device->empty()||!impl_->station_can_play))return false;
-    if(command==Command::matrix_transmit||command==Command::matrix_transmit_noise)
-        return (idle||(impl_->running&&impl_->live_listener&&!impl_->suite_active()))&&!transmitting()&&
-            (!impl_->duplex_selected()||listening())&&
-            !impl_->transmit_blocked()&&
-            (command==Command::matrix_transmit_noise||impl_->draft_count)&&
-            !impl_->tx_quiet_wait(Impl::ReplayClock::now())&&
-            impl_->live_selected();
     if(command==Command::matrix_preview)return idle&&impl_->channel_ready();
     if(command==Command::matrix_replay)return impl_->simulation_ready&&idle;
     if(command==Command::matrix_zoom_in||command==Command::matrix_zoom_out)

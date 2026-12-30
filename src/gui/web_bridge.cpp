@@ -252,7 +252,7 @@ struct Bridge::Impl {
         const auto id=target(document_key.empty()?identity(c):document_key,t);
         const auto layout=document_geometry?*document_geometry:app.control_layout(c,width,height);
         out<<"{\"id\":"<<identifier(id)<<",\"kind\":"<<json_string(menu?"menu":kind_name(c.kind))
-           <<",\"label\":"<<json_string(menu?c.menu_label:p.label)<<",\"help\":"<<json_string(c.help)
+           <<",\"label\":"<<json_string(menu?c.menu_label:p.label)<<",\"help\":"<<json_string(p.help(c))
            <<",\"enabled\":"<<((menu?menu->enabled:p.enabled)&&inherited_enabled?"true":"false")<<",\"persistent\":"<<(c.persistent?"true":"false")
            <<",\"overlay\":"<<(overlay?"true":"false")<<",\"row\":"<<c.row
            <<",\"stretch\":"<<c.stretch<<",\"multiline\":"<<(c.multiline?"true":"false")

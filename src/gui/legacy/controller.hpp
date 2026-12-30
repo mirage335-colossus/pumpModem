@@ -14,6 +14,7 @@
 #include <optional>
 #include <stop_token>
 #include <memory>
+#include <string_view>
 #include <utility>
 namespace datapump::satellite { class ObservationExchange; enum class SurveySources; }
 namespace datapump::gui { struct ScalePoint; class SatelliteClockEvidence; }
@@ -117,6 +118,7 @@ public:
     bool reviewing_distress() const;
     void dismiss_distress();
     bool enabled(ui::Command) const;
+    std::string transmit_disabled_reason(ui::Command) const;
     std::string command_label(ui::Command command=ui::Command::legacy_transmit) const;
     const ui::FieldState& field(ui::Field) const;
     void report_error(std::string);
@@ -146,6 +148,8 @@ public:
     std::string bitmap_caption() const;
     std::string bitmap_title() const;
 private:
+    // No value for unrelated commands. An empty reason permits the action.
+    std::optional<std::string_view> transmit_blocker(ui::Command) const;
     void queue_transmission();
     struct Impl;
     std::unique_ptr<Impl> impl_;

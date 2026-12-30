@@ -120,6 +120,22 @@ void stale_generations() {
     check(!app.overlay(),"Scoped command dispatch rejected the current overlay generation");
 }
 void keyboard_and_layers() {
+    {
+        Application station({.simulation=true,.simulation_only=true});
+        station.select(ui::Field::fast_mode,"fast");
+        station.edit(ui::Field::fast_text,"CQ");
+        const auto& controls=ui::console_screen();
+        const auto tx=std::ranges::find(controls,ui::Slot::fast_transmit,&ui::Control::slot);
+        check(tx!=controls.end()&&station.control(*tx).enabled,"No eligible Fast transmit action");
+        station.show_overlay(test::overlay_fixture(1));
+        const auto blocked=station.control(*tx);
+        check(blocked.visible&&!blocked.enabled&&blocked.contextual_help.find("dialog")!=std::string::npos,
+              "A dialog disabled Transmit without explaining why");
+        station.dismiss_overlay();
+        check(station.control(*tx).enabled&&station.control(*tx).contextual_help.empty(),
+              "Clearing a dialog left a stale transmit warning");
+        station.close();
+    }
     Application app({.simulation=true});app.toggle(ui::Field::developer_mode,true);app.show_overlay(test::overlay_fixture());
     const auto initial=app.overlay();auto layers=app.overlay_layers();
     check(!layers.show_background&&!layers.enable_background&&layers.show_overlay&&layers.enable_overlay&&layers.present_services,

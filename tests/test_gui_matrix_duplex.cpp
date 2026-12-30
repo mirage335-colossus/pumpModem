@@ -340,10 +340,15 @@ void borrowed_audio() {
             !session.transmitting()&&output_attempts==attempts&&session.listening()&&
             session.field(F::matrix_console_status).text.find("USB TX unavailable")!=std::string::npos,
             "Microphone or RX-only mode allowed Matrix audio out or lost its listener");
+    require(session.transmit_disabled_reason(C::matrix_run_operation).find("receive-only")!=std::string::npos,
+            "Matrix did not explain receive-only USB audio");
     session.select(F::matrix_source,"duplex");
     session.set_radio_audio("paired-pcm",true,true,0,0,44909);
     session.activate(C::matrix_transmit_noise);
     wait_for(session,[&]{return output_open.load();},"Paired Console output did not start");
+    require(session.enabled(C::matrix_transmit_noise)&&session.transmit_disabled_reason(C::matrix_transmit_noise).empty()&&
+            !session.transmit_disabled_reason(C::matrix_transmit).empty(),
+            "A transmission in progress blocked Stop noise or failed to explain the busy transmitter");
     require(paired_output&&observed_output_channels==Channels::stereo,"Console did not route both paired outputs");
     session.set_radio_audio("paired-pcm",true,true,0,0,44909);
     session.poll();
@@ -407,6 +412,8 @@ void scheduled_playback() {
             output_attempts==before,"Satellite entry did not start unarmed Matrix tracking");
     session.select(F::satellite_operation,"listen");
     require(!session.enabled(C::satellite_schedule),"Listen only offered a scheduled transmission");
+    require(session.transmit_disabled_reason(C::satellite_schedule).find("Track Matrix")!=std::string::npos,
+            "Listen only did not explain how to enable scheduled transmission");
     session.select(F::satellite_operation,"track");
     const auto report=[&] {return session.field(F::matrix_status).text+" / "+
         session.field(F::satellite_status).text;};
@@ -417,6 +424,8 @@ void scheduled_playback() {
     session.select(F::satellite_target,"mode-2");
     session.select(F::satellite_bands,"microwave");
     check(!session.enabled(C::satellite_schedule),"GEO offered a future reservation");
+    check(session.transmit_disabled_reason(C::satellite_schedule).find("GEO")!=std::string::npos,
+          "GEO did not explain its scheduling restriction");
     session.activate(C::satellite_schedule);
     check(!session.enabled(C::matrix_cancel)&&output_attempts==before,"GEO armed deferred TX");
     session.select(F::satellite_orbit,"leo");
@@ -424,7 +433,10 @@ void scheduled_playback() {
     check(session.field(F::satellite_target).selected=="mode-0","GEO lost the LEO target");
     const auto arm=[&] {
         check(session.enabled(C::satellite_schedule),"Live scheduling unavailable");
+        check(session.transmit_disabled_reason(C::satellite_schedule).empty(),"Allowed scheduling retained a stale reason");
         session.activate(C::satellite_schedule);
+        check(session.transmit_disabled_reason(C::matrix_transmit).find("scheduled")!=std::string::npos,
+              "A pending satellite pass did not explain its transmitter reservation");
         session.select(F::satellite_orbit,"geo");
         check(session.field(F::satellite_orbit).selected=="leo","queued message changed orbit");
         check(session.station_armed()&&session.enabled(C::matrix_cancel)&&!session.enabled(C::satellite_schedule)&&

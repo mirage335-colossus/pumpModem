@@ -130,6 +130,48 @@ No physical radio capture, on-air transmission, speaker playback or
 redistribution was performed. The vertical antenna and obstruction
 stress cases are synthetic and do not establish field success rates.
 
+### Recorder access and transmit help
+
+The [station GUI test](../tests/test_virtual_gui.cpp) checks recorder
+placement, rejection of hidden selections, guest restrictions and returning
+to Screensaver when Developer mode is cleared. The
+[recording test](../tests/test_virtual_recording.cpp) leaves the page
+while an injected capture is running and checks that consent clears and
+no clip is appended.
+
+The [Legacy test](../tests/test_gui_legacy.cpp) distinguishes **Voice**
+from **Morse / data** even with an empty draft. With a stationary pointer
+over a disabled Fast button, the [FLTK check](../tests/test_fltk_adapter.cpp)
+on Xvfb saw the message prompt change to a key prompt and disappear once
+the button became available. Terminal and framebuffer checks cover the
+same change in their footers. Web checks cover the bridge and DOM title.
+
+The first Tunnel assertion missed that editing a channel revokes probe
+consent. The corrected test verifies revocation, re-arms the test fixture
+and checks the disabled **Start probes** explanation. Two older frontend
+fixtures assumed a generic layout on Screensaver and direct Fast-to-Matrix
+cycling. The revised checks use a regular Fast choice for the popup
+and verify Satellite Tunnel in both directions on the bezel.
+Rev's first developer visibility check also misclassified Legacy Templates.
+Its ordinary tab list now matches the shared declaration and FLTK, with
+the focus checks for hidden tabs intact.
+
+Building the Rev adapter with Clang 19 and libstdc++ 14 exposed a build
+failure when constructing the Matrix receiver's nested `Reopening`
+aggregate through a zero-argument `optional::emplace`. Passing the
+value-initialized aggregate explicitly built on both Clang and GCC.
+The native `matrix_wire_vectors` and `test_matrix_interleave --late-page`
+checks passed, including immediate reacquisition after a prior message.
+
+The initial 23-check run passed 20 checks, including Fast and Legacy with
+mock audio and the full Matrix GUI test. All 19 checks in the focused rerun
+passed, including the three corrected fixtures, the recorder and the
+overlay that disables background actions. All 28 shared contract checks,
+both Web checks, FLTK hover and the desktop smoke test passed. The corrected
+Rev `--fast-mode` run passed all 597 frames on Xvfb with software OpenGL
+and mock ALSA, including the tooltip, Developer mode and focus checks.
+The Web tests exercised the bridge and renderer without a live browser.
+
 ## Matrix interference reception
 
 The [native receiver](matrix-modem.md#automatic-interference-suppression)

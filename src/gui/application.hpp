@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <string_view>
 
 namespace datapump::gui {
 namespace matrix_ui {struct SatelliteHardware;}
@@ -54,6 +55,9 @@ struct ControlPresentation {
     std::string label;
     bool enabled=true,visible=true;
     std::string contextual_help;
+    std::string_view help(const ui::Control& declaration) const {
+        return contextual_help.empty()?std::string_view(declaration.help):std::string_view(contextual_help);
+    }
 };
 struct MenuPresentation {
     std::vector<ui::Option> options;

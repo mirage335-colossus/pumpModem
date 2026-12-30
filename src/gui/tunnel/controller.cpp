@@ -696,22 +696,42 @@ struct Controller::Impl {
         if(live()&&!tx_offer)return "No valid pass for this draft. Check predictions and link settings.";
         return {};
     }
+    std::optional<std::string_view> transmit_blocker(C c) const {
+        // The receiver button becomes Start probes when the operator arms APRS.
+        const bool listen=c==C::tunnel_listen;
+        if(!listen&&c!=C::tunnel_transmit&&c!=C::tunnel_transmit_noise)return std::nullopt;
+        if(!visible||managing)return "Return to Satellite Tunnel before transmitting.";
+        if(listen&&probing)return "";
+        if(pending)return "Finish the open dialog first.";
+        if(!configurable()) {
+            if(probing)return "Stop the active probes before transmitting.";
+            if(suite(operation))return "Wait for the test suite to finish or stop it.";
+            return "Finish or cancel the current Tunnel operation.";
+        }
+        if(listen) {
+            if(!live()||!allow_radio)return "Live audio is required for this operation.";
+            if(!station)return "Waiting for the previous radio operation to stop.";
+            if(memory.clock.applying)return "Waiting for the system clock adjustment.";
+            if(!tunnel::valid_channel(f(F::tunnel_channel).text))
+                return "Use 1–5 lowercase letters or 1–5 digits for Channel.";
+            return "";
+        }
+        const bool noise=c==C::tunnel_transmit_noise;
+        if(noise&&paused())return "Resume or cancel the paused transmission before sending noise.";
+        return transmit_requirement(noise);
+    }
     bool enabled(C c) const {
+        if(const auto reason=transmit_blocker(c))return reason->empty();
         if(!visible||managing||!owns(c))return false;
         if(c==C::tunnel_full_map)return true;
         if(c==C::tunnel_cancel)return !configurable()||paused();
         if(c==C::tunnel_suite_stop)return suite(operation);
         if(c==C::tunnel_clear_received)return simulated||!inbox.empty()||!f(F::tunnel_status).text.empty();
-        if(c==C::tunnel_listen&&probing)return true;
-        const bool tx=c==C::tunnel_transmit||c==C::tunnel_transmit_noise;
-        if(memory.clock.applying&&(tx||c==C::tunnel_listen))return false;
         if(pending||!configurable())return false;
-        if(paused()&&c!=C::tunnel_listen&&c!=C::tunnel_transmit&&c!=C::tunnel_save)return false;
+        if(paused()&&c!=C::tunnel_save)return false;
         if(c==C::tunnel_clear_down)return !f(F::tunnel_rx_latitude).text.empty()||!f(F::tunnel_rx_longitude).text.empty();
         if(c==C::tunnel_save)return current()&&current()->message.save_allowed();
         if(c==C::tunnel_use_text)return !attachment.empty();
-        if(c==C::tunnel_listen)return live()&&station&&allow_radio&&tunnel::valid_channel(f(F::tunnel_channel).text);
-        if(tx)return transmit_requirement(c==C::tunnel_transmit_noise).empty();
         return true;
     }
     void notify(std::string text) {std::lock_guard lock(mutex);updates.status=std::move(text);}
@@ -1428,6 +1448,9 @@ void Controller::toggle(F id,bool value) {
     if(id==F::tunnel_probes&&p.configurable())p.preview();
 }
 bool Controller::enabled(C c) const {return impl_->enabled(c);}
+std::string Controller::transmit_disabled_reason(C c) const {
+    return std::string(impl_->transmit_blocker(c).value_or(""));
+}
 void Controller::activate(C command) {
     auto& p=*impl_;
     if(!enabled(command))return;

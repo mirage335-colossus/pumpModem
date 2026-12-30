@@ -426,7 +426,7 @@ struct Application::Impl {
     bool recording() const {return fast_mode.selected=="virtual-recording";}
     void recording_view() {
         const auto radio=station.field(ui::Field::transceiver_radio).selected;
-        recorder.view(recording() && page==ui::Page::virtual_recording,
+        recorder.view(developer_mode.checked && recording() && page==ui::Page::virtual_recording,
             started_session && radio=="usb" && !virtual_radio::active() && !draining() && !tunnel_controller.running());
     }
     // Keep display positions, previews and clicks independent of both live
@@ -465,11 +465,14 @@ struct Application::Impl {
             std::erase_if(fast_mode.options,[](const auto& option) {
                 return option.id=="satellite"||option.id=="tunnel"||option.id=="predictions";
             });
-        else if(developer_mode.checked)
+        else if(developer_mode.checked) {
+            if(offer_recorder) {
+                const auto predictions=std::ranges::find(fast_mode.options,"predictions",&ui::Option::id);
+                fast_mode.options.insert(predictions,{"virtual-recording","Virtual Transceiver Recording",
+                                                       !virtual_radio::guest(),ui::TextTone::normal,false});
+            }
             fast_mode.options.push_back({"recovery","Satellite Recovery",true,ui::TextTone::normal,false});
-        if(offer_recorder)
-            fast_mode.options.push_back({"virtual-recording","Virtual Transceiver Recording",
-                                         !virtual_radio::guest(),ui::TextTone::normal,false});
+        }
         fast_mode.enabled=std::ranges::count_if(fast_mode.options,&ui::Option::enabled)>1;
         monitor_choice=fast_mode;
         monitor_choice.selected="legacy-monitor";
@@ -1241,7 +1244,7 @@ void Application::select(const ui::Control& declaration,std::string id) {
         select(declaration.field,std::move(id));
 }
 void Application::toggle(ui::Field field,bool value) {
-    if(impl_->recording()) {
+    if(impl_->recording()&&field!=ui::Field::developer_mode) {
         if(!closing()&&field==ui::Field::virtual_recording_consent) {
             impl_->recording_view();
             impl_->recorder.select(field,value?"on":"off");
@@ -1321,7 +1324,12 @@ void Application::toggle(ui::Field field,bool value) {
             if(!impl_->tunnel_controller.running())
                 impl_->tunnel_controller.toggle(ui::Field::tunnel_monitor_echo,false);
         }
-        if(!value&&impl_->recovering())select(ui::Field::fast_mode,"screensaver");
+        if(!value&&(impl_->recovering()||impl_->recording())) {
+            // Leaving the recorder revokes consent. A pending radio change
+            // must not block the switch or restart a device on Screensaver.
+            if(impl_->recording())impl_->radio_change.reset();
+            select(ui::Field::fast_mode,"screensaver");
+        }
         impl_->developer_mode.checked=value;
         impl_->update_modem_options();
         impl_->fast_controller.set_developer_mode(value);
@@ -1799,7 +1807,7 @@ std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
     return result;
 }
 bool Application::page_visible(ui::Page page) const {
-    if(impl_->recording())return page==ui::Page::virtual_recording;
+    if(impl_->recording())return impl_->developer_mode.checked&&page==ui::Page::virtual_recording;
     if(impl_->simple_mode.checked&&(page==ui::Page::matrix_satellite||page==ui::Page::tunnel_satellite||
        page==ui::Page::tunnel_live||prediction_page(page)||page==ui::Page::recovery))return false;
     if(impl_->predictions())return prediction_page(page);
@@ -1835,7 +1843,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     static const ui::FieldState empty;
     if(impl_->recording()&&declaration.page!=ui::Page::virtual_recording&&
        declaration.slot!=ui::Slot::header&&declaration.field!=ui::Field::fast_mode&&
-       declaration.field!=ui::Field::transceiver_radio)return {empty,{},false,false};
+       declaration.field!=ui::Field::developer_mode&&declaration.field!=ui::Field::transceiver_radio)
+        return {empty,{},false,false};
     if(impl_->predictions()&&!prediction_page(declaration.page)&&declaration.slot!=ui::Slot::header&&
        declaration.field!=ui::Field::fast_mode&&declaration.field!=ui::Field::developer_mode)
         return {empty,{},false,false};
@@ -1897,7 +1906,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     if(declaration.surface) {
         view.visible=view.visible&&impl_->overlay&&impl_->overlay->generation==declaration.surface;
     }
-    view.enabled=view.enabled&&accepts_surface(declaration.surface);
+    const bool interactive=accepts_surface(declaration.surface);
+    view.enabled=view.enabled&&interactive;
     if(declaration.field==ui::Field::gpu) {
         if(impl_->auxiliary_active())view.enabled=false;
         if(impl_->matrix_selected()||impl_->legacy_selected())view.visible=false;
@@ -1968,6 +1978,24 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
             view.visible=false;
         if(declaration.command==ui::Command::acknowledge_key_failure)view.label=declaration.label;
     } else if(declaration.scope==ui::ScreenScope::legacy)view.visible=view.visible&&impl_->legacy_selected();
+    if(view.visible&&!view.enabled&&declaration.kind==ui::Kind::action) {
+        const auto command=declaration.command;
+        auto& reason=view.contextual_help;
+        if(!interactive)reason=closing()?"Data Pump is closing.":"Finish the open dialog first.";
+        else if(impl_->radio_change)reason="Wait for the transceiver change to finish.";
+        else if((declaration.scope==ui::ScreenScope::fast||declaration.scope==ui::ScreenScope::matrix)&&
+                impl_->legacy_controller.active())reason="Stop the active Legacy operation first.";
+        else if(declaration.scope==ui::ScreenScope::matrix&&impl_->fast_controller.active())
+            reason="Stop the active Fast operation first.";
+        else if(command==ui::Command::matrix_run_operation&&page()==ui::Page::matrix_satellite&&
+                field(ui::Field::matrix_editor_mode).selected=="bits")
+            reason="Select text or attach a file. Satellite Matrix cannot send raw bits.";
+        else if(legacy_ui::owns(command))reason=impl_->legacy_controller.transmit_disabled_reason(command);
+        else if(fast_ui::owns(command))reason=impl_->fast_controller.transmit_disabled_reason(command);
+        else if(matrix_ui::owns(command))reason=impl_->matrix_controller.transmit_disabled_reason(command);
+        else if(tunnel_ui::owns(command))reason=impl_->tunnel_controller.transmit_disabled_reason(command);
+        if(!reason.empty()&&*declaration.help)reason.append("\n").append(declaration.help);
+    }
     return view;
 }
 MenuPresentation Application::menu(std::span<const ui::Control* const> items) const {

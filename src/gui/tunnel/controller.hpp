@@ -40,6 +40,7 @@ public:
     void toggle(ui::Field,bool);
     void activate(ui::Command);
     bool enabled(ui::Command) const;
+    std::string transmit_disabled_reason(ui::Command) const;
     std::vector<ui::ServiceRequest> take_services();
     std::vector<ui::ServiceCompletion> take_service_completions();
     void complete_service(ui::ServiceResult);

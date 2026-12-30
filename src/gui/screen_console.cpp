@@ -136,7 +136,7 @@ const std::vector<PageDefinition>& pages() {
         {.id=Page::recovery,.name="recovery",.title="Satellite Recovery",
          .tab_width=172,.developer_only=true},
         {.id=Page::virtual_recording,.name="virtual-recording",.title="Virtual Transceiver Recording",
-         .tab_width=205,.scrollable=true}
+         .tab_width=205,.developer_only=true,.scrollable=true}
     };
     return definitions;
 }
@@ -154,7 +154,7 @@ const std::vector<Control>& console_screen() {
             shared(Kind::toggle,Field::simple_mode,Command::none,"Simple mode",Slot::simple_mode,
                 "Hide advanced satellite modes and Developer mode. Turn off Matrix Helper Carrier and restore default Matrix clock settings."),
             shared(Kind::toggle,Field::developer_mode,Command::none,"Developer mode",Slot::developer_mode,
-                "Show advanced controls, inspection tabs and Satellite Recovery. Turning this off stops recovery and disarms its probes."),
+                "Show advanced controls, inspection tabs, Satellite Recovery and, where supported, Virtual Transceiver Recording. Turning this off stops recovery, disarms probes and cancels recording."),
             shared(Kind::toggle,Field::automatic_file_saving,Command::none,
                 "Automatic File Saving - Satellite Predictions and Web of Trust",Slot::automatic_file_saving,
                 "Uncheck before leaving Screensaver to keep updates in memory. Leaving with this checked saves accepted public keys and validated satellite corrections, including earlier ones. Returning here pauses saving. Messages and signatures are excluded."),

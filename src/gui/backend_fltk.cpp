@@ -31,6 +31,7 @@
 #include <FL/Fl_Scroll.H>
 #include <FL/Fl_Scrollbar.H>
 #include <FL/Fl_Text_Editor.H>
+#include <FL/Fl_Tooltip.H>
 #include <FL/filename.H>
 #include <FL/fl_draw.H>
 #include <FL/fl_utf8.h>
@@ -1411,10 +1412,17 @@ private:
         const auto& c=*b.control;
         const auto& state=view.control.state;
         visible(b.group,view.visible);enabled(b.group,view.enabled);
-        const char* help=view.control.contextual_help.empty()?c.help:view.control.contextual_help.c_str();
+        const auto help=view.control.help(c);
         for(int i=0;i<b.group->children();++i) {
             auto* child=b.group->child(i);
-            if(!child->tooltip()||std::string_view(child->tooltip())!=help)child->copy_tooltip(help);
+            if(child->tooltip()&&std::string_view(child->tooltip())==help)continue;
+            // A pending or visible tooltip borrows the widget's text. Release
+            // that pointer before replacing it, even on a disabled button.
+            if(child->contains(Fl_Tooltip::current()))Fl_Tooltip::exit(child);
+            child->copy_tooltip(help.data());
+            auto* hovered=Fl::belowmouse();
+            if(child->contains(hovered)&&hovered->visible_r()&&!Fl::pushed()&&!Fl::grab())
+                Fl_Tooltip::enter(hovered);
         }
         if(b.label) {
             label(b.label,view.control.label);

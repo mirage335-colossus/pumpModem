@@ -397,7 +397,27 @@
                     security->params.value="private";security->onChange(click);settle();
                     require(!application.enabled(ui::Command::fast_listen)&&!application.enabled(ui::Command::fast_transmit),
                         "Rev encrypted actions accepted a missing key");
+                    const auto tx=std::find_if(bindings.begin(),bindings.end(),[](const auto& binding) {
+                        return binding.control.slot==ui::Slot::fast_transmit;
+                    });
+                    require(tx!=bindings.end()&&tx->element->resolved.disabled,"Rev missing disabled transmit button");
+                    re::Event hover;tx->element->mouseEnter(hover);
+                    const auto locked=application.control(tx->control);
+                    require(!locked.contextual_help.empty()&&help_owner==tx->element&&
+                        help_text->content.get()==locked.contextual_help,"Rev disabled transmit tooltip lost its explanation");
                     security->params.value="amateur_zeros";security->onChange(click);settle();
+                    const auto unlocked=application.control(tx->control);
+                    const auto help=unlocked.help(tx->control);
+                    require(unlocked.enabled&&(help.empty()?help_owner==nullptr:
+                        help_owner==tx->element&&help_text->content.get()==help),
+                        "Rev kept a stale missing-key explanation while the pointer stayed on Transmit");
+                    application.edit(ui::Field::fast_text,"");settle();
+                    const auto empty=application.control(tx->control);
+                    require(!empty.enabled&&!empty.contextual_help.empty()&&empty.contextual_help!=locked.contextual_help&&
+                        help_owner==tx->element&&help_text->content.get()==empty.contextual_help,
+                        "Rev lost the new transmit restriction under a stationary pointer");
+                    tx->element->mouseLeave(hover);
+                    application.edit(ui::Field::fast_text,"Rev fast café\nSecond line");settle();
                     application.select(ui::Field::fast_source,"file");settle();
                     require(by_field(ui::Field::fast_text).element->resolved.hidden&&!by_field(ui::Field::fast_file).element->resolved.hidden&&
                         application.command_label(ui::Command::fast_transmit)=="Transmit file","Rev file choice did not replace text controls");
@@ -608,7 +628,7 @@
                         "Rev tracking retained the terrestrial FHSS bounds");
                 }
                 focus_control(tabs.at(tab.page));set_mode(false);
-                if(tab.page==ui::Page::legacy_trust||tab.page==ui::Page::legacy_map||
+                if(tab.page==ui::Page::legacy_templates||tab.page==ui::Page::legacy_trust||tab.page==ui::Page::legacy_map||
                    tab.page==ui::Page::legacy_radio||tab.page==ui::Page::legacy_satellite||
                    tab.page==ui::Page::matrix_satellite||tab.page==ui::Page::matrix_fhss) {
                     require(application.page()==tab.page&&displayed_page==tab.page&&

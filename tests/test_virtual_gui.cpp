@@ -50,6 +50,14 @@ int exercise(Launch launch) {
         return matrix_ui::Ic7100Usb{};
     };
     Application app(launch,hardware);
+    const auto& choices=app.field(F::fast_mode).options;
+    const auto recorder_count=[&] {return std::ranges::count(choices,"virtual-recording",&ui::Option::id);};
+    const auto& controls=ui::console_screen();
+    const auto developer=std::ranges::find(controls,F::developer_mode,&ui::Control::field);
+    check(developer!=controls.end()&&!app.field(F::developer_mode).checked&&recorder_count()==0,
+          "Recorder should be absent outside Developer mode");
+    app.select(F::fast_mode,"virtual-recording");
+    check(app.page()!=ui::Page::virtual_recording,"Hidden recorder selection opened a recording page");
     check(vr::Radio{}.rx_hz==1'853'500&&vr::Radio{}.tx_hz==1'853'500,
           "Untuned virtual RX/TX did not start on 1.853500 MHz");
     app.select(F::fast_mode,"legacy");
@@ -61,7 +69,9 @@ int exercise(Launch launch) {
         app.select(F::transceiver_radio,"manual");
         check(vr::guest(),"Guest switched to Manual");
         check(!app.field(F::transceiver_time_acceleration).enabled,"Child can alter the shared timeline");
-        check(!offered(app,F::fast_mode,"virtual-recording"),"Guest can enter the recorder");
+        app.toggle(*developer,true);
+        check(app.field(F::developer_mode).checked&&!offered(app,F::fast_mode,"virtual-recording"),
+              "Guest can enter the recorder in Developer mode");
         app.start();
         pump(app,[&]{return app.closing();},25s);
         return 0;
@@ -176,6 +186,12 @@ int exercise(Launch launch) {
     app.navigate(ui::Page::console);
     check(app.field(F::transceiver_spread).visible&&app.field(F::transceiver_spread).selected=="hf-best",
           "leaving satellite tuning did not restore terrestrial spread");
+    app.toggle(*developer,true);
+    const auto n=choices.size();
+    check(recorder_count()==1&&n>=4&&choices[n-4].id=="legacy-monitor"&&
+          choices[n-3].id=="virtual-recording"&&!choices[n-3].cycle&&
+          choices[n-2].id=="predictions"&&choices[n-1].id=="recovery",
+          "Unexpected Developer mode recorder order or cycling behavior");
     app.select(F::fast_mode,"virtual-recording");
     check(app.page()==ui::Page::virtual_recording,"Recorder selection did not open its own page");
     check(!app.field(F::virtual_recording_consent).enabled,"Virtual receiver can record");
@@ -195,6 +211,18 @@ int exercise(Launch launch) {
     app.toggle(F::virtual_recording_consent,true);
     check(!app.field(F::virtual_recording_consent).checked&&physical_opens==0,
           "Invalid CSV reached the physical device");
+    check(app.control(*developer).visible&&app.control(*developer).enabled,"Recorder page hid the Developer mode switch");
+    app.toggle(*developer,false);
+    check(app.page()==ui::Page::screensaver&&recorder_count()==0&&!app.page_visible(ui::Page::virtual_recording)&&
+          !app.field(F::virtual_recording_consent).checked,"Developer mode left the recorder accessible");
+    app.select(F::fast_mode,"virtual-recording");
+    app.toggle(F::virtual_recording_consent,true);
+    check(app.page()==ui::Page::screensaver&&physical_opens==0,"Stale recorder input reached the device");
+    app.toggle(*developer,true);
+    app.select(F::fast_mode,"virtual-recording");
+    check(recorder_count()==1&&app.page()==ui::Page::virtual_recording&&
+          !app.field(F::virtual_recording_consent).checked&&physical_opens==0,
+          "Returning to the recorder duplicated the choice or reused consent");
     app.select(F::fast_mode,"screensaver");
     check(!app.page_visible(ui::Page::virtual_recording),"Recorder page leaked to another modem");
     app.close();

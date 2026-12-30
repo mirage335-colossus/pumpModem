@@ -1086,6 +1086,9 @@ public:
     re::Box* navigation=nullptr;
     re::Text* help_text=nullptr;
     ui::TooltipTiming help_timing;
+    // Keep the hover even when this control currently has no help. A
+    // disabled reason can appear or disappear without any pointer motion.
+    re::Element* help_target=nullptr;
     re::Element* help_owner=nullptr;
     bool popup_was_open=false;
     std::map<ui::Page,re::Button*> tabs;
@@ -1146,7 +1149,7 @@ public:
         ~DocumentControlHost() override {
             *alive=false;
             if(const auto registry=registry_alive.lock();registry&&*registry) {
-                for(auto& binding:bindings)if(app.help_owner==binding.element)app.hide_help(true);
+                for(auto& binding:bindings)if(app.help_target==binding.element)app.hide_help(true);
                 std::erase(app.document_control_bindings,this);
             }
         }
@@ -1210,7 +1213,7 @@ public:
         void hide() override {
             *alive=false;root->style->visibility=Visibility::Hidden;root->setDisabled(true);close_popups();
             if(auto* focused=app.focused_control();descendant(focused,root.get()))app.focus_control(nullptr);
-            for(auto& binding:bindings)if(app.help_owner==binding.element)app.hide_help(true);
+            for(auto& binding:bindings)if(app.help_target==binding.element)app.hide_help(true);
         }
     };
     std::vector<void*>* group;
@@ -1549,7 +1552,7 @@ public:
     static double help_now() {return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();}
     void hide_help(bool cancel=false) {
         if(cancel)help_timing.cancel();else help_timing.leave(help_now());
-        help_owner=nullptr;help_text->style->visibility=Visibility::Hidden;
+        help_target=help_owner=nullptr;help_text->style->visibility=Visibility::Hidden;
     }
     void update_help() {
         // Native dropdowns own the foreground while open. Cancel the old
@@ -1566,9 +1569,15 @@ public:
         place(help_text,ui::tooltip_layout({static_cast<int>(help_owner->rect.x),static_cast<int>(help_owner->rect.y),
             static_cast<int>(help_owner->rect.w),static_cast<int>(help_owner->rect.h)},details.size.width,details.size.height,height));
     }
-    void show_help(const char* text,re::Element* owner) {
+    void show_help(std::string_view text,re::Element* owner) {
+        if(help_target==owner&&(help_owner?help_text->content.get()==text:text.empty()))return;
         if(dialog||application.closing()||active_popup())return;
-        help_text->content=text;help_owner=owner;help_timing.enter(help_now());update_help();refresh(event);
+        if(text.empty()&&help_owner)hide_help(true);
+        help_target=owner;
+        if(text.empty())return;
+        if(help_text->content.get()!=text)help_text->content=std::string(text);
+        if(help_owner==owner)return;
+        help_owner=owner;help_timing.enter(help_now());update_help();refresh(event);
     }
     void create_controls(std::span<const ui::Control> controls,std::vector<Binding>& target,
             re::Element* parent=nullptr,std::shared_ptr<const ui::OverlayDefinition> lifetime={},std::shared_ptr<bool> alive={}) {
@@ -1688,8 +1697,13 @@ public:
             }
 
             {
-                container->onMouseEnter(callback(lifetime,alive,[this,control=&c,container](re::Event&){if(control->help[0])show_help(control->help,container);}));
-                container->onMouseLeave(callback(lifetime,alive,[this](re::Event&){hide_help();refresh(event);}));
+                container->onMouseEnter(callback(lifetime,alive,[this,control=&c,container](re::Event&){
+                    const auto presentation=application.control(*control);
+                    show_help(presentation.help(*control),container);
+                }));
+                container->onMouseLeave(callback(lifetime,alive,[this,container](re::Event&){
+                    if(help_target==container){hide_help();refresh(event);}
+                }));
             }
             container->onMouseWheel(callback(lifetime,alive,[this,control=&c,container](re::Event& event){
                     if(!allows_input(container))return;
@@ -1922,10 +1936,10 @@ public:
             }
             if(b.toggle)b.toggle->label->content=view.control.label;
             b.element->style->visibility=view.visible?Visibility::Visible:Visibility::Hidden;b.element->setDisabled(!view.enabled);
-            if(help_owner==b.element) {
+            if(help_target==b.element) {
                 // A disabled control can explain how to make it available.
-                if(!b.control.help[0]||!view.visible)hide_help(true);
-                else help_text->content=b.control.help;
+                if(!view.visible)hide_help(true);
+                else show_help(view.control.help(b.control),b.element);
             }
             if(b.editor){b.editor->limit=b.control.byte_limit;b.editor->read_only=b.control.read_only;
                 if(b.control.read_only&&!b.control.styled_text) {

@@ -197,6 +197,7 @@ public:
     // True on a change of capture identity or loss of the TX window.
     bool poll(double utc,const legacy::Config&, bool sending);
     bool can_send() const;
+    std::string_view send_disabled_reason() const;
     std::string receive_wait_reason() const;
     satellite::Monitor::FtCorrector ft_corrector() const;
     bool configure(legacy::Settings&,bool sending);

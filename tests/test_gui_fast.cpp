@@ -957,6 +957,9 @@ void fast_suite_controls() {
     simulation.edit(F::fast_suite_log,{});
     check(simulation.enabled(C::fast_suite_channels)&&!simulation.enabled(C::fast_transmit),
           "Fast suites could not report a blocked shared simulation setting");
+    check(simulation.transmit_disabled_reason(C::fast_suite_channels).empty()&&
+          simulation.transmit_disabled_reason(C::fast_transmit).find("Noise density")!=std::string::npos,
+          "Fast transmit help did not distinguish a bad simulation input from an available suite");
     check(suite_estimate(simulation,C::fast_suite_spreads).ends_with(" · no runnable cases")&&
           suite_estimate(simulation,C::fast_suite_channels).ends_with(" · no runnable cases"),
           "Fast suite estimates included cases blocked by the simulation draft");
@@ -1839,6 +1842,15 @@ void fast_noise_control() {
     check(controller.enabled(C::fast_transmit_noise)&&
           controller.field(F::fast_status).text.find("Noise files require")==std::string::npos,
         "Default AMATEUR zeros Fast noise required a key or retained the old disable cue");
+    controller.set_radio_audio("Receive-only fixture",false);
+    for(const auto command:{C::fast_transmit,C::fast_transmit_noise,C::fast_suite_spreads,
+                            C::fast_suite_expected,C::fast_suite_channels})
+        check(!controller.enabled(command)&&
+              controller.transmit_disabled_reason(command).find("USB data uplink")!=std::string::npos,
+              "Fast live transmit help did not explain the receive-only route");
+    controller.set_radio_audio(std::nullopt);
+    check(controller.transmit_disabled_reason(C::fast_cancel).empty()&&!acquisitions,
+          "Inspecting Fast transmit help affected unrelated commands or acquired audio");
     for(const auto* profile:{"ssb","acoustic-short","acoustic","wire"}) {
         controller.select(F::fast_profile,profile);
         check(controller.enabled(C::fast_transmit_noise),
@@ -1848,11 +1860,15 @@ void fast_noise_control() {
         controller.select(F::fast_simulation,mode);
         check(controller.enabled(C::fast_transmit_noise)&&!controller.enabled(C::fast_transmit),
             "Fast noise required a Console source");
+        check(controller.transmit_disabled_reason(C::fast_transmit_noise).empty()&&
+              controller.transmit_disabled_reason(C::fast_transmit).find("message")!=std::string::npos,
+              "Fast transmit help applied the Console source requirement to noise");
         for(const auto stop:{C::fast_transmit_noise,C::fast_cancel}) {
             const auto previous=acquisitions;
             controller.activate(C::fast_transmit_noise);
             check(acquisitions==previous+1&&controller.active()&&controller.enabled(C::fast_cancel)&&
                 controller.command_label(C::fast_transmit_noise)=="0bit · Stop noise"&&
+                controller.transmit_disabled_reason(C::fast_transmit_noise).empty()&&
                 !controller.field(F::fast_expected_snr).enabled,
                 "A queued Fast noise start failed to lock settings and enable both stop controls");
             controller.activate(stop);
@@ -1863,10 +1879,14 @@ void fast_noise_control() {
     }
     controller.select(F::fast_simulation,"simulation");
     check(!controller.enabled(C::fast_transmit_noise),"Software-only simulation enabled Fast noise playback");
+    check(controller.transmit_disabled_reason(C::fast_transmit_noise).find("Live audio")!=std::string::npos,
+          "Disabled Fast noise did not explain the required audio mode");
     controller.select(F::fast_simulation,"live");
     for(const auto* security:{"private","amateur_auth"}) {
         controller.select(F::fast_encryption,security);
         check(!controller.enabled(C::fast_transmit_noise),"Fast noise enabled transmission without its selected key");
+        check(controller.transmit_disabled_reason(C::fast_transmit_noise).find("key")!=std::string::npos,
+              "Disabled Fast noise did not explain the missing key");
     }
     controller.close();
 }
@@ -2618,12 +2638,7 @@ void presentation_and_retention() {
         {"satellite","Satellite Matrix"},{"legacy","Legacy Modem"},
         {"legacy-satellite","Satellite Radiotellegraphy"},{"legacy-monitor","Legacy Monitor"},
         {"predictions","Satellite Predictions"}}};
-#if defined(__linux__) && !defined(__EMSCRIPTEN__)
-    check(options.size()==expected.size()+1&&options.back().id=="virtual-recording"&&
-          options.back().label=="Virtual Transceiver Recording","Missing recording choice after existing modems");
-#else
-    check(options.size()==expected.size(),"Modem selector option count changed");
-#endif
+    check(options.size()==expected.size(),"Modem selector exposed a developer-only entry");
     for(std::size_t i=0;i<expected.size();++i)
         check(options[i].id==expected[i].first&&options[i].label==expected[i].second,
               "Modem selector choices changed");

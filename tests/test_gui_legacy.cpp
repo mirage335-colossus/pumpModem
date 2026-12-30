@@ -20,6 +20,10 @@ const ui::Control& control(ui::Field field) {
     for(const auto& c:ui::console_screen())if(c.field==field)return c;
     throw std::runtime_error("Missing Legacy control");
 }
+const ui::Control& control(ui::Command command,ui::Page page=ui::Page::console) {
+    for(const auto& c:ui::console_screen())if(c.command==command&&c.page==page)return c;
+    throw std::runtime_error("Missing Legacy action");
+}
 void satellite_geometry(const Application& app) {
     using F=ui::Field;using B=ui::Bitmap;using P=ui::Page;using C=ui::Command;
     const auto& screen=ui::console_screen();
@@ -128,6 +132,16 @@ void satellite_offset() {
     check(state.transient_text=="Auto · Apply","Clearing a manual channel prematurely indicated Auto");
     app.activate(ui::Command::legacy_sat_apply);
     check(state.text.empty()&&state.transient_text=="Auto","Applying a blank offset did not restore Auto");
+    const auto& transmit=control(ui::Command::legacy_transmit,ui::Page::legacy_satellite);
+    app.select(F::legacy_sat_operation,"voice");
+    const auto voice=app.control(transmit);
+    check(voice.visible&&!voice.enabled&&voice.contextual_help.find("Voice")!=std::string::npos&&
+          voice.contextual_help.find("Morse / data")!=std::string::npos,
+          "Satellite Transmit must explain the Voice setting even with an empty draft");
+    app.select(F::legacy_sat_operation,"data");
+    const auto data=app.control(transmit);
+    check(!data.enabled&&!data.contextual_help.empty()&&data.contextual_help.find("Voice")==std::string::npos,
+          "Switching to satellite data left a stale Voice warning");
 }
 void shared_ft_controls() {
     using F=ui::Field;using P=ui::Page;
@@ -251,8 +265,8 @@ void presentation_and_isolation() {
     app.select(F::fast_mode,"legacy");
     const auto& choices=app.field(F::fast_mode).options;
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
-    check(choices.size()==11&&choices.back().id=="virtual-recording"&&
-          choices.back().label=="Virtual Transceiver Recording","Missing recording choice after existing modems");
+    check(choices.size()==11&&choices[8].id=="virtual-recording"&&
+          choices[8].label=="Virtual Transceiver Recording","Missing recording choice after Legacy Monitor");
 #else
     check(choices.size()==10,"Unexpected Legacy dropdown size");
 #endif
@@ -260,8 +274,8 @@ void presentation_and_isolation() {
           app.field(F::fast_mode).options[5].label=="Legacy Modem"&&
           app.field(F::fast_mode).options[6].id=="legacy-satellite"&&
           app.field(F::fast_mode).options[7].label=="Legacy Monitor"&&
-          app.field(F::fast_mode).options[8].label=="Satellite Predictions"&&
-          app.field(F::fast_mode).options[9].label=="Satellite Recovery","Legacy dropdown choice missing");
+          choices[choices.size()-2].label=="Satellite Predictions"&&
+          choices.back().label=="Satellite Recovery","Legacy dropdown choice missing");
     const auto legacy_sizing=app.window_sizing();
     check(legacy_sizing.width==ui::legacy_default_width&&legacy_sizing.height==ui::legacy_default_height&&
           legacy_sizing.min_width==ui::legacy_min_width&&legacy_sizing.min_height==ui::legacy_min_height,
@@ -531,6 +545,9 @@ void practice_arrows() {
     const auto& example=control(F::legacy_practice_example);
     check(!example.read_only&&control(F::legacy_practice_preview).read_only&&
           example.submit==C::legacy_practice_transmit&&!app.enabled(example.submit),"Invalid example controls");
+    const auto& play_example=control(C::legacy_practice_transmit,P::legacy_practice);
+    check(app.control(play_example).contextual_help.find("Morse example")!=std::string::npos,
+          "Practice Transmit did not explain its empty example");
     app.edit(example.field,"A B");
     check(app.field(F::legacy_practice_preview).text==".- / -..."&&app.enabled(example.submit),
           "Missing real-time Morse translation");
@@ -1276,6 +1293,8 @@ void distress_confirmation() {
     for(unsigned mask=0;mask<8;++mask) {
         for(unsigned i=0;i<conditions.size();++i)app.toggle(find(conditions[i]),bool(mask&(1u<<i)));
         check(app.control(transmit).enabled==(mask==7),"Distress transmission requires exactly all three confirmations");
+        check((app.control(transmit).contextual_help.find("all three")!=std::string::npos)==(mask!=7),
+              "Distress tooltip does not match the remaining confirmations");
         if(mask!=7) {app.activate(transmit);app.activate(send);}
         check(app.overlay()==first,"Incomplete confirmation started transmission");
     }
@@ -1321,6 +1340,9 @@ void send_shortcut_and_cancel() {
         "Legacy consumed a plain or shifted newline as transmit");
     check(app.submit(draft,true,false)&&app.command_label(C::legacy_transmit)=="Transmit"&&!app.enabled(C::legacy_transmit),
         "Ctrl+Enter started an empty Legacy draft");
+    const auto& transmit=control(C::legacy_transmit);
+    check(app.control(transmit).contextual_help.find("Enter a message")!=std::string::npos,
+        "Empty Legacy draft lacks a Transmit explanation");
     app.edit(F::legacy_text,"queued text");
     check(app.submit(draft,true,false)&&app.command_label(C::legacy_transmit)=="Cancel"&&app.enabled(C::legacy_transmit),
         "Ctrl+Enter did not queue a cancellable transmission");
@@ -1328,6 +1350,8 @@ void send_shortcut_and_cancel() {
         "Repeated Ctrl+Enter cancelled the transmission");
     app.edit(F::legacy_text,"");
     check(app.enabled(C::legacy_transmit),"Clearing the draft disabled cancellation");
+    check(app.control(transmit).contextual_help.find("Enter a message")==std::string::npos,
+        "Cancel showed an empty draft warning");
     app.activate(C::legacy_transmit);
     check(app.command_label(C::legacy_transmit)=="Transmit"&&!app.enabled(C::legacy_transmit),"Button did not cancel queued transmission");
     app.edit(F::legacy_text,"retained draft");app.activate(C::legacy_transmit);app.activate(C::legacy_transmit);
@@ -1342,6 +1366,11 @@ void deferred_ownership() {
     legacy_ui::Controller controller([&] {++requests;return false;});
     controller.poll();check(requests==0&&!controller.active(),"Hidden Legacy opened audio");
     controller.selected(true);controller.poll();
+    for(auto command:{ui::Command::legacy_send_key,ui::Command::legacy_send_selected})
+        check(!controller.enabled(command)&&!controller.transmit_disabled_reason(command).empty(),
+              "Unavailable signing keys lack a Send explanation");
+    check(controller.transmit_disabled_reason(ui::Command::legacy_clear_received).empty(),
+          "A non-transmit command received a Transmit warning");
     check(requests==1&&!controller.active()&&controller.field(ui::Field::legacy_status).text.find("other modem")!=std::string::npos,
         "Legacy failed to defer auto RX while another modem retains audio");
     controller.edit(ui::Field::legacy_text,"unsent");controller.activate(ui::Command::legacy_transmit);controller.poll();

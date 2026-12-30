@@ -43,6 +43,29 @@ void show_overlay(Application& app,ui::OverlayDefinition overlay) {
     }
     app.show_overlay(std::move(overlay));
 }
+void disabled_action_help() {
+    using F=ui::Field;
+    Application app({.simulation=true,.simulation_only=true});
+    app.select(F::fast_mode,"fast");app.edit(F::fast_text,"");
+    ui::Control action{};action.kind=ui::Kind::action;action.command=ui::Command::fast_transmit;
+    action.label="Transmit";action.scope=ui::ScreenScope::fast;
+    ui::OverlayDefinition overlay;overlay.controls={action};show_overlay(app,std::move(overlay));
+    terminal::Session session(app);session.resize({100,40,{1,1}});
+    const auto label="[ "+app.command_label(action.command)+" ]";
+    const auto button=find(session,label);
+    check(!button.enabled,"Expected a disabled transmit button");
+    terminal::Event move;move.type=terminal::Event::Type::pointer_move;
+    move.x=button.bounds.x;move.y=button.bounds.y;session.input(move);
+    check(find(session,"Enter a message on the Console.").bounds.y==39&&!find(session,label).focused,
+          "Disabled transmit hover did not explain the missing draft in the footer");
+    app.select(F::fast_encryption,"private");session.tick();
+    check(find(session,"Load a private key before transmitting.").bounds.y==39,
+          "Stationary terminal hover kept the old transmit reason");
+    move.y=0;session.input(move);
+    check(std::none_of(session.scene().primitives.begin(),session.scene().primitives.end(),
+        [](const auto& p){return p.text.starts_with("Load a private key");}),"Terminal hover reason remained on pointer exit");
+    app.close();
+}
 void styled_text_presentation() {
     Application app({});app.select(ui::Field::fast_mode,"fast");
     auto control=declaration(ui::Field::fast_text);
@@ -89,7 +112,10 @@ void disabled_editor_presentation() {
     state=saved;app.close();
 }
 void option_presentation() {
-    Application app({});auto control=declaration(ui::Field::fast_mode);control.label="Generic option presentation";
+    // Keep the test on an operating page. Screensaver lays out its modem
+    // selector in a compact header independently of overlay placement.
+    Application app({});app.select(ui::Field::fast_mode,"fast");app.select(ui::Field::fast_profile,"wire");
+    auto control=declaration(ui::Field::fast_profile);control.label="Generic option presentation";
     auto& state=const_cast<ui::FieldState&>(app.field(control.field));
     check(state.options.size()>=2,"Choice presentation fixture requires two options");
     const auto expected=state.options[1].id;
@@ -588,6 +614,6 @@ void practice_example_editing() {
 }
 }
 int main() {
-    try {styled_text_presentation();shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();detached_waterfall();draft_submit_shortcuts();path_dialog_policy();practice_key_edges();practice_example_editing();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
+    try {disabled_action_help();styled_text_presentation();shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();detached_waterfall();draft_submit_shortcuts();path_dialog_policy();practice_key_edges();practice_example_editing();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

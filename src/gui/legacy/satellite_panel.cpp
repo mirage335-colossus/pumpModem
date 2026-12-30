@@ -2193,9 +2193,31 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
 }
 
 bool SatellitePanel::can_send() const {
-    return f(F::legacy_sat_operation).selected!="maintain"&&!external_operator_&&!scan_&&visible_&&tracking()&&!dirty_&&ready_&&target_&&usb_&&plan_.profile==RigProfile::data&&
-        !plan_.receive_only&&plan_.tx_power_watts&&hardware_.monitor->tuned(*target_)&&
-        hardware_.monitor->usb_mod_level().value_or(0)>0;
+    return send_disabled_reason().empty();
+}
+std::string_view SatellitePanel::send_disabled_reason() const {
+    const auto& operation=f(F::legacy_sat_operation).selected;
+    if(operation=="maintain")return "Maintaining predictions is receive-only.";
+    if(external_operator_)return "Another modem controls the satellite radio.";
+    if(scan_)return "Stop the receive scan before transmitting.";
+    if(!visible_)return "Open the Satellite tab to use satellite tracking.";
+    if(!tracking()||dirty_||!ready_||!target_||!usb_||plan_.profile!=RigProfile::data) {
+        if(operation=="voice"||operation=="fm"||operation=="ssb")
+            return "Satellite operation is set to Voice. Select Morse / data to transmit text.";
+        if(operation=="beacon")return "Beacon monitoring is receive-only.";
+        if(operation=="so50-tone")return "The SO-50 arm tone uses manual PTT. Select Morse / data to transmit text.";
+        if(!tracking())return "Start satellite tracking before transmitting.";
+        if(dirty_)return "Wait for satellite tuning to update.";
+        if(!usb_)return "Waiting for the radio audio device.";
+        if(!target_)return "Waiting for an eligible satellite pass.";
+        if(!ready_)return "Waiting for the radio to confirm satellite tuning.";
+        return "The current satellite mode does not support data transmission.";
+    }
+    if(plan_.receive_only)return "The current satellite path is receive-only.";
+    if(!plan_.tx_power_watts)return "No transmit power is available for this satellite path.";
+    if(!hardware_.monitor->tuned(*target_))return "Waiting for the radio to confirm satellite tuning.";
+    if(!hardware_.monitor->usb_mod_level().value_or(0))return "Check the radio's USB MOD level. It is muted or unconfirmed.";
+    return {};
 }
 std::string SatellitePanel::receive_wait_reason() const {
     if(observing_)return "Map only · Matrix controls tuning";

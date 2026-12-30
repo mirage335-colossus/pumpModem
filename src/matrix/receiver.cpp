@@ -6171,7 +6171,9 @@ struct Receiver::Impl {
         const auto first = reopening_start(next + until_quiet);
         if (received - first < block + fit_radius + clock_support) return;
         if (!reopening || reopening->first != first) {
-            reopening.emplace();
+            // Clang with libstdc++ can reject a nested aggregate's implicit
+            // default constructor in optional::emplace while Impl is incomplete.
+            reopening.emplace(Reopening{});
             reopening->first = first;
             reopening->cursor.fill(first);
         }

@@ -12,10 +12,19 @@ See [GUI architecture](gui-architecture.md) for shared-code structure.
 The Modem dropdown offers **Screensaver**, **Fast Modem**, **Satellite Tunnel**,
 **Matrix Modem**, **Satellite Matrix**, **Legacy Modem**, **Satellite Radiotellegraphy**,
 **Legacy Monitor** and **Satellite Predictions**, in that order. Developer mode
-appends [Satellite Recovery](satellite-recovery.md) as the last choice. Turning
-Developer mode off during Recovery stops the search, disarms probes and
-returns to Screensaver. Recovery owns its own exclusive radio session only
-while a live search is running.
+inserts [Virtual Transceiver Recording](virtual-transceiver.md#supervised-recording)
+immediately after **Legacy Monitor** on supported native Linux builds.
+**Satellite Predictions** still immediately precedes
+[Satellite Recovery](satellite-recovery.md), the last Developer mode choice.
+Turning Developer mode off from either developer page returns to Screensaver.
+It cancels recording and clears consent, or stops recovery and disarms probes.
+Recovery owns its own exclusive radio session only while a live search is running.
+
+Hover over a disabled transmit button to see what prevents transmission.
+For example, Legacy satellite operation set to **Voice** requires **Morse / data**
+to send text. The current reason comes from the same checks that govern the
+action and appears before any permanent help. Changing settings updates the
+reason without enabling a blocked action or interfering with cancellation.
 
 **Satellite Predictions** manages the shared catalog without opening audio
 or operating the radio. Entering it releases the passive Tunnel receiver.
@@ -232,8 +241,8 @@ Limit additions to the host and guest choices in **Radio control** and
 time acceleration, added noise and terrestrial spread in this row. Hide
 spread for satellite tuning. While virtual, **Audio device** selects only
 the local RX and TX monitor output. The sole exception is one
-**Virtual Transceiver Recording** entry in the Modem dropdown with its
-own page. Preserve the interface of every existing modem.
+**Virtual Transceiver Recording** entry with its own page, available only
+in **Developer mode**. Preserve the interface of every existing modem.
 
 The row between the modem selector and the tabs controls the station.
 Changing the visible modem and changing the station owner are separate

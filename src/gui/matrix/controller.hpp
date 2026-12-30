@@ -135,6 +135,7 @@ public:
     void end_history_drag();
     void activate(ui::Command);
     bool enabled(ui::Command) const;
+    std::string transmit_disabled_reason(ui::Command) const;
     bool qr_available() const;
     std::string command_label(ui::Command) const;
     const ui::FieldState& field(ui::Field) const;
@@ -152,6 +153,8 @@ public:
     const std::array<std::uint64_t, 2>& recent_suite_work() const;
     std::uint64_t suite_activity_revision() const;
 private:
+    // No value for other commands. An empty reason permits transmission.
+    std::optional<std::string_view> transmit_blocker(ui::Command) const;
     void update_satellite(bool visible);
     void poll_live_pass();
     void restore_pass_operation();

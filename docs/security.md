@@ -138,7 +138,10 @@ check. **DISABLED** stops the monitor. No monitor selection can change
 the modem's capture or transmit endpoint. Keep untrusted replay material
 separate from physical operation.
 Only [supervised recording](virtual-transceiver.md#supervised-recording)
-can append from the radio. Archive access is executable-relative, refuses
+can append from the radio. Developer mode exposes the page. Starting a
+capture still requires explicit consent on that page. Leaving the page
+or disabling Developer mode revokes consent and stops the worker.
+Archive access is executable-relative, refuses
 symlinks and nonregular files, bounds the index, checks every referenced
 extent and decodes only bounded mono 48 kHz signed-16 FLAC chunks.
 

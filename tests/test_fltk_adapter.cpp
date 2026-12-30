@@ -2871,21 +2871,78 @@ void expanded_bitmap_clicks() {
     Fl::e_keysym=key;Fl::e_x=x;Fl::e_y=y;Fl::e_state=state;
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
+#ifdef __linux__
+struct TooltipPointer {
+    NativeWindow* window;
+    std::unique_ptr<Display,decltype(&XCloseDisplay)> display{XOpenDisplay(nullptr),XCloseDisplay};
+    float delay=Fl_Tooltip::delay(),hover=Fl_Tooltip::hoverdelay(),hide=Fl_Tooltip::hidedelay();
+    int enabled=Fl_Tooltip::enabled();
+    explicit TooltipPointer(NativeWindow* target):window(target) {
+        require(display!=nullptr,"Hover fixture could not open a native pointer connection");
+        Fl_Tooltip::delay(.02f);Fl_Tooltip::hoverdelay(.02f);Fl_Tooltip::hidedelay(5);Fl_Tooltip::enable();
+    }
+    ~TooltipPointer() {
+        Fl_Tooltip::exit(nullptr);Fl_Tooltip::delay(delay);Fl_Tooltip::hoverdelay(hover);
+        Fl_Tooltip::hidedelay(hide);Fl_Tooltip::enable(enabled);
+    }
+    void operator()(int x,int y) const {
+        XWarpPointer(display.get(),None,DefaultRootWindow(display.get()),0,0,0,0,window->x()+x,window->y()+y);
+        XSync(display.get(),False);
+    }
+};
+#endif
+void disabled_transmit_tooltip() {
+#ifdef __linux__
+    using F=ui::Field;
+    Launch launch;launch.simulation=true;launch.simulation_only=true;NativeApp app(launch);Fl::check();
+    auto* window=application_window();require(window,"Transmit tooltip fixture has no native window");
+    const TooltipPointer move(window);
+    const auto await=[](const auto& ready,const char* message) {
+        const auto until=Clock::now()+std::chrono::seconds(2);
+        while(!ready()&&Clock::now()<until)Fl::wait(.005);
+        require(ready(),message);
+    };
+    window->wait_for_expose();move(5,5);
+    app.application.select(F::fast_mode,"fast");
+    app.application.edit(F::fast_text,"");
+    const auto& controls=ui::console_screen();
+    const auto action=std::ranges::find(controls,ui::Slot::fast_transmit,&ui::Control::slot);
+    require(action!=controls.end(),"Missing Fast transmit declaration");
+    const auto label=app.application.control(*action).label;
+    await([&]{return find_button(*window,label,true);},"Fast transmit button did not appear");
+    auto* button=find_button(*window,label,true);
+    move(button->x()+button->w()/2,button->y()+button->h()/2);
+    const auto expect_reason=[&](std::string_view reason) {
+        const auto view=app.application.control(*action);
+        const auto help=view.help(*action);
+        require(!view.enabled&&help.find(reason)!=std::string_view::npos,"Missing shared transmit blocker");
+        await([&] {
+            auto* tip=Fl_Tooltip::current_window();
+            return !button->active_r()&&button->tooltip()&&help==button->tooltip()&&
+                Fl::belowmouse()==button&&Fl_Tooltip::current()==button&&tip&&tip->shown()&&
+                tip->label()==button->tooltip();
+        },"Native disabled transmit tooltip did not present the current reason");
+    };
+    expect_reason("message");
+    // No further pointer events. Changing the model must refresh the open
+    // tooltip and remove it once the action no longer has a blocker.
+    app.application.select(F::fast_encryption,"private");
+    expect_reason("private key");
+    app.application.select(F::fast_encryption,"amateur_zeros");
+    app.application.edit(F::fast_text,"CQ");
+    await([&] {
+        auto* tip=Fl_Tooltip::current_window();
+        return button->active_r()&&Fl::belowmouse()==button&&(!button->tooltip()||!*button->tooltip())&&
+            (!tip||!tip->shown());
+    },"Enabled transmit action kept its disabled tooltip under a stationary pointer");
+    app.application.close();while(!app.application.finished())Fl::wait(.005);
+#endif
+}
 void expanded_bitmap_hover_repaint() {
 #ifdef __linux__
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
     auto* window=application_window();require(window,"QR hover fixture has no native window");
-    std::unique_ptr<Display,decltype(&XCloseDisplay)> display(XOpenDisplay(nullptr),XCloseDisplay);
-    require(display!=nullptr,"QR hover fixture could not open a native pointer connection");
-    struct TooltipSettings {
-        float delay=Fl_Tooltip::delay(),hover=Fl_Tooltip::hoverdelay(),hide=Fl_Tooltip::hidedelay();int enabled=Fl_Tooltip::enabled();
-        ~TooltipSettings() {Fl_Tooltip::exit(nullptr);Fl_Tooltip::delay(delay);Fl_Tooltip::hoverdelay(hover);Fl_Tooltip::hidedelay(hide);Fl_Tooltip::enable(enabled);}
-    } tooltip_settings;
-    Fl_Tooltip::delay(.02f);Fl_Tooltip::hoverdelay(.02f);Fl_Tooltip::hidedelay(5);Fl_Tooltip::enable();
-    const auto move=[&](int x,int y) {
-        XWarpPointer(display.get(),None,DefaultRootWindow(display.get()),0,0,0,0,window->x()+x,window->y()+y);
-        XSync(display.get(),False);
-    };
+    const TooltipPointer move(window);
     const auto settle=[] {
         const auto until=Clock::now()+std::chrono::milliseconds(130);while(Clock::now()<until)Fl::wait(.002);
     };
@@ -4772,6 +4829,9 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--disabled-text") {
             theme::apply_palette();disabled_editor_presentation();return 0;
         }
+        if(argc==2&&command=="--disabled-transmit-tooltip") {
+            theme::apply_palette();disabled_transmit_tooltip();return 0;
+        }
         if(argc==2&&command=="--legacy-corrections") {
             theme::apply_palette();legacy_correction_copy();return 0;
         }
@@ -4810,6 +4870,7 @@ int main(int argc,char** argv) {
             Probe{"menus",menus},Probe{"generic_gestures_and_bitmaps",generic_gestures_and_bitmaps},
             Probe{"editor_cursor_requests",editor_cursor_requests},Probe{"editor_history_requests",editor_history_requests},
             Probe{"disabled_editor_presentation",disabled_editor_presentation},
+            Probe{"disabled_transmit_tooltip",disabled_transmit_tooltip},
             Probe{"screensaver_presentation",screensaver_presentation},
             Probe{"recovery_presentation",recovery_presentation},
             Probe{"transceiver_bar",transceiver_bar},

@@ -3042,7 +3042,64 @@ void Controller::queue_transmission() {
     p.f(F::legacy_status).text=p.pending_tx->slot?"Listening until UTC transmit slot…":"Preparing transmission…";
     p.refresh();p.tx_time();++p.revision;
 }
+std::optional<std::string_view> Controller::transmit_blocker(C command) const {
+    const bool confirm=command==C::legacy_confirm_distress;
+    const bool key=command==C::legacy_send_key||command==C::legacy_send_selected;
+    const bool practice=command==C::legacy_practice_transmit;
+    if(command!=C::legacy_transmit&&!confirm&&!key&&!practice)return std::nullopt;
+    const auto& p=*impl_;
+    if(p.closing)return "Legacy Modem is closing.";
+    if(p.borrowed())return "Another modem controls the radio.";
+    if(p.scan)return "Stop the receive scan before transmitting.";
+    if(!p.selected)return "Select Legacy Modem to transmit.";
+    if(reviewing_distress()!=confirm)return confirm?"Review the distress message first.":"Finish reviewing the distress message first.";
+
+    const bool active=p.pending_tx||p.snapshot.transmitting;
+    if(practice) {
+        if(!p.practicing)return "Open Morse practice to play an example.";
+        if(p.practice.sending_check().active)return "Finish the sending check before playing an example.";
+        if(!p.example_valid)return "Enter a valid Morse example to play.";
+        if(p.held.inverted||p.held.paddles()||p.practice.down())return "Release the key and paddles before playing an example.";
+        if(active||p.cancelling)return "Wait for transmission to finish.";
+        return "";
+    }
+    if(p.practicing)return "Leave Morse practice before transmitting.";
+    if(p.suite_running)return "Wait for the modem tests to finish.";
+    if(p.clock.busy())return "Wait for the clock update to finish.";
+    if(key) {
+        if(p.controlled())return "Sending keys is unavailable under direct radio control.";
+        if(!p.valid)return "Enter a carrier within the selected mode's audio passband.";
+        if(p.keys.enabled(command))return "";
+        if(active||p.cancelling)return "Wait for transmission to finish.";
+        if(!legacy::carries_signed_text(p.settings.config.mode))return "Select a mode that supports signed text to send keys.";
+        if(command==C::legacy_send_selected&&p.keys.enabled(C::legacy_send_key))return "Select the public keys to send.";
+        return "Check that your callsign and signing key are ready and no key operation is in progress.";
+    }
+    if(p.cancelling)return "Waiting for transmission to stop.";
+    // An active Transmit button is Cancel, even after the draft or radio state changes.
+    if(active)return confirm?"Wait for transmission to finish.":"";
+    if(p.satellites.visible()) {
+        if(const auto reason=p.satellites.send_disabled_reason();!reason.empty())return reason;
+    } else if(p.console_rig.direct()&&!p.console_rig.can_send()) {
+        const auto& time=p.f(F::legacy_time_preset).selected;
+        if(!time.empty()&&time!="auto")return "Time stations are receive-only.";
+        const auto& mode=p.f(F::legacy_sideband).selected;
+        if(mode!="USB"&&mode!="LSB")return "Select USB or LSB to transmit text.";
+        return "Waiting for the radio to confirm tuning. Check the transceiver status.";
+    }
+    if(!p.valid)return "Enter a carrier within the selected mode's audio passband.";
+    if(confirm) {
+        if(p.f(F::legacy_distress_preview).text!=p.f(F::legacy_text).text)return "The draft changed. Review the distress message again.";
+        if(!p.f(F::legacy_distress_danger).checked||!p.f(F::legacy_distress_help).checked||
+           !p.f(F::legacy_distress_truth).checked)return "Distress transmission requires all three statements to be true and confirmed.";
+    } else if(p.f(F::legacy_text).text.empty())return "Enter a message to transmit.";
+    return "";
+}
+std::string Controller::transmit_disabled_reason(C command) const {
+    return std::string(transmit_blocker(command).value_or(""));
+}
 bool Controller::enabled(C command) const {
+    if(const auto reason=transmit_blocker(command))return reason->empty();
     const auto& p=*impl_;
     if(p.closing)return false;
     if(command>=C::legacy_map_reports&&command<=C::legacy_map_gnss)
@@ -3061,9 +3118,7 @@ bool Controller::enabled(C command) const {
             p.f(time?F::legacy_time_snapshot:F::legacy_frequency_snapshot).enabled:
             !p.f(time?F::legacy_time_choices:F::legacy_frequency_choices).records.empty();
     }
-    if(p.borrowed()&&(command==C::legacy_transmit||command==C::legacy_confirm_distress||
-        command==C::legacy_send_key||command==C::legacy_send_selected||command==C::legacy_scan_start||
-        command==C::legacy_practice_transmit||(command>=C::legacy_suite_5&&command<=C::legacy_suite_all)))
+    if(p.borrowed()&&(command==C::legacy_scan_start||(command>=C::legacy_suite_5&&command<=C::legacy_suite_all)))
         return false;
     if(p.guide&&(command==C::legacy_hold_time||command==C::legacy_sync_clock||
                  command==C::legacy_apply_calibration||command==C::legacy_reset_calibration))return false;
@@ -3087,20 +3142,7 @@ bool Controller::enabled(C command) const {
         return p.satellites.visible()&&!reviewing_distress();
     if(command==C::legacy_sat_apply||command==C::legacy_sat_listen)
         return p.satellites.visible()&&!p.pending_tx&&!p.snapshot.transmitting&&!p.cancelling&&!reviewing_distress();
-    if(p.controlled()) {
-        if(command==C::legacy_send_key||command==C::legacy_send_selected)return false;
-        if((command==C::legacy_transmit||command==C::legacy_confirm_distress)&&
-           !p.pending_tx&&!p.snapshot.transmitting&&
-           !(p.satellites.visible()?p.satellites.can_send():p.console_rig.can_send()))return false;
-    }
-    if(reviewing_distress()) {
-        return command==C::legacy_confirm_distress&&p.selected&&p.valid&&!p.pending_tx&&
-            !p.snapshot.transmitting&&!p.cancelling&&!p.practicing&&!p.suite_running&&!p.clock.busy()&&
-            p.f(F::legacy_distress_preview).text==p.f(F::legacy_text).text&&
-            p.f(F::legacy_distress_danger).checked&&p.f(F::legacy_distress_help).checked&&
-            p.f(F::legacy_distress_truth).checked;
-    }
-    if(command==C::legacy_confirm_distress)return false;
+    if(reviewing_distress())return false;
     if(command==C::legacy_quarantine_key)return (p.detached||p.selected)&&p.keys.enabled(command);
     if(!p.selected)return false;
     if(command==C::legacy_use_cq||command==C::legacy_use_73) {
@@ -3139,20 +3181,12 @@ bool Controller::enabled(C command) const {
             return p.passage.samples<315*8000&&(p.example_valid||p.f(F::legacy_practice_example).text.empty());
         return p.passage.samples>=300*8000;
     }
-    if(command==C::legacy_practice_transmit)
-        return p.practicing&&!p.practice.sending_check().active&&p.example_valid&&!p.held.inverted&&!p.held.paddles()&&!p.practice.down()&&
-               !p.pending_tx&&!p.snapshot.transmitting&&!p.cancelling;
     if(command==C::legacy_practice_guide)return p.practicing;
     if((command>=C::legacy_practice_key&&command<=C::legacy_practice_clear)||
        command==C::legacy_practice_dot_release||command==C::legacy_practice_dash_release)
         return p.practicing&&!p.pending_tx&&!p.snapshot.transmitting;
-    if((p.practicing||p.suite_running||p.clock.busy())&&(command==C::legacy_transmit||command==C::legacy_send_key||command==C::legacy_send_selected))
-        return false;
     if(command==C::legacy_map_clear)return !p.stations.empty();
     if(command==C::legacy_monitor||command==C::legacy_hide_messages||command==C::legacy_block_unsigned)return true;
-    if(command==C::legacy_transmit)
-        return !p.cancelling&&(p.pending_tx||p.snapshot.transmitting||(p.valid&&!p.f(F::legacy_text).text.empty()));
-    if((command==C::legacy_send_key||command==C::legacy_send_selected)&&!p.valid)return false;
     return p.keys.enabled(command);
 }
 std::string Controller::command_label(C command) const {

@@ -101,8 +101,11 @@ int main() {
         cancelled.select(ui::Field::virtual_recording_consent,"on");
         for(int i=0;i<500&&!entered.load();++i)std::this_thread::sleep_for(std::chrono::milliseconds(1));
         check(entered.load(),"consented capture hook did not start");
-        cancelled.stop();
-        check(cancelled_appends==0&&!cancelled.running(),"stopping capture appended samples after consent ended");
+        cancelled.view(false,false);
+        check(cancelled_appends==0&&!cancelled.running()&&
+              !cancelled.state(ui::Field::virtual_recording_consent).checked&&
+              !cancelled.state(ui::Field::virtual_recording_consent).enabled,
+              "Leaving the page retained consent or appended samples after consent ended");
         recorder.select(ui::Field::virtual_recording_stop,"on");
         check(!recorder.running(),"stop control leaves a recording worker active");
         const auto& controls=ui::virtual_recording_screen();

@@ -466,6 +466,25 @@ void shared_submit_policy() {
     }
     app.close();
 }
+void disabled_action_help() {
+    Application app({.simulation=true,.native_stations=false});web::Bridge bridge(app);
+    app.select(ui::Field::fast_mode,"fast");
+    app.select(ui::Field::fast_encryption,"private");
+    app.edit(ui::Field::fast_text,"Test");
+    const auto& controls=ui::console_screen();
+    const auto tx=std::find_if(controls.begin(),controls.end(),[](const auto& c){return c.slot==ui::Slot::fast_transmit;});
+    check(tx!=controls.end(),"Missing Fast transmit declaration");
+    const auto locked=app.control(*tx);
+    check(!locked.enabled&&!locked.contextual_help.empty(),"Missing shared disabled transmit help");
+    const std::string prefix="\"kind\":\"action\",\"label\":\""+locked.label+"\",\"help\":\"";
+    const auto reason=locked.contextual_help.substr(0,locked.contextual_help.find('\n'));
+    check(bridge.snapshot().find(prefix+reason)!=std::string::npos,"Web lost the reason Transmit was disabled");
+    app.select(ui::Field::fast_encryption,"amateur_zeros");
+    const auto unlocked=app.control(*tx);
+    check(unlocked.enabled&&bridge.snapshot().find(prefix+tx->help+"\",\"enabled\":true")!=std::string::npos,
+          "Web retained the earlier transmit restriction");
+    app.close();
+}
 std::string rect(ui::Rect value) {
     std::ostringstream out;out<<"{\"x\":"<<value.x<<",\"y\":"<<value.y<<",\"w\":"<<value.w<<",\"h\":"<<value.h<<'}';return out.str();
 }
@@ -542,7 +561,7 @@ void measured_document_geometry() {
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string(argv[1])=="--snapshot") {Application app({});web::Bridge bridge(app);std::cout<<bridge.snapshot(360,640);app.close();return 0;}
-        pixel_runs();bitmap_history();detached_monitor_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();paddle_lifetime();keyboard_lifetime();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
+        pixel_runs();bitmap_history();detached_monitor_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();paddle_lifetime();keyboard_lifetime();navigation_withdrawal();service_completion_routing();shared_submit_policy();disabled_action_help();shared_geometry_and_stable_snapshots();measured_document_geometry();
         std::cout<<"web bridge envelopes, literal text, declarations, generations, layers and services passed\n";return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

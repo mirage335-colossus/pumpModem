@@ -107,6 +107,7 @@ struct Session::Impl {
     std::vector<ui::Page> pages;
     std::vector<std::string> page_names;
     int focus_tab=-1,scroll=0,content_height=0,header_height=1;
+    int hover_x=-1,hover_y=-1,hover_action=-1;
     int popup=-1,popup_selected=0,popup_scroll=0;
     std::vector<ui::Option> options;
     bool dirty=true,help=false,content_clip=false;
@@ -397,6 +398,8 @@ struct Session::Impl {
         }
         hits.push_back({Hit::Kind::item,hit,index});
         if(r.y+r.h<=header_height||r.y>=rows()-1)return;
+        if(hover_y>=header_height&&hover_y<rows()-1&&contains(hit,hover_x,hover_y))
+            hover_action=c.kind==ui::Kind::action&&!item.enabled&&!view.contextual_help.empty()?index:-1;
         std::optional<BitmapPresentation> bitmap;
         if(c.kind==ui::Kind::bitmap)bitmap=app.bitmap(c,static_cast<unsigned>(std::max(1,r.w*(c.bitmap_wheel?2:viewport.metrics.cell_width))));
         const auto& label_text=bitmap?bitmap->title:item.label;
@@ -557,6 +560,7 @@ struct Session::Impl {
         text({2,y+5,w,2},notice.empty()?"Enter accepts; Escape cancels. Tab selects buttons.":notice,notice.empty()?Tone::muted:Tone::negative);
     }
     void rebuild() {
+        hover_action=-1;
         dirty=false;scene={viewport.width,viewport.height,{},{}};items.clear();hits.clear();pages.clear();page_names.clear();
         drawing_pointers.clear();
         const auto monitor=app.detached_monitor();
@@ -676,7 +680,12 @@ struct Session::Impl {
         }
         fill({0,rows()-1,columns(),1});
         std::string footer=notice.empty()?"Tab focus  Alt+Up/Down presets  PgUp/PgDn scroll  F1 help":notice;
-        const int selected=focused();if(notice.empty()&&selected>=0&&items[selected].control.help[0])footer=items[selected].control.help;
+        const int selected=hover_action>=0&&!expanded&&!help&&popup<0&&dialogs.empty()&&!host_wait?hover_action:focused();
+        if(notice.empty()&&selected>=0) {
+            const auto& c=items[selected].control;
+            const auto view=app.control(c);
+            if(!view.help(c).empty())footer=view.help(c);
+        }
         text({0,rows()-1,columns(),1},footer,notice.empty()?Tone::muted:Tone::negative);
         if(monitor&&monitor_hidden&&dialogs.empty()&&!host_wait) {
             monitor_show={std::max(0,columns()-16),rows()-1,std::min(16,columns()),1};
@@ -836,6 +845,9 @@ struct Session::Impl {
         }
     }
     void input(const Event& event) {
+        const bool hover=event.type==Event::Type::pointer_move&&!event.left_held;
+        hover_x=hover?event.x/viewport.metrics.cell_width:-1;
+        hover_y=hover?event.y/viewport.metrics.line_height:-1;
         // Refresh from the authoritative presentation before applying an edit.
         // A policy revocation cannot be overwritten by cached editor bytes.
         app.tick();services();rebuild();notice.clear();

@@ -276,7 +276,9 @@ export class Renderer {
         if(!view){view=this.makeControl(c);this.views.set(c.id,view);}
         view.data=c;view.history=c.history;view.invalidate=false;
         view.node.className=`dp-control dp-${c.kind}${inDocument?' dp-document-control':''}${c.geometry?.border?' dp-bordered':''}`;
-        view.node.style.fontSize=`${c.fontSize||13}px`;text(view.label,c.label);view.node.title=c.help||'';
+        view.node.style.fontSize=`${c.fontSize||13}px`;text(view.label,c.label);
+        const help=c.help||'';
+        if(view.node.title!==help)view.node.title=help;
         if(c.geometry) {
             const g=c.geometry,limit=inDocument?documentExtent:16384;place(view.node,g.frame,origin,limit);
             if(view.input&&c.kind!=='scrollbar')place(view.input,g.widget,g.frame,limit);

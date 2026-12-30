@@ -563,6 +563,24 @@ ui::Rect mfd_key(const framebuffer::Session& session,unsigned number) {
 bool scene_text(const framebuffer::Session& session,std::string_view value) {
     return std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[&](const auto& p){return p.text.find(value)!=std::string::npos;});
 }
+void disabled_action_help() {
+    using F=ui::Field;
+    Application app({.simulation=true,.simulation_only=true});
+    app.select(F::fast_mode,"fast");app.edit(F::fast_text,"");
+    ui::Control action{};action.kind=ui::Kind::action;action.command=ui::Command::fast_transmit;
+    action.label="Transmit";action.scope=ui::ScreenScope::fast;action.placement={20,40,0,0,300,30};
+    ui::OverlayDefinition overlay;overlay.controls={action};app.show_overlay(std::move(overlay));
+    framebuffer::Session session(app,false);session.resize({1200,1048,{6,18}});session.tick();
+    require(!app.enabled(action.command),"Expected a disabled transmit button");
+    click(session,24,44,surface::Event::Type::pointer_move);
+    require(scene_text(session,"Enter a message on the Console."),"Disabled transmit hover did not explain the missing draft");
+    app.select(F::fast_encryption,"private");session.tick();
+    require(scene_text(session,"Load a private key before transmitting.")&&!scene_text(session,"Enter a message on the Console."),
+            "Stationary framebuffer hover kept the old transmit reason");
+    click(session,0,0,surface::Event::Type::pointer_move);
+    require(!scene_text(session,"Load a private key before transmitting."),"Framebuffer hover reason remained on pointer exit");
+    app.close();
+}
 void legacy_template_buttons() {
     using F=ui::Field;
     Application app({});
@@ -684,6 +702,9 @@ void mfd_tuning_and_pages() {
     bezel(session,4);require(snr.selected=="manual","MFD Fast Expected wrapped at the Manual endpoint");
     bezel(session,5);require(snr.selected=="22","MFD Fast Expected did not step up to Tested");
     mfd_choose(session,"TUNE","Fast Mdm");bezel(session,5);
+    require(app.field(ui::Field::fast_mode).selected=="tunnel"&&app.page()==ui::Page::tunnel_satellite,
+            "MFD skipped Satellite Tunnel");
+    bezel(session,5);
     require(app.field(ui::Field::fast_mode).selected=="matrix","MFD next modem");
     const auto& options=app.field(ui::Field::fast_mode).options;
     const auto shortcut=std::find_if(options.begin(),options.end(),[](const auto& option){return option.id=="satellite";});
@@ -696,6 +717,7 @@ void mfd_tuning_and_pages() {
     app.close_detached_monitor();session.tick();
     require(app.field(ui::Field::fast_mode).selected=="legacy","MFD monitor changed the selected modem");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="matrix","MFD return from Legacy");
+    bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="tunnel","MFD return through Satellite Tunnel");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD return to Fast");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD cycling entered Screensaver unexpectedly");
     mfd_choose(session,"TUNE","TX vol");app.select(ui::Field::fast_volume,"100");session.tick();
@@ -860,6 +882,6 @@ void mfd_operating_subset() {
 
 }
 int main() {
-    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();correction_selection();momentary_action();practice_example_editing();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();legacy_template_buttons();screensaver_visibility();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
+    try{disabled_action_help();authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();correction_selection();momentary_action();practice_example_editing();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();legacy_template_buttons();screensaver_visibility();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }
