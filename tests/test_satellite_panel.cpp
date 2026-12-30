@@ -652,6 +652,20 @@ void tuning_scale() {
     tick();
     check(panel.channel()==automatic.uplink_hz&&panel.radio_dial()==split_dial&&
           panel.scale_hz()==split.downlink_hz,"TX snap recalled both sides");
+    auto together=satellite_scale_step(catalog()[0],panel.scale_hz(),1);
+    check(together.has_value(),"no coordinated Matrix tuning step");
+    together->path=ScalePath::together;
+    check(panel.tune_scale(*together),"coordinated Matrix tuning failed");
+    tick();
+    check(panel.scale_hz()==split.downlink_hz+100.&&panel.scale_uplink_hz()==automatic.uplink_hz-100.&&
+          panel.channel()==automatic.uplink_hz-100.&&get(F::satellite_offset).text=="3900",
+          "coordinated Matrix tuning changed the existing RX/TX split");
+    auto lower_edge=satellite_scale_at(catalog()[0],catalog()[0].downlink_hz-catalog()[0].bandwidth_hz/2);
+    check(lower_edge.has_value(),"missing lower RS-44 passband edge");
+    lower_edge->path=ScalePath::together;
+    check(!panel.tune_scale(*lower_edge)&&panel.scale_hz()==split.downlink_hz+100.&&
+          panel.channel()==automatic.uplink_hz-100.&&get(F::satellite_offset).text=="3900",
+          "center gesture moved one half when the split uplink would leave the passband");
     check(panel.tune_scale({.path=ScalePath::reset}),"cannot reset split tuning");
     tick();
     check(panel.channel()==automatic.uplink_hz&&panel.scale_hz()==automatic.downlink_hz&&panel.radio_dial()==dial,

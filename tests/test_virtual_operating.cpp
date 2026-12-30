@@ -116,6 +116,67 @@ double tone_correlation(std::span<const float> pcm, double hz, std::uint32_t rat
                                std::sqrt(power * static_cast<long double>(pcm.size())));
 }
 
+struct CloseMonitor {
+    ~CloseMonitor() { vr::monitor("disabled"); }
+};
+
+void monitor_discontinuities(const std::shared_ptr<vr::Endpoint>& host) {
+    // The operator can enable the speaker between modem capture sessions.
+    // Count actual non-silent playback PCM, not the selected device name.
+    std::atomic_uint audible{},silent{},attempts{};
+    vr::Speaker::Hooks sink{[&](const auto& next,std::stop_token stop) {
+        vr::Samples block{};
+        while(!stop.stop_requested()&&next(block)==block.size()) {
+            if(std::ranges::any_of(block,[](float x){return std::abs(x)>1e-5f;}))++audible;
+            else ++silent;
+        }
+    }};
+    CloseMonitor close;
+    const auto await=[](auto ready,const char* failure) {
+        const auto end=std::chrono::steady_clock::now()+2s;
+        while(!ready()&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(2ms);
+        check(ready(),failure);
+    };
+    const auto hear=[&] {
+        const auto count=audible.load();
+        await([&]{return audible>=count+4;},"no monitored RX samples with the modem between capture sessions");
+    };
+    for(int jump=0;jump<2;++jump) {
+        const auto epoch=host->epoch();
+        check(vr::skip_to(host->utc()+3600.),"monitor test skip failed");
+        await([&]{return host->epoch()!=epoch;},"monitor test did not reach next epoch");
+        if(!jump)vr::monitor("default",sink);
+        hear();
+    }
+    for(unsigned factor:{2u,6u,60u,1440u,1u}) {
+        vr::set_speed(factor);
+        await([&]{return host->speed()==factor;},"monitor prevented clock change");
+        if(factor<=6)hear();
+        else {
+            const auto count=silent.load();
+            await([&]{return silent>=count+3;},"fast-forward failed to mute monitor");
+        }
+    }
+    vr::monitor("disabled");
+    check(vr::monitor_device()=="disabled","speaker stayed selected");
+    vr::monitor("default",sink);
+    hear();
+    vr::monitor("default",{[&](const auto& next,std::stop_token stop) {
+        if(!attempts++)throw std::runtime_error("transient device error");
+        sink.playback(next,stop);
+    }});
+    hear();
+    check(attempts==2,"transient speaker failure was not recovered on the selected route");
+    vr::monitor("default",{[](const auto&,std::stop_token){throw std::runtime_error("sink unavailable");}});
+    await([]{return vr::status().find("speaker unavailable")!=std::string::npos;},
+          "broken playback sink was reported as running");
+    check(vr::monitor_device()=="disabled","failed output looked selected and prevented a fresh Default choice");
+    vr::monitor("default",sink);
+    hear();
+    check(vr::status().find("speaker unavailable")==std::string::npos&&!host->keyed(),
+          "reselecting Default did not restore receive monitoring independently of PTT");
+}
+
 void process_audio_round_trip() {
     vr::start_host();
     auto host = vr::endpoint();
@@ -172,7 +233,18 @@ void process_audio_round_trip() {
     check(vr::speed() == 1 && std::abs(host->utc() - wall_now) < .25,
           "return to real-time acceleration did not reset simulated UTC");
 
+    monitor_discontinuities(host);
     vr::set_speed(6);
+    // Listen to the same guest used by the native FT8 decoder. Only the
+    // local monitor should hear this 500 Hz translated probe at 3 kHz.
+    std::atomic_bool heard_probe=false;
+    CloseMonitor close;
+    vr::monitor("default",{[&](const auto& next,std::stop_token stop) {
+        vr::Samples block{};
+        while(!stop.stop_requested()&&next(block)==block.size()) {
+            if(!heard_probe&&tone_correlation(block,3'000,vr::sample_rate)>.4)heard_probe=true;
+        }
+    }});
     vr::launch_guest(true);
     check(vr::guests() == 1, "host did not register its separate guest process");
 
@@ -192,6 +264,8 @@ void process_audio_round_trip() {
                                 format.logical_rate == 8'000;
         });
 
+    vr::monitor("disabled");
+    check(heard_probe,"speaker missed the pitch-shifted guest probe after satellite skips");
     check(blocking_contract, "virtual capture did not publish its bounded backpressure contract");
     check(received.size() == frames, "host did not receive a complete guest audio interval");
     check(std::all_of(received.begin(), received.end(), [](float x) { return std::isfinite(x); }),

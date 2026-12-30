@@ -583,7 +583,9 @@ satellite loopback. Use a matching Fast waveform at both ends.
 
 The tuner retains the [full satellite scale](legacy-frequencies.md).
 Click or type a downlink offset. Start a drag or a 100 Hz wheel step
-in the upper half for downlink or the lower half for uplink.
+in the top third for downlink, the bottom third for uplink, or the
+middle third for both together with their existing separation. With
+the halves apart, a middle press puts the downlink at the cursor.
 Double-click to reset the tuning offset.
 **RX only** extends listening beyond the paired band without assigning an
 uplink. In ordinary SSB audio, Fast searches around the selected dial using its normal

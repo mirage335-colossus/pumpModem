@@ -10,9 +10,9 @@ namespace datapump::gui {
 // offsets or conversion to an IF. An unpaired reference has no uplink.
 // A receive point can be tuned but never implies a reciprocal uplink.
 enum class ScaleMark { tuning, ft, matrix, beacon, auxiliary, fm, receive };
-// A click recalls the paired preset. Dragging or scrolling adjusts just
-// one path, in the same nominal downlink coordinate on both halves.
-enum class ScalePath { paired, downlink, uplink, reset };
+// A click recalls the paired preset. Dragging or scrolling adjusts the
+// downlink, the uplink, or both on a single downlink coordinate axis.
+enum class ScalePath { paired, downlink, uplink, together, reset };
 struct ScalePoint {
     double downlink_hz = 0, uplink_hz = 0;
     ScaleMark mark = ScaleMark::tuning;
@@ -45,6 +45,12 @@ struct ScaleWindows {
 // Map the nominal uplink back onto the common downlink axis. Zero means
 // there is no linear uplink to plot or move on this axis.
 double satellite_uplink_coordinate(const satellite::Mode&,double uplink_hz);
+// Move an existing linear-transponder pair by one common downlink-axis
+// displacement. Reject moves that cannot keep both RF legs in the usable
+// strip and transponder bandwidth.
+std::optional<double> satellite_scale_together_uplink(const satellite::Mode&,double current_downlink_hz,
+                                                      double current_uplink_hz,double next_downlink_hz);
+ScalePath satellite_scale_path(unsigned y,unsigned height);
 std::optional<ScalePoint> satellite_scale_pick(const satellite::Mode&, unsigned x, unsigned width,
                                                ScaleWindows windows={});
 // Only a pointer pick recalls a named preset. Exact entries and wheel

@@ -576,6 +576,7 @@ void tuner_gestures() {
     require(bar!=controls.end()&&app.control(*bar).visible,"Missing framebuffer tuner");
     const auto r=app.control_layout(*bar,1400,1000).widget;
     const int x=r.x+r.w/2,top=r.y,bottom=r.y+r.h-1;
+    require(r.h>=3,"Compact framebuffer tuner cannot expose a distinct center lane");
     surface::Event wheel;wheel.type=Type::wheel;wheel.wheel=1;wheel.x=x;wheel.y=top;send(session,wheel);
     require(app.field(F::satellite_offset).text=="1237"&&app.field(tuning.field).text=="-1137",
             "Framebuffer top wheel did not adjust only downlink");
@@ -593,6 +594,10 @@ void tuner_gestures() {
     }
     require(app.field(F::satellite_offset).text=="Auto"&&app.field(tuning.field).text=="-4000",
             "Framebuffer double click did not reset both halves");
+    wheel.y=r.y+r.h/2;
+    send(session,wheel);
+    require(app.field(tuning.field).text=="-3900"&&app.field(F::satellite_offset).text=="3900",
+            "Center wheel did not move both needle halves in the framebuffer");
     app.close();
 }
 void disabled_action_help() {

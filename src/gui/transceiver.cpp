@@ -385,7 +385,9 @@ const ui::FieldState& Transceiver::field(F id) const {
         if(virtual_active) {
             state.options=monitor_outputs;
             state.selected=virtual_radio::monitor_device();
-            if(state.selected=="default")state.display_text="Default";
+            const auto speed=virtual_radio::speed();
+            if(speed>6&&state.selected!="disabled")state.display_text="Muted "+std::to_string(speed)+"×";
+            else if(state.selected=="default")state.display_text="Default";
             state.enabled=true;
             break;
         }

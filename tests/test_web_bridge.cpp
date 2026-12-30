@@ -285,6 +285,28 @@ void tuner_pointer_phases(bool centered) {
     check(send(pointer,7,revision[1].str()+" 0 0 "+w+" "+h)&&
           app.field(F::satellite_offset).text=="Auto"&&app.field(F::transceiver_tuning).text=="-4000",
           "Platform double-click did not restore the paired RS-44 channel");
+    const auto paired=bridge.snapshot(1244,876);
+    target=id(paired,"Satellite tuning");
+    const auto image=paired.substr(paired.find("\"label\":\"Satellite tuning\""));
+    check(std::regex_search(image,revision,std::regex(R"rx("pointerRevision":"([0-9]+)","bitmapWheel":true)rx")),
+          "Missing center wheel pointer revision");
+    const auto mid_y=std::to_string(std::stoi(h)/2);
+    check(send(wheel,1,revision[1].str()+" 0 "+mid_y+" "+w+" "+h)&&
+          app.field(F::transceiver_tuning).text=="-3900"&&app.field(F::satellite_offset).text=="3900",
+          "Center wheel did not move both RS-44 needle halves");
+
+    const auto dragged=bridge.snapshot(1244,876);
+    target=id(dragged,"Satellite tuning");
+    const auto drag_image=dragged.substr(dragged.find("\"label\":\"Satellite tuning\""));
+    check(std::regex_search(drag_image,revision,std::regex(R"rx("pointerRevision":"([0-9]+)","bitmapWheel":true)rx")),
+          "Missing center drag pointer revision");
+    const auto start=revision[1].str()+" "+std::to_string(std::stoi(w)/2)+" "+mid_y+" "+w+" "+h;
+    const auto finish=revision[1].str()+" "+std::to_string(std::stoi(w)/2+6)+" "+
+        std::to_string(std::stoi(h)-1)+" "+w+" "+h;
+    check(send(pointer,4,start)&&send(pointer,1,finish,true)&&send(pointer,5,finish),
+          "Center drag was rejected");
+    check(app.field(F::transceiver_tuning).text!="-3900"&&app.field(F::satellite_offset).text!="3900",
+          "Center drag lost paired tuning when it crossed into the bottom third");
     app.close();
 }
 void suite_log_edits_keep_unseen_rows() {

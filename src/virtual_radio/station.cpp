@@ -138,7 +138,10 @@ class Station final : public Endpoint {
         r.bandwidth_hz=dial.bandwidth_hz;
         r.noise_db=noise;
         if(planned_power || !(r.power_w>0))r.power_w=dial.power_w;
-        in.listening=capturing;
+        // The speaker is a listener in its own right. A pass change can
+        // close modem capture or leave it idle until a later rise. Never
+        // require a modem reader just to hear this station's tuned RF.
+        in.listening=capturing||(speaker&&!speaker->failed()&&rate<=6);
         in.transmitting=ptt;
         if(ptt && r.tx_site_valid) {
             r.latitude=r.tx_latitude; r.longitude=r.tx_longitude;
@@ -155,21 +158,22 @@ class Station final : public Endpoint {
     void deliver(const Input& in,const Reception& result) {
         std::lock_guard guard(lock);
         const bool discontinuity=result.epoch!=generation.load();
-        if(discontinuity) {
-            readable=false;
-            if(speaker)speaker->reset();
-        }
+        if(discontinuity)readable=false;
+        if(speaker&&(discontinuity||result.rate!=rate))speaker->reset();
         // Publish the new UTC before advertising a rate change or a new epoch.
         time=result.utc+interval;
         rate=result.rate;
         generation=result.epoch;
         if(discontinuity)ready.notify_all();
-        if(speaker&&in.transmitting&&!discontinuity&&!speaker->failed())
-            speaker->push_transmit(in.samples,result.rate);
+        if(in.listening&&!in.transmitting)source=result.output.source;
+        if(speaker&&!speaker->failed()&&result.rate<=6) {
+            if(in.transmitting) {
+                if(!discontinuity)speaker->push_transmit(in.samples,result.rate);
+            } else if(in.listening)speaker->push(result.output.samples,in.radio,result.rate);
+        }
+        // Only the modem's own capture session participates in backpressure.
         if(in.listening && capturing && output_id==capture_id) {
-            if(!in.transmitting)source=result.output.source;
             rx=result.output.samples;
-            if(speaker&&!in.transmitting&&!speaker->failed())speaker->push(rx,in.radio,result.rate);
             rx_time=result.utc;
             rx_epoch=result.epoch;
             readable=true;
@@ -314,7 +318,7 @@ public:
         for(auto& pipe:pending)pipe.reset();
         population=0;
     }
-    void monitor(std::string device) {
+    void monitor(std::string device,Speaker::Hooks hooks) {
         // Closing a sound device can block. Do not hold the station mutex
         // while the monitor worker drains or joins.
         std::unique_ptr<Speaker> previous;
@@ -327,7 +331,7 @@ public:
         previous.reset();
         if(device=="disabled")return;
         try {
-            auto next=std::make_unique<Speaker>(device);
+            auto next=std::make_unique<Speaker>(device,std::move(hooks));
             std::lock_guard guard(lock);
             if(!ended&&output_device==device)speaker=std::move(next);
         } catch(const std::exception&){
@@ -335,7 +339,12 @@ public:
             speaker_unavailable=true;
         }
     }
-    std::string monitor_device() const {std::lock_guard guard(lock);return output_device;}
+    std::string monitor_device() const {
+        std::lock_guard guard(lock);
+        // A dead route must be selectable again even on frontends which
+        // only send change events when the selection actually changes.
+        return speaker_unavailable||(speaker&&speaker->failed())?"disabled":output_device;
+    }
     bool monitor_failed() const {
         std::lock_guard guard(lock);
         return speaker_unavailable||(speaker&&speaker->failed());
@@ -529,8 +538,8 @@ void set_noise_db(int db) {
 void configure(const Radio& r) {
     if(auto s=current();s && valid(Input{.radio=r}))s->configure(r);
 }
-void monitor(std::string device) {
-    if(auto s=current();s&&!device.empty())s->monitor(std::move(device));
+void monitor(std::string device,Speaker::Hooks hooks) {
+    if(auto s=current();s&&!device.empty())s->monitor(std::move(device),std::move(hooks));
 }
 std::string monitor_device() {
     auto s=current();return s?s->monitor_device():"disabled";

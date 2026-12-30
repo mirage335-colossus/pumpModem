@@ -214,8 +214,10 @@ until you release it, so use short overs when Doppler is changing rapidly.
 
 **Tuning by ear.** The [tuning bar](matrix-satellite.md#satellite-tuning-bar)
 in the shared transceiver row shows downlink above and uplink below.
-Start dragging or scrolling in the half you want to adjust. On a linear
-relay you can correct reception while leaving a valid uplink in place.
+Start dragging or scrolling in the top third to adjust reception or the
+bottom third to adjust transmission. Start in the middle third to move
+both together and keep your correction on a linear relay. If the halves
+are apart, the downlink moves to the cursor as soon as you press.
 Double-click for automatic tuning, or drag both halves to the same snap
 point to pair them again. Move away to see a brief frequency readout.
 Within a passband, scroll to move 100 Hz per step

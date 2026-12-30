@@ -123,6 +123,37 @@ void check_wheel(const satellite::Mode& m) {
           "wheel round-trip recalled Matrix instead of tuning");
 }
 
+void check_together_path() {
+    check(satellite_scale_path(10,40)==ScalePath::downlink&&
+          satellite_scale_path(13,40)==ScalePath::together&&
+          satellite_scale_path(26,40)==ScalePath::together&&
+          satellite_scale_path(27,40)==ScalePath::uplink,
+          "central third did not select coordinated tuning");
+    check(satellite_scale_path(1,3)==ScalePath::together&&
+          satellite_scale_path(0,3)==ScalePath::downlink&&
+          satellite_scale_path(2,3)==ScalePath::uplink,
+          "small tuner did not retain a center pixel");
+    const auto& rs44=satellite::catalog()[0];
+    const double current_down=435636500.,current_up=145969000.;
+    const auto next=satellite_scale_together_uplink(rs44,current_down,current_up,current_down+500.);
+    check(next&&*next==current_up-500.&&
+          satellite_uplink_coordinate(rs44,*next)==satellite_uplink_coordinate(rs44,current_up)+500.,
+          "inverting relay did not move both needle centers together");
+    check(!satellite_scale_together_uplink(rs44,current_down,current_up,
+          current_down+rs44.bandwidth_hz+500.),
+          "coordinated move escaped the uplink passband");
+    check(satellite_scale_together_uplink(rs44,current_down,0.,current_down+500.)==0.,
+          "listen-only move invented a reciprocal uplink");
+    const auto it=std::ranges::find_if(satellite::catalog(),[](const auto& mode) {
+        return !mode.receive_only()&&!mode.fm_only&&!mode.inverting;
+    });
+    check(it!=satellite::catalog().end(),"no noninverting linear relay");
+    const double down=it->downlink_hz,up=it->uplink_hz;
+    const auto noninverting=satellite_scale_together_uplink(*it,down,up,down+100.);
+    check(noninverting&&*noninverting==up+100.,
+          "noninverting relay did not move both needle centers together");
+}
+
 void check_grid() {
     satellite::Mode m{999999,"Test",145000000.,1000000.,2000.,true,0.,""};
     const auto fine=satellite_scale_pick(m,10,121);
@@ -424,6 +455,7 @@ void check_displaced_search() {
 }
 
 int main() try {
+    check_together_path();
     using datapump::gui::legacy_ui::detail::ft4_prediction_quality;
     const auto elements=satellite::builtin_elements();
     const satellite::Orbit jo(elements.at(43803)),rs(elements.at(44909));

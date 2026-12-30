@@ -3,8 +3,10 @@
 
 #include "datapump/audio.hpp"
 
-#include <algorithm>
 #include "monitor_route.hpp"
+
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
@@ -16,7 +18,9 @@
 
 namespace datapump::virtual_radio {
 namespace {
-constexpr std::size_t queue_blocks = 8;
+// 160 ms of local playout, including at 6x where a single 50 ms device
+// request consumes fifteen 20 ms simulation packets.
+constexpr std::size_t queue_blocks_at_1x = 8;
 constexpr std::size_t hilbert_taps = 129;
 
 std::array<double, hilbert_taps> hilbert_coefficients() {
@@ -121,6 +125,39 @@ private:
     std::array<float, 129> history_{};
     std::size_t position_ = 0;
 };
+// Look ahead one already-buffered packet. A new strong mark needs the
+// lower gain before its first sample. Hold it through Morse spaces and
+// raise it gradually during a fade. Time constants are in speaker frames.
+class MonitorGain {
+    static constexpr double maximum=128.;
+    static constexpr std::size_t hold_frames=sample_rate*180/1000;
+    std::size_t hold_=0;
+    double gain_=0;
+public:
+    void apply(std::span<float> samples) {
+        double peak=0;
+        for(float x:samples)peak=std::max(peak,std::abs(double(x)));
+        // Leave ordinary sidetones at unity. A fixed gain ceiling keeps
+        // quiet intervals quiet, including when the input is exactly zero.
+        const double target=peak>.35?.35/peak:peak<.18?.18/std::max(peak,.18/maximum):1.;
+        const double start=std::min(gain_,target);
+        if(!gain_||target<=gain_) {
+            gain_=target;
+            hold_=hold_frames;
+        } else if(hold_>=samples.size())hold_-=samples.size();
+        else {
+            // 60 dB/s brings very weak reception back in about a second.
+            gain_=std::min(target,gain_*std::pow(1000.,double(samples.size()-hold_)/sample_rate));
+            hold_=0;
+        }
+        const auto ramp=start? samples.size():std::min<std::size_t>(samples.size(),sample_rate/500);
+        for(std::size_t i=0;i<samples.size();++i) {
+            const double gain=i<ramp?std::lerp(start,gain_,double(i+1)/ramp):gain_;
+            samples[i]=static_cast<float>(gain*samples[i]);
+        }
+    }
+};
+
 }
 
 std::vector<audio::Device> speaker_devices() {
@@ -135,16 +172,18 @@ std::vector<audio::Device> speaker_devices() {
 }
 
 struct Speaker::Impl {
-    struct Block {Samples samples;std::uint64_t generation;};
+    struct Block {
+        Samples samples;
+        bool transmit,wide_if;
+    };
     std::string device;
     std::mutex mutex;
     std::condition_variable_any ready;
     std::deque<Block> queue;
     std::jthread worker;
     std::atomic_bool failed{false};
-    std::atomic_uint speed{1};
-    std::atomic_uint64_t generation{0};
-    IfDemodulator demodulator;
+    unsigned speed=1;
+    std::uint64_t generation=0;
     Speaker::Hooks hooks;
 
     explicit Impl(std::string selected,Speaker::Hooks injected):device(std::move(selected)),hooks(std::move(injected)) {
@@ -160,77 +199,104 @@ struct Speaker::Impl {
 
     void enqueue(const Samples& input,const Radio* radio,unsigned factor) {
         std::lock_guard lock(mutex);
-        if(speed.exchange(factor,std::memory_order_relaxed)!=factor) {
-            queue.clear();++generation;demodulator.reset();
+        if(speed!=factor) {
+            queue.clear();++generation;
+            speed=factor;
+            ready.notify_one();
         }
-        if(factor!=1&&factor!=2&&factor!=6) {ready.notify_one();return;}
-        Samples rendered=input;
-        if(radio&&radio->rx_mode==Mode::if12)rendered=demodulator.process(input);
-        if(queue.size()==queue_blocks)queue.pop_front();
-        queue.push_back({std::move(rendered),generation});
+        if(factor!=1&&factor!=2&&factor!=6)return;
+        if(queue.size()==queue_blocks_at_1x*factor)queue.pop_front();
+        queue.push_back({input,!radio,radio&&radio->rx_mode==Mode::if12});
         ready.notify_one();
     }
     void reset() {
         std::lock_guard lock(mutex);
-        queue.clear();++generation;demodulator.reset();
+        queue.clear();++generation;
         ready.notify_all();
     }
-    void run(std::stop_token stop) {
-      try {
-        // Keep the local device at 48 kHz. A fixed anti-alias low pass before
-        // stride selection keeps accelerated listening within its passband.
-        std::size_t sample_index = 0;
-        Samples current{};
-        bool have_block = false;
-        std::uint64_t current_generation=0,active_generation=~std::uint64_t{};
-        unsigned previous_speed=0;
+    void play(std::stop_token stop) {
+        // The simulator supplies whole 20 ms blocks. Project and decimate on
+        // the playback worker so neither device stalls nor AGC block the radio.
+        static_assert(block_size%6==0);
+        IfDemodulator demodulator;
         AudioDecimator decimator;
+        MonitorGain rx,tx;
+        Samples current{};
+        std::size_t cursor=0,end=0;
+        bool transmitting=false,wide_if=false;
+        std::uint64_t active_generation=~std::uint64_t{};
         const auto count = [&](std::span<float> out) -> std::size_t {
-            std::size_t produced = 0;
-            while (produced < out.size() && !stop.stop_requested()) {
-                const auto factor = speed.load(std::memory_order_relaxed);
-                if (factor != 1 && factor != 2 && factor != 6) {
-                    have_block=false;sample_index=0;decimator.reset();
-                    std::fill(out.begin() + static_cast<std::ptrdiff_t>(produced), out.end(), 0.f);
-                    return out.size();
+            using namespace std::chrono;
+            // Leave time for resampling and the device write even if no
+            // packets arrive. Waiting a full buffer duration on every empty
+            // callback would eventually underrun a real, paced speaker.
+            const auto deadline=steady_clock::now()+duration<double>(.4*double(out.size())/sample_rate);
+            std::size_t produced=0;
+            while(produced<out.size()) {
+                std::unique_lock lock(mutex);
+                if(stop.stop_requested())return 0;
+                if(active_generation!=generation) {
+                    // Also discard any partial output assembled before a
+                    // skip, even if the backend asked for several packets.
+                    active_generation=generation;
+                    cursor=end=produced=0;
+                    demodulator.reset();decimator.reset();
+                    rx={};tx={};
                 }
-                if(factor!=previous_speed) {
-                    previous_speed=factor;have_block=false;sample_index=0;decimator.reset();
+                if(cursor<end) {
+                    const auto n=std::min(end-cursor,out.size()-produced);
+                    std::copy_n(current.data()+cursor,n,out.data()+produced);
+                    cursor+=n;produced+=n;
+                    continue;
                 }
+                if(queue.empty()) {
+                    // A paused decoder, skip or muted speed must not strand
+                    // the device waiting indefinitely for its next write.
+                    if(!ready.wait_until(lock,stop,deadline,[&] {
+                        return !queue.empty()||active_generation!=generation;
+                    })) {
+                        if(stop.stop_requested())return 0;
+                        std::ranges::fill(out.subspan(produced),0.f);
+                        return out.size();
+                    }
+                    continue;
+                }
+                auto block=std::move(queue.front());queue.pop_front();
+                const auto factor=speed;
+                lock.unlock();
+                if(transmitting!=block.transmit||wide_if!=block.wide_if) {
+                    transmitting=block.transmit;wide_if=block.wide_if;
+                    demodulator.reset();decimator.reset();
+                }
+                if(wide_if)block.samples=demodulator.process(block.samples);
                 decimator.configure(factor);
-                float filtered = 0;
-                for (unsigned n = 0; n < factor; ++n) {
-                    if (!have_block) {
-                        std::unique_lock lock(mutex);
-                        ready.wait(lock, stop, [&] { return !queue.empty(); });
-                        if (stop.stop_requested()) return 0;
-                        auto next=std::move(queue.front());queue.pop_front();
-                        if(next.generation!=active_generation) {
-                            active_generation=next.generation;
-                            sample_index=0;decimator.reset();
-                        }
-                        current=std::move(next.samples);
-                        current_generation=next.generation;
-                        have_block = true;
-                    }
-                    if(current_generation!=generation) {have_block=false;continue;}
-                    decimator.push(current[sample_index]);
-                    if (++sample_index == block_size) {
-                        sample_index = 0;
-                        have_block = false;
-                    }
+                cursor=end=0;
+                for(std::size_t i=0;i<block_size;i+=factor) {
+                    for(unsigned n=0;n<factor;++n)decimator.push(block.samples[i+n]);
+                    current[end++]=decimator.sample();
                 }
-                filtered = decimator.sample();
-                out[produced++] = filtered;
+                (transmitting?tx:rx).apply(std::span(current).first(end));
             }
             return produced;
         };
         audio::Options options;
-        options.virtual_monitor = true;
+        options.virtual_monitor=true;
         if(hooks.playback)hooks.playback(count,stop);
-        else audio::playback(sample_rate, device, count, stop, {}, audio::ChannelMode::left_mono,
-                             std::move(options));
-      } catch (...) {failed.store(true,std::memory_order_relaxed);}
+        else audio::playback(sample_rate,device,count,stop,{},audio::ChannelMode::left_mono,std::move(options));
+    }
+
+    void run(std::stop_token stop) {
+        // Reopen only the selected route after a transient sink failure.
+        // Bound retries and interrupt their delay on disable or station close.
+        for(unsigned attempt=0;!stop.stop_requested();++attempt) {
+            try {play(stop);}
+            catch(...) {}
+            if(stop.stop_requested())return;
+            if(attempt==2) {failed=true;return;}
+            std::unique_lock lock(mutex);
+            ready.wait_for(lock,stop,std::chrono::milliseconds(150*(attempt+1)),[]{return false;});
+            queue.clear();++generation;
+        }
     }
 };
 

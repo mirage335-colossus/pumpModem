@@ -2241,14 +2241,28 @@ same downlink scale. Moving right increases downlink frequency. On an
 inverting relay it decreases uplink frequency. Aligned halves mean a
 nominal pair. A receive-only position has no transmit needle.
 
-**Correcting a relay by ear.** Start a drag in the top half to move only
-reception, or in the bottom half to move only transmission. Crossing
-the middle during the drag keeps the selected half. The wheel does the
-same in 100 Hz steps. A burst of scrolling follows the half where it
-started until a pause of 180 ms. For example, if a return on RS-44 is
-100 Hz high, scroll up one step in the top half. The uplink stays put.
-Alternatively, moving the lower needle right one step *reduces* the
-RS-44 uplink by 100 Hz. Agree on who will correct the offset.
+**Correcting a relay by ear.** Where you start a drag or wheel gesture
+determines what moves.
+
+| Start on the bar | What moves |
+| --- | --- |
+| Top third | Downlink only |
+| Middle third | Both halves together, preserving their separation |
+| Bottom third | Uplink only |
+
+When the halves are apart, pressing in the middle puts the **downlink**
+at the cursor immediately. The uplink follows at the same separation.
+This lets you aim at an agreed FT8 downlink while keeping your correction.
+A drag keeps its starting choice even when you cross into another third.
+Each wheel step moves 100 Hz. Pause for 180 ms before starting a new
+scroll gesture in another third.
+
+If a return on RS-44 is 100 Hz high, scroll up one step in the top third.
+The uplink stays put. Then scroll in the middle to follow the contact
+elsewhere on the passband. A step to the right raises the downlink by
+100 Hz and lowers the uplink by 100 Hz while
+keeping your correction. A move that would put the uplink outside its
+allowed range stops both halves. Agree on who will correct the offset.
 
 **Reset or align.** Double-click the strip to clear the manual tuning
 offset and return to the automatic reference for the current operation.

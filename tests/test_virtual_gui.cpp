@@ -136,16 +136,23 @@ int exercise(Launch launch) {
     pump(app,[&]{return vr::utc_now()>started+.6;});
     check(vr::status().find("speaker unavailable")==std::string::npos,
           "cannot monitor the virtual receiver through the test sink");
-    app.select(F::transceiver_device,"disabled");
-    check(vr::monitor_device()=="disabled"&&vr::active(),"disabling monitor disconnected radio");
     // Prediction must also work before the operator first opens the map.
     const auto initial_epoch=vr::endpoint()->epoch();
     app.select(F::transceiver_time_acceleration,"skip");
     pump(app,[&]{return vr::endpoint()->epoch()>initial_epoch;},6s);
     check(vr::speed()==6&&vr::time_shifted(),"terrestrial skip failed to retain the current rate");
+    check(app.field(F::transceiver_device).selected=="default","skip disconnected the local monitor");
+    app.select(F::transceiver_time_acceleration,"60");
+    pump(app,[]{return vr::speed()==60;});
+    check(app.field(F::transceiver_device).selected=="default"&&
+          app.field(F::transceiver_device).display_text=="Muted 60×","muted monitor lost its selected output");
+    app.select(F::transceiver_device,"disabled");
+    check(vr::monitor_device()=="disabled"&&vr::active(),"disabling monitor disconnected radio");
+    app.select(F::transceiver_device,"default");
     app.select(F::transceiver_added_noise,"3");
     app.select(F::transceiver_time_acceleration,"2");
     pump(app,[]{return vr::speed()==2&&vr::noise_db()==3;});
+    check(app.field(F::transceiver_device).display_text=="Default","monitor did not return at an audible rate");
     check(app.field(F::transceiver_added_noise).display_text=="+3","Noise lost its positive sign");
     app.select(F::transceiver_radio,"virtual-guest");
     check(vr::guests()==1,"No guest was launched");
@@ -179,6 +186,10 @@ int exercise(Launch launch) {
         check(app.field(F::transceiver_time_acceleration).display_text=="1×*","Shifted UTC indicator lost");
         check(vr::utc_now()>previous&&vr::speed()==1&&vr::guests()==2,
               "repeated satellite skip lost the shared virtual session");
+        check(app.field(F::transceiver_device).selected=="default"&&
+              vr::status().find("speaker unavailable")==std::string::npos,
+              "satellite skip left the speaker unavailable");
+        app.select(F::transceiver_device,"default");
     }
     app.select(F::transceiver_time_acceleration,"1");
     pump(app,[&]{return std::abs(vr::utc_now()-std::chrono::duration<double>(

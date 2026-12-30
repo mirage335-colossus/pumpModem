@@ -1,5 +1,6 @@
 #pragma once
 #include "device.hpp"
+#include "speaker.hpp"
 
 namespace datapump::virtual_radio {
 bool supported() noexcept;
@@ -20,7 +21,7 @@ void declare_oscillators(std::string_view baseband,std::string_view shift);
 OscillatorErrors oscillator_errors() noexcept;
 void set_noise_db(int);
 void configure(const Radio&);
-void monitor(std::string device);
+void monitor(std::string device,Speaker::Hooks hooks={});
 std::string monitor_device();
 std::string status();
 }

@@ -398,6 +398,7 @@ void tuner_gestures() {
     const auto& tuning=declaration(F::transceiver_tuning);
     app.edit(tuning,"0");check(app.submit(tuning,false,false)&&app.field(tuning.field).text=="0","Terminal tuner setup");
     terminal::Session session(app);session.resize({160,80,{1,1}});
+    session.tick();
     const auto plot=[&](bool expanded=false) {
         for(const auto& p:session.scene().primitives)
             if(p.kind==terminal::Primitive::Kind::bitmap&&p.bounds.w>=(expanded?160:48)&&p.bounds.h>=2)return p.bounds;
@@ -408,6 +409,7 @@ void tuner_gestures() {
         terminal::Event event;event.type=type;event.x=x;event.y=y;event.wheel=wheel;
         event.left_held=type==Type::pointer_move;session.input(event);
     };
+    check(r.h>=3,"Compact terminal tuner needs three clickable rows");
     pointer(Type::wheel,r.x+r.w/2,r.y+r.h-1,1);
     check(app.field(F::satellite_offset).text=="-100"&&app.field(tuning.field).text=="0",
           "Terminal bottom wheel did not adjust only uplink");
@@ -418,6 +420,11 @@ void tuner_gestures() {
     pointer(Type::pointer_up,r.x+2*r.w/3,r.y+r.h-1);
     check(app.field(F::satellite_offset).text=="-100"&&app.field(tuning.field).text!="0",
           "Terminal drag lost the starting half");
+    session.tick();
+    const auto rx=app.field(tuning.field).text,tx=app.field(F::satellite_offset).text;
+    pointer(Type::wheel,r.x+r.w/2,r.y+r.h/2,1);
+    check(app.field(tuning.field).text!=rx&&app.field(F::satellite_offset).text!=tx,
+          "Center wheel did not move both needle halves in the terminal");
     session.input(key(terminal::Key::space));
     const auto expanded=plot(true);
     check(expanded.h>r.h,"Tuner did not expand");

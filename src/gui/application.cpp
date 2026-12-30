@@ -530,7 +530,7 @@ struct Application::Impl {
     struct ScalePosition {
         unsigned x,y,width,height;
         std::uint64_t revision;
-        ScalePath half() const {return y<height/2?ScalePath::downlink:ScalePath::uplink;}
+        ScalePath path() const {return satellite_scale_path(y,height);}
         bool near(const ScalePosition& other,int radius=4) const {
             return width==other.width&&height==other.height&&
                 std::abs(int(x)-int(other.x))<radius&&std::abs(int(y)-int(other.y))<radius;
@@ -1708,6 +1708,15 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
             gesture.click.reset();gesture.press=at;
             gesture.reset.reset();
             gesture.drag.reset();gesture.wheel_until={};
+            if(at.path()==ScalePath::together) {
+                // A split pair follows the agreed downlink, even before
+                // the first motion event. Keep the press revision captured
+                // so dragging can continue on the still-displayed frame.
+                const auto& mode=satellite::catalog()[*frame.index];
+                const double up=satellite_uplink_coordinate(mode,frame.windows.uplink_hz.value_or(0.));
+                if(up>0.&&!mode.fm_only&&std::abs(up-frame.frequency)>=.5)
+                    impl_->tune_scale(at,ScalePath::together);
+            }
         } else if(dragging||release) {
             if(!gesture.press)return;
             const auto start=*gesture.press;
@@ -1717,10 +1726,13 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
                 if(gesture.drag&&gesture.drag->x==x)return;
                 gesture.recall.reset();
                 gesture.drag=at;
-                impl_->tune_scale(at,start.half());
+                impl_->tune_scale(at,start.path());
             } else if(release) {
                 // Wait for a possible second click before recalling a preset.
                 gesture.click=at;
+                // A split center press may already have moved the needles
+                // before the frontend received a new frame for the release.
+                if(start.path()==ScalePath::together)gesture.click->revision=impl_->scale_revision;
                 gesture.click_due=now+std::chrono::milliseconds(320);
             }
         } else if(click) {
@@ -1785,7 +1797,7 @@ void Application::bitmap_wheel(const ui::Control& control,int steps,std::uint64_
     const auto now=Clock::now();
     gesture.click.reset();gesture.recall.reset();gesture.reset.reset();
     if(now>=gesture.wheel_until)
-        gesture.wheel_path=y<height/2?ScalePath::downlink:ScalePath::uplink;
+        gesture.wheel_path=satellite_scale_path(y,height);
     gesture.wheel_until=now+std::chrono::milliseconds(180);
     const auto path=mode.receive_only()||mode.fm_only?ScalePath::paired:gesture.wheel_path;
     const double start=path==ScalePath::uplink?

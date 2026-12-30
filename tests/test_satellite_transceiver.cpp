@@ -825,6 +825,21 @@ void sweep(Application& app) {
         app.bitmap_pointer(bar,x,y,width,height,drag,view().revision,false,drag,false,phase);
     };
     const auto ft=marker(ScaleMark::ft),matrix=marker(ScaleMark::matrix);
+    const auto target=satellite_scale_pick(satellite::catalog()[0],ft,width,usb_scale);
+    const auto ft_offset=std::llround(target->downlink_hz-satellite::catalog()[0].downlink_hz);
+    // The downlink is 200 Hz to the right of the uplink's
+    // position on the bar. The very first press must put RX on the FT mark.
+    const auto split_frame=view().revision;
+    raw(ft,20,BitmapPhase::press);
+    check(app.field(F::transceiver_tuning).text==std::to_string(ft_offset)&&
+          app.field(F::satellite_offset).text==std::to_string(200-ft_offset)&&
+          app.field(F::satellite_operation).selected=="track"&&view().revision!=split_frame,
+          "Middle press did not immediately put the split downlink on the FT snap");
+    app.bitmap_pointer(bar,matrix,30,width,height,true,split_frame,false,true);
+    app.bitmap_pointer(bar,matrix,30,width,height,false,split_frame,false,false,false,BitmapPhase::release);
+    check(readout()=="Offset frequency -4000 Hz"&&app.field(F::satellite_offset).text=="4200"&&
+          app.field(F::satellite_operation).selected=="track",
+          "Middle drag lost the downlink anchor or the 200 Hz correction after crossing thirds");
     const auto reset=[&] {
         for(unsigned i=0;i<2;++i) {
             raw(ft,10,BitmapPhase::press);
@@ -835,8 +850,15 @@ void sweep(Application& app) {
               "Double-click did not restore the paired Matrix Auto channel");
     };
     reset();
-    const auto target=satellite_scale_pick(satellite::catalog()[0],ft,width,usb_scale);
-    const auto ft_offset=std::llround(target->downlink_hz-satellite::catalog()[0].downlink_hz);
+    app.bitmap_wheel(bar,1,view().revision,width,20,height);
+    check(readout()=="Offset frequency -3900 Hz"&&app.field(F::satellite_offset).text=="3900"&&
+          app.field(F::satellite_operation).selected=="track",
+          "Center-band wheel did not move the Matrix pair together");
+    app.bitmap_wheel(bar,1,view().revision,width,10,height);
+    check(readout()=="Offset frequency -3800 Hz"&&app.field(F::satellite_offset).text=="3800"&&
+          app.field(F::satellite_operation).selected=="track",
+          "Center-band wheel burst lost its coordinated path");
+    reset();
     const auto painted=view().revision;
     raw(matrix,10,BitmapPhase::press);
     raw((ft+matrix)/2,10,BitmapPhase::sample,true);

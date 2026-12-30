@@ -268,7 +268,9 @@ struct Session::Impl {
             // cell projection wraps it and clamps it to narrower terminals.
             const int minimum_width=c.kind==ui::Kind::scrollbar?1:
                 c.bitmap_wheel?48:std::max(8,std::min(24,label_width+4));
-            const int minimum_height=(has_label?1:0)+(c.kind==ui::Kind::bitmap||c.kind==ui::Kind::list?3:1);
+            // Each tuning gesture needs its own clickable row above the caption.
+            const int minimum_height=(has_label?1:0)+(c.bitmap_wheel?4:
+                c.kind==ui::Kind::bitmap||c.kind==ui::Kind::list?3:1);
             const auto label=c.kind==ui::Kind::scrollbar||c.hide_label?std::string{}:
                 group.menu_items.empty()?state.label:std::string(c.menu_label);
             const auto kind=c.kind;const int base=(rect.h+17)/18;

@@ -2040,18 +2040,25 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
 
     const auto& current=field(F::satellite_operation).selected;
     const bool uplink=point.path==ScalePath::uplink;
-    const bool single=uplink||point.path==ScalePath::downlink;
+    const bool together=point.path==ScalePath::together;
+    const bool sweep=uplink||point.path==ScalePath::downlink||together;
     const bool linear=!m.matrix_receive_only()&&!m.matrix_fm();
     const bool tracking=linear&&(current=="track"||current=="preview");
     if(uplink&&(!tracking||beacon||point.mark==ScaleMark::receive||
        !satellite_channel_in_passband(m,delta,settings())))return false;
     const auto target=key(*i);
-    if(single&&tracking) {
+    if(sweep&&tracking) {
         // A snapped frequency is just a coordinate during a split gesture.
         // Do not recall an FT survey or disarm a valid Matrix uplink when
         // correcting the downlink into the receive-only shoulder.
         if(beacon)return false;
-        const double tx=uplink?delta:offset(*i);
+        double tx=uplink?delta:offset(*i);
+        if(together) {
+            const auto shifted=satellite_scale_together_uplink(m,scale_hz(),scale_uplink_hz(),point.downlink_hz);
+            if(!shifted||!*shifted)return false;
+            tx=*shifted-m.uplink_hz;
+            if(!satellite_channel_in_passband(m,tx,settings()))return false;
+        }
         const double rx=uplink?downlink(*i):point.downlink_hz;
         if(field(F::satellite_target).selected!=target&&!select(F::satellite_target,target))return false;
         clear_scale();
@@ -2068,17 +2075,17 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
     // of each edge for listening. The actual waveform is checked separately.
     const bool paired=point.mark==ScaleMark::tuning&&field(F::satellite_operation).selected=="track"&&
         std::abs(delta)+1100<=m.bandwidth_hz/2&&satellite_channel_in_passband(m,delta,settings());
-    const auto operation=beacon?"beacon":!single&&(matrix||paired)?"track":"listen";
+    const auto operation=beacon?"beacon":!sweep&&(matrix||paired)?"track":"listen";
     // Retain the FT audio reference across relative moves. Switching to
     // the normal survey reference would shift the USB dial by another 50 Hz.
-    const bool ft=point.mark==ScaleMark::ft||((single||point.relative)&&survey_ft_);
+    const bool ft=(!together&&point.mark==ScaleMark::ft)||((sweep||point.relative)&&survey_ft_);
     if(field(F::satellite_target).selected!=target&&!select(F::satellite_target,target))return false;
     if(field(F::satellite_operation).selected!=operation&&!select(F::satellite_operation,operation))return false;
     clear_scale();
-    if(matrix&&!single) {
+    if(matrix&&!sweep) {
         custom_offset_.reset();
         draft="Auto";
-    } else if(paired&&!single) {
+    } else if(paired&&!sweep) {
         offset_draft_=draft;
         scale_offset_=delta;
         draft=compact(delta);

@@ -240,7 +240,10 @@ and have no effect on scheduling or power.
 Limit additions to the host and guest choices in **Radio control** and
 time acceleration, added noise and terrestrial spread in this row. Hide
 spread for satellite tuning. While virtual, **Audio device** selects only
-the local RX and TX monitor output. The sole exception is one
+the local RX and TX monitor output. Keep the monitor audible at 1×, 2×
+and 6× even between modem capture sessions. Show muted output at faster
+rates and retain the device for resumption. Keep monitor gain independent
+of the modem and of transmitted RF. The sole exception is one
 **Virtual Transceiver Recording** entry with its own page, available only
 in **Developer mode**. Preserve the interface of every existing modem.
 
@@ -352,9 +355,12 @@ There is one bar and one tuning owner, including when another modem
 observes. Use the full row height for the plot. Keep the lower edge clear
 while pointing. After 400 ms away show the advisory there for two
 seconds of wall time. Re-entry hides it. On linear relays, drag and
-wheel gestures select downlink above the midpoint and uplink below,
-retaining the starting half throughout the gesture. Double-click
-restores automatic pairing for the original operation. Honor a platform
+wheel gestures select downlink in the top third and uplink in the bottom
+third. A middle-third gesture moves both by the same displacement along
+the downlink axis, preserving any split. When split, place the downlink
+on the cursor at the initial middle press, before the first motion event.
+Keep the starting choice throughout the gesture. Double-click restores
+automatic pairing for the original operation. Honor a platform
 double-click even if the first click has already recalled a preset.
 Resolve clicks, drag coordinates and wheel steps against the displayed
 satellite and owner. Reject stale input after a selection change.

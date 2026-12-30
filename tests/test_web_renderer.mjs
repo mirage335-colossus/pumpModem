@@ -333,7 +333,17 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     assert.equal(canvas.dispatch('wheel',{...at(20,0),deltaY:1}).prevented,undefined);
     assert.equal(canvas.dispatch('dblclick',at(30,0)).prevented,undefined);
     canvas.dispatch('pointerleave',at(80,0));
-    assert.equal(events.length,18);r.destroy();
+    assert.equal(events.length,18);
+    r.apply({...snapshot,controls:[{...bar,bitmap:{revision:'2',width:8,height:9,rgb:btoa('\0'.repeat(216))}}]});
+    canvas.getBoundingClientRect=()=>({left:0,top:0,width:80,height:90});
+    canvas.dispatch('pointerdown',at(20,1,45));
+    canvas.dispatch('pointermove',at(40,1,85));
+    canvas.dispatch('pointerup',at(40,0,85));
+    canvas.dispatch('wheel',{...at(15,0,45),deltaY:-1});
+    assert.deepEqual(events.slice(18).map(({amount,value})=>[amount,value]),[
+        [4,'23 2 4 8 9'],[1,'23 4 8 8 9'],[5,'23 4 8 8 9'],[1,'23 1 4 8 9']
+    ]);
+    r.destroy();
 }
 // Pan gestures wait for release to distinguish a click from rotation.
 // The model checks both the press and release frames as the display advances.

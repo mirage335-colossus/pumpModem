@@ -58,6 +58,43 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Moving a split satellite pair and monitoring virtual audio
+
+The [shared bar](matrix-satellite.md#satellite-tuning-bar) regression
+starts with a 200 Hz separation on RS-44. It checks the downlink on the
+FT marker **before any motion**, then drags onto the Matrix marker using
+the original frame. The inverted uplink keeps the 200 Hz correction.
+Other cases cover wheel bursts, a noninverting channel, passband rejection
+and a missing uplink. The terminal needs three clickable rows above the
+caption. Its initial wheel fixture also needed a station tick before
+using the presented coordinates. The web fixture now sends a release
+after dragging, in place of a cancellation.
+
+Before the fix, the [operating test](../tests/test_virtual_operating.cpp)
+selected Default after a time jump and received no speaker samples with
+modem capture closed. It now receives samples between capture sessions,
+across another jump and after returning from muted speeds. It exercises
+both a transient device error and reselection after persistent failure.
+At 6× a guest's translated 500 Hz probe reaches the monitor at 3 kHz.
+The modem receives the 500 Hz probe and decodes the guest's FT8 message.
+
+The [speaker test](../tests/test_virtual_speaker.cpp) uses a 700 Hz tone
+with peak amplitude 0.0008. Measured output RMS was 0.0721, about
+42 dB of gain. The quiet keying gap measured 0.00073 RMS. A 0.55 peak
+tone reached 0.35 peak. The weak signal recovered to 0.0721 RMS within
+1.24 seconds. Measurements exclude the filter's settling interval.
+The checks include separate sidetone gain, a partially consumed packet
+at reset and a full 50 ms output buffer at 6×. Injected PCM sinks and
+a private ALSA null output exercise software behavior. They cannot
+identify a fault in an operator's physical audio device or driver.
+
+All 34 focused native checks passed, including all 14 virtual radio
+checks. Both satellite panels passed again with explicit frequency
+expectations, including moving back from a receive-only shoulder and
+rejecting a move that would put only the uplink out of band. Both web
+checks, FLTK pointer and transceiver checks and a desktop smoke run under
+Xvfb passed, as did all 28 shared contract checks.
+
 ## Split satellite tuning
 
 The [shared tuning bar](matrix-satellite.md#satellite-tuning-bar) checks

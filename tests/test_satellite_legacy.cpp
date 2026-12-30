@@ -743,6 +743,14 @@ void test_tuning_scale() {
     panel.edit(F::legacy_sat_offset,"1234");panel.apply();
     check(panel.tune_scale(jo_ft)&&offset.empty()&&panel.scale_hz()==jo_ft.downlink_hz&&
           panel.scale_ft_dial_hz()==145855800.,"JO-97 FT marker did not match search");
+    auto together=satellite_scale_step(mode(43803),panel.scale_hz(),1);
+    check(together.has_value(),"no coordinated Legacy tuning step");
+    together->path=ScalePath::together;
+    check(panel.tune_scale(*together)&&operation=="ft4"&&
+          panel.scale_hz()==jo_ft.downlink_hz+100.&&panel.scale_uplink_hz()==jo_ft.uplink_hz-100.,
+          "center tuning lost the inverted Legacy FT pair");
+    check(panel.tune_scale(jo_ft)&&operation=="ft4"&&panel.scale_uplink_hz()==jo_ft.uplink_hz,
+          "Legacy named FT snap did not restore its paired frequency");
     constexpr ScaleWindows wide{.wide_if=true};
     const auto jo_edge=satellite_scale_at(mode(43803),145854763.,wide);
     check(jo_edge.has_value(),"JO-97 IF edge missing");
@@ -784,6 +792,11 @@ void test_tuning_scale() {
     check(panel.scale_hz()==145854763.,
           "Returning to Legacy changed its selected satellite channel");
     const auto back=satellite_scale_step(mode(43803),panel.scale_hz(),3,512,wide);
+    check(back.has_value(),"no JO-97 tuning point inside the passband");
+    auto listen=*back;listen.path=ScalePath::together;
+    check(panel.tune_scale(listen)&&panel.scale_hz()==listen.downlink_hz&&
+          !panel.scale_uplink_hz()&&!panel.can_send()&&panel.tune_scale(*jo_edge),
+          "moving a receive-only needle across the band edge invented a Legacy uplink");
     check(back&&back->mark==ScaleMark::tuning&&panel.tune_scale(*back)&&
           panel.scale_hz()==145855063.&&operation=="ft4"&&panel.tune_scale(jo_ft)&&offset.empty(),
           "Returning from a shoulder snapped to a preset or failed to restore ordinary tuning");

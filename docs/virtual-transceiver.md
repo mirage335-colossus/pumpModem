@@ -38,11 +38,22 @@ You can also supply an initial host output with `--virtual-speaker DEVICE`.
 **Check the system default output before launching the first guest.** Set
 it to local speakers or headphones. The operating system chooses that
 route and can change it. Direct hardware choices are limited to verified
-onboard PCI audio outputs. The monitor plays received audio while listening
-and your own transmitted audio while keyed. The receiver stays simplex.
-Listening uses normal pitch at 1× and raised pitch at 2× and 6×. Faster
-rates mute the monitor. A full monitor queue can drop speaker audio
-without dropping modem samples.
+onboard PCI audio outputs. While enabled, the monitor plays the tuned
+receiver even between modem capture sessions. While keyed you hear
+your own transmission. The radio remains simplex.
+
+Automatic gain control brings up quiet Morse and reduces gain for strong
+signals. It holds gain across short keying gaps. Reception and your own
+sidetone have independent gain histories. This affects only local
+listening. It leaves the modem input, simulated RF and recordings unchanged.
+
+Listening uses normal pitch at 1× and raised pitch at 2× and 6×. At 60×
+and 1,440× the audio row shows **Muted** with the rate. Choose an audible
+rate to resume on the same output. A skip clears old audio and gain
+history. If the output fails, Data Pump retries that device twice. If it
+remains unavailable, the row returns to **DISABLED** and you can select
+**Default** again. A full monitor queue can drop speaker audio without
+dropping modem samples.
 
 ## GUI scope
 

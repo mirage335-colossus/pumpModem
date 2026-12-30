@@ -1017,25 +1017,33 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
     const bool linear=!m.receive_only()&&op!="beacon"&&op!="maintain"&&compatible(m,op);
     const auto channel=linear_channel(m,op,config);
     const bool split=linear&&!m.geostationary()&&!(channel.preset&&channel.preset->receive_only);
+    const bool together=point.path==ScalePath::together;
+    const bool move_rx=point.path==ScalePath::downlink||together;
     bool shoulder=point.mark==ScaleMark::receive;
     if(point.path==ScalePath::uplink) {
         if(!split||!(point.uplink_hz>0)||point.uplink_hz!=paired_uplink(m,hz)||
            (point.mark!=ScaleMark::tuning&&point.mark!=ScaleMark::ft&&point.mark!=ScaleMark::matrix))return false;
         uplink=point.uplink_hz;
-    } else if(point.path==ScalePath::downlink&&linear) {
-        // Named snaps move only this needle. Do not recall a preset, change
-        // the audio reference or derive a new TX from the shifted receiver.
+    } else if(move_rx&&linear) {
+        // A snap is a coordinate during a sweep. Keep the current operation
+        // and audio reference, including the absence of a live uplink.
         const auto selected=satellite_scale_at(m,hz,{.wide_if=true});
         if(!selected)return false;
         shoulder=selected->mark==ScaleMark::receive;
         offset=hz-channel.down;
-        if(split)uplink=scale_uplink_hz();
-    } else if(point.path==ScalePath::downlink&&
+        if(split) {
+            uplink=scale_uplink_hz();
+            if(together) {
+                uplink=satellite_scale_together_uplink(m,scale_hz(),*uplink,hz);
+                if(!uplink)return false;
+            }
+        }
+    } else if(move_rx&&
               (op=="maintain"||(!shoulder&&point.mark!=ScaleMark::fm&&
                point.mark!=ScaleMark::beacon&&point.mark!=ScaleMark::auxiliary)))return false;
     else if(shoulder) {
         if(!on_receive_shoulder(m,hz))return false;
-        if(m.beacon_only||(point.path==ScalePath::downlink&&op=="beacon")) {
+        if(m.beacon_only||(move_rx&&op=="beacon")) {
             op="beacon";config={Profile::morse,700.};
             offset=hz-m.selected_beacon_hz();
         } else if(m.fm_only) {
@@ -1080,7 +1088,7 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
     f(F::legacy_sat_operation).selected=op;
     if(point.mark==ScaleMark::ft&&point.path==ScalePath::paired)recall_ft(config.mode);
     else if(point.path!=ScalePath::uplink) {
-        const bool manual=(point.relative||point.path==ScalePath::downlink)&&offset_&&!scale_calibrated();
+        const bool manual=(point.relative||move_rx)&&offset_&&!scale_calibrated();
         if(shoulder)
             offset_source_=manual?OffsetSource::manual_shoulder:OffsetSource::shoulder;
         else offset_source_=!offset?OffsetSource::field:manual?OffsetSource::manual_step:OffsetSource::scale;

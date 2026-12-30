@@ -472,6 +472,30 @@ double satellite_uplink_coordinate(const Mode& m,double hz) {
     return m.downlink_hz+(m.inverting?-delta:delta);
 }
 
+ScalePath satellite_scale_path(unsigned y,unsigned height) {
+    if(!height||y>=height)return ScalePath::downlink;
+    // Use pixel centers so a short plot still has a central together zone.
+    const double center=double(y)+.5;
+    const double h=height;
+    if(center>=h/3.&&center<2.*h/3.)return ScalePath::together;
+    return center<h/2.?ScalePath::downlink:ScalePath::uplink;
+}
+
+std::optional<double> satellite_scale_together_uplink(const Mode& m,double current_downlink_hz,
+        double current_uplink_hz,double next_downlink_hz) {
+    if(!std::isfinite(current_downlink_hz)||!std::isfinite(next_downlink_hz)||
+       current_downlink_hz<=0||next_downlink_hz<=0)return {};
+    const double move=next_downlink_hz-current_downlink_hz;
+    const bool linear=!m.receive_only()&&!m.fm_only&&m.uplink_hz>0;
+    if(!linear)return 0.;
+    if(current_uplink_hz==0)return 0.;
+    if(!std::isfinite(current_uplink_hz)||current_uplink_hz<0)return {};
+    const double next_uplink=current_uplink_hz+(m.inverting?-move:move);
+    const double half=m.bandwidth_hz/2.;
+    if(next_uplink<m.uplink_hz-half||next_uplink>m.uplink_hz+half)return {};
+    return next_uplink;
+}
+
 std::optional<ScalePoint> satellite_scale_pick(const Mode& m,unsigned x,unsigned width,ScaleWindows windows) {
     if(width>max_extent||x>=width)return {};
     return Scale(m,static_cast<int>(width),windows).pick(m,static_cast<int>(x));
