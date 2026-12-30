@@ -1,0 +1,191 @@
+[cross-region.txt]
+Exploratory transfer only. No independent measurement of transmitter frequency.
+or2 source estimates [-0.5, -0.46875]
+ak timing, frequency or excess power inconsistent. No transfer.
+
+[deeper.txt]
+or2 fs=11998.982163 provisional_start=17.381070 received_s=735.038 overload_flags=10 sha256=28ecdf99bbfebb648550d51386aa376eacdee94636142370dcf725aabfbd8223
+profile=C mode=search data_s=327.68 prior_hz=0
+prior candidate=424 offset_hz=0 dt_ms=-60 z=4.050811 second=4.032341 split=2.574275,3.154437 admit=0
+search candidate=235 offset_hz=-1 dt_ms=1020 z=5.241398 second=4.669956 split=4.43654,2.975916 admit=0
+profile=C mode=native data_s=327.68 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique none
+kk fs=11997.840181 provisional_start=15.403074 received_s=735.023 overload_flags=0 sha256=a02eafc5819b83b8b2b3bdc969009d36b64789d027a495c950176d9253c4675c
+profile=C mode=search data_s=327.68 prior_hz=0
+prior candidate=819 offset_hz=0 dt_ms=-580 z=4.078402 second=3.977426 split=2.157986,3.609745 admit=0
+search candidate=418 offset_hz=-1 dt_ms=180 z=4.645547 second=4.555269 split=3.172313,3.397483 admit=0
+profile=C mode=native data_s=327.68 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique none
+
+[earlier-kk-with-or2.txt]
+kk fs=11997.840204 provisional_start=18.592974 received_s=400.029 overload_flags=0 sha256=d93d74071e222cde2d17929fbd12c80d3b74932355880c37b207514649001ea4
+profile=A mode=search data_s=163.84 prior_hz=1.203125
+prior candidate=1004 offset_hz=1.203125 dt_ms=100 z=8.453749 second=4.350557 split=5.955252,6.000155 admit=1 next_z=4.35146 next_admit=0 completed_word=1004
+search candidate=1004 offset_hz=0.5 dt_ms=140 z=10.91256 second=4.822462 split=7.827153,7.605544 admit=1 next_z=5.108804 next_admit=0 completed_word=1004
+
+[earlier-or2-with-kk.txt]
+or2 fs=11998.982163 provisional_start=19.970970 received_s=400.034 overload_flags=1 sha256=8b2d4a655d03b3fc3292c1af65ca86ab07556ed88e5a44292676ccc3d5099db6
+profile=A mode=search data_s=163.84 prior_hz=0.609375
+prior candidate=1004 offset_hz=0.609375 dt_ms=100 z=8.404659 second=4.051457 split=5.346347,6.539636 admit=1 next_z=4.332914 next_admit=0 completed_word=1004
+search candidate=1004 offset_hz=0.5 dt_ms=100 z=8.413966 second=4.699514 split=5.409282,6.489864 admit=1 next_z=5.252909 next_admit=0 completed_word=1004
+
+[east.txt]
+ak fs=11998.840689 provisional_start=21.867871 received_s=400.039 overload_flags=0 sha256=87153253d16ed0999f29a12eae07e41dabfb37c8e94eb4fdf580cefa58d0b34f
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=930 offset_hz=0 dt_ms=1260 z=4.676726 second=4.19465 split=3.029098,3.584792 admit=0
+search candidate=930 offset_hz=0 dt_ms=1260 z=4.676726 second=4.643724 split=3.029098,3.584792 admit=0
+profile=A mode=native data_s=163.84 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique none
+pa2 fs=11998.920121 provisional_start=21.788870 received_s=400.036 overload_flags=0 sha256=5e56444aab16399d0c466a40da4b8fd51bd566431ca25bd3df1fbfbe8c72381c
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=0 offset_hz=0 dt_ms=900 z=4.825203 second=4.44212 split=2.870259,3.953607 admit=0
+search candidate=930 offset_hz=-3 dt_ms=-1420 z=4.892541 second=4.825203 split=2.765465,4.153632 admit=0
+profile=A mode=native data_s=163.84 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique none
+
+[intermediate.txt]
+or2 fs=11998.982163 provisional_start=18.275170 received_s=750.016 overload_flags=3 sha256=766286894e9b6cadf5e4859668398e01e138de2def122de67e8cd030d9bb6e20
+profile=C mode=search data_s=327.68 prior_hz=0
+prior candidate=691 offset_hz=0 dt_ms=-1180 z=4.645687 second=4.235039 split=2.820113,3.74988 admit=0
+search candidate=65 offset_hz=2.5 dt_ms=140 z=5.020335 second=4.923214 split=3.844759,3.255066 admit=0
+profile=C mode=native data_s=327.68 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique none
+kk fs=11997.840176 provisional_start=17.837174 received_s=750.002 overload_flags=0 sha256=3acc2a41f8b3f4b544413639a5ee2f96f59a1c44ab4333780887121c21abb248
+profile=C mode=search data_s=327.68 prior_hz=0
+prior candidate=1004 offset_hz=0 dt_ms=-60 z=4.788171 second=4.513252 split=2.562391,4.209105 admit=0
+search candidate=1004 offset_hz=-0.5 dt_ms=180 z=5.786515 second=4.852219 split=3.52242,4.660948 admit=0
+profile=C mode=native data_s=327.68 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique none
+
+[kk-with-or2-prior.txt]
+kk fs=11997.840186 provisional_start=20.523874 received_s=400.029 overload_flags=0 sha256=57f66e5facc2be1fff77797e906df9dbaa39d57236014603f5e3a3e08f260e60
+profile=A mode=search data_s=163.84 prior_hz=-0.484375
+prior candidate=1004 offset_hz=-0.484375 dt_ms=140 z=6.858548 second=4.252441 split=4.198707,5.500744 admit=1 next_z=4.98969 next_admit=0 completed_word=1004
+search candidate=1004 offset_hz=-1 dt_ms=180 z=7.012663 second=5.421175 split=3.840851,6.076551 admit=1 next_z=4.950363 next_admit=0 completed_word=1004
+
+[live.txt]
+or2 fs=11998.982163 provisional_start=21.337870 received_s=400.034 overload_flags=4 sha256=f0bb26ae20e785d91b763935fa95e81fa01ebb7751c412970c5480b4001e9ff2
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=1004 offset_hz=0 dt_ms=140 z=9.663882 second=4.143255 split=7.101747,6.565046 admit=1 next_z=4.904342 next_admit=0 completed_word=1004
+search candidate=1004 offset_hz=-0.5 dt_ms=140 z=12.71641 second=4.697028 split=9.116355,8.867359 admit=1 next_z=4.904342 next_admit=0 completed_word=1004
+profile=A mode=native data_s=163.84 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=1 gaps=0 completed_word=1004
+native offset_hz=-0.5 count=1 gaps=0 completed_word=1004
+native offset_hz=0 count=1 gaps=0 completed_word=1004
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique 1004
+kk fs=11997.840186 provisional_start=20.523874 received_s=400.029 overload_flags=0 sha256=57f66e5facc2be1fff77797e906df9dbaa39d57236014603f5e3a3e08f260e60
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=280 offset_hz=0 dt_ms=1100 z=4.100145 second=4.091943 split=3.550255,2.248225 admit=0
+search candidate=1004 offset_hz=-1 dt_ms=180 z=7.012663 second=5.421175 split=3.840851,6.076551 admit=1 next_z=4.950363 next_admit=0 completed_word=1004
+profile=A mode=native data_s=163.84 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique none
+
+[pair.txt]
+Exploratory transfer only. No independent measurement of transmitter frequency.
+or2 source estimates [-0.5, -0.46875]
+target kk transferred Hz -0.484375
+kk fs=11997.840186 provisional_start=20.523874 received_s=400.029 overload_flags=0 sha256=57f66e5facc2be1fff77797e906df9dbaa39d57236014603f5e3a3e08f260e60
+profile=A mode=search data_s=163.84 prior_hz=-0.484375
+prior candidate=1004 offset_hz=-0.484375 dt_ms=140 z=6.858548 second=4.252441 split=4.198707,5.500744 admit=1 next_z=4.98969 next_admit=0 completed_word=1004
+search candidate=1004 offset_hz=-1 dt_ms=180 z=7.012663 second=5.421175 split=3.840851,6.076551 admit=1 next_z=4.950363 next_admit=0 completed_word=1004

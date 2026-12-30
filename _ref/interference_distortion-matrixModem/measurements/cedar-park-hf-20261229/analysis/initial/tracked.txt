@@ -1,0 +1,27 @@
+[fourth/tracked.txt]
+RMS2500 0.121841 df 0.5
+[1] 0.1 baseline 0 1/1 wrong=0 partial=0 gaps=0 peak=12.5744
+[85] 0.1 [84] 0.1 [85] 0.1 [83] 0.1 cw -22 4/4 wrong=0 partial=0 gaps=0 peak=12.6877
+[85] 0.1 [84] 0.1 [85] 0.1 [84] 0.1 cw -18 4/4 wrong=0 partial=0 gaps=0 peak=12.6876
+[86] 0.1 [87] 0.1 [86] 0.1 [86] 0.1 cw -15 4/4 wrong=0 partial=0 gaps=0 peak=12.6849
+[101] 0.1 [99] 0.1 [103] 0.1 [98] 0.1 cw -10 4/4 wrong=0 partial=0 gaps=0 peak=12.6207
+[111] 1.1 [110] 1.1 [110] 1.0 [109] 1.1 cw 0 3/4 wrong=0 partial=0 gaps=0 peak=11.9969
+[46] 0.1 [62] 0.1 [46] 0.1 [55] 0.1 sweep -22 4/4 wrong=0 partial=0 gaps=0 peak=12.4396
+[683] 0.1 [681] 0.1 [673] 0.1 [684] 0.1 sweep -18 4/4 wrong=0 partial=0 gaps=0 peak=12.323
+[1272] 0.1 [1265] 0.1 [1266] 0.1 [1257] 0.1 sweep -15 4/4 wrong=0 partial=0 gaps=0 peak=12.4593
+[1351] 0.1 [1351] 0.1 [1351] 0.1 [1351] 0.1 sweep -10 4/4 wrong=0 partial=0 gaps=0 peak=12.5378
+[1351] 0.1 [1351] 0.1 [1351] 0.1 [1351] 0.1 sweep 0 4/4 wrong=0 partial=0 gaps=0 peak=11.7486
+
+[third/tracked.txt]
+RMS2500 0.144301 df 1
+[1] 0.1 baseline 0 1/1 wrong=0 partial=0 gaps=0 peak=10.4793
+[43] 0.1 [43] 0.1 [43] 0.1 [43] 0.1 cw -22 4/4 wrong=0 partial=0 gaps=0 peak=10.5007
+[43] 0.1 [43] 0.1 [43] 0.1 [43] 0.1 cw -18 4/4 wrong=0 partial=0 gaps=0 peak=10.4832
+[44] 0.1 [43] 0.1 [43] 0.1 [43] 0.1 cw -15 4/4 wrong=0 partial=0 gaps=0 peak=10.4364
+[51] 0.1 [51] 0.1 [52] 0.1 [51] 0.1 cw -10 4/4 wrong=0 partial=0 gaps=0 peak=10.2187
+[61] 1.1 [61] 1.1 [62] 1.1 [61] 1.1 cw 0 4/4 wrong=0 partial=0 gaps=0 peak=10.5397
+[20] 0.1 [30] 0.1 [29] 0.1 [19] 0.1 sweep -22 4/4 wrong=0 partial=0 gaps=0 peak=10.1638
+[349] 0.1 [333] 0.1 [334] 0.1 [363] 0.1 sweep -18 4/4 wrong=0 partial=0 gaps=0 peak=9.89093
+[637] 0.1 [623] 0.1 [633] 0.1 [639] 0.1 sweep -15 4/4 wrong=0 partial=0 gaps=0 peak=10.2583
+[687] 0.1 [687] 0.1 [687] 0.1 [687] 0.1 sweep -10 4/4 wrong=0 partial=0 gaps=0 peak=10.5536
+[687] 0.0 [687] 0.1 [687] 0.1 [687] 0.1 sweep 0 3/4 wrong=0 partial=0 gaps=0 peak=9.21954

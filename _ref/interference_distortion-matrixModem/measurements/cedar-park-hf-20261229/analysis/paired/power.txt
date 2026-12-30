@@ -1,0 +1,119 @@
+[A/ak-power.txt]
+A/ak.be data delay_ms=140 ratio=1.24886e-05 proxy2500=-49.0349 block95=-inf,-35.7713
+A/ak.be quiet delay_ms=140 ratio=0.000118329 proxy2500=-39.2691 block95=-inf,-34.5895
+A/ak.be data delay_ms=-20 ratio=-0.00011764 proxy2500=-inf block95=-inf,-40.0406
+A/ak.be quiet delay_ms=-20 ratio=0.000133348 proxy2500=-38.7501 block95=-inf,-35.1765
+A/ak.be data delay_ms=300 ratio=0.000212345 proxy2500=-36.7296 block95=-inf,-33.9449
+A/ak.be quiet delay_ms=300 ratio=0.000176154 proxy2500=-37.5411 block95=-inf,-33.6215
+
+[A/ca-power.txt]
+A/ca.be data delay_ms=140 ratio=0.000100127 proxy2500=-39.9945 block95=-inf,-35.0348
+A/ca.be quiet delay_ms=140 ratio=-8.12464e-05 proxy2500=-inf block95=-inf,-38.9695
+A/ca.be data delay_ms=-20 ratio=7.2447e-05 proxy2500=-41.3998 block95=-inf,-35.028
+A/ca.be quiet delay_ms=-20 ratio=-0.000158428 proxy2500=-inf block95=-inf,-inf
+A/ca.be data delay_ms=300 ratio=-2.63537e-05 proxy2500=-inf block95=-inf,-37.5364
+A/ca.be quiet delay_ms=300 ratio=-1.8801e-05 proxy2500=-inf block95=-inf,-37.3688
+
+[A/rose-power.txt]
+A/rose.be data delay_ms=140 ratio=-8.44056e-05 proxy2500=-inf block95=-inf,-37.0344
+A/rose.be quiet delay_ms=140 ratio=-0.000102221 proxy2500=-inf block95=-inf,-40.5757
+A/rose.be data delay_ms=-20 ratio=0.000111568 proxy2500=-39.5246 block95=-inf,-34.2817
+A/rose.be quiet delay_ms=-20 ratio=9.43107e-05 proxy2500=-40.2544 block95=-inf,-35.3696
+A/rose.be data delay_ms=300 ratio=-0.000202553 proxy2500=-inf block95=-inf,-42.0799
+A/rose.be quiet delay_ms=300 ratio=-8.54996e-05 proxy2500=-inf block95=-inf,-39.9926
+
+[A2/ak-power.txt]
+A2/ak.be data delay_ms=140 ratio=4.28029e-05 proxy2500=-43.6853 block95=-inf,-34.5611
+A2/ak.be quiet delay_ms=140 ratio=-0.000151183 proxy2500=-inf block95=-inf,-38.326
+A2/ak.be data delay_ms=-20 ratio=-2.6646e-05 proxy2500=-inf block95=-inf,-35.9353
+A2/ak.be quiet delay_ms=-20 ratio=-2.32441e-05 proxy2500=-inf block95=-inf,-38.3625
+A2/ak.be data delay_ms=300 ratio=-8.28412e-05 proxy2500=-inf block95=-inf,-35.818
+A2/ak.be quiet delay_ms=300 ratio=-2.60129e-05 proxy2500=-inf block95=-inf,-37.5951
+
+[A2/ca-power.txt]
+A2/ca.be data delay_ms=140 ratio=-3.74248e-05 proxy2500=-inf block95=-inf,-36.0596
+A2/ca.be quiet delay_ms=140 ratio=-0.000222101 proxy2500=-inf block95=-inf,-inf
+A2/ca.be data delay_ms=-20 ratio=8.75122e-05 proxy2500=-40.5793 block95=-inf,-34.7666
+A2/ca.be quiet delay_ms=-20 ratio=-0.000306429 proxy2500=-inf block95=-inf,-inf
+A2/ca.be data delay_ms=300 ratio=-8.42147e-06 proxy2500=-inf block95=-inf,-36.2497
+A2/ca.be quiet delay_ms=300 ratio=-0.000175019 proxy2500=-inf block95=-inf,-41.748
+
+[A2/rose-power.txt]
+A2/rose.be data delay_ms=140 ratio=9.02215e-05 proxy2500=-40.4469 block95=-inf,-34.786
+A2/rose.be quiet delay_ms=140 ratio=-4.39394e-05 proxy2500=-inf block95=-inf,-35.0209
+A2/rose.be data delay_ms=-20 ratio=-8.4658e-05 proxy2500=-inf block95=-inf,-41.704
+A2/rose.be quiet delay_ms=-20 ratio=-4.4438e-05 proxy2500=-inf block95=-inf,-35.9082
+A2/rose.be data delay_ms=300 ratio=0.000100701 proxy2500=-39.9697 block95=-inf,-34.6319
+A2/rose.be quiet delay_ms=300 ratio=3.93221e-05 proxy2500=-44.0536 block95=-inf,-33.8295
+
+[A2/va-power.txt]
+A2/va.be data delay_ms=140 ratio=0.00190457 proxy2500=-27.202 block95=-29.4468,-25.8088
+A2/va.be quiet delay_ms=140 ratio=-4.83337e-05 proxy2500=-inf block95=-inf,-37.0423
+A2/va.be data delay_ms=-20 ratio=0.00195347 proxy2500=-27.0919 block95=-29.0534,-25.7923
+A2/va.be quiet delay_ms=-20 ratio=-3.80887e-05 proxy2500=-inf block95=-inf,-38.7459
+A2/va.be data delay_ms=300 ratio=0.00128 proxy2500=-28.9279 block95=-31.0412,-27.5839
+A2/va.be quiet delay_ms=300 ratio=-8.05964e-05 proxy2500=-inf block95=-inf,-38.7485
+
+[B/ak-power.txt]
+B/ak.be data delay_ms=140 ratio=-0.00026193 proxy2500=-inf block95=-inf,-inf
+B/ak.be quiet delay_ms=140 ratio=0.000108762 proxy2500=-39.6352 block95=-inf,-35.1017
+B/ak.be data delay_ms=-20 ratio=-0.000201421 proxy2500=-inf block95=-inf,-47.3354
+B/ak.be quiet delay_ms=-20 ratio=8.26654e-05 proxy2500=-40.8268 block95=-inf,-35.1093
+B/ak.be data delay_ms=300 ratio=-0.000223805 proxy2500=-inf block95=-inf,-45.296
+B/ak.be quiet delay_ms=300 ratio=0.000199687 proxy2500=-36.9965 block95=-inf,-33.5351
+
+[B/ca-power.txt]
+B/ca.be data delay_ms=140 ratio=-8.25861e-05 proxy2500=-inf block95=-inf,-37.6883
+B/ca.be quiet delay_ms=140 ratio=-4.32279e-05 proxy2500=-inf block95=-inf,-37.1247
+B/ca.be data delay_ms=-20 ratio=-4.74438e-05 proxy2500=-inf block95=-inf,-38.0584
+B/ca.be quiet delay_ms=-20 ratio=-8.61518e-05 proxy2500=-inf block95=-inf,-38.7909
+B/ca.be data delay_ms=300 ratio=-0.00014597 proxy2500=-inf block95=-inf,-47.132
+B/ca.be quiet delay_ms=300 ratio=-3.98797e-05 proxy2500=-inf block95=-inf,-35.864
+
+[B/rose-power.txt]
+B/rose.be data delay_ms=140 ratio=6.37001e-05 proxy2500=-41.9586 block95=-inf,-36.2978
+B/rose.be quiet delay_ms=140 ratio=-7.55311e-05 proxy2500=-inf block95=-inf,-36.4669
+B/rose.be data delay_ms=-20 ratio=-4.33619e-05 proxy2500=-inf block95=-inf,-39.1104
+B/rose.be quiet delay_ms=-20 ratio=-6.48239e-05 proxy2500=-inf block95=-inf,-36.3095
+B/rose.be data delay_ms=300 ratio=-1.04517e-05 proxy2500=-inf block95=-inf,-36.8029
+B/rose.be quiet delay_ms=300 ratio=1.60369e-05 proxy2500=-47.9488 block95=-inf,-34.8244
+
+[B/va-power.txt]
+B/va.be data delay_ms=140 ratio=0.00130409 proxy2500=-28.8469 block95=-31.0186,-27.3034
+B/va.be quiet delay_ms=140 ratio=-9.46704e-06 proxy2500=-inf block95=-inf,-37.2161
+B/va.be data delay_ms=-20 ratio=0.00108693 proxy2500=-29.638 block95=-32.2345,-27.8134
+B/va.be quiet delay_ms=-20 ratio=1.35562e-05 proxy2500=-48.6786 block95=-inf,-36.5357
+B/va.be data delay_ms=300 ratio=0.00121406 proxy2500=-29.1576 block95=-31.5056,-27.5518
+B/va.be quiet delay_ms=300 ratio=-2.51973e-05 proxy2500=-inf block95=-inf,-37.9762
+
+[B2/ak-power.txt]
+B2/ak.be data delay_ms=140 ratio=-9.90858e-05 proxy2500=-inf block95=-inf,-41.8608
+B2/ak.be quiet delay_ms=140 ratio=7.69756e-05 proxy2500=-41.1365 block95=-inf,-33.7531
+B2/ak.be data delay_ms=-20 ratio=-3.30513e-05 proxy2500=-inf block95=-inf,-37.9276
+B2/ak.be quiet delay_ms=-20 ratio=-3.60237e-05 proxy2500=-inf block95=-inf,-37.4036
+B2/ak.be data delay_ms=300 ratio=-0.000137542 proxy2500=-inf block95=-inf,-41.305
+B2/ak.be quiet delay_ms=300 ratio=7.8708e-05 proxy2500=-41.0398 block95=-inf,-34.7008
+
+[B2/ca-power.txt]
+B2/ca.be data delay_ms=140 ratio=-7.59598e-05 proxy2500=-inf block95=-inf,-38.3363
+B2/ca.be quiet delay_ms=140 ratio=-0.000167638 proxy2500=-inf block95=-inf,-inf
+B2/ca.be data delay_ms=-20 ratio=-6.59572e-05 proxy2500=-inf block95=-inf,-36.984
+B2/ca.be quiet delay_ms=-20 ratio=-0.000228062 proxy2500=-inf block95=-inf,-inf
+B2/ca.be data delay_ms=300 ratio=-2.07832e-07 proxy2500=-inf block95=-inf,-36.2981
+B2/ca.be quiet delay_ms=300 ratio=-0.000193156 proxy2500=-inf block95=-inf,-50.9059
+
+[B2/rose-power.txt]
+B2/rose.be data delay_ms=140 ratio=0.000107497 proxy2500=-39.686 block95=-inf,-35.6259
+B2/rose.be quiet delay_ms=140 ratio=6.63099e-05 proxy2500=-41.7842 block95=-inf,-36.0926
+B2/rose.be data delay_ms=-20 ratio=7.52849e-06 proxy2500=-51.2329 block95=-inf,-38.092
+B2/rose.be quiet delay_ms=-20 ratio=2.72504e-06 proxy2500=-55.6463 block95=-inf,-37.0698
+B2/rose.be data delay_ms=300 ratio=4.96756e-05 proxy2500=-43.0386 block95=-inf,-36.7151
+B2/rose.be quiet delay_ms=300 ratio=1.1537e-05 proxy2500=-49.3791 block95=-inf,-36.0549
+
+[B2/va-power.txt]
+B2/va.be data delay_ms=140 ratio=0.00134094 proxy2500=-28.7259 block95=-30.9752,-27.1704
+B2/va.be quiet delay_ms=140 ratio=9.69821e-05 proxy2500=-40.1331 block95=-inf,-34.461
+B2/va.be data delay_ms=-20 ratio=0.00137929 proxy2500=-28.6034 block95=-30.3399,-27.2524
+B2/va.be quiet delay_ms=-20 ratio=9.61123e-05 proxy2500=-40.1722 block95=-inf,-34.4016
+B2/va.be data delay_ms=300 ratio=0.00131976 proxy2500=-28.795 block95=-30.6506,-27.3918
+B2/va.be quiet delay_ms=300 ratio=-1.95005e-05 proxy2500=-inf block95=-inf,-36.0366

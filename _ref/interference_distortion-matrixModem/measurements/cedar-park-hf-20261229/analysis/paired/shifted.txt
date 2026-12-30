@@ -1,0 +1,82 @@
+[A/ak-shifted.txt]
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=189 offset_hz=0 dt_ms=-620 z=4.422491 second=4.273932 split=2.390283,3.864064 admit=0
+search candidate=183 offset_hz=2 dt_ms=-60 z=5.439173 second=4.691733 split=3.420818,4.271334 admit=0
+
+[A/ca-shifted.txt]
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=1007 offset_hz=0 dt_ms=660 z=4.611735 second=4.436812 split=2.952419,3.569559 admit=0
+search candidate=723 offset_hz=-1.5 dt_ms=1500 z=4.957296 second=4.611735 split=3.143224,3.867451 admit=0
+
+[A/rose-shifted.txt]
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=237 offset_hz=0 dt_ms=460 z=4.153768 second=4.113304 split=3.522271,2.352045 admit=0
+search candidate=1011 offset_hz=2 dt_ms=1140 z=5.045269 second=4.642888 split=5.033134,2.101953 admit=0
+
+[A2/ak-shifted.txt]
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=1019 offset_hz=0 dt_ms=980 z=4.75786 second=4.097335 split=2.230799,4.497831 admit=0
+search candidate=840 offset_hz=0.5 dt_ms=1460 z=5.336445 second=4.844682 split=4.68349,2.863384 admit=0
+
+[A2/ca-shifted.txt]
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=52 offset_hz=0 dt_ms=780 z=4.31784 second=4.25933 split=3.39402,2.712328 admit=0
+search candidate=330 offset_hz=-1.5 dt_ms=1500 z=5.054187 second=4.844451 split=4.745768,2.401932 admit=0
+
+[A2/rose-shifted.txt]
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=569 offset_hz=0 dt_ms=-260 z=4.535465 second=3.927851 split=2.47378,3.940336 admit=0
+search candidate=32 offset_hz=3 dt_ms=20 z=5.064838 second=4.73258 split=4.529731,2.633032 admit=0
+
+[A2/va-shifted.txt]
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=256 offset_hz=0 dt_ms=-1500 z=4.94704 second=4.453721 split=2.307579,4.688591 admit=0
+search candidate=256 offset_hz=0 dt_ms=-1500 z=4.94704 second=4.795588 split=2.307579,4.688591 admit=0
+
+[B/ak-shifted.txt]
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=522 offset_hz=0 dt_ms=-1140 z=3.990472 second=3.965383 split=1.741818,3.901561 admit=0
+search candidate=333 offset_hz=-2.375 dt_ms=1460 z=5.129528 second=5.082849 split=4.181866,3.072382 admit=0
+short_sum candidate=630 offset_hz=3 dt_ms=-580 z=4.942044 second=4.929282 split=3.125376,3.863729 admit=0
+
+[B/ca-shifted.txt]
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=495 offset_hz=0 dt_ms=740 z=4.291086 second=3.900122 split=2.999659,3.068852 admit=0
+search candidate=154 offset_hz=-1.375 dt_ms=340 z=5.582154 second=5.039014 split=3.644634,4.249723 admit=0
+short_sum candidate=443 offset_hz=-1.375 dt_ms=-740 z=6.114561 second=5.264171 split=5.49819,3.149105 admit=0
+
+[B/rose-shifted.txt]
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=301 offset_hz=0 dt_ms=-220 z=4.200866 second=3.989752 split=3.302614,2.638308 admit=0
+search candidate=963 offset_hz=2.875 dt_ms=980 z=5.292062 second=5.210185 split=3.767071,3.717035 admit=0
+short_sum candidate=369 offset_hz=1 dt_ms=-540 z=5.648504 second=4.817087 split=2.257491,5.7307 admit=0
+
+[B/va-shifted.txt]
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=285 offset_hz=0 dt_ms=-620 z=4.283768 second=4.262819 split=3.893399,2.164763 admit=0
+search candidate=444 offset_hz=-2.75 dt_ms=-500 z=5.319087 second=5.262531 split=3.491017,4.031308 admit=0
+short_sum candidate=791 offset_hz=2.25 dt_ms=1060 z=5.144701 second=4.89456 split=4.579602,2.696103 admit=0
+
+[B2/ak-shifted.txt]
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=234 offset_hz=0 dt_ms=-500 z=4.092452 second=4.068949 split=4.381181,1.40642 admit=0
+search candidate=86 offset_hz=0.25 dt_ms=-1020 z=4.886959 second=4.850214 split=4.793224,2.11798 admit=0
+short_sum candidate=901 offset_hz=-1.25 dt_ms=1500 z=5.207446 second=4.847273 split=4.145233,3.219207 admit=0
+
+[B2/ca-shifted.txt]
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=842 offset_hz=0 dt_ms=-1300 z=4.038497 second=3.95064 split=2.399452,3.311845 admit=0
+search candidate=108 offset_hz=-2.75 dt_ms=740 z=5.264161 second=5.247411 split=3.717456,3.727191 admit=0
+short_sum candidate=940 offset_hz=0.5 dt_ms=180 z=4.993338 second=4.97323 split=3.025947,4.035699 admit=0
+
+[B2/rose-shifted.txt]
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=489 offset_hz=0 dt_ms=1180 z=5.080878 second=4.772325 split=2.221135,4.964311 admit=0
+search candidate=577 offset_hz=-2.375 dt_ms=-100 z=5.324786 second=5.080878 split=3.677399,3.852986 admit=0
+short_sum candidate=336 offset_hz=0.625 dt_ms=-580 z=4.837696 second=4.584718 split=3.763273,3.078262 admit=0
+
+[B2/va-shifted.txt]
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=919 offset_hz=0 dt_ms=-1220 z=5.441542 second=4.684026 split=3.120485,4.575018 admit=0
+search candidate=40 offset_hz=0.25 dt_ms=-300 z=5.612186 second=5.441542 split=5.133183,2.803647 admit=0
+short_sum candidate=1007 offset_hz=-1.5 dt_ms=-260 z=4.991863 second=4.752335 split=1.650439,5.409122 admit=0

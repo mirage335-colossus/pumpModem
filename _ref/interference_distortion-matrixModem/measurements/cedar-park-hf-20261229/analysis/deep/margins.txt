@@ -1,0 +1,61 @@
+[deeper/pooled-first.txt]
+or2.be 11998.982163 17.381070173034615
+candidate 54 dt_ms 940 offset 3 score 4.76762 next 4.75389 splits 2.74031 4.00212 accept 0 seconds 2.09709
+kk.be 11997.840181 15.403074308877086
+candidate 644 dt_ms 1460 offset -0.5 score 4.83725 next 4.76192 splits 5.20865 1.63226 accept 0 seconds 1.78517
+
+[intermediate/pooled-first.txt]
+or2.be 11998.982163 18.2751703622436
+candidate 691 dt_ms -1180 offset 0 score 5.04649 next 4.98576 splits 3.20233 3.93448 accept 0 seconds 1.88893
+kk.be 11997.840176 17.83717445995688
+candidate 1004 dt_ms 180 offset -1 score 5.83313 next 4.7198 splits 4.58739 3.6619 accept 0 seconds 1.88048
+
+[live/native-ladder.txt]
+RMS2500 0.144589 df -0.5
+baseline 0 1/1 wrong=0 partial=0 gaps=0 peak=13.5896
+noise 1 16/16 wrong=0 partial=0 gaps=0 peak=12.4212
+noise 2 14/16 wrong=0 partial=0 gaps=0 peak=10.782
+noise 3 4/16 wrong=0 partial=0 gaps=0 peak=9.02525
+noise 4 0/16 wrong=0 partial=0 gaps=0 peak=0
+noise 5 0/16 wrong=0 partial=0 gaps=0 peak=0
+noise 6 0/16 wrong=0 partial=0 gaps=0 peak=0
+
+[live/pooled-first.txt]
+or2.be 11998.982163 21.337870157012887
+candidate 1004 dt_ms 140 offset -0.5 score 13.3519 next 5.0018 splits 9.75929 9.12319 accept 1 seconds 0.947945
+next ordinal 124 score 5.08116 next 4.79614 accept 0
+experimental text ab3pi
+kk.be 11997.840186 20.52387432716985
+candidate 1004 dt_ms 140 offset -1 score 8.11494 next 5.29694 splits 4.86842 6.60784 accept 1 seconds 1.25868
+next ordinal 881 score 4.87167 next 4.7156 accept 0
+experimental text ab3pi
+
+[live/quiet.txt]
+or2.be 11998.982163 elapsed 204.3378701570129
+or2.be T 256 bins 16 spacing 31.25 first 187.5 L 640
+wall 0.796096
+word 34 shift_ms 220 Hz 3 score 4.78599 split 2.28816 4.48024 relative 1.3023
+word 439 shift_ms 220 Hz -2.5 score 4.62025 split 3.52098 3.01303 relative 1.28328
+word 107 shift_ms 1460 Hz -1.5 score 4.59723 split 3.02086 3.4806 relative 1.27178
+word 425 shift_ms -180 Hz 2.5 score 4.59165 split 6.2924 0.201169 relative 1.26347
+ak.be 11998.840689 elapsed 204.8678706315126
+ak.be T 256 bins 16 spacing 31.25 first 187.5 L 640
+wall 0.768833
+word 631 shift_ms 1300 Hz 1 score 5.25761 split 3.18216 4.25322 relative 1.28465
+word 500 shift_ms 1140 Hz -2.5 score 4.70912 split 3.4642 3.19549 relative 1.25869
+word 728 shift_ms -1180 Hz 2 score 4.68001 split 3.42133 3.1972 relative 1.26944
+word 376 shift_ms -1340 Hz -3 score 4.54466 split 3.43045 2.99668 relative 1.28589
+kk.be 11997.840186 elapsed 203.52387432716984
+kk.be T 256 bins 16 spacing 31.25 first 187.5 L 640
+wall 0.764367
+word 374 shift_ms -860 Hz -1 score 4.92752 split 3.82455 3.14402 relative 1.25524
+word 214 shift_ms 660 Hz -2 score 4.66218 split 2.85344 3.73988 relative 1.26764
+word 26 shift_ms 1380 Hz 0 score 4.49622 split 4.13829 2.22033 relative 1.24893
+word 715 shift_ms 380 Hz -1.5 score 4.40511 split 4.72534 1.50442 relative 1.26389
+pa2.be 11998.920121 elapsed 204.7888703528497
+pa2.be T 256 bins 16 spacing 31.25 first 187.5 L 640
+wall 0.788665
+word 1007 shift_ms -60 Hz -2.5 score 5.05124 split 2.77505 4.36849 relative 1.30876
+word 621 shift_ms -220 Hz -2.5 score 4.70866 split 3.79196 2.86709 relative 1.27496
+word 1015 shift_ms 1220 Hz -2 score 4.58425 split 3.56526 2.91785 relative 1.27696
+word 323 shift_ms 380 Hz 2 score 4.56924 split 2.48856 3.97332 relative 1.22907

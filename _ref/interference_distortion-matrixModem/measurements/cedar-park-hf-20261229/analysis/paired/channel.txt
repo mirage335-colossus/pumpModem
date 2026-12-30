@@ -1,0 +1,389 @@
+[A/ak-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=1454 df_hz=-0.46875
+train=1 delay_ms=791 df_hz=-1.65625
+agreement=0
+aperture_ms=160 intervals=1024 on_off=0.969656 held_out_excess=-0.030344 inconclusive
+aperture_ms=640 intervals=256 on_off=1.04168 held_out_excess=0.0416805 inconclusive
+aperture_ms=2560 intervals=64 on_off=1.19482 held_out_excess=0.19482 inconclusive
+aperture_ms=10240 intervals=16 on_off=1.40602 held_out_excess=0.40602 inconclusive
+window_s=0 frozen_hz=-1.65625 lower=0.00280227 on=0.00395761 upper=0.00143623 off=0.00355792
+window_s=10.24 frozen_hz=-0.46875 lower=0.00358825 on=0.00718438 upper=0.00928091 off=0.00187765
+window_s=20.48 frozen_hz=-1.65625 lower=0.00342693 on=0.0040638 upper=0.00160911 off=0.00291925
+window_s=30.72 frozen_hz=-0.46875 lower=0.00920269 on=0.00611734 upper=0.00517889 off=0.00389539
+window_s=40.96 frozen_hz=-1.65625 lower=0.00599442 on=0.00520248 upper=0.00151733 off=0.00644833
+window_s=51.2 frozen_hz=-0.46875 lower=0.00179557 on=0.00485846 upper=0.00416198 off=0.00293461
+window_s=61.44 frozen_hz=-1.65625 lower=0.0014063 on=0.00389358 upper=0.00376474 off=0.00322609
+window_s=71.68 frozen_hz=-0.46875 lower=0.00270576 on=0.00608359 upper=0.00151663 off=0.00261882
+window_s=81.92 frozen_hz=-1.65625 lower=0.0034253 on=0.00212582 upper=0.00169688 off=0.00265667
+window_s=92.16 frozen_hz=-0.46875 lower=0.00295575 on=0.00315149 upper=0.00114941 off=0.00233822
+window_s=102.4 frozen_hz=-1.65625 lower=0.0013209 on=0.00293952 upper=0.00254018 off=0.0046821
+window_s=112.64 frozen_hz=-0.46875 lower=0.00280277 on=0.00275655 upper=0.00331214 off=0.0026158
+window_s=122.88 frozen_hz=-1.65625 lower=0.00154818 on=0.00342363 upper=0.00377704 off=0.00315347
+window_s=133.12 frozen_hz=-0.46875 lower=0.00260996 on=0.00134702 upper=0.0011829 off=0.00175625
+window_s=143.36 frozen_hz=-1.65625 lower=0.00183565 on=0.00110881 upper=0.00646051 off=0.00311041
+window_s=153.6 frozen_hz=-0.46875 lower=0.00201905 on=0.0017002 upper=0.00108561 off=0.00235407
+
+[A/ca-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=-907 df_hz=2.5
+train=1 delay_ms=-91 df_hz=-0.03125
+agreement=0
+aperture_ms=160 intervals=1024 on_off=0.968493 held_out_excess=-0.0315072 inconclusive
+aperture_ms=640 intervals=256 on_off=1.04241 held_out_excess=0.0424132 inconclusive
+aperture_ms=2560 intervals=64 on_off=1.05993 held_out_excess=0.0599305 inconclusive
+aperture_ms=10240 intervals=16 on_off=1.21023 held_out_excess=0.210231 inconclusive
+window_s=0 frozen_hz=-0.03125 lower=0.0209016 on=0.0197399 upper=0.0158514 off=0.00707579
+window_s=10.24 frozen_hz=2.5 lower=0.0107725 on=0.00500271 upper=0.0114239 off=0.00874353
+window_s=20.48 frozen_hz=-0.03125 lower=0.00736921 on=0.00650854 upper=0.00414595 off=0.00693023
+window_s=30.72 frozen_hz=2.5 lower=0.00459148 on=0.00517812 upper=0.0113768 off=0.0103524
+window_s=40.96 frozen_hz=-0.03125 lower=0.00779993 on=0.00474122 upper=0.00741885 off=0.00603801
+window_s=51.2 frozen_hz=2.5 lower=0.00487211 on=0.00635148 upper=0.0070298 off=0.00774655
+window_s=61.44 frozen_hz=-0.03125 lower=0.013899 on=0.00596112 upper=0.00287389 off=0.00571041
+window_s=71.68 frozen_hz=2.5 lower=0.0152464 on=0.011218 upper=0.00582401 off=0.00463107
+window_s=81.92 frozen_hz=-0.03125 lower=0.00279314 on=0.0069509 upper=0.00893784 off=0.0102827
+window_s=92.16 frozen_hz=2.5 lower=0.00756879 on=0.0119544 upper=0.00230576 off=0.00532862
+window_s=102.4 frozen_hz=-0.03125 lower=0.00762646 on=0.00933773 upper=0.00762695 off=0.0103027
+window_s=112.64 frozen_hz=2.5 lower=0.00679677 on=0.00817296 upper=0.00380334 off=0.00939948
+window_s=122.88 frozen_hz=-0.03125 lower=0.0115275 on=0.00754996 upper=0.00722667 off=0.00619171
+window_s=133.12 frozen_hz=2.5 lower=0.0168843 on=0.00498887 upper=0.0123804 off=0.00716793
+window_s=143.36 frozen_hz=-0.03125 lower=0.0231 on=0.00167245 upper=0.00900435 off=0.00749819
+window_s=153.6 frozen_hz=2.5 lower=0.00316939 on=0.0122432 upper=0.00818569 off=0.00695901
+
+[A/rose-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=-1099 df_hz=-0.59375
+train=1 delay_ms=-582 df_hz=0.21875
+agreement=0
+aperture_ms=160 intervals=1024 on_off=0.985627 held_out_excess=-0.0143728 inconclusive
+aperture_ms=640 intervals=256 on_off=0.992553 held_out_excess=-0.00744736 inconclusive
+aperture_ms=2560 intervals=64 on_off=1.19998 held_out_excess=0.199981 inconclusive
+aperture_ms=10240 intervals=16 on_off=0.766669 held_out_excess=-0.233331 inconclusive
+window_s=0 frozen_hz=0.21875 lower=0.0019744 on=0.00389657 upper=0.00255465 off=0.00618037
+window_s=10.24 frozen_hz=-0.59375 lower=0.00409967 on=0.00176323 upper=0.00429009 off=0.00782257
+window_s=20.48 frozen_hz=0.21875 lower=0.00459137 on=0.0068829 upper=0.00686479 off=0.00973517
+window_s=30.72 frozen_hz=-0.59375 lower=0.0163494 on=0.0070579 upper=0.00498134 off=0.00521659
+window_s=40.96 frozen_hz=0.21875 lower=0.00635165 on=0.00886004 upper=0.00861279 off=0.00550089
+window_s=51.2 frozen_hz=-0.59375 lower=0.0112995 on=0.00694879 upper=0.00414702 off=0.00283291
+window_s=61.44 frozen_hz=0.21875 lower=0.00352701 on=0.00409237 upper=0.00326014 off=0.00556578
+window_s=71.68 frozen_hz=-0.59375 lower=0.0144445 on=0.0102436 upper=0.00942485 off=0.00763657
+window_s=81.92 frozen_hz=0.21875 lower=0.00334558 on=0.0149524 upper=0.00829075 off=0.00641188
+window_s=92.16 frozen_hz=-0.59375 lower=0.00815552 on=0.00687282 upper=0.00538996 off=0.00495058
+window_s=102.4 frozen_hz=0.21875 lower=0.00689695 on=0.00699643 upper=0.00827573 off=0.00593887
+window_s=112.64 frozen_hz=-0.59375 lower=0.0013274 on=0.011725 upper=0.00858803 off=0.00652551
+window_s=122.88 frozen_hz=0.21875 lower=0.00705466 on=0.00795191 upper=0.0108602 off=0.00664886
+window_s=133.12 frozen_hz=-0.59375 lower=0.00924454 on=0.0108179 upper=0.00841688 off=0.00588289
+window_s=143.36 frozen_hz=0.21875 lower=0.00435754 on=0.00964766 upper=0.0145716 off=0.00600354
+window_s=153.6 frozen_hz=-0.59375 lower=0.00567486 on=0.00438297 upper=0.00872737 off=0.00972573
+
+[A2/ak-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=845 df_hz=-3
+train=1 delay_ms=-1383 df_hz=3.03125
+agreement=0
+aperture_ms=160 intervals=1024 on_off=0.915157 held_out_excess=-0.0848431 inconclusive
+aperture_ms=640 intervals=256 on_off=0.968135 held_out_excess=-0.031865 inconclusive
+aperture_ms=2560 intervals=64 on_off=0.864536 held_out_excess=-0.135464 inconclusive
+aperture_ms=10240 intervals=16 on_off=0.971561 held_out_excess=-0.0284387 inconclusive
+window_s=0 frozen_hz=3.03125 lower=0.00927985 on=0.00292743 upper=0.0029618 off=0.00458834
+window_s=10.24 frozen_hz=-3 lower=0.0054817 on=0.00185465 upper=0.00381064 off=0.00275566
+window_s=20.48 frozen_hz=3.03125 lower=0.00296939 on=0.00234251 upper=0.00185776 off=0.00342991
+window_s=30.72 frozen_hz=-3 lower=0.00107952 on=0.00476102 upper=0.00176196 off=0.00214116
+window_s=40.96 frozen_hz=3.03125 lower=0.00340142 on=0.00169266 upper=0.00108607 off=0.00361868
+window_s=51.2 frozen_hz=-3 lower=0.00225889 on=0.00364674 upper=0.0009684 off=0.00322063
+window_s=61.44 frozen_hz=3.03125 lower=0.00306526 on=0.00301424 upper=0.00986707 off=0.00350064
+window_s=71.68 frozen_hz=-3 lower=0.0110723 on=0.00660981 upper=0.00184236 off=0.00636439
+window_s=81.92 frozen_hz=3.03125 lower=0.0050028 on=0.00644875 upper=0.00597425 off=0.00546879
+window_s=92.16 frozen_hz=-3 lower=0.00714354 on=0.00173477 upper=0.00133829 off=0.00296209
+window_s=102.4 frozen_hz=3.03125 lower=0.00293884 on=0.00286942 upper=0.00367593 off=0.00321166
+window_s=112.64 frozen_hz=-3 lower=0.00124972 on=0.00063653 upper=0.00356972 off=0.00233427
+window_s=122.88 frozen_hz=3.03125 lower=0.00243713 on=0.00103078 upper=0.00208698 off=0.00326327
+window_s=133.12 frozen_hz=-3 lower=0.000853414 on=0.00292979 upper=0.00330888 off=0.0029753
+window_s=143.36 frozen_hz=3.03125 lower=0.00158575 on=0.00267894 upper=0.00301078 off=0.00249528
+window_s=153.6 frozen_hz=-3 lower=0.00596942 on=0.00540986 upper=0.00209512 off=0.00618443
+
+[A2/ca-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=254 df_hz=1.53125
+train=1 delay_ms=1151 df_hz=-0.25
+agreement=0
+aperture_ms=160 intervals=1024 on_off=1.05491 held_out_excess=0.0549063 inconclusive
+aperture_ms=640 intervals=256 on_off=1.16142 held_out_excess=0.161421 inconclusive
+aperture_ms=2560 intervals=64 on_off=1.14874 held_out_excess=0.148738 inconclusive
+aperture_ms=10240 intervals=16 on_off=1.26064 held_out_excess=0.260636 inconclusive
+window_s=0 frozen_hz=-0.25 lower=0.0123903 on=0.0074693 upper=0.00690081 off=0.00677865
+window_s=10.24 frozen_hz=1.53125 lower=0.0129014 on=0.00924008 upper=0.0117164 off=0.00689389
+window_s=20.48 frozen_hz=-0.25 lower=0.0157399 on=0.00747178 upper=0.0067021 off=0.00707516
+window_s=30.72 frozen_hz=1.53125 lower=0.0109544 on=0.013179 upper=0.00392352 off=0.00775191
+window_s=40.96 frozen_hz=-0.25 lower=0.00892652 on=0.00546619 upper=0.00500872 off=0.00770838
+window_s=51.2 frozen_hz=1.53125 lower=0.00235001 on=0.0123655 upper=0.0113477 off=0.00644718
+window_s=61.44 frozen_hz=-0.25 lower=0.0145384 on=0.0048959 upper=0.015151 off=0.0048885
+window_s=71.68 frozen_hz=1.53125 lower=0.00506774 on=0.0125139 upper=0.00940126 off=0.00709403
+window_s=81.92 frozen_hz=-0.25 lower=0.00753861 on=0.00597189 upper=0.00685051 off=0.00989013
+window_s=92.16 frozen_hz=1.53125 lower=0.00856078 on=0.00227143 upper=0.00650909 off=0.00797485
+window_s=102.4 frozen_hz=-0.25 lower=0.0220241 on=0.0123232 upper=0.00597045 off=0.00811357
+window_s=112.64 frozen_hz=1.53125 lower=0.00345146 on=0.0120037 upper=0.0101053 off=0.00646856
+window_s=122.88 frozen_hz=-0.25 lower=0.00882246 on=0.0129245 upper=0.00584859 off=0.00824041
+window_s=133.12 frozen_hz=1.53125 lower=0.01033 on=0.00498841 upper=0.0107935 off=0.0114461
+window_s=143.36 frozen_hz=-0.25 lower=0.00640113 on=0.0111501 upper=0.0125268 off=0.00663913
+window_s=153.6 frozen_hz=1.53125 lower=0.0118199 on=0.00594829 upper=0.00891412 off=0.00862185
+
+[A2/rose-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=1436 df_hz=1.125
+train=1 delay_ms=1098 df_hz=-0.78125
+agreement=0
+aperture_ms=160 intervals=1024 on_off=1.02962 held_out_excess=0.0296164 inconclusive
+aperture_ms=640 intervals=256 on_off=1.01123 held_out_excess=0.0112257 inconclusive
+aperture_ms=2560 intervals=64 on_off=1.19833 held_out_excess=0.198335 inconclusive
+aperture_ms=10240 intervals=16 on_off=1.64304 held_out_excess=0.643036 inconclusive
+window_s=0 frozen_hz=-0.78125 lower=0.00629036 on=0.0117782 upper=0.00665537 off=0.00583749
+window_s=10.24 frozen_hz=1.125 lower=0.00486309 on=0.0154665 upper=0.0154123 off=0.00624563
+window_s=20.48 frozen_hz=-0.78125 lower=0.0026709 on=0.0107903 upper=0.00148593 off=0.00518846
+window_s=30.72 frozen_hz=1.125 lower=0.00996539 on=0.0029095 upper=0.00905841 off=0.00915395
+window_s=40.96 frozen_hz=-0.78125 lower=0.00293685 on=0.00572687 upper=0.00657852 off=0.00546896
+window_s=51.2 frozen_hz=1.125 lower=0.00374935 on=0.0104537 upper=0.00321758 off=0.00598965
+window_s=61.44 frozen_hz=-0.78125 lower=0.0073714 on=0.0110641 upper=0.0152599 off=0.00679289
+window_s=71.68 frozen_hz=1.125 lower=0.00749073 on=0.00394086 upper=0.00976497 off=0.0058305
+window_s=81.92 frozen_hz=-0.78125 lower=0.00307378 on=0.0113556 upper=0.00450047 off=0.00808219
+window_s=92.16 frozen_hz=1.125 lower=0.00421467 on=0.00837461 upper=0.0177895 off=0.0111843
+window_s=102.4 frozen_hz=-0.78125 lower=0.00359438 on=0.00333911 upper=0.00731026 off=0.00868956
+window_s=112.64 frozen_hz=1.125 lower=0.00546359 on=0.00850892 upper=0.00794311 off=0.00712583
+window_s=122.88 frozen_hz=-0.78125 lower=0.0042284 on=0.0122206 upper=0.015405 off=0.00733395
+window_s=133.12 frozen_hz=1.125 lower=0.00713767 on=0.0055466 upper=0.0107824 off=0.00534357
+window_s=143.36 frozen_hz=-0.78125 lower=0.0100283 on=0.00751101 upper=0.0168072 off=0.00834687
+window_s=153.6 frozen_hz=1.125 lower=0.00591613 on=0.00677832 upper=0.00395515 off=0.00668069
+
+[A2/va-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=72 df_hz=0.4375
+train=1 delay_ms=73 df_hz=-1.40625
+agreement=0
+aperture_ms=160 intervals=1024 on_off=1.75182 held_out_excess=0.751817 inconclusive
+aperture_ms=640 intervals=256 on_off=2.28714 held_out_excess=1.28714 inconclusive
+aperture_ms=2560 intervals=64 on_off=2.51569 held_out_excess=1.51569 inconclusive
+aperture_ms=10240 intervals=16 on_off=1.65023 held_out_excess=0.650225 inconclusive
+window_s=0 frozen_hz=-1.40625 lower=0.000288129 on=0.00034924 upper=0.000197524 off=0.000260199
+window_s=10.24 frozen_hz=0.4375 lower=0.000683365 on=0.00122196 upper=0.000340194 off=0.000183285
+window_s=20.48 frozen_hz=-1.40625 lower=0.000722689 on=0.000238932 upper=0.000444889 off=0.000171577
+window_s=30.72 frozen_hz=0.4375 lower=0.00229166 on=0.000552094 upper=0.00047509 off=0.000277392
+window_s=40.96 frozen_hz=-1.40625 lower=0.000205449 on=0.00042225 upper=0.000197233 off=0.000320665
+window_s=51.2 frozen_hz=0.4375 lower=0.000547209 on=0.000239802 upper=0.000656129 off=0.000222676
+window_s=61.44 frozen_hz=-1.40625 lower=0.000241893 on=0.000389794 upper=0.0010636 off=0.000296997
+window_s=71.68 frozen_hz=0.4375 lower=0.000734322 on=0.00042305 upper=0.000481387 off=0.000272315
+window_s=81.92 frozen_hz=-1.40625 lower=0.000201884 on=0.000133784 upper=0.00249489 off=0.000295905
+window_s=92.16 frozen_hz=0.4375 lower=0.000254236 on=0.000286013 upper=0.000220831 off=0.000306019
+window_s=102.4 frozen_hz=-1.40625 lower=0.000381694 on=0.00376095 upper=0.00236151 off=0.000295128
+window_s=112.64 frozen_hz=0.4375 lower=0.000301519 on=0.000274599 upper=0.000259165 off=0.000358043
+window_s=122.88 frozen_hz=-1.40625 lower=0.000342862 on=0.0009998 upper=0.000210873 off=0.000295643
+window_s=133.12 frozen_hz=0.4375 lower=8.74995e-05 on=0.000309849 upper=0.000178533 off=0.000300084
+window_s=143.36 frozen_hz=-1.40625 lower=0.0015712 on=0.00116819 upper=0.000768892 off=0.000229492
+window_s=153.6 frozen_hz=0.4375 lower=0.000314446 on=0.000199104 upper=0.000402812 off=0.000274975
+
+[B/ak-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=1305 df_hz=1.25
+train=1 delay_ms=1451 df_hz=-2.75
+agreement=0
+aperture_ms=160 intervals=1024 on_off=0.952492 held_out_excess=-0.0475081 inconclusive
+aperture_ms=640 intervals=256 on_off=0.884121 held_out_excess=-0.115879 inconclusive
+aperture_ms=2560 intervals=64 on_off=0.848583 held_out_excess=-0.151417 inconclusive
+aperture_ms=10240 intervals=16 on_off=0.612492 held_out_excess=-0.387508 inconclusive
+window_s=0 frozen_hz=-2.75 lower=0.0060599 on=0.00627877 upper=0.00569093 off=0.00678882
+window_s=10.24 frozen_hz=1.25 lower=0.0154568 on=0.0073363 upper=0.011694 off=0.00939548
+window_s=20.48 frozen_hz=-2.75 lower=0.00798532 on=0.00683967 upper=0.0119106 off=0.0107743
+window_s=30.72 frozen_hz=1.25 lower=0.00636903 on=0.0117759 upper=0.00906644 off=0.0092691
+window_s=40.96 frozen_hz=-2.75 lower=0.0193501 on=0.00394561 upper=0.00894665 off=0.00962687
+window_s=51.2 frozen_hz=1.25 lower=0.00470996 on=0.00626062 upper=0.00185613 off=0.00843954
+window_s=61.44 frozen_hz=-2.75 lower=0.00352726 on=0.00744271 upper=0.0102138 off=0.00672043
+window_s=71.68 frozen_hz=1.25 lower=0.00701431 on=0.00219836 upper=0.00378186 off=0.00732841
+window_s=81.92 frozen_hz=-2.75 lower=0.00910808 on=0.0119892 upper=0.0145269 off=0.0165318
+window_s=92.16 frozen_hz=1.25 lower=0.00644852 on=0.0100386 upper=0.00493764 off=0.00551584
+window_s=102.4 frozen_hz=-2.75 lower=0.00719947 on=0.00430002 upper=0.00793964 off=0.00492799
+window_s=112.64 frozen_hz=1.25 lower=0.00296735 on=0.00181738 upper=0.00236024 off=0.00381921
+window_s=122.88 frozen_hz=-2.75 lower=0.00521675 on=0.00437217 upper=0.00175287 off=0.0020763
+window_s=133.12 frozen_hz=1.25 lower=0.00318362 on=0.00465544 upper=0.00882328 off=0.00674427
+window_s=143.36 frozen_hz=-2.75 lower=0.00286432 on=0.00809206 upper=0.00419904 off=0.00546246
+window_s=153.6 frozen_hz=1.25 lower=0.00556864 on=0.0025284 upper=0.00702289 off=0.00427079
+
+[B/ca-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=48 df_hz=-2.59375
+train=1 delay_ms=-1173 df_hz=-1.875
+agreement=0
+aperture_ms=160 intervals=1024 on_off=1.03426 held_out_excess=0.0342606 inconclusive
+aperture_ms=640 intervals=256 on_off=0.976987 held_out_excess=-0.0230128 inconclusive
+aperture_ms=2560 intervals=64 on_off=0.930906 held_out_excess=-0.0690945 inconclusive
+aperture_ms=10240 intervals=16 on_off=0.947477 held_out_excess=-0.0525234 inconclusive
+window_s=0 frozen_hz=-1.875 lower=0.0146823 on=0.00741576 upper=0.00532693 off=0.00645213
+window_s=10.24 frozen_hz=-2.59375 lower=0.00398395 on=0.00399333 upper=0.00742864 off=0.0083032
+window_s=20.48 frozen_hz=-1.875 lower=0.0143282 on=0.0105814 upper=0.00222748 off=0.00769889
+window_s=30.72 frozen_hz=-2.59375 lower=0.00333245 on=0.00503846 upper=0.0154355 off=0.0102666
+window_s=40.96 frozen_hz=-1.875 lower=0.00512352 on=0.00529533 upper=0.00830573 off=0.00645941
+window_s=51.2 frozen_hz=-2.59375 lower=0.00264944 on=0.00891717 upper=0.0114852 off=0.00767537
+window_s=61.44 frozen_hz=-1.875 lower=0.0109889 on=0.00812775 upper=0.0140458 off=0.00644519
+window_s=71.68 frozen_hz=-2.59375 lower=0.0162228 on=0.00597088 upper=0.0107192 off=0.00721112
+window_s=81.92 frozen_hz=-1.875 lower=0.00898744 on=0.00943082 upper=0.00994424 off=0.00744927
+window_s=92.16 frozen_hz=-2.59375 lower=0.00772533 on=0.00914152 upper=0.00692041 off=0.00861236
+window_s=102.4 frozen_hz=-1.875 lower=0.0110643 on=0.00815314 upper=0.0106495 off=0.0062953
+window_s=112.64 frozen_hz=-2.59375 lower=0.0128825 on=0.00695777 upper=0.00762263 off=0.00602836
+window_s=122.88 frozen_hz=-1.875 lower=0.00116751 on=0.00635639 upper=0.0101982 off=0.00750845
+window_s=133.12 frozen_hz=-2.59375 lower=0.0099615 on=0.00555438 upper=0.00330129 off=0.00807862
+window_s=143.36 frozen_hz=-1.875 lower=0.00844877 on=0.0055613 upper=0.00282359 off=0.00842013
+window_s=153.6 frozen_hz=-2.59375 lower=0.0104162 on=0.00568115 upper=0.00805803 off=0.00759822
+
+[B/rose-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=-885 df_hz=-2.5625
+train=1 delay_ms=67 df_hz=1.71875
+agreement=0
+aperture_ms=160 intervals=1024 on_off=0.993181 held_out_excess=-0.00681901 inconclusive
+aperture_ms=640 intervals=256 on_off=0.998594 held_out_excess=-0.00140552 inconclusive
+aperture_ms=2560 intervals=64 on_off=0.903474 held_out_excess=-0.096526 inconclusive
+aperture_ms=10240 intervals=16 on_off=0.664129 held_out_excess=-0.335871 inconclusive
+window_s=0 frozen_hz=1.71875 lower=0.00349666 on=0.00292285 upper=0.0095926 off=0.00542743
+window_s=10.24 frozen_hz=-2.5625 lower=0.00772116 on=0.00175709 upper=0.00478536 off=0.00822727
+window_s=20.48 frozen_hz=1.71875 lower=0.00535283 on=0.00913362 upper=0.00252484 off=0.00638908
+window_s=30.72 frozen_hz=-2.5625 lower=0.00615861 on=0.00615551 upper=0.0141674 off=0.00791436
+window_s=40.96 frozen_hz=1.71875 lower=0.00759398 on=0.00263225 upper=0.00569674 off=0.00676191
+window_s=51.2 frozen_hz=-2.5625 lower=0.00387649 on=0.00261918 upper=0.00677864 off=0.0062991
+window_s=61.44 frozen_hz=1.71875 lower=0.00643733 on=0.00635829 upper=0.0122903 off=0.00717936
+window_s=71.68 frozen_hz=-2.5625 lower=0.0120793 on=0.01445 upper=0.00180916 off=0.00836537
+window_s=81.92 frozen_hz=1.71875 lower=0.0144586 on=0.010662 upper=0.00423168 off=0.00530611
+window_s=92.16 frozen_hz=-2.5625 lower=0.00493571 on=0.00708992 upper=0.0106113 off=0.00564537
+window_s=102.4 frozen_hz=1.71875 lower=0.00923964 on=0.00777119 upper=0.0104435 off=0.00592216
+window_s=112.64 frozen_hz=-2.5625 lower=0.00816679 on=0.00463533 upper=0.00910165 off=0.00523418
+window_s=122.88 frozen_hz=1.71875 lower=0.00316152 on=0.00564941 upper=0.00678359 off=0.00847854
+window_s=133.12 frozen_hz=-2.5625 lower=0.0104753 on=0.00806312 upper=0.0109988 off=0.00714013
+window_s=143.36 frozen_hz=1.71875 lower=0.00587171 on=0.00417821 upper=0.00884638 off=0.00759017
+window_s=153.6 frozen_hz=-2.5625 lower=0.00562189 on=0.00302675 upper=0.00907877 off=0.00559882
+
+[B/va-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=48 df_hz=-1.40625
+train=1 delay_ms=159 df_hz=-1.46875
+agreement=0
+aperture_ms=160 intervals=1024 on_off=1.39688 held_out_excess=0.396883 inconclusive
+aperture_ms=640 intervals=256 on_off=2.05793 held_out_excess=1.05793 inconclusive
+aperture_ms=2560 intervals=64 on_off=3.32733 held_out_excess=2.32733 inconclusive
+aperture_ms=10240 intervals=16 on_off=3.05528 held_out_excess=2.05528 inconclusive
+window_s=0 frozen_hz=-1.46875 lower=0.000222013 on=0.000539054 upper=0.000569613 off=0.000255794
+window_s=10.24 frozen_hz=-1.40625 lower=0.000194243 on=0.000215097 upper=0.00021306 off=0.00023007
+window_s=20.48 frozen_hz=-1.46875 lower=0.000191562 on=0.000294135 upper=0.000363644 off=0.000241538
+window_s=30.72 frozen_hz=-1.40625 lower=0.000280612 on=0.000381916 upper=0.000173222 off=0.000343078
+window_s=40.96 frozen_hz=-1.46875 lower=0.000251932 on=0.000254274 upper=0.000119184 off=0.000217174
+window_s=51.2 frozen_hz=-1.40625 lower=0.000220746 on=0.000352886 upper=0.000173175 off=0.000236911
+window_s=61.44 frozen_hz=-1.46875 lower=0.000656014 on=0.000228548 upper=0.000257771 off=0.000238858
+window_s=71.68 frozen_hz=-1.40625 lower=0.000152816 on=0.000263387 upper=0.00036246 off=0.000275069
+window_s=81.92 frozen_hz=-1.46875 lower=0.000190215 on=0.000110571 upper=0.000310727 off=0.000132513
+window_s=92.16 frozen_hz=-1.40625 lower=0.000331757 on=0.000253089 upper=0.00149084 off=0.000262045
+window_s=102.4 frozen_hz=-1.46875 lower=0.000459535 on=0.000378374 upper=0.0015814 off=0.000354813
+window_s=112.64 frozen_hz=-1.40625 lower=0.000188724 on=0.000798765 upper=0.00206016 off=0.000215118
+window_s=122.88 frozen_hz=-1.46875 lower=0.000254437 on=0.00133138 upper=0.000728407 off=0.000154839
+window_s=133.12 frozen_hz=-1.40625 lower=0.000447991 on=0.00321531 upper=0.000345597 off=0.000247574
+window_s=143.36 frozen_hz=-1.46875 lower=0.000568577 on=0.00363503 upper=0.000488529 off=0.000265763
+window_s=153.6 frozen_hz=-1.40625 lower=0.00035511 on=0.000470126 upper=0.000299616 off=0.000152306
+
+[B2/ak-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=18 df_hz=-0.34375
+train=1 delay_ms=948 df_hz=2.46875
+agreement=0
+aperture_ms=160 intervals=1024 on_off=0.951697 held_out_excess=-0.0483033 inconclusive
+aperture_ms=640 intervals=256 on_off=0.888426 held_out_excess=-0.111574 inconclusive
+aperture_ms=2560 intervals=64 on_off=0.856501 held_out_excess=-0.143499 inconclusive
+aperture_ms=10240 intervals=16 on_off=0.760835 held_out_excess=-0.239165 inconclusive
+window_s=0 frozen_hz=2.46875 lower=0.00271805 on=0.00214828 upper=0.00297244 off=0.00382914
+window_s=10.24 frozen_hz=-0.34375 lower=0.00410001 on=0.00852901 upper=0.0040901 off=0.00289725
+window_s=20.48 frozen_hz=2.46875 lower=0.00486274 on=0.00143769 upper=0.00208027 off=0.00293486
+window_s=30.72 frozen_hz=-0.34375 lower=0.00344742 on=0.00238333 upper=0.00159636 off=0.00236788
+window_s=40.96 frozen_hz=2.46875 lower=0.00209003 on=0.00370484 upper=0.00300412 off=0.00282266
+window_s=51.2 frozen_hz=-0.34375 lower=0.00330283 on=0.00402231 upper=0.00533732 off=0.00528275
+window_s=61.44 frozen_hz=2.46875 lower=0.00281976 on=0.00193681 upper=0.00597159 off=0.00503153
+window_s=71.68 frozen_hz=-0.34375 lower=0.00738205 on=0.00401913 upper=0.00617052 off=0.0117777
+window_s=81.92 frozen_hz=2.46875 lower=0.00472663 on=0.00923848 upper=0.0110844 off=0.00872164
+window_s=92.16 frozen_hz=-0.34375 lower=0.0106816 on=0.00800255 upper=0.00674327 off=0.0118489
+window_s=102.4 frozen_hz=2.46875 lower=0.00665043 on=0.00767072 upper=0.0048413 off=0.00630163
+window_s=112.64 frozen_hz=-0.34375 lower=0.007705 on=0.00701615 upper=0.00404887 off=0.00604133
+window_s=122.88 frozen_hz=2.46875 lower=0.00233295 on=0.00196179 upper=0.000769104 off=0.00258303
+window_s=133.12 frozen_hz=-0.34375 lower=0.00461322 on=0.00238751 upper=0.00071589 off=0.00322345
+window_s=143.36 frozen_hz=2.46875 lower=0.00348013 on=0.00118379 upper=0.00151488 off=0.00197167
+window_s=153.6 frozen_hz=-0.34375 lower=0.00524353 on=0.00402149 upper=0.00119102 off=0.00370005
+
+[B2/ca-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=1167 df_hz=-0.3125
+train=1 delay_ms=543 df_hz=-2.84375
+agreement=0
+aperture_ms=160 intervals=1024 on_off=0.992906 held_out_excess=-0.00709369 inconclusive
+aperture_ms=640 intervals=256 on_off=1.03673 held_out_excess=0.0367284 inconclusive
+aperture_ms=2560 intervals=64 on_off=0.929859 held_out_excess=-0.0701409 inconclusive
+aperture_ms=10240 intervals=16 on_off=1.10183 held_out_excess=0.101828 inconclusive
+window_s=0 frozen_hz=-2.84375 lower=0.00477668 on=0.00441357 upper=0.00557811 off=0.00531799
+window_s=10.24 frozen_hz=-0.3125 lower=0.00916991 on=0.00680495 upper=0.00749904 off=0.00973071
+window_s=20.48 frozen_hz=-2.84375 lower=0.0103335 on=0.00378767 upper=0.00679736 off=0.00893491
+window_s=30.72 frozen_hz=-0.3125 lower=0.0133478 on=0.010145 upper=0.0076366 off=0.00845448
+window_s=40.96 frozen_hz=-2.84375 lower=0.00806449 on=0.00583649 upper=0.014049 off=0.0119077
+window_s=51.2 frozen_hz=-0.3125 lower=0.0156012 on=0.00881803 upper=0.0121128 off=0.00615851
+window_s=61.44 frozen_hz=-2.84375 lower=0.0135764 on=0.00523446 upper=0.00468311 off=0.0104422
+window_s=71.68 frozen_hz=-0.3125 lower=0.00767844 on=0.00573989 upper=0.0136316 off=0.007195
+window_s=81.92 frozen_hz=-2.84375 lower=0.00261398 on=0.0196972 upper=0.00989709 off=0.00556472
+window_s=92.16 frozen_hz=-0.3125 lower=0.008726 on=0.0176513 upper=0.00367055 off=0.00789155
+window_s=102.4 frozen_hz=-2.84375 lower=0.011991 on=0.0120185 upper=0.00862064 off=0.00910309
+window_s=112.64 frozen_hz=-0.3125 lower=0.00581174 on=0.00401064 upper=0.0125361 off=0.00899604
+window_s=122.88 frozen_hz=-2.84375 lower=0.00781552 on=0.00474539 upper=0.0155833 off=0.00648929
+window_s=133.12 frozen_hz=-0.3125 lower=0.00796903 on=0.0067987 upper=0.00589297 off=0.00994697
+window_s=143.36 frozen_hz=-2.84375 lower=0.0153558 on=0.00527317 upper=0.00422926 off=0.00901437
+window_s=153.6 frozen_hz=-0.3125 lower=0.00649996 on=0.00621598 upper=0.00736709 off=0.0116376
+
+[B2/rose-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=426 df_hz=-0.53125
+train=1 delay_ms=-33 df_hz=1.5
+agreement=0
+aperture_ms=160 intervals=1024 on_off=0.986628 held_out_excess=-0.0133723 inconclusive
+aperture_ms=640 intervals=256 on_off=0.989221 held_out_excess=-0.0107788 inconclusive
+aperture_ms=2560 intervals=64 on_off=0.967005 held_out_excess=-0.032995 inconclusive
+aperture_ms=10240 intervals=16 on_off=1.17773 held_out_excess=0.177733 inconclusive
+window_s=0 frozen_hz=1.5 lower=0.00801351 on=0.00735751 upper=0.00460404 off=0.00595588
+window_s=10.24 frozen_hz=-0.53125 lower=0.0110028 on=0.00751534 upper=0.00680182 off=0.00855646
+window_s=20.48 frozen_hz=1.5 lower=0.0111836 on=0.0101157 upper=0.00689188 off=0.00364059
+window_s=30.72 frozen_hz=-0.53125 lower=0.00593111 on=0.00317878 upper=0.00832867 off=0.0060585
+window_s=40.96 frozen_hz=1.5 lower=0.00623662 on=0.00311805 upper=0.00424023 off=0.00726409
+window_s=51.2 frozen_hz=-0.53125 lower=0.00732558 on=0.00376581 upper=0.00456806 off=0.0061791
+window_s=61.44 frozen_hz=1.5 lower=0.00338287 on=0.00464889 upper=0.00839935 off=0.00857178
+window_s=71.68 frozen_hz=-0.53125 lower=0.00672351 on=0.00340314 upper=0.00626127 off=0.0116055
+window_s=81.92 frozen_hz=1.5 lower=0.00525295 on=0.0106705 upper=0.0152531 off=0.00546041
+window_s=92.16 frozen_hz=-0.53125 lower=0.00713025 on=0.00541316 upper=0.00405752 off=0.00621406
+window_s=102.4 frozen_hz=1.5 lower=0.00320922 on=0.0148003 upper=0.00988833 off=0.00693063
+window_s=112.64 frozen_hz=-0.53125 lower=0.00953782 on=0.00655026 upper=0.00383682 off=0.00947691
+window_s=122.88 frozen_hz=1.5 lower=0.00622866 on=0.0022915 upper=0.00486752 off=0.00659799
+window_s=133.12 frozen_hz=-0.53125 lower=0.00741801 on=0.00909937 upper=0.00715578 off=0.00750199
+window_s=143.36 frozen_hz=1.5 lower=0.00739573 on=0.00850251 upper=0.00555212 off=0.00617364
+window_s=153.6 frozen_hz=-0.53125 lower=0.00776344 on=0.00834464 upper=0.00569284 off=0.0062995
+
+[B2/va-channel.txt]
+Known waveform only. Folds fit disjoint alternating groups. Uncalibrated relative power.
+train=0 delay_ms=109 df_hz=-1.5625
+train=1 delay_ms=106 df_hz=-1.59375
+agreement=1
+aperture_ms=160 intervals=1024 on_off=1.5927 held_out_excess=0.592696 snr_proxy_2500_db=-28.2923
+aperture_ms=640 intervals=256 on_off=2.62631 held_out_excess=1.62631 snr_proxy_2500_db=-29.9292
+aperture_ms=2560 intervals=64 on_off=5.41053 held_out_excess=4.41053 snr_proxy_2500_db=-31.6169 gain_vs_640ms_db=4.33289
+aperture_ms=10240 intervals=16 on_off=7.78619 held_out_excess=6.78619 snr_proxy_2500_db=-35.7661 gain_vs_640ms_db=6.20423
+window_s=0 frozen_hz=-1.59375 lower=0.000145108 on=0.000280908 upper=0.000255269 off=0.000242758
+window_s=10.24 frozen_hz=-1.5625 lower=7.6389e-05 on=0.000125057 upper=0.000252441 off=0.000338704
+window_s=20.48 frozen_hz=-1.59375 lower=0.000200986 on=0.000395397 upper=0.000242031 off=0.000186632
+window_s=30.72 frozen_hz=-1.5625 lower=0.000158334 on=0.000231376 upper=0.000265239 off=0.000183791
+window_s=40.96 frozen_hz=-1.59375 lower=0.000112552 on=7.19505e-05 upper=7.2568e-05 off=0.000189815
+window_s=51.2 frozen_hz=-1.5625 lower=0.000105056 on=0.000163439 upper=0.000147768 off=0.000363208
+window_s=61.44 frozen_hz=-1.59375 lower=0.000161792 on=8.13333e-05 upper=0.000284006 off=0.000273166
+window_s=71.68 frozen_hz=-1.5625 lower=0.00032794 on=6.1639e-05 upper=0.000729861 off=0.000253968
+window_s=81.92 frozen_hz=-1.59375 lower=0.000345889 on=0.000276713 upper=0.00107915 off=0.000181207
+window_s=92.16 frozen_hz=-1.5625 lower=0.00012126 on=0.000299828 upper=0.000617108 off=0.000219767
+window_s=102.4 frozen_hz=-1.59375 lower=0.000216415 on=0.000612031 upper=0.000905499 off=0.000320721
+window_s=112.64 frozen_hz=-1.5625 lower=0.000254023 on=0.000441065 upper=0.000775023 off=0.000275525
+window_s=122.88 frozen_hz=-1.59375 lower=0.00021634 on=0.00272086 upper=0.000673058 off=0.000260169
+window_s=133.12 frozen_hz=-1.5625 lower=0.000245608 on=0.00687118 upper=0.000215997 off=0.000227448
+window_s=143.36 frozen_hz=-1.59375 lower=0.000180859 on=0.00467139 upper=0.00020029 off=0.000167577
+window_s=153.6 frozen_hz=-1.5625 lower=0.00136319 on=0.00353786 upper=0.000626993 off=0.000167665

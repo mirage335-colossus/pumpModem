@@ -1,0 +1,478 @@
+[A2/va-native_loss.txt]
+profile=A path=A2/va.be controls=B/va.be,B2/va.be bg=0.0002446749
+background_only
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+added_loss_db=3
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=1 gaps=0 completed_word=1004
+native offset_hz=-1 count=1 gaps=0 completed_word=1004
+native offset_hz=-0.5 count=1 gaps=0 completed_word=1004
+native offset_hz=0 count=1 gaps=0 completed_word=1004
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+added_loss_db=6
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+
+[A2/va-stress.txt]
+profile=A path=A2/va.be controls=B/va.be,B2/va.be bg=0.0002446749
+background_only
+prior candidate=581 offset_hz=0 dt_ms=-380 z=4.216884 second=4.115898 split=2.388767,3.574808 admit=0
+search candidate=681 offset_hz=-2 dt_ms=1460 z=5.201484 second=4.761523 split=2.455619,4.90039 admit=0
+added_loss_db=3 actual_background_rise_db=3.005111
+prior candidate=1004 offset_hz=0 dt_ms=20 z=8.703529 second=4.368762 split=6.344415,5.964233 admit=1 next_z=5.053714 next_admit=0 completed_word=1004
+search candidate=1004 offset_hz=-0.5 dt_ms=60 z=11.24823 second=4.933616 split=7.26038,8.647024 admit=1 next_z=5.296112 next_admit=0 completed_word=1004
+added_loss_db=6 actual_background_rise_db=6.006001
+prior candidate=1004 offset_hz=0 dt_ms=20 z=5.780426 second=4.27891 split=4.249185,3.925572 admit=0
+search candidate=1004 offset_hz=-1 dt_ms=20 z=8.011532 second=5.229276 split=4.267421,7.062597 admit=1 next_z=5.682979 next_admit=0 completed_word=1004
+added_loss_db=9 actual_background_rise_db=9.006084
+prior candidate=89 offset_hz=0 dt_ms=-780 z=4.298758 second=4.274387 split=2.419046,3.660317 admit=0
+search candidate=1004 offset_hz=-1 dt_ms=20 z=5.50209 second=5.156784 split=2.846513,4.934617 admit=0
+added_loss_db=12 actual_background_rise_db=12.00593
+prior candidate=716 offset_hz=0 dt_ms=-340 z=4.268434 second=4.11099 split=3.181098,2.855379 admit=0
+search candidate=657 offset_hz=-1.5 dt_ms=-20 z=4.986264 second=4.901732 split=3.414344,3.637297 admit=0
+
+[A2/va-strict.txt]
+profile=A path=A2/va.be controls=B/va.be,B2/va.be bg=0.0002446749
+background_only
+prior candidate=581 offset_hz=0 dt_ms=-380 z=4.216884 second=4.115898 split=2.388767,3.574808 admit=0
+search candidate=681 offset_hz=-2 dt_ms=1460 z=5.201484 second=4.761523 split=2.455619,4.90039 admit=0
+added_loss_db=3 actual_background_rise_db=3.005111
+prior candidate=1004 offset_hz=0 dt_ms=20 z=8.703529 second=4.368762 split=6.344415,5.964233 admit=1 next_z=5.053714 next_admit=0 completed_word=1004
+search candidate=1004 offset_hz=-0.5 dt_ms=60 z=11.24823 second=4.933616 split=7.26038,8.647024 admit=1 next_z=5.296112 next_admit=0 completed_word=1004
+added_loss_db=6 actual_background_rise_db=6.006001
+prior candidate=1004 offset_hz=0 dt_ms=20 z=5.780426 second=4.27891 split=4.249185,3.925572 admit=0
+search candidate=1004 offset_hz=-1 dt_ms=20 z=8.011532 second=5.229276 split=4.267421,7.062597 admit=0
+added_loss_db=9 actual_background_rise_db=9.006084
+prior candidate=89 offset_hz=0 dt_ms=-780 z=4.298758 second=4.274387 split=2.419046,3.660317 admit=0
+search candidate=1004 offset_hz=-1 dt_ms=20 z=5.50209 second=5.156784 split=2.846513,4.934617 admit=0
+added_loss_db=12 actual_background_rise_db=12.00593
+prior candidate=716 offset_hz=0 dt_ms=-340 z=4.268434 second=4.11099 split=3.181098,2.855379 admit=0
+search candidate=657 offset_hz=-1.5 dt_ms=-20 z=4.986264 second=4.901732 split=3.414344,3.637297 admit=0
+
+[B/va-native_loss.txt]
+profile=B path=B/va.be controls=B2/va.be,A2/va.be bg=0.0002484653
+background_only
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.875 count=0 gaps=0
+native offset_hz=-2.75 count=0 gaps=0
+native offset_hz=-2.625 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2.375 count=0 gaps=0
+native offset_hz=-2.25 count=0 gaps=0
+native offset_hz=-2.125 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.875 count=0 gaps=0
+native offset_hz=-1.75 count=0 gaps=0
+native offset_hz=-1.625 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1.375 count=0 gaps=0
+native offset_hz=-1.25 count=0 gaps=0
+native offset_hz=-1.125 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.875 count=0 gaps=0
+native offset_hz=-0.75 count=0 gaps=0
+native offset_hz=-0.625 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=-0.375 count=0 gaps=0
+native offset_hz=-0.25 count=0 gaps=0
+native offset_hz=-0.125 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.125 count=0 gaps=0
+native offset_hz=0.25 count=0 gaps=0
+native offset_hz=0.375 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=0.625 count=0 gaps=0
+native offset_hz=0.75 count=0 gaps=0
+native offset_hz=0.875 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.125 count=0 gaps=0
+native offset_hz=1.25 count=0 gaps=0
+native offset_hz=1.375 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=1.625 count=0 gaps=0
+native offset_hz=1.75 count=0 gaps=0
+native offset_hz=1.875 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.125 count=0 gaps=0
+native offset_hz=2.25 count=0 gaps=0
+native offset_hz=2.375 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=2.625 count=0 gaps=0
+native offset_hz=2.75 count=0 gaps=0
+native offset_hz=2.875 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+added_loss_db=3
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.875 count=0 gaps=0
+native offset_hz=-2.75 count=0 gaps=0
+native offset_hz=-2.625 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2.375 count=0 gaps=0
+native offset_hz=-2.25 count=0 gaps=0
+native offset_hz=-2.125 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.875 count=0 gaps=0
+native offset_hz=-1.75 count=0 gaps=0
+native offset_hz=-1.625 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1.375 count=0 gaps=0
+native offset_hz=-1.25 count=0 gaps=0
+native offset_hz=-1.125 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.875 count=0 gaps=0
+native offset_hz=-0.75 count=0 gaps=0
+native offset_hz=-0.625 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=-0.375 count=0 gaps=0
+native offset_hz=-0.25 count=0 gaps=0
+native offset_hz=-0.125 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.125 count=0 gaps=0
+native offset_hz=0.25 count=0 gaps=0
+native offset_hz=0.375 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=0.625 count=0 gaps=0
+native offset_hz=0.75 count=0 gaps=0
+native offset_hz=0.875 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.125 count=0 gaps=0
+native offset_hz=1.25 count=0 gaps=0
+native offset_hz=1.375 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=1.625 count=0 gaps=0
+native offset_hz=1.75 count=0 gaps=0
+native offset_hz=1.875 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.125 count=0 gaps=0
+native offset_hz=2.25 count=0 gaps=0
+native offset_hz=2.375 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=2.625 count=0 gaps=0
+native offset_hz=2.75 count=0 gaps=0
+native offset_hz=2.875 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+added_loss_db=6
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.875 count=0 gaps=0
+native offset_hz=-2.75 count=0 gaps=0
+native offset_hz=-2.625 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2.375 count=0 gaps=0
+native offset_hz=-2.25 count=0 gaps=0
+native offset_hz=-2.125 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.875 count=0 gaps=0
+native offset_hz=-1.75 count=0 gaps=0
+native offset_hz=-1.625 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1.375 count=0 gaps=0
+native offset_hz=-1.25 count=0 gaps=0
+native offset_hz=-1.125 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.875 count=0 gaps=0
+native offset_hz=-0.75 count=0 gaps=0
+native offset_hz=-0.625 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=-0.375 count=0 gaps=0
+native offset_hz=-0.25 count=0 gaps=0
+native offset_hz=-0.125 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.125 count=0 gaps=0
+native offset_hz=0.25 count=0 gaps=0
+native offset_hz=0.375 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=0.625 count=0 gaps=0
+native offset_hz=0.75 count=0 gaps=0
+native offset_hz=0.875 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.125 count=0 gaps=0
+native offset_hz=1.25 count=0 gaps=0
+native offset_hz=1.375 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=1.625 count=0 gaps=0
+native offset_hz=1.75 count=0 gaps=0
+native offset_hz=1.875 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.125 count=0 gaps=0
+native offset_hz=2.25 count=0 gaps=0
+native offset_hz=2.375 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=2.625 count=0 gaps=0
+native offset_hz=2.75 count=0 gaps=0
+native offset_hz=2.875 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+
+[B/va-stress.txt]
+profile=B path=B/va.be controls=B2/va.be,A2/va.be bg=0.0002484653
+background_only
+prior candidate=547 offset_hz=0 dt_ms=-460 z=4.872923 second=3.620218 split=4.018679,2.872675 admit=0
+search candidate=931 offset_hz=-2.125 dt_ms=-980 z=5.418719 second=5.157972 split=3.179087,4.484139 admit=0
+short_sum candidate=43 offset_hz=-2 dt_ms=580 z=5.004334 second=4.820354 split=2.989953,4.087245 admit=0
+added_loss_db=3 actual_background_rise_db=2.975645
+prior candidate=645 offset_hz=0 dt_ms=1420 z=3.916645 second=3.887471 split=2.073308,3.465664 admit=0
+search candidate=1004 offset_hz=-1.5 dt_ms=380 z=6.155796 second=5.45338 split=4.216011,4.489599 admit=0
+short_sum candidate=1004 offset_hz=-1 dt_ms=140 z=7.444761 second=4.940378 split=5.740292,4.78819 admit=1 next_z=5.136695 next_admit=0 completed_word=1004
+added_loss_db=6 actual_background_rise_db=5.972969
+prior candidate=547 offset_hz=0 dt_ms=-460 z=4.611181 second=4.424292 split=4.976264,1.544931 admit=0
+search candidate=302 offset_hz=-1 dt_ms=1060 z=5.229432 second=5.162781 split=3.660068,3.735466 admit=0
+short_sum candidate=1004 offset_hz=-1.5 dt_ms=-300 z=4.644938 second=4.510441 split=4.002399,2.566535 admit=0
+added_loss_db=9 actual_background_rise_db=8.973703
+prior candidate=547 offset_hz=0 dt_ms=-460 z=5.004338 second=4.237784 split=4.997957,2.079246 admit=0
+search candidate=10 offset_hz=-2.25 dt_ms=-1100 z=5.381869 second=5.253004 split=3.403839,4.207272 admit=0
+short_sum candidate=43 offset_hz=-2 dt_ms=580 z=4.564287 second=4.533754 split=3.216683,3.238194 admit=0
+added_loss_db=12 actual_background_rise_db=11.9752
+prior candidate=547 offset_hz=0 dt_ms=-460 z=5.140854 second=3.886414 split=4.864858,2.405408 admit=0
+search candidate=931 offset_hz=-2.125 dt_ms=-1020 z=5.41573 second=5.342007 split=3.101945,4.557054 admit=0
+short_sum candidate=43 offset_hz=-2 dt_ms=580 z=4.859221 second=4.431208 split=3.25509,3.616885 admit=0
+
+[B/va-strict.txt]
+profile=B path=B/va.be controls=B2/va.be,A2/va.be bg=0.0002484653
+background_only
+prior candidate=547 offset_hz=0 dt_ms=-460 z=4.872923 second=3.620218 split=4.018679,2.872675 admit=0
+search candidate=931 offset_hz=-2.125 dt_ms=-980 z=5.418719 second=5.157972 split=3.179087,4.484139 admit=0
+short_sum candidate=486 offset_hz=-2.25 dt_ms=-20 z=5.37205 second=5.060321 split=3.62622,3.971007 admit=0
+added_loss_db=3 actual_background_rise_db=2.975645
+prior candidate=645 offset_hz=0 dt_ms=1420 z=3.916645 second=3.887471 split=2.073308,3.465664 admit=0
+search candidate=1004 offset_hz=-1.5 dt_ms=380 z=6.155796 second=5.45338 split=4.216011,4.489599 admit=0
+short_sum candidate=1004 offset_hz=-0.875 dt_ms=140 z=7.532715 second=4.940378 split=5.906723,4.746144 admit=0
+added_loss_db=6 actual_background_rise_db=5.972969
+prior candidate=547 offset_hz=0 dt_ms=-460 z=4.611181 second=4.424292 split=4.976264,1.544931 admit=0
+search candidate=302 offset_hz=-1 dt_ms=1060 z=5.229432 second=5.162781 split=3.660068,3.735466 admit=0
+short_sum candidate=1004 offset_hz=-1.375 dt_ms=-300 z=4.767551 second=4.520098 split=3.900095,2.84224 admit=0
+added_loss_db=9 actual_background_rise_db=8.973703
+prior candidate=547 offset_hz=0 dt_ms=-460 z=5.004338 second=4.237784 split=4.997957,2.079246 admit=0
+search candidate=10 offset_hz=-2.25 dt_ms=-1100 z=5.381869 second=5.253004 split=3.403839,4.207272 admit=0
+short_sum candidate=43 offset_hz=-2 dt_ms=580 z=4.564287 second=4.533754 split=3.216683,3.238194 admit=0
+added_loss_db=12 actual_background_rise_db=11.9752
+prior candidate=547 offset_hz=0 dt_ms=-460 z=5.140854 second=3.886414 split=4.864858,2.405408 admit=0
+search candidate=931 offset_hz=-2.125 dt_ms=-1020 z=5.41573 second=5.342007 split=3.101945,4.557054 admit=0
+short_sum candidate=43 offset_hz=-1.875 dt_ms=580 z=4.859763 second=4.821213 split=3.26705,3.605693 admit=0
+
+[B2/va-native_loss.txt]
+profile=B path=B2/va.be controls=A2/va.be,B/va.be bg=0.0002630107
+background_only
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.875 count=0 gaps=0
+native offset_hz=-2.75 count=0 gaps=0
+native offset_hz=-2.625 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2.375 count=0 gaps=0
+native offset_hz=-2.25 count=0 gaps=0
+native offset_hz=-2.125 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.875 count=0 gaps=0
+native offset_hz=-1.75 count=0 gaps=0
+native offset_hz=-1.625 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1.375 count=0 gaps=0
+native offset_hz=-1.25 count=0 gaps=0
+native offset_hz=-1.125 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.875 count=0 gaps=0
+native offset_hz=-0.75 count=0 gaps=0
+native offset_hz=-0.625 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=-0.375 count=0 gaps=0
+native offset_hz=-0.25 count=0 gaps=0
+native offset_hz=-0.125 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.125 count=0 gaps=0
+native offset_hz=0.25 count=0 gaps=0
+native offset_hz=0.375 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=0.625 count=0 gaps=0
+native offset_hz=0.75 count=0 gaps=0
+native offset_hz=0.875 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.125 count=0 gaps=0
+native offset_hz=1.25 count=0 gaps=0
+native offset_hz=1.375 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=1.625 count=0 gaps=0
+native offset_hz=1.75 count=0 gaps=0
+native offset_hz=1.875 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.125 count=0 gaps=0
+native offset_hz=2.25 count=0 gaps=0
+native offset_hz=2.375 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=2.625 count=0 gaps=0
+native offset_hz=2.75 count=0 gaps=0
+native offset_hz=2.875 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+added_loss_db=3
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.875 count=0 gaps=0
+native offset_hz=-2.75 count=0 gaps=0
+native offset_hz=-2.625 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2.375 count=0 gaps=0
+native offset_hz=-2.25 count=0 gaps=0
+native offset_hz=-2.125 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.875 count=0 gaps=0
+native offset_hz=-1.75 count=0 gaps=0
+native offset_hz=-1.625 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1.375 count=0 gaps=0
+native offset_hz=-1.25 count=0 gaps=0
+native offset_hz=-1.125 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.875 count=0 gaps=0
+native offset_hz=-0.75 count=0 gaps=0
+native offset_hz=-0.625 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=-0.375 count=0 gaps=0
+native offset_hz=-0.25 count=0 gaps=0
+native offset_hz=-0.125 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.125 count=0 gaps=0
+native offset_hz=0.25 count=0 gaps=0
+native offset_hz=0.375 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=0.625 count=0 gaps=0
+native offset_hz=0.75 count=0 gaps=0
+native offset_hz=0.875 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.125 count=0 gaps=0
+native offset_hz=1.25 count=0 gaps=0
+native offset_hz=1.375 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=1.625 count=0 gaps=0
+native offset_hz=1.75 count=0 gaps=0
+native offset_hz=1.875 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.125 count=0 gaps=0
+native offset_hz=2.25 count=0 gaps=0
+native offset_hz=2.375 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=2.625 count=0 gaps=0
+native offset_hz=2.75 count=0 gaps=0
+native offset_hz=2.875 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+added_loss_db=6
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.875 count=0 gaps=0
+native offset_hz=-2.75 count=0 gaps=0
+native offset_hz=-2.625 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2.375 count=0 gaps=0
+native offset_hz=-2.25 count=0 gaps=0
+native offset_hz=-2.125 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.875 count=0 gaps=0
+native offset_hz=-1.75 count=0 gaps=0
+native offset_hz=-1.625 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1.375 count=0 gaps=0
+native offset_hz=-1.25 count=0 gaps=0
+native offset_hz=-1.125 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.875 count=0 gaps=0
+native offset_hz=-0.75 count=0 gaps=0
+native offset_hz=-0.625 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=-0.375 count=0 gaps=0
+native offset_hz=-0.25 count=0 gaps=0
+native offset_hz=-0.125 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.125 count=0 gaps=0
+native offset_hz=0.25 count=0 gaps=0
+native offset_hz=0.375 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=0.625 count=0 gaps=0
+native offset_hz=0.75 count=0 gaps=0
+native offset_hz=0.875 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.125 count=0 gaps=0
+native offset_hz=1.25 count=0 gaps=0
+native offset_hz=1.375 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=1.625 count=0 gaps=0
+native offset_hz=1.75 count=0 gaps=0
+native offset_hz=1.875 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.125 count=0 gaps=0
+native offset_hz=2.25 count=0 gaps=0
+native offset_hz=2.375 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=2.625 count=0 gaps=0
+native offset_hz=2.75 count=0 gaps=0
+native offset_hz=2.875 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+
+[B2/va-stress.txt]
+profile=B path=B2/va.be controls=A2/va.be,B/va.be bg=0.0002630107
+background_only
+prior candidate=153 offset_hz=0 dt_ms=500 z=4.67647 second=4.24007 split=2.951951,3.661576 admit=0
+search candidate=838 offset_hz=0.375 dt_ms=940 z=5.501951 second=5.190387 split=3.639805,4.141129 admit=0
+short_sum candidate=921 offset_hz=-2.5 dt_ms=420 z=5.191992 second=4.804161 split=3.206357,4.136229 admit=0
+added_loss_db=3 actual_background_rise_db=3.015552
+prior candidate=665 offset_hz=0 dt_ms=1500 z=5.130743 second=4.449741 split=3.185649,4.070318 admit=0
+search candidate=1004 offset_hz=-1.5 dt_ms=260 z=5.979442 second=5.706285 split=3.329187,5.127021 admit=0
+short_sum candidate=1004 offset_hz=-1 dt_ms=100 z=9.036122 second=4.779141 split=5.737335,7.041672 admit=1 next_z=5.051552 next_admit=0 completed_word=1004
+added_loss_db=6 actual_background_rise_db=6.01865
+prior candidate=665 offset_hz=0 dt_ms=1500 z=5.453101 second=4.605138 split=3.739887,3.971962 admit=0
+search candidate=665 offset_hz=0 dt_ms=1500 z=5.453101 second=5.334198 split=3.739887,3.971962 admit=0
+short_sum candidate=1004 offset_hz=-1.5 dt_ms=980 z=5.237844 second=4.901361 split=2.732656,4.674773 admit=0
+added_loss_db=9 actual_background_rise_db=9.019188
+prior candidate=665 offset_hz=0 dt_ms=1500 z=5.225232 second=4.543889 split=3.79963,3.589964 admit=0
+search candidate=665 offset_hz=0 dt_ms=1500 z=5.225232 second=5.140039 split=3.79963,3.589964 admit=0
+short_sum candidate=913 offset_hz=-1 dt_ms=-20 z=4.902351 second=4.673485 split=2.921771,4.0112 admit=0
+added_loss_db=12 actual_background_rise_db=12.0189
+prior candidate=665 offset_hz=0 dt_ms=1500 z=4.941085 second=4.412585 split=3.716389,3.27136 admit=0
+search candidate=793 offset_hz=1.125 dt_ms=-1500 z=5.173197 second=5.02352 split=2.829453,4.486552 admit=0
+short_sum candidate=921 offset_hz=-2.5 dt_ms=420 z=4.968229 second=4.737814 split=2.811394,4.214742 admit=0
+
+[B2/va-strict.txt]
+profile=B path=B2/va.be controls=A2/va.be,B/va.be bg=0.0002630107
+background_only
+prior candidate=153 offset_hz=0 dt_ms=500 z=4.67647 second=4.24007 split=2.951951,3.661576 admit=0
+search candidate=838 offset_hz=0.375 dt_ms=940 z=5.501951 second=5.190387 split=3.639805,4.141129 admit=0
+short_sum candidate=921 offset_hz=-2.5 dt_ms=420 z=5.191992 second=4.804161 split=3.206357,4.136229 admit=0
+added_loss_db=3 actual_background_rise_db=3.015552
+prior candidate=665 offset_hz=0 dt_ms=1500 z=5.130743 second=4.449741 split=3.185649,4.070318 admit=0
+search candidate=1004 offset_hz=-1.5 dt_ms=260 z=5.979442 second=5.706285 split=3.329187,5.127021 admit=0
+short_sum candidate=1004 offset_hz=-1.125 dt_ms=100 z=9.123963 second=5.072988 split=5.663818,7.239415 admit=1 next_z=5.27522 next_admit=0 completed_word=1004
+added_loss_db=6 actual_background_rise_db=6.01865
+prior candidate=665 offset_hz=0 dt_ms=1500 z=5.453101 second=4.605138 split=3.739887,3.971962 admit=0
+search candidate=665 offset_hz=0 dt_ms=1500 z=5.453101 second=5.334198 split=3.739887,3.971962 admit=0
+short_sum candidate=1004 offset_hz=-1.5 dt_ms=980 z=5.237844 second=4.995773 split=2.732656,4.674773 admit=0
+added_loss_db=9 actual_background_rise_db=9.019188
+prior candidate=665 offset_hz=0 dt_ms=1500 z=5.225232 second=4.543889 split=3.79963,3.589964 admit=0
+search candidate=665 offset_hz=0 dt_ms=1500 z=5.225232 second=5.140039 split=3.79963,3.589964 admit=0
+short_sum candidate=913 offset_hz=-1.125 dt_ms=-20 z=4.994477 second=4.687918 split=2.818072,4.245185 admit=0
+added_loss_db=12 actual_background_rise_db=12.0189
+prior candidate=665 offset_hz=0 dt_ms=1500 z=4.941085 second=4.412585 split=3.716389,3.27136 admit=0
+search candidate=793 offset_hz=1.125 dt_ms=-1500 z=5.173197 second=5.02352 split=2.829453,4.486552 admit=0
+short_sum candidate=921 offset_hz=-2.5 dt_ms=420 z=4.968229 second=4.854154 split=2.811394,4.214742 admit=0

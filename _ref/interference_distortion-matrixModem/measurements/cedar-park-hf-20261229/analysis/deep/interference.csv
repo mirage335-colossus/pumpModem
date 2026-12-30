@@ -1,0 +1,5 @@
+snr2500,trials,clean,blackout,stationary,sweep,filtered_stationary
+noise,16,0,0,0,0,0
+-33,16,16,16,0,16,16
+-35,16,16,11,0,12,15
+-37,16,3,0,0,2,3

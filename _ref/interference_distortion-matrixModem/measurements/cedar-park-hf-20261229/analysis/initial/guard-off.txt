@@ -1,0 +1,24 @@
+[third/guard-off.txt]
+RMS2500 0.144301 df 1
+ 0.1  0.1  0.1  0.1  0.1  0.1  0.1  0.1 cw -30 8/8 wrong=0 partial=0 gaps=0 peak=10.7929
+ 0.0  0.0  0.1  0.0  0.1  0.0  0.0  0.0 cw -25 2/8 wrong=0 partial=0 gaps=0 peak=9.6135
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 cw -22 0/8 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 cw -20 0/8 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 cw -18 0/8 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 cw -15 0/8 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 cw -12 0/8 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 cw -10 0/8 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 cw 0 0/8 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 cw 10 0/8 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0 cw 20 0/8 wrong=0 partial=0 gaps=0 peak=0
+ 0.1  0.1  0.1  0.1 sweep -30 4/4 wrong=0 partial=0 gaps=0 peak=10.491
+ 0.1  0.1  0.1  0.1 sweep -25 4/4 wrong=0 partial=0 gaps=0 peak=10.4523
+ 0.1  0.1  0.1  0.1 sweep -22 4/4 wrong=0 partial=0 gaps=0 peak=10.3566
+ 0.1  0.1  0.1  0.1 sweep -20 4/4 wrong=0 partial=0 gaps=0 peak=10.1997
+ 0.1  0.1  0.1  0.1 sweep -18 4/4 wrong=0 partial=0 gaps=0 peak=9.86356
+ 0.0  0.0  0.0  0.1 sweep -15 1/4 wrong=0 partial=0 gaps=0 peak=8.51835
+ 0.0  0.0  0.0  0.0 sweep -12 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0 sweep -10 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0 sweep 0 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0 sweep 10 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0 sweep 20 0/4 wrong=0 partial=0 gaps=0 peak=0

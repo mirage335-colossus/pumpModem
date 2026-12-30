@@ -4987,6 +4987,10 @@ rotates successive 16 or 32 ms FFT coefficients to each trial frequency,
 sums them within a section and accumulates the powers of disjoint sections
 inside the candidate tone. The standard ceiling of 640 ms comes from the
 [30 m field comparison](validation.md#coherent-sections-on-30-m).
+The [field record and maintenance lessons](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/README.md)
+connect the Oregon and Virginia captures to the
+[native replay](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/replay.md),
+including the failed searches and the measured IC-7100 passband.
 
 With interference suppression on, fixed-dial coded MFSK can use sections
 for 16–64 positions, at least 20 looks, one window and tuning uncertainty

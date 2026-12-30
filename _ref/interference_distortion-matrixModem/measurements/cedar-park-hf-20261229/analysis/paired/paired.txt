@@ -1,0 +1,13 @@
+B + B2 common offset and time, integrated powers. Backgrounds follow stress.cpp.
+background_only
+short_sum candidate=991 offset_hz=-1 dt_ms=-700 z=4.958747 second=4.815096 split=1.9358,5.076927 admit=0
+added_loss_db=0
+short_sum candidate=1004 offset_hz=-0.875 dt_ms=20 z=15.31084 second=5.193941 split=10.64151,11.01129 admit=1 next_z=5.020892 next_admit=0 completed_word=1004
+added_loss_db=3
+short_sum candidate=1004 offset_hz=-1 dt_ms=140 z=10.57699 second=5.357923 split=7.490942,7.467176 admit=1 next_z=5.47144 next_admit=0 completed_word=1004
+added_loss_db=6
+short_sum candidate=1004 offset_hz=-1.25 dt_ms=540 z=6.206653 second=5.586374 split=4.508732,4.268801 admit=0
+added_loss_db=9
+short_sum candidate=77 offset_hz=-2 dt_ms=1420 z=5.279254 second=4.747053 split=2.83495,4.631043 admit=0
+added_loss_db=12
+short_sum candidate=77 offset_hz=-2 dt_ms=1420 z=4.936009 second=4.696441 split=2.694989,4.285582 admit=0

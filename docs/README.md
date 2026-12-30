@@ -50,6 +50,13 @@ and paired interference-rejection trials. The [replay procedure](../_ref/interfe
 gives the exact sample windows and distinguishes normal acquisition,
 additional timing searches and known-waveform diagnostics.
 
+The [29 December 30 m field record](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/README.md)
+links 11 transmissions and 35 remote recordings to the Oregon and
+Virginia decodes, failed searches and receiver changes. Start with
+the [offline replay](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/replay.md)
+for a receiver regression or the [IC-7100 passband and interference tests](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/if/README.md)
+for front-end and line-filter work.
+
 The [AO-7 field recordings](../_ref/satellite/Astra-6.3/measurements/ao7-matrix-20261228/README.md)
 include 10 m backgrounds for weak-signal HF tests, unsent openings,
 six SDR sites and seven clean Matrix reference signals. The

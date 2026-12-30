@@ -237,11 +237,14 @@ cutoff. Success required one correct word and ordinal, completion after
 one scored quiet slot and no input gap. There was no transmission or
 change to the waveform.
 
-- **Recordings.** Use the [30 m archive](../../docs/building.md#matrix-hf-recording-checks)
-  (`AB3PI-30m-evidence.zip`, SHA-256
+- **Recordings.** The [30 m measurements and field lessons](../interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/README.md)
+  are now in Git. The original final-series package was
+  `AB3PI-30m-evidence.zip` (SHA-256
   `dd65d7cbd0654eb284907a5a347cf37d9cf54047657712a3bc1a8a0cd530d6df`).
-  All 15 recordings matched the manifest. Extend the [native replay](../../tests/test_matrix_hf_recordings.cpp)
-  to use each recorded sample rate from `trials.csv`, 339 s from +24 s,
+  All 15 recordings matched the manifest. The [native replay](../../tests/test_matrix_hf_recordings.cpp)
+  now supports [`--sections-all`](../../docs/building.md#matrix-hf-recording-checks).
+  It uses the measured sample rates from [the trial table](../interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/analysis/paired/trials.csv),
+  339 s from +24 s,
   centre 1550 Hz, 800-sample pushes, ordinal zero and expected word 1004.
   Use the original profile to decode. Plan on its RF-addressed copy with
   10,131,200 Hz shift, 40 dBm and 170 dB planner inputs, crystal baseband,

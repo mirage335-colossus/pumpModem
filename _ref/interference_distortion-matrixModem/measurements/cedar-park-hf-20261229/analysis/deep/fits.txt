@@ -1,0 +1,133 @@
+[deeper/matched.txt]
+or2.be 11998.982163 elapsed 17.381070173034615
+or2.be 512 ratio 1.09107 est dB/2500 -38.4678 delay 0.2745 hz 0.90625 split delay 0.2935 -1.0385 hz -1.04688 -3
+or2.be 2048 ratio 1.25671 est dB/2500 -39.988 delay 0.2895 hz -0.0703125 split delay -1.367 -0.0105 hz 1.39453 0.417969
+kk.be 11997.840181 elapsed 15.403074308877086
+kk.be 512 ratio 1.08821 est dB/2500 -38.6066 delay -0.511 hz -3 split delay -0.0305 -1.0635 hz -3 -1.04688
+kk.be 2048 ratio 1.23848 est dB/2500 -40.3079 delay -0.5305 hz -2.51172 split delay 0.432 -0.5045 hz 2.85938 1.39453
+
+[deeper/rank.txt]
+or2.be 11998.982163 elapsed 17.381070173034615
+or2.be candidates 1024 time 96.2735
+All peak/median 1.07891 next margin 0.0394995 dB
+817 553 ms 1.5 Hz 5.89576e+10 685 -1303 ms -2.5 Hz 5.84238e+10 20 46 ms -0.5 Hz 5.79015e+10 541 1275 ms -2.5 Hz 5.78024e+10
+Text xa
+Even peak/median 1.10975 next margin 0.0377263 dB
+619 -849 ms 2 Hz 3.30105e+10 710 -374 ms 1 Hz 3.2725e+10 209 -676 ms 2.5 Hz 3.25953e+10 853 -869 ms 3 Hz 3.25058e+10
+invalid text token
+Odd peak/median 1.14526 next margin 0.131314 dB
+834 -1477 ms 2 Hz 3.40559e+10 927 415 ms 2.5 Hz 3.30416e+10 718 -1256 ms -3 Hz 3.29971e+10 541 1307 ms -2.5 Hz 3.26639e+10
+Text yk
+kk.be 11997.840181 elapsed 15.403074308877086
+kk.be candidates 1024 time 80.937
+All peak/median 1.06657 next margin 0.0251552 dB
+651 -153 ms 2.5 Hz 4.02581e+10 116 130 ms 1.5 Hz 4.00256e+10 755 -1366 ms 1.5 Hz 4.00175e+10 271 306 ms -2.5 Hz 3.99776e+10
+invalid text token
+Even peak/median 1.08972 next margin 0.00707619 dB
+968 42 ms 3 Hz 2.23553e+10 484 -680 ms -2.5 Hz 2.23189e+10 312 997 ms -2 Hz 2.228e+10 991 1107 ms 3 Hz 2.22753e+10
+invalid text token
+Odd peak/median 1.16902 next margin 0.174195 dB
+644 1234 ms 0.5 Hz 2.39478e+10 44 -1196 ms -1 Hz 2.30063e+10 721 -92 ms 1 Hz 2.24104e+10 271 193 ms -2.5 Hz 2.23493e+10
+Text jw
+
+[intermediate/kk-m.txt]
+kk.be 512 ratio 1.19839 est dB/2500 -35.0867 delay 0.2145 hz -1.04688 split delay 0.1845 0.0725 hz -1.04688 0.90625
+kk.be 2048 ratio 1.3745 est dB/2500 -38.3479 delay 0.161 hz -1.04688 split delay 0.2855 0.097 hz -1.53516 -1.04688
+
+[intermediate/kk-sweep.txt]
+kk.be T 512 bins 16 spacing 31.25 first -125 L 640
+wall 1.26364
+word 1004 shift_ms 180 Hz -0.5 score 5.78751 split 3.52401 4.66077 relative 1.25998
+word 1002 shift_ms -420 Hz -2 score 4.85089 split 3.97534 2.88485 relative 1.19521
+word 270 shift_ms -900 Hz -2.5 score 4.69003 split 3.00801 3.62469 relative 1.20993
+word 1010 shift_ms -1100 Hz -3 score 4.68835 split 3.687 2.94333 relative 1.15073
+
+[intermediate/or2-m.txt]
+or2.be 512 ratio 1.08898 est dB/2500 -38.5689 delay 0.289 hz 0.90625 split delay -0.085 1.496 hz 0.90625 -1.04688
+or2.be 2048 ratio 1.21895 est dB/2500 -40.6789 delay -0.824 hz -2.51172 split delay -0.5155 0.027 hz -0.0703125 1.39453
+
+[intermediate/or2-sweep.txt]
+or2.be T 512 bins 16 spacing 31.25 first -125 L 640
+wall 0.913487
+word 65 shift_ms 140 Hz 2.5 score 5.02019 split 3.8448 3.25482 relative 1.219
+word 669 shift_ms 660 Hz 3 score 4.92291 split 3.52342 3.43863 relative 1.1995
+word 691 shift_ms -1180 Hz 0 score 4.64563 split 2.82018 3.74973 relative 1.1879
+word 956 shift_ms 940 Hz -3 score 4.37311 split 4.35589 1.82863 relative 1.17343
+
+[intermediate/rank.txt]
+or2.be 11998.982163 elapsed 18.2751703622436
+or2.be candidates 1024 time 44.2414
+All peak/median 1.069 next margin 0.0142818 dB
+390 1174 ms -0.5 Hz 5.60732e+10 796 -1062 ms -1 Hz 5.58891e+10 242 1390 ms -1.5 Hz 5.58785e+10 946 -1045 ms -1.5 Hz 5.58346e+10
+invalid text token
+Even peak/median 1.11537 next margin 0.0068113 dB
+37 -248 ms 1.5 Hz 3.1806e+10 267 61 ms -0.5 Hz 3.17562e+10 785 811 ms -0.5 Hz 3.16558e+10 844 390 ms -2 Hz 3.15819e+10
+Text  g
+Odd peak/median 1.11788 next margin 0.0615535 dB
+329 -818 ms -2 Hz 3.17971e+10 746 -1065 ms -1 Hz 3.13496e+10 769 206 ms 1 Hz 3.10764e+10 576 -618 ms -1 Hz 3.10542e+10
+invalid text token
+kk.be 11997.840176 elapsed 17.83717445995688
+kk.be candidates 1024 time 66.4129
+All peak/median 1.15607 next margin 0.323891 dB
+1004 161 ms -1 Hz 4.03564e+10 661 890 ms -0.5 Hz 3.74561e+10 171 -1105 ms -1 Hz 3.73362e+10 777 43 ms -2 Hz 3.70661e+10
+Text ab3pi
+Even peak/median 1.11024 next margin 0.0188014 dB
+803 -671 ms 1 Hz 2.10786e+10 638 1310 ms -2 Hz 2.09876e+10 1004 207 ms -1 Hz 2.07853e+10 198 -176 ms -3 Hz 2.07848e+10
+Text vn
+Odd peak/median 1.14055 next margin 0.124214 dB
+1004 97 ms -1 Hz 2.16237e+10 529 990 ms -2 Hz 2.1014e+10 117 961 ms 3 Hz 2.09612e+10 954 818 ms -3 Hz 2.09186e+10
+Text ab3pi
+
+[live/matched.txt]
+or2.be 11998.982163 elapsed 21.337870157012887
+or2.be 512 ratio 1.40899 est dB/2500 -31.9446 delay 0.1035 hz -1.04688 split delay 0.135 0.271 hz -1.04688 -1.04688
+or2.be 2048 ratio 2.71188 est dB/2500 -31.7477 delay 0.135 hz -0.558594 split delay 0.135 0.135 hz -0.558594 -0.558594
+kk.be 11997.840186 elapsed 20.52387432716985
+kk.be 512 ratio 1.2257 est dB/2500 -34.5264 delay 0.1815 hz 0.90625 split delay 0.1815 0.044 hz 0.90625 -1.04688
+kk.be 2048 ratio 1.77251 est dB/2500 -35.2034 delay 0.1375 hz -0.558594 split delay 0.138 0.137 hz -0.558594 -0.558594
+
+[live/rank.txt]
+or2.be 11998.982163 elapsed 21.337870157012887
+or2.be candidates 1024 time 16.9465
+All peak/median 2.3024 next margin 3.1187 dB
+1004 135 ms -0.5 Hz 7.35767e+10 530 -1498 ms 0 Hz 3.58815e+10 970 -1012 ms 0 Hz 3.57941e+10 100 98 ms -0.5 Hz 3.5663e+10
+Text ab3pi
+Even peak/median 2.11271 next margin 2.46957 dB
+1004 135 ms -0.5 Hz 3.76975e+10 907 80 ms -0.5 Hz 2.13479e+10 675 129 ms -0.5 Hz 2.07508e+10 452 -711 ms -1 Hz 2.06636e+10
+Text ab3pi
+Odd peak/median 2.02055 next margin 2.35908 dB
+1004 135 ms -0.5 Hz 3.58792e+10 374 772 ms -0.5 Hz 2.08418e+10 701 637 ms 2.5 Hz 2.0505e+10 832 -361 ms -1 Hz 2.03194e+10
+Text ab3pi
+ak.be 11998.840689 elapsed 21.8678706315126
+ak.be candidates 1024 time 15.7119
+All peak/median 1.18297 next margin 0.226689 dB
+297 330 ms -1 Hz 1.53085e+10 419 670 ms 1.5 Hz 1.45299e+10 932 -799 ms -2 Hz 1.4288e+10 562 -554 ms 1 Hz 1.42589e+10
+Text wl
+Even peak/median 1.18304 next margin 0.0175353 dB
+653 -202 ms 2 Hz 8.62627e+09 794 270 ms 0.5 Hz 8.59151e+09 297 379 ms -1 Hz 8.55097e+09 530 74 ms 1 Hz 8.33327e+09
+invalid text token
+Odd peak/median 1.16124 next margin 0.0286876 dB
+950 1276 ms -1.5 Hz 8.51764e+09 295 -624 ms 1.5 Hz 8.46157e+09 594 429 ms -3 Hz 8.41377e+09 562 -517 ms 0.5 Hz 8.39157e+09
+Text 80
+kk.be 11997.840186 elapsed 20.52387432716985
+kk.be candidates 1024 time 16.1351
+All peak/median 1.31957 next margin 0.655288 dB
+1004 138 ms -0.5 Hz 2.57493e+10 916 -573 ms 2 Hz 2.2143e+10 875 -101 ms 1.5 Hz 2.20148e+10 490 -1157 ms 3 Hz 2.16166e+10
+Text ab3pi
+Even peak/median 1.33412 next margin 0.454453 dB
+1004 138 ms -0.5 Hz 1.45839e+10 385 480 ms 3 Hz 1.31349e+10 238 1304 ms 3 Hz 1.27996e+10 274 1372 ms 2 Hz 1.25925e+10
+Text ab3pi
+Odd peak/median 1.2026 next margin 0.214711 dB
+584 1396 ms 1.5 Hz 1.31267e+10 631 -19 ms -0.5 Hz 1.24935e+10 620 1362 ms 1 Hz 1.22845e+10 444 -363 ms -0.5 Hz 1.22353e+10
+invalid text token
+pa2.be 11998.920121 elapsed 21.7888703528497
+pa2.be candidates 1024 time 15.1838
+All peak/median 1.14257 next margin 0.0784359 dB
+590 853 ms 0.5 Hz 2.48027e+10 138 -1049 ms 0.5 Hz 2.43587e+10 616 356 ms 1.5 Hz 2.39224e+10 943 730 ms 1 Hz 2.39007e+10
+invalid text token
+Even peak/median 1.15874 next margin 0.00813252 dB
+590 853 ms 0.5 Hz 1.40861e+10 889 -812 ms 1.5 Hz 1.40597e+10 29 -1253 ms 2 Hz 1.38315e+10 267 1433 ms 1 Hz 1.37449e+10
+invalid text token
+Odd peak/median 1.14438 next margin 0.0874858 dB
+874 -545 ms 1 Hz 1.38546e+10 346 -536 ms 0.5 Hz 1.35783e+10 268 -1228 ms 3 Hz 1.35677e+10 895 311 ms 1 Hz 1.35157e+10
+invalid text token

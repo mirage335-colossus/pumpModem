@@ -1,0 +1,91 @@
+[first/replay.log]
+oh.be 11998.947071 elapsed 33.300270479788765
+oh.be start=31.6003 guard=1 fixed=0 lines=0 changed=160 gaps=0 t=0.0289
+oh.be start=31.6003 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0082
+oh.be start=32.1003 guard=1 fixed=0 lines=0 changed=188 gaps=0 t=0.0271
+oh.be start=32.1003 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0076
+oh.be start=31.0003 guard=1 fixed=0 lines=0 changed=174 gaps=0 t=0.0236
+oh.be start=31.0003 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0071
+va.be 12000.0 elapsed 33.78659989356995
+va.be start=32.0866 guard=1 fixed=0 lines=0 changed=264 gaps=0 t=0.0255
+va.be start=32.0866 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0072
+va.be start=32.5866 guard=1 fixed=0 lines=0 changed=265 gaps=0 t=0.0248
+va.be start=32.5866 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0071
+va.be start=31.4866 guard=1 fixed=0 lines=0 changed=264 gaps=0 t=0.0261
+va.be start=31.4866 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0074
+
+[fourth/replay.log]
+ak.be 11998.84075 elapsed 20.258970799523816
+ak.be start=18.5590 guard=1 fixed=0 lines=0 changed=5415 gaps=0 t=0.1845
+ak.be start=18.5590 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0367
+ak.be start=19.0590 guard=1 fixed=0 lines=0 changed=5399 gaps=0 t=0.1786
+ak.be start=19.0590 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0297
+ak.be start=17.9590 guard=1 fixed=0 lines=0 changed=5307 gaps=0 t=0.1701
+ak.be start=17.9590 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0291
+kk.be 11997.840204 elapsed 18.592974468631095
+kk.be start=16.8930 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.1623
+kk.be start=16.8930 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0196
+kk.be start=17.3930 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.1583
+kk.be start=17.3930 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0214
+kk.be start=16.2930 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.1492
+kk.be start=16.2930 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0167
+or2.be 11998.982163 elapsed 19.970970189819283
+or2.be start=18.2710 guard=1 fixed=0 lines=0 changed=216 gaps=0 t=0.1830
+or2.be start=18.2710 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0208
+or2.be start=18.7710 guard=1 fixed=0 lines=0 changed=210 gaps=0 t=0.1893
+or2.be start=18.7710 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0161
+or2.be start=17.6710 guard=1 fixed=0 lines=0 changed=216 gaps=0 t=0.1718
+or2.be start=17.6710 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0187
+pa2.be 11998.917819 elapsed 20.2939706112802
+pa2.be start=18.5940 guard=1 fixed=0 lines=0 changed=12 gaps=0 t=0.1618
+pa2.be start=18.5940 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0176
+pa2.be start=19.0940 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.1579
+pa2.be start=19.0940 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0202
+pa2.be start=17.9940 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.1600
+pa2.be start=17.9940 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0177
+
+[second/replay.log]
+ak.be 11998.841281 elapsed 22.1991706496252
+ak.be start=20.4992 guard=1 fixed=0 lines=0 changed=22362 gaps=0 t=0.0502
+ak.be start=20.4992 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0086
+ak.be start=20.9992 guard=1 fixed=0 lines=0 changed=21752 gaps=0 t=0.0490
+ak.be start=20.9992 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0083
+ak.be start=19.8992 guard=1 fixed=0 lines=0 changed=21731 gaps=0 t=0.0470
+ak.be start=19.8992 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0092
+or2.be 11998.982308 elapsed 21.69517019960332
+or2.be start=19.9952 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0472
+or2.be start=19.9952 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0083
+or2.be start=20.4952 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0514
+or2.be start=20.4952 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0095
+or2.be start=19.3952 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0452
+or2.be start=19.3952 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0091
+pa2.be 11998.917819 elapsed 22.147170331662892
+pa2.be start=20.4472 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0458
+pa2.be start=20.4472 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0082
+pa2.be start=20.9472 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0472
+pa2.be start=20.9472 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0078
+pa2.be start=19.8472 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0452
+pa2.be start=19.8472 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0089
+
+[third/replay.log]
+ak.be 11998.840985 elapsed 20.7456708566715
+ak.be start=19.0457 guard=1 fixed=0 lines=0 changed=1249 gaps=0 t=0.0806
+ak.be start=19.0457 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0190
+ak.be start=19.5457 guard=1 fixed=0 lines=0 changed=1179 gaps=0 t=0.0988
+ak.be start=19.5457 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0202
+ak.be start=18.4457 guard=1 fixed=0 lines=0 changed=1213 gaps=0 t=0.0998
+ak.be start=18.4457 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0179
+kk.be 11997.840179 elapsed 19.610674425613936
+kk.be start=17.9107 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0804
+kk.be start=17.9107 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0155
+kk.be start=18.4107 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0711
+kk.be start=18.4107 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0144
+kk.be start=17.3107 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0775
+kk.be start=17.3107 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0144
+or2.be 11998.982163 elapsed 20.179670369872994
+or2.be start=18.4797 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0975
+or2.be start=18.4797 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0175
+or2.be start=18.9797 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0752
+or2.be start=18.9797 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0135
+or2.be start=17.8797 guard=1 fixed=0 lines=0 changed=0 gaps=0 t=0.0754
+or2.be start=17.8797 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0143

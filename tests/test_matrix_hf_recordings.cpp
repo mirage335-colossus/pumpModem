@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -40,6 +41,8 @@ sf_count_t sf_seek(SNDFILE*, sf_count_t, int);
 sf_count_t sf_read_double(SNDFILE*, double*, sf_count_t);
 }
 constexpr int SFM_READ = 0x10;
+constexpr int SF_FORMAT_SUBMASK = 0x0000ffff;
+constexpr int SF_FORMAT_PCM_16 = 0x0002;
 #endif
 
 #if __has_include(<fftw3.h>)
@@ -88,18 +91,28 @@ IQ translate(std::vector<double> audio, double hz, int center, int seconds) {
     return iq;
 }
 
-IQ read(const std::string& file, int first, int count, double hz, int center, int seconds) {
+IQ read(const std::string& file, int first, int count, double hz, int center, int seconds,
+        int expected_frames = 0) {
     SF_INFO info{};
     std::unique_ptr<SNDFILE, decltype(&sf_close)> f(
         sf_open((archive / file).string().c_str(), SFM_READ, &info), sf_close);
     if (!f || info.channels != 1 || !(hz >= 8000 && hz <= 48000) ||
         info.samplerate != std::lround(hz) ||
-        seconds < 1 || seconds > 170 || count < 1 || count > 4'000'000 ||
+        (expected_frames && (info.frames != expected_frames ||
+                             (info.format & SF_FORMAT_SUBMASK) != SF_FORMAT_PCM_16)) ||
+        seconds < 1 || seconds > (expected_frames ? 666 : 170) ||
+        count < 1 || count > (expected_frames ? 8'000'000 : 4'000'000) ||
         first < 0 || info.frames - first < count || sf_seek(f.get(), first, SEEK_SET) != first)
         throw std::runtime_error("Missing or invalid HF recording " + file);
     std::vector<double> audio(count);
     if (sf_read_double(f.get(), audio.data(), count) != count)
         throw std::runtime_error("Short HF recording " + file);
+    if (expected_frames) {
+        unsigned zeros = 0;
+        for (double sample : audio)
+            if ((zeros = sample == 0. ? zeros + 1 : 0) > hz / 2)
+                throw std::runtime_error("Digital silence in " + file);
+    }
     return translate(std::move(audio), hz, center, seconds);
 }
 
@@ -184,54 +197,142 @@ struct Trials {
     }
 };
 
-// The 29 December 30 m archive holds big-endian Kiwi audio. Use the
-// *same* four-second opening region for every run. No per-reception
-// carrier adjustment, measured onset, reference waveform or zero padding.
-void sections(Trials& trials) {
-    constexpr int hz = 12000, seconds = 339;
-    for (const std::string name : {"B", "B2", "A2"}) {
-        const auto path = archive / name / "va.be";
-        std::ifstream file(path, std::ios::binary);
-        if (!file || std::filesystem::file_size(path) != 415 * hz * 2)
-            throw std::runtime_error("Missing or incomplete 30 m capture " + path.string());
-        std::vector<unsigned char> bytes(2 * hz * seconds);
-        file.seekg(24 * hz * 2);
-        if (!file.read(reinterpret_cast<char*>(bytes.data()), bytes.size()))
-            throw std::runtime_error("Short 30 m capture");
-        std::vector<double> audio(hz * seconds);
-        unsigned zeros = 0;
-        for (std::size_t i = 0; i < audio.size(); ++i) {
-            const int raw = bytes[2*i] * 256 + bytes[2*i+1];
-            if ((zeros = raw ? 0 : zeros + 1) > hz / 2)
-                throw std::runtime_error("Digital silence in 30 m capture");
-            audio[i] = (raw >= 32768 ? raw - 65536 : raw) / 32768.;
-        }
-        const bool slow = name.front() == 'B';
-        const Profile p{.copies=slow ? 2u : 8u, .waveform=Waveform::mid_15_31,
-                        .audio_carrier_hz=1550., .coded_mfsk=true, .mfsk_looks=slow ? 80u : 20u,
-                        .fm_compact=true, .mfsk_blind_limit=1};
-        const auto iq = translate(std::move(audio), hz, 1550, seconds);
-        // Retain the original receiver-versus-guard replay on every field
-        // recording alongside the actual planned-route regressions below.
-        trials.check(name + " Virginia", p, iq, Expect::complete, true);
-        auto hf = p;
-        hf.rf_shift_hz = 10'131'200.;
-        hf.absolute_carrier_hz = hf.rf_shift_hz + hf.transmit_audio_center_hz();
-        for (const double slew : {0., .05}) {
-            LinkInputs link{.transmit_dbm=40., .path_loss_db=170.,
-                            .shift_hz=hf.rf_shift_hz, .baseband_oscillator="crystal",
-                            .shift_oscillator="ic-7100", .spread="hf-best"};
-            link.carrier_slew_hz_per_second = slew;
-            const auto planned = plan_search_for_profile(link, hf);
-            if (planned.mfsk_section_looks(hf) != 20)
-                throw std::runtime_error("The planned guarded 30 m section route is unavailable.");
+// Store only the identifiers and measured geometry. Never open a path
+// supplied by the manifest or use an arbitrary recording to set the FFT size.
+struct Recording { double hz; int frames; };
+using Recordings = std::map<std::string, Recording>;
 
-            const std::string prefix = name + " Virginia slew " + std::to_string(slew);
-            // These recordings were keyed at audio frequency. Use the
-            // radio dial only for the oscillator and capture declaration.
-            trials.check(prefix, p, iq, Expect::complete, true, planned);
+Recordings field_recordings() {
+    std::ifstream file(archive / "recordings.tsv");
+    std::string line;
+    std::getline(file, line);
+    Recordings result;
+    while (std::getline(file, line)) {
+        std::istringstream row(line);
+        std::string path, mode, pcm;
+        int dial;
+        Recording r{};
+        if (!(row >> path >> mode >> dial >> r.hz >> r.frames >> pcm))
+            throw std::runtime_error("Bad HF manifest row");
+        if (mode != "Kiwi-USB") continue;
+        if (dial != 10'131'200 || pcm != "s16be" || !(r.hz >= 11997 && r.hz <= 12000) ||
+            r.frames < 1 || r.frames > 9'000'000 || !result.emplace(path, r).second)
+            throw std::runtime_error("Invalid HF recording " + path);
+    }
+    return result;
+}
+
+IQ field_slice(const Recordings& recordings, const std::string& name, double start, int seconds) {
+    const auto path = "air/" + name + ".flac";
+    const auto it = recordings.find(path);
+    if (it == recordings.end() || !(start >= 0 && start <= 40))
+        throw std::runtime_error("Missing recording or invalid start for " + path);
+    const auto [hz, frames] = it->second;
+    if (name.ends_with("-va") && seconds == 339 && (hz != 12000 || frames != 415 * 12000))
+        throw std::runtime_error("Incomplete 30 m Virginia recording " + path);
+    return read(path, int(std::lround(start * hz)), int(std::lround(seconds * hz)),
+                hz, 1550, seconds, frames);
+}
+
+// The originally distributed evidence ZIP used signed big-endian PCM.
+IQ raw_virginia(const std::string& run) {
+    constexpr int hz = 12000, seconds = 339;
+    const auto path = archive / run / "va.be";
+    std::ifstream file(path, std::ios::binary);
+    if (!file || std::filesystem::file_size(path) != 415 * hz * 2)
+        throw std::runtime_error("Missing or incomplete 30 m capture " + path.string());
+    std::vector<unsigned char> bytes(2 * hz * seconds);
+    file.seekg(24 * hz * 2);
+    if (!file.read(reinterpret_cast<char*>(bytes.data()), bytes.size()))
+        throw std::runtime_error("Short 30 m capture");
+    std::vector<double> audio(hz * seconds);
+    unsigned zeros = 0;
+    for (std::size_t i = 0; i < audio.size(); ++i) {
+        const int raw = bytes[2*i] * 256 + bytes[2*i+1];
+        if ((zeros = raw ? 0 : zeros + 1) > hz / 2)
+            throw std::runtime_error("Digital silence in 30 m capture");
+        audio[i] = (raw >= 32768 ? raw - 65536 : raw) / 32768.;
+    }
+    return translate(std::move(audio), hz, 1550, seconds);
+}
+
+Profile field_profile(unsigned copies, unsigned looks) {
+    return {.copies=copies, .waveform=Waveform::mid_15_31, .audio_carrier_hz=1550.,
+            .coded_mfsk=true, .mfsk_looks=looks, .fm_compact=true, .mfsk_blind_limit=1};
+}
+
+Search planned_sections(const Profile& p, double slew) {
+    // The dial sets the oscillator bounds. Never substitute this RF
+    // address for the audio address that keyed the recorded transmission.
+    auto hf = p;
+    hf.rf_shift_hz = 10'131'200.;
+    hf.absolute_carrier_hz = hf.rf_shift_hz + hf.transmit_audio_center_hz();
+    LinkInputs link{.transmit_dbm=40., .path_loss_db=170.,
+                    .shift_hz=hf.rf_shift_hz, .baseband_oscillator="crystal",
+                    .shift_oscillator="ic-7100", .spread="hf-best"};
+    link.carrier_slew_hz_per_second = slew;
+    const auto planned = plan_search_for_profile(link, hf);
+    if (planned.mfsk_section_looks(hf) != 20)
+        throw std::runtime_error("The planned guarded 30 m section route is unavailable.");
+    return planned;
+}
+
+// Use the same 339 s slice starting at +24 s on every recording.
+void sections(Trials& trials, bool all, bool raw) {
+    const auto files = raw ? Recordings{} : field_recordings();
+    for (const std::string run : {"A", "B", "B2", "A2"}) {
+        const auto p = run.front() == 'B' ? field_profile(2,80) : field_profile(8,20);
+        for (const std::string site : {"ak", "ca", "rose", "va"}) {
+            const bool virginia = site == "va";
+            if ((!all && !virginia) || (run == "A" && virginia)) continue;
+            const auto name = run + "-" + site;
+            const auto iq = raw ? raw_virginia(run) : field_slice(files, name, 24., 339);
+            const auto expected = virginia ? Expect::complete : Expect::measure;
+            trials.check(name, p, iq, expected, true);
+            for (double slew : {0., .05})
+                trials.check(name + " slew " + std::to_string(slew), p, iq, expected, true,
+                             planned_sections(p, slew));
         }
     }
+}
+
+// Recheck the zero-correction arm of the first seven transmissions.
+// Start hints come from packet arrival times, before fitting any waveform.
+void early(Trials& trials) {
+    const auto files = field_recordings();
+    std::ifstream arrivals(archive / "timing/arrivals.tsv");
+    std::map<std::string, double> hints;
+    std::string line;
+    std::getline(arrivals, line);
+    while (std::getline(arrivals, line)) {
+        std::istringstream row(line);
+        std::string run, site;
+        double start;
+        if (!(row >> run >> site >> start) || !hints.emplace(run + "-" + site, start).second)
+            throw std::runtime_error("Invalid 30 m receive timing");
+    }
+    Search search;
+    search.carrier_radius_hz = .49f;
+    search.spread = false;
+    search.mfsk_coherent_symbol = true;
+    search.mfsk_section_doppler_hz = 10.f; // Reproduce the original full-tone detector.
+    const auto replay = [&](std::string run, unsigned copies, unsigned looks, int seconds,
+                            std::initializer_list<const char*> sites) {
+        for (const auto site : sites) {
+            const auto name = run + "-" + site;
+            const auto iq = field_slice(files, name, hints.at(name) - 1.7, seconds);
+            const bool required = name == "third-or2" || name == "fourth-kk" || name == "live-or2";
+            trials.check(name, field_profile(copies, looks), iq,
+                         required ? Expect::complete : Expect::measure, false, search);
+        }
+    };
+    replay("first", 8, 2, 39, {"oh", "va"});
+    replay("second", 4, 10, 88, {"ak", "pa2", "or2"});
+    replay("third", 8, 10, 172, {"ak", "kk", "or2"});
+    replay("fourth", 8, 20, 338, {"ak", "kk", "or2", "pa2"});
+    replay("live", 8, 20, 338, {"ak", "kk", "or2", "pa2"});
+    replay("deeper", 16, 20, 666, {"kk", "or2"});
+    replay("intermediate", 16, 20, 666, {"kk", "or2"});
 }
 
 void injection(Trials& trials) {
@@ -329,18 +430,25 @@ void air(Trials& trials, bool all_air, bool check_margin) {
 
 int main(int argc, char** argv) try {
     int arg = 1;
+    bool archive_override = false;
     if (argc >= 3 && std::string_view(argv[1]) == "--archive") {
         archive = argv[2];
+        archive_override = true;
         arg = 3;
     }
     const std::string_view mode = arg == argc ? "--all" : argv[arg];
     if (argc > arg + 1 || (mode != "--all" && mode != "--air" && mode != "--margin" &&
-                          mode != "--if" && mode != "--sections"))
-        throw std::runtime_error("Usage: test_matrix_hf_recordings [--archive PATH] [--all|--air|--margin|--if|--sections]");
+                          mode != "--if" && mode != "--early" && mode != "--sections" && mode != "--sections-all"))
+        throw std::runtime_error("Usage: test_matrix_hf_recordings [--archive PATH] [--all|--air|--margin|--if|--early|--sections|--sections-all]");
     Trials trials;
     if (mode == "--if" || mode == "--all") injection(trials);
-    if (mode == "--sections") sections(trials);
-    else if (mode != "--if") air(trials, mode != "--margin", mode != "--air");
+    if (mode == "--sections" || mode == "--sections-all" || mode == "--early") {
+        if (!archive_override) archive = HF_SECTION_ARCHIVE;
+        if (mode == "--early") early(trials);
+        else sections(trials, mode == "--sections-all",
+                      archive_override && mode == "--sections" &&
+                      !std::filesystem::exists(archive / "recordings.tsv"));
+    } else if (mode != "--if") air(trials, mode != "--margin", mode != "--air");
     std::cout << trials.runs << " trials, " << trials.delivered << " delivered, " << trials.failed << " failed\n";
     return trials.failed ? 1 : 0;
 } catch (const std::exception& e) {

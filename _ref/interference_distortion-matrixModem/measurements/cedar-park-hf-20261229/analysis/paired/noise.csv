@@ -1,0 +1,46 @@
+run,method,challenge,quiet_rise_db,prior,full,sections,native,sections_leader,sections_z
+B,stress,background_only,,-,-,-,,43,5.004334
+B,stress,3,2.975645,-,-,1004,,1004,7.444761
+B,stress,6,5.972969,-,-,-,,1004,4.644938
+B,stress,9,8.973703,-,-,-,,43,4.564287
+B,stress,12,11.9752,-,-,-,,43,4.859221
+B2,stress,background_only,,-,-,-,,921,5.191992
+B2,stress,3,3.015552,-,-,1004,,1004,9.036122
+B2,stress,6,6.01865,-,-,-,,1004,5.237844
+B2,stress,9,9.019188,-,-,-,,913,4.902351
+B2,stress,12,12.0189,-,-,-,,921,4.968229
+A2,stress,background_only,,-,-,,,,
+A2,stress,3,3.005111,1004,1004,,,,
+A2,stress,6,6.006001,-,1004,,,,
+A2,stress,9,9.006084,-,-,,,,
+A2,stress,12,12.00593,-,-,,,,
+B,strict,background_only,,-,-,-,,486,5.37205
+B,strict,3,2.975645,-,-,-,,1004,7.532715
+B,strict,6,5.972969,-,-,-,,1004,4.767551
+B,strict,9,8.973703,-,-,-,,43,4.564287
+B,strict,12,11.9752,-,-,-,,43,4.859763
+B2,strict,background_only,,-,-,-,,921,5.191992
+B2,strict,3,3.015552,-,-,1004,,1004,9.123963
+B2,strict,6,6.01865,-,-,-,,1004,5.237844
+B2,strict,9,9.019188,-,-,-,,913,4.994477
+B2,strict,12,12.0189,-,-,-,,921,4.968229
+A2,strict,background_only,,-,-,,,,
+A2,strict,3,3.005111,1004,1004,,,,
+A2,strict,6,6.006001,-,-,,,,
+A2,strict,9,9.006084,-,-,,,,
+A2,strict,12,12.00593,-,-,,,,
+B,native_loss,background_only,,,,,-,,
+B,native_loss,3,,,,,-,,
+B,native_loss,6,,,,,-,,
+B2,native_loss,background_only,,,,,-,,
+B2,native_loss,3,,,,,-,,
+B2,native_loss,6,,,,,-,,
+A2,native_loss,background_only,,,,,-,,
+A2,native_loss,3,,,,,1004,,
+A2,native_loss,6,,,,,-,,
+B + B2,paired,background_only,,,,-,,991,4.958747
+B + B2,paired,0,,,,1004,,1004,15.31084
+B + B2,paired,3,,,,1004,,1004,10.57699
+B + B2,paired,6,,,,-,,1004,6.206653
+B + B2,paired,9,,,,-,,77,5.279254
+B + B2,paired,12,,,,-,,77,4.936009

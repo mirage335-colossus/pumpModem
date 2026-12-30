@@ -1,0 +1,415 @@
+[A2/va-score0.txt]
+profile=A mode=native data_s=163.84 prior_hz=0
+peak=5.046471 bound=8.5 delay=-0.54 observations=75 native offset_hz=-3 count=0 gaps=0
+peak=6.485075 bound=8.5 delay=-0.284 observations=75 native offset_hz=-2.5 count=0 gaps=0
+trial=-2 score=10.88348 cutoff=8.5
+trial=-2 score=3.767863 cutoff=6.7
+peak=5.979652 bound=8.5 delay=-0.284 observations=13 native offset_hz=-2 count=1 gaps=0 completed_word=1004
+trial=-1.5 score=15.28242 cutoff=8.5
+trial=-1.5 score=3.924705 cutoff=6.7
+peak=6.981958 bound=8.5 delay=-0.284 observations=13 native offset_hz=-1.5 count=1 gaps=0 completed_word=1004
+trial=-1 score=16.59201 cutoff=8.5
+trial=-1 score=3.934577 cutoff=6.7
+peak=8.295277 bound=8.5 delay=-0.284 observations=13 native offset_hz=-1 count=1 gaps=0 completed_word=1004
+trial=-0.5 score=9.498773 cutoff=8.5
+trial=-0.5 score=4.122043 cutoff=6.7
+peak=3.976929 bound=8.5 delay=-1.372 observations=6 native offset_hz=-0.5 count=1 gaps=0 completed_word=1004
+trial=0 score=14.78562 cutoff=8.5
+trial=0 score=3.735426 cutoff=6.7
+peak=7.350751 bound=8.5 delay=-0.348 observations=13 native offset_hz=0 count=1 gaps=0 completed_word=1004
+trial=0.5 score=11.05853 cutoff=8.5
+trial=0.5 score=3.917251 cutoff=6.7
+peak=5.829754 bound=8.5 delay=-0.284 observations=13 native offset_hz=0.5 count=1 gaps=0 completed_word=1004
+peak=8.361761 bound=8.5 delay=0.228 observations=75 native offset_hz=1 count=0 gaps=0
+peak=5.166311 bound=8.5 delay=0.164 observations=75 native offset_hz=1.5 count=0 gaps=0
+peak=4.610629 bound=8.5 delay=0.1 observations=75 native offset_hz=2 count=0 gaps=0
+peak=4.972514 bound=8.5 delay=0.292 observations=75 native offset_hz=2.5 count=0 gaps=0
+peak=4.233926 bound=8.5 delay=-1.244 observations=75 native offset_hz=3 count=0 gaps=0
+
+[A2/va-score1.txt]
+profile=A mode=native data_s=163.84 prior_hz=0
+peak=4.935892 bound=8.5 delay=-0.54 observations=75 native offset_hz=-3 count=0 gaps=0
+peak=6.563164 bound=8.5 delay=-0.284 observations=75 native offset_hz=-2.5 count=0 gaps=0
+trial=-2 score=10.90618 cutoff=8.5
+trial=-2 score=3.736432 cutoff=6.7
+peak=5.986976 bound=8.5 delay=-0.284 observations=13 native offset_hz=-2 count=1 gaps=0 completed_word=1004
+trial=-1.5 score=15.28226 cutoff=8.5
+trial=-1.5 score=3.979869 cutoff=6.7
+peak=7.030257 bound=8.5 delay=-0.284 observations=13 native offset_hz=-1.5 count=1 gaps=0 completed_word=1004
+trial=-1 score=16.58514 cutoff=8.5
+trial=-1 score=3.942387 cutoff=6.7
+peak=8.383499 bound=8.5 delay=-0.284 observations=13 native offset_hz=-1 count=1 gaps=0 completed_word=1004
+trial=-0.5 score=9.533721 cutoff=8.5
+trial=-0.5 score=4.127216 cutoff=6.7
+peak=3.978221 bound=8.5 delay=-1.372 observations=6 native offset_hz=-0.5 count=1 gaps=0 completed_word=1004
+trial=0 score=14.79418 cutoff=8.5
+trial=0 score=3.691987 cutoff=6.7
+peak=7.387752 bound=8.5 delay=-0.348 observations=13 native offset_hz=0 count=1 gaps=0 completed_word=1004
+trial=0.5 score=11.0844 cutoff=8.5
+trial=0.5 score=3.834054 cutoff=6.7
+peak=5.891325 bound=8.5 delay=-0.284 observations=13 native offset_hz=0.5 count=1 gaps=0 completed_word=1004
+peak=8.383579 bound=8.5 delay=0.228 observations=75 native offset_hz=1 count=0 gaps=0
+peak=5.137502 bound=8.5 delay=0.164 observations=75 native offset_hz=1.5 count=0 gaps=0
+peak=4.573341 bound=8.5 delay=0.1 observations=75 native offset_hz=2 count=0 gaps=0
+peak=4.882715 bound=8.5 delay=0.292 observations=75 native offset_hz=2.5 count=0 gaps=0
+peak=4.270323 bound=8.5 delay=-1.244 observations=75 native offset_hz=3 count=0 gaps=0
+
+[A2/va-score2.txt]
+profile=A mode=native data_s=163.84 prior_hz=0
+trial=-3 score=11.40521 cutoff=8.5
+trial=-3 score=3.846534 cutoff=6.7
+peak=6.351598 bound=8.5 delay=-0.284 observations=13 native offset_hz=-3 count=1 gaps=0 completed_word=1004
+trial=-2.5 score=11.4708 cutoff=8.5
+trial=-2.5 score=3.839058 cutoff=6.7
+peak=6.354798 bound=8.5 delay=-0.284 observations=13 native offset_hz=-2.5 count=1 gaps=0 completed_word=1004
+trial=-2 score=11.51966 cutoff=8.5
+trial=-2 score=3.824325 cutoff=6.7
+peak=6.348382 bound=8.5 delay=-0.284 observations=13 native offset_hz=-2 count=1 gaps=0 completed_word=1004
+trial=-1.5 score=11.55196 cutoff=8.5
+trial=-1.5 score=3.802439 cutoff=6.7
+peak=6.332392 bound=8.5 delay=-0.284 observations=13 native offset_hz=-1.5 count=1 gaps=0 completed_word=1004
+trial=-1 score=11.56789 cutoff=8.5
+trial=-1 score=3.794473 cutoff=6.7
+peak=6.30501 bound=8.5 delay=-0.284 observations=13 native offset_hz=-1 count=1 gaps=0 completed_word=1004
+trial=-0.5 score=11.5676 cutoff=8.5
+trial=-0.5 score=3.819628 cutoff=6.7
+peak=6.266692 bound=8.5 delay=-0.284 observations=13 native offset_hz=-0.5 count=1 gaps=0 completed_word=1004
+trial=0 score=11.55116 cutoff=8.5
+trial=0 score=3.86698 cutoff=6.7
+peak=6.218103 bound=8.5 delay=-0.284 observations=13 native offset_hz=0 count=1 gaps=0 completed_word=1004
+trial=0.5 score=11.51877 cutoff=8.5
+trial=0.5 score=3.902488 cutoff=6.7
+peak=6.158822 bound=8.5 delay=-0.284 observations=13 native offset_hz=0.5 count=1 gaps=0 completed_word=1004
+trial=1 score=11.47049 cutoff=8.5
+trial=1 score=3.926655 cutoff=6.7
+peak=6.088884 bound=8.5 delay=-0.284 observations=13 native offset_hz=1 count=1 gaps=0 completed_word=1004
+trial=1.5 score=11.4063 cutoff=8.5
+trial=1.5 score=3.939978 cutoff=6.7
+peak=6.008482 bound=8.5 delay=-0.284 observations=13 native offset_hz=1.5 count=1 gaps=0 completed_word=1004
+trial=2 score=11.32505 cutoff=8.5
+trial=2 score=3.94168 cutoff=6.7
+peak=5.917855 bound=8.5 delay=-0.284 observations=13 native offset_hz=2 count=1 gaps=0 completed_word=1004
+trial=2.5 score=11.22843 cutoff=8.5
+trial=2.5 score=3.931749 cutoff=6.7
+peak=5.817379 bound=8.5 delay=-0.284 observations=13 native offset_hz=2.5 count=1 gaps=0 completed_word=1004
+trial=3 score=11.11665 cutoff=8.5
+trial=3 score=3.911394 cutoff=6.7
+peak=5.707578 bound=8.5 delay=-0.284 observations=13 native offset_hz=3 count=1 gaps=0 completed_word=1004
+
+[A2/va-score3.txt]
+profile=A mode=native data_s=163.84 prior_hz=0
+trial=-3 score=9.838772 cutoff=8.5
+trial=-3 score=3.241104 cutoff=6.7
+peak=4.861278 bound=8.5 delay=-0.284 observations=13 native offset_hz=-3 count=1 gaps=0 completed_word=1004
+trial=-2.5 score=9.869182 cutoff=8.5
+trial=-2.5 score=3.262944 cutoff=6.7
+peak=4.874609 bound=8.5 delay=-0.284 observations=13 native offset_hz=-2.5 count=1 gaps=0 completed_word=1004
+trial=-2 score=9.883085 cutoff=8.5
+trial=-2 score=3.278426 cutoff=6.7
+peak=4.881622 bound=8.5 delay=-0.284 observations=13 native offset_hz=-2 count=1 gaps=0 completed_word=1004
+trial=-1.5 score=9.893908 cutoff=8.5
+trial=-1.5 score=3.284808 cutoff=6.7
+peak=4.885832 bound=8.5 delay=-0.284 observations=13 native offset_hz=-1.5 count=1 gaps=0 completed_word=1004
+trial=-1 score=9.913703 cutoff=8.5
+trial=-1 score=3.315139 cutoff=6.7
+peak=4.89799 bound=8.5 delay=-0.284 observations=13 native offset_hz=-1 count=1 gaps=0 completed_word=1004
+trial=-0.5 score=9.917986 cutoff=8.5
+trial=-0.5 score=3.342713 cutoff=6.7
+peak=4.897477 bound=8.5 delay=-0.284 observations=13 native offset_hz=-0.5 count=1 gaps=0 completed_word=1004
+trial=0 score=9.921803 cutoff=8.5
+trial=0 score=3.361113 cutoff=6.7
+peak=4.899562 bound=8.5 delay=-0.284 observations=13 native offset_hz=0 count=1 gaps=0 completed_word=1004
+trial=0.5 score=9.921526 cutoff=8.5
+trial=0.5 score=3.378102 cutoff=6.7
+peak=4.889016 bound=8.5 delay=-0.284 observations=13 native offset_hz=0.5 count=1 gaps=0 completed_word=1004
+trial=1 score=9.920753 cutoff=8.5
+trial=1 score=3.388541 cutoff=6.7
+peak=4.889956 bound=8.5 delay=-0.284 observations=13 native offset_hz=1 count=1 gaps=0 completed_word=1004
+trial=1.5 score=9.907313 cutoff=8.5
+trial=1.5 score=3.426267 cutoff=6.7
+peak=4.872351 bound=8.5 delay=-0.284 observations=13 native offset_hz=1.5 count=1 gaps=0 completed_word=1004
+trial=2 score=9.894352 cutoff=8.5
+trial=2 score=3.433912 cutoff=6.7
+peak=4.858126 bound=8.5 delay=-0.284 observations=13 native offset_hz=2 count=1 gaps=0 completed_word=1004
+trial=2.5 score=9.871113 cutoff=8.5
+trial=2.5 score=3.481763 cutoff=6.7
+peak=4.832448 bound=8.5 delay=-0.284 observations=13 native offset_hz=2.5 count=1 gaps=0 completed_word=1004
+trial=3 score=9.86085 cutoff=8.5
+trial=3 score=3.496214 cutoff=6.7
+peak=4.812727 bound=8.5 delay=-0.284 observations=13 native offset_hz=3 count=1 gaps=0 completed_word=1004
+
+[B/va-score0.txt]
+profile=B mode=native data_s=163.84 prior_hz=0
+peak=4.077645 bound=8.5 delay=-0.732 observations=38 native offset_hz=-3 count=0 gaps=0
+peak=4.089268 bound=8.5 delay=0.548 observations=38 native offset_hz=-2.875 count=0 gaps=0
+peak=4.180577 bound=8.5 delay=1.572 observations=38 native offset_hz=-2.75 count=0 gaps=0
+peak=3.81828 bound=8.5 delay=1.06 observations=38 native offset_hz=-2.625 count=0 gaps=0
+peak=4.609745 bound=8.5 delay=-0.988 observations=38 native offset_hz=-2.5 count=0 gaps=0
+peak=4.19784 bound=8.5 delay=0.548 observations=38 native offset_hz=-2.375 count=0 gaps=0
+peak=4.512597 bound=8.5 delay=2.34 observations=38 native offset_hz=-2.25 count=0 gaps=0
+peak=4.779547 bound=8.5 delay=2.34 observations=38 native offset_hz=-2.125 count=0 gaps=0
+peak=3.986622 bound=8.5 delay=1.316 observations=38 native offset_hz=-2 count=0 gaps=0
+peak=3.641471 bound=8.5 delay=0.548 observations=38 native offset_hz=-1.875 count=0 gaps=0
+peak=6.401782 bound=8.5 delay=0.036 observations=38 native offset_hz=-1.75 count=0 gaps=0
+peak=7.990365 bound=8.5 delay=-0.732 observations=38 native offset_hz=-1.625 count=0 gaps=0
+peak=8.100366 bound=8.5 delay=1.316 observations=38 native offset_hz=-1.5 count=0 gaps=0
+peak=7.744763 bound=8.5 delay=0.292 observations=38 native offset_hz=-1.375 count=0 gaps=0
+peak=8.499586 bound=8.5 delay=1.316 observations=38 native offset_hz=-1.25 count=0 gaps=0
+peak=8.487928 bound=8.5 delay=0.292 observations=38 native offset_hz=-1.125 count=0 gaps=0
+peak=7.51194 bound=8.5 delay=0.292 observations=38 native offset_hz=-1 count=0 gaps=0
+peak=6.774179 bound=8.5 delay=0.036 observations=38 native offset_hz=-0.875 count=0 gaps=0
+peak=5.401368 bound=8.5 delay=-0.732 observations=38 native offset_hz=-0.75 count=0 gaps=0
+peak=6.234499 bound=8.5 delay=-0.732 observations=38 native offset_hz=-0.625 count=0 gaps=0
+peak=6.955687 bound=8.5 delay=-0.476 observations=38 native offset_hz=-0.5 count=0 gaps=0
+peak=6.177739 bound=8.5 delay=-0.476 observations=38 native offset_hz=-0.375 count=0 gaps=0
+peak=7.082273 bound=8.5 delay=0.804 observations=38 native offset_hz=-0.25 count=0 gaps=0
+peak=8.147927 bound=8.5 delay=0.036 observations=38 native offset_hz=-0.125 count=0 gaps=0
+peak=7.793559 bound=8.5 delay=0.036 observations=38 native offset_hz=0 count=0 gaps=0
+peak=5.324546 bound=8.5 delay=0.036 observations=38 native offset_hz=0.125 count=0 gaps=0
+peak=4.02294 bound=8.5 delay=1.316 observations=38 native offset_hz=0.25 count=0 gaps=0
+peak=4.542436 bound=8.5 delay=1.06 observations=38 native offset_hz=0.375 count=0 gaps=0
+peak=4.565325 bound=8.5 delay=1.06 observations=38 native offset_hz=0.5 count=0 gaps=0
+peak=4.203084 bound=8.5 delay=2.084 observations=38 native offset_hz=0.625 count=0 gaps=0
+peak=4.262264 bound=8.5 delay=0.292 observations=38 native offset_hz=0.75 count=0 gaps=0
+peak=4.985266 bound=8.5 delay=0.036 observations=38 native offset_hz=0.875 count=0 gaps=0
+peak=5.305263 bound=8.5 delay=2.34 observations=38 native offset_hz=1 count=0 gaps=0
+peak=4.065836 bound=8.5 delay=-0.22 observations=38 native offset_hz=1.125 count=0 gaps=0
+peak=4.159719 bound=8.5 delay=-0.22 observations=38 native offset_hz=1.25 count=0 gaps=0
+peak=4.292668 bound=8.5 delay=0.292 observations=38 native offset_hz=1.375 count=0 gaps=0
+peak=4.305915 bound=8.5 delay=1.316 observations=38 native offset_hz=1.5 count=0 gaps=0
+peak=4.304019 bound=8.5 delay=-1.5 observations=38 native offset_hz=1.625 count=0 gaps=0
+peak=4.764021 bound=8.5 delay=-1.5 observations=38 native offset_hz=1.75 count=0 gaps=0
+peak=4.984027 bound=8.5 delay=-1.5 observations=38 native offset_hz=1.875 count=0 gaps=0
+peak=4.741914 bound=8.5 delay=-1.5 observations=38 native offset_hz=2 count=0 gaps=0
+peak=4.604081 bound=8.5 delay=-0.22 observations=38 native offset_hz=2.125 count=0 gaps=0
+peak=3.869553 bound=8.5 delay=-0.988 observations=38 native offset_hz=2.25 count=0 gaps=0
+peak=4.877569 bound=8.5 delay=1.06 observations=38 native offset_hz=2.375 count=0 gaps=0
+peak=3.779437 bound=8.5 delay=1.06 observations=38 native offset_hz=2.5 count=0 gaps=0
+peak=4.411331 bound=8.5 delay=-1.244 observations=38 native offset_hz=2.625 count=0 gaps=0
+peak=3.958992 bound=8.5 delay=1.316 observations=38 native offset_hz=2.75 count=0 gaps=0
+peak=3.665341 bound=8.5 delay=-0.988 observations=38 native offset_hz=2.875 count=0 gaps=0
+peak=4.533611 bound=8.5 delay=-0.732 observations=38 native offset_hz=3 count=0 gaps=0
+
+[B/va-score1.txt]
+profile=B mode=native data_s=163.84 prior_hz=0
+peak=4.050944 bound=8.5 delay=-0.732 observations=38 native offset_hz=-3 count=0 gaps=0
+peak=4.052296 bound=8.5 delay=1.572 observations=38 native offset_hz=-2.875 count=0 gaps=0
+peak=4.145666 bound=8.5 delay=1.572 observations=38 native offset_hz=-2.75 count=0 gaps=0
+peak=3.873672 bound=8.5 delay=1.06 observations=38 native offset_hz=-2.625 count=0 gaps=0
+peak=4.625188 bound=8.5 delay=-0.988 observations=38 native offset_hz=-2.5 count=0 gaps=0
+peak=4.210429 bound=8.5 delay=-0.732 observations=38 native offset_hz=-2.375 count=0 gaps=0
+peak=4.424749 bound=8.5 delay=2.34 observations=38 native offset_hz=-2.25 count=0 gaps=0
+peak=4.696607 bound=8.5 delay=2.34 observations=38 native offset_hz=-2.125 count=0 gaps=0
+peak=4.028212 bound=8.5 delay=1.316 observations=38 native offset_hz=-2 count=0 gaps=0
+peak=3.617555 bound=8.5 delay=0.548 observations=38 native offset_hz=-1.875 count=0 gaps=0
+peak=6.384729 bound=8.5 delay=0.036 observations=38 native offset_hz=-1.75 count=0 gaps=0
+peak=8.498629 bound=8.5 delay=-0.476 observations=38 native offset_hz=-1.625 count=0 gaps=0
+peak=8.060199 bound=8.5 delay=1.316 observations=38 native offset_hz=-1.5 count=0 gaps=0
+peak=7.689635 bound=8.5 delay=0.292 observations=38 native offset_hz=-1.375 count=0 gaps=0
+peak=8.451599 bound=8.5 delay=1.316 observations=38 native offset_hz=-1.25 count=0 gaps=0
+peak=8.494486 bound=8.5 delay=0.292 observations=38 native offset_hz=-1.125 count=0 gaps=0
+peak=7.480022 bound=8.5 delay=0.292 observations=38 native offset_hz=-1 count=0 gaps=0
+peak=6.741723 bound=8.5 delay=0.036 observations=38 native offset_hz=-0.875 count=0 gaps=0
+peak=5.375235 bound=8.5 delay=-0.732 observations=38 native offset_hz=-0.75 count=0 gaps=0
+peak=6.228656 bound=8.5 delay=-0.732 observations=38 native offset_hz=-0.625 count=0 gaps=0
+peak=6.958373 bound=8.5 delay=-0.476 observations=38 native offset_hz=-0.5 count=0 gaps=0
+peak=6.217577 bound=8.5 delay=-0.476 observations=38 native offset_hz=-0.375 count=0 gaps=0
+peak=7.037446 bound=8.5 delay=0.804 observations=38 native offset_hz=-0.25 count=0 gaps=0
+peak=8.26862 bound=8.5 delay=0.036 observations=38 native offset_hz=-0.125 count=0 gaps=0
+peak=7.852923 bound=8.5 delay=0.036 observations=38 native offset_hz=0 count=0 gaps=0
+peak=5.340878 bound=8.5 delay=0.036 observations=38 native offset_hz=0.125 count=0 gaps=0
+peak=4.034748 bound=8.5 delay=1.316 observations=38 native offset_hz=0.25 count=0 gaps=0
+peak=4.528463 bound=8.5 delay=1.06 observations=38 native offset_hz=0.375 count=0 gaps=0
+peak=4.633479 bound=8.5 delay=1.06 observations=38 native offset_hz=0.5 count=0 gaps=0
+peak=4.170921 bound=8.5 delay=2.084 observations=38 native offset_hz=0.625 count=0 gaps=0
+peak=4.235457 bound=8.5 delay=0.292 observations=38 native offset_hz=0.75 count=0 gaps=0
+peak=4.943757 bound=8.5 delay=0.548 observations=38 native offset_hz=0.875 count=0 gaps=0
+peak=5.310273 bound=8.5 delay=2.34 observations=38 native offset_hz=1 count=0 gaps=0
+peak=4.022134 bound=8.5 delay=-0.22 observations=38 native offset_hz=1.125 count=0 gaps=0
+peak=4.056013 bound=8.5 delay=-0.22 observations=38 native offset_hz=1.25 count=0 gaps=0
+peak=4.378502 bound=8.5 delay=0.292 observations=38 native offset_hz=1.375 count=0 gaps=0
+peak=4.313056 bound=8.5 delay=1.316 observations=38 native offset_hz=1.5 count=0 gaps=0
+peak=4.322158 bound=8.5 delay=-1.5 observations=38 native offset_hz=1.625 count=0 gaps=0
+peak=4.747262 bound=8.5 delay=-1.5 observations=38 native offset_hz=1.75 count=0 gaps=0
+peak=5.058432 bound=8.5 delay=-1.5 observations=38 native offset_hz=1.875 count=0 gaps=0
+peak=4.799314 bound=8.5 delay=-1.5 observations=38 native offset_hz=2 count=0 gaps=0
+peak=4.608632 bound=8.5 delay=-0.22 observations=38 native offset_hz=2.125 count=0 gaps=0
+peak=3.895517 bound=8.5 delay=2.084 observations=38 native offset_hz=2.25 count=0 gaps=0
+peak=4.888551 bound=8.5 delay=1.06 observations=38 native offset_hz=2.375 count=0 gaps=0
+peak=3.84485 bound=8.5 delay=1.06 observations=38 native offset_hz=2.5 count=0 gaps=0
+peak=4.448105 bound=8.5 delay=-1.244 observations=38 native offset_hz=2.625 count=0 gaps=0
+peak=3.971348 bound=8.5 delay=1.316 observations=38 native offset_hz=2.75 count=0 gaps=0
+peak=3.672647 bound=8.5 delay=-0.988 observations=38 native offset_hz=2.875 count=0 gaps=0
+peak=4.551732 bound=8.5 delay=-0.732 observations=38 native offset_hz=3 count=0 gaps=0
+
+[B/va-score2.txt]
+profile=B mode=native data_s=163.84 prior_hz=0
+peak=5.216749 bound=8.5 delay=0.036 observations=38 native offset_hz=-3 count=0 gaps=0
+peak=5.24371 bound=8.5 delay=0.036 observations=38 native offset_hz=-2.5 count=0 gaps=0
+peak=5.261851 bound=8.5 delay=0.036 observations=38 native offset_hz=-2 count=0 gaps=0
+peak=5.271115 bound=8.5 delay=0.036 observations=38 native offset_hz=-1.5 count=0 gaps=0
+peak=5.271544 bound=8.5 delay=0.036 observations=38 native offset_hz=-1 count=0 gaps=0
+peak=5.263268 bound=8.5 delay=0.036 observations=38 native offset_hz=-0.5 count=0 gaps=0
+peak=5.246405 bound=8.5 delay=0.036 observations=38 native offset_hz=0 count=0 gaps=0
+peak=5.221064 bound=8.5 delay=0.036 observations=38 native offset_hz=0.5 count=0 gaps=0
+peak=5.187326 bound=8.5 delay=0.036 observations=38 native offset_hz=1 count=0 gaps=0
+peak=5.145251 bound=8.5 delay=0.036 observations=38 native offset_hz=1.5 count=0 gaps=0
+peak=5.094889 bound=8.5 delay=0.036 observations=38 native offset_hz=2 count=0 gaps=0
+peak=5.036077 bound=8.5 delay=0.036 observations=38 native offset_hz=2.5 count=0 gaps=0
+peak=4.969038 bound=8.5 delay=0.036 observations=38 native offset_hz=3 count=0 gaps=0
+
+[B/va-score3.txt]
+profile=B mode=native data_s=163.84 prior_hz=0
+peak=4.995179 bound=8.5 delay=-0.476 observations=38 native offset_hz=-3 count=0 gaps=0
+peak=4.974464 bound=8.5 delay=-0.476 observations=38 native offset_hz=-2.5 count=0 gaps=0
+peak=4.95614 bound=8.5 delay=-0.476 observations=38 native offset_hz=-2 count=0 gaps=0
+peak=4.962627 bound=8.5 delay=-0.988 observations=38 native offset_hz=-1.5 count=0 gaps=0
+peak=4.983129 bound=8.5 delay=-0.988 observations=38 native offset_hz=-1 count=0 gaps=0
+peak=5.004544 bound=8.5 delay=-0.988 observations=38 native offset_hz=-0.5 count=0 gaps=0
+peak=5.038877 bound=8.5 delay=-0.988 observations=38 native offset_hz=0 count=0 gaps=0
+peak=5.044365 bound=8.5 delay=-0.988 observations=38 native offset_hz=0.5 count=0 gaps=0
+peak=5.062705 bound=8.5 delay=-0.988 observations=38 native offset_hz=1 count=0 gaps=0
+peak=5.059309 bound=8.5 delay=-0.988 observations=38 native offset_hz=1.5 count=0 gaps=0
+peak=5.071275 bound=8.5 delay=-0.988 observations=38 native offset_hz=2 count=0 gaps=0
+peak=5.061804 bound=8.5 delay=-0.988 observations=38 native offset_hz=2.5 count=0 gaps=0
+peak=5.061588 bound=8.5 delay=-0.988 observations=38 native offset_hz=3 count=0 gaps=0
+
+[B2/va-score0.txt]
+profile=B mode=native data_s=163.84 prior_hz=0
+peak=4.384087 bound=8.5 delay=1.572 observations=38 native offset_hz=-3 count=0 gaps=0
+peak=4.674112 bound=8.5 delay=0.804 observations=38 native offset_hz=-2.875 count=0 gaps=0
+peak=3.929891 bound=8.5 delay=1.572 observations=38 native offset_hz=-2.75 count=0 gaps=0
+peak=4.082642 bound=8.5 delay=2.084 observations=38 native offset_hz=-2.625 count=0 gaps=0
+peak=4.665372 bound=8.5 delay=0.036 observations=38 native offset_hz=-2.5 count=0 gaps=0
+peak=4.944745 bound=8.5 delay=-0.22 observations=38 native offset_hz=-2.375 count=0 gaps=0
+peak=5.194985 bound=8.5 delay=-0.476 observations=38 native offset_hz=-2.25 count=0 gaps=0
+peak=4.904191 bound=8.5 delay=-1.244 observations=38 native offset_hz=-2.125 count=0 gaps=0
+peak=4.170471 bound=8.5 delay=1.572 observations=38 native offset_hz=-2 count=0 gaps=0
+peak=5.536297 bound=8.5 delay=0.804 observations=38 native offset_hz=-1.875 count=0 gaps=0
+peak=8.440562 bound=8.5 delay=-0.476 observations=38 native offset_hz=-1.75 count=0 gaps=0
+peak=7.713082 bound=8.5 delay=0.292 observations=38 native offset_hz=-1.625 count=0 gaps=0
+trial=-1.5 score=8.841744 cutoff=8.5
+trial=-1.5 score=4.571298 cutoff=6.7
+peak=-100000 bound=0 delay=0 observations=0 native offset_hz=-1.5 count=1 gaps=0 completed_word=1004
+peak=8.472098 bound=8.5 delay=-0.732 observations=38 native offset_hz=-1.375 count=0 gaps=0
+peak=8.237763 bound=8.5 delay=-0.22 observations=38 native offset_hz=-1.25 count=0 gaps=0
+peak=6.741331 bound=8.5 delay=-0.732 observations=38 native offset_hz=-1.125 count=0 gaps=0
+peak=7.398921 bound=8.5 delay=0.036 observations=38 native offset_hz=-1 count=0 gaps=0
+peak=8.299223 bound=8.5 delay=0.292 observations=38 native offset_hz=-0.875 count=0 gaps=0
+peak=8.322491 bound=8.5 delay=0.292 observations=38 native offset_hz=-0.75 count=0 gaps=0
+peak=8.25407 bound=8.5 delay=-0.476 observations=38 native offset_hz=-0.625 count=0 gaps=0
+peak=7.702652 bound=8.5 delay=0.804 observations=38 native offset_hz=-0.5 count=0 gaps=0
+peak=7.013612 bound=8.5 delay=0.804 observations=38 native offset_hz=-0.375 count=0 gaps=0
+peak=5.873486 bound=8.5 delay=0.548 observations=38 native offset_hz=-0.25 count=0 gaps=0
+peak=7.674057 bound=8.5 delay=-0.22 observations=38 native offset_hz=-0.125 count=0 gaps=0
+peak=8.436011 bound=8.5 delay=0.036 observations=38 native offset_hz=0 count=0 gaps=0
+peak=7.977347 bound=8.5 delay=0.548 observations=38 native offset_hz=0.125 count=0 gaps=0
+peak=7.251156 bound=8.5 delay=0.292 observations=38 native offset_hz=0.25 count=0 gaps=0
+peak=5.07725 bound=8.5 delay=0.036 observations=38 native offset_hz=0.375 count=0 gaps=0
+peak=3.910988 bound=8.5 delay=-0.732 observations=38 native offset_hz=0.5 count=0 gaps=0
+peak=3.920124 bound=8.5 delay=1.572 observations=38 native offset_hz=0.625 count=0 gaps=0
+peak=4.51002 bound=8.5 delay=1.572 observations=38 native offset_hz=0.75 count=0 gaps=0
+peak=4.091848 bound=8.5 delay=0.292 observations=38 native offset_hz=0.875 count=0 gaps=0
+peak=4.148741 bound=8.5 delay=0.804 observations=38 native offset_hz=1 count=0 gaps=0
+peak=4.25457 bound=8.5 delay=-0.22 observations=38 native offset_hz=1.125 count=0 gaps=0
+peak=4.463349 bound=8.5 delay=0.292 observations=38 native offset_hz=1.25 count=0 gaps=0
+peak=4.442855 bound=8.5 delay=-0.476 observations=38 native offset_hz=1.375 count=0 gaps=0
+peak=4.333175 bound=8.5 delay=-0.988 observations=38 native offset_hz=1.5 count=0 gaps=0
+peak=5.146385 bound=8.5 delay=0.292 observations=38 native offset_hz=1.625 count=0 gaps=0
+peak=5.768147 bound=8.5 delay=0.292 observations=38 native offset_hz=1.75 count=0 gaps=0
+peak=4.366483 bound=8.5 delay=-0.988 observations=38 native offset_hz=1.875 count=0 gaps=0
+peak=4.540371 bound=8.5 delay=-0.476 observations=38 native offset_hz=2 count=0 gaps=0
+peak=4.688807 bound=8.5 delay=0.292 observations=38 native offset_hz=2.125 count=0 gaps=0
+peak=4.117626 bound=8.5 delay=1.828 observations=38 native offset_hz=2.25 count=0 gaps=0
+peak=4.587191 bound=8.5 delay=-0.732 observations=38 native offset_hz=2.375 count=0 gaps=0
+peak=4.090279 bound=8.5 delay=2.084 observations=38 native offset_hz=2.5 count=0 gaps=0
+peak=3.950614 bound=8.5 delay=-1.5 observations=38 native offset_hz=2.625 count=0 gaps=0
+peak=3.514354 bound=8.5 delay=-0.476 observations=38 native offset_hz=2.75 count=0 gaps=0
+peak=4.186354 bound=8.5 delay=-0.22 observations=38 native offset_hz=2.875 count=0 gaps=0
+peak=4.549994 bound=8.5 delay=-1.5 observations=38 native offset_hz=3 count=0 gaps=0
+
+[B2/va-score1.txt]
+profile=B mode=native data_s=163.84 prior_hz=0
+peak=4.4034 bound=8.5 delay=1.572 observations=38 native offset_hz=-3 count=0 gaps=0
+peak=4.69469 bound=8.5 delay=0.804 observations=38 native offset_hz=-2.875 count=0 gaps=0
+peak=3.94527 bound=8.5 delay=1.572 observations=38 native offset_hz=-2.75 count=0 gaps=0
+peak=4.102313 bound=8.5 delay=2.084 observations=38 native offset_hz=-2.625 count=0 gaps=0
+peak=4.59959 bound=8.5 delay=0.036 observations=38 native offset_hz=-2.5 count=0 gaps=0
+peak=4.909111 bound=8.5 delay=-0.22 observations=38 native offset_hz=-2.375 count=0 gaps=0
+peak=5.251756 bound=8.5 delay=-0.476 observations=38 native offset_hz=-2.25 count=0 gaps=0
+peak=4.911942 bound=8.5 delay=-1.244 observations=38 native offset_hz=-2.125 count=0 gaps=0
+peak=4.128974 bound=8.5 delay=1.572 observations=38 native offset_hz=-2 count=0 gaps=0
+peak=5.517636 bound=8.5 delay=0.804 observations=38 native offset_hz=-1.875 count=0 gaps=0
+peak=8.420378 bound=8.5 delay=-0.476 observations=38 native offset_hz=-1.75 count=0 gaps=0
+peak=7.709375 bound=8.5 delay=-0.988 observations=38 native offset_hz=-1.625 count=0 gaps=0
+trial=-1.5 score=8.823809 cutoff=8.5
+trial=-1.5 score=4.50531 cutoff=6.7
+peak=-100000 bound=0 delay=0 observations=0 native offset_hz=-1.5 count=1 gaps=0 completed_word=1004
+peak=8.481437 bound=8.5 delay=-0.732 observations=38 native offset_hz=-1.375 count=0 gaps=0
+peak=8.283216 bound=8.5 delay=-0.22 observations=38 native offset_hz=-1.25 count=0 gaps=0
+peak=6.726701 bound=8.5 delay=-0.732 observations=38 native offset_hz=-1.125 count=0 gaps=0
+peak=7.298063 bound=8.5 delay=0.036 observations=38 native offset_hz=-1 count=0 gaps=0
+peak=8.269883 bound=8.5 delay=0.292 observations=38 native offset_hz=-0.875 count=0 gaps=0
+peak=8.338351 bound=8.5 delay=0.292 observations=38 native offset_hz=-0.75 count=0 gaps=0
+peak=8.266905 bound=8.5 delay=-0.476 observations=38 native offset_hz=-0.625 count=0 gaps=0
+peak=7.760481 bound=8.5 delay=0.804 observations=38 native offset_hz=-0.5 count=0 gaps=0
+peak=7.023602 bound=8.5 delay=0.804 observations=38 native offset_hz=-0.375 count=0 gaps=0
+peak=5.828675 bound=8.5 delay=0.548 observations=38 native offset_hz=-0.25 count=0 gaps=0
+peak=7.660192 bound=8.5 delay=-0.22 observations=38 native offset_hz=-0.125 count=0 gaps=0
+peak=8.448567 bound=8.5 delay=0.036 observations=38 native offset_hz=0 count=0 gaps=0
+peak=7.993904 bound=8.5 delay=0.548 observations=38 native offset_hz=0.125 count=0 gaps=0
+peak=7.247771 bound=8.5 delay=0.292 observations=38 native offset_hz=0.25 count=0 gaps=0
+peak=5.119589 bound=8.5 delay=0.036 observations=38 native offset_hz=0.375 count=0 gaps=0
+peak=3.954928 bound=8.5 delay=-0.732 observations=38 native offset_hz=0.5 count=0 gaps=0
+peak=3.927947 bound=8.5 delay=1.572 observations=38 native offset_hz=0.625 count=0 gaps=0
+peak=4.489428 bound=8.5 delay=1.572 observations=38 native offset_hz=0.75 count=0 gaps=0
+peak=4.025733 bound=8.5 delay=0.548 observations=38 native offset_hz=0.875 count=0 gaps=0
+peak=4.06925 bound=8.5 delay=0.804 observations=38 native offset_hz=1 count=0 gaps=0
+peak=4.261812 bound=8.5 delay=-0.22 observations=38 native offset_hz=1.125 count=0 gaps=0
+peak=4.428144 bound=8.5 delay=0.292 observations=38 native offset_hz=1.25 count=0 gaps=0
+peak=4.38056 bound=8.5 delay=-0.476 observations=38 native offset_hz=1.375 count=0 gaps=0
+peak=4.321049 bound=8.5 delay=-0.988 observations=38 native offset_hz=1.5 count=0 gaps=0
+peak=5.155234 bound=8.5 delay=0.292 observations=38 native offset_hz=1.625 count=0 gaps=0
+peak=5.80368 bound=8.5 delay=0.292 observations=38 native offset_hz=1.75 count=0 gaps=0
+peak=4.329913 bound=8.5 delay=-0.988 observations=38 native offset_hz=1.875 count=0 gaps=0
+peak=4.547371 bound=8.5 delay=-0.476 observations=38 native offset_hz=2 count=0 gaps=0
+peak=4.710929 bound=8.5 delay=0.292 observations=38 native offset_hz=2.125 count=0 gaps=0
+peak=4.149994 bound=8.5 delay=1.828 observations=38 native offset_hz=2.25 count=0 gaps=0
+peak=4.546605 bound=8.5 delay=-0.732 observations=38 native offset_hz=2.375 count=0 gaps=0
+peak=4.173342 bound=8.5 delay=-1.244 observations=38 native offset_hz=2.5 count=0 gaps=0
+peak=4.065379 bound=8.5 delay=-1.5 observations=38 native offset_hz=2.625 count=0 gaps=0
+peak=3.506302 bound=8.5 delay=-0.476 observations=38 native offset_hz=2.75 count=0 gaps=0
+peak=4.172598 bound=8.5 delay=-0.22 observations=38 native offset_hz=2.875 count=0 gaps=0
+peak=4.53265 bound=8.5 delay=-1.5 observations=38 native offset_hz=3 count=0 gaps=0
+
+[B2/va-score2.txt]
+profile=B mode=native data_s=163.84 prior_hz=0
+peak=8.397434 bound=8.5 delay=0.036 observations=38 native offset_hz=-3 count=0 gaps=0
+peak=8.42941 bound=8.5 delay=0.036 observations=38 native offset_hz=-2.5 count=0 gaps=0
+peak=8.448601 bound=8.5 delay=0.036 observations=38 native offset_hz=-2 count=0 gaps=0
+peak=8.455627 bound=8.5 delay=0.036 observations=38 native offset_hz=-1.5 count=0 gaps=0
+peak=8.450482 bound=8.5 delay=0.036 observations=38 native offset_hz=-1 count=0 gaps=0
+peak=8.433172 bound=8.5 delay=0.036 observations=38 native offset_hz=-0.5 count=0 gaps=0
+peak=8.403302 bound=8.5 delay=0.036 observations=38 native offset_hz=0 count=0 gaps=0
+peak=8.360848 bound=8.5 delay=0.036 observations=38 native offset_hz=0.5 count=0 gaps=0
+peak=8.305588 bound=8.5 delay=0.036 observations=38 native offset_hz=1 count=0 gaps=0
+peak=8.237382 bound=8.5 delay=0.036 observations=38 native offset_hz=1.5 count=0 gaps=0
+peak=8.448285 bound=8.5 delay=0.036 observations=38 native offset_hz=2 count=0 gaps=0
+peak=8.336211 bound=8.5 delay=0.036 observations=38 native offset_hz=2.5 count=0 gaps=0
+peak=8.211432 bound=8.5 delay=0.036 observations=38 native offset_hz=3 count=0 gaps=0
+
+[B2/va-score3.txt]
+profile=B mode=native data_s=163.84 prior_hz=0
+peak=6.81594 bound=8.5 delay=0.036 observations=38 native offset_hz=-3 count=0 gaps=0
+peak=6.837664 bound=8.5 delay=0.036 observations=38 native offset_hz=-2.5 count=0 gaps=0
+peak=6.858498 bound=8.5 delay=0.036 observations=38 native offset_hz=-2 count=0 gaps=0
+peak=6.870507 bound=8.5 delay=0.036 observations=38 native offset_hz=-1.5 count=0 gaps=0
+peak=6.881426 bound=8.5 delay=0.036 observations=38 native offset_hz=-1 count=0 gaps=0
+peak=6.88855 bound=8.5 delay=0.036 observations=38 native offset_hz=-0.5 count=0 gaps=0
+peak=6.891627 bound=8.5 delay=0.036 observations=38 native offset_hz=0 count=0 gaps=0
+peak=6.890338 bound=8.5 delay=0.036 observations=38 native offset_hz=0.5 count=0 gaps=0
+peak=6.88461 bound=8.5 delay=0.036 observations=38 native offset_hz=1 count=0 gaps=0
+peak=6.874434 bound=8.5 delay=0.036 observations=38 native offset_hz=1.5 count=0 gaps=0
+peak=6.859983 bound=8.5 delay=0.036 observations=38 native offset_hz=2 count=0 gaps=0
+peak=6.841557 bound=8.5 delay=0.036 observations=38 native offset_hz=2.5 count=0 gaps=0
+peak=6.818615 bound=8.5 delay=0.036 observations=38 native offset_hz=3 count=0 gaps=0

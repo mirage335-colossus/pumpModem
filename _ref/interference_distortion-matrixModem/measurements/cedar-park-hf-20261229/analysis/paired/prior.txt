@@ -1,0 +1,8 @@
+[A2/declared.txt]
+B2 to A2 prospective Virginia-only fixed frequency prior -1.578125 Hz, average of the two B2 fits. Whole tone experimental contrast, normal threshold. No refit.
+Tue Dec 29 12:15:43 UTC 2026
+
+[A2/va-previous-frequency.txt]
+profile=A mode=search data_s=163.84 prior_hz=-1.578125
+prior candidate=1004 offset_hz=-1.578125 dt_ms=60 z=12.42814 second=4.284638 split=7.511452,10.0646 admit=1 next_z=4.380366 next_admit=0 completed_word=1004
+search candidate=1004 offset_hz=-1 dt_ms=100 z=13.92758 second=5.539801 split=9.200135,10.49644 admit=1 next_z=4.965419 next_admit=0 completed_word=1004

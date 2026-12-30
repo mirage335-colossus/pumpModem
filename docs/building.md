@@ -656,12 +656,16 @@ provenance, limitations and cleanup reason. Do not accumulate historical runs.
 
 With `BUILD_TESTING=ON`, CMake offers a separate offline replay target
 when it can locate libsndfile and double-precision FFTW3. Only this
-test links those libraries. Keep the [recorded HF fixtures](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/replay.md)
-in place or supply `--archive PATH` before the mode.
+test links those libraries. The test selects the tracked [28 December](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/replay.md)
+or [29 December](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/replay.md)
+fixtures by mode. To use a separate copy, supply `--archive PATH` before the mode.
 
 ```sh
 cmake --build build/dev --target test_matrix_hf_recordings test_matrix_interference
 build/dev/test_matrix_hf_recordings --all
+build/dev/test_matrix_hf_recordings --early
+build/dev/test_matrix_hf_recordings --sections
+build/dev/test_matrix_hf_recordings --sections-all
 build/dev/test_matrix_interference --section-sensitivity
 build/dev/test_matrix_interference --long-continuous
 build/dev/test_matrix_interference --long-continuous-hours
@@ -683,13 +687,15 @@ five-word UTC page, a single UTC word at the grid boundary and noise-only
 controls. The ordinary interference test covers section limits, reversals,
 missing input, reset, chunking, long rolling sums and the exact-start
 [scheduled phase retry](validation.md#scheduled-hf-receiver-checks).
-To replay the **separate** 29 December field archive, extract
-`AB3PI-30m-evidence.zip`, verify its `SHA256SUMS` and run
-`build/dev/test_matrix_hf_recordings --archive /path/to/extracted --sections`.
-The path must contain `B/va.be`, `B2/va.be` and `A2/va.be`. The replay
-keeps the recorded audio channel address while deriving the guarded
-search from the radio dial at zero and 0.05 Hz/s slew. These external
-recordings are optional. The regular tests and `--all` do not need them.
+
+For 29 December, `--early` checks 20 recordings with the original
+full-tone detector at zero carrier correction. `--sections` pairs
+short and sectioned integration on three Virginia recordings.
+`--sections-all` includes them and the twelve other complete recordings
+in the final series. These modes run separately from the 28 December
+`--all`. See the [field procedure](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/replay.md)
+for checksums, expected outcomes, original big-endian archive support
+and why the RF dial and the keyed audio address must remain separate.
 
 ### Matrix Modem accelerators
 

@@ -644,7 +644,8 @@ final receiver also passed the new ten-look and dropout regressions.
 
 ### Coherent sections on 30 m
 
-The 29 December 2026 Cedar Park recordings compare the same native
+The [29 December 2026 Cedar Park recordings](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/README.md)
+compare the same native
 receiver on the same 339 s of audio beginning 24 s into each file.
 The Virginia SDR recorded 12 kHz mono audio at K1RA. Each transmission
 used 16 positions at 31.25 Hz spacing and 163.84 s of DATA. The
@@ -726,6 +727,16 @@ workers per receiver. The [earlier study](../_ref/algorithms-matrixModem/fsk-hf-
 describes the original diagnostic variants and inputs. The operating
 receiver retains normalized broad or shorter evidence where appropriate.
 The tests hold transmission settings fixed across each comparison.
+
+**Archive verification.** The [Git replay](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/replay.md)
+on the native CPU test target reproduced 10 deliveries in 18 Virginia
+checks and the same 10 in 90 checks across all 15 final-series recordings.
+The three original big-endian inputs and the lossless files gave identical
+reported decisions, scores and sample positions. A truncated file and an
+incorrect frame count were rejected. The earlier seven transmissions
+gave six deliveries in 40 checks at zero applied correction, three
+recordings with suppression both off and on. All checks passed, including
+the separate 170 checks for 28 December. These counts reuse recordings.
 
 **Recordings.** On the same Virginia files as above, the guarded
 IC-7100/HF Best search at 10.1312 MHz recovered B, B2 and A2 with

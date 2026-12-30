@@ -1,0 +1,301 @@
+[deeper/candidate.txt]
+or2.be 11998.982163 17.381070173034615
+candidate 235 dt_ms 1020 offset -1 score 5.24171 next 4.67012 splits 4.43675 2.97615 accept 0 seconds 1.63142
+kk.be 11997.840181 15.403074308877086
+candidate 418 dt_ms 180 offset -1 score 4.64403 next 4.55314 splits 3.16998 3.39768 accept 0 seconds 1.65853
+
+[deeper/phase.log]
+or2.be 11998.982163 elapsed 17.381070173034615
+or2.be start=15.6811 df=-3.0000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.5228
+or2.be start=15.6811 df=-3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0630
+or2.be start=15.6811 df=-2.5000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.4515
+or2.be start=15.6811 df=-2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0450
+or2.be start=15.6811 df=-2.0000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.5036
+or2.be start=15.6811 df=-2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0700
+or2.be start=15.6811 df=-1.5000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.6184
+or2.be start=15.6811 df=-1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0783
+or2.be start=15.6811 df=-1.0000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.4725
+or2.be start=15.6811 df=-1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0544
+or2.be start=15.6811 df=-0.5000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.4465
+or2.be start=15.6811 df=-0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0540
+or2.be start=15.6811 df=0.0000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.4660
+or2.be start=15.6811 df=0.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0692
+or2.be start=15.6811 df=0.5000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.4860
+or2.be start=15.6811 df=0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0701
+or2.be start=15.6811 df=1.0000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.4710
+or2.be start=15.6811 df=1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0543
+or2.be start=15.6811 df=1.5000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.4684
+or2.be start=15.6811 df=1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0521
+or2.be start=15.6811 df=2.0000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.4912
+or2.be start=15.6811 df=2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0691
+or2.be start=15.6811 df=2.5000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.4580
+or2.be start=15.6811 df=2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0497
+or2.be start=15.6811 df=3.0000 guard=1 fixed=0 lines=0 changed=880 gaps=0 t=0.4892
+or2.be start=15.6811 df=3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0845
+kk.be 11997.840181 elapsed 15.403074308877086
+kk.be start=13.7031 df=-3.0000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.5765
+kk.be start=13.7031 df=-3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0972
+kk.be start=13.7031 df=-2.5000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.6070
+kk.be start=13.7031 df=-2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0759
+kk.be start=13.7031 df=-2.0000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.5353
+kk.be start=13.7031 df=-2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0634
+kk.be start=13.7031 df=-1.5000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.5180
+kk.be start=13.7031 df=-1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0706
+kk.be start=13.7031 df=-1.0000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.4657
+kk.be start=13.7031 df=-1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0665
+kk.be start=13.7031 df=-0.5000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.5689
+kk.be start=13.7031 df=-0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0560
+kk.be start=13.7031 df=0.0000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.5319
+kk.be start=13.7031 df=0.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0722
+kk.be start=13.7031 df=0.5000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.4714
+kk.be start=13.7031 df=0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0498
+kk.be start=13.7031 df=1.0000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.4689
+kk.be start=13.7031 df=1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0578
+kk.be start=13.7031 df=1.5000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.4836
+kk.be start=13.7031 df=1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0930
+kk.be start=13.7031 df=2.0000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.5007
+kk.be start=13.7031 df=2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0606
+kk.be start=13.7031 df=2.5000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.4453
+kk.be start=13.7031 df=2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0580
+kk.be start=13.7031 df=3.0000 guard=1 fixed=0 lines=0 changed=886 gaps=0 t=0.4787
+kk.be start=13.7031 df=3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0519
+
+[intermediate/kk-verify.txt]
+candidate 1004 dt_ms 180 offset -0.5 score 5.78751 next 4.85089 splits 3.52401 4.66077 accept 0 seconds 0.877319
+
+[intermediate/kk-whole.txt]
+kk.be start=16.1372 df=-3.0000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.3086
+kk.be start=16.1372 df=-3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0358
+kk.be start=16.1372 df=-2.5000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.3010
+kk.be start=16.1372 df=-2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0402
+kk.be start=16.1372 df=-2.0000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.3380
+kk.be start=16.1372 df=-2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0444
+kk.be start=16.1372 df=-1.5000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.3433
+kk.be start=16.1372 df=-1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0342
+kk.be start=16.1372 df=-1.0000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.3409
+kk.be start=16.1372 df=-1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0423
+kk.be start=16.1372 df=-0.5000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.3515
+kk.be start=16.1372 df=-0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0429
+kk.be start=16.1372 df=0.0000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.3106
+kk.be start=16.1372 df=0.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0380
+kk.be start=16.1372 df=0.5000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.2879
+kk.be start=16.1372 df=0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0368
+kk.be start=16.1372 df=1.0000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.3092
+kk.be start=16.1372 df=1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0355
+kk.be start=16.1372 df=1.5000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.3120
+kk.be start=16.1372 df=1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0373
+kk.be start=16.1372 df=2.0000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.2775
+kk.be start=16.1372 df=2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0353
+kk.be start=16.1372 df=2.5000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.3227
+kk.be start=16.1372 df=2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0362
+kk.be start=16.1372 df=3.0000 guard=1 fixed=0 lines=0 changed=1663 gaps=0 t=0.2828
+kk.be start=16.1372 df=3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0369
+
+[intermediate/or2-verify.txt]
+candidate 65 dt_ms 140 offset 2.5 score 5.02019 next 4.92291 splits 3.8448 3.25482 accept 0 seconds 0.859349
+
+[intermediate/or2-whole.txt]
+or2.be start=16.5752 df=-3.0000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2792
+or2.be start=16.5752 df=-3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0344
+or2.be start=16.5752 df=-2.5000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2874
+or2.be start=16.5752 df=-2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0403
+or2.be start=16.5752 df=-2.0000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2714
+or2.be start=16.5752 df=-2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0354
+or2.be start=16.5752 df=-1.5000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2778
+or2.be start=16.5752 df=-1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0339
+or2.be start=16.5752 df=-1.0000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2872
+or2.be start=16.5752 df=-1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0359
+or2.be start=16.5752 df=-0.5000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2764
+or2.be start=16.5752 df=-0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0341
+or2.be start=16.5752 df=0.0000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2748
+or2.be start=16.5752 df=0.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0354
+or2.be start=16.5752 df=0.5000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2890
+or2.be start=16.5752 df=0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0369
+or2.be start=16.5752 df=1.0000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2670
+or2.be start=16.5752 df=1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0356
+or2.be start=16.5752 df=1.5000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.3155
+or2.be start=16.5752 df=1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0374
+or2.be start=16.5752 df=2.0000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2924
+or2.be start=16.5752 df=2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0368
+or2.be start=16.5752 df=2.5000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2784
+or2.be start=16.5752 df=2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0370
+or2.be start=16.5752 df=3.0000 guard=1 fixed=0 lines=0 changed=1058 gaps=0 t=0.2658
+or2.be start=16.5752 df=3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0382
+
+[live/candidate.txt]
+or2.be 11998.982163 21.337870157012887
+candidate 1004 dt_ms 140 offset -0.5 score 12.7165 next 4.69695 splits 9.11626 8.86755 accept 1 seconds 0.757222
+next ordinal 379 score 4.90536 next 4.71689 accept 0
+experimental text ab3pi
+kk.be 11997.840186 20.52387432716985
+candidate 1004 dt_ms 180 offset -1 score 7.01142 next 5.41954 splits 3.83984 6.0758 accept 1 seconds 0.812181
+next ordinal 473 score 4.95006 next 4.94422 accept 0
+experimental text ab3pi
+
+[live/kk-native.txt]
+kk.be start=18.8239 df=-3.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1671
+kk.be start=18.8239 df=-3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0181
+kk.be start=18.8239 df=-2.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1731
+kk.be start=18.8239 df=-2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0175
+kk.be start=18.8239 df=-2.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1782
+kk.be start=18.8239 df=-2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0168
+kk.be start=18.8239 df=-1.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1795
+kk.be start=18.8239 df=-1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0175
+kk.be start=18.8239 df=-1.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1722
+kk.be start=18.8239 df=-1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0175
+kk.be start=18.8239 df=-0.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1825
+kk.be start=18.8239 df=-0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0219
+kk.be start=18.8239 df=0.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1758
+kk.be start=18.8239 df=0.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0182
+kk.be start=18.8239 df=0.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1732
+kk.be start=18.8239 df=0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0184
+kk.be start=18.8239 df=1.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1710
+kk.be start=18.8239 df=1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0172
+kk.be start=18.8239 df=1.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1905
+kk.be start=18.8239 df=1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0172
+kk.be start=18.8239 df=2.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1750
+kk.be start=18.8239 df=2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0160
+kk.be start=18.8239 df=2.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1659
+kk.be start=18.8239 df=2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0180
+kk.be start=18.8239 df=3.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1707
+kk.be start=18.8239 df=3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0179
+
+[live/phase.log]
+ak.be 11998.840689 elapsed 21.8678706315126
+ak.be start=20.1679 df=-3.0000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2251
+ak.be start=20.1679 df=-3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0435
+ak.be start=20.1679 df=-2.5000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2306
+ak.be start=20.1679 df=-2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0547
+ak.be start=20.1679 df=-2.0000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2395
+ak.be start=20.1679 df=-2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0459
+ak.be start=20.1679 df=-1.5000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2531
+ak.be start=20.1679 df=-1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0528
+ak.be start=20.1679 df=-1.0000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2340
+ak.be start=20.1679 df=-1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0483
+ak.be start=20.1679 df=-0.5000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2667
+ak.be start=20.1679 df=-0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0568
+ak.be start=20.1679 df=0.0000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2684
+ak.be start=20.1679 df=0.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0559
+ak.be start=20.1679 df=0.5000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2745
+ak.be start=20.1679 df=0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0796
+ak.be start=20.1679 df=1.0000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2463
+ak.be start=20.1679 df=1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0440
+ak.be start=20.1679 df=1.5000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2071
+ak.be start=20.1679 df=1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0419
+ak.be start=20.1679 df=2.0000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2166
+ak.be start=20.1679 df=2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0523
+ak.be start=20.1679 df=2.5000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2114
+ak.be start=20.1679 df=2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0437
+ak.be start=20.1679 df=3.0000 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.1937
+ak.be start=20.1679 df=3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0425
+kk.be 11997.840186 elapsed 20.52387432716985
+kk.be start=18.8239 df=-3.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1792
+kk.be start=18.8239 df=-3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0194
+kk.be start=18.8239 df=-2.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.2069
+kk.be start=18.8239 df=-2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0218
+kk.be start=18.8239 df=-2.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1856
+kk.be start=18.8239 df=-2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0215
+kk.be start=18.8239 df=-1.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1866
+kk.be start=18.8239 df=-1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0207
+kk.be start=18.8239 df=-1.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1808
+kk.be start=18.8239 df=-1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0200
+kk.be start=18.8239 df=-0.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1850
+kk.be start=18.8239 df=-0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0201
+kk.be start=18.8239 df=0.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1882
+kk.be start=18.8239 df=0.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0195
+kk.be start=18.8239 df=0.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1700
+kk.be start=18.8239 df=0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0180
+kk.be start=18.8239 df=1.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1791
+kk.be start=18.8239 df=1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0224
+kk.be start=18.8239 df=1.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1950
+kk.be start=18.8239 df=1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0264
+kk.be start=18.8239 df=2.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1905
+kk.be start=18.8239 df=2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0203
+kk.be start=18.8239 df=2.5000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1847
+kk.be start=18.8239 df=2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0219
+kk.be start=18.8239 df=3.0000 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.1869
+kk.be start=18.8239 df=3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0197
+or2.be 11998.982163 elapsed 21.337870157012887
+or2.be start=19.6379 df=-3.0000 guard=1 fixed=0 lines=0 changed=35 gaps=0 t=0.1637
+or2.be start=19.6379 df=-3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0225
+or2.be start=19.6379 df=-2.5000 guard=1 fixed=0 lines=0 changed=35 gaps=0 t=0.1968
+or2.be start=19.6379 df=-2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0228
+or2.be start=19.6379 df=-2.0000 guard=1 fixed=0 lines=0 changed=35 gaps=0 t=0.1711
+or2.be start=19.6379 df=-2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0215
+or2.be start=19.6379 df=-1.5000 guard=1 fixed=0 lines=0 changed=35 gaps=0 t=0.1614
+or2.be start=19.6379 df=-1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0210
+or2.be start=19.6379 df=-1.0000 guard=1 fixed=0 d=0 score=11.7168 pos=1330688 d=3 score=3.6147 pos=2643456 msg=ab3pi lines=0 changed=35 gaps=0 t=0.1910
+or2.be start=19.6379 df=-1.0000 guard=0 fixed=0 d=0 score=11.7080 pos=1330688 d=3 score=3.6147 pos=2643456 msg=ab3pi lines=0 changed=0 gaps=0 t=0.0401
+or2.be start=19.6379 df=-0.5000 guard=1 fixed=0 d=0 score=13.5896 pos=1330688 d=3 score=4.1015 pos=2643456 msg=ab3pi lines=0 changed=35 gaps=0 t=0.1839
+or2.be start=19.6379 df=-0.5000 guard=0 fixed=0 d=0 score=13.5842 pos=1330688 d=3 score=4.1015 pos=2643456 msg=ab3pi lines=0 changed=0 gaps=0 t=0.0473
+or2.be start=19.6379 df=0.0000 guard=1 fixed=0 d=0 score=10.2339 pos=1330688 d=3 score=4.3173 pos=2642944 msg=ab3pi lines=0 changed=35 gaps=0 t=0.2024
+or2.be start=19.6379 df=0.0000 guard=0 fixed=0 d=0 score=10.2322 pos=1330688 d=3 score=4.3173 pos=2642944 msg=ab3pi lines=0 changed=0 gaps=0 t=0.0519
+or2.be start=19.6379 df=0.5000 guard=1 fixed=0 lines=0 changed=35 gaps=0 t=0.1534
+or2.be start=19.6379 df=0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0166
+or2.be start=19.6379 df=1.0000 guard=1 fixed=0 lines=0 changed=35 gaps=0 t=0.1597
+or2.be start=19.6379 df=1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0179
+or2.be start=19.6379 df=1.5000 guard=1 fixed=0 lines=0 changed=35 gaps=0 t=0.1466
+or2.be start=19.6379 df=1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0202
+or2.be start=19.6379 df=2.0000 guard=1 fixed=0 lines=0 changed=35 gaps=0 t=0.1542
+or2.be start=19.6379 df=2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0203
+or2.be start=19.6379 df=2.5000 guard=1 fixed=0 lines=0 changed=35 gaps=0 t=0.1636
+or2.be start=19.6379 df=2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0204
+or2.be start=19.6379 df=3.0000 guard=1 fixed=0 lines=0 changed=35 gaps=0 t=0.1604
+or2.be start=19.6379 df=3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0199
+pa2.be 11998.920121 elapsed 21.7888703528497
+pa2.be start=20.0889 df=-3.0000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1520
+pa2.be start=20.0889 df=-3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0197
+pa2.be start=20.0889 df=-2.5000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1500
+pa2.be start=20.0889 df=-2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0191
+pa2.be start=20.0889 df=-2.0000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1641
+pa2.be start=20.0889 df=-2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0205
+pa2.be start=20.0889 df=-1.5000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1501
+pa2.be start=20.0889 df=-1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0185
+pa2.be start=20.0889 df=-1.0000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1533
+pa2.be start=20.0889 df=-1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0212
+pa2.be start=20.0889 df=-0.5000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1626
+pa2.be start=20.0889 df=-0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0235
+pa2.be start=20.0889 df=0.0000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1740
+pa2.be start=20.0889 df=0.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0208
+pa2.be start=20.0889 df=0.5000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1493
+pa2.be start=20.0889 df=0.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0205
+pa2.be start=20.0889 df=1.0000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1560
+pa2.be start=20.0889 df=1.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0196
+pa2.be start=20.0889 df=1.5000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1624
+pa2.be start=20.0889 df=1.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0191
+pa2.be start=20.0889 df=2.0000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1700
+pa2.be start=20.0889 df=2.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0224
+pa2.be start=20.0889 df=2.5000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1671
+pa2.be start=20.0889 df=2.5000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0201
+pa2.be start=20.0889 df=3.0000 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.1692
+pa2.be start=20.0889 df=3.0000 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0203
+
+[live/replay.log]
+ak.be 11998.840689 elapsed 21.8678706315126
+ak.be start=20.1679 guard=1 fixed=0 lines=0 changed=17167 gaps=0 t=0.2305
+ak.be start=20.1679 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0491
+ak.be start=20.6679 guard=1 fixed=0 lines=0 changed=15937 gaps=0 t=0.2385
+ak.be start=20.6679 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0497
+ak.be start=19.5679 guard=1 fixed=0 lines=0 changed=17812 gaps=0 t=0.2688
+ak.be start=19.5679 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0505
+kk.be 11997.840186 elapsed 20.52387432716985
+kk.be start=18.8239 guard=1 fixed=0 lines=0 changed=165 gaps=0 t=0.2139
+kk.be start=18.8239 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0236
+kk.be start=19.3239 guard=1 fixed=0 lines=0 changed=194 gaps=0 t=0.1986
+kk.be start=19.3239 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0217
+kk.be start=18.2239 guard=1 fixed=0 lines=0 changed=160 gaps=0 t=0.1978
+kk.be start=18.2239 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0248
+or2.be 11998.982163 elapsed 21.337870157012887
+or2.be start=19.6379 guard=1 fixed=0 lines=0 changed=35 gaps=0 t=0.1933
+or2.be start=19.6379 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0241
+or2.be start=20.1379 guard=1 fixed=0 lines=0 changed=24 gaps=0 t=0.1975
+or2.be start=20.1379 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0241
+or2.be start=19.0379 guard=1 fixed=0 lines=0 changed=28 gaps=0 t=0.2304
+or2.be start=19.0379 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0255
+pa2.be 11998.920121 elapsed 21.7888703528497
+pa2.be start=20.0889 guard=1 fixed=0 lines=0 changed=184 gaps=0 t=0.2599
+pa2.be start=20.0889 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0390
+pa2.be start=20.5889 guard=1 fixed=0 lines=0 changed=133 gaps=0 t=0.2121
+pa2.be start=20.5889 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0229
+pa2.be start=19.4889 guard=1 fixed=0 lines=0 changed=230 gaps=0 t=0.2309
+pa2.be start=19.4889 guard=0 fixed=0 lines=0 changed=0 gaps=0 t=0.0248

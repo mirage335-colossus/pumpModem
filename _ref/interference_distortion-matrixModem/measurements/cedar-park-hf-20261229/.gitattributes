@@ -1,0 +1,4 @@
+* text eol=lf
+*.flac binary
+*.raw binary
+*.png binary

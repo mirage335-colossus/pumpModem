@@ -1,0 +1,183 @@
+[A-deeper.txt]
+or2 fs=11998.982163 provisional_start=362.381070 received_s=735.038 overload_flags=10 sha256=28ecdf99bbfebb648550d51386aa376eacdee94636142370dcf725aabfbd8223
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=659 offset_hz=0 dt_ms=1340 z=4.222051 second=4.196461 split=4.242264,1.728618 admit=0
+search candidate=103 offset_hz=3 dt_ms=380 z=5.21443 second=4.826258 split=2.35396,5.020358 admit=0
+kk fs=11997.840181 provisional_start=360.403074 received_s=735.023 overload_flags=0 sha256=a02eafc5819b83b8b2b3bdc969009d36b64789d027a495c950176d9253c4675c
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=338 offset_hz=0 dt_ms=-1460 z=4.518719 second=4.297841 split=5.18021,1.210224 admit=0
+search candidate=949 offset_hz=-2 dt_ms=100 z=5.313657 second=4.606391 split=4.508906,3.00574 admit=0
+
+[A-intermediate.txt]
+or2 fs=11998.982163 provisional_start=363.275170 received_s=750.016 overload_flags=3 sha256=766286894e9b6cadf5e4859668398e01e138de2def122de67e8cd030d9bb6e20
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=440 offset_hz=0 dt_ms=980 z=4.265348 second=3.994175 split=1.051203,4.98091 admit=0
+search candidate=413 offset_hz=1.5 dt_ms=-940 z=5.16038 second=5.124694 split=3.251768,4.046111 admit=0
+kk fs=11997.840176 provisional_start=362.837174 received_s=750.002 overload_flags=0 sha256=3acc2a41f8b3f4b544413639a5ee2f96f59a1c44ab4333780887121c21abb248
+profile=A mode=search data_s=163.84 prior_hz=0
+prior candidate=881 offset_hz=0 dt_ms=-1500 z=4.717409 second=4.132233 split=4.195914,2.475509 admit=0
+search candidate=178 offset_hz=-2 dt_ms=-100 z=4.801868 second=4.717409 split=2.74024,4.050627 admit=0
+
+[A-native.txt]
+kk fs=11997.840176 provisional_start=362.837174 received_s=750.002 overload_flags=0 sha256=3acc2a41f8b3f4b544413639a5ee2f96f59a1c44ab4333780887121c21abb248
+profile=A mode=native data_s=163.84 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique none
+or2 fs=11998.982163 provisional_start=363.275170 received_s=750.016 overload_flags=3 sha256=766286894e9b6cadf5e4859668398e01e138de2def122de67e8cd030d9bb6e20
+profile=A mode=native data_s=163.84 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique none
+
+[B-deeper.txt]
+or2 fs=11998.982163 provisional_start=362.381070 received_s=735.038 overload_flags=10 sha256=28ecdf99bbfebb648550d51386aa376eacdee94636142370dcf725aabfbd8223
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=433 offset_hz=0 dt_ms=300 z=5.102047 second=4.597859 split=2.784422,4.430962 admit=0
+search candidate=433 offset_hz=-0.125 dt_ms=540 z=5.934948 second=5.356286 split=2.59984,5.793443 admit=0
+short_sum candidate=323 offset_hz=0.5 dt_ms=-1060 z=4.854052 second=4.770559 split=2.528098,4.336568 admit=0
+kk fs=11997.840181 provisional_start=360.403074 received_s=735.023 overload_flags=0 sha256=a02eafc5819b83b8b2b3bdc969009d36b64789d027a495c950176d9253c4675c
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=474 offset_hz=0 dt_ms=1100 z=4.219829 second=3.895022 split=2.10645,3.861289 admit=0
+search candidate=108 offset_hz=-1.375 dt_ms=-380 z=5.239208 second=5.227976 split=3.591261,3.818098 admit=0
+short_sum candidate=966 offset_hz=0.5 dt_ms=700 z=4.572177 second=4.548774 split=3.902868,2.563167 admit=0
+
+[B-intermediate.txt]
+or2 fs=11998.982163 provisional_start=363.275170 received_s=750.016 overload_flags=3 sha256=766286894e9b6cadf5e4859668398e01e138de2def122de67e8cd030d9bb6e20
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=302 offset_hz=0 dt_ms=260 z=5.394712 second=4.26599 split=3.866423,3.762851 admit=0
+search candidate=302 offset_hz=0 dt_ms=260 z=5.394712 second=5.194251 split=3.866423,3.762851 admit=0
+short_sum candidate=903 offset_hz=-3 dt_ms=-460 z=4.976268 second=4.958664 split=3.060253,3.977252 admit=0
+kk fs=11997.840176 provisional_start=362.837174 received_s=750.002 overload_flags=0 sha256=3acc2a41f8b3f4b544413639a5ee2f96f59a1c44ab4333780887121c21abb248
+profile=B mode=search data_s=163.84 prior_hz=0
+prior candidate=915 offset_hz=0 dt_ms=1140 z=4.409553 second=4.308807 split=3.651127,2.584922 admit=0
+search candidate=320 offset_hz=2.5 dt_ms=-20 z=5.296069 second=5.168568 split=2.556674,4.933099 admit=0
+short_sum candidate=271 offset_hz=-0.5 dt_ms=500 z=5.080075 second=4.978517 split=3.83282,3.351491 admit=0
+
+[B-native.txt]
+kk fs=11997.840176 provisional_start=362.837174 received_s=750.002 overload_flags=0 sha256=3acc2a41f8b3f4b544413639a5ee2f96f59a1c44ab4333780887121c21abb248
+profile=B mode=native data_s=163.84 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.875 count=0 gaps=0
+native offset_hz=-2.75 count=0 gaps=0
+native offset_hz=-2.625 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2.375 count=0 gaps=0
+native offset_hz=-2.25 count=0 gaps=0
+native offset_hz=-2.125 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.875 count=0 gaps=0
+native offset_hz=-1.75 count=0 gaps=0
+native offset_hz=-1.625 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1.375 count=0 gaps=0
+native offset_hz=-1.25 count=0 gaps=0
+native offset_hz=-1.125 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.875 count=0 gaps=0
+native offset_hz=-0.75 count=0 gaps=0
+native offset_hz=-0.625 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=-0.375 count=0 gaps=0
+native offset_hz=-0.25 count=0 gaps=0
+native offset_hz=-0.125 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.125 count=0 gaps=0
+native offset_hz=0.25 count=0 gaps=0
+native offset_hz=0.375 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=0.625 count=0 gaps=0
+native offset_hz=0.75 count=0 gaps=0
+native offset_hz=0.875 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.125 count=0 gaps=0
+native offset_hz=1.25 count=0 gaps=0
+native offset_hz=1.375 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=1.625 count=0 gaps=0
+native offset_hz=1.75 count=0 gaps=0
+native offset_hz=1.875 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.125 count=0 gaps=0
+native offset_hz=2.25 count=0 gaps=0
+native offset_hz=2.375 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=2.625 count=0 gaps=0
+native offset_hz=2.75 count=0 gaps=0
+native offset_hz=2.875 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique none
+or2 fs=11998.982163 provisional_start=363.275170 received_s=750.016 overload_flags=3 sha256=766286894e9b6cadf5e4859668398e01e138de2def122de67e8cd030d9bb6e20
+profile=B mode=native data_s=163.84 prior_hz=0
+native offset_hz=-3 count=0 gaps=0
+native offset_hz=-2.875 count=0 gaps=0
+native offset_hz=-2.75 count=0 gaps=0
+native offset_hz=-2.625 count=0 gaps=0
+native offset_hz=-2.5 count=0 gaps=0
+native offset_hz=-2.375 count=0 gaps=0
+native offset_hz=-2.25 count=0 gaps=0
+native offset_hz=-2.125 count=0 gaps=0
+native offset_hz=-2 count=0 gaps=0
+native offset_hz=-1.875 count=0 gaps=0
+native offset_hz=-1.75 count=0 gaps=0
+native offset_hz=-1.625 count=0 gaps=0
+native offset_hz=-1.5 count=0 gaps=0
+native offset_hz=-1.375 count=0 gaps=0
+native offset_hz=-1.25 count=0 gaps=0
+native offset_hz=-1.125 count=0 gaps=0
+native offset_hz=-1 count=0 gaps=0
+native offset_hz=-0.875 count=0 gaps=0
+native offset_hz=-0.75 count=0 gaps=0
+native offset_hz=-0.625 count=0 gaps=0
+native offset_hz=-0.5 count=0 gaps=0
+native offset_hz=-0.375 count=0 gaps=0
+native offset_hz=-0.25 count=0 gaps=0
+native offset_hz=-0.125 count=0 gaps=0
+native offset_hz=0 count=0 gaps=0
+native offset_hz=0.125 count=0 gaps=0
+native offset_hz=0.25 count=0 gaps=0
+native offset_hz=0.375 count=0 gaps=0
+native offset_hz=0.5 count=0 gaps=0
+native offset_hz=0.625 count=0 gaps=0
+native offset_hz=0.75 count=0 gaps=0
+native offset_hz=0.875 count=0 gaps=0
+native offset_hz=1 count=0 gaps=0
+native offset_hz=1.125 count=0 gaps=0
+native offset_hz=1.25 count=0 gaps=0
+native offset_hz=1.375 count=0 gaps=0
+native offset_hz=1.5 count=0 gaps=0
+native offset_hz=1.625 count=0 gaps=0
+native offset_hz=1.75 count=0 gaps=0
+native offset_hz=1.875 count=0 gaps=0
+native offset_hz=2 count=0 gaps=0
+native offset_hz=2.125 count=0 gaps=0
+native offset_hz=2.25 count=0 gaps=0
+native offset_hz=2.375 count=0 gaps=0
+native offset_hz=2.5 count=0 gaps=0
+native offset_hz=2.625 count=0 gaps=0
+native offset_hz=2.75 count=0 gaps=0
+native offset_hz=2.875 count=0 gaps=0
+native offset_hz=3 count=0 gaps=0
+native_unique none

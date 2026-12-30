@@ -390,7 +390,8 @@ if(NOT DATAPUMP_BUILD_WASM)
       target_link_libraries(test_matrix_hf_recordings PRIVATE datapump_matrix
         "${DATAPUMP_HF_SNDFILE}" "${DATAPUMP_HF_FFTW3}")
       target_compile_definitions(test_matrix_hf_recordings PRIVATE
-        HF_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228")
+        HF_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228"
+        HF_SECTION_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229")
     endif()
     add_executable(test_matrix_interleave tests/test_matrix_interleave.cpp)
     target_link_libraries(test_matrix_interleave PRIVATE datapump_matrix)

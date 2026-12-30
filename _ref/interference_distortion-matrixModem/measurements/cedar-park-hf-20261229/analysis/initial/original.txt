@@ -1,0 +1,27 @@
+[fourth/original.txt]
+RMS2500 0.121841 df 0.5
+ 0.1 baseline 0 1/1 wrong=0 partial=0 gaps=0 peak=12.5757
+ 0.0  0.0  0.0  0.0 cw -22 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0 cw -18 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0 cw -15 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 1.0  1.0  1.0  1.0 cw -10 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 1.1  1.1  1.1  1.1 cw 0 4/4 wrong=0 partial=0 gaps=0 peak=9.25055
+ 0.1  0.1  0.1  0.1 sweep -22 4/4 wrong=0 partial=0 gaps=0 peak=12.4402
+ 0.1  0.1  0.1  0.1 sweep -18 4/4 wrong=0 partial=0 gaps=0 peak=12.0724
+ 0.1  0.1  0.1  0.1 sweep -15 4/4 wrong=0 partial=0 gaps=0 peak=11.2801
+ 1.0  0.0  0.0  1.0 sweep -10 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 1.0  1.0  1.0  1.0 sweep 0 0/4 wrong=0 partial=0 gaps=0 peak=0
+
+[third/original.txt]
+RMS2500 0.144301 df 1
+ 0.1 baseline 0 1/1 wrong=0 partial=0 gaps=0 peak=10.4793
+ 0.0  0.0  0.0  0.0 cw -22 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0 cw -18 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 0.0  0.0  0.0  0.0 cw -15 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 1.0  1.0  1.0  1.0 cw -10 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 1.1  1.1  1.1  1.1 cw 0 4/4 wrong=0 partial=0 gaps=0 peak=9.76502
+ 0.1  0.1  0.1  0.1 sweep -22 4/4 wrong=0 partial=0 gaps=0 peak=10.1535
+ 0.1  0.1  0.1  0.1 sweep -18 4/4 wrong=0 partial=0 gaps=0 peak=9.57448
+ 0.0  0.0  0.0  0.0 sweep -15 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 1.0  0.0  1.0  1.0 sweep -10 0/4 wrong=0 partial=0 gaps=0 peak=0
+ 1.0  1.0  1.0  1.0 sweep 0 0/4 wrong=0 partial=0 gaps=0 peak=0

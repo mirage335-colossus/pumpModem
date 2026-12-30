@@ -1,0 +1,20 @@
+[fourth/matched.txt]
+or2.be 11998.982163 elapsed 19.970970189819283
+or2.be 512 ratio 1.30707 est dB/2500 -33.1895 delay 0.1185 hz 0.90625 split delay 0.1055 0.214 hz 0.90625 0.90625
+or2.be 2048 ratio 1.75228 est dB/2500 -35.3186 delay 0.1175 hz 1.39453 split delay 0.1175 0.023 hz 1.39453 0.90625
+kk.be 11997.840204 elapsed 18.592974468631095
+kk.be 512 ratio 1.42759 est dB/2500 -31.7515 delay 0.1615 hz 0.90625 split delay 0.165 0.1615 hz 0.90625 0.90625
+kk.be 2048 ratio 2.45725 est dB/2500 -32.4471 delay 0.12 hz 0.417969 split delay 0.12 0.1195 hz 0.417969 0.417969
+
+[second/matched.txt]
+or2.be 11998.982308 elapsed 21.69517019960332
+or2.be 512 ratio 1.51592 est dB/2500 -30.9359 delay 0.17 hz -1.04688 split delay 0.164 0.139 hz 0.90625 -1.04688
+or2.be 2048 ratio 2.9877 est dB/2500 -31.0989 delay 0.1705 hz -0.558594 split delay 0.1705 0.1705 hz -0.558594 -0.558594
+
+[third/matched.txt]
+or2.be 11998.982163 elapsed 20.179670369872994
+or2.be 512 ratio 1.585 est dB/2500 -30.3902 delay 0.116 hz 0.90625 split delay 0.115 0.116 hz 0.90625 0.90625
+or2.be 2048 ratio 2.7447 est dB/2500 -31.6652 delay 0.116 hz 0.90625 split delay 0.116 0.116 hz 0.90625 0.90625
+kk.be 11997.840179 elapsed 19.610674425613936
+kk.be 512 ratio 1.25945 est dB/2500 -33.9212 delay 0.0845 hz 0.90625 split delay 0.1655 0.392 hz -1.04688 -1.04688
+kk.be 2048 ratio 1.88722 est dB/2500 -34.6021 delay 0.1165 hz 0.417969 split delay 0.1765 0.1165 hz 2.85938 0.90625
