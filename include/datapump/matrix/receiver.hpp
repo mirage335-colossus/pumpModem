@@ -195,6 +195,11 @@ struct Search {
     // Fixed-dial propagation spread. This sets the duration of phase
     // integration independently of the radio's absolute tuning error.
     float mfsk_section_doppler_hz = 0.f;
+    // Planner bounds for fixed-dial integration. An undeclared diffusion
+    // keeps the standard duration ceiling. Environmental slew need not
+    // request the separate wide-offset capture and power aperture.
+    std::optional<float> mfsk_section_phase_rad_sqrt_s;
+    float mfsk_section_slew_hz_per_second = 0.f;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.

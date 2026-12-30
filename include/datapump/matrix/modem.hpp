@@ -1018,6 +1018,7 @@ struct MfskCode {
     struct Placement {
         std::array<std::uint8_t, 64> position{};
         std::uint8_t symbol{};
+        std::uint8_t phase_quarters{};
         std::uint16_t fhss_channel{};
         std::size_t offset{};
     };
@@ -1054,7 +1055,8 @@ private:
 
 Schedule make_schedule(const Profile&, const Crypto&, std::uint64_t ordinal);
 Schedule make_utc_opening_schedule(const Profile&, const Crypto&, std::uint64_t opening);
-detail::MfskCode make_mfsk_code(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t& word_mask);
+detail::MfskCode make_mfsk_code(const Profile&, const Crypto&, std::uint64_t ordinal,
+                              std::uint16_t& word_mask, bool phases = false);
 // A bounded slice of the illustrated word-relative RF schedule. Random access
 // avoids retaining millions of hops for a multi-day rolling word.
 std::vector<double> fhss_shifts(const Profile&, const Crypto&, std::uint64_t ordinal,

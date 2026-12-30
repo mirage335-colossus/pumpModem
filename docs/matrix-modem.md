@@ -4978,51 +4978,90 @@ or new search dimension. Coherent, hopping, Helper-assisted, satellite
 tracking, wider spread and multiple-window searches keep their own
 estimators. See [long HF replay results](validation.md#long-hf-interference-and-drifting-sub9-lines).
 
-**Coherent sections for slow HF tones.** A carrier can stay coherent
-for much longer than a 16 or 32 ms FFT look and still lose phase
-within a 2.56 s tone. The [section integrator](../src/matrix/mfsk_sections.cpp)
-uses up to 640 ms of phase at a time. It sums powers of disjoint
-sections inside each candidate tone. It never carries phase across a
-keyed tone transition. The 640 ms limit comes from a
+#### Coherent sections for slow HF tones
+
+The agreed schedule fixes the candidate tone boundaries. The receiver
+still has to account for carrier error and the phase response of the
+path. The [section integrator](../src/matrix/mfsk_sections.cpp)
+rotates successive 16 or 32 ms FFT coefficients to each trial frequency,
+sums them within a section and accumulates the powers of disjoint sections
+inside the candidate tone. The standard ceiling of 640 ms comes from the
 [30 m field comparison](validation.md#coherent-sections-on-30-m).
-It is a working compromise for slow fading.
 
-On fixed channels with interference suppression on, the receiver can
-use sections for coded MFSK with 16–64 positions, at least 20 looks,
-one window and at most one padded bin of tuning error. It chooses an
-exact divisor of the tone length with at least four looks. The planner
-limits the declared Doppler spread to half a cycle per section. Fast
-spread can shorten the section or restore the original short looks.
-Wide-offset, hopping, Helper-assisted, satellite and very long
-full-symbol coherent searches retain their existing estimators.
-Where the planner also requests full-symbol integration, the receiver
-keeps 35% of that power and 65% of the section estimate before scaling.
-Where just one frequency fits the section grid in power mode, the
-original short-look power also contributes on a matched noise scale.
-This protects against phase cancellation from a residual frequency
-offset. Exact clean-grid sums and an active long-tone background
-correction take priority.
+With interference suppression on, fixed-dial coded MFSK can use sections
+for 16–64 positions, at least 20 looks, one window and tuning uncertainty
+within one padded FFT bin. Hopping, Helper, satellite, wide-offset pools
+and very long full-symbol coherent reception keep their own estimators.
+The receiver chooses an exact divisor of the hold, at least four looks,
+before testing words. For section duration `T` and tone duration `H` in
+seconds it checks the following bounds.
 
-Each frequency trial uses the nearest existing padded FFT coefficient
-and a rolling phase rotation. The grid spacing is half a cycle per
-section, with at most 29 offsets. A shared frequency preference follows
-repeated excess across the physical positions over about 48 sections.
-It has at most a 3:1 weight ratio. Every offset stays eligible after
-a fade. The receiver limits individual powers to five times the row
-mean and bounds the row variance before scoring. All of this precedes
-the keyed mapping. CPU and accelerator scoring share one physical row
-and its measured moments, with the same tail test and quiet completion
-rules. The workspace estimate includes the sliding sums and delay rings.
-The additional state is independent of the number of words, keys and
-start times. Transmission, interleaving and link-budget credit are unchanged.
+- The frequency spacing is `0.5/T` Hz. A tuning radius `R` in Hz needs
+  `1 + 2 floor(2 R T + 0.5)` offsets, limited to 29. The nearest trial
+  is within a quarter cycle. At 640 ms, 10.938 Hz fits and 11.328125 Hz
+  rounds outward to 31 offsets, requiring a shorter divisor.
+- The propagation width times `T` must fit half a cycle. Declared
+  oscillator phase diffusion times `sqrt(T)` must fit 0.2 rad.
+- Each offset is accumulated across the whole tone. Declared slew
+  times `H` must fit one section frequency step. Environmental slew
+  also counts when the radio has no explicit guarded search.
 
-An [offline comparison of section lengths](../_ref/algorithms-matrixModem/fsk-hf-section-length.md)
-found missed weak signals when declaring a small carrier slew or crossing
-the seven-cycle tuning limit. Longer sections helped on stable synthetic
-carriers and lost some signals with changing phase. The [tests with a
-shared schedule](../_ref/algorithms-matrixModem/fsk-hf-section-length.md#what-the-agreed-pattern-changes)
-hold the agreed waveform fixed. They compare exact timing with simulated
-UTC acquisition and identify which plans could benefit.
+A shared preference tracks recurring excess at each offset over about
+48 sections. The maximum weight ratio is 3 to 1. Every offset stays
+eligible after fades. The receiver limits individual powers to five
+times the row mean and bounds the row variance. Exact clean-grid sums
+and an active long-tone interference refinement take priority.
+
+The receiver can retain complementary evidence in one physical row.
+
+- A guarded five-bin search with at most 0.05 Hz/s slew and 0.1 Hz
+  propagation width keeps 20% of the normalized broad power and 80% of
+  the section estimate. The full capture guard stays in force. Faster
+  or wider guarded searches keep the ordinary detector. A blend cannot
+  guarantee every reception the broad detector would make alone.
+- In centre-only power mode, a 640 ms bank can be joined by a 1.28 or
+  2.56 s bank if the propagation width is at most 0.1 Hz, oscillator
+  diffusion is declared and both banks fit. The longest eligible bank
+  contributes 60% and the 640 ms bank 40% after separate normalization.
+  This retains evidence through unexpected phase changes. Manual
+  searches with no diffusion declaration keep the standard ceiling.
+- For full-symbol coherent reception the existing mix is 35% full-symbol
+  and 65% section power before scaling. With a single frequency in
+  unguarded power mode the short-look sum contributes at a matched
+  noise scale to protect against residual phase cancellation.
+
+All these choices precede keyed placement. CPU and device scoring use
+the measured moments of the combined row, including correlation, with
+one word decision and the same quiet-slot rules. The planner charges
+the selected banks for work and storage without extra link-budget
+credit. These costs can affect Auto ranking. Both ends still need the
+same agreed profile, including copies, layout and channel address.
+
+#### Using scheduled phase across coded tones
+
+A separate
+[phase retry](../src/matrix/mfsk_phase.hpp) uses the canonical quarter-turn
+draw for each tone and the candidate word's position at that tone.
+It is restricted to an exact configured start with full-symbol coherent
+reception, no clock search, one lane, 2–160 looks and at most 256 tones.
+It requires explicit diffusion within 0.2 rad over the word, combined
+carrier radius and propagation width within one eighth of a cycle over
+the word, and slew times squared word duration at most one eighth of
+a cycle. A discontinuity removes exact timing. Ordinary blind reception
+and live GUI operation use the section and power detectors. The GUI
+offers exact timing for aligned simulations.
+
+Power has first admission with a two-branch allowance. On a miss the
+CPU removes each scheduled rotation, combines normalized complex
+coefficients and tests a common phase. Its conditional tail calculation
+charges all 1,024 candidate words and 16 directions. A phase delivery
+reports the full tone count in `coherent_window`. The [bank](../src/matrix/coded_mfsk.hpp)
+charges the extra complex history only for eligible receivers. Frequency-
+dependent multipath and rapid channel changes can still make power the
+better detector. See the [paired receiver results](validation.md#scheduled-hf-receiver-checks)
+and [earlier section experiments](../_ref/algorithms-matrixModem/fsk-hf-section-length.md).
+
+#### Row weighting and line tracking
 
 For narrow noncoherent coded spread searches and the long centre-only path, the receiver also
 limits the influence of a high-variance row during acquisition. All

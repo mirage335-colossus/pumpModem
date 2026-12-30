@@ -678,12 +678,17 @@ minutes to generate. These tests do not open audio devices or transmit.
 
 The [coherent section comparison](validation.md#coherent-sections-on-30-m)
 uses the same generated samples and interference filters in both runs.
-The ordinary interference test also checks phase reversals, a missing
-quarter of the page, noise, reset, input chunking and long rolling sums.
+`--section-sensitivity` also checks stable longer integration, a guarded
+five-word UTC page, a single UTC word at the grid boundary and noise-only
+controls. The ordinary interference test covers section limits, reversals,
+missing input, reset, chunking, long rolling sums and the exact-start
+[scheduled phase retry](validation.md#scheduled-hf-receiver-checks).
 To replay the **separate** 29 December field archive, extract
 `AB3PI-30m-evidence.zip`, verify its `SHA256SUMS` and run
 `build/dev/test_matrix_hf_recordings --archive /path/to/extracted --sections`.
-The path must contain `B/va.be`, `B2/va.be` and `A2/va.be`. These external
+The path must contain `B/va.be`, `B2/va.be` and `A2/va.be`. The replay
+keeps the recorded audio channel address while deriving the guarded
+search from the radio dial at zero and 0.05 Hz/s slew. These external
 recordings are optional. The regular tests and `--all` do not need them.
 
 ### Matrix Modem accelerators

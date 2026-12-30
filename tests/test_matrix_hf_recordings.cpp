@@ -2,6 +2,7 @@
 // The receiver sees recorded IQ and a public search profile, never a reference
 // word, transmitted sequence, or measured start. Only the IF test injects DATA.
 #include "datapump/crypto.hpp"
+#include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/receiver.hpp"
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -125,23 +127,23 @@ struct Trials {
     unsigned runs = 0, delivered = 0, failed = 0;
 
     void check(const std::string& name, const Profile& p, const IQ& input, Expect expected,
-               bool compare_sections = false) {
+               bool compare_sections = false, std::optional<Search> planned = {}) {
         const std::vector<Sample> samples(input.begin(), input.end());
         for (bool guard : {false, true}) {
-            Search s;
+            Search s = planned.value_or(Search{});
             s.compute = Compute::cpu;
             s.workers = 2;
             s.first_ordinal = 0;
             s.ordinal_count = 1;
             s.quiet_slots = 1;
-            s.carrier_radius_hz = compare_sections ? 10.2f : 15.f;
+            if (!planned) s.carrier_radius_hz = compare_sections ? 10.2f : 15.f;
             s.keep_detector = false;
             s.suppress_interference = compare_sections || guard;
             if (compare_sections) {
                 // Cap phase integration below four looks for the control.
                 // Both branches keep the same interference suppression.
                 s.mfsk_section_doppler_hz = guard ? .1f : 10.f;
-                if (bool(s.mfsk_section_looks(p)) != guard)
+                if (s.mfsk_section_looks(p) != (guard ? 20u : 0u))
                     throw std::runtime_error("Expected a matched section comparison");
             }
             s.configured_start = false;
@@ -209,7 +211,26 @@ void sections(Trials& trials) {
                         .audio_carrier_hz=1550., .coded_mfsk=true, .mfsk_looks=slow ? 80u : 20u,
                         .fm_compact=true, .mfsk_blind_limit=1};
         const auto iq = translate(std::move(audio), hz, 1550, seconds);
+        // Retain the original receiver-versus-guard replay on every field
+        // recording alongside the actual planned-route regressions below.
         trials.check(name + " Virginia", p, iq, Expect::complete, true);
+        auto hf = p;
+        hf.rf_shift_hz = 10'131'200.;
+        hf.absolute_carrier_hz = hf.rf_shift_hz + hf.transmit_audio_center_hz();
+        for (const double slew : {0., .05}) {
+            LinkInputs link{.transmit_dbm=40., .path_loss_db=170.,
+                            .shift_hz=hf.rf_shift_hz, .baseband_oscillator="crystal",
+                            .shift_oscillator="ic-7100", .spread="hf-best"};
+            link.carrier_slew_hz_per_second = slew;
+            const auto planned = plan_search_for_profile(link, hf);
+            if (planned.mfsk_section_looks(hf) != 20)
+                throw std::runtime_error("The planned guarded 30 m section route is unavailable.");
+
+            const std::string prefix = name + " Virginia slew " + std::to_string(slew);
+            // These recordings were keyed at audio frequency. Use the
+            // radio dial only for the oscillator and capture declaration.
+            trials.check(prefix, p, iq, Expect::complete, true, planned);
+        }
     }
 }
 

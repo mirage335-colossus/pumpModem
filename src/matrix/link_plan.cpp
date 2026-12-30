@@ -7,6 +7,7 @@
 #include "datapump/tuning.hpp"
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/long_diffuse.hpp"
+#include "matrix/mfsk_sections.hpp"
 #include "matrix/so131_tracks.hpp"
 #include "matrix/tone_transition.hpp"
 #include "illustrative_fhss.hpp"
@@ -631,7 +632,8 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
         const auto projections = profile.iq_rate_hz() / profile.mfsk_projection_step();
         // Share the FFT. Each additional aperture sums its actual power bins
         // per position, in the same word-normalized units as row deposits.
-        const double extra = (search.mfsk_windows() - 1) * (2. * Search::mfsk_local_bins(profile) + 1.) *
+        const double extra = detail::MfskSections::projection_work(profile, search) +
+            (search.mfsk_windows() - 1) * (2. * Search::mfsk_local_bins(profile) + 1.) *
             profile.position_count() / words;
         // The track retry shares the FFT but can need every placement
         // and all 1024 words on a miss. Include it at every start.
@@ -1903,6 +1905,8 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
         }
         search.mfsk_coherent_symbol = !profile.so131_narrow && coherent_mfsk(profile, search, channel.doppler_hz, diffusion);
         search.mfsk_section_doppler_hz = upward_float_bound(channel.doppler_hz);
+        search.mfsk_section_phase_rad_sqrt_s = upward_float_bound(diffusion);
+        search.mfsk_section_slew_hz_per_second = upward_float_bound(slew.value_or(0.));
         search.validate(profile.iq_rate());
         return search;
     }

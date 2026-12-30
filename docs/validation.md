@@ -718,6 +718,104 @@ AMD Radeon Graphics (RADV RENOIR), including 40- and 320-look
 interference cases. This checks the hardware FFT and shared receiver
 path. Section accumulation itself runs on the CPU.
 
+### Scheduled HF receiver checks
+
+The [fixed-dial receiver](matrix-modem.md#coherent-sections-for-slow-hf-tones)
+was compared with `f9162e48` on a Ryzen 5 PRO 5650U, using two CPU
+workers per receiver. The [earlier study](../_ref/algorithms-matrixModem/fsk-hf-section-length.md)
+describes the original diagnostic variants and inputs. The operating
+receiver retains normalized broad or shorter evidence where appropriate.
+The tests hold transmission settings fixed across each comparison.
+
+**Recordings.** On the same Virginia files as above, the guarded
+IC-7100/HF Best search at 10.1312 MHz recovered B, B2 and A2 with
+scores 10.69, 10.64 and 18.03. Results were the same with explicit
+zero and 0.05 Hz/s slew, ±10.2831 Hz carrier error and ±100 ppm clock
+search. Both five-bin controls without sections missed all three.
+The original audio channel address is essential. Substituting the
+RF address changed the keyed schedule and lost all six deliveries.
+The original unguarded comparison stayed at 1/3 versus 3/3. Across all
+15 manifest-verified recordings, only those same three Virginia files
+delivered. The 90 arms reuse the recordings. The separate 28 December
+HF suite passed 170 checks, including expected misses and controls.
+
+**Synthetic reception.** The [section tests](../tests/matrix_interference_sections.hpp)
+include a stable ±2.5 Hz comparison at 3 dB-Hz with a 20% interruption.
+The 640 ms receiver delivered 1/8 and the combined 2.56 s and 640 ms
+receiver delivered 7/8. On [independently planned UTC links](../tests/matrix_hf_schedule.hpp)
+at nominal actual clock, the guarded 34-copy, five-word transmission at
+4 dB-Hz went from no words to all five with correct lanes and physical
+closure. The 16-copy grid case at 10 dB-Hz delivered its single word
+with either duration. Both used 62.5 Hz spacing, 40 looks, a 375 ms lead,
+a 1.25 s opening region and a ±100 ppm search. Neither noise-only run
+produced DATA. Five lanes share one transmission.
+
+The following [additional matched trials](../_ref/algorithms-matrixModem/fsk-hf-section-length.md#implementation-comparison)
+used 31.25 Hz spacing, one address, all 1,024 words and a four-second
+arrival search. The exact-start columns reuse the first seeds without
+the arrival or clock search. The phase retry was ineligible in this table.
+
+| Condition | C/N₀ in dB-Hz | Earlier | Revised | Earlier exact | Revised exact |
+|---|---:|---:|---:|---:|---:|
+| Guarded linear sweep, ±0.05 Hz/s | 6 | 0/14 | 14/14 | 0/8 | 8/8 |
+| Grid edge, ±10.938 Hz | 5 | 2/18 | 14/18 | 10/12 | 12/12 |
+| Stable, ±2.5 Hz | 2 | 0/18 | 15/18 | 3/12 | 12/12 |
+| Extra independent phase every 640 ms | 4 | 10/18 | 12/18 | 12/12 | 12/12 |
+| Abrupt −10 to +10 Hz retune | 6 | 0/6 | 6/6 | — | — |
+| Sweep with two persistent lines | 14 | 3/6 | 6/6 | — | — |
+
+No earlier delivery was lost in these pairs. The retune exceeds the
+continuous slew declaration. An additional sweep reversing at ±10.1 Hz
+with ±95 ppm clock error went from 0/8 to 8/8. The six rows and the
+reversal each included two noise-only and two next-ordinal trials.
+None admitted DATA. These small, partially reused cases establish
+specific outcomes, without calibrating a general dB gain,
+false-admission rate or live capacity.
+
+**Scheduled phase.** The [configured-start checks](../tests/matrix_mfsk_phase.hpp)
+use 32 tones, 10 looks per tone, one copy, one lane, zero clock error
+and a common path phase. At 10 dB-Hz, power alone delivered 2/12 and
+the charged phase retry brought this to 12/12. A separate UTC word
+missed on power and passed on phase with a score of 8.45. Feeding the
+entire input at once with detector and tone scope enabled preserved
+the score and every scheduled detector position. Noise, incompatible
+ordinals and an unrelated key produced no DATA. With a static delayed
+second path, both versions delivered 5/12 at 11 dB-Hz and 12/12 at
+13 dB-Hz. Phase changes on the path can remove the benefit of coherent
+summation even with the exact schedule. These results apply to
+configured starts only.
+
+**Cost and compatibility.** Quoted section storage for the guarded
+80-look case rose from zero to 239,880 bytes, for the 40-look grid
+case from 70,520 to 182,824 and for the 80-look narrow case from
+68,024 to 590,160. The six rows and their controls included 148 receiver
+runs per version. They took about 23 s before and 28 s with the new
+section banks in an initial screen. Host load varied. These timings
+give an indication of cost only. The planner charges both section banks and
+does not assume greater sensitivity. The 24 checked Auto plans retained
+their waveform, copies, timing, layout limits and cutoffs. Under four
+fixed profiles, selected tone positions, phases, IQ and audio matched
+the baseline byte for byte. See the [reproduction notes](../_ref/algorithms-matrixModem/fsk-hf-section-length.md#implementation-comparison)
+for scope. No new radio transmission, hardware acceleration or
+interception-probability measurement was involved.
+
+**Regression runs.** The final Release build passed the Matrix group
+(80/80), the shared contract group (28/28), the optional
+`--section-sensitivity` checks and all 18 expected outcomes in the
+three-recording `--sections` replay. The first Matrix group run
+passed 79/80 and reported a separate failure on the negative
+wide-offset `hf-midlatitude-moderate` trial. It reported two decisions,
+−1195.3125 Hz and no gaps. The original diagnostic did not identify
+which receipt check failed. This is a non-coded, 192-cell rolling
+profile. The simulator draws fresh background noise even with seed
+12050. Eight focused repeats passed. For four of them, replaying
+the same dated IQ chunks through both revisions gave identical word
+341, ordinals, DATA and quiet scores, cutoffs, carrier estimates and
+sample boundaries. The original draw was unavailable, so the cause
+of that failure remains undetermined. The [regression](../tests/test_matrix_simulation.cpp)
+now reports each failing receipt and expected UTC address without
+changing the assertions.
+
 ### Continuous interference through a blocked opening
 
 The [long-page check](../tests/matrix_interference_long.hpp) erases

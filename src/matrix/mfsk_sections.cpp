@@ -1,57 +1,120 @@
 #include "mfsk_sections.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <numeric>
 
 namespace datapump::matrix {
 
-unsigned Search::mfsk_section_looks(const Profile& p) const {
+namespace {
+
+struct Sections {
+    unsigned primary = 0;
+    unsigned shorter = 0;
+};
+
+double duration(const Profile& p, unsigned n) {
+    return double(n * p.mfsk_base_look_samples()) / p.iq_rate();
+}
+
+// A half-cycle grid leaves at most a quarter cycle to the nearest centre.
+// Rounding the outer index, including ties, is part of the coverage rule.
+unsigned bands(const Profile& p, const Search& s, unsigned n) {
+    if (!n) throw Error("Ineligible Matrix MFSK coherent section profile.");
+    return 1 + 2 * unsigned(std::floor(2. * s.carrier_radius_hz * duration(p, n) + .5));
+}
+
+Sections select_sections(const Profile& p, const Search& s) {
     if (!p.coded_mfsk || p.mfsk_looks < 20 || p.fhss.enabled() || p.guarded_hops() ||
         p.position_count() < 16 || p.position_count() > 64 || p.wide_offset_pool() ||
-        p.satellite_channel || satellite_carrier_tracking || p.so131_narrow ||
-        helper_assistance || (spread && spread_bins != 1) || wide_offset_guard_hz > 0 ||
-        !(carrier_radius_hz >= 0. && carrier_radius_hz <= p.mfsk_frequency_bin_hz()) || !suppress_interference)
-        return 0;
-    // Preserve very long coherent integrations on disciplined paths.
-    // Split exactly at section boundaries and charge at most half a cycle
-    // of propagation spread. A wide frequency envelope can shorten the
-    // section again to keep the half-bin grid at most 29 coefficients wide.
-    const unsigned base = p.mfsk_base_look_samples();
-    if (mfsk_coherent_symbol && p.mfsk_looks > Profile::mfsk_regular_looks) return 0;
-    constexpr unsigned max_samples = 640 * 8000 / 1000;
-    for (unsigned n = std::min(p.mfsk_looks, max_samples / base); n >= 4; --n)
-        if (p.mfsk_looks % n == 0 && carrier_radius_hz * (n * base) <= 7. * p.iq_rate() &&
-            mfsk_section_doppler_hz * (n * base) <= .5 * p.iq_rate())
-            return n;
-    return 0;
+        p.satellite_channel || s.satellite_carrier_tracking || p.so131_narrow ||
+        s.helper_assistance || !s.suppress_interference || s.mfsk_windows() != 1 ||
+        !(s.carrier_radius_hz >= 0. && s.carrier_radius_hz <= p.mfsk_frequency_bin_hz()) ||
+        (s.mfsk_coherent_symbol && p.mfsk_looks > Profile::mfsk_regular_looks))
+        return {};
+
+    const auto slew = std::max(s.mfsk_section_slew_hz_per_second, s.carrier_slew_hz_per_second.value_or(0.f));
+    const bool guarded = s.wide_offset_guard_hz > 0 || s.carrier_slew_hz_per_second.has_value();
+    if (guarded) {
+        // Only the five-bin, single-window fixed-dial aperture has a
+        // qualified broad contribution. Leave larger or faster searches alone.
+        if (!s.spread || s.spread_bins != 2 || s.wide_offset_guard_hz < 50.f ||
+            !s.carrier_slew_hz_per_second || slew > .05f || s.mfsk_section_doppler_hz > .1f)
+            return {};
+    } else if (s.spread && s.spread_bins != 1) return {};
+
+    // Each bank maximizes one offset over the WHOLE tone, even when it
+    // contains several disjoint sections. Limit motion across that tone
+    // to one grid step and propagation spread to half a cycle per section.
+    const double motion = slew * duration(p, p.mfsk_looks);
+    const auto fits = [&](unsigned n) {
+        const double seconds = duration(p, n);
+        return p.mfsk_looks % n == 0 && bands(p, s, n) <= 29 &&
+            s.mfsk_section_doppler_hz * seconds <= .5 && motion * seconds <= .5 &&
+            s.mfsk_section_phase_rad_sqrt_s.value_or(0.f) * std::sqrt(seconds) <= .2;
+    };
+    const unsigned limit = (640 * p.iq_rate() / 1000) / p.mfsk_base_look_samples();
+    for (unsigned n = std::min(p.mfsk_looks, limit); n >= 4; --n) {
+        if (!fits(n)) continue;
+        // Extend only a declared, narrow, stable path. Preserve the standard
+        // bank as protection against shorter coherence than the model predicts.
+        if (!s.spread && !s.mfsk_coherent_symbol && s.mfsk_section_phase_rad_sqrt_s &&
+            s.mfsk_section_doppler_hz <= .1f && n == limit)
+            for (unsigned longer : {4 * n, 2 * n})
+                if (fits(longer)) return {longer, n};
+        return {n};
+    }
+    return {};
+}
+
+} // namespace
+
+unsigned Search::mfsk_section_looks(const Profile& p) const {
+    return select_sections(p, *this).primary;
 }
 
 namespace detail {
 
-unsigned MfskSections::bands(const Profile& p, const Search& s, unsigned length) {
-    if (!length) throw Error("Ineligible Matrix MFSK coherent section profile.");
-    // Nearest centre is within a quarter cycle over a section. A small
-    // bounded error can use just the original on-frequency coefficient.
-    const auto cycles = s.carrier_radius_hz * (length * p.mfsk_base_look_samples()) / p.iq_rate();
-    return 1 + 2 * unsigned(std::floor(2. * cycles + .5));
+std::size_t MfskSections::workspace(const Profile& p, const Search& s) {
+    const auto shape = select_sections(p, s);
+    std::size_t bytes = 0;
+    for (const auto n : {shape.primary, shape.shorter}) {
+        if (!n) continue;
+        const auto step = std::gcd(n, p.mfsk_history_step() / p.mfsk_projection_step());
+        const auto b = bands(p, s, n);
+        const auto width = p.position_count() * b;
+        bytes += sizeof(MfskSections) + 2 * b * sizeof(double) + 3 * n * p.position_count() * sizeof(Sample) +
+                 (2 * n * b + width) * sizeof(Phasor) +
+                 (p.mfsk_looks / step * sizeof(float) + n / step * sizeof(double)) * width;
+    }
+    return bytes;
 }
 
-std::size_t MfskSections::workspace(const Profile& p, const Search& s) {
-    const unsigned n = s.mfsk_section_looks(p);
-    if (!n) return 0;
-    const auto step = std::gcd(n, p.mfsk_history_step() / p.mfsk_projection_step());
-    const auto b = bands(p, s, n);
-    const auto width = p.position_count() * b;
-    return sizeof(MfskSections) + 2 * b * sizeof(double) + 3 * n * p.position_count() * sizeof(Sample) +
-           (2 * n * b + width) * sizeof(Phasor) +
-           (p.mfsk_looks / step * sizeof(float) + n / step * sizeof(double)) * width;
+double MfskSections::projection_work(const Profile& p, const Search& s) {
+    // Count each rolling complex update and each published power, tracking
+    // update and row reduction once per offset. All calendars share them.
+    const auto shape = select_sections(p, s);
+    const auto stride = p.mfsk_history_step() / p.mfsk_projection_step();
+    double cost = 0.;
+    for (const auto n : {shape.primary, shape.shorter}) {
+        if (!n) continue;
+        const auto b = bands(p, s, n);
+        cost += b * (1. + (b > 1 ? 2. : 1.) / std::gcd(n, stride) + 1. / stride);
+    }
+    return cost * p.position_count() / words;
 }
 
 MfskSections::MfskSections(const Profile& p, const Search& s)
+    : MfskSections(p, s, s.mfsk_section_looks(p)) {
+    if (const auto n = select_sections(p, s).shorter)
+        shorter_.reset(new MfskSections(p, s, n));
+}
+
+MfskSections::MfskSections(const Profile& p, const Search& s, unsigned n)
     : positions_(unsigned(p.position_count())), looks_(p.mfsk_looks),
-      length_(s.mfsk_section_looks(p)), bands_(bands(p, s, length_)),
+      length_(n), bands_(bands(p, s, n)), guarded_(s.wide_offset_guard_hz > 0),
       step_(std::gcd(length_, p.mfsk_history_step() / p.mfsk_projection_step())),
       width_(bands_ * positions_), coherent_(s.mfsk_coherent_symbol),
       scale_(3.f * p.mfsk_base_look_samples() * std::sqrt(float(looks_))),
@@ -65,6 +128,7 @@ MfskSections::MfskSections(const Profile& p, const Search& s)
 }
 
 void MfskSections::reset() {
+    if (shorter_) shorter_->reset();
     std::ranges::fill(delayed_, Sample{});
     std::ranges::fill(sums_, Phasor{});
     std::ranges::fill(history_, 0.f);
@@ -97,6 +161,7 @@ void MfskSections::track() {
 
 void MfskSections::observe(std::span<const Sample> fft, unsigned low, unsigned spacing,
                            std::uint64_t next) {
+    if (shorter_) shorter_->observe(fft, low, spacing, next);
     // Absolute look indices keep the rotation stable even after days.
     // A coefficient one section old has the same phase for even offsets
     // and the opposite phase for odd offsets on this half-bin grid.
@@ -133,13 +198,27 @@ void MfskSections::observe(std::span<const Sample> fft, unsigned low, unsigned s
 }
 
 void MfskSections::combine(std::span<float> power, std::uint64_t next) const {
+    if (!guarded_ && !shorter_) return section_power(power, next);
+    // Calibrate both components in physical-position space, before any
+    // keyed placement or word is known. The scorer measures the moments
+    // of the final row, including any correlation between its components.
+    std::array<float, 64> retained;
+    std::copy_n(power.begin(), positions_, retained.begin());
+    if (shorter_) shorter_->section_power(retained, next);
+    else normalize(retained, .45 / looks_);
+    section_power(power, next);
+    const float fraction = guarded_ ? .2f : .4f;
+    for (unsigned i = 0; i < positions_; ++i)
+        power[i] = std::lerp(power[i], retained[i], fraction);
+}
+
+void MfskSections::section_power(std::span<float> power, std::uint64_t next) const {
     const auto* energy = energy_.data() + (next % length_) / step_ * width_;
     // A single section frequency can place a real tone in a phase null
     // even inside the short FFT's main lobe. Keep the original incoherent
     // power in that case. In white noise its standard deviation is lower
     // by sqrt(section length) for one independent bin.
-    const double short_gain = bands_ == 1 && !coherent_ ? std::sqrt(double(length_)) : 0.;
-    double total = 0.;
+    const double short_gain = bands_ == 1 && !coherent_ && !guarded_ ? std::sqrt(double(length_)) : 0.;
     for (unsigned i = 0; i < positions_; ++i) {
         double best = 0.;
         for (unsigned b = 0; b < bands_; ++b)
@@ -150,8 +229,12 @@ void MfskSections::combine(std::span<float> power, std::uint64_t next) const {
         if (coherent_) best = .35 * power[i] + .65 * best;
         else if (short_gain) best += short_gain * power[i];
         power[i] = float(best);
-        total += power[i];
     }
+    normalize(power, .45);
+}
+
+void MfskSections::normalize(std::span<float> power, double floor) const {
+    const double total = std::accumulate(power.begin(), power.begin() + positions_, 0.);
     if (!(total > 1.e-8)) {
         std::ranges::fill(power.first(positions_), 0.f);
         return;
@@ -166,7 +249,7 @@ void MfskSections::combine(std::span<float> power, std::uint64_t next) const {
         second += v * v;
     }
     mean /= positions_;
-    const auto scale = float(scale_ / std::sqrt(std::max(.45, second / positions_ - mean * mean)));
+    const auto scale = float(scale_ / std::sqrt(std::max(floor, second / positions_ - mean * mean)));
     for (float& v : power.first(positions_)) v *= scale;
 }
 

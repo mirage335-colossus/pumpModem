@@ -5,6 +5,7 @@
 #include "interference.hpp"
 #include "mfsk_frequency.hpp"
 #include "mfsk_sections.hpp"
+#include "mfsk_phase.hpp"
 #include "so131_tracks.hpp"
 #include "scoring.hpp"
 #include "search_fft.hpp"
@@ -125,6 +126,7 @@ class MfskBankData {
     std::unique_ptr<MfskFrequency> frequency_;
     std::vector<Row> predicted_;
     using Coefficients = std::array<Sample, capacity>;
+    std::vector<Coefficients> phase_history_;
     std::vector<Spectrum> previous_;
     std::vector<Coefficients> complex_history_;
     std::vector<std::array<double, capacity>> sums_;
@@ -385,6 +387,9 @@ class MfskBankData {
         if (windows_ == 1) {
             Row scratch;
             accumulate(0, coefficients, publish ? history_[slot] : scratch);
+            if (publish && !phase_history_.empty())
+                for (unsigned i=0; i<positions_; ++i)
+                    phase_history_[slot][i] = Sample(phasors_[next_ % phases_][i]);
         } else {
             auto& out = multi_[slot];
             Row row;
@@ -403,6 +408,7 @@ class MfskBankData {
         if (publish && next_ < first_complete_) {
             if (windows_ == 1) history_[slot] = {};
             else multi_[slot] = {};
+            if (!phase_history_.empty()) phase_history_[slot] = {};
         }
         ++next_;
     }
@@ -506,6 +512,13 @@ class MfskBankData {
         }
     }
 
+    // With a missing opening, the first complete row sits one tone
+    // after the first physical look. Later complete words remain usable.
+    std::uint64_t first_observed() const {
+        const auto delay = (looks_ - 1) * phases_;
+        return origin_ + (first_complete_ > delay ? (first_complete_ - delay) * hop_ : 0);
+    }
+
     auto evidence_index(std::uint64_t start, double scale) const {
         // Only the current and preceding turns of the ring are retained.
         // Reduce the write cursor once instead of dividing per placement.
@@ -587,6 +600,7 @@ public:
             (s.mfsk_windows() * sizeof(Row) + (retain_erasures(p, s) ? sizeof(std::uint8_t) : 0)) +
             s.mfsk_windows() * (look / p.mfsk_projection_step()) * sizeof(std::array<double, capacity>) +
             (MfskFrequency::eligible(p, s) ? sizeof(MfskFrequency) + p.tone_count() * sizeof(Row) : 0) +
+            (MfskPhase::eligible(p, s) ? rows * sizeof(Coefficients) : 0) +
             // One complex look per phase and history slot covers either
             // coherent mode, including a center check of a spread search.
             p.tone_samples() / p.mfsk_projection_step() * (s.mfsk_windows() * sizeof(Spectrum) + sizeof(Coefficients));
@@ -627,7 +641,9 @@ public:
           history_(windows_ == 1 ? rows_ : 0), multi_(windows_ == 1 ? 0 : rows_),
           erased_(retain_erasures(p, search) ? rows_ : 0),
           frequency_(MfskFrequency::eligible(p, search) ? std::make_unique<MfskFrequency>(p, search) : nullptr),
-          predicted_(frequency_ ? p.tone_count() : 0), previous_(windows_ * looks_ * phases_),
+          predicted_(frequency_ ? p.tone_count() : 0),
+          phase_history_(MfskPhase::eligible(p,search) ? rows_ : 0),
+          previous_(windows_ * looks_ * phases_),
           complex_history_(coherent_ || center_hold_ ? previous_.size() : 0), sums_(windows_ * phases_),
           satellite_floor_(uses_satellite_floor(p, search) ? std::make_unique<SatelliteFloor>(edge_bins_, looks_) : nullptr) {}
 
@@ -646,6 +662,13 @@ public:
     }
 
     bool center_hold() const { return center_hold_; }
+    bool phase_combining() const { return !phase_history_.empty(); }
+    MfskPhase::Result score_phase(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
+        if (phase_history_.empty() || ppm || start < first_observed()) return {};
+        const auto index = evidence_index(start, 1.);
+        return MfskPhase::score(code, positions_, cutoff,
+            [&](const auto& tone) -> const Coefficients& { return phase_history_[index(tone)]; });
+    }
     So131Jumps::Result score_tracks(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
         if (!tracks_ || start < origin_) return {};
         return tracks_->score(code,evidence_index(start,1./(1.+ppm*1.e-6)),cutoff);
@@ -700,6 +723,7 @@ public:
         };
         if (windows_ == 1) clear_written(history_);
         else clear_written(multi_);
+        if (!phase_history_.empty()) clear_written(phase_history_);
         origin_ = first;
         next_ = first_complete_ = 0;
         std::ranges::fill(previous_, Spectrum{});
@@ -795,8 +819,7 @@ public:
         // visits inside each round are permuted. Entire missing rounds
         // add exactly zero. Leave a full hop for projection rounding.
         std::size_t skip = 0;
-        const auto first = origin_ + (first_complete_ > (looks_ - 1) * phases_ ?
-            (first_complete_ - (looks_ - 1) * phases_) * hop_ : 0);
+        const auto first = first_observed();
         if (!fhss_ && start < first && first - start > hop_ * stride_) {
             const auto round = double(code.layout_width) * symbols * looks_ * look * scale;
             skip = std::min(code.tones.size(), std::size_t((first - start - hop_ * stride_) / round) * symbols);
@@ -1187,6 +1210,10 @@ public:
         return std::visit([&](const auto& d) { return d.score_jumps(code,start,ppm,cutoff); },data_);
     }
     bool center_hold() const { return std::visit([](const auto& d) { return d.center_hold(); }, data_); }
+    bool phase_combining() const { return std::visit([](const auto& d) { return d.phase_combining(); }, data_); }
+    MfskPhase::Result score_phase(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
+        return std::visit([&](const auto& d) { return d.score_phase(code,start,ppm,cutoff); },data_);
+    }
     Result verify_center(const MfskCode& code, std::uint64_t start, float ppm, unsigned word, float cutoff) const {
         return std::visit([&](const auto& d) { return d.verify_center(code, start, ppm, word, cutoff); }, data_);
     }

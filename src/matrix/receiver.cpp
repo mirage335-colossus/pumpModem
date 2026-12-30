@@ -537,6 +537,10 @@ void Search::validate(std::uint32_t iq_rate) const {
         (width && (!(*width >= 0) || !std::isfinite(*width))) ||
         !(mfsk_section_doppler_hz >= 0.f && std::isfinite(mfsk_section_doppler_hz)))
         throw Error("Matrix MFSK Doppler width must be finite and nonnegative.");
+    if (const auto diffusion = mfsk_section_phase_rad_sqrt_s;
+        (diffusion && !(*diffusion >= 0.f && std::isfinite(*diffusion))) ||
+        !(mfsk_section_slew_hz_per_second >= 0.f && std::isfinite(mfsk_section_slew_hz_per_second)))
+        throw Error("Matrix MFSK phase diffusion and carrier slew must be finite and nonnegative.");
     if (long_diffuse_translations && (!long_diffuse_projection || iq_rate != sample_rate ||
         long_diffuse_doppler_hz != .5f || carrier_radius_hz > long_diffuse_max_carrier_hz ||
         clock_tolerance_ppm > long_diffuse_max_clock_ppm))
@@ -1122,7 +1126,8 @@ struct Receiver::Impl {
                 if (!mfsk_codes[address].tones.empty()) return;
                 auto& schedule = schedules[address];
                 schedule.ordinal = menu.continuations.first + address * menu.step;
-                mfsk_codes[address] = make_mfsk_code(profile, key, schedule.ordinal, schedule.word_mask);
+                mfsk_codes[address] = make_mfsk_code(profile, key, schedule.ordinal, schedule.word_mask,
+                                                    mfsk->phase_combining());
             });
             schedule_menu = menu;
             map_bank = std::make_shared<detail::MapBankStamp>();
@@ -5072,6 +5077,10 @@ struct Receiver::Impl {
             const auto trials = search.mfsk_windows() * 2u * (width == 1 ? 1u : depth - 1);
             cutoff = detail::carrier_trajectory_cutoff(search.energy_cutoff, trials - 1);
         }
+        // The stable exact-calendar route keeps power and coherent phase
+        // as separate decisions. Split its allowance between the two.
+        const bool phase_retry = fixed_timing && mfsk->phase_combining();
+        if (phase_retry) cutoff = detail::carrier_trajectory_cutoff(cutoff, 1);
         SearchPeaks result;
         if (groups.empty()) groups = std::span(&result, 1);
         std::array<std::size_t, max_mfsk_groups> ends{};
@@ -5173,6 +5182,37 @@ struct Receiver::Impl {
                 }
             }
             record(stats.cpu,started,work);
+        }
+        if (phase_retry) {
+            // The phase scorer charges every word and common-phase
+            // direction through a conditional Chernoff bound. Convert
+            // the remaining Gaussian-tail allowance conservatively.
+            const float z = cutoff;
+            const float retry_cutoff = std::sqrt(z*z + 2.f * std::log(2.506629f * (z + 1.f/z)));
+            const auto started = Clock::now();
+            std::size_t work = 0;
+            for (std::size_t g = 0; g < groups.size(); ++g) {
+                if (ratio(groups[g].energy) > 1.f) continue;
+                auto& best = groups[g].coherent;
+                for (std::size_t j = g ? ends[g-1] : 0; j < ends[g]; ++j) {
+                    if (stop.stop_requested()) throw Error("Matrix phase scoring cancelled.");
+                    const auto& p = candidates[j];
+                    const auto hit = mfsk->score_phase(mfsk_codes[p.schedule], p.start,
+                                                       p.affine.clock_ppm, retry_cutoff);
+                    work += hit.work;
+                    if (hit.work && hit.score > best.score) {
+                        best = p;
+                        best.word = hit.word;
+                        best.window = tones;
+                        best.score = hit.score;
+                        best.cutoff = retry_cutoff;
+                    }
+                }
+            }
+            if (work) {
+                record(stats.coherent, started, work);
+                stats.coherent_route = "CPU MFSK scheduled phases";
+            }
         }
         if (!aligned) return groups.front();
         // A prior cannot veto a broad decision. Only try the predicted

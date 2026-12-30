@@ -879,7 +879,8 @@ std::uint64_t utc_transmit_word_address(const Profile& profile, UtcTime physical
 namespace {
 
 Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
-                                std::optional<std::uint64_t> opening, detail::MfskCode* mfsk_code = nullptr) {
+                                 std::optional<std::uint64_t> opening, detail::MfskCode* mfsk_code = nullptr,
+                                 bool mfsk_phases = false) {
     if (mfsk_code && !profile.coded_mfsk)
         throw std::invalid_argument("Compact MFSK code extraction requires a coded MFSK profile");
     Schedule schedule;
@@ -1012,8 +1013,9 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         }
         const auto slot = std::uint32_t(tone_index) | (std::uint32_t(tone.fhss_channel) << 16);
         const auto& placement_key = hops ? hops->key : key;
-        // The compact energy-only receiver never needs phase draws.
-        if (!mfsk_code) {
+        // Energy-only callers omit the phase stream. An eligible coherent
+        // coded receiver requests exactly the transmitter's scheduled draw.
+        if (!mfsk_code || mfsk_phases) {
             RandomStream phase(placement_key, source, phase_domain, slot);
             tone.phase_quarters = static_cast<std::uint8_t>(phase.byte() & 3U);
         }
@@ -1035,6 +1037,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         if (mfsk_code) {
             auto& placement = mfsk_code->tones[tone_index];
             placement.symbol = tone.symbol;
+            placement.phase_quarters = tone.phase_quarters;
             placement.fhss_channel = tone.fhss_channel;
             placement.offset = profile.tone_offset(tone_index, ordinal);
             for (std::size_t label = 0; label < map_size; ++label) {
@@ -1063,7 +1066,7 @@ Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t 
 }
 
 detail::MfskCode make_mfsk_code(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
-                               std::uint16_t& word_mask) {
+                               std::uint16_t& word_mask, bool phases) {
     profile.validate();
     if (!profile.coded_mfsk) throw std::invalid_argument("Matrix profile does not use coded MFSK");
     if (profile.address_mode == AddressMode::utc) {
@@ -1071,7 +1074,7 @@ detail::MfskCode make_mfsk_code(const Profile& profile, const Crypto& key, std::
         else (void)utc_address_time(ordinal, profile.utc_key_slot());
     }
     detail::MfskCode result;
-    const auto schedule = make_addressed_schedule(profile, key, ordinal, {}, &result);
+    const auto schedule = make_addressed_schedule(profile, key, ordinal, {}, &result, phases);
     word_mask = schedule.word_mask;
     return result;
 }

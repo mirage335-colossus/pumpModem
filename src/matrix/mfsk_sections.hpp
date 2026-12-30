@@ -3,6 +3,7 @@
 #include "datapump/matrix/receiver.hpp"
 
 #include <complex>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -12,7 +13,9 @@ namespace datapump::matrix::detail {
 // interleave layouts and CPU/device scorers consume the same output row.
 class MfskSections {
     using Phasor = std::complex<double>;
-    const unsigned positions_, looks_, length_, bands_, step_, width_;
+    const unsigned positions_, looks_, length_, bands_;
+    const bool guarded_;
+    const unsigned step_, width_;
     const bool coherent_;
     const float scale_;
     std::vector<Sample> delayed_;
@@ -20,9 +23,13 @@ class MfskSections {
     std::vector<float> history_;
     std::vector<double> energy_, excess_, gain_;
 
-    static unsigned bands(const Profile& p, const Search& s, unsigned length);
+    std::unique_ptr<MfskSections> shorter_;
+    MfskSections(const Profile& p, const Search& s, unsigned n);
+    void normalize(std::span<float> power, double floor) const;
+    void section_power(std::span<float> power, std::uint64_t next) const;
     void track();
 public:
+    static double projection_work(const Profile& p, const Search& s);
     static std::size_t workspace(const Profile& p, const Search& s);
     MfskSections(const Profile& p, const Search& s);
     void reset();

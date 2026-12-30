@@ -40,6 +40,7 @@
 #include <numbers>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
@@ -6149,13 +6150,24 @@ void wide_offset_diffuse_reception() {
             events.back().ordinal == utc_transmit_word_address(profile, opening, payloads.size()) &&
             events.back().scored_through > events.front().scored_through + profile.block_samples() / 2 &&
             processing.rolling_projection && !processing.input_gaps;
-        if (!recovered)
-            throw std::runtime_error(std::string(modeled_oscillators ? "Positive" : "Negative") +
-                " Matrix wide-offset " + std::string(inputs.spread) +
-                " trial failed to recover blind UTC DATA and one scored quiet slot (" +
-                std::to_string(events.size()) + " decisions, reported carrier " +
-                std::to_string(events.empty() ? 0. : events.front().carrier_hz) + " Hz, gaps " +
-                std::to_string(processing.input_gaps) + ")");
+        if (!recovered) {
+            // Background noise is fresh even with the same channel seed.
+            // Preserve enough information to diagnose this particular draw.
+            std::ostringstream report;
+            report << (modeled_oscillators ? "Positive" : "Negative") << " Matrix wide-offset "
+                   << inputs.spread << " trial failed to recover blind UTC DATA and one scored quiet slot"
+                   << " (expected DATA " << payloads.front() << " at "
+                   << utc_transmit_word_address(profile, opening, 0) << ", completion at "
+                   << utc_transmit_word_address(profile, opening, payloads.size())
+                   << ", rolling " << processing.rolling_projection << ", gaps " << processing.input_gaps << ')';
+            for (const auto& event : events)
+                report << " [" << (event.decision == Decision::data ? "DATA" : "complete")
+                       << " ordinal " << event.ordinal << ", payload " << event.payload.value_or(words)
+                       << ", acquired " << event.acquired << ", carrier " << event.carrier_hz
+                       << " Hz, score " << event.score << '/' << event.cutoff << ", samples "
+                       << event.score_first_sample << ".." << event.scored_through << ']';
+            throw std::runtime_error(report.str());
+        }
     };
     simulate_one(typical, link, declared, true);
     simulate_one(typical, link, opposite_edge, false);

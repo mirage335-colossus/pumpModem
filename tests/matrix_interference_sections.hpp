@@ -4,9 +4,86 @@
 #include "matrix_interference_hf.hpp"
 #include "datapump/matrix/link_plan.hpp"
 
+#include <limits>
 #include <numbers>
 
 namespace hf_trials {
+
+inline void section_limits() {
+    using detail::MfskSections;
+    Profile p{.copies=2, .waveform=Waveform::mid_15_31, .audio_carrier_hz=1550.,
+              .coded_mfsk=true, .mfsk_looks=80, .fm_compact=true, .mfsk_blind_limit=1};
+    Search s{.carrier_radius_hz=10.f, .spread=true};
+    // Seven cycles is inside the last cell. The tie at 7.25 rounds
+    // out to 31 offsets, so the receiver must choose a shorter divisor.
+    for (const float edge : {10.9375f, 11.328125f}) {
+        for (const float radius : {std::nextafter(edge, 0.f), edge, std::nextafter(edge, 20.f)}) {
+            s.carrier_radius_hz = radius;
+            const auto n = s.mfsk_section_looks(p);
+            check(n == (radius < 11.328125f ? 20u : 16u) && p.mfsk_looks % n == 0,
+                  "Section frequency budget rounded the wrong edge");
+        }
+    }
+    s.spread_bins = 2;
+    s.wide_offset_guard_hz = 80.f;
+    s.carrier_radius_hz = 10.2f;
+    s.mfsk_section_doppler_hz = .1f;
+    s.carrier_slew_hz_per_second = .05f;
+    check(s.mfsk_section_looks(p) == 20, "Small guarded slew lost sections");
+    MfskSections guarded(p,s);
+    std::array<float,16> row{};
+    row[3] = 1.f;
+    guarded.combine(row,0);
+    check(row[3] > 0 && row[4] == 0, "Five-bin power vanished in a section null");
+    auto deep = p;
+    deep.mfsk_looks = 1280;
+    deep.mfsk_page_search = true;
+    check(s.mfsk_section_looks(deep) == 5, "Slew across the complete hold did not limit integration");
+    s.carrier_slew_hz_per_second = std::nextafter(.05f, 1.f);
+    check(!s.mfsk_section_looks(p) && !MfskSections::workspace(p,s) && !MfskSections::projection_work(p,s),
+          "Unqualified slew retained a section bank");
+
+    s = Search{.carrier_radius_hz=2.5f, .spread=false, .mfsk_section_doppler_hz=.1f};
+    const auto bytes = MfskSections::workspace(p,s);
+    const auto work = MfskSections::projection_work(p,s);
+    check(s.mfsk_section_looks(p) == 20, "Undeclared phase stability extended integration");
+    s.mfsk_section_phase_rad_sqrt_s = 0.f;
+    check(s.mfsk_section_looks(p) == 80 && MfskSections::workspace(p,s) > bytes &&
+          MfskSections::projection_work(p,s) > work, "Extended section history or work not charged");
+    s.mfsk_section_phase_rad_sqrt_s = .15f;
+    check(s.mfsk_section_looks(p) == 40, "Oscillator phase diffusion did not limit integration");
+    s.mfsk_section_phase_rad_sqrt_s = 0.f;
+    s.mfsk_section_slew_hz_per_second = .1f;
+    check(s.mfsk_section_looks(p) == 40, "Environmental slew did not limit integration");
+    for (auto bad : {-1.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        for (bool phase : {false,true}) {
+            auto invalid = s;
+            if (phase) invalid.mfsk_section_phase_rad_sqrt_s = bad;
+            else invalid.mfsk_section_slew_hz_per_second = bad;
+            bool rejected = false;
+            try { invalid.validate(p.iq_rate()); }
+            catch (const datapump::Error&) { rejected = true; }
+            check(rejected, "Invalid MFSK oscillator bound accepted");
+        }
+    }
+    // The long centre sum cancels exactly. Only the retained bank sees
+    // power when the channel flips sign at every 640 ms boundary.
+    s.mfsk_section_slew_hz_per_second = 0.f;
+    s.carrier_radius_hz = 0.f;
+    MfskSections stable(p,s);
+    std::array<Sample,512> fft{};
+    for (unsigned i=0; i<80; ++i) {
+        fft[0] = i/20 % 2 ? -1.f : 1.f;
+        stable.observe(fft,0,2,i);
+    }
+    row.fill(0.f);
+    stable.combine(row,79);
+    check(row[0] > 0 && row[1] == 0, "Short section evidence lost to a whole-tone phase null");
+    stable.reset();
+    row.fill(0.f);
+    stable.combine(row,79);
+    check(std::ranges::all_of(row, [](float v){return v==0.f;}), "Stale dual-bank evidence after reset");
+}
 
 inline void section_history() {
     using detail::MfskSections;
@@ -144,15 +221,19 @@ inline void section_reception() {
 inline void section_sensitivity() {
     const Profile p{.copies=2, .waveform=Waveform::mid_15_31, .audio_carrier_hz=1550.,
                     .coded_mfsk=true, .mfsk_looks=80, .fm_compact=true, .mfsk_blind_limit=1};
-    struct Case { float radius, cn0; bool spread, coherent; };
+    struct Case { float radius, cn0; bool spread, coherent, stable = false; };
     for (const Case c : {Case{10.2f,8.f,true,false}, Case{3.f,5.f,false,false},
-                         Case{.09f,1.f,false,true}}) {
-        const Search s{.first_ordinal=23, .ordinal_count=1, .quiet_slots=1, .carrier_radius_hz=c.radius,
-                       .workers=2, .compute=Compute::cpu, .keep_detector=false, .spread=c.spread,
-                       .acquisition_window_samples=32000, .mfsk_coherent_symbol=c.coherent};
+                         Case{.09f,1.f,false,true}, Case{2.5f,3.f,false,false,true}}) {
+        Search s{.first_ordinal=23, .ordinal_count=1, .quiet_slots=1, .carrier_radius_hz=c.radius,
+                 .workers=2, .compute=Compute::cpu, .keep_detector=false, .spread=c.spread,
+                 .acquisition_window_samples=32000, .mfsk_coherent_symbol=c.coherent};
         auto control=s;
-        control.mfsk_section_doppler_hz=10.f;
-        check(!control.mfsk_section_looks(p) && s.mfsk_section_looks(p)==20,
+        if (c.stable) {
+            s.mfsk_section_doppler_hz=control.mfsk_section_doppler_hz=.1f;
+            s.mfsk_section_phase_rad_sqrt_s=0.f;
+        } else control.mfsk_section_doppler_hz=10.f;
+        check(control.mfsk_section_looks(p)==(c.stable ? 20u : 0u) &&
+              s.mfsk_section_looks(p)==(c.stable ? 80u : 20u),
               "Paired HF test must use two distinct integration routes");
         unsigned before=0, after=0;
         for (unsigned seed=1; seed<=8; ++seed) {
@@ -165,12 +246,13 @@ inline void section_sensitivity() {
             std::normal_distribution<float> draw(0.f,float(std::sqrt(.5*p.iq_rate()*std::pow(10.,-c.cn0/10.))));
             std::vector<Sample> input(2*tx.size()+80000);
             for (auto& x:input) x={draw(rng),draw(rng)};
-            const auto offset=c.coherent ? .018 : c.spread ? -10.+2.21*seed : -3.+.62*seed;
+            const auto offset=c.coherent ? .018 : c.spread ? -10.+2.21*seed :
+                c.stable ? -2.5+.54*seed : -3.+.62*seed;
             for (std::size_t j=0; j<tx.size(); ++j) {
                 if (!c.coherent && j>tx.size()*.32 && j<tx.size()*.52) continue;
                 const auto t=double(j)/p.iq_rate();
                 const auto phase=2*std::numbers::pi*offset*t+
-                    (c.coherent ? 0. : 1.8*std::sin(.94*t)+12.*std::sin(.068*t));
+                    (c.coherent || c.stable ? 0. : 1.8*std::sin(.94*t)+12.*std::sin(.068*t));
                 input[j+1254*seed]+=tx[j]*Sample(std::polar(gain,phase));
             }
             before+=section_score(p,control,word,input,2048)>0;
@@ -179,6 +261,7 @@ inline void section_sensitivity() {
         std::cout<<"HF sections radius="<<c.radius<<" cn0_db_hz="<<c.cn0
                  <<" control="<<before<<"/8 sections="<<after<<"/8\n";
         check(after>=7 && after>=before,"Weak HF section sensitivity regression");
+        if (c.stable) check(after>before,"Extended sections did not recover a weak stable signal");
     }
 }
 

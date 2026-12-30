@@ -4,7 +4,9 @@ Offline review of 29 December 2026 at `c7cd4cda`, including `8bcf52ee`.
 The first two findings concern when the receiver stops using phase it
 could still use. The third concerns how much phase to use on quiet paths.
 These are paired diagnostics with temporary native receiver variants.
-The [operating receiver](../../src/matrix/mfsk_sections.cpp) remains unchanged.
+The operating receiver was unchanged during this review. See the
+[later implementation comparison](#implementation-comparison) for the
+production choices and measurements that followed.
 
 ## What the agreed pattern changes
 
@@ -18,9 +20,9 @@ For each eligible address and layout, the [schedule generator](../../src/matrix/
 fixes the tone order, per-visit placement maps and keyed quarter-turns.
 Each candidate word selects a frequency from each map. The receiver can
 predict all 1,024 patterns without knowing which was sent.
-The [coded MFSK receiver](../../src/matrix/receiver.cpp) builds the compact
-placement tables and combines per-tone power. Its tables omit the
-phase draw. The [separate coherent scorer](../../src/matrix/coherent.cpp)
+At the reviewed revision the [coded MFSK receiver](../../src/matrix/receiver.cpp)
+built compact placement tables and combined per-tone power. Its tables
+omitted the phase draw. The [separate coherent scorer](../../src/matrix/coherent.cpp)
 removes the scheduled rotations. In the experiments, extra phase changes
 modelled the path and oscillators **on top of** the native keyed waveform.
 Even exact knowledge of the transmitted phases cannot give the receiver
@@ -281,3 +283,66 @@ Conditions were selected after exploratory checks. Rows reuse seeds and
 multiple sites recorded the same field transmissions. The small screens
 cannot establish a general reception rate, dB gain, false-alarm rate,
 real-time capacity or performance with an unknown ordinal.
+
+
+## Implementation comparison
+
+The [operating receiver](../../src/matrix/mfsk_sections.cpp) now uses
+the offset count directly. In eligible guarded searches it retains
+20% normalized five-bin power. When extending 640 ms to 1.28 or 2.56 s
+on a declared stable path, it keeps 40% of the normalized 640 ms row.
+These fixed fractions were selected before running this comparison.
+Neither mix selects its weight by winning word. The earlier replacement
+variants and their negative results above remain useful comparisons.
+See [validation](../../docs/validation.md#scheduled-hf-receiver-checks)
+for outcomes including the scheduled phase trial.
+
+- The baseline was `f9162e482cf67ab70924b85cd8365d99ba9b5b9b`. Use
+  the [same native recipes](#measurement-scope-and-reproduction) with
+  the unchanged profile in each pair. The guarded cases used the
+  RF-addressed schedule for synthetic IQ, and the archived audio address
+  when replaying recordings. The real oscillator slew was unknown.
+- The linear sweep, grid edge, stable and independent-phase rows start at
+  seeds 501, 301, 901 and 1301 with 8, 12, 12 and 12 inputs. Add six new
+  seeds per case starting at 2501, 2301, 2901 and 3301. The original
+  seeds alone also supply the exact-start rows, with capture beginning
+  at the first transmitted sample and zero clock search. Use 40 looks
+  for the grid and 80 elsewhere. Declare zero oscillator diffusion for
+  the narrow synthetic comparisons. Retune and persistent lines use
+  the six original seeds starting at 701. The 24 negative trials use
+  the original first seeds plus 100, two per control type and row.
+  The 148 outcomes and scores were unchanged on the final library rerun.
+- To stress motion at both tuning edges, use the 6 dB-Hz guarded case
+  with seeds 4601–4608. Put `u = t − 81.92` in seconds. The added phase
+  in cycles is `10.1 t − 0.025 u |u|`, negated when the seed modulo four
+  is 2 or 3. Its frequency reverses at 10.1 Hz magnitude and its peak
+  slew is 0.05 Hz/s. Use the [long-page linear interpolation](../../tests/matrix_interference_long.hpp)
+  with +95 ppm on odd seeds and −95 ppm on even seeds. Reuse the first
+  two seeds for absent and next-ordinal controls.
+- The [phase fixture](../../tests/matrix_mfsk_phase.hpp) uses the
+  native compact schedule with the transmitter's phase draw enabled
+  for the receiver. For the extra two-path comparison, use seeds
+  4101–4112 with the same payload, ordinal and noise rules, a direct
+  coefficient of 0.35 and a second coefficient of `0.8 + 0.6i`
+  delayed 16 IQ samples. Preserve its tail and normalize total received
+  signal energy to the original sample count. Compare an undeclared
+  diffusion bound against an explicit zero at each level. Independent
+  channel phase and frequency-dependent multipath are separate from
+  the transmitter's keyed quarter-turns.
+- For Auto, use UTC, 0 dBm, path loss `174 − C/N₀` dB for C/N₀ of
+  10, 6, 2 and −2 dB-Hz, crystal baseband, IC-7100, HF Best, dial
+  shifts 10.1312, 10.9 and 2.2 MHz, with slew omitted or 0.05 Hz/s.
+  The 24 comparisons do not guarantee identical Auto choices under
+  other declarations. No section sensitivity credit entered ranking.
+- For a transmitter check, compile both revisions of `modem.cpp`
+  with the same host compiler and floating-point flags. Use the two
+  Virginia profiles at word 1004, ordinal zero, then `mid_15_62`
+  with 10 looks and one copy, and 40 looks with 34 copies and a
+  10.1312 MHz shift, both at word 713, ordinal 372. All use 1550 Hz
+  audio centre, amateur key and blind limit one. In that order (20
+  then 80 looks for Virginia), concatenate each tone's phase byte and
+  masked-word physical position followed by each profile's complex IQ
+  and float audio. The 263,459,040 native bytes on the x86-64 test host
+  had SHA-256 `2eaf0a0e3156ad2b2ae411b0c91e99e3c8769409f136b4b70f5c3d6d04681ea7`
+  on both revisions. This comparison measures emission identity on
+  those profiles only.
