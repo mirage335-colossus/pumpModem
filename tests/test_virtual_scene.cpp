@@ -1,6 +1,8 @@
 #include "datapump/virtual_radio/scene.hpp"
+#include "datapump/satellite/orbit.hpp"
 #include "../src/gui/spread_presets.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <iostream>
@@ -143,6 +145,70 @@ void if_output_preserves_rf_sideband_placement() {
     }
     check(tone_power(outputs[1].samples, 13500) > .005,
           "USB RF offset was not projected above the 12 kHz IF center");
+}
+
+void independent_dials_hear_one_satellite_translator() {
+    constexpr RelayTranslation session{44909};
+    Scene scene(session);
+    SatellitePaths nominal(RelayTranslation{}), shifted(session);
+    std::array<Input,3> stations{};
+    std::array<Output,3> outputs{};
+    auto& tx = stations[0];
+    tx.transmitting = 1;
+    tx.radio = Radio{.tx_hz=145965000., .latitude=30.5052, .longitude=-97.8203,
+                     .site_valid=1, .norad=44909, .tx_mode=Mode::lsb};
+    for (std::size_t n = 0; n < block_size; ++n)
+        tx.samples[n] = float(.5 * std::cos(2 * std::numbers::pi * 1500 * n / sample_rate));
+    const Radio rx{.rx_hz=435640000., .latitude=32.74884, .longitude=-105.9776,
+                   .site_valid=1, .norad=44909};
+    for (unsigned id : {1u,2u}) {
+        stations[id].id = id;
+        stations[id].listening = 1;
+        stations[id].radio = rx;
+    }
+    // The same RS-44 pass as test_virtual_satellite. Both receivers follow
+    // Doppler, but only the second compensates the relay's translation.
+    const double start = std::chrono::duration<double>(
+        std::chrono::sys_days(std::chrono::year{2026}/12/26).time_since_epoch()).count() +
+        13 * 3600 + 40 * 60;
+    double residual = 0;
+    for (unsigned block = 0; block < 8; ++block) {
+        const double utc = start + block * .02;
+        const auto reference = nominal.path(tx.radio, rx, utc);
+        const auto actual = shifted.path(tx.radio, rx, utc);
+        check(reference && actual, "missing two-site RS-44 scene");
+        residual = actual->carrier_hz - reference->carrier_hz;
+        stations[1].radio.rx_hz = reference->carrier_hz;
+        stations[2].radio.rx_hz = actual->carrier_hz;
+        scene.mix(stations, outputs, utc);
+    }
+    const auto& raw = outputs[1].samples;
+    const auto& corrected = outputs[2].samples;
+    check(tone_power(raw, 1500 + residual) > 8 * tone_power(raw, 1500) &&
+          tone_power(corrected, 1500) > 8 * tone_power(corrected, 1500 + residual),
+          "shared inverting relay or independent downlink correction lost the tone");
+
+    // Straddle the upper uplink edge with two LSB tones. Only the higher
+    // audio tone lies inside the relay. Both would fit in the ground IF.
+    const datapump::satellite::Orbit orbit(datapump::satellite::builtin_elements().at(44909));
+    for (std::size_t n = 0; n < block_size; ++n)
+        tx.samples[n] = float(.25 * (std::cos(2 * std::numbers::pi * 500 * n / sample_rate) +
+                                    std::cos(2 * std::numbers::pi * 2500 * n / sample_rate)));
+    stations[2].radio.rx_mode = Mode::if12;
+    stations[2].radio.bandwidth_hz = 20000;
+    for (unsigned block = 8; block < 16; ++block) {
+        const double utc = start + block * .02;
+        const auto up = orbit.at(utc, {tx.radio.latitude, tx.radio.longitude, tx.radio.altitude_m});
+        check(up.has_value(), "missing RS-44 uplink geometry");
+        tx.radio.tx_hz = 145996500. / (1. - up->range_rate_km_s / 299792.458);
+        const auto actual = shifted.path(tx.radio, rx, utc);
+        check(actual.has_value(), "valid LSB sideband cut off at relay edge");
+        stations[1].radio.rx_hz = stations[2].radio.rx_hz = actual->carrier_hz;
+        scene.mix(stations, outputs, utc);
+    }
+    check(tone_power(raw, 2500) > 40 * tone_power(raw, 500) &&
+          tone_power(corrected, 14500) > 40 * tone_power(corrected, 12500),
+          "out-of-band uplink leaked through the relay into USB or wide IF");
 }
 
 double noise_power(int db) {
@@ -397,6 +463,7 @@ int main() {
         keyed_signal_has_a_finite_analog_tail();
         retune_and_receive_interruptions_discard_old_tails();
         if_output_preserves_rf_sideband_placement();
+        independent_dials_hear_one_satellite_translator();
         added_noise_is_independent_and_scaled_to_the_replay_floor();
         near_threshold_calibration_stays_fixed_during_the_link();
         known_cn0_calibration_uses_the_replay_noise_floor();

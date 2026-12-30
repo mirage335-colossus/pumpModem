@@ -362,19 +362,34 @@ struct Session::Impl {
         const auto offset=wrapped[row].begin+glyph_offset(wrapped[row].text,column);
         app.text_hover(c,static_cast<std::size_t>(offset),shown->second.revision);
     }
-    void pointer_bitmap(const Item& item,const Event& event,bool click,bool right=false,bool dragging=false) {
+    bool on_plot(const Item& item,ui::Rect r,int x,int y) const {
+        return contains(r,x,y)&&(!item.clip||contains(*item.clip,x,y))&&
+            contains({0,0,viewport.width,viewport.height-22},x,y);
+    }
+    void pointer_bitmap(const Item& item,const Event& event,BitmapPhase phase=BitmapPhase::sample) {
         const auto& c=item.control;const auto r=item.geometry.widget;
-        if(!item.enabled||!c.pointer_coordinates||!contains(r,event.x,event.y))return;
-        const auto shown=presented_pointers.find(identity(item));
+        if(!item.enabled||!c.pointer_coordinates)return;
+        const auto id=identity(item);
+        const auto shown=presented_pointers.find(id);
         if(shown==presented_pointers.end()||shown->second.bounds!=r)return;
+        const bool inside=c.bitmap_wheel?on_plot(item,r,event.x,event.y):contains(r,event.x,event.y);
+        if(!inside&&phase==BitmapPhase::sample)return;
+        const unsigned x=inside?event.x-r.x:r.w,y=inside?event.y-r.y:r.h;
+        if(c.bitmap_wheel) {
+            if(inside&&phase!=BitmapPhase::cancel)hover_bitmap=id;
+            else hover_bitmap.reset();
+        }
         if(event.type==Event::Type::wheel) {
-            if(c.bitmap_wheel)app.bitmap_wheel(c,ui::ControlInteractions::wheel_steps(event.wheel),shown->second.revision,static_cast<unsigned>(r.w));
+            if(c.bitmap_wheel)app.bitmap_wheel(c,ui::ControlInteractions::wheel_steps(event.wheel),
+                shown->second.revision,r.w,y,r.h);
             return;
         }
-        if(c.bitmap_wheel&&click&&!right&&!dragging)drag=identity(item);
-        if(c.bitmap_wheel)hover_bitmap=identity(item);
-        app.bitmap_pointer(c,static_cast<unsigned>(event.x-r.x),static_cast<unsigned>(event.y-r.y),
-            static_cast<unsigned>(r.w),static_cast<unsigned>(r.h),click,shown->second.revision,false,dragging,right);
+        bool click=event.type==Event::Type::pointer;
+        if(c.bitmap_wheel&&click&&!event.right) {
+            drag=id;phase=BitmapPhase::press;click=false;
+        }
+        const bool dragging=c.bitmap_wheel&&drag==id&&phase==BitmapPhase::sample;
+        app.bitmap_pointer(c,x,y,r.w,r.h,click||dragging,shown->second.revision,false,dragging,click&&event.right,phase);
     }
     int append(const ui::Control& control,const ui::ControlLayout& geometry,std::vector<const ui::Control*> menu={},bool enabled=true) {
         auto presentation=resolve_binding(control,app.control(control),geometry,menu.empty()?std::nullopt:std::optional{app.menu(menu)});
@@ -1143,6 +1158,29 @@ struct Session::Impl {
         // Input may arrive between host paints. Keep the last published
         // revision until tick() presents the new scene.
         presented_revision=previous_presentation;
+        if(event.type==Event::Type::pointer_up||event.type==Event::Type::focus_lost) {
+            const int i=find(drag);
+            if(i>=0&&items[i].control.bitmap_wheel) {
+                auto local=event;
+                if(mfd){local.x-=interior.x;local.y-=interior.y;}
+                const bool release=event.type==Event::Type::pointer_up&&!dialog&&!host_wait&&!help&&!popup;
+                pointer_bitmap(items[i],local,release?BitmapPhase::release:BitmapPhase::cancel);
+                dirty=true;
+            }
+        }
+        // The bezel and clipped regions are outside the plot even when its
+        // logical rectangle extends past the edge of the viewport.
+        if(hover_bitmap&&event.type==Event::Type::pointer_move) {
+            const auto old=find(hover_bitmap);
+            const auto shown=presented_pointers.find(*hover_bitmap);
+            const int x=event.x-(mfd?interior.x:0),y=event.y-(mfd?interior.y:0);
+            if(old<0||shown==presented_pointers.end())hover_bitmap.reset();
+            else if(!on_plot(items[old],shown->second.bounds,x,y)) {
+                const auto r=shown->second.bounds;
+                app.bitmap_pointer(items[old].control,r.w,r.h,r.w,r.h,false,shown->second.revision);
+                hover_bitmap.reset();
+            }
+        }
         if(event.type==Event::Type::pointer&&event.right&&
            (dialog||host_wait||help||popup||app.detached_monitor()))return;
         if(event.type==Event::Type::focus_lost) {
@@ -1274,7 +1312,7 @@ struct Session::Impl {
                 if(hit->kind==Hit::Kind::item) {
                     const auto& item=items[hit->index];
                     if(item.enabled&&item.control.kind==ui::Kind::bitmap&&item.control.secondary_pointer)
-                        pointer_bitmap(item,event,true,true);
+                        pointer_bitmap(item,event);
                 }
                 break;
             }
@@ -1292,22 +1330,12 @@ struct Session::Impl {
             auto p=std::find(pages.begin(),pages.end(),app.page());int n=p==pages.end()?0:static_cast<int>(p-pages.begin());n=(n+(event.key==Key::left?-1:1)+static_cast<int>(pages.size()))%static_cast<int>(pages.size());app.navigate(pages[n]);document_scroll=0;dirty=true;return;
         }
         if(event.type==Event::Type::pointer_move) {
-            if(hover_bitmap) {
-                const auto old=find(hover_bitmap);
-                const auto shown=presented_pointers.find(*hover_bitmap);
-                if(old<0||shown==presented_pointers.end())hover_bitmap.reset();
-                else if(!contains(shown->second.bounds,event.x,event.y)) {
-                    const auto r=shown->second.bounds;
-                    app.bitmap_pointer(items[old].control,r.w,r.h,r.w,r.h,false,shown->second.revision);
-                    hover_bitmap.reset();
-                }
-            }
             const int n=find(drag);if(n>=0&&items[n].control.kind==ui::Kind::text)editor_pointer(editor(items[n]),items[n].geometry.widget,event,items[n].control.multiline,true);
-            else if(n>=0&&items[n].control.bitmap_wheel)pointer_bitmap(items[n],event,true,false,true);
+            else if(n>=0&&items[n].control.bitmap_wheel)pointer_bitmap(items[n],event);
             else for(auto h=hits.rbegin();h!=hits.rend();++h)if(h->kind==Hit::Kind::item&&contains(h->bounds,event.x,event.y)) {
                 const auto& item=items[h->index];
                 if(item.control.kind==ui::Kind::text)hover_text(item,event);
-                else if(item.control.kind==ui::Kind::bitmap)pointer_bitmap(item,event,false);
+                else if(item.control.kind==ui::Kind::bitmap)pointer_bitmap(item,event);
                 break;
             }
             return;
@@ -1323,7 +1351,7 @@ struct Session::Impl {
                 if(h->kind==Hit::Kind::suggestion){open_popup(n);return;}
                 if(item.control.kind==ui::Kind::action&&item.control.release!=ui::Command::none)hold_action(item,false);
                 else if(item.control.kind==ui::Kind::text) {editor_pointer(editor(item),item.geometry.widget,event,item.control.multiline,event.shift);drag=focus;}
-                else if(item.control.kind==ui::Kind::bitmap&&item.control.pointer_coordinates)pointer_bitmap(item,event,true);
+                else if(item.control.kind==ui::Kind::bitmap&&item.control.pointer_coordinates)pointer_bitmap(item,event);
                 else if(item.control.kind==ui::Kind::list)record_event(n,event);
                 else if(item.control.kind==ui::Kind::scrollbar)begin_scrollbar_drag(item,event.x,event.y);
                 else activate(n,event.double_click);
@@ -1335,7 +1363,7 @@ struct Session::Impl {
             for(auto h=hits.rbegin();h!=hits.rend();++h)if(h->kind==Hit::Kind::item&&contains(h->bounds,event.x,event.y)) {
                 const auto& item=items[h->index];const auto& c=item.control;if(!item.enabled)return;
                 if(c.kind==ui::Kind::bitmap&&c.bitmap_wheel) {
-                    pointer_bitmap(item,event,false);dirty=true;return;
+                    pointer_bitmap(item,event);dirty=true;return;
                 }
                 if(c.kind==ui::Kind::list) {
                     auto& scroll=list_scroll[identity(item)];const auto& state=app.control(c).state;const int row=std::max(1,c.list_row_height);

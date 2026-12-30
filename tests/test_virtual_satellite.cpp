@@ -1,4 +1,5 @@
 #include "datapump/virtual_radio/satellite.hpp"
+#include "datapump/satellite/health.hpp"
 #include "datapump/satellite/orbit.hpp"
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/storage.hpp"
@@ -11,8 +12,94 @@
 
 using namespace datapump::virtual_radio;
 
+namespace {
+bool translation_envelopes() {
+    for(const auto& mode:datapump::satellite::catalog()) {
+        const double limit=mode.norad==43700?14.:mode.norad==43803?114.:
+            mode.norad==7530?(mode.inverting?27.3:6.552):mode.norad==24278?57.:
+            mode.norad==44881?72.:170.;
+        bool above=false,below=false;
+        for(unsigned seed=1;seed<=32;++seed) {
+            const RelayTranslation model{seed};
+            datapump::satellite::SpacecraftState base;
+            model.apply(mode,base);
+            above|=base.frequency_hz>0;
+            below|=base.frequency_hz<0;
+            for(double hz:{-15000.,0.,15000.}) {
+                datapump::satellite::SpacecraftState state;
+                state.frequency_hz=hz;
+                state.frequency_rate_hz_s=3.;
+                model.apply(mode,state);
+                if(mode.receive_only()) {
+                    if(state.frequency_hz!=hz||state.frequency_rate_hz_s!=3.)return false;
+                } else {
+                    if(!(std::abs(state.frequency_hz)<=limit&&state.frequency_rate_hz_s>0&&
+                         state.frequency_rate_hz_s<=3.))return false;
+                    if(hz==0&&state.frequency_hz!=base.frequency_hz)return false;
+                    RelayTranslation{}.apply(mode,state);
+                    if(state.frequency_hz||state.frequency_rate_hz_s)return false;
+                }
+            }
+        }
+        if(!mode.receive_only()&&(!above||!below))return false;
+    }
+    return true;
+}
+
+bool receding_passband(SatellitePaths& paths,const datapump::satellite::Orbit& orbit,
+                       Radio tx,Radio rx,double start) {
+    // In the satellite frame the FT4 centre is 4.4 kHz inside the lower
+    // shoulder. Late in the pass even the correctly tracked IF moves below
+    // the nominal lower limit. The LSB dial is above the actual TX signal.
+    for(int i=0;i<=74;++i) {
+        const double t=start+i*10.;
+        const auto up=orbit.at(t,{tx.latitude,tx.longitude,tx.altitude_m});
+        const auto down=orbit.at(t,{rx.latitude,rx.longitude,rx.altitude_m});
+        if(!up||!down||up->elevation_deg<1||down->elevation_deg<1||
+           down->range_rate_km_s<4.)continue;
+        const double qu=1-up->range_rate_km_s/299792.458;
+        const double qd=1-down->range_rate_km_s/299792.458;
+        tx.tx_hz=145990600./qu+1500.;
+        tx.tx_mode=Mode::lsb;
+        rx.rx_hz=435614400.*qd;
+        rx.rx_mode=Mode::if12;
+        rx.bandwidth_hz=20000;
+        const auto wide=paths.path(tx,rx,t);
+        if(!wide||rx.rx_hz>=435610000.||
+           std::abs(wide->carrier_hz+1500.-rx.rx_hz)>3.)return false;
+        rx.rx_hz-=1500.;
+        rx.rx_mode=Mode::usb;
+        rx.bandwidth_hz=3000;
+        if(!paths.path(tx,rx,t))return false;
+        // The dial can also fall outside the corrected shoulder. The
+        // physical upper and lower sidebands do not cover the same RF.
+        tx.tx_hz=145994500./qu+1500.;
+        rx.rx_hz=435610500.*qd-1500.;
+        if(!paths.path(tx,rx,t))return false;
+        rx.rx_mode=Mode::lsb;
+        if(paths.path(tx,rx,t))return false;
+        rx.rx_mode=Mode::usb;
+        tx.tx_mode=Mode::usb;
+        if(paths.path(tx,rx,t))return false;
+        tx.tx_mode=Mode::lsb;
+        rx.rx_mode=Mode::if12;
+        rx.rx_hz=435610000.*qd-9000.;
+        rx.bandwidth_hz=20000;
+        if(!paths.path(tx,rx,t))return false;
+        rx.bandwidth_hz=12000;
+        return !paths.path(tx,rx,t);
+    }
+    return false;
+}
+}
+
 int main() {
-    SatellitePaths paths;
+    if(!translation_envelopes()) {
+        std::cerr<<"virtual translator exceeded the per-mode range or affected a fixed service\n";
+        return 16;
+    }
+    constexpr RelayTranslation session{44909};
+    SatellitePaths paths(session),reference(RelayTranslation{});
     Radio tx,rx;
     tx.norad=rx.norad=44909;
     tx.tx_hz=145965000.;
@@ -44,6 +131,19 @@ int main() {
     if(path_samples<20||!(strongest>weakest*1.05)) {
         std::cerr<<"RS-44 pass did not exercise changing geometric and fade attenuation\n";
         return 10;
+    }
+    const auto nominal=reference.path(tx,rx,found_utc);
+    const auto reset=SatellitePaths(session).path(tx,rx,found_utc);
+    if(!nominal||!reset||found->gain!=nominal->gain||found->delay_s!=nominal->delay_s||
+       reset->carrier_hz!=found->carrier_hz)return 17;
+    const double residual=found->carrier_hz-nominal->carrier_hz;
+    auto corrected=tx;
+    corrected.tx_hz+=residual; // RS-44 inverts the uplink displacement.
+    const auto returned=paths.path(corrected,rx,found_utc);
+    if(!returned||!(std::abs(residual)>0&&std::abs(residual)<=170.)||
+       std::abs(returned->carrier_hz-nominal->carrier_hz)>1e-5) {
+        std::cerr<<"inverted uplink correction did not recover the original downlink\n";
+        return 18;
     }
     const auto offset=paths.path(Radio{.tx_hz=145966000.,.latitude=30.5052,.longitude=-97.8203,
         .site_valid=1,.norad=44909},Radio{.rx_hz=435640000.,.latitude=32.74884,
@@ -107,6 +207,13 @@ int main() {
     if(rs44_record==records.end())return 11;
     const datapump::satellite::Orbit rs44_orbit(rs44_record->second);
     rx.norad=44909;
+    if(!receding_passband(reference,rs44_orbit,tx,rx,start)) {
+        std::cerr<<"RS-44 Doppler-corrected sideband or IF aperture was not respected\n";
+        return 22;
+    }
+    const auto catalog=datapump::satellite::catalog();
+    const auto rs44=std::ranges::find(catalog,44909,&datapump::satellite::Mode::norad);
+    if(rs44==catalog.end())return 19;
     rx.rx_mode=Mode::if12;
     rx.bandwidth_hz=20000;
     bool heard=false;
@@ -119,6 +226,24 @@ int main() {
         if(!paths.listen(rx,t,audio))continue;
         heard=std::ranges::any_of(audio,[](float x){return std::abs(x)>1e-9;});
         if(!heard||!std::ranges::all_of(audio,[](float x){return std::isfinite(x);}))return 13;
+        // In the nominal scene a receiver displaced by minus the shared
+        // translator error must hear the same FT4 samples at this instant.
+        auto health=datapump::satellite::spacecraft_state(rs44_orbit,*rs44,t,
+            datapump::satellite::SpacecraftScenario::stressed);
+        session.apply(*rs44,health);
+        auto shifted=rx;
+        shifted.rx_hz-=health.frequency_hz;
+        Samples comparison{};
+        if(!reference.listen(shifted,t,comparison))return 20;
+        double power=0,error=0;
+        for(unsigned n=0;n<audio.size();++n) {
+            power+=audio[n]*audio[n];
+            error+=std::pow(audio[n]-comparison[n],2);
+        }
+        if(!(error<.0001*power)) {
+            std::cerr<<"the independent FT4 caller did not use the same translator\n";
+            return 21;
+        }
         Radio away=rx;
         away.rx_hz+=50000;
         const auto previous=audio;

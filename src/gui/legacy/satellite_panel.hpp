@@ -46,11 +46,13 @@ struct GeoConverters {
 // Produce physical IC-7100 dials, including the selected audio frequency.
 // A blank offset chooses the measured search window and any separate
 // translation correction. A numeric offset preserves manual dial pairing.
-// A scale-selected acquisition shoulder is unpaired, including on FM.
+// A receiver shoulder is unpaired unless the operator separately pinned
+// a valid linear uplink. A pin is nominal RF, before TX trim and Doppler.
 std::optional<satellite::RigPlan> radio_plan(const satellite::Mode&, const satellite::Position&,
     std::string_view operation, const legacy::Config&, std::optional<double> offset_hz, satellite::TxPower,
     double tx_gain_dbi=0,satellite::FrequencyTrim trim={},std::optional<double> utc={},
-    GeoConverters geo={},bool operator_audio=false,bool receive_shoulder=false);
+    GeoConverters geo={},bool operator_audio=false,bool receive_shoulder=false,
+    std::optional<double> pinned_uplink_hz={});
 // One explicit FT slot. The nominal split is evaluated at zero radial
 // velocity. The returned integer TX dial and tone trajectory are a pair.
 struct FtUplink {
@@ -109,6 +111,7 @@ public:
     bool operator_audio_tx() const;
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
+    double scale_uplink_hz() const;
     std::optional<double> scale_ft_dial_hz() const;
     std::optional<std::pair<double,double>> scale_if_search_hz() const;
     bool tune_scale(const ScalePoint&);
@@ -290,6 +293,9 @@ private:
     satellite::RigPlan plan_;
     std::vector<int> if_offsets_;
     std::optional<double> offset_;
+    // No pin follows the downlink. Zero holds receive-only operation when
+    // sweeping back into the passband from a previously unpaired shoulder.
+    std::optional<double> pinned_uplink_hz_;
     legacy::Config scale_config_;
     // Bar tuning is scoped to one relay and operation. A wheel move from
     // an explicit Offset (Hz) keeps that field's manual RX reference.
@@ -318,6 +324,7 @@ private:
         std::string operation,target,list,trim;
         std::optional<double> offset;
         OffsetSource offset_source;
+        std::optional<double> pinned_uplink_hz;
     };
     std::optional<ScanRestore> scan_;
     bool scan_warning_=false;

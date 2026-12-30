@@ -258,8 +258,8 @@ struct Drawing {
     std::vector<Label> labels;
     std::vector<Rect> rects;
     framebuffer::font::Size font;
-    int height,mid,cursor=-1;
-    bool mono;
+    int height,mid,downlink=-1,uplink=-1;
+    bool mono,split=false;
     Drawing(int h,int width,bool monochrome):font(framebuffer::font::sizes[h>=30&&width>=340?1:0]),
         height(h),mid(h/2),mono(monochrome) {}
     void box(int l,int t,int r,int b,Color color) {
@@ -338,8 +338,10 @@ struct Drawing {
             const auto& w=*windows.matrix;
             // Share the upper lane when a survey overlaps the Matrix
             // channel. Leave the lower CW/voice band plan readable.
-            const bool overlap=scale.ft&&dial<=w.high_hz&&dial+legacy::ftx_search_high_hz>=w.low_hz;
-            const int top=overlap?mid/2:1;
+            const bool overlap=(scale.ft&&dial<=w.high_hz&&dial+legacy::ftx_search_high_hz>=w.low_hz)||
+                (windows.ft_search_hz&&windows.ft_search_hz->first<=w.high_hz&&
+                 windows.ft_search_hz->second>=w.low_hz);
+            const int top=overlap?std::max(1,mid/2):1;
             shade(w.low_hz,w.high_hz,top,mid,w.forecast?0x194954:0x14625b);
             shade(w.center_hz-w.radius_hz,w.center_hz+w.radius_hz,top,mid,w.forecast?0x256b69:0x228973);
             // A thin edge remains visible on bands too narrow for a label.
@@ -417,6 +419,7 @@ struct Drawing {
             };
             for(const auto& b:rects)
                 if(y>=b.top&&y<b.bottom)span(b.left,b.right,b.color);
+            const int cursor=y<mid?downlink:uplink;
             bool under_text=false;
             for(const auto& label:labels) {
                 const int dy=y-label.top;
@@ -440,7 +443,10 @@ struct Drawing {
                 // striking through the preset name or beacon frequency.
                 const int width=std::max(0,5-std::min(y,height-1-y));
                 span(cursor-width-1,cursor+width+2,0x030b13);
-                span(cursor-width,cursor+width+1,needle);
+                // Show a split even when both RF coordinates quantize to
+                // the same pixel on a compact or monochrome strip.
+                const bool seam=split&&uplink==downlink&&y==mid&&height>=6;
+                if(!seam)span(cursor-width,cursor+width+1,split&&y>=mid?amber:needle);
             }
             unsigned used=0;
             for(int i=0;i<right-left;++i) {
@@ -457,6 +463,13 @@ struct Drawing {
     }
 };
 constexpr unsigned max_extent=1u<<22;
+}
+
+double satellite_uplink_coordinate(const Mode& m,double hz) {
+    if(m.receive_only()||!(m.uplink_hz>0.)||!(hz>0.)||!std::isfinite(hz))return 0.;
+    const double delta=hz-m.uplink_hz;
+    if(std::abs(delta)>m.bandwidth_hz/2)return 0.;
+    return m.downlink_hz+(m.inverting?-delta:delta);
 }
 
 std::optional<ScalePoint> satellite_scale_pick(const Mode& m,unsigned x,unsigned width,ScaleWindows windows) {
@@ -497,12 +510,24 @@ std::optional<ScalePoint> satellite_scale_step(const Mode& m,double hz,int steps
     return {};
 }
 
-std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool compact,ScaleWindows windows) {
+std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool compact,ScaleWindows windows,
+                                  double tuned_downlink_hz) {
     if(x>=width||width>max_extent)return {};
     const Scale scale(m,static_cast<int>(width),windows);
     const auto p=scale.pick(m,static_cast<int>(x));
     if(!p)return {};
-    std::string text="DL "+mhz(p->downlink_hz);
+    std::string text;
+    const double mapped=satellite_uplink_coordinate(m,windows.uplink_hz.value_or(0.));
+    if(mapped&&scale.find(tuned_downlink_hz)&&std::abs(tuned_downlink_hz-mapped)>=.5) {
+        // The hover point's nominal counterpart isn't the other dial in
+        // split operation. Give the actual pair and signed correction first.
+        char difference[32];
+        std::snprintf(difference,sizeof difference,"%+.0f",tuned_downlink_hz-mapped);
+        text="DL "+mhz(tuned_downlink_hz)+" · UL "+mhz(*windows.uplink_hz)+" MHz · DL "+difference+" Hz";
+        if(compact)return text;
+        text+=" · Cursor ";
+    }
+    text+="DL "+mhz(p->downlink_hz);
     if(p->uplink_hz>0)text+=(compact?" · UL ":" MHz · UL ")+mhz(p->uplink_hz);
     text+=" MHz";
     const bool tunable=p->mark==Mark::tuning||p->mark==Mark::receive;
@@ -595,13 +620,13 @@ BitmapSource fixed_channel_scale(std::string name,ScalePoint nominal,std::option
         // Hold the scale fixed at ±30 ppm so motion remains visible at
         // culmination. The two paths have opposite Doppler signs.
         const int strip=std::min(w,left+spacing*32+8);
-        const auto row=[&](bool up,double center,double shifted) {
-            const int top=up?0:d.mid,bottom=up?d.mid:h;
-            d.box(left,top,strip,bottom-1,up?0x20314f:0x16404c);
-            const std::string tag=up?"UL ":"DL ";
+        const auto row=[&](bool downlink,double center,double shifted) {
+            const int top=downlink?0:d.mid,bottom=downlink?d.mid:h;
+            d.box(left,top,strip,bottom-1,downlink?0x16404c:0x20314f);
+            const std::string tag=downlink?"DL ":"UL ";
             const auto value=tag+mhz(center)+(predicted?" > "+mhz(shifted):" nominal")+" MHz";
-            if(!d.label(left,up,left,strip,value,ink))
-                d.label(left,up,left,strip,tag+mhz(shifted),ink);
+            if(!d.label(left,downlink,left,strip,value,ink))
+                d.label(left,downlink,left,strip,tag+mhz(shifted),ink);
             if(w-strip<18||center<=0||!std::isfinite(shifted))return;
             const int mid=(strip+w)/2;
             d.box(strip+3,(top+bottom)/2,w-3,(top+bottom)/2+1,muted);
@@ -613,8 +638,8 @@ BitmapSource fixed_channel_scale(std::string name,ScalePoint nominal,std::option
             }
         };
         const auto tuned=predicted.value_or(nominal);
-        row(true,nominal.uplink_hz,tuned.uplink_hz);
-        row(false,nominal.downlink_hz,tuned.downlink_hz);
+        row(true,nominal.downlink_hz,tuned.downlink_hz);
+        row(false,nominal.uplink_hz,tuned.uplink_hz);
         d.paint(req,sink,color);
     });
 }
@@ -625,7 +650,18 @@ BitmapSource satellite_scale(const Mode& m,double downlink_hz,ScaleWindows windo
         const Scale scale(m,static_cast<int>(req.width),windows);
         Drawing drawing(static_cast<int>(req.height),static_cast<int>(req.width),req.monochrome);
         for(unsigned i=0;i<scale.count;++i)drawing.strip(m,scale,scale.strips[i],windows);
-        if(const auto* s=scale.find(downlink_hz))drawing.cursor=s->x(downlink_hz);
+        if(const auto* s=scale.find(downlink_hz)) {
+            drawing.downlink=s->x(downlink_hz);
+            if(m.fm_only||(!windows.uplink_hz&&s->paired(downlink_hz)))
+                drawing.uplink=drawing.downlink;
+        }
+        if(windows.uplink_hz) {
+            const double hz=satellite_uplink_coordinate(m,*windows.uplink_hz);
+            if(const auto* s=scale.find(hz);s&&s->paired(hz)) {
+                drawing.uplink=s->x(hz);
+                drawing.split=drawing.downlink>=0&&std::abs(downlink_hz-hz)>=.5;
+            }
+        }
         drawing.paint(req,sink,color);
     });
 }

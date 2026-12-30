@@ -1,5 +1,6 @@
 #include "datapump/virtual_radio/satellite.hpp"
 
+#include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/health.hpp"
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/storage.hpp"
@@ -16,7 +17,9 @@
 #include <filesystem>
 #include <limits>
 #include <numbers>
+#include <openssl/rand.h>
 #include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -76,14 +79,6 @@ double installed_site_loss_db(Site site,const Position& p) {
     const double elevation_gate=std::clamp((p.elevation_deg-5.)/7.,0.,1.);
     loss+=25.*notch*elevation_gate;
     return loss;
-}
-
-double band_tolerance(const satellite::Mode& m) {
-    if(m.fm_only)return 25000.;
-    return std::max(1000.,m.bandwidth_hz*.5);
-}
-bool matches(double frequency,double center,double tolerance) {
-    return std::isfinite(frequency)&&std::abs(frequency-center)<=tolerance;
 }
 
 double antenna_field(const satellite::Mode& m,const Site& tx,const Position& up,
@@ -150,8 +145,58 @@ struct Listener {
 };
 } // namespace
 
+RadioBand radio_band(Mode mode,std::uint32_t bandwidth_hz) {
+    if(mode==Mode::usb||mode==Mode::lsb) {
+        const double high=std::clamp<double>(bandwidth_hz,200.,6000.);
+        return mode==Mode::usb?RadioBand{80.,high}:RadioBand{-high,-80.};
+    }
+    const double half=std::clamp(bandwidth_hz*.5,200.,12000.);
+    return {-half,half};
+}
+
+RelayTranslation RelayTranslation::random() {
+    std::uint64_t seed;
+    if(RAND_bytes(reinterpret_cast<unsigned char*>(&seed),sizeof seed)!=1)
+        throw std::runtime_error("Cannot initialize virtual satellite oscillators.");
+    return {seed?seed:1};
+}
+
+void RelayTranslation::apply(const satellite::Mode& m,satellite::SpacecraftState& state) const {
+    if(m.receive_only())return; // Includes FM repeaters with independent downlink carriers.
+    if(!seed) {
+        state.frequency_hz=state.frequency_rate_hz_s=0;
+        return;
+    }
+    // Downlink Hz. The stressed thermal/power excursions in satellite/health.cpp
+    // are engineering envelopes, not guaranteed limits on real returns.
+    // RS-44 has wider field residuals than the thermal term alone. Use the
+    // practice ceiling there, never a site's measured receiver correction.
+    constexpr double ceiling=170.;
+    double drift_peak;
+    switch(m.norad) {
+    case 44909:drift_peak=6.;break;
+    case 43803:drift_peak=24.+90.;break;
+    case 43700:drift_peak=10.+4.;break;
+    case 7530:drift_peak=(m.inverting?1.:.24)*(13.*2.+1.3);break;
+    case 39444:drift_peak=satellite::cold_uplink_shift_hz(m.norad);break;
+    case 24278:drift_peak=42.+15.;break;
+    case 44881:drift_peak=60.+12.;break;
+    default:drift_peak=ceiling;break;
+    }
+    const double limit=m.norad==44909?ceiling:std::min(ceiling,drift_peak);
+    // Reserve at least half the allowed interval for a fixed signed error.
+    // Retain the slow variation within the remaining room, including AO-73's
+    // cold excursion, so it cannot swamp a manually corrected frequency.
+    const double drift=std::min(drift_peak,limit*.5);
+    const auto key=mix(static_cast<std::uint64_t>(m.norad))^std::bit_cast<std::uint64_t>(m.downlink_hz);
+    const double fraction=static_cast<double>(mix(seed^key)>>11)*0x1p-52-1.;
+    state.frequency_hz=fraction*(limit-drift)+drift*std::clamp(state.frequency_hz/drift_peak,-1.,1.);
+    state.frequency_rate_hz_s*=drift/drift_peak;
+}
+
 struct SatellitePaths::Impl {
     struct Entry {satellite::Mode mode; Orbit orbit;};
+    const RelayTranslation translation;
     std::vector<Entry> entries;
     std::array<std::unique_ptr<Listener>,max_stations> listeners{};
     std::filesystem::path directory;
@@ -171,7 +216,7 @@ struct SatellitePaths::Impl {
         }
         if(!next.empty())entries=std::move(next);
     }
-    Impl() {
+    explicit Impl(RelayTranslation model):translation(model) {
         replace(satellite::builtin_elements());
         try {
             directory=satellite::prediction_directory();
@@ -191,7 +236,7 @@ struct SatellitePaths::Impl {
     }
 };
 
-SatellitePaths::SatellitePaths():impl_(std::make_unique<Impl>()) {}
+SatellitePaths::SatellitePaths(RelayTranslation translation):impl_(std::make_unique<Impl>(translation)) {}
 SatellitePaths::~SatellitePaths()=default;
 SatellitePaths::SatellitePaths(SatellitePaths&&) noexcept=default;
 SatellitePaths& SatellitePaths::operator=(SatellitePaths&&) noexcept=default;
@@ -207,8 +252,10 @@ std::optional<SatelliteLink> SatellitePaths::path(const Radio& tx,const Radio& r
         const auto& m=item.mode;
         if(tx.norad&&tx.norad!=static_cast<std::uint32_t>(m.norad))continue;
         if(rx.norad&&rx.norad!=static_cast<std::uint32_t>(m.norad))continue;
-        if(!matches(tx.tx_hz,m.uplink_hz,band_tolerance(m))||
-           !matches(rx.rx_hz,m.downlink_hz,band_tolerance(m)))continue;
+        // The ground VFO can be outside the nominal spacecraft passband.
+        // Identify the linear mode here and check its RF apertures below.
+        if(m.fm_only&&(std::abs(tx.tx_hz-m.uplink_hz)>25000.||
+                       std::abs(rx.rx_hz-m.downlink_hz)>25000.))continue;
         const double score=std::abs(tx.tx_hz-m.uplink_hz)+std::abs(rx.rx_hz-m.downlink_hz);
         if(score<best){best=score;chosen=&item;tx_offset=tx.tx_hz-m.uplink_hz;}
     }
@@ -233,6 +280,7 @@ std::optional<SatelliteLink> SatellitePaths::path(const Radio& tx,const Radio& r
     else state=satellite::spacecraft_state(chosen->orbit,m,utc+delay*.5,
         satellite::SpacecraftScenario::stressed);
     if(!state.relay)return {};
+    impl_->translation.apply(m,state);
 
     const double sign=m.inverting?-1.:1.;
     // Linear transponders preserve and possibly invert the RF offset. An FM
@@ -240,8 +288,24 @@ std::optional<SatelliteLink> SatellitePaths::path(const Radio& tx,const Radio& r
     // must not become a false downlink carrier shift.
     const double uplink_shift=m.fm_only?0.:tx_offset-(m.uplink_hz*up->range_rate_km_s/c_km_s);
     const double downlink_doppler=-(m.downlink_hz*down->range_rate_km_s/c_km_s);
-    double carrier=m.downlink_hz+sign*uplink_shift+downlink_doppler+state.frequency_hz;
+    const double center=m.downlink_hz+downlink_doppler+state.frequency_hz;
+    const double carrier=center+sign*uplink_shift;
     if(!(carrier>0)||!std::isfinite(carrier))return {};
+    std::optional<RadioBand> clipped;
+    if(!m.fm_only) {
+        // Test the radiated sideband at the satellite, then project the
+        // relay's edges back into the receiver's signed baseband. An IF
+        // can straddle an edge even if its centre is outside the relay.
+        const double half=m.bandwidth_hz*.5;
+        const auto sent=radio_band(tx.tx_mode,tx.bandwidth_hz);
+        if(uplink_shift+sent.high_hz<=-half||uplink_shift+sent.low_hz>=half)return {};
+        const auto heard=radio_band(rx.rx_mode,rx.bandwidth_hz);
+        const double offset=center-rx.rx_hz;
+        const RadioBand overlap{std::max(heard.low_hz,offset-half),
+                                std::min(heard.high_hz,offset+half)};
+        if(overlap.low_hz>=overlap.high_hz)return {};
+        if(overlap!=heard)clipped=overlap;
+    }
 
     // The built-in link budget's common FSPL law supplies the ordinary
     // range/elevation terms. Normalize each leg to 1,000 km so normalized PCM
@@ -256,7 +320,7 @@ std::optional<SatelliteLink> SatellitePaths::path(const Radio& tx,const Radio& r
     if(!std::isfinite(gain))return {};
     const double delay_s=(up->range_km+down->range_km)/c_km_s;
     const double phase=signed_field<0?std::numbers::pi:0.;
-    return SatelliteLink{carrier,delay_s,gain,phase,m.inverting};
+    return SatelliteLink{carrier,delay_s,gain,phase,m.inverting,clipped};
 }
 
 bool SatellitePaths::listen(const Radio& rx,double utc,Samples& out,std::uint32_t id) {
@@ -274,8 +338,9 @@ bool SatellitePaths::listen(const Radio& rx,double utc,Samples& out,std::uint32_
     const auto site=site_of(rx);
     const auto down=orbit.at(utc,site);
     if(!down||down->elevation_deg<=0)return false;
-    const auto health=satellite::spacecraft_state(orbit,m,utc,satellite::SpacecraftScenario::stressed);
+    auto health=satellite::spacecraft_state(orbit,m,utc,satellite::SpacecraftScenario::stressed);
     if(!health.relay)return false;
+    impl_->translation.apply(m,health);
     // The existing generator's auxiliary path supplies only scheduled FT4,
     // with no second receiver noise floor or beacon. Center its USB window
     // on that caller so a wide IF can hear either side of the station dial.

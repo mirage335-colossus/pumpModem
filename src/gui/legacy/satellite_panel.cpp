@@ -145,14 +145,19 @@ bool on_receive_shoulder(const Mode& m,double hz) {
     const auto channel=satellite_scale_at(m,hz,{.wide_if=true});
     return channel&&channel->mark==ScaleMark::receive;
 }
-// The same downlink displacement drives the needle and the paired UL.
+// The downlink displacement drives the uplink until a split is selected.
 // Apply receiver calibration only on the RX branch of the radio plan.
 double channel_offset(const Mode& m,std::string_view op,std::optional<double> manual) {
     return manual.value_or(op=="ft4"||op=="ft8"?satellite_ft_offset_hz(m):0.);
 }
+double paired_uplink(const Mode& m,double downlink_hz) {
+    const double delta=downlink_hz-m.downlink_hz;
+    if(m.receive_only()||m.geostationary()||std::abs(delta)>m.bandwidth_hz/2)return 0.;
+    return m.uplink_hz+(m.inverting?-delta:delta);
+}
 double receive_offset(const Mode& m,std::string_view op,std::optional<double> manual,
                       FrequencyTrim trim) {
-    const double reference=!manual&&m.norad==44909?rs44_reference_rx_trim_hz:0.;
+    const double reference=!manual&&m.norad==44909&&!virtual_radio::active()?rs44_reference_rx_trim_hz:0.;
     if(op=="beacon") {
         if(!manual&&m.beacon_only&&trim.rx_hz)return *trim.rx_hz;
         return manual.value_or(reference);
@@ -189,11 +194,14 @@ RigPlan park() {return {440000000,0,false,true,{},RigProfile::quiet,2541};}
 
 std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_view op,
         const legacy::Config& config,std::optional<double> manual,TxPower power,double tx_gain_dbi,
-        FrequencyTrim trim,std::optional<double> utc,GeoConverters geo,bool operator_audio,bool receive_shoulder) {
+        FrequencyTrim trim,std::optional<double> utc,GeoConverters geo,bool operator_audio,bool receive_shoulder,
+        std::optional<double> pinned_uplink_hz) {
     (void)tx_gain_dbi; // Antenna gain remains link information, never a TX guard.
     if(!m.geostationary())geo={};
     else if(m.norad!=43700||!(geo.rx_lo_hz>0))return {};
     if((trim.rx_hz&&!std::isfinite(*trim.rx_hz))||!std::isfinite(trim.tx_hz))return {};
+    if(pinned_uplink_hz&&(!std::isfinite(*pinned_uplink_hz)||m.receive_only()||m.geostationary()||
+       op=="beacon"||op=="maintain"||(*pinned_uplink_hz&&std::abs(*pinned_uplink_hz-m.uplink_hz)>m.bandwidth_hz/2)))return {};
     // Preserve the nominal pairing independently of a receive calibration.
     const double offset=receive_offset(m,op,manual,trim);
     if(!compatible(m,op)||!std::isfinite(p.range_rate_km_s)||std::abs(p.range_rate_km_s)>15||
@@ -201,18 +209,20 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     const double q=1-p.range_rate_km_s/299792.458;
     if(receive_shoulder) {
         // An IF acquisition extension is a place to listen, never evidence of
-        // additional uplink bandwidth. Revalidate the uncalibrated needle in
-        // the original strip and do not construct a split, even on FM.
+        // additional uplink bandwidth. Revalidate the uncalibrated needle
+        // separately from a pinned linear uplink.
         if(!manual||op=="maintain"||op=="so50-tone")return {};
         auto [nominal,pitch,preset]=linear_channel(m,op,config);
         if(m.fm_only)nominal=m.downlink_hz;
         if(op=="beacon") {nominal=m.selected_beacon_hz();pitch=700.;}
         if(!on_receive_shoulder(m,nominal+*manual))return {};
-        const double rx=(nominal+offset)*q-pitch-geo.rx_lo_hz;
-        if(!civ_dial_hz(rx))return {};
-        RigPlan listen{rx,0,false,true};
-        listen.wide_rx=op=="ft4"||op=="ft8";
-        return listen;
+        if(!pinned_uplink_hz.value_or(0.)) {
+            const double rx=(nominal+offset)*q-pitch-geo.rx_lo_hz;
+            if(!civ_dial_hz(rx))return {};
+            RigPlan listen{rx,0,false,true};
+            listen.wide_rx=op=="ft4"||op=="ft8";
+            return listen;
+        }
     }
     if(op=="beacon") {
         // The alternating TO-108 carriers are separate telemetry frequencies.
@@ -255,7 +265,7 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     const auto [nominal,audio,preset]=linear_channel(m,op,config);
     const double down=nominal+offset;
     const double pair_delta=nominal+channel_offset(m,op,manual)-m.downlink_hz;
-    if(!std::isfinite(pair_delta)||std::abs(pair_delta)>m.bandwidth_hz/2)return {};
+    if(!std::isfinite(pair_delta)||(!receive_shoulder&&std::abs(pair_delta)>m.bandwidth_hz/2))return {};
     const double rx=down*q-audio-geo.rx_lo_hz;
     if(!civ_dial_hz(rx))return {};
     // FT survey searches can reach the edge of the ordinary SSB-D filter.
@@ -264,11 +274,12 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     const bool ft_search=op=="ft4"||op=="ft8";
     RigPlan listen{rx,0,false,true,{},mic?RigProfile::ssb_voice:RigProfile::data};
     listen.wide_rx=ft_search;
-    if(preset&&preset->receive_only)return listen;
+    if((preset&&preset->receive_only)||pinned_uplink_hz==0.)return listen;
     // The IC-7100 panel supports QO-100 reception only. Keep its configured
     // receive converter path, but never construct a GEO uplink plan.
     if(m.geostationary())return listen;
-    const double up_delta=(m.inverting?-pair_delta:pair_delta)+trim.tx_hz;
+    const double up_delta=(pinned_uplink_hz?*pinned_uplink_hz-m.uplink_hz:
+                           m.inverting?-pair_delta:pair_delta)+trim.tx_hz;
     if(up_delta < -m.bandwidth_hz/2||up_delta > m.bandwidth_hz/2+cold_uplink_shift_hz(m.norad)) {
         // A bad TX calibration must leave the acquired receive window
         // intact, without preparing an uplink outside this transponder.
@@ -917,6 +928,7 @@ void SatellitePanel::show_offset() {
     field.disabled_text=field.transient_text;
 }
 void SatellitePanel::clear_scale_offset() {
+    pinned_uplink_hz_.reset();
     if(offset_source_==OffsetSource::field)return;
     offset_.reset();offset_source_=OffsetSource::field;
     f(F::legacy_sat_offset).text.clear();show_offset();
@@ -937,9 +949,19 @@ double SatellitePanel::scale_hz() const {
     if(!compatible(m,op))return 0;
     if(op=="beacon")return offset_?m.selected_beacon_hz()+*offset_:follow_beacon_hz(m,last_utc_);
     if(m.fm_only)return m.downlink_hz+offset_.value_or(0.);
-    // Show the channel coupled to TX. Receiver-only corrections, including
+    // Show the nominal downlink. Receiver-only corrections, including
     // RS-44's oscillator bias, do not move the nominal scale or its needle.
     return linear_channel(m,op,scale_config_).down+channel_offset(m,op,offset_);
+}
+double SatellitePanel::scale_uplink_hz() const {
+    const auto index=scale_index();
+    if(!index)return 0.;
+    const auto& m=catalog()[*index];
+    const auto& op=f(F::legacy_sat_operation).selected;
+    if(!compatible(m,op)||op=="beacon"||op=="maintain"||m.geostationary())return 0.;
+    if(m.fm_only)return receive_shoulder()||m.norad==101101?0.:m.uplink_hz;
+    if(const auto* preset=linear_channel(m,op,scale_config_).preset;preset&&preset->receive_only)return 0.;
+    return pinned_uplink_hz_.value_or(paired_uplink(m,scale_hz()));
 }
 std::optional<double> SatellitePanel::scale_ft_dial_hz() const {
     const auto& op=f(F::legacy_sat_operation).selected;
@@ -963,6 +985,7 @@ void SatellitePanel::recall_ft(Profile mode) {
     // station edits intact until the operator applies or discards them.
     if(!dirty_) {
         offset_.reset();
+        pinned_uplink_hz_.reset();
         offset_source_=OffsetSource::field;
         f(F::legacy_sat_offset).text.clear();
         show_offset();
@@ -977,13 +1000,42 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
        (hardware_.monitor&&(hardware_.monitor->physical_ptt()||(lease_&&lease_->current(*hardware_.monitor)))))
         return false;
     const auto& m=catalog()[*index];
+    if(point.path==ScalePath::reset) {
+        offset_.reset();
+        pinned_uplink_hz_.reset();
+        offset_source_=OffsetSource::field;
+        f(F::legacy_sat_offset).text.clear();
+        show_offset();
+        invalidate();
+        return true;
+    }
     const auto hz=point.downlink_hz;
     auto op=f(F::legacy_sat_operation).selected;
     auto config=scale_config_;
     std::optional<double> offset;
-    if(point.mark==ScaleMark::receive) {
+    std::optional<double> uplink;
+    const bool linear=!m.receive_only()&&op!="beacon"&&op!="maintain"&&compatible(m,op);
+    const auto channel=linear_channel(m,op,config);
+    const bool split=linear&&!m.geostationary()&&!(channel.preset&&channel.preset->receive_only);
+    bool shoulder=point.mark==ScaleMark::receive;
+    if(point.path==ScalePath::uplink) {
+        if(!split||!(point.uplink_hz>0)||point.uplink_hz!=paired_uplink(m,hz)||
+           (point.mark!=ScaleMark::tuning&&point.mark!=ScaleMark::ft&&point.mark!=ScaleMark::matrix))return false;
+        uplink=point.uplink_hz;
+    } else if(point.path==ScalePath::downlink&&linear) {
+        // Named snaps move only this needle. Do not recall a preset, change
+        // the audio reference or derive a new TX from the shifted receiver.
+        const auto selected=satellite_scale_at(m,hz,{.wide_if=true});
+        if(!selected)return false;
+        shoulder=selected->mark==ScaleMark::receive;
+        offset=hz-channel.down;
+        if(split)uplink=scale_uplink_hz();
+    } else if(point.path==ScalePath::downlink&&
+              (op=="maintain"||(!shoulder&&point.mark!=ScaleMark::fm&&
+               point.mark!=ScaleMark::beacon&&point.mark!=ScaleMark::auxiliary)))return false;
+    else if(shoulder) {
         if(!on_receive_shoulder(m,hz))return false;
-        if(m.beacon_only) {
+        if(m.beacon_only||(point.path==ScalePath::downlink&&op=="beacon")) {
             op="beacon";config={Profile::morse,700.};
             offset=hz-m.selected_beacon_hz();
         } else if(m.fm_only) {
@@ -1026,16 +1078,20 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
     f(F::legacy_sat_target).selected=f(F::legacy_sat_list).selected=std::to_string(*index);
     sync_power_menu(f(F::legacy_sat_power),&catalog()[*index],previous_geo,leo_power_selection_);
     f(F::legacy_sat_operation).selected=op;
-    if(point.mark==ScaleMark::ft)recall_ft(config.mode);
-    else {
-        const bool manual=point.relative&&offset_&&!scale_calibrated();
-        if(point.mark==ScaleMark::receive)
+    if(point.mark==ScaleMark::ft&&point.path==ScalePath::paired)recall_ft(config.mode);
+    else if(point.path!=ScalePath::uplink) {
+        const bool manual=(point.relative||point.path==ScalePath::downlink)&&offset_&&!scale_calibrated();
+        if(shoulder)
             offset_source_=manual?OffsetSource::manual_shoulder:OffsetSource::shoulder;
         else offset_source_=!offset?OffsetSource::field:manual?OffsetSource::manual_step:OffsetSource::scale;
         scale_config_=config;offset_=offset;
         f(F::legacy_sat_offset).text=offset?fixed(*offset,*offset==std::round(*offset)?0:1):"";
         show_offset();
     }
+    // Snapping back to the same transponder channel restores ordinary
+    // pairing, including subsequent waterfall audio cursor adjustments.
+    if(uplink&&*uplink==paired_uplink(m,scale_hz()))uplink.reset();
+    pinned_uplink_hz_=uplink;
     setup_visibility();invalidate();
     return true;
 }
@@ -1135,7 +1191,9 @@ bool SatellitePanel::edit(F field,std::string_view value) {
                    (field<F::legacy_sat_latitude||field>F::legacy_sat_offset)))return false;
     f(field).text=value;
     if(field==F::legacy_sat_latitude||field==F::legacy_sat_longitude)location_edited_=true;
-    if(field==F::legacy_sat_offset) {offset_source_=OffsetSource::field;show_offset();}
+    if(field==F::legacy_sat_offset) {
+        pinned_uplink_hz_.reset();offset_source_=OffsetSource::field;show_offset();
+    }
     dirty_=true;error_="Pending edits · click Apply";invalidate();return true;
 }
 std::vector<PassTarget> SatellitePanel::virtual_pass_targets() {
@@ -1454,7 +1512,7 @@ bool SatellitePanel::scan_prepare(const legacy::Frequency& entry) {
     if(scan_&&f(F::legacy_sat_target).selected==std::to_string(*index)&&
        requested_profile()==entry.profile&&!offset_)return true;
     if(!scan_)scan_=ScanRestore{f(F::legacy_sat_operation).selected,f(F::legacy_sat_target).selected,
-                               f(F::legacy_sat_list).selected,f(F::legacy_sat_offset).text,offset_,offset_source_};
+                               f(F::legacy_sat_list).selected,f(F::legacy_sat_offset).text,offset_,offset_source_,pinned_uplink_hz_};
     if(ft_station_) {offset_.reset();offset_source_=OffsetSource::field;}
     preset(entry);
     return true;
@@ -1478,7 +1536,8 @@ void SatellitePanel::scan_finish() {
                     &catalog()[std::stoul(scan_->target)],previous_geo,leo_power_selection_);
     f(F::legacy_sat_list).selected=scan_->list;
     f(F::legacy_sat_offset).text=scan_->trim;
-    offset_=scan_->offset;offset_source_=scan_->offset_source;show_offset();scan_.reset();setup_visibility();invalidate();
+    offset_=scan_->offset;offset_source_=scan_->offset_source;pinned_uplink_hz_=scan_->pinned_uplink_hz;
+    show_offset();scan_.reset();setup_visibility();invalidate();
 }
 bool SatellitePanel::select(F field,std::string_view value) {
     if(!visible_)return false;
@@ -1801,7 +1860,7 @@ FrequencyTrim SatellitePanel::calibration(std::size_t index,double utc,double q)
             trim.rx_hz=*b/q;
     // A selected channel fixes the nominal pair but retains the measured
     // receiver correction. A typed numeric offset keeps its manual meaning.
-    if(calibrated&&m.norad==44909&&!trim.rx_hz)trim.rx_hz=rs44_reference_rx_trim_hz;
+    if(calibrated&&!virtual_source_&&m.norad==44909&&!trim.rx_hz)trim.rx_hz=rs44_reference_rx_trim_hz;
     return trim;
 }
 void SatellitePanel::update(double utc,const legacy::Config& config,bool sending) {
@@ -1844,7 +1903,8 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         const double q=p?1-p->range_rate_km_s/299792.458:1.;
         const auto channel=offset_source_!=OffsetSource::field&&id!=wanted?std::nullopt:offset_;
         auto candidate=p&&!geo_idle?radio_plan(m,*p,op,config,channel,power,station_gain,
-            calibration(i,utc,q),utc,geo,external_operator_,id==wanted&&receive_shoulder()):std::nullopt;
+            calibration(i,utc,q),utc,geo,external_operator_,id==wanted&&receive_shoulder(),
+            id==wanted?pinned_uplink_hz_:std::nullopt):std::nullopt;
         const bool below_horizon=p&&!transmit_elevation_allowed(p->elevation_deg);
         if(candidate&&below_horizon) {
             // The Legacy receive window can extend below the geometric
@@ -1991,7 +2051,9 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             (beacon_rf>0||passive_window->probe!=CenterProbe::off));
         // The operator has explicitly moved to the displaced signal. Keep
         // the IF aperture around it, without adding the relay shift again.
-        const bool centered=receive_shoulder()||
+        // The virtual relay models its own small residual. Center its IF
+        // without the much larger physical-spacecraft translation priors.
+        const bool centered=(virtual_source_&&!mode.receive_only())||receive_shoulder()||
             calibration(*best,utc,1-position.range_rate_km_s/299792.458).rx_hz.has_value();
         const double thermal=mode.norad==39444?ao73_acquisition_prior_hz(orbit,utc,fit):0.;
         const auto acquisition=if_acquisition(mode,thermal,allowance,centered,beacon);
@@ -2110,7 +2172,10 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         }
         const auto calibration=this->calibration(*best,utc,1-position.range_rate_km_s/299792.458);
         if(op=="ft4"||op=="ft8") {
-            const auto shift=channel_offset(m,op,offset_);
+            const auto shift=pinned_uplink_hz_?
+                (*pinned_uplink_hz_-m.uplink_hz)*(m.inverting?-1.:1.)-
+                    (linear_channel(m,op,config).down-m.downlink_hz):
+                channel_offset(m,op,offset_);
             auto trim=fixed(receive_offset(m,op,offset_,calibration))+" Hz";
             if(!plan.receive_only&&(shift||calibration.tx_hz!=0||calibration.rx_hz))
                 trim+=" RX · "+fixed((m.inverting?-shift:shift)+calibration.tx_hz)+" Hz TX";
@@ -2332,7 +2397,7 @@ bool SatellitePanel::configure(legacy::Settings& settings,bool sending) {
         const double tx_lo=m.geostationary()?geo_.tx_lo_hz:0.;
         const auto nominal=radio_plan(m,*pos,op,settings.config,offset_,
             ui::satellite_power_selection(f(F::legacy_sat_power).selected).value_or(TxPower{}),std::stod(f(F::legacy_sat_gain).selected),
-            trim,{},station_converters());
+            trim,{},station_converters(),false,receive_shoulder(),pinned_uplink_hz_);
         if(!nominal||nominal->receive_only||nominal->tx_lsb!=plan_.tx_lsb)return false;
         if(auto path=ft_uplink(orbit,site_,fit,*nominal,settings.config,start,tx_lo)) {
             settings.ft_tone_hz=std::move(path->tone_hz);

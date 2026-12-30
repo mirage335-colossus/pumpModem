@@ -17,6 +17,7 @@
 #include "datapump/satellite/station_time.hpp"
 #include "datapump/satellite/terrain.hpp"
 #include "datapump/satellite/uplink.hpp"
+#include "datapump/virtual_radio/station.hpp"
 #include "datapump/tunnel/mission.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/modem.hpp"
@@ -380,6 +381,11 @@ void test_dials() {
         const auto a=radio_plan(mode(7530), p, "ssb", ft, -300, satellite::TxPower{1});
         check(a&&!a->tx_lsb&&a->profile==RigProfile::ssb_voice&&
               std::abs((a->tx_dial_hz+1500)*q-145899700)<.001,"non-inverting AO-7 A");
+        const auto split_a=radio_plan(mode(7530),p,"ssb",ft,-300,satellite::TxPower{1},0,
+            {},{},{},true,false,145900250.);
+        check(split_a&&!split_a->receive_only&&!split_a->tx_lsb&&split_a->profile==RigProfile::data&&
+              split_a->rx_dial_hz==a->rx_dial_hz&&std::abs((split_a->tx_dial_hz+1500)*q-145900250)<.001,
+              "borrowed AO-7 A audio lost independent, non-inverting tuning");
         for(int id:{27607,25544}) {
             const auto fm=radio_plan(mode(id), p, "voice", cw, 0, satellite::TxPower{1});
             const auto arm=radio_plan(mode(id), p, "so50-tone", cw, 0, satellite::TxPower{1});
@@ -644,9 +650,34 @@ void test_tuning_scale() {
     panel.refresh(true);
     check(panel.tune_scale(rs_ft)&&operation=="ft4"&&panel.requested_profile()==legacy::Mode::ft4&&
           panel.scale_hz()==rs_ft.downlink_hz&&offset.empty()&&
-          panel.scale_ft_dial_hz()==435612900.,"RS-44 FT marker selected the wrong channel");
+          panel.scale_ft_dial_hz()==435612900.&&panel.scale_uplink_hz()==rs_ft.uplink_hz,
+          "RS-44 FT marker selected the wrong channel");
     panel.poll(utc+1,ft,false);
     const auto step=satellite_scale_step(mode(44909),panel.scale_hz(),1);
+    check(step.has_value(),"missing RS-44 wheel position");
+    auto down=*step;
+    down.path=ScalePath::downlink;
+    auto up=rs_ft;
+    up.path=ScalePath::uplink;
+    check(panel.tune_scale(down)&&panel.scale_hz()==435614500&&panel.scale_uplink_hz()==rs_ft.uplink_hz&&
+          panel.scale_ft_dial_hz()==435613000.&&operation=="ft4","upper wheel moved the RS-44 transmitter");
+    check(panel.tune_scale({435636000,145969000,ScaleMark::matrix,false,ScalePath::uplink})&&
+          panel.scale_hz()==435614500&&panel.scale_uplink_hz()==145969000.&&offset=="1000"&&
+          operation=="ft4","lower Matrix snap recalled a different mode or moved the receiver");
+    check(panel.tune_scale(up)&&panel.scale_hz()==435614500&&panel.scale_uplink_hz()==rs_ft.uplink_hz&&
+          offset=="1000","lower FT snap reset the receive offset");
+    down=rs_ft;down.path=ScalePath::downlink;
+    check(panel.tune_scale(down)&&offset=="900","upper FT snap recalled the preset");
+    panel.poll(utc+1.3,{legacy::Mode::ft4,1650},false);
+    check(panel.scale_hz()==rs_ft.downlink_hz+150&&panel.scale_uplink_hz()==rs_ft.uplink_hz-150,
+          "coincident independent snaps did not restore the cursor's reciprocal tuning");
+    panel.poll(utc+1.6,ft,false);
+    up=*step;up.path=ScalePath::uplink;
+    check(panel.tune_scale(up)&&panel.scale_hz()==rs_ft.downlink_hz&&
+          panel.scale_uplink_hz()==rs_ft.uplink_hz-100&&
+          panel.tune_scale({.path=ScalePath::reset})&&panel.scale_hz()==rs_ft.downlink_hz&&
+          panel.scale_uplink_hz()==rs_ft.uplink_hz&&offset.empty()&&operation=="ft4",
+          "double click did not restore automatic RS-44 FT tuning");
     check(discoveries&&step&&panel.tune_scale(*step)&&operation=="ft4"&&offset=="1000"&&
           panel.scale_hz()==435614500&&panel.scale_ft_dial_hz()==435613000.,
           "scrolling changed FT operation or lost channel spacing");
@@ -657,6 +688,19 @@ void test_tuning_scale() {
     const auto& row=field(F::legacy_sat_list).records.at(index_of(44909));
     check(std::abs(std::stod(row.cells.at(2).text)*1.e6-((435614500.-2600.)*q-1500.))<.51,
           "A dial step lost RS-44 RX calibration or applied Doppler twice");
+    if(virtual_radio::supported()) {
+        virtual_radio::start_host();
+        const auto automatic=legacy_ui::radio_plan(mode(44909),{},"ft4",ft,{},TxPower{1});
+        const auto explicit_trim=legacy_ui::radio_plan(mode(44909),{},"ft4",ft,{},TxPower{1},0,{-2600.,0});
+        panel.poll(utc+2.5,ft,false);
+        virtual_radio::stop();
+        const auto& simulated=field(F::legacy_sat_list).records.at(index_of(44909));
+        const double factor=1-orbit.at(utc+2.5,site)->range_rate_km_s/299792.458;
+        check(automatic&&explicit_trim&&automatic->rx_dial_hz==435612900.&&
+              explicit_trim->rx_dial_hz==435610300.&&automatic->tx_dial_hz==explicit_trim->tx_dial_hz&&
+              std::abs(std::stod(simulated.cells.at(2).text)*1.e6-(435614500.*factor-1500.))<.51,
+              "virtual RS-44 kept its physical receiver bias or discarded an explicit RX trim");
+    }
     panel.poll(utc+3,{legacy::Mode::ft4,1650},false);
     check(panel.scale_hz()==435614650&&panel.scale_ft_dial_hz()==435613000.,
           "scale needle ignored a waterfall carrier change");
@@ -701,9 +745,28 @@ void test_tuning_scale() {
           panel.scale_ft_dial_hz()==145855800.,"JO-97 FT marker did not match search");
     constexpr ScaleWindows wide{.wide_if=true};
     const auto jo_edge=satellite_scale_at(mode(43803),145854763.,wide);
+    check(jo_edge.has_value(),"JO-97 IF edge missing");
+    auto split=*jo_edge;split.path=ScalePath::downlink;
+    check(panel.tune_scale(split)&&panel.scale_hz()==145854763.&&panel.scale_uplink_hz()==jo_ft.uplink_hz&&
+          operation=="ft4","an RX correction discarded the valid independent JO-97 uplink");
+    const Position p{0,0,600,0,20,1000,3};
+    const double factor=1-p.range_rate_km_s/299792.458;
+    const auto plan=legacy_ui::radio_plan(mode(43803),p,operation,ft,std::stod(offset),TxPower{1},
+        0,{-125.,63.},{},{},false,true,panel.scale_uplink_hz());
+    check(plan&&!plan->receive_only&&plan->tx_lsb&&plan->wide_rx&&
+          std::abs(plan->rx_dial_hz-((split.downlink_hz-125.)*factor-1500.))<1e-6&&
+          std::abs(plan->tx_dial_hz-((jo_ft.uplink_hz+63.)/factor+1500.))<1e-6,
+          "split IF tuning lost separate calibration, inversion or Doppler");
+    split.path=ScalePath::uplink;
+    check(!panel.tune_scale(split)&&!panel.tune_scale({145854763.,435120237.,ScaleMark::tuning,false,ScalePath::uplink})&&
+          panel.scale_uplink_hz()==jo_ft.uplink_hz,"the IF shoulder enlarged the uplink passband");
     check(jo_edge&&jo_edge->mark==ScaleMark::receive&&panel.tune_scale(*jo_edge)&&
           operation=="ft4"&&panel.scale_hz()==145854763.&&panel.scale_ft_dial_hz()==145853263.&&
-          !panel.can_send(),"Legacy clipped an exact lower acquisition shoulder or lost the FT cursor");
+          !panel.scale_uplink_hz()&&!panel.can_send(),"Legacy clipped an exact lower acquisition shoulder or lost the FT cursor");
+    auto jo_up=jo_ft;jo_up.path=ScalePath::uplink;
+    check(panel.tune_scale(jo_up)&&panel.scale_uplink_hz()==jo_ft.uplink_hz&&panel.scale_hz()==jo_edge->downlink_hz&&
+          panel.tune_scale(*jo_edge)&&!panel.scale_uplink_hz(),
+          "an unpaired shoulder could not acquire a separate valid uplink");
     check(!panel.tune_scale({145800000.,0,ScaleMark::receive})&&
           !panel.tune_scale({145854763.,435120237.,ScaleMark::tuning})&&
           panel.scale_hz()==145854763.,"Legacy accepted an unbounded shoulder or fabricated an uplink");
@@ -734,7 +797,8 @@ void test_tuning_scale() {
           "TO-108 primary reverted to alternating telemetry");
     pin(27607);
     panel.select(F::legacy_sat_operation,"so50-tone");
-    check(offset.empty()&&panel.tune_scale({436800000,145850000,ScaleMark::fm})&&operation=="fm"&&
+    check(offset.empty()&&!panel.tune_scale({436800000,145850000,ScaleMark::fm,false,ScalePath::uplink})&&
+          panel.tune_scale({436800000,145850000,ScaleMark::fm})&&operation=="fm"&&
           offset=="5000"&&panel.scale_hz()==436800000,"SO-50 step reused the timer tone or changed the target");
     const auto so_edge=satellite_scale_at(mode(27607),436787700.,wide);
     check(so_edge&&panel.tune_scale(*so_edge)&&offset=="-7300"&&operation=="fm"&&
@@ -757,7 +821,8 @@ void test_tuning_scale() {
           "Legacy could not listen beside a beacon-only target");
     pin(44909);
     panel.edit(F::legacy_sat_offset,"-125");
-    check(!panel.tune_scale(rs_ft)&&offset=="-125","scale click discarded a pending manual edit");
+    check(!panel.tune_scale(rs_ft)&&!panel.tune_scale({.path=ScalePath::reset})&&offset=="-125",
+          "scale click discarded a pending manual edit");
     panel.apply();pin(43803);
     check(offset=="-125","typed offsets must remain portable across satellites");
     panel.toggle_tracking();panel.show(true,true);panel.show(true);
@@ -1188,7 +1253,7 @@ void test_pass_list() {
         check(row.id.starts_with("pass-")&&seen.insert(row.id).second,"Duplicate or malformed pass");
         const auto rise=std::stoll(row.id.substr(row.id.rfind('-')+1));
         check(rise>=last&&rise<=start+86401&&
-              row.cells[1].text.ends_with(station_clock({30.503322,-97.801092},rise).abbreviation),
+              row.cells[1].text.ends_with(satellite::station_clock({30.503322,-97.801092},rise).abbreviation),
               "Auto pass order, day boundary or station zone");
         last=rise;
     }
@@ -1816,7 +1881,7 @@ void test_ft_scan_context() {
     panel.end_ft_scan();
     check(panel.applied_site()==saved,"Received geography changed the ordinary station");
 }
-void test_ft_radio_hold() {
+void test_ft_radio_hold(bool split) {
     auto radio=std::make_shared<fixture::FakeRadio>();
     auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
     auto usb=matrix_ui::Ic7100Usb{"/dev/ttyUSB3","hw:CARD=RIG,DEV=0","paired","1",{}};
@@ -1886,8 +1951,20 @@ void test_ft_radio_hold() {
         check(correction&&std::abs(*correction+350)<12,"Live FT timing did not reach the shared clock");
         panel.set_satellite_clock(nullptr);
     }
+    if(split) {
+        check(panel.tune_scale({145854763.,0,ScaleMark::receive,false,ScalePath::downlink})&&
+              panel.tune_scale({145857100.,435117900.,ScaleMark::tuning,false,ScalePath::uplink}),
+              "could not tune JO-97's two paths ahead of an FT slot");
+        for(int i=0;i<20&&!panel.can_send();++i) {
+            panel.poll(utc,tx.config,false);
+            std::this_thread::sleep_for(10ms);
+            utc+=.26;
+        }
+        check(panel.can_send()&&!radio->key_entered,"acquisition shoulder disabled the valid JO-97 uplink or keyed it");
+    }
     check(panel.configure(tx,true)&&tx.ft_tone_hz.size()==127&&!radio->key_entered,
           "JO-97 audio handoff failed or keyed before playback");
+    check(!panel.tune_scale({.path=ScalePath::reset}),"reset changed a reserved FT split");
     check(tx.playback_ready({}),"JO-97 fixed split preflight");
     const auto dial=[&] {
         std::lock_guard lock(radio->mutex);
@@ -1899,8 +1976,8 @@ void test_ft_radio_hold() {
     const auto held=dial();
     const Site site{p->latitude_deg,p->longitude_deg,0};
     const auto q=1-orbit.at(epoch+.452,site)->range_rate_km_s/299792.458;
-    check(std::abs((held-tx.ft_tone_hz.front())*q-435117773.)<5.,
-          "JO-97 fixed dial lost the applied TX-only trim");
+    check(std::abs((held-tx.ft_tone_hz.front())*q-(split?435118025.:435117773.))<5.,
+          "JO-97 fixed dial lost the operator's uplink or applied TX-only trim");
     for(int i=0;i<20;++i,utc+=.26) {
         panel.poll(utc,tx.config,true);
         std::this_thread::sleep_for(2ms);
@@ -1913,7 +1990,7 @@ void test_ft_radio_hold() {
     }
     check(held!=dial()&&panel.can_send(),"normal Doppler tracking did not resume");
     const auto& detail=fields[static_cast<std::size_t>(F::legacy_sat_detail)].text;
-    check(detail.find("up 435.117773 · down 145.857352 MHz")!=detail.npos,
+    check(detail.find(split?"up 435.118025 · down 145.854763 MHz":"up 435.117773 · down 145.857352 MHz")!=detail.npos,
           "missing JO-97 calibrated tone targets after release");
     {std::lock_guard lock(radio->mutex);check(!radio->keyed,"JO-97 replay left PTT asserted");}
     panel.show(false);
@@ -2658,7 +2735,7 @@ int main(int argc,char** argv) {
         test_explicit_prediction_save();
         test_fm_power();test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
         test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_screensaver();test_gnss_station_application();test_pass_list();test_sky();test_globe_scan();test_ft_scan_context();
-        test_ft_radio_hold();test_station();test_maintain_receive_only();test_legacy_receive_below_horizon();test_saved_reference();
+        test_ft_radio_hold(false);test_ft_radio_hold(true);test_station();test_maintain_receive_only();test_legacy_receive_below_horizon();test_saved_reference();
         test_pass_list_expiring_adjustment();test_passive_forecast();
         std::filesystem::remove_all(root);
         test_live_prediction_refresh();

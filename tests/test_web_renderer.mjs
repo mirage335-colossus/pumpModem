@@ -284,36 +284,56 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
 {
     const events=[],r=new Renderer(doc.root,e=>events.push(e));
     const bar={id:'43',kind:'bitmap',label:'Tuning',enabled:true,wheel:true,bitmapWheel:true,
-        pointerCoordinates:true,pointerRevision:'23',bitmap:{revision:'1',width:8,height:1,rgb:btoa('\0'.repeat(24))}};
+        pointerCoordinates:true,pointerRevision:'23',bitmap:{revision:'1',width:8,height:2,rgb:btoa('\0'.repeat(48))}};
     r.apply({...snapshot,controls:[bar]});const canvas=r.views.get(bar.id).input;
     canvas.getBoundingClientRect=()=>({left:0,top:0,width:80,height:10});
-    const at=(clientX,buttons)=>({clientX,clientY:5,pointerId:1,button:0,buttons});
+    const at=(clientX,buttons,clientY=2)=>({clientX,clientY,pointerId:1,button:0,buttons});
     canvas.dispatch('pointermove',at(10,1));
     canvas.dispatch('pointermove',at(20,0));
     canvas.dispatch('pointerdown',at(30,1));
-    canvas.dispatch('pointermove',at(40,1));
-    canvas.dispatch('pointerup',at(40,0));
+    canvas.dispatch('pointermove',at(40,1,8));
+    canvas.dispatch('pointerup',at(40,0,8));
+    canvas.dispatch('lostpointercapture',at(40,0,8));
     canvas.dispatch('pointermove',at(50,1));
     assert.deepEqual(events.map(({checked,amount,value})=>[checked,amount,value]),[
-        [false,0,'23 2 0 8 1'],[true,0,'23 3 0 8 1'],[true,1,'23 4 0 8 1']
+        [false,0,'23 2 0 8 2'],[false,4,'23 3 0 8 2'],[true,1,'23 4 1 8 2'],[false,5,'23 4 1 8 2']
     ]);
-    assert.equal(canvas.dispatch('wheel',{deltaY:-1}).prevented,true);
+    assert.equal(canvas.dispatch('wheel',{...at(15,0,10),deltaY:-1}).prevented,undefined);
+    assert.equal(canvas.dispatch('wheel',{...at(15,0),deltaY:-1}).prevented,true);
     r.apply({...snapshot,controls:[{...bar,pointerRevision:'18446744073709551614'}]});
-    assert.equal(canvas.dispatch('wheel',{deltaY:1}).prevented,true);
-    assert.deepEqual(events.slice(3).map(({kind,amount,value})=>[kind,amount,value]),[
-        [eventKinds.wheel,1,'23'],[eventKinds.wheel,-1,'18446744073709551614']
+    assert.equal(canvas.dispatch('wheel',{...at(15,0,5),deltaY:1}).prevented,true);
+    assert.deepEqual(events.slice(4).map(({kind,amount,value})=>[kind,amount,value]),[
+        [eventKinds.wheel,1,'23 1 0 8 2'],[eventKinds.wheel,-1,'18446744073709551614 1 1 8 2']
     ]);
     canvas.dispatch('pointermove',at(20,0));
     canvas.dispatch('pointerleave',at(80,0));
-    canvas.dispatch('pointermove',at(20,0));
-    assert.deepEqual(events.slice(5).map(({checked,amount,value})=>[checked,amount,value]),[
-        [false,0,'18446744073709551614 2 0 8 1'],[false,3,'18446744073709551614'],
-        [false,0,'18446744073709551614 2 0 8 1']
+    canvas.dispatch('pointerenter',at(20,0));
+    assert.deepEqual(events.slice(6).map(({checked,amount,value})=>[checked,amount,value]),[
+        [false,0,'18446744073709551614 2 0 8 2'],[false,3,'18446744073709551614'],
+        [false,0,'18446744073709551614 2 0 8 2']
     ]);
+    // Two clicks without pointer motion must both reach the shared timer.
+    for(let i=0;i<2;++i) {
+        canvas.dispatch('pointerdown',at(30,1,8));
+        canvas.dispatch('pointerup',at(30,0,8));
+    }
+    assert.equal(canvas.dispatch('dblclick',at(30,0,8)).prevented,true);
+    assert.deepEqual([events.at(-1).kind,events.at(-1).checked,events.at(-1).value],
+        [eventKinds.pointer,false,'18446744073709551614 3 1 8 2']);
+    assert.equal(canvas.dispatch('dblclick',at(-1,0)).prevented,undefined);
+    assert.equal(canvas.dispatch('dblclick',{...at(30,0),button:2}).prevented,undefined);
+    canvas.dispatch('pointerdown',at(30,1));
+    canvas.dispatch('pointercancel',at(30,0));
+    canvas.dispatch('pointerup',at(30,0));
+    canvas.dispatch('pointerdown',at(30,1));
+    canvas.dispatch('pointerup',at(-1,0));
+    assert.deepEqual(events.slice(9).map(e=>e.amount),[4,5,4,5,7,4,6,4,5]);
+    assert.equal(events.at(-1).value,'18446744073709551614');
     r.apply({...snapshot,controls:[{...bar,enabled:false}]});
-    assert.equal(canvas.dispatch('wheel',{deltaY:1}).prevented,undefined);
+    assert.equal(canvas.dispatch('wheel',{...at(20,0),deltaY:1}).prevented,undefined);
+    assert.equal(canvas.dispatch('dblclick',at(30,0)).prevented,undefined);
     canvas.dispatch('pointerleave',at(80,0));
-    assert.equal(events.length,8);r.destroy();
+    assert.equal(events.length,18);r.destroy();
 }
 // Pan gestures wait for release to distinguish a click from rotation.
 // The model checks both the press and release frames as the display advances.

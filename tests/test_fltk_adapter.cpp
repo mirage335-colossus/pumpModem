@@ -5,6 +5,7 @@
 #include "fixture_keyfile.hpp"
 #include "../src/gui/legacy/plots.hpp"
 #include "../src/gui/legacy/presentation.hpp"
+#include "../src/gui/satellite_scale.hpp"
 #include "fast/clock_command.hpp"
 #include "fast/clock_control.hpp"
 #include "local_access.hpp"
@@ -89,8 +90,8 @@ void NativeApp::verify_transceiver_bar() {
     require(!plot->visible_r()&&!antenna->visible_r(),"Satellite controls covered ordinary station controls");
     for(const bool developer:{false,true,false}) {
         application.toggle(F::developer_mode,developer);apply();
-        require(radios->visible_r()&&radios->size()==(developer?4:3)&&
-                (!developer||(radios->text(2)&&std::string_view(radios->text(2))=="ATS Mini V4 (unsupported)")),
+        require(radios->visible_r()&&radios->size()==static_cast<int>(application.field(F::transceiver_radio).options.size()+1)&&
+                developer==(radios->size()>3&&radios->text(2)&&std::string_view(radios->text(2))=="ATS Mini V4 (unsupported)"),
                 "Unsupported ATS radio menu entry should follow Developer mode");
         for(const auto field:{F::transceiver_fhss_lower,F::transceiver_fhss_upper}) {
             const auto entry=std::ranges::find_if(bindings,[&](const auto& b){return b->control->field==field;});
@@ -104,6 +105,7 @@ void NativeApp::verify_transceiver_bar() {
     }
     application.select_page(ui::Page::matrix_satellite);
     application.select(F::satellite_target,"mode-0");
+    application.select(F::satellite_operation,"track");
     const auto verify=[&] {
         apply();window->wait_for_expose();window->redraw();Fl::flush();
         const auto tabs=application.tabs_bounds(window->w(),window->h());
@@ -149,18 +151,24 @@ void NativeApp::verify_transceiver_bar() {
         Fl::e_x=plot->x()+plot->w()/2;Fl::e_y=plot->y()+plot->h()-3;
         require(plot->handle(FL_MOVE),"Native tuning bar ignored pointer motion after painting");
         apply();
+        require(!(*bar)->caption->visible_r()&&application.bitmap(*(*bar)->control).caption.empty(),
+                "Tuning advisory covered the plot during hover");
+        plot->handle(FL_LEAVE);apply();
+        require(!(*bar)->caption->visible_r(),"Tuning advisory appeared immediately on exit");
+        std::this_thread::sleep_for(std::chrono::milliseconds(450));
+        application.tick();apply();
         const std::string hint=(*bar)->caption->label()?(*bar)->caption->label():"";
         require((*bar)->caption->visible_r()&&(*bar)->caption->y()>=plot->y()&&
                 (*bar)->caption->y()+(*bar)->caption->h()==plot->y()+plot->h(),
-                "The hover readout must share the full-height plot without a footer");
+                "The delayed readout must share the full-height plot without a footer");
         if(hint.find("435.")==hint.npos||hint.find("145.")==hint.npos)
-            throw std::runtime_error("Native hover did not show both RS-44 legs · "+hint);
-        plot->handle(FL_LEAVE);apply();
+            throw std::runtime_error("Native advisory did not show both RS-44 legs · "+hint);
+        Fl::flush();plot->handle(FL_MOVE);apply();
         require(!(*bar)->caption->visible_r()&&application.bitmap(*(*bar)->control).caption.empty(),
-                "Stale tuning preview after pointer exit");
+                "Stale tuning preview after pointer reentry");
         Fl::flush();
         const auto revision=application.bitmap(*(*bar)->control).revision;
-        Fl::e_x=plot->x()+plot->w()/2;Fl::e_y=plot->y()+plot->h()-3;
+        Fl::e_x=plot->x()+plot->w()/2;Fl::e_y=plot->y()+3;
         Fl::e_dy=-1;
         require(plot->handle(FL_MOUSEWHEEL),"Native tuning plot did not accept a wheel step");
         apply();Fl::flush();
@@ -170,6 +178,46 @@ void NativeApp::verify_transceiver_bar() {
             throw std::runtime_error("Wheel did not tune the shared native scale on "+
                 application.field(F::fast_mode).selected+" / "+application.field(F::transceiver_tuning).selected+
                 " at "+std::to_string(revision)+" / "+application.field(F::satellite_operation).selected);
+        std::this_thread::sleep_for(std::chrono::milliseconds(230));
+        const auto before_uplink=application.bitmap(*(*bar)->control).revision;
+        Fl::e_y=plot->y()+plot->h()-3;Fl::e_dy=1;
+        require(plot->handle(FL_MOUSEWHEEL),"Native tuning plot ignored a new bottom wheel burst");
+        apply();Fl::flush();
+        require(application.field(F::transceiver_tuning).text=="1337"&&
+                application.bitmap(*(*bar)->control).revision!=before_uplink,
+                "Bottom wheel did not change the uplink independently");
+        if(application.page()==ui::Page::matrix_satellite) {
+            // A slower system double-click can arrive after the first click
+            // recalled an FT survey. It should restore the original operation.
+            const auto scale=Fl::screen_scale(window->screen_num());
+            const auto width=widgets::bitmap_sample_extent(plot->x(),plot->w(),scale);
+            const ScaleWindows windows{.wide_if=application.field(F::satellite_rig).selected=="auto"};
+            int offset=0;
+            for(;offset<plot->w();++offset) {
+                const auto px=widgets::bitmap_sample_extent(plot->x(),offset,scale);
+                const auto pick=satellite_scale_pick(satellite::catalog()[0],px,width,windows);
+                if(pick&&pick->mark==ScaleMark::ft)break;
+            }
+            require(offset<plot->w()&&application.field(F::satellite_operation).selected=="track",
+                    "No FT preset on the native RS-44 tracking scale");
+            const auto clicks=Fl::event_clicks();
+            Fl::e_x=plot->x()+offset;Fl::e_y=plot->y()+3;
+            Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_state=FL_BUTTON1;Fl::event_clicks(0);
+            plot->handle(FL_PUSH);Fl::e_state=0;plot->handle(FL_RELEASE);
+            std::this_thread::sleep_for(std::chrono::milliseconds(350));
+            application.tick();apply();Fl::flush();
+            require(application.field(F::satellite_operation).selected=="listen",
+                    "The native double-click probe did not first settle its FT survey");
+            Fl::e_state=FL_BUTTON1;Fl::event_clicks(1);plot->handle(FL_PUSH);
+            Fl::e_x=plot->x()+plot->w()/2;plot->handle(FL_DRAG);
+            Fl::e_state=0;plot->handle(FL_RELEASE);
+            Fl::event_clicks(clicks);Fl::e_keysym=key;Fl::e_state=state;
+            apply();Fl::flush();
+            require(application.field(F::satellite_operation).selected=="track"&&
+                    application.field(F::satellite_offset).text=="Auto"&&
+                    application.field(F::transceiver_tuning).text=="-4000",
+                    "Native double-click did not restore Matrix tracking and paired Auto tuning");
+        }
         Fl::e_x=x;Fl::e_y=y;Fl::e_dy=dy;
     };
     verify();
@@ -765,9 +813,10 @@ void styled_transcript_and_pointer() {
     NativeBitmap bitmap;bitmap.resize(20,30,200,100);bitmap.set({},42);unsigned calls=0;
     unsigned expected_width=200,expected_height=100;std::uint64_t expected_revision=42;
     bool expected_click=true,expected_drag=false;
-    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision,bool dragging,bool right) {
+    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision,
+                       bool dragging,bool right,BitmapPhase phase) {
         require(x==70&&y==30&&width==expected_width&&height==expected_height&&click==expected_click&&
-            dragging==expected_drag&&!right&&source_revision==expected_revision,
+            dragging==expected_drag&&!right&&source_revision==expected_revision&&phase==BitmapPhase::sample,
             "Bitmap pointer lost coordinates or source revision");++calls;
     };
     Fl::e_x=90;Fl::e_y=60;Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;bitmap.handle(FL_PUSH);
@@ -795,8 +844,10 @@ void styled_transcript_and_pointer() {
     require(calls==6,"A successful replacement paint did not restore pointer input");
     bool expected_right=false;
     bitmap.resize(21,31,220,110);
-    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision,bool dragging,bool right) {
-        require(x==104&&y==44&&width==330&&height==165&&click&&!dragging&&right==expected_right&&source_revision==45,
+    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision,
+                       bool dragging,bool right,BitmapPhase phase) {
+        require(x==104&&y==44&&width==330&&height==165&&click&&!dragging&&right==expected_right&&source_revision==45&&
+            phase==BitmapPhase::sample,
             "Scaled bitmap input did not use its displayed backing grid");++calls;
     };
     paint_widget(bitmap,1.5f);bitmap.handle(FL_PUSH);
@@ -806,8 +857,9 @@ void styled_transcript_and_pointer() {
     require(calls==8,"Enabled map right click did not use displayed backing grid");
     const auto saved_dy=Fl::e_dy;
     std::vector<std::pair<int,std::uint64_t>> wheel;
-    bitmap.revision_wheel=[&](int steps,std::uint64_t revision,unsigned width) {
-        require(width==(revision==45?330U:220U),"Wheel step used the wrong displayed grid width");
+    bitmap.revision_wheel=[&](int steps,std::uint64_t revision,unsigned width,unsigned y,unsigned height) {
+        require(revision==45?(width==330&&height==165&&y==44):(width==220&&height==110&&y==90),
+            "Wheel step used the wrong displayed grid coordinates");
         wheel.emplace_back(steps,revision);
     };
     Fl::e_dy=-1;bitmap.handle(FL_MOUSEWHEEL);
@@ -815,11 +867,31 @@ void styled_transcript_and_pointer() {
     bitmap.set({},46);bitmap.handle(FL_MOUSEWHEEL);
     require(wheel==std::vector<std::pair<int,std::uint64_t>>{{1,45},{-2,45}},
         "Wheel did not follow the displayed bitmap revision and upward direction");
-    paint_widget(bitmap);bitmap.handle(FL_MOUSEWHEEL);
+    paint_widget(bitmap);Fl::e_y=121;bitmap.handle(FL_MOUSEWHEEL);
     require(wheel.size()==3&&wheel.back()==std::pair<int,std::uint64_t>{-2,46},
         "Replacement bitmap did not publish its wheel target");
-    bitmap.deactivate();bitmap.handle(FL_PUSH);bitmap.handle(FL_MOUSEWHEEL);
-    require(calls==8&&wheel.size()==3,"Disabled bitmap dispatched pointer or wheel input");
+    std::vector<BitmapPhase> phases;
+    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision,
+                       bool dragging,bool right,BitmapPhase phase) {
+        require(width==220&&height==110&&source_revision==46&&!right&&
+            click==dragging&&dragging==(phase==BitmapPhase::sample)&&
+            (phase==BitmapPhase::press||phase==BitmapPhase::reset?y==29:dragging?y==90:x==width&&y==height),
+            "Native sweep lost the pressed half, drag coordinates or outside release");
+        phases.push_back(phase);
+    };
+    const auto saved_clicks=Fl::event_clicks();Fl::event_clicks(0);
+    Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_state=FL_BUTTON1;
+    Fl::e_y=60;bitmap.handle(FL_PUSH);Fl::e_y=121;bitmap.handle(FL_DRAG);
+    Fl::e_state=0;Fl::e_x=500;bitmap.handle(FL_RELEASE);
+    Fl::event_clicks(1);Fl::e_x=90;Fl::e_y=60;Fl::e_state=FL_BUTTON1;bitmap.handle(FL_PUSH);
+    Fl::e_y=121;bitmap.handle(FL_DRAG);Fl::e_state=0;bitmap.handle(FL_RELEASE);
+    Fl::event_clicks(0);
+    Fl::e_x=90;Fl::e_y=60;bitmap.handle(FL_PUSH);bitmap.deactivate();
+    bitmap.handle(FL_PUSH);bitmap.handle(FL_MOUSEWHEEL);
+    require(phases==std::vector<BitmapPhase>{BitmapPhase::press,BitmapPhase::sample,BitmapPhase::release,
+            BitmapPhase::reset,BitmapPhase::press,BitmapPhase::cancel}&&calls==8&&wheel.size()==3,
+            "Native sweep edges, cancellation or disabled input suppression failed");
+    Fl::event_clicks(saved_clicks);
     Fl::e_dy=saved_dy;
     Fl::e_x=saved_x;Fl::e_y=saved_y;Fl::e_keysym=saved_key;Fl::e_state=saved_state;
     editor->apply("RX",13);editor->apply_styles(true,{{0,2,"",false}});
@@ -4810,6 +4882,9 @@ int main(int argc,char** argv) {
         }
         if(argc==2&&std::string_view(argv[1])=="--transceiver") {
             theme::apply_palette();transceiver_bar();return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--bitmap-pointer") {
+            theme::apply_palette();styled_transcript_and_pointer();return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--fast-mode") {
             theme::apply_palette();fast_mode_visibility();return 0;

@@ -5,7 +5,28 @@
 #include <memory>
 #include <optional>
 
+namespace datapump::satellite {
+struct Mode;
+struct SpacecraftState;
+}
+
 namespace datapump::virtual_radio {
+
+// One host session owns the virtual translators, even across time jumps.
+// Seed zero is the explicit nominal-frequency reference for native checks.
+struct RelayTranslation {
+    std::uint64_t seed=0;
+    static RelayTranslation random();
+    void apply(const satellite::Mode&,satellite::SpacecraftState&) const;
+};
+
+// Signed RF offsets from the VFO. The IF is centred on the VFO while
+// USB/LSB occupy only one side. Used by both geometry and audio filtering.
+struct RadioBand {
+    double low_hz=0, high_hz=0;
+    bool operator==(const RadioBand&) const = default;
+};
+RadioBand radio_band(Mode mode,std::uint32_t bandwidth_hz);
 
 // An analog path from one ground station through a catalogued spacecraft.
 // gain is a linear field-amplitude ratio relative to the model's 1,000 km
@@ -18,6 +39,8 @@ struct SatelliteLink {
     double gain = 0;
     double phase_rad = 0;
     bool inverted = false;
+    // Set only when a linear transponder cuts into the RX aperture.
+    std::optional<RadioBand> clipped_band;
 };
 
 // Two-station path evaluator with cached immutable orbit propagators.
@@ -27,7 +50,7 @@ class SatellitePaths {
     struct Impl;
     std::unique_ptr<Impl> impl_;
 public:
-    SatellitePaths();
+    explicit SatellitePaths(RelayTranslation translation=RelayTranslation::random());
     ~SatellitePaths();
     SatellitePaths(SatellitePaths&&) noexcept;
     SatellitePaths& operator=(SatellitePaths&&) noexcept;

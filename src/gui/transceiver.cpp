@@ -656,8 +656,10 @@ Transceiver::ScaleFrame Transceiver::scale() const {
     if(frame.matrix) {
         frame.index=matrix.scale_index();frame.frequency=matrix.scale_hz();
         frame.windows=matrix.scale_windows();
+        frame.windows.uplink_hz=matrix.scale_uplink_hz();
     } else if(legacy_satellite()) {
         frame.index=legacy.scale_index();frame.frequency=legacy.scale_hz();
+        frame.windows.uplink_hz=legacy.scale_uplink_hz();
         const auto window=legacy.scale_if_search_hz();
         if(modem=="fast") {
             // The axis includes every tunable shoulder. Shade only a live,
@@ -671,6 +673,7 @@ Transceiver::ScaleFrame Transceiver::scale() const {
         } else {
             frame.windows.ft_dial_hz=legacy.scale_ft_dial_hz();
             frame.windows.ft_search_hz=window;
+            if(frame.index)frame.windows.matrix=matrix.scale_forecast(*frame.index);
         }
     }
     // Compute the axis from the selected radio even before a capture is

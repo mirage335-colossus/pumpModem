@@ -7,6 +7,9 @@ export const eventKinds = Object.freeze({edit:1, select:2, toggle:3, activate:4,
     pointer:17, text_hover:18, monitor_close:19, monitor_quarantine:20, press:21, monitor_wheel:22,
     key_edge:23, release_keys:24, key_heartbeat:25});
 const arrowKeys=new Map([['ArrowLeft',5],['ArrowRight',6],['ArrowUp',7],['ArrowDown',8]]);
+// Extra pointer phases for bitmap sweeps. The shared application owns
+// click/drag disambiguation and double-click timing.
+const sweepPhase={leave:3,press:4,release:5,cancel:6,reset:7};
 const decimal = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value);
 const utf8 = new TextEncoder();
 const documentExtent=16*1024*1024;
@@ -526,6 +529,14 @@ export class Renderer {
         else if(c.kind==='bitmap') {
             const canvas=input('canvas');canvas.setAttribute('role','img');
             view.caption=element(this.doc,'p');view.node.append(view.caption);
+            const sweep=(amount,event)=>{
+                const d=view.data;
+                if(!d.bitmapWheel||!d.pointerCoordinates||!decimal(d.pointerRevision))return false;
+                const position=event&&this.bitmapPosition(view,event);
+                if(!position&&(amount===sweepPhase.press||amount===sweepPhase.reset))return false;
+                view.lastPointer=null;
+                return this.controlEvent(view,'pointer',d.id,{amount,value:position||d.pointerRevision,checked:false})!=='0';
+            };
             canvas.addEventListener('click',event=>{if(!view.data.pointerCoordinates&&view.data.click&&event.detail===1)this.controlEvent(view,'click',view.data.id);});
             canvas.addEventListener('pointerdown',event=>{
                 if(view.data.secondaryPointer&&event.button===2) {
@@ -546,7 +557,12 @@ export class Renderer {
                         }
                         return;
                     }
-                    if(view.enabled&&view.data.bitmapWheel)view.sweepPointer=event.pointerId??0;
+                    if(view.data.bitmapWheel) {
+                        if(view.sweepPointer!=null||event.isPrimary===false||!sweep(sweepPhase.press,event))return;
+                        view.sweepPointer=event.pointerId??0;
+                        canvas.setPointerCapture?.(event.pointerId);
+                        return;
+                    }
                     this.bitmapPointer(view,event,true);canvas.setPointerCapture?.(event.pointerId);
                 }
             });
@@ -560,14 +576,17 @@ export class Renderer {
                 if(view.data.bitmapWheel&&dragging&&view.sweepPointer!==(event.pointerId??0))return;
                 if(view.data.pointerCoordinates)this.bitmapPointer(view,event,dragging,dragging);
             });
-            canvas.addEventListener('pointerleave',()=>{
-                const d=view.data;
-                if(!view.enabled||!d.bitmapWheel||!d.pointerCoordinates||!decimal(d.pointerRevision))return;
-                view.lastPointer=null;
-                this.controlEvent(view,'pointer',d.id,{amount:3,value:d.pointerRevision,checked:false});
+            canvas.addEventListener('pointerenter',event=>{
+                if(view.data.bitmapWheel&&view.data.pointerCoordinates&&!(event.buttons&1))
+                    this.bitmapPointer(view,event,false);
             });
+            canvas.addEventListener('pointerleave',()=>sweep(sweepPhase.leave));
             canvas.addEventListener('pointerup',event=>{
-                if(view.sweepPointer===(event.pointerId??0))view.sweepPointer=null;
+                if(view.sweepPointer===(event.pointerId??0)) {
+                    view.sweepPointer=null;
+                    sweep(sweepPhase.release,event);
+                    return;
+                }
                 const gesture=view.panGesture;
                 if(!gesture||gesture.id!==event.pointerId||('button' in event&&event.button!==0))return;
                 this.panMove(view,event);
@@ -580,18 +599,26 @@ export class Renderer {
             });
             for(const type of ['pointercancel','lostpointercapture'])
                 canvas.addEventListener(type,event=>{
-                    if(view.sweepPointer===(event.pointerId??0))view.sweepPointer=null;
+                    if(view.sweepPointer===(event.pointerId??0)) {
+                        view.sweepPointer=null;
+                        sweep(sweepPhase.cancel);
+                    }
                     if(view.panGesture?.id===event.pointerId)view.panGesture=null;
                 });
-            canvas.addEventListener('dblclick',()=>{if(view.data.doubleClick)this.controlEvent(view,'double_click',view.data.id);});
+            canvas.addEventListener('dblclick',event=>{
+                if(view.data.bitmapWheel) {
+                    // The OS may recognize a slower double than the application's fallback.
+                    if(event.button===0&&sweep(sweepPhase.reset,event))event.preventDefault();
+                } else if(view.data.doubleClick)this.controlEvent(view,'double_click',view.data.id);
+            });
             canvas.addEventListener('wheel',event=>{
                 const ctrl=Boolean(event.ctrlKey),up=event.deltaY<0,d=view.data;
                 const available=ctrl&&d.ctrlWheel?(up?d.ctrlWheel.up:d.ctrlWheel.down):d.wheel;
                 if(!event.deltaY||!available)return;
                 const step={amount:up?1:-1,ctrl};
                 if(d.bitmapWheel) {
-                    if(!d.pointerCoordinates||!decimal(d.pointerRevision))return;
-                    step.value=d.pointerRevision;
+                    step.value=this.bitmapPosition(view,event);
+                    if(!d.pointerCoordinates||!step.value)return;
                 }
                 if(this.controlEvent(view,'wheel',d.id,step)!=='0')event.preventDefault();
             },{passive:false});
@@ -654,7 +681,7 @@ export class Renderer {
         gesture.dragging=true;
         this.bitmapPointer(view,event,true,true);
     }
-    bitmapPointer(view,event,click,dragging=false,right=false) {
+    bitmapPosition(view,event) {
         const c=view.data,picture=c.bitmap;
         if(!view.enabled||!picture||!decimal(c.pointerRevision))return;
         const rect=view.input.getBoundingClientRect();
@@ -662,7 +689,11 @@ export class Renderer {
         const x=Math.floor((event.clientX-rect.left)*picture.width/rect.width);
         const y=Math.floor((event.clientY-rect.top)*picture.height/rect.height);
         if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>=picture.width||y>=picture.height)return;
-        const value=`${c.pointerRevision} ${x} ${y} ${picture.width} ${picture.height}`;
+        return `${c.pointerRevision} ${x} ${y} ${picture.width} ${picture.height}`;
+    }
+    bitmapPointer(view,event,click,dragging=false,right=false) {
+        const c=view.data,value=this.bitmapPosition(view,event);
+        if(!value)return;
         const signature=`${click}:${dragging}:${right}:${value}`;
         if(!right&&view.lastPointer===signature)return;
         view.lastPointer=signature;

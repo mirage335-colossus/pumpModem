@@ -563,6 +563,38 @@ ui::Rect mfd_key(const framebuffer::Session& session,unsigned number) {
 bool scene_text(const framebuffer::Session& session,std::string_view value) {
     return std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[&](const auto& p){return p.text.find(value)!=std::string::npos;});
 }
+void tuner_gestures() {
+    using F=ui::Field;using Type=surface::Event::Type;
+    Application app({.simulation=true,.simulation_only=true});app.start();
+    app.select(F::fast_mode,"satellite");app.select(F::satellite_target,"mode-0"); // RS-44
+    const auto& tuning=declaration(F::transceiver_tuning);
+    app.edit(tuning,"-1237");require(app.submit(tuning,false,false)&&app.field(tuning.field).text=="-1237",
+                                    "Framebuffer tuner setup");
+    framebuffer::Session session(app,false);session.resize({1400,1022,{8,18}});session.tick();
+    const auto& controls=ui::console_screen();
+    const auto bar=std::ranges::find(controls,true,&ui::Control::bitmap_wheel);
+    require(bar!=controls.end()&&app.control(*bar).visible,"Missing framebuffer tuner");
+    const auto r=app.control_layout(*bar,1400,1000).widget;
+    const int x=r.x+r.w/2,top=r.y,bottom=r.y+r.h-1;
+    surface::Event wheel;wheel.type=Type::wheel;wheel.wheel=1;wheel.x=x;wheel.y=top;send(session,wheel);
+    require(app.field(F::satellite_offset).text=="1237"&&app.field(tuning.field).text=="-1137",
+            "Framebuffer top wheel did not adjust only downlink");
+    click(session,x,bottom);
+    click(session,r.x+2*r.w/3,bottom+1,Type::pointer_up);
+    require(app.field(F::satellite_offset).text=="1237","Framebuffer release outside tuner retuned uplink");
+    click(session,x,bottom);
+    click(session,r.x+2*r.w/3,top,Type::pointer_move);
+    click(session,r.x+2*r.w/3,top,Type::pointer_up);
+    require(app.field(F::satellite_offset).text!="1237"&&app.field(tuning.field).text=="-1137",
+            "Framebuffer drag lost the starting half");
+    for(int i=0;i<2;++i) {
+        click(session,x,top);
+        click(session,x,top,Type::pointer_up);
+    }
+    require(app.field(F::satellite_offset).text=="Auto"&&app.field(tuning.field).text=="-4000",
+            "Framebuffer double click did not reset both halves");
+    app.close();
+}
 void disabled_action_help() {
     using F=ui::Field;
     Application app({.simulation=true,.simulation_only=true});
@@ -882,6 +914,6 @@ void mfd_operating_subset() {
 
 }
 int main() {
-    try{disabled_action_help();authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();correction_selection();momentary_action();practice_example_editing();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();legacy_template_buttons();screensaver_visibility();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
+    try{tuner_gestures();disabled_action_help();authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();correction_selection();momentary_action();practice_example_editing();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();legacy_template_buttons();screensaver_visibility();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

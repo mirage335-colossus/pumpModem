@@ -4476,6 +4476,10 @@ void Controller::use_gnss_site(ScanStation station) {
 }
 std::optional<std::size_t> Controller::scale_index() const {return impl_->satellites.scale_index();}
 double Controller::scale_hz() const {return impl_->satellites.scale_hz();}
+double Controller::scale_uplink_hz() const {return impl_->satellites.scale_uplink_hz();}
+std::optional<MatrixScaleSearch> Controller::scale_forecast(std::size_t index) const {
+    return impl_->satellites.scale_forecast(index);
+}
 ScaleWindows Controller::scale_windows() const {return impl_->satellites.scale_windows();}
 bool Controller::tune_scale(const ScalePoint& point) {
     auto& p=*impl_;
@@ -4492,6 +4496,9 @@ bool Controller::tune_scale(const ScalePoint& point) {
 std::string Controller::radio_dial() const {
     const auto hz=impl_->satellites.radio_dial();
     return impl_->on_satellite&&hz>0?std::to_string(std::llround(hz)):std::string{};
+}
+std::optional<std::size_t> Controller::radio_index() const {
+    return impl_->on_satellite?impl_->satellites.radio_index():std::nullopt;
 }
 std::string Controller::radio_mode() const {
     if(!impl_->on_satellite)return {};

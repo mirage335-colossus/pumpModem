@@ -114,7 +114,7 @@ struct Session::Impl {
     bool monitor_hidden=false;
     int monitor_focus=0;
     std::optional<int> monitor_grab;
-    std::optional<Identity> horizontal_grab,bitmap_grab;
+    std::optional<Identity> horizontal_grab,bitmap_grab,hover_bitmap;
     int horizontal_grab_offset=0;
     std::uint64_t expanded_revision=0;
     ui::Rect monitor_plot{},monitor_scroll{},monitor_return{},monitor_close{},monitor_quarantine{},monitor_show{};
@@ -366,25 +366,49 @@ struct Session::Impl {
         const int at=wrapped[row].begin+glyph_offset(wrapped[row].text,std::max(0,x-r.x));
         app.text_hover(item.control,static_cast<std::size_t>(at),shown->second.revision);
     }
-    void pointer_bitmap(const Item& item,int x,int y,bool click,bool right=false,int wheel=0) {
-        const auto r=content_rect(item);
-        if(!item.enabled||!item.control.pointer_coordinates||!contains({r.x,r.y,r.w,std::max(1,r.h-1)},x,y))return;
+    ui::Rect expanded_plot() const {
+        return {0,header_height+1,columns(),std::max(1,rows()-header_height-3)};
+    }
+    bool on_plot(const Item& item,ui::Rect r,int x,int y) const {
+        if(!contains(r,x,y)||y<header_height||y>=rows()-1||x<0||x>=columns())return false;
+        if(expanded)return *expanded==ui::document_control_identity(item.control);
+        return !item.clip||contains(*item.clip,x,y+scroll);
+    }
+    void pointer_bitmap(const Item& item,const Event& event,BitmapPhase phase=BitmapPhase::sample) {
+        if(!item.enabled||!item.control.pointer_coordinates)return;
+        const int x=event.x/viewport.metrics.cell_width,y=event.y/viewport.metrics.line_height;
+        const auto id=ui::document_control_identity(item.control);
+        const auto shown=presented_pointers.find(id);
+        if(shown==presented_pointers.end())return;
+        auto r=content_rect(item);
+        r.h=std::max(1,r.h-1);
+        if(expanded==id)r=expanded_plot();
+        if(shown->second.bounds!=r)return;
+        const bool inside=event.x>=0&&event.y>=0&&on_plot(item,r,x,y);
+        if(!inside&&phase==BitmapPhase::sample)return;
         // Continuous bitmap controls with a wheel use the two-by-two sample
         // grid painted by bitmap_cells, independently of host cell metrics.
         const unsigned cw=item.control.bitmap_wheel?2U:static_cast<unsigned>(std::max(1,viewport.metrics.cell_width));
         const unsigned lh=item.control.bitmap_wheel?2U:static_cast<unsigned>(std::max(1,viewport.metrics.line_height));
-        const auto id=ui::document_control_identity(item.control);
-        const auto shown=presented_pointers.find(id);
-        if(shown==presented_pointers.end()||shown->second.bounds!=r)return;
-        if(wheel) {
-            if(item.control.bitmap_wheel)app.bitmap_wheel(item.control,ui::ControlInteractions::wheel_steps(wheel),shown->second.revision,static_cast<unsigned>(r.w)*cw);
+        const unsigned width=r.w*cw,height=r.h*lh;
+        const unsigned px=inside?(x-r.x)*cw+cw/2:width,py=inside?(y-r.y)*lh+lh/2:height;
+        if(item.control.bitmap_wheel) {
+            if(inside&&phase!=BitmapPhase::cancel)hover_bitmap=id;
+            else hover_bitmap.reset();
+        }
+        if(event.type==Event::Type::wheel) {
+            if(item.control.bitmap_wheel)app.bitmap_wheel(item.control,ui::ControlInteractions::wheel_steps(event.wheel),
+                shown->second.revision,width,py,height);
             return;
         }
-        const bool dragging=!click&&bitmap_grab&&*bitmap_grab==id;
-        if(click&&!right&&item.control.bitmap_wheel)bitmap_grab=id;
-        app.bitmap_pointer(item.control,static_cast<unsigned>(x-r.x)*cw+cw/2,
-            static_cast<unsigned>(y-r.y)*lh+lh/2,static_cast<unsigned>(r.w)*cw,
-            static_cast<unsigned>(std::max(1,r.h-1))*lh,click||dragging,shown->second.revision,false,dragging,right);
+        bool click=event.type==Event::Type::pointer&&phase==BitmapPhase::sample;
+        if(click&&!event.right&&item.control.bitmap_wheel) {
+            // Some terminal drivers report a coalesced double click.
+            bitmap_grab=id;phase=event.double_click?BitmapPhase::reset:BitmapPhase::press;click=false;
+        }
+        const bool dragging=bitmap_grab==id&&phase==BitmapPhase::sample;
+        app.bitmap_pointer(item.control,px,py,width,height,click||dragging,shown->second.revision,false,dragging,click&&event.right,phase);
+        if(dragging)dirty=true;
     }
     void render_item(int index) {
         auto& item=items[index];const auto& c=item.control;const auto view=app.control(c);const auto& state=view.state;
@@ -411,7 +435,8 @@ struct Session::Impl {
         if(bitmap&&c.wheel_down!=ui::Command::none&&!expanded)
             bitmap=app.bitmap(c,static_cast<unsigned>(std::max(1,r.w*viewport.metrics.cell_width)),
                 static_cast<unsigned>(std::max(1,r.h-1)*2));
-        if(c.pointer_coordinates&&bitmap)drawing_pointers[ui::document_control_identity(c)]={r,bitmap->revision};
+        if(c.pointer_coordinates&&bitmap)
+            drawing_pointers[ui::document_control_identity(c)]={{r.x,r.y,r.w,std::max(1,r.h-1)},bitmap->revision};
         if(c.styled_text)drawing_pointers[ui::document_control_identity(c)]={r,state.text_cursor_end_revision};
         if(!item.menu.empty()) {text(r,"[ "+item.label+" v ]",Tone::accent,selected,false,item.enabled);return;}
         switch(c.kind) {
@@ -663,11 +688,12 @@ struct Session::Impl {
             const auto found=std::find_if(items.begin(),items.end(),[&](const auto& item){return ui::document_control_identity(item.control)==*expanded;});
             if(found!=items.end()) {
                 fill({0,header_height,columns(),std::max(1,rows()-header_height-1)});
-                const auto plot=app.bitmap(found->control,static_cast<unsigned>(std::max(1,viewport.width)),
-                    static_cast<unsigned>(std::max(1,rows()-header_height-3)*2));
+                const auto r=expanded_plot();
+                const auto plot=app.bitmap(found->control,found->control.bitmap_wheel?r.w*2:std::max(1,viewport.width),r.h*2);
                 expanded_revision=plot.revision;
+                if(found->control.bitmap_wheel)drawing_pointers[*expanded]={r,plot.revision};
                 text({0,header_height,columns(),1},plot.title,Tone::muted);
-                primitive(Primitive::Kind::bitmap,{0,header_height+1,columns(),std::max(1,rows()-header_height-3)},{},Tone::normal,false,false,true,false,plot.source);
+                primitive(Primitive::Kind::bitmap,r,{},Tone::normal,false,false,true,false,plot.source);
                 text({0,rows()-2,columns(),1},plot.caption,tone(plot.caption_tone));
             }else expanded.reset();
         }
@@ -851,8 +877,29 @@ struct Session::Impl {
         // Refresh from the authoritative presentation before applying an edit.
         // A policy revocation cannot be overwritten by cached editor bytes.
         app.tick();services();rebuild();notice.clear();
-        if(event.type==Event::Type::pointer||(event.type==Event::Type::pointer_move&&!event.left_held))
+        if(bitmap_grab&&(event.type==Event::Type::pointer_up||event.type==Event::Type::focus_lost||
+           event.type==Event::Type::pointer||(event.type==Event::Type::pointer_move&&!event.left_held))) {
+            const bool release=event.type==Event::Type::pointer_up&&dialogs.empty()&&!host_wait&&!help&&popup<0;
+            for(const auto& item:items)if(ui::document_control_identity(item.control)==*bitmap_grab) {
+                pointer_bitmap(item,event,release?BitmapPhase::release:BitmapPhase::cancel);
+                dirty=true;
+                break;
+            }
             bitmap_grab.reset();
+        }
+        if(hover_bitmap&&event.type==Event::Type::pointer_move) {
+            const auto shown=presented_pointers.find(*hover_bitmap);
+            const auto old=std::ranges::find_if(items,[&](const auto& item) {
+                return ui::document_control_identity(item.control)==*hover_bitmap;
+            });
+            if(old==items.end()||shown==presented_pointers.end())hover_bitmap.reset();
+            else if(event.x<0||event.y<0||
+                    !on_plot(*old,shown->second.bounds,event.x/viewport.metrics.cell_width,event.y/viewport.metrics.line_height)) {
+                const auto r=shown->second.bounds;
+                app.bitmap_pointer(old->control,r.w*2,r.h*2,r.w*2,r.h*2,false,shown->second.revision);
+                hover_bitmap.reset();
+            }
+        }
         // Secondary clicks only apply to explicitly opted-in bitmaps.
         if(event.type==Event::Type::pointer&&event.right) {
             if(!dialogs.empty()||host_wait||help||popup>=0||expanded||app.detached_monitor())return;
@@ -861,7 +908,7 @@ struct Session::Impl {
                 if(hit->kind==Hit::Kind::item) {
                     const auto& item=items[hit->index];
                     if(item.enabled&&item.control.kind==ui::Kind::bitmap&&item.control.secondary_pointer)
-                        pointer_bitmap(item,x,y,true,true);
+                        pointer_bitmap(item,event);
                 }
                 break;
             }
@@ -873,7 +920,6 @@ struct Session::Impl {
             return;
         }
         if(event.type==Event::Type::pointer_up||event.type==Event::Type::focus_lost) {
-            bitmap_grab.reset();
             if(horizontal_grab) {
                 const auto id=*horizontal_grab;
                 horizontal_grab.reset();
@@ -998,15 +1044,21 @@ struct Session::Impl {
         }
         if(expanded) {
             if(event.type==Event::Type::key&&(event.key==Key::escape||event.key==Key::space)){expanded.reset();dirty=true;return;}
-            if(event.type==Event::Type::pointer||event.type==Event::Type::pointer_move) {
+            if(event.type==Event::Type::pointer||event.type==Event::Type::pointer_move||event.type==Event::Type::wheel) {
                 const auto found=std::find_if(items.begin(),items.end(),[&](const auto& item){
                     return ui::document_control_identity(item.control)==*expanded;
                 });
-                const auto r=pixels({0,header_height+1,columns(),std::max(1,rows()-header_height-3)});
-                if(found!=items.end()&&found->control.pointer_coordinates&&contains(r,event.x,event.y))
-                    app.bitmap_pointer(found->control,static_cast<unsigned>(event.x-r.x),static_cast<unsigned>(event.y-r.y),
-                        static_cast<unsigned>(r.w),static_cast<unsigned>(r.h),event.type==Event::Type::pointer,expanded_revision);
-                return;
+                if(found!=items.end()&&found->control.bitmap_wheel) {
+                    pointer_bitmap(*found,event);
+                    dirty=true;return;
+                }
+                if(event.type!=Event::Type::wheel) {
+                    const auto r=pixels(expanded_plot());
+                    if(found!=items.end()&&found->control.pointer_coordinates&&contains(r,event.x,event.y))
+                        app.bitmap_pointer(found->control,static_cast<unsigned>(event.x-r.x),static_cast<unsigned>(event.y-r.y),
+                            static_cast<unsigned>(r.w),static_cast<unsigned>(r.h),event.type==Event::Type::pointer,expanded_revision);
+                    return;
+                }
             }
             if(event.type!=Event::Type::wheel)return;
         }
@@ -1026,7 +1078,7 @@ struct Session::Impl {
             for(auto hit=hits.rbegin();hit!=hits.rend();++hit)if(hit->kind==Hit::Kind::item&&contains(hit->bounds,x,y)) {
                 const auto& item=items[hit->index];
                 if(item.enabled&&item.control.kind==ui::Kind::text)hover_text(item,x,y);
-                else if(item.enabled&&item.control.kind==ui::Kind::bitmap)pointer_bitmap(item,x,y,false);
+                else if(item.enabled&&item.control.kind==ui::Kind::bitmap)pointer_bitmap(item,event);
                 break;
             }
             return;
@@ -1083,7 +1135,7 @@ struct Session::Impl {
                 if(index>=0&&items[index].control.kind==ui::Kind::bitmap) {
                     const auto& c=items[index].control;
                     if(c.bitmap_wheel&&items[index].enabled&&event.wheel) {
-                        pointer_bitmap(items[index],x,y,false,false,event.wheel);dirty=true;return;
+                        pointer_bitmap(items[index],event);dirty=true;return;
                     }
                     const auto commands=ui::ControlInteractions::wheel(c,event.wheel,event.ctrl);
                     if(commands.dispatch([&](auto command){app.gesture(c,command);})){dirty=true;return;}
@@ -1094,7 +1146,7 @@ struct Session::Impl {
             focus_item(index);
             const auto& item=items[index];const auto& c=item.control;const auto& state=app.control(c).state;
             if(c.kind==ui::Kind::bitmap&&c.pointer_coordinates) {
-                pointer_bitmap(item,x,y,true);dirty=true;return;
+                pointer_bitmap(item,event);dirty=true;return;
             }
             int top=item.bounds.y-scroll;const bool label=c.kind!=ui::Kind::action&&c.kind!=ui::Kind::toggle&&!item.label.empty();if(label)top+=std::min(std::max(0,item.bounds.h-1),static_cast<int>(lines(item.label,item.bounds.w).size()));
             if(c.kind==ui::Kind::text) {

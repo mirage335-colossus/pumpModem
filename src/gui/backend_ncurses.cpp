@@ -646,12 +646,15 @@ private:
         else if(native.bstate&(BUTTON3_PRESSED|BUTTON3_CLICKED|BUTTON3_DOUBLE_CLICKED)) {
             event.type=Event::Type::pointer;event.right=true;
         }
-        else if(native.bstate&(BUTTON1_PRESSED|BUTTON1_CLICKED|BUTTON1_DOUBLE_CLICKED)) {
+        else if((native.bstate&BUTTON1_PRESSED)&&left_held_) {
+            // Some drivers repeat PRESSED for each move with the button down.
+            event.type=Event::Type::pointer_move;event.left_held=true;
+        } else if(native.bstate&(BUTTON1_PRESSED|BUTTON1_CLICKED|BUTTON1_DOUBLE_CLICKED)) {
             event.type=Event::Type::pointer;event.double_click=(native.bstate&BUTTON1_DOUBLE_CLICKED)!=0;
             // A coalesced click already includes its release.
             left_held_=(native.bstate&BUTTON1_PRESSED)!=0;
         }
-        else if(native.bstate&BUTTON1_RELEASED) {left_held_=false;return;}
+        else if(native.bstate&BUTTON1_RELEASED) {left_held_=false;event.type=Event::Type::pointer_up;}
 #ifdef REPORT_MOUSE_POSITION
         else if(native.bstate&REPORT_MOUSE_POSITION) {
             event.type=Event::Type::pointer_move;event.left_held=left_held_;
@@ -659,6 +662,11 @@ private:
 #endif
         else return;
         send(event);
+        if(event.type==Event::Type::pointer&&!event.right&&!left_held_) {
+            // ncurses can fold a short press and release into one CLICKED.
+            event.type=Event::Type::pointer_up;
+            send(event);
+        }
     }
 };
 

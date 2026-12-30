@@ -553,30 +553,35 @@ class NativeBitmap : public Fl_Widget {
 public:
     NativeBitmap():Fl_Widget(0,0,1,1) {}
     std::function<bool()> key_surface;
-    std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool,bool)> pointer;
+    std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool,bool,BitmapPhase)> pointer;
     bool pannable=false;
     bool secondary_pointer=false;
     std::function<void(int)> wheel;
-    std::function<void(int,std::uint64_t,unsigned)> revision_wheel;
+    std::function<void(int,std::uint64_t,unsigned,unsigned,unsigned)> revision_wheel;
     void set(BitmapSource source,std::uint64_t revision=0) {
         display_ready_=false;++generation_;source_=std::move(source);revision_=revision;redraw();
     }
     void resize(int left,int top,int width,int height) override {
-        if(left!=x()||top!=y()||width!=w()||height!=h()) {display_ready_=false;++generation_;pan_.cancel();}
+        if(left!=x()||top!=y()||width!=w()||height!=h()) {
+            cancel_sweep();display_ready_=false;++generation_;pan_.cancel();
+        }
         Fl_Widget::resize(left,top,width,height);
     }
     int handle(int event) override {
         const bool pan=pannable;
         if(!pan)pan_.cancel();
-        if(event==FL_HIDE||event==FL_DEACTIVATE)pan_.cancel();
+        if(event==FL_HIDE||event==FL_DEACTIVATE) {pan_.cancel();cancel_sweep();}
+        // The shared gesture owner needs the same backing grid for pointer
+        // edges, motion and the wheel, including fractional display scales.
+        const auto sample=[&](int origin,int extent) {
+            return static_cast<unsigned>(widgets::bitmap_sample_extent(origin,extent,displayed_scale_));
+        };
+        auto send=[this](auto... args){pointer(args...,BitmapPhase::sample);};
         if(pan&&event==FL_RELEASE&&Fl::event_button()==FL_LEFT_MOUSE) {
             if(pointer&&active_r()&&display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()}&&
                w()>0&&h()>0&&Fl::event_inside(this)) {
-                const auto sample=[&](int origin,int extent) {
-                    return static_cast<unsigned>(widgets::bitmap_sample_extent(origin,extent,displayed_scale_));
-                };
                 pan_.release(sample(x(),Fl::event_x()-x()),sample(y(),Fl::event_y()-y()),
-                    sample(x(),w()),sample(y(),h()),displayed_revision_,pointer);
+                    sample(x(),w()),sample(y(),h()),displayed_revision_,send);
             } else pan_.cancel();
             return 1;
         }
@@ -592,44 +597,54 @@ public:
         const bool stepping=event==FL_MOUSEWHEEL&&revision_wheel&&Fl::event_dy();
         const bool pressing=event==FL_PUSH&&((secondary_pointer&&Fl::event_button()==FL_RIGHT_MOUSE)||
             (revision_wheel&&Fl::event_button()==FL_LEFT_MOUSE));
-        if((stepping||pressing)&&active_r()&&Fl::event_inside(this)&&!display_ready_)Fl::flush();
+        const bool releasing=sweeping_&&event==FL_RELEASE&&Fl::event_button()==FL_LEFT_MOUSE;
+        if((releasing||(event==FL_LEAVE&&revision_wheel)||((stepping||pressing)&&Fl::event_inside(this)))&&
+           active_r()&&!display_ready_)Fl::flush();
+        const bool ready=active_r()&&display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()}&&w()>0&&h()>0;
+        if(releasing&&!ready) {cancel_sweep();return 1;}
         if(stepping&&active_r()&&Fl::event_inside(this)) {
-            if(display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()})
-                revision_wheel(-Fl::event_dy(),displayed_revision_,
-                    static_cast<unsigned>(widgets::bitmap_sample_extent(x(),w(),displayed_scale_)));
+            if(ready)revision_wheel(-Fl::event_dy(),displayed_revision_,
+                sample(x(),w()),sample(y(),Fl::event_y()-y()),sample(y(),h()));
             return 1;
         }
         if(event==FL_MOUSEWHEEL&&wheel&&active_r()&&Fl::event_inside(this)&&Fl::event_dy()) {
             wheel(Fl::event_dy());return 1;
         }
-        if(pointer&&active_r()&&display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()}&&w()>0&&h()>0) {
-            if(event==FL_LEAVE&&revision_wheel) {
-                pointer(w(),h(),w(),h(),false,displayed_revision_,false,false);
-                return 1;
-            }
+        if(pointer&&ready) {
             const bool click=event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE;
             const bool right=event==FL_PUSH&&Fl::event_button()==FL_RIGHT_MOUSE&&secondary_pointer;
             const bool drag=event==FL_DRAG&&(Fl::event_state()&FL_BUTTON1);
+            const auto width=sample(x(),w()),height=sample(y(),h());
+            if(revision_wheel) {
+                if(event==FL_LEAVE||(releasing&&!Fl::event_inside(this))) {
+                    if(releasing)sweeping_=false;
+                    pointer(width,height,width,height,false,displayed_revision_,false,false,
+                            releasing?BitmapPhase::release:BitmapPhase::sample);
+                    return 1;
+                }
+                if((click||releasing)&&Fl::event_inside(this)) {
+                    // The system can recognize a second click even after
+                    // the application's deferred single click has settled.
+                    const auto phase=releasing?BitmapPhase::release:
+                        Fl::event_clicks()==1?BitmapPhase::reset:BitmapPhase::press;
+                    sweeping_=phase==BitmapPhase::press;
+                    pointer(sample(x(),Fl::event_x()-x()),sample(y(),Fl::event_y()-y()),width,height,
+                            false,displayed_revision_,false,false,phase);
+                    return 1;
+                }
+                if(drag&&!sweeping_)return 1;
+            }
             if(pan&&(click||drag)) {
                 if(!Fl::event_inside(this)) {pan_.cancel();return 1;}
-                const auto sample=[&](int origin,int extent) {
-                    return static_cast<unsigned>(widgets::bitmap_sample_extent(origin,extent,displayed_scale_));
-                };
                 const auto px=sample(x(),Fl::event_x()-x()),py=sample(y(),Fl::event_y()-y());
-                const auto width=sample(x(),w()),height=sample(y(),h());
-                if(click)pan_.press(px,py,width,height,displayed_revision_,pointer);
-                else pan_.move(px,py,width,height,displayed_revision_,pointer);
+                if(click)pan_.press(px,py,width,height,displayed_revision_,send);
+                else pan_.move(px,py,width,height,displayed_revision_,send);
                 return 1;
             }
             if(event==FL_MOVE||event==FL_ENTER||click||right||drag) {
                 if(Fl::event_inside(this)) {
-                    // Label boxes are laid out on the physical bitmap grid.
-                    // Use the scale and pixel origin of the completed paint.
-                    const auto sample=[&](int origin,int extent) {
-                        return static_cast<unsigned>(widgets::bitmap_sample_extent(origin,extent,displayed_scale_));
-                    };
-                    pointer(sample(x(),Fl::event_x()-x()),sample(y(),Fl::event_y()-y()),
-                        sample(x(),w()),sample(y(),h()),click||right||drag,displayed_revision_,drag,right);
+                    send(sample(x(),Fl::event_x()-x()),sample(y(),Fl::event_y()-y()),
+                        width,height,click||right||drag,displayed_revision_,drag,right);
                     return 1;
                 }
             }
@@ -638,7 +653,15 @@ public:
         }
         return Fl_Widget::handle(event);
     }
+    void cancel_sweep() {
+        if(!sweeping_)return;
+        sweeping_=false;
+        const auto width=widgets::bitmap_sample_extent(x(),w(),displayed_scale_);
+        const auto height=widgets::bitmap_sample_extent(y(),h(),displayed_scale_);
+        if(pointer)pointer(width,height,width,height,false,displayed_revision_,false,false,BitmapPhase::cancel);
+    }
 private:
+    bool sweeping_=false;
     BitmapGesture pan_;
     BitmapSource source_;
     std::uint64_t revision_=0,generation_=0,displayed_revision_=0;
@@ -1117,7 +1140,10 @@ public:
             if(down&&(Fl::grab()||services.active()||(Fl::event_state()&FL_META)))return false;
             return application.key_edge(stroke,down);
         };
-        window->release_keys=[this]{application.release_keys();};
+        window->release_keys=[this] {
+            for(auto& b:bindings)if(b->bitmap)b->bitmap->cancel_sweep();
+            application.release_keys();
+        };
         services.complete=[this](ui::ServiceResult result){application.complete_service(std::move(result));};
         services.error=[this](std::string message){application.report_error(std::move(message));};
         layout();show_page();application.start();apply();window->show();
@@ -1299,11 +1325,11 @@ private:
                 }
                 b.bitmap->key_surface=[this]{return application.key_edges_active();};
                 b.bitmap->secondary_pointer=control.secondary_pointer;
-                if(control.bitmap_wheel)b.bitmap->revision_wheel=[this,c=&control](int steps,std::uint64_t revision,unsigned width) {
-                    application.bitmap_wheel(*c,ui::ControlInteractions::wheel_steps(steps),revision,width);
+                if(control.bitmap_wheel)b.bitmap->revision_wheel=[this,c=&control](int steps,std::uint64_t revision,unsigned width,unsigned y,unsigned height) {
+                    application.bitmap_wheel(*c,ui::ControlInteractions::wheel_steps(steps),revision,width,y,height);
                 };
-                if(control.pointer_coordinates)b.bitmap->pointer=[this,c=&control](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right) {
-                    application.bitmap_pointer(*c,x,y,width,height,click,revision,false,dragging,right);
+                if(control.pointer_coordinates)b.bitmap->pointer=[this,c=&control](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right,BitmapPhase phase) {
+                    application.bitmap_pointer(*c,x,y,width,height,click,revision,false,dragging,right,phase);
                 };
                 break;
             case ui::Kind::scrollbar:
@@ -1709,8 +1735,8 @@ private:
                 if(self.monitor_window)self.monitor_window->hide();
             },this);
             monitor_window->resized=[this] {layout_monitor();};
-            monitor_bitmap->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right) {
-                if(monitor_presentation)application.bitmap_pointer(monitor_presentation->plot,x,y,width,height,click,revision,true,dragging,right);
+            monitor_bitmap->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right,BitmapPhase phase) {
+                if(monitor_presentation)application.bitmap_pointer(monitor_presentation->plot,x,y,width,height,click,revision,true,dragging,right,phase);
             };
             monitor_bitmap->wheel=[this](int dy) {application.scroll_detached_monitor(-dy);};
             monitor_quarantine->callback([](Fl_Widget*,void* context) {

@@ -62,7 +62,8 @@ void check_points(const satellite::Mode& m,unsigned width) {
         }
         const auto dl=p.downlink_hz-m.downlink_hz;
         check(!m.receive_only()&&std::abs(dl)<=m.bandwidth_hz/2,"point outside relay");
-        check(p.uplink_hz==m.uplink_hz+(m.inverting?-dl:dl),"translation sense");
+        check(p.uplink_hz==m.uplink_hz+(m.inverting?-dl:dl)&&
+              satellite_uplink_coordinate(m,p.uplink_hz)==p.downlink_hz,"translation sense");
         if(p.mark==ScaleMark::ft) {
             ft=true;
             const auto presets=legacy::frequencies();
@@ -240,6 +241,45 @@ void check_ft_window() {
           "wide Legacy FT bounds were not drawn consistently");
 }
 
+void check_split_needle() {
+    auto rs=satellite::catalog().front();
+    rs.beacon_hz=0; // 100 Hz per pixel, with the FT and Matrix marks at 44 and 260.
+    constexpr unsigned w=601,h=39;
+    const auto ft=satellite_scale_pick(rs,45,w);
+    const auto matrix=satellite_scale_pick(rs,259,w);
+    check(ft&&matrix&&ft->mark==ScaleMark::ft&&matrix->mark==ScaleMark::matrix&&
+          ft->downlink_hz==435614400.&&matrix->uplink_hz==145969000.,"split snap anchors");
+    const auto at=satellite_uplink_coordinate(rs,matrix->uplink_hz);
+    const auto step=satellite_scale_step(rs,at,1,w);
+    check(step&&step->uplink_hz==matrix->uplink_hz-100.,"uplink wheel direction on an inverting relay");
+    check(!satellite_uplink_coordinate(rs,0.)&&!satellite_uplink_coordinate(rs,rs.uplink_hz+30001.)&&
+          !satellite_uplink_coordinate(rs,std::numeric_limits<double>::quiet_NaN()),
+          "invalid uplink acquired a tuning coordinate");
+
+    const ScaleWindows split{.uplink_hz=matrix->uplink_hz};
+    const auto source=satellite_scale(rs,ft->downlink_hz,split);
+    const auto image=render(source,w,h,PixelFormat::gray8,false);
+    const auto tip=[&](const BitmapImage& im,unsigned x,bool top) {
+        return im.pixels()[(top?0:h-1)*w+x]>180;
+    };
+    check(tip(image,44,true)&&!tip(image,44,false)&&!tip(image,260,true)&&tip(image,260,false),
+          "downlink and uplink tips did not follow their own snapped positions");
+    const auto off=render(satellite_scale(rs,ft->downlink_hz,{.uplink_hz=0.}),w,h,PixelFormat::gray8,false);
+    check(tip(off,44,true)&&!tip(off,44,false),"receive-only tuning drew an uplink");
+    for(auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1}) {
+        check(render(source,w,h,format,false).pixels()==render(source,w,h,format,true).pixels(),
+              "split needle moved during partial repaint");
+        const auto joined=render(satellite_scale(rs,matrix->downlink_hz,split),w,h,format,false);
+        check(joined.pixels()==render(satellite_scale(rs,matrix->downlink_hz),w,h,format,false).pixels(),
+              "snapping back to the paired marker did not reunite the needle");
+        check(joined.pixels()!=render(satellite_scale(rs,matrix->downlink_hz+37.,split),w,h,format,false).pixels(),
+              "split of less than one pixel was indistinguishable from paired tuning");
+    }
+    const auto hint=satellite_scale_hover(rs,260,w,true,split,at+100.);
+    check(hint.find("DL 435.636100")!=hint.npos&&hint.find("UL 145.969000")!=hint.npos&&
+          hint.find("+100 Hz")!=hint.npos,"split advisory lost the tuned pair or signed correction");
+}
+
 void check_matrix_window() {
     auto rs=satellite::catalog().front();
     rs.beacon_hz=0;
@@ -261,6 +301,15 @@ void check_matrix_window() {
     check(satellite_scale_hover(rs,1500,6001,true,view).find("forecast")!=std::string::npos&&
           render(satellite_scale(rs,0,view),6001,64,PixelFormat::gray8,false).pixels()!=im.pixels(),
           "Matrix forecast looks like an applied search");
+    // An active Legacy IF window can overlap Matrix even when the narrow
+    // FT preview is elsewhere. Keep both intervals visible on that column.
+    view.ft_search_hz=std::pair{435618000.,435627000.};
+    const auto both=render(satellite_scale(rs,0,view),6001,64,PixelFormat::gray8,true);
+    view.matrix.reset();
+    const auto only_if=render(satellite_scale(rs,0,view),6001,64,PixelFormat::gray8,false);
+    check(both.pixels()[2*6001+1500]==only_if.pixels()[2*6001+1500]&&
+          both.pixels()[17*6001+1500]!=only_if.pixels()[17*6001+1500],
+          "overlap hid the IF coverage or the Matrix forecast");
     // Neither search may color the protected gap or any beacon pad.
     const auto& qo=satellite::catalog()[2];
     const ScaleWindows clipped{10489744000.,{},MatrixScaleSearch{10489745000.,300.,10489743800.,10489746200.,false}};
@@ -395,6 +444,7 @@ int main() try {
     check_grid();
     check_references();
     check_preset_snap();
+    check_split_needle();
     check_ft_window();
     check_matrix_window();
     check_displaced_search();

@@ -1,5 +1,11 @@
 #include "../src/gui/virtual_pass.hpp"
+#include "virtual_settings.hpp"
+#include "fast/controller.hpp"
+#include "legacy/controller.hpp"
+#include "matrix/controller.hpp"
+#include "tunnel/controller.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -11,7 +17,46 @@ using namespace datapump::gui;
 void check(bool value,const char* message) {
     if(!value)throw std::runtime_error(message);
 }
+void matrix_relay_identity() {
+    using F=ui::Field;
+    const auto elements=builtin_elements().at(39444);
+    const Orbit orbit(elements.line1,elements.line2);
+    const auto utc=orbit.epoch_utc();
+    const auto overhead=orbit.at(utc,{});
+    check(overhead.has_value(),"missing AO-73 geometry");
+    const auto no_audio=[] {return false;};
+    auto hardware=std::make_shared<matrix_ui::SatelliteHardware>();
+    hardware->discover=[](auto,auto){return matrix_ui::Ic7100Usb{};};
+    legacy_ui::Controller legacy(no_audio,{},*hardware);
+    fast_ui::Controller fast(no_audio);
+    tunnel_ui::Controller tunnel(*hardware);
+    matrix_ui::Controller matrix(no_audio,{},false,{},[&]{return utc;},hardware);
+    const auto relay=[&] {
+        return virtual_settings(legacy,matrix,fast,tunnel,"matrix",true,true).norad;
+    };
+    matrix.selected(true);
+    matrix.satellite_page(true);
+    matrix.select(F::satellite_rig,"manual");
+    matrix.select(F::satellite_operation,"listen");
+    matrix.edit(F::satellite_latitude,std::to_string(overhead->latitude_deg));
+    matrix.edit(F::satellite_longitude,std::to_string(overhead->longitude_deg));
+    matrix.activate(ui::Command::satellite_set_site);
+    const auto modes=catalog();
+    const auto ao73=std::ranges::find(modes,39444,&Mode::norad)-modes.begin();
+    matrix.select(F::satellite_target,"mode-"+std::to_string(ao73));
+    check(relay()==39444,"explicit Matrix selection lost AO-73");
+    matrix.select(F::satellite_target,"auto");
+    check(matrix.radio_index()==ao73&&relay()==39444,
+          "Auto lost AO-73 where the receiver dial also falls in AO-7 B");
+    matrix.select(F::satellite_target,"ao7-pair");
+    check(matrix.radio_index()&&relay()==7530,"AO-7 dual-mode selection lost its relay identity");
+    matrix.select(F::satellite_operation,"preview");
+    matrix.select(F::satellite_target,"auto");
+    check(!matrix.radio_index()&&!relay(),"Auto retained a stale relay with no active tuning");
+    matrix.close();
+}
 int main() try {
+    matrix_relay_identity();
     const auto elements=builtin_elements().at(44909);
     const Orbit orbit(elements.line1,elements.line2);
     constexpr double now=1800000000.;

@@ -114,6 +114,9 @@ struct Pointer {
     std::uint64_t revision=0;
     unsigned x=0,y=0,width=0,height=0;
 };
+// Pointer phases reserved for sweepable bitmaps in the renderer. Ordinary
+// samples, drags and secondary presses continue to use 0, 1 and 2.
+constexpr int sweep_leave=3,sweep_press=4,sweep_release=5,sweep_cancel=6,sweep_reset=7;
 std::optional<Pointer> pointer(std::string_view value) {
     if(value.size()>100)return {};
     std::array<std::uint64_t,5> fields{};
@@ -747,6 +750,13 @@ Result Bridge::accept(const Event& e) {
     const auto layers=s.app.overlay_layers();
     if(!p.enabled||!p.visible||(c.surface?!layers.enable_overlay:!layers.enable_background))return reject("Web control is unavailable");
     const auto option=[&]{return std::any_of(state.options.begin(),state.options.end(),[&](const auto& v){return v.id==e.value&&v.enabled;});};
+    const auto bitmap_position=[&]() -> std::optional<Pointer> {
+        if(c.kind!=ui::Kind::bitmap||!c.pointer_coordinates)return {};
+        const auto pos=pointer(e.value);
+        if(!pos||pos->revision!=target.pointer_revision||pos->width!=target.pointer_width||
+           pos->height!=target.pointer_height)return {};
+        return pos;
+    };
     switch(e.kind) {
     case EventKind::press:
         if(c.kind!=ui::Kind::action||c.release==ui::Command::none||!e.checked)
@@ -755,21 +765,28 @@ Result Bridge::accept(const Event& e) {
         s.app.press(c,true);s.pressed.emplace(e.target,c);
         s.pointer_activity=std::chrono::steady_clock::now();break;
     case EventKind::pointer: {
-        // A sweep control can clear its preview on exit. This carries only
-        // the displayed revision and can never select a frequency.
-        if(c.kind==ui::Kind::bitmap&&c.pointer_coordinates&&c.bitmap_wheel&&e.amount==3&&!e.checked&&
+        // Leave, cancellation and release outside the captured bitmap have
+        // no in-bounds sample. They can never select a new frequency.
+        if(c.kind==ui::Kind::bitmap&&c.pointer_coordinates&&c.bitmap_wheel&&!e.checked&&
+           (e.amount==sweep_leave||e.amount==sweep_release||e.amount==sweep_cancel)&&
            e.value==std::to_string(target.pointer_revision)) {
+            const auto phase=e.amount==sweep_release?BitmapPhase::release:
+                e.amount==sweep_cancel?BitmapPhase::cancel:BitmapPhase::sample;
             s.app.bitmap_pointer(c,target.pointer_width,target.pointer_height,target.pointer_width,
-                                 target.pointer_height,false,target.pointer_revision);
+                                 target.pointer_height,false,target.pointer_revision,false,false,false,phase);
             break;
         }
-        const auto position=pointer(e.value);
-        if(c.kind!=ui::Kind::bitmap||!c.pointer_coordinates||!position||
-           position->revision!=target.pointer_revision||position->width!=target.pointer_width||
-           position->height!=target.pointer_height)return reject("Stale or invalid bitmap coordinates");
-        if(e.amount<0||e.amount>2||(e.amount==2&&(!c.secondary_pointer||!e.checked)))
+        const auto position=bitmap_position();
+        if(!position)return reject("Stale or invalid bitmap coordinates");
+        auto phase=BitmapPhase::sample;
+        if(c.bitmap_wheel&&!e.checked&&(e.amount==sweep_press||e.amount==sweep_release||e.amount==sweep_reset))
+            phase=e.amount==sweep_press?BitmapPhase::press:
+                e.amount==sweep_release?BitmapPhase::release:BitmapPhase::reset;
+        else if(e.amount<0||e.amount>2||(e.amount==2&&(!c.secondary_pointer||!e.checked))||
+                (c.bitmap_wheel&&e.checked!=(e.amount==1)))
             return reject("Invalid bitmap pointer button");
-        s.app.bitmap_pointer(c,position->x,position->y,position->width,position->height,e.checked,position->revision,false,e.amount==1,e.amount==2);break;
+        s.app.bitmap_pointer(c,position->x,position->y,position->width,position->height,
+                             e.checked,position->revision,false,e.amount==1,e.amount==2,phase);break;
     }
     case EventKind::text_hover: {
         std::uint64_t revision=0;
@@ -828,9 +845,9 @@ Result Bridge::accept(const Event& e) {
         if(e.kind==EventKind::wheel) {
             if(e.amount==0||e.amount < -4||e.amount>4)return reject("Invalid wheel amount");
             if(c.bitmap_wheel) {
-                if(!c.pointer_coordinates||e.value!=std::to_string(target.pointer_revision))
-                    return reject("Stale or invalid bitmap wheel target");
-                s.app.bitmap_wheel(c,e.amount,target.pointer_revision,target.pointer_width);
+                const auto position=bitmap_position();
+                if(!position)return reject("Stale or invalid bitmap wheel target");
+                s.app.bitmap_wheel(c,e.amount,position->revision,position->width,position->y,position->height);
                 break;
             }
             const auto commands=ui::ControlInteractions::wheel(c,e.amount,e.ctrl);

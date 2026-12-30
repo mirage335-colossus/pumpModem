@@ -213,8 +213,12 @@ use USB both ways. Detected microphone PTT holds both tuning and RF power
 until you release it, so use short overs when Doppler is changing rapidly.
 
 **Tuning by ear.** The [tuning bar](matrix-satellite.md#satellite-tuning-bar)
-in the shared transceiver row shows the nominal downlink and the paired
-uplink on hover. Within a passband, scroll to move 100 Hz per step
+in the shared transceiver row shows downlink above and uplink below.
+Start dragging or scrolling in the half you want to adjust. On a linear
+relay you can correct reception while leaving a valid uplink in place.
+Double-click for automatic tuning, or drag both halves to the same snap
+point to pair them again. Move away to see a brief frequency readout.
+Within a passband, scroll to move 100 Hz per step
 without snapping to presets. This keeps your audio cursor and receiver
 calibration, even when the needle lands on the FT marker. Click or drag
 to tune in 50 Hz steps where the strip has at least three pixels per
@@ -229,6 +233,11 @@ needle within that window. See the
 beacon switches to receive-only monitoring. An FM marker selects voice
 without activating a repeater timer. An ordinary sweep keeps a compatible
 voice or data mode. The **Matrix** mark is a frequency reference here.
+The dim green band shows the nominal Matrix Auto search around it.
+The inner band marks possible carrier centers and the outer band the
+tone extent. It helps a Matrix Console operator using Legacy tracking
+estimate how much translation error a search could cover. Actual
+acquisition depends on the pass and receiver settings.
 When following Matrix, the strip uses the Matrix tracker's tuning rules.
 Frequency changes never trigger a transmission.
 

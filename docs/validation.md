@@ -58,6 +58,49 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Split satellite tuning
+
+The [shared tuning bar](matrix-satellite.md#satellite-tuning-bar) checks
+exercise both halves of the needle, including an inverting relay,
+crossing the midpoint before release, a second move before repaint, wheel
+bursts, FT snaps, double-click reset, advisory delay and expiry, and a
+Legacy view of the Matrix forecast. The radio fixtures cover retaining
+an accepted Matrix channel on an RX adjustment, keeping a previewed
+pair through Track and scheduling, and Legacy voice and fixed-slot FT
+plans. The existing transmission locks remain in force.
+
+The [virtual relay tests](../tests/test_virtual_satellite.cpp) use
+controlled seeds and synthetic geometry to check signed translator
+errors and per-mode bounds. Two receivers hear a common error in the
+[audio scene](../tests/test_virtual_scene.cpp). Correcting one receiver
+leaves the other shifted. A receding RS-44 fixture initially lost valid
+FT4 below the nominal ground-dial edge. Applying the passband at the
+spacecraft and clipping the overlapping receiver band restores the
+in-band tone while rejecting the out-of-band tone. The separate guest
+process check also exercises an inverting voice split. These checks
+establish model behavior only. Actual spacecraft offsets can be larger.
+
+Initial checks exposed ambiguous station-clock references, a signed
+zero readout and adapter tests that had not started their simulated
+stations. Review also found that several downlink changes between
+polls could lose the accepted Matrix channel, and that a platform
+double-click after the fallback timer could leave a recalled preset
+active. A first Legacy reset test restored the FT label with the
+previous beacon dial still cached. Explicit FT recall restores the audio
+reference and dial together. The regressions include successive moves
+before polling and a platform reset after a settled single click. The pass and
+application groups timed out during concurrent build and display work.
+Both passed separately with their original deadlines. FLTK pointer and
+transceiver checks used Xvfb. The Rev gesture probe used a software GL
+display and mock audio, with 597 frames and no failed frames. The
+terminal, framebuffer and browser checks use adapter fixtures.
+
+The expanded run passed 42 of 43 checks. Its only failure was the
+Legacy FT reset above. After the repair, all 11 focused rechecks passed,
+including that case. Both web tests, the desktop smoke test and all 28
+shared contract checks passed. No physical radio or over-the-air test
+was involved.
+
 ## Virtual transceiver
 
 The [native Linux station](virtual-transceiver.md) was exercised with the

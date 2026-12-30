@@ -11,6 +11,9 @@
 
 namespace datapump::gui {
 namespace matrix_ui {struct SatelliteHardware;}
+// Raw pointer phases let the shared tuning bar distinguish a click from a
+// sweep, pick the half at press time, and reset without recalling a preset.
+enum class BitmapPhase { sample, press, release, cancel, reset };
 struct Launch {
     bool color=true,simulation=false,smoke=false;
     bool verbose=false; // Developer timing evidence; no persisted GUI control.
@@ -103,8 +106,10 @@ public:
     void seek_detached_monitor(int position,bool dragging=false);
     void gesture(const ui::Control& control,ui::Command command);
     void bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
-        bool click,std::uint64_t revision,bool detached=false,bool dragging=false,bool right=false);
-    void bitmap_wheel(const ui::Control&,int steps,std::uint64_t revision,unsigned width);
+        bool click,std::uint64_t revision,bool detached=false,bool dragging=false,bool right=false,
+        BitmapPhase phase=BitmapPhase::sample);
+    void bitmap_wheel(const ui::Control&,int steps,std::uint64_t revision,unsigned width,
+                      unsigned y,unsigned height);
     void text_hover(const ui::Control& control,std::size_t byte_offset,std::uint64_t text_revision);
     std::optional<DetachedMonitorPresentation> detached_monitor() const;
     void close_detached_monitor();

@@ -2235,35 +2235,52 @@ Select a relay or wait for **Auto** to acquire one. The tuning strip
 lights up to the right of the oscillator selectors in the shared
 transceiver row above the tabs. Until a target is available this area
 stays blank. Both modems share one full-height strip. When Legacy observes
-Matrix, its own satellite tuner is inactive. The needle marks a nominal
-downlink channel. Hover to see the absolute downlink and, for a paired
-channel, its corresponding uplink. The readout covers the bottom edge
-only while hovering. On an inverting relay the uplink
-decreases as you move right. The displayed radio dials can differ from
-these signal centers because of the audio frequency, sideband, Doppler,
-local calibration and any converters. A needle alone does not confirm
-that a radio has tuned or that a relay is active.
+Matrix, its own satellite tuner is inactive. The **upper half** of the needle shows
+the nominal **downlink**. The **lower half** shows the **uplink** on the
+same downlink scale. Moving right increases downlink frequency. On an
+inverting relay it decreases uplink frequency. Aligned halves mean a
+nominal pair. A receive-only position has no transmit needle.
 
-Click a preset or sweep by dragging along a passband. Clicks and drags use a
-50 Hz grid where each step spans at least three pixels and a 100 Hz
-grid elsewhere. Each continuous strip uses its own width, excluding
-beacon pads and gaps. FT and Matrix marks have wider snap zones and
-keep their exact frequencies.
+**Correcting a relay by ear.** Start a drag in the top half to move only
+reception, or in the bottom half to move only transmission. Crossing
+the middle during the drag keeps the selected half. The wheel does the
+same in 100 Hz steps. A burst of scrolling follows the half where it
+started until a pause of 180 ms. For example, if a return on RS-44 is
+100 Hz high, scroll up one step in the top half. The uplink stays put.
+Alternatively, moving the lower needle right one step *reduces* the
+RS-44 uplink by 100 Hz. Agree on who will correct the offset.
 
-**Scroll to tune by ear.** Each wheel step adds or subtracts 100 Hz
-from the current downlink anywhere within a continuous passband. For
-example, +1237 Hz steps up to +1337 Hz. Scrolling across or onto a
-marker keeps the current tuning mode. After clicking FT, the wheel
-keeps its 1500 Hz audio reference so you can listen on either side
-and return to the same dial. Click the marker to recall the preset.
+**Reset or align.** Double-click the strip to clear the manual tuning
+offset and return to the automatic reference for the current operation.
+You can also drag each half onto the same FT or Matrix mark. Both halves
+snap to the exact reference without recalling the mark's operating mode.
+A single click recalls a preset after a brief double-click interval.
+If the desktop recognizes a slower double-click, the reset also restores
+the operation that was active before the first click.
+Clicks and drags use a 50 Hz grid where each step spans at least three
+pixels and a 100 Hz grid elsewhere. Each continuous strip uses its own
+width, excluding beacon pads and gaps. Wheel steps keep exact offsets
+(+1237 Hz becomes +1337 Hz) and preserve the current mode. After an FT
+click the wheel retains the 1500 Hz audio reference.
+
+**Reading the strip.** Move the pointer away. After about 0.4 seconds,
+a readout appears along the bottom for two seconds. It shows the last
+pointed reference or the tuned pair and its separation when split.
+Returning to the strip hides it immediately. The radio dials can differ
+from nominal centers because of audio frequency, sideband, Doppler,
+local calibration and converters. A needle alone does not confirm that a
+radio has tuned or that a relay is active.
+
 On the IC-7100, the bar extends beyond the nominal passband and around
 beacon and FM positions. Dark blue shows the usual acquisition region.
 The outer background allows for prediction uncertainty. The full scale
 stays fixed when you retune. It can include several receiver placements.
 The highlighted search shows what the current placement covers.
 
-Click, drag, scroll or enter an exact downlink offset in a side region
-to listen. **RX only** in the hover text means there is no paired uplink.
+Click or enter an exact downlink offset in a side region to listen.
+**RX only** in the readout means that region offers no paired uplink.
+Moving just the top half there during tracking preserves an existing
+valid uplink. The bottom half stays within the usable transmit range.
 The nominal limits stay marked. Click a preset to restore its normal
 operation. The wheel stops at the edge of a continuous strip.
 Gaps omit unavailable spectrum, so
@@ -2288,7 +2305,7 @@ mark itself to recall its operating mode.
 
 **Blue-gray** shows the active satellite-specific acquisition interval
 during controlled Legacy reception over USB IF. During an FT search,
-hover over the band to read the offset from the virtual USB dial. **Amber** shows ordinary
+point at the band and move away to read the offset from the virtual USB dial. **Amber** shows ordinary
 FT4/FT8 audio and preset previews. Its lighter center is the modeled
 300–2700 Hz USB passband. The darker edges extend to the decoder's
 0–3900 Hz audio range. The complete set of tones needs to fit the
@@ -2303,7 +2320,7 @@ you pin a channel.
 **Green** shows Matrix's search. The brighter inner band is the carrier
 search across the IF acquisition interval or one narrow AF step.
 The outer band spans the possible DATA tone
-centers across that search. Hover over the band for the carrier radius
+centers across that search. Point at the band and move away for the carrier radius
 and, on a wide plot, the outer downlink frequencies. These bounds exclude
 emission skirts. The dimmer **forecast** uses the fitted link estimate.
 **Track Matrix** uses the accepted receiver profile and current acquisition
@@ -2311,6 +2328,10 @@ step when available. A step can move the green range while the nominal
 needle stays put. An unavailable estimate leaves just the preset.
 Shading can cross the nominal passband edge into the receive-only area.
 It stops at the strip boundary and never bridges a protected gap.
+On the Legacy strip, the dim green forecast gives the nominal Matrix Auto
+carrier search and tone envelope for the relay. It excludes extra prediction
+uncertainty for a specific pass. Use it as a reference for manual Matrix
+Console tuning. A live Matrix search can differ.
 
 On Matrix, select **FT4/8** for an FT receive survey or a beacon for
 reference reception. The FM markers describe nominal FM carrier positions;

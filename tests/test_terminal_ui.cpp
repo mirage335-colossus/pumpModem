@@ -391,6 +391,44 @@ void draft_submit_shortcuts() {
         app.close();
     }
 }
+void tuner_gestures() {
+    using F=ui::Field;using Type=terminal::Event::Type;
+    Application app({.simulation=true,.simulation_only=true});app.start();
+    app.select(F::fast_mode,"satellite");app.select(F::satellite_target,"mode-0"); // RS-44
+    const auto& tuning=declaration(F::transceiver_tuning);
+    app.edit(tuning,"0");check(app.submit(tuning,false,false)&&app.field(tuning.field).text=="0","Terminal tuner setup");
+    terminal::Session session(app);session.resize({160,80,{1,1}});
+    const auto plot=[&](bool expanded=false) {
+        for(const auto& p:session.scene().primitives)
+            if(p.kind==terminal::Primitive::Kind::bitmap&&p.bounds.w>=(expanded?160:48)&&p.bounds.h>=2)return p.bounds;
+        throw std::runtime_error("Missing terminal tuner");
+    };
+    const auto r=plot();
+    const auto pointer=[&](Type type,int x,int y,int wheel=0) {
+        terminal::Event event;event.type=type;event.x=x;event.y=y;event.wheel=wheel;
+        event.left_held=type==Type::pointer_move;session.input(event);
+    };
+    pointer(Type::wheel,r.x+r.w/2,r.y+r.h-1,1);
+    check(app.field(F::satellite_offset).text=="-100"&&app.field(tuning.field).text=="0",
+          "Terminal bottom wheel did not adjust only uplink");
+    pointer(Type::wheel,r.x+r.w/2,r.y+r.h,1);
+    check(app.field(F::satellite_offset).text=="-100","Terminal caption accepted a tuning wheel event");
+    pointer(Type::pointer,r.x+r.w/2,r.y);
+    pointer(Type::pointer_move,r.x+2*r.w/3,r.y+r.h-1);
+    pointer(Type::pointer_up,r.x+2*r.w/3,r.y+r.h-1);
+    check(app.field(F::satellite_offset).text=="-100"&&app.field(tuning.field).text!="0",
+          "Terminal drag lost the starting half");
+    session.input(key(terminal::Key::space));
+    const auto expanded=plot(true);
+    check(expanded.h>r.h,"Tuner did not expand");
+    for(int i=0;i<2;++i) {
+        pointer(Type::pointer,expanded.x+expanded.w/2,expanded.y);
+        pointer(Type::pointer_up,expanded.x+expanded.w/2,expanded.y);
+    }
+    check(app.field(F::satellite_offset).text=="Auto"&&app.field(tuning.field).text=="-4000",
+          "Double click on expanded terminal tuner did not reset both halves");
+    app.close();
+}
 void plot_expansion() {
     Application app({});app.select(ui::Field::fast_mode,"fast");app.edit(ui::Field::fast_text,"Plot fixture");
     auto plot=declaration(ui::Field::fast_qr_brightness);
@@ -614,6 +652,6 @@ void practice_example_editing() {
 }
 }
 int main() {
-    try {disabled_action_help();styled_text_presentation();shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();detached_waterfall();draft_submit_shortcuts();path_dialog_policy();practice_key_edges();practice_example_editing();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
+    try {tuner_gestures();disabled_action_help();styled_text_presentation();shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();detached_waterfall();draft_submit_shortcuts();path_dialog_policy();practice_key_edges();practice_example_editing();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

@@ -623,6 +623,41 @@
                         bar->bitmap->rect.h==bar->element->rect.h&&bar->caption->style->zIndex==1&&
                         !bar->caption->interceptHits&&bar->caption->resolved.hidden,
                         "Rev tuning bar lost plot height or intercepted gestures with its idle caption");
+                    auto* plot=bar->bitmap;
+                    require(plot->sweep&&plot->pointer&&!plot->needs_upload,
+                        "Rev tuning bar did not expose a painted sweep target");
+                    const auto area=plot->pixel_rect();const auto dpi=plot->scale();
+                    std::vector<BitmapPhase> phases;
+                    auto original=std::move(plot->pointer);
+                    plot->pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,
+                                      std::uint64_t revision,bool dragging,bool right,BitmapPhase phase) {
+                        require(width==area.w&&height==area.h&&revision==plot->revision&&!right&&click==dragging&&
+                            (phase==BitmapPhase::press||phase==BitmapPhase::reset?!click&&y<height/2:
+                             dragging?phase==BitmapPhase::sample&&y>height/2&&y<height:x==width&&y==height),
+                            "Rev tuning gesture lost its half, displayed pixels or outside position");
+                        phases.push_back(phase);
+                    };
+                    re::Event pointer;pointer.mouse.lb.id=1;pointer.mouse.lb.pressTimeDiff=1000;
+                    pointer.mouse.pos={(area.x+area.w*.5f)/dpi,(area.y+area.h*.25f)/dpi};
+                    plot->mouseDown(pointer);
+                    require(plot->targetFlags.drag,"Rev missed release capture on a tuning press");
+                    pointer.propagate=true;pointer.mouse.pos.y=(area.y+area.h*.75f)/dpi;
+                    plot->mouseMove(pointer);
+                    pointer.propagate=true;pointer.mouse.pos.x=(area.x+area.w+3)/dpi;
+                    plot->mouseLeave(pointer);
+                    pointer.propagate=true;pointer.mouse.lb.id=-1;plot->mouseUp(pointer);
+                    require(!plot->targetFlags.drag&&phases==std::vector<BitmapPhase>{
+                        BitmapPhase::press,BitmapPhase::sample,BitmapPhase::sample,BitmapPhase::release},
+                        "Rev lost a tuning press, cross-half drag, leave or outside release");
+                    pointer.mouse.pos={(area.x+area.w*.5f)/dpi,(area.y+area.h*.25f)/dpi};
+                    pointer.propagate=true;pointer.mouse.lb.id=1;pointer.mouse.lb.pressTimeDiff=120;
+                    plot->mouseDown(pointer);
+                    pointer.propagate=true;pointer.mouse.pos.y=(area.y+area.h*.75f)/dpi;
+                    plot->mouseMove(pointer);
+                    pointer.propagate=true;pointer.mouse.lb.id=-1;plot->mouseUp(pointer);
+                    plot->pointer=std::move(original);
+                    require(!plot->targetFlags.drag&&phases.size()==5&&phases.back()==BitmapPhase::reset,
+                        "Rev double-click did not reset exactly once or allowed the held button to retune");
                     require(by_field(ui::Field::transceiver_fhss_lower).element->resolved.hidden&&
                             by_field(ui::Field::transceiver_fhss_upper).element->resolved.hidden,
                         "Rev tracking retained the terrestrial FHSS bounds");

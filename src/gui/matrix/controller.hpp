@@ -18,7 +18,7 @@
 namespace datapump::gui::launch_command { struct MatrixLinkPatch; }
 namespace datapump::matrix { struct ReceiveCalibration; }
 namespace datapump::satellite { class ObservationExchange; enum class SurveySources; }
-namespace datapump::gui { class SatelliteClockEvidence; struct ResourceHistory; struct ScalePoint; struct ScaleWindows; }
+namespace datapump::gui { class SatelliteClockEvidence; struct ResourceHistory; struct ScalePoint; struct ScaleWindows; struct MatrixScaleSearch; }
 
 namespace datapump::gui::matrix_ui {
 // Retain the difference between the 20- and 75-channel EME searches.
@@ -72,9 +72,12 @@ public:
     bool can_use_gnss_site() const;
     void use_gnss_site(ScanStation station);
     double scale_hz() const;
+    double scale_uplink_hz() const;
+    std::optional<MatrixScaleSearch> scale_forecast(std::size_t index) const;
     ScaleWindows scale_windows() const;
     bool tune_scale(const ScalePoint&);
     std::string radio_dial() const;
+    std::optional<std::size_t> radio_index() const;
     std::string radio_mode() const;
     std::string_view radio_serial() const;
     // The capture worker owns the sample correction. Controlled satellite

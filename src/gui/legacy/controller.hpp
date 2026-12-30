@@ -55,6 +55,7 @@ public:
     void set_satellite_tracking(bool);
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
+    double scale_uplink_hz() const;
     std::optional<double> scale_ft_dial_hz() const;
     std::optional<std::pair<double,double>> scale_if_search_hz() const;
     bool tune_scale(const ScalePoint&);

@@ -527,14 +527,132 @@ struct Application::Impl {
     using ScaleFrame=Transceiver::ScaleFrame;
     mutable ScaleFrame shown_scale;
     mutable std::uint64_t scale_revision=0;
-    mutable std::string scale_hint;
+    struct ScalePosition {
+        unsigned x,y,width,height;
+        std::uint64_t revision;
+        ScalePath half() const {return y<height/2?ScalePath::downlink:ScalePath::uplink;}
+        bool near(const ScalePosition& other,int radius=4) const {
+            return width==other.width&&height==other.height&&
+                std::abs(int(x)-int(other.x))<radius&&std::abs(int(y)-int(other.y))<radius;
+        }
+    };
+    // A platform can recognize a double-click after our single-click
+    // timer has recalled a preset. Remember only the selections that
+    // recall can change. Never roll back a subsequent operator edit.
+    struct ScaleSelection {
+        std::string target,operation,profile,carrier;
+        bool operator==(const ScaleSelection&) const=default;
+    };
+    ScaleSelection selection(bool matrix) const {
+        using F=ui::Field;
+        if(matrix)return {matrix_controller.field(F::satellite_target).selected,
+                          matrix_controller.field(F::satellite_operation).selected,{},{}};
+        return {legacy_controller.field(F::legacy_sat_target).selected,
+                legacy_controller.field(F::legacy_sat_operation).selected,
+                legacy_controller.field(F::legacy_profile).selected,
+                legacy_controller.field(F::legacy_carrier).text};
+    }
+    struct ScaleRecall {
+        ScalePosition at;
+        ScaleSelection before,after;
+        Clock::time_point until;
+    };
+    // These intervals belong to the operator's hand, never accelerated UTC.
+    struct ScaleGesture {
+        std::optional<ScalePosition> press,drag,click,hover,reset;
+        std::optional<ScaleRecall> recall;
+        bool caption_visible=false;
+        Clock::time_point click_due{},caption_due{},wheel_until{},reset_until{};
+        ScalePath wheel_path=ScalePath::downlink;
+        bool advisory(Clock::time_point now) const {
+            return hover&&caption_due!=Clock::time_point{}&&now>=caption_due&&
+                   now<caption_due+std::chrono::seconds(2);
+        }
+    };
+    mutable ScaleGesture gesture;
     const ScaleFrame& scale() const {
         const auto next=station.scale();
         if(next!=shown_scale||!scale_revision) {
+            if(static_cast<const Transceiver::ScaleTarget&>(next)!=shown_scale)gesture={};
             shown_scale=next;
-            ++scale_revision;scale_hint.clear();
+            ++scale_revision;
         }
         return shown_scale;
+    }
+    bool tune_scale(const ScalePosition& position,ScalePath path) {
+        const auto& frame=scale();
+        const auto modes=satellite::catalog();
+        if(!frame.index||*frame.index>=modes.size()||frame.locked)return false;
+        const auto& mode=modes[*frame.index];
+        auto point=satellite_scale_pick(mode,position.x,position.width,frame.windows);
+        if(path==ScalePath::reset)point=ScalePoint{mode.downlink_hz,mode.uplink_hz,ScaleMark::tuning,false,path};
+        if(!point)return false;
+        if(path!=ScalePath::paired&&!mode.receive_only()&&!mode.fm_only) {
+            // A sweep through a separate reference must not recall a beacon
+            // or switch a working relay to a different operating mode.
+            if(point->mark==ScaleMark::beacon||point->mark==ScaleMark::auxiliary||
+               (path==ScalePath::uplink&&!point->uplink_hz))return false;
+            point->path=path;
+        }
+        if(!station.tune(*point))return false;
+        next_presentation={};
+        return true;
+    }
+    void reset_scale(const ScalePosition& at,Clock::time_point now) {
+        using F=ui::Field;
+        if(gesture.reset&&gesture.reset->near(at)&&now<gesture.reset_until)return;
+        const auto recall=std::move(gesture.recall);
+        gesture={};
+        const bool matrix=shown_scale.matrix;
+        const bool restore=recall&&now<recall->until&&at.near(recall->at,12)&&
+            selection(matrix)==recall->after;
+        if(!tune_scale(at,ScalePath::reset))return;
+        // A browser also sends dblclick immediately after the second release.
+        gesture.reset=at;gesture.reset_until=now+std::chrono::milliseconds(320);
+        if(!restore)return;
+        const auto& old=recall->before;
+        if(matrix) {
+            if(old.operation!=recall->after.operation)matrix_controller.select(F::satellite_operation,old.operation);
+            if(old.target!=recall->after.target)matrix_controller.select(F::satellite_target,old.target);
+        } else {
+            if(old.profile!=recall->after.profile)legacy_controller.select(F::legacy_profile,old.profile);
+            // Profile selection can change the operation label on its own.
+            // Reselect FT explicitly to restore the preset's dial and audio
+            // reference before the next radio poll.
+            if(old.operation=="ft4"||old.operation=="ft8"||
+               old.operation!=legacy_controller.field(F::legacy_sat_operation).selected)
+                legacy_controller.select(F::legacy_sat_operation,old.operation);
+            if(old.target!=recall->after.target)legacy_controller.select(F::legacy_sat_target,old.target);
+            if(old.carrier!=legacy_controller.field(F::legacy_carrier).text)
+                legacy_controller.edit(F::legacy_carrier,old.carrier);
+            station.route_audio();
+        }
+    }
+    void settle_scale(Clock::time_point now) {
+        if(gesture.recall&&now>=gesture.recall->until)gesture.recall.reset();
+        if(!gesture.click&&!gesture.hover&&!gesture.press)return;
+        if(!station.satellite()||tunnel_selected()||radio_change||service_active||overlay) {
+            gesture={};
+            return;
+        }
+        if(gesture.click&&now>=gesture.click_due) {
+            const auto click=*gesture.click;
+            gesture.click.reset();
+            const auto target=static_cast<Transceiver::ScaleTarget>(scale());
+            if(click.revision==scale_revision) {
+                const auto before=selection(target.matrix);
+                if(tune_scale(click,ScalePath::paired)&&target==scale()) {
+                    const auto after=selection(target.matrix);
+                    if(before!=after)gesture.recall=ScaleRecall{click,before,after,now+std::chrono::seconds(2)};
+                }
+            }
+        }
+        const bool show=gesture.advisory(now);
+        if(show!=gesture.caption_visible) {
+            gesture.caption_visible=show;
+            if(!show&&gesture.caption_due!=Clock::time_point{})gesture.hover.reset();
+            ++presentation_revision;next_presentation={};
+        }
     }
     Clock::time_point next=Clock::now(),next_presentation=next,started=next,completed=next;
     // Hosts send absolute drag samples but may suppress the release after
@@ -775,6 +893,7 @@ bool Application::tick() {
             impl_->fast_controller,impl_->tunnel_controller,impl_->fast_mode.selected,
             impl_->station.satellite(),impl_->station.matrix_satellite()));
     impl_->settle_rotation(now);
+    if(!closing())impl_->settle_scale(now);
     if(impl_->recording()&&!closing()&&!impl_->draining()&&!impl_->tunnel_controller.running()) {
         if(now<impl_->next_presentation)return false;
         impl_->recording_view();
@@ -960,6 +1079,8 @@ void Application::close() {
 }
 bool Application::closing() const { return impl_->controller.closing(); }
 void Application::edit(ui::Field field,std::string text) {
+    impl_->gesture.recall.reset();
+    impl_->gesture.click.reset();
     if(impl_->recording()) {
         if(!closing()&&field==ui::Field::virtual_recording_csv)
             impl_->recorder.select(field,std::move(text));
@@ -1024,6 +1145,8 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
     edit(declaration,found->id);
 }
 void Application::select(ui::Field field,std::string id) {
+    impl_->gesture.recall.reset();
+    impl_->gesture.click.reset();
     if(field==ui::Field::legacy_oscillator_prior&&(!impl_->developer_mode.checked||page()!=ui::Page::legacy_map))return;
     if(field==ui::Field::fast_sim_baseband_oscillator||field==ui::Field::matrix_link_baseband||
        field==ui::Field::fast_sim_shift_oscillator||field==ui::Field::matrix_link_shift_oscillator) {
@@ -1130,6 +1253,7 @@ void Application::select(ui::Field field,std::string id) {
             if(id=="matrix"||id=="legacy"||id=="tunnel")select_page(destination);
             return;
         }
+        impl_->gesture={};
         dismiss_overlay();++impl_->mode_generation;
         impl_->share_positions();
         impl_->revoke_clipboard();
@@ -1538,27 +1662,71 @@ void Application::set_local_key_files_available(bool available) {
     impl_->legacy_controller.set_local_key_files_available(available);
 }
 void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
-        bool click,std::uint64_t revision,bool detached,bool dragging,bool right) {
+        bool click,std::uint64_t revision,bool detached,bool dragging,bool right,BitmapPhase phase) {
     if(control.bitmap==ui::Bitmap::tunnel_map) {
         if(control.surface&&impl_->tunnel_selected()&&!detached&&click&&!dragging&&accepts_input(control))
             impl_->tunnel_controller.map_click(x,y,width,height,revision,control.surface!=0,right);
         return;
     }
     if(control.bitmap==ui::Bitmap::satellite_tuning_bar) {
-        if(impl_->tunnel_selected()||detached||right||!accepts_input(control)||!width||!height||width>16384||height>16384)return;
-        const auto& frame=impl_->scale();
-        const auto catalog=satellite::catalog();
-        if(!frame.index||*frame.index>=catalog.size()||revision!=impl_->scale_revision)return;
-        const auto& mode=catalog[*frame.index];
-        const bool inside=x<width&&y<height;
-        const auto hint=inside?satellite_scale_hover(mode,x,width,width<680,frame.windows):std::string{};
-        if(hint!=impl_->scale_hint) {
-            impl_->scale_hint=hint;++impl_->presentation_revision;
-            impl_->next_presentation={};
+        if(impl_->tunnel_selected()||detached||right||!accepts_input(control))return;
+        auto& gesture=impl_->gesture;
+        if(phase==BitmapPhase::cancel) {
+            gesture={};++impl_->presentation_revision;
+            return;
         }
-        if(inside&&(click||dragging)) {
-            if(auto point=satellite_scale_pick(mode,x,width,frame.windows);point&&impl_->station.tune(*point))
-                impl_->next_presentation={};
+        if(!width||!height||width>16384||height>16384)return;
+        const auto& frame=impl_->scale();
+        if(!frame.index||*frame.index>=satellite::catalog().size())return;
+        const auto now=Clock::now();
+        const bool release=phase==BitmapPhase::release;
+        const bool inside=x<width&&y<height;
+        if(!inside) {
+            if(release)gesture.press.reset();
+            if(!gesture.press&&gesture.hover&&gesture.caption_due==Clock::time_point{}) {
+                gesture.caption_due=now+std::chrono::milliseconds(400);
+                gesture.wheel_until={};
+            }
+            return;
+        }
+        // Moves can arrive faster than the next frame is painted. Accept
+        // the image that started this sweep or the last one it used, but
+        // only while scale() still recognizes the same unlocked target.
+        const bool captured=(dragging||release)&&gesture.press&&
+            (revision==gesture.press->revision||(gesture.drag&&revision==gesture.drag->revision));
+        if(revision!=impl_->scale_revision&&!captured)return;
+        const Impl::ScalePosition at{x,y,width,height,revision};
+        gesture.hover=at;gesture.caption_due={};
+        if(gesture.caption_visible) {
+            gesture.caption_visible=false;
+            ++impl_->presentation_revision;impl_->next_presentation={};
+        }
+        if(phase==BitmapPhase::reset||(phase==BitmapPhase::press&&gesture.click&&
+           now<gesture.click_due&&gesture.click->revision==revision&&at.near(*gesture.click))) {
+            impl_->reset_scale(at,now);
+        } else if(phase==BitmapPhase::press) {
+            gesture.click.reset();gesture.press=at;
+            gesture.reset.reset();
+            gesture.drag.reset();gesture.wheel_until={};
+        } else if(dragging||release) {
+            if(!gesture.press)return;
+            const auto start=*gesture.press;
+            if(width!=start.width||height!=start.height) {gesture.press.reset();return;}
+            if(release)gesture.press.reset();
+            if(gesture.drag||start.x!=x||!start.near(at)) {
+                if(gesture.drag&&gesture.drag->x==x)return;
+                gesture.recall.reset();
+                gesture.drag=at;
+                impl_->tune_scale(at,start.half());
+            } else if(release) {
+                // Wait for a possible second click before recalling a preset.
+                gesture.click=at;
+                gesture.click_due=now+std::chrono::milliseconds(320);
+            }
+        } else if(click) {
+            // An already resolved single click, e.g. a keyboard selection.
+            gesture.click.reset();gesture.recall.reset();gesture.reset.reset();
+            impl_->tune_scale(at,ScalePath::paired);
         }
         return;
     }
@@ -1605,13 +1773,28 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
     if(detached?!impl_->legacy_controller.monitor_open():!accepts_input(control))return;
     impl_->legacy_controller.pointer(x,y,width,height,click,revision,dragging);
 }
-void Application::bitmap_wheel(const ui::Control& control,int steps,std::uint64_t revision,unsigned width) {
-    if(impl_->tunnel_selected()||!steps||!width||width>16384||!control.bitmap_wheel||control.bitmap!=ui::Bitmap::satellite_tuning_bar||!accepts_input(control))return;
+void Application::bitmap_wheel(const ui::Control& control,int steps,std::uint64_t revision,unsigned width,
+        unsigned y,unsigned height) {
+    if(impl_->tunnel_selected()||!steps||!width||width>16384||!height||height>16384||y>=height||
+       !control.bitmap_wheel||control.bitmap!=ui::Bitmap::satellite_tuning_bar||!accepts_input(control))return;
     const auto& frame=impl_->scale();
     const auto catalog=satellite::catalog();
-    if(!frame.index||*frame.index>=catalog.size()||revision!=impl_->scale_revision)return;
-    if(auto point=satellite_scale_step(catalog[*frame.index],frame.frequency,std::clamp(steps,-64,64),width,frame.windows);
-       point&&impl_->station.tune(*point))impl_->next_presentation={};
+    if(!frame.index||*frame.index>=catalog.size()||revision!=impl_->scale_revision||frame.locked)return;
+    const auto& mode=catalog[*frame.index];
+    auto& gesture=impl_->gesture;
+    const auto now=Clock::now();
+    gesture.click.reset();gesture.recall.reset();gesture.reset.reset();
+    if(now>=gesture.wheel_until)
+        gesture.wheel_path=y<height/2?ScalePath::downlink:ScalePath::uplink;
+    gesture.wheel_until=now+std::chrono::milliseconds(180);
+    const auto path=mode.receive_only()||mode.fm_only?ScalePath::paired:gesture.wheel_path;
+    const double start=path==ScalePath::uplink?
+        satellite_uplink_coordinate(mode,frame.windows.uplink_hz.value_or(0)):frame.frequency;
+    if(path==ScalePath::uplink&&start<=0)return;
+    auto point=satellite_scale_step(mode,start,std::clamp(steps,-64,64),width,frame.windows);
+    if(!point||(path==ScalePath::uplink&&!point->uplink_hz))return;
+    point->path=path;
+    if(impl_->station.tune(*point))impl_->next_presentation={};
 }
 void Application::text_hover(const ui::Control& control,std::size_t offset,std::uint64_t revision) {
     if((control.field==ui::Field::legacy_transcript||control.field==ui::Field::legacy_labels)&&accepts_input(control))
@@ -1657,6 +1840,7 @@ void Application::install_overlay(ui::OverlayDefinition definition) {
     if(impl_->matrix_selected())impl_->matrix_controller.end_history_drag();
     for(const auto& binding:definition.policy.keys)
         if(binding.stroke.key==ui::Key::other)throw std::invalid_argument("Overlay key bindings require a named key");
+    impl_->gesture={};
     definition.generation=++impl_->overlay_generation;
     for(auto& control:definition.controls)control.surface=definition.generation;
     impl_->overlay=std::make_shared<const ui::OverlayDefinition>(std::move(definition));
@@ -1683,7 +1867,7 @@ ui::OverlayLayers Application::overlay_layers(bool service_active) const {
     return ui::overlay_layers(impl_->overlay.get(),service_active||impl_->service_active);
 }
 void Application::set_service_active(bool active) {
-    if(active&&!impl_->service_active)release_keys();
+    if(active&&!impl_->service_active) {impl_->gesture={};release_keys();}
     impl_->service_active=active;
 }
 bool Application::accepts_surface(std::uint64_t surface) const {
@@ -2280,6 +2464,7 @@ void Application::select_page(ui::Page page) {
         const bool leaving_tunnel_live=impl_->tunnel_selected()&&impl_->page==ui::Page::tunnel_live&&
             page!=ui::Page::tunnel_live;
         if(impl_->page!=page) {
+            impl_->gesture={};
             impl_->share_positions();
             if(impl_->legacy_selected()&&impl_->page==ui::Page::legacy_map)impl_->revoke_clipboard();
             impl_->restore_subpage(page);
@@ -2376,7 +2561,10 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         if(frame.index&&*frame.index<catalog.size()) {
             const auto& mode=catalog[*frame.index];
             view.source=satellite_scale(mode,frame.frequency,frame.windows);
-            view.caption=impl_->scale_hint;
+            if(impl_->gesture.advisory(Clock::now())) {
+                const auto& hover=*impl_->gesture.hover;
+                view.caption=satellite_scale_hover(mode,hover.x,hover.width,hover.width<680,frame.windows,frame.frequency);
+            }
         }
         return view;
     }

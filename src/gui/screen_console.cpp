@@ -163,7 +163,7 @@ const std::vector<Control>& console_screen() {
             shared(Kind::toggle,Field::shellcode_mode,Command::none,"Shellcode mode",Slot::shellcode_mode,
                 "Allow printable English ASCII in received text. Newlines are allowed in both modes; other controls and non-ASCII bytes remain underscores. Turning Developer mode off resets this exception."),
             transceiver(Kind::text,Field::transceiver_tuning,Slot::transceiver_tuning,"Satellite Tuning",
-                "Choose Auto or force a modem to control tuning. On a linear satellite, enter an offset in Hz from the nominal downlink center and press Enter. Positive offsets move the needle right."),
+                "On the linear tuning bar, drag or scroll the top half for downlink and the bottom half for uplink. Double-click to reset. Click a preset to recall it, or enter a paired offset in Hz from the downlink center and press Enter. Green shows the Matrix search range."),
             [] {auto c=shared(Kind::action,Field::count,Command::matrix_cancel,"Cancel Matrix TX",Slot::clear,
                 "Cancel the scheduled or active Matrix transmission while monitoring it from another modem.");
                 c.instance=1;c.purpose=ControlPurpose::operation;return c;}(),
@@ -198,8 +198,7 @@ const std::vector<Control>& console_screen() {
                 "Lower hopping offset in Hz from RF shift. Satellite hopping is disabled."),
             transceiver(Kind::text,Field::transceiver_fhss_upper,Slot::transceiver_fhss_upper,"FHSS Upper",
                 "Upper offset in Hz from RF shift. Auto adds the configured hop span. Use 0 for a negative lower offset. Satellite hopping is disabled."),
-            [] {auto scale=shared(Kind::bitmap,Field::count,Command::none,"Satellite tuning",Slot::transceiver_scale,
-                "Tunnel shows fixed nominal and Doppler-shifted channels. On linear transponders, scroll in 100 Hz steps without snapping. Click FT to recall search. Amber shows the modeled USB passband (300–2700 Hz) inside the FT decoder range (0–3900 Hz). Radio filters vary. Green shows Matrix carrier search inside the full FSK tone range. Dim green is a forecast. Hover for frequencies or type a downlink offset in Satellite Tuning. Beacons are receive only.");
+            [] {auto scale=shared(Kind::bitmap,Field::count,Command::none,"Satellite tuning",Slot::transceiver_scale);
                 scale.bitmap=Bitmap::satellite_tuning_bar;
                 scale.bitmap_caption=BitmapCaption::compact;
                 scale.pointer_coordinates=scale.bitmap_wheel=scale.hide_label=scale.wide_bitmap=true;

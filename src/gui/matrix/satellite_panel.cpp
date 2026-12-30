@@ -119,6 +119,7 @@ std::string decoded_text(const std::string& source,const Detection& detection) {
     return text;
 }
 std::string compact(double x) {
+    if(x==0.)return "0"; // An inverting channel maps its center to negative zero.
     auto text=number(x,3);
     while(text.ends_with('0'))text.pop_back();
     if(text.ends_with('.'))text.pop_back();
@@ -171,8 +172,7 @@ std::string local_label(Site site,double utc,bool date) {
     if(auto pos=text.find(" (UTC");pos!=std::string::npos)text.resize(pos);
     return text;
 }
-std::string channel_pair(const Mode& m,double offset) {
-    const double down=m.downlink_hz+(m.inverting?-offset:offset);
+std::string channel_pair(const Mode& m,double offset,double down) {
     return "UL "+number((m.uplink_hz+offset)/1e6,6)+" / DL "+number(down/1e6,6)+" MHz";
 }
 auto relay_key(const Mode& mode) {
@@ -1444,6 +1444,7 @@ bool SatellitePanel::activate(C command) {
             // Applying new coordinates or a calibration must not copy a
             // temporary bar offset to every other satellite.
             if(!scale_offset_||value!=scale_offset_) {
+                if(scale_offset_||value!=custom_offset_)scale_rx_hz_.reset();
                 scale_offset_.reset();
                 custom_offset_=value;
             }
@@ -1453,6 +1454,7 @@ bool SatellitePanel::activate(C command) {
                 show_trim();
             }
             if(!value)field(F::satellite_offset).text="Auto";
+            else if(*value==0.)field(F::satellite_offset).text="0";
             error("Station set. Save predictions to remember this location.");
         } else if(command==C::satellite_reset_learning) {
             if(transfer_) {error("Finish the pending transfer before resetting learning.");return false;}
@@ -1673,8 +1675,20 @@ bool SatellitePanel::select(F f,std::string_view id) {
             if(catalog()[i].geostationary())entries_[i].enabled=false;
         timeline_.follow();
     }
-    if(f==F::satellite_target||f==F::satellite_operation||f==F::satellite_orbit||
+    // Preview and Track address the same Matrix pair. Transmit now also
+    // passes through this transition before it reserves a live opening.
+    const bool same_pair=f==F::satellite_operation&&
+        (state.selected=="preview"||state.selected=="track")&&(id=="preview"||id=="track");
+    if(f==F::satellite_target||(f==F::satellite_operation&&!same_pair)||f==F::satellite_orbit||
        (f==F::satellite_rig&&id!="auto"&&survey_side_))clear_scale();
+    if(same_pair) {
+        matrix_search_.reset();
+        needle_hz_=rx_dial_=0;
+    }
+    if(f==F::satellite_rig&&id!="auto"&&scale_rx_hz_) {
+        const auto i=scale_index();
+        if(!i||!satellite_scale_at(catalog()[*i],*scale_rx_hz_))scale_rx_hz_.reset();
+    }
     state.selected=id;
     if(f==F::satellite_orbit) {
         field(F::satellite_rx_lo).visible=field(F::satellite_tx_lo).visible=geo_only();
@@ -1887,6 +1901,10 @@ double SatellitePanel::offset(std::size_t i) const {
     if(scale_offset_&&field(F::satellite_target).selected==key(i))return *scale_offset_;
     return passband_offset(catalog()[i],custom_offset_);
 }
+double SatellitePanel::downlink(std::size_t i) const {
+    if(scale_rx_hz_&&field(F::satellite_target).selected==key(i))return *scale_rx_hz_;
+    return matrix_downlink_center(catalog()[i],offset(i));
+}
 std::optional<std::size_t> SatellitePanel::scale_index() const {
     if(transfer_)return transfer_->index;
     const auto& target=field(F::satellite_target).selected;
@@ -1912,7 +1930,27 @@ double SatellitePanel::scale_hz() const {
         if(operation=="listen")return listening_center_hz(m)-lower_relay_shift_hz(m);
     }
     if(m.matrix_fm_audio()&&(transfer_||operation=="track"))return matrix_downlink_center(m,0.);
-    return m.receive_only()?m.downlink_hz:matrix_downlink_center(m,offset(*i));
+    return m.receive_only()?m.downlink_hz:downlink(*i);
+}
+double SatellitePanel::scale_uplink_hz() const {
+    const auto i=scale_index();
+    if(!i||catalog()[*i].matrix_receive_only())return 0.;
+    const auto& op=field(F::satellite_operation).selected;
+    if(!transfer_&&(maintaining_||(op!="track"&&op!="preview")))return 0.;
+    return catalog()[*i].uplink_hz+offset(*i);
+}
+std::optional<MatrixScaleSearch> SatellitePanel::scale_forecast(std::size_t i) const {
+    if(i>=catalog().size())return {};
+    const auto& m=catalog()[i];
+    if(m.matrix_receive_only()||m.matrix_fm())return {};
+    // Legacy has no committed Matrix profile or live acquisition step. Show
+    // the Auto rendezvous and the actual IF plan's nominal acquisition and
+    // tone envelopes, without an extra allowance for a particular pass.
+    const auto placement=matrix_if_plan(m,0.,0.,trims_.get(m).rx_hz.has_value()||virtual_radio::active());
+    const double center=matrix_downlink_center(m,matrix_channel(m).offset_hz)+placement.shift_hz;
+    const auto& band=placement.band;
+    return MatrixScaleSearch{center,band.high,center+band.low-band.half_span,
+                             center+band.high+band.half_span,true};
 }
 ScaleWindows SatellitePanel::scale_windows() const {
     ScaleWindows view;
@@ -1941,6 +1979,7 @@ void SatellitePanel::clear_scale() {
     auto& draft=field(F::satellite_offset).text;
     if(scale_offset_&&draft==compact(*scale_offset_))draft=offset_draft_;
     scale_offset_.reset();
+    scale_rx_hz_.reset();
     survey_hz_.reset();
     survey_ft_=false;
     survey_side_=false;
@@ -1949,9 +1988,33 @@ void SatellitePanel::clear_scale() {
 }
 bool SatellitePanel::tune_scale(const ScalePoint& point) {
     const auto i=scale_index();
-    if(!i||transfer_||transmitting_watts_||(monitoring_&&monitor_->physical_ptt())||!std::isfinite(point.downlink_hz)||
-       !std::isfinite(point.uplink_hz)||point.downlink_hz<=0)return false;
+    if(!i||transfer_||transmitting_watts_||(monitoring_&&monitor_->physical_ptt()))return false;
     const auto& m=catalog()[*i];
+    auto& draft=field(F::satellite_offset).text;
+    const bool same_station=active_==i||(!active_&&field(F::satellite_target).selected==key(*i));
+    const auto accepted=same_station&&!maintaining_&&field(F::satellite_operation).selected=="track"?
+        accepted_channel_:std::nullopt;
+    const auto retune=[&] {
+        if(simulation_)restart_survey();
+        acquisition_.reset();
+        // A drag can pin Auto, clear active_ and move both halves repeatedly
+        // before the next poll. Keep the last accepted carrier, never grant
+        // the new one. The radio and search require an exact channel match
+        // after poll has recomputed it, even if the drag returns to its start.
+        accepted_channel_=field(F::satellite_operation).selected=="track"?accepted:std::nullopt;
+        channel_.reset();watts_.reset();
+        dirty_=true;
+        return true;
+    };
+    if(point.path==ScalePath::reset) {
+        clear_scale();
+        if(!m.matrix_receive_only()&&!m.matrix_fm()) {
+            custom_offset_.reset();
+            draft="Auto";
+        }
+        return retune();
+    }
+    if(!std::isfinite(point.downlink_hz)||!std::isfinite(point.uplink_hz)||point.downlink_hz<=0)return false;
     const bool beacon=point.mark==ScaleMark::beacon||point.mark==ScaleMark::auxiliary;
     const bool matrix=point.mark==ScaleMark::matrix;
     const double delta=(point.downlink_hz-m.downlink_hz)*(m.inverting?-1.:1.);
@@ -1975,24 +2038,47 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
         if(!preset||point.downlink_hz!=satellite_ft_marker_hz(m,*preset))return false;
     }
 
+    const auto& current=field(F::satellite_operation).selected;
+    const bool uplink=point.path==ScalePath::uplink;
+    const bool single=uplink||point.path==ScalePath::downlink;
+    const bool linear=!m.matrix_receive_only()&&!m.matrix_fm();
+    const bool tracking=linear&&(current=="track"||current=="preview");
+    if(uplink&&(!tracking||beacon||point.mark==ScaleMark::receive||
+       !satellite_channel_in_passband(m,delta,settings())))return false;
+    const auto target=key(*i);
+    if(single&&tracking) {
+        // A snapped frequency is just a coordinate during a split gesture.
+        // Do not recall an FT survey or disarm a valid Matrix uplink when
+        // correcting the downlink into the receive-only shoulder.
+        if(beacon)return false;
+        const double tx=uplink?delta:offset(*i);
+        const double rx=uplink?downlink(*i):point.downlink_hz;
+        if(field(F::satellite_target).selected!=target&&!select(F::satellite_target,target))return false;
+        clear_scale();
+        if(tx!=passband_offset(m,custom_offset_)) {
+            offset_draft_=draft;
+            scale_offset_=tx;
+            draft=compact(tx);
+        }
+        if(rx!=matrix_downlink_center(m,tx))scale_rx_hz_=rx;
+        return retune();
+    }
     // Plain clicks sweep the receiver. Only a deliberate change during
     // Track Matrix edits the paired channel, and leave the outer ~1.1 kHz
     // of each edge for listening. The actual waveform is checked separately.
     const bool paired=point.mark==ScaleMark::tuning&&field(F::satellite_operation).selected=="track"&&
         std::abs(delta)+1100<=m.bandwidth_hz/2&&satellite_channel_in_passband(m,delta,settings());
-    const auto operation=beacon?"beacon":matrix||paired?"track":"listen";
+    const auto operation=beacon?"beacon":!single&&(matrix||paired)?"track":"listen";
     // Retain the FT audio reference across relative moves. Switching to
     // the normal survey reference would shift the USB dial by another 50 Hz.
-    const bool ft=point.mark==ScaleMark::ft||(point.relative&&survey_ft_);
-    const auto target=key(*i);
+    const bool ft=point.mark==ScaleMark::ft||((single||point.relative)&&survey_ft_);
     if(field(F::satellite_target).selected!=target&&!select(F::satellite_target,target))return false;
     if(field(F::satellite_operation).selected!=operation&&!select(F::satellite_operation,operation))return false;
     clear_scale();
-    auto& draft=field(F::satellite_offset).text;
-    if(matrix) {
+    if(matrix&&!single) {
         custom_offset_.reset();
         draft="Auto";
-    } else if(paired) {
+    } else if(paired&&!single) {
         offset_draft_=draft;
         scale_offset_=delta;
         draft=compact(delta);
@@ -2001,11 +2087,7 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
         survey_ft_=ft;
         survey_side_=point.mark==ScaleMark::receive;
     }
-    if(simulation_)restart_survey();
-    acquisition_.reset();
-    channel_.reset();accepted_channel_.reset();watts_.reset();
-    dirty_=true;
-    return true;
+    return retune();
 }
 void SatellitePanel::choose(double utc,bool transmitting,bool automatic_usb) {
     // Never hand a queued or in-progress Matrix transmission to a different relay.
@@ -2462,7 +2544,7 @@ SatelliteSettings SatellitePanel::settings() const {
         parse(station_gain(F::satellite_qo_rx_gain),40,"QO RX gain"),tx_lo_,rx_lo_};
     const auto power=ui::satellite_power_selection(field(F::satellite_power).selected);
     if(!power||(geo_only()&&power->automatic()))throw std::invalid_argument("Check satellite TX power");
-    return {power->watts,
+    SatelliteSettings budget{power->watts,
         parse(field(F::satellite_gain).selected,40,"gain"),
         parse(field(F::satellite_margin).selected,30,"margin"),
         noise=="quiet"?NoiseEnvironment::quiet:noise=="noisy"?NoiseEnvironment::noisy:NoiseEnvironment::typical,
@@ -2481,6 +2563,23 @@ SatelliteSettings SatellitePanel::settings() const {
             parse(pass_use,pass_word_floors.back(),"seconds per word"),
         !geo_only()&&pass_use=="auto"&&field(F::satellite_relay_gaps).selected!="off",
         power->scale,avoid_fragile()};
+    // A live virtual relay has its own small translation error. Suppress
+    // only the automatic RS-44 correction for the measured physical pass.
+    if(virtual_source_&&field(F::matrix_source).selected!="simulation") {
+        const auto modes=catalog();
+        const auto rs44=std::ranges::find(modes,44909,&Mode::norad);
+        if(rs44!=modes.end()&&!trims_.get(*rs44).rx_hz)
+            budget.trims.set(*rs44,{0.,trims_.get(*rs44).tx_hz});
+    }
+    // A displaced receive dial is a local correction, never a second
+    // change to the public Matrix carrier or the scheduled uplink. Apply
+    // it in the spacecraft frame so both AF and IF get the same Doppler.
+    if(scale_rx_hz_)if(const auto i=scale_index()) {
+        const auto& m=catalog()[*i];
+        const double delta=downlink(*i)-matrix_downlink_center(m,offset(*i));
+        if(delta)budget.trims.set(m,{matrix_rx_trim_hz(m,budget)+delta,matrix_tx_trim_hz(m,budget)});
+    }
+    return budget;
 }
 void SatellitePanel::forecast(double utc) {
     if(!predictions_.site)return;
@@ -3103,8 +3202,8 @@ std::string SatellitePanel::channel_summary(SatellitePlacement placement) {
         return {};
     }
     const auto x=offset(*selected);
-    const auto pair=channel_pair(m,x);
-    const bool manual=!m.matrix_fm()&&(custom_offset_||scale_offset_);
+    const auto pair=channel_pair(m,x,scale_rx_hz_.value_or(m.downlink_hz+(m.inverting?-x:x)));
+    const bool manual=!m.matrix_fm()&&(custom_offset_||scale_offset_||scale_rx_hz_);
     const auto label=std::string(m.name)+(manual?" · Matrix manual":" · Matrix Auto");
     std::ostringstream info;
     const auto& op=field(F::satellite_operation).selected;
@@ -3607,6 +3706,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             const double x=m.matrix_receive_only()?0.:offset(i);
             auto budget=settings();
             const auto configured=trims_.get(m);
+            const double split=downlink(i)-matrix_downlink_center(m,offset(i));
+            const bool virtual_relay=virtual_source&&!simulate;
             const bool controlled=live&&field(F::satellite_rig).selected=="auto";
             std::optional<double> learned;
             bool current_reference=false;
@@ -3621,15 +3722,15 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     learned=reference.center(entries_[i].beacon,m,rx_utc,survey);
                     current_reference=learned.has_value();
                 }
-                if(learned)budget.trims.set(m,{*learned/q,configured.tx_hz});
+                if(learned)budget.trims.set(m,{*learned/q+split,configured.tx_hz});
             }
             if(!current_reference)reference.reset();
-            const double rx_trim=matrix_rx_trim_hz(m,budget);
+            const double rx_trim=matrix_rx_trim_hz(m,budget)-split;
             // The measured FT search window already includes the local
             // starting estimate. Apply only the change from that reference.
             const double center=survey_hz_.value_or(listening_center_hz(m)-lower_relay_shift_hz(m));
             const double down=beacon?survey_hz_.value_or(follow_beacon_hz(m,utc)):listen?center+rx_trim:
-                m.downlink_hz+(m.inverting?-x:x)+rx_trim;
+                m.downlink_hz+(m.inverting?-x:x)+split+rx_trim;
             const double up=m.uplink_hz+x;
             const double rx_lo=m.norad==43700?rx_lo_:0.;
             const double tx_lo=m.norad==43700?tx_lo_:0.;
@@ -3680,7 +3781,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 }
                 bias=e.held_bias;
             }
-            if(!controlled&&!simulation_&&beacon&&!scan&&rs44_beacon(m.norad,down))
+            if(!controlled&&!simulation_&&!virtual_relay&&beacon&&!scan&&rs44_beacon(m.norad,down))
                 bias=rs44_reference_rx_trim_hz*q;
             // A transponder calibration says nothing about a separate CW
             // oscillator. A beacon-only row has no other RX to adjust.
@@ -3707,7 +3808,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     plan.tone_tenths_hz=670;
                     plan.tx_lsb=false;
                 }
-                if(!wide_matrix&&controlled&&!transmitting&&!scheduled&&!configured.rx_hz&&!m.geostationary()&&
+                // The narrow preflight sweep visits historical RS-44 and
+                // cold translator offsets absent from the virtual relay.
+                if(!wide_matrix&&controlled&&!virtual_relay&&!transmitting&&!scheduled&&!configured.rx_hz&&!m.geostationary()&&
                    accepted_channel_==up&&matrix_radius_hz&&receiving_word_seconds>0&&(p.elevation_deg>=0||hold_rx)) {
                     // Compare residual uncertainty around the tuned trajectory
                     // with the waveform aperture. If phase is ambiguous, use
@@ -3730,7 +3833,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                         ao73_acquisition_prior_hz(orbits_.at(m.norad),rx_utc,correction(m.norad,rx_utc)):0;
                     const auto allowance=m.geostationary()?0.:uncertainty.rate_km_s?
                         down* *uncertainty.rate_km_s/c:6000.;
-                    acquisition=matrix_if_plan(m,thermal,allowance,configured.rx_hz.has_value()||learned.has_value());
+                    acquisition=matrix_if_plan(m,thermal,allowance,
+                                               configured.rx_hz.has_value()||learned.has_value()||virtual_relay);
                     if_tuning=acquisition.tune(predicted+satellite_audio_hz(up),learned,receiver_shift_,receiver_serial_);
                 }
                 rx_shift=*matrix_dial-predicted;
@@ -3994,7 +4098,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                              <<" · margin "<<number(quote.plan.margin_db,1)<<" dB ("
                              <<number(*quote.plan.uninterrupted_margin_db,1)<<" dB clear)\n";
                         }
-                        matrix_search_=search_bounds(matrix_downlink_center(m,x),
+                        matrix_search_=search_bounds(downlink(i),
                             quote.plan.search.carrier_radius_hz,&profile,true);
                         if(simulate&&budget.health.relay&&
                            std::abs(budget.health.frequency_hz+legs.pulling_hz)>quote.plan.search.carrier_radius_hz)
@@ -4067,11 +4171,11 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             else if(listen&&!beacon&&window_guard>1000)s<<" · sweep "<<number(extra)<<" Hz";
             else if(listen&&!beacon&&extra!=0)s<<" · FT window "<<number(extra)<<" Hz";
             if(channel_&&operation=="track"&&accepted_channel_==channel_&&matrix_radius_hz) {
-                matrix_search_=search_bounds(matrix_downlink_center(m,x)+window.offset_hz,
+                matrix_search_=search_bounds(downlink(i)+window.offset_hz,
                                              *matrix_radius_hz,applied_profile,false);
                 if(if_tuning) {
                     const auto& band=acquisition.band;
-                    matrix_search_=search_bounds(matrix_downlink_center(m,x)+acquisition.shift_hz,
+                    matrix_search_=search_bounds(downlink(i)+acquisition.shift_hz,
                                                  band.high,applied_profile,false);
                     s<<"\nIF acquisition "<<number(acquisition.shift_hz+band.low)<<" to "
                      <<number(acquisition.shift_hz+band.high)<<" Hz · prior "

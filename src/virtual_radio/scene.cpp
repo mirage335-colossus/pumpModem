@@ -29,7 +29,6 @@ constexpr std::size_t band_taps = 129;
 constexpr std::size_t delay_capacity = sample_rate / 2;
 // Longest shared profile is Acoustic worst (35 ms), plus interpolation.
 constexpr std::size_t spread_delay_capacity = 35 * sample_rate / 1000 + 2;
-constexpr double pass_low_hz = 80;
 
 bool lsb(Mode mode) { return mode == Mode::lsb; }
 bool if_mode(Mode mode) { return mode == Mode::if12; }
@@ -93,7 +92,7 @@ double clamp_finite(double value, double low, double high, const char* what) {
 
 struct Scene::Impl {
     std::uint64_t spread_seed{};
-    Impl() {
+    explicit Impl(RelayTranslation translation):satellites(translation) {
         if(RAND_bytes(reinterpret_cast<unsigned char*>(&spread_seed),sizeof spread_seed)!=1)
             throw std::runtime_error("Cannot initialize the virtual propagation model.");
     }
@@ -135,24 +134,27 @@ struct Scene::Impl {
         std::size_t filter_write = 0;
         std::uint32_t filter_bandwidth = 0;
         Mode filter_mode = Mode::usb;
-        Complex filter_sample(Complex input, Mode mode, std::uint32_t bandwidth) {
-            if (bandwidth != filter_bandwidth || mode != filter_mode) {
-                filter_bandwidth = bandwidth;
-                filter_mode = mode;
-                const double sideband_high = std::clamp<double>(bandwidth, 200., 6000.);
-                if (if_mode(mode) || mode == Mode::am || mode == Mode::fm) {
-                    const double high = std::clamp<double>(bandwidth / 2., 200., 12000.);
-                    lowpass_taps = make_lowpass(high);
-                } else {
-                    const double high = std::min(6000., sideband_high);
-                    filter_taps = make_passband(pass_low_hz, std::max(pass_low_hz + 20., high));
-                }
-            }
-            const bool receive_lsb = lsb(mode);
-            if (receive_lsb) input = std::conj(input);
+        std::optional<RadioBand> clipped;
+        bool lowpass = false;
+        void configure(const Radio& radio, std::optional<RadioBand> limit = {}) {
+            if (radio.bandwidth_hz == filter_bandwidth && radio.rx_mode == filter_mode &&
+                limit == clipped) return;
+            filter_bandwidth = radio.bandwidth_hz;
+            filter_mode = radio.rx_mode;
+            clipped = limit;
+            // Fold the moving spacecraft edge into this link's existing FIR
+            // without resetting its history or clipping other stations.
+            auto band = clipped.value_or(radio_band(filter_mode, filter_bandwidth));
+            if (lsb(filter_mode)) band = {-band.high_hz, -band.low_hz};
+            lowpass = band.low_hz == -band.high_hz;
+            if (lowpass) lowpass_taps = make_lowpass(band.high_hz);
+            else filter_taps = make_passband(band.low_hz, band.high_hz);
+        }
+        Complex filter_sample(Complex input) {
+            if (lsb(filter_mode)) input = std::conj(input);
             filter[filter_write] = input;
             Complex out{};
-            if (if_mode(mode) || mode == Mode::am || mode == Mode::fm) {
+            if (lowpass) {
                 for (std::size_t k = 0; k < lowpass_taps.size(); ++k) {
                     const auto at = (filter_write + filter.size() - k) % filter.size();
                     out += lowpass_taps[k] * filter[at];
@@ -185,6 +187,7 @@ struct Scene::Impl {
                 have_phase = false;
             }
             dial = radio.rx_hz;
+            band.configure(radio);
             // Match Replay's real IF downconverter (2 exp(-jωt)). Before
             // low-pass filtering its two-sided noise density is 4 σ²/Fs.
             const double scale = 2 * added;
@@ -194,7 +197,7 @@ struct Scene::Impl {
             for (std::size_t n = 0; n < block_size; ++n) {
                 Complex x = Complex(rf[n]) + scale * noise.complex();
                 if (!recorded) x += background * noise.complex();
-                const Complex y = band.filter_sample(x, radio.rx_mode, radio.bandwidth_hz);
+                const Complex y = band.filter_sample(x);
                 if (radio.rx_mode == Mode::am) {
                     // AC-coupled envelope detector. Track the received carrier
                     // rather than assuming the transmitter's original level.
@@ -248,6 +251,7 @@ struct Scene::Impl {
         double last_delta = 0, last_path_gain = 0;
         double last_delay_seconds = 0;
         bool last_inverted = false, had_satellite_path = false, last_satellite_path = false;
+        std::optional<RadioBand> last_clipped_band;
         void configure(double delay_seconds, double field_gain, double phase) {
             delay_samples = std::clamp(delay_seconds * sample_rate, 0.,
                                        static_cast<double>(delay_capacity - band_taps - 2));
@@ -515,6 +519,7 @@ struct Scene::Impl {
                         link.last_path_gain = block_gain;
                         link.last_delay_seconds = delay_seconds;
                         link.last_inverted = invert;
+                        link.last_clipped_band = path->clipped_band;
                         link.had_satellite_path = true;
                         link.last_satellite_path = true;
                     } else if (link.had_satellite_path && link.tail) {
@@ -541,6 +546,7 @@ struct Scene::Impl {
                         link.last_path_gain = block_gain;
                         link.last_delay_seconds = delay_seconds;
                         link.last_inverted = invert;
+                        link.last_clipped_band.reset();
                         link.last_satellite_path = false;
                     }
                     link.configure(delay_seconds, block_gain, block_phase);
@@ -556,7 +562,9 @@ struct Scene::Impl {
                     link.tail = std::min(delay_capacity, static_cast<std::size_t>(
                         std::ceil(link.delay_samples + (satellite_path ? 0 : link.spread_delay_samples) +
                                   band_taps + analytic_taps)));
-                if (nonlinear && link.band.filter_bandwidth) link.band = {};
+                const bool filter_link = !nonlinear || link.last_clipped_band.has_value();
+                if (filter_link) link.band.configure(receiver.radio, link.last_clipped_band);
+                else if (link.band.filter_bandwidth) link.band = {};
                 const double path_gain = channel_gain * link.calibrated_margin_gain;
                 for (std::size_t n = 0; n < block_size; ++n) {
                     Complex signal = path_live && block_gain > 0 ?
@@ -568,18 +576,17 @@ struct Scene::Impl {
                     const double dphi = tau * delta / sample_rate;
                     link.carrier_phase = std::remainder(link.carrier_phase + dphi, tau);
                     signal *= std::polar(path_gain, link.carrier_phase + link.phase_offset);
+                    if (filter_link) signal = link.band.filter_sample(signal);
                     if (nonlinear) {
                         // FM capture and AM beating depend on the vector sum
                         // at the antenna, before a single receiver detector.
                         rf[n] += static_cast<std::complex<float>>(signal);
                     } else {
-                        auto filtered = link.band.filter_sample(signal, receiver.radio.rx_mode,
-                                                                receiver.radio.bandwidth_hz);
                         if (if_mode(receiver.radio.rx_mode)) {
                             link.if_phase = std::remainder(link.if_phase + tau * 12000. / sample_rate, tau);
-                            filtered *= std::polar(1., link.if_phase);
+                            signal *= std::polar(1., link.if_phase);
                         }
-                        out.samples[n] += static_cast<float>(filtered.real());
+                        out.samples[n] += static_cast<float>(signal.real());
                     }
                     if ((!transmitter.transmitting || !path_live || block_gain == 0) &&
                         link.tail) --link.tail;
@@ -600,7 +607,7 @@ struct Scene::Impl {
     }
 };
 
-Scene::Scene() : impl_(std::make_unique<Impl>()) {}
+Scene::Scene(RelayTranslation translation) : impl_(std::make_unique<Impl>(translation)) {}
 Scene::~Scene() = default;
 Scene::Scene(Scene&&) noexcept = default;
 Scene& Scene::operator=(Scene&&) noexcept = default;

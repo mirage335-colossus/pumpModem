@@ -221,6 +221,70 @@ void bitmap_pointer_and_styled_text() {
     check(!bridge.accept(pointer).accepted,"Oversized bitmap coordinate extent accepted");
     pointer.sequence=6;pointer.value=revision[1].str()+" 0 0 "+raster[1].str()+" "+raster[2].str()+" trailing";
     check(!bridge.accept(pointer).accepted,"Trailing bitmap coordinate data accepted");
+    pointer.sequence=7;pointer.amount=4;
+    pointer.value=revision[1].str()+" 0 0 "+raster[1].str()+" "+raster[2].str();
+    check(!bridge.accept(pointer).accepted,"An ordinary plot accepted a sweep press");
+    pointer.sequence=8;pointer.amount=7;
+    check(!bridge.accept(pointer).accepted,"An ordinary plot accepted a sweep reset");
+    app.close();
+}
+void tuner_pointer_phases(bool centered) {
+    using F=ui::Field;
+    // The Matrix controller only accepts tuning with an active station.
+    Application app({.simulation=true,.simulation_only=true,.native_stations=false});
+    app.start();
+    app.select(F::fast_mode,"satellite");
+    app.select(F::satellite_target,"mode-0");
+    if(centered) {
+        const auto& controls=ui::console_screen();
+        const auto tuning=std::find_if(controls.begin(),controls.end(),[](const auto& control) {
+            return control.persistent&&control.field==F::transceiver_tuning;
+        });
+        check(tuning!=controls.end(),"Missing tuning entry");
+        app.edit(*tuning,"0");
+        check(app.submit(*tuning,false,false),"Could not enter paired zero");
+    }
+    web::Bridge bridge(app);
+    const auto snapshot=bridge.snapshot(1244,876);
+    auto target=id(snapshot,"Satellite tuning");
+    const auto object=snapshot.substr(snapshot.find("\"label\":\"Satellite tuning\""));
+    std::smatch raster,revision;
+    check(std::regex_search(object,raster,std::regex(R"rx("bitmap":\{"revision":"[0-9]+","width":([0-9]+),"height":([0-9]+))rx"))&&
+          std::regex_search(object,revision,std::regex(R"rx("pointerRevision":"([0-9]+)","bitmapWheel":true)rx")),
+          "Satellite tuning did not expose a bounded sweep raster");
+    const auto rev=revision[1].str(),w=raster[1].str(),h=raster[2].str();
+    const auto top=rev+" 0 0 "+w+" "+h;
+    const auto bottom=rev+" 0 "+std::to_string(std::stoi(h)-1)+" "+w+" "+h;
+    std::uint64_t sequence=0;
+    const auto send=[&](web::EventKind kind,int amount,const std::string& value,bool checked=false) {
+        auto e=event(bridge,kind,target,++sequence);
+        e.amount=amount;e.value=value;e.checked=checked;
+        return bridge.accept(e).accepted;
+    };
+    const auto pointer=web::EventKind::pointer,wheel=web::EventKind::wheel;
+    check(!send(pointer,4,top,true)&&!send(pointer,4,rev)&&!send(pointer,6,bottom)&&
+          !send(pointer,7,rev)&&!send(pointer,7,top,true)&&!send(pointer,8,top),
+          "Malformed sweep phase accepted");
+    check(send(pointer,4,top)&&send(pointer,6,rev)&&send(pointer,4,bottom)&&
+          send(pointer,5,rev)&&send(pointer,3,rev),"Sweep press, cancel or exit rejected");
+    check(!send(wheel,1,rev)&&!send(wheel,1,rev+" 0 "+h+" "+w+" "+h)&&
+          !send(wheel,1,top+" trailing")&&!send(wheel,1,"0 0 0 "+w+" "+h),
+          "Bitmap wheel accepted missing, stale or out-of-bounds coordinates");
+    const auto downlink=app.field(F::transceiver_tuning).text,uplink=app.field(F::satellite_offset).text;
+    check(send(wheel,1,bottom),"Valid bottom wheel rejected");
+    const auto rx=app.field(F::transceiver_tuning).text,tx=app.field(F::satellite_offset).text;
+    if(rx!=downlink||tx==uplink||rx!=(centered?"0":"-4000")||tx!=(centered?"-100":"3900"))
+        throw std::runtime_error("Expected bottom wheel to change only the RS-44 uplink, got RX "+downlink+
+            " -> "+rx+" and TX "+uplink+" -> "+tx+" in "+app.field(F::satellite_operation).selected+
+            " on "+app.field(F::satellite_target).selected);
+    const auto updated=bridge.snapshot(1244,876);
+    target=id(updated,"Satellite tuning");
+    const auto current=updated.substr(updated.find("\"label\":\"Satellite tuning\""));
+    check(std::regex_search(current,revision,std::regex(R"rx("pointerRevision":"([0-9]+)","bitmapWheel":true)rx"))&&
+          !send(pointer,7,bottom)&&app.field(F::satellite_offset).text==tx,"Stale sweep reset accepted");
+    check(send(pointer,7,revision[1].str()+" 0 0 "+w+" "+h)&&
+          app.field(F::satellite_offset).text=="Auto"&&app.field(F::transceiver_tuning).text=="-4000",
+          "Platform double-click did not restore the paired RS-44 channel");
     app.close();
 }
 void suite_log_edits_keep_unseen_rows() {
@@ -561,7 +625,7 @@ void measured_document_geometry() {
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string(argv[1])=="--snapshot") {Application app({});web::Bridge bridge(app);std::cout<<bridge.snapshot(360,640);app.close();return 0;}
-        pixel_runs();bitmap_history();detached_monitor_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();paddle_lifetime();keyboard_lifetime();navigation_withdrawal();service_completion_routing();shared_submit_policy();disabled_action_help();shared_geometry_and_stable_snapshots();measured_document_geometry();
+        pixel_runs();bitmap_history();detached_monitor_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();tuner_pointer_phases(true);tuner_pointer_phases(false);suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();paddle_lifetime();keyboard_lifetime();navigation_withdrawal();service_completion_routing();shared_submit_policy();disabled_action_help();shared_geometry_and_stable_snapshots();measured_document_geometry();
         std::cout<<"web bridge envelopes, literal text, declarations, generations, layers and services passed\n";return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -194,7 +194,8 @@ class Station final : public Endpoint {
         --population;
     }
     void run_host(std::stop_token token) {
-        auto scene=std::make_unique<Scene>();
+        const auto translation=RelayTranslation::random();
+        auto scene=std::make_unique<Scene>(translation);
         auto deadline=Clock::now();
         double origin=system_utc();
         std::uint64_t frames=0, current_epoch=generation;
@@ -237,7 +238,9 @@ class Station final : public Endpoint {
                     input.transmitting=0;
                     input.samples={};
                 }
-                scene=std::make_unique<Scene>();
+                // Drop delayed audio at the discontinuity without changing
+                // the physical translators shared by the host and guests.
+                scene=std::make_unique<Scene>(translation);
             }
             const unsigned speed=requested;
             if(previous!=speed) {
@@ -410,7 +413,8 @@ public:
         dial.tx_mode=profile==P::matrix_fm_data || profile==P::tunnel_fm_data ||
             profile==P::fm_voice || profile==P::console_fm?Mode::fm:
             profile==P::console_am?Mode::am:
-            profile==P::console_lsb || (profile==P::data && p.tx_lsb)?Mode::lsb:Mode::usb;
+            profile==P::console_lsb || ((profile==P::data || profile==P::ssb_voice) && p.tx_lsb)?
+                Mode::lsb:Mode::usb;
         dial.bandwidth_hz=dial.rx_mode==Mode::if12?20000:
             dial.rx_mode==Mode::fm?12000:p.wide_rx?3600:3000;
         dial.tone_tenths_hz=p.tone_tenths_hz;

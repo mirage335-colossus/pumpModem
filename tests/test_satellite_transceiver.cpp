@@ -639,6 +639,17 @@ unsigned marker(ScaleMark kind,std::size_t index=0) {
         if(const auto pick=satellite_scale_pick(target,x,width,usb_scale);pick&&pick->mark==kind)return x;
     throw std::runtime_error("Satellite tuning marker absent");
 }
+// The advisory belongs to the last cursor position, but must not obscure
+// either tuning handle while the operator is pointing at the scale.
+std::string departed_hint(Application& app) {
+    const auto& bar=scale();
+    const auto view=[&]{return app.bitmap(bar,width,height);};
+    check(view().caption.empty(),"Scale advisory covered an active tuning gesture");
+    app.bitmap_pointer(bar,width,height,width,height,false,view().revision);
+    check(view().caption.empty(),"Scale advisory appeared immediately on departure");
+    std::this_thread::sleep_for(440ms);
+    return view().caption;
+}
 void fast_satellite_tuner(Application& app) {
     // Fast borrows Legacy's selected satellite. The shared header must expose
     // the same wide receive-only shoulder geometry without advertising a
@@ -661,8 +672,9 @@ void fast_satellite_tuner(Application& app) {
     check(shoulder&&shoulder->mark==ScaleMark::receive&&shoulder->uplink_hz==0,
           "Fast's outer satellite acquisition region must be receive-only");
     app.bitmap_pointer(bar,shoulder_x,10,width,height,false,view().revision);
-    check(view().caption.find("RX only")!=std::string::npos&&
-          view().caption.find("Fast IF search")==std::string::npos&&
+    const auto advice=departed_hint(app);
+    check(advice.find("RX only")!=std::string::npos&&
+          advice.find("Fast IF search")==std::string::npos&&
           view().caption.find("FT search")==std::string::npos,
           "Unconfirmed satellite IF must not be presented as an active Fast search");
     app.bitmap_pointer(bar,shoulder_x,10,width,height,true,view().revision);
@@ -677,12 +689,12 @@ void fast_satellite_tuner(Application& app) {
               app.field(F::legacy_sat_operation).selected=="ft4"&&!app.enabled(C::legacy_transmit),
               "Changing the Fast satellite input changed the selected receive-only channel");
         app.bitmap_pointer(bar,shoulder_x,10,width,height,false,view().revision);
-        check(view().caption.find("RX only")!=std::string::npos&&
+        check(departed_hint(app).find("RX only")!=std::string::npos&&
               view().caption.find("IF search")==std::string::npos,
               "Changing the Fast input displayed a search without a live receiver");
     }
     const auto before=std::stod(first);
-    app.bitmap_wheel(bar,1,view().revision,width);
+    app.bitmap_wheel(bar,1,view().revision,width,10,height);
     const auto after=std::stod(app.field(F::transceiver_tuning).text);
     check(std::abs(after-before-100.)<1.&&app.field(F::legacy_sat_operation).selected=="ft4"&&
           !app.enabled(C::legacy_transmit),
@@ -747,13 +759,23 @@ void sweep(Application& app) {
         app.bitmap_pointer(bar,marker(mark),10,width,height,click,view().revision);
     };
     point(ScaleMark::ft,false);
-    const auto hint=view().caption;
+    const auto hint=departed_hint(app);
     check(hint.find("435.")!=hint.npos&&hint.find("145.")!=hint.npos&&hint.find("FT4")!=hint.npos,
           "FT hover omitted the uplink, downlink or mode · "+hint);
+    point(ScaleMark::ft,false);
+    check(view().caption.empty(),"Re-entry failed to hide the tuner advisory");
+    app.bitmap_pointer(bar,marker(ScaleMark::ft),10,width,height,false,view().revision,false,false,false,BitmapPhase::press);
+    app.bitmap_pointer(bar,marker(ScaleMark::ft),10,width,height,false,view().revision,false,false,false,BitmapPhase::release);
+    std::this_thread::sleep_for(350ms);app.tick();
+    check(app.field(F::satellite_operation).selected=="listen","Single click did not recall the FT survey");
+    // The platform double-click interval may exceed our fallback window.
+    app.bitmap_pointer(bar,marker(ScaleMark::ft),10,width,height,false,view().revision,false,false,false,BitmapPhase::reset);
+    check(app.field(F::satellite_operation).selected=="track"&&app.field(F::satellite_offset).text=="Auto"&&
+          readout()=="Offset frequency -4000 Hz","Late platform double-click retained an intermediate FT survey");
     point(ScaleMark::ft,true);
     app.edit(tuning,"-4100");
     check(app.submit(tuning,false,false),"Matrix listen offset rejected");
-    app.bitmap_wheel(bar,1,view().revision,width);
+    app.bitmap_wheel(bar,1,view().revision,width,10,height);
     check(readout()=="Offset frequency -4000 Hz"&&app.field(F::satellite_operation).selected=="listen",
           "Landing on the Matrix marker switched from listening to tracking");
     point(ScaleMark::beacon,true);
@@ -783,20 +805,71 @@ void sweep(Application& app) {
     app.edit(tuning,"0");
     app.submit(tuning,false,false);
     check(readout()=="Offset frequency 0 Hz","Zero did not tune the transponder center");
-    app.bitmap_wheel(bar,1,view().revision,width);
-    check(readout()=="Offset frequency 100 Hz"&&app.field(F::satellite_offset).text=="-100",
-          "Increasing the downlink must decrease the RS-44 uplink");
+    app.bitmap_wheel(bar,1,view().revision,width,10,height);
+    check(readout()=="Offset frequency 100 Hz"&&app.field(F::satellite_offset).text=="0",
+          "Top wheel moved the RS-44 uplink");
     constexpr unsigned large=3800;
-    app.bitmap_wheel(bar,1,app.bitmap(bar,large,height).revision,large);
-    check(readout()=="Offset frequency 200 Hz"&&app.field(F::satellite_offset).text=="-200",
-          "Wide scale did not advance the downlink by 100 Hz");
+    app.bitmap_wheel(bar,1,app.bitmap(bar,large,height).revision,large,10,height);
+    check(readout()=="Offset frequency 200 Hz"&&app.field(F::satellite_offset).text=="0",
+          "Wide scale did not advance only the downlink by 100 Hz");
+    // A wheel burst retains its initial path as the pointing hand moves.
+    app.bitmap_wheel(bar,1,view().revision,width,height-1,height);
+    check(readout()=="Offset frequency 300 Hz"&&app.field(F::satellite_offset).text=="0",
+          "A continuing burst switched to the other side of the needle");
+    std::this_thread::sleep_for(210ms);
+    app.bitmap_wheel(bar,1,view().revision,width,height-1,height);
+    check(readout()=="Offset frequency 300 Hz"&&app.field(F::satellite_offset).text=="-100",
+          "Bottom wheel failed to move only the inverted RS-44 uplink");
+
+    const auto raw=[&](unsigned x,unsigned y,BitmapPhase phase,bool drag=false) {
+        app.bitmap_pointer(bar,x,y,width,height,drag,view().revision,false,drag,false,phase);
+    };
+    const auto ft=marker(ScaleMark::ft),matrix=marker(ScaleMark::matrix);
+    const auto reset=[&] {
+        for(unsigned i=0;i<2;++i) {
+            raw(ft,10,BitmapPhase::press);
+            raw(ft,10,BitmapPhase::release);
+            check(app.field(F::satellite_operation).selected=="track","Double-click recalled the FT survey");
+        }
+        check(app.field(F::satellite_offset).text=="Auto"&&readout()=="Offset frequency -4000 Hz",
+              "Double-click did not restore the paired Matrix Auto channel");
+    };
+    reset();
+    const auto target=satellite_scale_pick(satellite::catalog()[0],ft,width,usb_scale);
+    const auto ft_offset=std::llround(target->downlink_hz-satellite::catalog()[0].downlink_hz);
+    const auto painted=view().revision;
+    raw(matrix,10,BitmapPhase::press);
+    raw((ft+matrix)/2,10,BitmapPhase::sample,true);
+    check(view().revision!=painted,"Drag did not advance the scale before repaint");
+    app.bitmap_pointer(bar,ft,30,width,height,true,painted,false,true);
+    app.bitmap_pointer(bar,ft,30,width,height,false,painted,false,false,false,BitmapPhase::release);
+    check(app.field(F::transceiver_tuning).text==std::to_string(ft_offset)&&
+          app.field(F::satellite_offset).text=="Auto"&&app.field(F::satellite_operation).selected=="track",
+          "Top drag across the midpoint changed uplink or switched into a survey");
+    raw(matrix,30,BitmapPhase::press);
+    raw(ft,10,BitmapPhase::sample,true);
+    raw(ft,10,BitmapPhase::release);
+    check(app.field(F::transceiver_tuning).text==std::to_string(ft_offset)&&
+          app.field(F::satellite_offset).text==std::to_string(-ft_offset)&&
+          app.field(F::satellite_operation).selected=="track","Bottom drag failed to align on the same FT snap");
+    reset();
+    const auto side=marker(ScaleMark::receive);
+    raw(matrix,10,BitmapPhase::press);
+    raw(side,10,BitmapPhase::sample,true);
+    raw(side,10,BitmapPhase::release);
+    check(app.field(F::satellite_operation).selected=="track"&&app.field(F::satellite_offset).text=="Auto"&&
+          std::stod(app.field(F::transceiver_tuning).text)<-30000,"RX correction discarded a valid Matrix uplink");
+    reset();
     // A receiver can listen beyond either relay edge. Hover, click, exact
     // entry and wheel must use the same pre-lock geometry, without split TX.
     point(ScaleMark::matrix,true);
     point(ScaleMark::receive,false);
-    const auto side_hint=view().caption;
+    const auto side_hint=departed_hint(app);
     check(side_hint.find("RX only")!=side_hint.npos&&side_hint.find("UL ")==side_hint.npos,
           "Acquisition shoulder advertised a paired uplink · "+side_hint);
+    app.tick();
+    std::this_thread::sleep_for(2050ms);app.tick();
+    check(view().caption.empty(),"Scale advisory remained after its brief display interval");
     point(ScaleMark::receive,true);
     check(app.field(F::satellite_operation).selected=="listen"&&
           std::stod(app.field(F::transceiver_tuning).text)<-30000&&app.field(F::satellite_offset).text=="Auto",
@@ -804,10 +877,10 @@ void sweep(Application& app) {
     app.edit(tuning,"+30001");
     check(app.submit(tuning,false,false)&&readout()=="Offset frequency 30001 Hz",
           "Exact entry rejected the upper acquisition shoulder");
-    app.bitmap_wheel(bar,1,view().revision,width);
+    app.bitmap_wheel(bar,1,view().revision,width,10,height);
     check(readout()=="Offset frequency 30101 Hz"&&app.field(F::satellite_operation).selected=="listen",
           "Wheel step on the receiving shoulder did not preserve the exact starting offset");
-    app.bitmap_wheel(bar,-2,view().revision,width);
+    app.bitmap_wheel(bar,-2,view().revision,width,10,height);
     check(readout()=="Offset frequency 29901 Hz"&&app.field(F::satellite_operation).selected=="listen",
           "Crossing into the passband armed a paired channel");
     point(ScaleMark::matrix,true);
@@ -909,7 +982,7 @@ void reservation(Application& app) {
         app.preset(tuning,"auto");
         check(!app.control(tuning).enabled&&app.field(F::satellite_offset).text==offset&&
               app.field(F::transceiver_tuning).selected=="matrix","Editor displaced an armed pass");
-        app.bitmap_wheel(bar,1,image.revision,width);
+        app.bitmap_wheel(bar,1,image.revision,width,10,height);
         app.bitmap_pointer(bar,marker(ScaleMark::beacon),10,width,height,true,image.revision);
         check(app.field(F::satellite_operation).selected=="track"&&app.control(cancel).enabled,
               "Legacy gestures displaced the reserved Matrix pass");
@@ -949,6 +1022,25 @@ void reservation(Application& app) {
     const auto operation=app.field(F::legacy_sat_operation).selected;
     check(app.field(F::transceiver_tuning).text=="-25600"&&app.field(F::legacy_sat_offset).text.empty(),
           "Legacy FT marker bypassed automatic placement or used the uplink sign");
+    app.bitmap_pointer(bar,marker(ScaleMark::matrix),10,width,height,false,app.bitmap(bar,width,height).revision);
+    const auto forecast=departed_hint(app);
+    check(forecast.find("Matrix forecast")!=forecast.npos&&forecast.find("FSK ")!=forecast.npos,
+          "Legacy omitted the Matrix carrier and tone preview · "+forecast);
+    const auto previous_profile=app.field(F::legacy_profile).selected;
+    const auto previous_carrier=app.field(F::legacy_carrier).text;
+    const auto beacon=[&](BitmapPhase phase) {
+        app.bitmap_pointer(bar,marker(ScaleMark::beacon),10,width,height,false,
+                           app.bitmap(bar,width,height).revision,false,false,false,phase);
+    };
+    beacon(BitmapPhase::press);beacon(BitmapPhase::release);
+    std::this_thread::sleep_for(350ms);app.tick();
+    check(app.field(F::legacy_sat_operation).selected=="beacon","Legacy single click did not recall beacon");
+    beacon(BitmapPhase::reset);
+    check(app.field(F::legacy_sat_operation).selected==operation&&
+          app.field(F::legacy_profile).selected==previous_profile&&app.field(F::legacy_carrier).text==previous_carrier&&
+          app.field(F::transceiver_tuning).text=="-25600","Late double-click changed the active Legacy FT preset · "+
+          app.field(F::legacy_sat_operation).selected+" "+app.field(F::legacy_profile).selected+" "+
+          app.field(F::legacy_carrier).text+" "+app.field(F::transceiver_tuning).text);
     app.edit(tuning," +1777 Hz ");
     check(app.submit(tuning,false,false)&&app.field(F::transceiver_tuning).text=="1777"&&
           app.field(F::legacy_sat_offset).text=="28277"&&
@@ -984,10 +1076,10 @@ void reservation(Application& app) {
             const auto downlink=satellite_scale_pick(m,x,width,usb_scale)->downlink_hz;
             check(automatic==std::to_string(std::lround(downlink-m.downlink_hz))&&
                   app.field(F::legacy_sat_offset).text.empty(),"FT operation and bar disagree on "+std::string(m.name));
-            app.bitmap_wheel(bar,-1,app.bitmap(bar,width,height).revision,width);
+            app.bitmap_wheel(bar,-1,app.bitmap(bar,width,height).revision,width,10,height);
             check(app.field(F::transceiver_tuning).text==std::to_string(std::lround(downlink-m.downlink_hz)-100),
                   "FT wheel step missed the neighboring channel on "+std::string(m.name));
-            app.bitmap_wheel(bar,1,app.bitmap(bar,width,height).revision,width);
+            app.bitmap_wheel(bar,1,app.bitmap(bar,width,height).revision,width,10,height);
             check(app.field(F::legacy_sat_operation).selected==op&&!app.field(F::legacy_sat_offset).text.empty()&&
                   app.field(F::transceiver_tuning).text==automatic,"Wheel recalled an FT preset on "+std::string(m.name));
             const auto manual=m.geostationary()?"-12345":"-1234";
@@ -1008,7 +1100,7 @@ void reservation(Application& app) {
         app.edit(tuning,"-1173");
         check(app.submit(tuning,false,false)&&app.field(F::transceiver_tuning).text=="-1173",
               "Missing receive-only offset on "+std::string(m.name));
-        app.bitmap_wheel(bar,1,app.bitmap(bar,width,height).revision,width);
+        app.bitmap_wheel(bar,1,app.bitmap(bar,width,height).revision,width,10,height);
         check(app.field(F::transceiver_tuning).text=="-1073"&&!app.enabled(C::legacy_transmit),
               "Wheel lost the fixed-channel receive preview on "+std::string(m.name));
     }

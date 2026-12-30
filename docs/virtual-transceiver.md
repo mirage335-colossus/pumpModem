@@ -243,6 +243,22 @@ repeatedly. This deliberately tests adverse
 installed verticals. See the [field evidence and stress assumptions](../_ref/satellite/Astra-6.3/virtual-pass.md),
 including the moving SONATE-2 tests.
 
+**Practice correcting a linear transponder.** A new virtual host draws
+a random signed offset for each relay mode. All stations hear the same
+relay error, including on generated FT4 traffic. It stays with that host
+through retuning and clock changes. Slow spacecraft drift shares the
+same error budget. The combined limits in downlink Hz are ±6.552 for
+AO-7 A, ±27.3 for AO-7 B, ±14 for QO-100, ±57 for FO-29, ±72 for TO-108,
+±114 for JO-97 and ±170 for AO-73 and RS-44. These are practice settings
+based on the [spacecraft models](../_ref/satellite/Astra-6.3/satellite-frequency-stability.md).
+Unknown linear models use ±170 Hz. Actual received errors can be larger
+because Doppler and the station oscillators act separately.
+
+The virtual radio omits the automatic RS-44 site correction and retains
+explicit user trims. Use the [two halves of the tuning bar](matrix-satellite.md#satellite-tuning-bar)
+to correct either leg. Fixed FM channels, beacon references and recorded
+signals do not get a new linear transponder error.
+
 When no matching preset recording is available, the existing native
 satellite traffic model can supply scheduled FT4 signals on RS-44,
 JO-97, AO-73 and QO-100 during supported, visible relay operation.

@@ -54,11 +54,15 @@ public:
     bool select(ui::Field,std::string_view);
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
+    double scale_uplink_hz() const;
+    std::optional<MatrixScaleSearch> scale_forecast(std::size_t index) const;
     ScaleWindows scale_windows() const;
     bool tune_scale(const ScalePoint&);
     // The planned radio dial includes Doppler, possible IF conversion and
     // the audio offset. It is not an independent readback from the radio.
     double radio_dial() const {return transmitting_watts_&&rx_dial_?tx_dial_:rx_dial_;}
+    // Interim listening can be on another relay than the reserved pass.
+    std::optional<std::size_t> radio_index() const {return radio_dial()>0?active_:std::nullopt;}
     void filter_places(std::string text);
     void edit_position(ui::Field,std::string text);
     void edit_reception(ui::Field,std::string text);
@@ -253,6 +257,7 @@ private:
     satellite::Adjustment correction(int id,double utc) const;
     std::optional<satellite::Position> position(std::size_t,double) const;
     double offset(std::size_t) const;
+    double downlink(std::size_t) const;
     void clear_scale();
     void release(bool restore=true);
     void remember(const satellite::Detection&);
@@ -367,7 +372,9 @@ private:
     std::optional<double> custom_offset_,channel_,accepted_channel_;
     // A bar selection is scoped to one pinned satellite. A survey selection
     // changes only RX, never the shared Matrix rendezvous.
-    std::optional<double> scale_offset_,survey_hz_;
+    // The Matrix channel and reservation always use the uplink. A separate
+    // nominal downlink is needed only while the two needles disagree.
+    std::optional<double> scale_offset_,scale_rx_hz_,survey_hz_;
     std::string offset_draft_;
     bool survey_ft_=false,survey_side_=false;
     double needle_hz_=0,rx_dial_=0;

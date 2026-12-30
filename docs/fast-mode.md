@@ -582,12 +582,15 @@ setting. WideIF does not add a Fast pass scheduler, automatic keying or
 satellite loopback. Use a matching Fast waveform at both ends.
 
 The tuner retains the [full satellite scale](legacy-frequencies.md).
-Click or type a downlink offset, or use the wheel for 100 Hz steps.
+Click or type a downlink offset. Start a drag or a 100 Hz wheel step
+in the upper half for downlink or the lower half for uplink.
+Double-click to reset the tuning offset.
 **RX only** extends listening beyond the paired band without assigning an
 uplink. In ordinary SSB audio, Fast searches around the selected dial using its normal
 acquisition. With WideIF active, the outlined upper strip shows the wider
-range of carrier centers Fast is checking. Hover for **Fast IF search** and
-the downlink limits. The strip appears only during active WideIF acquisition.
+range of carrier centers Fast is checking. Point there and move away for
+**Fast IF search** and the downlink limits. The strip appears only during
+active WideIF acquisition.
 The FT highlight without an active FT receiver is a preset preview.
 
 WideIF requires a paired input providing 48 ksample/s with response through 19.5 kHz.

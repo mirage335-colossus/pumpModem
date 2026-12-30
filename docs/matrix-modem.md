@@ -64,8 +64,11 @@ For fixed-dial direct control, choose **Radio control → IC-7100 USB**.
 For an attended contact using Legacy tracking, first choose the satellite
 and operation on Legacy Satellite, then set **Satellite Tuning → FORCE:
 Legacy Modem** and switch to Matrix Console. The satellite tuning bar
-stays in the shared row. Check that the relay supports a linear data
-split and verify the pass and paired USB audio. These Console paths
+stays in the shared row. The [green forecast](matrix-satellite.md#satellite-tuning-bar)
+on Legacy shows Matrix's nominal Auto search. Drag the upper needle to
+correct the return without changing the uplink. Check that the relay
+supports a linear data split and verify the pass and paired USB audio.
+These Console paths
 require operator keying. The moving
 radio dial does not redefine the agreed Matrix channel on each Doppler
 update. For automatic pass scheduling use [Matrix Satellite](matrix-satellite.md)

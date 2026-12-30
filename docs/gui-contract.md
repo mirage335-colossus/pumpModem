@@ -349,21 +349,27 @@ QO-100 is not supported for IC-7100 transmission.
 Give the remaining width to the
 [satellite tuning bar](matrix-satellite.md#satellite-tuning-bar).
 There is one bar and one tuning owner, including when another modem
-observes. Use the full row height for the plot. A temporary hover readout
-overlays its lower edge. Resolve clicks, drag coordinates and wheel
-steps against the displayed satellite and owner. Reject stale input
-after a selection change.
+observes. Use the full row height for the plot. Keep the lower edge clear
+while pointing. After 400 ms away show the advisory there for two
+seconds of wall time. Re-entry hides it. On linear relays, drag and
+wheel gestures select downlink above the midpoint and uplink below,
+retaining the starting half throughout the gesture. Double-click
+restores automatic pairing for the original operation. Honor a platform
+double-click even if the first click has already recalled a preset.
+Resolve clicks, drag coordinates and wheel steps against the displayed
+satellite and owner. Reject stale input after a selection change.
 Resolve the FT marker, snapping, hover and automatic Legacy search from
 the [same preset and downlink placement](../src/gui/satellite_ft.hpp).
 A preset recall restores Auto. Typed offsets remain exact. Within a
-continuous passband, wheel steps move the current nominal downlink by
+continuous passband, wheel steps move the chosen half along the scale by
 100 Hz per step at every plot width. Reserve snapping and preset recall
 for clicks and drags. Keep the receive reference on relative moves.
 Use the same fixed IC-7100 acquisition extent for drawing, hover, dragging,
 clicks, wheel and exact entry. Areas outside a paired passband are
 receive-only. Keep the nominal edges and the QO-100 center guard visible.
 Render the nominal FT dial and Matrix search bounds from the current tuning owner.
-Distinguish the forecast from the applied carrier and tone ranges.
+Show the nominal Matrix Auto forecast on Legacy as well. Distinguish the
+forecast from the applied carrier and tone ranges.
 Receive calibration, converter shifts and Doppler stay off this scale.
 
 ### Legacy operation

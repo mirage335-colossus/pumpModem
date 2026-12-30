@@ -41,6 +41,14 @@ int guest_main(bool default_monitor) {
         plan.tx_dial_hz = 14'124'000/(1.+error.rf_ppm*1e-6);
         plan.tx_lsb = false;
         plan.profile = datapump::satellite::RigProfile::console_usb;
+        if (!default_monitor) {
+            // Exercise the virtual endpoint's inverting voice split. The
+            // 2.5 kHz LSB probe must land at 14.126500 MHz, 2 kHz above
+            // the host's dial. A USB mapping puts it outside the filter.
+            plan.profile = datapump::satellite::RigProfile::ssb_voice;
+            plan.tx_lsb = true;
+            plan.tx_dial_hz = 14'129'000/(1.+error.rf_ppm*1e-6);
+        }
         station->tune(plan);
         station->key(true);
 
@@ -215,7 +223,7 @@ void process_audio_round_trip() {
         return received.size()<16'000;
     });
     check(tone_correlation(std::span<const float>(received).first(8'000),2'000,8'000)>.08,
-          "a later guest inherited default monitoring after the first guest closed");
+          "later guest inherited default monitoring or lost its voice split LSB");
     vr::stop();
 }
 }

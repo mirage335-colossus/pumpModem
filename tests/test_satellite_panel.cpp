@@ -535,6 +535,33 @@ void model() {
           status.find("IF acquisition")!=status.npos&&
           panel.scale_hz()==435636000.&&panel.channel()==145969000.,
           "wide IF receiver inherited a serial AF acquisition step");
+    check(panel.tune_scale({435636200.,145968800.,ScaleMark::tuning,true,ScalePath::downlink})&&
+          panel.tune_scale({435636100.,145968900.,ScaleMark::tuning,true,ScalePath::downlink}),
+          "live IF receive drag failed");
+    panel.poll(utc+46,true,true,false,300.,1.,&applied);
+    const auto adjusted=panel.scale_windows().matrix;
+    check(adjusted&&!adjusted->forecast&&adjusted->center_hz==435636100.&&
+          panel.channel()==145969000.&&status.find("Automatic tuning paused")==status.npos,
+          "RX-only tuning lost the accepted Matrix profile or left the IF receiver paused");
+    const ScalePoint away{435636200.,145968800.,ScaleMark::tuning,true,ScalePath::uplink};
+    const ScalePoint back{435636000.,145969000.,ScaleMark::matrix,false,ScalePath::uplink};
+    check(panel.tune_scale(away)&&panel.tune_scale(back),"live IF transmit drag failed");
+    panel.poll(utc+46,true,true,false,300.,1.,&applied);
+    check(panel.scale_windows().matrix&&!panel.scale_windows().matrix->forecast&&
+          panel.scale_windows().matrix->center_hz==435636100.&&panel.channel()==145969000.&&
+          status.find("Automatic tuning paused")==status.npos,
+          "returning to an accepted uplink before poll lost live reception");
+    check(panel.tune_scale({.path=ScalePath::reset}),"cannot reset live IF tuning");
+    panel.poll(utc+46,true,true,false,300.,1.,&applied);
+    check(panel.scale_windows().matrix&&!panel.scale_windows().matrix->forecast&&
+          panel.scale_windows().matrix->center_hz==435636000.,"RX reset lost Matrix acceptance");
+    check(panel.tune_scale(away),"cannot select an unapproved uplink");
+    panel.poll(utc+46,true,true,false,300.,1.,&applied);
+    check(panel.channel()==away.uplink_hz&&status.find("Automatic tuning paused")!=status.npos&&
+          (!panel.scale_windows().matrix||panel.scale_windows().matrix->forecast),
+          "a new uplink inherited approval from the previous Matrix carrier");
+    check(panel.tune_scale(back),"cannot restore Matrix uplink");
+    panel.commit_link(back.uplink_hz);
     // An unconfirmed PEP reference deliberately keeps the narrow AF split.
     // It must retain timed stepping and hold the current window during DATA.
     get(F::matrix_radio_mode).selected="calibrated";
@@ -593,9 +620,57 @@ void tuning_scale() {
     check(panel.scale_index()==0&&panel.tune_scale(automatic),"cannot select pinned Matrix channel");
     tick();
     const double dial=panel.radio_dial();
-    check(panel.scale_hz()==automatic.downlink_hz&&panel.channel()==automatic.uplink_hz&&
+    check(panel.radio_index()==0&&panel.scale_hz()==automatic.downlink_hz&&panel.channel()==automatic.uplink_hz&&
           dial>435590000.&&dial<435650000.&&!panel.radio_transmission(),"bad Matrix RF or radio dial");
     const auto shifted=satellite_scale_step(catalog()[0],panel.scale_hz(),5);
+    const auto forecast=panel.scale_forecast(0);
+    check(forecast&&forecast->forecast&&forecast->center_hz==automatic.downlink_hz&&
+          forecast->radius_hz==3000.&&forecast->low_hz==435632000.&&forecast->high_hz==435640000.&&
+          !panel.scale_forecast(catalog().size()),"inactive Matrix forecast lost RS-44 acquisition or tone bounds");
+    check(shifted.has_value(),"no split tuning step");
+    auto split=*shifted;
+    split.path=ScalePath::downlink;
+    check(panel.tune_scale(split),"inverting relay RX step failed");
+    tick();
+    check(panel.channel()==automatic.uplink_hz&&panel.scale_uplink_hz()==automatic.uplink_hz&&
+          panel.scale_hz()==split.downlink_hz&&std::abs(panel.radio_dial()-dial-500.)<=1.&&
+          get(F::satellite_offset).text=="Auto","RX step moved TX or failed to steer the physical dial");
+    const auto split_dial=panel.radio_dial();
+    panel.commit_link(panel.channel());
+    panel.poll(utc,true,false,false,301.);
+    check(panel.scale_windows().matrix&&panel.scale_windows().matrix->center_hz==split.downlink_hz&&
+          panel.scale_windows().matrix->radius_hz==301.,"RX adjustment did not steer Matrix search");
+    split.path=ScalePath::uplink;
+    check(panel.tune_scale(split),"inverting relay TX step failed");
+    tick();
+    check(panel.channel()==split.uplink_hz&&panel.scale_uplink_hz()==145968500.&&
+          panel.scale_hz()==split.downlink_hz&&panel.radio_dial()==split_dial&&
+          get(F::satellite_offset).text=="3500","TX step moved RX or lost inversion");
+    auto snap=automatic;
+    snap.path=ScalePath::uplink;
+    check(panel.tune_scale(snap),"TX snap to Matrix failed");
+    tick();
+    check(panel.channel()==automatic.uplink_hz&&panel.radio_dial()==split_dial&&
+          panel.scale_hz()==split.downlink_hz,"TX snap recalled both sides");
+    check(panel.tune_scale({.path=ScalePath::reset}),"cannot reset split tuning");
+    tick();
+    check(panel.channel()==automatic.uplink_hz&&panel.scale_hz()==automatic.downlink_hz&&panel.radio_dial()==dial,
+          "reset did not restore paired Matrix tuning");
+    check(panel.tune_scale({435640000.,145965000.,ScaleMark::tuning})&&get(F::satellite_offset).text=="0"&&
+          panel.tune_scale(automatic),"inverting transponder center showed a signed zero");
+    panel.select(F::satellite_rig,"auto");
+    auto shoulder=satellite_scale_at(catalog()[0],catalog()[0].downlink_hz+catalog()[0].bandwidth_hz/2+100,
+                                     {.wide_if=true});
+    check(shoulder&&shoulder->mark==ScaleMark::receive,"no wide IF shoulder");
+    shoulder->path=ScalePath::downlink;
+    check(panel.tune_scale(*shoulder),"cannot move Matrix RX into the IF shoulder");
+    tick();
+    shoulder->path=ScalePath::uplink;
+    check(!panel.tune_scale(*shoulder)&&panel.channel()==automatic.uplink_hz&&
+          panel.scale_hz()==shoulder->downlink_hz&&get(F::satellite_operation).selected=="track",
+          "RX shoulder changed Matrix operation or allowed out-of-band TX");
+    check(panel.tune_scale({.path=ScalePath::reset}),"cannot reset shoulder tuning");
+    panel.select(F::satellite_rig,"manual");
     check(shifted&&panel.tune_scale(*shifted),"inverting relay step failed");
     tick();
     check(panel.channel()==145968500.&&panel.scale_hz()==435636500.&&
@@ -618,10 +693,23 @@ void tuning_scale() {
         ft=satellite_scale_pick(catalog()[0],x,640);
         if(ft&&ft->mark==ScaleMark::ft)break;
     }
-    check(ft&&ft->mark==ScaleMark::ft&&panel.tune_scale(*ft),"FT center not selectable");
+    check(ft&&ft->mark==ScaleMark::ft&&panel.tune_scale(automatic),"missing FT snap or Matrix channel");
+    split=*ft;
+    split.path=ScalePath::downlink;
+    check(panel.tune_scale(split),"RX snap to FT failed");
+    tick();
+    check(panel.scale_hz()==ft->downlink_hz&&panel.channel()==automatic.uplink_hz&&
+          get(F::satellite_operation).selected=="track","FT snap disabled the Matrix uplink");
+    split.path=ScalePath::uplink;
+    check(panel.tune_scale(split),"TX snap to FT failed");
+    tick();
+    check(panel.scale_hz()==ft->downlink_hz&&panel.channel()==ft->uplink_hz&&
+          get(F::satellite_operation).selected=="track","matching FT snaps did not rejoin the two halves");
+    check(panel.tune_scale(*ft),"FT center not selectable");
     tick();
     const auto ft_dial=panel.radio_dial();
-    check(!panel.channel()&&panel.scale_hz()==435614400.&&panel.scale_windows().ft_dial_hz==435612900.&&
+    check(!panel.channel()&&!panel.scale_uplink_hz()&&!panel.tune_scale(split)&&
+          panel.scale_hz()==435614400.&&panel.scale_windows().ft_dial_hz==435612900.&&
           get(F::satellite_operation).selected=="listen"&&
           get(F::satellite_offset).text=="Auto","FT preset changed the shared Matrix channel");
     for(int steps:{1,-2,1}) {
@@ -658,6 +746,12 @@ void tuning_scale() {
     check(panel.tune_scale({29455000.,145905000.,ScaleMark::tuning}),"non-inverting tuning failed");
     tick();
     check(panel.channel()==145905000.&&panel.scale_hz()==29455000.,"non-inverting channel reversed");
+    const auto ao7=panel.radio_dial();
+    check(panel.tune_scale({29455100.,145905100.,ScaleMark::tuning,true,ScalePath::uplink}),
+          "non-inverting TX step failed");
+    tick();
+    check(panel.channel()==145905100.&&panel.scale_hz()==29455000.&&panel.radio_dial()==ao7,
+          "non-inverting TX step displaced RX");
     panel.select(F::satellite_target,"mode-7");
     check(panel.tune_scale({145890000.,0,ScaleMark::auxiliary}),"TO-108 auxiliary reference missing");
     tick();
@@ -675,7 +769,7 @@ void tuning_scale() {
         check(panel.scale_hz()==hz&&!panel.channel(),"QO-100 beacon created a transmit channel");
     }
     panel.stop();
-    check(!panel.radio_dial(),"satellite dial still active after stop");
+    check(!panel.radio_dial()&&!panel.radio_index(),"satellite dial still active after stop");
 
     SurveySetup survey;
     survey.enabled.resize(catalog().size());
@@ -695,6 +789,49 @@ void tuning_scale() {
     check(scene.state().selection.index==0&&!scene.state().selection.beacon_tile&&
           std::abs(scene.state().rx_hz-expected)<.01,
           "simulated FT preset lost its receive trim, Doppler or audio center");
+}
+void virtual_relay_tuning() {
+    // Set the station identity without starting audio, pipes or radio control.
+    struct Radio final:virtual_radio::Endpoint {
+        bool guest() const noexcept override {return false;}
+        double utc() const noexcept override {return 0;}
+        unsigned speed() const noexcept override {return 1;}
+        std::uint64_t epoch() const noexcept override {return 1;}
+        void tune(const RigPlan&) override {}
+        void key(bool) override {}
+        bool keyed() const override {return false;}
+        bool begin_capture() override {return false;}
+        void end_capture() override {}
+        bool read(virtual_radio::Samples&,double&,std::uint64_t&,std::stop_token) override {return false;}
+        bool write(const virtual_radio::Samples&,std::stop_token) override {return false;}
+    };
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="live";
+    panel.select(F::satellite_rig,"manual");
+    const auto elements=builtin_elements().at(44909);
+    const double utc=Orbit(elements.line1,elements.line2).epoch_utc();
+    auto tick=[&] {panel.poll(utc,true,false,false);};
+    tick();
+    panel.select(F::satellite_target,"mode-0");
+    panel.select(F::satellite_operation,"track");
+    tick();
+    const double physical=panel.radio_dial();
+    virtual_radio::station.store(std::make_shared<Radio>());
+    tick();
+    panel.select(F::satellite_operation,"track"); // A new source starts in Map only.
+    tick();
+    const double nominal=panel.radio_dial();
+    check(std::abs(nominal-physical-2600.)<=1.&&panel.scale_hz()==435636000.,
+          "live virtual RS-44 inherited the physical relay bias");
+    check(panel.activate(C::satellite_show_calibration),"cannot open virtual calibration");
+    get(F::satellite_rx_trim).text="125";
+    check(panel.activate(C::satellite_set_site),"virtual RX correction rejected");
+    tick();
+    check(std::abs(panel.radio_dial()-nominal-125.)<=1.,"virtual station ignored explicit RX trim");
+    virtual_radio::station.store({});
+    panel.stop();
 }
 void receiver_controls() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
@@ -831,8 +968,27 @@ void receiver_controls() {
     get(F::satellite_rx_trim).text="Auto";
     check(panel.activate(C::satellite_set_site),"Auto receive correction failed to restore");
     panel.poll(utc,true,false,false);
+    const auto original_rx=panel.radio_dial();
+    const ScalePoint rx{435636100.,145968900.,ScaleMark::tuning,true,ScalePath::downlink};
+    const ScalePoint tx{435635900.,145969100.,ScaleMark::tuning,true,ScalePath::uplink};
+    check(panel.tune_scale(rx),"live downlink offset failed");
+    panel.poll(utc,true,false,false);
+    check(tx_line()==expected_tx&&std::abs(panel.radio_dial()-original_rx-100.)<=1.,
+          "downlink offset changed the physical TX dial");
+    const auto adjusted_rx=panel.radio_dial();
+    check(panel.select(F::satellite_operation,"preview"),"cannot preview the split");
+    check(panel.tune_scale(tx),"live uplink offset failed");
+    panel.poll(utc,true,false,false);
+    check(panel.scale_uplink_hz()==tx.uplink_hz&&panel.scale_hz()==rx.downlink_hz&&
+          panel.select(F::satellite_operation,"track"),"Map only lost the split or could not enter Track");
+    panel.poll(utc,true,false,false);
+    check(tx_line()!=expected_tx&&panel.radio_dial()==adjusted_rx,
+          "uplink offset did not change only the physical TX dial");
     check(panel.queue_live(utc,1,0,true,102.4)&&panel.pending()->start_utc>=utc+102.4,
           "next live opening failed to leave five 20.48 s quiet slots");
+    check(panel.pending()->link.inputs.carrier_hz==tx.uplink_hz&&panel.scale_hz()==rx.downlink_hz&&
+          panel.scale_uplink_hz()==tx.uplink_hz&&!panel.tune_scale(rx)&&!panel.tune_scale(tx)&&
+          !panel.tune_scale({.path=ScalePath::reset}),"queued transfer lost or unlocked the split frequencies");
     check(!panel.select(F::satellite_trim_target,"mode-1")&&
           !get(F::satellite_rx_trim).enabled&&!get(F::satellite_tx_trim).enabled&&
           !panel.select(F::satellite_peer_gain,"same")&&!panel.select(F::satellite_shared_cn0,"35")&&
@@ -1160,6 +1316,7 @@ void row_diagnostics() {
           panel.pending()->link.courtesy==matrix::AveragePower::voice,
           "Auto simulation did not schedule selected FO-29 with courtesy");
     check(panel.scale_index()==6&&!panel.tune_scale({435795000.,0,ScaleMark::beacon})&&
+          !panel.tune_scale({.path=ScalePath::reset})&&
           panel.pending()->index==6,"a tuning gesture changed the scheduled relay");
     panel.finish_transfer();
     panel.select(F::satellite_place,"London");panel.poll(t,true,false,false);
@@ -3236,7 +3393,7 @@ void application() {
         std::chrono::hours{hour}+std::chrono::minutes{minute}+std::chrono::seconds{second};
     const Site station{std::stod(app.field(F::satellite_latitude).text),std::stod(app.field(F::satellite_longitude).text)};
     const auto local=instant.time_since_epoch().count();
-    const auto above=Orbit(elements.line1,elements.line2).at(local-station_clock(station,local).offset_seconds,{});
+    const auto above=Orbit(elements.line1,elements.line2).at(local-satellite::station_clock(station,local).offset_seconds,{});
     app.edit(F::satellite_latitude,std::to_string(above->latitude_deg));
     app.edit(F::satellite_longitude,std::to_string(above->longitude_deg));
     app.activate(C::satellite_set_site);
@@ -3287,7 +3444,7 @@ int main(int argc,char** argv) {
         if(!all&&group!="--fm"&&group!="--radio"&&group!="--passes"&&group!="--maps"&&group!="--application")
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
-            plan_rollover();power_menu();tuning_scale();receiver_controls();courtesy();ao7_paired_schedule();scheduled_contact(false,true);console_power_handoff();
+            plan_rollover();power_menu();tuning_scale();virtual_relay_tuning();receiver_controls();courtesy();ao7_paired_schedule();scheduled_contact(false,true);console_power_handoff();
             places();station_height();gnss_station_application();geo_availability();geo_equipment();geo_contact(false);
             geo_contact(true);
         }

@@ -18,11 +18,6 @@ namespace {
 using F=ui::Field;
 using Radio=virtual_radio::Radio;
 
-bool number(std::string_view text,double& value) {
-    if(text.empty())return false;
-    const auto result=std::from_chars(text.data(),text.data()+text.size(),value);
-    return result.ec==std::errc{}&&result.ptr==text.data()+text.size()&&std::isfinite(value);
-}
 void set_site(satellite::Site site,Radio& out,bool transmit) {
     if(!std::isfinite(site.latitude_deg)||!std::isfinite(site.longitude_deg)||
        !std::isfinite(site.altitude_m)||std::abs(site.latitude_deg)>90||std::abs(site.longitude_deg)>180)return;
@@ -62,24 +57,14 @@ void matrix_settings(const matrix_ui::Controller& matrix,Radio& out,bool satelli
     if(station)set_site(station->site,out,true);
     if(destination.site)set_site(*destination.site,out,false);
     else if(station)set_site(station->site,out,false);
-    auto index=satellite_active?selected_matrix_mode(matrix.field(F::satellite_target).selected):std::nullopt;
-    if(satellite_active&&!index&&matrix.field(F::satellite_target).selected=="auto") {
-        double dial=0;
-        if(number(matrix.radio_dial(),dial)) {
-            std::optional<std::size_t> match;
-            bool ambiguous=false;
-            const auto modes=satellite::catalog();
-            for(std::size_t i=0;i<modes.size();++i) {
-                const auto& mode=modes[i];
-                const auto center=mode.downlink_hz>0?mode.downlink_hz:mode.selected_beacon_hz();
-                if(center<=0||mode.bandwidth_hz<=0||std::abs(dial-center)>mode.bandwidth_hz/2.)continue;
-                if(match){ambiguous=true;break;}
-                match=i;
-            }
-            if(match&&!ambiguous)index=match;
-        }
+    if(satellite_active) {
+        // Ground dials include IF and Doppler corrections, and some relay
+        // bands overlap. A future reservation may also differ from live RX.
+        const auto& target=matrix.field(F::satellite_target).selected;
+        const auto index=target=="auto"||target=="ao7-pair"?
+            matrix.radio_index():selected_matrix_mode(target);
+        if(index)out.norad=static_cast<std::uint32_t>(satellite::catalog()[*index].norad);
     }
-    if(index)out.norad=static_cast<std::uint32_t>(satellite::catalog()[*index].norad);
     if(const auto link=matrix.virtual_link_budget()) {
         out.margin_db=link->second;
         out.required_cn0_db=link->first-link->second;

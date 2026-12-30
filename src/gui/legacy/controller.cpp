@@ -1917,6 +1917,7 @@ void Controller::set_satellite_tracking(bool value) {
 }
 std::optional<std::size_t> Controller::scale_index() const {return impl_->satellites.scale_index();}
 double Controller::scale_hz() const {return impl_->satellites.scale_hz();}
+double Controller::scale_uplink_hz() const {return impl_->satellites.scale_uplink_hz();}
 std::optional<double> Controller::scale_ft_dial_hz() const {return impl_->satellites.scale_ft_dial_hz();}
 std::optional<std::pair<double,double>> Controller::scale_if_search_hz() const {
     return impl_->satellites.scale_if_search_hz();
@@ -1925,7 +1926,8 @@ bool Controller::tune_scale(const ScalePoint& point) {
     auto& p=*impl_;
     if(p.closing||p.observing()||p.scan||!p.satellites.visible()||transmitting()||
        reviewing_distress()||!p.satellites.tune_scale(point))return false;
-    p.satellite_profile(point.mark==ScaleMark::ft||point.mark==ScaleMark::beacon||point.mark==ScaleMark::auxiliary);
+    if(point.path==ScalePath::paired)
+        p.satellite_profile(point.mark==ScaleMark::ft||point.mark==ScaleMark::beacon||point.mark==ScaleMark::auxiliary);
     p.changed_settings();
     return true;
 }
