@@ -13,6 +13,14 @@ notable positive, negative and conditional findings in the relevant maintained
 guide, including their source/geometry limits and when an alternative merits
 reconsideration; a temporary benchmark directory is not durable documentation.
 
+## Virtual radio practice with Codex
+
+Before working on interactive virtual radio practice, read the
+[user's requirements for Codex as a guest operator](docs/virtual-transceiver.md#codex-as-a-guest-operator)
+and the [one-way transfer rules](docs/security.md#one-way-transfers).
+Codex operates the guest in a user-requested virtual session. Do not
+add automatic replies to Data Pump or build an external reply loop.
+
 ## US satellite uplink checks
 
 Before raising an antenna concern under 47 CFR §97.313(f), read the

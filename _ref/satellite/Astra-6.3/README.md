@@ -9,6 +9,8 @@ antenna pointing from the local station.
 
 The [SONATE-2 vertical-antenna study](sonate-vertical-coverage.md) separates
 packet reception from full-page airtime and models the two radio paths.
+The [virtual pass study](virtual-pass.md) adds adverse site geometry,
+two worked examples and frequency-error guidance for each relay.
 
 The [Satellite Recovery experiments](recovery-workbench.md) connect
 blind scans and fragment association to local revisit forecasts and

@@ -410,7 +410,8 @@ Workspace contents have separate purposes:
   general evidence or binary archive, or a session, ownership or task registry,
   and is not routine startup reading. Promote concise useful conclusions,
   including negative findings and assumptions, to maintained docs. Before
-  cleanup, [preserve useful radio recordings in Git](development.md#material-lifecycle).
+  cleanup, [preserve useful test and research recordings in Git](development.md#material-lifecycle).
+  Keep virtual transceiver recordings (`.dpvtr`) out of Git history.
   Remove redundant copies and superseded reports when their purpose ends.
 - `docs/`: current contracts, concise validation status and unfinished plans
   with a concrete next action and review/retirement condition. Git history

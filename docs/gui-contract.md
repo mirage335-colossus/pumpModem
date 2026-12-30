@@ -227,6 +227,12 @@ and have no effect on scheduling or power.
 
 ### Shared transceiver controls
 
+**Proposed [virtual transceiver GUI scope](virtual-transceiver.md#gui-scope).**
+Limit additions to the host and guest choices in **Radio control** and
+the two virtual-only dropdowns in this row. The sole exception is one
+**Virtual Transceiver Recording** entry in the Modem dropdown with its
+own page. Preserve the interface of every existing modem.
+
 The row between the modem selector and the tabs controls the station.
 Changing the visible modem and changing the station owner are separate
 actions. Use **Radio control** and **Radio mode** to select manual or

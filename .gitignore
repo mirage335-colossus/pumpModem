@@ -7,6 +7,8 @@
 __pycache__/
 *.pyc
 *.wav
+# Virtual Transceiver Recording libraries (*.dpvtr) are shared manually.
+*.[dD][pP][vV][tT][rR]
 *.key
 *.pad
 *.pump

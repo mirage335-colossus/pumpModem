@@ -389,6 +389,29 @@ See the [IC-7100 recordings](../tests/fixtures/legacy/ic7100-time/README.md).
 Keep duplicate working copies, generated conversions and unrelated logs
 out of the fixture set.
 
+Reserve the `.dpvtr` extension for Virtual Transceiver Recording libraries.
+The planned writer uses **lossless FLAC level 3 only** for new recordings
+and appends. Keep the preset fixed, with no compression selector or
+automatic escalation. Preserve every original integer PCM sample,
+including the background. Exclude lossy preprocessing, precision reduction
+and alternate codecs. FLAC can store incompressible samples in verbatim
+subframes. Use one playback path and validate the actual stream parameters.
+The [FLAC stream header](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.2)
+does not identify the encoder preset.
+
+Prioritize receiver work during accelerated replay. Decode on demand with
+bounded read-ahead, without reserving a CPU core or reducing the receiver
+worker budget. Treat 1,440× as a ceiling. Advance the shared clock as fast
+as all participating stations can sustain up to the selected rate, preserving
+every sample and simulated propagation delay. See the
+[compression and replay measurements](../_ref/interference_distortion-matrixModem/measurements/recording-compression.md).
+
+Keep these libraries and any recordings extracted from them out of Git
+history. End temporary library filenames with `.dpvtr` as well so the same
+ignore rule applies. Sharing is optional and manual, for example through
+a GitHub release asset. The fixture policy above still applies to
+independently collected test and research recordings.
+
 Maintain one canonical implementation for each supported path. Remove obsolete
 implementations and their obsolete tests, standalone copies, build wiring and
 executable code inside evidence bundles rather than moving them into archives.

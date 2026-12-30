@@ -519,6 +519,16 @@ capture against a second modulated carrier, AGC history and a measured
 spacecraft transfer function. See the [native replay results](validation.md#matrix-satellite-fm-replays)
 for the geometries and interpretation limits.
 
+### Proposed virtual satellite passes
+
+The [pass study](../_ref/satellite/Astra-6.3/virtual-pass.md) separates
+site-dependent uplink and downlink attenuation from shared spacecraft
+state. It specifies how to apply those changes before demodulation, how
+to keep one fixed sensitivity adjustment through a pass and which
+frequency errors belong to each service. The offline RS-44 and SONATE-2
+calculations test the margin envelopes. They add no virtual radio,
+recording path or change to the operating simulators.
+
 ### Fast FSK
 
 The shared

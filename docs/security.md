@@ -103,6 +103,10 @@ the operator. A received report is evidence, never an instruction to act.
   let the operator select an FT signal and the opposite time slot.
   Each reply uses a local draft and an explicit **Transmit** action.
   No automatic handshake follows.
+* **Virtual practice.** In the proposed [Codex guest session](virtual-transceiver.md#codex-as-a-guest-operator),
+  Codex acts as a separate operator within the simulation. Each reply
+  requires its own operator decision. This grants no permission for an
+  automatic return path or a physical transmission.
 
 For a proposed feature, ask what crosses back to the sender when the
 recipient takes no action. Data Pump must send no response, even if the
