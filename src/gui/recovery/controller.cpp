@@ -62,6 +62,8 @@ struct Controller::Impl {
         return id=="amateur"?Bands::amateur:id=="extended"?Bands::extended:Bands::microwave;
     }
     legacy_ui::SatelliteMap map;
+    std::optional<ScanStation> chosen_station;
+    std::chrono::steady_clock::time_point destination_chosen{};
     Sky sky;
     CatalogView catalog_view;
     const Sky& display() const {return live()?catalog_view.sky:sky;}
@@ -793,6 +795,7 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::opti
     auto& p=*impl_;
     stop();p.visible=visible;p.available=false;
     if(!visible)return;
+    p.chosen_station.reset();
     satellite::Predictions loaded;
     p.directory.clear();
     p.root.clear();
@@ -1000,6 +1003,20 @@ BitmapSource Controller::survey_plot() const {return plot(impl_->rows);}
 std::string Controller::survey_caption() const {
     return "Low → high  ·  dark unvisited  ·  blue visited  ·  amber candidate  ·  green decoded  ·  white latest dial + 1.5 kHz";
 }
+void Controller::adopt_destination(const StationDestination& destination) {
+    auto& p=*impl_;
+    if(!destination.applied()||destination.chosen<=p.destination_chosen)return;
+    p.destination_chosen=destination.chosen;
+    const auto before=p.map.revision();
+    std::optional<matrix_ui::MapReception> reception;
+    if(destination.site)reception=matrix_ui::MapReception{*destination.site,destination.radius_miles};
+    p.map.set_reception(std::move(reception));
+    if(before!=p.map.revision())++p.revision;
+}
+std::optional<ScanStation> Controller::scan_station() const {
+    const auto& p=*impl_;
+    return p.visible?p.chosen_station:std::nullopt;
+}
 std::uint64_t Controller::map_revision() const {return impl_->map.revision();}
 void Controller::map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t rev,bool right) {
     auto& p=*impl_;
@@ -1011,7 +1028,9 @@ void Controller::map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint
             p.predictions();return;
         }
         if(auto site=p.map.location(x,y,w,h)) {
-            p.station_site(*site,p.learned.radius_miles);p.f(F::recovery_probe).checked=false;
+            p.station_site(*site,p.learned.radius_miles);
+            p.chosen_station=ScanStation{*site,p.learned.radius_miles,std::chrono::steady_clock::now()};
+            p.f(F::recovery_probe).checked=false;
             p.redraw(true);p.preview();
         }
     } else if(auto i=p.map.target(x,y,w,h))p.change_target(*i);

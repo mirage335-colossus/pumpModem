@@ -1941,6 +1941,31 @@ void Controller::set_scan_station(std::optional<ScanStation> station) {
         impl_->update_ft_map(true);
     }
 }
+void Controller::adopt_station(const ScanStation& station) {
+    const auto before=impl_->satellites.scan_station();
+    impl_->satellites.adopt_station(station);
+    if(before==impl_->satellites.scan_station())return;
+    impl_->update_templates();
+    impl_->update_ft_map(true);
+    ++impl_->revision;
+}
+std::optional<ScanStation> Controller::scan_station() const {
+    return impl_->satellites.scan_station();
+}
+void Controller::adopt_destination(const StationDestination& destination) {
+    const auto before=impl_->satellites.map_revision();
+    impl_->satellites.adopt_destination(destination);
+    if(before==impl_->satellites.map_revision())return;
+    impl_->update_ft_map(true);
+    ++impl_->revision;
+}
+void Controller::poll_station_identity() {
+    auto& p=*impl_;
+    if(p.closing)return;
+    if(!p.keys.poll(true))return;
+    p.traffic.refresh_trust(p.f(F::legacy_transcript));p.validate_labels();
+    p.verification_status();p.presented.clear();p.key_estimate();p.update_templates();++p.revision;
+}
 std::optional<ScanStation> Controller::apply_gnss_site() {
     if(!enabled(C::legacy_gnss_apply))return {};
     auto& p=*impl_;

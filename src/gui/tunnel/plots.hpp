@@ -14,7 +14,7 @@ namespace datapump::gui::tunnel_ui {
 // Snapshot of the tunnel relay geometry at a UTC instant. The shared
 // satellite map supplies the ordinary world map, track, footprint and labels.
 BitmapSource map(const tunnel::Mission&, std::string_view relay_id, double utc,
-                 std::optional<tunnel::Site> destination={}, bool expanded=false);
+                 std::optional<tunnel::Site> destination={}, bool expanded=false,unsigned destination_radius=0);
 
 // Fixed relay-channel readout. Each bar is centered on the nominal RF
 // frequency and marks the forecast's live Doppler-corrected frequency.

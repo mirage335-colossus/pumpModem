@@ -253,9 +253,39 @@ struct Application::Impl {
     ResourceMonitor resources;
     matrix_ui::Controller matrix_controller;
     tunnel_ui::Controller tunnel_controller;
+    // Only applied choices cross map boundaries. Each endpoint has its own
+    // timestamp so an older panel can never resurrect a cleared destination.
+    std::optional<ScanStation> shared_self;
+    StationDestination shared_other;
+    void share_positions() {
+        for(const auto& station:{legacy_controller.scan_station(),matrix_controller.scan_station(),
+                                tunnel_controller.scan_station(),recovery.scan_station()})
+            if(station&&station->applied()&&(!shared_self||station->chosen>shared_self->chosen))shared_self=station;
+        for(const auto& other:{matrix_controller.station_destination(),tunnel_controller.station_destination()})
+            if(other.applied()&&other.chosen>shared_other.chosen)shared_other=other;
+        if(shared_self) {
+            legacy_controller.adopt_station(*shared_self);
+            matrix_controller.adopt_station(*shared_self);
+        }
+        if(shared_other.chosen!=Clock::time_point{}) {
+            matrix_controller.adopt_destination(shared_other);
+            tunnel_controller.adopt_destination(shared_other);
+            legacy_controller.adopt_destination(shared_other);
+            viewer.adopt_destination(shared_other);
+            recovery.adopt_destination(shared_other);
+        }
+    }
+    ScanStation station_location() {
+        if(shared_self)return *shared_self;
+        return legacy_controller.prediction_station(matrix_controller.scan_station());
+    }
+    void tunnel_identity() {
+        legacy_controller.poll_station_identity();
+        tunnel_controller.station_callsign(legacy_controller.field(ui::Field::legacy_callsign).text);
+    }
     Transceiver station;
     // Keep display positions, previews and clicks independent of both live
-    // controllers. Copy only the applied station and elevation criterion.
+    // controllers. Share the applied sites and elevation criterion.
     std::vector<ui::FieldState> viewer_fields=std::vector<ui::FieldState>(std::size_t(ui::Field::count));
     legacy_ui::SatellitePanel viewer;
     recovery_ui::Controller recovery;
@@ -310,7 +340,7 @@ struct Application::Impl {
                                tunnel_controller.field(ui::Field::tunnel_source).selected=="live");
     }
     void show_tunnel(bool permit_saves,bool managing=false) {
-        const auto location=legacy_controller.prediction_station(matrix_controller.scan_station());
+        const auto location=station_location();
         sync_tunnel_input();
         tunnel_controller.show(true,location.site,legacy_controller.field(ui::Field::legacy_callsign).text,
                                automatic_saving_armed&&permit_saves,location.radius_miles,location.chosen,managing);
@@ -324,8 +354,8 @@ struct Application::Impl {
         viewer_fields[std::size_t(minimum)].selected=legacy_controller.field(minimum).selected;
         const auto matrix=matrix_controller.scan_station();
         const auto recent=models?models->last_receiver():std::nullopt;
-        if(matrix||legacy_controller.satellite_site()) {
-            const auto location=legacy_controller.prediction_station(matrix);
+        if(shared_self||matrix||legacy_controller.satellite_site()) {
+            const auto location=station_location();
             const bool matches=recent&&recent->site==location.site&&recent->radius==location.radius_miles;
             viewer.show_screensaver(true,location.site,location.radius_miles,matches?recent->tag:0);
         } else if(recent) {
@@ -608,6 +638,7 @@ bool Application::tick() {
     }
     if(impl_->predictions()&&!closing()&&!impl_->draining()) {
         if(now<impl_->next_presentation)return false;
+        if(!launch.smoke&&!launch.simulation_only)impl_->tunnel_identity();
         impl_->tunnel_controller.poll(impl_->started_session&&!impl_->station.radio_audio());
         if(impl_->review_after_stop&&!impl_->tunnel_controller.running())impl_->refresh_manager();
         impl_->next_presentation=now+std::chrono::milliseconds(200);
@@ -616,6 +647,7 @@ bool Application::tick() {
     if(impl_->tunnel_selected()&&!closing()) {
         if(now>=impl_->next) {
             const auto before=impl_->tunnel_controller.revision();
+            if(!impl_->draining()&&!launch.smoke&&!launch.simulation_only)impl_->tunnel_identity();
             // Manual uses ordinary input devices. The shared discovery worker
             // only lists choices here. Tunnel alone acquires the input stream.
             if(impl_->started_session&&impl_->station.tunnel_manual()&&!launch.smoke&&!launch.simulation_only&&
@@ -896,6 +928,7 @@ void Application::select(ui::Field field,std::string id) {
             return;
         }
         dismiss_overlay();++impl_->mode_generation;
+        impl_->share_positions();
         impl_->revoke_clipboard();
         const bool leaving_screensaver=impl_->screensaver();
         if(id=="screensaver") {
@@ -952,7 +985,8 @@ void Application::select(ui::Field field,std::string id) {
                 impl_->recovery_view=ui::Command::recovery_overview;
                 impl_->recovery.set_cq(impl_->legacy_controller.field(ui::Field::legacy_template_cq).text,
                                        impl_->legacy_controller.field(ui::Field::legacy_sat_qo_rx_lo).text);
-                impl_->recovery.show(true,impl_->legacy_controller.satellite_site(),impl_->legacy_controller.satellite_radius());
+                const auto location=impl_->station_location();
+                impl_->recovery.show(true,location.site,location.radius_miles);
             } else if(impl_->screensaver()) impl_->show_map();
         }
         if(impl_->predictions()) {
@@ -1123,8 +1157,11 @@ void Application::activate(ui::Command command) {
     if(impl_->predictions()) {
         if(!enabled(command))return;
         if(command!=ui::Command::satellite_save)impl_->matrix_controller.activate(command);
-        if(command==ui::Command::satellite_reload&&!impl_->models->pending_imports())
+        if(command==ui::Command::satellite_reload&&!impl_->models->pending_imports()) {
             impl_->legacy_controller.reload_predictions();
+            impl_->share_positions();
+            impl_->show_tunnel(false,true);
+        }
         impl_->refresh_manager(command==ui::Command::satellite_save);
         return;
     }
@@ -1170,8 +1207,10 @@ void Application::activate(ui::Command command) {
     }
     if(command==ui::Command::legacy_gnss_apply) {
         if(enabled(command))
-            if(auto site=impl_->legacy_controller.apply_gnss_site())
+            if(auto site=impl_->legacy_controller.apply_gnss_site()) {
                 impl_->matrix_controller.use_gnss_site(*site);
+                impl_->share_positions();
+            }
         return;
     }
     if(legacy_ui::owns(command)) {
@@ -1407,6 +1446,7 @@ void Application::dismiss_overlay() {
         if(impl_->tunnel_selected())impl_->tunnel_controller.dismiss_map();
         if(impl_->matrix_selected()&&page()==ui::Page::matrix_satellite)
             impl_->matrix_controller.dismiss_satellite_map();
+        impl_->share_positions();
         impl_->practice_guide=false;
         impl_->overlay.reset();++impl_->presentation_revision;
     }
@@ -1989,6 +2029,7 @@ void Application::select_page(ui::Page page) {
         const bool leaving_tunnel_live=impl_->tunnel_selected()&&impl_->page==ui::Page::tunnel_live&&
             page!=ui::Page::tunnel_live;
         if(impl_->page!=page) {
+            impl_->share_positions();
             if(impl_->legacy_selected()) {
                 if(impl_->page==ui::Page::legacy_map)impl_->revoke_clipboard();
                 if(page==ui::Page::legacy_map)

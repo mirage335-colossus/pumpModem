@@ -608,7 +608,11 @@ defaults to 5 miles. All operators can enter signed coordinates for
 either site, then use **Apply station** or **Apply RX** for that row.
 Closing the map discards unapplied Self edits. Pending Other edits block
 scheduling until you apply them or choose a destination. A GNSS-community
-position accepted on the Legacy GNSS page sets Self.
+position accepted on the Legacy GNSS page sets Self. The applied Self site
+and radius follow you between the satellite maps, including Screensaver.
+Matrix and [Satellite Tunnel](satellite-tunnel.md#station-and-map) also
+share Other and its marker for this session. Matrix plans for the selected
+reception area. Tunnel checks visibility at its center.
 
 Use **Filter locations** to narrow both dropdowns as you type. With **Quick picks** selected, a blank
 field shows ten shortcuts. Typing searches the [whole offline catalog](../_ref/satellite/Astra-6.3/place-catalog.md).

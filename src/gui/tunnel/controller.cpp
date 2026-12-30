@@ -18,6 +18,7 @@
 #include "datapump/runtime.hpp"
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/storage.hpp"
+#include "datapump/satellite/station_time.hpp"
 #include "datapump/satellite/observation_exchange.hpp"
 #include <algorithm>
 #include <array>
@@ -43,24 +44,6 @@ using Clock=execution::Clock;
 double utc_now() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
-// Station-local preference only. Never infer the packet source from a
-// message, a received callsign, or the developer's build configuration.
-std::string configured_packet_call() {
-    try {
-        const auto file=satellite::prediction_directory().parent_path()/"tunnel-callsign.txt";
-        std::error_code error;
-        if(!std::filesystem::is_regular_file(file,error))return {};
-        std::ifstream input(file,std::ios::binary);
-        std::array<char,12> buf{};
-        input.read(buf.data(),buf.size());
-        if(!input.eof()||input.bad())return {};
-        std::string call(buf.data(),std::size_t(input.gcount()));
-        if(call.ends_with('\n'))call.pop_back();
-        if(call.ends_with('\r'))call.pop_back();
-        if(valid_station_callsign(call))return call;
-    } catch(const std::exception&) { /* The editable field remains available. */ }
-    return {};
-}
 std::filesystem::path path(const std::string& utf8) {
     return std::filesystem::path(std::u8string(utf8.begin(),utf8.end()));
 }
@@ -78,6 +61,56 @@ double coordinate(const std::string& text,double limit) {
     if(result.ec!=std::errc{}||result.ptr!=end||!std::isfinite(value)||std::abs(value)>limit)
         throw Error("Check the station latitude and longitude.");
     return value;
+}
+// The map can show passes that never enter the operating mask. Describe
+// their geometry separately, without feeding a horizon-only pass to TX.
+std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double now,
+        std::size_t size,bool file,const Outgoing* resume,const std::optional<ApprovedPass>& offer) {
+    std::vector<std::pair<double,std::string>> rows;
+    for(const auto& relay:tunnel::relays()) {
+        if(!s.schedules(relay.id)||(resume&&!resume->relay_id.empty()&&resume->relay_id!=relay.id))continue;
+        const auto horizon=mission.forecast(relay.id,now,0,86400);
+        const auto operating=mission.forecast(relay.id,now,5,86400);
+        for(const auto& pass:horizon.passes) {
+            if(pass.end_utc<=now)continue;
+            std::ostringstream line;
+            line<<relay.name<<" · peak "<<satellite::station_time(s.site,pass.peak_utc)
+                <<" · "<<std::fixed<<std::setprecision(1)<<pass.peak_elevation_deg<<"° · ";
+            const auto window=std::ranges::find_if(operating.passes,[&](const auto& p) {
+                return p.end_utc>pass.start_utc&&p.start_utc<pass.end_utc&&p.end_utc>now;
+            });
+            if(pass.peak_elevation_deg<5)line<<"below 5° minimum";
+            else if(window==operating.passes.end())line<<"outside usable window";
+            else if(offer&&offer->relay_id==relay.id&&offer->plan.window.open>=pass.start_utc&&
+                    offer->plan.window.open<pass.end_utc)line<<"TX preview";
+            else if(offer&&window->start_utc>offer->plan.window.open)line<<"later pass";
+            else try {
+                // Use the actual draft and both endpoints to explain a skipped
+                // earlier pass. Never treat the diagnostic as an approval.
+                const auto plan=schedule(s,relay,{&*window,1},now+preparation_seconds(s,relay),
+                                         size,file,resume,false,&mission);
+                if(!plan.window.repetitions) {
+                    if(!mission.prediction_valid(relay.norad,window->start_utc,window->start_utc))
+                        line<<"prediction unavailable";
+                    else if(s.destination)line<<"no usable window for both sites";
+                    else line<<"too short or prediction expires";
+                } else if(plan.partial)line<<"partial · "<<plan.exchanges()<<" fields";
+                else if(!mission.prediction_valid(relay.norad,plan.window.open,
+                        std::min(plan.window.close,plan.window.open+plan.exchanges()*plan.train.exchange)))
+                    line<<"prediction expires";
+                else line<<"alternate pass";
+            } catch(const Error& e) {line<<e.what();}
+            rows.emplace_back(pass.peak_utc,line.str());
+        }
+    }
+    std::ranges::sort(rows);
+    std::string text;
+    for(const auto& row:rows) {
+        if(text.size()+row.second.size()+1>8192)break;
+        if(!text.empty())text+='\n';
+        text+=row.second;
+    }
+    return text.empty()?"No enabled pass above the horizon in the next 24 h.":text;
 }
 Bytes read_attachment(const std::string& text) {
     const auto file=path(text);
@@ -113,6 +146,8 @@ struct Controller::Impl {
     std::shared_ptr<satellite::ObservationExchange> exchange,simulation_imports;
     unsigned radius_miles=5;
     Clock::time_point site_chosen{};
+    StationDestination destination;
+    bool callsign_edited=false;
     bool probing=false,worker_failed=false,check_release=false,manual=false;
     std::string input_device="default",input_channels="left";
     std::uint64_t shift_hz=0;
@@ -252,18 +287,23 @@ struct Controller::Impl {
         return selected=="auto"?0:unsigned(std::stoul(selected));
     }
     double utc() const {return hardware.satellite_clock?hardware.satellite_clock():utc_now();}
+    satellite::Site self_site() const {
+        return {coordinate(f(F::tunnel_latitude).text,90),coordinate(f(F::tunnel_longitude).text,180),altitude};
+    }
+    std::optional<satellite::Site> other_site() const {
+        const auto& lat=f(F::tunnel_rx_latitude).text;
+        const auto& lon=f(F::tunnel_rx_longitude).text;
+        if(lat.empty()&&lon.empty())return {};
+        satellite::Site rx{coordinate(lat,90),coordinate(lon,180)};
+        rx.altitude_m=satellite::terrain_height_m(rx.latitude_deg,rx.longitude_deg)+satellite::geoid_undulation_m(rx);
+        return rx;
+    }
     Settings settings(bool receiving=false) const {
         Settings s;
         const auto value=[&](F id){return unsigned(std::stoul(f(id).selected));};
         s.keys=keys;s.channel=f(F::tunnel_channel).text;s.radius_miles=radius_miles;
-        if(!receiving||!manual)
-            s.site={coordinate(f(F::tunnel_latitude).text,90),coordinate(f(F::tunnel_longitude).text,180),altitude};
-        if(!receiving&&(!f(F::tunnel_rx_latitude).text.empty()||!f(F::tunnel_rx_longitude).text.empty())) {
-            auto& rx=s.destination.emplace();
-            rx.latitude_deg=coordinate(f(F::tunnel_rx_latitude).text,90);
-            rx.longitude_deg=coordinate(f(F::tunnel_rx_longitude).text,180);
-            rx.altitude_m=satellite::terrain_height_m(rx.latitude_deg,rx.longitude_deg)+satellite::geoid_undulation_m(rx);
-        }
+        if(!receiving||!manual)s.site=self_site();
+        if(!receiving)s.destination=other_site();
         s.target=f(F::tunnel_target).selected;s.callsign=f(F::tunnel_callsign).text;
         s.auto_relays=auto_relays;
         s.divider=divider();
@@ -355,6 +395,7 @@ struct Controller::Impl {
         f(F::tunnel_acquisition).enabled=allow_radio&&idle;
         f(F::tunnel_monitor_echo).enabled=allow_radio&&live()&&!manual&&idle;
         f(F::tunnel_clock_status).visible=live()&&!manual;
+        f(F::tunnel_outlook).visible=live()&&!manual&&allow_radio;
         if(managing) {
             if(!idle)status("Finish the pending Tunnel operation before changing probe settings.");
             else if(!may_probe)status(std::string(requirement));
@@ -385,6 +426,8 @@ struct Controller::Impl {
     void preview(bool draw=true) {
         if(!mission||managing)return;
         if(draw)scale={};
+        auto& outlook=f(F::tunnel_outlook).text;
+        if(armed_relay.empty())outlook.clear();
         preview_radio.mode.clear();preview_radio.dial.clear();
         invalidate_offers();
         std::string_view modes;
@@ -434,7 +477,9 @@ struct Controller::Impl {
                     try {noise_offer=offer_pass(*view,s,now,0,false,nullptr,true);}
                     catch(const Error&) {noise_offer.reset();}
                 }
-                tx_offer=offer_pass(*view,s,now,size,!attachment.empty(),resume);
+                try {tx_offer=offer_pass(*view,s,now,size,!attachment.empty(),resume);}
+                catch(const Error& e) {outlook=e.what();throw;}
+                outlook=pass_outlook(*view,s,now,size,!attachment.empty(),resume,tx_offer);
             }
             const bool no_auto_offer=s.live&&!s.manual&&allow_radio&&s.target=="auto"&&!tx_offer;
             const auto* target=!armed_relay.empty()?tunnel::relay(armed_relay):
@@ -444,8 +489,8 @@ struct Controller::Impl {
             auto_sonate=target&&target->id=="sonate-2";
             update_loss_control();
             if(draw) {
-                sky=map(*view,target?target->id:"",now,s.destination);
-                expanded_sky=map(*view,target?target->id:"",now,s.destination,true);
+                sky=map(*view,target?target->id:"",now,s.destination,false,destination.radius_miles);
+                expanded_sky=map(*view,target?target->id:"",now,s.destination,true,destination.radius_miles);
             }
             map_label=s.destination?"Planning for both stations":"Planning for local coverage";
             const auto fc=target?view->forecast(target->id,now,5,86400):tunnel::Forecast{};
@@ -474,8 +519,8 @@ struct Controller::Impl {
                 const auto& plan=tx.window;
                 const auto seconds=tx.train.exchange*tx.exchanges();
                 std::ostringstream line;
-                if(tx_offer)line<<"TX "<<target->name<<" · "<<time_label(plan.open)
-                                <<" to "<<time_label(tx_offer->end())<<" · ";
+                if(tx_offer)line<<"TX "<<target->name<<" · "
+                                <<schedule_window_label(s.site,plan.open,tx_offer->end())<<" · ";
                 if(tx.sonate_required) {
                     if(!tx_offer)line<<target->name<<" · ";
                     line<<"scheduled analog · 96-character fields · 12.5 bit/s during field · ";
@@ -504,7 +549,7 @@ struct Controller::Impl {
                 if(tx.limited_repair)line<<" · limited interruption reserve";
                 if(s.live) {
                     if(!plan.repetitions)line<<(tx.sonate_required?" · no scheduled field window in 24 h":" · no schedulable window in 24 h");
-                    else if(!tx_offer)line<<" · "<<time_label(plan.open);
+                    else if(!tx_offer)line<<" · "<<schedule_time_label(s.site,plan.open);
                     if(plan.repetitions&&plan.close-plan.open+.001<seconds)line<<" · partial";
                     const double planned_end=std::min(plan.close,plan.open+seconds);
                     const bool valid=plan.repetitions&&view->prediction_valid(target->norad,
@@ -516,7 +561,7 @@ struct Controller::Impl {
                     if(fc.historical_guard)line<<" · widened RX search";
                     if(!plan.repetitions)line<<" · no complete window";
                     else if(!valid)line<<" · prediction not valid through planned window; TX unavailable";
-                    else line<<" · model valid through "<<time_label(fc.valid_until_utc);
+                    else line<<" · model valid through "<<schedule_time_label(s.site,fc.valid_until_utc);
                 } else {
                     if(s.simulation_seconds)
                         line<<(plan.repetitions?" · fits ":" · exceeds ")<<s.simulation_seconds<<" s";
@@ -524,7 +569,7 @@ struct Controller::Impl {
                         const auto mask=s.simulation_clear_horizon?5:10;
                         if(!plan.repetitions)line<<" · no fit above "<<mask<<"° in 24 h";
                         else line<<" · "<<tx.predicted_overlap_seconds<<" s above "<<mask<<"° · "
-                                 <<tx.edge_obstructed_seconds<<" s masked · "<<time_label(tx.predicted_pass_start_utc)
+                                 <<tx.edge_obstructed_seconds<<" s masked · "<<schedule_time_label(s.site,tx.predicted_pass_start_utc)
                                  <<" · peak "<<tx.predicted_peak_deg<<"°";
                     }
                     if(target->id=="sonate-2"&&!s.simulation_seconds)
@@ -1029,11 +1074,9 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::stri
     if(p.managing&&!managing)p.reload={};
     p.retry={};
     p.visible=true;p.managing=managing;p.save_predictions=save;
-    if(!p.mission) {
-        p.mission.emplace();
-        if(valid_station_callsign(call))p.f(F::tunnel_callsign).text=std::move(call);
-        else if(p.allow_radio)p.f(F::tunnel_callsign).text=configured_packet_call();
-    }
+    if(!p.mission)p.mission.emplace();
+    if(!p.callsign_edited&&p.configurable()&&!p.paused())
+        p.f(F::tunnel_callsign).text=valid_station_callsign(call)?std::move(call):std::string{};
     if(!managing&&p.exchange) {
         p.simulation_imports=p.exchange->imports_only();
         p.mission->exchange(p.simulation_imports);
@@ -1048,6 +1091,46 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::stri
         (p.keys.encryption.has_private_confidentiality()?"Private key selected. Check authorization before TX.":
             "AMATEUR zeros provide no privacy."));
     p.refresh();p.preview();
+}
+void Controller::station_callsign(std::string_view call) {
+    auto& p=*impl_;
+    // The Legacy identity can arrive asynchronously after entering Tunnel.
+    // An explicit packet edit (including clearing the box) owns the draft.
+    if(p.callsign_edited||!p.configurable()||p.paused()||p.pending||p.f(F::tunnel_probes).checked)return;
+    if(!valid_station_callsign(call))call={};
+    auto& current=p.f(F::tunnel_callsign).text;
+    if(current==call)return;
+    current=call;
+    p.refresh();p.preview(false);++p.revision;
+}
+std::optional<ScanStation> Controller::scan_station() const {
+    const auto& p=*impl_;
+    if(p.site_chosen==Clock::time_point{})return {};
+    try {return ScanStation{p.self_site(),p.radius_miles,p.site_chosen};}
+    catch(const Error&) {return {};} // Incomplete coordinate edits stay local.
+}
+StationDestination Controller::station_destination() const {
+    const auto& p=*impl_;
+    if(p.destination.chosen==Clock::time_point{})return {};
+    // A partially edited coordinate pair must not export a transient point
+    // assembled from the new latitude and the previous longitude.
+    try { (void)p.other_site(); }
+    catch(const Error&) {return {};}
+    return p.destination;
+}
+void Controller::adopt_destination(const StationDestination& other) {
+    auto& p=*impl_;
+    if(!other.applied()||other.chosen<=p.destination.chosen||!p.configurable()||p.paused()||p.pending)return;
+    p.destination=other;
+    p.f(F::tunnel_rx_latitude).text=other.site?coordinate_text(other.site->latitude_deg):"";
+    p.f(F::tunnel_rx_longitude).text=other.site?coordinate_text(other.site->longitude_deg):"";
+    p.f(F::tunnel_peer).selected=other.site?"map":"nearby";
+    if(other.site)for(const auto& city:satellite::satellite_places)
+        if(std::abs(city.site.latitude_deg-other.site->latitude_deg)<1e-6&&
+           std::abs(city.site.longitude_deg-other.site->longitude_deg)<1e-6) {
+            p.f(F::tunnel_peer).selected=city.name;break;
+        }
+    p.places();p.invalidate_offers();p.redraw={};++p.revision;
 }
 void Controller::poll(bool available) {
     auto& p=*impl_;
@@ -1170,10 +1253,16 @@ void Controller::edit(F id,std::string text) {
         p.status(tunnel::valid_channel(state.text)?"Group channel selected.":"Use 1–5 lowercase letters or 1–5 digits.");
     }
     if(id==F::tunnel_message)p.redraw={};
-    if(id==F::tunnel_callsign)
+    if(id==F::tunnel_callsign) {
+        p.callsign_edited=true;
         p.status(valid_station_callsign(state.text)?"AX.25 source address set.":
             "Enter a station callsign with letters and digits, optionally followed by -0 to -15.");
+    }
     if(id==F::tunnel_rx_latitude||id==F::tunnel_rx_longitude) {
+        try {
+            const auto site=p.other_site();
+            p.destination={site,site?p.destination.radius_miles:0,Clock::now()};
+        } catch(const Error&) { /* Share only a complete destination or an explicit clear. */ }
         p.f(F::tunnel_peer).selected=p.f(F::tunnel_rx_latitude).text.empty()&&p.f(F::tunnel_rx_longitude).text.empty()?"nearby":"map";
         p.places();
         p.redraw={};p.invalidate_offers();
@@ -1283,7 +1372,7 @@ void Controller::select(F id,std::string value) {
         }
         const auto* r=tunnel::relay(p.f(F::tunnel_target).selected);
         p.status(p.live()?(r?std::string(r->advisory)+" Confirm activation and authorization before TX.":
-            "Auto offers one relay and UTC window. Check activation before scheduling."):"Local simulation · no radio.");
+            "Auto offers one relay and pass. Check activation before scheduling."):"Local simulation · no radio.");
     }
     if(id!=F::tunnel_acquisition)p.f(F::tunnel_probes).checked=false;
     p.refresh();p.preview();

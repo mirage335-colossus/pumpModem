@@ -5,6 +5,7 @@
 #include "datapump/execution.hpp"
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/storage.hpp"
+#include "datapump/satellite/station_time.hpp"
 #include "datapump/tunnel/transmit.hpp"
 #include "datapump/tunnel/tracking.hpp"
 #include "datapump/tunnel/sonate.hpp"
@@ -77,6 +78,23 @@ std::string time_label(double utc) {
     std::ostringstream out;
     out<<std::put_time(&tm,"%m-%d %H:%M:%S UTC");
     return out.str();
+}
+std::string schedule_time_label(satellite::Site site,double utc) {
+    return satellite::station_time(site,utc,true)+" · "+time_label(utc);
+}
+std::string schedule_window_label(satellite::Site site,double start,double end) {
+    // Keep both local endpoints together. Collapse only identical dates
+    // and zones, so midnight and offset transitions remain explicit.
+    const auto range=[](const std::string& a,const std::string& b) {
+        const auto date=a.find(' ');
+        const auto zone=a.find(' ',date+1);
+        if(zone!=std::string::npos&&zone==date+9&&b.size()>=zone&&
+           a.compare(0,date+1,b,0,date+1)==0&&a.compare(zone,a.npos,b,zone)==0)
+            return a.substr(0,zone)+"–"+b.substr(date+1);
+        return a+" to "+b;
+    };
+    return range(satellite::station_time(site,start,true),satellite::station_time(site,end,true))+
+        " · "+range(time_label(start),time_label(end));
 }
 bool observation_edge(const satellite::Pass& pass,double utc,bool armed,double last_activity) {
     const double duration=pass.end_utc-pass.start_utc;
@@ -454,6 +472,7 @@ std::optional<ApprovedPass> offer_pass(const Mission& mission,const Settings& se
         auto orbit=mission.tracking_orbit(r.norad,open);
         if(!orbit)continue;
         ApprovedPass candidate{std::string(r.id),plan,*orbit,mission.correction(r.norad,open),mission.receiver()};
+        candidate.site=settings.site;
         if(!mission.prediction_valid(r.norad,open,candidate.end()))continue;
         const bool partial=plan.partial||candidate.end()+1.e-6<open+plan.exchanges()*plan.train.exchange;
         candidate.plan.partial=partial;
@@ -504,7 +523,7 @@ matrix_ui::Ic7100Usb await_station(const ApprovedPass& approval,const matrix_ui:
         }
         if(reason!=previous&&events.status) {
             events.status("Waiting for "+reason+" · "+std::string(relay->name)+" · armed "+
-                          time_label(plan.window.open)+" to "+time_label(approval.end())+" · Cancel disarms");
+                          schedule_window_label(approval.site,plan.window.open,approval.end())+" · Cancel disarms");
             previous=reason;
         }
         pause(stop,.25);
@@ -896,7 +915,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     if(!s.live&&!sending)throw Error("Choose IC-7100 for listening or Transmit to run a local simulation.");
     if(s.live&&sending) {
         events.status(std::string(relay->name)+(scheduled?" · scheduled 96": " · "+std::to_string(divider)+"×")+" · armed "+
-            time_label(plan.open)+" to "+time_label(planned_end)+" · "+
+            schedule_window_label(s.site,plan.open,planned_end)+" · "+
             std::to_string(selected.exchanges())+" exchanges remaining · Cancel disarms");
     }
 
@@ -1002,7 +1021,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                        fix&&events.time_fix)events.time_fix(*fix,generation);
                     if(utc>=next_report) {
                         events.status("Auto clock · "+times->status()+
-                            (f.next?" · next relay "+time_label(f.next->start_utc):""));
+                            (f.next?" · next relay "+schedule_time_label(s.site,f.next->start_utc):""));
                         next_report=utc+3;
                     }
                     continue;
@@ -1050,7 +1069,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                         std::to_string(MaintenanceProbe::quiet_passes_required);
                 if(status.planned&&status.next_slot<status.planned_utc.size())
                     probe_status+=" · "+std::to_string(status.next_slot+1)+"/"+
-                        std::to_string(status.planned_utc.size())+" · "+time_label(status.planned_utc[status.next_slot]);
+                        std::to_string(status.planned_utc.size())+" · "+
+                        schedule_time_label(s.site,status.planned_utc[status.next_slot]);
                 if(status.block==ProbeBlock::none) {
                     const auto frame=memory.probes.prepare(c,status.next_slot);
                     if(frame) {
@@ -1113,7 +1133,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                     (f.observed?" · checked orbit":f.corrected?" · checked phase":
                      f.receive_hint?" · RX-only orbit hint":" · catalog")+
                     (f.historical_guard?" · widened for published disagreement":"")+
-                    (f.next?" · next "+time_label(f.next->start_utc):"")+probe_status);
+                    (f.next?" · next "+schedule_time_label(s.site,f.next->start_utc):"")+probe_status);
                 next_report=utc+3;
             }
             radio_rx(true,false,!standby);

@@ -4,6 +4,7 @@
 #include "gui/tunnel/controller.hpp"
 #include "../src/gui/satellite_power.hpp"
 #include "datapump/satellite/storage.hpp"
+#include "datapump/legacy/auth.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -37,7 +38,14 @@ struct DataHome {
     Temp root;
     std::string variable;
     std::optional<std::string> previous;
-    explicit DataHome(std::string name):variable(std::move(name)) {
+    DataHome() {
+#ifdef _WIN32
+        variable="LOCALAPPDATA";
+#elif defined(__APPLE__)
+        variable="HOME";
+#else
+        variable="XDG_DATA_HOME";
+#endif
         if(const auto* value=std::getenv(variable.c_str()))previous=value;
 #ifdef _WIN32
         check(_putenv_s(variable.c_str(),root.dir.string().c_str())==0,"Could not isolate user data directory");
@@ -285,42 +293,164 @@ void continuous_reception() {
           "Manual allowed radio output");
     panel.show(false);
 }
-void saved_station_callsign() {
-#ifdef _WIN32
-    DataHome home("LOCALAPPDATA");
-#elif defined(__APPLE__)
-    DataHome home("HOME");
-#else
-    DataHome home("XDG_DATA_HOME");
-#endif
+void station_callsign() {
+    DataHome home;
     const auto profile=datapump::satellite::prediction_directory().parent_path();
     std::filesystem::create_directories(profile);
-    const auto file=profile/"tunnel-callsign.txt";
-    const auto write=[&](std::string_view contents) {
-        std::ofstream output(file,std::ios::binary|std::ios::trunc);
-        check(bool(output.write(contents.data(),static_cast<std::streamsize>(contents.size()))),
-              "Could not write isolated Tunnel callsign fixture");
-    };
+    // An obsolete preference must never override or supply a public identity.
+    std::ofstream(profile/"tunnel-callsign.txt")<<"AB3PI\n";
     matrix_ui::SatelliteHardware hw;
     hw.discover=[](auto,auto){return matrix_ui::Ic7100Usb{.error="Isolated callsign test"};};
-    tunnel_ui::Controller configured(hw,true);
-    write("AB3PI\r\n");
-    configured.show(true,satellite::Site{30.5052,-97.8203,240.});
-    check(configured.field(F::tunnel_callsign).text=="AB3PI",
-          "Saved valid station callsign was not loaded on first open");
-    configured.show(false);
+    const auto epoch=tunnel::Mission{}.orbit(59112)->epoch_utc();
+    hw.satellite_clock=[epoch]{return epoch;};
+    tunnel_ui::Controller panel(hw,true);
+    panel.show(true,satellite::Site{30.5052,-97.8203,240.});
+    check(panel.field(F::tunnel_callsign).text.empty(),"Tunnel used the old private profile as a default");
+    panel.station_callsign("N0ABC");
+    check(panel.field(F::tunnel_callsign).text=="N0ABC","Late Legacy identity did not arrive");
+    panel.station_callsign("W2XYZ");
+    check(panel.field(F::tunnel_callsign).text=="W2XYZ","An inferred identity masked the new selection");
+    panel.station_callsign("W2XYZ/P");
+    check(panel.field(F::tunnel_callsign).text.empty(),"Incompatible identity left a stale callsign");
+    panel.edit(F::tunnel_callsign,"K1ABC-7");
+    panel.station_callsign("W2XYZ");
+    panel.show(false);
+    panel.show(true,{},"N0ABC");
+    check(panel.field(F::tunnel_callsign).text=="K1ABC-7","Legacy identity overwrote an explicit SSID");
+    panel.edit(F::tunnel_callsign,"");
+    panel.station_callsign("N0ABC");
+    check(panel.field(F::tunnel_callsign).text.empty(),"An explicit clear was overwritten by inference");
+    panel.show(false);
 
-    tunnel_ui::Controller explicit_station(hw,true);
-    explicit_station.show(true,satellite::Site{30.5052,-97.8203,240.},"N0ABC");
-    check(explicit_station.field(F::tunnel_callsign).text=="N0ABC",
-          "Explicit station callsign did not override the saved call");
-    explicit_station.show(false);
-
-    tunnel_ui::Controller invalid_file(hw,true);
-    write("NOT A CALL\n");
-    invalid_file.show(true,satellite::Site{30.5052,-97.8203,240.});
-    check(invalid_file.field(F::tunnel_callsign).text.empty(),
-          "Invalid saved station callsign was admitted");
+    // Start directly on Tunnel with a real, isolated Web of Trust inventory.
+    // A remote public key is never an operator identity.
+#ifdef __APPLE__
+    const auto keys=home.root.dir/"Library"/"Application Support"/"DataPump"/"legacy-keys";
+#else
+    const auto keys=profile/"legacy-keys";
+#endif
+    legacy::auth::Keyring remote(home.root.dir/"remote");
+    const auto pub=remote.generate("W4XYZ");
+    std::filesystem::create_directories(keys);
+    std::filesystem::copy_file(remote.directory()/pub.filename,keys/pub.filename);
+    Application app({.page=P::tunnel_satellite},hw);
+    app.start();
+    const auto wait_for=[&](auto ready) {
+        const auto until=std::chrono::steady_clock::now()+10s;
+        do {
+            app.tick();
+            if(ready())return;
+            std::this_thread::sleep_for(20ms);
+        } while(std::chrono::steady_clock::now()<until);
+        throw std::runtime_error("Tunnel did not discover Legacy identities on direct startup");
+    };
+    wait_for([&]{return !app.field(F::legacy_key_list).records.empty();});
+    check(app.field(F::tunnel_callsign).text.empty(),"Remote public key populated the packet source");
+    legacy::auth::Keyring owner(keys);
+    owner.generate("K2OWN");
+    wait_for([&]{return app.field(F::tunnel_callsign).text=="K2OWN";});
+    check(app.field(F::tunnel_message).text.empty(),"Station identity changed the message");
+    owner.generate("N2OWN");
+    wait_for([&]{return app.field(F::legacy_identity).options.size()==2;});
+    check(app.field(F::tunnel_callsign).text.empty(),"Ambiguous local identities kept an inferred packet source");
+    app.close();
+}
+void shared_map_positions() {
+    DataHome home;
+    matrix_ui::SatelliteHardware hw;
+    hw.discover=[](auto,auto){return matrix_ui::Ic7100Usb{.error="Map test"};};
+    const auto epoch=tunnel::Mission{}.orbit(59112)->epoch_utc();
+    hw.satellite_clock=[epoch]{return epoch;};
+    Application app({.simulation_only=true},hw);
+    app.start();
+    app.select(F::fast_mode,"tunnel");
+    app.select(F::tunnel_source,"simulation");
+    app.select(F::tunnel_place,"Sydney");
+    app.select(F::tunnel_radius,"25");
+    app.select(F::tunnel_peer,"London");
+    const auto same=[&](F a,F b) {
+        const auto& first=app.field(a).text;
+        const auto& second=app.field(b).text;
+        return !first.empty()&&!second.empty()&&std::abs(std::stod(first)-std::stod(second))<1e-6;
+    };
+    app.select(F::fast_mode,"satellite");app.tick();
+    check(same(F::satellite_latitude,F::tunnel_latitude)&&same(F::satellite_longitude,F::tunnel_longitude)&&
+          app.field(F::satellite_radius).selected=="25"&&same(F::satellite_rx_latitude,F::tunnel_rx_latitude)&&
+          same(F::satellite_rx_longitude,F::tunnel_rx_longitude),"Tunnel endpoints did not reach Satellite Matrix");
+    check(same(F::legacy_sat_latitude,F::tunnel_latitude)&&same(F::legacy_sat_longitude,F::tunnel_longitude)&&
+          app.field(F::legacy_sat_radius).selected=="25","Legacy missed the shared Self position and radius");
+    app.select(F::satellite_place,"Austin TX");
+    app.select(F::satellite_peer,"Sydney");
+    app.select(F::satellite_rx_radius,"100");
+    app.select(F::fast_mode,"screensaver");app.tick();
+    app.select(F::fast_mode,"tunnel");app.tick();
+    check(app.field(F::tunnel_place).selected=="Austin TX"&&app.field(F::tunnel_peer).selected=="Sydney"&&
+          same(F::tunnel_latitude,F::satellite_latitude)&&same(F::tunnel_rx_longitude,F::satellite_rx_longitude),
+          "Matrix endpoints failed to cross Screensaver into Tunnel");
+    const auto previous=app.field(F::satellite_rx_latitude).text;
+    app.edit(F::tunnel_rx_latitude,"12");
+    app.edit(F::tunnel_rx_longitude,"-");
+    app.select(F::fast_mode,"satellite");
+    check(app.field(F::satellite_rx_latitude).text==previous&&app.field(F::satellite_rx_radius).selected=="100",
+          "An incomplete destination edit replaced the applied point or radius");
+    app.select(F::fast_mode,"tunnel");
+    app.activate(C::tunnel_clear_down);
+    app.select(F::fast_mode,"satellite");
+    check(app.field(F::satellite_rx_latitude).text.empty()&&app.field(F::satellite_rx_longitude).text.empty()&&
+          app.field(F::satellite_peer).selected=="nearby","Cleared destination reappeared on Matrix");
+    app.select(F::satellite_peer,"London");
+    app.select(F::fast_mode,"tunnel");
+    check(app.field(F::tunnel_peer).selected=="London","A newer destination was lost after a clear");
+    app.select(F::fast_mode,"satellite");
+    app.select(F::satellite_peer,"nearby");
+    app.select(F::fast_mode,"tunnel");
+    check(app.field(F::tunnel_rx_latitude).text.empty()&&app.field(F::tunnel_peer).selected=="nearby",
+          "Matrix clear did not propagate to Tunnel");
+    app.select(F::tunnel_place,"Sydney");
+    app.select(F::tunnel_radius,"25");
+    app.select(F::tunnel_peer,"London");
+    const auto dir=satellite::prediction_directory();
+    check(!satellite::load_latest(dir).site,"Map editing silently saved a station");
+    app.select(F::fast_mode,"predictions");app.tick();
+    const auto until=std::chrono::steady_clock::now()+3s;
+    while(!app.enabled(C::satellite_save)&&std::chrono::steady_clock::now()<until) {
+        app.tick();std::this_thread::sleep_for(5ms);
+    }
+    check(app.enabled(C::satellite_save),"The shared station cannot be saved from Predictions");
+    app.activate(C::satellite_save);
+    const auto saved=satellite::load_latest(dir);
+    check(saved.site&&saved.radius_miles==25&&
+          std::abs(saved.site->latitude_deg-std::stod(app.field(F::tunnel_latitude).text))<1e-6,
+          "Save predictions did not store the last Tunnel position · "+app.field(F::prediction_save_status).text);
+    app.close();
+    Application fresh({.simulation_only=true},hw);
+    fresh.start();fresh.select(F::fast_mode,"tunnel");
+    check(fresh.field(F::tunnel_place).selected=="Sydney"&&fresh.field(F::tunnel_radius).selected=="25"&&
+          fresh.field(F::tunnel_peer).selected=="nearby","Restart lost the saved station or retained a session destination");
+    fresh.close();
+}
+void low_pass_outlook() {
+    tunnel::Mission mission;
+    mission.station({30.5052,-97.8203,240.});
+    const auto epoch=mission.orbit(59112)->epoch_utc();
+    for(unsigned day=0;day<7;++day) {
+        const auto now=epoch+day*86400.;
+        const auto horizon=mission.forecast("sonate-2",now,0,86400);
+        if(std::ranges::none_of(horizon.passes,[](const auto& pass){return pass.peak_elevation_deg<5.;}))continue;
+        matrix_ui::SatelliteHardware hw;
+        hw.discover=[](auto,auto){return matrix_ui::Ic7100Usb{.error="Offline forecast"};};
+        hw.satellite_clock=[now]{return now;};
+        tunnel_ui::Controller panel(hw,true);
+        panel.show(true,mission.station(),"K2OWN");
+        panel.edit(F::tunnel_message,"ab3pi");
+        const auto& text=panel.field(F::tunnel_outlook).text;
+        check(text.find("below 5° minimum")!=text.npos,"A low SONATE-2 pass vanished without an explanation");
+        check(text.find("TX preview")!=text.npos||!panel.enabled(C::tunnel_transmit),
+              "Unmarked horizon pass offered for transmission");
+        panel.show(false);
+        return;
+    }
+    throw std::runtime_error("Bundled SONATE-2 week lacks a low pass for the outlook test");
 }
 void offline_transmit_schedule() {
     const auto epoch=tunnel::Mission{}.orbit(59112)->epoch_utc();
@@ -365,10 +495,12 @@ void offline_transmit_schedule() {
           "Valid Auto schedule required an already available radio or explicit target · "+
           panel.field(F::tunnel_rate).text);
     const auto ready=panel.field(F::tunnel_rate).text;
+    const auto& outlook=panel.field(F::tunnel_outlook).text;
     bool concrete=false;
     for(const auto& relay:tunnel::relays())
         concrete=concrete||ready.find(relay.name)!=std::string::npos;
-    check(concrete&&ready.find("SONATE-2")!=std::string::npos&&ready.find("UTC")!=std::string::npos,
+    check(concrete&&ready.find("SONATE-2")!=std::string::npos&&ready.find("UTC")!=std::string::npos&&
+          outlook.find("TX preview")!=std::string::npos&&outlook.find("ISS")==std::string::npos,
           "Auto transmit offer did not identify its concrete relay and approved UTC window");
 
     panel.select(F::tunnel_relays,"sonate-2");
@@ -900,9 +1032,12 @@ void map_and_row(Application& app) {
     app.toggle(F::developer_mode,false);
 }
 void run(bool all) {
+    DataHome isolated;
     prediction_settings();
     continuous_reception();
-    saved_station_callsign();
+    station_callsign();
+    shared_map_positions();
+    low_pass_outlook();
     offline_transmit_schedule();
     // No physical device can be discovered by the disconnected stub.
     {

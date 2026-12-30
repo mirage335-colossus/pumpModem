@@ -133,7 +133,7 @@ enum class Field {
     tunnel_place, tunnel_peer, tunnel_area, tunnel_country, tunnel_region, tunnel_place_filter, tunnel_matches, satellite_tx_status,
     prediction_summary, prediction_sources, prediction_save_status,
     simple_mode, legacy_sat_orbit, legacy_sat_radius, tunnel_radius, screensaver_terrain,
-    matrix_mfsk_message_words, tunnel_relays, count
+    matrix_mfsk_message_words, tunnel_relays, tunnel_outlook, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

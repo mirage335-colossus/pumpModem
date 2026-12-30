@@ -80,7 +80,7 @@ struct Keys::Impl {
     std::string hovered,signature_issue;
     bool available=true,allow_mutation=true,can_sign=true,closing=false,working=false,dirty=false,verifying=false;
     bool refresh_identity=false,automatic_file_saving=false;
-    bool scanning=false;
+    bool scanning=false,inferred_station=false;
     std::chrono::steady_clock::time_point next_scan=std::chrono::steady_clock::now()+std::chrono::milliseconds(200);
     std::uint64_t mutation=0;
     struct Confirmation {C command;std::vector<std::string> ids;};
@@ -160,6 +160,22 @@ struct Keys::Impl {
     }
     const KeyInfo* identity() const {
         const auto* key=find(f(F::legacy_identity).selected);return key&&key->has_private?key:nullptr;
+    }
+    // Only follow a change of local identity while the callsign is still
+    // automatic. In particular, don't carry an inferred call to a new store.
+    void infer_station(std::string_view call) {
+        auto& current=f(F::legacy_callsign).text;
+        if(!inferred_station&&!current.empty())return;
+        if(!call.empty()) {
+            for(const auto& key:keys)if(key.has_private&&key.callsign==call) {
+                current=call;f(F::legacy_identity).selected=key.id;
+                inferred_station=true;
+                return;
+            }
+        }
+        if(inferred_station) {
+            current.clear();f(F::legacy_identity).selected.clear();inferred_station=false;
+        }
     }
     bool signer_ready() const {
         const auto* selected=identity();if(!selected)return false;
@@ -309,7 +325,9 @@ bool Keys::edit(F field,std::string value) {
     const auto limit=field==F::legacy_callsign?32u:field==F::legacy_filter_text?180u:4096u;
     if(auto error=ui::edit_error(value,false,limit);!error.empty()) {p.notice(std::move(error));return true;}
     p.cancel_confirmation();p.f(field).text=std::move(value);
+    if(field==F::legacy_callsign)p.inferred_station=false;
     if(field==F::legacy_keys_directory) {
+        p.infer_station({});
         ++p.mutation;
         p.next_scan=std::chrono::steady_clock::now()+std::chrono::milliseconds(300);
         // Never display a new path while signing, receiving keys or reviewing
@@ -335,6 +353,7 @@ bool Keys::select(F field,std::string value) {
     p.cancel_confirmation();
     if(field==F::legacy_identity) {
         if(!key->has_private)return true;
+        p.inferred_station=false;
         p.f(field).selected=key->id;p.f(F::legacy_callsign).text=key->callsign;
     } else {
         if(!p.visible(*key))return true;
@@ -461,12 +480,11 @@ bool Keys::poll(bool watch_directory) {
                 }
                 p.keys=std::move(completed->keys);p.directory=std::move(completed->directory);
                 if(!completed->selected.empty()) {
+                    p.inferred_station=false;
                     p.f(F::legacy_identity).selected=completed->selected;
                     if(const auto* key=p.find(completed->selected))p.f(F::legacy_callsign).text=key->callsign;
                 }
-                if(completed->infer_callsign&&!completed->inferred.empty())p.f(F::legacy_callsign).text=completed->inferred;
-                if(completed->infer_callsign&&!completed->inferred.empty())
-                    for(const auto& key:p.keys)if(key.has_private&&key.callsign==completed->inferred) {p.f(F::legacy_identity).selected=key.id;break;}
+                if(completed->infer_callsign)p.infer_station(completed->inferred);
                 p.rebuild();
             }
             // Only the front offer can be reviewed. While that job runs
@@ -507,12 +525,7 @@ bool Keys::poll(bool watch_directory) {
                 }
                 p.keys=std::move(update.keys);
                 p.directory=std::move(update.directory);p.rebuild();changed=true;
-                if(p.f(F::legacy_callsign).text.empty()&&!update.inferred.empty()) {
-                    p.f(F::legacy_callsign).text=update.inferred;
-                    for(const auto& key:p.keys)if(key.has_private&&key.callsign==update.inferred) {
-                        p.f(F::legacy_identity).selected=key.id;break;
-                    }
-                }
+                p.infer_station(update.inferred);
                 if(initially_opened&&p.offers.empty())p.notice("Loaded "+std::to_string(p.keys.size())+
                     " Legacy public keys. Directory changes are picked up automatically.");
             }

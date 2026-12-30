@@ -49,14 +49,20 @@ const Screen& definitions() {
     static const Screen data=[] {
         Screen out;
         constexpr auto rate_help="Auto listens for both 100× and 50× for existing relays. SONATE-2 Auto schedules eligible unsigned text as 96-character analog fields at 12.5 bit/s during each field. Explicit dividers retain their selected mode. Auto and 5× or slower use historical sideband search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
-        constexpr auto packet_help="AX.25 packet source only. Enter uppercase letters and digits with an optional SSID from -0 to -15. Include any callsign you want in the message separately.";
+        constexpr auto packet_help="Defaults to the local Legacy station identity when available. Edit the AX.25 source separately from the message. Optional SSID from -0 to -15.";
         constexpr auto target_help="Auto schedules the next usable pass among enabled relays. A specific target overrides the Auto schedule list. Passive tracking can listen to all supported relays in Auto.";
-        constexpr auto send_help="Check the displayed relay, UTC time and service activation before sending. Live Transmit arms only that pass and can wait for the IC-7100. Cancel disarms.";
+        constexpr auto send_help="Check the displayed local station time, UTC, relay and service activation before sending. Live Transmit arms only that pass and can wait for the IC-7100. Cancel disarms.";
         constexpr auto noise_help="Select a specific relay for a live noise test.";
         auto relay_list=[](Page page) {
             auto c=setting(Kind::list,Field::tunnel_relays,page,"Auto schedule · click to toggle",
                 "Choose relays for automatic scheduling this session. A specific target overrides this list. Both ISS services start off.");
             c.list_row_height=26;c.scrollable=true;c.purpose=ControlPurpose::operating_parameter;
+            return c;
+        };
+        auto outlook=[](Page page) {
+            auto c=readout(Field::tunnel_outlook,page,"Pass outlook");
+            c.hide_label=true;
+            c.help="Next 24 hours at Self. Each line shows the local time of highest elevation and how the pass fits the draft. Scroll for more. Only Transmit approves the displayed TX window.";
             return c;
         };
         auto add=[&](Control c,Rect cell) {
@@ -129,9 +135,10 @@ const Screen& definitions() {
         button(Command::tunnel_transmit_noise,regular_page,{886,404,156,28},"Transmit noise",noise_help);
         button(Command::tunnel_cancel,regular_page,{1050,404,142,28},"Cancel");
         auto status=readout(Field::tunnel_status,regular_page,"Status");
-        status.hide_label=true;add(status,{520,466,672,42});
+        status.hide_label=true;add(status,{520,436,672,36});
+        add(outlook(regular_page),{520,476,672,36});
         auto rate=readout(Field::tunnel_rate,regular_page,"Rate and security");
-        rate.hide_label=true;add(rate,{520,512,672,42});
+        rate.hide_label=true;add(rate,{520,516,672,38});
         auto received=setting(Kind::list,Field::tunnel_received,regular_page,"Received messages");
         received.list_row_height=36;received.follow_tail=true;received.reveal_selection=true;
         received.empty_text="No received messages";
@@ -190,7 +197,8 @@ const Screen& definitions() {
         live_rate.hide_label=true;dev(live_rate,{0,372,680,42});
         auto results=readout(Field::tunnel_suite_results,live_page,"Test suite results");
         results.byte_limit=fast_suite_log_byte_limit;
-        dev(results,{0,440,680,228});
+        dev(outlook(live_page),{0,418,680,44});
+        dev(results,{0,486,680,182});
         dev(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,live_page,"Test waterfall",
                  "Auto and 5× or slower show the upper sideband after Doppler tracking. At 1–3× the view shows demodulated FM audio."),{694,180,498,294});
         dev(plot(Bitmap::tunnel_cpu,Field::tunnel_cpu_plot,live_page,"CPU utilization",
@@ -221,7 +229,7 @@ Rect bounds(const Control& c,Rect page) {
 }
 
 bool owns(Field f) {return (f>=Field::tunnel_channel&&f<=Field::tunnel_matches&&f!=Field::retired_tunnel_converter)||
-    f==Field::tunnel_radius||f==Field::tunnel_relays;}
+    f==Field::tunnel_radius||f==Field::tunnel_relays||f==Field::tunnel_outlook;}
 bool owns(Command c) {return c>=Command::tunnel_suggest_channel&&c<=Command::tunnel_suite_stop;}
 const std::vector<Control>& screen() {return definitions().controls;}
 }

@@ -189,6 +189,7 @@ struct ApprovedPass {
     satellite::Orbit orbit;
     std::optional<satellite::Adjustment> correction;
     std::uint64_t receiver=0;
+    satellite::Site site{};
     double end() const {
         return std::min(plan.window.close,plan.window.open+plan.exchanges()*plan.train.exchange);
     }
@@ -219,6 +220,8 @@ Schedule schedule(const Settings&,const tunnel::Relay&,std::span<const satellite
                   const tunnel::Mission* predictions=nullptr);
 bool blocked_in_simulation(const Settings&,const Schedule&,std::size_t index);
 std::string time_label(double utc);
+std::string schedule_time_label(satellite::Site site,double utc);
+std::string schedule_window_label(satellite::Site site,double start,double end);
 void run(Job,Memory&,matrix_ui::SatelliteHardware,const Events&,std::stop_token,
          Radio::TransportFactory transport={});
 }

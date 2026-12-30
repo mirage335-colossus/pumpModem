@@ -29,6 +29,8 @@ public:
                         const std::map<int,satellite::Orbit>&,
                         std::optional<std::size_t> selected={});
     void invalidate() {fresh_=false;drag_.reset();}
+    void set_reception(std::optional<matrix_ui::MapReception> reception);
+    const auto& reception() const {return reception_;}
     bool fresh(std::uint64_t revision) const {return fresh_&&revision==revision_;}
     std::uint64_t revision() const {return revision_;}
     bool reports(std::span<const MapPoint>,std::uint64_t revision);
@@ -53,6 +55,7 @@ private:
     std::vector<satellite::Site> reports_;
     std::optional<satellite::Site> site_;
     std::optional<std::size_t> selected_;
+    std::optional<matrix_ui::MapReception> reception_;
     matrix_ui::MapView view_;
     bool oriented_=false;
     bool unknown_=false;

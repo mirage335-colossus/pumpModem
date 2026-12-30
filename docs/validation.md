@@ -895,9 +895,46 @@ rerun of every Matrix test or a new on-air experiment.
 
 ## Satellite Tunnel scheduling and reception controls, 30 December 2026 UTC
 
+An offline replay at 01:18:39 UTC used the Cedar Park station with 5 mi
+uncertainty, local coverage, the short unsigned example draft and SONATE-2
+as the only enabled Auto service. The installed elements agreed with
+[CelesTrak's SONATE-2 data](https://celestrak.org/NORAD/elements/gp.php?CATNR=59112&FORMAT=TLE)
+at epoch `26362.72658160`. The native planner and disconnected GUI preview
+offered **04:31:10–04:37:26 CST** (10:31:10–10:37:26 UTC), 94 positions
+for K=54. Auto at 3 and 13 dB reserve and Page at 13 dB agreed. The local
+peak was 27.5° at 04:34:17. The later 06:04:37 peak was 4.23°, below
+the 5° operating minimum. Using the catalog city center gave 4.21°.
+In an offline counterfactual the 4° mask left only 15 and 14 positions
+respectively. The geometric horizon gave 82 at both sites, with no
+evidence for a reliable link that low. The outlook displays these low
+passes separately from eligible windows. No earlier eligible pass was
+missing in that snapshot. These results establish neither relay activation
+nor reception at a moving station.
+
+The [Tunnel GUI fixture](../tests/test_tunnel_gui.cpp) uses a temporary
+Web of Trust store. It checks direct startup, a remote public key alone,
+one and two local identities, explicit packet edits and cleared fields.
+Map tests cover Self and Other in both directions between Matrix and
+Tunnel, location uncertainty, a cleared destination, incomplete edits and
+the route through Screensaver. In an isolated data directory, applying
+Self in Tunnel left disk storage unchanged until **Save predictions**.
+A fresh application recovered Self and the 25 mi radius while Other
+returned to local coverage. The initial simulation-only check could
+not open Legacy Satellite. The [disconnected Legacy fixture](../tests/test_gui_legacy_live.cpp)
+can apply a new station there, start another coordinate edit and reopen
+Tunnel. A pending edit previously hid the applied station from the other
+maps. The [Recovery fixture](../tests/test_gui_recovery.cpp) places Self
+by right-click and reopens Tunnel. The [schedule checks](../tests/test_tunnel_sonate_schedule.cpp)
+exercise midnight, daylight saving changes, an unresolved time zone and
+a disconnected wait.
+
 Linux Release passed 28/28 Tunnel tests and 28/28 shared contract tests.
-The six focused GUI checks passed for layout, control contracts, interactions,
-bindings, list reconciliation and the rebuilt application's self-check.
+After the final time-range and station handoff changes, 15/15 focused
+checks passed. These included Tunnel GUI, scheduled SONATE-2, simulated
+radio, Legacy keys and satellite operation, Recovery, station time,
+Matrix maps and application behavior, GUI layout, control contracts,
+interactions, bindings, list reconciliation and the rebuilt application's
+self-check. Both native applications built successfully.
 
 The [Auto schedule](satellite-tunnel.md#automatic-target-schedule) tests
 compare enabled services with individual live offers. They check the

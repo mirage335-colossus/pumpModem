@@ -2,6 +2,7 @@
 #include "../bitmap.hpp"
 #include "../matrix/ic7100_hardware.hpp"
 #include "../ui_contract.hpp"
+#include "../scan_station.hpp"
 #include "datapump/satellite/orbit.hpp"
 #include <memory>
 
@@ -14,6 +15,8 @@ public:
     void exchange(std::shared_ptr<satellite::ObservationExchange>);
     void set_cq(std::string cq,std::string rx_lo_mhz={});
     void show(bool visible,std::optional<satellite::Site> site={},std::optional<unsigned> radius={});
+    void adopt_destination(const StationDestination&);
+    std::optional<ScanStation> scan_station() const;
     void poll(bool station_available);
     bool running() const;
     void stop();

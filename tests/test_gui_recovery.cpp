@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -232,6 +233,12 @@ void simulation_only() {
     app.select(F::recovery_source,"radio");
     check(app.page()==P::recovery&&app.field(F::recovery_source).selected=="simulation",
           "Simulation-only launch accepted radio recovery");
+    const auto& map=find([](const auto& c){return c.page==P::recovery&&c.bitmap==ui::Bitmap::legacy_sat_map;});
+    app.bitmap_pointer(map,400,200,800,400,true,app.bitmap(map).revision,false,false,true);
+    app.select(F::fast_mode,"tunnel");
+    check(app.page()==P::tunnel_satellite&&std::abs(std::stod(app.field(F::tunnel_latitude).text))<1&&
+          std::abs(std::stod(app.field(F::tunnel_longitude).text))<1,
+          "Station placed on the Recovery map did not reach Tunnel");
     app.close();until(app,[&]{return app.finished();},"Simulation-only shutdown stalled");
     check(!streams&&!discoveries,"Simulation-only operation accessed hardware");
 }

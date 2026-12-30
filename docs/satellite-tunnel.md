@@ -11,12 +11,13 @@ Choosing **Simulation** for an offline test switches all three views
 until you change the source or restart. Sessions without hardware
 access show live audio as unavailable and keep radio actions disabled.
 
-On first entry, Tunnel copies a valid Legacy station callsign if available.
-Otherwise a live-capable session checks `tunnel-callsign.txt` in the application
-data directory, alongside the `satellites-predictions` directory. On Linux
-the default path is `~/.local/share/datapump/tunnel-callsign.txt`. Use one
-uppercase packet callsign with an optional SSID. This fills only the editable
-outer AX.25 source address. The message text stays independent.
+**Packet callsign** follows the local Legacy station identity until you
+edit or clear the field. You can open Tunnel directly. The existing Web of
+Trust scan can infer a callsign when exactly one local identity has a
+matching private key. A correspondent's public key alone never supplies a
+station identity. If there is no compatible callsign, enter your own.
+This sets only the outer AX.25 source address. Tunnel keeps the draft
+independent and uses no separate callsign file.
 
 ## Current satellite support and power
 
@@ -88,8 +89,17 @@ status gives an actionable reason. Choosing a concrete target explicitly
 overrides the Auto schedule list for that target. The list does not filter
 passive tracking or reception.
 
-Before pressing **Transmit**, review the concrete relay and UTC window in the
-preview. The button can be used to approve a schedule while the IC-7100 is
+The scrollable pass outlook covers the next 24 hours at **Self** for the
+selected services. Each line gives the local time and elevation at the
+peak. A satellite can appear on the map yet stay below the 5° minimum,
+leave too little time for the draft or miss the other station. Check the
+line marked **TX preview** against the actual start and end in the preview.
+The times use the time zone at Self, including the offset on the date of
+the pass. The preview and armed status also show UTC. The scheduler always
+uses UTC for the actual transmissions.
+
+Before pressing **Transmit**, review the concrete relay and its time
+window. The button can be used to approve a schedule while the IC-7100 is
 disconnected. After approval, the application waits for station ownership and
 the IC-7100 USB connection. SONATE-2 skips expired grid slots and keeps the
 original UTC keys. A one-pass page still needs enough keys for completion.
@@ -116,10 +126,14 @@ South and west are negative. Tunnel updates coordinates as you edit. Changing th
 filter preserves both selections. Escape or **Back to Satellite** returns
 to the compact map.
 
-Tunnel takes its initial position from the satellite station. A newer
-station selection, including a GNSS-community position accepted on the
-Legacy GNSS page, updates Self when you return to Tunnel. An older fix
-cannot replace a more recent Tunnel map choice. Other stays independent.
+Applied station choices are shared across the satellite maps in this
+session. Changing Self or accepting a Legacy GNSS fix updates the local
+site and its uncertainty radius. Matrix and Tunnel also share Other.
+Clearing Other on either map clears the destination for both. Tunnel
+displays the Matrix reception radius and plans for its center. Legacy,
+Recovery and Screensaver show the same destination on their satellite
+maps. To keep Self across restarts use **Satellite Predictions → Files →
+Save predictions**. Other stays in memory.
 
 The fixed-channel tuner shows nominal and predicted Doppler-shifted uplink
 and downlink RF centers in MHz. The middle tick is zero Doppler and the
@@ -179,9 +193,10 @@ negative gain. Power remains the operator's fixed selection.
    and digits, including at least one of each, with an optional SSID from
    -0 to -15. Empty, malformed and placeholder sources block message,
    file, noise and probe sends. Passive listening needs no callsign.
-   For the minimum scheduled page, use an unsigned key selection, leave
-   **Rate divider** and **Pass use** on **Auto**, and type exactly `ab3pi` in
-   the message. The preview should show scheduled analog fields and K=54.
+   For a minimum scheduled page test, choose **Simulation**, use an unsigned
+   key selection, leave **Rate divider** and **Pass use** on **Auto**, and
+   type `ab3pi` as the example message. The preview should show scheduled
+   analog fields and K=54. Use your own packet address for live operation.
    The fixed protected page uses the existing 54-position source mapping and
    RS parity across 150 public positions. Longer eligible text selects K=56,
    58, 60 or 72. On the ISS, the same diagnostic draft shows **extra

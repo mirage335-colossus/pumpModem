@@ -241,7 +241,7 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     field(F::satellite_peer).selected="nearby";
     auto& rx_radius=field(F::satellite_rx_radius);
     rx_radius.options={{"0","RX point"}};
-    for(int mi:{5,10,25,50,100,150,250,500,750,1000,1500,2000,3000,4000,5000})
+    for(const auto mi:StationDestination::radii)
         rx_radius.options.push_back({std::to_string(mi),"RX radius "+std::to_string(mi)+" mi"});
     rx_radius.selected="0";rx_radius.enabled=false;
     field(F::satellite_rx_status).text="Optional destination";
@@ -1229,10 +1229,16 @@ void SatellitePanel::reception_changed() {
             "Optional destination";
 }
 void SatellitePanel::set_reception(std::optional<Site> site,std::string_view name) {
+    if(site)*site=at_ground(*site);
+    apply_reception({site,site?rx_miles():0,std::chrono::steady_clock::now()},name);
+}
+void SatellitePanel::apply_reception(const StationDestination& other,std::string_view name) {
+    const auto& site=other.site;
     picking_rx_=picking_tx_=rx_draft_=false;
     field(F::satellite_peer).selected=site?name:"nearby";
-    if(site)reception_=MapReception{at_ground(*site),rx_miles()};
+    if(site)reception_=MapReception{*site,other.radius_miles};
     else reception_.reset();
+    destination_chosen_=other.chosen;
     field(F::satellite_rx_latitude).text=site?number(site->latitude_deg,7):"";
     field(F::satellite_rx_longitude).text=site?number(site->longitude_deg,7):"";
     field(F::satellite_rx_radius).enabled=site.has_value();
@@ -1241,9 +1247,26 @@ void SatellitePanel::set_reception(std::optional<Site> site,std::string_view nam
     reception_changed();
     error({});
 }
-void SatellitePanel::set_site(Site site) {
+void SatellitePanel::adopt_station(const ScanStation& station) {
+    if(!station.applied()||(site_chosen_&&station.chosen<=*site_chosen_)||!can_use_gnss_site())return;
+    initialize();
+    if(predictions_.site!=station.site)set_site(station.site,false);
+    if(predictions_.radius_miles!=station.radius_miles)set_radius(station.radius_miles);
+    site_chosen_=station.chosen;
+    ++revision_;
+}
+void SatellitePanel::adopt_destination(const StationDestination& station) {
+    if(!station.applied()||station.chosen<=destination_chosen_||
+       transfer_||transmitting_watts_||monitoring_||rx_draft_)return;
+    initialize();
+    std::string_view name="map";
+    if(station.site)for(const auto& city:satellite_places)
+        if(same_coordinates(city.site,*station.site)) {name=city.name;break;}
+    apply_reception(station,name);
+}
+void SatellitePanel::set_site(Site site,bool preserve_rounded) {
     const auto previous=predictions_.site;
-    if(previous&&same_coordinates(*previous,site)&&
+    if(preserve_rounded&&previous&&same_coordinates(*previous,site)&&
        std::abs(previous->altitude_m-site.altitude_m)<=.0051) {
         site=*previous; // Re-applying rounded editor values preserves the saved fit's exact site.
     } else {
@@ -1449,7 +1472,7 @@ bool SatellitePanel::activate(C command) {
             predictions_=std::move(loaded);
             predictions_.elements.merge(builtin_elements());
             prediction_baseline_=predictions_;baseline_valid_=true;
-            site_chosen_.reset(); // Legacy reloads the current saved station at scan start.
+            site_chosen_=std::chrono::steady_clock::now();
             field(F::satellite_radius).selected=std::to_string(predictions_.radius_miles);
             if(predictions_.site)set_site(*predictions_.site);
             else for(const auto& place:satellite_places)if(place.name=="Cedar Park TX") {
@@ -1631,6 +1654,7 @@ bool SatellitePanel::select(F f,std::string_view id) {
         if(!reception_)return false;
         state.selected=id;
         reception_->radius_miles=static_cast<unsigned>(std::stoul(state.selected));
+        destination_chosen_=std::chrono::steady_clock::now();
         reception_changed();
         return true;
     }

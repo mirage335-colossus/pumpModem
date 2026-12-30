@@ -125,6 +125,12 @@ public:
         if(!site_chosen_||!predictions_.site)return {};
         return ScanStation{*predictions_.site,predictions_.radius_miles,*site_chosen_};
     }
+    StationDestination station_destination() const {
+        return {reception_?std::optional<satellite::Site>{reception_->center}:std::nullopt,
+                rx_miles(),destination_chosen_};
+    }
+    void adopt_station(const ScanStation&);
+    void adopt_destination(const StationDestination&);
     bool can_use_gnss_site() const;
     void use_gnss_site(ScanStation station);
     bool queue_live(double utc,std::size_t words,std::optional<unsigned> repeats={},bool prefer_current=false,
@@ -209,7 +215,7 @@ private:
     void restart_survey();
     const std::map<int,satellite::Adjustment>& adjustments() const;
     void place_options(ui::Field changed=ui::Field::count);
-    void set_site(satellite::Site);
+    void set_site(satellite::Site,bool preserve_rounded=true);
     void set_radius(unsigned);
     void advance_simulation(double wall_utc);
     void refresh_map(double utc);
@@ -246,7 +252,9 @@ private:
     void remember(const satellite::Detection&);
     satellite::Site peer() const;
     std::optional<MapReception> reception_;
+    std::chrono::steady_clock::time_point destination_chosen_{};
     bool picking_rx_=false,picking_tx_=false,rx_draft_=false;
+    void apply_reception(const StationDestination&,std::string_view);
     void set_reception(std::optional<satellite::Site>,std::string_view name="map");
     void reception_changed();
     std::string reception_label() const;

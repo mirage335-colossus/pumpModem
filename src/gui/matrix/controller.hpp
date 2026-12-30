@@ -64,6 +64,9 @@ public:
     bool station_armed() const;
     std::optional<std::size_t> scale_index() const;
     std::optional<ScanStation> scan_station() const;
+    StationDestination station_destination() const;
+    void adopt_station(const ScanStation&);
+    void adopt_destination(const StationDestination&);
     bool can_use_gnss_site() const;
     void use_gnss_site(ScanStation station);
     double scale_hz() const;

@@ -68,6 +68,10 @@ public:
     std::optional<ScanStation> apply_gnss_site();
     void set_motion_oscillators(std::string_view shift,std::string_view baseband);
     void set_scan_station(std::optional<ScanStation>);
+    void adopt_station(const ScanStation&);
+    std::optional<ScanStation> scan_station() const;
+    void adopt_destination(const StationDestination&);
+    void poll_station_identity();
     void set_station_gain(const std::string&);
     bool sos_alert() const;
     void practice_page(bool);

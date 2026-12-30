@@ -4431,6 +4431,21 @@ bool Controller::listening() const {return impl_->receiving();}
 bool Controller::transmitting() const {return impl_->transmit_worker||impl_->queued_transmit.has_value();}
 bool Controller::station_armed() const {return impl_->satellites.pending()||impl_->scheduled_tx.has_value()||transmitting();}
 std::optional<ScanStation> Controller::scan_station() const {return impl_->satellites.scan_station();}
+StationDestination Controller::station_destination() const {
+    return impl_->satellites.station_destination();
+}
+void Controller::adopt_station(const ScanStation& station) {
+    if(impl_->closing||impl_->suite_active()||station_armed())return;
+    const auto before=impl_->satellites.scan_station();
+    impl_->satellites.adopt_station(station);
+    if(before!=impl_->satellites.scan_station())++impl_->revision;
+}
+void Controller::adopt_destination(const StationDestination& station) {
+    if(impl_->closing||impl_->suite_active()||station_armed())return;
+    const auto before=impl_->satellites.station_destination();
+    impl_->satellites.adopt_destination(station);
+    if(before!=impl_->satellites.station_destination())++impl_->revision;
+}
 bool Controller::can_use_gnss_site() const {
     return !impl_->closing&&!impl_->suite_active()&&!station_armed()&&
         impl_->satellites.can_use_gnss_site();

@@ -100,11 +100,22 @@ Tunnel and Matrix offer **Full Map and Coordinates** with independent
 All operators can edit both sites' coordinates on these full maps and
 Self height on Matrix. These maps and the Legacy full map offer a Self
 uncertainty radius, initially 5 miles. Escape closes the map and cancels
-a pending placement. Live echo monitoring and display
+a pending placement. The most recent applied Self location and radius
+follow the operator between Matrix, Legacy, Tunnel, Screensaver and
+Recovery. A right-click station choice in Recovery and an applied Legacy
+GNSS fix also update Self. Matrix and Tunnel share Other independently,
+including a clear. The other satellite maps display this marker.
+Unapplied coordinates remain local to the editor. These choices use
+session memory. **Save predictions** keeps the applied Self station in
+the existing prediction files.
+
+Live echo monitoring and display
 of the latest simulated reception have separate switches, both initially
 off. **Packet callsign** is required to send, including noise and probes.
-It sets only the outer packet address. Tunnel preserves the message draft
-independently, including any callsign and its case.
+It sets only the outer packet address. Tunnel can use the local Web of
+Trust identity even on direct startup. A public key alone cannot supply a
+packet address. Editing or clearing the packet address overrides inference
+for this session. The message draft retains its own text and case.
 
 Tunnel's controlled IC-7100 receiver defaults to **IF 12 kHz** for its wide
 passband and direct-reference searches. USB-D and inverted IF are explicit
@@ -119,7 +130,10 @@ and OFF, starting with SONATE-2 enabled and both ISS ARISS bands disabled.
 The list is session-local. A concrete **Target / tracking** selection
 overrides the list, while passive tracking and reception remain available for
 all supported relays. The transmission preview resolves Auto to a concrete
-eligible relay and UTC window. Scheduling can be approved while the IC-7100
+eligible relay and shows the window in station-local time and UTC. The
+scrollable outlook gives the local peak time and elevation for each pass
+in the next 24 hours, including low passes below the 5° operating mask.
+Scheduling can be approved while the IC-7100
 is disconnected. The approved job waits for shared station ownership and USB,
 then skips expired scheduled slots. Clock changes and bound receiver identity
 changes require a new review. Cancel disarms an armed job. The interface

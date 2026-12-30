@@ -1,5 +1,6 @@
 #include "gui/tunnel/session.hpp"
 #include "datapump/satellite/beacon_history.hpp"
+#include "datapump/satellite/station_time.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -76,6 +77,7 @@ void approved_offer_is_concrete_and_frozen() {
     const auto automatic=offer_pass(mission,settings,epoch,5,false);
     check(automatic&&automatic->relay_id=="sonate-2",
           "default Auto selected a disabled ISS service");
+    check(automatic->site==cedar,"approved pass lost its local timezone site");
     const auto* selected=tunnel::relay(automatic->relay_id);
     check(automatic->plan.window.repetitions&&automatic->end()>automatic->plan.window.open&&
           automatic->receiver==mission.receiver(),
@@ -136,6 +138,7 @@ void wait_for_same_station_and_cancel() {
     mission.receiver(satellite::beacon_receiver_tag("fixture-radio"));
     ApprovedPass pass{std::string(relay->id),{},*mission.orbit(relay->norad),
                       mission.correction(relay->norad,epoch),mission.receiver()};
+    pass.site=cedar;
     pass.plan.divider=100;
     pass.plan.train={96,1,4.,true,54};
     pass.plan.sonate_required=54;
@@ -177,6 +180,9 @@ void wait_for_same_station_and_cancel() {
           "waiting schedule did not admit the same radio after a pre-acquisition reboot");
     check(status.find("Waiting")!=std::string::npos,
           "station ownership wait did not report its blocked state");
+    check(status.find(schedule_window_label(cedar,pass.plan.window.open,pass.end()))!=std::string::npos&&
+          status.find("CST (UTC-06:00)")!=std::string::npos&&status.find(" UTC")!=std::string::npos,
+          "waiting offer omitted mapped local time or its UTC counterpart");
 
     hardware.discover=[&](std::string_view,std::string_view) {
         ++discoveries;
@@ -214,6 +220,30 @@ void wait_for_same_station_and_cancel() {
     const auto cancelled=await_station(pass,hardware,memory,events,stop.get_token());
     check(!cancelled&&discoveries==before,
           "cancelled wait performed radio discovery or continued acquiring");
+}
+
+void local_schedule_time() {
+    constexpr satellite::Site cedar{30.5052,-97.8203,240};
+    const auto winter=schedule_time_label(cedar,1798624800.);
+    const auto summer=schedule_time_label(cedar,1814400000.);
+    check(winter.find("CST (UTC-06:00)")!=std::string::npos&&
+          summer.find("CDT (UTC-05:00)")!=std::string::npos,
+          "station schedule labels ignored seasonal civil-time offsets");
+    check(winter.ends_with("12-30 10:00:00 UTC")&&summer.ends_with("07-01 00:00:00 UTC"),
+          "station schedule labels omitted UTC reference");
+    check(schedule_window_label(cedar,1798624800.,1798624860.)==
+          "2026-12-30 04:00:00–04:01:00 CST (UTC-06:00) · 12-30 10:00:00–10:01:00 UTC",
+          "Local schedule endpoints were separated or repeated the same date and offset");
+    const auto midnight=schedule_window_label(cedar,1798610340.,1798610460.);
+    check(midnight.starts_with("2026-12-29 23:59:00 CST")&&midnight.find("2026-12-30 00:01:00 CST")!=midnight.npos,
+          "An overnight schedule hid the station date change");
+    const auto dst=schedule_window_label(cedar,1805011140.,1805011260.);
+    check(dst.find("01:59:00 CST (UTC-06:00)")!=dst.npos&&dst.find("03:01:00 CDT (UTC-05:00)")!=dst.npos,
+          "A pass crossing the daylight saving transition hid the offset change");
+    const auto fallback=schedule_time_label({0.,-150.,0.},1798624800.);
+    check(fallback.find("[local zone unresolved]")!=std::string::npos&&
+          fallback.find("1798624800")==std::string::npos,
+          "unresolved map position did not label its UTC fallback");
 }
 
 void checks() {
@@ -323,6 +353,7 @@ void checks() {
 int main() try {
     checks();
     approved_offer_is_concrete_and_frozen();
+    local_schedule_time();
     wait_for_same_station_and_cancel();
     std::cout<<"SONATE-2 scheduled pass checks passed\n";return 0;
 }

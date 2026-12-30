@@ -793,6 +793,15 @@ void satellite_navigation() {
           fixture::playback_starts==playbacks,"Satellite browsing interfered with Legacy Console or started playback");
     app.navigate(P::legacy_satellite);
     check(app.command_label(C::legacy_sat_listen)==stopped,"Reopening Satellite undid an explicit tracking stop");
+    app.dispatch(C::legacy_sat_setup);
+    app.edit(F::legacy_sat_latitude,"35.25");app.edit(F::legacy_sat_longitude,"-109.5");
+    app.dispatch(C::legacy_sat_apply);
+    app.edit(F::legacy_sat_latitude,"-");
+    check(app.field(F::legacy_sat_latitude).text=="-","Legacy did not accept the new coordinate draft");
+    app.select(F::fast_mode,"tunnel");
+    check(app.page()==P::tunnel_satellite&&app.field(F::tunnel_latitude).text=="35.25"&&
+          app.field(F::tunnel_longitude).text=="-109.5"&&app.field(F::tunnel_callsign).text=="AB3PI",
+          "The pending Legacy draft hid the applied station or explicitly edited callsign from Tunnel");
     app.select(F::fast_mode,"fast");
     check(!app.page_visible(P::legacy_satellite),"Legacy Satellite leaked into Fast");
     app.close();

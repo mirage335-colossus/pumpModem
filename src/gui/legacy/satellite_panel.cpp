@@ -1093,6 +1093,27 @@ bool SatellitePanel::can_use_gnss_site() const {
         (!hardware_.monitor||(!hardware_.monitor->physical_ptt()&&
                               !hardware_.monitor->transmit_ready()));
 }
+void SatellitePanel::apply_station(const ScanStation& station) {
+    if(!initialized_)reload();
+    if(site_==station.site&&predictions_.radius_miles==station.radius_miles) {
+        site_chosen_=station.chosen==std::chrono::steady_clock::time_point{}?
+            std::chrono::steady_clock::now():station.chosen;
+        return;
+    }
+    // reload() compares the old prediction site and radius with the
+    // applied station before deciding whether to retain learned fits.
+    site_=station.site;
+    station_radius_miles_=station.radius_miles;
+    site_chosen_=station.chosen==std::chrono::steady_clock::time_point{}?
+        std::chrono::steady_clock::now():station.chosen;
+    location_edited_=false;
+    ft_station_.reset();ft_conflict_=false;ft_estimated_=false;
+    f(F::legacy_sat_latitude).text=fixed(site_.latitude_deg,6);
+    f(F::legacy_sat_longitude).text=fixed(site_.longitude_deg,6);
+    f(F::legacy_sat_radius).selected=std::to_string(station.radius_miles);
+    reload();invalidate();
+    if(map_now_){update_passes();render_map();}
+}
 void SatellitePanel::use_gnss_site(ScanStation station) {
     if(!can_use_gnss_site()||!std::isfinite(station.site.latitude_deg)||
        !std::isfinite(station.site.longitude_deg)||!std::isfinite(station.site.altitude_m)||
@@ -1101,25 +1122,8 @@ void SatellitePanel::use_gnss_site(ScanStation station) {
     const auto radius=std::find_if(satellite::region_miles.begin(),satellite::region_miles.end(),
         [&](unsigned miles){return miles>=station.radius_miles;});
     if(radius==satellite::region_miles.end())return;
-    if(!initialized_)reload();
     station.radius_miles=*radius;
-    const bool moved=std::abs(site_.latitude_deg-station.site.latitude_deg)>1e-6||
-        std::abs(site_.longitude_deg-station.site.longitude_deg)>1e-6||
-        std::abs(site_.altitude_m-station.site.altitude_m)>.01;
-    if(moved) {
-        references_.clear();recovery_.reset();
-        predictions_.adjustments.clear();predictions_.observations.clear();
-        predictions_.relay_observations.clear();
-    }
-    site_=station.site;predictions_.site=station.site;
-    station_radius_miles_=station.radius_miles;
-    predictions_.radius_miles=*station_radius_miles_;
-    site_chosen_=station.chosen==std::chrono::steady_clock::time_point{}?
-        std::chrono::steady_clock::now():station.chosen;
-    location_edited_=false;ft_station_.reset();ft_conflict_=false;ft_estimated_=false;
-    f(F::legacy_sat_latitude).text=fixed(site_.latitude_deg,6);
-    f(F::legacy_sat_longitude).text=fixed(site_.longitude_deg,6);
-    reload();invalidate();
+    apply_station(station);
 }
 bool SatellitePanel::edit(F field,std::string_view value) {
     if(screensaver_)return false;
@@ -1156,6 +1160,23 @@ void SatellitePanel::preset(const legacy::Frequency& entry) {
         sync_power_menu(f(F::legacy_sat_power),&catalog()[*i],previous_geo,leo_power_selection_);
         setup_visibility();
     }
+}
+std::optional<ScanStation> SatellitePanel::scan_station() const {
+    // A new editor draft does not revoke the last applied position.
+    // Read only the applied prediction snapshot, never the text fields.
+    if(screensaver_||site_chosen_==std::chrono::steady_clock::time_point{}||!predictions_.site)return {};
+    return ScanStation{*predictions_.site,predictions_.radius_miles,site_chosen_};
+}
+void SatellitePanel::adopt_station(const ScanStation& station) {
+    if(!station.applied()||station.chosen<=site_chosen_||dirty_||ft_station_||!can_use_gnss_site())return;
+    apply_station(station);
+}
+void SatellitePanel::adopt_destination(const StationDestination& destination) {
+    if(!destination.applied()||destination.chosen<=destination_chosen_)return;
+    destination_chosen_=destination.chosen;
+    std::optional<matrix_ui::MapReception> reception;
+    if(destination.site)reception=matrix_ui::MapReception{*destination.site,destination.radius_miles};
+    map_.set_reception(std::move(reception));
 }
 ScanStation SatellitePanel::configured_station(std::optional<ScanStation> matrix) const {
     if(matrix&&matrix->chosen>site_chosen_)return *matrix;
@@ -1313,6 +1334,7 @@ void SatellitePanel::update_ft_map(FtMap& view,double utc,std::optional<ScanStat
     if(view.receiver.site!=station.site||view.receiver.radius_miles!=station.radius_miles)
         view.sky.invalidate();
     view.utc=utc;view.receiver=station;view.listening=listening;
+    view.sky.set_reception(map_.reception());
     std::vector<SatelliteMap::Location> positions;
     const auto rows=legacy::frequencies();
     std::optional<std::size_t> active;

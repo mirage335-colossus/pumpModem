@@ -1,6 +1,7 @@
 #pragma once
 #include "../bitmap.hpp"
 #include "../matrix/ic7100_hardware.hpp"
+#include "../scan_station.hpp"
 #include "../ui_contract.hpp"
 #include <chrono>
 #include <memory>
@@ -19,6 +20,10 @@ public:
               bool save_predictions=false,unsigned radius_miles=5,
               std::chrono::steady_clock::time_point chosen={},bool managing=false);
     void poll(bool station_available);
+    void station_callsign(std::string_view);
+    std::optional<ScanStation> scan_station() const;
+    StationDestination station_destination() const;
+    void adopt_destination(const StationDestination&);
     void radio_input(bool manual,std::string device,std::string channels,std::uint64_t shift_hz);
     bool passive() const;
     const char* listen_label() const;

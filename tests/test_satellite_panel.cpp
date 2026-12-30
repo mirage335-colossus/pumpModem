@@ -154,6 +154,34 @@ void saved_height() {
     prior.adjustments[mode.norad]={1,0,1700000000};
     prior.observations[mode.norad]={{mode.beacon_hz,1700000000,mode.beacon_hz}};
     save_predictions(dir,prior,1600000000);
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> shared_fields{};
+    SatellitePanel shared(shared_fields);
+    const auto chosen=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    const Site shared_self{33.25,-111.75,510};
+    shared.adopt_station(ScanStation{shared_self,0,chosen});
+    const auto exported_self=shared.scan_station();
+    check(exported_self&&exported_self->site==shared_self&&exported_self->radius_miles==0&&
+          exported_self->chosen==chosen&&shared_fields[static_cast<unsigned>(F::satellite_radius)].selected=="0",
+          "Shared Matrix Self did not retain its applied point radius and timestamp");
+    shared.adopt_station(ScanStation{Site{10,20,0},25,chosen-std::chrono::seconds(1)});
+    check(shared.scan_station()->site==shared_self,
+          "An older shared Self position replaced the current Matrix choice");
+    const Site shared_other{44.5,-73.25,312};
+    const auto rx_time=chosen+std::chrono::seconds(1);
+    shared.adopt_destination(StationDestination{shared_other,5000,rx_time});
+    const auto exported_other=shared.station_destination();
+    check(exported_other.site==shared_other&&exported_other.radius_miles==5000&&
+          exported_other.chosen==rx_time,
+          "Shared Matrix Other did not retain its applied position and radius");
+    shared.adopt_destination(StationDestination{shared_other,25,rx_time-std::chrono::seconds(1)});
+    check(shared.station_destination().radius_miles==5000,
+          "An older shared Other radius replaced the current Matrix choice");
+    const auto cleared_at=rx_time+std::chrono::seconds(1);
+    shared.adopt_destination(StationDestination{std::nullopt,0,cleared_at});
+    check(!shared.station_destination().site&&shared.station_destination().radius_miles==0&&
+          shared.station_destination().chosen==cleared_at&&
+          shared_fields[static_cast<unsigned>(F::satellite_rx_latitude)].text.empty(),
+          "An explicitly cleared shared Other did not clear Matrix reception");
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     SatellitePanel panel(fields);
     check(panel.activate(C::satellite_show_pass)&&fields[static_cast<unsigned>(F::satellite_altitude)].text=="300.00",

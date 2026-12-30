@@ -71,6 +71,9 @@ public:
     satellite::Site time_site() {if(!initialized_)reload();return site_;}
     unsigned applied_radius() const {return predictions_.radius_miles;}
     std::optional<satellite::Site> applied_site() const {return predictions_.site;}
+    std::optional<ScanStation> scan_station() const;
+    void adopt_station(const ScanStation&);
+    void adopt_destination(const StationDestination&);
     ScanStation prediction_station(std::optional<ScanStation> matrix) {
         if(!initialized_)reload();
         return configured_station(matrix);
@@ -197,6 +200,7 @@ public:
     bool configure(legacy::Settings&,bool sending);
     void invalidate();
 private:
+    void apply_station(const ScanStation&);
     static std::optional<satellite::Recovery::Spread> measured_spread(
         const satellite::Predictions&,const satellite::Orbit&,double,satellite::Adjustment);
     using F=ui::Field;
@@ -244,6 +248,7 @@ private:
     const auto& tracking_orbits() const {return local_fit()?orbits_:parents_;}
     bool refresh_predictions(double utc,bool force=false);
     SatelliteMap map_;
+    std::chrono::steady_clock::time_point destination_chosen_{};
     SatelliteTimeline map_time_;
     std::vector<SatelliteMap::Location> map_positions_;
     // The radio follows the live target even when the map is highlighting

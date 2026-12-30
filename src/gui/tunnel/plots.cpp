@@ -56,7 +56,7 @@ std::vector<double> spectrum(std::span<const float> samples) {
 }
 
 BitmapSource map(const tunnel::Mission& mission, std::string_view relay_id, double utc,
-                 std::optional<tunnel::Site> destination, bool expanded) {
+                 std::optional<tunnel::Site> destination, bool expanded,unsigned destination_radius) {
     std::vector<matrix_ui::MapSatellite> items;
     const auto station = mission.station();
     const auto known = mission.map_positions(utc);
@@ -96,7 +96,7 @@ BitmapSource map(const tunnel::Mission& mission, std::string_view relay_id, doub
         items.push_back(std::move(item));
     }
     std::optional<matrix_ui::MapReception> reception;
-    if(destination)reception=matrix_ui::MapReception{*destination,0};
+    if(destination)reception=matrix_ui::MapReception{*destination,destination_radius};
     return matrix_ui::satellite_map(std::move(items), station, mission.radius_miles(), {}, expanded, reception, {}, utc);
 }
 

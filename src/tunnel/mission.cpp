@@ -307,7 +307,9 @@ struct Mission::Impl {
     std::map<int, std::uint64_t> generation;
     std::future<Result> job;
     bool changed = false;
-    mutable std::map<int, CachedPasses> forecasts;
+    // The horizon overview and the operating mask are requested together.
+    // Keep the two bounded entries under the same model invalidation key.
+    mutable std::map<int, std::array<std::optional<CachedPasses>,2>> forecasts;
     std::vector<std::string> warnings;
     std::set<int> dirty_samples;
 
@@ -804,11 +806,11 @@ Forecast Mission::forecast(std::string_view id, double utc, double minimum, doub
         result.tuning->downlink_offset_hz += bias;
     }
     horizon = std::min(horizon, satellite::pass_forecast_seconds);
-    auto cached = impl_->forecasts.find(r->norad);
+    auto& cached = impl_->forecasts[r->norad][minimum==0 ? 1 : 0];
     const auto a = adjustment.value_or(satellite::Adjustment{});
-    if (cached == impl_->forecasts.end() || utc < cached->second.since || utc - cached->second.since >= 30 ||
-        minimum != cached->second.minimum || horizon != cached->second.horizon || a != cached->second.adjustment ||
-        cached->second.verified != (model ? model->verified : 0.)) {
+    if (!cached || utc < cached->since || utc - cached->since >= 30 ||
+        minimum != cached->minimum || horizon != cached->horizon || a != cached->adjustment ||
+        cached->verified != (model ? model->verified : 0.)) {
         const auto span = model ? std::min(horizon, result.valid_until_utc - utc) : horizon;
         auto passes = satellite::predict_passes(orbit, impl_->site, utc, span, a, minimum);
         if (model && span < horizon) {
@@ -820,10 +822,9 @@ Forecast Mission::forecast(std::string_view id, double utc, double minimum, doub
                 passes.push_back(pass);
             }
         }
-        cached = impl_->forecasts.insert_or_assign(r->norad,
-            Impl::CachedPasses{utc, minimum, horizon, a, std::move(passes), model ? model->verified : 0.}).first;
+        cached = Impl::CachedPasses{utc, minimum, horizon, a, std::move(passes), model ? model->verified : 0.};
     }
-    result.passes = cached->second.passes;
+    result.passes = cached->passes;
     for (const auto& pass : result.passes) {
         if (pass.start_utc <= utc && utc < pass.end_utc) result.current = pass;
         else if (pass.start_utc > utc && !result.next) result.next = pass;

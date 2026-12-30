@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace datapump::gui::legacy_ui {
 using namespace satellite;
@@ -129,6 +130,14 @@ void SatelliteMap::rotate(std::string_view direction,Site home) {
     view_.longitude_deg=std::remainder(view_.longitude_deg,360.);
     drag_.reset();++revision_;
 }
+void SatelliteMap::set_reception(std::optional<matrix_ui::MapReception> reception) {
+    const bool same=(!reception_&&!reception)||(reception_&&reception&&
+        reception_->center==reception->center&&reception_->radius_miles==reception->radius_miles);
+    if(same)return;
+    reception_=std::move(reception);
+    invalidate();
+    ++revision_;
+}
 bool SatelliteMap::drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded) {
     if(!motion)drag_.reset();
     if(!view_.rotatable()||x>=w||y>=h||w>16384||h>16384)return false;
@@ -174,7 +183,7 @@ std::optional<Site> SatelliteMap::location(unsigned x,unsigned y,unsigned w,unsi
     return matrix_ui::satellite_site(x,y,w,h,expanded,view_,pins_);
 }
 BitmapSource SatelliteMap::bitmap(bool expanded,unsigned radius_miles) const {
-    return matrix_ui::satellite_map(pins_,site_,radius_miles,reports_,expanded,{},view_,utc_);
+    return matrix_ui::satellite_map(pins_,site_,radius_miles,reports_,expanded,reception_,view_,utc_);
 }
 std::string SatelliteMap::caption() const {
     if(view_.sky)return "Planetarium · Self · true azimuth and elevation · drag to rotate";
