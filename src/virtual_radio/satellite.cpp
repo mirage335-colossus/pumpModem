@@ -51,7 +51,12 @@ Orbit regenerative_truth(const Orbit& publication) {
     const Site site{sub->latitude_deg,sub->longitude_deg,0};
     const auto zenith=publication.at(utc,site);
     if(!zenith)return Orbit(gp);
-    const double target=.5*satellite::drift_curvature(gp.norad)*25.;
+    // The SONATE-2 study saw ~250 km at seven days and ~540 km at
+    // ten days at the development 90th percentile. Give practice a
+    // comparable adverse trajectory even if a nominal plan fits. The
+    // planner and the receiver never see this synthetic drag change.
+    const double curvature=gp.norad==59112?6.:.5*satellite::drift_curvature(gp.norad);
+    const double target=curvature*25.;
     const auto base=gp.bstar;
     double lo=0.,hi=.001;
     for(unsigned i=0;i<22;++i) {

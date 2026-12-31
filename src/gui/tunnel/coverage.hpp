@@ -9,6 +9,7 @@ namespace datapump::gui::tunnel_ui {
 struct Coverage {
     double uplink_hz=0, downlink_hz=0, receiver_hz=0;
     double elevation_floor_deg=90.;
+    double phase_s=0; // Nonzero for the published SONATE-2 arc scenario.
     bool available=false;
     bool fits() const;
 };

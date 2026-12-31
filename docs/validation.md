@@ -140,6 +140,72 @@ was involved.
 
 ## Virtual transceiver
 
+### SONATE-2 with no observations or updates, 31 December 2026 UTC
+
+The [native replay](../tests/test_tunnel_offline.cpp) freezes one
+published orbit at a time. Only the scorer sees the later elements.
+The [study and provenance](../_ref/satellite/Astra-6.3/sonate-aging.md)
+cover 806 publications, eight forecast ages, alternative drag estimates
+and the limits of agreement between element sets. A later publication
+cannot establish actual position or successful communication.
+
+For the five-byte class at the Cedar Park site with IF headroom, the
+development sample at ten days went from 17 complete windows agreeing
+throughout out of 26 offered to 41 of 56. September–December went
+from no offers to 7 of 17. All ten other offers fell below the required
+58 positions. The separate winter control agreed throughout on 30 of
+42 offers. No complete page fit at fourteen days or later in this study.
+With the frozen 28 December GP a 56-position page still fit a January 8
+pass that could not accommodate 58 positions. No later publication
+was used to check the January example.
+
+An early timing model failed the `virtual_tunnel` check that rejected
+every offer at fourteen days. A temporary switch to the full sphere at
+400 km restored that check but suppressed eight consistent complete
+day-thirteen windows across development and winter. The final planner
+retains the directional model within the receiver's ±180 s search. Both
+physical and virtual fixtures require rejection of a full page at day
+fourteen and reject even partial work for excessive uplink error or the
+day-twenty-one geometry. Automatic partial work is checked separately.
+
+Increasing the spatial floor from 50 to 100 km restored four of seven
+lost whole-window matches in the seven-day September–December replay.
+The remaining change from 45 of
+72 to 42 of 68 matters when choosing an earlier opportunity. Prefer
+fresh elements. The [operator guide](satellite-tunnel.md#prediction-confidence)
+explains what the preview checks.
+
+The [IF capture test](../tests/test_tunnel_packet_carrier.cpp) exercised
+four synthetic fields before the projected day-ten rise, at −3,850 and
++3,750 Hz with both IF orientations. A measurement-only capture supplied
+a carrier estimate without training the orbit. The [pass tests](../tests/test_tunnel_sonate_live.cpp)
+also check late listening and exclusion of queued blocks straddling rise
+or set. The independent virtual spacecraft now targets 150 km separation
+on day five for SONATE-2. The ISS control remained at 12.5 km. Neither
+the timing model nor the virtual flight is a worst-case bound.
+
+The [separate-process adverse run](../tests/test_virtual_tunnel.cpp)
+used the first nominal rise after nine days from the built-in 24 December
+epoch. Neither station saw the host's private spacecraft trajectory.
+With the same public `ab3pi` text, 50 W, −60 dB added noise and FM-D as
+the young-orbit control, the January 2 window from 11:24:38 through
+11:28:58 UTC passed with a ±27.47 s timing allowance. The host played
+all 65 fields. The guest accumulated 19 strong positions in the first
+run and 16 in the repeat, short of the 54 required. Neither delivered
+a message. The count can vary with independent oscillators. The test requires some strong
+positions, fewer than the smallest page, and no delivery through set.
+This synthetic failure gives no verdict on the real January pass.
+The young-orbit controls delivered the same page over FM-D and 12 kHz
+IF. The IF guest retained 14 carrier observations privately and none in
+its physical mission. The year-long observation-backed broadcast replay
+still fit 570 and 519 of 579 complete schedules with both sources and
+with packets alone respectively.
+
+On Linux Release with the Ryzen 5 PRO 5650U, the final Tunnel group
+passed 31 of 31 and the shared contract group passed 28 of 28. The
+satellite panel application, virtual satellite and virtual scene
+checks also passed on the rebuilt code. No physical radio was used.
+
 ### Satellite Tunnel and prediction coverage, 31 December 2026 UTC
 
 The native Linux Release build on a Ryzen 5 PRO 5650U exercised
@@ -163,8 +229,8 @@ A keyed skip interrupted playback and released PTT. Replacing the
 station invalidated the approved job. The
 [RF scene checks](../tests/test_virtual_scene.cpp) exercise weak,
 clipped, mistuned, interrupted and overlapping uplinks and a listener
-that changes its dial. The synthetic phase and drag difference from
-the public orbit grew from about 0.5 km at epoch to 23.75 km for
+that changes its dial. In that earlier run the synthetic phase and drag
+difference from the public orbit grew from about 0.5 km at epoch to 23.75 km for
 SONATE-2 and 12.50 km for ISS after five days. No physical IC-7100,
 onboard decoder or over-the-air service was tested.
 

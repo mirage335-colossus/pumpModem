@@ -5,6 +5,7 @@
 #include "datapump/satellite/orbital_files.hpp"
 #include "datapump/satellite/prediction_review.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -52,6 +53,8 @@ double effective_symbol_rate(const Relay&, unsigned divider);
 
 // Illustrative one-sided FM packet capture, shared by planner and simulated spacecraft.
 inline constexpr double packet_capture_hz=1500.;
+// Maximum local phase search on the FM packet channel, in either direction.
+inline constexpr double packet_phase_limit_s=180.;
 
 struct Tuning {
     double uplink_hz = 0, downlink_hz = 0;
@@ -114,6 +117,18 @@ struct MaintenanceResult {
     std::optional<double> receive_bias_hz;
 };
 
+// The union of a sphere at the nominal position and, when phase_s
+// is positive, a time-shifted orbital arc with its own residual bounds.
+// This planning scenario never changes the orbit or its verification age.
+struct PredictionEnvelope {
+    double sphere_km;
+    double phase_s=0, residual_km=0, residual_km_s=0;
+    double displacement_km() const { return std::max(sphere_km,7.5*phase_s); }
+    // A raw single-publication estimate for display and acquisition.
+    // Only Mission checks for validated, contradicted or changing sources.
+    static PredictionEnvelope publication(const satellite::Orbit&,double age_seconds);
+};
+
 class Mission {
 public:
     Mission();
@@ -156,6 +171,7 @@ public:
     // Scenario for one uninterrupted tracking source. No value on a
     // contradiction, model handoff, unsupported interval or missing orbit.
     // Callers still have to check both RF legs and visibility throughout.
+    std::optional<PredictionEnvelope> prediction_envelope(int norad,double from_utc,double through_utc) const;
     std::optional<double> displacement_km(int norad, double from_utc, double through_utc) const;
     // Per-edge scheduling reserve for a page, evaluated on the active trajectory.
     double page_guard_seconds(int norad, double through_utc) const;

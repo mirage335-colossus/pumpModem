@@ -24,6 +24,8 @@ digital relays, the raw audio receiver, local simulation, operator-approved
 simplex tests and [shared offline orbit maintenance](satellite-tunnel.md#offline-prediction-maintenance).
 The [SONATE-2 recordings and maintenance notes](../_ref/satellites/SONATE-2/README.md)
 connect three live passes to the native scheduled receiver replay.
+The [SONATE-2 offline forecast study](../_ref/satellite/Astra-6.3/sonate-aging.md)
+checks aging publications against later orbits with no intervening updates.
 
 [Satellite Recovery](satellite-recovery.md) is a Developer-only FT4/FT8
 search, beacon fitting and prediction review page. It includes offline

@@ -7,6 +7,10 @@ publication well enough to guide a receiver. A later element set is a proxy
 with its own errors. This experiment cannot measure absolute accuracy,
 probability of successful reception, or whether a relay is operating.
 
+The [later SONATE-2 study](sonate-aging.md) expands that spacecraft's
+sample to 806 element sets and checks full scheduled windows at eight
+forecast ages without new observations or updates.
+
 ## Reproduce the comparison
 
 Build the native developer profile, then run from the repository root.

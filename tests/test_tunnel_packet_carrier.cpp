@@ -1,5 +1,6 @@
 #include "../src/gui/tunnel/packet_carrier.hpp"
 #include "../src/gui/tunnel/field_search.hpp"
+#include "gui/tunnel/sonate_listen.hpp"
 #include "datapump/tunnel/sonate_receiver.hpp"
 #include <chrono>
 #include "datapump/tunnel/mission.hpp"
@@ -21,6 +22,7 @@
 namespace {
 using namespace datapump;
 using datapump::gui::tunnel_ui::PacketCarrier;
+using datapump::gui::tunnel_ui::PacketCarrierPurpose;
 using datapump::gui::tunnel_ui::IfAudioProjector;
 constexpr int rate=48000;
 constexpr double epoch=1820000000.;
@@ -217,7 +219,31 @@ void wide_if_acquisition() {
     }
 }
 
-void displaced_fields() {
+void wide_if_measurement_does_not_train() {
+    Fixture f;
+    const double utc=f.start;
+    const double dial=f.dial_at(utc)+550.;
+    const auto packet=f.capture(utc,145.,true,73,0.,true,tunnel::FrontEnd::if12);
+    for(std::size_t at=0;at<packet.size();) {
+        const auto n=std::min<std::size_t>(rate/5,packet.size()-at);
+        f.carrier.consume_if(f.mission,*f.relay,utc+static_cast<double>(at)/rate,dial,
+            std::span(packet).subspan(at,n),at==0,false,PacketCarrierPurpose::measurement_only);
+        at+=n;
+    }
+    const auto measured=f.carrier.last_measurement();
+    check(measured&&std::abs(measured->absolute_rf_hz-(dial+145.))<5.,
+          "measurement-only IF path lost the physical carrier estimate");
+    check(f.count()==0,"measurement-only IF capture reached Mission::observe");
+
+    // Switching back to learning starts with an empty capture window. Only
+    // a complete, newly supplied radio interval can become an observation.
+    f.carrier.consume_if(f.mission,*f.relay,utc+packet.size()/double(rate),dial,
+                         std::span<const float>(packet).first(rate/8),false,false,
+                         PacketCarrierPurpose::learn_orbit);
+    check(!f.carrier.last_measurement()&&f.count()==0,"measurement-only history leaked into learned IF evidence");
+}
+
+void displaced_fields(bool edge) {
     using namespace datapump::gui::tunnel_ui;
     namespace sonate=tunnel::sonate;
     SearchBudget budget;
@@ -231,7 +257,14 @@ void displaced_fields() {
     budget.account(.25,1.,.1);
     check(!budget.available(0.),"A stalled field retained search capacity");
     Fixture f;
-    const auto first=sonate::slot_after(f.start);
+    auto first=sonate::slot_after(f.start);
+    SonateListenExtension extension;
+    if(edge) {
+        const double utc=epoch+10.*86400.;
+        const auto next=f.mission.forecast(f.relay->id,utc,5.,86400.).next;
+        check(next.has_value(),"missing pass for passive IF edge");
+        first=sonate::slot_after(next->start_utc-23.);
+    }
     sonate::PageReceiver receiver({},"0");
     FieldSearch search;
     IfAudioProjector nominal;
@@ -240,6 +273,12 @@ void displaced_fields() {
     for(unsigned n=0;n<4;++n) {
         const auto slot=sonate::slot_at(first.utc+n*sonate::spacing);
         const bool inverted=n>=2;
+        if(edge) {
+            const auto fc=f.mission.forecast(f.relay->id,slot.utc,5.,86400.);
+            const auto window=extension.update(f.mission,fc,f.relay->norad,slot.utc,true);
+            check(!fc.current&&window&&!window->late&&slot.utc+4.<=window->end_utc,
+                  "test field outside the passive early edge");
+        }
         const auto offset=n%2?3750.:-3850.;
         const auto dial=f.dial_at(slot.utc+1.8)+550.;
         const auto value=static_cast<std::uint8_t>(73+11*n);
@@ -259,7 +298,8 @@ void displaced_fields() {
         for(std::size_t at=0;at<raw.size();at+=960) {
             const auto utc=slot.utc+1.+at/double(rate);
             const auto block=std::span(raw).subspan(at,960);
-            f.carrier.consume_if(f.mission,*f.relay,utc,dial,block,at==0,inverted);
+            f.carrier.consume_if(f.mission,*f.relay,utc,dial,block,at==0,inverted,
+                edge?PacketCarrierPurpose::measurement_only:PacketCarrierPurpose::learn_orbit);
             search.capture(utc,dial,block,f.carrier.last_measurement());
             auto usb=nominal.process(block,at==0,inverted);
             auto received=receiver.consume(utc,usb,at==0,sonate::Input::usb,
@@ -463,7 +503,9 @@ int main() try {
     moving_carrier();
     fixed_interferer_and_wrong_frequency();
     wide_if_acquisition();
-    displaced_fields();
+    wide_if_measurement_does_not_train();
+    displaced_fields(false);
+    displaced_fields(true);
     if12_rejects_tone_and_wrong_dial();
     stale_usb_tile_uses_local_carrier_prior();
     if12_projects_to_usb_audio();

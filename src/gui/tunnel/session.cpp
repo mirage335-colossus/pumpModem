@@ -4,6 +4,7 @@
 #include "datapump/virtual_radio/device.hpp"
 #include "radio.hpp"
 #include "observation.hpp"
+#include "sonate_listen.hpp"
 #include "packet_carrier.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/satellite/beacon_history.hpp"
@@ -863,6 +864,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     if(!station&&!sending)state.if_capacity=false;
     double last_activity=0.,last_rx=0.;
     double held_dial=0;
+    SonateListenExtension sonate_listen_extension;
     auto clear_requested=[&] {
         if(memory.clear_rx.exchange(false)) {
             for(auto& [id,rx]:state.listeners)rx->reset();
@@ -965,7 +967,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         return result;
     };
     double reply_dial=0.;
-    auto radio_rx=[&](bool decode,bool probe_reply=false,bool tracked=true) {
+    auto radio_rx=[&](bool decode,bool probe_reply=false,bool tracked=true,
+                      const satellite::Pass* nominal_pass=nullptr) {
         const bool wide=ssb&&s.wide_if&&!sending&&!probe_reply;
         const double delta=probe_reply?probe_shift:survey_hz;
         const double utc=now()+.001*applied_ms;
@@ -987,7 +990,10 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         if(block.discontinuity)gap();
         // An empty or muted stream cannot establish a quiet channel. Date
         // the last usable audio at capture, never when a backlog is read.
-        last_rx=tracked&&std::ranges::any_of(block.pcm,[](float v){return std::isfinite(v)&&std::abs(v)>1.e-7f;})
+        const bool edge_audio=wide&&listen_page&&!SonateListenExtension::in_pass(
+            nominal_pass,block.start_utc+.001*applied_ms,double(block.pcm.size())/sample_rate);
+        last_rx=tracked&&!edge_audio&&
+            std::ranges::any_of(block.pcm,[](float v){return std::isfinite(v)&&std::abs(v)>1.e-7f;})
             ?block.start_utc+double(block.pcm.size())/sample_rate:0.;
         // Use the real dial and physical sample time before any dechirp.
         // The keyed interval is excluded by Radio, even for echo review.
@@ -997,7 +1003,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         if(ssb&&!block.pcm.empty()) {
             if(wide) {
                 if(tracked)carrier.consume_if(mission,*relay,block.start_utc,block.rx_hz,block.pcm,
-                                   block.discontinuity,s.if_inverted);
+                    block.discontinuity,s.if_inverted,edge_audio?
+                        PacketCarrierPurpose::measurement_only:PacketCarrierPurpose::learn_orbit);
                 if(search_field) {
                     field_search.capture(block.start_utc,block.rx_hz,block.pcm,carrier.last_measurement());
                     alternate=[&](double first,std::size_t count) {
@@ -1092,6 +1099,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             }
             const bool reset=change.reset;
             if(change.rebase) {
+                sonate_listen_extension.reset();
                 if(sending&&change.host_step)throw Error("Clock changed during preparation. Review and re-arm.");
                 if(times) {if(reset)times->reset();else times->pause();}
                 if(reset){memory.probes.disarm();history={};}
@@ -1119,9 +1127,23 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 }
             }
             const auto f=mission.forecast(relay->id,utc,5,forecast_seconds);
+            // Only lend an idle IF receiver. A scheduled send, probes,
+            // an active survey or a competing pass always take priority.
+            const bool extension_ready=!sending&&!probing&&listen_page&&ssb&&s.wide_if&&
+                !s.manual&&!s.probes&&!on_beacon&&!on_time&&
+                (station||state.if_capacity.load());
+            auto extension=sonate_listen_extension.update(mission,f,relay->norad,utc,extension_ready);
+            if(extension) {
+                const auto other=mission.acquisition(utc,5.,90.);
+                if(std::ranges::any_of(other,[&](const auto& candidate) {
+                    return candidate.target.norad!=relay->norad;
+                }))extension.reset();
+            }
+            const bool extended_listening=extension.has_value();
             const bool prepare=sending&&host>=plan.open-7;
-            if(in_pass!=f.current.has_value())end_page();
-            in_pass=f.current.has_value();
+            const bool nominal_or_extended_pass=f.current.has_value()||extended_listening;
+            if(in_pass!=nominal_or_extended_pass)end_page();
+            in_pass=nominal_or_extended_pass;
             // A silent, uncertain SONATE shoulder outside our guarded data
             // window can contribute CW. Never leave active traffic or an arm.
             const auto reserve=f.current&&listen_page?mission.page_guard_seconds(relay->norad,f.current->end_utc):0.;
@@ -1130,7 +1152,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                  last_external_rf>=f.current->start_utc||reserve<12.);
             const bool edge=f.current&&observation_edge(*f.current,utc,sending||protect,last_activity);
             if(!f.current) {pass_id=0;last_rx=0;survey_hz=0;}
-            if(!prepare&&(!f.current||edge)) {
+            if(!prepare&&!extended_listening&&(!f.current||edge)) {
                 if(auto dial=observe.dial(mission,utc,edge?relay->norad:0,edge?relay->id:"")) {
                     if(station)radio->track_packet(0);
                     if(on_time){times->pause();on_time=false;}
@@ -1148,7 +1170,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 }
             }
             if(on_beacon){observe.pause();on_beacon=false;held_dial=0.;gap();}
-            if(!sending&&!f.current&&clock.enabled) {
+            if(!sending&&!f.current&&!extended_listening&&clock.enabled) {
                 const double idle=(f.next?f.next->start_utc-utc:forecast_seconds)-15.;
                 clock.idle=idle>0.;
                 if(!times)times=std::make_unique<TimeScan>();
@@ -1171,7 +1193,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             // Between passes, use spare time for the nominal downlink when
             // neither a reference nor a clock station is being surveyed.
             // No orbital evidence or proof of quiet can come from that dial.
-            const bool standby=!f.current&&!prepare;
+            const bool standby=!f.current&&!prepare&&!extended_listening;
             if(nominal!=standby) {
                 gap();held_dial=last_rx=0.;nominal=standby;
             }
@@ -1267,7 +1289,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 !sending&&ssb&&!s.wide_if&&f.receive_search_hz>0,
                 last_external_rf>utc-30.||last_activity>=f.current->start_utc,survey_hz,f.receive_search_hz):0.;
             if(!sending&&utc>=next_report) {
-                events.status(std::string(relay->name)+(f.current?" · listening":" · listening on nominal downlink")+
+                events.status(std::string(relay->name)+(f.current?" · listening":extended_listening?
+                    " · listening at pass edge":" · listening on nominal downlink")+
                     (ssb?(s.wide_if?" · 12 kHz IF + USB search":" · USB-D historical search"):" · FM-D")+
                     (listen_page&&ssb&&s.wide_if?(station||state.if_capacity.load()?
                      " · IF recentering available":" · nominal search · checking processing headroom"):"")+
@@ -1280,7 +1303,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                     (f.next?" · next "+schedule_time_label(s.site,f.next->start_utc):"")+probe_status);
                 next_report=utc+3;
             }
-            radio_rx(true,false,!standby);
+            radio_rx(true,false,!standby,f.current?&*f.current:nullptr);
         }
         if(stop.stop_requested()||!sending){radio->stop();radio.reset();finish();return;}
         refresh(now(),true);

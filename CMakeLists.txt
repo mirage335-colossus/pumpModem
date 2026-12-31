@@ -609,7 +609,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_gui_legacy_rig PRIVATE datapump_gui_application datapump_satellite datapump_legacy datapump)
   add_test(NAME gui_legacy_rig COMMAND test_gui_legacy_rig)
   set_tests_properties(gui_legacy_rig PROPERTIES LABELS "gui" TIMEOUT 45)
-  foreach(component transmit security stream short_page simulation sonate sonate_page sonate_schedule sonate_live sonate_recording radio receiver tracking sideband mission maintenance observation packet_carrier plots gui sensitivity pass probe probe_sweep endurance evolution sparse time_scan)
+  foreach(component transmit security stream short_page simulation sonate sonate_page sonate_schedule sonate_live sonate_recording offline radio receiver tracking sideband mission maintenance observation packet_carrier plots gui sensitivity pass probe probe_sweep endurance evolution sparse time_scan)
     add_executable(test_tunnel_${component} tests/test_tunnel_${component}.cpp)
     target_include_directories(test_tunnel_${component} PRIVATE src)
     target_link_libraries(test_tunnel_${component} PRIVATE datapump_gui_application datapump_tunnel
@@ -618,6 +618,9 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     set_tests_properties(tunnel_${component} PROPERTIES LABELS "gui;tunnel" TIMEOUT 150
       ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data;HOME=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data;LOCALAPPDATA=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data")
   endforeach()
+  target_compile_definitions(test_tunnel_offline PRIVATE
+    SONATE_WINTER="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/sonate-winter.tle"
+    SONATE_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/sonate-aging.tle")
   target_compile_definitions(test_tunnel_sonate_recording PRIVATE
     SONATE_RECORDING="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20261229-2255")
   foreach(component recovery recovery_radio recovery_tracker recovery_simulation recovery_search recovery_link recovery_replay
@@ -1072,6 +1075,11 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     set_tests_properties(virtual_tunnel PROPERTIES LABELS "gui;tunnel" TIMEOUT 120
       ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/tunnel/data"
       PASS_REGULAR_EXPRESSION "virtual Tunnel guest decoded the scheduled page"
+      FAIL_REGULAR_EXPRESSION "virtual Tunnel guest failed|virtual Satellite Tunnel test failed")
+    add_test(NAME virtual_tunnel_aged COMMAND test_virtual_tunnel)
+    set_tests_properties(virtual_tunnel_aged PROPERTIES LABELS "gui;tunnel" TIMEOUT 120
+      ENVIRONMENT "DATAPUMP_TEST_TUNNEL_AGED=1;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/tunnel/aged-data"
+      PASS_REGULAR_EXPRESSION "Aged virtual guest received [0-9]+ strong positions without a page"
       FAIL_REGULAR_EXPRESSION "virtual Tunnel guest failed|virtual Satellite Tunnel test failed")
   endif()
   add_executable(test_gui_launch_command tests/test_gui_launch_command.cpp)

@@ -2,6 +2,7 @@
 #include "datapump/tunnel/sonate.hpp"
 #include "datapump/tunnel/transmit.hpp"
 #include "gui/tunnel/session.hpp"
+#include "gui/tunnel/sonate_listen.hpp"
 
 #include <array>
 #include <cmath>
@@ -290,6 +291,78 @@ void alternate_projection() {
           "alternate projection ran on an incomplete discontinuous capture");
 }
 
+void stale_catalog_listen_edges() {
+    constexpr double day=86400.;
+    ui::SonateListenExtension extension;
+    tunnel::Mission mission;
+    const auto* relay=tunnel::relay("sonate-2");
+    check(relay,"missing SONATE-2 relay for listen-edge test");
+    const double epoch=mission.orbit(relay->norad)->epoch_utc();
+    const double utc=epoch+6*day;
+    const auto forecast=mission.forecast(relay->id,utc,5,day);
+    check(forecast.valid_until_utc<utc&&forecast.probe_until_utc>utc,
+          "listen-edge fixture did not fall between the catalog and probe references");
+    check(!extension.update(mission,forecast,relay->norad,utc,false),
+          "disabled listen extension was active");
+    auto blocked=extension.update(mission,forecast,relay->norad,utc,true);
+    check(!blocked,"an aged catalog forecast alone created an edge window");
+
+    const double older=epoch+21*day;
+    const auto old_forecast=mission.forecast(relay->id,older,5,day);
+    check(old_forecast.probe_until_utc<older&&old_forecast.valid_until_utc<older,
+          "longer edge fixture did not pass the existing probe reference");
+    const auto old_pass=old_forecast.next;
+    check(old_pass.has_value(),"longer edge fixture has no forecast pass");
+    const double old_guard=mission.page_guard_seconds(relay->norad,old_pass->end_utc);
+    const double old_edge=old_pass->start_utc-old_guard*.5;
+    const auto long_edge=extension.update(mission,old_forecast,relay->norad,old_edge,true);
+    check(old_guard>0&&old_guard<=180&&long_edge&&!long_edge->late,
+          "passive listen edge stopped at the separate probe horizon");
+
+    const double pass_utc=forecast.next?forecast.next->start_utc+30.:
+        forecast.passes.front().start_utc+30.;
+    const auto active=mission.forecast(relay->id,pass_utc,5,day);
+    check(active.current.has_value(),"listen-edge fixture has no current nominal pass");
+    const auto* pass=&*active.current;
+    check(!extension.in_pass(nullptr,pass_utc,.5)&&
+          !extension.in_pass(pass,pass->start_utc-.25,.5)&&
+          !extension.in_pass(pass,pass->end_utc-.25,.5)&&
+          extension.in_pass(pass,pass_utc,.5),
+          "queued audio crossing a pass edge was eligible for learning");
+    const double guard=mission.page_guard_seconds(relay->norad,active.current->end_utc);
+    check(guard>0&&guard<=180.,"edge guard was outside its expected cap");
+    check(!extension.update(mission,active,relay->norad,pass_utc,true),
+          "normal in-pass reception was reported as an extension");
+    const double after=active.current->end_utc+guard*.5;
+    const auto ended=mission.forecast(relay->id,after,5,day);
+    const auto late=extension.update(mission,ended,relay->norad,after,true);
+    check(late&&late->late&&late->begin_utc==active.current->end_utc&&
+          late->end_utc<=active.current->end_utc+180.,
+          "stale catalog pass did not retain its bounded late listening edge");
+    const double outside=active.current->end_utc+guard+1.;
+    check(!extension.update(mission,mission.forecast(relay->id,outside,5,day),
+                            relay->norad,outside,true),
+          "late listening edge exceeded its displacement-derived allowance");
+
+    const double early=pass->start_utc-guard*.5;
+    const auto upcoming=mission.forecast(relay->id,early,5,day);
+    check(extension.update(mission,upcoming,relay->norad,early,true).has_value(),
+          "rejection control has no early window");
+    auto rejected=upcoming;
+    rejected.corrected=true;
+    check(!extension.update(mission,rejected,relay->norad,early,true),
+          "a checked orbit enabled the catalog-only extension");
+    rejected=upcoming;rejected.observed=true;
+    check(!extension.update(mission,rejected,relay->norad,early,true),
+          "an observed orbit enabled the catalog-only extension");
+    rejected=upcoming;rejected.receive_hint=true;
+    check(!extension.update(mission,rejected,relay->norad,early,true),
+          "a receive hint enabled the catalog-only extension");
+    rejected=upcoming;rejected.probe_until_utc=rejected.valid_until_utc;
+    check(!extension.update(mission,rejected,relay->norad,early,true),
+          "a retired or contradicted prediction enabled the catalog-only extension");
+}
+
 void complete_simulation_path(std::optional<double> rf={},unsigned seed=731,unsigned blocked=0) {
     ui::Settings settings;
     settings.target = "sonate-2";
@@ -337,6 +410,7 @@ int main(int argc,char** argv) try {
     calendar_guards();
     displaced_interferer();
     alternate_projection();
+    stale_catalog_listen_edges();
     complete_simulation_path();
     std::cout << "SONATE-2 live receiver and simulation checks passed\n";
     return 0;

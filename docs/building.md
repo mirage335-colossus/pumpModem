@@ -504,10 +504,17 @@ Use `./build.sh test tunnel` for native payload, receiver, security, interrupted
 stream, planning, simulated radio, observation and GUI tests. The group
 includes recorded WWV replay, probe gating, narrow and wide Doppler
 measurements and [offline endurance checks](satellite-tunnel.md#offline-maintenance-checks).
+Run `build/dev/test_tunnel_offline` after that build for the
+[SONATE-2 tables](../_ref/satellite/Astra-6.3/sonate-aging.md). It reads
+two frozen public TLE archives, runs the single-publication planner and
+scores against a later publication. It needs no radio or network access.
 On Linux, `virtual_tunnel` launches the same native test executable as
 a separate pipe guest with an isolated catalog and a simulated radio.
 It requires an ordinary guest decode on FM-D after an armed skip, plus
-rejection of a keyed interruption and a replacement station. The longer
+rejection of a keyed interruption and a replacement station.
+`virtual_tunnel_aged` uses the same processes on the first rise after
+day nine. A full scheduled page must produce some strong positions and
+fail to deliver under the adverse virtual orbit. The longer
 IF exercise uses `DATAPUMP_TEST_TUNNEL_IF=1 XDG_DATA_HOME="$PWD/build/dev/virtual-tests/tunnel/if-data" build/dev/virtual-tests/tunnel/test_virtual_tunnel`.
 These fixtures do not key hardware. The `tunnel_packet_carrier` checks
 exercise displaced scheduled fields in both IF orientations, and

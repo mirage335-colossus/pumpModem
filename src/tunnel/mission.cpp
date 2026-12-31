@@ -104,9 +104,7 @@ double survey_reach(const satellite::Orbit& orbit, Site site, double utc, double
     if (!orbit.published()) return 0.;
     const auto p=orbit.at(utc,site);
     if(!p)return stale_fm_reach;
-    const double days=std::abs(utc-orbit.epoch_utc())/86400.;
-    const double km=1.+std::max(days*orbit.disagreement_km_day(),
-        satellite::drift_curvature(orbit.norad())*days*days);
+    const double km=PredictionEnvelope::publication(orbit,utc-orbit.epoch_utc()).displacement_km();
     const double reach=satellite::spatial_rate_error_km_s(orbit,*p,{km,false,true})*hz/light_km_s;
     if(!std::isfinite(reach))return stale_fm_reach;
     // Keep at least one adjacent pair in the historical broad-acquisition
@@ -160,7 +158,7 @@ struct AcquisitionArc {
         if (restart) {
             // Downlink Doppler falls through a LEO pass. Limit the trial
             // to three minutes of phase in either direction.
-            double lo = -180., hi = 180.;
+            double lo = -packet_phase_limit_s, hi = packet_phase_limit_s;
             for (int n = 0; n < 14; ++n) {
                 trial = .5 * (lo + hi);
                 const auto p = displaced(trial);
@@ -715,7 +713,7 @@ bool Mission::reference_current(int id, double from, double through) const {
     return parent && !impl_->contradicted(id,from) && from >= parent->epoch_utc() - catalog_span(*parent) &&
         through < parent->epoch_utc() + catalog_span(*parent);
 }
-std::optional<double> Mission::displacement_km(int id,double from,double through) const {
+std::optional<PredictionEnvelope> Mission::prediction_envelope(int id,double from,double through) const {
     if(!(from>=0&&through>=from&&through<253402300800.))return {};
     const auto parent=impl_->orbits.find(id);
     if(parent==impl_->orbits.end())return {};
@@ -725,10 +723,39 @@ std::optional<double> Mission::displacement_km(int id,double from,double through
        (!checked&&!phase&&(impl_->contradicted(id,from)||impl_->contradicted(id,through))))return {};
     const auto& orbit=parent->second;
     const auto reference=checked?checked->verified:phase?phase->reference_utc:orbit.epoch_utc();
-    const double days=std::max(std::abs(from-reference),std::abs(through-reference))/86400.;
+    const double age=std::max(std::abs(from-reference),std::abs(through-reference));
+    if(!checked&&!phase)return PredictionEnvelope::publication(orbit,from<reference?-age:age);
+    const double days=age/86400.;
     const double curve=checked?satellite::checked_curvature(id,*checked):satellite::drift_curvature(id);
-    return 1.+std::max(curve*days*days,
-        (checked||phase?0.:orbit.disagreement_km_day())*days);
+    return PredictionEnvelope{1.+curve*days*days};
+}
+
+PredictionEnvelope PredictionEnvelope::publication(const satellite::Orbit& orbit,double age_seconds) {
+    const double days=std::abs(age_seconds)/86400.;
+    const double drift=1.+satellite::drift_curvature(orbit.norad())*days*days;
+    const double history=1.+orbit.disagreement_km_day()*days;
+    const PredictionEnvelope sphere{std::max(drift,history)};
+    if(orbit.norad()!=59112||!orbit.published()||age_seconds<0.||drift<=100.)return sphere;
+    // SONATE-2 publication replay shows large timing excursions and much
+    // smaller residuals after phase alignment. Preserve the first 100 km
+    // and all independent disagreement in 3-D. Stress the full aging
+    // term at 2.5 km/day² along the trajectory instead of truncating it.
+    // See _ref/satellite/Astra-6.3/sonate-aging.md for failures and scope.
+    const auto gp=orbit.gp();
+    if(!(gp.revs_per_day>=15.39&&gp.revs_per_day<=15.83&&
+         gp.inclination_deg>=97.5&&gp.inclination_deg<=97.6&&gp.eccentricity<=.002&&
+         gp.bstar>0.&&gp.bstar<=.0012&&gp.half_ndot>0.&&gp.half_ndot<=.0015))
+        return sphere;
+    const double along=1.+2.5*days*days;
+    // The receiver only tests phase within this local search. Beyond
+    // it, use the whole growing distance rather than clipping the arc.
+    if(along/7.5>packet_phase_limit_s)return PredictionEnvelope{std::max(along,history)};
+    return PredictionEnvelope{std::max(history,100.),along/7.5,1.+.5*days,.002+.0005*days};
+}
+std::optional<double> Mission::displacement_km(int id,double from,double through) const {
+    const auto bounds=prediction_envelope(id,from,through);
+    if(!bounds)return {};
+    return bounds->displacement_km();
 }
 double Mission::page_guard_seconds(int id,double through) const {
     // Residual clock skew plus a separate along-track timing allowance.

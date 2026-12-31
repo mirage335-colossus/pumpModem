@@ -244,6 +244,7 @@ struct PacketCarrier::Impl {
     double dial_hz = 0;
     bool if12 = false;
     bool inverted = false;
+    PacketCarrierPurpose purpose = PacketCarrierPurpose::learn_orbit;
     std::uint64_t receiver = 0;
     tunnel::Site site{};
     satellite::GeneralPerturbations parent{};
@@ -258,6 +259,7 @@ struct PacketCarrier::Impl {
         dial_hz = 0;
         if12 = false;
         inverted = false;
+        purpose = PacketCarrierPurpose::learn_orbit;
         next_utc.reset();
         buffer_utc = 0;
         pcm.clear();
@@ -295,7 +297,8 @@ struct PacketCarrier::Impl {
                                         observation.modulation_span_hz};
         // Relay ID, measured absolute RF, physical audio center and timestamp
         // are the only passed values. No AX.25 or message state exists here.
-        m.observe({relay.id, center_utc, rf, observation.audio_hz, {}});
+        if(purpose==PacketCarrierPurpose::learn_orbit)
+            m.observe({relay.id, center_utc, rf, observation.audio_hz, {}});
     }
 };
 
@@ -420,7 +423,7 @@ void PacketCarrier::consume(tunnel::Mission& mission, const tunnel::Relay& relay
 
 void PacketCarrier::consume_if(tunnel::Mission& mission, const tunnel::Relay& relay,
                                double first_utc, double dial_hz, std::span<const float> pcm,
-                               bool discontinuity, bool inverted) {
+                               bool discontinuity, bool inverted, PacketCarrierPurpose purpose) {
     auto& s = *impl_;
     if(discontinuity) s.clear();
     if(!valid_input(first_utc, dial_hz, pcm)) {
@@ -433,7 +436,7 @@ void PacketCarrier::consume_if(tunnel::Mission& mission, const tunnel::Relay& re
         return;
     }
     if(s.mission != &mission || s.relay_id != relay.id || s.dial_hz != dial_hz || !s.if12 ||
-       s.inverted != inverted || s.site != mission.station() || s.receiver != mission.receiver() ||
+       s.inverted != inverted || s.purpose != purpose || s.site != mission.station() || s.receiver != mission.receiver() ||
        s.parent != published->gp()) {
         s.clear();
         s.mission = &mission;
@@ -444,6 +447,7 @@ void PacketCarrier::consume_if(tunnel::Mission& mission, const tunnel::Relay& re
         s.dial_hz = dial_hz;
         s.if12 = true;
         s.inverted = inverted;
+        s.purpose = purpose;
     }
     if(s.next_utc) {
         const double delta = first_utc - *s.next_utc;

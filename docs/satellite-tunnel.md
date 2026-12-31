@@ -127,11 +127,13 @@ pass coverage, station identity, power or key-time checks.
 
 For each packet spacecraft the host derives one synthetic SGP4 trajectory
 from the local publication. It shifts the initial phase by roughly half a
-kilometre and varies the drag term to target half the quadratic displacement
-after five days, with a maximum BSTAR change of 0.001. All stations see
-the same spacecraft. Their local predictions, learned adjustments and
-oscillators stay independent. Drag variation is illustrative. It cannot
-predict maneuvers, activation or actual atmospheric conditions.
+kilometre and varies BSTAR by at most 0.001. After five days the target
+separation is 150 km for SONATE-2 and 12.5 km for ISS. The SONATE-2
+case deliberately stresses timing. Even a window accepted by the planner
+can miss the simulated spacecraft. The [publication study](../_ref/satellite/Astra-6.3/sonate-aging.md)
+includes larger errors. All stations see the same spacecraft. Their local
+predictions, learned adjustments and oscillators stay independent. This
+scenario cannot predict maneuvers, activation or atmospheric conditions.
 
 Each virtual station has a private prediction history for its own radio.
 It can use published elements and selected catalog imports. Motion checks,
@@ -505,6 +507,18 @@ Without it the planner estimates both legs at **Self**. The indicated
 receiver is a planning assumption based on the chosen listening profile.
 The sender cannot know a remote station’s actual search capacity.
 
+**SONATE-2 without updates.** Count from the epoch of the elements.
+A short page can sometimes fit around day ten. Check the preview for
+the actual draft. Reducing its size can change the number of four-second
+positions needed. If the preview warns about drift, the spacecraft can
+arrive earlier or later than the allowance shown. In the lower-orbit
+September–December 2026 replay only **7 of 17** complete day-ten windows
+agreed throughout with a later publication. At day fourteen only partial
+windows fit, and just 23 of 69 agreed throughout. Use fresher elements
+when available. The
+[offline replay](../_ref/satellite/Astra-6.3/sonate-aging.md) measures
+agreement between predictions and cannot establish delivery.
+
 [The planner](../src/gui/tunnel/coverage.cpp) checks the following for
 manual and automatic rate selections, including partial sends.
 
@@ -553,6 +567,19 @@ maneuver predictions. Use current elements whenever available.
   Brief maintenance probes retain a separate 100 km budget (9.95 and
   7.22 days). A listen-only hint never authorizes a probe or a message.
   A credible contradiction blocks the affected prediction even when new.
+* For a forward SONATE-2 message forecast from an uncorrected publication
+  in the [studied orbit range](../_ref/satellite/Astra-6.3/sonate-aging.md#planning-envelope),
+  once the quadratic estimate exceeds 100 km, most additional uncertainty
+  is modeled as a possible timing shift along the orbit. At age *d* days
+  the allowance is (1 + 2.5 d²) / 7.5 seconds in each direction. The
+  planner checks the entire range of phase shifts at each sample, with
+  separate position and speed margins. It also keeps a 100 km allowance
+  in every direction around the nominal position and preserves larger
+  publication disagreement. The displayed distance uses the larger of
+  the timing equivalent and the spatial allowance. Beyond the receiver’s
+  ±180 s local phase search, the full distance applies in every direction
+  again. The RF or visibility checks usually rule out a page much earlier.
+  This calculation never changes the orbit, renews a fit or permits a probe.
 * Checked fits start with two days of confidence from verification,
   or seven for RS-44, AO-7 and FO-29. A longer independent test interval
   can extend this. The interval runs from the end of training through
@@ -580,7 +607,9 @@ compared older SGP4 predictions to the later publication near its epoch.
 For 74 ISS pairs about one week apart the median displacement was 42.8 km
 and median Doppler RMS 144 Hz. The 90th percentiles reached 1,094 km and
 3,018 Hz. At two weeks the medians for 71 pairs were 285 km and 901 Hz.
-A single SONATE-2 pair 5.002 days apart gave 48.5 km and 204 Hz.
+The single SONATE-2 pair in that earlier sample gave 48.5 km and 204 Hz
+at 5.002 days. The separate [SONATE-2 study](../_ref/satellite/Astra-6.3/sonate-aging.md)
+uses 806 element sets and evaluates complete windows through day 45.
 AO-129 lacks comparable coverage here. The [CelesTrak accuracy discussion](https://celestrak.org/columns/v04n05/index.php)
 explains why agreement between publications cannot establish true position.
 A missed activation, an abrupt maneuver or an incorrect clock can still
@@ -642,6 +671,15 @@ field. The receiver recenters the measured carrier at 550 Hz and removes
 predicted motion. The usual and displaced views compete for **one** byte.
 Conflicting answers reduce confidence. A retune or gap drops the raw
 history. No signal outside the captured spectrum can be reconstructed.
+
+After the uncorrected SONATE-2 publication passes its maintenance
+reference, an idle controlled IF receiver can also follow predicted
+Doppler just before rise and just after set. **Listening at pass edge**
+uses the page timing reserve, capped at 180 seconds per edge. A virtual
+receiver or measured processing headroom is required. A conflicting pass,
+a clock or beacon survey, armed probes or a send takes priority. The
+receiver may use these samples to recover fields. It cannot use them to
+learn an orbit, certify a quiet channel or extend a transmission window.
 
 Physical operation measures processing time and the four-second capture
 queue. Two seconds of audio processed in less than 75% of its duration

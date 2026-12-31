@@ -7,6 +7,9 @@ third_party/build-support/windows-base.json text eol=lf
 # Preserve signed PCM samples verbatim, including on Windows.
 tests/fixtures/legacy/ic7100-time/*.s16le binary
 tests/fixtures/legacy/ic7100-time/SHA256SUMS text eol=lf
+# Preserve the checksums of the frozen SONATE-2 publication samples.
+_ref/satellite/Astra-6.3/measurements/sonate-aging.tle text eol=lf
+_ref/satellite/Astra-6.3/measurements/sonate-winter.tle text eol=lf
 # Preserve the SDR packet streams and checksummed timing records on checkout.
 _ref/satellite/Astra-6.3/measurements/*-matrix-*/*.adpcm binary
 _ref/satellite/Astra-6.3/measurements/*-matrix-*/*.s16 binary

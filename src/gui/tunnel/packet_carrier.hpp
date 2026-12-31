@@ -14,6 +14,8 @@ struct PacketCarrierMeasurement {
     double modulation_span_hz = 0;
 };
 
+enum class PacketCarrierPurpose { learn_orbit, measurement_only };
+
 // Numeric receive-only center estimator for ordinary regenerated FM/AFSK
 // packet downlinks. Input is the untouched 48 kHz USB-D capture, before the
 // Tunnel dechirper. It never decodes AX.25, callsigns, addresses or payloads.
@@ -37,9 +39,12 @@ public:
     // 12 kHz and the IF center is the requested RF dial. Search covers a
     // bounded ±4 kHz carrier offset; `inverted` reverses the RF/audio offset
     // sign for radios whose IF spectrum is spectrally inverted.
+    // Measurement-only samples can recenter a field but never train an
+    // orbit. Switching purpose starts a fresh measurement window.
     void consume_if(tunnel::Mission&, const tunnel::Relay&, double first_utc,
                     double dial_hz, std::span<const float> pcm,
-                    bool discontinuity = false, bool inverted = false);
+                    bool discontinuity = false, bool inverted = false,
+                    PacketCarrierPurpose purpose = PacketCarrierPurpose::learn_orbit);
     // Last modulation-qualified numeric estimate, for acquisition diagnostics.
     std::optional<PacketCarrierMeasurement> last_measurement() const;
 

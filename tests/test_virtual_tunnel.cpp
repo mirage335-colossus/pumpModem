@@ -1,4 +1,5 @@
 #include "gui/tunnel/session.hpp"
+#include "gui/tunnel/coverage.hpp"
 #include "gui/virtual_pass.hpp"
 
 #include <algorithm>
@@ -29,6 +30,22 @@ void check(bool condition, const char* message) {
 
 constexpr datapump::tunnel::Site practice_site{30.503322, -97.801092, 0.};
 constexpr std::string_view message_text = "ab3pi";
+
+bool adverse() { return std::getenv("DATAPUMP_TEST_TUNNEL_AGED")!=nullptr; }
+
+// Both endpoints use only the ordinary public catalog. The first rise
+// after day nine is chosen without inspecting the private flight path.
+datapump::satellite::Pass test_pass() {
+    datapump::tunnel::Mission mission;
+    mission.station(practice_site);
+    const auto epoch=mission.orbit(59112).value().epoch_utc();
+    const auto forecast=mission.forecast("sonate-2",epoch+(adverse()?9.:0.)*86400.,5.,48.*3600.);
+    check(!forecast.passes.empty(),"No scheduled passes in the dated fixture");
+    if(adverse())return forecast.passes.front();
+    return *std::ranges::max_element(forecast.passes,{},[](const auto& p) {
+        return p.end_utc-p.start_utc;
+    });
+}
 
 vr::Radio station_radio() {
     const auto offsets=vr::oscillator_errors();
@@ -68,16 +85,34 @@ int receiver_guest() {
         settings.live = true;
         std::stop_source stop;
         std::atomic_bool delivered = false;
+        tunnel_ui::Memory memory;
+        const double finish=adverse()?test_pass().end_utc+3.:0.;
+        unsigned strong=0;
+        bool unexpected=false;
         tunnel_ui::Events events;
-        events.status = [](std::string status) { std::cout << status << std::endl; };
+        events.status = [&](std::string status) {
+            std::cout << status << std::endl;
+            if(!finish)return;
+            if(memory.sonate_rx)strong=std::max(strong,memory.sonate_rx->strong());
+            if(station->utc()>=finish)stop.request_stop();
+        };
         events.received = [&](datapump::tunnel::Message message) {
+            if(finish)unexpected=true;
             if (message.bytes == std::vector<std::uint8_t>(message_text.begin(), message_text.end()) &&
                 !message.file && !message.save_allowed()) delivered = true;
             stop.request_stop();
         };
-        tunnel_ui::Memory memory;
         tunnel_ui::run({settings, tunnel_ui::Action::monitor, {}, false}, memory, {}, events,
                        stop.get_token());
+        if(finish) {
+            check(!unexpected&&stop.stop_requested()&&station->utc()>=finish,
+                  "Adverse virtual run decoded a page or stopped before set");
+            check(strong>0&&strong<datapump::tunnel::sonate::dimensions.front(),
+                  "Adverse flight did not produce partial reception below the smallest page");
+            std::cerr<<"Aged virtual guest received "<<strong<<" strong positions without a page\n";
+            vr::stop();
+            return 0;
+        }
         check(delivered, "Satellite Tunnel virtual guest did not decode the host's public page");
         if(settings.wide_if) {
             const auto received=memory.model(settings).observation_count("sonate-2");
@@ -101,18 +136,30 @@ void run_host_case() {
     planning.mission.station(practice_site);
     const auto orbit=planning.mission.orbit(59112);
     check(orbit.has_value(),"missing built-in SONATE-2 orbit");
-    // Both kinds of station must reject an expired prediction, and a
-    // valid approval must never survive a change of station identity.
-    const auto later=orbit->epoch_utc()+14*86400.;
+    // Both stations must reject an insufficient one-pass window. Even
+    // partial work is impossible if either radio leg cannot be covered.
+    const auto rejects=[&](tunnel_ui::Settings settings) {
+        const auto later=orbit->epoch_utc()+14*86400.;
+        settings.sweep_policy=tunnel_ui::SweepPolicy::page;
+        check(!tunnel_ui::offer_pass(planning.mission,settings,later,5,false),
+              "A short aged arc was promoted to a complete page");
+        settings.sweep_policy=tunnel_ui::SweepPolicy::automatic;
+        const auto partial=tunnel_ui::offer_pass(planning.mission,settings,later,5,false);
+        check(!partial||(partial->plan.partial&&partial->plan.exchanges()<partial->plan.sonate_required),
+              "An incomplete automatic offer lost its partial status");
+        check(!tunnel_ui::offer_pass(planning.mission,settings,later+7*86400.,5,false),
+              "Excessive timing uncertainty still admitted a packet");
+        settings.shift_ppm=12.;
+        check(!tunnel_ui::offer_pass(planning.mission,settings,later,5,false),
+              "An out-of-band uplink admitted a partial offer");
+    };
     auto physical=base_settings();
     physical.live=true;
-    check(!tunnel_ui::offer_pass(planning.mission,physical,later,5,false),
-          "Expired physical prediction admitted a Tunnel page");
+    rejects(physical);
     vr::start_host(orbit->epoch_utc());
     auto practice=base_settings();
     practice.live=true;
-    check(!tunnel_ui::offer_pass(planning.mission,practice,later,5,false),
-          "Expired prediction admitted a virtual Tunnel page");
+    rejects(practice);
     const auto aged=orbit->epoch_utc()+6.*86400.;
     check(tunnel_ui::offer_pass(planning.mission,practice,aged,5,false).has_value(),
           "An otherwise usable virtual pass was limited by the old catalog reference");
@@ -165,13 +212,7 @@ void run_host_case() {
           "A keyed clock jump did not terminate the approved transmission");
     vr::stop();
 
-    // Prefer duration alone, before any RF observations. A marginal pass
-    // can quite legitimately yield too few positions for page recovery.
-    const auto forecast=planning.mission.forecast("sonate-2",orbit->epoch_utc(),5.,48.*3600.);
-    check(!forecast.passes.empty(),"No scheduled passes in the dated fixture");
-    const auto& pass=*std::ranges::max_element(forecast.passes,{},[](const auto& p) {
-        return p.end_utc-p.start_utc;
-    });
+    const auto pass=test_pass();
     vr::start_host(pass.start_utc-120.);
     bool discovered=false;
     datapump::gui::matrix_ui::SatelliteHardware changed;
@@ -197,6 +238,16 @@ void run_host_case() {
     check(approval.has_value(), "no supported SONATE-2 pass is available in the local orbit catalog");
     check(approval->plan.sonate_required && approval->plan.exchanges(),
           "pass planner did not produce a scheduled SONATE-2 page");
+    if(adverse()) {
+        const auto& plan=approval->plan;
+        const auto limit=tunnel_ui::coverage(settings,planning.mission,*datapump::tunnel::relay("sonate-2"),
+                                             plan.divider,true,plan.window.open,approval->end());
+        check(limit.fits()&&limit.phase_s>0&&!plan.partial&&plan.exchanges()>=plan.sonate_required&&
+              plan.window.open>=pass.start_utc&&approval->end()<=pass.end_utc,
+              "Expected a complete admitted page on the aged pass");
+        std::cout<<"Aged plan "<<plan.exchanges()<<" positions, "<<plan.sonate_required
+                 <<" required, timing allowance "<<limit.phase_s<<" s"<<std::endl;
+    }
 
     vr::launch_guest();
     const auto guest_deadline = std::chrono::steady_clock::now() + 5s;
@@ -260,10 +311,10 @@ void run_host_case() {
         std::lock_guard lock(error_lock);
         check(send_error.empty(), send_error.empty() ? "Tunnel send did not complete" : send_error.c_str());
     }
-    const auto reap_deadline = std::chrono::steady_clock::now() + 3s;
+    const auto reap_deadline = std::chrono::steady_clock::now() + (adverse()?12s:3s);
     while (vr::guests() && std::chrono::steady_clock::now() < reap_deadline)
         std::this_thread::sleep_for(2ms);
-    check(vr::guests() == 0, "Tunnel receiver guest did not finish after its decoded page");
+    check(vr::guests() == 0, "Tunnel receiver guest did not finish");
     vr::stop();
 }
 }
@@ -272,7 +323,8 @@ int main(int argc, char** argv) try {
     if (argc == 2 && std::string_view(argv[1]) == "--virtual-guest") return receiver_guest();
     check(argc == 1, "usage: test_virtual_tunnel [--virtual-guest]");
     run_host_case();
-    std::cout << "virtual Satellite Tunnel send and receive passed\n";
+    std::cout << (adverse()?"virtual Satellite Tunnel adverse pass finished\n":
+                            "virtual Satellite Tunnel send and receive passed\n");
     return 0;
 } catch (const std::exception& error) {
     vr::stop();

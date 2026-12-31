@@ -264,9 +264,13 @@ the relay, UTC window and pass length before approving **Transmit**.
 A skip finds a rise, even if the pass cannot carry the draft.
 [Pass eligibility](satellite-tunnel.md#prediction-confidence) uses the
 same site, timing and RF checks as the physical radio. The simulated
-spacecraft flies a separate trajectory with a small phase and drag
-difference. Passive measurements can improve the virtual station’s own
-prediction without entering the physical receiver’s saved history.
+spacecraft flies a separate trajectory. The adverse SONATE-2 drag
+scenario targets 150 km of separation by day five. Skipping ahead can
+therefore leave a station with a plausible schedule and no usable
+link. See [prediction confidence](satellite-tunnel.md#prediction-confidence)
+for the limits of operating without updates. Passive measurements can
+improve the virtual station’s own prediction without entering the physical
+receiver’s saved history.
 The guest can receive passively. To review your own delayed return on
 the sending station, enable echo monitoring. Neither receiver can
 hear while its own transmitter is keyed.
