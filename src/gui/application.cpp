@@ -38,6 +38,7 @@
 #include "text_policy.hpp"
 #include "screen_overlay.hpp"
 #include "datapump/satellite/storage.hpp"
+#include "datapump/satellite/orbit_update.hpp"
 #include "datapump/tuning.hpp"
 #include "datapump/offline.hpp"
 #include <algorithm>
@@ -2722,10 +2723,14 @@ void gui_self_check() {
     std::cout<<"Data Pump shared GUI self-check passed; no display required.\n";
 }
 int gui_main(int argc,char** argv,const char* backend,const std::function<int(Launch)>& run,const char* program_name) {
-    local_access::start();
+    // The updater uses only stdin and private staging files. No display,
+    // station, audio subsystem or permission broker is needed.
+    const bool updating=argc>1&&std::string_view(argv[1])=="--orbit-update";
+    if(!updating)local_access::start();
     struct LocalAccessCleanup {~LocalAccessCleanup(){local_access::shutdown();}} local_access_cleanup;
     try {offline::enforce();}
     catch(const std::exception& error) {std::cerr<<"Data Pump offline startup: "<<error.what()<<'\n';return 1;}
+    if(updating)return satellite::orbit_update_main(argc-1,argv+1);
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     if(const auto status=fast_ui::handle_clock_command(argc,argv))return *status;
 #endif

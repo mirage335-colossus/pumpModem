@@ -44,7 +44,8 @@ class NativeSourceBundleTests(unittest.TestCase):
             "include/datapump/matrix/modem.hpp": "#pragma once\n",
             "src/satellite/orbit.cpp": "// satellite orbit\n",
             "src/satellite/catalog.cpp": "// satellite catalog\n",
-            "src/satellite/elements.cpp": "// satellite elements\n",
+            "src/satellite/elements.cpp": '#include "elements.inc"\n',
+            "src/satellite/elements.inc": "// built-in satellite records\n",
             "src/satellite/station_time.cpp": '#include "station_time_data.inc"\n',
             "src/satellite/station_time_data.inc": "// station time tables\n",
             "include/datapump/satellite/station_time.hpp": "#pragma once\n",
@@ -169,6 +170,7 @@ class NativeSourceBundleTests(unittest.TestCase):
         for source in (*bundle._TEST_SOURCES, *bundle._SATELLITE_FIXTURES):
             self.assertIn(source, names)
         self.assertIn("tools/matrix-simulation.cpp", names)
+        self.assertIn("tools/orbit_update.cpp", names)
         self.assertIn("tools/native_source_bundle.py", names)
         self.assertIn("cmake/MatrixVulkan.cmake", names)
         self.assertIn("third_party/vkfft/UPSTREAM.sha256", names)
@@ -177,10 +179,16 @@ class NativeSourceBundleTests(unittest.TestCase):
         self.assertIn("src/matrix/scoring_vulkan.cpp", names)
         self.assertIn("cmake/LegacyFT.cmake", names)
         self.assertIn("src/satellite/orbit.cpp", names)
+        self.assertIn("src/satellite/elements.inc", names)
         for source in (*bundle._FT_METADATA, *bundle._FT_BUILD_FILES):
             self.assertIn(source, names)
         for source in (*bundle._SGP4_FILES, *bundle._STATION_DATA_FILES, "src/satellite/station_time_data.inc"):
             self.assertIn(source, names)
+
+    def test_rejects_missing_satellite_elements(self):
+        (self.root / "src/satellite/elements.inc").unlink()
+        with self.assertRaisesRegex(bundle.BundleError, "elements.inc"):
+            bundle.create_bundle(self.root, self.base / "missing-orbits.tar.gz")
 
     def test_rejects_missing_station_time_data(self):
         (self.root / "src/satellite/station_time_data.inc").unlink()
@@ -211,7 +219,8 @@ class NativeSourceBundleTests(unittest.TestCase):
     def test_native_entrypoints_have_their_quoted_header_closure(self):
         out = self.base / "project.tar.gz"
         bundle.create_bundle(MODULE.parents[1], out)
-        pending = ["tools/matrix-simulation.cpp", "src/satellite/orbit.cpp",
+        pending = ["tools/matrix-simulation.cpp", "tools/orbit_update.cpp", "src/satellite/orbit_update.cpp",
+                   "src/satellite/orbit.cpp", "src/satellite/elements.cpp",
                    "src/satellite/station_time.cpp", *bundle._TEST_SOURCES]
         seen = set()
         with tarfile.open(out, "r:gz") as tar:

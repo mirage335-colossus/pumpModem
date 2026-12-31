@@ -401,7 +401,14 @@ void learning_fingerprint_format() {
        <<"SITE 30 -97 150\nRADIUS 5\n"
        <<"OBSRX 435605000 "<<now<<" 435605010 123\nENDOBS\nEND\n";
     std::ofstream(path,std::ios::binary|std::ios::trunc)<<old.str();
-    const auto legacy=load_latest(tmp.path);
+    // A v1 file identifies only the TLE. Its fit cannot transfer to a
+    // higher-precision GP parent even when both round to the same lines.
+    if(orbit.precise) {
+        const auto precise=load_latest(tmp.path);
+        require(!precise.adjustments.contains(44909)&&!precise.observations.contains(44909)&&
+                !precise.warnings.empty(),"Version 1 learning crossed a GP parent change");
+    }
+    const auto legacy=load_latest(tmp.path,{{44909,{orbit.line1,orbit.line2}}});
     require(legacy.adjustments.contains(44909)&&legacy.observations.contains(44909),
             "Previously saved version 1 learning data is no longer readable");
 

@@ -72,19 +72,32 @@ cat > "$tmp/bin/curl" <<'CURL'
 set -euo pipefail
 url=
 for arg in "$@"; do case $arg in https://*) url=$arg ;; esac; done
-[ "$url" = 'https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.kvn' ]
-[ "${FAKE_CURL_FAIL:-0}" = 0 ] || exit 22
-cat -- "$FIXTURE"
+case $url in
+    https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.kvn)
+        [ "${FAKE_CURL_FAIL:-0}" = 0 ] || exit 22
+        printf 'AMSAT\n' >> "$CURL_LOG"
+        cat -- "${PRIMARY_FIXTURE:-$FIXTURE}" ;;
+    https://celestrak.org/NORAD/elements/gp.php?CATNR=62391\&FORMAT=KVN)
+        [ "${FAKE_CELESTRAK_FAIL:-0}" = 0 ] || exit 22
+        printf '62391\n' >> "$CURL_LOG"
+        cat -- "$FALLBACK_FIXTURE" ;;
+    https://celestrak.org/NORAD/elements/gp.php?CATNR=25544\&FORMAT=KVN)
+        printf '25544\n' >> "$CURL_LOG"
+        cat -- "$ISS_FIXTURE" ;;
+    *) printf 'Unexpected download URL: %s\n' "$url" >&2; exit 1 ;;
+esac
 CURL
 chmod +x "$tmp/bin/date" "$tmp/bin/curl"
-export PATH="$tmp/bin:$PATH" FIXTURE="$tmp/gp-source"
+export PATH="$tmp/bin:$PATH" FIXTURE="$tmp/gp-source" CURL_LOG="$tmp/curl.log"
 script="$root/update-satellite-predictions.sh"
 helper=${2:-${DATAPUMP_ORBIT_UPDATE:-$root/build/dev/datapump-orbit-update}}
 [ -x "$helper" ] || { printf 'Missing orbital helper: %s\n' "$helper" >&2; exit 1; }
 export DATAPUMP_ORBIT_UPDATE="$helper"
+installed_script="$tmp/installed-update.sh"
+cp "$root/update-satellite-predictions.sh" "$installed_script"
 
 "$script" --help | grep -q 'Usage:'
-"$script" >/dev/null
+"$script" "$tmp/gp-source" >/dev/null
 base="$dir/2026-12-23-15_42"
 [ -s "$base-TLE.tle" ] && [ -s "$base-OMM.kvn" ]
 grep -q '^1 44909U ' "$base-TLE.tle"
@@ -102,7 +115,7 @@ head -n 3 "$tmp/tle-source" | "$script" - >/dev/null
 [ -s "$base-001-TLE.tle" ] && [ -s "$base-001-OMM.kvn" ]
 [ "$(grep -c '^1 ' "$base-001-TLE.tle")" -eq 1 ]
 grep -q '^1 44909U ' "$base-001-TLE.tle"
-! grep -q '43803' "$base-001-TLE.tle"
+if grep -q '43803' "$base-001-TLE.tle"; then exit 1; fi
 
 # A later TLE-only replacement is represented by another paired event.
 "$script" "$tmp/tle-source" >/dev/null
@@ -115,7 +128,7 @@ rm "$base-001-TLE.tle" "$base-001-OMM.kvn"
 [ ! -e "$base-001-TLE.tle" ]
 
 # KVN from standard input and CRLF TLE files are both validated locally.
-cat "$tmp/gp-source" | "$script" - >/dev/null
+"$script" - < "$tmp/gp-source" >/dev/null
 [ -s "$base-004-TLE.tle" ] && [ -s "$base-004-OMM.kvn" ]
 awk '{printf "%s\r\n", $0}' "$tmp/tle-source" > "$tmp/crlf"
 "$script" "$tmp/crlf" >/dev/null
@@ -157,7 +170,7 @@ cp "$base-018-OMM.kvn" "$base-020-OMM.kvn"
 
 count_before=$(find "$dir" -type f | wc -l)
 reject() {
-    if "$script" "$1" >"$tmp/output" 2>"$tmp/error"; then
+    if "$installed_script" "$1" >"$tmp/output" 2>"$tmp/error"; then
         printf 'Unexpected acceptance: %s\n' "$1" >&2
         exit 1
     fi
@@ -180,9 +193,164 @@ sed 's/0.02183881234567/not-a-number/' "$tmp/gp-source" > "$tmp/bad-kvn"
 reject "$tmp/bad-kvn"
 awk 'BEGIN {for(i=0;i<4194305;i++) printf "x"}' > "$tmp/bad"
 reject "$tmp/bad"
+[ "$(find "$dir" -type f | wc -l)" -eq "$count_before" ]
+
+latest_pair() {
+    # These checks follow event 021 in the same mock minute. Exclude the
+    # unsuffixed TLE, which sorts after all numbered files in the C locale.
+    find "$dir" -name '*-[0-9][0-9][0-9]-TLE.tle' -print | LC_ALL=C sort | tail -n 1
+}
+
+# Seed exact catalog fixtures from the native built-in GP serializer. The
+# primary has every required spacecraft except LASARsat. Unknown valid GP
+# records in that source must never enter application output.
+"$helper" --builtin-kvn > "$tmp/all.kvn"
+awk -v primary="$tmp/amsat.kvn" -v fallback="$tmp/fallback.kvn" '
+    BEGIN { RS=""; ORS="\n\n" }
+    { print > (/NORAD_CAT_ID = 62391\n/ ? fallback : primary) }
+' "$tmp/all.kvn"
+[ "$(grep -c '^CCSDS_OMM_VERS' "$tmp/amsat.kvn")" -eq 11 ]
+[ "$(grep -c '^CCSDS_OMM_VERS' "$tmp/fallback.kvn")" -eq 1 ]
+awk '
+    BEGIN { RS=""; ORS="\n\n" }
+    {
+        print $0
+        if(NR==1) { extra=$0; sub(/NORAD_CAT_ID = [0-9]+/,"NORAD_CAT_ID = 99999",extra); print extra }
+    }
+' "$tmp/all.kvn" > "$tmp/amsat-with-extra.kvn"
+export PRIMARY_FIXTURE="$tmp/amsat-with-extra.kvn" FALLBACK_FIXTURE="$tmp/fallback.kvn"
+: > "$CURL_LOG"
+"$installed_script" >/dev/null
+grep -q '^AMSAT$' "$CURL_LOG"
+[ "$(wc -l < "$CURL_LOG")" -eq 1 ]
+latest=$(latest_pair)
+latest_stem=${latest%-TLE.tle}
+[ -s "$latest_stem-OMM.kvn" ]
+[ "$(grep -c '^1 ' "$latest")" -eq 12 ]
+[ "$(grep -c '^CCSDS_OMM_VERS' "$latest_stem-OMM.kvn")" -eq 12 ]
+grep -q '^NORAD_CAT_ID = 62391$' "$latest_stem-OMM.kvn"
+# The same records must produce the same two files as direct native export.
+"$helper" "$tmp/reference.tle" "$tmp/reference.kvn" < "$tmp/all.kvn"
+cmp "$tmp/reference.tle" "$latest"
+cmp "$tmp/reference.kvn" "$latest_stem-OMM.kvn"
+
+# A partial bulletin is completed from one validated CelesTrak record.
+export PRIMARY_FIXTURE="$tmp/amsat.kvn"
+: > "$CURL_LOG"
+"$installed_script" >/dev/null
+[ "$(wc -l < "$CURL_LOG")" -eq 2 ]
+[ "$(tail -n 1 "$CURL_LOG")" = 62391 ]
+latest=$(latest_pair)
+latest_stem=${latest%-TLE.tle}
+[ "$(grep -c '^1 ' "$latest")" -eq 12 ]
+[ "$(grep -c '^CCSDS_OMM_VERS' "$latest_stem-OMM.kvn")" -eq 12 ]
+
+# A missing LASARsat and an older ISS each get one specific request.
+export ISS_FIXTURE="$tmp/iss.kvn"
+awk 'BEGIN { RS=""; ORS="\n\n" } /NORAD_CAT_ID = 25544\n/' "$tmp/all.kvn" > "$ISS_FIXTURE"
+awk 'BEGIN { RS=""; ORS="\n\n" }
+     /NORAD_CAT_ID = 25544\n/ {sub(/EPOCH = [^\n]+/,"EPOCH = 2025-01-01T00:00:00")}
+     {print}' "$tmp/amsat.kvn" > "$tmp/older.kvn"
+: > "$CURL_LOG"
+PRIMARY_FIXTURE="$tmp/older.kvn" "$installed_script" >/dev/null
+printf 'AMSAT\n25544\n62391\n' | cmp - "$CURL_LOG"
+latest=$(latest_pair)
+cmp "$tmp/reference.kvn" "${latest%-TLE.tle}-OMM.kvn"
+
+# A complete source checkout gets only the native generated element include
+# and invokes the supported build entry point. This checkout is a stub, so no
+# app build or mutation of the real repository occurs in this test.
+mkdir -p "$tmp/checkout/src/satellite" "$tmp/checkout/tools"
+cp "$installed_script" "$tmp/checkout/update-satellite-predictions.sh"
+cp "$helper" "$tmp/checkout/datapump-orbit-update"
+cp "$root/CMakeLists.txt" "$tmp/checkout/CMakeLists.txt"
+cp "$root/src/satellite/elements.cpp" "$tmp/checkout/src/satellite/elements.cpp"
+cp "$root/tools/orbit_update.cpp" "$tmp/checkout/tools/orbit_update.cpp"
+cp "$root/src/satellite/elements.inc" "$tmp/checkout/src/satellite/elements.inc"
+cp "$tmp/checkout/src/satellite/elements.inc" "$tmp/initial-elements.inc"
+cat > "$tmp/checkout/build.sh" <<'BUILD'
+#!/usr/bin/env bash
+set -eu
+printf 'called\n' >> "$BUILD_LOG"
+[ "${BUILD_FAIL:-0}" = 0 ] || exit 9
+BUILD
+chmod +x "$tmp/checkout/build.sh"
+sed '/^NORAD_CAT_ID = 25544$/,/^BSTAR = / { /^BSTAR = /s/.*/BSTAR = 0.00016599819/; }' \
+    "$tmp/all.kvn" > "$tmp/changed.kvn"
+export BUILD_LOG="$tmp/build.log" PRIMARY_FIXTURE="$tmp/changed.kvn"
+"$tmp/checkout/update-satellite-predictions.sh" --no-rebuild >/dev/null
+[ ! -s "$BUILD_LOG" ]
+cmp -s "$tmp/initial-elements.inc" "$tmp/checkout/src/satellite/elements.inc"
+"$tmp/checkout/update-satellite-predictions.sh" >/dev/null
+[ -s "$tmp/checkout/src/satellite/elements.inc" ]
+grep -Fq '0.00016599819' "$tmp/checkout/src/satellite/elements.inc"
+[ -s "$BUILD_LOG" ]
+
+# A failed application rebuild remains an error after the independently
+# committed local prediction pair, and its generated catalog stays inspectable.
+cp "$tmp/checkout/src/satellite/elements.inc" "$tmp/generated-elements.inc"
+cp "$tmp/initial-elements.inc" "$tmp/checkout/src/satellite/elements.inc"
+pairs_before=$(find "$dir" -name '*-OMM.kvn' | wc -l)
+export BUILD_FAIL=1
+if "$tmp/checkout/update-satellite-predictions.sh" > "$tmp/build-output" 2> "$tmp/build-error"; then
+    printf 'Unexpected success after a source build failure\n' >&2
+    exit 1
+fi
+grep -qi 'build failed' "$tmp/build-error"
+[ "$(wc -l < "$BUILD_LOG")" -eq 2 ]
+[ "$(find "$dir" -name '*-OMM.kvn' | wc -l)" -eq $((pairs_before+1)) ]
+cmp -s "$tmp/generated-elements.inc" "$tmp/checkout/src/satellite/elements.inc"
+latest=$(latest_pair)
+[ -s "${latest%-TLE.tle}-OMM.kvn" ]
+unset BUILD_FAIL
+
+# Ship exactly two files. Neither source nor a compiler, display, or
+# external helper is available. Exercise the real app's offline command.
+export PRIMARY_FIXTURE="$tmp/amsat.kvn"
+for executable in "${@:3}"; do
+    (
+        unset DATAPUMP_ORBIT_UPDATE DISPLAY WAYLAND_DISPLAY
+        export CXX="$tmp/no-compiler"
+        package="$tmp/standalone ${executable##*/}"
+        mkdir "$package"
+        cp "$installed_script" "$package/update-satellite-predictions.sh"
+        cp "$executable" "$package/"
+        cd "$tmp"
+        "$package/update-satellite-predictions.sh" >/dev/null
+        latest=$(latest_pair)
+        cmp "$tmp/reference.tle" "$latest"
+        cmp "$tmp/reference.kvn" "${latest%-TLE.tle}-OMM.kvn"
+        "$package/update-satellite-predictions.sh" - < "$tmp/gp-source" >/dev/null
+        latest=$(latest_pair)
+        cmp "$base-TLE.tle" "$latest"
+        cmp "$base-OMM.kvn" "${latest%-TLE.tle}-OMM.kvn"
+
+        # A separately distributed script can carry a newer selection.
+        sed 's/^    62391 /    99999 /' "$installed_script" > "$package/update-satellite-predictions.sh"
+        PRIMARY_FIXTURE="$tmp/amsat-with-extra.kvn" "$package/update-satellite-predictions.sh" >/dev/null
+        latest=$(latest_pair)
+        grep -q '^NORAD_CAT_ID = 99999$' "${latest%-TLE.tle}-OMM.kvn"
+        if grep -q '^NORAD_CAT_ID = 62391$' "${latest%-TLE.tle}-OMM.kvn"; then exit 1; fi
+    )
+done
+
+# A retrieval failure leaves every existing prediction event intact.
+count_before=$(find "$dir" -type f | wc -l)
 export FAKE_CURL_FAIL=1
 reject ""
 unset FAKE_CURL_FAIL
+[ "$(find "$dir" -type f | wc -l)" -eq "$count_before" ]
+export FAKE_CELESTRAK_FAIL=1
+reject ""
+unset FAKE_CELESTRAK_FAIL
+[ "$(find "$dir" -type f | wc -l)" -eq "$count_before" ]
+sed 's/NORAD_CAT_ID = 62391/NORAD_CAT_ID = 62392/' "$tmp/fallback.kvn" > "$tmp/wrong-fallback.kvn"
+export FALLBACK_FIXTURE="$tmp/wrong-fallback.kvn"
+reject ""
+[ "$(find "$dir" -type f | wc -l)" -eq "$count_before" ]
+sed 's/BSTAR = .*/BSTAR = invalid/' "$tmp/fallback.kvn" > "$tmp/bad-fallback.kvn"
+export FALLBACK_FIXTURE="$tmp/bad-fallback.kvn"
+reject ""
 [ "$(find "$dir" -type f | wc -l)" -eq "$count_before" ]
 [ -z "$(find "$dir" -name '.datapump-update.*' -print)" ]
 

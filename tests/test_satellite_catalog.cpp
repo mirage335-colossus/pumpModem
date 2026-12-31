@@ -109,7 +109,7 @@ int main() {
         // This executable deliberately uses the production snapshot. Keep a
         // dated floor so a fixture or stale fallback cannot silently pass.
         const Orbit orbit(tle);
-        if(orbit.norad()!=id || orbit.epoch_utc()<1798070400.) {
+        if(orbit.norad()!=id || orbit.epoch_utc()<1798588800.) { // 2026-12-30 UTC
             std::cerr<<"Stale production elements for "<<id<<'\n';
             return 9;
         }

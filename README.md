@@ -61,15 +61,27 @@ on Linux by default. Run [the standalone Bash updater](update-satellite-predicti
 yourself from the repository root. Data Pump never invokes it.
 
 ```bash
-./update-satellite-predictions.sh                 # Download orbital elements from AMSAT
-./update-satellite-predictions.sh one-satellite.tle  # Import a local file offline
+./update-satellite-predictions.sh                 # Refresh every built-in satellite
+./update-satellite-predictions.sh --no-rebuild    # Save prediction files only
+./update-satellite-predictions.sh one-satellite.tle  # Import one local orbit offline
 ```
 
-Each run writes a timestamped pair, `-TLE.tle` for exchange and `-OMM.kvn`
-for full available precision. Either file can update a single satellite
-independently. The script uses the installed or built orbital helper, or a
-C++20 compiler in a source checkout. See [reloading and undoing updates](docs/matrix-satellite.md#import-and-save-local-predictions)
-for both modems, offline transfer and saved observations.
+The no-argument command combines the AMSAT bulletin with individual CelesTrak
+queries for missing or older orbits in the script's 12-satellite catalog.
+Beside a matching `datapump-gui` or `pump` binary, it uses the app's
+headless orbital updater. Bash and `curl` are enough, with no compiler or
+source checkout required. It saves a complete timestamped `-TLE.tle` and
+`-OMM.kvn` pair. In a writable source checkout it also refreshes the
+built-in records and runs `./build.sh`. The app is rebuilt in
+`build/dev`. The app is not installed or restarted, and local files take
+precedence over built-in records. File and stdin imports work offline, even
+for one satellite, and leave the built-in catalog unchanged. An older
+binary without the headless updater needs a matching `datapump-orbit-update`
+helper or a newer build. For both modems, offline
+transfer and saved observations, see [reloading and undoing updates](docs/matrix-satellite.md#import-and-save-local-predictions).
+[AMSAT](https://orbdata.amsat.org/) recommends one or two downloads a day,
+a few minutes after 00:00 or 12:00 UTC. [CelesTrak](https://celestrak.org/usage-policy.php)
+limits each GP query to once per two-hour update.
 
 ## Build and run
 

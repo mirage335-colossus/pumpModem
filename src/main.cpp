@@ -5,6 +5,7 @@
 #include "datapump/qr.hpp"
 #include "datapump/runtime.hpp"
 #include "datapump/offline.hpp"
+#include "datapump/satellite/orbit_update.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -71,6 +72,10 @@ public:
 int main(int argc,char** argv) {
     try {
         offline::enforce();
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+        if(argc>1&&std::string_view(argv[1])=="--orbit-update")
+            return satellite::orbit_update_main(argc-1,argv+1);
+#endif
 #ifdef _WIN32
         _setmode(_fileno(stdin),_O_BINARY);_setmode(_fileno(stdout),_O_BINARY);
 #endif

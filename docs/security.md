@@ -35,12 +35,18 @@ observation times can still identify a location. Keep these files private.
 Manual prediction import and export are separate operator actions.
 
 The [standalone updater](../update-satellite-predictions.sh) runs outside
-Data Pump. Its optional HTTPS download goes directly to the offline numeric
-parser. Input names, comments, URLs, identifiers supplied as free text and
-raw responses never become files or filenames. It writes new checksummed
-TLE lines and GP KVN records from bounded orbital values and fixed local
-fields. An explicit editor save can preserve a validated pair of TLE
-lines. Automatic learning writes neither those lines nor KVN source text.
+Data Pump and only when started by an operator. Its bundled list of required
+NORAD numbers drives its HTTPS requests. A matching `datapump-gui` or
+`pump` can run its headless `--orbit-update` handler without opening the
+application window. Source responses pass through the offline numeric parser
+directly. Only validated orbital numbers are carried forward. Input names,
+comments, URLs, and raw responses never become files or filenames. It writes
+checksummed TLE lines and GP KVN records from bounded orbit values and fixed
+local fields. In a matching source checkout it can replace the generated
+numeric include for the built-in catalog. It does not compile downloaded
+text, install or start the application, or restart Data Pump.
+An explicit editor save can preserve a validated pair of TLE lines.
+Automatic learning writes neither those lines nor KVN source text.
 An observation can supply exportable elements only after a full orbit
 fit. Frequency and timing adjustments remain local. The updater and the
 application do not authenticate orbital data. Verify the publication

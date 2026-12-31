@@ -258,6 +258,17 @@ at either receiver. The simulated capture limit was ±1,500 Hz. These
 are selected failure cases, not whole-message trials or measured
 spacecraft performance. No physical radio was used.
 
+The [fixed virtual radio elements](../tests/virtual_satellite_elements.cpp)
+keep the dated passes reproducible across automatic catalog refreshes.
+With the 30 December 2026 ISS epoch, none of the sampled Cedar Park
+UHF offers at days 10–16 missed capture. The same test now pairs fresh
+and aged frames at two simulated sites. At Cedar Park (30.5052° N,
+97.8203° W) the aged VHF frame missed by 1,604 Hz. At Seattle
+(47.60° N, 122.33° W) the aged UHF frame missed by 2,028 Hz. Both
+fresh frames produced relay audio at both receivers. Neither aged
+frame did. The public planner, 5° elevation floor and ±1,500 Hz
+capture limit were unchanged.
+
 ### SONATE-2 with no observations or updates, 31 December 2026 UTC
 
 The [native replay](../tests/test_tunnel_offline.cpp) freezes one

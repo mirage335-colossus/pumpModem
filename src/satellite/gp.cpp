@@ -117,7 +117,7 @@ void validate(const GeneralPerturbations& e) {
     (void)Orbit(e);
 }
 
-GeneralPerturbations finish(const std::map<std::string,std::string,std::less<>>& fields) {
+GeneralPerturbations finish(const std::map<std::string,std::string,std::less<>>& fields, GpCounters& counters) {
     auto get=[&](std::string_view key)->std::string_view {
         const auto it=fields.find(key);if(it==fields.end())bad();return it->second;
     };
@@ -151,16 +151,18 @@ GeneralPerturbations finish(const std::map<std::string,std::string,std::less<>>&
     e.half_ndot=number(get("MEAN_MOTION_DOT"));
     e.sixth_nddot=number(get("MEAN_MOTION_DDOT"));
     // Validate the integer fields which are not used by propagation too.
-    (void)integer(optional("ELEMENT_SET_NO","1"),0,99999);
-    (void)integer(optional("REV_AT_EPOCH","0"),0,999999999);
+    counters.element_set=integer(optional("ELEMENT_SET_NO","1"),0,99999);
+    counters.revolution=integer(optional("REV_AT_EPOCH","0"),0,999999999);
     validate(e);
     return e;
 }
 } // namespace
 
-std::map<int,Elements> parse_gp_kvn(std::string_view text) {
+std::map<int,Elements> parse_gp_kvn(std::string_view text,
+                                    std::map<int,GpCounters>* counters) {
     if(text.empty()||text.size()>max_orbit_bytes||text.find('\0')!=text.npos)bad();
     std::map<int,Elements> out;
+    std::map<int,GpCounters> parsed_counters;
     std::map<std::string,std::string,std::less<>> fields;
     std::size_t records=0;
     auto finish_record=[&] {
@@ -179,7 +181,8 @@ std::map<int,Elements> parse_gp_kvn(std::string_view text) {
             fields.clear();
             return;
         }
-        const auto gp=finish(fields);
+        GpCounters gp_counters;
+        const auto gp=finish(fields,gp_counters);
         if(out.contains(gp.norad))bad();
         const auto tle=Orbit(gp).tle(gp.norad);
         const auto rounded=Orbit(tle.line1,tle.line2).gp();
@@ -187,6 +190,7 @@ std::map<int,Elements> parse_gp_kvn(std::string_view text) {
         auto paired=Elements{tle.line1,tle.line2};
         if(has_more_precision)paired.precise=gp;
         out.emplace(gp.norad,std::move(paired));
+        if(counters)parsed_counters.emplace(gp.norad,gp_counters);
         fields.clear();
     };
     std::size_t line_no=0;
@@ -222,11 +226,14 @@ std::map<int,Elements> parse_gp_kvn(std::string_view text) {
     if(fields.contains("CCSDS_OMM_VERS"))finish_record();
     else if(!fields.empty())bad();
     if(out.empty())bad();
+    if(counters)*counters=std::move(parsed_counters);
     return out;
 }
 
-std::string gp_kvn(const GeneralPerturbations& e) {
+std::string gp_kvn(const GeneralPerturbations& e,GpCounters counters) {
     validate(e);
+    if(counters.element_set<0||counters.element_set>99999||
+       counters.revolution<0||counters.revolution>999999999)bad();
     std::string out;
     out.reserve(640);
     auto put=[&](std::string_view key,std::string value){out+=key;out+=" = ";out+=value;out+='\n';};
@@ -248,8 +255,8 @@ std::string gp_kvn(const GeneralPerturbations& e) {
     put("MEAN_MOTION_DDOT",numeric(e.sixth_nddot));
     put("EPHEMERIS_TYPE","0");
     put("CLASSIFICATION_TYPE","U");
-    put("ELEMENT_SET_NO","1");
-    put("REV_AT_EPOCH","0");
+    put("ELEMENT_SET_NO",std::to_string(counters.element_set));
+    put("REV_AT_EPOCH",std::to_string(counters.revolution));
     out+='\n';
     return out;
 }

@@ -507,7 +507,20 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
     Mission reacquire;
     reacquire.station(site);
     reacquire.receiver(73001);
-    const double search_time = status.valid_until_utc + 5.;
+    // A CW pass can validate a phase correction before a later pass
+    // confirms a full orbit. Their independent deadlines can overlap.
+    double search_time = status.valid_until_utc + 5.;
+    if (const auto phase = restored.correction(c.norad, search_time)) {
+        const auto fallback = restored.forecast(c.relay_a, search_time);
+        const double phase_end = phase->reference_utc + satellite::Adjustment::lifetime;
+        check(!fallback.observed && fallback.corrected && !fallback.receive_hint &&
+              fallback.valid_until_utc == phase_end &&
+              restored.tracking_orbit(c.norad, search_time)->gp() == parent->gp() &&
+              restored.reference_current(c.norad, search_time, search_time) &&
+              !restored.reference_current(c.norad, search_time, phase_end),
+              "Expired observed orbit did not fall back to the independently checked phase");
+        search_time = phase_end + 5.;
+    }
     reacquire.reload(folder, search_time);
     check(reacquire.search_orbit(c.norad,search_time)->gp()==operational->gp() &&
           reacquire.tracking_orbit(c.norad,search_time)->gp()==parent->gp() &&

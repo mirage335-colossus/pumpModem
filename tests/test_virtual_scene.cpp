@@ -124,7 +124,8 @@ RelayFixture aged_iss_exchange(RelayFixture fixture) {
             const double error=std::abs(tx.uplink_hz*(1.-actual.range_rate_km_s/299792.458)-
                                         fixture.relay->uplink_hz);
             if(actual.elevation_deg<5.||error<=tunnel::packet_capture_hz)continue;
-            std::cout<<s.target<<" aged exchange "<<i<<" of "<<plan.exchanges()
+            std::cout<<s.target<<" site "<<fixture.site.latitude_deg<<","<<fixture.site.longitude_deg
+                     <<" aged exchange "<<i<<" of "<<plan.exchanges()
                      <<" at "<<std::fixed<<fixture.start<<" phase "<<limit.phase_s
                      <<" elevation floor "<<limit.elevation_floor_deg<<" TX "<<limit.uplink_hz
                      <<" RX "<<limit.downlink_hz<<" actual TX error "<<error<<std::defaultfloat<<'\n';
@@ -393,6 +394,9 @@ void iss_packet_scene_keeps_aging_predictions_physical_on_both_bands() {
     using namespace datapump;
     for(const auto* id:{"iss-vhf","iss-uhf"}) {
         RelayFixture good(id);
+        // With the December 30 orbit the Cedar Park UHF offers stay in
+        // capture. Use Seattle for both the fresh and aged UHF exchanges.
+        if(good.relay->id=="iss-uhf")good.site={47.60,-122.33,0.};
         good.frame({'O','K'});
         const auto passes=satellite::predict_passes(good.orbit,good.site,good.orbit.epoch_utc(),2*86400.,{},5.);
         const auto high=std::ranges::find_if(passes,[](const auto& pass){return pass.peak_elevation_deg>=30.;});

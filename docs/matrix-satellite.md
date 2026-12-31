@@ -2960,21 +2960,47 @@ Avoid network drives, automounted shares and redirected home directories.
 ### Get published elements or import a single satellite
 
 Run the [standalone Bash script](../update-satellite-predictions.sh) on
-Linux or macOS. Choose one command.
+Linux or macOS. With no arguments, it requests the full built-in catalog
+from the AMSAT GP bulletin, then queries CelesTrak for any satellite missing
+from that response or older than the built-in orbit.
 
 ```bash
-./update-satellite-predictions.sh                    # Download AMSAT GP KVN
+./update-satellite-predictions.sh                    # Refresh all built-in satellites
+./update-satellite-predictions.sh --no-rebuild       # Save prediction files only
 ./update-satellite-predictions.sh received.tle       # Local TLE file
 ./update-satellite-predictions.sh received.kvn       # Local GP KVN file
 ./update-satellite-predictions.sh - < received.tle   # Standard input
 ```
 
-Only the no-argument command uses the network. It needs `curl`. Follow
-[AMSAT's download guidance](https://orbdata.amsat.org/). Data Pump never
-starts the script or contacts the publisher. Keep the script beside
-the installed `datapump-orbit-update` helper or run it at the repository
-root. It can use the `build/dev` helper or compile the same local parser
-in a temporary directory with a C++20 compiler. No GUI is needed.
+The script carries its own list of the 12 required NORAD numbers. The
+default network command needs `curl` and requests their records from the
+AMSAT bulletin, followed by individual CelesTrak queries for missing or
+older orbits. Beside a matching `datapump-gui` or `pump`, the script calls
+the binary's headless `--orbit-update` mode. This works on Linux and macOS
+with Bash and `curl`, without a compiler or source checkout. Source
+responses pass through the offline numeric parser and only validated values
+are retained. A failed download, invalid reply or incomplete catalog stops
+the update before either file is published. The timestamped `-TLE.tle`
+and `-OMM.kvn` pair holds all 12 satellites. Local file or stdin imports
+work offline for one or more satellites. Existing local prediction files take
+precedence over built-in records.
+
+Older binaries without `--orbit-update` support need a matching
+`datapump-orbit-update` helper or a newer application build. In a writable
+source checkout the script can compile its native helper when needed, update
+the generated initializer
+[`src/satellite/elements.inc`](../src/satellite/elements.inc), and invoke
+`./build.sh`. This rebuilds the normal `build/dev` profile. If the include
+is already current, the build still runs so an earlier incomplete build can
+be retried. Without source, the script saves local files only. Use
+`--no-rebuild` to skip a source-tree build. A rebuild failure is reported
+even though the complete prediction pair has already been saved.
+
+Run the updater manually when you need a new publication.
+[AMSAT](https://orbdata.amsat.org/) asks automated clients to download once
+or twice a day, a few minutes after 00:00 or 12:00 UTC.
+[CelesTrak](https://celestrak.org/usage-policy.php) limits each GP query
+to once per two-hour update.
 
 For a single satellite received over HF, place the two intact 69-character
 lines with checksums in a plain text file. A name line is optional. Run the
@@ -2996,11 +3022,23 @@ fails the update before publication.
 
 Matrix, Legacy, Screensaver, Satellite Recovery and [Satellite Tunnel](satellite-tunnel.md#offline-prediction-maintenance)
 start with the [shared orbital records](../src/satellite/elements.cpp).
-The [25 December 2026 snapshot](../_ref/satellite/Astra-6.3/compiled-catalog.md#25-december-2026-shared-gp-refresh)
-is historical. The current twelve records include SO-131. Eight carry
-extra GP digits and the other four, including ISS, use TLE precision.
+The 31 December 2026 refresh uses **30 December UTC epochs** for all
+twelve spacecraft. The [AMSAT GP bulletin](https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.kvn)
+supplied eleven, including ISS, SONATE-2 and SO-131. [CelesTrak](https://celestrak.org/NORAD/elements/gp.php?CATNR=62391&FORMAT=KVN)
+supplied LASARsat (62391), which was absent from the bulletin.
+All twelve retain extra GP digits alongside their TLEs. For example,
+the ISS eccentricity is 0.00064118 and rounds to 0.0006412 in the TLE.
 SONATE-2 has a shared orbit without a Matrix or Legacy radio mode.
 A single local update applies to every user of that orbit.
+
+The rotating KVN files used for the built-in 31 December 2026 refresh
+were retrieved at 04:50–04:51 UTC. Their SHA-256 digests were
+`91d4ed5adcb3bb7b375e216325bec9bfb6bab407efd19507781817b9dc5cbdc8`
+(AMSAT) and `e51af76f42db435c88b31988485324d41f664f3fdf2f8955b83a0d326022adc5`
+(CelesTrak). This is a dated snapshot, not an assertion that those feeds
+remain the newest available records. The [25 December snapshot and historical
+comparisons](../_ref/satellite/Astra-6.3/compiled-catalog.md#25-december-2026-shared-gp-refresh)
+document the earlier publications.
 
 The `-OMM.kvn` file uses the [AMSAT GP key/value format](https://orbdata.amsat.org/)
 with OMM keywords, Earth, TEME, UTC and SGP4. This is a numeric subset.

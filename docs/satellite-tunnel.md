@@ -403,7 +403,8 @@ as Matrix and Legacy. The common folder is normally
 `~/.local/share/datapump/satellites-predictions` on Linux. One update can
 replace just one spacecraft. Tunnel propagates the best available numbers
 directly, including epoch and drag. A matching OMM KVN file can supply extra
-digits beyond the TLE. See [compiled GP sources and historical comparisons](../_ref/satellite/Astra-6.3/compiled-catalog.md#25-december-2026-shared-gp-refresh).
+digits beyond the TLE. See the [current compiled GP sources](matrix-satellite.md#precision-and-its-limits)
+and [historical comparisons](../_ref/satellite/Astra-6.3/compiled-catalog.md#25-december-2026-shared-gp-refresh).
 The idle preview checks for changes every three seconds. Monitoring checks
 every two seconds and replays the files when arming a send. Use **Satellite Predictions → Files**
 to manage the shared directory and import, reload or save elements. Use its **Satellite Tunnel** tab
@@ -842,7 +843,8 @@ The [native maintenance test](../tests/test_tunnel_maintenance.cpp) starts
 a four-second orbital phase displacement and a separate +35 Hz transmitter
 offset at the numeric measurement boundary. It schedules a five-byte Auto
 page on compatible relays and tests orbital Doppler on the **next unseen pass**, excluding the
-transmitter offset. These numbers depend on the test elements and geometry.
+transmitter offset. The table records an earlier set of elements and depends
+on the simulated pass geometry.
 
 | Reference | Eligible passes used | Published RMS | Maintained RMS |
 |---|---:|---:|---:|
@@ -873,7 +875,10 @@ tested had also suppressed valid fits. In a separate full-arc SONATE-2 trial
 a zero-drag fit missed both checks by about 28 and 20 Hz. Keeping the original
 published drag reduced those errors below 0.2 Hz. An unchanged ISS control
 also exercises repeated renewal through missed opportunities, followed by
-retirement on a 90 Hz discrepancy. Restart and withdrawal are tested offline.
+retirement on a 90 Hz discrepancy. A separately validated CW phase
+correction can remain usable after the checked orbit expires. The test
+checks that correction's own deadline and verifies receive-only
+reacquisition after both expire, including across restart.
 
 The separate [USB-D audio test](../tests/test_tunnel_packet_carrier.cpp)
 uses simulated Bell 202 bursts with 2 kHz FM deviation. A mean instantaneous

@@ -66,7 +66,7 @@ _XZ_BUILD_METADATA = {
     "src/liblzma/liblzma_generic.map", "src/liblzma/liblzma_linux.map",
     "src/liblzma/liblzma_w32res.rc", "src/liblzma/validate_map.sh",
 }
-_PROBE_TOOLS = ("matrix-simulation.cpp", "native_source_bundle.py")
+_PROBE_TOOLS = ("matrix-simulation.cpp", "native_source_bundle.py", "orbit_update.cpp")
 _SATELLITE_FIXTURES = (
     "_ref/satellite/Astra-6.3/measurements/261221_032322.wav",
     "_ref/satellite/Astra-6.3/measurements/261221_042424.wav",
@@ -93,6 +93,11 @@ _TEST_SOURCES = (
     "tests/test_satellite_rig.cpp", "tests/test_satellite_storage.cpp",
     "tests/test_satellite_station_time.cpp", "tests/test_satellite_planning.cpp",
     "tests/test_satellite_link.cpp", "tests/test_satellite_passes.cpp", "tests/test_satellite_transfer.cpp",
+    "tests/matrix_pass_bank.hpp", "tests/matrix_ao7_diversity.hpp", "tests/matrix_if_held.hpp",
+    "tests/matrix_if_so131.hpp", "tests/matrix_interference_center.hpp", "tests/matrix_interference_composite.hpp",
+    "tests/matrix_interference_hf.hpp", "tests/matrix_so131_coverage.hpp", "tests/matrix_so131_passes.hpp",
+    "tests/matrix_so131_placement.hpp", "tests/matrix_so131_sparse.hpp", "tests/matrix_so50_coverage.hpp",
+    "tests/matrix_so50_placement.hpp",
     "tests/test_satellite_region.cpp", "tests/test_satellite_traffic.cpp", "tests/test_satellite_simulation.cpp",
 )
 _EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, *_FT_METADATA, *_SGP4_FILES, *_STATION_DATA_FILES,
@@ -250,6 +255,7 @@ def _collect(root_fd: int) -> list[tuple[str, os.stat_result, str | None]]:
                 "third_party/vkfft/vkFFT/vkFFT.h", "third_party/vkfft/LICENSE",
                 "src/matrix/scoring_vulkan.cpp", "include/datapump/matrix/modem.hpp",
                 "src/satellite/orbit.cpp", "src/satellite/catalog.cpp", "src/satellite/elements.cpp",
+                "src/satellite/elements.inc",
                 "src/satellite/station_time.cpp", "src/satellite/station_time_data.inc",
                 "include/datapump/satellite/station_time.hpp",
                 "include/datapump/satellite/orbit.hpp", "include/datapump/satellite/catalog.hpp"}

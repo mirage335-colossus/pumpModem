@@ -37,7 +37,8 @@ MEAN_MOTION_DOT      = 3.6e-07
 )KVN";
 
 void roundtrip() {
-    auto p=parse_gp_kvn(block);
+    std::map<int,GpCounters> counters;
+    auto p=parse_gp_kvn(block,&counters);
     require(p.size()==1&&p.contains(44909),"single GP object parsed");
     const auto& e=p.at(44909);
     require(e.precise.has_value(),"digits beyond TLE precision retained");
@@ -49,6 +50,15 @@ void roundtrip() {
     require(std::abs(gp.bstar-9.248312345678e-05)<1e-18,"BSTAR retained");
     require(e.line1.size()==69&&e.line2.size()==69,"ordinary TLE companion generated");
     const auto text=gp_kvn(gp);
+    const auto c=counters.at(44909);
+    require(c.element_set==999&&c.revolution==32641&&
+            gp_kvn(gp,c).find("ELEMENT_SET_NO = 999\nREV_AT_EPOCH = 32641\n")!=text.npos&&
+            text.find("ELEMENT_SET_NO = 1\nREV_AT_EPOCH = 0\n")!=text.npos,
+            "Source counters leaked into local export or were lost during staging");
+    reject([&]{(void)gp_kvn(gp,{100000,0});},"Oversized source set number accepted");
+    reject([&]{(void)parse_gp_kvn(std::string(block)+std::string(block),&counters);},
+           "Duplicate catalog ID accepted during staging");
+    require(counters.size()==1&&counters.at(44909).revolution==32641,"Failed parse changed counters");
     require(text.ends_with("\n\n"),"generated OMM block has separator newline");
     require(text.find("OBJECT NAME MUST NOT BE COPIED")==text.npos&&
             text.find("AMSAT_NAME")==text.npos&&text.find("OBJECT_ID")==text.npos,
@@ -77,21 +87,10 @@ void published_snapshot() {
                 "Bundled GP changed across a numeric publication");
         require(Orbit(source.line1,source.line2).gp()==Orbit(rounded.at(id)).gp(),
                 "Bundled TLE and locally regenerated companion disagree");
+        require(source.precise==numeric.at(id).precise,
+                "Compiled precision differs from the numeric publication");
     }
     for(int id:{25544,59112,101101})require(snapshot.contains(id),"Missing fallback spacecraft");
-    require(snapshot.contains(101101),"Missing SO-131 / UNNE-1B catalogue orbit");
-    const auto sonate=Orbit(snapshot.at(59112)).gp();
-    // Fingerprints of the December GP snapshot. Newer publications should
-    // still test the exact GP and TLE pairing above.
-    require(sonate.epoch_utc>=1798106928.387264,
-            "Stale Tunnel fallback");
-    if(sonate.epoch_utc==1798106928.387264)
-        require(sonate.eccentricity==.00037793&&sonate.bstar==.00039162726,
-                "SONATE-2 reduced to TLE precision");
-    const auto unne=Orbit(snapshot.at(101101)).gp();
-    require(std::abs(unne.epoch_utc-1798310796.463872)<1e-6&&
-            unne.bstar==.00031767&&unne.revs_per_day==15.20072452,
-            "SO-131 GP epoch, drag, or mean motion changed");
 }
 
 // Earlier SGP4 forecast against a later publication, not against independent
