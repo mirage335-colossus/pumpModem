@@ -8,6 +8,7 @@
 #include "datapump/satellite/terrain.hpp"
 #include "datapump/satellite/geoid.hpp"
 #include "session.hpp"
+#include "pass_replay.hpp"
 #include "../satellite_clock.hpp"
 #include "../satellite_timeline.hpp"
 #include "screen.hpp"
@@ -251,6 +252,7 @@ struct Controller::Impl {
         std::optional<std::uint64_t> completed_draft;
         std::optional<Profile> radio;
         std::optional<KeyResult> key;
+        std::optional<ui::ServiceCompletion> replay_completion;
         std::optional<tunnel::Mission> prediction;
         std::shared_ptr<virtual_radio::Endpoint> prediction_station;
         std::deque<Message> messages;
@@ -340,7 +342,8 @@ struct Controller::Impl {
         auto& use=f(F::tunnel_pass_use).options;
         use.insert(use.begin()+1,{{"double","2 sweeps"},{"triple","3 sweeps"}});
         use.insert(use.begin(),{{"auto","Auto"},{"page","Page · one pass"}});
-        choices(f(F::tunnel_sonate_profile),"sensitive",{
+        choices(f(F::tunnel_sonate_profile),"auto",{
+            {"auto","Auto · prefer Balanced"},
             {"sensitive","Sensitive · 8 bit"},
             {"balanced","Balanced · 16 bit"},
             {"extended","Extended quiet · 16 bit"},
@@ -395,21 +398,27 @@ struct Controller::Impl {
         rx.altitude_m=satellite::terrain_height_m(rx.latitude_deg,rx.longitude_deg)+satellite::geoid_undulation_m(rx);
         return rx;
     }
-    Settings settings(bool receiving=false) const {
+    Settings receive_settings() const {
         Settings s;
+        s.keys=keys;s.channel=f(F::tunnel_channel).text;
+        const auto& sonate_profile=f(F::tunnel_sonate_profile).selected;
+        s.sonate_auto=sonate_profile=="auto";
+        s.sonate_profile=sonate_profile=="balanced"?tunnel::sonate::Profile::balanced:
+            sonate_profile=="extended"?tunnel::sonate::Profile::extended:
+            sonate_profile=="alternating"?tunnel::sonate::Profile::alternating:
+            tunnel::sonate::Profile::sensitive;
+        return s;
+    }
+    Settings settings(bool receiving=false) const {
+        auto s=receive_settings();
         const auto value=[&](F id){return unsigned(std::stoul(f(id).selected));};
-        s.keys=keys;s.channel=f(F::tunnel_channel).text;s.radius_miles=radius_miles;
+        s.radius_miles=radius_miles;
         if(!receiving||!manual)s.site=self_site();
         if(!receiving)s.destination=other_site();
         s.destination_radius_miles=destination.radius_miles;
         s.shift_ppm=shift_ppm;
         s.target=f(F::tunnel_target).selected;s.callsign=f(F::tunnel_callsign).text;
         s.auto_relays=auto_relays;
-        const auto& sonate_profile=f(F::tunnel_sonate_profile).selected;
-        s.sonate_profile=sonate_profile=="balanced"?tunnel::sonate::Profile::balanced:
-            sonate_profile=="extended"?tunnel::sonate::Profile::extended:
-            sonate_profile=="alternating"?tunnel::sonate::Profile::alternating:
-            tunnel::sonate::Profile::sensitive;
         s.usable_reply_percent=unsigned(std::stoul(f(F::tunnel_reply_yield).selected));
         const bool profile_applies=s.target=="sonate-2"||
             (s.target=="auto"&&s.auto_relays.contains("sonate-2"));
@@ -666,7 +675,9 @@ struct Controller::Impl {
                 if(tx.sonate_required) {
                     if(!tx_offer)line<<target->name<<" · ";
                     const auto count=plan.repetitions?tx.exchanges():0;
-                    line<<tx.sonate_required<<" correct positions needed";
+                    line<<(s.sonate_auto?"Auto → ":"")<<tunnel::sonate::profile_name(tx.sonate_profile)
+                        <<" · "<<tx.sonate_required<<" correct positions needed";
+                    if(s.sonate_auto&&resume)line<<" · pending profile retained";
                     const bool show_reply_yield=s.live&&!s.virtual_station&&
                         s.sweep_policy==SweepPolicy::automatic;
                     if(show_reply_yield) {
@@ -693,7 +704,7 @@ struct Controller::Impl {
                 }
                 if(tx_offer)line<<prediction_label(fc,now,tx_offer)<<" · ";
                 if(tx.sonate_required)line<<"scheduled analog · 96-character fields · "
-                    <<(tunnel::sonate::bytes_per_field(s.sonate_profile)==1?12.5:25.)
+                    <<(tunnel::sonate::bytes_per_field(tx.sonate_profile)==1?12.5:25.)
                     <<" bit/s during active fields";
                 else {
                     if(!tx_offer)line<<target->name<<" · ";
@@ -716,8 +727,8 @@ struct Controller::Impl {
                 if(tx.limited_repair)line<<" · limited interruption reserve";
                 if(tx.sonate_required&&(s.live||s.simulation_seconds)) {
                     const auto link=tunnel::link_budget(budget(s,*target));
-                    line<<" · "<<sonate_budget_label(link,s.sonate_profile);
-                    if(link.planning_cn0_db_hz<tunnel::sonate::planning_threshold(s.sonate_profile))
+                    line<<" · "<<sonate_budget_label(link,tx.sonate_profile);
+                    if(link.planning_cn0_db_hz<tunnel::sonate::planning_threshold(tx.sonate_profile))
                         line<<" · below profile reserve";
                 }
                 if(s.live) {
@@ -857,6 +868,22 @@ struct Controller::Impl {
         if(!simulated)return "Show simulated RX · waiting for a successful decode.";
         return "Simulated RX · "+simulated_row.cells.back().text;
     }
+    void clear_replay() {
+        auto& list=f(F::tunnel_received);
+        std::erase_if(list.records,[](const auto& row){return row.id.starts_with("replay-");});
+        if(selected.starts_with("replay-")){selected.clear();list.selected.clear();}
+        ++revision;
+    }
+    void add_replay(const Message& message) {
+        // A scheduled page is read-only. Keep only its filtered text in
+        // the view. It cannot become a live, simulated, or exportable item.
+        if(message.file)return;
+        const auto head="REPLAY · unsigned · "+time_label(double(message.utc));
+        f(F::tunnel_received).records.push_back({"replay-"+std::to_string(++next_id),{
+            {head,4,0,-8,16,12,ui::TextTone::caution},
+            {received_row_text(message.bytes),4,16,-8,18,13,ui::TextTone::data}},true,false});
+        ++revision;
+    }
     void add(Message message) {
         if(!live())display_simulated(true);
         if(live()&&inbox.size()==64) {
@@ -946,6 +973,7 @@ struct Controller::Impl {
         if(c==C::tunnel_clear_received)return simulated||!inbox.empty()||!f(F::tunnel_status).text.empty();
         if(pending||!configurable())return false;
         if(paused()&&c!=C::tunnel_save)return false;
+        if(c==C::tunnel_replay_pass)return !live()&&tunnel::valid_channel(f(F::tunnel_channel).text);
         if(c==C::tunnel_clear_down)return !f(F::tunnel_rx_latitude).text.empty()||!f(F::tunnel_rx_longitude).text.empty();
         if(c==C::tunnel_save)return current()&&current()->message.save_allowed();
         if(c==C::tunnel_use_text)return !attachment.empty();
@@ -1017,7 +1045,11 @@ struct Controller::Impl {
                 invalidate_offers();
             }
         }
-        for(auto& item:ready.messages)add(std::move(item));
+        if(ready.replay_completion)completions.push_back(std::move(*ready.replay_completion));
+        for(auto& item:ready.messages) {
+            if(operation==C::tunnel_replay_pass)add_replay(item);
+            else add(std::move(item));
+        }
         if(!ready.samples.empty()) {
             for(const auto& part:ready.samples) {
                 if(part.gap||waterfall_transmitting!=part.transmit) {
@@ -1093,6 +1125,28 @@ struct Controller::Impl {
         if(worker.joinable())worker.join();
         drain();
         retry={};
+    }
+    void start_replay(const ui::ServiceResult& file) {
+        if(!enabled(C::tunnel_replay_pass))throw Error("Select Simulation and a valid Tunnel channel to replay.");
+        auto s=receive_settings();
+        clear_replay();
+        status("Reading SONATE-2 pass recording…");
+        launch(C::tunnel_replay_pass,[this,s=std::move(s),index=path(file.value),
+                completion=file.track_completion?file.id:0](std::stop_token stop) {
+            std::deque<Message> pages;
+            Events events;
+            events.status=[this](std::string value){notify(std::move(value));};
+            // replay_pass already enforces the per-recording message limit.
+            events.received=[&](Message page){pages.push_back(std::move(page));};
+            std::string summary,error;
+            try {summary=replay_pass(index,s,events,stop);}
+            catch(const std::exception& e) {error="Pass replay failed · "+std::string(e.what());}
+            if(stop.stop_requested())error="Pass replay cancelled.";
+            std::lock_guard lock(mutex);
+            updates.status=error.empty()?std::move(summary):error;
+            if(error.empty())updates.messages=std::move(pages);
+            if(completion)updates.replay_completion=ui::ServiceCompletion{completion,std::move(error)};
+        });
     }
     void start(C c,bool automatic=false) {
         auto s=settings(c==C::tunnel_listen);
@@ -1534,9 +1588,10 @@ void Controller::stop() {
     p.retry={};
     if(p.worker.joinable()) {
         const bool testing=suite(p.operation);
+        const bool replay=p.operation==C::tunnel_replay_pass;
         p.worker.request_stop();p.worker.join();
         p.drain();
-        if(!testing&&p.f(F::tunnel_status).text.find("unconfirmed")==std::string::npos) {
+        if(!testing&&!replay&&p.f(F::tunnel_status).text.find("unconfirmed")==std::string::npos) {
             const auto& result=p.f(F::tunnel_status).text;
             if(has_capture_result(result)) {
                 p.last_outcome="Stopped · transmission disarmed. "+result;
@@ -1638,9 +1693,11 @@ void Controller::select(F id,std::string value) {
         return;
     }
     if(id==F::tunnel_received||id==F::tunnel_files) {
-        if(std::ranges::find(state.records,value,&ui::Record::id)==state.records.end())return;
+        const auto row=std::ranges::find(state.records,value,&ui::Record::id);
+        if(row==state.records.end())return;
         state.selected=p.selected=value;
         p.f(id==F::tunnel_received?F::tunnel_files:F::tunnel_received).selected.clear();
+        if(value.starts_with("replay-")&&p.configurable())p.status(row->cells.front().text+"\n"+row->cells.back().text);
         if(const auto* item=p.current();item&&p.configurable())
             p.status(item->message.file?(item->message.save_allowed()?"SQIsign-I verified · choose Save selected.":"Unauthenticated attachment · save blocked."):
                 received_text(item->message.bytes));
@@ -1755,6 +1812,7 @@ void Controller::select(F id,std::string value) {
         if(id==F::tunnel_source) {
             p.last_outcome.clear();
             p.display_simulated(true);
+            p.clear_replay();
             p.f(F::tunnel_monitor_echo).checked=false;
             p.f(F::tunnel_simulated_rx).checked=false;
             p.reload={};
@@ -1832,9 +1890,10 @@ void Controller::activate(C command) {
             p.preview();return;
         }
         if(command==C::tunnel_clear_received) {
+            if(p.operation==C::tunnel_replay_pass)stop();
             p.last_outcome.clear();
             p.reset_clock_scan();
-            if(p.pending&&p.pending->command==C::tunnel_save) {
+            if(p.pending&&(p.pending->command==C::tunnel_save||p.pending->command==C::tunnel_replay_pass)) {
                 p.pending.reset();p.services.clear();
             }
             for(auto f:{F::tunnel_files,F::tunnel_received}){p.f(f).records.clear();p.f(f).selected.clear();}
@@ -1850,13 +1909,14 @@ void Controller::activate(C command) {
         }
         const bool generate=command==C::tunnel_generate_key;
         const bool save=command==C::tunnel_save;
-        if(command==C::tunnel_open_key||command==C::tunnel_attach_file||generate||save) {
+        const bool replay=command==C::tunnel_replay_pass;
+        if(command==C::tunnel_open_key||command==C::tunnel_attach_file||generate||save||replay) {
             if(command==C::tunnel_open_key||generate)p.interrupt_rx();
             const auto id=++p.next_id;
             p.pending=Impl::Pending{command,id,p.selected};
             p.services.push_back({id,save||generate?ui::ServiceKind::save_file:ui::ServiceKind::open_file,
                 save?"Save verified Tunnel content":generate?"Generate Fast-compatible keyfile":
-                    command==C::tunnel_open_key?"Open keyfile":"Choose attachment",
+                    command==C::tunnel_open_key?"Open keyfile":replay?"Replay SONATE-2 pass · choose capture.tsv":"Choose attachment",
                 save?"received.bin":generate?"tunnel.key":""});
             p.f(F::tunnel_probes).checked=false;p.refresh();return;
         }
@@ -1881,7 +1941,10 @@ void Controller::complete_service(ui::ServiceResult result) {
     try {
         if(!result.error.empty())throw Error(result.error);
         if(result.value.empty()||!ui::edit_error(result.value,false,32768).empty())throw Error("Invalid local path.");
-        if(request.command==C::tunnel_attach_file) {
+        if(request.command==C::tunnel_replay_pass) {
+            p.start_replay(result);
+            return;
+        } else if(request.command==C::tunnel_attach_file) {
             p.attachment=read_attachment(result.value);p.redraw={};p.invalidate_offers();
             p.f(F::tunnel_attachment).text=std::move(result.value);
             p.status(p.keys.signing?"Attachment ready.":"Select a signing keyfile before sending a file.");

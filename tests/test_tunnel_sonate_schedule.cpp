@@ -296,6 +296,76 @@ void paired_profile_calendar() {
           "balanced global calendar did not wrap predictably");
 }
 
+void automatic_profile() {
+    using tunnel::sonate::Profile;
+    const auto* relay=tunnel::relay("sonate-2");
+    check(relay,"missing SONATE-2 relay");
+    Settings s;
+    s.live=true;
+    s.sonate_auto=true;
+    const std::vector<Pass> full{{1001,1600,1300,35}};
+    const auto plan=[&](const Outgoing* prior=nullptr) {
+        return schedule(s,*relay,full,1000,5,false,prior);
+    };
+    const auto balanced=plan();
+    check(s.downlink.margin_db==13&&s.usable_reply_percent==50&&
+          balanced.sonate_profile==Profile::balanced&&balanced.train.minimum_stripes==29&&
+          balanced.active_fields==64&&balanced.expected_positions==64&&balanced.reply_risk,
+          "default Auto failed to use the paired field calendar and its separate reply forecast");
+    s.usable_reply_percent=10;
+    const auto fewer=plan();
+    check(fewer.sonate_profile==Profile::balanced&&fewer.expected_positions==12&&
+          fewer.window.open==balanced.window.open&&s.downlink.margin_db==13,
+          "reply losses changed the waveform or spent the operator's downlink reserve");
+    s.usable_reply_percent=50;
+    s.downlink.loss_db=146; // 31.99 dB-Hz after the operator margin.
+    const auto sensitive=plan();
+    check(sensitive.sonate_profile==Profile::sensitive&&sensitive.train.minimum_stripes==58&&
+          sensitive.active_fields==96&&sensitive.expected_positions==48,
+          "Auto failed to fall back to the one-byte calendar just below the paired requirement");
+    Outgoing old;
+    old.sonate_required=58;old.page=true;old.divider=100;
+    old.sonate_profile=Profile::balanced;
+    old.records.resize(1);old.attempted.set(5);
+    bool declined=false;
+    try {(void)plan(&old);}
+    catch(const Error& e) {declined=std::string_view(e.what()).find("32.0 dB-Hz required")!=std::string_view::npos;}
+    check(declined,"Auto silently downgraded a pending paired page after loss increased");
+    s.downlink.loss_db=145;
+    old.sonate_profile=Profile::sensitive;
+    check(plan(&old).sonate_profile==Profile::sensitive,
+          "Auto upgraded a pending one-byte page after the link improved");
+    old.sonate_profile=Profile::balanced;
+    check(plan(&old).sonate_profile==Profile::balanced,
+          "Auto lost the paired continuation despite a sufficient current budget");
+    s.downlink.loss_db=154; // 23.99 dB-Hz. Never round up for admission.
+    declined=false;
+    try {(void)plan();}
+    catch(const Error& e) {declined=std::string_view(e.what()).find("24.0 dB-Hz required")!=std::string_view::npos;}
+    check(declined,"Auto admitted a live pass below both USB-D references");
+    s.live=false;s.simulation_seconds=400;
+    const auto weak=plan();
+    check(weak.window.repetitions&&weak.sonate_profile==Profile::sensitive,
+          "Auto prohibited a weak-link simulation at the live admission boundary");
+
+    s.live=true;s.downlink.loss_db=145;s.multipass=true;
+    // The first window is a single quiet Balanced key. Only Sensitive
+    // can make progress there. A later complete page must still win.
+    const std::vector<Pass> passes{{10,14,12,35},full.front()};
+    const auto first=std::span(passes).first(1);
+    const auto partial=schedule_sonate(s,*relay,first,10,5,nullptr,nullptr,first);
+    check(partial.partial&&partial.sonate_profile==Profile::sensitive&&partial.active_fields==1,
+          "Auto offered a quiet-only paired interval instead of the eligible one-byte key");
+    const auto complete=schedule_sonate(s,*relay,passes,10,5,nullptr,nullptr,passes);
+    check(!complete.partial&&complete.window.open>=1001&&complete.sonate_profile==Profile::balanced,
+          "an earlier fallback fragment displaced a complete paired page");
+    s.multipass=false;s.sweep_policy=SweepPolicy::pass_budget;s.pass_percent=25;
+    const auto percent=plan();
+    check(percent.sonate_profile==Profile::balanced&&percent.exchanges()==37&&
+          percent.window.close-percent.window.open<=.25*(full[0].end_utc-full[0].start_utc),
+          "Auto profile selection exceeded the operator's pass-use percentage");
+}
+
 void checks() {
     const auto* relay=tunnel::relay("sonate-2");
     check(relay,"missing SONATE-2 relay");
@@ -458,6 +528,7 @@ void checks() {
 int main() try {
     checks();
     paired_profile_calendar();
+    automatic_profile();
     approved_offer_is_concrete_and_frozen();
     local_schedule_time();
     wait_for_same_station_and_cancel();

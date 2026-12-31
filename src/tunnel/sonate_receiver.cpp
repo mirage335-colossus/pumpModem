@@ -547,6 +547,9 @@ Profile PageReceiver::profile() const {return impl_->profile;}
 const PassSummary& PageReceiver::pass() const {return impl_->pass;}
 const PassSummary& PageReceiver::last_pass() const {return impl_->last_pass;}
 void PageReceiver::trace(Trace trace) {impl_->trace=std::move(trace);}
+void PageReceiver::on_capture_loss(CaptureNotice notice) {
+    if(impl_->review_positions)impl_->capture_notice=std::move(notice);
+}
 std::optional<Reception> PageReceiver::finish_pass() {
     impl_->discard(CaptureLoss::short_capture);
     auto result=impl_->refine();
@@ -587,7 +590,7 @@ std::optional<Reception> PageReceiver::consume(double utc,std::span<const float>
     }
     if(slot.utc<state.last_key||end<=slot.utc+begin_audio)return {};
     if(state.gathering!=slot.utc)state.discard(CaptureLoss::short_capture);
-    else if(std::abs(state.origin+state.samples.size()/rate-utc)>.05)
+    else if(std::abs(state.origin+state.samples.size()/rate-utc)>capture_gap_seconds)
         state.discard(CaptureLoss::discontinuity);
     if(utc>=slot.utc+end_audio)return state.complete(slot,alternate);
     const auto first=std::size_t(std::max(0LL,std::llround((slot.utc+begin_audio-utc)*rate)));
@@ -607,5 +610,65 @@ std::optional<Reception> PageReceiver::consume(double utc,std::span<const float>
         return result;
     }
     return {};
+}
+
+ProfileReceiver::ProfileReceiver(Keys keys,std::string channel,bool review,Profile profile,bool automatic) {
+    if(automatic)
+        receivers_[1].emplace(keys,channel,Observations{},review,
+                              PageReceiver::CaptureNotice{},Profile::balanced);
+    receivers_[0].emplace(std::move(keys),std::move(channel),Observations{},review,
+                          PageReceiver::CaptureNotice{},automatic?Profile::sensitive:profile);
+}
+void ProfileReceiver::report_losses_on(unsigned index,PageReceiver::CaptureNotice notice) {
+    at(index).on_capture_loss(std::move(notice));
+    if(size()==2)at(1-index).on_capture_loss({});
+}
+
+PageReceiver& ProfileReceiver::at(unsigned i) {
+    if(i>=size())throw std::out_of_range("SONATE receive profile index");
+    return *receivers_[i];
+}
+const PageReceiver& ProfileReceiver::at(unsigned i) const {
+    if(i>=size())throw std::out_of_range("SONATE receive profile index");
+    return *receivers_[i];
+}
+bool ProfileReceiver::matches(Profile profile,bool automatic) const {
+    return automatic?size()==2:size()==1&&at(0).profile()==profile;
+}
+ProfileReceiver::Results ProfileReceiver::consume(double utc,std::span<const float> block,bool gap,
+                                                Input input,const PageReceiver::AlternateProjection& alternate) {
+    Results out;
+    if(size()==1||!alternate||input!=Input::usb) {
+        for(unsigned i=0;i<size();++i)out[i]=at(i).consume(utc,block,gap,input,alternate);
+        return out;
+    }
+    // FieldSearch can be stateful. A block spans at most one requested
+    // interval. Cache even a failed projection, but only for this call.
+    struct View {
+        double first=-1.;
+        std::size_t count=0;
+        std::vector<float> samples;
+    } view;
+    const PageReceiver::AlternateProjection project=[&](double first,std::size_t count) {
+        if(first!=view.first||count!=view.count)
+            view={first,count,alternate(first,count)};
+        return view.samples;
+    };
+    for(unsigned i=0;i<size();++i)out[i]=at(i).consume(utc,block,gap,input,project);
+    return out;
+}
+ProfileReceiver::Results ProfileReceiver::finish_pass() {
+    Results out;
+    for(unsigned i=0;i<size();++i)out[i]=at(i).finish_pass();
+    return out;
+}
+void ProfileReceiver::discontinuity() {
+    for(unsigned i=0;i<size();++i)at(i).discontinuity();
+}
+void ProfileReceiver::rebase(double utc) {
+    for(unsigned i=0;i<size();++i)at(i).rebase(utc);
+}
+unsigned ProfileReceiver::strong() const {
+    return size()==1?at(0).strong():std::max(at(0).strong(),at(1).strong());
 }
 } // namespace datapump::tunnel::sonate

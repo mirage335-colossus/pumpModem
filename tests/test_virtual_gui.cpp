@@ -60,6 +60,8 @@ int tunnel_pass(Application& app) {
         }
         app.start();
         app.select(F::fast_mode,"tunnel");
+        check(app.field(F::tunnel_sonate_profile).selected=="auto",
+              "Fresh virtual GUI did not default to automatic profile selection");
         if(std::getenv("DATAPUMP_TEST_TUNNEL_PAIRED")) {
             app.select(F::tunnel_sonate_profile,"balanced");
             check(app.field(F::tunnel_sonate_profile).selected=="balanced",
@@ -73,6 +75,9 @@ int tunnel_pass(Application& app) {
               app.field(F::tunnel_longitude).text=="-97.801092",
               "GUI did not retain the untouched default station location");
         if(!guest) {
+            if(!std::getenv("DATAPUMP_TEST_TUNNEL_PAIRED"))
+                check(app.field(F::tunnel_rate).text.find("Auto → Balanced")!=std::string::npos,
+                      "Default virtual GUI did not resolve the dated offer to Balanced");
             app.select(F::transceiver_radio,"virtual-guest");
             pump(app,[]{return vr::guests()==1;},8s);
             const auto ready=std::chrono::steady_clock::now()+4s;

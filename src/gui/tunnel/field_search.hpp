@@ -19,6 +19,14 @@ class FieldSearch {
     std::optional<PacketCarrierMeasurement> hit;
     static constexpr double rate=tunnel::sample_rate;
 public:
+    // The exact live projection, independent of later orbit updates or
+    // detector outcomes. No payload, pilot, score or byte decisions.
+    struct Projection {
+        double utc=0;
+        std::size_t count=0;
+        double offset=0,first=0,last=0;
+    };
+
     void reset() {blocks.clear();buffered=0;next=dial=0;hit.reset();}
     void capture(double utc,double center,std::span<const float> pcm,
                  std::optional<PacketCarrierMeasurement> found) {
@@ -36,17 +44,30 @@ public:
     }
 
     template<class Prediction>
-    std::vector<float> project(double utc,std::size_t count,bool inverted,Prediction predicted) const {
+    std::vector<float> project(double utc,std::size_t count,bool inverted,Prediction predicted,
+                               Projection* applied=nullptr) const {
         if(!hit||blocks.empty()||!count||count>1.75*rate||
            !(hit->utc>=utc&&hit->utc<utc+count/rate))return {};
         const double offset=hit->absolute_rf_hz-dial;
         const double reference=predicted(hit->utc);
         const double residual=hit->absolute_rf_hz-reference;
         if(!(std::abs(residual)>150.&&std::abs(residual)<=4000.&&std::abs(offset)<=4000.))return {};
+        const Projection view{utc,count,offset,predicted(utc)-reference,predicted(utc+count/rate)-reference};
+        auto audio=reproject(utc,count,inverted,view);
+        if(applied&&!audio.empty())*applied=view;
+        return audio;
+    }
+
+    std::vector<float> reproject(double utc,std::size_t count,bool inverted,const Projection& view) const {
+        if(blocks.empty()||!count||count>1.75*rate||view.utc!=utc||view.count!=count||
+           !(std::abs(view.offset)<=4000.&&std::abs(view.first)<=500.&&std::abs(view.last)<=500.))
+            return {};
         // Match the actual first UTC and sample count. Do not pad across a
         // retune or stitch disjoint windows into an apparently complete field.
-        auto at=std::llround((utc-blocks.front().utc)*rate);
-        if(at<0||at+count>buffered)return {};
+        const double index=(utc-blocks.front().utc)*rate;
+        if(!(index>-.5&&index<buffered+.5))return {};
+        auto at=std::size_t(std::llround(index));
+        if(at+count>buffered)return {};
         std::vector<float> raw;
         raw.reserve(count);
         for(const auto& block:blocks) {
@@ -56,11 +77,9 @@ public:
             raw.insert(raw.end(),block.pcm.begin()+start,block.pcm.begin()+start+n);
             if(raw.size()==count)break;
         }
-        const double first=predicted(utc)-reference,last=predicted(utc+count/rate)-reference;
-        if(!(std::abs(first)<=500.&&std::abs(last)<=500.))return {};
         IfAudioProjector projector;
-        auto audio=projector.process(raw,true,inverted,offset);
-        if(!audio.empty())tunnel::SidebandTracker{}.correct(audio,first,last);
+        auto audio=projector.process(raw,true,inverted,view.offset);
+        if(!audio.empty())tunnel::SidebandTracker{}.correct(audio,view.first,view.last);
         return audio;
     }
 };

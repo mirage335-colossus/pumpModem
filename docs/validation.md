@@ -614,6 +614,76 @@ The guest displayed `ab3pi` and host playback finished. The original
 The seven affected CTest cases including the corrected GUI passed on
 rebuild. These are simulated exchanges, not a paired RF demonstration.
 
+**Automatic profile selection and isolated reception.** The GUI defaults to
+Auto. The [schedule checks](../tests/test_tunnel_sonate_schedule.cpp) exercise
+the 32 and 24 dB-Hz screens after margin, 50% and 10% usable yields,
+explicit overrides, and retaining the approved waveform across passes.
+In the [shared GUI](../tests/test_tunnel_gui.cpp), 145 dB loss and 13 dB
+margin showed 33.0 dB-Hz and Balanced. With 155 dB loss and 10 dB margin
+the offer showed 26.0 dB-Hz and Sensitive. The dated two-process
+[virtual GUI](../tests/test_virtual_gui.cpp) left both stations on Auto,
+chose Balanced, displayed `ab3pi` once on the listening station with its
+default IF scan, and completed playback on the host. This run preceded the
+addition of IF view metadata to the recorder.
+
+The [native page test](../tests/test_tunnel_sonate_page.cpp) feeds the
+same two independent receivers clean Balanced FM and noisy Sensitive FM
+(46 dB-Hz in this simulation). Each delivered only on the correct branch.
+On one run, the mismatched branches reported 60 and 11 strong positions,
+respectively, and neither delivered. Sealing fresh pages changes those
+counts. In a separate control the union of two branches would verify, but
+the isolated 26 and 28 positions yielded no page. Briefly switching from
+passive listening to reviewing Balanced echoes also exercises routing
+one capture-loss notice to the active branch.
+
+**Uplink comparison.** The [matched transmitter check](../tests/test_tunnel_transmit.cpp)
+uses the same Cedar Park geometry, station power, midpoint frequency and
+traffic model on each common key. Across all 96 pilots the test vectors
+gave 26,886 and 26,766 tone changes over the variable binary part of the
+Sensitive and Balanced fields. Both variants produced the same 50 modeled
+returns on 64 active keys in the fixture beginning at UTC second
+1798714098. Removing one 40-sample symbol from each first common success
+prevented both modeled returns. The virtual relay compares the generated
+tones against the declared burst and models reception. It does not measure
+spacecraft AX.25 acceptance. The two observed long gaps still have no
+established cause.
+
+**Recording and replay.** The [native reader](../tests/test_tunnel_pass_replay.cpp)
+recovered a generated minimum page from 27 complete Balanced FM replies
+with ±0.1 ms callback jitter. An early design applied the much stricter
+off-time control tolerance to ordinary acquisition. Replay now shares
+the live 50 ms acquisition tolerance, honors explicit loss flags and
+detects a 60 ms unflagged gap. The tighter negative-control check remains
+in place. The tests compare tracked USB and both IF orientations to the
+native sample path, including zero and limiting frequency shifts. Two mapped
+IF views were restored and one was unavailable across a gap. The
+[carrier check](../tests/test_tunnel_packet_carrier.cpp) compares projected
+samples directly. Silence yielded no message. Invalid metadata, non-finite
+samples, truncated audio and a malformed trailing index row cannot deliver
+an earlier candidate. The application test separately opens a generated
+capture through the file chooser, verifies 54 Balanced positions and
+one read-only `ab3pi` row, and covers cancellation and live-mode lockout.
+In a separate [paired virtual exchange](../tests/test_virtual_tunnel.cpp),
+the guest saved 18,588,058 FM samples from the ordinary session. The
+simulator emitted 50 replies. The guest verified the page, then a fresh
+Auto receiver opened its saved audio and index, reported no gaps and
+verified `ab3pi` exactly once. The completed replay reported 68 strong
+Balanced positions and 35 Sensitive candidates. Only Balanced verified.
+These counts include the replay's end-of-pass refinement and can differ
+from live progress before the pass is closed.
+
+In a displaced-signal control, two recordings contained identical clean
+simulated 12 kHz IF samples with a −3,748.5 Hz carrier offset. Both event
+journals were removed. With the saved −3,750 Hz view the reader restored
+27 of 27 requested windows. Balanced reported 54 strong positions and
+verified `ab3pi` once. Sensitive reported 23 candidates without a page
+in this run. Without the additional view both branches had zero strong
+positions and zero deliveries. This checks replay of a supplied tuning
+estimate. It does not measure how reliably a live receiver finds that offset.
+
+Replay starts without earlier pass history. No original 31 December station
+PCM exists to rerun against these changes.
+
 **Field layout choice.** The [length trials](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md)
 record 3/5 successful observations at 96 characters, 1/3 at 128 and 0/2 at
 256. These small samples support keeping the information field at 96

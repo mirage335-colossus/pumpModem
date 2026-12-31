@@ -1,5 +1,6 @@
 #include "diagnostics.hpp"
 #include "datapump/virtual_radio/device.hpp"
+#include "datapump/tunnel/sonate_page.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -207,12 +208,16 @@ std::string DiagnosticLog::report(bool guest,double utc,std::uint64_t epoch,unsi
         if(e.fields)out<<" fields="<<e.fields;
         if(e.required)out<<" K="<<e.required;
         if(e.position>=0)out<<" p="<<e.position;
+        if(e.field_profile)out<<" profile="<<tunnel::sonate::profile_name(*e.field_profile);
         if(e.modem==Modem::tunnel&&e.norad==59112) {
             // An absent decision is different from an explicit erasure.
             // Infer only interior holes on the known public calendar.
             if(e.outcome==Outcome::pass_end||e.outcome==Outcome::incomplete||
                (e.outcome==Outcome::interrupted&&e.position<0))previous_decision=nullptr;
-            if(e.position>=0&&(e.outcome==Outcome::strong||e.outcome==Outcome::weak||e.outcome==Outcome::erasure)) {
+            // Only the Sensitive calendar advances one position per key.
+            // Paired keys carry two coordinates and intentional quiet slots.
+            if(e.field_profile.value_or(tunnel::sonate::Profile::sensitive)==tunnel::sonate::Profile::sensitive&&
+               e.position>=0&&(e.outcome==Outcome::strong||e.outcome==Outcome::weak||e.outcome==Outcome::erasure)) {
                 if(previous_decision&&row.epoch==previous_decision->epoch) {
                     const auto& prior=previous_decision->event;
                     const int steps=(e.position-prior.position+150)%150;

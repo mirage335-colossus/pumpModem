@@ -557,10 +557,13 @@ directly for the longer reference, lower-signal and half-reply comparisons.
 The page, schedule and field-recording tests also cover the explicit paired
 profiles and absolute active/quiet calendar. The normal `tunnel` group builds
 these tests and `datapump-gui`; after a source change, rebuild the group before
-running its CTest selection. Two additional Linux runs exercise Balanced.
+running its CTest selection. The default `virtual_tunnel_gui` test exercises
+the two-process Auto offer and independent listener on the dated pass.
+Two additional Linux runs exercise explicitly selected Balanced.
 The first uses the shared controller, records both ends of the virtual FM-D
-exchange and checks that a locally played page can remain pending for fresh
-approval. The second selects Balanced through the full application on the
+exchange, reopens the guest recording in a fresh Auto receiver and checks
+that a locally played page can remain pending for fresh approval.
+The second selects Balanced through the full application on the
 dated pass, starting with the default IF receiver.
 
 ```sh
@@ -570,6 +573,13 @@ DATAPUMP_TEST_GUI_TUNNEL=1 DATAPUMP_TEST_TUNNEL_PAIRED=1 \
   XDG_DATA_HOME="$PWD/build/dev/virtual-tests/gui/paired-data" \
   build/dev/virtual-tests/gui/test_virtual_gui
 ```
+
+The `tunnel_pass_replay` test reopens native recordings through the shared
+reader, including tracked USB, both IF orientations, acquisition timestamp
+jitter, gaps, malformed input and cancellation. The `tunnel_gui` test also
+uses the Simulation file chooser and verifies read-only delivery of a page
+from a generated 48 kHz FM recording. The normal GUI entry point is
+[Replay pass…](satellite-tunnel.md#replay-a-recorded-sonate-2-pass).
 
 The `tunnel_sonate_recording` test uses 29 December station PCM and 31 December
 station decisions and web replay logs. The latter pass has no local PCM.

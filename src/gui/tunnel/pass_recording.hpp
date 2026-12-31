@@ -1,12 +1,16 @@
 #pragma once
 
+#include "field_search.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace datapump::gui::tunnel_ui {
 
@@ -24,8 +28,11 @@ public:
 
     // One raw radio block, at most one second. Contention/queue loss is
     // counted and causes an explicit discontinuity on the next saved block.
+    // A view describes the additional IF projection completed on this block.
+    using Correction=std::optional<std::pair<double,double>>;
     void audio(double utc,double dial_hz,std::string_view mode,bool discontinuity,
-               std::span<const float> pcm) noexcept;
+               std::span<const float> pcm,Correction correction={},
+               std::optional<FieldSearch::Projection> view={}) noexcept;
     // One bounded UTF-8 status row. Control characters are escaped and
     // overflow is reported at finish and in events.log.
     void event(std::string_view text) noexcept;

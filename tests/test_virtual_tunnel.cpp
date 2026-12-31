@@ -1,4 +1,5 @@
 #include "gui/tunnel/session.hpp"
+#include "gui/tunnel/pass_replay.hpp"
 #include "gui/tunnel/controller.hpp"
 #include "gui/tunnel/coverage.hpp"
 #include "gui/virtual_pass.hpp"
@@ -73,6 +74,21 @@ void check_capture(std::string_view status,bool host) {
         check(journal.find("\tverified\\t")!=journal.npos&&
               occurrences(journal,"\tscheduled\\t")>=54,
               "Receive journal lacks scheduled decisions or verified delivery");
+        // Reopen only the receiver's real capture with an empty Auto
+        // listener. No live observations or sender data enter replay.
+        tunnel_ui::Settings replay;
+        replay.sonate_auto=true;
+        tunnel_ui::Events sink;
+        unsigned pages=0;
+        sink.received=[&](const datapump::tunnel::Message& page) {
+            check(!page.file&&!page.authenticated&&!page.save_allowed()&&
+                  std::ranges::equal(page.bytes,message_text),"Wrong virtual recording delivery");
+            ++pages;
+        };
+        const auto result=tunnel_ui::replay_pass(dir/"capture.tsv",replay,sink,{});
+        std::cout<<result<<std::endl;
+        check(pages==1&&result.find("Balanced ")!=result.npos,
+              "Fresh Auto replay did not recover the recorded guest page exactly once");
     }
     events.close();
     for(const char* file:{"capture.f32le","capture.tsv","events.log"})fs::remove(dir/file);
@@ -231,6 +247,7 @@ void check_sender_controls(double start,bool partial) {
     }
     auto rise=start+120.;
     if(partial) {
+        panel.select(F::tunnel_sonate_profile,"sensitive");
         panel.select(F::tunnel_pass_use,"10");
         // The percentage planner may prefer a later pass with more slack.
         // Locate that pass with the public planner, independent of RF truth.
@@ -366,7 +383,8 @@ void run_host_case() {
     simulation.receiver(6522);
     check(simulation.receiver()!=planning.mission.receiver()&&
           planning.model(practice).receiver()==6522,"Virtual and hardware prediction histories are not isolated");
-    planning.sonate_rx=std::make_unique<datapump::tunnel::sonate::PageReceiver>(practice.keys,practice.channel);
+    planning.sonate_rx=std::make_unique<datapump::tunnel::sonate::ProfileReceiver>(
+        practice.keys,practice.channel,false,practice.sonate_profile,true);
     planning.watch.try_emplace(59112);
     planning.if_capacity=true;
     planning.model(physical);
@@ -547,7 +565,9 @@ void run_host_case() {
         std::lock_guard lock(error_lock);
         check(send_error.empty(), send_error.empty() ? "Tunnel send did not complete" : send_error.c_str());
     }
-    const auto reap_deadline = std::chrono::steady_clock::now() + (dated()?90s:adverse()?12s:3s);
+    // Only the opt-in paired guest runs a second full receiver on disk
+    // after closing capture. Keep the live playback deadline unchanged.
+    const auto reap_deadline = std::chrono::steady_clock::now() + (paired()?120s:dated()?90s:adverse()?12s:3s);
     while (vr::guests() && std::chrono::steady_clock::now() < reap_deadline)
         std::this_thread::sleep_for(2ms);
     check(vr::guests() == 0, "Tunnel receiver guest did not finish");

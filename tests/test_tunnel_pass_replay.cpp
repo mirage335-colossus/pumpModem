@@ -1,0 +1,292 @@
+#include "gui/tunnel/pass_recording.hpp"
+#include "gui/tunnel/pass_replay.hpp"
+#include "gui/tunnel/packet_carrier.hpp"
+#include "datapump/tunnel/tracking.hpp"
+#include "tunnel_pass_fixture.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using namespace datapump;
+using namespace datapump::gui::tunnel_ui;
+namespace fs=std::filesystem;
+
+void check(bool ok,const char* why) {
+    if(!ok)throw std::runtime_error(why);
+}
+
+struct Temp {
+    fs::path root=fs::temp_directory_path()/
+        ("tunnel-recording-replay-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Temp(){check(fs::create_directory(root),"Cannot create replay test folder");}
+    ~Temp(){std::error_code ec;fs::remove_all(root,ec);}
+};
+
+void generated_page(const fs::path& dir) {
+    constexpr double first=1798714094.;
+    const Bytes text{'a','b','3','p','i'};
+    write_balanced_pass(dir,.0001); // ±0.1 ms exceeds several 48 kHz sample periods.
+    // The log is deliberately absent. Replay must classify from PCM alone.
+    fs::remove(dir/"events.log");
+    Settings s;
+    s.sonate_auto=true;
+    Events events;
+    unsigned deliveries=0;
+    events.received=[&](tunnel::Message message) {
+        ++deliveries;
+        check(message.bytes==text&&message.utc==std::int64_t(first)&&!message.file&&
+              !message.authenticated&&!message.save_allowed(),"Replay altered the page or conferred a privilege");
+    };
+    events.playback_complete=[] {throw std::runtime_error("Pass replay completed a TX job");};
+    const auto result=replay_pass(dir/"capture.tsv",s,events,{});
+    check(deliveries==1&&result.find("26 gaps")!=result.npos&&
+          result.find("Sensitive ")!=result.npos&&result.find("Balanced 54 strong / 1 verified")!=result.npos,
+          "Auto replay failed to identify the correct branch and verify the page");
+
+    // A valid early message must stay private if a later recording row
+    // proves malformed. Playback at a live station must never be consulted.
+    std::ofstream(dir/"capture.tsv",std::ios::app|std::ios::binary)<<"invalid\n";
+    bool rejected=false;
+    try {(void)replay_pass(dir/"capture.tsv",s,events,{});}
+    catch(const Error&) {rejected=true;}
+    check(rejected&&deliveries==1,"A malformed trailing index row leaked an earlier candidate");
+}
+
+void replay_corrections(const fs::path& dir) {
+    // A variable residual across two consecutive USB blocks followed by
+    // a gap, an untracked interval, and both real-IF orientations.
+    using Correction=std::optional<std::pair<double,double>>;
+    PassRecording recording(dir);
+    tunnel::SidebandTracker tracker;
+    IfAudioProjector projector;
+    std::vector<std::vector<float>> expected;
+    const auto block=[&](std::string_view mode,bool gap,Correction correction,bool reset) {
+        std::vector<float> pcm(960);
+        const bool wide=mode.starts_with("IF");
+        for(unsigned i=0;i<pcm.size();++i)
+            pcm[i]=float(.5*std::cos((wide?1.58:.07)*i+.1*expected.size()));
+        recording.audio(100.+.02*expected.size(),145825000.,mode,gap,pcm,correction);
+        if(reset)tracker.reset();
+        if(wide)pcm=projector.process(pcm,reset,mode=="IF-inverted");
+        if(correction)tracker.correct(pcm,correction->first,correction->second);
+        expected.push_back(std::move(pcm));
+    };
+    block("USB-D",true,std::pair{-35.125,22.75},true);
+    block("USB-D",false,std::pair{22.75,67.875},false);
+    block("USB-D",true,std::pair{0.,0.},true);
+    block("USB-D",false,{},true);
+    block("USB-D",false,std::pair{-500.,500.},true);
+    block("IF",false,std::pair{22.,23.},true);
+    block("IF",false,std::pair{23.,24.},false);
+    block("IF-inverted",false,std::pair{-14.,-3.},true);
+    const auto saved=recording.finish();
+    check(saved.find("saved")!=saved.npos&&saved.find("missing")==saved.npos,
+          "Could not record Doppler fixture");
+    Events events;
+    unsigned seen=0;
+    events.samples=[&](std::span<const float> pcm,bool ssb) {
+        check(ssb&&seen<expected.size()&&std::ranges::equal(pcm,expected[seen]),
+              "Replay differed from the projected, tracked USB input");
+        ++seen;
+    };
+    const auto summary=replay_pass(dir/"capture.tsv",Settings{},events,{});
+    check(seen==expected.size()&&summary.find("5 gaps")!=summary.npos&&
+          summary.find("recorded Doppler")!=summary.npos&&
+          summary.find("alternate IF views 0 restored / 0 unavailable")!=summary.npos,
+          "Recorded Doppler or IF replay counts missing from the summary");
+}
+
+void displaced_views(const fs::path& dir) {
+    // Each ordinary public acquisition starts at slot+1.00, ends at
+    // slot+2.56 and is supplied as eight 200 ms blocks. Silence makes a
+    // projection observable without providing the detector any page bytes.
+    PassRecording recording(dir);
+    const std::array<float,9600> silence{};
+    for(unsigned field=0;field<3;++field) {
+        const double origin=103.+4.*field;
+        for(unsigned i=0;i<8;++i) {
+            std::optional<FieldSearch::Projection> view;
+            if(i==7)view=FieldSearch::Projection{origin,74880,field?-950.:950.,1.5,-.25};
+            // An explicit gap invalidates the third window even though
+            // its UTCs, raw length and recorded view geometry all match.
+            const bool gap=i==0||(field==2&&i==3);
+            recording.audio(origin+.2*i,145825000.,field?"IF-inverted":"IF",
+                            gap,silence,std::pair{0.,0.},view);
+        }
+    }
+    const auto saved=recording.finish();
+    check(saved.find("saved")!=saved.npos&&saved.find("missing")==saved.npos,
+          "Could not record alternate projections");
+    Settings s;
+    s.sonate_auto=true;
+    Events events;
+    events.received=[](auto){throw std::runtime_error("Displaced silence yielded a message");};
+    const auto result=replay_pass(dir/"capture.tsv",s,events,{});
+    check(result.find("alternate IF views 2 restored / 1 unavailable")!=result.npos&&
+          result.find("Sensitive 0 strong / 0 verified")!=result.npos&&
+          result.find("Balanced 0 strong / 0 verified")!=result.npos,
+          "Wrong IF replay count or alternate view crossed a gap");
+}
+
+void displaced_page(const fs::path& root) {
+    // Feed the same native real-IF waveform to both writers. The alternate
+    // view uses a fixed displaced tuning, deliberately 1.5 Hz off the
+    // simulator carrier. All filtering, timing and decisions occur in replay.
+    PassRecording mapped(root/"mapped"),nominal(root/"nominal");
+    tunnel::DownlinkConfig cfg;
+    cfg.front_end=tunnel::FrontEnd::if12;
+    cfg.rf_offset_hz=-3748.5;
+    generate_balanced_replies(cfg,[&](double utc,std::span<const float> pcm) {
+        for(std::size_t at=0;at<pcm.size();at+=9600) {
+            const auto block=pcm.subspan(at,9600);
+            const auto start=utc+at/48000.;
+            std::optional<FieldSearch::Projection> view;
+            if(at+block.size()==pcm.size())
+                view=FieldSearch::Projection{utc,74880,-3750.,0.,0.};
+            mapped.audio(start,145825000.,"IF",at==0,block,std::pair{0.,0.},view);
+            nominal.audio(start,145825000.,"IF",at==0,block,std::pair{0.,0.});
+        }
+    });
+    for(auto* recording:{&mapped,&nominal}) {
+        const auto saved=recording->finish();
+        check(saved.find("saved")!=saved.npos&&saved.find("missing")==saved.npos,
+              "Displaced IF page recording incomplete");
+        fs::remove(recording->directory()/"events.log");
+    }
+
+    Settings s;
+    s.sonate_auto=true;
+    Events events;
+    unsigned deliveries=0;
+    events.received=[&](tunnel::Message message) {
+        ++deliveries;
+        check(message.bytes==Bytes{'a','b','3','p','i'}&&message.utc==1798714094&&
+              !message.file&&!message.authenticated&&!message.save_allowed(),
+              "Displaced IF replay changed the page or conferred a privilege");
+    };
+    const auto result=replay_pass(mapped.directory()/"capture.tsv",s,events,{});
+    std::cout<<"Displaced IF: "<<result<<'\n';
+    check(deliveries==1&&result.find("alternate IF views 27 restored / 0 unavailable")!=result.npos&&
+          result.find("Balanced 54 strong / 1 verified")!=result.npos,
+          "Displaced IF replay failed to recover the minimum page");
+    const auto control=replay_pass(nominal.directory()/"capture.tsv",s,events,{});
+    std::cout<<"Nominal IF: "<<control<<'\n';
+    check(deliveries==1&&control.find("alternate IF views 0 restored / 0 unavailable")!=control.npos&&
+          control.find(" / 1 verified")==control.npos,
+          "The nominal projection alone delivered the displaced IF page");
+}
+
+void integrity_and_gaps(const fs::path& dir) {
+    const auto index=dir/"capture.tsv",pcm=dir/"capture.f32le";
+    const std::array<float,480> quiet{};
+    {
+        PassRecording recording(dir);
+        recording.audio(100.,145825000.,"IF",true,quiet);
+        recording.audio(100.01,145825100.,"IF",false,quiet); // IF retune
+        recording.audio(100.02,145825100.,"IF-inverted",false,quiet);
+        recording.audio(100.03,145825100.,"USB-D",false,quiet);
+        recording.audio(100.10,145825100.,"USB-D",false,quiet); // 60 ms missing
+        recording.audio(100.11,145825100.,"USB-D",true,quiet); // flagged with no time jump
+        recording.audio(100.12,145825100.,"FM-D",false,quiet);
+        recording.audio(100.13,145825200.,"FM-D",false,quiet); // small Doppler step
+        recording.audio(100.14,145826200.,"FM-D",false,quiet);
+        (void)recording.finish();
+    }
+    Settings s;
+    Events events;
+    events.received=[](auto){throw std::runtime_error("Silence yielded a replayed message");};
+    auto result=replay_pass(index,s,events,{});
+    check(result.find("7 gaps")!=result.npos&&result.find("nominal USB/IF only")!=result.npos&&
+          result.find("Sensitive 0 strong / 0 verified")!=result.npos&&result.find("Balanced")==result.npos,
+          "Wrong nominal projection, retune, gap or pinned receiver summary");
+    std::stop_source stop;
+    events.status=[&](std::string){stop.request_stop();};
+    check(replay_pass(index,s,events,stop.get_token())=="Pass replay cancelled",
+          "Operator cancellation was ignored");
+    events.status={};
+    const auto rejects=[&] {
+        try {(void)replay_pass(index,s,events,{});}
+        catch(const Error&) {return;}
+        throw std::runtime_error("Invalid pass capture accepted");
+    };
+    // The original schema remains readable but has no live tracking data.
+    const std::string legacy="seq\tutc\tdial_hz\tmode\tdiscontinuity\tsample_offset\tsamples";
+    std::string header=legacy;
+    const auto replace_index=[&](std::string_view data) {
+        std::ofstream(index,std::ios::binary)<<header<<'\n'<<data;
+    };
+    fs::resize_file(pcm,4);
+    constexpr std::string_view single="1\t100\t145825000\tFM-D\t0\t0\t1\n";
+    replace_index(single);
+    (void)replay_pass(index,s,events,{});
+    for(const std::string& bad:std::vector<std::string>{
+        "1\tnan\t145825000\tFM-D\t0\t0\t1\n", "1\t100\tinf\tFM-D\t0\t0\t1\n",
+        "1\t100\t145825000\tRX\t0\t0\t1\n", "1\t100\t145825000\tFM-D\t2\t0\t1\n",
+        "1\t100\t145825000\tFM-D\t0\t1\t1\n", "1\t100\t145825000\tFM-D\t0\t0\t48001\n",
+        "1\t100\t145825000\tFM-D\t0\t0\t1", std::string(512,'0')+"\n",
+        std::string(single)+"1\t101\t145825000\tFM-D\t0\t1\t1\n"}) {
+        replace_index(bad);rejects();
+    }
+    std::ofstream(index,std::ios::binary)<<"not a capture\n"<<single;
+    rejects();
+    header=legacy+"\tstart_hz\tend_hz";
+    replace_index("1\t100\t145825000\tIF\t0\t0\t1\t0\t0\n");
+    result=replay_pass(index,s,events,{});
+    check(result.find("recorded Doppler")!=result.npos&&
+          result.find("alternate IF views not replayed")!=result.npos,
+          "Nine-column Doppler capture lost compatibility");
+    replace_index(single);rejects();
+    for(const auto bad:{"0\t-","-\t0","inf\t0","0\tnan","-500.1\t0","0\t500.1","1\t2\t3"}) {
+        replace_index("1\t100\t145825000\tUSB-D\t0\t0\t1\t"+std::string(bad)+"\n");
+        rejects();
+    }
+    replace_index("1\t100\t145825000\tFM-D\t0\t0\t1\t0\t0\n");rejects();
+    header+="\tview_utc\tview_samples\tview_offset_hz\tview_start_hz\tview_end_hz";
+    for(const auto bad:{"-\t-\t-\t-\t0","100\t1\t-\t0\t0","nan\t1\t0\t0\t0",
+                        "100\t0\t0\t0\t0","98.25\t84001\t0\t0\t0","100\t1\t4001\t0\t0",
+                        "100\t1\t0\t-501\t0","100\t1\t0\t0\t501","100\t1\t0\tinf\t0",
+                        "100\t1\tnan\t0\t0","97\t1\t0\t0\t0","101\t1\t0\t0\t0",
+                        "100\t1\t0\t0","100\t1\t0\t0\t0\t0"}) {
+        replace_index("1\t100\t145825000\tIF\t0\t0\t1\t0\t0\t"+std::string(bad)+"\n");
+        rejects();
+    }
+    replace_index("1\t100\t145825000\tUSB-D\t0\t0\t1\t0\t0\t100\t1\t0\t0\t0\n");rejects();
+    replace_index("1\t100\t145825000\tIF\t0\t0\t1\t-\t-\t100\t1\t0\t0\t0\n");rejects();
+    replace_index("1\t100\t145825000\tIF\t0\t0\t1\t0\t0\t98.25\t84000\t-4000\t-500\t500\n");
+    result=replay_pass(index,s,events,{});
+    check(result.find("alternate IF views 0 restored / 1 unavailable")!=result.npos,
+          "A valid bounded view without captured history was synthesized or rejected");
+    header=legacy;
+    replace_index("1\t100\t145825000\tUSB-D\t0\t0\t1\t0\t0\n");rejects();
+    replace_index(single);
+    fs::resize_file(pcm,8);rejects();
+    fs::resize_file(pcm,3);rejects();
+    std::ofstream(pcm,std::ios::binary).write("\x00\x00\xc0\x7f",4);rejects();
+    fs::resize_file(pcm,0);fs::resize_file(pcm,4);
+    fs::rename(pcm,dir/"other");
+    std::error_code ec;
+    fs::create_symlink(dir/"other",pcm,ec);
+    if(!ec)rejects();
+}
+} // namespace
+
+int main() try {
+    Temp tmp;
+    integrity_and_gaps(tmp.root/"bounds");
+    replay_corrections(tmp.root/"correction");
+    displaced_views(tmp.root/"alternate");
+    displaced_page(tmp.root);
+    generated_page(tmp.root/"recorded");
+    std::cout<<"Receive-only SONATE pass replay passed\n";
+    return 0;
+} catch(const std::exception& e) {
+    std::cerr<<e.what()<<'\n';
+    return 1;
+}

@@ -325,6 +325,8 @@ void displaced_fields(bool edge) {
         raw.resize(76800);
         if(inverted)for(std::size_t j=1;j<raw.size();j+=2)raw[j]=-raw[j];
         std::optional<sonate::Reception> result;
+        FieldSearch::Projection applied;
+        std::vector<float> live;
         const auto start=std::chrono::steady_clock::now();
         for(std::size_t at=0;at<raw.size();at+=960) {
             const auto utc=slot.utc+1.+at/double(rate);
@@ -335,7 +337,8 @@ void displaced_fields(bool edge) {
             auto usb=nominal.process(block,at==0,inverted);
             auto received=receiver.consume(utc,usb,at==0,sonate::Input::usb,
                 [&](double t,std::size_t count) {
-                    auto extra=search.project(t,count,inverted,[dial](double){return dial;});
+                    auto extra=search.project(t,count,inverted,[dial](double){return dial;},&applied);
+                    if(!extra.empty())live=extra;
                     extras+=!extra.empty();
                     return extra;
                 });
@@ -348,8 +351,33 @@ void displaced_fields(bool edge) {
               !result->message&&receiver.strong()==n+1&&extras==n+1,
               "Displaced physical IF did not yield its single correct scheduled coordinate");
         check(f.count()==0,"A displaced field bypassed independent orbit attribution");
+        // An offline reader only has the original raw IF and the parameters
+        // of the projection actually applied. It has no new carrier hits.
+        FieldSearch replay;
+        for(std::size_t at=0;at<raw.size();at+=960)
+            replay.capture(slot.utc+1.+at/double(rate),dial,std::span(raw).subspan(at,960),{});
+        const auto t=applied.utc;
+        const auto count=applied.count;
+        const auto view=replay.reproject(t,count,inverted,applied);
+        check(!view.empty()&&std::ranges::equal(std::as_bytes(std::span(live)),std::as_bytes(std::span(view))),
+              "Reprojected IF samples differ from the applied live view");
+        check(replay.reproject(t+1./rate,count,inverted,applied).empty()&&
+              replay.reproject(t,count-1,inverted,applied).empty(),
+              "Recorded IF projection accepted a different request");
+        auto bad=applied;
+        bad.offset=4000.1;
+        check(replay.reproject(t,count,inverted,bad).empty(),"IF replay ignored the recenter limit");
+        bad=applied;
+        bad.first=std::numeric_limits<double>::quiet_NaN();
+        check(replay.reproject(t,count,inverted,bad).empty(),"IF replay accepted a nonfinite ramp");
+        bad=applied;
+        bad.last=-501.;
+        check(replay.reproject(t,count,inverted,bad).empty(),"IF replay ignored the tracker limit");
+        replay.capture(slot.utc+3.,dial,std::span(raw).first(960),{});
+        check(replay.reproject(t,count,inverted,applied).empty(),"IF replay bridged a capture gap");
         search.reset();
-        check(search.project(slot.utc+1.,74880,inverted,[dial](double){return dial;}).empty(),
+        check(search.project(slot.utc+1.,74880,inverted,[dial](double){return dial;},&applied).empty()&&
+              applied.utc==t&&applied.count==count,
               "IF projection bridged a capture break");
     }
 }

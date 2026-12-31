@@ -237,7 +237,7 @@ void paired_usb_views() {
     const auto other=reply((slot.pilot+1)%slots,0x2b,0x6d);
     for(unsigned j=0;j<pcm.size();++j)
         pcm[j]+=float(3.*std::sin(2.*std::numbers::pi*677*j/48000.));
-    PageReceiver rx({},"0",{},false,{},Profile::balanced);
+    ProfileReceiver rx({},"0",false,Profile::sensitive,true);
     unsigned requested=0;
     const auto competing=[&](double utc,std::size_t count) {
         ++requested;
@@ -247,46 +247,117 @@ void paired_usb_views() {
     std::optional<Reception> hit;
     for(std::size_t i=0;i<pcm.size();i+=960) {
         auto r=rx.consume(slot.utc+1.+i/48000.,std::span(pcm).subspan(i,960),i==0,Input::usb,competing);
-        if(r)hit=std::move(r);
+        if(r[1])hit=std::move(r[1]);
     }
     check(requested==1&&hit&&hit->decision.strong()&&hit->second.strong()&&
-          hit->decision.value==0xa6&&hit->second.value==0x39&&rx.pass_strong()==2&&!hit->message,
+          hit->decision.value==0xa6&&hit->second.value==0x39&&rx.at(1).pass_strong()==2&&!hit->message,
           "wrong-pilot IF view or displaced USB carrier hid the nominal pair");
 }
 
-void cross_profile_page() {
+void cross_profile_page(Profile source) {
     constexpr double first=1798714094.;
     const Bytes text{'a','b','3','p','i'};
     const auto code=encode(seal_page({},"0",text,std::int64_t(first)),54);
-    // Give the mismatched receiver a whole pass, including enough actual
-    // waveforms to exceed its 54-byte minimum. A detector score alone
-    // must never count as a verified cross-profile delivery.
-    PageReceiver wrong({},"0");
+    // Identical RX setup for both sources. Only the branch with a verified
+    // page can report delivery, even after 54+ wrong-format strong scores.
+    ProfileReceiver rx({},"0",false,Profile::sensitive,true);
+    const unsigned match=source==Profile::sensitive?0:1;
+    unsigned fields=0,deliveries=0;
+    const auto accept=[&](const ProfileReceiver::Results& r) {
+        check(!r[1-match]||!r[1-match]->message,"verified page from mismatched profile");
+        if(r[match]&&r[match]->message) {
+            const auto& message=*r[match]->message;
+            check(message.bytes==text&&message.utc==std::int64_t(first)&&
+                  !message.authenticated&&!message.save_allowed(),"wrong Auto delivery or privileges");
+            ++deliveries;
+        }
+    };
     DownlinkConfig channel;
     channel.front_end=FrontEnd::fm;
     channel.spread=Spread::none;
     channel.reply_delay_seconds=.2;
-    channel.add_noise=false;
-    unsigned fields=0;
+    channel.add_noise=source==Profile::sensitive;
+    channel.relay_power_dbm=sonate_output_dbm;
+    channel.loss_db=channel.relay_power_dbm-channel.noise_density_dbm_hz-46.;
     for(unsigned k=0;k<slots;++k) {
         const auto slot=slot_at(first+k*spacing);
-        const auto plan=field_plan(slot,Profile::balanced);
+        const auto plan=field_plan(slot,source);
         if(!plan.active)continue;
-        const auto chars=paired_field(slot.pilot,code[plan.positions[0]],code[plan.positions[1]]);
+        channel.seed=731+k;
+        const auto chars=source==Profile::sensitive?field(slot.pilot,code[slot.position]):
+            paired_field(slot.pilot,code[plan.positions[0]],code[plan.positions[1]]);
         auto pcm=simulate_downlink(transmit("AB3PI","DP0SNX",chars,{true,18,4}),channel).samples;
         pcm.resize(76800);
         for(std::size_t pos=0;pos<pcm.size();pos+=960) {
-            const auto r=wrong.consume(slot.utc+1.+pos/48000.,std::span(pcm).subspan(pos,960),
-                                       pos==0,Input::fm);
-            if(r) {
+            const auto r=rx.consume(slot.utc+1.+pos/48000.,std::span(pcm).subspan(pos,960),
+                                    pos==0,Input::fm);
+            if(r[0]||r[1]) {
+                check(r[0]&&r[1]&&r[0]->slot.utc==slot.utc&&r[1]->slot.utc==slot.utc,
+                      "Auto profile trials did not see the same capture");
                 ++fields;
-                check(!r->message,"Sensitive delivered a page made of paired waveforms");
+                accept(r);
             }
         }
     }
-    check(fields==64&&!wrong.finish_pass(),"invalid cross-profile page trial");
-    std::cout<<"Sensitive on 64 Balanced fields: "<<wrong.last_pass_strong()
+    auto end=rx.finish_pass();
+    check(!end[1-match],"mismatched profile completed on a fitted trial");
+    accept(end);
+    check(fields==(match?64u:96u)&&deliveries==1,"Auto lost or duplicated a verified page");
+    std::cout<<(match?"Sensitive on 64 Balanced":"Balanced on 96 Sensitive")
+             <<" fields: "<<rx.at(1-match).last_pass_strong()
              <<" strong candidate positions, no verified message\n";
+}
+
+void isolated_profiles() {
+    constexpr double first=1798714094.;
+    const auto code=encode(seal_page({},"0",Bytes{'a','b','3','p','i'},std::int64_t(first)),54);
+    unsigned lost=0;
+    ProfileReceiver rx({},"0",true,Profile::balanced,true);
+    rx.report_losses_on(0,[&](Slot,PageReceiver::CaptureLoss,unsigned){++lost;});
+    check(rx.size()==2&&rx.matches(Profile::sensitive,true)&&!rx.matches(Profile::balanced,false)&&
+          rx.at(0).profile()==Profile::sensitive&&rx.at(1).profile()==Profile::balanced,
+          "automatic receiver followed an outgoing profile choice");
+    ProfileReceiver only({},"0",false,Profile::extended,false);
+    check(only.size()==1&&only.matches(Profile::extended,false)&&
+          !only.matches(Profile::sensitive,false)&&!only.matches(Profile::extended,true)&&
+          only.at(0).profile()==Profile::extended,"explicit profile acquired another branch");
+    throws([&]{only.at(1);},"explicit profile exposed an idle branch");
+    std::array<float,960> partial{};
+    rx.consume(first+1.,partial,false,Input::fm);
+    rx.discontinuity();
+    check(lost==1,"one capture loss was duplicated or suppressed");
+    unsigned echo_lost=0;
+    rx.report_losses_on(1,[&](Slot,PageReceiver::CaptureLoss,unsigned){++echo_lost;});
+    rx.at(1).consume(first+1.,partial,false,Input::fm);
+    rx.discontinuity();
+    rx.report_losses_on(0,[&](Slot,PageReceiver::CaptureLoss,unsigned){++lost;});
+    rx.consume(first+1.,partial,false,Input::fm);
+    rx.discontinuity();
+    check(lost==2&&echo_lost==1,"loss reporting followed a stale monitor or echo branch");
+    // The union would form a valid page. Neither branch has enough data
+    // independently, so no delivery or aggregated count is permitted.
+    Observations pooled;
+    for(unsigned k=0;k<26;++k) {
+        const auto slot=slot_at(first+k*spacing);
+        pooled.at[slot.position]=code[slot.position];
+        check(!rx.at(0).observe(slot.utc,decision_for(slot,code[slot.position])).message,
+              "premature single-byte delivery");
+        const auto plan=field_plan(slot,Profile::balanced);
+        if(!plan.active||rx.at(1).strong()>=28)continue;
+        const auto a=plan.positions[0],b=plan.positions[1];
+        pooled.at[a]=code[a];
+        pooled.at[b]=code[b];
+        check(!rx.at(1).observe_pair(slot.utc,{decision_for(slot,code[a]),decision_for(slot,code[b])}).message,
+              "paired branch borrowed Sensitive positions");
+    }
+    check(pooled.count()==54&&pooled.verify("0")&&rx.strong()==28&&
+          rx.at(0).strong()==26&&rx.at(1).strong()==28,"profile isolation fixture lost its discriminator");
+    const auto end=rx.finish_pass();
+    check(!end[0]&&!end[1]&&rx.at(0).last_pass_strong()==26&&rx.at(1).last_pass_strong()==28,
+          "Auto merged independent profile histories");
+    rx.rebase(first);
+    check(!rx.strong()&&!rx.at(0).last_pass_strong()&&!rx.at(1).last_pass_strong(),
+          "clock rewind retained future evidence in a profile");
 }
 
 void noisy_acquisition() {
@@ -476,7 +547,9 @@ int main() try {
         check(noisy_page(Profile::balanced,46.,true),
               "missing-reply control failed at the nominal outdoor signal");
     }
-    cross_profile_page();
+    isolated_profiles();
+    cross_profile_page(Profile::balanced);
+    cross_profile_page(Profile::sensitive);
     map_and_shapes();
     errors_and_mixing();
     std::cout << "SONATE-2 fixed page and calendar checks passed\n";

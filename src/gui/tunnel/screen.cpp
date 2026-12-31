@@ -114,7 +114,7 @@ const Screen& definitions() {
         field(Kind::toggle,Field::tunnel_simulated_rx,regular_page,{934,152,258,28},"Show simulated RX",
               "Show or hide decoded simulation results in the inbox, including the latest successful simulation. A failed decode creates no message.");
         field(Kind::choice,Field::tunnel_sonate_profile,regular_page,{0,204,190,28},"SONATE profile",
-              "Both stations must select the same profile. Sensitive keeps the existing one-byte waveform. Balanced, Extended quiet and Alternating send two protected bytes in each 96-character field and reserve intentional receive slots. These experimental patterns need end-to-end validation.");
+              "Auto prefers experimental Balanced (32 dB-Hz after margin) and falls back to Sensitive (24 dB-Hz). Passive Auto receives both independently. Balanced sends two protected bytes per 96-character field, then leaves every third slot quiet. Sensitive sends one per slot. For Extended quiet or Alternating, select the same profile at both ends.");
         field(Kind::choice,Field::tunnel_reply_yield,regular_page,{198,204,124,28},"Usable replies",
               "Your assumed fraction of scheduled satellite replies that are usable at the ground station. Auto uses it to screen uplink opportunities, independently of downlink margin. Correlated reply gaps are shown separately.");
         field(Kind::toggle,Field::tunnel_multipass,regular_page,{831,188,111,24},"Next pass",
@@ -125,8 +125,10 @@ const Screen& definitions() {
               "Keep the receiver active through the expected return window while sending. This is opt-in and never schedules a reply.");
         clock_status(regular_page,{710,152,482,36});
 
-        button(Command::tunnel_full_map,regular_page,{0,234,502,26},"Full Map and Coordinates",
+        button(Command::tunnel_full_map,regular_page,{0,234,316,26},"Full Map and Coordinates",
                "Set the uplink and optional downlink by preset, map or coordinates. Escape returns to Satellite.");
+        button(Command::tunnel_replay_pass,regular_page,{324,234,178,26},"Replay pass…",
+               "Choose Source → Simulation, then open a saved SONATE-2 capture.tsv with capture.f32le beside it. Uses the selected channel, key and profile. USB and IF use recorded Doppler corrections when present and nominal tuning otherwise. Replay never opens a radio or sends a reply.");
         auto map=plot(Bitmap::tunnel_map,Field::tunnel_map,regular_page,"Tunnel map",
             "Open Full Map and Coordinates to place either station.");
         map.wide_bitmap=true;
@@ -253,6 +255,8 @@ bool owns(Field f) {return (f>=Field::tunnel_channel&&f<=Field::tunnel_matches&&
     f==Field::tunnel_map_projection||f==Field::tunnel_map_rotation||f==Field::tunnel_history||
     f==Field::tunnel_sonate_profile||f==Field::tunnel_reply_yield||
     f==Field::tunnel_multipass||f==Field::tunnel_record_pass;}
-bool owns(Command c) {return c>=Command::tunnel_suggest_channel&&c<=Command::tunnel_suite_stop;}
+bool owns(Command c) {
+    return (c>=Command::tunnel_suggest_channel&&c<=Command::tunnel_suite_stop)||c==Command::tunnel_replay_pass;
+}
 const std::vector<Control>& screen() {return definitions().controls;}
 }

@@ -17,6 +17,15 @@ inline constexpr double planning_cn0=24.; // USB-D engineering reference before 
 // received data. Splitting the energy alone predicts a 3 dB cost, but the
 // extra acquisition cost matters. See the noisy USB page in validation.
 enum class Profile { sensitive, balanced, extended, alternating };
+constexpr const char* profile_name(Profile p) {
+    switch(p) {
+    case Profile::sensitive:return "Sensitive";
+    case Profile::balanced:return "Balanced";
+    case Profile::extended:return "Extended quiet";
+    case Profile::alternating:return "Alternating";
+    }
+    return "Unknown";
+}
 constexpr unsigned bytes_per_field(Profile p) {return p==Profile::sensitive?1u:2u;}
 constexpr double planning_threshold(Profile p) {
     return p==Profile::sensitive?planning_cn0:32.;

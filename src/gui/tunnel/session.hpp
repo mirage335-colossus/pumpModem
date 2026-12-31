@@ -49,6 +49,7 @@ struct Settings {
     bool probes=false,prior_quiet=false,wide_if=false,if_inverted=false;
     bool sonate_fm=false; // Explicit demodulated monitor instead of USB/IF.
     tunnel::sonate::Profile sonate_profile{};
+    bool sonate_auto=false; // GUI resolves TX once, passive RX listens to both formats.
     unsigned usable_reply_percent=50;
     bool multipass=false,record_pass=false;
     tunnel::DownlinkConfig downlink;
@@ -160,7 +161,7 @@ struct Memory {
     // Only the serial DSP worker touches these receivers. The UI can retire
     // their contents during a capture without a concurrent reset.
     std::map<std::string,std::unique_ptr<tunnel::Receiver>> listeners;
-    std::unique_ptr<tunnel::sonate::PageReceiver> sonate_rx;
+    std::unique_ptr<tunnel::sonate::ProfileReceiver> sonate_rx;
     void clear_listeners() { listeners.clear();sonate_rx.reset();if_capacity=false; }
     std::atomic_bool clear_rx=false;
     tunnel::Receiver& listen_to(const Settings&,const tunnel::Relay&,unsigned divider,bool page=false);

@@ -95,9 +95,22 @@ Doppler-adjusted FM-D return dial. Echo decoding remains opt-in.
 
 ### SONATE field profile and reply planning
 
-The **SONATE profile** is shared protocol configuration: sender and listener
-must select the same value. **Sensitive · 8 bit** is the default and retains
-the existing one-protected-byte field. **Balanced · 16 bit**, **Extended quiet
+The GUI defaults to **SONATE profile → Auto · prefer Balanced**. For a new
+scheduled page, Auto tries **Balanced · 16 bit** when the predicted downlink
+after margin reaches 32 dB-Hz. It can fall back to **Sensitive · 8 bit**
+on a weaker link or when the paired calendar fails the pass screen. Live
+operation needs at least 24 dB-Hz even for Sensitive. Simulation can exercise
+weaker links. Review the resolved profile in the offer before pressing
+**Transmit**. The armed schedule and its echoes use that one profile.
+
+With Auto selected, a passive listener runs Sensitive and Balanced from
+the same samples. Each has its own detections, position history, pass
+refinement and verifier. The counts never add together. Only a verified
+page identifies a successful decode. A manually selected profile listens
+on that calendar alone. Select **Extended quiet** or **Alternating** explicitly
+at both ends for those experiments.
+
+Sensitive carries one protected byte. **Balanced · 16 bit**, **Extended quiet
 · 16 bit**, and **Alternating · 16 bit** put two protected bytes in each active
 96-character AX.25 information field. They use 43 characters per byte lane;
 the absolute UTC calendar maps the first paired byte to one of 150 global page
@@ -130,8 +143,10 @@ Changing the percentage changes the offer ranking/risk label, not the already
 approved key schedule. These experimental profiles and planning assumptions
 are not a measured sensitivity improvement.
 
-The profile is locked with a pending page. To change it, discard that pending
-send and prepare a new page. With **Pass use → Auto** and **Next pass**
+The concrete profile is locked with a pending page, even in Auto. If a later
+link falls below its reserve, the continuation cannot transmit. To change
+profile, discard the pending send and prepare a new page.
+With **Pass use → Auto** and **Next pass**
 enabled, the transmitter retains the same sealed page even after playing
 a complete window. This is useful when the forecast warns about low reply
 yield. Inspect the updated forecast and press **Transmit** to approve each
@@ -150,12 +165,16 @@ change. A session records one pass, with at most 900 seconds of audio.
   application projects or demodulates it. The mode distinguishes raw IF,
   inverted IF, USB-D and FM-D.
 - `capture.tsv` indexes first-sample UTC, dial frequency, mode, discontinuity,
-  sample offset and count. A gap must remain a gap during replay.
+  sample offset and count. Columns `start_hz` and `end_hz`
+  store the actual frequency correction applied across a USB or IF block,
+  or two dashes when no correction was applied. Five more columns store
+  the UTC, sample count, center offset and two correction endpoints of an
+  additional IF view when the live search used one.
 - `events.log` shares the sequence numbers and includes submission UTC and
   escaped tab-delimited details. The embedded public key UTC and sample map
   locate a field. The first TX audio callback and playback drain bound
   application playback, without measuring RF. Scheduled and quiet decisions,
-  wide and narrow fits, controls, rejections and the pass summary are separate
+  wide and narrow fits, controls, rejections and per-profile pass summaries are separate
   records. The journal admits 2,048 events independently of its 64-block
   audio queue. Losses appear in status and a final loss record when writable.
 
@@ -166,6 +185,28 @@ other audio received on that frequency, so treat it as potentially sensitive,
 review contents before sharing, and remove it when the analysis purpose ends.
 The opt-in applies to live audio only and resets when leaving the relevant
 service/session.
+
+### Replay a recorded SONATE-2 pass
+
+Choose **Source → Simulation**, set the original channel and key, and
+choose **Replay pass…**. Open the completed `capture.tsv` with
+`capture.f32le` beside it. Replay reads only these two files. It uses a
+fresh native receiver, honors the recorded UTC, gaps and IF orientation,
+and applies the saved USB/IF correction through the same continuous tracker.
+It never keys the radio, arms a pass, changes the draft or contributes
+to live receiver history. **Cancel** stops the replay.
+
+The status gives strong candidate positions and verified pages for each
+profile. Verified messages appear as read-only **REPLAY · unsigned** rows
+after the complete index and audio lengths agree. The events journal,
+transmitted text and earlier live decisions play no part in decoding.
+The receiver can reconstruct a saved off-center IF view from the same raw
+interval. The status counts restored and unavailable views. Missing audio
+is never padded. Earlier seven-column indexes have nominal tuning only.
+Nine-column indexes have no additional IF views. Replay cannot borrow
+positions from an earlier pass. These limits can affect recovery.
+The four archived December 31
+web streams use the [separate archive reader](../_ref/satellites/SONATE-2/20261231-1048/README.md#offline-replay).
 
 ## Automatic target schedule
 
@@ -1429,7 +1470,7 @@ field experiments remain research inputs, not active scheduler profiles.
 
 The [scheduled 96-byte trial](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/README.md)
 documents the original one-byte format. The production [page receiver](../src/tunnel/sonate_receiver.cpp)
-keeps that behavior as **Sensitive · 8 bit** and adds the explicit paired
+keeps that behavior as **Sensitive · 8 bit** and supports the paired
 profiles described above. Their common public calendar supplies a pilot and
 page coordinate for each four-second UTC opportunity; quiet opportunities
 carry no field. USB-D projection and post-FM audio use the same bounded native
@@ -1457,7 +1498,8 @@ a byte. The minimum page needs 54 correct distinct positions, equivalent to
 across the 96-pilot buffer rollover and counts a repeated coordinate once.
 Only the verifier establishes a message. A mismatched Sensitive receiver
 can display many strong candidates on a paired transmission without
-recovering a page. Check the profile at both ends before interpreting counts.
+recovering a page. In Auto, inspect the profile of the verified result
+instead of using the largest candidate count to infer the waveform.
 
 At a segment boundary, at least five consistent anchors support a ±34 ms
 historical fit. Five strong anchors within ±12 ms of that fit also enable

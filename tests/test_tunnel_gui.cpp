@@ -6,6 +6,7 @@
 #include "gui/tunnel/screen.hpp"
 #include "gui/tunnel/controller.hpp"
 #include "gui/tunnel/plots.hpp"
+#include "tunnel_pass_fixture.hpp"
 #include "gui/matrix/pointing.hpp"
 #include "../src/gui/satellite_power.hpp"
 #include "datapump/satellite/storage.hpp"
@@ -515,7 +516,8 @@ void offline_transmit_schedule() {
               return option.label.find("typical expectation")!=std::string::npos;
           })==1&&std::ranges::any_of(loss.options,[](const auto& option) {
               return option.id=="145"&&option.label=="145 dB (typical expectation)";
-          })&&ready.find("33.0 dB-Hz after margin (24.0 dB-Hz required for live TX)")!=std::string::npos,
+          })&&ready.find("Auto → Balanced")!=std::string::npos&&
+          ready.find("33.0 dB-Hz after margin (32.0 dB-Hz required for live TX)")!=std::string::npos,
           "Typical downlink default, label or scheduled SONATE-2 budget missing");
     panel.select(F::tunnel_indoor,"10");
     check(!panel.enabled(C::tunnel_transmit)&&
@@ -550,8 +552,14 @@ void offline_transmit_schedule() {
     panel.select(F::tunnel_gain,"0");
     panel.select(F::tunnel_margin,"10");
     check(panel.enabled(C::tunnel_transmit)&&panel.field(F::tunnel_downlink_loss).selected=="155"&&
-          panel.field(F::tunnel_rate).text.find("26.0 dB-Hz after margin")!=std::string::npos,
+          panel.field(F::tunnel_rate).text.find("Auto → Sensitive")!=std::string::npos&&
+          panel.field(F::tunnel_rate).text.find("26.0 dB-Hz after margin (24.0 dB-Hz required")!=std::string::npos,
           "Changing the reserve did not independently update the scheduled budget");
+    panel.select(F::tunnel_sonate_profile,"balanced");
+    check(!panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.find("32.0 dB-Hz required")!=std::string::npos,
+          "an explicit Balanced choice silently fell back to the other waveform");
+    panel.select(F::tunnel_sonate_profile,"auto");
     panel.select(F::tunnel_downlink_loss,"145");
     panel.select(F::tunnel_margin,"13");
     panel.select(F::tunnel_target,"auto");
@@ -1366,8 +1374,55 @@ void sky_pointer_continuity() {
           "Resizing or compact-map painting changed the planetarium toolbar's displayed pitch");
     panel.show(false);
 }
+void pass_recording_replay() {
+    Temp temp;
+    const auto directory=temp.dir/"session";
+    write_balanced_pass(directory);
+    const auto index=(directory/"capture.tsv").string();
+    Application app({.simulation_only=true});
+    app.start();app.select(F::fast_mode,"tunnel");app.tick();
+    const auto& controls=ui::console_screen();
+    const auto replay=std::ranges::find(controls,C::tunnel_replay_pass,&ui::Control::command);
+    check(replay!=controls.end()&&replay->page==P::tunnel_satellite&&app.control(*replay).visible&&
+          !app.enabled(C::tunnel_replay_pass),"Replay must be visible and locked while Live audio is selected");
+    app.activate(C::tunnel_replay_pass);
+    check(app.take_services().empty(),"Replay interrupted Live audio");
+    app.select(F::tunnel_source,"simulation");
+    app.edit(F::tunnel_message,"retain draft");
+    const auto& rows=app.field(F::tunnel_received).records;
+    const auto& status=app.field(F::tunnel_status).text;
+    app.complete_service({request(app,C::tunnel_replay_pass),true,{}});
+    check(app.enabled(C::tunnel_replay_pass)&&!app.enabled(C::tunnel_cancel),"Cancelled chooser started replay");
+    app.complete_service({request(app,C::tunnel_replay_pass),false,(temp.dir/"capture.tsv").string()});
+    wait(app);
+    check(rows.empty()&&status.find("Pass replay failed")!=status.npos,
+          "Missing recording did not report a replay error · "+status);
+    app.complete_service({request(app,C::tunnel_replay_pass),false,index});
+    check(app.enabled(C::tunnel_cancel)&&!app.enabled(C::tunnel_transmit)&&!app.enabled(C::tunnel_replay_pass),
+          "Active replay did not reserve the receiver");
+    app.activate(C::tunnel_cancel);wait(app);
+    check(rows.empty()&&status.find("Pass replay cancelled")!=status.npos,"Cancelled replay delivered content · "+status);
+    app.complete_service({request(app,C::tunnel_replay_pass),false,index});
+    wait(app);
+    check(status.find("Pass replay complete")!=status.npos&&status.find("26 gaps")!=status.npos&&
+          status.find("Balanced 54 strong / 1 verified")!=status.npos,"Replay did not use Auto reception · "+status);
+    check(!app.field(F::tunnel_simulated_rx).checked&&rows.size()==1&&!rows.front().activatable&&
+          rows.front().cells.at(0).text.starts_with("REPLAY · unsigned")&&rows.front().cells.at(1).text=="ab3pi",
+          "Verified replay did not produce a distinct, read-only row");
+    const auto list=std::ranges::find(controls,F::tunnel_received,&ui::Control::field);
+    check(list!=controls.end(),"Received messages list missing");
+    const auto id=rows.front().id;
+    app.select(*list,id);app.activate_record(*list,id);
+    check(!app.enabled(C::tunnel_save)&&app.take_services().empty(),"Replay content was exportable");
+    app.toggle(F::tunnel_simulated_rx,true);
+    check(rows.size()==1&&app.field(F::tunnel_message).text=="retain draft"&&
+          app.field(F::tunnel_source).selected=="simulation","Replay changed the draft, source or simulated inbox");
+    app.activate(C::tunnel_clear_received);
+    check(rows.empty(),"Clear received left replay results behind");
+}
 void run(bool all) {
     DataHome isolated;
+    pass_recording_replay();
     prediction_settings();
     continuous_reception();
     station_callsign();
@@ -1520,13 +1575,13 @@ void run(bool all) {
           app.field(F::tunnel_margin).selected=="13"&&app.field(F::tunnel_spread).selected=="hf"&&
           app.field(F::tunnel_sim_pass).selected=="0"&&!app.field(F::tunnel_simulated_rx).checked,
           "Bad defaults");
-    check(app.field(F::tunnel_sonate_profile).selected=="sensitive"&&
+    check(app.field(F::tunnel_sonate_profile).selected=="auto"&&
           app.field(F::tunnel_reply_yield).selected=="50"&&
           !app.field(F::tunnel_reply_yield).enabled&&
           !app.field(F::tunnel_multipass).checked&&!app.field(F::tunnel_record_pass).checked&&
           app.field(F::tunnel_sonate_profile).visible,
-          "SONATE defaults must retain the legacy waveform and require recording or continuation opt-in");
-    check(app.field(F::tunnel_sonate_profile).options.size()==4&&
+          "SONATE defaults must select Auto and require recording or continuation opt-in");
+    check(app.field(F::tunnel_sonate_profile).options.size()==5&&
           app.field(F::tunnel_reply_yield).options.size()==10&&
           std::ranges::any_of(app.field(F::tunnel_reply_yield).options,[](const auto& option){return option.id=="10";})&&
           std::ranges::any_of(app.field(F::tunnel_reply_yield).options,[](const auto& option){return option.id=="25";}),

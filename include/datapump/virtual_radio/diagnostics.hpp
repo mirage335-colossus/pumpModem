@@ -4,8 +4,10 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 
+namespace datapump::tunnel::sonate {enum class Profile;}
 namespace datapump::virtual_radio {
 
 // Fixed local vocabulary. Deliberately no argument for text, payloads, IDs
@@ -48,6 +50,7 @@ struct Diagnostic {
     double reserve_db=unmeasured,planned_watts=unmeasured,age_days=unmeasured;
     int drive_percent=-1;
     std::uint64_t cleared_blocks=0,stream_breaks=0;
+    std::optional<tunnel::sonate::Profile> field_profile{};
 };
 
 // Bound to the current process's virtual station. No persistence, IPC,

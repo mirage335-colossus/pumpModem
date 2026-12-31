@@ -215,6 +215,7 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
 
 void recording_roundtrip() {
     using gui::tunnel_ui::PassRecording;
+    using gui::tunnel_ui::FieldSearch;
     const auto dir=std::filesystem::temp_directory_path()/
         ("datapump-tunnel-recording-"+std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -233,7 +234,9 @@ void recording_roundtrip() {
         const auto bad=std::numeric_limits<float>::quiet_NaN();
         const std::array<float,1> invalid{bad};
         recording.audio(1798714098.,145825000.,"FM-D",false,invalid);
-        recording.audio(1798714102.,145814750.,"USB-D",true,second);
+        recording.audio(1798714102.,145814750.,"USB-D",true,second,std::pair{-32.5,16.25});
+        recording.audio(1798714106.125,145825000.,"IF-inverted",true,first,std::pair{0.,.25},
+                        FieldSearch::Projection{1798714106.125,1440,-1234.5,1.25,-2.125});
         recording.event("slot position=145 value=177");
         finished=recording.finish();
         check(finished.find("saved")!=std::string::npos&&
@@ -242,7 +245,7 @@ void recording_roundtrip() {
               "Pass recording status did not report only the missing block");
     }
     std::ifstream in(dir/"capture.f32le",std::ios::binary);
-    std::vector<float> stored(first.size()+second.size());
+    std::vector<float> stored(first.size()+second.size()+first.size());
     std::array<char,4> raw{};
     for(auto& value:stored) {
         in.read(raw.data(),4);
@@ -252,15 +255,18 @@ void recording_roundtrip() {
         value=std::bit_cast<float>(bits);
     }
     check(std::equal(first.begin(),first.end(),stored.begin())&&
-          std::equal(second.begin(),second.end(),stored.begin()+first.size()),
+          std::equal(second.begin(),second.end(),stored.begin()+first.size())&&
+          std::equal(first.begin(),first.end(),stored.begin()+first.size()+second.size()),
           "Pass recording changed an original float sample");
     std::ifstream map(dir/"capture.tsv");
-    std::string header,a,b;
-    std::getline(map,header);std::getline(map,a);std::getline(map,b);
-    check(header.find("sample_offset")!=std::string::npos&&
+    std::string header,a,b,c;
+    std::getline(map,header);std::getline(map,a);std::getline(map,b);std::getline(map,c);
+    check(header=="seq\tutc\tdial_hz\tmode\tdiscontinuity\tsample_offset\tsamples\tstart_hz\tend_hz"
+                  "\tview_utc\tview_samples\tview_offset_hz\tview_start_hz\tview_end_hz"&&
           a.find("1798714094")!=std::string::npos&&a.find("FM-D")!=std::string::npos&&
-          a.ends_with("\t0\t1440")&&b.find("1798714102")!=std::string::npos&&
-          b.find("USB-D\t1")!=std::string::npos&&b.find("\t1440\t1440")!=std::string::npos,
+          a.ends_with("\t0\t1440\t-\t-\t-\t-\t-\t-\t-")&&b.find("1798714102")!=std::string::npos&&
+          b.ends_with("\tUSB-D\t1\t1440\t1440\t-32.5\t16.25\t-\t-\t-\t-\t-")&&
+          c.ends_with("\tIF-inverted\t1\t2880\t1440\t0\t0.25\t1798714106.125\t1440\t-1234.5\t1.25\t-2.125"),
           "Pass recording map lost UTC, tuning, format or discontinuity");
     std::ifstream events(dir/"events.log");
     std::string all((std::istreambuf_iterator<char>(events)),{});

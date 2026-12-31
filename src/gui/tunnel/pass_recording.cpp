@@ -82,6 +82,8 @@ struct PassRecording::Impl {
         std::string mode;
         bool discontinuity{};
         std::vector<float> samples;
+        Correction correction;
+        std::optional<FieldSearch::Projection> view;
     };
     struct Event {std::uint64_t sequence{};double utc{};std::string text;};
     using Item=std::variant<Audio,Event>;
@@ -105,7 +107,8 @@ struct PassRecording::Impl {
         std::ofstream audio(dir/"capture.f32le",std::ios::binary|std::ios::out);
         if(!events||!map||!audio)throw std::runtime_error("Cannot create pass recording files in "+dir.string());
         events<<"seq\tutc\tdetail\n";
-        map<<"seq\tutc\tdial_hz\tmode\tdiscontinuity\tsample_offset\tsamples\n";
+        map<<"seq\tutc\tdial_hz\tmode\tdiscontinuity\tsample_offset\tsamples\tstart_hz\tend_hz"
+              "\tview_utc\tview_samples\tview_offset_hz\tview_start_hz\tview_end_hz\n";
         if(!events||!map||!audio)throw std::runtime_error("Cannot initialize pass recording files in "+dir.string());
         writer=std::thread([this]{run();});
     }
@@ -137,7 +140,14 @@ struct PassRecording::Impl {
                 audio.write(bytes.data(),std::streamsize(bytes.size()));
             }
             map<<item.sequence<<'\t'<<std::setprecision(17)<<item.utc<<'\t'<<item.dial<<'\t'
-               <<item.mode<<'\t'<<(item.discontinuity?1:0)<<'\t'<<offset<<'\t'<<item.samples.size()<<'\n';
+               <<item.mode<<'\t'<<(item.discontinuity?1:0)<<'\t'<<offset<<'\t'<<item.samples.size();
+            if(item.correction)map<<'\t'<<item.correction->first<<'\t'<<item.correction->second;
+            else map<<"\t-\t-";
+            if(item.view) {
+                const auto& v=*item.view;
+                map<<'\t'<<v.utc<<'\t'<<v.count<<'\t'<<v.offset<<'\t'<<v.first<<'\t'<<v.last;
+            } else map<<"\t-\t-\t-\t-\t-";
+            map<<'\n';
             samples_written.fetch_add(item.samples.size());
         } else {
             events<<item.sequence<<'\t'<<std::setprecision(17)<<item.utc
@@ -188,9 +198,15 @@ struct PassRecording::Impl {
     }
 
     void audio_block(double utc,double dial,std::string_view mode,bool gap,
-                     std::span<const float> pcm) noexcept {
+                     std::span<const float> pcm,Correction correction,
+                     std::optional<FieldSearch::Projection> view) noexcept {
+        const bool invalid_correction=correction&&(mode=="FM-D"||
+            !(std::abs(correction->first)<=500.&&std::abs(correction->second)<=500.));
+        const bool invalid_view=view&&(!correction||(mode!="IF"&&mode!="IF-inverted")||
+            !std::isfinite(view->utc)||!view->count||view->count>84'000||
+            !(std::abs(view->offset)<=4000.&&std::abs(view->first)<=500.&&std::abs(view->last)<=500.));
         if(!std::isfinite(utc)||!std::isfinite(dial)||mode.empty()||pcm.empty()||
-           pcm.size()>max_samples) {std::lock_guard lock(mutex);++dropped_audio;force_gap=true;
+           invalid_correction||invalid_view||pcm.size()>max_samples) {std::lock_guard lock(mutex);++dropped_audio;force_gap=true;
             if(!dropped_samples&&std::isfinite(utc))first_drop_utc=utc;
             last_drop_utc=utc;dropped_samples+=pcm.size();return;}
         for(float x:pcm)if(!std::isfinite(x)||std::abs(x)>1.e6f) {
@@ -200,6 +216,7 @@ struct PassRecording::Impl {
         }
         try {
             Audio block;block.utc=utc;block.dial=dial;block.mode=clean(mode,32);
+            block.correction=correction;block.view=view;
             block.samples.assign(pcm.begin(),pcm.end());
             std::unique_lock lock(mutex);
             if(closing||failed||queued_audio>=audio_queue_limit||
@@ -267,7 +284,10 @@ struct PassRecording::Impl {
 PassRecording::PassRecording(std::filesystem::path path):impl_(std::make_unique<Impl>(std::move(path))){}
 PassRecording::~PassRecording(){if(impl_)try{(void)impl_->close();}catch(...){}}
 void PassRecording::audio(double utc,double dial,std::string_view mode,bool gap,
-                          std::span<const float> pcm) noexcept {impl_->audio_block(utc,dial,mode,gap,pcm);}
+                          std::span<const float> pcm,Correction correction,
+                          std::optional<FieldSearch::Projection> view) noexcept {
+    impl_->audio_block(utc,dial,mode,gap,pcm,correction,view);
+}
 void PassRecording::event(std::string_view line) noexcept {
     impl_->event_text(std::chrono::duration<double>(Clock::now().time_since_epoch()).count(),line);
 }

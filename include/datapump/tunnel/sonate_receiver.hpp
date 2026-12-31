@@ -1,8 +1,10 @@
 #pragma once
 #include "datapump/tunnel/sonate_page.hpp"
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace datapump::tunnel::sonate {
@@ -28,6 +30,9 @@ Fit estimate(const Train&);
 Train rescore(const Windows&,const Train&);
 }
 enum class Input { fm, usb };
+// Physical block UTCs are clock estimates. Explicit discontinuities always
+// interrupt reception, even when consecutive timestamps agree.
+inline constexpr double capture_gap_seconds=.05;
 struct Reception {
     Slot slot{};
     Decision decision{};
@@ -81,10 +86,35 @@ public:
     // Synchronous observation only. The receiver never reads recorder state.
     using Trace=std::function<void(Slot,std::string_view stage,unsigned lane,const Decision&)>;
     void trace(Trace);
+    void on_capture_loss(CaptureNotice);
     Reception observe(double key_utc,const Decision&);
     Reception observe_pair(double key_utc,const std::array<Decision,2>&);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+};
+
+// Auto listens on both public calendars without guessing a format from
+// detector votes. Each branch owns its tracking, pass history and verifier.
+// In Auto, index 0 is Sensitive and 1 is Balanced. A pinned profile occupies
+// index 0 alone. A successful message always belongs to its own branch.
+class ProfileReceiver {
+public:
+    using Results=std::array<std::optional<Reception>,2>;
+    ProfileReceiver(Keys,std::string channel,bool review_positions,Profile profile,bool automatic);
+    // One event per physical interruption. Echoes may use just the second branch.
+    void report_losses_on(unsigned,PageReceiver::CaptureNotice);
+    unsigned size() const {return receivers_[1]?2u:1u;}
+    PageReceiver& at(unsigned);
+    const PageReceiver& at(unsigned) const;
+    bool matches(Profile profile,bool automatic) const;
+    Results consume(double utc,std::span<const float>,bool gap,Input,
+                    const PageReceiver::AlternateProjection& alternate={});
+    Results finish_pass();
+    void discontinuity();
+    void rebase(double utc);
+    unsigned strong() const; // greatest single-branch count, never a sum
+private:
+    std::array<std::optional<PageReceiver>,2> receivers_;
 };
 }

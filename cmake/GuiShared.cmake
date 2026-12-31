@@ -33,7 +33,7 @@ if(NOT TARGET datapump_gui_application)
     src/virtual_radio/archive.cpp src/virtual_radio/flac.cpp src/gui/virtual_replay.cpp src/virtual_radio/satellite.cpp
     src/gui/virtual_recording.cpp src/gui/screen_virtual_recording.cpp src/gui/virtual_settings.cpp src/gui/virtual_pass.cpp
     src/gui/tunnel/screen.cpp src/gui/tunnel/plots.cpp src/gui/tunnel/controller.cpp
-    src/gui/tunnel/session.cpp src/gui/tunnel/pass_recording.cpp src/gui/tunnel/coverage.cpp src/gui/tunnel/sonate_schedule.cpp src/gui/tunnel/radio.cpp src/gui/tunnel/observation.cpp src/gui/tunnel/packet_carrier.cpp
+    src/gui/tunnel/session.cpp src/gui/tunnel/pass_recording.cpp src/gui/tunnel/pass_replay.cpp src/gui/tunnel/coverage.cpp src/gui/tunnel/sonate_schedule.cpp src/gui/tunnel/radio.cpp src/gui/tunnel/observation.cpp src/gui/tunnel/packet_carrier.cpp
     src/gui/tunnel/time_scan.cpp src/gui/tunnel/probe.cpp
     src/gui/application.cpp src/gui/prediction_manager.cpp src/gui/controller.cpp src/gui/executable_checksum.cpp src/gui/gui_smoke.cpp src/gui/launch_command.cpp
     src/gui/screen_console.cpp src/gui/plot_render.cpp src/gui/resource_monitor.cpp src/gui/state.cpp

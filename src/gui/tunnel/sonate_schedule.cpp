@@ -187,9 +187,14 @@ bool physical_auto(const Settings& s) {
     return s.live&&!s.virtual_station&&s.sweep_policy==SweepPolicy::automatic&&!s.pass_percent;
 }
 
+Train field_train(unsigned required,sonate::Profile profile) {
+    const auto bytes=sonate::bytes_per_field(profile);
+    return {sonate::max_pass_slots,1,sonate::spacing,true,(required+bytes-1)/bytes};
+}
+
 std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& relay,
         const satellite::Pass& pass,double ready,unsigned required,const Outgoing* resume,
-        std::span<const satellite::Pass> unmasked,const Mission* practice,Schedule& declined) {
+        sonate::Profile profile,std::span<const satellite::Pass> unmasked,const Mission* practice,Schedule& declined) {
     if(!usable_pass(pass))return {};
     double open=pass.start_utc;
     double close=pass.end_utc;
@@ -214,9 +219,9 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
     if(practice) {
         // A later window may begin on an active key even if the first
         // begins in a quiet interval. Screen all phases independently.
-        if(!settings.multipass&&maximum*sonate::bytes_per_field(settings.sonate_profile)<required)return {};
+        if(!settings.multipass&&maximum*sonate::bytes_per_field(profile)<required)return {};
         screen=practice_screen(settings,*practice,relay,grid_origin+first_i*sonate::spacing,
-                               unsigned(end_i-first_i),settings.sonate_profile);
+                               unsigned(end_i-first_i),profile);
     }
 
     std::optional<Candidate> best_complete,best_partial;
@@ -225,23 +230,25 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
         if(key+eps<open||key<ready-eps)continue;
         const auto count=static_cast<unsigned>(std::min<std::int64_t>(maximum,end_i-index));
         const double end=key+count*sonate::spacing;
-        const auto available=availability(resume,key,count,settings.sonate_profile);
+        const auto available=availability(resume,key,count,profile);
         if(!available.fields)continue;
         Candidate c;
         if(screen) {
             if(!settings.multipass&&available.positions<required)continue;
             const auto usable=screen->positions(unsigned(index-first_i),count);
             if(!usable||(!settings.multipass&&usable<required+practice_repair_reserve)) {
-                declined.practice_positions=std::max(declined.practice_positions.value_or(0),usable);
+                if(!declined.practice_positions||usable>*declined.practice_positions) {
+                    declined.practice_positions=usable;
+                    declined.sonate_profile=profile;
+                    declined.train=field_train(required,profile);
+                }
                 continue;
             }
             c.plan.practice_positions=usable;
             c.plan.reply_risk=usable<required+practice_repair_reserve;
         }
         c.plan.divider=100; // Compatibility label. The slot waveform fixes its rate.
-        const unsigned byte_count=sonate::bytes_per_field(settings.sonate_profile);
-        const unsigned minimum_fields=(required+byte_count-1)/byte_count;
-        c.plan.train={sonate::max_pass_slots,1,sonate::spacing,true,minimum_fields};
+        c.plan.train=field_train(required,profile);
         c.plan.window={key,end,1,count};
         c.plan.single_pass=settings.sweep_policy==SweepPolicy::page||
             (!resume&&settings.sweep_policy==SweepPolicy::automatic&&
@@ -254,7 +261,7 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
         c.plan.predicted_peak_deg=pass.peak_elevation_deg;
         c.plan.predicted_geometry=!settings.live&&!settings.simulation_seconds;
         c.plan.sonate_required=required;
-        c.plan.sonate_profile=settings.sonate_profile;
+        c.plan.sonate_profile=profile;
         c.plan.active_fields=available.fields;
         c.plan.available_positions=available.positions;
         c.plan.fresh_positions=available.fresh;
@@ -266,12 +273,12 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
             // of the C/N0 calculation. A trial is one spacecraft field and
             // yields the profile's fixed number of positions if usable.
             const auto expected=[&](unsigned lost) {
-                return (available.fields-lost)*settings.usable_reply_percent/100*byte_count;
+                return (available.fields-lost)*settings.usable_reply_percent/100*sonate::bytes_per_field(profile);
             };
-            const auto lost14=interrupted_active_fields(key,count,settings.sonate_profile,14);
-            const auto lost23=interrupted_active_fields(key,count,settings.sonate_profile,23);
+            const auto lost14=interrupted_active_fields(key,count,profile,14);
+            const auto lost23=interrupted_active_fields(key,count,profile,23);
             c.plan.expected_positions=expected(0);
-            c.plan.interruption_positions=lost23*byte_count;
+            c.plan.interruption_positions=lost23*sonate::bytes_per_field(profile);
             c.plan.expected_after_14=expected(lost14);
             c.plan.expected_after_23=expected(lost23);
             // Keep a four-position repair reserve for the full-pass scenario.
@@ -305,19 +312,33 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
         throw Error("Invalid SONATE-2 schedule bounds.");
     if(resume&&std::isfinite(resume->last_key)&&resume->last_key>0)
         ready=std::max(ready,resume->last_key+sonate::spacing);
-    if(resume&&resume->sonate_required&&
-       (resume->sonate_required!=sonate::required_positions(planned_bytes)||
-        resume->sonate_profile!=settings.sonate_profile))
+    using sonate::Profile;
+    const bool pending=resume&&resume->sonate_required;
+    const auto required=sonate::required_positions(planned_bytes);
+    if(pending&&(resume->sonate_required!=required||
+                 (!settings.sonate_auto&&resume->sonate_profile!=settings.sonate_profile)))
         throw Error("Pending SONATE-2 page protection or field profile changed. Discard the pending send first.");
-    const unsigned required=resume&&resume->sonate_required?resume->sonate_required:
-        sonate::required_positions(planned_bytes);
+    // A pending page keeps its approved calendar, even after a change in
+    // modeled loss. Never reinterpret its attempted coordinates as another
+    // waveform or silently spend the operator's requested reserve.
+    auto profile=pending?resume->sonate_profile:settings.sonate_profile;
+    const bool choose_profile=settings.sonate_auto&&!pending;
+    if(settings.live||choose_profile) {
+        const auto link=link_budget(budget(settings,relay));
+        if(choose_profile)
+            profile=link.planning_cn0_db_hz>=sonate::planning_threshold(Profile::balanced)?
+                Profile::balanced:Profile::sensitive;
+        // USB-D planning reference only. Simulations can exercise weaker
+        // links, and the FM discriminator has its own acquisition limits.
+        if(settings.live&&link.planning_cn0_db_hz<sonate::planning_threshold(profile))
+            throw Error("SONATE-2 below the scheduled USB-D planning reserve · "+sonate_budget_label(link,profile)+
+                        ". Check loss, gain and margin.");
+    }
     Schedule empty;
     empty.divider=100;
-    empty.train={sonate::max_pass_slots,1,sonate::spacing,true,
-        (required+sonate::bytes_per_field(settings.sonate_profile)-1)/
-         sonate::bytes_per_field(settings.sonate_profile)};
+    empty.train=field_train(required,profile);
     empty.sonate_required=required;
-    empty.sonate_profile=settings.sonate_profile;
+    empty.sonate_profile=profile;
     empty.single_pass=settings.sweep_policy==SweepPolicy::page||
         (!resume&&settings.sweep_policy==SweepPolicy::automatic&&
          !settings.pass_percent&&!settings.multipass);
@@ -332,7 +353,18 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
     const auto practice=settings.live&&settings.virtual_station&&!resume&&
         settings.sweep_policy==SweepPolicy::automatic&&!settings.pass_percent?predictions:nullptr;
     for(const auto& pass:passes) {
-        auto candidate=best_in_pass(settings,relay,pass,ready,required,resume,unmasked,practice,empty);
+        const auto attempt=[&](Profile p) {
+            return best_in_pass(settings,relay,pass,ready,required,resume,p,unmasked,practice,empty);
+        };
+        auto candidate=attempt(profile);
+        // Try the lower-threshold calendar on this same pass before
+        // looking ahead. A virtual pose screen can reject Balanced even
+        // when the nominal link budget admits it.
+        if(choose_profile&&profile==Profile::balanced&&(!candidate||candidate->plan.partial)) {
+            auto backup=attempt(Profile::sensitive);
+            if(backup&&(!candidate||!backup->plan.partial||better(*backup,*candidate)))
+                candidate=std::move(backup);
+        }
         if(!candidate)continue;
         if(!candidate->plan.partial) {
             if(!physical_auto(settings))return candidate->plan;
