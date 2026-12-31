@@ -1398,6 +1398,20 @@ an active modem, must remain visibly pending and must not gain completed-message
 copy or save actions prematurely. Shared rows, selection, and safe copy behavior
 belong in the application layer, not separate toolkit-specific modem logic.
 
+In Matrix Console and Satellite **Received signals**, double-click a completed
+text row to copy its full filtered body, even when **Info** or just one page
+of text is showing. Pending, raw-only and potentially partial **Pass ended**
+rows remain selectable without a copy action. In Satellite Tunnel **Received
+messages**, double-clicking copies only signature-verified text. Neither
+gesture copies attachments. A single click selects the row.
+
+Bind the request to the activated record ID. Clear, deletion or loss of
+permission revokes pending copies. The web renderer can write directly only
+for the matching local double-click. If the host denies clipboard access,
+it offers the filtered text for manual copying. The [web presentation
+limit](web-frontends.md) applies to the whole view and the copy together.
+An oversized request fails with a size notice and leaves the clipboard intact.
+
 Reception history remains RAM-only. The Matrix browser keeps up to 64
 records. It also evicts older entries to keep received text, files, row
 labels and rendered details within a combined 128 MiB budget.

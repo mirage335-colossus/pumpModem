@@ -148,6 +148,8 @@ const Screen& definitions() {
         auto rate=readout(Field::tunnel_rate,regular_page,"Rate and security");
         rate.hide_label=true;add(rate,{520,516,672,38});
         auto received=setting(Kind::list,Field::tunnel_received,regular_page,"Received messages");
+        received.activate_record=Command::copy_received_text;
+        received.help="Double-click a signature-verified message to copy its text. Unsigned messages are read-only.";
         received.list_row_height=36;received.follow_tail=true;received.reveal_selection=true;
         received.empty_text="No received messages";
         add(received,{520,580,352,36});

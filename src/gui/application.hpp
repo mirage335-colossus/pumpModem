@@ -58,6 +58,7 @@ struct ControlPresentation {
     std::string label;
     bool enabled=true,visible=true;
     std::string contextual_help;
+    bool copy_on_activate=false;
     std::string_view help(const ui::Control& declaration) const {
         return contextual_help.empty()?std::string_view(declaration.help):std::string_view(contextual_help);
     }
@@ -153,7 +154,8 @@ public:
     // whether to consume the native key event before dispatch can complete.
     bool submit_gesture(const ui::Control& control,bool ctrl,bool shift) const;
     bool submit(const ui::Control& control,bool ctrl,bool shift);
-    void activate_record(const ui::Control& control,const std::string& id);
+    // Nonzero only for the clipboard request created by this activation.
+    std::uint64_t activate_record(const ui::Control& control,const std::string& id);
     BitmapPresentation bitmap(const ui::Control& control,unsigned pixel_width=640,
                               unsigned pixel_height=0,bool detached=false) const;
     std::shared_ptr<const ui::DocumentNode> document(ui::Page page,int width);

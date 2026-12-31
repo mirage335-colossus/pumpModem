@@ -172,7 +172,11 @@ export class Renderer {
            BigInt(snapshot.revision)<BigInt(this.lastSnapshot.revision))return false;
         const changed=this.generation!==snapshot.generation;
         // A generation withdraws all outstanding edits, dialogs and callbacks.
-        if(changed) {this.releaseAll();this.cancelService();this.measured.clear();for(const view of this.views.values())view.invalidate=true;}
+        if(changed) {
+            this.copySequence=null;
+            this.releaseAll();this.cancelService();this.measured.clear();
+            for(const view of this.views.values()){view.invalidate=true;view.firstCopyRow=null;}
+        }
         else if(!snapshot.keyEdgesActive&&this.keySession)this.releaseArrows();
         this.generation=snapshot.generation;this.sequence=this.sequence>BigInt(snapshot.ack)?this.sequence:BigInt(snapshot.ack);
         this.lastSnapshot=snapshot;this.doc.title=String(snapshot.title);
@@ -226,6 +230,7 @@ export class Renderer {
         this.overlay.hidden=!snapshot.layers.showOverlay;
         this.overlay.inert=!snapshot.layers.enableOverlay;
         this.renderService(snapshot.service);
+        if(this.copySequence&&BigInt(snapshot.ack)>=BigInt(this.copySequence))this.copySequence=null;
         this.renderMonitor(snapshot.detachedMonitor);
         this.layoutLists();
         this.measureQueue=[...this.measurements];this.measureCursor=0;++this.measurePass;
@@ -380,7 +385,21 @@ export class Renderer {
             for(const record of records) {
                 keep.add(record.id);let row=view.rows.get(record.id);
                 if(!row){row=element(this.doc,'button');row.type='button';row.setAttribute('role','option');view.rows.set(record.id,row);
-                    row.addEventListener('click',()=>{const live=view.data.records.find(item=>item.id===record.id);if(live)this.controlEvent(view,view.data.activateOnSelect&&live.activatable?'record':'select',c.id,{value:live.id});});}
+                    row.addEventListener('click',event=>{
+                        const live=view.data.records.find(item=>item.id===record.id);
+                        if(event.detail===1)view.firstCopyRow=view.data.copyOnActivate&&live?.enabled&&live.activatable?row:null;
+                        if(live)this.controlEvent(view,view.data.activateOnSelect&&live.activatable?'record':'select',c.id,{value:live.id});
+                    });
+                    row.addEventListener('dblclick',event=>{
+                        const current=view.data;
+                        if(!current.copyOnActivate||current.activateOnSelect||view.firstCopyRow!==row)return;
+                        view.firstCopyRow=null;
+                        const live=current.records.find(item=>item.id===record.id);
+                        if(view.rows.get(record.id)!==row||!live?.enabled||!live.activatable)return;
+                        const sequence=this.controlEvent(view,'record',current.id,{value:live.id});
+                        if(event.isTrusted&&sequence!=='0')this.copySequence=sequence;
+                    });}
+                if(view.firstCopyRow===row&&(!enabled||!record.enabled||!record.activatable))view.firstCopyRow=null;
                 row.disabled=!enabled||!record.enabled;row.setAttribute('aria-selected',record.id===c.selected?'true':'false');
                 row.style.height=`${rowHeight}px`;if(measure)row.style.width='100%';const cells=[];
                 for(let index=0;index<record.cells.length;index++) {
@@ -393,7 +412,10 @@ export class Renderer {
                 }
                 children(row,cells);
             }
-            for(const [id,row] of view.rows)if(!keep.has(id)){row.remove();view.rows.delete(id);}
+            for(const [id,row] of view.rows)if(!keep.has(id)){
+                if(view.firstCopyRow===row)view.firstCopyRow=null;
+                row.remove();view.rows.delete(id);
+            }
             children(view.input,records.map(record=>view.rows.get(record.id)));
             // Intrinsic text widths include the shared trailing margin. The
             // final attached/visible pass gives every row one scrollable extent.
@@ -1027,17 +1049,28 @@ export class Renderer {
         } else {
             if(request.kind==='clipboard'){const text=element(this.doc,'textarea');text.value=request.value;text.readOnly=true;text.setAttribute('aria-label',request.title);this.services.append(text);}
             const action=element(this.doc,'button',request.kind==='clipboard'?'Copy':request.kind==='save_file'?'Choose destination':'Choose file');action.type='button';
-            action.addEventListener('click',async()=>{
+            const perform=async()=>{
                 // A queued click may outlive its dialog. Check permission
                 // before handing any bytes to the platform, as well as on reply.
                 if(!current()||action.disabled)return;
                 action.disabled=true;
                 try {
-                    if(this.platformService)finish(await this.platformService(request,state.abort.signal,value=>this.envelope('service',request.id,{value})));
+                    if(this.platformService) {
+                        const result=await this.platformService(request,state.abort.signal,value=>this.envelope('service',request.id,{value}));
+                        if(request.kind==='clipboard'&&result?.error&&!result.handled&&!result.cancelled)throw new Error(result.error);
+                        finish(result);
+                    }
                     else if(request.kind==='clipboard'&&this.doc.defaultView.navigator.clipboard){await this.doc.defaultView.navigator.clipboard.writeText(request.value);finish({value:''});}
-                    else {action.disabled=false;this.error('This host has not supplied the requested file service');}
+                    else {action.disabled=false;this.error(request.kind==='clipboard'?'Select and copy the displayed text with your browser':'This host has not supplied the requested file service');}
                 } catch(error){if(!state.abort.signal.aborted){action.disabled=false;this.error(error?.message||'The platform request was denied');}}
-            });this.services.append(action);
+            };
+            action.addEventListener('click',perform);this.services.append(action);
+            // Only the exact response to a local double-click can attempt a
+            // direct write. A denied write leaves selectable text and Copy.
+            if(request.kind==='clipboard'&&this.copySequence&&request.copySequence===this.copySequence) {
+                this.copySequence=null;
+                void perform();
+            }
         }
         this.services.append(cancel);
     }

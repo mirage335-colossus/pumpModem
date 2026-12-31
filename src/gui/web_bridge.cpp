@@ -20,10 +20,9 @@
 namespace datapump::gui::web {
 namespace {
 constexpr std::size_t maximum_text=1024*1024,maximum_snapshot=8*1024*1024;
-bool bounded_json_text(std::string_view value) {
+bool bounded_json_text(std::string_view value,std::size_t limit=6*maximum_text) {
     // Keep the previous 1 MiB envelope's worst-case six-byte JSON expansion.
     // Invalid escaped drafts can remain editable, but cannot exhaust a snapshot.
-    constexpr std::size_t limit=6*maximum_text;
     std::size_t bytes=0;
     for(const unsigned char c:value) {
         bytes+=c=='"'||c=='\\'?2:c<32||c=='<'||c=='>'||c=='&'?6:1;
@@ -151,6 +150,7 @@ struct Bridge::Impl {
     };
     Application& app;
     std::uint64_t epoch=1,sequence=0,next_id=1,service_id=0;
+    std::uint64_t copy_request=0,copy_sequence=0;
     std::map<std::string,std::uint64_t> identities;
     std::map<std::string,std::uint64_t> retained;
     std::map<std::uint64_t,Target> targets;
@@ -263,6 +263,7 @@ struct Bridge::Impl {
            <<",\"momentary\":"<<(c.release!=ui::Command::none?"true":"false")
            <<",\"styledText\":"<<(c.styled_text?"true":"false")
            <<",\"followTail\":"<<(c.follow_tail?"true":"false")<<",\"activateOnSelect\":"<<(c.activate_on_select?"true":"false")
+           <<",\"copyOnActivate\":"<<(p.copy_on_activate?"true":"false")
            <<",\"submit\":"<<(app.submit_gesture(c,false,false)||app.submit_gesture(c,true,false)?"true":"false")
            <<",\"submitEnter\":"<<(app.submit_gesture(c,false,false)?"true":"false")
            <<",\"submitCtrlEnter\":"<<(app.submit_gesture(c,true,false)?"true":"false")
@@ -492,6 +493,7 @@ void Bridge::reconnect() {
         ui::ServiceResult result{request->id,true,{},{}};
         if(s.services.complete(result))s.app.complete_service(std::move(result));
     }
+    s.copy_request=s.copy_sequence=0;
     s.service_id=0;s.app.set_service_active(false);++s.epoch;s.signature.clear();s.initialized=false;
     s.targets.clear();s.identities.clear();s.bitmaps.clear();s.document_source.reset();s.text_measures.clear();s.node_measures.clear();s.sequence=0;
 }
@@ -597,9 +599,22 @@ std::string Bridge::snapshot(int width,int height) {
     }}
     body<<"],\"service\":";
     if(const auto request=service(s.service_id);request&&layers.present_services) {
-        body<<"{\"id\":"<<identifier(s.service_id)<<",\"kind\":"<<json_string(service_name(request->kind))
-            <<",\"title\":"<<json_string(request->title)<<",\"value\":"<<json_string(request->value)
-            <<",\"byteLimit\":"<<request->byte_limit<<'}';
+        // A full private message can be much larger than the visible page.
+        // Reserve space for the envelope and IDs before escaping its body.
+        const auto used=static_cast<std::size_t>(body.tellp())+512;
+        if(request->kind==ui::ServiceKind::clipboard&&
+           (used>=maximum_snapshot||!bounded_json_text(request->value,maximum_snapshot-used))) {
+            ui::ServiceResult cancelled{request->id,true,{},{}};
+            if(s.services.complete(cancelled))s.app.complete_service(std::move(cancelled));
+            s.app.report_error("Copy cancelled. The full text and current view exceed the 8 MiB web limit.");
+            s.service_id=0;s.app.set_service_active(false);body<<"null";
+        } else {
+            body<<"{\"id\":"<<identifier(s.service_id)<<",\"kind\":"<<json_string(service_name(request->kind))
+                <<",\"title\":"<<json_string(request->title)<<",\"value\":"<<json_string(request->value)
+                <<",\"byteLimit\":"<<request->byte_limit;
+            if(s.copy_request==request->id)body<<",\"copySequence\":"<<identifier(s.copy_sequence);
+            body<<'}';
+        }
     } else body<<"null";
     body<<'}';
     for(auto it=s.pressed.begin();it!=s.pressed.end();) {
@@ -833,7 +848,11 @@ Result Bridge::accept(const Event& e) {
         if(c.kind!=ui::Kind::list)return reject("Control is not a record list");
         const auto record=std::find_if(state.records.begin(),state.records.end(),[&](const auto& v){return v.id==e.value;});
         if(record==state.records.end()||!record->enabled||!record->activatable)return reject("Record is unavailable");
-        s.app.select(c,e.value);s.app.activate_record(c,e.value);break;
+        s.app.select(c,e.value);
+        if(const auto copy=s.app.activate_record(c,e.value)) {
+            s.copy_request=copy;s.copy_sequence=e.sequence;
+        }
+        break;
     }
     case EventKind::scroll:
         if(c.kind!=ui::Kind::scrollbar)return reject("Control is not a scrollbar");

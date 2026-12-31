@@ -4157,6 +4157,9 @@ std::string Controller::attachment_label() const {
     const auto safe=received_text(impl_->attached.filename);
     return (safe.size()>15?safe.substr(0,12)+"…":safe)+" · "+std::to_string(impl_->original_file_bytes)+" B";
 }
+std::string Controller::clipboard_text(std::string_view id) const {
+    return impl_->messages.clipboard_text(id);
+}
 std::vector<ui::ServiceRequest> Controller::take_services() {return std::exchange(impl_->file_requests,{});}
 std::vector<ui::ServiceCompletion> Controller::take_service_completions() {return std::exchange(impl_->file_completions,{});}
 void Controller::complete_service(ui::ServiceResult result) {

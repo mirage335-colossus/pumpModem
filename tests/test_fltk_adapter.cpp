@@ -3622,6 +3622,46 @@ void check_system_clipboard(const std::string& value) {
     require(probe.text&&*probe.text==value,"Native clipboard round trip changed UTF-8 bytes");
 #endif
 }
+void matrix_received_copy() {
+    using F=ui::Field;
+    using C=ui::Command;
+    Launch launch;launch.simulation=true;launch.simulation_only=true;
+    NativeApp app(launch);auto& model=app.application;
+    auto* window=application_window();require(window,"Missing Matrix clipboard fixture window");
+    window->wait_for_expose();
+    model.select(F::fast_mode,"matrix");
+    model.select_page(ui::Page::console);
+    model.toggle(F::developer_mode,true);
+    model.select(F::matrix_compute,"cpu");
+    model.edit(F::matrix_link_command,
+        "--tx-power 40W --path-loss-db 154 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator off --rf-oscillator baseband-clock --spread-preset none --waveform auto --shift 0");
+    model.activate(C::matrix_load_link_command);
+    model.edit(F::matrix_message_text,"t");
+    model.activate(C::matrix_use_text_draft);
+    model.activate(C::matrix_run_operation);
+    Fl_Group* row=nullptr;
+    const auto deadline=Clock::now()+std::chrono::seconds(20);
+    while(!row&&Clock::now()<deadline) {
+        Fl::wait(.01);
+        const auto& records=model.field(F::matrix_signals).records;
+        if(!records.empty()&&records.front().activatable)
+            row=record_widget(*window,records.front().cells.back().text);
+    }
+    require(row&&row->visible_r(),"Missing native completed Matrix message row");
+    Fl::copy("before",6,1);
+    const auto key=Fl::e_keysym,state=Fl::e_state,x=Fl::e_x,y=Fl::e_y;
+    for(int press=0;press<2;++press) {
+        Fl::e_x=row->x()+row->w()/2;Fl::e_y=row->y()+row->h()/2;
+        Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;
+        Fl::e_state=FL_BUTTON1;Fl::handle(FL_PUSH,window);
+        Fl::e_state=0;Fl::handle(FL_RELEASE,window);
+        const auto until=Clock::now()+std::chrono::milliseconds(100);
+        while(Clock::now()<until)Fl::wait(.005);
+        check_system_clipboard(press?"t":"before");
+    }
+    Fl::e_keysym=key;Fl::e_state=state;Fl::e_x=x;Fl::e_y=y;
+}
 void legacy_correction_copy() {
     using F=ui::Field;
     Launch launch;launch.simulation=true;NativeApp app(launch);
@@ -5017,6 +5057,9 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--expanded-clicks") {
             theme::apply_palette();expanded_bitmap_clicks();return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--message-copy") {
+            theme::apply_palette();matrix_received_copy();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--matrix-labels") {
             theme::apply_palette();matrix_bits_labels();return 0;
         }
@@ -5038,6 +5081,7 @@ int main(int argc,char** argv) {
             Probe{"momentary_actions",momentary_actions},
             Probe{"practice_key_presentation",practice_key_presentation},
             Probe{"editors_and_records",editors_and_records},Probe{"clipboard",clipboard},
+            Probe{"matrix_received_copy",matrix_received_copy},
             Probe{"clipboard_shortcuts",clipboard_shortcuts},Probe{"legacy_correction_copy",legacy_correction_copy},Probe{"prompts",prompts},
             Probe{"fast_mode_visibility",fast_mode_visibility},Probe{"fast_receive_time_layout",fast_receive_time_layout},
             Probe{"developer_mode_visibility",developer_mode_visibility},

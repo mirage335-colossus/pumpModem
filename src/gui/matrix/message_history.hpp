@@ -104,6 +104,15 @@ public:
     bool has_text() const { return has_text_; }
     bool showing_text() const { return show_text_; }
 
+    // Export the whole filtered body, independent of the selected Info/Text
+    // view, the preview length, and the current page of a long message.
+    std::string clipboard_text(std::string_view id) const {
+        const auto row = find(id);
+        if (row == records_.end() || !row->copyable()) return {};
+        if (!row->compact_text.empty()) return row->compact_text;
+        return received_text(row->decoded->text, shellcode_);
+    }
+
     void toggle_text(ui::FieldState& signals, ui::FieldState& detail) {
         if (!has_text_) return;
         show_text_ = !show_text_;
@@ -375,6 +384,13 @@ private:
         std::optional<datapump::matrix::PrivateMessage> decoded;
         std::unique_ptr<compression::XzCheck> check;
         std::optional<std::size_t> original_size;
+
+        bool copyable() const {
+            // Only finish() populates text. A forced pass-end closure
+            // can still be a valid prefix of a longer message.
+            return !pass_end && (!compact_text.empty() ||
+                (decoded && decoded->filename.empty() && !decoded->text.empty()));
+        }
     };
 
     std::deque<Published> records_;
@@ -689,7 +705,7 @@ private:
             signals.records.push_back({record.id,
                 {{ordinal.str(), 5, 1, 90, 26, 12},
                  {time_cell(record), 102, 1, 82, 26, 12},
-                 {record.pass_end?"Pass ended · "+record.label:record.label, 190, 1, -8, 26, 12}}, true, false});
+                 {record.pass_end?"Pass ended · "+record.label:record.label, 190, 1, -8, 26, 12}}, true, record.copyable()});
         }
         project_selection(signals, detail);
     }

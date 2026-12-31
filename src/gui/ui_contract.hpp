@@ -207,7 +207,8 @@ enum class Command {
     tunnel_use_text, tunnel_transmit, tunnel_transmit_noise, tunnel_cancel, tunnel_save,
     tunnel_clear_received, tunnel_listen, tunnel_full_map, tunnel_pick_up, tunnel_pick_down, tunnel_clear_down, tunnel_suite_sonate2, tunnel_suite_ao129, // Retired; numeric ID remains reserved.
     tunnel_suite_iss, tunnel_suite_all, tunnel_suite_stop, satellite_pick_tx, satellite_apply_tx,
-    virtual_recording_stop
+    virtual_recording_stop,
+    copy_received_text // Record activation only. Requires a specific received row ID.
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

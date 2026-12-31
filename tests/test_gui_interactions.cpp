@@ -85,6 +85,13 @@ void record_interactions() {
     events.key("ready",ui::RecordKey::space);
     require(!events.pointer("ready",10,10,now+250ms).activate,"Keyboard selection retained stale double-click history");
     require(!events.pointer("disabled",10,10,now+300ms)&&!events.pointer("missing",10,10,now+350ms),"Pointer selected an absent or disabled record");
+    require(!events.pointer("pending",10,10,now+400ms).activate,"Pending row activated");
+    state.records[2].activatable=true;events.apply(state);
+    require(!events.pointer("pending",10,10,now+450ms).activate&&
+            !events.pointer("ready",10,10,now+500ms).activate&&
+            events.pointer("ready",10,10,now+550ms).activate,
+            "A pending or different row supplied the first click for activation");
+    state.records[2].activatable=false;
     std::swap(state.records[1],state.records[3]);events.apply(state);
     action=events.key("ready",ui::RecordKey::up);
     require(action.id=="pending"&&action.index==2,"Reordering transferred keyboard identity to a different record");

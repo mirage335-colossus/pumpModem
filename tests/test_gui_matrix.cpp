@@ -9,6 +9,7 @@
 #include "../src/gui/matrix/test_suite_failures.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
+#include "../src/gui/record_interactions.hpp"
 #include "../src/gui/theme.hpp"
 #include "../src/matrix/observation.hpp"
 #include "datapump/execution_resources.hpp"
@@ -3570,6 +3571,7 @@ void matrix_private_message_history() {
               "Matrix offered Save before the automatic XZ check");
         check(history.advance_file_check(signals,detail)&&history.selected_file()&&
               restore_private_file(*history.selected_file())==original&&
+              !signals.records.back().activatable&&history.clipboard_text(signals.selected).empty()&&
               detail.text.starts_with("Attachment · note.bin · 700 bytes")&&
               signals.records.back().cells.back().text=="Attachment · note.bin",
               "Long private Matrix file did not pass its XZ check");
@@ -3592,7 +3594,8 @@ void matrix_private_message_history() {
               signals.records.back().cells.back().text.starts_with("Possible text · @ _a")&&
               !history.can_page(false),"Long private Matrix text was clipped or mistaken for a file");
         history.text_page(true,signals,detail);
-        check(detail.display_text=="Possible text 2/2"&&detail.text=="_"&&!history.can_page(true),
+        check(detail.display_text=="Possible text 2/2"&&detail.text=="_"&&!history.can_page(true)&&
+              history.clipboard_text(signals.selected)=="@\n_"+std::string(128*1024-3,'a')+"_",
               "Last private text page was missing or unfiltered");
         history.set_shellcode(true,signals,detail);
         check(detail.text=="$"&&signals.records.back().cells.back().text.starts_with("Possible text · @ $a"),
@@ -8813,6 +8816,43 @@ void matrix_console_simulates_automatic_eme_tuning() {
     app.close();
 }
 
+void matrix_received_text_double_click_copy(Application& app,std::string_view id) {
+    using C=ui::Command;
+    const auto double_click=[&](const ui::Control& list) {
+        check(list.activate_record==C::copy_received_text&&!list.activate_on_select,
+              "Matrix received-text list lost its explicit copy-on-activation contract");
+        ui::RecordInteractions clicks(list.activate_on_select);
+        clicks.apply(app.field(ui::Field::matrix_signals));
+        const auto now=ui::RecordInteractions::Clock::now();
+        auto first=clicks.pointer(id,40,12,now);
+        check(first&&!first.activate,"A single Matrix list click requested a clipboard copy");
+        first.dispatch([&](const auto& selected){app.select(list,selected);},
+                       [&](const auto& selected){app.activate_record(list,selected);});
+        check(app.take_services().empty(),"Selecting a Matrix text row copied it without activation");
+        auto second=clicks.pointer(id,40,12,now+std::chrono::milliseconds(100));
+        check(second&&second.activate,"Double-click did not explicitly activate the Matrix text row");
+        second.dispatch([&](const auto& selected){app.select(list,selected);},
+                        [&](const auto& selected){app.activate_record(list,selected);});
+        auto requests=app.take_services();
+        check(requests.size()==1&&requests.front().kind==ui::ServiceKind::clipboard&&
+              requests.front().value=="t"&&requests.front().valid&&*requests.front().valid,
+              "Matrix double-click did not queue one live copy of the exact decoded text");
+        return std::move(requests.front());
+    };
+    auto console_copy=double_click(matrix_console_field(ui::Field::matrix_signals));
+    app.select_page(ui::Page::matrix_satellite);
+    const auto& satellite=matrix_page_control(ui::Field::matrix_signals,ui::Page::matrix_satellite);
+    check(app.field(ui::Field::matrix_signals).selected==id&&
+          std::ranges::any_of(app.field(ui::Field::matrix_signals).records,
+              [&](const ui::Record& row){return row.id==id&&row.activatable;}),
+          "Opening Matrix Satellite changed the completed copy-eligible Console history");
+    auto satellite_copy=double_click(satellite);
+    app.activate(C::matrix_clear_received);
+    check(app.field(ui::Field::matrix_signals).records.empty()&&console_copy.valid&&satellite_copy.valid&&
+          !*console_copy.valid&&!*satellite_copy.valid,
+          "Clearing Matrix history left a queued copy request valid");
+}
+
 void matrix_applied_link_simulation_reports_scored_outcome() {
     using F=ui::Field;
     using C=ui::Command;
@@ -8988,6 +9028,8 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     check(app.field(F::matrix_history_scroll).scroll.maximum==0&&
           app.bitmap(matrix_bitmap(ui::Bitmap::matrix_scope),256).caption.find("ending at sample 0")!=std::string::npos,
           "Switching to Matrix Simulation retained stale transmit plots");
+    matrix_received_text_double_click_copy(app,signal_id);
+    app.select_page(ui::Page::console);
     // Preserve this historical 6.25 Hz plan for the stationary control.
     // Its 30 MHz ppm envelope by itself is wider than the projection.
     app.edit(matrix_console_field(F::matrix_link_command),
@@ -9008,6 +9050,11 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 
 int main(int argc,char* argv[]) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--message-copy") {
+            matrix_applied_link_simulation_reports_scored_outcome();
+            std::cout<<"Matrix received text double-click copy passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--glide") {
             matrix_console_preserves_planned_pulse();
             return 0;

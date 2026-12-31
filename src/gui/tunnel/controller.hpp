@@ -43,6 +43,8 @@ public:
     void activate(ui::Command);
     bool enabled(ui::Command) const;
     std::string transmit_disabled_reason(ui::Command) const;
+    std::string clipboard_text(std::string_view id) const;
+    void report_error(std::string message);
     std::vector<ui::ServiceRequest> take_services();
     std::vector<ui::ServiceCompletion> take_service_completions();
     void complete_service(ui::ServiceResult);

@@ -731,10 +731,36 @@ struct Application::Impl {
             "Virtual radio bug report",std::move(report),size,bug_valid};
         bug_notice("Bug");
     }
+    // One explicit row activation owns one clipboard write. Keep the row
+    // identity through dispatch, even if the plots select another message.
+    struct MessageCopy {
+        ui::Field field;
+        std::string row;
+        std::uint64_t request;
+        std::string text;
+        std::shared_ptr<bool> valid=std::make_shared<bool>(true);
+    };
+    std::optional<MessageCopy> message_copy;
+    void cancel_message_copy() {
+        if(message_copy)*message_copy->valid=false;
+        message_copy.reset();
+    }
+    std::uint64_t copy_message(ui::Field field,const std::string& row) {
+        std::string text;
+        if(field==ui::Field::matrix_signals&&matrix_selected())
+            text=matrix_controller.clipboard_text(row);
+        else if(field==ui::Field::tunnel_received&&tunnel_selected())
+            text=tunnel_controller.clipboard_text(row);
+        if(text.empty())return 0;
+        cancel_message_copy();
+        message_copy.emplace(MessageCopy{field,row,++next_service,std::move(text)});
+        return message_copy->request;
+    }
     // Invalidate copies already handed to an adapter before it dispatches
     // them. Cancelling only the eventual reply would be too late.
     void revoke_clipboard() {
         cancel_bug();
+        cancel_message_copy();
         for(auto it=service_routes.begin();it!=service_routes.end();) {
             const auto& route=it->second;
             if(!route.valid) {++it;continue;}
@@ -793,7 +819,10 @@ struct Application::Impl {
             update_shellcode_availability();return;
         }
         matrix_key_selection=selection;matrix_key_revision=revision;
-        if(matrix_selected())set_shellcode(false);
+        if(matrix_selected()) {
+            cancel_message_copy();
+            set_shellcode(false);
+        }
         matrix_controller.key_changed(matrix_private);
         matrix_private=matrix_controller.private_ready();
         update_shellcode_availability();
@@ -1601,7 +1630,8 @@ void Application::activate(ui::Command command) {
             ++impl_->presentation_revision;
             impl_->next=impl_->next_presentation={};
         }
-        if(command!=ui::Command::matrix_clear_received)impl_->revoke_clipboard();
+        if(command==ui::Command::matrix_clear_received)impl_->cancel_message_copy();
+        else impl_->revoke_clipboard();
         if(command!=ui::Command::matrix_clear_received)impl_->matrix_controller.clear_map_spots();
         if(command!=ui::Command::legacy_clear_received)impl_->legacy_controller.clear_map_spots();
     }
@@ -1668,6 +1698,9 @@ void Application::activate(ui::Command command) {
     }
     if(matrix_ui::owns(command)) {
         if(!impl_->matrix_selected())return;
+        if(command==ui::Command::matrix_delete_signal&&impl_->message_copy&&
+           impl_->message_copy->row==field(ui::Field::matrix_signals).selected)
+            impl_->cancel_message_copy();
         if((matrix_ui::satellite_developer_action(command)||command==ui::Command::matrix_load_link_command||
             command==ui::Command::matrix_run_operation)&&
            !enabled(command))return;
@@ -2126,6 +2159,7 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         return {empty,{},false,false};
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
+    view.copy_on_activate=declaration.activate_record==ui::Command::copy_received_text;
     if(declaration.field==ui::Field::transceiver_radio&&!state.display_text.empty())
         view.contextual_help=state.display_text+"\n"+declaration.help;
     if(declaration.field==ui::Field::transceiver_time_acceleration&&!state.text.empty())
@@ -2437,6 +2471,11 @@ std::string Application::command_label(ui::Command command) const {
     return fast_ui::owns(command)?impl_->fast_controller.command_label(command):impl_->controller.command_label(command);
 }
 void Application::complete_service(ui::ServiceResult result) {
+    if(impl_->message_copy&&impl_->message_copy->request==result.id) {
+        impl_->message_copy.reset();
+        if(!result.cancelled&&!result.error.empty())report_error("Could not copy the received message.");
+        return;
+    }
     if(impl_->bug_id&&result.id==impl_->bug_id) {
         const bool same=virtual_radio::active()&&impl_->bug_origin.lock()==virtual_radio::endpoint();
         impl_->cancel_bug();
@@ -2502,6 +2541,19 @@ std::vector<ui::ServiceCompletion> Application::take_service_completions() {
 std::vector<ui::ServiceRequest> Application::take_services() {
     if(!impl_->service_completions_enabled)take_service_completions();
     std::vector<ui::ServiceRequest> result;
+    if(auto& copy=impl_->message_copy) {
+        // A receive reset, eviction or hidden simulation can remove a row
+        // while a native service is queued. Never substitute its successor.
+        const auto& list=field(copy->field);
+        const auto row=std::ranges::find(list.records,copy->row,&ui::Record::id);
+        if(row==list.records.end()||!row->enabled||!row->activatable)
+            impl_->cancel_message_copy();
+        else if(!copy->text.empty()) {
+            const auto size=copy->text.size();
+            result.push_back({copy->request,ui::ServiceKind::clipboard,"Copy received text",
+                std::exchange(copy->text,{}),size,copy->valid});
+        }
+    }
     if(impl_->bug_copy) {
         if(virtual_radio::active()&&impl_->bug_origin.lock()==virtual_radio::endpoint()) {
             result.push_back(std::move(*impl_->bug_copy));
@@ -2543,6 +2595,7 @@ void Application::report_error(std::string message) {
     if(impl_->legacy_selected())impl_->legacy_controller.report_error(std::move(message));
     else if(impl_->fast_selected())impl_->fast_controller.report_error(std::move(message));
     else if(impl_->matrix_selected())impl_->matrix_controller.report_error(std::move(message));
+    else if(impl_->tunnel_selected())impl_->tunnel_controller.report_error(std::move(message));
 }
 std::uint64_t Application::revision() const { return impl_->controller.revision()+impl_->fast_controller.revision()+impl_->legacy_controller.revision()+impl_->matrix_controller.revision()+impl_->tunnel_controller.revision()+impl_->recovery.revision()+impl_->presentation_revision; }
 std::uint64_t Application::poll_count() const { return impl_->poll_count; }
@@ -2612,13 +2665,20 @@ bool Application::submit(const ui::Control& control,bool ctrl,bool shift) {
     if(accepts_input(control)&&enabled(control.submit))activate(control.submit);
     return true; // Consume the declared submit gesture even when unavailable.
 }
-void Application::activate_record(const ui::Control& control,const std::string& id) {
-    if(control.activate_record==ui::Command::none||control.field==ui::Field::count||!accepts_input(control))return;
+std::uint64_t Application::activate_record(const ui::Control& control,const std::string& id) {
+    if(control.activate_record==ui::Command::none||control.field==ui::Field::count||!accepts_input(control))return 0;
     const auto& state=field(control.field);
     const auto found=std::find_if(state.records.begin(),state.records.end(),[&](const auto& record){return record.id==id;});
-    if(!state.enabled||!state.visible||found==state.records.end()||!found->enabled||!found->activatable)return;
+    if(!state.enabled||!state.visible||found==state.records.end()||!found->enabled||!found->activatable)return 0;
+    if(control.activate_record==ui::Command::copy_received_text) {
+        if(impl_->radio_change||control.kind!=ui::Kind::list)return 0;
+        const auto row=found->id;
+        if(state.selected!=row)select(control.field,row);
+        return field(control.field).selected==row?impl_->copy_message(control.field,row):0;
+    }
     select(control.field,id);
     if(field(control.field).selected==id&&enabled(control.activate_record))activate(control.activate_record);
+    return 0;
 }
 BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width,unsigned height,bool detached) const {
     if(control.page==ui::Page::recovery&&control.bitmap==ui::Bitmap::recovery_scan&&impl_->recovering()) {

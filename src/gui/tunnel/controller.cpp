@@ -764,11 +764,15 @@ struct Controller::Impl {
             map_redraw=Clock::now()+std::chrono::milliseconds(500);
         }
     }
-    const Item* current() const {
-        if(simulated&&simulated->id==selected&&show_simulated())return &*simulated;
-        for(const auto& item:inbox)if(item.id==selected)return &item;
+    static bool copyable(const Message& message) {
+        return message.save_allowed()&&!message.file&&!message.bytes.empty();
+    }
+    const Item* find_item(std::string_view id) const {
+        if(simulated&&simulated->id==id&&show_simulated())return &*simulated;
+        for(const auto& item:inbox)if(item.id==id)return &item;
         return nullptr;
     }
+    const Item* current() const {return find_item(selected);}
     bool show_simulated() const {return !live()&&f(F::tunnel_simulated_rx).checked;}
     void display_simulated(bool discard=false) {
         if(!simulated)return;
@@ -798,7 +802,7 @@ struct Controller::Impl {
             std::to_string(message.bytes.size())+" B · "+time_label(double(message.utc));
         const auto body=message.file?"Attachment":received_row_text(std::span(message.bytes).first(std::min<std::size_t>(message.bytes.size(),160)));
         ui::Record row{id,{{(live()?"":"SIM · ")+head,4,0,-8,16,12,message.authenticated?ui::TextTone::positive:ui::TextTone::caution},
-                            {body,4,16,-8,18,13,ui::TextTone::data}}};
+                            {body,4,16,-8,18,13,ui::TextTone::data}},true,copyable(message)};
         if(!live()) {
             simulated.emplace(Item{id,std::move(message)});
             simulated_row=std::move(row);
@@ -1475,6 +1479,12 @@ tunnel::Mission* Controller::prediction_draft() {
     return &p.memory.mission;
 }
 const ui::FieldState& Controller::field(F id) const {return impl_->f(id);}
+std::string Controller::clipboard_text(std::string_view id) const {
+    const auto* item=impl_->find_item(id);
+    if(!item||!Impl::copyable(item->message))return {};
+    return received_text(item->message.bytes);
+}
+void Controller::report_error(std::string message) {impl_->status(std::move(message));}
 void Controller::edit(F id,std::string text) {
     auto& p=*impl_;
     if(!p.visible||!owns(id)||!p.f(id).enabled)return;

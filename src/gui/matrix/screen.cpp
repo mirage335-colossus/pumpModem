@@ -88,7 +88,8 @@ Control console_message_editor(Field field,const char* label) {
 Control console_signals() {
     auto value=matrix_page(Kind::list,Field::matrix_signals,Command::none,Page::console,3,"Received signals");
     value.slot=Slot::matrix_signals;
-    value.help="DATA shows elapsed time from first to last word, excluding closing quiet. @ marks the start of an Auxiliary observation in the capture.";
+    value.help="Double-click a completed text message to copy its text. DATA shows elapsed time from first to last word, excluding closing quiet. @ marks the start of an Auxiliary observation in the capture.";
+    value.activate_record=Command::copy_received_text;
     value.scrollable=true;
     value.follow_tail=true;
     value.reveal_selection=true;

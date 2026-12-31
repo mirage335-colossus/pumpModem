@@ -324,7 +324,8 @@ void matrix_received_content_boundary() {
     const auto words=matrix::encode_private_message(matrix::PrivateMessage{.text=bytes},key);
     for (auto word:words) {
         state.receive(matrix::Decision::data,word);
-        check(!state.history.has_text()&&!state.history.selected_file());
+        check(!state.history.has_text()&&!state.history.selected_file()&&
+              !state.signals.records.back().activatable&&state.history.clipboard_text(state.signals.selected).empty());
         for (const auto& record:state.signals.records)
             for (const auto& cell:record.cells)check(cell.text.find('\n')==std::string::npos);
     }
@@ -332,11 +333,13 @@ void matrix_received_content_boundary() {
     check(state.history.has_text() && state.detail.display_text=="Possible text" &&
           state.detail.text==restricted && !state.history.selected_file());
     const auto original_id=state.signals.selected;
+    check(state.signals.records.back().activatable&&state.history.clipboard_text(original_id)==restricted);
     check(state.signals.records.back().cells.back().text=="Possible text · "+row.substr(0,64));
     state.history.set_shellcode(true,state.signals,state.detail);
     check(state.detail.text==expanded);
     state.history.toggle_text(state.signals,state.detail);
     check(state.detail.display_text.empty() && state.detail.text.starts_with("Possible text · "));
+    check(state.history.clipboard_text(original_id)==expanded);
     state.history.set_shellcode(false,state.signals,state.detail);
     state.history.toggle_text(state.signals,state.detail);
     check(state.detail.text==restricted && state.detail.display_text=="Possible text" &&
@@ -347,13 +350,15 @@ void matrix_received_content_boundary() {
     state.history.set_shellcode(true,state.signals,state.detail);
     check(state.detail.text==expanded);
     state.history.set_shellcode(false,state.signals,state.detail);
-    check(state.detail.text==restricted);
+    check(state.detail.text==restricted&&state.history.clipboard_text(original_id)==restricted);
 }
 
 void matrix_incomplete_and_bounded_history() {
     History state;
     state.receive(matrix::Decision::data,0x30f); // Compact text t.
     check(state.signals.records.size()==1 && !state.history.has_text());
+    state.receive(matrix::Decision::quiet);
+    check(!state.signals.records.back().activatable&&state.history.clipboard_text(state.signals.selected).empty());
     state.history.gap(state.signals,state.detail);
     state.receive(matrix::Decision::complete);
     check(!state.history.has_text()&&!state.history.selected_file() &&
@@ -366,10 +371,13 @@ void matrix_incomplete_and_bounded_history() {
     const auto complete_id=state.signals.selected;
     state.history.select(state.signals.records.front().id,state.signals,state.detail);
     check(!state.history.has_text() && state.detail.text.find("incomplete")!=std::string::npos);
+    check(state.history.clipboard_text(state.signals.selected).empty()&&
+          state.history.clipboard_text(complete_id)=="t");
     state.history.select(complete_id,state.signals,state.detail);
     check(state.history.has_text());
     state.receive(matrix::Decision::data,0x30f);
     state.history.clear(state.signals,state.detail);
+    check(state.history.clipboard_text(complete_id).empty());
     state.receive(matrix::Decision::data,0x30f);
     state.receive(matrix::Decision::complete);
     check(state.signals.records.empty() && state.detail.text.empty() && !state.history.has_text());
@@ -382,12 +390,19 @@ void matrix_incomplete_and_bounded_history() {
     const auto last=state.signals.records.back().id;
     state.history.select(first,state.signals,state.detail);
     state.history.erase_selected(state.signals,state.detail);
-    check(state.signals.records.size()==gui::matrix_ui::MessageHistory::maximum_records-1);
+    check(state.signals.records.size()==gui::matrix_ui::MessageHistory::maximum_records-1&&
+          state.history.clipboard_text(first).empty());
     state.history.select(last,state.signals,state.detail);
     check(state.history.has_text() && state.signals.selected==last);
     state.history.reset_history(state.signals,state.detail);
     check(state.signals.records.empty() && state.signals.selected.empty() &&
           state.detail.text.empty() && !state.history.has_text());
+    state.receive(matrix::Decision::data,0x30f);
+    state.receipt.satellite_pass_end=true;
+    state.receive(matrix::Decision::complete);
+    state.history.select(state.signals.records.back().id,state.signals,state.detail);
+    check(state.history.has_text()&&!state.signals.records.back().activatable&&
+          state.history.clipboard_text(state.signals.selected).empty());
 }
 
 void editor_and_key_utilities() {

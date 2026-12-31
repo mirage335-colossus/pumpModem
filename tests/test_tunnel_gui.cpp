@@ -1,5 +1,6 @@
 #include "gui/application.hpp"
 #include "gui/bitmap_gesture.hpp"
+#include "gui/record_interactions.hpp"
 #include "gui/tunnel/session.hpp"
 #include "gui/tunnel/coverage.hpp"
 #include "gui/tunnel/screen.hpp"
@@ -1682,6 +1683,15 @@ void run(bool all) {
     app.select(F::tunnel_spread,"none");
     app.select(F::tunnel_received,inbox.front().id);
     check(!app.enabled(C::tunnel_save),"Unsigned save enabled");
+    const auto received_list=std::ranges::find_if(controls,[](const auto& c) {
+        return c.kind==ui::Kind::list&&c.field==F::tunnel_received;
+    });
+    const auto unsigned_id=inbox.front().id;
+    check(received_list!=controls.end()&&received_list->activate_record==C::copy_received_text&&
+          !received_list->activate_on_select&&!inbox.front().activatable,
+          "Unsigned Tunnel text was offered for clipboard export");
+    app.activate_record(*received_list,inbox.front().id);
+    check(app.take_services().empty(),"Selecting an unsigned Tunnel message requested a clipboard copy");
     app.activate(C::tunnel_clear_received);app.activate(C::tunnel_transmit_noise);wait(app);
     check(inbox.empty()&&app.field(F::tunnel_files).records.empty(),"Noise produced content");
     Temp temp;
@@ -1690,6 +1700,42 @@ void run(bool all) {
     app.complete_service({request(app,C::tunnel_open_key),false,key.string()});
     wait(app);
     check(app.field(F::tunnel_key).selected!="public","Key load · "+app.field(F::tunnel_status).text);
+    app.select(F::tunnel_divider,"1");
+    const auto body=std::string(164,'A')+"\nCQ!";
+    app.edit(F::tunnel_message,body);
+    app.activate(C::tunnel_transmit);wait(app);
+    check(inbox.size()==1&&inbox.front().activatable,"No eligible verified text · "+app.field(F::tunnel_status).text);
+    const auto signed_id=inbox.front().id;
+    ui::RecordInteractions clicks(received_list->activate_on_select);
+    const auto click=[&](auto at) {
+        clicks.apply(app.field(F::tunnel_received));
+        clicks.pointer(signed_id,5,5,at).dispatch(
+            [&](const auto& row){app.select(*received_list,row);},
+            [&](const auto& row){app.activate_record(*received_list,row);});
+    };
+    const auto first=ui::RecordInteractions::Clock::now();
+    click(first);
+    app.activate_record(*received_list,unsigned_id);
+    check(app.field(F::tunnel_received).selected==signed_id&&app.take_services().empty(),
+          "Selection or stale Tunnel activation copied a message");
+    click(first+100ms);
+    auto copy=app.take_services();
+    check(copy.size()==1&&copy.front().kind==ui::ServiceKind::clipboard&&
+          copy.front().value==std::string(164,'A')+"\nCQ_"&&app.take_services().empty(),
+          "Tunnel double-click did not copy the full filtered body exactly once");
+    app.complete_service({copy.front().id,false,{},"platform failure"});
+    check(app.field(F::tunnel_status).text=="Could not copy the received message.",
+          "Tunnel silently lost a failed clipboard write");
+    app.activate_record(*received_list,signed_id);
+    copy=app.take_services();
+    check(copy.size()==1&&copy.front().valid&&*copy.front().valid,
+          "A failed Tunnel clipboard write prevented a new activation");
+    app.activate(C::tunnel_clear_received);
+    check(copy.front().valid&&!*copy.front().valid,
+          "Clearing Tunnel reception did not revoke a dispatched clipboard request");
+    app.complete_service({copy.front().id,true,{}});
+    app.activate_record(*received_list,signed_id);
+    check(inbox.empty()&&app.take_services().empty(),"Cleared Tunnel text was still copyable");
     std::ofstream(file,std::ios::binary).write("AB\0CD",5);
     app.complete_service({request(app,C::tunnel_attach_file),false,file.string()});
     app.select(F::tunnel_divider,"1");
@@ -1703,6 +1749,12 @@ void run(bool all) {
         app.select(F::tunnel_files,files.front().id);
     };
     send();
+    const auto file_list=std::ranges::find(controls,F::tunnel_files,&ui::Control::field);
+    check(file_list!=controls.end()&&
+          file_list->activate_record==C::none&&!files.front().activatable,
+          "Tunnel file rows received a text-copy action");
+    app.activate_record(*file_list,files.front().id);
+    check(app.take_services().empty(),"Activating a Tunnel file row requested clipboard text");
     auto id=request(app,C::tunnel_save);
     app.activate(C::tunnel_clear_received);
     app.complete_service({id,false,output.string()});

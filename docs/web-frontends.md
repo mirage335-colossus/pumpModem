@@ -157,6 +157,13 @@ validated against the current declarations and capabilities before dispatch.
 Delayed edits, duplicate action delivery, revoked services and old-generation
 callbacks must not replay transmission or restore withdrawn content.
 
+The 8 MiB snapshot limit includes the active view, any draft and the
+JSON-escaped clipboard text. A line feed can take six bytes in this
+representation. A large Matrix message can therefore fit in the native
+clipboard but exceed the browser limit. In that case the bridge cancels
+the entire copy, reports the limit and remains available for another
+selection. It never copies a prefix.
+
 When a snapshot enables arrow keying (`keyEdgesActive`), the focused
 practice page sends individual key edges. The renderer releases them on
 blur, hiding or page exit. A one-second heartbeat lets the native bridge

@@ -37,7 +37,10 @@ public:
     }
     RecordInteraction pointer(std::string_view id,float x,float y,Clock::time_point now=Clock::now()) {
         const auto index=find(id);
-        if(!eligible(index))return {};
+        if(!eligible(index)) {clicks_.reset();return {};}
+        // A pending message can become complete between presses. Its
+        // selection must not count as the first click on completed text.
+        if(!records_[index].activatable) {clicks_.reset();return interaction(index,false);}
         return interaction(index,clicks_.press(x,y,id,now));
     }
     RecordInteraction key(std::string_view current,RecordKey key) {

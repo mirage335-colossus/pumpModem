@@ -3,8 +3,11 @@
 Data Pump does not execute received data or use it to choose a network
 endpoint or command. Saving or copying a received message or attachment
 requires an operator action for that specific item. Clicking an
-eligible Fast message requests a copy of that message. Merely receiving it
-does not. A file export requires a locally chosen destination.
+eligible Fast message requests a copy of that message. Double-clicking a
+completed Matrix text row or a signature-verified Satellite Tunnel text
+row requests the filtered body. Matrix **Possible text** does not establish
+sender identity. Reception alone never initiates a clipboard write.
+A file export requires a locally chosen destination.
 
 On **Screensaver**, **Automatic File Saving - Satellite Predictions and Web of Trust**
 is checked at launch. The checked state is a preference. It does not permit

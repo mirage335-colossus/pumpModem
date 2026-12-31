@@ -1315,7 +1315,10 @@ public companions and named private keyring entries can be used here. With
 a private signing keyring, **AMATEUR signing** also permits public traffic
 verified with the public companion. A standalone verification key cannot sign.
 Only verified SQIsign-I v3.0 (2026) under the selected trusted key enables
-**Save selected**. Symmetric integrity alone cannot confer that permission.
+**Save selected**. Double-click a verified text row in **Received messages**
+to copy the full filtered message, including permitted line breaks, beyond
+the one-line preview. Unsigned text stays read-only. Attachments use
+**Save selected**. Symmetric integrity alone cannot confer export permission.
 The message limit is 65,536 source bytes, with a 200-byte signature when
 signed. Received content stays in the bounded inbox until eviction, clearing
 or exit. Saving requires an explicit choice of item and a new destination.

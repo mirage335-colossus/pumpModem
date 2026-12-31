@@ -9,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 
 using namespace datapump::gui;
@@ -394,6 +395,61 @@ void matrix_long_editor_bounds() {
           "Legal maximum text lost its literal HTML-safe presentation");
     app.close();
 }
+void message_activation() {
+    using F=ui::Field;
+    Application app({.simulation=true,.simulation_only=true});
+    app.select(F::fast_mode,"matrix");app.start();app.select_page(ui::Page::console);
+    app.toggle(F::developer_mode,true);
+    app.select(F::matrix_compute,"cpu");
+    app.edit(F::matrix_link_command,
+        "--tx-power 40W --path-loss-db 154 --noise-dbm-hz -174 --extra-margin-db 3 "
+        "--oscillator off --rf-oscillator baseband-clock --spread-preset none --waveform auto --shift 0");
+    app.activate(ui::Command::matrix_load_link_command);
+    app.edit(F::matrix_message_text,"t");
+    app.activate(ui::Command::matrix_use_text_draft);
+    app.activate(ui::Command::matrix_run_operation);
+    const auto& records=app.field(F::matrix_signals).records;
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);
+    while((records.empty()||!records.front().activatable)&&std::chrono::steady_clock::now()<deadline) {
+        app.tick();std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(!records.empty()&&records.front().activatable,"Missing completed web Matrix message");
+    web::Bridge bridge(app);
+    auto snapshot=bridge.snapshot();
+    check(snapshot.find("\"copyOnActivate\":true")!=std::string::npos,"Web Matrix list lost the copy gesture");
+    auto click=event(bridge,web::EventKind::record,id(snapshot,"Received signals"),1);
+    click.value=records.front().id;
+    check(bridge.accept(click).accepted,"Web Matrix row activation rejected");
+    snapshot=bridge.snapshot();
+    const auto service=snapshot.find("\"service\":{\"id\":\"");
+    check(service!=std::string::npos&&snapshot.find("\"copySequence\":\"1\"",service)!=std::string::npos&&
+          snapshot.find("\"value\":\"t\"",service)!=std::string::npos,
+          "Web clipboard service was not bound to the activating event and decoded body");
+    const auto target=std::stoull(snapshot.substr(service+17));
+    // Fill the remaining envelope with a synthetic expanded background.
+    // Exercise the real clipboard request without decoding MiB of radio data.
+    auto& draft=const_cast<ui::FieldState&>(app.field(F::matrix_message_text)).text;
+    const auto original=draft;
+    constexpr std::size_t limit=8*1024*1024;
+    draft.append((limit-snapshot.size()-64)/6,'\n');
+    const auto full=bridge.snapshot();
+    draft=original;
+    check(full.size()<limit&&full.find("\"service\":null")!=std::string::npos&&!bridge.service(target)&&
+          app.field(F::matrix_status).text.find("8 MiB web limit")!=std::string::npos,
+          "Oversized clipboard request was truncated, left active or failed silently");
+    snapshot=bridge.snapshot();
+    click=event(bridge,web::EventKind::record,id(snapshot,"Received signals"),2);
+    click.value=records.front().id;
+    check(bridge.accept(click).accepted,"Oversized clipboard request blocked a subsequent activation");
+    snapshot=bridge.snapshot();
+    const auto retry=snapshot.find("\"service\":{\"id\":\"");
+    check(retry!=std::string::npos&&snapshot.find("\"copySequence\":\"2\"",retry)!=std::string::npos&&
+          snapshot.find("\"value\":\"t\"",retry)!=std::string::npos,"Clipboard retry did not deliver intact text");
+    const auto retry_target=std::stoull(snapshot.substr(retry+17));
+    app.activate(ui::Command::matrix_clear_received);
+    check(!bridge.service(retry_target),"Web clipboard request survived Clear received");
+    app.close();
+}
 void layers_and_services() {
     Application app({});app.select(ui::Field::fast_mode,"fast");web::Bridge bridge(app);auto snapshot=bridge.snapshot();
     const auto message=id(snapshot,"Message");const auto old=event(bridge,web::EventKind::edit,message,1);
@@ -647,6 +703,7 @@ void measured_document_geometry() {
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string(argv[1])=="--snapshot") {Application app({});web::Bridge bridge(app);std::cout<<bridge.snapshot(360,640);app.close();return 0;}
+        message_activation();
         pixel_runs();bitmap_history();detached_monitor_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();tuner_pointer_phases(true);tuner_pointer_phases(false);suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();paddle_lifetime();keyboard_lifetime();navigation_withdrawal();service_completion_routing();shared_submit_policy();disabled_action_help();shared_geometry_and_stable_snapshots();measured_document_geometry();
         std::cout<<"web bridge envelopes, literal text, declarations, generations, layers and services passed\n";return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

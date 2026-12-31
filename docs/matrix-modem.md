@@ -211,6 +211,11 @@ with its line breaks. **Info** returns to receiver details, including exact
 bits when available. Compact messages open on their bits and long private
 messages open on their text. Both text peers need the same framing version.
 
+On Console or Satellite, double-click a completed text row in **Received
+signals** to copy all pages of its filtered message with line breaks.
+A single click selects the signal. Provisional previews, raw-only records,
+attachments and **Pass ended** messages that may be partial cannot be copied.
+
 **Public Amateur** allows compact text and raw bits. For longer text or a file,
 select **Private keyfile** and the same named key at both stations. Choose
 **Attach file…** to select one binary file of up to 4 MiB. Attaching selects

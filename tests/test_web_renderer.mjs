@@ -883,7 +883,10 @@ const starved=new Processor({processorOptions:{generation:'3'}});starved.message
 console.log('Generic DOM/IME/withdrawal, binary framing and bounded PCM scheduling tests passed');
 // Stable record DOM identity exposes every prefix without waiting for a byte.
 const rowsDoc={...doc,root:null};rowsDoc.createElement=function(tag){return new Node(this,tag);};rowsDoc.root=new Node(rowsDoc,'root');
-const recordEvents=[],rowsRenderer=new Renderer(rowsDoc.root,event=>recordEvents.push(event));
+const recordEvents=[],rowWrites=[];
+const rowsRenderer=new Renderer(rowsDoc.root,event=>recordEvents.push(event),{
+    platformService:async request=>{rowWrites.push(request.value);return {value:''};}
+});
 const list={...control,id:'2',kind:'list',records:[{id:'pending-1',enabled:true,activatable:false,cells:[{text:'0',tone:0,bold:false}]}],selected:'pending-1'};
 rowsRenderer.apply({...snapshot,controls:[list]});const retainedRow=rowsRenderer.views.get('2').rows.get('pending-1');
 for(const prefix of ['00','001']){rowsRenderer.apply({...snapshot,controls:[{...list,records:[{...list.records[0],cells:[{text:prefix}]}]}]});assert.equal(rowsRenderer.views.get('2').rows.get('pending-1'),retainedRow);assert.equal(retainedRow.children[0].textContent,prefix);}
@@ -901,6 +904,68 @@ rowsRenderer.apply({...snapshot,controls:[{...list,records:[contentRecord('@comm
 assert.equal(rowsRenderer.views.get('2').rows.get('pending-1'),retainedRow);
 assert.equal(retainedRow.children[1].textContent,'@command _x _tag_');
 assert.equal(retainedRow.children[2].textContent,'Status · waiting');
+const eligibleList={...list,copyOnActivate:true,selected:'other',records:[
+    {...contentRecord('First eligible message'),id:'pending-1',activatable:true},
+    {...contentRecord('Previously selected message'),id:'other',activatable:true}
+]};
+rowsRenderer.apply({...snapshot,controls:[eligibleList]});
+const messageRow=rowsRenderer.views.get('2').rows.get('pending-1');
+messageRow.dispatch('click',{detail:1});
+assert.equal(recordEvents.at(-1).kind,eventKinds.select,'A message click changed into activation');
+assert.equal(recordEvents.at(-1).value,'pending-1');
+messageRow.dispatch('click',{detail:2});
+messageRow.dispatch('dblclick',{isTrusted:true});
+assert.equal(recordEvents.at(-1).kind,eventKinds.record,'An eligible message double-click did not activate its own row');
+assert.equal(recordEvents.at(-1).value,'pending-1','Double-click used the previous selection instead of its row');
+const recordCount=recordEvents.filter(event=>event.kind===eventKinds.record).length;
+const copySequence=recordEvents.at(-1).sequence;
+const rowRequest={id:'8',kind:'clipboard',title:'Copy received text',value:'Full\nbody',copySequence};
+rowsRenderer.apply({...snapshot,ack:copySequence,controls:[eligibleList],service:rowRequest});
+await Promise.resolve();
+assert.deepEqual(rowWrites,['Full\nbody'],'Double-click did not copy the full body directly');
+rowsRenderer.apply({...snapshot,ack:copySequence,controls:[eligibleList],service:rowRequest});
+assert.equal(rowWrites.length,1,'Replayed service repeated a clipboard write');
+rowsRenderer.apply({...snapshot,controls:[{...eligibleList,activateOnSelect:true}]});
+messageRow.dispatch('click',{detail:1});
+const singleCount=recordEvents.filter(event=>event.kind===eventKinds.record).length;
+rowsRenderer.views.get('2').rows.get('pending-1').dispatch('dblclick');
+assert.equal(recordEvents.filter(event=>event.kind===eventKinds.record).length,singleCount,
+    'Double-click duplicated the existing activate-on-select behavior');
+assert.equal(singleCount,recordCount+1);
+rowsRenderer.apply({...snapshot,controls:[{...eligibleList,activateOnSelect:false,records:[
+    {...eligibleList.records[0],enabled:true,activatable:false},eligibleList.records[1]
+]}]});
+messageRow.dispatch('click',{detail:1});
+messageRow.dispatch('dblclick');
+assert.equal(recordEvents.filter(event=>event.kind===eventKinds.record).length,singleCount,
+    'An incomplete message row was activated');
+messageRow.dispatch('click',{detail:1});
+rowsRenderer.apply({...snapshot,controls:[eligibleList]});
+messageRow.dispatch('click',{detail:2});
+messageRow.dispatch('dblclick',{isTrusted:true});
+assert.equal(recordEvents.filter(event=>event.kind===eventKinds.record).length,singleCount,
+    'A click on an incomplete row counted toward copying a completed one');
+messageRow.dispatch('click',{detail:1});
+messageRow.dispatch('dblclick',{isTrusted:true});
+rowsRenderer.apply({...snapshot,ack:recordEvents.at(-1).sequence,controls:[eligibleList],service:{...rowRequest,id:'9'}});
+assert.equal(rowWrites.length,1,'An unrelated request consumed the clipboard gesture');
+rowsRenderer.apply({...snapshot,controls:[eligibleList]});
+rowsRenderer.platformService=async()=>{throw new Error('Clipboard permission denied');};
+messageRow.dispatch('click',{detail:1});
+messageRow.dispatch('dblclick',{isTrusted:true});
+const deniedSequence=recordEvents.at(-1).sequence;
+rowsRenderer.apply({...snapshot,ack:deniedSequence,controls:[eligibleList],
+    service:{...rowRequest,id:'10',copySequence:deniedSequence}});
+await Promise.resolve();
+assert.equal(rowsRenderer.status.textContent,'Clipboard permission denied');
+assert.equal(rowsRenderer.services.children.find(node=>node.tagName==='textarea').value,'Full\nbody');
+assert.equal(rowsRenderer.services.children.find(node=>node.textContent==='Copy').disabled,false);
+rowsRenderer.apply({...snapshot,controls:[{...eligibleList,copyOnActivate:false}]});
+messageRow.dispatch('click',{detail:1});
+rowsRenderer.views.get('2').rows.get('pending-1').dispatch('dblclick');
+assert.equal(recordEvents.filter(event=>event.kind===eventKinds.record).length,singleCount+2,
+    'An unrelated record list gained double-click activation');
+recordEvents.length=0;
 const wideList={...list,records:[{...list.records[0],cells:[{text:'001'.repeat(200),x:194,y:14,w:-10,h:27,fontSize:15}]},{id:'other',enabled:true,cells:[{text:'other',x:11,y:4,w:76,h:18}]}]};
 const listView=rowsRenderer.views.get('2');listView.input.scrollWidth=1200;
 rowsRenderer.apply({...snapshot,controls:[wideList]});

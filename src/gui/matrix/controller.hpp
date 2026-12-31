@@ -63,6 +63,7 @@ public:
     void key_changed(bool was_private);
     bool has_attachment() const;
     std::string attachment_label() const;
+    std::string clipboard_text(std::string_view id) const;
     std::vector<ui::ServiceRequest> take_services();
     void complete_service(ui::ServiceResult);
     std::vector<ui::ServiceCompletion> take_service_completions();
