@@ -9,6 +9,7 @@
 #include <limits>
 #include <numbers>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -281,6 +282,148 @@ std::vector<float> one_usb_field(const sonate::Slot& slot,std::uint8_t value) {
     return audio;
 }
 
+std::vector<float> pair_discriminator(std::span<const std::uint8_t> characters,
+                                      double delay = 1.5) {
+    auto input = synthesize_payload(characters, true, .7f);
+    DownlinkConfig channel;
+    channel.spread = Spread::none;
+    channel.add_noise = false;
+    channel.reply_delay_seconds = delay;
+    auto rf = simulate_downlink(input, channel).samples;
+    rf.resize(4 * sample_rate, 0.f);
+    std::vector<float> out(rf.size() / 4);
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = .25f * (rf[4*i] + rf[4*i+1] + rf[4*i+2] + rf[4*i+3]);
+    return out;
+}
+
+void paired_field_native_decode() {
+    const auto slot = indexed(23);
+    constexpr unsigned first = 0xa6, second = 0x39;
+    const auto chars = sonate::paired_field(slot.pilot, first, second);
+    const auto old = sonate::field(slot.pilot, first);
+    check(chars.size() == sonate::field_size &&
+          std::equal(chars.begin(), chars.begin()+3, old.begin()) &&
+          std::ranges::all_of(chars, [](auto c) {
+              return c == '{' || c == '<' || c == 'D';
+          }), "paired waveform changed its public length, pilot, or binary alphabet");
+
+    const auto marker = [](const auto& field) {
+        const auto alphabet = binary_alphabet();
+        unsigned last = 0, code = 0;
+        for (unsigned i = 0; i < 7; ++i) {
+            const auto index = unsigned(std::find(alphabet.begin(), alphabet.end(),
+                                                  field[3+i]) - alphabet.begin());
+            const unsigned bit = index ^ last;
+            code |= bit << i;
+            last = bit;
+        }
+        return code;
+    };
+    const auto distance = [](unsigned a, unsigned b) {
+        return std::popcount(a ^ b);
+    };
+    for (unsigned s = 0; s < sonate::slots; ++s) {
+        const auto paired = marker(sonate::paired_field(s, 0, 0));
+        const auto legacy = marker(sonate::field(s, 0));
+        check(distance(paired, legacy) >= 4,
+              "paired marker approached its same-slot legacy marker");
+        check(distance(paired,
+              marker(sonate::paired_field((s+1)%sonate::slots, 0, 0))) >= 3,
+              "adjacent paired slot markers were too similar");
+        for (int delta : {-2, -1, 1, 2}) {
+            const auto neighbor = (s + sonate::slots + delta) % sonate::slots;
+            check(distance(paired, marker(sonate::field(neighbor, 0))) >= 3,
+                  "paired marker approached a neighboring legacy marker");
+        }
+    }
+
+    const auto audio = pair_discriminator(chars);
+    sonate::Detector detector;
+    const auto decoded = detector.decide_pair(slot.pilot, audio, 0., 1.59, .26, 0., false);
+    check(decoded[0].value == first && decoded[1].value == second &&
+          decoded[0].strong() && decoded[1].strong() &&
+          decoded[0].pilot_ratio >= 1.35 && decoded[1].pilot_ratio >= 1.35 &&
+          decoded[0].paired && decoded[1].paired &&
+          std::abs(decoded[0].delay-decoded[1].delay) < 1e-12 &&
+          std::abs(decoded[0].hz-decoded[1].hz) < 1e-12,
+          "native paired detector failed to recover two bytes on one timing/tone");
+
+    const auto other = sonate::paired_field((slot.pilot+1)%sonate::slots, 0xff, 0);
+    const auto alternate = pair_discriminator(other);
+    sonate::Detector second_detector;
+    const auto other_decoded = second_detector.decide_pair((slot.pilot+1)%sonate::slots,
+        alternate, 0., 1.59, .26, 0., false);
+    check(other_decoded[0].value == 0xff && other_decoded[1].value == 0 &&
+          other_decoded[0].strong() && other_decoded[1].strong(),
+          "paired detector lost edge byte values or pilot-dependent whitening");
+
+    auto damaged = audio;
+    const double modem_rate = sonate::sample_rate;
+    const auto begin = std::size_t(std::llround((1.5 + 10. * 80 / modem_rate)*modem_rate));
+    const auto end = begin + 43 * 80;
+    std::fill(damaged.begin()+begin, damaged.begin()+end, 0.f);
+    sonate::Detector partial_detector;
+    const auto partial = partial_detector.decide_pair(slot.pilot, damaged,
+        0., 1.59, .26, 0., false);
+    check(partial[1].strong() && partial[1].value == second,
+          "damage to lane one erased the independent second-byte observation");
+
+    auto loud_damage = audio;
+    for (std::size_t k = begin; k < end; ++k)
+        loud_damage[k] = 18.f * std::sin(2. * std::numbers::pi *
+            1000. * static_cast<double>(k) / modem_rate);
+    sonate::Detector loud_interferer;
+    const auto isolated = loud_interferer.decide_pair(slot.pilot, loud_damage,
+        0., 1.59, .26, 0., false);
+    check(isolated[1].strong() && isolated[1].value == second,
+          "high-energy corruption in the first lane disturbed the second lane");
+
+    auto other_half_erased = audio;
+    std::fill(other_half_erased.begin()+end,
+              other_half_erased.begin()+end+43*80, 0.f);
+    sonate::Detector half_control;
+    const auto first_only = half_control.decide_pair(slot.pilot, other_half_erased,
+        0., 1.59, .26, 0., false);
+    check(first_only[0].strong() && first_only[0].value == first,
+          "erasing the second lane also erased the independent first-byte observation");
+
+    sonate::Detector wrong_pilot;
+    const auto wrong = wrong_pilot.decide_pair((slot.pilot+1)%sonate::slots,
+        audio, 0., 1.59, .26, 0., false);
+    check(!wrong[0].strong() && !wrong[1].strong() &&
+          !wrong[0].weak() && !wrong[1].weak(),
+          "adjacent pilot produced paired evidence for another field");
+
+    const auto legacy_audio = pair_discriminator(old);
+    sonate::Detector legacy_control;
+    const auto control = legacy_control.decide_pair(slot.pilot, legacy_audio,
+        0., 1.59, .26, 0., false);
+    check(!control[0].strong() && !control[1].strong() &&
+          !control[0].weak() && !control[1].weak(),
+          "legacy single-byte control produced paired evidence");
+    sonate::Detector legacy_decode;
+    const auto old_decode = legacy_decode.decide(slot.pilot, legacy_audio,
+        0., 1.59, .26, 0., false);
+    check(old_decode.strong() && old_decode.value == first,
+          "paired DSP work changed the existing single-byte detector");
+    sonate::Detector pair_control;
+    const auto no_pair = pair_control.decide(slot.pilot, audio,
+        0., 1.59, .26, 0., false);
+    check(!(no_pair.strong() && no_pair.value == first),
+          "single-byte detector reused a paired byte as a confident legacy byte");
+
+    std::mt19937 generator(0x534f4e41u);
+    std::normal_distribution<float> normal(0.f, .2f);
+    std::vector<float> noise(audio.size());
+    for (auto& sample : noise) sample = normal(generator);
+    sonate::Detector noise_control;
+    const auto nulls = noise_control.decide_pair(slot.pilot, noise,
+        0., 1.59, .26, 0., false);
+    check(!nulls[0].strong() && !nulls[1].strong(),
+          "noise-only control produced a strong paired byte");
+}
+
 template<class Projection>
 std::optional<sonate::Reception> feed_usb(sonate::PageReceiver& receiver,
         const sonate::Slot& slot,std::span<const float> audio,Projection&& projection) {
@@ -538,6 +681,7 @@ int main(int argc,char** argv) try {
     capture_loss_metadata();
     calendar_guards();
     displaced_interferer();
+    paired_field_native_decode();
     alternate_projection();
     stale_catalog_listen_edges();
     packet_edge_service_and_mode_guards();

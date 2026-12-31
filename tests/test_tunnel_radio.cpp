@@ -1,6 +1,7 @@
 #include "../src/gui/tunnel/controller.hpp"
 #include "../src/gui/tunnel/radio.hpp"
 #include "../src/gui/tunnel/session.hpp"
+#include "../src/gui/tunnel/pass_recording.hpp"
 #include "fixture_satellite_radio.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/tunnel/sonate_signal.hpp"
@@ -11,6 +12,10 @@
 #include <iostream>
 #include <limits>
 #include <deque>
+#include <filesystem>
+#include <fstream>
+#include <bit>
+#include <algorithm>
 #include <stdexcept>
 #include <thread>
 
@@ -207,10 +212,101 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     ++keyed_frames;
     playback_returned=true;
 }
+
+void recording_roundtrip() {
+    using gui::tunnel_ui::PassRecording;
+    const auto dir=std::filesystem::temp_directory_path()/
+        ("datapump-tunnel-recording-"+std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::array<float,1440> first{}, second{};
+    for(std::size_t i=0;i<first.size();++i) {
+        first[i]=float(int(i%601)-300)/997.f;
+        second[i]=float(int(i%389)-194)/701.f;
+    }
+    std::string finished;
+    {
+        PassRecording recording(dir);
+        recording.event("pass-start profile=legacy");
+        recording.audio(1798714094.,145825000.,"FM-D",false,first);
+        recording.event("slot key=1798714094 playback=complete");
+        recording.event("escaped\tfield\nend");
+        const auto bad=std::numeric_limits<float>::quiet_NaN();
+        const std::array<float,1> invalid{bad};
+        recording.audio(1798714098.,145825000.,"FM-D",false,invalid);
+        recording.audio(1798714102.,145814750.,"USB-D",true,second);
+        recording.event("slot position=145 value=177");
+        finished=recording.finish();
+        check(finished.find("saved")!=std::string::npos&&
+              finished.find("1 audio blocks missing")!=std::string::npos&&
+              finished.find("event rows missing")==std::string::npos,
+              "Pass recording status did not report only the missing block");
+    }
+    std::ifstream in(dir/"capture.f32le",std::ios::binary);
+    std::vector<float> stored(first.size()+second.size());
+    std::array<char,4> raw{};
+    for(auto& value:stored) {
+        in.read(raw.data(),4);
+        check(in.gcount()==4,"Pass recording PCM file was truncated");
+        std::uint32_t bits=0;
+        for(unsigned b=0;b<4;++b)bits|=std::uint32_t(static_cast<unsigned char>(raw[b]))<<(b*8);
+        value=std::bit_cast<float>(bits);
+    }
+    check(std::equal(first.begin(),first.end(),stored.begin())&&
+          std::equal(second.begin(),second.end(),stored.begin()+first.size()),
+          "Pass recording changed an original float sample");
+    std::ifstream map(dir/"capture.tsv");
+    std::string header,a,b;
+    std::getline(map,header);std::getline(map,a);std::getline(map,b);
+    check(header.find("sample_offset")!=std::string::npos&&
+          a.find("1798714094")!=std::string::npos&&a.find("FM-D")!=std::string::npos&&
+          a.ends_with("\t0\t1440")&&b.find("1798714102")!=std::string::npos&&
+          b.find("USB-D\t1")!=std::string::npos&&b.find("\t1440\t1440")!=std::string::npos,
+          "Pass recording map lost UTC, tuning, format or discontinuity");
+    std::ifstream events(dir/"events.log");
+    std::string all((std::istreambuf_iterator<char>(events)),{});
+    check(all.find("capture_summary dropped_audio_blocks=1 dropped_audio_samples=1 dropped_events=0")!=std::string::npos&&
+          all.find("escaped\\tfield\\nend")!=std::string::npos&&
+          all.find("pass-start profile=legacy")!=std::string::npos&&
+          all.find("value=177")!=std::string::npos,
+          "Pass recording did not preserve operator events and explicit capture loss");
+    rejects([&]{PassRecording duplicate(dir);},"already exists");
+    std::filesystem::remove_all(dir);
+
+    const auto event_dir=dir.string()+"-events";
+    {
+        PassRecording events_only(event_dir);
+        for(unsigned i=0;i<2048;++i)events_only.event(1798714094.5,"operator event-"+std::to_string(i));
+        const auto summary=events_only.finish();
+        check(summary.find("event rows missing")==std::string::npos,
+              "Event-only 2048-row burst lost evidence");
+    }
+    std::ifstream persisted(std::filesystem::path(event_dir)/"events.log");
+    const std::string event_log((std::istreambuf_iterator<char>(persisted)),{});
+    std::size_t rows=0;for(char c:event_log)if(c=='\n')++rows;
+    check(rows==2049&&event_log.find("\t1798714094.5\toperator event-0\n")!=std::string::npos&&
+          event_log.find("\t1798714094.5\toperator event-2047\n")!=std::string::npos,
+          "Event-only 2048-row burst lost records or submit-time timestamps");
+    std::filesystem::remove_all(event_dir);
+
+    const auto overflow_dir=dir.string()+"-overflow";
+    {
+        PassRecording events_only(overflow_dir);
+        for(unsigned i=0;i<2050;++i)events_only.event(1798714094.5,"operator event");
+        check(events_only.finish().find("2 event rows missing")!=std::string::npos,
+              "Pass recording event ceiling did not expose overflow");
+    }
+    std::ifstream overflow_events(std::filesystem::path(overflow_dir)/"events.log");
+    const std::string overflow_log((std::istreambuf_iterator<char>(overflow_events)),{});
+    check(overflow_log.find("capture_summary dropped_audio_blocks=0 dropped_audio_samples=0 dropped_events=2")
+              !=std::string::npos,
+          "Event-only overflow count was not persisted");
+    std::filesystem::remove_all(overflow_dir);
+}
 }
 
 int main() try {
     using namespace datapump::gui;
+    datapump::audio::recording_roundtrip();
     matrix_ui::SatelliteHardware hardware;
     hardware.discover=[](auto,auto) {return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",codec,"TEST",generation,{}};};
     hardware.playback=[](const auto&) {return matrix_ui::Ic7100Playback{"Fixture playback",muted};};
@@ -563,7 +659,7 @@ int main() try {
         const auto up=tunnel::transmit("AB3PI","DP0SNX",tunnel::sonate::field(last.pilot,code.at(last.position)));
         const auto before=key_count();
         auto station=hardware;
-        const auto start=std::chrono::steady_clock::now();
+        auto start=std::chrono::steady_clock::now();
         station.satellite_clock=[&] {
             return last.utc-2.85+std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
         };
@@ -581,6 +677,45 @@ int main() try {
         stale.pass->correction=satellite::Adjustment{1.,0.,epoch};
         rejects([&]{run(stale,memory,station,events,{},transport);},"prediction changed");
         check(key_count()==before&&!active_transport,"Changed prediction reached physical setup");
+        // Interrupt a real session after the capture opens, before the
+        // fixture's last key. Both exits must release the radio first,
+        // retain the primary error, and drain the journal with its path.
+        for(bool fail:{false,true}) {
+            auto interrupted=job;
+            interrupted.settings.record_pass=true;
+            std::stop_source cancel;
+            Events notify;
+            std::string final;
+            notify.status=[&](std::string message) {
+                if(message.starts_with("SONATE-2 armed · Pass recording active")) {
+                    if(fail)throw std::runtime_error("Injected session failure");
+                    cancel.request_stop();
+                }
+                final=std::move(message);
+            };
+            start=std::chrono::steady_clock::now();
+            try {run(interrupted,memory,station,notify,cancel.get_token(),transport);}
+            catch(const std::exception& e) {
+                if(!fail)throw;
+                final=e.what();
+            }
+            constexpr std::string_view prefix="Pass recording saved · ";
+            const auto at=final.find(prefix);
+            check(final.starts_with(fail?"Injected session failure":"Cancelled")&&at!=final.npos&&
+                  key_count()==before&&!active_transport,
+                  "Interrupted session lost its primary error, capture path or radio release");
+            const auto first=at+prefix.size();
+            const std::filesystem::path dir=final.substr(first,final.find(" · ",first)-first);
+            std::ifstream journal(dir/"events.log");
+            const std::string rows{std::istreambuf_iterator<char>(journal),{}};
+            check(rows.find(fail?"interrupted\\terror":"interrupted\\tcancelled")!=rows.npos&&
+                  rows.find("\tverified\\t")==rows.npos,"Interrupted session did not drain its journal");
+            journal.close();
+            for(const char* name:{"capture.f32le","capture.tsv","events.log"})
+                std::filesystem::remove(dir/name);
+            std::filesystem::remove(dir);
+        }
+        start=std::chrono::steady_clock::now();
         unsigned discovers=0;
         station.discover=[&](auto port,auto serial) {
             if(!discovers++)return matrix_ui::Ic7100Usb{.error="Disconnected"};

@@ -60,6 +60,11 @@ int tunnel_pass(Application& app) {
         }
         app.start();
         app.select(F::fast_mode,"tunnel");
+        if(std::getenv("DATAPUMP_TEST_TUNNEL_PAIRED")) {
+            app.select(F::tunnel_sonate_profile,"balanced");
+            check(app.field(F::tunnel_sonate_profile).selected=="balanced",
+                  "GUI station did not accept the matching Balanced calendar");
+        }
         app.edit(F::tunnel_callsign,"AB3PI");
         if(!guest)app.edit(F::tunnel_message,"ab3pi");
         pump(app,[&]{return guest?status().find("listening")!=std::string::npos:

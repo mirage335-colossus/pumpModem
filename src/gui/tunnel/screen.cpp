@@ -8,7 +8,7 @@ namespace datapump::gui::tunnel_ui {
 using namespace ui;
 
 namespace {
-constexpr int design_width=1200,design_height=724;
+constexpr int design_width=1200,design_height=748;
 constexpr auto regular_page=Page::tunnel_satellite;
 constexpr auto live_page=Page::tunnel_live;
 
@@ -48,7 +48,7 @@ Control readout(Field field,Page page,const char* label) {
 const Screen& definitions() {
     static const Screen data=[] {
         Screen out;
-        constexpr auto rate_help="Auto listens for both 100× and 50× for existing relays. SONATE-2 Auto schedules eligible unsigned text as 96-character analog fields at 12.5 bit/s during each field. Explicit dividers retain their selected mode. Auto and 5× or slower use historical sideband search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
+        constexpr auto rate_help="Auto listens for both 100× and 50× for existing relays. SONATE-2 Auto schedules eligible unsigned text in 96-character analog fields. Sensitive runs at 12.5 bit/s; paired profiles run at 25 bit/s during active fields and include quiet slots. Explicit dividers retain their selected mode. Auto and 5× or slower use historical sideband search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
         constexpr auto packet_help="Defaults to the local Legacy station identity when available. Edit the AX.25 source separately from the message. Optional SSID from -0 to -15.";
         constexpr auto target_help="Auto schedules the next usable pass among enabled relays. A specific target overrides the Auto schedule list. Passive tracking can listen to all supported relays in Auto.";
         constexpr auto send_help="Check the displayed times, relay and activation. The forecast uses the declared station settings. Orbit error, fading or a busy relay can prevent reception. Transmit arms one pass. Cancel disarms. Transmission complete means local playback finished. Only an operator reply can confirm receipt.";
@@ -107,66 +107,76 @@ const Screen& definitions() {
 
         field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,220,28},"Packet callsign",packet_help);
         field(Kind::choice,Field::tunnel_pass_use,regular_page,{228,152,228,28},"Pass use",
-              "SONATE-2 Auto and Page send eligible unsigned text in 96-character fields at 12.5 bit/s during a field. Virtual Auto also checks predicted losses and a repair reserve. Page allows a riskier complete window. A partial percentage send requires fresh approval to continue. Editing the message discards that continuation.");
+              "SONATE-2 Auto and Page send eligible unsigned text in 96-character fields. Sensitive runs at 12.5 bit/s; paired profiles run at 25 bit/s during active fields and include quiet slots. Virtual Auto also checks predicted losses and a repair reserve. Page allows a riskier complete window. A partial percentage send requires fresh approval to continue. Editing the message discards that continuation.");
         field(Kind::choice,Field::tunnel_source,regular_page,{464,152,238,28},"Source",
               "Simulation uses a virtual receiving station. Live uses the paired IC-7100. Verify the active service and authorization before sending.");
         field(Kind::choice,Field::tunnel_spread,regular_page,{710,152,216,28},"Sim. spread");
         field(Kind::toggle,Field::tunnel_simulated_rx,regular_page,{934,152,258,28},"Show simulated RX",
               "Show or hide decoded simulation results in the inbox, including the latest successful simulation. A failed decode creates no message.");
+        field(Kind::choice,Field::tunnel_sonate_profile,regular_page,{0,204,190,28},"SONATE profile",
+              "Both stations must select the same profile. Sensitive keeps the existing one-byte waveform. Balanced, Extended quiet and Alternating send two protected bytes in each 96-character field and reserve intentional receive slots. These experimental patterns need end-to-end validation.");
+        field(Kind::choice,Field::tunnel_reply_yield,regular_page,{198,204,124,28},"Usable replies",
+              "Your assumed fraction of scheduled satellite replies that are usable at the ground station. Auto uses it to screen uplink opportunities, independently of downlink margin. Correlated reply gaps are shown separately.");
+        field(Kind::toggle,Field::tunnel_multipass,regular_page,{831,188,111,24},"Next pass",
+              "Allow the same sealed page to continue on a later pass. Each pass needs a fresh operator approval.");
+        field(Kind::toggle,Field::tunnel_record_pass,regular_page,{950,188,111,24},"Record pass",
+              "Opt in to a bounded, UTC-indexed receive recording for this SONATE pass. Status and saved path are reported after the pass.");
+        field(Kind::toggle,Field::tunnel_monitor_echo,regular_page,{1069,188,123,24},"Decode echoes",
+              "Keep the receiver active through the expected return window while sending. This is opt-in and never schedules a reply.");
         clock_status(regular_page,{710,152,482,36});
 
-        button(Command::tunnel_full_map,regular_page,{0,202,502,26},"Full Map and Coordinates",
+        button(Command::tunnel_full_map,regular_page,{0,234,502,26},"Full Map and Coordinates",
                "Set the uplink and optional downlink by preset, map or coordinates. Escape returns to Satellite.");
         auto map=plot(Bitmap::tunnel_map,Field::tunnel_map,regular_page,"Tunnel map",
             "Open Full Map and Coordinates to place either station.");
         map.wide_bitmap=true;
-        add(map,{0,230,502,201});
+        add(map,{0,262,502,201});
         auto history=setting(Kind::scrollbar,Field::tunnel_history,regular_page,"Map time");
         history.horizontal_scrollbar=true;history.wheel_step=60;
         history.purpose=ControlPurpose::presentation;
         history.help="Preview the next 24 hours. The left edge follows the current station clock. The radio stays live.";
-        add(history,{0,433,502,18});
+        add(history,{0,465,502,18});
         add(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,regular_page,"Receiver waterfall",
                  "Auto and 5× or slower show the tracked carrier and upper FM sideband. Historical search combines the phase and energy of repeated tones. At 1–3× the view shows demodulated FM audio."),
-            {0,459,502,209});
+            {0,491,502,209});
         auto message=setting(Kind::text,Field::tunnel_message,regular_page,"Message");
         message.multiline=true;message.scrollable=true;message.tab_navigation=true;
         message.submit=Command::tunnel_transmit;message.byte_limit=65536;
-        add(message,{520,212,418,126});
-        add(relay_list(regular_page),{944,212,248,126});
+        add(message,{520,236,418,126});
+        add(relay_list(regular_page),{944,236,248,126});
         auto attachment=setting(Kind::text,Field::tunnel_attachment,regular_page,"Attachment");
-        attachment.read_only=true;add(attachment,{520,358,474,28});
-        button(Command::tunnel_attach_file,regular_page,{1002,358,190,28},"Attach file…");
-        button(Command::tunnel_use_text,regular_page,{520,404,110,28},"Use text");
-        button(Command::tunnel_listen,regular_page,{638,404,112,28},"Restart RX");
-        button(Command::tunnel_transmit,regular_page,{758,404,120,28},"Transmit",send_help);
-        button(Command::tunnel_transmit_noise,regular_page,{886,404,156,28},"Transmit noise",noise_help);
-        button(Command::tunnel_cancel,regular_page,{1050,404,142,28},"Cancel");
+        attachment.read_only=true;add(attachment,{520,382,474,28});
+        button(Command::tunnel_attach_file,regular_page,{1002,382,190,28},"Attach file…");
+        button(Command::tunnel_use_text,regular_page,{520,428,110,28},"Use text");
+        button(Command::tunnel_listen,regular_page,{638,428,112,28},"Restart RX");
+        button(Command::tunnel_transmit,regular_page,{758,428,120,28},"Transmit",send_help);
+        button(Command::tunnel_transmit_noise,regular_page,{886,428,156,28},"Transmit noise",noise_help);
+        button(Command::tunnel_cancel,regular_page,{1050,428,142,28},"Cancel");
         auto status=readout(Field::tunnel_status,regular_page,"Status");
-        status.hide_label=true;add(status,{520,436,672,36});
-        add(outlook(regular_page),{520,476,672,36});
+        status.hide_label=true;add(status,{520,460,672,36});
+        add(outlook(regular_page),{520,500,672,36});
         auto rate=readout(Field::tunnel_rate,regular_page,"Rate and security");
-        rate.hide_label=true;add(rate,{520,516,672,38});
+        rate.hide_label=true;add(rate,{520,540,672,38});
         auto received=setting(Kind::list,Field::tunnel_received,regular_page,"Received messages");
         received.activate_record=Command::copy_received_text;
         received.help="Double-click a signature-verified message to copy its text. Unsigned messages are read-only.";
         received.list_row_height=36;received.follow_tail=true;received.reveal_selection=true;
         received.empty_text="No received messages";
-        add(received,{520,580,352,36});
+        add(received,{520,604,352,36});
         auto files=setting(Kind::list,Field::tunnel_files,regular_page,"Received files");
         files.list_row_height=30;files.empty_text="No received files";files.reveal_selection=true;
-        add(files,{520,642,352,33});
-        button(Command::tunnel_save,regular_page,{520,680,148,28},"Save selected…");
-        field(Kind::choice,Field::tunnel_sim_pass,regular_page,{676,696,196,28},"Simulated pass",
+        add(files,{520,666,352,33});
+        button(Command::tunnel_save,regular_page,{520,704,148,28},"Save selected…");
+        field(Kind::choice,Field::tunnel_sim_pass,regular_page,{676,720,196,28},"Simulated pass",
               "Predicted pass assumes a 10° tree line. Clear horizon uses 5°. SONATE-2 geometry assumes a 500 mW spacecraft output and modeled ground verticals. Check relay activation separately. Tumble adds 5°/s rotation. Fixed durations use the manual loss.");
-        field(Kind::choice,Field::tunnel_blocked_edges,regular_page,{888,690,146,28},"Blocked each end",
+        field(Kind::choice,Field::tunnel_blocked_edges,regular_page,{888,714,146,28},"Blocked each end",
               "Extra simulated loss at each horizon. Auto favors 50× when the clear interval is too short for 100× and both meet reserve. Simulation also removes those replies.");
-        field(Kind::choice,Field::tunnel_volume,regular_page,{1046,690,146,28},"TX Volume",
+        field(Kind::choice,Field::tunnel_volume,regular_page,{1046,714,146,28},"TX Volume",
               "Live audio drive only. Simulation assumes nominal uplink AFSK deviation. TX power controls the modeled SONATE-2 uplink.");
         add(plot(Bitmap::tunnel_cpu,Field::tunnel_cpu_plot,regular_page,"CPU utilization",
-                 "Receiver CPU assignment and utilization."),{888,560,146,108});
+                 "Receiver CPU assignment and utilization."),{888,584,146,108});
         add(plot(Bitmap::tunnel_gpu,Field::tunnel_gpu_plot,regular_page,"GPU utilization",
-                 "Receiver GPU assignment and utilization."),{1046,560,146,108});
+                 "Receiver GPU assignment and utilization."),{1046,584,146,108});
 
         // Developer Live / Test retains monitoring while a selected draft is sent.
         auto dev=[&](Control c,Rect r) {c.developer_only=true;add(c,r);};
@@ -240,7 +250,9 @@ Rect bounds(const Control& c,Rect page) {
 
 bool owns(Field f) {return (f>=Field::tunnel_channel&&f<=Field::tunnel_matches&&f!=Field::retired_tunnel_converter)||
     f==Field::tunnel_radius||f==Field::tunnel_relays||f==Field::tunnel_outlook||
-    f==Field::tunnel_map_projection||f==Field::tunnel_map_rotation||f==Field::tunnel_history;}
+    f==Field::tunnel_map_projection||f==Field::tunnel_map_rotation||f==Field::tunnel_history||
+    f==Field::tunnel_sonate_profile||f==Field::tunnel_reply_yield||
+    f==Field::tunnel_multipass||f==Field::tunnel_record_pass;}
 bool owns(Command c) {return c>=Command::tunnel_suggest_channel&&c<=Command::tunnel_suite_stop;}
 const std::vector<Control>& screen() {return definitions().controls;}
 }

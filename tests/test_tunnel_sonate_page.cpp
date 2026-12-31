@@ -1,8 +1,15 @@
 #include "datapump/tunnel/sonate_page.hpp"
+#include "datapump/tunnel/sonate_receiver.hpp"
+#include "datapump/tunnel/simulation.hpp"
+#include "datapump/tunnel/sonate.hpp"
+#include "datapump/tunnel/transmit.hpp"
 #include "tunnel_slow_page.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdlib>
+#include <numbers>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -45,6 +52,329 @@ void calendar() {
     throws([] { (void)slot_at(-1.); }, "negative time accepted");
     throws([] { (void)slot_after(std::numeric_limits<double>::infinity()); },
            "non-finite time accepted");
+}
+
+void explicit_field_profiles() {
+    constexpr double first=1798714094.;
+    const auto initial=slot_at(first);
+    check(field_plan(initial,Profile::sensitive).active&&
+          field_plan(initial,Profile::sensitive).count==1&&
+          field_plan(initial,Profile::sensitive).positions[0]==initial.position,
+          "default sensitive profile lost the established coordinate");
+    for(const auto [profile,active]:std::array{
+            std::pair{Profile::balanced,64u},std::pair{Profile::extended,64u},
+            std::pair{Profile::alternating,48u}}) {
+        for(unsigned phase=0;phase<12;++phase) {
+            std::array<bool,coordinates> seen{};
+            unsigned n=0;
+            for(unsigned i=0;i<slots;++i) {
+                auto slot=slot_at(first+phase*spacing+i*spacing);
+                const auto plan=field_plan(slot,profile);
+                if(!plan.active)continue;
+                check(plan.count==2&&plan.positions[0]<coordinates&&
+                      plan.positions[1]<coordinates&&plan.positions[0]!=plan.positions[1],
+                      "paired profile emitted an invalid coordinate pair");
+                for(unsigned j=0;j<plan.count;++j) {
+                    check(!seen[plan.positions[j]],
+                          "profile repeated a coordinate within the pass");
+                    seen[plan.positions[j]]=true;
+                    ++n;
+                }
+            }
+            check(n==active*2,"quiet calendar delivered the wrong independent information budget");
+        }
+    }
+    for(auto profile:{Profile::balanced,Profile::extended,Profile::alternating}) {
+        const auto a=slot_at(first);
+        const auto b=slot_at(first+slots*spacing);
+        const auto x=field_plan(a,profile),y=field_plan(b,profile);
+        check(x.active==y.active&&x.count==y.count&&
+              (!x.active||x.positions!=y.positions),
+              "absolute calendar profile lost phase or repeated at pilot wrap");
+    }
+    check(!field_plan(slot_at(first+2*spacing),Profile::balanced).active&&
+          !field_plan(slot_at(first+spacing),Profile::extended).active&&
+          !field_plan(slot_at(first),Profile::alternating).active,
+          "profile did not reserve its public quiet slot");
+}
+
+Decision decision_for(Slot slot,unsigned value,double vote=100.) {
+    Decision d;
+    d.slot=slot.pilot;
+    d.value=value;
+    d.vote=vote;
+    d.ratio=1.4;
+    d.delay=1.50;
+    d.hz=-14.;
+    return d;
+}
+
+void paired_profile_page() {
+    constexpr double origin=1798714094.;
+    const Bytes text{'a','b','3','p','i'};
+    const auto record=seal_page({},"0",text,std::int64_t(origin));
+    const auto code=encode(record,54);
+    PageReceiver receiver({},"0",{},false,{},Profile::balanced);
+    std::optional<Message> message;
+    unsigned active=0, quiet=0;
+    for(unsigned i=0;i<slots;++i) {
+        const auto slot=slot_at(origin+i*spacing);
+        const auto plan=field_plan(slot,Profile::balanced);
+        std::array<Decision,2> pair{
+            decision_for(slot,plan.active?code[plan.positions[0]]:0,plan.active?100.:0.),
+            decision_for(slot,plan.active?code[plan.positions[1]]:0,plan.active?100.:0.)};
+        const auto result=receiver.observe_pair(slot.utc,pair);
+        check(result.paired,"paired receive profile emitted a single-byte result");
+        if(!plan.active) {
+            ++quiet;
+            check(result.quiet&&!result.decision.strong()&&!result.second.strong()&&!result.message,
+                  "quiet calendar slot was treated as decoded information");
+        } else {
+            ++active;
+            if(result.message)message=result.message;
+        }
+        if(message)break;
+    }
+    check(active==27&&quiet==13&&message&&message->bytes==text&&
+          message->utc==std::int64_t(origin)&&!message->authenticated&&
+          !message->save_allowed(),
+          "27 received pair fields did not recover the fixed, unsigned page");
+
+    PageReceiver partial({},"0",{},false,{},Profile::balanced);
+    std::optional<Message> false_page;
+    unsigned partial_active=0;
+    for(unsigned i=0;i<slots;++i) {
+        const auto slot=slot_at(origin+i*spacing);
+        const auto plan=field_plan(slot,Profile::balanced);
+        if(plan.active&&partial_active==27)break;
+        if(plan.active)++partial_active;
+        std::array<Decision,2> pair{
+            decision_for(slot,plan.active?code[plan.positions[0]]:0,plan.active?100.:0.),
+            decision_for(slot,plan.active?code[plan.positions[1]]:0,0.)};
+        auto result=partial.observe_pair(slot.utc,pair);
+        if(result.message)false_page=result.message;
+    }
+    check(partial_active==27&&!false_page,
+          "27 single lanes were counted as 54 protected coordinates");
+}
+
+// The radio path receives PCM and a public UTC only. Put a deliberate
+// valid-looking field in every quiet key, then put a delayed copy in the
+// inter-packet gap. Neither may fill a missing page position.
+void paired_audio_page() {
+    constexpr double first=1798714094.;
+    const Bytes text{'a','b','3','p','i'};
+    const auto code=encode(seal_page({},"0",text,std::int64_t(first)),54);
+    PageReceiver rx({},"0",{},false,{},Profile::balanced);
+    unsigned wide=0,narrow=0,controls=0,quiet=0,active=0,deliveries=0;
+    rx.trace([&](Slot,std::string_view stage,unsigned,const Decision& d) {
+        if(stage=="fit-34ms")++wide;
+        if(stage=="fit-12ms")++narrow;
+        if(stage=="control-34ms"&&d.strong())++controls;
+    });
+    DownlinkConfig channel;
+    channel.front_end=FrontEnd::fm;
+    channel.spread=Spread::none;
+    channel.reply_delay_seconds=.2;
+    channel.add_noise=false;
+    for(unsigned k=0;active<27&&k<slots;++k) {
+        const auto slot=slot_at(first+k*spacing);
+        const auto plan=field_plan(slot,Profile::balanced);
+        const auto a=plan.active?code[plan.positions[0]]:0xa6;
+        const auto b=plan.active?code[plan.positions[1]]:0x39;
+        const auto chars=paired_field(slot.pilot,a,b);
+        const auto frame=transmit("AB3PI","DP0SNX",chars,{true,18,4});
+        auto audio=simulate_downlink(frame,channel).samples;
+        audio.resize(3*48000);
+        // Copy just the signal-bearing part of the first detector window.
+        // Preserve the actual sample clock when the second window begins.
+        constexpr unsigned shift=63360;
+        std::copy_n(audio.begin()+14400,57600,audio.begin()+14400+shift);
+        std::optional<Reception> hit;
+        for(std::size_t pos=0;pos<audio.size();pos+=960) {
+            auto result=rx.consume(slot.utc+1.+pos/48000.,std::span(audio).subspan(pos,960),
+                                   pos==0,Input::fm);
+            if(result)hit=std::move(result);
+        }
+        check(hit&&hit->paired&&hit->decision.strong()&&hit->second.strong()&&
+              hit->decision.value==unsigned(a)&&hit->second.value==unsigned(b)&&
+              hit->decision.delay==hit->second.delay&&hit->decision.hz==hit->second.hz,
+              "paired FM relay audio lost its values or common timing");
+        if(plan.active)++active;
+        else ++quiet;
+        check(hit->quiet==!plan.active&&rx.pass_strong()==2*active,
+              "quiet interference became page evidence");
+        if(hit->message) {
+            ++deliveries;
+            check(active==27&&hit->message->bytes==text&&!hit->message->save_allowed(),
+                  "unverified or premature analog page");
+        }
+    }
+    check(active==27&&quiet==13&&deliveries==1&&!rx.finish_pass(),
+          "native analog page missing or duplicated at pass end");
+    check(rx.last_pass_strong()==54&&rx.last_pass().fields==27&&rx.last_pass().quiet==13&&
+          wide==54&&narrow==54&&controls>2*quiet&&rx.last_pass().control_hits==controls&&
+          rx.last_pass().rejected>0,
+          "pass summary or matched quiet/background control trial was missing");
+    (void)rx.finish_pass();
+    check(!rx.last_pass_strong(),"empty pass displayed the previous pass's strong count");
+}
+
+void paired_usb_views() {
+    const auto slot=slot_at(1798714094.);
+    const auto reply=[&](unsigned pilot,unsigned a,unsigned b) {
+        const auto chars=paired_field(pilot,a,b);
+        DownlinkConfig channel;
+        channel.front_end=FrontEnd::usb;
+        channel.spread=Spread::none;
+        channel.add_noise=false;
+        channel.reply_delay_seconds=.2;
+        auto pcm=simulate_downlink(transmit("AB3PI","DP0SNX",chars,{true,18,4}),channel).samples;
+        pcm.resize(76800);
+        return pcm;
+    };
+    auto pcm=reply(slot.pilot,0xa6,0x39);
+    const auto other=reply((slot.pilot+1)%slots,0x2b,0x6d);
+    for(unsigned j=0;j<pcm.size();++j)
+        pcm[j]+=float(3.*std::sin(2.*std::numbers::pi*677*j/48000.));
+    PageReceiver rx({},"0",{},false,{},Profile::balanced);
+    unsigned requested=0;
+    const auto competing=[&](double utc,std::size_t count) {
+        ++requested;
+        check(utc==slot.utc+1.&&count<=other.size(),"invalid displaced IF request");
+        return std::vector<float>(other.begin(),other.begin()+count);
+    };
+    std::optional<Reception> hit;
+    for(std::size_t i=0;i<pcm.size();i+=960) {
+        auto r=rx.consume(slot.utc+1.+i/48000.,std::span(pcm).subspan(i,960),i==0,Input::usb,competing);
+        if(r)hit=std::move(r);
+    }
+    check(requested==1&&hit&&hit->decision.strong()&&hit->second.strong()&&
+          hit->decision.value==0xa6&&hit->second.value==0x39&&rx.pass_strong()==2&&!hit->message,
+          "wrong-pilot IF view or displaced USB carrier hid the nominal pair");
+}
+
+void cross_profile_page() {
+    constexpr double first=1798714094.;
+    const Bytes text{'a','b','3','p','i'};
+    const auto code=encode(seal_page({},"0",text,std::int64_t(first)),54);
+    // Give the mismatched receiver a whole pass, including enough actual
+    // waveforms to exceed its 54-byte minimum. A detector score alone
+    // must never count as a verified cross-profile delivery.
+    PageReceiver wrong({},"0");
+    DownlinkConfig channel;
+    channel.front_end=FrontEnd::fm;
+    channel.spread=Spread::none;
+    channel.reply_delay_seconds=.2;
+    channel.add_noise=false;
+    unsigned fields=0;
+    for(unsigned k=0;k<slots;++k) {
+        const auto slot=slot_at(first+k*spacing);
+        const auto plan=field_plan(slot,Profile::balanced);
+        if(!plan.active)continue;
+        const auto chars=paired_field(slot.pilot,code[plan.positions[0]],code[plan.positions[1]]);
+        auto pcm=simulate_downlink(transmit("AB3PI","DP0SNX",chars,{true,18,4}),channel).samples;
+        pcm.resize(76800);
+        for(std::size_t pos=0;pos<pcm.size();pos+=960) {
+            const auto r=wrong.consume(slot.utc+1.+pos/48000.,std::span(pcm).subspan(pos,960),
+                                       pos==0,Input::fm);
+            if(r) {
+                ++fields;
+                check(!r->message,"Sensitive delivered a page made of paired waveforms");
+            }
+        }
+    }
+    check(fields==64&&!wrong.finish_pass(),"invalid cross-profile page trial");
+    std::cout<<"Sensitive on 64 Balanced fields: "<<wrong.last_pass_strong()
+             <<" strong candidate positions, no verified message\n";
+}
+
+void noisy_acquisition() {
+    for(const auto mode:{FrontEnd::usb,FrontEnd::fm})for(const int cn0:{20,27,46}) {
+        const auto slot=slot_at(1798714094.);
+        DownlinkConfig channel;
+        channel.front_end=mode;
+        channel.add_noise=true;
+        channel.seed=731;
+        channel.spread=Spread::none;
+        channel.reply_delay_seconds=.2;
+        channel.relay_power_dbm=sonate_output_dbm;
+        channel.loss_db=channel.relay_power_dbm-channel.noise_density_dbm_hz-cn0;
+        const auto field=paired_field(slot.pilot,0xa6,0x39);
+        auto pcm=simulate_downlink(transmit("AB3PI","DP0SNX",field,{true,18,4}),channel).samples;
+        pcm.resize(76800);
+        PageReceiver rx({},"0",{},false,{},Profile::balanced);
+        std::optional<Reception> hit;
+        for(std::size_t pos=0;pos<pcm.size();pos+=960) {
+            auto r=rx.consume(slot.utc+1.+pos/48000.,std::span(pcm).subspan(pos,960),
+                              pos==0,mode==FrontEnd::usb?Input::usb:Input::fm);
+            if(r)hit=std::move(r);
+        }
+        check(hit&&!hit->message,"missing noisy interval or premature delivery");
+        if(cn0==46)
+            check(rx.pass_strong()==2&&hit->decision.value==0xa6&&hit->second.value==0x39,
+                  "noise-added paired reception lost its high C/N0 positive control");
+        if(cn0==20)check(!rx.pass_strong(),"strong paired evidence on low C/N0 negative control");
+        std::cout<<(mode==FrontEnd::usb?"USB":"FM")<<" "<<cn0
+                 <<" dB-Hz, strong paired candidates "<<rx.pass_strong()<<'\n';
+    }
+}
+
+// One bounded 96-key USB-D pass at the planner reference, plus optional
+// historical and missing-reply comparisons. The receiver sees only PCM,
+// absolute sample times and the locally selected profile.
+bool noisy_page(Profile profile,double cn0,bool half_replies) {
+    constexpr double first=1798714094.;
+    const Bytes text{'a','b','3','p','i'};
+    const auto code=encode(seal_page({},"0",text,std::int64_t(first)),54);
+    PageReceiver rx({},"0",{},false,{},profile);
+    unsigned sent=0,delivered=0,strong=0,right=0;
+    const auto accept=[&](const Reception& r) {
+        if(!r.message)return;
+        check(r.message->bytes==text&&r.message->utc==std::int64_t(first)&&
+              !r.message->authenticated&&!r.message->save_allowed(),
+              "noisy scheduled pass produced an incorrect page or privileges");
+        ++delivered;
+    };
+    for(unsigned i=0;i<slots;++i) {
+        const auto slot=slot_at(first+i*spacing);
+        const auto plan=field_plan(slot,profile);
+        const auto a=code[plan.positions[0]],b=code[plan.positions[1]];
+        const auto chars=profile==Profile::sensitive?field(slot.pilot,a):paired_field(slot.pilot,a,b);
+        DownlinkConfig channel;
+        channel.front_end=FrontEnd::usb;
+        channel.add_noise=true;
+        channel.seed=731+i;
+        channel.spread=Spread::none;
+        channel.reply_delay_seconds=.2;
+        channel.relay_power_dbm=sonate_output_dbm;
+        channel.loss_db=channel.relay_power_dbm-channel.noise_density_dbm_hz-cn0;
+        if(!plan.active||(half_replies&&slot.index%3!=0)) {
+            // Zero the RF envelope before receiver noise and filtering.
+            channel.reply_field={0.,0.,0.};
+            channel.reply_field_seconds=2.;
+        } else ++sent;
+        auto pcm=simulate_downlink(transmit("AB3PI","DP0SNX",chars,{true,18,4}),channel).samples;
+        pcm.resize(76800);
+        for(std::size_t pos=0;pos<pcm.size();pos+=960) {
+            const auto r=rx.consume(slot.utc+1.+pos/48000.,std::span(pcm).subspan(pos,960),
+                                    pos==0,Input::usb);
+            if(!r)continue;
+            accept(*r);
+            if(r->quiet)continue;
+            for(unsigned lane=0;lane<plan.count;++lane) {
+                const auto& d=lane?r->second:r->decision;
+                if(!d.strong())continue;
+                ++strong;
+                right+=d.value==code[plan.positions[lane]];
+            }
+        }
+    }
+    if(const auto last=rx.finish_pass())accept(*last);
+    check(delivered<=1,"noisy page redelivered by an alternate fit");
+    std::cout<<"USB "<<cn0<<" dB-Hz, "<<sent<<" replies, raw "<<right<<"/"<<strong
+             <<" correct strong, end "<<rx.last_pass_strong()<<", verified "<<delivered<<'\n';
+    return delivered==1;
 }
 
 void map_and_shapes() {
@@ -132,6 +462,21 @@ void errors_and_mixing() {
 
 int main() try {
     calendar();
+    explicit_field_profiles();
+    paired_profile_page();
+    paired_audio_page();
+    paired_usb_views();
+    noisy_acquisition();
+    check(noisy_page(Profile::balanced,planning_threshold(Profile::balanced),false),
+          "Balanced failed the complete USB-D page at the live planning reference");
+    if(std::getenv("DATAPUMP_TEST_SONATE_NOISY")) {
+        noisy_page(Profile::sensitive,planning_cn0,false);
+        for(double cn0:{27.,30.,33.})noisy_page(Profile::balanced,cn0,false);
+        for(double cn0:{32.,33.})noisy_page(Profile::balanced,cn0,true);
+        check(noisy_page(Profile::balanced,46.,true),
+              "missing-reply control failed at the nominal outdoor signal");
+    }
+    cross_profile_page();
     map_and_shapes();
     errors_and_mixing();
     std::cout << "SONATE-2 fixed page and calendar checks passed\n";

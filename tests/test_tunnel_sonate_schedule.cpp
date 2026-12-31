@@ -80,6 +80,20 @@ void approved_offer_is_concrete_and_frozen() {
           std::abs(link.cn0_db_hz-46)<.02&&std::abs(link.planning_cn0_db_hz-33)<.02&&
           std::abs(link.planning_cn0_db_hz-tunnel::sonate::planning_cn0-9)<.02,
           "typical SONATE-2 budget lost its independent operator reserve or scheduling headroom");
+    using tunnel::sonate::Profile;
+    for(const auto profile:{Profile::balanced,Profile::extended,Profile::alternating}) {
+        auto paired=settings;
+        paired.sonate_profile=profile;
+        check(tunnel::sonate::planning_threshold(profile)==32.&&
+              offer_pass(mission,paired,epoch,5,false).has_value(),
+              "default live budget should still admit the narrower paired USB estimate");
+        paired.downlink.loss_db+=2;
+        check(!offer_pass(mission,paired,epoch,5,false),
+              "paired planning assumed only the energy-per-bit penalty");
+        paired.sonate_profile=Profile::sensitive;
+        check(offer_pass(mission,paired,epoch,5,false).has_value(),
+              "paired acquisition penalty leaked into Sensitive");
+    }
     const auto automatic=offer_pass(mission,settings,epoch,5,false);
     check(automatic&&automatic->relay_id=="sonate-2",
           "default Auto selected a disabled ISS service");
@@ -252,6 +266,36 @@ void local_schedule_time() {
           "unresolved map position did not label its UTC fallback");
 }
 
+void paired_profile_calendar() {
+    using tunnel::sonate::Profile;
+    for(const auto profile:{Profile::balanced,Profile::extended,Profile::alternating}) {
+        unsigned active=0,positions=0;
+        for(std::int64_t i=0;i<96;++i) {
+            const auto slot=tunnel::sonate::slot_at(tunnel::sonate::phase+i*tunnel::sonate::spacing);
+            const auto plan=tunnel::sonate::field_plan(slot,profile);
+            check(plan.count==(plan.active?2u:0u),"paired profile returned a malformed active field");
+            if(plan.active) {
+                ++active;positions+=plan.count;
+                check(plan.positions[0]<150&&plan.positions[1]<150&&
+                      plan.positions[1]==plan.positions[0]+1,
+                      "paired field selected invalid public coordinates");
+            }
+            if(profile==Profile::balanced&&i%3==2)
+                check(!plan.active,"balanced profile did not leave its third slot quiet");
+            if(profile==Profile::alternating&&i%2==1)
+                check(!plan.active,"alternating profile did not preserve quiet intervals");
+        }
+        const unsigned expected=profile==Profile::alternating?48u:64u;
+        check(active==expected&&positions==2*active,
+              "profile capacity did not match its absolute quiet-slot pattern");
+    }
+    const auto first=tunnel::sonate::slot_at(tunnel::sonate::phase);
+    const auto wrap=tunnel::sonate::slot_at(tunnel::sonate::phase+225*tunnel::sonate::spacing);
+    check(tunnel::sonate::field_plan(first,Profile::balanced).positions==
+          tunnel::sonate::field_plan(wrap,Profile::balanced).positions,
+          "balanced global calendar did not wrap predictably");
+}
+
 void checks() {
     const auto* relay=tunnel::relay("sonate-2");
     check(relay,"missing SONATE-2 relay");
@@ -265,6 +309,49 @@ void checks() {
     check(actual.divider==100&&actual.train.page&&actual.train.exchange==4&&
           actual.sonate_required==58&&!actual.partial,
           "fixed analog field train metadata changed");
+    check(actual.exchanges()==expected->count,
+          "scheduled window length disagreed with its approved field count");
+    const std::vector<Pass> both_long{{1000,1500,1300,35},{2000,2600,2300,35}};
+    const auto first_qualified=schedule_sonate(s,*relay,both_long,1000,5,nullptr,nullptr,both_long);
+    check(first_qualified.window.open<2000&&first_qualified.reply_risk,
+          "reply risk changed the established first qualifying pass without clearing its risk");
+
+    // Physical Auto exposes a separate successful-reply expectation and a
+    // 14/23-slot full-interruption stress case. The stress warning is not a
+    // nominal downlink veto and does not assert that such an outage occurs.
+    s.sonate_profile=tunnel::sonate::Profile::balanced;
+    actual=schedule_sonate(s,*relay,one,1000,5,nullptr,nullptr,one);
+    check(actual.exchanges()==96&&actual.active_fields==64&&
+          actual.available_positions==128&&s.usable_reply_percent==50&&actual.expected_positions==64&&
+          actual.interruption_positions==32&&actual.expected_after_14==54&&
+          actual.expected_after_23==48&&actual.reply_risk&&
+          actual.sonate_profile==s.sonate_profile,
+          "physical Auto hid expected reply loss or the 14/23-slot interruption reserve");
+    for(const unsigned percent:{25u,10u,45u}) {
+        s.usable_reply_percent=percent;
+        const auto yield=schedule_sonate(s,*relay,one,1000,5,nullptr,nullptr,one);
+        check(yield.expected_positions==2*(64*percent/100)&&yield.reply_risk&&
+              yield.window.open==actual.window.open&&yield.active_fields==actual.active_fields&&
+              s.downlink.margin_db==13,
+              "reply percentage changed the downlink margin or the approved calendar");
+    }
+    s.usable_reply_percent=80;
+    const auto better_reply=schedule_sonate(s,*relay,one,1000,5,nullptr,nullptr,one);
+    check(!better_reply.reply_risk&&better_reply.expected_positions>actual.expected_positions,
+          "reply expectation did not independently clear a feasible paired plan");
+    s.usable_reply_percent=45;
+    s.multipass=true;
+    const std::vector<Pass> tiny{{2,14,8,8}};
+    const auto partial=schedule_sonate(s,*relay,tiny,2,5,nullptr,nullptr,tiny);
+    check(partial.partial&&partial.exchanges()==3&&partial.active_fields==2&&
+          partial.available_positions==4&&!partial.single_pass&&
+          partial.interruption_positions==4&&partial.reply_risk,
+          "explicit multipass did not retain distinct partial active positions");
+    s.multipass=false;
+    const auto no_partial=schedule_sonate(s,*relay,tiny,2,5,nullptr,nullptr,tiny);
+    check(!no_partial.window.repetitions&&no_partial.single_pass,
+          "one-pass Auto admitted an incomplete paired page");
+    s.sonate_profile=tunnel::sonate::Profile::sensitive;
 
     // A first pass can make partial progress while a later pass can fit the
     // complete protected page. The planner must search before returning it.
@@ -309,6 +396,13 @@ void checks() {
     check(actual.partial&&actual.window.repetitions&&actual.fresh_positions==0&&
           actual.exchanges()==57,
           "previously attempted coordinates were incorrectly treated as received");
+    resume.sonate_profile=tunnel::sonate::Profile::balanced;
+    bool profile_change_rejected=false;
+    try {(void)schedule_sonate(s,*relay,resume_pass,3000,5,&resume,nullptr,resume_pass);}
+    catch(const Error&) {profile_change_rejected=true;}
+    check(profile_change_rejected,
+          "continuation silently reinterpreted attempted positions under a new field profile");
+    resume.sonate_profile=tunnel::sonate::Profile::sensitive;
 
     // A continuation starts after the last public key already scheduled even
     // when its input-ready time is earlier. This is independent of coordinate
@@ -350,7 +444,8 @@ void checks() {
     s.live=false;
     s.simulation_seconds=400;
     auto fixture=schedule(s,*relay,{},1000,5,false);
-    check(fixture.sonate_required==58&&fixture.exchanges()==96&&!fixture.predicted_geometry,
+    check(fixture.sonate_required==58&&fixture.exchanges()==96&&!fixture.predicted_geometry&&
+          !fixture.reply_risk&&fixture.single_pass,
           "fixed-duration simulation used predicted geometry or the live reserve");
 
     bool rejected=false;
@@ -362,6 +457,7 @@ void checks() {
 
 int main() try {
     checks();
+    paired_profile_calendar();
     approved_offer_is_concrete_and_frozen();
     local_schedule_time();
     wait_for_same_station_and_cancel();

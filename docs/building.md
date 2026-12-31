@@ -551,6 +551,36 @@ bounded UTC pass planning. `tunnel_short_page` keeps the historical sensitivity
 and USB projection measurements on adapters to the production detector. To run
 the relevant SONATE-2 native checks together, use
 `ctest --test-dir build/dev --output-on-failure -R '^tunnel_(sonate_live|sonate_page|sonate_schedule|sonate_recording|short_page|gui)$'`.
+The page test includes a noisy 96-slot USB-D pass at the paired planning
+reference. Run `DATAPUMP_TEST_SONATE_NOISY=1 build/dev/test_tunnel_sonate_page`
+directly for the longer reference, lower-signal and half-reply comparisons.
+The page, schedule and field-recording tests also cover the explicit paired
+profiles and absolute active/quiet calendar. The normal `tunnel` group builds
+these tests and `datapump-gui`; after a source change, rebuild the group before
+running its CTest selection. Two additional Linux runs exercise Balanced.
+The first uses the shared controller, records both ends of the virtual FM-D
+exchange and checks that a locally played page can remain pending for fresh
+approval. The second selects Balanced through the full application on the
+dated pass, starting with the default IF receiver.
+
+```sh
+DATAPUMP_TEST_TUNNEL_PAIRED=1 XDG_DATA_HOME="$PWD/build/dev/virtual-tests/tunnel/paired-data" \
+  build/dev/virtual-tests/tunnel/test_virtual_tunnel
+DATAPUMP_TEST_GUI_TUNNEL=1 DATAPUMP_TEST_TUNNEL_PAIRED=1 \
+  XDG_DATA_HOME="$PWD/build/dev/virtual-tests/gui/paired-data" \
+  build/dev/virtual-tests/gui/test_virtual_gui
+```
+
+The `tunnel_sonate_recording` test uses 29 December station PCM and 31 December
+station decisions and web replay logs. The latter pass has no local PCM.
+Use the [archive replay](../_ref/satellites/SONATE-2/20261231-1048/README.md#offline-replay)
+to process the four original web streams again. These checks do not qualify
+the new profiles on real RF. Live recording captures are created under the normal
+application data directory in `tunnel-passes/`; treat raw audio and event logs
+as potentially sensitive and remove them after their current analysis purpose
+ends. Check the GUI's final recording status for missing blocks/events or write
+errors before relying on any capture. No result is asserted here for commands
+that have not yet been run against the current source.
 The optional measurement
 `build/dev/test_tunnel_sonate_recording _ref/satellites/SONATE-2/20261229-2255 9 731`
 adds noise for a 9 dB expected rise in total window power with seed 731.

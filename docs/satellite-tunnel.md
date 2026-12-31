@@ -93,6 +93,80 @@ can receive scheduled fields. USB-D remains available for demodulated audio.
 Scheduled uplinks use paired FM-D and leave the receive VFO on the
 Doppler-adjusted FM-D return dial. Echo decoding remains opt-in.
 
+### SONATE field profile and reply planning
+
+The **SONATE profile** is shared protocol configuration: sender and listener
+must select the same value. **Sensitive · 8 bit** is the default and retains
+the existing one-protected-byte field. **Balanced · 16 bit**, **Extended quiet
+· 16 bit**, and **Alternating · 16 bit** put two protected bytes in each active
+96-character AX.25 information field. They use 43 characters per byte lane;
+the absolute UTC calendar maps the first paired byte to one of 150 global page
+positions. Balanced uses two active fields followed by one quiet field;
+Extended quiet uses four active followed by two quiet; Alternating uses one
+active followed by one quiet. These quiet fields are intentional receiver
+opportunities, not extra data or a request to transmit a response. The first
+paired attempt at a given absolute key always targets the same positions,
+including after a late start, missed key, or pass interruption. Across a full
+96-key calendar, Balanced and Extended quiet each provide 64 active fields,
+32 quiet fields and 128 positions; Alternating provides 48 active fields, 48
+quiet fields and 96 positions. This is calendar capacity, not an expected
+count of usable spacecraft replies.
+
+Pairing divides field energy between two bytes. The 3 dB energy difference
+alone understated acquisition losses in the [noisy scheduled-page checks](validation.md#sonate-2-scheduled-fields-and-missing-replies-31-december-2026-utc).
+The planner uses **32 dB-Hz** for paired USB-D and **24 dB-Hz** for Sensitive
+after subtracting the selected margin. These are engineering references.
+Neither predicts FM discriminator performance or qualifies a particular radio.
+The **Usable replies** percentage is a further independent
+physical-Auto planning assumption. The default is **50% usable**. For 64
+Balanced uplinks, 50%, 25% and 10% mean 32, 16 and 6 complete usable replies
+respectively, or 64, 32 and 12 positions. Fractions of a reply round down.
+This percentage leaves the margin in dB unchanged. Auto estimates complete-page positions from that fraction,
+keeps a four-position repair reserve, and separately checks deterministic
+outages spanning the historical 14- and 23-slot gaps. Those gap lengths assign
+no cause or probability. The forecast reports a low-reply-yield risk when its
+criteria are not met and can still offer the best feasible complete page.
+Changing the percentage changes the offer ranking/risk label, not the already
+approved key schedule. These experimental profiles and planning assumptions
+are not a measured sensitivity improvement.
+
+The profile is locked with a pending page. To change it, discard that pending
+send and prepare a new page. With **Pass use → Auto** and **Next pass**
+enabled, the transmitter retains the same sealed page even after playing
+a complete window. This is useful when the forecast warns about low reply
+yield. Inspect the updated forecast and press **Transmit** to approve each
+later pass. Editing the message or pressing **Cancel** discards the continuation.
+The receiver keeps its own position evidence separately. An echo or a
+missing reply cannot authorize a transmission or select retransmit bytes.
+
+With **Record pass** enabled, live SONATE operation stores a bounded
+recording under the application data directory's `tunnel-passes/pass-…/`
+folder. **Decode echoes** separately enables local decoding during a send.
+For example, enable both options to keep the audio and evaluate the returns
+on the transmitting station. A monitor already running restarts on a recording
+change. A session records one pass, with at most 900 seconds of audio.
+
+- `capture.f32le` holds the original 48 kHz mono radio input before the
+  application projects or demodulates it. The mode distinguishes raw IF,
+  inverted IF, USB-D and FM-D.
+- `capture.tsv` indexes first-sample UTC, dial frequency, mode, discontinuity,
+  sample offset and count. A gap must remain a gap during replay.
+- `events.log` shares the sequence numbers and includes submission UTC and
+  escaped tab-delimited details. The embedded public key UTC and sample map
+  locate a field. The first TX audio callback and playback drain bound
+  application playback, without measuring RF. Scheduled and quiet decisions,
+  wide and narrow fits, controls, rejections and the pass summary are separate
+  records. The journal admits 2,048 events independently of its 64-block
+  audio queue. Losses appear in status and a final loss record when writable.
+
+Check the saved path, gaps, missing rows and disk errors before relying on
+a capture. The capture is not a replayed processing result
+and does not itself prove satellite reception or page delivery. It can include
+other audio received on that frequency, so treat it as potentially sensitive,
+review contents before sharing, and remove it when the analysis purpose ends.
+The opt-in applies to live audio only and resets when leaving the relevant
+service/session.
+
 ## Automatic target schedule
 
 The **Auto schedule** list controls which relays Auto may choose for a
@@ -104,8 +178,9 @@ the current application session.
 With **Target / tracking → Auto**, the planner considers only enabled relays
 that support the selected rate and have a valid transmission plan. It prefers
 the earliest complete feasible pass. A new scheduled SONATE-2 page in
-Auto requires one complete window. Only policies allowing partial work
-can fall back to a shorter window. An empty enabled list prevents Auto scheduling and the
+Auto normally requires one complete window; with **Next pass**, it
+can offer a continuation when no single pass supplies enough fresh positions.
+The control does not relax the required page size. An empty enabled list prevents Auto scheduling and the
 status gives an actionable reason. Choosing a concrete target explicitly
 overrides the Auto schedule list for that target. The list does not filter
 passive tracking or reception.
@@ -134,12 +209,19 @@ Before pressing **Transmit**, review the concrete relay and its time
 window. The button can be used to approve a schedule while the IC-7100 is
 disconnected. After approval, the application waits for station ownership and
 the IC-7100 USB connection. SONATE-2 skips expired grid slots and keeps the
-original UTC keys. A one-pass page still needs enough keys for completion.
+original UTC keys. A one-pass page needs enough positions for completion; an
+enabled continuation can retain the same incomplete page for a later, separately
+approved pass.
 Standard trains require their original start. If the pass expires, the
 application needs a new approval. A system clock jump, conflicting radio identity
 or changed trajectory also stops the job for review. **Cancel** disarms a
 waiting or active schedule. Closing the application ends the approval.
-Check the reason beside **Transmit** if it is unavailable. Live **Transmit
+If **Transmit** is unavailable, check the reason for the next pass above
+the operating mask and the other windows in the outlook. If the predicted
+frequency uncertainty exceeds the displayed receive or uplink allowance,
+use **Satellite Predictions → Files** to load updated elements, then
+check the new forecast. The map alone cannot approve a send.
+Live **Transmit
 noise** and active probes always require a specific target.
 
 ## Virtual packet relays
@@ -343,13 +425,14 @@ negative gain. Power remains the operator's fixed selection.
    will arrive. Simulation permits testing below reserve and flags it.
    For SONATE-2, **Pass use → Auto**, **Page · one pass** and a percentage
    schedule use fixed 96-character analog fields for unsigned text up to
-   16 packed source bytes. One field carries one byte position at 12.5 bit/s
-   during the coherent interval. Each opportunity uses a shared four-second
-   UTC grid. Missing positions stay erasures, and a received packet header or
-   declared length never changes a page class or block boundary. Auto and
-   Page require a complete window for a new page. A percentage caps airtime
-   and may leave a partial page. **Transmission complete** clears the sent text and releases the
-   controls when local playback finishes. Only a reply from the other
+   16 packed source bytes. **Sensitive** carries one byte at 12.5 bit/s.
+   The three paired profiles carry two bytes per active field at 25 bit/s. Each opportunity uses a shared four-second UTC grid, with
+   profile-defined quiet opportunities. Missing positions stay erasures, and a
+   received packet header or declared length never changes a page class or
+   block boundary. Page requires a complete window. Auto also requires
+   one unless **Next pass** is enabled. A percentage caps airtime and may
+   leave a partial page. With continuation off, **Transmission complete**
+   clears the sent text and releases the controls after local playback. Only a reply from the other
    operator can confirm receipt. You can send a new message requesting one.
    For a **partial** percentage page, press **Transmit** to approve
    one continuation with the same text, key and channel. Editing the draft
@@ -358,9 +441,10 @@ negative gain. Power remains the operator's fixed selection.
    packet path. The field record includes a shortened
    standard packet attempt, so use scheduled fields for small high-sensitivity
    SONATE-2 text. Live scheduling requires at least 24 dB-Hz modeled USB-D
-   C/N₀ after subtracting the requested reserve. The scheduled preview shows
+   C/N₀ for Sensitive or 32 dB-Hz for a pair, after the requested reserve. The scheduled preview shows
    this comparison. At the defaults, about 46 dB-Hz before the reserve leaves
-   **33 dB-Hz after margin**, about **9 dB** above the threshold. Live planning
+   **33 dB-Hz after margin**, about **9 dB** above the Sensitive threshold
+   or **1 dB** above the paired one. Live planning
    checks this estimate separately from pass visibility. The
    [antenna and propagation model](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
    does not establish the actual loss at a given site or predict whether the
@@ -1344,11 +1428,12 @@ short unsigned text when the rate divider is **Auto**. The shorter historical
 field experiments remain research inputs, not active scheduler profiles.
 
 The [scheduled 96-byte trial](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/README.md)
-and the production [page receiver](../src/tunnel/sonate_receiver.cpp) use
-one coherent eight-bit decision per fixed analog field. The public calendar
-supplies an independent pilot and page coordinate for each four-second UTC
-opportunity, including after missed replies or pass gaps. USB-D projection
-and post-FM audio use the same bounded native detector. The receiver keeps
+documents the original one-byte format. The production [page receiver](../src/tunnel/sonate_receiver.cpp)
+keeps that behavior as **Sensitive · 8 bit** and adds the explicit paired
+profiles described above. Their common public calendar supplies a pilot and
+page coordinate for each four-second UTC opportunity; quiet opportunities
+carry no field. USB-D projection and post-FM audio use the same bounded native
+detector. The receiver keeps
 position-indexed observations across passes, tries a new pass independently,
 then tries bounded combinations with prior passes. Each candidate still passes
 the existing protected page verifier. The live decision uses current samples.
@@ -1356,9 +1441,35 @@ At the end of a segment the receiver can rescore the stored analog windows
 against a common timing and frequency fit. If a stronger nearby USB-D line
 pulls the carrier estimate more than 2 Hz away from the expected 550 Hz,
 the receiver also checks the nominal projection independently. Disagreement
-reduces confidence and the slot contributes at most one byte.
-Verification
-of an unsigned page still grants no sender authentication or export rights.
+reduces confidence; an active key still contributes at most its profile's
+scheduled coordinates. Verification of an unsigned page still grants no
+sender authentication or export rights.
+
+An active pair uses a ten-character prefix with a dedicated seven-chip
+marker, one timing and tone estimate and two independent 256-choice byte
+searches. Neither lane may contribute even weak evidence unless the marker
+score reaches 1.20 times the strongest competing marker over the search.
+The competitors are the two adjacent paired pilots (including wraparound)
+and the same-slot Sensitive pilot. Each lane is normalized by its own observed
+energy. A damaged lane can remain an erasure while its neighbor contributes
+a byte. The minimum page needs 54 correct distinct positions, equivalent to
+27 complete pairs. The pass counter includes strong candidate positions
+across the 96-pilot buffer rollover and counts a repeated coordinate once.
+Only the verifier establishes a message. A mismatched Sensitive receiver
+can display many strong candidates on a paired transmission without
+recovering a page. Check the profile at both ends before interpreting counts.
+
+At a segment boundary, at least five consistent anchors support a ±34 ms
+historical fit. Five strong anchors within ±12 ms of that fit also enable
+the narrower trial. When captured, intentionally quiet opportunities and
+contiguous off-time audio 1.32 s later provide controls at the matching
+search radius. Missing, discontinuous or unmatched projections do not count
+as a quiet observation. A new fitted vote must beat its paired control when
+present and the empirical 90th percentile when five or more control votes
+are available. This screens the additional fitted hypotheses. It leaves
+the original evidence branch available and cannot retroactively withdraw
+a verified message. Quiet keys never train the lock or add page evidence.
+A low control count gives little information about false detections.
 
 The [field recordings and maintenance checks](../_ref/satellites/SONATE-2/README.md)
 preserve three 29 December IC-7100 passes and selected remote IF. In live

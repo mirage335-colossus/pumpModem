@@ -40,6 +40,16 @@ struct Reception {
         unsigned required=0;
         std::bitset<coordinates> correct,wrong;
     } review;
+    Decision second{};
+    bool paired=false,quiet=false;
+};
+
+// Totals cover one pass, independently of the 96-pilot history buffer.
+// Repeated coordinates, alternate projections and rescoring count once.
+struct PassSummary {
+    std::bitset<coordinates> positions;
+    unsigned fields=0, quiet=0, controls=0, control_hits=0, rejected=0;
+    unsigned strong() const {return unsigned(positions.count());}
 };
 
 // Serial owner of 48 kHz capture blocks. UTC denotes the first sample.
@@ -53,7 +63,7 @@ public:
     using AlternateProjection=std::function<std::vector<float>(double first_utc,
                                                                std::size_t input_samples)>;
     PageReceiver(Keys,std::string channel,Observations history={},bool review_positions=false,
-                 CaptureNotice capture_notice={});
+                 CaptureNotice capture_notice={},Profile profile=Profile::sensitive);
     ~PageReceiver();
     PageReceiver(const PageReceiver&)=delete;
     PageReceiver& operator=(const PageReceiver&)=delete;
@@ -63,7 +73,16 @@ public:
     void rebase(double utc); // also discard future evidence after a clock rewind
     std::optional<Reception> finish_pass();
     unsigned strong() const;
+    Profile profile() const;
+    const PassSummary& pass() const;
+    const PassSummary& last_pass() const;
+    unsigned pass_strong() const {return pass().strong();}
+    unsigned last_pass_strong() const {return last_pass().strong();}
+    // Synchronous observation only. The receiver never reads recorder state.
+    using Trace=std::function<void(Slot,std::string_view stage,unsigned lane,const Decision&)>;
+    void trace(Trace);
     Reception observe(double key_utc,const Decision&);
+    Reception observe_pair(double key_utc,const std::array<Decision,2>&);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

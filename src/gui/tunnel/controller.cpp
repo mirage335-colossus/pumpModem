@@ -43,6 +43,12 @@ namespace datapump::gui::tunnel_ui {
 using F=ui::Field;
 using C=ui::Command;
 namespace {
+bool has_capture_result(std::string_view status) {
+    return status.find("Pass recording saved")!=status.npos||
+           status.find("Pass recording failed")!=status.npos||
+           status.find("Recording incomplete")!=status.npos||
+           status.find("Recording unavailable")!=status.npos;
+}
 std::span<const std::uint8_t> draft_bytes(std::string_view text) {
     return {reinterpret_cast<const std::uint8_t*>(text.data()),text.size()};
 }
@@ -71,8 +77,10 @@ double coordinate(const std::string& text,double limit) {
 // The map can show passes that never enter the operating mask. Describe
 // their geometry separately, without feeding a horizon-only pass to TX.
 std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double now,
-        std::size_t size,bool file,const Outgoing* resume,const std::optional<ApprovedPass>& offer) {
+        std::size_t size,bool file,const Outgoing* resume,const std::optional<ApprovedPass>& offer,
+        std::string& blocked) {
     std::vector<std::pair<double,std::string>> rows;
+    std::optional<double> first_peak;
     for(const auto& relay:tunnel::relays()) {
         if(!s.schedules(relay.id)||(resume&&!resume->relay_id.empty()&&resume->relay_id!=relay.id))continue;
         const auto horizon=mission.forecast(relay.id,now,0,86400);
@@ -82,6 +90,7 @@ std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double
             std::ostringstream line;
             line<<relay.name<<" · peak "<<satellite::station_time(s.site,pass.peak_utc)
                 <<" · "<<std::fixed<<std::setprecision(1)<<pass.peak_elevation_deg<<"° · ";
+            const auto detail=line.view().size();
             const auto window=std::ranges::find_if(operating.passes,[&](const auto& p) {
                 return p.end_utc>pass.start_utc&&p.start_utc<pass.end_utc&&p.end_utc>now;
             });
@@ -106,8 +115,12 @@ std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double
                         const auto limit=coverage(s,mission,relay,plan.divider,plan.sonate_required!=0,
                                                   window->peak_utc,window->peak_utc);
                         if(!limit.available)line<<"trajectory unavailable";
-                        else if(limit.uplink_hz>tunnel::packet_capture_hz)line<<"uplink uncertainty exceeds capture near peak";
-                        else if(limit.downlink_hz>limit.receiver_hz)line<<"downlink uncertainty exceeds RX search near peak";
+                        else if(limit.uplink_hz>tunnel::packet_capture_hz)
+                            line<<"uplink uncertainty exceeds capture near peak (±"<<std::ceil(limit.uplink_hz)
+                                <<" Hz vs ±"<<tunnel::packet_capture_hz<<" Hz) · refresh Satellite Predictions";
+                        else if(limit.downlink_hz>limit.receiver_hz)
+                            line<<"downlink uncertainty exceeds RX search near peak (±"<<std::ceil(limit.downlink_hz)
+                                <<" Hz vs ±"<<limit.receiver_hz<<" Hz) · refresh Satellite Predictions";
                         else line<<"too little guarded visibility";
                     }
                 } else if(plan.partial)line<<"partial · "<<plan.exchanges()<<" fields";
@@ -116,6 +129,13 @@ std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double
                     line<<"prediction expires";
                 else line<<"alternate pass";
             } catch(const Error& e) {line<<e.what();}
+            // Report the nearest operating pass, even when an earlier
+            // below-mask pass is the first row on the map. Diagnostics
+            // never substitute for an approved TX window.
+            if(!offer&&window!=operating.passes.end()&&(!first_peak||pass.peak_utc<*first_peak)) {
+                first_peak=pass.peak_utc;
+                blocked="Next "+std::string(relay.name)+" pass · "+line.str().substr(detail);
+            }
             rows.emplace_back(pass.peak_utc,line.str());
         }
     }
@@ -180,8 +200,8 @@ struct Controller::Impl {
     bool auto_sonate=false,scan_chosen=false;
     RelaySelection auto_relays=Settings{}.auto_relays;
     std::optional<ApprovedPass> tx_offer,noise_offer;
-    std::string armed_relay;
-    void invalidate_offers() {tx_offer.reset();noise_offer.reset();}
+    std::string armed_relay,blocked_pass;
+    void invalidate_offers() {tx_offer.reset();noise_offer.reset();blocked_pass.clear();}
     double altitude=0;
     Clock::time_point redraw{},reload{},map_redraw{};
     SatelliteTimeline timeline;
@@ -320,6 +340,14 @@ struct Controller::Impl {
         auto& use=f(F::tunnel_pass_use).options;
         use.insert(use.begin()+1,{{"double","2 sweeps"},{"triple","3 sweeps"}});
         use.insert(use.begin(),{{"auto","Auto"},{"page","Page · one pass"}});
+        choices(f(F::tunnel_sonate_profile),"sensitive",{
+            {"sensitive","Sensitive · 8 bit"},
+            {"balanced","Balanced · 16 bit"},
+            {"extended","Extended quiet · 16 bit"},
+            {"alternating","Alternating · 16 bit"}});
+        choices(f(F::tunnel_reply_yield),"50",numbers({10,25,30,35,40,45,50,60,75,100},"%"));
+        f(F::tunnel_multipass).checked=false;
+        f(F::tunnel_record_pass).checked=false;
         choices(f(F::tunnel_spread),"hf",{{"hf","HF Best"},{"none","None"}});
         choices(f(F::tunnel_volume),"100",audio_controls::volume_options());
         f(F::tunnel_latitude).text="30.5052";f(F::tunnel_longitude).text="-97.8203";
@@ -377,8 +405,19 @@ struct Controller::Impl {
         s.shift_ppm=shift_ppm;
         s.target=f(F::tunnel_target).selected;s.callsign=f(F::tunnel_callsign).text;
         s.auto_relays=auto_relays;
+        const auto& sonate_profile=f(F::tunnel_sonate_profile).selected;
+        s.sonate_profile=sonate_profile=="balanced"?tunnel::sonate::Profile::balanced:
+            sonate_profile=="extended"?tunnel::sonate::Profile::extended:
+            sonate_profile=="alternating"?tunnel::sonate::Profile::alternating:
+            tunnel::sonate::Profile::sensitive;
+        s.usable_reply_percent=unsigned(std::stoul(f(F::tunnel_reply_yield).selected));
+        const bool profile_applies=s.target=="sonate-2"||
+            (s.target=="auto"&&s.auto_relays.contains("sonate-2"));
+        s.multipass=profile_applies&&f(F::tunnel_pass_use).selected=="auto"&&
+            f(F::tunnel_multipass).checked;
         s.divider=divider();
         s.live=live();s.manual=s.live&&manual;
+        s.record_pass=profile_applies&&s.live&&f(F::tunnel_record_pass).checked;
         if(s.live&&!s.manual)s.virtual_station=virtual_radio::endpoint();
         if(s.virtual_station)s.practice_noise_db=s.virtual_station->noise_db();
         s.input_device=input_device;s.input_channels=input_channels;s.shift_hz=shift_hz;
@@ -474,6 +513,21 @@ struct Controller::Impl {
         prior.enabled=idle&&probes.checked;
         if(!probes.checked)prior.checked=false;
         f(F::tunnel_acquisition).enabled=allow_radio&&idle;
+        const bool sonate_available=f(F::tunnel_target).selected=="sonate-2"||
+            (f(F::tunnel_target).selected=="auto"&&auto_relays.contains("sonate-2"));
+        for(auto id:{F::tunnel_sonate_profile,F::tunnel_reply_yield,F::tunnel_record_pass}) {
+            f(id).visible=sonate_available;
+            f(id).enabled=sonate_available&&idle;
+        }
+        const bool multipass_available=sonate_available&&f(F::tunnel_pass_use).selected=="auto";
+        f(F::tunnel_multipass).visible=multipass_available;
+        f(F::tunnel_multipass).enabled=multipass_available&&idle;
+        const bool physical_auto_yield=sonate_available&&allow_radio&&live()&&!manual&&
+            !virtual_radio::endpoint()&&f(F::tunnel_pass_use).selected=="auto";
+        f(F::tunnel_reply_yield).enabled=physical_auto_yield&&idle;
+        f(F::tunnel_reply_yield).disabled_text=physical_auto_yield?"":"Physical Auto only";
+        f(F::tunnel_record_pass).enabled=sonate_available&&allow_radio&&live()&&idle;
+        f(F::tunnel_record_pass).disabled_text=live()?"":"Live audio recording only";
         f(F::tunnel_monitor_echo).enabled=allow_radio&&live()&&!manual&&idle;
         f(F::tunnel_clock_status).visible=live()&&!manual;
         f(F::tunnel_outlook).visible=live()&&!manual&&allow_radio;
@@ -566,8 +620,8 @@ struct Controller::Impl {
                     catch(const Error&) {noise_offer.reset();}
                 }
                 try {tx_offer=offer_pass(*view,s,now,size,!attachment.empty(),resume);}
-                catch(const Error& e) {outlook=e.what();throw;}
-                outlook=pass_outlook(*view,s,now,size,!attachment.empty(),resume,tx_offer);
+                catch(const Error& e) {outlook=blocked_pass=e.what();throw;}
+                outlook=pass_outlook(*view,s,now,size,!attachment.empty(),resume,tx_offer,blocked_pass);
             }
             const bool no_auto_offer=s.live&&!s.manual&&allow_radio&&s.target=="auto"&&!tx_offer;
             const auto* target=!armed_relay.empty()?tunnel::relay(armed_relay):
@@ -612,20 +666,35 @@ struct Controller::Impl {
                 if(tx.sonate_required) {
                     if(!tx_offer)line<<target->name<<" · ";
                     const auto count=plan.repetitions?tx.exchanges():0;
-                    line<<count<<" fields · "<<tx.sonate_required<<" correct positions needed";
+                    line<<tx.sonate_required<<" correct positions needed";
+                    const bool show_reply_yield=s.live&&!s.virtual_station&&
+                        s.sweep_policy==SweepPolicy::automatic;
+                    if(show_reply_yield) {
+                        line<<" · "<<tx.expected_positions<<" expected positions at "
+                            <<s.usable_reply_percent<<"% assumed usable return replies";
+                        if(tx.reply_risk)line<<" · low usable replies";
+                        line<<" · 14 / 23 lost slots leave "
+                            <<tx.expected_after_14<<" / "<<tx.expected_after_23<<" expected";
+                    }
+                    line<<" · "<<count<<" calendar slots · "<<tx.active_fields<<" active / "
+                        <<count-tx.active_fields<<" quiet · "
+                        <<tx.available_positions<<" distinct positions";
                     if(tx.practice_positions)
                         line<<" · Virtual Auto estimates "<<*tx.practice_positions<<" usable · "
                             <<practice_repair_reserve<<" reserved for repair";
-                    if(!resume&&count>=tx.sonate_required)
-                        line<<" · up to "<<count-tx.sonate_required<<" erasures";
+                    if(!resume&&tx.available_positions>=tx.sonate_required)
+                        line<<" · up to "<<tx.available_positions-tx.sonate_required<<" erasures";
                     if(resume)line<<" · "<<tx.fresh_positions<<" fresh positions";
                     if(tx.partial)line<<" · partial page";
-                    if(paused())line<<" · press Transmit to approve continuation";
+                    if(paused())line<<" · press Transmit for fresh continuation approval";
+                    else if(s.multipass)line<<" · later pass continuation enabled";
                     else if(!tx.partial)line<<" · one pass";
                     line<<" · ";
                 }
                 if(tx_offer)line<<prediction_label(fc,now,tx_offer)<<" · ";
-                if(tx.sonate_required)line<<"scheduled analog · 96-character fields · 12.5 bit/s during field";
+                if(tx.sonate_required)line<<"scheduled analog · 96-character fields · "
+                    <<(tunnel::sonate::bytes_per_field(s.sonate_profile)==1?12.5:25.)
+                    <<" bit/s during active fields";
                 else {
                     if(!tx_offer)line<<target->name<<" · ";
                     line<<tx.divider<<"× · "<<1200/tx.divider<<" Hz · ";
@@ -647,8 +716,9 @@ struct Controller::Impl {
                 if(tx.limited_repair)line<<" · limited interruption reserve";
                 if(tx.sonate_required&&(s.live||s.simulation_seconds)) {
                     const auto link=tunnel::link_budget(budget(s,*target));
-                    line<<" · "<<sonate_budget_label(link);
-                    if(link.planning_cn0_db_hz<tunnel::sonate::planning_cn0)line<<" · below reserve";
+                    line<<" · "<<sonate_budget_label(link,s.sonate_profile);
+                    if(link.planning_cn0_db_hz<tunnel::sonate::planning_threshold(s.sonate_profile))
+                        line<<" · below profile reserve";
                 }
                 if(s.live) {
                     if(!plan.repetitions)line<<(tx.sonate_required?" · no scheduled field window in 24 h":" · no schedulable window in 24 h");
@@ -836,7 +906,10 @@ struct Controller::Impl {
             return "Page requires short unsigned text. Choose Auto for other messages.";
         if(!attachment.empty()&&!keys.signing)return "Select a signing key to send a file.";
         if(attachment.empty()&&f(F::tunnel_message).text.empty())return "Enter a message or attach a signed file.";
-        if(live()&&!tx_offer)return "No valid pass for this draft. Check predictions and link settings.";
+        if(live()&&!tx_offer) {
+            if(!blocked_pass.empty())return blocked_pass;
+            return "No eligible pass for this draft. Check the pass outlook and Satellite Predictions.";
+        }
         return {};
     }
     std::optional<std::string_view> transmit_blocker(C c) const {
@@ -1273,6 +1346,7 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::stri
         p.operational_mission.reset();p.invalidate_offers();
         {std::lock_guard lock(p.mutex);p.updates.prediction.reset();}
         p.f(F::tunnel_probes).checked=p.f(F::tunnel_monitor_echo).checked=false;
+        p.f(F::tunnel_record_pass).checked=false;
         p.reset_clock_scan();p.memory.clock.enabled=false;
         p.save_predictions=false;return;
     }
@@ -1463,8 +1537,14 @@ void Controller::stop() {
         p.worker.request_stop();p.worker.join();
         p.drain();
         if(!testing&&p.f(F::tunnel_status).text.find("unconfirmed")==std::string::npos) {
-            p.last_outcome.clear();
-            p.status("Stopped · transmission disarmed.");
+            const auto& result=p.f(F::tunnel_status).text;
+            if(has_capture_result(result)) {
+                p.last_outcome="Stopped · transmission disarmed. "+result;
+                p.status(p.last_outcome);
+            } else {
+                p.last_outcome.clear();
+                p.status("Stopped · transmission disarmed.");
+            }
         }
     }
     p.memory.probes.disarm();
@@ -1649,7 +1729,7 @@ void Controller::select(F id,std::string value) {
     }
     if(id==F::tunnel_key||id==F::tunnel_divider||id==F::tunnel_source||id==F::tunnel_target||
        id==F::tunnel_gain||id==F::tunnel_margin||id==F::tunnel_downlink_loss||id==F::tunnel_indoor||
-       id==F::tunnel_acquisition) {
+       id==F::tunnel_acquisition||id==F::tunnel_sonate_profile) {
         p.interrupt_rx();
         p.retry={};
     }
@@ -1659,7 +1739,8 @@ void Controller::select(F id,std::string value) {
     }
     state.selected=std::move(value);
     if(id==F::tunnel_key||id==F::tunnel_divider||id==F::tunnel_source||id==F::tunnel_target||
-       id==F::tunnel_gain||id==F::tunnel_margin||id==F::tunnel_downlink_loss||id==F::tunnel_indoor||id==F::tunnel_acquisition)
+       id==F::tunnel_gain||id==F::tunnel_margin||id==F::tunnel_downlink_loss||id==F::tunnel_indoor||
+       id==F::tunnel_acquisition||id==F::tunnel_sonate_profile)
         p.memory.clear_listeners();
     if(id==F::tunnel_key) {
         auto index=static_cast<std::size_t>(found-state.options.begin());
@@ -1669,6 +1750,8 @@ void Controller::select(F id,std::string value) {
     }
     if(id==F::tunnel_source||id==F::tunnel_target) {
         p.f(F::tunnel_prior_quiet).checked=false;
+        p.f(F::tunnel_record_pass).checked=false;
+        p.f(F::tunnel_multipass).checked=false;
         if(id==F::tunnel_source) {
             p.last_outcome.clear();
             p.display_simulated(true);
@@ -1681,13 +1764,15 @@ void Controller::select(F id,std::string value) {
         p.status(p.live()?(r?std::string(r->advisory)+" Confirm activation and authorization before TX.":
             "Auto offers one relay and pass. Check activation before scheduling."):"Local simulation · no radio.");
     }
+    if(id==F::tunnel_pass_use&&state.selected!="auto")p.f(F::tunnel_multipass).checked=false;
     if(id!=F::tunnel_acquisition)p.f(F::tunnel_probes).checked=false;
     p.refresh();p.preview();
 }
 void Controller::toggle(F id,bool value) {
     auto& p=*impl_;
     if(id!=F::tunnel_test_to_fail&&id!=F::tunnel_simulated_rx&&id!=F::tunnel_monitor_echo&&
-       id!=F::tunnel_probes&&id!=F::tunnel_prior_quiet)return;
+       id!=F::tunnel_probes&&id!=F::tunnel_prior_quiet&&id!=F::tunnel_multipass&&
+       id!=F::tunnel_record_pass)return;
     if(!p.visible||(!p.f(id).enabled&&value))return;
     if(id==F::tunnel_simulated_rx) {
         if(p.live()||!p.f(id).enabled)return;
@@ -1698,9 +1783,22 @@ void Controller::toggle(F id,bool value) {
     }
     if(!value&&p.f(id).checked&&p.busy()&&!p.listening()&&id!=F::tunnel_test_to_fail)stop();
     if(!value&&p.probing&&id==F::tunnel_probes&&p.f(id).checked)stop();
+    const bool restart_receive=id==F::tunnel_record_pass&&p.passive()&&p.f(id).checked!=value;
+    if(restart_receive) {
+        p.interrupt_rx();
+        p.memory.clear_listeners();
+    }
     p.f(id).checked=value;
     p.refresh();
     if(id==F::tunnel_probes&&p.configurable())p.preview();
+    if(id==F::tunnel_multipass||id==F::tunnel_record_pass) {
+        p.status(id==F::tunnel_record_pass?
+            (value?"Bounded pass recording enabled for the next live SONATE-2 receive session.":
+                   "Pass recording disabled for the next live SONATE-2 receive session."):
+            (value?"Multi-pass continuation enabled. Each pass requires a fresh approval.":
+                   "Multi-pass continuation disabled."));
+        if(p.configurable())p.preview(false);
+    }
 }
 bool Controller::enabled(C c) const {return impl_->enabled(c);}
 std::string Controller::transmit_disabled_reason(C c) const {
@@ -1715,8 +1813,11 @@ void Controller::activate(C command) {
             stop();
             if(command==C::tunnel_cancel&&p.memory.tx.pending()) {
                 p.memory.tx={};
-                p.last_outcome.clear();
-                if(!p.check_release)p.status("Cancelled · pending ciphertext discarded.");
+                if(!p.check_release) {
+                    const auto& result=p.f(F::tunnel_status).text;
+                    p.last_outcome=has_capture_result(result)?result+" · Pending ciphertext discarded.":"";
+                    p.status(p.last_outcome.empty()?"Cancelled · pending ciphertext discarded.":p.last_outcome);
+                }
                 p.refresh();
             }
             return;

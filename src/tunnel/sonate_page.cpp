@@ -91,6 +91,28 @@ Slot calendar(double utc,bool next) {
 Slot slot_at(double utc) {return calendar(utc,false);}
 Slot slot_after(double utc) {return calendar(utc,true);}
 
+FieldPlan field_plan(Slot slot, Profile profile) {
+    if(profile==Profile::sensitive)return {true,1,{slot.position,0}};
+    // Advance the pair number on active keys only. Re-entering a pass,
+    // skipping a key or starting late cannot change either coordinate.
+    std::int64_t cycle=0, active=0;
+    switch(profile) {
+    case Profile::balanced: cycle=3;active=2;break;
+    case Profile::extended: cycle=6;active=4;break;
+    case Profile::alternating: cycle=2;active=1;break;
+    default: throw std::invalid_argument("Unknown SONATE-2 field profile");
+    }
+    // Reduce first. There are 75 pairs, so 75 whole cycles reproduce
+    // the phase and coordinates, including at the pre-epoch boundary.
+    constexpr auto pairs=std::int64_t(coordinates/2);
+    static_assert(coordinates%2==0);
+    const auto period=cycle*pairs;
+    const auto n=(slot.index%period+period)%period;
+    if(n%cycle>=active)return {};
+    const auto pos=unsigned(2*((n/cycle*active+n%cycle)%pairs));
+    return {true,2,{pos,pos+1}};
+}
+
 unsigned required_positions(std::size_t planned_bytes) {
     if (planned_bytes > page_source_bytes)
         throw std::invalid_argument("SONATE-2 scheduled pages support at most 16 source bytes");

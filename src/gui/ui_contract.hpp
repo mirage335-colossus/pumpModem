@@ -138,6 +138,7 @@ enum class Field {
     virtual_recording_csv, virtual_recording_consent, virtual_recording_status, virtual_recording_stop,
     tunnel_map_projection, tunnel_map_rotation,
     tunnel_history,
+    tunnel_sonate_profile, tunnel_reply_yield, tunnel_multipass, tunnel_record_pass,
     count
 };
 enum class Command {

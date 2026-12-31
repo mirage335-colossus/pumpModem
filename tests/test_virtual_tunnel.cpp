@@ -14,6 +14,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
@@ -35,11 +37,46 @@ constexpr std::string_view message_text = "ab3pi";
 
 bool adverse() { return std::getenv("DATAPUMP_TEST_TUNNEL_AGED")!=nullptr; }
 bool dated() { return std::getenv("DATAPUMP_TEST_TUNNEL_DATED")!=nullptr; }
+bool paired() { return std::getenv("DATAPUMP_TEST_TUNNEL_PAIRED")!=nullptr; }
 
 std::size_t occurrences(std::string_view report,std::string_view label) {
     std::size_t count=0;
     for(auto at=report.find(label);at!=report.npos;at=report.find(label,at+label.size()))++count;
     return count;
+}
+
+// Check the ordinary session writer at both stations. Read only the
+// directory reported by this test run, never an existing user capture.
+void check_capture(std::string_view status,bool host) {
+    namespace fs=std::filesystem;
+    constexpr std::string_view saved="Pass recording saved · ";
+    const auto at=status.find(saved);
+    check(at!=status.npos&&status.find(" missing")==status.npos,
+          "Session did not save a complete virtual pass recording");
+    status.remove_prefix(at+saved.size());
+    const auto dir=fs::path(status.substr(0,status.find(" · ")));
+    check(dir.parent_path()==datapump::satellite::prediction_directory().parent_path()/"tunnel-passes"&&
+          dir.filename().string().starts_with("pass-"),"Unexpected session capture directory");
+    const auto bytes=fs::file_size(dir/"capture.f32le");
+    check(bytes&&bytes%4==0&&bytes<=900ull*48000*4&&fs::file_size(dir/"capture.tsv")>100,
+          "Recorded PCM or UTC index missing");
+    std::ifstream events(dir/"events.log");
+    const std::string journal{std::istreambuf_iterator<char>(events),{}};
+    check(journal.find("capture_summary")==journal.npos&&journal.find("virtual")!=journal.npos,
+          "Incomplete virtual pass journal");
+    if(host) {
+        const auto played=occurrences(journal,"\tplayed\\t");
+        check(played>0&&played+occurrences(journal,"\tmissed_key\\t")==64&&
+              occurrences(journal,"\tquiet\\t")==32&&journal.find("\tpass_end\\t")!=journal.npos,
+              "Session recording lost a transmission, quiet key or pass summary");
+    } else {
+        check(journal.find("\tverified\\t")!=journal.npos&&
+              occurrences(journal,"\tscheduled\\t")>=54,
+              "Receive journal lacks scheduled decisions or verified delivery");
+    }
+    events.close();
+    for(const char* file:{"capture.f32le","capture.tsv","events.log"})fs::remove(dir/file);
+    fs::remove(dir);
 }
 
 // Both endpoints use only the ordinary public catalog. The first rise
@@ -100,6 +137,10 @@ int receiver_guest() {
         check(station && station->guest(), "Tunnel receiver guest did not attach to its host");
 
         auto settings = base_settings();
+        if(paired()) {
+            settings.sonate_profile=datapump::tunnel::sonate::Profile::balanced;
+            settings.record_pass=true;
+        }
         if(dated())settings.target="auto";
         settings.live = true;
         std::stop_source stop;
@@ -109,7 +150,9 @@ int receiver_guest() {
         unsigned strong=0;
         bool unexpected=false;
         tunnel_ui::Events events;
+        std::string saved;
         events.status = [&](std::string status) {
+            if(status.find("Pass recording saved")!=status.npos)saved=status;
             std::cout << status << std::endl;
             if(!finish)return;
             if(memory.sonate_rx)strong=std::max(strong,memory.sonate_rx->strong());
@@ -123,6 +166,7 @@ int receiver_guest() {
         };
         tunnel_ui::run({settings, tunnel_ui::Action::monitor, {}, false}, memory, {}, events,
                        stop.get_token());
+        if(paired())check_capture(saved,false);
         const auto report=vr::bug_report();
         const auto decision=report.find(" Tunnel strong CPU ");
         check(decision!=report.npos,"No strong guest decision in the local report");
@@ -180,6 +224,11 @@ void check_sender_controls(double start,bool partial) {
     vr::configure(station_radio());
     tunnel_ui::Controller panel({},true);
     panel.show(true,practice_site,"AB3PI");
+    const bool retain=paired()&&!partial;
+    if(retain) {
+        panel.select(F::tunnel_sonate_profile,"balanced");
+        panel.toggle(F::tunnel_multipass,true);
+    }
     auto rise=start+120.;
     if(partial) {
         panel.select(F::tunnel_pass_use,"10");
@@ -247,11 +296,12 @@ void check_sender_controls(double start,bool partial) {
         check(panel.field(F::tunnel_map_projection).selected=="sky"&&maps>=2&&independent,
               "Scheduled playback stalled the sky view or tied map refresh to every audio update");
     }
-    check(panel.field(F::tunnel_message).enabled&&panel.enabled(C::tunnel_cancel)==partial&&
-          panel.field(F::tunnel_channel).enabled!=partial&&
-          (panel.field(F::tunnel_status).text.find("resume")!=std::string::npos)==partial,
+    const bool pending=partial||retain;
+    check(panel.field(F::tunnel_message).enabled&&panel.enabled(C::tunnel_cancel)==pending&&
+          panel.field(F::tunnel_channel).enabled!=pending&&
+          (panel.field(F::tunnel_status).text.find("resume")!=std::string::npos)==pending,
           "Local page outcome left the wrong draft or continuation state");
-    check(panel.field(F::tunnel_message).text==(partial?message_text:std::string_view{}),
+    check(panel.field(F::tunnel_message).text==(pending?message_text:std::string_view{}),
           "Completed local playback retained its draft or partial playback erased it");
     panel.edit(F::tunnel_message,"QSL?");
     check(panel.field(F::tunnel_message).text=="QSL?"&&panel.field(F::tunnel_channel).enabled&&
@@ -385,6 +435,10 @@ void run_host_case() {
     vr::configure(station_radio());
 
     auto settings = base_settings();
+    if(paired()) {
+        settings.sonate_profile=datapump::tunnel::sonate::Profile::balanced;
+        settings.record_pass=true;
+    }
     if(dated())settings.target="auto";
     settings.live = true;
     settings.approved = true;
@@ -404,6 +458,13 @@ void run_host_case() {
     check(approval.has_value(), "no supported SONATE-2 pass is available in the local orbit catalog");
     check(approval->plan.sonate_required && approval->plan.exchanges(),
           "pass planner did not produce a scheduled SONATE-2 page");
+    if(paired()) {
+        check(approval->plan.sonate_profile==datapump::tunnel::sonate::Profile::balanced&&
+              approval->plan.active_fields*2>=approval->plan.sonate_required&&
+              approval->plan.expected_positions>=approval->plan.sonate_required&&
+              approval->plan.exchanges()==96&&approval->plan.active_fields==64,
+              "paired host/guest integration did not approve the 64-field balanced calendar");
+    }
     // As in Controller::activate, freeze the Auto choice at approval.
     settings.target=approval->relay_id;
     if(adverse()||dated()) {
@@ -433,13 +494,16 @@ void run_host_case() {
     std::jthread sender([&](std::stop_token stop) {
         try {
             tunnel_ui::Events events;
+            std::string saved;
             events.status = [&](std::string text) {
+                if(text.find("Pass recording saved")!=text.npos)saved=text;
                 if (text.find("armed ") != std::string::npos) armed = true;
                 std::cout << text << std::endl;
             };
             tunnel_ui::Memory memory;
             tunnel_ui::run({settings, tunnel_ui::Action::send, payload, false, approval},
                            memory, {}, events, stop);
+            if(paired())check_capture(saved,true);
             check(!memory.tx.pending()&&memory.tx.records.empty(),
                   "Completed local playback locked the next message behind a retry");
         } catch (const std::exception& error) {
@@ -495,7 +559,7 @@ void run_host_case() {
     if(dated())std::cout<<report<<std::flush;
     const auto windows=occurrences(report," relay RF-window ");
     const auto missed=occurrences(report," Tunnel missed-key ");
-    check(windows+missed==approval->plan.exchanges()&&occurrences(report,"x relay ")==2*windows,
+    check(windows+missed==approval->plan.active_fields&&occurrences(report,"x relay ")==2*windows,
           "Host did not account for every scheduled key, relay outcome and RF window");
     // While armed, the host still listens locally until the first uplink.
     // During the simplex train only the guest can observe the downlink.

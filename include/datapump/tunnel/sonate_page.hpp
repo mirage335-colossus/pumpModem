@@ -13,6 +13,14 @@ inline constexpr double spacing=4., phase=2.;
 inline constexpr unsigned max_pass_slots=slots;
 inline constexpr std::array<unsigned,5> dimensions{54,56,58,60,72};
 inline constexpr double planning_cn0=24.; // USB-D engineering reference before operator reserve
+// A local, explicit calendar shared by both stations. Never infer it from
+// received data. Splitting the energy alone predicts a 3 dB cost, but the
+// extra acquisition cost matters. See the noisy USB page in validation.
+enum class Profile { sensitive, balanced, extended, alternating };
+constexpr unsigned bytes_per_field(Profile p) {return p==Profile::sensitive?1u:2u;}
+constexpr double planning_threshold(Profile p) {
+    return p==Profile::sensitive?planning_cn0:32.;
+}
 static_assert(source_count==page_minimum_observation_bytes);
 struct Slot {
     std::int64_t index;
@@ -21,6 +29,12 @@ struct Slot {
 };
 Slot slot_at(double utc);   // slot containing the timestamp
 Slot slot_after(double utc); // first scheduled key at or after the timestamp
+struct FieldPlan {
+    bool active{};
+    unsigned count{};
+    std::array<unsigned,2> positions{};
+};
+FieldPlan field_plan(Slot,Profile);
 
 // Input is planning_bytes(), with partially packed bytes rounded up to
 // their actual protection class. Receiver hypotheses never use this value.

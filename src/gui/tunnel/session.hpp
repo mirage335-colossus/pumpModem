@@ -48,6 +48,9 @@ struct Settings {
     std::uint64_t shift_hz=0;
     bool probes=false,prior_quiet=false,wide_if=false,if_inverted=false;
     bool sonate_fm=false; // Explicit demodulated monitor instead of USB/IF.
+    tunnel::sonate::Profile sonate_profile{};
+    unsigned usable_reply_percent=50;
+    bool multipass=false,record_pass=false;
     tunnel::DownlinkConfig downlink;
     unsigned pass_percent=0;
     SweepPolicy sweep_policy=SweepPolicy::automatic;
@@ -100,6 +103,7 @@ struct Outgoing {
     bool page=false;
     std::size_t page_exchanges=0;
     unsigned sonate_required=0;
+    tunnel::sonate::Profile sonate_profile{};
     std::bitset<tunnel::sonate::coordinates> attempted;
     double last_key=0;
     std::string relay_id{};
@@ -186,7 +190,7 @@ double masked_seconds(const satellite::Pass& visible,std::span<const satellite::
 std::vector<satellite::Pass> pass_geometry(const Settings&,const tunnel::Mission&,
     const tunnel::Relay&,double ready,double horizon_seconds=86400,double minimum_elevation_deg=10);
 tunnel::DownlinkConfig budget(const Settings&,const tunnel::Relay&);
-std::string sonate_budget_label(const tunnel::LinkBudget&);
+std::string sonate_budget_label(const tunnel::LinkBudget&,tunnel::sonate::Profile={});
 struct Schedule {
     unsigned divider=0;
     Train train;
@@ -202,6 +206,10 @@ struct Schedule {
     // Nonzero for the scheduled DP0SNX analog field. This is the minimum
     // number of distinct equations for the locally selected page class.
     unsigned sonate_required=0, fresh_positions=0;
+    tunnel::sonate::Profile sonate_profile{};
+    unsigned active_fields=0,available_positions=0,expected_positions=0,interruption_positions=0;
+    unsigned expected_after_14=0,expected_after_23=0;
+    bool reply_risk=false;
     // Screened virtual Auto pages only. A declined offer has no window.
     std::optional<unsigned> practice_positions;
     bool partial=false;

@@ -486,6 +486,158 @@ passed 31 of 31 and the shared contract group passed 28 of 28. The
 satellite panel application, virtual satellite and virtual scene
 checks also passed on the rebuilt code. No physical radio was used.
 
+### SONATE-2 scheduled fields and missing replies, 31 December 2026 UTC
+
+The [Cedar Park record](../_ref/satellites/SONATE-2/20261231-1048/README.md)
+contains the IC-7100's decisions and four original web streams. No local
+raw audio survived that pass. The [native regression](../tests/test_tunnel_sonate_recording.cpp)
+replays the earlier 29 December PCM through the application receiver. Its
+31 strong positions and 25 prior observations verified the continuation
+at field 81. The 31 December local decisions left 53 strong positions at
+pass end and no message. Lowering the vote gate by 3 or 6 dB on the saved
+winners admits 66 or 83 positions respectively, without another correct
+byte. The two IF-to-FM streams at the 3 dB lower gate produced 95 accepted
+windows on schedule and 99 shifted. The native four-stream replay matched
+the [retained comparison](../_ref/satellites/SONATE-2/20261231-1048/combine/README.md)
+including the shifted controls. Pooling the 120 strong observations gave
+53 correct and 26 incorrect winners. No operating threshold was relaxed.
+
+Applying every phase of each calendar to the **single-byte** strong-reply
+mask retains 35–36 replies for Balanced, 34–37 for Extended quiet and 26–27
+for Alternating. These counts cannot establish two-byte recovery from that
+pass. Changing the sequence, airtime pattern or station can change the relay's
+behavior. The 14- and 23-slot gaps motivate planning stress cases. Their
+cause remains unresolved. The separate 50% usable-reply default is an
+operator assumption. At 64 uplinks the nominal 32 usable pairs could supply
+64 positions. A 23-key loss could remove 16 uplinks, leaving 48 expected
+positions at that same fraction, short of even the minimum page.
+
+The [native analog page test](../tests/test_tunnel_sonate_page.cpp) uses
+48 kHz simulated regenerated FM with no added noise or spread. Twenty-seven
+intact pairs supplied 54 positions and exactly one verified unsigned page.
+Thirteen deliberate quiet keys contained matching interference. Delayed
+copies also exercised off-time controls. Quiet keys added no positions,
+and neither fit redelivered the page. The fit only screens new historical
+evidence. A raw strong decision, or a pass count, remains a candidate until
+page verification. The [radio tests](../tests/test_tunnel_radio.cpp) check
+exact float samples, gaps, event timestamps and bounded overflow.
+Their pre-playback cancellation and radio-error cases also check release of
+the radio, interruption reason, readable capture and final path. An early
+GUI layout overlapped the schedule label. The native panel checks cover the
+corrected placement, disabled controls and opt-in recording lifecycle.
+
+**Acquisition and verification.** The paired seven-chip markers in
+[the native detector](../src/tunnel/sonate_signal.cpp) separate adjacent
+pilots, including 95 → 0, from one another and from the existing one-byte
+format. Checking competitors at only the winning delay initially admitted
+an adjacent pilot. The receiver compares all three rival patterns over
+the search window and requires a 1.20 marker ratio for both weak and
+strong paired evidence. Offsets and adjacent-pilot IF views also exercise
+the independent nominal-carrier projection. The reverse direction is
+asymmetric. An initial test that required zero Sensitive strong decisions
+on paired audio failed. Preserving the existing one-byte detector, a
+complete clean FM pass of 64 Balanced fields produced 62 strong Sensitive
+positions but no verified message. A count alone cannot identify a profile.
+
+**Noise calibration.** The bounded USB-D and FM comparison used the native
+`transmit` → `simulate_downlink` → `PageReceiver` path, AB3PI to DP0SNX,
+18/4 flags, 200 ms simulated delay, 550 Hz carrier offset, zero spread
+and noise before front-end filtering. Each cold trial started a new receiver
+at the scheduled key 1798714094 + 12i UTC for i = 0…5, with seed 731+i
+and byte values (166+31i) and (57+49i) modulo 256. Sensitive used only
+the first byte. The initial marker-only timing search gave the following
+correct strong counts out of 6 single or 12 paired positions.
+
+| C/N₀ in dB-Hz | USB Sensitive | USB Balanced | FM Sensitive | FM Balanced |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 0 | 0 | 1 | 0 |
+| 24 | 4 | 0 | 0 | 0 |
+| 27 | 6 | 0 | 0 | 0 |
+| 30 | 6 | 2 | 0 | 0 |
+| 33 | 6 | 8 | 1 | 0 |
+| 39 | 6 | 12 | 6 | 2 |
+| 46 | 6 | 12 | 6 | 12 |
+
+At 33 dB-Hz USB had one additional incorrect paired winner. At 39 dB-Hz
+FM had three. These six fields per level are a diagnostic comparison,
+not field-success probabilities. In particular the USB planning reference
+does not qualify the FM discriminator.
+
+The [complete-page comparison](../tests/test_tunnel_sonate_page.cpp)
+uses `ab3pi` and all 96 four-second opportunities starting at the same
+epoch. The receiver keeps its history. Each slot uses seed 731 plus its
+index in the pass. Quiet and suppressed fields have a zero RF envelope
+before noise. The half-reply case retains only absolute slot indices
+divisible by three, which is every other active Balanced uplink.
+With marker-only timing and 64 replies, the USB receiver verified at 30,
+32 and 33 dB-Hz. At 27 it collected only three strong positions and failed.
+At 32 it had 96 correct strong candidates before fitting and 116 distinct
+strong positions at pass end. With 32 replies it verified at 32 dB-Hz
+with 40 correct initial strong positions and 54 at pass end. At 46 dB-Hz
+all 64 positions from those 32 replies were correct on the first search.
+Sensitive verified with 96 replies at 24 dB-Hz, with 48 correct initial
+strong positions and 50 at pass end. Verification can also use ranked weak
+observations. A verified result need not imply 54 raw strong detections.
+
+Each test invocation seals fresh public pages. The samples and counts can
+therefore vary with the protected bytes even at the same noise seed. The
+longer native rerun at 32 dB-Hz with half the replies gave 42 correct raw
+strong positions, 54 at pass end and a verified page. At 33 the same
+mask gave 48 correct raw, 54 at pass end and a verified page. The full
+27 dB-Hz rerun again failed. These cases justify screening paired offers
+at 32 dB-Hz after the independent margin, rather than relying on the
+3.0103 dB energy-per-bit difference alone. The original 24 dB-Hz reference
+remains specific to Sensitive. Longer fades, correlated uplink losses and
+actual station noise remain unqualified.
+
+The alternative timing trial summed the expected marker score and the two
+normalized lane maxima at each common time and frequency. It then rescored
+the marker at the selected interval and compared the strongest rival over
+the grid. Results from a temporary overwritten score and a same-delay-only
+rival were discarded. With the corrected trial, USB at 20, 27, 30, 33, 39
+and 46 dB-Hz yielded 0, 0, 2, 10, 12 and 12 correct strong bytes out of 12.
+At pilots 0, 1, 23, 55 and 95 the adjacent-pilot and one-byte controls
+each yielded 0/10 strong paired lanes. Retaining the highest rival across
+both coarse and fine sweeps reduced the 33 dB-Hz result to 6/12.
+The extra byte searches at every timing point improved one intermediate
+level but did not improve 27 or 30. Keep marker-only timing and score
+the two byte alphabets on the selected interval. Revisit this trade-off
+if recorded paired signals show persistent acquisition misses near 33.
+
+**Application checks.** The shared virtual FM-D test played 64 fields with
+32 quiet keys, logged 128 distinct transmitted coordinates and observed
+49 modeled relay emissions. Both stations saved their audio and event
+indexes. The guest verified the scheduled page. A separate two-process
+GUI run selected Balanced at both ends, starting with the default IF scan.
+The guest displayed `ab3pi` and host playback finished. The original
+32-test Tunnel run passed 31 tests and exposed the label overlap above.
+The seven affected CTest cases including the corrected GUI passed on
+rebuild. These are simulated exchanges, not a paired RF demonstration.
+
+**Field layout choice.** The [length trials](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md)
+record 3/5 successful observations at 96 characters, 1/3 at 128 and 0/2 at
+256. These small samples support keeping the information field at 96
+characters. They cannot predict spacecraft acceptance of a different
+sequence. A native layout comparison used pilot 23, bytes A6 and 39 hex,
+the paired marker, the production binary alphabet and 12 kHz projected
+samples after the flat no-noise channel with 1.5 s known delay. The two
+contiguous 43-character lanes and a differentially re-encoded alternating
+character layout both produced zero stuffed information bits on that input.
+They had 40 and 41 body-symbol changes and 262 and 254 AFSK tone changes.
+
+For each lane the comparison fixed the other byte to its true value and
+ranked all 256 matching-layout templates by absolute normalized correlation.
+Mask lengths were 0, 2, 4, 8 and 16 characters starting at body offsets
+0, 20, 43 and 68. Both layouts ranked the true template first throughout.
+At length 16 the alternating layout lost exactly eight characters per lane
+and the contiguous layout lost zero to sixteen. The smallest true-minus-best-
+wrong margins at that length were 0.349 versus 0.520. This optimistic
+calculation knows the timing, erasures and other byte. It omits noise,
+acquisition error and fades. The contiguous layout permits independent
+native byte searches. Reconsider character interleaving if recorded
+intra-field bursts justify testing its coupled differential state under
+noise. Whole missing replies cannot benefit from that rearrangement.
+
 ### Satellite Tunnel and prediction coverage, 31 December 2026 UTC
 
 The native Linux Release build on a Ryzen 5 PRO 5650U exercised

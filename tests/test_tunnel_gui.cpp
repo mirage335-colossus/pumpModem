@@ -519,6 +519,8 @@ void offline_transmit_schedule() {
           "Typical downlink default, label or scheduled SONATE-2 budget missing");
     panel.select(F::tunnel_indoor,"10");
     check(!panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.starts_with("TX · Next SONATE-2")&&
+          panel.field(F::tunnel_rate).text.find("23.0 dB-Hz after margin")!=std::string::npos&&
           panel.field(F::tunnel_outlook).text.find("23.0 dB-Hz after margin")!=std::string::npos,
           "Auto lost the separate indoor loss or failed to explain the excluded pass");
     panel.select(F::tunnel_downlink_loss,"135");
@@ -577,6 +579,15 @@ void offline_transmit_schedule() {
     check(!panel.enabled(C::tunnel_transmit)&&!panel.transmit_disabled_reason(C::tunnel_transmit).empty()&&
           panel.enabled(C::tunnel_cancel)&&panel.transmit_disabled_reason(C::tunnel_cancel).empty(),
           "An armed Tunnel pass should explain the transmit lock and allow cancellation");
+    const auto armed_profile=panel.field(F::tunnel_sonate_profile).selected;
+    check(!panel.field(F::tunnel_sonate_profile).enabled&&!panel.field(F::tunnel_multipass).enabled&&
+          !panel.field(F::tunnel_record_pass).enabled,
+          "Arming a pass left profile, continuation or recording controls active");
+    panel.select(F::tunnel_sonate_profile,"balanced");
+    panel.toggle(F::tunnel_multipass,true);
+    check(panel.field(F::tunnel_sonate_profile).selected==armed_profile&&
+          !panel.field(F::tunnel_multipass).checked&&panel.running(),
+          "Armed pass silently accepted a profile or continuation change");
     check(std::ranges::any_of(tunnel::relays(),[&](const auto& relay) {
         return waiting.find(relay.name)!=std::string::npos;
     }),"Waiting TX status lost its approved relay");
@@ -979,6 +990,20 @@ void pass_planning() {
             check(!same().fits(),"A busy IF receiver was credited with unprocessed coverage");
             aged.if_capacity=true;aged.wide_if=false;
             check(!same().fits(),"Sequential USB tiles were treated as simultaneous payload coverage");
+            matrix_ui::SatelliteHardware offline;
+            offline.satellite_clock=[later]{return later;};
+            offline.discover=[](auto,auto){return matrix_ui::Ic7100Usb{.error="Disconnected fixture"};};
+            tunnel_ui::Controller panel(offline,true);
+            panel.show(true,mission.station(),"AB3PI");
+            panel.select(F::tunnel_acquisition,"usb");
+            panel.edit(F::tunnel_message,"ab3pi");
+            const auto& blocked=panel.field(F::tunnel_outlook).text;
+            check(!panel.enabled(C::tunnel_transmit)&&
+                  blocked.find("downlink uncertainty exceeds RX search near peak")!=blocked.npos&&
+                  blocked.find("vs ±200.0 Hz) · refresh Satellite Predictions")!=blocked.npos&&
+                  panel.field(F::tunnel_rate).text.starts_with("TX · Next SONATE-2"),
+                  "Aged USB preview omitted the reason or remedy for the unavailable pass · "+blocked);
+            panel.show(false);
             aged.wide_if=true;aged.shift_ppm=11.;
             check(!same().fits()&&same().downlink_hz<same().receiver_hz,
                   "A broad downlink search rescued an uplink outside the relay passband");
@@ -1375,6 +1400,27 @@ void run(bool all) {
         panel.poll(true);
         panel.select(F::tunnel_target,"sonate-2");
         panel.select(F::tunnel_acquisition,"if");
+        check(panel.field(F::tunnel_reply_yield).visible&&panel.field(F::tunnel_reply_yield).enabled,
+              "Physical Auto reply-yield assumption was unavailable");
+        panel.select(F::tunnel_reply_yield,"10");
+        check(panel.field(F::tunnel_reply_yield).selected=="10"&&
+              panel.field(F::tunnel_rate).text.find("10% assumed usable return replies")!=std::string::npos&&
+              panel.field(F::tunnel_rate).text.find(" expected")!=std::string::npos,
+              "Physical Auto preview did not state the assumed usable-reply fraction and expected count");
+        panel.select(F::tunnel_reply_yield,"50");
+        check(panel.field(F::tunnel_monitor_echo).visible&&panel.field(F::tunnel_monitor_echo).enabled&&
+              !panel.field(F::tunnel_monitor_echo).checked,
+              "Ordinary Satellite page did not expose opt-in live echo decoding");
+        panel.toggle(F::tunnel_monitor_echo,true);
+        check(panel.field(F::tunnel_monitor_echo).checked,"Live echo decoding could not be enabled");
+        panel.toggle(F::tunnel_monitor_echo,false);
+        check(panel.field(F::tunnel_record_pass).visible&&panel.field(F::tunnel_record_pass).enabled,
+              "Bounded pass recording was unavailable for live SONATE-2");
+        panel.toggle(F::tunnel_record_pass,true);
+        check(panel.field(F::tunnel_record_pass).checked&&
+              panel.field(F::tunnel_status).text.find("recording enabled")!=std::string::npos,
+              "Live pass recording opt-in was not acknowledged");
+        panel.toggle(F::tunnel_record_pass,false);
         panel.edit(F::tunnel_message,"separate approval");
         for(auto id:{F::tunnel_sim_pass,F::tunnel_blocked_edges,F::tunnel_spread,F::tunnel_simulated_rx})
             check(!panel.field(id).visible&&!panel.field(id).enabled,"Simulation control leaked into live operation");
@@ -1474,6 +1520,17 @@ void run(bool all) {
           app.field(F::tunnel_margin).selected=="13"&&app.field(F::tunnel_spread).selected=="hf"&&
           app.field(F::tunnel_sim_pass).selected=="0"&&!app.field(F::tunnel_simulated_rx).checked,
           "Bad defaults");
+    check(app.field(F::tunnel_sonate_profile).selected=="sensitive"&&
+          app.field(F::tunnel_reply_yield).selected=="50"&&
+          !app.field(F::tunnel_reply_yield).enabled&&
+          !app.field(F::tunnel_multipass).checked&&!app.field(F::tunnel_record_pass).checked&&
+          app.field(F::tunnel_sonate_profile).visible,
+          "SONATE defaults must retain the legacy waveform and require recording or continuation opt-in");
+    check(app.field(F::tunnel_sonate_profile).options.size()==4&&
+          app.field(F::tunnel_reply_yield).options.size()==10&&
+          std::ranges::any_of(app.field(F::tunnel_reply_yield).options,[](const auto& option){return option.id=="10";})&&
+          std::ranges::any_of(app.field(F::tunnel_reply_yield).options,[](const auto& option){return option.id=="25";}),
+          "SONATE operating profiles or reply assumptions are missing");
     check(app.field(F::tunnel_source).selected=="live"&&!app.field(F::tunnel_source).options.front().enabled&&
           !app.field(F::tunnel_monitor_echo).enabled&&!app.field(F::tunnel_spread).visible&&
           !app.enabled(C::tunnel_transmit)&&!app.enabled(C::tunnel_transmit_noise)&&
@@ -1495,6 +1552,29 @@ void run(bool all) {
     }
     map_and_row(app);
     app.select(F::tunnel_target,"sonate-2");
+    const auto& reply_control=*std::ranges::find_if(controls,[](const auto& c){
+        return c.field==F::tunnel_reply_yield&&c.page==P::tunnel_satellite;
+    });
+    check(reply_control.label=="Usable replies"&&
+          std::string(reply_control.help).find("satellite replies that are usable at the ground station")!=std::string::npos,
+          "SONATE reply-yield setting must state which fraction is assumed usable");
+    check(app.field(F::tunnel_sonate_profile).enabled&&
+          !app.field(F::tunnel_record_pass).enabled&&
+          app.field(F::tunnel_record_pass).disabled_text=="Live audio recording only",
+          "SONATE options were unavailable for the explicit spacecraft");
+    app.select(F::tunnel_sonate_profile,"balanced");
+    app.toggle(F::tunnel_multipass,true);
+    check(app.field(F::tunnel_sonate_profile).selected=="balanced"&&
+          app.field(F::tunnel_reply_yield).selected=="50"&&
+          app.field(F::tunnel_multipass).checked,
+          "SONATE profile or opt-in continuation did not reach the ordinary Satellite page");
+    app.select(F::tunnel_pass_use,"page");
+    check(!app.field(F::tunnel_multipass).visible&&!app.field(F::tunnel_multipass).checked,
+          "Multi-pass continuation remained armed for one-pass Page mode");
+    app.select(F::tunnel_pass_use,"auto");
+    app.select(F::tunnel_sonate_profile,"sensitive");
+    app.select(F::tunnel_reply_yield,"50");
+    app.toggle(F::tunnel_multipass,false);
     app.select(F::tunnel_sim_pass,"sonate-tumble");
     check(app.field(F::tunnel_sim_pass).selected=="sonate-tumble"&&
           app.field(F::tunnel_rate).text.find("conditional on activation")!=std::string::npos&&

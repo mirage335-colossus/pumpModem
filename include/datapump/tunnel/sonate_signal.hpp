@@ -21,6 +21,9 @@ inline constexpr unsigned extent = field_size * width - skip;
 // Public, fixed field choice and absolute scheduled coordinate. This is an
 // analog modem field, not an AX.25 parser or variable-length packet decoder.
 Bytes field(unsigned slot, unsigned value);
+// The paired marker occupies the seven chips after the three-character
+// prefix. Each of the two protected bytes then uses 43 characters.
+Bytes paired_field(unsigned slot, unsigned first, unsigned second);
 
 struct Hit {
     float vote = 0;
@@ -47,6 +50,14 @@ public:
     // the same private scratch capacity and refine the same ranked choices.
     void search(std::span<const float> samples, Ranked& out, float hz,
                 unsigned stride = 2) const;
+    // Search both independent 43-character lanes in one common timing/tone
+    // window. The second lane uses noncoherent energy to discard its unknown
+    // carrier phase at the boundary.
+    void search_pair(std::span<const float> samples,
+                     std::array<Ranked, 2>& out, float hz,
+                     unsigned stride = 2, Hit* shared_timing = nullptr,
+                     float* strongest_competitor = nullptr,
+                     bool pilot_only = false) const;
 
 private:
     struct Impl;
@@ -57,6 +68,9 @@ struct Decision {
     unsigned slot = 0, value = 0;
     double vote = 0, ratio = 0, delay = 0, hz = 0, seconds = 0;
     int polarity = 0, tracked = 0;
+    bool paired = false;
+    double pilot_ratio = 0;
+    double pilot_score = 0;
     bool strong() const;
     bool weak() const;
     double merit() const;
@@ -78,6 +92,10 @@ public:
     Decision decide(unsigned slot, std::span<const float> x,
                     double relative_start, double center = 1.49,
                     double half = .16, double nominal = -14.,
+                    bool track = true, double score_scale = 1.);
+    std::array<Decision, 2> decide_pair(unsigned slot, std::span<const float> x,
+                    double relative_start, double center = 1.59,
+                    double half = .26, double nominal = -14.,
                     bool track = true, double score_scale = 1.);
     void reset();
 
