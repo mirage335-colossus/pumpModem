@@ -2,6 +2,7 @@
 #include "datapump/execution_resources.hpp"
 #include "datapump/virtual_radio/diagnostics.hpp"
 #include "datapump/virtual_radio/frame.hpp"
+#include "datapump/virtual_radio/speaker.hpp"
 
 #include <array>
 #include <chrono>
@@ -30,7 +31,8 @@ class DiagnosticLog {
 public:
     void append(Diagnostic,double utc,std::uint64_t epoch,unsigned rate);
     std::string report(bool guest,double utc,std::uint64_t epoch,unsigned rate,
-                       const Radio&,double sample_ppm,double rf_ppm);
+                       const Radio&,double sample_ppm,double rf_ppm,
+                       std::optional<Speaker::Stats> monitor,bool monitor_failed);
     void clear();
 };
 }

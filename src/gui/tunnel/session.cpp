@@ -694,7 +694,9 @@ std::string candidate_counts(const sonate::ProfileReceiver& profiles,bool last=f
         out+=sonate::profile_name(rx.profile());
         out+=" "+std::to_string(last?rx.last_pass_strong():rx.pass_strong());
     }
-    return out+(last?" strong positions last pass (candidates)":" strong positions (candidates)");
+    return out+(last?" strong positions last pass":" strong positions")+
+        " · page needs "+std::to_string(sonate::source_count)+
+        "+ candidates in one profile, including weak";
 }
 
 // One writer for the selected pass. A monitor can wait many hours before
@@ -1002,6 +1004,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         if(!field.active)return;
         using Loss=sonate::PageReceiver::CaptureLoss;
         const auto reason=loss==Loss::short_capture?virtual_radio::Missing::short_capture:
+            loss==Loss::timeline?virtual_radio::Missing::timeline:
             loss==Loss::format_change?virtual_radio::Missing::retune:virtual_radio::Missing::discontinuity;
         virtual_radio::record(station,{.modem=Modem::tunnel,.outcome=Outcome::interrupted,
             .norad=norad,.position=int(field.positions[0]),.utc=slot.utc,.missing=reason,.samples=samples,.field_profile=profile});
@@ -1064,7 +1067,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     sonate::PageReceiver::AlternateProjection alternate;
     if(!station&&!sending)state.if_capacity=false;
     double last_activity=0.,last_rx=0.;
-    double held_dial=0;
+    double held_dial=0,consumed_until=0;
     PacketListenExtension packet_listen_extension;
     unsigned reviewed_fields=0,reviewed_strong=0;
     std::string verified_profile;
@@ -1091,11 +1094,14 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         return counts;
     };
     std::size_t simulated_deliveries=0;
-    const auto page_result=[&](std::optional<sonate::Reception> result,sonate::Profile profile,bool final=false) {
+    const auto page_result=[&](std::optional<sonate::Reception> result,sonate::Profile profile,
+                               bool final=false,double profiles_s=virtual_radio::unmeasured) {
         if(!result||memory.clear_rx||stop.stop_requested())return;
         if(station&&!final&&!result->quiet) {
             if(!auto_receive||sending||profile==sonate::Profile::sensitive)++reviewed_fields;
             const auto field=sonate::field_plan(result->slot,profile);
+            const auto after=std::isfinite(profiles_s)?
+                std::uint64_t(std::llround(radio->queued_seconds()*radio_sample_rate)):0;
             for(unsigned lane=0;lane<field.count;++lane) {
                 const auto& d=lane?result->second:result->decision;
                 if(d.strong())++reviewed_strong;
@@ -1106,7 +1112,10 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                     .backlog_samples=queue.queued,.peak_backlog_samples=queue.peak,
                     .vote=d.vote,.ratio=d.ratio,.timing_s=d.delay,.processing_s=d.seconds,.tracking=d.tracked,
                     .cleared_blocks=queue.cleared_blocks,.stream_breaks=queue.stream_breaks,
-                    .field_profile=profile});
+                    .field_profile=profile,.marker_ratio=d.paired?d.pilot_ratio:virtual_radio::unmeasured,
+                    .marker_accepted=d.marker_ok(),.strong_positions=lane?-1:int(result->strong),
+                    .candidate_positions=lane?-1:int(result->review.candidates),
+                    .profiles_s=lane?virtual_radio::unmeasured:profiles_s,.after_profiles_samples=after});
             }
         }
         if(s.live&&((!result->quiet&&(result->decision.strong()||result->second.strong()))||result->message)) {
@@ -1161,7 +1170,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             if(events.received)events.received(std::move(message));
         }
     };
-    auto gap=[&](bool interrupted=false) {
+    auto gap=[&](bool interrupted=false,bool retuned=false) {
+        consumed_until=0;
         recording.event("gap",interrupted);
         if(events.plot_gap)events.plot_gap();
         projector.reset();
@@ -1169,7 +1179,9 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         carrier.reset();
         field_search.reset();
         clear_requested();
-        if(listen_page)state.sonate_rx->discontinuity();
+        using Loss=sonate::PageReceiver::CaptureLoss;
+        if(listen_page)state.sonate_rx->discontinuity(interrupted?Loss::timeline:
+            retuned?Loss::format_change:Loss::discontinuity);
         const auto before=progress();
         for(auto* rx:listeners)if(rx) {
             if(interrupted||stop.stop_requested())rx->discontinuity();
@@ -1185,13 +1197,22 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         const auto before=progress();
         if(listen_page) {
             const auto input=ssb?sonate::Input::usb:sonate::Input::fm;
+            const auto started=ProbeMonoClock::now();
+            const auto elapsed=[&]{return std::chrono::duration<double>(ProbeMonoClock::now()-started).count();};
             if(sending) {
                 auto& branch=state.sonate_rx->at(echo_branch);
-                page_result(branch.consume(utc,pcm,false,input,alternate),branch.profile());
+                auto result=branch.consume(utc,pcm,false,input,alternate);
+                page_result(std::move(result),branch.profile(),false,elapsed());
             } else {
                 auto results=state.sonate_rx->consume(utc,pcm,false,input,alternate);
-                for(unsigned i=0;i<state.sonate_rx->size();++i)
-                    page_result(std::move(results[i]),state.sonate_rx->at(i).profile());
+                // One duration for the whole scheduled call, including
+                // all projections, detectors, quiet controls and verification.
+                double duration=elapsed();
+                for(unsigned i=0;i<state.sonate_rx->size();++i) {
+                    const bool reported=results[i]&&!results[i]->quiet;
+                    page_result(std::move(results[i]),state.sonate_rx->at(i).profile(),false,duration);
+                    if(reported)duration=virtual_radio::unmeasured;
+                }
             }
             if(scheduled||!ssb)return;
         }
@@ -1241,7 +1262,11 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         };
         const auto rf=rx_frequency(utc);
         if(station)radio->track_packet(relay->norad,listen_page&&!sending&&!probing);
-        if(ssb)held_dial=sideband_dial(rf+delta,rx_frequency(utc+2.5)+delta,held_dial);
+        const auto previous_dial=held_dial;
+        const bool page_if=wide&&tracked&&decode&&listen_page&&!probing;
+        if(page_if)held_dial=page_if_dial(utc,consumed_until,rf+delta,
+            rx_frequency(page_if_window_end(utc))+delta,held_dial);
+        else if(ssb)held_dial=sideband_dial(rf+delta,rx_frequency(utc+2.5)+delta,held_dial);
         auto block=wide?radio->receive_if(held_dial+ssb_carrier_hz,12000,stop):
                    ssb?radio->receive_ssb(held_dial,12000,stop):
                        radio->receive(reply_dial?reply_dial:std::round(rf/100.)*100.,12000,stop);
@@ -1252,7 +1277,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             return;
         }
         report_tuning(wide?"IF 12 kHz":ssb?"USB-D":"FM-D",block.rx_hz);
-        if(block.discontinuity)gap();
+        if(block.discontinuity)gap(false,wide&&previous_dial>0&&held_dial!=previous_dial);
         // An empty or muted stream cannot establish a quiet channel. Date
         // the last usable audio at capture, never when a backlog is read.
         const double captured_begin=block.start_utc+.001*applied_ms;
@@ -1331,6 +1356,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             throw;
         }
         if(listen_page&&wide)recording.audio(block,mode,ramp,view);
+        if(page_if)consumed_until=block.start_utc+double(block.pcm.size())/sample_rate;
         alternate={};
         if(!station&&wide&&decode&&edge_mode) {
             const auto elapsed=std::chrono::duration<double>(ProbeMonoClock::now()-work_start).count();

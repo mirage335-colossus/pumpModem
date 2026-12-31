@@ -262,6 +262,83 @@ void check_tunnel_epoch_startup() {
              <<" steady speaker pulls\n";
 }
 
+void check_playback_stats() {
+    struct Gate {
+        std::mutex mutex;
+        std::condition_variable_any ready;
+        std::promise<void> entered;
+        unsigned requested=0,completed=0;
+        std::array<bool,3> silent{};
+    } gate;
+    Speaker::Hooks hooks;
+    hooks.playback=[&](const auto& next,std::stop_token stop) {
+        gate.entered.set_value();
+        for(unsigned i=0;i<gate.silent.size();++i) {
+            {
+                std::unique_lock lock(gate.mutex);
+                if(!gate.ready.wait(lock,stop,[&]{return gate.requested>i;}))return;
+            }
+            std::vector<float> output(i==1?sample_rate:sample_rate/20);
+            if(next(output)!=output.size())return;
+            const bool silent=std::ranges::all_of(output,[](float value){return value==0;});
+            {
+                std::lock_guard lock(gate.mutex);
+                gate.silent[i]=silent;
+                ++gate.completed;
+            }
+            gate.ready.notify_all();
+        }
+        wait_for_close(stop);
+    };
+    Speaker speaker("default",std::move(hooks));
+    if(gate.entered.get_future().wait_for(2s)!=std::future_status::ready)
+        throw std::runtime_error("Speaker statistics callback did not start");
+    const auto request=[&](unsigned completed) {
+        std::unique_lock lock(gate.mutex);
+        gate.requested=completed;
+        gate.ready.notify_all();
+        if(!gate.ready.wait_for(lock,2s,[&]{return gate.completed>=completed;}))
+            throw std::runtime_error("Speaker statistics callback did not complete");
+    };
+
+    request(1);
+    const auto cold=speaker.stats();
+    if(!gate.silent[0]||cold.started||cold.underruns)
+        throw std::runtime_error("Initial startup padding counted as an underrun");
+
+    Radio radio;
+    const auto packet=tone(.2);
+    for(unsigned i=0;i<8;++i)speaker.push(packet,radio,1);
+    std::this_thread::sleep_for(180ms);
+    request(2);
+    const auto starved=speaker.stats();
+    if(starved.underruns!=1||!starved.started)
+        throw std::runtime_error("Post-start device starvation was not counted");
+
+    for(unsigned i=0;i<8;++i)speaker.push(packet,radio,1);
+    std::this_thread::sleep_for(180ms);
+    request(3);
+    const auto recovered=speaker.stats();
+    if(recovered.underruns!=1||!recovered.started||gate.silent[2])
+        throw std::runtime_error("Speaker recovery lost its underrun history or audio");
+
+    // Ordinary-monitor capacity is 32 packets. Every evicted packet is
+    // counted once, and a speed change resets the epoch's statistics.
+    for(unsigned i=0;i<40;++i)speaker.push(packet,radio,1);
+    const auto full=speaker.stats();
+    if(full.queued!=32||full.dropped!=13||full.underruns!=1)
+        throw std::runtime_error("Speaker queue/drop statistics are inaccurate");
+    speaker.push(packet,radio,2);
+    const auto accelerated=speaker.stats();
+    if(accelerated.queued!=1||accelerated.dropped||accelerated.underruns||accelerated.started)
+        throw std::runtime_error("Speed change did not start a fresh statistics epoch");
+    speaker.reset();
+    const auto reset=speaker.stats();
+    if(reset.queued||reset.dropped||reset.underruns||reset.started)
+        throw std::runtime_error("Explicit time reset retained speaker statistics");
+    std::cout<<"Speaker underrun, queue and drop statistics passed\n";
+}
+
 // Feed continuous 700 Hz (14 cycles per packet) to a 50 ms device.
 // A whole packet burst may be delayed while an Auto search completes.
 void check_paced_monitor(unsigned requested,unsigned achieved) {
@@ -532,6 +609,7 @@ int main() {
 
         check_monitor_agc();
         check_accelerated_buffer();
+        check_playback_stats();
         check_tunnel_epoch_startup();
         check_paced_pitch_stability(2,false);
         check_paced_pitch_stability(1,true);

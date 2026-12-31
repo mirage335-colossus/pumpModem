@@ -1,6 +1,8 @@
 #include "datapump/virtual_radio/audio.hpp"
 #include "datapump/virtual_radio/device.hpp"
 #include "datapump/satellite/rig.hpp"
+#include "datapump/tunnel/sonate_receiver.hpp"
+#include "tunnel/packet_listen.hpp"
 #include "tunnel/radio.hpp"
 #include <atomic>
 #include <cassert>
@@ -18,8 +20,9 @@ public:
     bool transmit=false;
     std::atomic_uint reads{0},timeline{1};
     unsigned writes=0,opened=0,closed=0,norad=0;
+    double start_utc=1700000000.;
     bool guest() const noexcept override {return false;}
-    double utc() const noexcept override {return 1700000000.+reads.load()*.02;}
+    double utc() const noexcept override {return start_utc+reads.load()*.02;}
     unsigned speed() const noexcept override {return 1;}
     std::uint64_t epoch() const noexcept override {return timeline.load();}
     void tune(const satellite::RigPlan& p) override {norad=p.tunnel_norad;}
@@ -28,7 +31,8 @@ public:
     bool begin_capture() override {++opened;return true;}
     void end_capture() override {++closed;}
     bool read(virtual_radio::Samples& block,double& time,std::uint64_t& generation,std::stop_token) override {
-        block.fill(.25f);time=1700000000.+reads.fetch_add(1)*.02;generation=epoch();return true;
+        block.fill(.25f);time=start_utc+reads.fetch_add(1)*.02;
+        generation=epoch();return true;
     }
     bool write(const virtual_radio::Samples& block,std::stop_token) override {
         for(float value:block) assert(std::isfinite(value));
@@ -111,6 +115,62 @@ void check_virtual_tunnel_capture_lookahead() {
     ordinary.stop();
     virtual_radio::station.store({});
 }
+
+void check_page_if_retune_window() {
+    namespace sonate=tunnel::sonate;
+    constexpr double key=1798714094.,rf=145825000.,held=rf-tunnel::ssb_carrier_hz;
+    gui::matrix_ui::SatelliteHardware hardware;
+    hardware.discover=[](std::string_view,std::string_view){return gui::matrix_ui::virtual_ic7100_usb();};
+    // Pass constant samples through the native capture and field assembly.
+    // Completion here means a detector decision, never a decoded message.
+    for(bool protect:{false,true}) {
+        auto station=std::make_shared<Fake>();
+        station->start_utc=key+.5;
+        virtual_radio::station.store(station);
+        tunnel_ui::Radio radio(hardware);
+        radio.track_packet(59112,true);
+        unsigned losses=0,decisions=0;
+        sonate::PageReceiver receiver({},"0",{},true,
+            [&](sonate::Slot slot,sonate::PageReceiver::CaptureLoss why,unsigned n) {
+                if(why==sonate::PageReceiver::CaptureLoss::discontinuity) {
+                    assert(slot.utc==key&&n>=17000&&n<23000);
+                    ++losses;
+                }
+            },sonate::Profile::balanced);
+        double consumed=0;
+        const auto read=[&](double dial) {
+            auto block=radio.receive_if(dial+tunnel::ssb_carrier_hz,12000);
+            consumed=block.start_utc+double(block.pcm.size())/48000.;
+            if(auto hit=receiver.consume(block.start_utc,block.pcm,block.discontinuity,sonate::Input::usb)) {
+                assert(hit->slot.utc==key&&!hit->quiet&&!hit->message);
+                ++decisions;
+            }
+            return block.discontinuity;
+        };
+        while(consumed<key+1.40)read(held);
+        wait_for_buffer(radio,.98);
+        const auto utc=station->utc();
+        assert(utc>=key+2.35&&utc<key+2.56);
+        const auto next=protect?tunnel_ui::page_if_dial(utc,consumed,rf+245.,rf+260.,held):
+                                tunnel::sideband_dial(rf+245.,rf+260.,held);
+        assert(read(next)==!protect);
+        while(consumed<key+2.60)read(next);
+        assert(losses==unsigned(!protect)&&decisions==unsigned(protect));
+        if(protect) {
+            // Preserve both the queued reply and the late matched control.
+            assert(tunnel_ui::page_if_dial(key+4.1,key+2.5,rf+245.,rf+260.,held)==held);
+            assert(tunnel_ui::page_if_dial(key+4.1,key+3.2,rf+245.,rf+260.,held)==held);
+            while(consumed<key+sonate::end_background)read(held);
+            const auto correction=tunnel_ui::page_if_dial(key+4.1,consumed,rf+220.,rf+260.,held);
+            assert(correction!=held&&read(correction));
+            assert(radio.receive(rf,12000).discontinuity);
+            const auto urgent=tunnel_ui::page_if_dial(key+1.3,key+1.3,rf+180.,rf+520.,held);
+            assert(urgent!=held);
+        }
+        radio.stop();
+        virtual_radio::station.store({});
+    }
+}
 }
 
 int main() {
@@ -170,5 +230,6 @@ int main() {
     assert(fake->writes==1&&consumed==2);
     virtual_radio::station.store({});
     check_virtual_tunnel_capture_lookahead();
+    check_page_if_retune_window();
     std::cout<<"virtual audio routing ok\n";
 }

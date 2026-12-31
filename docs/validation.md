@@ -447,6 +447,72 @@ including the full GUI pass, 28 shared contracts, nine additional virtual
 radio checks and three ALSA checks. The broader run was terminated after
 nine passes. All 63 remaining checks passed on resumption.
 
+### Interpreting a partial SONATE-2 guest report, 31 December 2026 UTC
+
+The 1× IF12 guest's version 2 report ended 116 simulated seconds into
+the second epoch. Balanced had 26 strong positions and one weak position
+in 38 decisions. Sensitive had six strong and 23 weak. Each profile was
+short of the 54 distinct positions needed for a new page. There was no
+verification or pass end. Neither the final outcome nor speaker continuity
+can be reconstructed from that report. Its configured revision can lag
+an incremental build. There is no corresponding audio in the report.
+
+Two Balanced erasures at positions 104–105 had high byte votes. Both
+lanes also need a shared marker ratio of at least 1.20. The report omitted
+that ratio. At Sensitive position 145, a discontinuity interrupted a
+25,011-sample capture before a later weak decision. Four more blocks
+had been cleared and the stream break count was unchanged. A dial change
+can cause this pattern. The peak queue of 46,078 samples (0.96 s) alone
+does not show sustained overload or identify the cause of the interruption.
+
+The [native capture regression](../tests/test_virtual_audio.cpp) fills
+almost one second of the virtual queue. A routine 245 Hz correction
+during the reply discards the partial field with ordinary SSB tuning.
+With passive page tracking, the detector reaches a decision. The test
+uses constant samples and requires no message. It checks the late control
+across a key boundary, a deferred correction after consumption and a
+520 Hz forecast that forces a retune. Five consecutive runs passed.
+
+On the Ryzen 5 PRO 5650U, GCC 14.2 Release, two matched runs compared
+the [four marker correlations](../src/tunnel/sonate_signal.cpp) with
+`3c110e6d`. Each run fed both Auto profiles 12 USB windows in 960-sample
+blocks at 48 kHz, starting at key 1798714094 UTC. Seven used paired
+replies with 0.35 s delay and no spread. The remaining five used
+deterministic noise. Scores, ratios, byte decisions, labels, offsets,
+delays and tracking flags matched exactly on this input. Wall time for
+the scheduled receiver fell from 2.245 and 2.230 s to 1.873 and 1.827 s
+(about 17%). Process CPU time fell from 9.33 and 9.27 s to 7.56 and
+7.34 s. These measurements exclude the live IF front end, continuous
+listeners, speaker and pass-end refinement.
+
+The first full [two-application GUI run](../tests/test_virtual_gui.cpp)
+used 1× and a paced guest sink. The guest verified the scheduled page
+235 simulated seconds after Skip with 54 correct Balanced positions and
+none wrong. The host completed playback. No speaker underrun or drop
+was recorded through guest delivery. The guest reported a peak queue
+of 22,081 samples and a longest reported scheduled call of 0.42 s.
+The shared marker at positions 68–69 scored 0.76, explaining both
+erasures despite high byte votes. This is a separate simulated pass
+with different oscillator errors. It cannot recover the original marker
+score or diagnose a physical sound card or RF link.
+
+After extending the retune guard to queued background samples, the
+1× guest displayed the exact scheduled message 211 simulated seconds
+after Skip. It used **52 strong and two weak** Balanced positions.
+Positions 85 and 93 were weak and both proved correct. All 54 matched
+the verified page. The guest reported zero underruns, dropped speaker
+blocks or interrupted partial fields through delivery. The capture
+queue peaked at 24,960 samples (0.52 s). The longest reported scheduled
+call took 0.45 s. The run overlapped other tests and used independent
+oscillator errors. The two delivery times do not measure a speedup.
+The 2× GUI test with a null sink also delivered and completed host
+playback in 200 s.
+
+All 74 distinct checks passed across the runs, including 33 Tunnel
+checks, 28 shared contracts, ten additional virtual radio checks and
+three ALSA checks. Five build information tests covered revision
+refresh, dirty and unchanged builds, archives and Git lookup errors.
+
 ### Prediction lifespan across Tunnel packet relays, 31 December 2026 UTC
 
 All 31 Tunnel checks, 28 shared contract checks and eight supplemental

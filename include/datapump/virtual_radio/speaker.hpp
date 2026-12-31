@@ -2,6 +2,7 @@
 
 #include "frame.hpp"
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <span>
@@ -17,6 +18,13 @@ namespace datapump::virtual_radio {
 // receive samples and has no access to station transmit controls.
 class Speaker {
 public:
+    struct Stats {
+        std::uint64_t underruns=0;
+        std::uint64_t dropped=0;
+        unsigned queued=0;
+        bool started=false;
+    };
+
     struct Hooks {
         std::function<void(const std::function<std::size_t(std::span<float>)>&,
                            std::stop_token)> playback;
@@ -32,6 +40,7 @@ public:
     // Drop queued and filter history after a station time discontinuity.
     void reset() noexcept;
     bool failed() const noexcept;
+    Stats stats() const;
 
 private:
     struct Impl;

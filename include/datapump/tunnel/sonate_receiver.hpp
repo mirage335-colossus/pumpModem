@@ -33,6 +33,9 @@ enum class Input { fm, usb };
 // Physical block UTCs are clock estimates. Explicit discontinuities always
 // interrupt reception, even when consecutive timestamps agree.
 inline constexpr double capture_gap_seconds=.05;
+// Seconds after each public key. The passive IF tuner also uses these
+// boundaries so routine corrections do not split a captured field.
+inline constexpr double begin_audio=1.,end_audio=2.56,end_background=3.96;
 struct Reception {
     Slot slot{};
     Decision decision{};
@@ -42,7 +45,7 @@ struct Reception {
     // Virtual diagnostics only. Decisions are compared after page integrity
     // and duplicate suppression, never fed back to the detector.
     struct Review {
-        unsigned required=0;
+        unsigned required=0,candidates=0;
         std::bitset<coordinates> correct,wrong;
     } review;
     Decision second{};
@@ -61,7 +64,7 @@ struct PassSummary {
 // Acquisition receives no transmitter state, packet fields or text class.
 class PageReceiver {
 public:
-    enum class CaptureLoss { discontinuity, short_capture, format_change };
+    enum class CaptureLoss { discontinuity, short_capture, format_change, timeline };
     // Optional virtual-only observation of a collected interval that could
     // not reach the detector. Includes the public slot and count, never PCM.
     using CaptureNotice=std::function<void(Slot,CaptureLoss,unsigned)>;
@@ -74,7 +77,7 @@ public:
     PageReceiver& operator=(const PageReceiver&)=delete;
     std::optional<Reception> consume(double utc,std::span<const float>,bool gap,Input,
                                      const AlternateProjection& alternate={});
-    void discontinuity(); // drop incomplete PCM only
+    void discontinuity(CaptureLoss reason=CaptureLoss::discontinuity); // drop incomplete PCM only
     void rebase(double utc); // also discard future evidence after a clock rewind
     std::optional<Reception> finish_pass();
     unsigned strong() const;
@@ -111,7 +114,7 @@ public:
     Results consume(double utc,std::span<const float>,bool gap,Input,
                     const PageReceiver::AlternateProjection& alternate={});
     Results finish_pass();
-    void discontinuity();
+    void discontinuity(PageReceiver::CaptureLoss reason=PageReceiver::CaptureLoss::discontinuity);
     void rebase(double utc);
     unsigned strong() const; // greatest single-branch count, never a sum
 private:

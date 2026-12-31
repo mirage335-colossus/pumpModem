@@ -1,6 +1,7 @@
 #include "diagnostics.hpp"
 #include "datapump/virtual_radio/device.hpp"
 #include "datapump/tunnel/sonate_page.hpp"
+#include "datapump/virtual_build_revision.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -85,6 +86,7 @@ const char* name(Missing value) {
     case Missing::discontinuity:return "discontinuity";
     case Missing::short_capture:return "short-capture";
     case Missing::retune:return "retune";
+    case Missing::timeline:return "timeline";
     case Missing::outside_search:return "outside-search";
     case Missing::empty_capture:return "empty-capture";
     default:return "unknown";
@@ -144,6 +146,8 @@ void DiagnosticLog::append(Diagnostic e,double utc,std::uint64_t epoch,unsigned 
     e.ratio=coarse(e.ratio,.01,100.);
     e.timing_s=coarse(e.timing_s,.01,10.);
     e.processing_s=coarse(e.processing_s,.01,600.);
+    e.profiles_s=coarse(e.profiles_s,.01,600.);
+    e.marker_ratio=coarse(e.marker_ratio,.01,100.);
     const auto cpu=execution::process_cpu_seconds();
     const double elapsed=cpu_start&&cpu&&*cpu>=*cpu_start?*cpu-*cpu_start:-1.;
     recent[written++%capacity]={e,epoch,rate,std::chrono::duration<double>(Clock::now()-start).count(),elapsed};
@@ -158,7 +162,8 @@ void DiagnosticLog::clear() {
 }
 
 std::string DiagnosticLog::report(bool guest,double utc,std::uint64_t epoch,unsigned rate,
-                                  const Radio& radio,double sample_ppm,double rf_ppm) {
+                                  const Radio& radio,double sample_ppm,double rf_ppm,
+                                  std::optional<Speaker::Stats> monitor,bool monitor_failed) {
     // Copy the bounded records under the lock. Formatting never holds up
     // the station clock or any receiver worker.
     std::vector<Entry> snapshot;
@@ -174,7 +179,7 @@ std::string DiagnosticLog::report(bool guest,double utc,std::uint64_t epoch,unsi
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out<<"Data Pump " DATAPUMP_VERSION " | Virtual "<<(guest?"guest":"host")
-       <<" | local metadata v2 | configured revision " DATAPUMP_CONFIGURED_REVISION "\n";
+       <<" | local metadata v3 | build revision " DATAPUMP_BUILD_REVISION "\n";
     out<<"sim_s="<<std::fixed<<std::setprecision(0)<<utc<<" epoch="<<epoch<<" requested="<<rate<<"x"
        <<" RX="<<name(radio.rx_mode)<<" TX="<<name(radio.tx_mode)
        <<" RX_site="<<(radio.site_valid?"set":"unset")
@@ -185,10 +190,16 @@ std::string DiagnosticLog::report(bool guest,double utc,std::uint64_t epoch,unsi
        <<" gain_dBi="<<radio.antenna_gain_dbi<<" indoor_dB="<<radio.indoor_loss_db
        <<" path_dB="<<radio.downlink_loss_db<<" margin_dB="<<radio.margin_db
        <<" power_W="<<radio.power_w<<"\n";
-    out<<"events="<<snapshot.size()<<" older_discarded="<<dropped
-       <<" | sim_s since local epoch start, +wall and CPU_s since attach, epoch, requested rate\n"
+    out<<"speaker="<<(monitor_failed?"failed":!monitor?"off":rate>6?"muted":monitor->started?"started":"waiting");
+    if(monitor)out<<" queued_blocks="<<monitor->queued<<" underruns="<<monitor->underruns
+                  <<" dropped_blocks="<<monitor->dropped<<" (current monitor, epoch and rate)";
+    out<<"\nevents="<<snapshot.size()<<" older_discarded="<<dropped
+       <<" | sim_s relative to first event in epoch (key can precede it), +wall and CPU_s since attach\n"
          "n10 = length rounded up in 10-bit units. p = public SONATE-2 coordinate (0-149).\n"
          "Strong/weak are confidence only. Correct/wrong compare decisions to a verified page.\n"
+         "SONATE-2 profiles are independent. Candidates include strong. Minimum page = "
+       <<tunnel::sonate::source_count<<" distinct positions.\n"
+         "search_s is one chosen view. profiles_s covers all scheduled profiles on this block.\n"
          "Matrix RX-closed marks episode closure before any deferred attachment checks.\n"
          "TX playback and relay emission do not confirm delivery.\n";
     const Entry* previous_decision=nullptr;
@@ -260,6 +271,14 @@ std::string DiagnosticLog::report(bool guest,double utc,std::uint64_t epoch,unsi
         if(e.tracking>=0)out<<" vote="<<e.vote<<" ratio="<<std::setprecision(2)<<e.ratio
            <<" delay_s="<<e.timing_s<<" search_s="<<e.processing_s<<" tracked="<<e.tracking
            <<" cleared_blocks="<<e.cleared_blocks<<" stream_breaks="<<e.stream_breaks<<std::setprecision(1);
+        if(std::isfinite(e.marker_ratio))
+            out<<" marker_ratio="<<std::setprecision(2)<<e.marker_ratio<<std::setprecision(1)
+               <<" marker="<<(e.marker_accepted?"pass":"reject");
+        if(e.strong_positions>=0)out<<" strong_positions="<<e.strong_positions;
+        if(e.candidate_positions>=0)out<<" candidates="<<e.candidate_positions;
+        if(std::isfinite(e.profiles_s))
+            out<<" profiles_s="<<std::setprecision(2)<<e.profiles_s<<std::setprecision(1)
+               <<" after_profiles_samples="<<e.after_profiles_samples;
         if(e.correct.any()||e.wrong.any()) {
             out<<" correct=";positions(out,e.correct);
             out<<" wrong=";positions(out,e.wrong);

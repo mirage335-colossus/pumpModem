@@ -71,6 +71,7 @@ struct Decision {
     bool paired = false;
     double pilot_ratio = 0;
     double pilot_score = 0;
+    bool marker_ok() const {return !paired||pilot_ratio>=1.20;}
     bool strong() const;
     bool weak() const;
     double merit() const;

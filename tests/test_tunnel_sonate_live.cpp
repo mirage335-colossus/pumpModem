@@ -85,7 +85,8 @@ void verified_position_review() {
         const auto received=audit.observe(slot.utc,vote);
         const auto control=ordinary.observe(slot.utc,vote);
         check(control.message.has_value()==received.message.has_value()&&
-              !control.review.required&&control.review.correct.none()&&control.review.wrong.none(),
+              !control.review.required&&!control.review.candidates&&
+              control.review.correct.none()&&control.review.wrong.none(),
               "Virtual review affected delivery or retained physical receiver metadata");
         const auto& review=received.review;
         if(!received.message) {
@@ -100,6 +101,28 @@ void verified_position_review() {
         return;
     }
     check(false,"Position review did not recover the single incorrect symbol");
+}
+
+void paired_candidate_counts() {
+    sonate::PageReceiver audit({},"0",{},true,{},sonate::Profile::balanced);
+    const auto pair=[&](int index,double marker) {
+        const auto slot=indexed(index);
+        auto first=decision(slot,0),second=decision(slot,1,29.);
+        first.paired=second.paired=true;
+        first.pilot_ratio=second.pilot_ratio=marker;
+        return audit.observe_pair(slot.utc,{first,second});
+    };
+    // A displayed ratio of 1.20 can fall on either side of the actual gate.
+    const auto rejected=pair(0,1.1999);
+    const auto accepted=pair(1,1.20);
+    const auto quiet=pair(2,1.21);
+    check(!rejected.quiet&&!rejected.strong&&!rejected.review.candidates&&
+          accepted.strong==1&&accepted.review.candidates==2&&
+          quiet.quiet&&quiet.strong==1&&quiet.review.candidates==2,
+          "Paired counts included a rejected marker or quiet control, or omitted a weak lane");
+    const auto next=pair(30,1.1999);
+    check(!next.strong&&!next.review.candidates&&!next.message,
+          "Current-segment counts inherited candidates across a long gap");
 }
 
 void split_passes_and_fresh_page_priority() {
@@ -180,6 +203,13 @@ void capture_loss_metadata() {
     check(notices.size()==3&&notices.back().reason==Loss::short_capture&&
           notices.back().samples==fragment.size()&&!virtual_receiver.strong(),
           "Short pass capture was invented as a decision or reported repeatedly");
+    for(auto reason:{Loss::timeline,Loss::format_change}) {
+        const auto count=notices.size();
+        (void)virtual_receiver.consume(slot.utc+1.,fragment,false,sonate::Input::fm);
+        virtual_receiver.discontinuity(reason);
+        check(notices.size()==count+1&&notices.back().reason==reason&&
+              notices.back().samples==fragment.size(),"Explicit capture break lost its reason");
+    }
     sonate::PageReceiver failed_report({},"0",{},true,[](auto,auto,auto) {
         throw std::runtime_error("test-only diagnostic failure");
     });
@@ -676,6 +706,7 @@ int main(int argc,char** argv) try {
     check(argc==1,"usage: test_tunnel_sonate_live [--rf CN0 SEED BLOCKED_PERCENT]");
     all_protection_classes_and_dedup();
     verified_position_review();
+    paired_candidate_counts();
     split_passes_and_fresh_page_priority();
     wrong_channel_and_capture_gap();
     capture_loss_metadata();

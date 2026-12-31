@@ -46,56 +46,32 @@ if(NOT _helper_target)
   set(_helper_target "compiler default")
 endif()
 find_package(Git QUIET)
-set(_revision "source archive (Git unavailable)")
-set(_source_commit "unavailable")
-if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
-  # Container checkouts can have a different owner. Trust only the source root
-  # explicitly selected for this build, without changing any Git configuration.
-  set(_git_query "${GIT_EXECUTABLE}" -c "safe.directory=${CMAKE_CURRENT_SOURCE_DIR}")
-  execute_process(COMMAND ${_git_query} rev-parse HEAD
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    OUTPUT_VARIABLE _git_commit OUTPUT_STRIP_TRAILING_WHITESPACE
-    RESULT_VARIABLE _git_result ERROR_VARIABLE _git_error)
-  string(LENGTH "${_git_commit}" _git_commit_length)
-  if(_git_result EQUAL 0 AND _git_commit MATCHES "^[0-9a-f]+$" AND
-      (_git_commit_length EQUAL 40 OR _git_commit_length EQUAL 64))
-    set(_source_commit "${_git_commit}")
-    set(_revision "${_source_commit}")
-    execute_process(COMMAND ${_git_query} rev-parse --short=12 HEAD
-      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-      OUTPUT_VARIABLE _git_revision OUTPUT_STRIP_TRAILING_WHITESPACE
-      RESULT_VARIABLE _git_result ERROR_VARIABLE _git_error)
-    if(_git_result EQUAL 0 AND _git_revision MATCHES "^[0-9a-f]+$")
-      set(_revision "${_git_revision}")
-    else()
-      string(SUBSTRING "${_git_error}" 0 512 _git_error)
-      message(WARNING "Git short revision unavailable: ${_git_error}")
-    endif()
-    execute_process(COMMAND ${_git_query} status --porcelain --untracked-files=normal
-      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-      OUTPUT_VARIABLE _changes
-      RESULT_VARIABLE _git_result ERROR_VARIABLE _git_error)
-    if(_git_result EQUAL 0)
-      if(_changes)
-        string(APPEND _revision " (working tree modified)")
-      endif()
-    else()
-      string(APPEND _revision " (working tree status unavailable)")
-      string(SUBSTRING "${_git_error}" 0 512 _git_error)
-      message(WARNING "Git working tree status unavailable: ${_git_error}")
-    endif()
-  else()
-    set(_revision "Git lookup failed")
-    string(SUBSTRING "${_git_error}" 0 512 _git_error)
-    message(WARNING "Git source commit unavailable: ${_git_error}")
-  endif()
+include("${CMAKE_CURRENT_LIST_DIR}/SourceRevision.cmake")
+datapump_source_revision("${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GIT_EXECUTABLE}" _revision _source_commit _revision_warning)
+if(_revision_warning)
+  message(WARNING "${_revision_warning}")
 endif()
 set(_build_info "DataPump ${DATAPUMP_VERSION}\nPackage version: ${PROJECT_VERSION}\nRevision at configuration: ${_revision}\nSource commit: ${_source_commit}\nSystem: ${CMAKE_SYSTEM_NAME} ${CMAKE_SYSTEM_PROCESSOR}\nCompiler: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\nGenerator: ${CMAKE_GENERATOR}\nBuild type: ${CMAKE_BUILD_TYPE}\nGUI: ${DATAPUMP_BUILD_GUI} (${DATAPUMP_GUI_BACKEND})\nTUI: ${DATAPUMP_BUILD_TUI} (${DATAPUMP_TUI_BACKEND})\nFramebuffer: ${DATAPUMP_BUILD_FB} (${DATAPUMP_FB_HOST})\nFramebuffer library: ${DATAPUMP_BUILD_FRAMEBUFFER_LIBRARY}\nWeb worker: ${DATAPUMP_BUILD_WEB_WORKER} (inherited-pipes; no sockets)\nWebAssembly: ${DATAPUMP_BUILD_WASM} (local messages; no sockets)\nNative audio entropy helper: ${DATAPUMP_INSTALL_AUDIO_HELPER}\nPortable: ${DATAPUMP_PORTABLE}\nSanitizers: ${DATAPUMP_SANITIZERS}\nTests configured: ${BUILD_TESTING}\nDependency prefix: ${DATAPUMP_DEPENDENCY_PREFIX}\nC++ launcher: ${CMAKE_CXX_COMPILER_LAUNCHER}\n")
 if(TARGET datapump_gui_application)
-  # Only the validated public revision and status. The full build report
-  # can contain private paths and is never included in a clipboard export.
-  set_property(SOURCE src/virtual_radio/diagnostics.cpp APPEND PROPERTY
-    COMPILE_DEFINITIONS DATAPUMP_CONFIGURED_REVISION="${_revision}")
+  # Runtime clipboard metadata must identify the source state used by the
+  # latest build, even when HEAD or working-tree state changes without CMake
+  # reconfiguration. The update runs before the app's sources, then changes
+  # its header timestamp only when the public revision string changes.
+  set(_runtime_revision_header
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/datapump/virtual_build_revision.hpp")
+  add_custom_target(datapump_update_virtual_build_revision
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+      "-DOUTPUT_HEADER=${_runtime_revision_header}"
+      -P "${CMAKE_CURRENT_LIST_DIR}/UpdateBuildRevision.cmake"
+    BYPRODUCTS "${_runtime_revision_header}"
+    COMMENT "Refreshing virtual report source revision"
+    VERBATIM)
+  add_dependencies(datapump_gui_application datapump_update_virtual_build_revision)
+  target_include_directories(datapump_gui_application PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}/generated")
 endif()
 if(DATAPUMP_SDK_ROOT)
   string(APPEND _build_info "Source SDK: ${DATAPUMP_SDK_ID}\nSDK manifest SHA-256: ${DATAPUMP_CONFIGURED_SDK_MANIFEST}\nSDK target: ${DATAPUMP_SDK_TARGET}\nSDK glibc ceiling: ${DATAPUMP_SDK_GLIBC_MAX}\n")

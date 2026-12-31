@@ -2,13 +2,41 @@
 
 #include "datapump/satellite/passes.hpp"
 #include "datapump/tunnel/mission.hpp"
+#include "datapump/tunnel/sonate_receiver.hpp"
 #include "datapump/tunnel/symbols.hpp"
+#include "datapump/tunnel/tracking.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <optional>
 
 namespace datapump::gui::tunnel_ui {
+
+inline double page_if_window_end(double utc) {
+    using namespace tunnel::sonate;
+    const double end=slot_at(utc).utc+end_audio;
+    return utc<end?end:end+spacing;
+}
+
+// IF dial changes flush the radio queue. Prefer the gap between the
+// background control and the next reply, and check the *consumed* time
+// as well as the station clock before dropping anything. A jump beyond
+// the real dechirper's range must still force a tune and an explicit gap.
+inline double page_if_dial(double utc,double consumed_until,double now_hz,
+                           double end_hz,double held_hz) {
+    using namespace tunnel::sonate;
+    const double end=page_if_window_end(utc);
+    const double key=end-end_audio;
+    const double center=held_hz+tunnel::ssb_carrier_hz;
+    const double error=std::max(std::abs(now_hz-center),std::abs(end_hz-center));
+    if(held_hz>0&&error<=500.) {
+        const bool reply=utc>=key+begin_audio;
+        const double control_end=key-spacing+end_background;
+        const bool pending=utc<control_end||(consumed_until>0&&consumed_until<control_end);
+        if(reply||pending||error<=240.)return held_hz;
+    }
+    return tunnel::sideband_dial(now_hz,end_hz,0.);
+}
 
 inline bool packet_edge_mode(const tunnel::Relay& relay,unsigned divider,
         bool ssb,bool wide_if,bool listen_page) {

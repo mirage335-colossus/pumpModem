@@ -1529,6 +1529,17 @@ can display many strong candidates on a paired transmission without
 recovering a page. In Auto, inspect the profile of the verified result
 instead of using the largest candidate count to infer the waveform.
 
+During passive 12 kHz IF tracking the receiver checks the predicted
+offset now and at the end of the current or upcoming acquisition interval.
+Routine corrections beyond 240 Hz wait until it has consumed the reply
+(1.00–2.56 s after the public key) and the late control (2.60–3.96 s).
+The queue may still contain these samples after the station clock has
+advanced to the next key. A forecast outside the ±500 Hz correction
+range can force an earlier retune. Actual IF dial changes still clear
+the queue and break continuity. The receiver never fills a gap with
+invented samples. These timing guards do not apply to transmit or probe
+preparation.
+
 At a segment boundary, at least five consistent anchors support a ±34 ms
 historical fit. Five strong anchors within ±12 ms of that fit also enable
 the narrower trial. When captured, intentionally quiet opportunities and

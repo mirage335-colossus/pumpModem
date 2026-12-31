@@ -435,13 +435,17 @@ public:
         double utc,sample,rf;
         std::uint64_t epoch;
         unsigned speed;
+        std::optional<Speaker::Stats> monitor;
+        bool failed;
         {
             std::lock_guard guard(lock);
             r=tuned_radio();
             sample=sample_error;rf=rf_error;
             utc=time;epoch=generation;speed=rate;
+            failed=speaker_unavailable||(speaker&&speaker->failed());
+            if(speaker)monitor=speaker->stats();
         }
-        return diagnostics.report(child,utc,epoch,speed,r,sample,rf);
+        return diagnostics.report(child,utc,epoch,speed,r,sample,rf,monitor,failed);
     }
     bool disconnected() const noexcept {return ended;}
     std::size_t guests() const noexcept {return population;}

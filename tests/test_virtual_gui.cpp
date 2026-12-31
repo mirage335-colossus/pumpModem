@@ -6,6 +6,7 @@
 #include "datapump/virtual_radio/station.hpp"
 #include "datapump/virtual_radio/diagnostics.hpp"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -46,6 +47,7 @@ void check_default_dial(Application& app) {
 int tunnel_pass(Application& app) {
     using C=ui::Command;
     const bool guest=vr::guest();
+    const bool realtime=std::getenv("DATAPUMP_TEST_GUI_TUNNEL_1X")!=nullptr;
     constexpr double peak=1798714297.; // 2026-12-31 10:51:37 UTC
     const auto status=[&]() -> const auto& {return app.field(F::tunnel_status).text;};
     try {
@@ -74,6 +76,16 @@ int tunnel_pass(Application& app) {
         check(app.field(F::tunnel_latitude).text=="30.503322"&&
               app.field(F::tunnel_longitude).text=="-97.801092",
               "GUI did not retain the untouched default station location");
+        if(guest&&realtime) {
+            // The ALSA null sink accepts writes immediately. For a 1x
+            // playout check, request a real 50 ms buffer every 50 ms.
+            vr::monitor("default",{[](const auto& next,std::stop_token stop) {
+                std::array<float,vr::sample_rate/20> pcm{};
+                auto at=std::chrono::steady_clock::now();
+                while(!stop.stop_requested()&&next(pcm)==pcm.size())
+                    std::this_thread::sleep_until(at+=50ms);
+            }});
+        }
         if(!guest) {
             if(!std::getenv("DATAPUMP_TEST_TUNNEL_PAIRED"))
                 check(app.field(F::tunnel_rate).text.find("Auto → Balanced")!=std::string::npos,
@@ -86,7 +98,7 @@ int tunnel_pass(Application& app) {
             pump(app,[&]{return status().find("armed ")!=std::string::npos;},10s);
             app.select(F::transceiver_time_acceleration,"skip");
             pump(app,[&]{return vr::utc_now()>peak-300.;},10s);
-            app.select(F::transceiver_time_acceleration,"2");
+            app.select(F::transceiver_time_acceleration,realtime?"1":"2");
         }
         const auto& inbox=app.field(F::tunnel_received).records;
         const auto done=[&]{return guest?!inbox.empty()||vr::utc_now()>peak+220.||app.closing():
@@ -94,6 +106,17 @@ int tunnel_pass(Application& app) {
         pump(app,done,435s);
         if(guest) {
             check(inbox.size()==1&&inbox.front().cells.at(1).text=="ab3pi","GUI guest missed the scheduled page");
+            const auto log=vr::bug_report();
+            if(realtime) {
+                std::cerr<<log<<std::flush;
+                check(log.find("speaker=started")!=log.npos&&log.find(" underruns=0 dropped_blocks=0")!=log.npos,
+                      "Paced guest monitor starved or dropped audio during reception");
+            }
+            check(log.find("profile=Balanced")!=log.npos&&log.find(" marker=pass")!=log.npos&&
+                  log.find(" strong_positions=")!=log.npos&&log.find(" candidates=")!=log.npos&&
+                  log.find(" profiles_s=")!=log.npos&&log.find(" after_profiles_samples=")!=log.npos&&
+                  log.find(" correct=")!=log.npos&&log.find("ab3pi")==log.npos,
+                  "Guest Bug report lost the profile, marker, timing or verification boundary");
             std::cerr<<"Virtual GUI guest displayed the scheduled page\n";
         } else {
             check(app.field(F::tunnel_message).text.empty(),"GUI host did not finish playback");

@@ -1,6 +1,7 @@
 #include "datapump/audio.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/satellite/rig.hpp"
+#include "datapump/tunnel/sonate_page.hpp"
 #include "datapump/virtual_radio/device.hpp"
 #include "datapump/virtual_radio/diagnostics.hpp"
 #include "datapump/virtual_radio/station.hpp"
@@ -145,13 +146,33 @@ void public_metadata_omits_absolute_station_details() {
         .modeled_signal_dbfs=-32.49,.modeled_background_dbfs=-66.9,.modeled_offset_hz=48.123});
     vr::record(origin,{.modem=vr::Modem::tunnel,.outcome=vr::Outcome::erasure,
         .norad=59112,.position=95,.utc=1798714310.});
+    // The shared marker gate runs before rounding. Values on opposite
+    // sides can both print as 1.20, despite decisive lane scores.
+    for(double marker:{1.1999,1.2001}) {
+        const datapump::tunnel::sonate::Decision d{
+            .vote=760.,.ratio=5.16,.paired=true,.pilot_ratio=marker};
+        check(d.weak()==(marker>1.20)&&d.strong()==d.weak(),"Paired marker gate changed");
+        vr::record(origin,{.modem=vr::Modem::tunnel,
+            .outcome=d.strong()?vr::Outcome::strong:vr::Outcome::erasure,
+            .norad=59112,.position=104,.utc=1798714318.,.vote=d.vote,.ratio=d.ratio,.tracking=1,
+            .field_profile=datapump::tunnel::sonate::Profile::balanced,
+            .marker_ratio=marker,.marker_accepted=d.marker_ok(),.strong_positions=14,
+            .candidate_positions=15,.profiles_s=.316,.after_profiles_samples=15360});
+    }
     const auto report=vr::bug_report();
-    check(report.find("local metadata v2 | configured revision ")!=report.npos&&
+    check(report.find("local metadata v3 | build revision ")!=report.npos&&
+          report.find("speaker=off")!=report.npos&&
           report.find("sim_s=")!=report.npos&&report.find("RX_site=set TX_site=set")!=report.npos&&
           report.find("sat=59112 p=92")!=report.npos&&report.find("ratio=1.08")!=report.npos&&
           report.find("range-noise")!=report.npos&&report.find("downlink_residual_Hz=50")!=report.npos&&
           report.find("modeled_CN0_dBHz~")!=report.npos&&report.find("no_decision=93-94")!=report.npos,
           "Virtual metadata lost quantized RF, missed positions or receiver evidence");
+    check(report.find("marker_ratio=1.20 marker=reject")!=report.npos&&
+          report.find("marker_ratio=1.20 marker=pass")!=report.npos&&
+          report.find("strong_positions=14 candidates=15 profiles_s=0.32 after_profiles_samples=15360")!=report.npos&&
+          report.find("1.1999")==report.npos&&report.find("1.2001")==report.npos&&
+          report.find(" correct=")==report.npos&&report.find(" wrong=")==report.npos,
+          "Bug lost the actual marker gate, rounded time or unverified position counts");
     for(const auto* value:{"2026-12-31","179871429","30.503322","97.801092","145825000","48.123","33.176","1.727"})
         check(report.find(value)==report.npos,"Bug exposed absolute time, site, dial or raw measurements");
     vr::stop();

@@ -129,11 +129,24 @@ float Ranked::ratio() const {
 }
 
 struct Bank::Impl {
+    // A paired pilot competes with the preceding and following pair
+    // markers and the single-byte marker. Keep the four correlations
+    // together so each input sample is fetched once, in capture order.
+    struct Markers {
+        std::array<float,4> re{},im{};
+        void set(unsigned j,Complex v) {re[j]=v.real();im[j]=v.imag();}
+        void accumulate(Complex x,const Markers& row) {
+            for(unsigned j=0;j<4;++j) {
+                re[j]+=x.real()*row.re[j]-x.imag()*row.im[j];
+                im[j]+=x.real()*row.im[j]+x.imag()*row.re[j];
+            }
+        }
+        Complex at(unsigned j) const {return {re[j],im[j]};}
+    };
     struct Basis {
         Row sum, diff;
         std::array<Complex, training> pilot{};
-        std::array<Complex, training> pair_pilot{};
-        std::array<std::array<Complex, training>, 3> pair_competitors{};
+        std::array<Markers,training> markers{};
         std::array<Complex, body> rotation{};
         std::array<Complex, body> pair_rotation{};
     };
@@ -192,21 +205,19 @@ struct Bank::Impl {
                     b.pilot[i * width + k - skip] = std::conj(phase * a[k * 4]);
                 phase *= advance(a);
             }
-            auto make_pilot = [&](const Bytes& chars, auto& target) {
+            auto make_pilot = [&](const Bytes& chars, unsigned marker) {
                 Complex p = 1;
                 for (unsigned i = 0; i < 10; ++i) {
                     const auto c = character_baseband(chars[i], state);
                     for (unsigned k = i ? 0 : skip; k < width; ++k)
-                        target[i * width + k - skip] = std::conj(p * c[k * 4]);
+                        b.markers[i * width + k - skip].set(marker,std::conj(p * c[k * 4]));
                     p *= advance(c);
                 }
             };
-            make_pilot(paired_zero, b.pair_pilot);
-            make_pilot(paired_field((slot + slots - 1) % slots, 0, 0),
-                       b.pair_competitors[0]);
-            make_pilot(paired_field((slot + 1) % slots, 0, 0),
-                       b.pair_competitors[1]);
-            b.pair_competitors[2] = b.pilot;
+            make_pilot(paired_zero,0);
+            make_pilot(paired_field((slot + slots - 1) % slots,0,0),1);
+            make_pilot(paired_field((slot + 1) % slots,0,0),2);
+            for(unsigned k=0;k<training;++k)b.markers[k].set(3,b.pilot[k]);
             const auto a = character_baseband(alphabet[0], state);
             const auto d = character_baseband(alphabet[1], state);
             if(std::abs(advance(a) + advance(d)) > .0001)
@@ -317,9 +328,10 @@ struct Bank::Impl {
                 const double p0 = power[split] - power[i];
                 const double p1 = power[i + extent] - power[split];
                 if(p0 < 1.e-14 && p1 < 1.e-14) continue;
-                Complex expected{};
+                Markers sums;
                 for(unsigned k = 0; k < training; ++k)
-                    expected += audio[i + k] * b.pair_pilot[k];
+                    sums.accumulate(audio[i+k],b.markers[k]);
+                const auto expected=sums.at(0);
                 if (shared_timing) {
                     const double pilot_power = power[i + training] - power[i];
                     if (pilot_power >= 1.e-14) {
@@ -328,12 +340,9 @@ struct Bank::Impl {
                             *shared_timing = {score, i, state, hz};
                         }
                         if (strongest_competitor) {
-                            for (const auto& pattern : b.pair_competitors) {
-                                Complex c{};
-                                for (unsigned k = 0; k < training; ++k)
-                                    c += audio[i + k] * pattern[k];
+                            for (unsigned j=1;j<4;++j) {
                                 best_competitor = std::max(best_competitor,
-                                    float(2. * std::norm(c) / pilot_power));
+                                    float(2. * std::norm(sums.at(j)) / pilot_power));
                             }
                         }
                     }
@@ -387,12 +396,10 @@ void Bank::search_pair(std::span<const float> samples,
                        strongest_competitor, pilot_only);
 }
 bool Decision::strong() const {
-    return vote > 65 && ratio > 1.055 &&
-           (!paired || pilot_ratio >= 1.20);
+    return vote > 65 && ratio > 1.055 && marker_ok();
 }
 bool Decision::weak() const {
-    return vote > 24 && ratio > 1.002 &&
-           (!paired || pilot_ratio >= 1.20);
+    return vote > 24 && ratio > 1.002 && marker_ok();
 }
 double Decision::merit() const {
     return vote * (1. - 1. / std::max(1., ratio));

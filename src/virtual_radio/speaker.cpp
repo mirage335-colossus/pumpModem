@@ -259,6 +259,7 @@ struct Speaker::Impl {
     unsigned speed=1;
     std::uint64_t generation=0;
     PlayoutClock pacing;
+    Speaker::Stats playback_stats;
     Speaker::Hooks hooks;
 
     explicit Impl(std::string selected,Speaker::Hooks injected):device(std::move(selected)),hooks(std::move(injected)) {
@@ -276,18 +277,23 @@ struct Speaker::Impl {
         std::lock_guard lock(mutex);
         if(speed!=factor) {
             queue.clear();++generation;pacing={};
+            playback_stats={};
             speed=factor;
             ready.notify_one();
         }
         if(factor!=1&&factor!=2&&factor!=6)return;
         pacing.push(factor,radio&&radio->rx_mode==Mode::if12,radio&&radio->tunnel_norad);
-        if(queue.size()==pacing.queue_limit()*factor)queue.pop_front();
+        if(queue.size()==pacing.queue_limit()*factor) {
+            queue.pop_front();
+            ++playback_stats.dropped;
+        }
         queue.push_back({input,!radio,radio&&radio->rx_mode==Mode::if12});
         ready.notify_one();
     }
     void reset() {
         std::lock_guard lock(mutex);
         queue.clear();++generation;pacing={};
+        playback_stats={};
         ready.notify_all();
     }
     void play(std::stop_token stop) {
@@ -345,6 +351,7 @@ struct Speaker::Impl {
                     step=pacing.rate(double(available)/sample_rate);
                 }
                 if(cursor<end) {
+                    playback_stats.started=true;
                     lock.unlock();
                     while(cursor<end&&produced<out.size()) {
                         out[produced++]=std::lerp(previous,current[cursor],float(fraction));
@@ -363,6 +370,7 @@ struct Speaker::Impl {
                         return !queue.empty()||active_generation!=generation;
                     })) {
                         if(stop.stop_requested())return 0;
+                        if(playback_stats.started)++playback_stats.underruns;
                         priming=true;
                         pacing={};
                         std::ranges::fill(out.subspan(produced),0.f);
@@ -408,6 +416,13 @@ struct Speaker::Impl {
             queue.clear();++generation;pacing={};
         }
     }
+
+    Speaker::Stats stats() {
+        std::lock_guard lock(mutex);
+        auto result=playback_stats;
+        result.queued=static_cast<unsigned>(queue.size());
+        return result;
+    }
 };
 
 Speaker::Speaker(std::string device,Hooks hooks):impl_(std::make_unique<Impl>(std::move(device),std::move(hooks))){}
@@ -416,5 +431,6 @@ void Speaker::push(const Samples& samples,const Radio& radio,unsigned speed){imp
 void Speaker::push_transmit(const Samples& samples,unsigned speed){impl_->enqueue(samples,nullptr,speed);}
 void Speaker::reset() noexcept {try{impl_->reset();}catch(...){}}
 bool Speaker::failed() const noexcept{return impl_->failed.load(std::memory_order_relaxed);}
+Speaker::Stats Speaker::stats() const{return impl_->stats();}
 
 } // namespace datapump::virtual_radio

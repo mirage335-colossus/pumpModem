@@ -425,6 +425,13 @@ archive. `./build.sh` reconfigures before building to refresh it. The applicatio
 display version is `001_00`, reported by the CLI and GUI `--version` commands.
 CMake and distribution packaging use the numeric equivalent `1.0.0`; build
 information records both identities. See [release versioning](releases.md).
+
+The virtual station's **Bug** report uses a separate short revision
+refreshed when the native application library builds, including incremental
+builds without reconfiguration. Only the reporting source includes that
+generated header. A modified-tree flag cannot distinguish two sets of
+changes on the same commit. A running application keeps its original stamp.
+
 Configuration also compiles the receive-hardening header's capability probes and
 records index/barrier support, or an explicit unsupported status, in the build
 information. These compile-only probes support cross-compilation; they do not
@@ -525,7 +532,12 @@ delivery. `virtual_tunnel_gui` runs two native applications with a null
 speaker, isolated data and the original unedited Self fields. It uses
 the Transmit, Skip and 2× controls on the 31 December reference pass.
 The check takes several minutes and requires both the guest's displayed
-message and the sender's cleared draft. The separate
+message and the sender's cleared draft. To exercise normal speed, run
+`DATAPUMP_TEST_GUI_TUNNEL_1X=1 ctest --test-dir build/dev -V -R '^virtual_tunnel_gui$'`.
+The guest uses a paced software sink asking for 2,400 samples every 50 ms
+and checks the monitor counters when the page reaches the inbox. The test
+prints that guest's local metadata. Run timing checks separately from heavy
+jobs when comparing performance. The separate
 IF exercise uses `DATAPUMP_TEST_TUNNEL_IF=1 XDG_DATA_HOME="$PWD/build/dev/virtual-tests/tunnel/if-data" build/dev/virtual-tests/tunnel/test_virtual_tunnel`.
 Add `DATAPUMP_TEST_TUNNEL_DATED=1` to that command to measure Auto at
 the reference site on the pass around 31 December 2026 10:51:37 UTC.

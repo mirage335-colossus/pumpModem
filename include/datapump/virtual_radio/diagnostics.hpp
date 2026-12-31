@@ -20,7 +20,7 @@ enum class Outcome {
     interrupted, collision, missed_key, overload, observation, rf_window
 };
 enum class Backend { unknown, cpu, gpu, mixed };
-enum class Missing { none, discontinuity, short_capture, retune, outside_search, empty_capture };
+enum class Missing { none, discontinuity, short_capture, retune, outside_search, empty_capture, timeline };
 enum class Reason { none, site_unset, orbit_unavailable, setting_changed, discontinuity,
                     framing, clipped, tone_mismatch, absent_source, incomplete };
 inline constexpr double unmeasured=std::numeric_limits<double>::quiet_NaN();
@@ -51,6 +51,12 @@ struct Diagnostic {
     int drive_percent=-1;
     std::uint64_t cleared_blocks=0,stream_breaks=0;
     std::optional<tunnel::sonate::Profile> field_profile{};
+    // Local measurements only. No transmitted or detected symbol values.
+    double marker_ratio=unmeasured;
+    bool marker_accepted=false;
+    int strong_positions=-1,candidate_positions=-1;
+    double profiles_s=unmeasured;
+    std::uint64_t after_profiles_samples=0;
 };
 
 // Bound to the current process's virtual station. No persistence, IPC,

@@ -646,9 +646,18 @@ class BuildInfoTests(unittest.TestCase):
         shutil.copy2(repository / "include/datapump/speculation.h",
                      self.source / "include/datapump/speculation.h")
         shutil.copy2(repository / "cmake/BuildInfo.cmake", self.source / "BuildInfo.cmake")
+        shutil.copy2(repository / "cmake/SourceRevision.cmake",
+                     self.source / "SourceRevision.cmake")
+        shutil.copy2(repository / "cmake/UpdateBuildRevision.cmake",
+                     self.source / "UpdateBuildRevision.cmake")
+        (self.source / "stamp.c").write_text(
+            '#include <datapump/virtual_build_revision.hpp>\n'
+            'const char *revision(void) { return DATAPUMP_BUILD_REVISION; }\n')
+        (self.source / "other.c").write_text("int other(void) { return 1; }\n")
         (self.source / "CMakeLists.txt").write_text(
             "cmake_minimum_required(VERSION 3.24)\n"
             "project(Provenance VERSION 1.0.0 LANGUAGES C)\n"
+            "add_library(datapump_gui_application STATIC stamp.c other.c)\n"
             "set(DATAPUMP_VERSION 001_00)\ninclude(BuildInfo.cmake)\n")
         self.global_config = self.root / "gitconfig"
         self.global_config.write_text("[safe]\n\tdirectory =\n")
@@ -679,6 +688,49 @@ class BuildInfoTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.global_config.read_bytes(), self.original_config)
         return (build / "build-info.txt").read_text(), result.stderr
+
+    def build(self, name):
+        result = subprocess.run(["cmake", "--build", str(self.root / name)],
+                                env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return self.root / name
+
+    def test_runtime_revision_refreshes_during_incremental_builds(self):
+        self.configure("incremental")
+        build = self.build("incremental")
+        header = build / "generated/datapump/virtual_build_revision.hpp"
+        self.assertEqual(header.read_text().splitlines()[-1],
+                         f'#define DATAPUMP_BUILD_REVISION "{self.commit[:12]}"')
+        stamp_object = build / "CMakeFiles/datapump_gui_application.dir/stamp.c.o"
+        other_object = build / "CMakeFiles/datapump_gui_application.dir/other.c.o"
+        initial_header_time = header.stat().st_mtime_ns
+        initial_stamp_time = stamp_object.stat().st_mtime_ns
+        initial_other_time = other_object.stat().st_mtime_ns
+
+        self.build("incremental")
+        self.assertEqual(header.stat().st_mtime_ns, initial_header_time)
+        self.assertEqual(stamp_object.stat().st_mtime_ns, initial_stamp_time)
+
+        # Untracked source state changes the runtime stamp without CMake
+        # reconfiguration. Only the source including that header recompiles.
+        (self.source / "untracked change.txt").write_text("dirty\n")
+        self.build("incremental")
+        self.assertIn("(working tree modified)", header.read_text())
+        self.assertGreater(stamp_object.stat().st_mtime_ns, initial_stamp_time)
+        self.assertEqual(other_object.stat().st_mtime_ns, initial_other_time)
+
+        # A new HEAD is also observed by the build target, with no configure.
+        (self.source / "revision marker").write_text("next revision\n")
+        self.git("add", "revision marker")
+        self.git("-c", "user.name=Provenance fixture", "-c",
+                 "user.email=fixture@example.invalid", "commit", "--quiet", "-m",
+                 "Updated fixture")
+        next_commit = self.git("rev-parse", "HEAD").stdout.strip()
+        self.build("incremental")
+        self.assertEqual(header.read_text().splitlines()[-1],
+                         f'#define DATAPUMP_BUILD_REVISION "{next_commit[:12]} (working tree modified)"')
+        self.assertGreater(stamp_object.stat().st_mtime_ns, initial_stamp_time)
+        self.assertEqual(other_object.stat().st_mtime_ns, initial_other_time)
 
     def test_owned_checkout_records_commit_and_dirty_state(self):
         info, _ = self.configure("clean")
@@ -713,6 +765,10 @@ class BuildInfoTests(unittest.TestCase):
         info, _ = self.configure("archive")
         self.assertIn("Source commit: unavailable", info.splitlines())
         self.assertIn("Revision at configuration: source archive (Git unavailable)", info.splitlines())
+        build = self.build("archive")
+        header = build / "generated/datapump/virtual_build_revision.hpp"
+        self.assertEqual(header.read_text().splitlines()[-1],
+                         '#define DATAPUMP_BUILD_REVISION "source archive (Git unavailable)"')
 
 
 if __name__ == "__main__":

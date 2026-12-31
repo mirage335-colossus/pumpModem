@@ -175,14 +175,19 @@ pending clipboard requests. A copy already made belongs to the system
 clipboard and may remain in clipboard history. There is no automatic
 upload, report file or recording. Reports omit message and file contents,
 names, callsigns, keys, site coordinates, raw audio and decoded symbol
-values. Version 2 also omits dates, absolute clock times, dial frequencies,
-device names, machine identifiers and paths. The short source revision
-describes the build at configuration time. Review the copy before posting.
+values. Versions 2 and 3 also omit dates, absolute clock times, dial
+frequencies, device names, machine identifiers and paths. Version 3
+refreshes the short source revision on an incremental build. Older copies
+show the revision at configuration, which can lag the executable by several
+commits. A modified tree does not identify the exact edits. Review the copy
+before posting.
 Even relative times, length classes and the choice of satellite can
 identify activity to someone who already knows about the experiment.
 
 * Compare changes in `sim_s` with elapsed wall seconds marked by `+`.
   Simulated seconds restart at the first local observation of an epoch.
+  A field is dated by its public key. A key already in progress at that
+  first observation can therefore have a small negative time.
   The requested rate is a ceiling. A skip or reset starts another epoch.
   `n10` rounds the local length up in ten-bit units. Packed lengths can
   differ from editor byte counts. `CPU_s` is cumulative process CPU time
@@ -192,6 +197,13 @@ identify activity to someone who already knows about the experiment.
   checks. Legacy observations can be individual characters. An unmeasured
   backend gives no evidence of accelerator use. Reports omit hardware
   identifiers and cannot by themselves qualify a machine's capacity.
+* `speaker` describes the local monitor. `queued_blocks` counts whole
+  20 ms radio blocks still waiting. `underruns` counts times the speaker
+  ran out of input after playback started and had to buffer again.
+  `dropped_blocks` counts evictions from a full speaker queue. The
+  counters restart with the monitor, a skip or a rate change. They exclude
+  initial buffering and cannot detect interruptions after output reaches
+  the operating system. They do not count modem capture losses.
 * On the host, check the planned power and drive, prediction age,
   approximate peak elevation, headroom after the link reserve and
   `screened` opportunities. The header shows current settings, which
@@ -211,13 +223,27 @@ identify activity to someone who already knows about the experiment.
   24 kHz band, including added noise. It cannot measure interference inside
   a recording. A return in the mix never establishes a decode.
 * On the guest, `p` is the public SONATE-2 position from 0 through 149.
-  Strong and weak are confidence classes. Inspect the detector vote,
-  runner-up ratio, delay from the key, residual offset, tracking flag
-  and selected search duration. Queue depth and its peak count 48 kHz
-  samples. Cleared blocks include intentional tune and simplex changes.
+  Each profile has its own distinct `strong_positions` and `candidates`
+  for the current segment. Candidates include weak and strong decisions.
+  Keep profiles separate. A fresh page needs at least 54 positions, and
+  only verification proves delivery. Weak observations can participate in
+  ranked trials. Earlier segments can also contribute to a continuation.
+  Both lanes in a paired reply share one marker. Even high byte votes
+  are erasures if `marker=reject`. The verdict uses the exact 1.20 threshold
+  before rounding `marker_ratio` for display.
+* `delay_s` measures signal timing from the public key. `search_s` times
+  the chosen detector view and repeats on paired rows. `profiles_s`
+  appears once on the first reported position of a completed block and
+  covers the whole scheduled receiver call across profiles, including
+  alternate searches and page verification. It excludes the other
+  continuous listeners and preceding IF work. `backlog_samples` at
+  dequeue and `after_profiles_samples` after that call count queued
+  48 kHz capture samples. The peak is historical across the capture
+  session. Cleared blocks include intentional tune and simplex changes.
   Stream breaks count capture discontinuities. A `missing` reason describes
-  a local capture loss, never a conclusion that an uplink failed.
-  `no_decision` lists gaps between observed positions on the same grid.
+  a local capture loss. A retune or virtual timeline change can discard
+  a partial window even if a later fragment produces a decision at that key.
+  `no_decision` lists gaps between observed positions on the Sensitive grid.
   It cannot explain them or infer unobserved beginnings or ends.
   Only after page verification
   does the receiver compare the observations it used with the recovered

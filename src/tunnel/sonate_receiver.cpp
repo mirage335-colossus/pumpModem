@@ -131,7 +131,7 @@ std::optional<Recovery> Evidence::decode(const Keys& keys,std::string_view chann
 }
 
 namespace {
-constexpr double rate=48000, begin_audio=1., end_audio=2.56, usb_scale=2300./6000.;
+constexpr double rate=48000,usb_scale=2300./6000.;
 constexpr double history_seconds=48*3600.,segment_gap=90.;
 struct Segment {
     double first=-1,end=-1;
@@ -272,7 +272,7 @@ struct PageReceiver::Impl {
         auto& w=saved[slot.pilot];
         if(w.samples.empty()||w.slot.utc!=slot.utc||w.input!=kind||w.alternate_ready||
            !field_plan(slot,profile).active)return;
-        const double start=slot.utc+2.60,end=slot.utc+3.96;
+        const double start=slot.utc+2.60,end=slot.utc+end_background;
         const auto cursor=[&](double t) {
             return std::size_t(std::clamp(std::llround((t-utc)*rate),0LL,(long long)block.size()));
         };
@@ -444,6 +444,8 @@ struct PageReceiver::Impl {
             result.review=previous_result->review;
             result.refined=true;
         } else if(any)search(result,current.evidence);
+        if(review_positions)result.review.candidates=unsigned(std::ranges::count_if(
+            current.evidence.decisions,[](const Decision& d){return d.weak();}));
         return result;
     }
     std::optional<Reception> complete(Slot slot,const PageReceiver::AlternateProjection& alternate) {
@@ -527,8 +529,8 @@ struct PageReceiver::Impl {
 PageReceiver::PageReceiver(Keys keys,std::string channel,Observations history,bool review,CaptureNotice notice,Profile profile)
     :impl_(std::make_unique<Impl>(std::move(keys),std::move(channel),history,review,std::move(notice),profile)){}
 PageReceiver::~PageReceiver()=default;
-void PageReceiver::discontinuity(){
-    impl_->discard(CaptureLoss::discontinuity);
+void PageReceiver::discontinuity(CaptureLoss reason){
+    impl_->discard(reason);
     if(impl_->last_key>=0)
         impl_->saved[slot_at(impl_->last_key).pilot].interrupted=true;
 }
@@ -662,8 +664,8 @@ ProfileReceiver::Results ProfileReceiver::finish_pass() {
     for(unsigned i=0;i<size();++i)out[i]=at(i).finish_pass();
     return out;
 }
-void ProfileReceiver::discontinuity() {
-    for(unsigned i=0;i<size();++i)at(i).discontinuity();
+void ProfileReceiver::discontinuity(PageReceiver::CaptureLoss reason) {
+    for(unsigned i=0;i<size();++i)at(i).discontinuity(reason);
 }
 void ProfileReceiver::rebase(double utc) {
     for(unsigned i=0;i<size();++i)at(i).rebase(utc);
