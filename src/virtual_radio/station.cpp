@@ -24,7 +24,7 @@ namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 constexpr double interval = double(block_size) / sample_rate;
-constexpr std::uint32_t version = 0x44505603;
+constexpr std::uint32_t version = 0x44505604;
 constexpr int noise_levels[] = {0,3,6,10,20,30,-3,-10,-30,-60};
 constexpr unsigned rates[] = {1,2,6,60,1440};
 bool valid_rate(unsigned rate) { return std::ranges::find(rates,rate)!=std::end(rates); }
@@ -50,6 +50,7 @@ struct Reception {
     std::uint64_t epoch=0;
     double utc=0;
     std::uint32_t rate=1;
+    std::uint32_t shifted=0;
     Output output{};
 };
 static_assert(sizeof(Emission)<=4096 && sizeof(Reception)<=4096);
@@ -196,6 +197,7 @@ class Station final : public Endpoint {
         // Publish the new UTC before advertising a rate change or a new epoch.
         time=result.utc+interval;
         rate=result.rate;
+        shifted=result.shifted!=0;
         generation=result.epoch;
         if(discontinuity)ready.notify_all();
         if(in.listening&&!in.transmitting)source=result.output.source;
@@ -219,7 +221,7 @@ class Station final : public Endpoint {
             e.sequence=seq;
             Reception r{};
             if(!send(*upstream,e,token) || !receive(*upstream,r,token) ||
-               r.format!=version || r.sequence!=seq || !r.epoch || !valid_rate(r.rate) ||
+               r.format!=version || r.sequence!=seq || !r.epoch || !valid_rate(r.rate) || r.shifted>1 ||
                !(r.utc>0 && r.utc<1e12) || r.output.source>virtual_radio::Source::invalid ||
                !valid_samples(r.output.samples))break;
             deliver(e.input,r);
@@ -237,9 +239,15 @@ class Station final : public Endpoint {
         double origin=time.load();
         std::uint64_t frames=0, current_epoch=generation;
         unsigned previous=1;
+        bool shifted_clock=false;
+        {
+            std::lock_guard guard(lock);
+            shifted_clock=shifted;
+        }
         std::array<Input,max_stations> inputs{};
         std::array<Output,max_stations> outputs{};
         while(!token.stop_requested()) {
+            const auto started=Clock::now();
             {
                 std::lock_guard guard(joining);
                 for(auto& pipe:pending)if(pipe) {
@@ -266,6 +274,8 @@ class Station final : public Endpoint {
                 {
                     std::lock_guard guard(lock);
                     origin=jump_utc>0?jump_utc:system_utc();
+                    shifted_clock=jump_utc>0;
+                    jump_utc=0;
                     reset=false;
                 }
                 frames=0;
@@ -284,6 +294,7 @@ class Station final : public Endpoint {
             if(previous!=speed) {
                 deadline=Clock::now();
                 previous=speed;
+                if(speed>1)shifted_clock=true;
             }
             const double utc=origin+double(frames)/sample_rate;
             std::fill_n(outputs.begin(),count,Output{});
@@ -293,7 +304,8 @@ class Station final : public Endpoint {
             for(std::size_t j=0;j<count;++j) {
                 const auto& in=inputs[j];
                 Reception r{};
-                r.utc=utc; r.epoch=current_epoch; r.rate=speed; r.output=outputs[j];
+                r.utc=utc; r.epoch=current_epoch; r.rate=speed;
+                r.shifted=shifted_clock?1u:0u; r.output=outputs[j];
                 if(in.transmitting)r.output.samples={};
                 // Overloading a simulated ADC clips instead of breaking a
                 // guest connection at high receive power or added noise.
@@ -309,10 +321,13 @@ class Station final : public Endpoint {
             const auto tick=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(interval/speed));
             deadline+=tick;
             const auto now=Clock::now();
-            // No catch-up burst after a receiver has exerted backpressure.
-            if(deadline+tick<now)deadline=now;
-            if(deadline>now+50us || (deadline>now && frames%(block_size*16)==0))
-                std::this_thread::sleep_until(deadline);
+            // Short decoder stalls need not permanently slow the clock.
+            // Repay at most half a tick per packet, never skipping samples.
+            // Forget longer pauses and do not burst through high-rate keys.
+            if(deadline+(speed<=6?250ms:tick)<now)deadline=now;
+            const auto wake=speed<=6?std::max(deadline,started+tick/2):deadline;
+            if(wake>now+50us || (wake>now && frames%(block_size*16)==0))
+                std::this_thread::sleep_until(wake);
         }
     }
 public:
@@ -339,7 +354,7 @@ public:
             ready.notify_all();
         });
         if(child) {
-            // A guest can join after any number of skips or 1× resets.
+            // A guest can join after any number of skips or clock resets.
             // Do not let its first TX start against a guessed clock epoch.
             std::unique_lock guard(lock);
             if(!ready.wait_for(guard,std::chrono::seconds(10),[&]{return ended||generation!=0;})||ended)
@@ -422,13 +437,16 @@ public:
     void change_speed(unsigned factor) {
         if(child)return;
         std::lock_guard guard(lock);
-        const auto previous=requested.exchange(factor);
-        if(factor==1 && (previous!=1||shifted)) {
-            shifted=false;
-            jump_utc=0;
-            readable=false;
-            reset=true;
-        }
+        requested=factor;
+        ready.notify_all();
+    }
+    void reset_time() {
+        if(child)return;
+        std::lock_guard guard(lock);
+        requested=1;
+        jump_utc=0;
+        readable=false;
+        reset=true;
         ready.notify_all();
     }
     bool jump(double target) {
@@ -436,7 +454,6 @@ public:
         if(child||ended||!std::isfinite(target)||target<=time||target>=1e10||
            (reset&&target<=jump_utc))return false;
         jump_utc=target;
-        shifted=true;
         readable=false;
         reset=true;
         ready.notify_all();
@@ -585,6 +602,7 @@ void set_speed(unsigned rate) {
     if(!valid_rate(rate))throw std::invalid_argument("Invalid virtual time acceleration");
     if(auto s=current())s->change_speed(rate);
 }
+void reset_time() {if(auto s=current())s->reset_time();}
 bool skip_to(double utc) {auto s=current();return s&&s->jump(utc);}
 bool time_shifted() noexcept {auto s=current();return s&&s->time_shifted();}
 void declare_oscillators(std::string_view baseband,std::string_view shift) {

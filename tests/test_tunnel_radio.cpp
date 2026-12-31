@@ -583,6 +583,7 @@ int main() try {
         run(job,memory,station,events,{},transport);
         expected_field_pcm={};
         check(waiting&&key_count()==before+1&&prior.last_key==last.utc&&prior.next==1&&
+              prior.pending()&&status.starts_with("Partial page sent")&&status.find("resume")!=std::string::npos&&
               prior.attempted.test(last.position)&&status.find("1 scheduled 96-character field")!=std::string::npos&&
               status.find(std::to_string(plan.exchanges()-1)+" missed UTC keys")!=std::string::npos,
               "Late attachment moved a key, lost the remaining slot or sent a catch-up burst");

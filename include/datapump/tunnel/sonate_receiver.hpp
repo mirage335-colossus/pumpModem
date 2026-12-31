@@ -49,6 +49,7 @@ public:
     std::optional<Reception> consume(double utc,std::span<const float>,bool gap,Input,
                                      const AlternateProjection& alternate={});
     void discontinuity(); // drop incomplete PCM only
+    void rebase(double utc); // also discard future evidence after a clock rewind
     std::optional<Reception> finish_pass();
     unsigned strong() const;
     Reception observe(double key_utc,const Decision&);

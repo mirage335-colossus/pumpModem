@@ -25,8 +25,8 @@ BitmapSource tuner(const tunnel::Relay&, const tunnel::Forecast&);
 // Auto (0) listens to both slow profiles through the same USB-D front end.
 std::string waterfall_caption(unsigned divider,bool wide_if=false);
 
-// PCM is 48 kHz mono. `intensive` selects the longer, higher-resolution
-// narrowband view used by the sensitive receiver.
+// PCM is 48 kHz mono. Keep one FFT grid through FM-D and USB/IF turns so
+// receiver-mode changes preserve already visible spectrum history.
 class Waterfall {
 public:
     Waterfall();
@@ -38,7 +38,7 @@ public:
 private:
     plots::SpectrumHistory history_;
     std::vector<float> pending_;
-    std::size_t frame_samples_ = 0;
+    bool intensive_ = false;
 };
 
 } // namespace datapump::gui::tunnel_ui

@@ -63,7 +63,13 @@ signals. It holds gain across short keying gaps. Reception and your own
 sidetone have independent gain histories. This affects only local
 listening. It leaves the modem input, simulated RF and recordings unchanged.
 
-Listening uses normal pitch at 1× and raised pitch at 2× and 6×. At 60×
+At 1×, 2× and 6×, pitch follows the rate the stations actually sustain.
+For example, a 700 Hz tone sounds near 1,400 Hz if the group manages
+2× with 6× selected. The monitor buffers short bursts of work, filters
+before reducing the sample rate and adjusts speaker playback to the
+arriving blocks. Steady 1× operation uses normal pitch. A long stall can
+still empty the buffer. The modem always receives the original samples.
+At 60×
 and 1,440× the audio row shows **Muted** with the rate. Choose an audible
 rate to resume on the same output. A skip clears old audio and gain
 history. If the output fails, Data Pump retries that device twice. If it
@@ -97,8 +103,10 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   waiting for its next samples slows the group. The 1,440× setting asks for
   as much acceleration as the current work permits, up to that limit.
   See the [measured single-station example](validation.md#virtual-transceiver).
-  Returning to 1× starts a new sample timeline at system UTC and resets
-  propagation history. This does not set the computer clock.
+  Choosing **1×** continues from the current simulated time at normal
+  speed. **Reset** at the top of **Acc** returns all stations to system
+  UTC at 1× and clears propagation and speaker history. This does not
+  set the computer clock.
 * **Skip to satellite** in the host's **Acc** menu jumps every station to the
   earliest future rise in the next seven days. It uses the relevant
   satellite tab's site, selected or enabled satellites, local predictions
@@ -109,10 +117,10 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   to the following pass. With no eligible rise, the menu reports the
   problem and time continues normally.
   The jump skips intervening samples, clears channel and monitor history
-  and keeps the selected rate. Select **1×** to return to system UTC,
-  even if the display already shows **1×\***. The star marks shifted UTC.
+  and keeps the selected rate. **1×\*** means normal speed on a shifted
+  timeline. The star stays until **Reset**.
   The host keeps **Acc** while waiting for a pass, armed or transmitting.
-  Changing the rate preserves continuous sample time unless it resets UTC.
+  All numeric rate changes preserve continuous sample time.
   A skip discards audio in flight. An interrupted packet cannot complete
   after the jump. A pending approval still covers only its original
   station, trajectory and time window. Review and re-arm after a missed
@@ -281,6 +289,12 @@ not establish reception. A short or obstructed pass can produce some
 strong SONATE-2 positions without delivering a message. Only the
 ordinary receiver can recover and verify the page. See the
 [relay model and limits](satellite-tunnel.md#virtual-packet-relays).
+
+**Transmission complete** ends the local send and releases the message
+controls, even when the other station was silent or absent. Ask the
+other operator for confirmation in a new message if needed. A genuinely
+partial Auto or percentage page can be resumed explicitly. Editing the
+draft starts a new message and discards that continuation.
 
 ## What the propagation model covers
 

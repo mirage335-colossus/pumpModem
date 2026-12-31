@@ -15,6 +15,8 @@ std::size_t guests() noexcept;
 unsigned speed() noexcept;
 int noise_db() noexcept;
 void set_speed(unsigned);
+// Reset the shared host timeline to system UTC at 1× and start a new epoch.
+void reset_time();
 // Only a host can advance the entire group to a future UTC.
 bool skip_to(double utc);
 bool time_shifted() noexcept;

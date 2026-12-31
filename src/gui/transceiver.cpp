@@ -281,7 +281,8 @@ const ui::FieldState& Transceiver::field(F id) const {
     const auto paired=radio_audio();
     switch(id) {
     case F::transceiver_time_acceleration:
-        state.options={{"1","1×"},{"2","2 s / 1 s (2×)"},{"6","6 s / 1 s (6×)"},
+        state.options={{"reset","Reset",!virtual_radio::guest(),ui::TextTone::normal,false},
+                       {"1","1×"},{"2","2 s / 1 s (2×)"},{"6","6 s / 1 s (6×)"},
                        {"60","1 h / 1 min (60×)"},{"1440","1 day / 1 min (1,440×)"},
                        {"skip","Skip to satellite",!virtual_radio::guest(),ui::TextTone::normal,false}};
         state.selected=std::to_string(virtual_radio::speed());
@@ -549,6 +550,7 @@ void Transceiver::select(F id,const std::string& value) {
     if(!current.enabled||!std::ranges::any_of(current.options,[&](const auto& item){return item.enabled&&item.id==value;}))return;
     if(id==F::transceiver_time_acceleration) {
         pass_message({});
+        if(value=="reset") {virtual_radio::reset_time();return;}
         unsigned speed=0;
         const auto [end,error]=std::from_chars(value.data(),value.data()+value.size(),speed);
         if(error==std::errc{}&&end==value.data()+value.size()&&

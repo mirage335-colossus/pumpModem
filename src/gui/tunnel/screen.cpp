@@ -51,7 +51,7 @@ const Screen& definitions() {
         constexpr auto rate_help="Auto listens for both 100× and 50× for existing relays. SONATE-2 Auto schedules eligible unsigned text as 96-character analog fields at 12.5 bit/s during each field. Explicit dividers retain their selected mode. Auto and 5× or slower use historical sideband search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
         constexpr auto packet_help="Defaults to the local Legacy station identity when available. Edit the AX.25 source separately from the message. Optional SSID from -0 to -15.";
         constexpr auto target_help="Auto schedules the next usable pass among enabled relays. A specific target overrides the Auto schedule list. Passive tracking can listen to all supported relays in Auto.";
-        constexpr auto send_help="Check the displayed local station time, UTC, relay and service activation before sending. Live Transmit arms only that pass and can wait for the IC-7100. Cancel disarms.";
+        constexpr auto send_help="Check the displayed times, relay and activation. The forecast uses the declared station settings. Orbit error, fading or a busy relay can prevent reception. Transmit arms one pass. Cancel disarms. Transmission complete means local playback finished. Only an operator reply can confirm receipt.";
         constexpr auto noise_help="Select a specific relay for a live noise test.";
         auto relay_list=[](Page page) {
             auto c=setting(Kind::list,Field::tunnel_relays,page,"Auto schedule · click to toggle",
@@ -107,7 +107,7 @@ const Screen& definitions() {
 
         field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,220,28},"Packet callsign",packet_help);
         field(Kind::choice,Field::tunnel_pass_use,regular_page,{228,152,228,28},"Pass use",
-              "SONATE-2 Auto and Page schedule eligible unsigned text in 96-character analog fields. 12.5 bit/s applies during a field. A scheduled page uses one pass and continuation requires renewed operator approval. Other relays use their existing page and pass-use rules.");
+              "SONATE-2 Auto and Page schedule eligible unsigned text in 96-character analog fields. 12.5 bit/s applies during a field. Only partial Auto or percentage sends can continue with another approval. Editing the message discards that continuation. Other relays use their existing page and pass-use rules.");
         field(Kind::choice,Field::tunnel_source,regular_page,{464,152,238,28},"Source",
               "Simulation uses a virtual receiving station. Live uses the paired IC-7100. Verify the active service and authorization before sending.");
         field(Kind::choice,Field::tunnel_spread,regular_page,{710,152,216,28},"Sim. spread");

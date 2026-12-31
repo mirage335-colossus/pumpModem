@@ -173,7 +173,7 @@ const std::vector<Control>& console_screen() {
             transceiver(Kind::choice,Field::transceiver_radio,Slot::transceiver_radio,"Radio control",
                 "Choose Manual, an IC-7100 USB radio or an isolated virtual simplex station. Virtual guests are separate Data Pump processes connected to the host by private inherited pipes. Leaving Virtual (host) shuts down its guests."),
             transceiver(Kind::choice,Field::transceiver_time_acceleration,Slot::transceiver_time_acceleration,
-                "Acc","Time acceleration is shared by all virtual stations. A star marks shifted UTC. Select 1× to reset it to system UTC. Skip to satellite advances to the next beginning of a pass for an enabled spacecraft. Receiver work is preserved and may limit the achieved rate."),
+                "Acc","Time acceleration is shared by all virtual stations. A star marks shifted UTC. Reset returns the shared clock to system UTC at 1×. Changing to 1× preserves the current simulated UTC. Skip to satellite advances to the next beginning of a pass for an enabled spacecraft. Receiver work is preserved and may limit the achieved rate."),
             transceiver(Kind::choice,Field::transceiver_added_noise,Slot::transceiver_added_noise,
                 "Noise","Add independent flat cryptographic noise at this receiver, in dB relative to the background. The default −60 dB keeps virtual path sensitivity adjustments usable."),
             transceiver(Kind::choice,Field::transceiver_spread,Slot::transceiver_spread,

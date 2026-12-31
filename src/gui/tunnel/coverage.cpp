@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <numbers>
+#include <sstream>
 
 namespace datapump::gui::tunnel_ui {
 namespace {
@@ -79,6 +81,23 @@ void sample(Coverage& out,const Settings& s,const tunnel::Relay& relay,
     if(!leg(s.site,s.radius_miles,true,shared)||(!shared&&!leg(destination,rx_miles,false,true)))
         out.available=false;
 }
+}
+
+std::string prediction_label(const tunnel::Forecast& forecast,double now,const std::optional<ApprovedPass>& pass) {
+    // Use the approved key time without evicting the map's full-day forecast.
+    const auto open=pass?pass->plan.window.open:now;
+    const auto age=forecast.element_age_days+(open-now)/86400.;
+    std::ostringstream label;
+    label<<std::fixed<<std::setprecision(1);
+    if(age<0)label<<"orbit epoch "<<-age<<" d ahead";
+    else label<<"orbit "<<age<<" d old";
+    if(forecast.observed&&open<forecast.valid_until_utc)label<<" · checked orbital fit";
+    else if(pass?pass->correction.has_value():forecast.corrected)label<<" · checked phase correction";
+    else {
+        label<<" · no validated fit · drift can miss uplink";
+        if(forecast.receive_hint)label<<" · RX-only hint";
+    }
+    return label.str();
 }
 
 bool Coverage::fits() const {

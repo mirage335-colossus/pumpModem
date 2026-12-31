@@ -4,6 +4,8 @@
 
 namespace datapump::gui::tunnel_ui {
 
+std::string prediction_label(const tunnel::Forecast&,double now,const std::optional<ApprovedPass>&);
+
 // Frequency coverage is one-sided about the predicted carrier. A measured
 // IF carrier and a decoded field are distinct results.
 struct Coverage {

@@ -18,9 +18,9 @@
 
 namespace datapump::virtual_radio {
 namespace {
-// 160 ms of local playout, including at 6x where a single 50 ms device
-// request consumes fifteen 20 ms simulation packets.
-constexpr std::size_t queue_blocks_at_1x = 8;
+// At most 640 ms at the selected rate. The monitor can discard
+// excess audio without delaying the radio or changing a modem sample.
+constexpr std::size_t queue_blocks_at_1x = 32;
 constexpr std::size_t hilbert_taps = 129;
 
 std::array<double, hilbert_taps> hilbert_coefficients() {
@@ -158,6 +158,42 @@ public:
     }
 };
 
+// A simulation packet represents 20 ms on the radio clock. The decoder
+// can stall that clock. Estimate its delivered rate over many packets,
+// then trim slowly to keep enough local PCM to bridge a burst of DSP.
+// This clock is downstream of the anti-alias filter and never controls RF.
+struct PlayoutClock {
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point first{},window{};
+    std::size_t packets=0;
+    double ratio=1.,reserve=.16;
+    void push(unsigned speed,bool wide_if) {
+        const auto now=Clock::now();
+        // Scheduled IF search can pause for several device buffers at
+        // once. Keep the lower latency for normal voice and keying.
+        if(speed>1||wide_if)reserve=.36;
+        if(first==Clock::time_point{}) {first=window=now;return;}
+        ++packets;
+        const double elapsed=std::chrono::duration<double>(now-window).count();
+        if(elapsed<.32)return;
+        const double measured=packets*double(block_size)/(sample_rate*speed*elapsed);
+        ratio=window==first?measured:std::lerp(ratio,measured,.5);
+        packets=0;
+        window=now;
+    }
+    double rate(double queued,unsigned speed) const {
+        // The first partial measurement covers the startup reserve.
+        const double elapsed=std::chrono::duration<double>(Clock::now()-first).count();
+        if(elapsed<.12)return 1.;
+        const double estimate=window==first?
+            packets*double(block_size)/(sample_rate*speed*elapsed):ratio;
+        const auto nominal=std::clamp(estimate,.25/speed,1.);
+        const double lead=queued/nominal;
+        if(nominal>.98&&lead>=reserve*.75)return 1.;
+        return std::clamp(nominal+(queued-reserve*nominal)*1.5,.25/speed,1.);
+    }
+};
+
 }
 
 std::vector<audio::Device> speaker_devices() {
@@ -184,6 +220,7 @@ struct Speaker::Impl {
     std::atomic_bool failed{false};
     unsigned speed=1;
     std::uint64_t generation=0;
+    PlayoutClock pacing;
     Speaker::Hooks hooks;
 
     explicit Impl(std::string selected,Speaker::Hooks injected):device(std::move(selected)),hooks(std::move(injected)) {
@@ -200,18 +237,19 @@ struct Speaker::Impl {
     void enqueue(const Samples& input,const Radio* radio,unsigned factor) {
         std::lock_guard lock(mutex);
         if(speed!=factor) {
-            queue.clear();++generation;
+            queue.clear();++generation;pacing={};
             speed=factor;
             ready.notify_one();
         }
         if(factor!=1&&factor!=2&&factor!=6)return;
+        pacing.push(factor,radio&&radio->rx_mode==Mode::if12);
         if(queue.size()==queue_blocks_at_1x*factor)queue.pop_front();
         queue.push_back({input,!radio,radio&&radio->rx_mode==Mode::if12});
         ready.notify_one();
     }
     void reset() {
         std::lock_guard lock(mutex);
-        queue.clear();++generation;
+        queue.clear();++generation;pacing={};
         ready.notify_all();
     }
     void play(std::stop_token stop) {
@@ -223,6 +261,9 @@ struct Speaker::Impl {
         MonitorGain rx,tx;
         Samples current{};
         std::size_t cursor=0,end=0;
+        double fraction=0;
+        float previous=0;
+        bool priming=false;
         bool transmitting=false,wide_if=false;
         std::uint64_t active_generation=~std::uint64_t{};
         const auto count = [&](std::span<float> out) -> std::size_t {
@@ -232,6 +273,7 @@ struct Speaker::Impl {
             // callback would eventually underrun a real, paced speaker.
             const auto deadline=steady_clock::now()+duration<double>(.4*double(out.size())/sample_rate);
             std::size_t produced=0;
+            double step=0;
             while(produced<out.size()) {
                 std::unique_lock lock(mutex);
                 if(stop.stop_requested())return 0;
@@ -240,13 +282,37 @@ struct Speaker::Impl {
                     // skip, even if the backend asked for several packets.
                     active_generation=generation;
                     cursor=end=produced=0;
+                    fraction=step=0;previous=0;
+                    priming=queue.size()*(block_size/speed)<out.size();
                     demodulator.reset();decimator.reset();
                     rx={};tx={};
                 }
+                if(!step) {
+                    if(priming) {
+                        // Don't drain each short burst as soon as it arrives.
+                        // Return silence until the first reserve is ready.
+                        if(queue.empty()||steady_clock::now()-pacing.first<duration<double>(pacing.reserve)) {
+                            ready.wait_until(lock,stop,deadline,[&]{return active_generation!=generation;});
+                            if(stop.stop_requested())return 0;
+                            if(active_generation!=generation)continue;
+                            std::ranges::fill(out,0.f);
+                            return out.size();
+                        }
+                        priming=false;
+                    }
+                    const auto available=end-cursor+queue.size()*(block_size/speed);
+                    step=pacing.rate(double(available)/sample_rate,speed);
+                }
                 if(cursor<end) {
-                    const auto n=std::min(end-cursor,out.size()-produced);
-                    std::copy_n(current.data()+cursor,n,out.data()+produced);
-                    cursor+=n;produced+=n;
+                    lock.unlock();
+                    while(cursor<end&&produced<out.size()) {
+                        out[produced++]=std::lerp(previous,current[cursor],float(fraction));
+                        fraction+=step;
+                        if(fraction>=1.) {
+                            fraction-=1.;
+                            previous=current[cursor++];
+                        }
+                    }
                     continue;
                 }
                 if(queue.empty()) {
@@ -256,6 +322,8 @@ struct Speaker::Impl {
                         return !queue.empty()||active_generation!=generation;
                     })) {
                         if(stop.stop_requested())return 0;
+                        priming=true;
+                        pacing={};
                         std::ranges::fill(out.subspan(produced),0.f);
                         return out.size();
                     }
@@ -267,6 +335,7 @@ struct Speaker::Impl {
                 if(transmitting!=block.transmit||wide_if!=block.wide_if) {
                     transmitting=block.transmit;wide_if=block.wide_if;
                     demodulator.reset();decimator.reset();
+                    previous=0;fraction=0;
                 }
                 if(wide_if)block.samples=demodulator.process(block.samples);
                 decimator.configure(factor);
@@ -295,7 +364,7 @@ struct Speaker::Impl {
             if(attempt==2) {failed=true;return;}
             std::unique_lock lock(mutex);
             ready.wait_for(lock,stop,std::chrono::milliseconds(150*(attempt+1)),[]{return false;});
-            queue.clear();++generation;
+            queue.clear();++generation;pacing={};
         }
     }
 };

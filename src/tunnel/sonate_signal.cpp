@@ -1,6 +1,7 @@
 #include "datapump/tunnel/sonate_signal.hpp"
 
 #include "datapump/tunnel/symbols.hpp"
+#include "search_tasks.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -275,18 +276,29 @@ Decision Detector::decide(unsigned i, std::span<const float> x, double relative_
         return r;
     }
     const auto window = x.subspan(std::size_t(lo), std::size_t(hi - lo + extent));
-    Bank bank(i);
+    // A cold field has fourteen independent coarse frequency trials.
+    // Retain one result per frequency and reduce in the original order,
+    // including ties. The fine grid still depends on that exact winner.
     Ranked ranked;
-    if(locked) {
-        for(float delta : {-.5f, 0.f, .5f})
-            bank.search(window, ranked, float(nominal) + delta);
-    } else {
-        for(int delta = -6; delta <= 6; ++delta)
-            bank.search(window, ranked, float(nominal + delta), 4);
-        bank.search(window, ranked, 0, 4);
-        const float best = ranked.hits[ranked.best()].hz;
-        for(float delta : {-.5f, 0.f, .5f}) bank.search(window, ranked, best + delta);
+    const auto sweep=[&](std::span<const float> offsets,unsigned stride) {
+        std::array<Ranked,14> trials{};
+        detail::search_tasks<7>(offsets.size(),[&](unsigned start,unsigned lanes) {
+            Bank bank(i);
+            for(unsigned j=start;j<offsets.size();j+=lanes)
+                bank.search(window,trials[j],offsets[j],stride);
+        });
+        for(unsigned j=0;j<offsets.size();++j)
+            for(unsigned v=0;v<choices;++v)
+                if(trials[j].hits[v].vote>ranked.hits[v].vote)ranked.hits[v]=trials[j].hits[v];
+    };
+    float best=float(nominal);
+    if(!locked) {
+        std::array<float,14> coarse{};
+        for(int delta=-6;delta<=6;++delta)coarse[delta+6]=float(nominal+delta);
+        sweep(coarse,4); // The final trial is the unshifted carrier.
+        best=ranked.hits[ranked.best()].hz;
     }
+    sweep(std::array{best-.5f,best,best+.5f},2);
     const auto v = ranked.best();
     const auto a = ranked.hits[v];
     r.value = v;

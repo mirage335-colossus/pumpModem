@@ -516,6 +516,8 @@ On Linux, `virtual_tunnel` launches the same native test executable as
 a separate pipe guest with an isolated catalog and a simulated radio.
 It requires an ordinary guest decode on FM-D after an armed skip, plus
 rejection of a keyed interruption and a replacement station.
+It also checks the controller with no listener. A full local send releases
+the draft. An incomplete send can be replaced by editing the message.
 `virtual_tunnel_aged` uses the same processes on the first rise after
 day nine. A full scheduled page must produce some strong positions and
 fail to deliver under the adverse virtual orbit. The longer

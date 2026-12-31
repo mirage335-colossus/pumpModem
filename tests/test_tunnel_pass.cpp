@@ -9,6 +9,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 using namespace datapump::tunnel;
 namespace {
@@ -32,6 +33,12 @@ void page_pass(unsigned divider,std::size_t burst_start,bool leading=false,
     local.simulation_seconds=divider==100?300:510;
     const auto listeners=automatic?memory.listen_live(local,target):
         Memory::Listeners{&memory.listen_to(local,target,divider,true)};
+    // Keep a separate serial reference for the Auto receive group. These
+    // receivers see the exact same generated PCM and maintain independent
+    // state, so bulk/page hypotheses and their ordered deliveries can be
+    // compared with consume_group without relying on a shared workspace.
+    Memory reference_memory;
+    const auto serial_listeners=automatic?reference_memory.listen_live(local,target):Memory::Listeners{};
     if(automatic)check(schedule(local,target,{},0,source.size(),false).divider!=divider&&
                       std::ranges::count(listeners,nullptr)==0,"missing dual-rate Auto listener");
     Sender sender(record,divider,1,0,true);
@@ -48,7 +55,7 @@ void page_pass(unsigned divider,std::size_t burst_start,bool leading=false,
     check(exchange*count<=415.0,
           "compact page does not fit a 415-second pass at the selected divider");
 
-    unsigned lost=0,delivered=0;
+    unsigned lost=0,delivered=0,serial_delivered=0;
     for(std::size_t n=0;n<count;++n) {
         auto payload=sender.next_payload();check(payload.has_value(),"page sender ended early");
         // Keep scheduled edge loss separate from interior outage trials.
@@ -63,6 +70,7 @@ void page_pass(unsigned divider,std::size_t burst_start,bool leading=false,
         channel.scenario_time_seconds=n*exchange;
         auto down=simulate_downlink(regenerated,channel);
         Receiver::consume_group(listeners,down.samples);
+        for(auto* receiver:serial_listeners)if(receiver)receiver->consume(down.samples);
         for(auto* rx:listeners)if(rx) {
             rx->finish_capture();
             for(const auto& message:rx->take_messages()) {
@@ -71,10 +79,31 @@ void page_pass(unsigned divider,std::size_t burst_start,bool leading=false,
                 ++delivered;
             }
         }
+        for(auto* rx:serial_listeners)if(rx) {
+            rx->finish_capture();
+            for(const auto& message:rx->take_messages()) {
+                check(message.bytes==source&&!message.authenticated&&!message.file&&
+                      !message.save_allowed(),
+                      "Serial Auto receiver changed the unsigned page contract");
+                ++serial_delivered;
+            }
+        }
     }
     const auto expected=edge*((leading?1:0)+(trailing?1:0));
     check(lost>=(leading||trailing?expected:5),"outage fixture did not remove enough replies");
     check(delivered==1,"interleaved single-pass page was lost or delivered twice");
+    if(automatic) {
+        for(std::size_t i=0;i<listeners.size();++i)if(listeners[i]) {
+            const auto& grouped=*listeners[i];
+            const auto& reference=*serial_listeners.at(i);
+            check(grouped.stripes_received()==reference.stripes_received()&&
+                  grouped.blocks_received()==reference.blocks_received()&&
+                  grouped.assembly_attempts()==reference.assembly_attempts(),
+                  "Grouped Auto receiver differed from its isolated serial reference");
+        }
+        check(serial_delivered==delivered,
+              "Grouped Auto delivery differed from isolated serial receivers");
+    }
 }
 
 void throughput_profile() {

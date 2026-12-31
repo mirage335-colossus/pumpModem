@@ -39,7 +39,7 @@ Projection project_usb(std::span<const float> input,bool include_nominal) {
 
     std::vector<Complex> bins(fft_size);
     std::transform(input.begin(), input.end(), bins.begin(), [](float x) { return Complex{x, 0}; });
-    const fft::FloatPlan plan(fft_size);
+    static const fft::FloatPlan plan(std::bit_ceil(maximum_input));
     fft::fft(bins, false, plan);
 
     auto carrier = lo_carrier;
@@ -53,11 +53,10 @@ Projection project_usb(std::span<const float> input,bool include_nominal) {
     }
 
     std::vector<Complex> side(side_size);
-    const fft::FloatPlan projection(side_size);
     const auto project=[&](std::size_t line,std::vector<float>& pcm) {
         std::fill(side.begin(),side.end(),Complex{});
         for(auto i=lo_sideband;i<=hi_sideband;++i)side[i]=bins[i+line];
-        fft::fft(side,true,projection);
+        fft::fft_prefix(side,true,plan,input.size()/4);
         pcm.resize(input.size()/4);
         for(std::size_t i=0;i<pcm.size();++i)pcm[i]=side[i].real();
     };

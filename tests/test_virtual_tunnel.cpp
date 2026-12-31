@@ -1,4 +1,5 @@
 #include "gui/tunnel/session.hpp"
+#include "gui/tunnel/controller.hpp"
 #include "gui/tunnel/coverage.hpp"
 #include "gui/virtual_pass.hpp"
 
@@ -130,6 +131,71 @@ int receiver_guest() {
     }
 }
 
+// A sender with no listening guest must finish on its own. Exercise the
+// controller and the automatic return to RX, including an operator edit
+// immediately after playback, without using any receiver event as an ACK.
+void check_sender_controls(double start,bool partial) {
+    using F=datapump::gui::ui::Field;
+    using C=datapump::gui::ui::Command;
+    vr::start_host(start);
+    vr::configure(station_radio());
+    tunnel_ui::Controller panel({},true);
+    panel.show(true,practice_site,"AB3PI");
+    auto rise=start+120.;
+    if(partial) {
+        panel.select(F::tunnel_pass_use,"10");
+        // The percentage planner may prefer a later pass with more slack.
+        // Locate that pass with the public planner, independent of RF truth.
+        datapump::tunnel::Mission catalog;
+        catalog.station(practice_site);
+        auto settings=base_settings();
+        settings.live=settings.wide_if=settings.if_capacity=true;
+        settings.sonate_fm=false;
+        settings.sweep_policy=tunnel_ui::SweepPolicy::pass_budget;
+        settings.pass_percent=10;
+        const auto offer=tunnel_ui::offer_pass(catalog,settings,start,2,false);
+        check(offer&&offer->plan.partial,"Missing partial controller fixture");
+        for(const auto& p:catalog.forecast("sonate-2",start,5.,86400.).passes)
+            if(p.start_utc<=offer->plan.window.open&&p.end_utc>=offer->end())rise=p.start_utc;
+    }
+    panel.edit(F::tunnel_message,std::string(message_text));
+    panel.poll(true);
+    check(panel.enabled(C::tunnel_transmit),"Missing virtual controller pass");
+    const auto& preview=panel.field(F::tunnel_rate).text;
+    check(preview.find("54 correct positions needed")!=std::string::npos&&
+          (preview.find("erasures")!=std::string::npos)!=partial,
+          "Missing or misleading scheduled page budget");
+    panel.activate(C::tunnel_transmit);
+    const auto wait=[&](auto condition) {
+        const auto until=std::chrono::steady_clock::now()+35s;
+        while(std::chrono::steady_clock::now()<until) {
+            panel.poll(true);
+            if(condition(panel.field(F::tunnel_status).text))return;
+            if(panel.passive())break;
+            std::this_thread::sleep_for(20ms);
+        }
+        throw std::runtime_error("Controller did not reach expected state: "+panel.field(F::tunnel_status).text);
+    };
+    wait([](const auto& text){return text.find("armed ")!=std::string::npos;});
+    check(!panel.field(F::tunnel_message).enabled&&panel.field(F::tunnel_map_projection).enabled,
+          "Armed send allowed editing or blocked map navigation");
+    vr::set_speed(60);
+    check(vr::skip_to(rise),"Controller skip to rise failed");
+    wait([&](const auto& text){
+        return panel.passive()&&text.starts_with(partial?"Partial page sent":"Transmission complete");
+    });
+    check(panel.field(F::tunnel_message).enabled&&panel.enabled(C::tunnel_cancel)==partial&&
+          panel.field(F::tunnel_channel).enabled!=partial&&
+          (panel.field(F::tunnel_status).text.find("resume")!=std::string::npos)==partial,
+          "Local page outcome left the wrong draft or continuation state");
+    panel.edit(F::tunnel_message,"QSL?");
+    check(panel.field(F::tunnel_message).text=="QSL?"&&panel.field(F::tunnel_channel).enabled&&
+          panel.enabled(C::tunnel_transmit)&&!panel.enabled(C::tunnel_cancel)&&!vr::endpoint()->keyed(),
+          "New message retained a prior continuation or approval");
+    panel.show(false);
+    vr::stop();
+}
+
 void run_host_case() {
     check(vr::supported(), "virtual Tunnel test requires the native Linux pipe transport");
     tunnel_ui::Memory planning;
@@ -213,6 +279,10 @@ void run_host_case() {
     vr::stop();
 
     const auto pass=test_pass();
+    if(!adverse()&&!std::getenv("DATAPUMP_TEST_TUNNEL_IF")) {
+        check_sender_controls(pass.start_utc-120.,false);
+        check_sender_controls(pass.start_utc-120.,true);
+    }
     vr::start_host(pass.start_utc-120.);
     bool discovered=false;
     datapump::gui::matrix_ui::SatelliteHardware changed;
@@ -270,6 +340,8 @@ void run_host_case() {
             tunnel_ui::Memory memory;
             tunnel_ui::run({settings, tunnel_ui::Action::send, payload, false, approval},
                            memory, {}, events, stop);
+            check(!memory.tx.pending()&&memory.tx.records.empty(),
+                  "Completed local playback locked the next message behind a retry");
         } catch (const std::exception& error) {
             std::lock_guard lock(error_lock);
             send_error = error.what();

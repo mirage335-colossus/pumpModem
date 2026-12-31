@@ -119,15 +119,13 @@ std::string waterfall_caption(unsigned divider,bool wide_if) {
 Waterfall::Waterfall() = default;
 
 void Waterfall::append(std::span<const float> pcm, bool intensive) {
-    const std::size_t frame = intensive ? 1024 : 512;
-    // Show the entire wide USB passband, including the high side of the
-    // 2,200 Hz modulation feature during residual carrier acquisition.
-    const double waterfall_band_hz = intensive ? 3600. : 3200.;
+    // Keep the display grid fixed across FM-D and USB/IF turns. Changing FFT
+    // size also changes the frequency extent, which clears retained history.
+    constexpr std::size_t frame = 1024;
+    constexpr double waterfall_band_hz = 3600.;
     const std::size_t hop = frame / 2;
-    if (frame_samples_ != frame) {
-        pending_.clear();
-        frame_samples_ = frame;
-    }
+    if (intensive_ != intensive) discontinuity();
+    intensive_ = intensive;
     std::size_t offset = 0;
     while (offset < pcm.size()) {
         const auto needed = frame - pending_.size();
@@ -150,7 +148,6 @@ void Waterfall::append(std::span<const float> pcm, bool intensive) {
 void Waterfall::clear() {
     history_.clear();
     pending_.clear();
-    frame_samples_ = 0;
 }
 
 void Waterfall::discontinuity() {

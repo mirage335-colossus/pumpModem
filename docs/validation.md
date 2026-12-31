@@ -140,6 +140,83 @@ was involved.
 
 ## Virtual transceiver
 
+### Satellite Tunnel playback and delivery
+
+On 31 December 2026 UTC, two native Linux processes used Auto, wide IF
+and the built-in SONATE-2 orbit with isolated practice data. The site
+was 30.503322° N, 97.801092° W, 0 m, with a 5-mile radius. The host
+scheduled the unsigned text `ab3pi` at 50 W with −60 dB added noise,
+then skipped to rise. The GUI packing rule gives two bytes and a minimum
+of 54 distinct correct positions. A preliminary diagnostic used the
+unpacked length and selected 58, so its reception counts do not establish
+the GUI case.
+
+The 10:49:38–10:54:50 UTC run finished 78 local fields. On one repeat,
+18 uplinks missed the ±1,500 Hz capture range, 11 were too weak and
+four coincided with greetings or other traffic. The spacecraft emitted
+45 replies. The guest reported up to 26 strong positions before set and
+no message. Another run emitted 43. Even perfect recovery of those
+replies would have been insufficient. These are instrumented observations
+of the independently displaced virtual orbit. The scheduler and sender
+cannot inspect them. The reported older build's date, site, publication
+and oscillator draws could not be reconstructed uniquely.
+
+An additional Doppler screen shifted the publication by both signs of
+`(1 + 7 × age_days²) / 7.5` seconds at the end of each selected window.
+It tested frequency coverage each second in a field and required enough
+fields at each extreme. This engineering stress, with the
+[offline replay](../tests/test_tunnel_offline.cpp) geometry, would leave
+53 of the 78 fields on the corresponding dated offer. In the September
+through December group at seven days it retained 39 of 68 complete
+offers. Only 34 of those 39 had enough consistent positions against a
+later publication, compared with 52 of 68 originally. Across all three
+archive groups it removed every selected complete offer at 10 and 13
+days. Keep the public geometry and RF checks and display the prediction
+risk. The screen tested selected windows and two extreme shifts only.
+It neither searched other windows nor measured actual delivery. Revisit
+it if independent timing evidence narrows the plausible drift.
+
+On a Ryzen 5 PRO 5650U, a short post-pass test with the same receiver
+configuration and 6× requested advanced 1.57 simulated seconds per wall
+second at `cca4ab66` and 2.66 after the changes over 12 seconds. At 1×
+the new run advanced 1.00. A paced guest playback callback requested
+2,400 frames every 50 ms. In ten seconds after startup, 4,600 of 6,000
+80-frame groups were entirely silent initially and none were silent
+afterward. In the dated accelerated pass, the longest observed stall
+near the end fell from about 0.81 to 0.35 seconds after parallel review
+of retained fields. These brief diagnostics include scheduling jitter
+and different instrumentation. They establish neither sustained capacity
+nor the behavior of a physical audio device.
+
+Auto sideband reception can search four distinct listeners together.
+It uses private workspaces, shared immutable FFT plans and a transposed
+Walsh search. A cold scheduled search ranks 14 coarse trials in input
+order before running three fine trials. At pass end the receiver fixes
+the common fit before rescoring eligible stored audio in parallel and
+committing results in slot order. The speaker follows the actual sample
+arrival rate independently. It cannot release a radio block early or
+change samples used by the decoder.
+
+The [paced speaker test](../tests/test_virtual_speaker.cpp) initially
+counted 23,185 silent samples and no recovered pulls at 6× requested and
+2× supplied. The operating probe also missed its 3 kHz tone with an
+unpaced sink. The revised test consumes each 960-frame buffer over
+20 ms and retains the same pitch requirement. The first clock and plot
+checks still expected a 1× reset and a 512-sample FM display. They now
+exercise a separate reset and a complete 1,024-sample row across the
+turn. The initial partial-send check jumped to the earliest rise even
+when the percentage planner had selected a later window. The corrected
+fixture finds that window from the public forecast.
+
+All 31 Tunnel, 28 shared contract and 14 other virtual-radio checks
+passed. These include sender controls with no guest, a separate FM-D
+guest decode and an adverse pass without delivery. The additional
+[wide-IF run](../tests/test_virtual_tunnel.cpp) delivered the page
+to the guest, which kept 14 private carrier observations. The host
+completed 95 fields. The GUI self-check, FLTK bitmap pointer and
+transceiver probes and desktop smoke passed using an isolated virtual
+display for the windowed checks. No physical radio or on-air test ran.
+
 ### Prediction lifespan across Tunnel packet relays, 31 December 2026 UTC
 
 All 31 Tunnel checks, 28 shared contract checks and eight supplemental

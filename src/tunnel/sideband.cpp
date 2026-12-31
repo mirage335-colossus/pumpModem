@@ -13,7 +13,15 @@ constexpr double rate=sample_rate/decimation;
 constexpr double tau=2*std::numbers::pi;
 constexpr unsigned per_bit=samples_per_bit/decimation;
 constexpr std::size_t limit=6;
+// The continuous Tunnel history is bounded at four seconds. Its sideband
+// transform is padded to at most 32,768 complex samples. One immutable plan
+// serves every receiver block size within that public bound.
+constexpr std::size_t maximum_transform=32768;
 using Signal=std::vector<IQ>;
+const fft::FloatPlan& sideband_plan() {
+    static const fft::FloatPlan plan(maximum_transform);
+    return plan;
+}
 
 // The dial places the residual carrier near 550 Hz and the first positive
 // FM sidebands near 1750 and 2750 Hz. Heterodyne at 1800 Hz (exactly 12
@@ -63,7 +71,7 @@ std::vector<SidebandHit> acquire_sideband(std::span<const float> pcm,unsigned di
                           bool include_incomplete) {
     std::vector<SidebandHit> hits;
     const auto n=std::bit_ceil(pcm.size()/decimation);
-    const fft::FloatPlan plan(n,stop);
+    const auto& plan=sideband_plan();
     if(stop.stop_requested())return {};
     // Reuse channelization and transforms only on exact continuous history.
     // Successful stripes can advance one decoder earlier than the others.
@@ -136,7 +144,7 @@ std::vector<SidebandHit> acquire_sideband(std::span<const float> pcm,unsigned di
             std::fill(work.begin(),work.end(),IQ{});
             const auto first=std::size_t(500/step),end=std::size_t(2800/step);
             for(auto f=first;f<end;++f)work[f]=spectrum[bin(k+int(f))]*std::conj(kernel[f]);
-            fft::fft(work,true,plan,stop);
+            fft::fft_prefix(work,true,plan,last+1,stop);
             for(std::size_t i=0;i<=last;++i) {
                 const double energy=power[i+m]-power[i];
                 if(energy<1e-14||energy<1e-7*power.back())continue;
@@ -179,7 +187,7 @@ std::vector<SidebandHit> acquire_sideband(std::span<const float> pcm,unsigned di
         for(auto j=lag;j<m;++j)work[j]-=mean;
         fft::fft(work,false,plan,stop);
         for(std::size_t i=0;i<n;++i)work[i]=history.differential[i]*std::conj(work[i]);
-        fft::fft(work,true,plan,stop);
+        fft::fft_prefix(work,true,plan,last+1,stop);
         std::array<std::size_t,3> starts{};
         for(unsigned p=0;p<starts.size();++p) {
             double top=0;

@@ -185,7 +185,7 @@ struct Controller::Impl {
     matrix_ui::MapView map_view;
     std::vector<matrix_ui::MapSatellite> map_pins;
     bool map_globe_oriented=false;
-    struct MapDrag {unsigned x=0,y=0,width=0,height=0;std::uint64_t revision=0;matrix_ui::MapView start;bool active=false,moved=false;};
+    struct MapDrag {unsigned x=0,y=0,width=0,height=0;matrix_ui::MapView start;bool active=false,moved=false;};
     MapDrag map_drag;
     C picking=C::none;
     Profile preview_radio;
@@ -428,6 +428,12 @@ struct Controller::Impl {
     void refresh() {
         for(const auto& c:screen())if(c.field!=F::count&&!c.read_only&&c.kind!=ui::Kind::list)
             f(c.field).enabled=configurable()&&!pending&&!paused();
+        // Map navigation is presentation-only and stays available while a
+        // scheduled transmission owns the station. Map picking still passes
+        // through the ordinary enabled-action checks in map_click().
+        f(F::tunnel_map).enabled=true;
+        f(F::tunnel_map_projection).enabled=true;
+        f(F::tunnel_map_rotation).enabled=map_view.rotatable();
         const bool idle=configurable()&&!pending&&!paused();
         for(auto id:{F::tunnel_area,F::tunnel_place_filter,F::tunnel_place,F::tunnel_peer,
                      F::tunnel_latitude,F::tunnel_longitude,F::tunnel_rx_latitude,F::tunnel_rx_longitude})
@@ -443,7 +449,7 @@ struct Controller::Impl {
         auto& relays=f(F::tunnel_relays);
         if(relays.records.empty())relay_rows();
         relays.enabled=idle&&!probes.checked;
-        f(F::tunnel_message).enabled=(!busy()||listening())&&!paused()&&!pending&&attachment.empty()&&!probes.checked;
+        f(F::tunnel_message).enabled=configurable()&&!pending&&attachment.empty()&&!probes.checked;
         if(paused()&&!busy())f(F::tunnel_power).enabled=true;
         auto& prior=f(F::tunnel_prior_quiet);
         prior.enabled=idle&&probes.checked;
@@ -582,15 +588,22 @@ struct Controller::Impl {
                 const auto seconds=tx.train.exchange*tx.exchanges();
                 std::ostringstream line;
                 if(tx_offer)line<<"TX "<<target->name<<" · "
-                                <<schedule_window_label(s.site,plan.open,tx_offer->end())<<" · ";
+                    <<schedule_window_label(s.site,plan.open,tx_offer->end())<<" · ";
                 if(tx.sonate_required) {
                     if(!tx_offer)line<<target->name<<" · ";
-                    line<<"scheduled analog · 96-character fields · 12.5 bit/s during field · ";
-                    line<<(plan.repetitions?tx.exchanges():0)<<" fields · K="<<tx.sonate_required<<" · "<<tx.fresh_positions<<" fresh positions";
+                    const auto count=plan.repetitions?tx.exchanges():0;
+                    line<<count<<" fields · "<<tx.sonate_required<<" correct positions needed";
+                    if(!resume&&count>=tx.sonate_required)
+                        line<<" · up to "<<count-tx.sonate_required<<" erasures";
+                    if(resume)line<<" · "<<tx.fresh_positions<<" fresh positions";
                     if(tx.partial)line<<" · partial page";
                     if(paused())line<<" · press Transmit to approve continuation";
-                    else line<<" · one pass";
-                } else {
+                    else if(!tx.partial)line<<" · one pass";
+                    line<<" · ";
+                }
+                if(tx_offer)line<<prediction_label(fc,now,tx_offer)<<" · ";
+                if(tx.sonate_required)line<<"scheduled analog · 96-character fields · 12.5 bit/s during field";
+                else {
                     if(!tx_offer)line<<target->name<<" · ";
                     line<<tx.divider<<"× · "<<1200/tx.divider<<" Hz · ";
                 }
@@ -621,10 +634,7 @@ struct Controller::Impl {
                     const double planned_end=std::min(plan.close,plan.open+seconds);
                     const auto limit=coverage(s,*view,*target,tx.divider,tx.sonate_required!=0,
                                               plan.open,planned_end);
-                    if(fc.receive_hint)line<<" · RX-only orbit hint · TX uses publication";
-                    else if(!fc.corrected)line<<" · published orbit only · no validated local fit";
-                    else if(fc.observed)line<<" · checked orbital fit";
-                    else line<<" · checked phase correction";
+                    if(!tx_offer)line<<" · "<<prediction_label(fc,now,tx_offer);
                     if(fc.historical_guard)line<<" · widened RX search";
                     if(plan.repetitions&&limit.phase_s>0.)
                         line<<(target->norad==25544?" · ISS maneuver may exceed ±":" · aging orbit · actual drift may exceed ±")
@@ -1373,6 +1383,14 @@ void Controller::edit(F id,std::string text) {
     if(id!=F::tunnel_message&&id!=F::tunnel_channel&&id!=F::tunnel_callsign&&
        id!=F::tunnel_latitude&&id!=F::tunnel_longitude&&id!=F::tunnel_rx_latitude&&id!=F::tunnel_rx_longitude)return;
     if(!ui::edit_error(text,id==F::tunnel_message,id==F::tunnel_message?tunnel::max_message_bytes:32).empty())return;
+    if(id==F::tunnel_message&&p.paused()&&text!=p.f(id).text) {
+        // Editing starts a new local message. Never submit the old sealed
+        // continuation or carry its approval over to the new text.
+        p.memory.tx={};
+        p.invalidate_offers();
+        p.last_outcome.clear();
+        p.status("New draft · previous partial transmission discarded.");
+    }
     if(id==F::tunnel_channel||(!p.manual&&(id==F::tunnel_latitude||id==F::tunnel_longitude))) {
         p.interrupt_rx();
         p.retry={};
@@ -1712,12 +1730,20 @@ void Controller::map_pointer(unsigned x,unsigned y,unsigned width,unsigned heigh
     if(!width||!height||width>16384||height>16384)return;
     if(press) {
         if(revision!=p.revision)return;
-        p.map_drag={x,y,width,height,revision,p.map_view,true,false};
+        p.map_drag={x,y,width,height,p.map_view,true,false};
         return;
     }
     if(dragging) {
-        if(!p.map_drag.active||p.map_drag.revision!=revision||p.map_drag.width!=width||p.map_drag.height!=height) {
-            p.map_drag={x,y,width,height,revision,p.map_view,true,false};
+        // A captured drag continues from its original pointer frame even as
+        // periodic Tunnel previews publish newer map revisions. Requiring
+        // every motion sample to match the newest image discards movement
+        // whenever the preview has advanced between input and repaint.
+        if(!p.map_drag.active) {
+            if(revision!=p.revision)return;
+            p.map_drag={x,y,width,height,p.map_view,true,false};
+        } else if(p.map_drag.width!=width||p.map_drag.height!=height) {
+            p.map_drag={};
+            return;
         } else {
             const double dx=double(x)-p.map_drag.x,dy=double(y)-p.map_drag.y;
             const double radius=matrix_ui::SatelliteGlobe(width,height,p.map_view,{}).surface.radius;
@@ -1725,7 +1751,7 @@ void Controller::map_pointer(unsigned x,unsigned y,unsigned width,unsigned heigh
             p.map_view.drag_from(p.map_drag.start,dx,dy,step);
             try {p.map_view.observer=p.self_site();} catch(const Error&) {}
             p.map_drag.moved=true;
-            p.redraw={};p.preview();p.map_drag.revision=p.revision;
+            p.redraw={};p.preview();
         }
         return;
     }

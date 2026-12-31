@@ -244,17 +244,28 @@ and have no effect on scheduling or power.
 Limit additions to the host and guest choices in **Radio control** and
 time acceleration, added noise and terrestrial spread in this row. Hide
 spread for satellite tuning. Keep the host's **Acc** and **Skip to satellite**
-available when a send is scheduled, armed or keyed. Other transmit locks
-and the guest's read-only clock remain in force. While virtual, **Audio device** selects only
-the local RX and TX monitor output. Defer speaker discovery and opening
+available when a send is scheduled, armed or keyed. **Reset** is the first
+command in **Acc** and returns the group to system UTC at 1×. Selecting
+**1×** alone preserves the timeline. Other transmit locks and the guest's
+read-only clock remain in force. While virtual, **Audio device** selects
+only the local RX and TX monitor output. Defer speaker discovery and opening
 until an operating modem starts. Screensaver releases the local speaker
 and cancels any pending reopen while retaining the selection and shared
 clock. During operation, keep the monitor audible at 1×, 2× and 6×
 even between modem capture sessions. Show muted output at faster
-rates and retain the device for resumption. Keep monitor gain independent
-of the modem and of transmitted RF. The sole exception is one
+rates and retain the device for resumption. Keep monitor gain and playback
+rate adaptation independent of the modem and of transmitted RF. The sole
+exception is one
 **Virtual Transceiver Recording** entry with its own page, available only
 in **Developer mode**. Preserve the interface of every existing modem.
+
+In Satellite Tunnel, keep globe and sky rotation available throughout
+an armed send. Preserve the original drag coordinates across repaints.
+Changes to station coordinates still require an editable station.
+Keep visible waterfall rows across simplex turns. A completed local page
+returns to passive receive with an editable draft and no pending retry.
+Only the operator can initiate a new transmission. Remote delivery
+never controls the local send state.
 
 The row between the modem selector and the tabs controls the station.
 Changing the visible modem and changing the station owner are separate

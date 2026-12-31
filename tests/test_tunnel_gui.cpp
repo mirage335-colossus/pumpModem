@@ -575,6 +575,26 @@ void offline_transmit_schedule() {
     check(std::ranges::any_of(tunnel::relays(),[&](const auto& relay) {
         return waiting.find(relay.name)!=std::string::npos;
     }),"Waiting TX status lost its approved relay");
+    const auto tx_uplink_lat=panel.field(F::tunnel_latitude).text;
+    const auto tx_uplink_lon=panel.field(F::tunnel_longitude).text;
+    const auto tx_downlink_lat=panel.field(F::tunnel_rx_latitude).text;
+    const auto tx_downlink_lon=panel.field(F::tunnel_rx_longitude).text;
+    check(panel.field(F::tunnel_map).enabled&&panel.field(F::tunnel_map_projection).enabled,
+          "An armed transmission disabled map navigation");
+    panel.select(F::tunnel_map_projection,"globe");
+    check(panel.field(F::tunnel_map_rotation).enabled,
+          "An armed transmission disabled globe rotation");
+    panel.select(F::tunnel_map_rotation,"east");
+    const auto map_revision=panel.revision();
+    panel.map_pointer(400,200,800,400,map_revision,true,true,false,false,false,false,false);
+    panel.map_pointer(480,232,800,400,map_revision,true,false,true,false,false,false,false);
+    panel.select(F::tunnel_map_projection,"sky");
+    panel.select(F::tunnel_map_rotation,"zenith");
+    check(panel.field(F::tunnel_map_projection).selected=="sky"&&
+          panel.field(F::tunnel_map_rotation).selected=="zenith"&&panel.running()&&panel.enabled(C::tunnel_cancel)&&
+          panel.field(F::tunnel_latitude).text==tx_uplink_lat&&panel.field(F::tunnel_longitude).text==tx_uplink_lon&&
+          panel.field(F::tunnel_rx_latitude).text==tx_downlink_lat&&panel.field(F::tunnel_rx_longitude).text==tx_downlink_lon,
+          "Rotating the map while armed changed the station or cancelled the schedule");
     const auto armed_message=panel.field(F::tunnel_message).text;
     panel.select(F::tunnel_relays,"sonate-2");
     panel.edit(F::tunnel_message,"changed during approval");
@@ -938,6 +958,16 @@ void pass_planning() {
             const auto offer=offer_pass(mission,aged,later,5,false);
             check(offer&&!offer->plan.partial&&offer->plan.window.open>edge,
                   "A complete pass within the RF allowance was lost at the old 50 km boundary");
+            auto forecast=mission.forecast(id,later,5.,86400.);
+            const auto label=prediction_label(forecast,later,offer);
+            check(label.find("d old")!=std::string::npos&&label.find("drift can miss uplink")!=std::string::npos,
+                  "Unverified aged pass omitted its uplink risk");
+            forecast.observed=true;
+            forecast.valid_until_utc=offer->plan.window.open+1.;
+            check(prediction_label(forecast,later,offer).find("checked orbital fit")!=std::string::npos,
+                  "Checked model missing at key");
+            forecast.valid_until_utc=offer->plan.window.open;
+            check(prediction_label(forecast,later,offer)==label,"Expired fit shown on a future key");
             const auto limit=coverage(aged,mission,*tunnel::relay(id),100,true,offer->plan.window.open,offer->end());
             check(limit.fits()&&limit.downlink_hz>200.&&limit.uplink_hz<1500.,"Missing displaced pass discriminator");
             const auto same=[&]{return coverage(aged,mission,*tunnel::relay(id),100,true,offer->plan.window.open,offer->end());};
@@ -1074,6 +1104,38 @@ void map_and_row(Application& app) {
     check(app.field(F::tunnel_map_projection).selected=="globe"&&
           app.field(F::tunnel_map_rotation).enabled,
           "Tunnel globe projection did not enable rotation");
+    const auto map_digest=[&] {
+        std::uint64_t digest=1469598103934665603ULL;
+        app.bitmap(*expanded).source.paint(full_bitmap_request(320,160,false,true),
+            [&](unsigned,unsigned,PixelBlock block) {
+                for(std::size_t i=0;i<block.stride_bytes*block.height;++i)
+                    digest=(digest^block.pixels[i])*1099511628211ULL;
+            });
+        return digest;
+    };
+    auto before_rotation=map_digest();
+    revision=app.bitmap(*expanded).revision;
+    // Match the frontends' captured press and subsequent drag samples.
+    app.bitmap_pointer(*expanded,400,200,800,400,false,revision,false,false,false,BitmapPhase::press);
+    app.bitmap_pointer(*expanded,480,232,800,400,false,revision,false,true,false);
+    auto after_first_motion=map_digest();
+    check(after_first_motion!=before_rotation,"Tunnel globe did not move during a drag");
+    // The frontend may deliver another sample from the same captured image
+    // before the refreshed bitmap is painted. It must continue the gesture.
+    app.bitmap_pointer(*expanded,520,248,800,400,false,revision,false,true,false);
+    check(map_digest()!=after_first_motion,"Tunnel globe dropped a captured drag sample after preview");
+    app.bitmap_pointer(*expanded,520,248,800,400,false,revision,false,false,false,BitmapPhase::release);
+    app.select(item(F::tunnel_map_projection),"sky");
+    revision=app.bitmap(*expanded).revision;
+    before_rotation=map_digest();
+    app.bitmap_pointer(*expanded,400,200,800,400,false,revision,false,false,false,BitmapPhase::press);
+    app.bitmap_pointer(*expanded,480,232,800,400,false,revision,false,true,false);
+    after_first_motion=map_digest();
+    check(after_first_motion!=before_rotation,"Tunnel planetarium did not move during a drag");
+    app.bitmap_pointer(*expanded,520,248,800,400,false,revision,false,true,false);
+    check(map_digest()!=after_first_motion,"Tunnel planetarium dropped a captured drag sample after preview");
+    app.bitmap_pointer(*expanded,520,248,800,400,false,revision,false,false,false,BitmapPhase::release);
+    app.select(item(F::tunnel_map_projection),"globe");
     app.activate(C::tunnel_pick_up);
     revision=app.bitmap(*expanded).revision;
     app.bitmap_pointer(*expanded,350,180,800,400,true,revision);

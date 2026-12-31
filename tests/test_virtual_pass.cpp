@@ -63,6 +63,8 @@ void matrix_relay_identity() {
     station.view("tunnel",ui::Page::tunnel_satellite,true);
     station.tunnel_profile("FM-D TX","145825000",std::string(vr::device_id),true);
     const auto acc=station.field(F::transceiver_time_acceleration);
+    check(!acc.options.empty()&&acc.options.front().id=="reset"&&
+          acc.options.front().label=="Reset","Clock reset is not the first acceleration action");
     check(acc.visible&&acc.enabled&&std::ranges::any_of(acc.options,[](const auto& item) {
         return item.id=="skip"&&item.enabled;
     }),"Tunnel disabled the host clock while armed or keyed");

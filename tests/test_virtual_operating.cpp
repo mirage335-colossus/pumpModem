@@ -210,28 +210,48 @@ void process_audio_round_trip() {
     check(host->utc()>=future&&host->utc()<future+.5&&vr::speed()==1&&vr::time_shifted(),
           "jump did not move directly to future UTC at the current rate");
     epoch=host->epoch();
-    vr::set_speed(1);
-    const auto resync_deadline=std::chrono::steady_clock::now()+1s;
-    while(host->epoch()==epoch&&std::chrono::steady_clock::now()<resync_deadline)
+    vr::set_speed(2);
+    const auto accelerated_deadline=std::chrono::steady_clock::now()+1s;
+    while(vr::speed()!=2&&std::chrono::steady_clock::now()<accelerated_deadline)
         std::this_thread::sleep_for(1ms);
-    check(!vr::time_shifted()&&host->utc()<future-86000.&&vr::oscillator_errors().rf_ppm==error.rf_ppm,
-          "explicit 1x did not restore UTC with the same oscillator");
+    check(vr::speed()==2&&vr::time_shifted(),"acceleration cleared the shifted clock marker");
+    const auto shifted_utc=host->utc();
+    vr::set_speed(1);
+    const auto realtime_deadline=std::chrono::steady_clock::now()+1s;
+    while(vr::speed()!=1&&std::chrono::steady_clock::now()<realtime_deadline)
+        std::this_thread::sleep_for(1ms);
+    check(vr::speed()==1&&host->epoch()==epoch&&vr::time_shifted()&&
+          host->utc()>=shifted_utc&&vr::oscillator_errors().rf_ppm==error.rf_ppm,
+          "returning to 1× changed the shifted timeline or oscillator");
+    vr::reset_time();
+    const auto reset_deadline=std::chrono::steady_clock::now()+1s;
+    while((host->epoch()==epoch||vr::time_shifted())&&std::chrono::steady_clock::now()<reset_deadline)
+        std::this_thread::sleep_for(1ms);
+    const auto reset_wall=std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    check(!vr::time_shifted()&&host->epoch()!=epoch&&vr::speed()==1&&
+          std::abs(host->utc()-reset_wall)<.5&&vr::oscillator_errors().rf_ppm==error.rf_ppm,
+          "explicit Reset did not return the shared clock to system UTC at 1×");
 
     vr::set_noise_db(-60);
     check(vr::noise_db() == -60, "default receiver noise did not retain -60 dB");
+    epoch=host->epoch();
     vr::set_speed(2);
     const auto rate_deadline = std::chrono::steady_clock::now() + 1s;
     while (vr::speed() != 2 && std::chrono::steady_clock::now() < rate_deadline)
         std::this_thread::sleep_for(1ms);
     check(vr::speed() == 2, "host acceleration did not reach the shared station clock");
+    const auto before_rate_change=host->utc();
     vr::set_speed(1);
-    const auto reset_deadline = std::chrono::steady_clock::now() + 1s;
-    while (vr::speed() != 1 && std::chrono::steady_clock::now() < reset_deadline)
+    const auto rate_return_deadline = std::chrono::steady_clock::now() + 1s;
+    while (vr::speed() != 1 && std::chrono::steady_clock::now() < rate_return_deadline)
         std::this_thread::sleep_for(1ms);
     const auto wall_now = std::chrono::duration<double>(
         std::chrono::system_clock::now().time_since_epoch()).count();
-    check(vr::speed() == 1 && std::abs(host->utc() - wall_now) < .25,
-          "return to real-time acceleration did not reset simulated UTC");
+    check(vr::speed() == 1 && host->epoch()==epoch &&
+          std::abs(host->utc()-before_rate_change)<.25&&
+          std::abs(host->utc() - wall_now) < .25,
+          "return to real-time rate changed the timeline or stalled the clock");
 
     monitor_discontinuities(host);
     vr::set_speed(6);
@@ -241,8 +261,13 @@ void process_audio_round_trip() {
     CloseMonitor close;
     vr::monitor("default",{[&](const auto& next,std::stop_token stop) {
         vr::Samples block{};
+        auto due=std::chrono::steady_clock::now();
         while(!stop.stop_requested()&&next(block)==block.size()) {
             if(!heard_probe&&tone_correlation(block,3'000,vr::sample_rate)>.4)heard_probe=true;
+            // The sink consumes 960 frames every 20 ms, including while
+            // the accelerated radio is preparing the next group of packets.
+            due+=20ms;
+            std::this_thread::sleep_until(due);
         }
     }});
     vr::launch_guest(true);

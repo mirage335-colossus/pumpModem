@@ -52,7 +52,7 @@ CaptureClock::Change CaptureClock::advance(tunnel::Mission& mission,Time mono,do
     if(applying) {interrupted=true;return {.paused=true};}
     const double jump=host-last_host-std::chrono::duration<double>(mono-last_mono).count();
     // Sample UTC can legitimately outrun or lag the wall clock. Only a
-    // change of virtual epoch breaks continuity, including a reset to 1×.
+    // change of virtual epoch breaks continuity, including Reset to UTC.
     const bool host_step=!virtual_jump&&std::abs(jump)>.075;
     if(virtual_jump.value_or(false)) {
         // Forward skips leave dated measurements usable on independent
@@ -832,8 +832,10 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         // A separate listening station uses USB-D or IF unless it selects FM-D.
         ssb=sideband_reception(divider)&&!(listen_page&&(s.sonate_fm||(s.live&&sending)));
         edge_mode=packet_edge_mode(*relay,divider,ssb,s.wide_if,listen_page);
-        if(listen_page&&!state.sonate_rx)
-            state.sonate_rx=std::make_unique<sonate::PageReceiver>(s.keys,s.channel);
+        if(listen_page) {
+            if(!state.sonate_rx)state.sonate_rx=std::make_unique<sonate::PageReceiver>(s.keys,s.channel);
+            else if(station)state.sonate_rx->rebase(now());
+        }
         if(scheduled||(listen_page&&!ssb))listeners={};
         else if(s.live)listeners=state.listen_live(s,*relay);
         else listeners={&state.listen_to(s,*relay,divider,train.page)};
@@ -1110,6 +1112,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 if(reset){memory.probes.disarm();history={};}
                 radio->pause_receive();observe.reset();gap(jumped);
                 if(jumped) {
+                    if(state.sonate_rx)state.sonate_rx->rebase(host);
                     in_pass=false;pass_id=0;nominal=false;
                     survey_hz=last_activity=last_external_rf=probe_return_until=0.;
                     recheck();
@@ -1326,8 +1329,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         epoch=station->epoch();
     }
     const auto& call=s.callsign;
-    // One-pass pages are ephemeral. Auto scheduled fields share one sealed
-    // record across separately approved attempts, never a received cursor.
+    // Only an incomplete Auto/percentage page needs a continuation.
+    // Its sealed record and cursor depend solely on local transmissions.
     Outgoing page_tx;
     const bool retain=scheduled&&s.live&&!selected.single_pass;
     auto& tx=train.page&&!retain?page_tx:state.tx;
@@ -1537,16 +1540,19 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             " exchanges sent. Press Transmit to resume, or Cancel to discard.");
         return;
     }
-    if(!noise&&(!retain||!tx.pending()))tx={};
+    // A local send is finished once we have played enough distinct public
+    // positions. Remote reception, including our own echo, has no say here.
+    const bool partial=s.live&&scheduled&&tx.attempted.count()<tx.sonate_required;
+    if(!noise&&(!retain||!partial||!tx.pending()))tx={};
     if(s.live&&scheduled&&sent==late)
         throw Error("All scheduled UTC keys expired. No field transmitted. Review and re-arm.");
-    auto summary=std::string(s.live?"TX playback complete · delivery unconfirmed":
+    auto summary=std::string(s.live?(partial?"Partial page sent":"Transmission complete"):
         noise?"Simulation complete":simulated_deliveries?"Simulation complete · peer decoded":"Simulation complete · no peer decode");
     if(scheduled) {
         summary+=" · "+std::to_string(sent-late)+" scheduled 96-character fields";
         if(late)summary+=" · "+std::to_string(late)+" missed UTC keys";
         if(!s.live||s.echo)summary+=" · "+std::to_string(strong)+" strong positions";
-        if(retain&&tx.pending())summary+=" · Transmit to resume this page or Cancel to discard";
+        if(retain&&tx.pending())summary+=" · Transmit to resume, edit for a new message or Cancel to discard";
         if(blocked)summary+=" · "+std::to_string(blocked)+" blocked";
     } else summary+=" · "+std::to_string(divider)+"× · "+std::to_string(sent)+" exchanges · "+
         (blocked?std::to_string(blocked)+" blocked · ":"")+std::to_string(stripes_seen())+" stripes observed";

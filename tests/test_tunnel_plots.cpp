@@ -76,7 +76,7 @@ void large_append_keeps_early_signal() {
 }
 
 void waterfall_breaks_fft_at_tx_boundaries() {
-    std::vector<float> tone(256);
+    std::vector<float> tone(512);
     for(std::size_t i=0;i<tone.size();++i)
         tone[i]=static_cast<float>(.5*std::sin(2*3.141592653589793*1200*i/48000));
     tunnel_ui::Waterfall mixed,blank;
@@ -84,13 +84,38 @@ void waterfall_breaks_fft_at_tx_boundaries() {
     mixed.discontinuity();
     mixed.append(tone,false);
     check(render(mixed)==render(blank),"Waterfall formed a spectrum frame across TX/RX discontinuity");
-    std::vector<float> full(512);
+    std::vector<float> full(1024);
     for(std::size_t i=0;i<full.size();++i)
         full[i]=static_cast<float>(.5*std::sin(2*3.141592653589793*1200*i/48000));
-    mixed.append(std::span(full).last(256),false);
+    mixed.append(std::span(full).last(512),false);
     tunnel_ui::Waterfall expected;
-    expected.append(full,false);
+    expected.append(full,true);
     check(render(mixed)==render(expected),"Waterfall did not resume after a transmit boundary");
+}
+
+void waterfall_keeps_rows_across_receiver_modes() {
+    std::vector<float> tx(1024), rx(1024);
+    for(std::size_t i=0;i<tx.size();++i)
+        tx[i]=static_cast<float>(.5*std::sin(2*3.141592653589793*2200*i/48000));
+    tunnel_ui::Waterfall history, expected;
+    history.append(tx,false);
+    expected.append(tx,true);
+    const auto with_tx=render(history);
+    check(with_tx!=render(tunnel_ui::Waterfall{}),"TX spectrum did not produce a visible row");
+
+    // The downlink switches from the scheduled FM-D view to the host's IF
+    // monitor after PTT. The mode boundary drops partial FFT input while
+    // keeping completed rows. Both paths retain the same 1024/3600 grid.
+    history.discontinuity();
+    history.append(std::span(rx).first(512),true);
+    check(render(history)==with_tx,"A receiver-mode switch erased the completed TX spectrum");
+    history.append(std::span(rx).last(512),true);
+    const auto transitioned=render(history);
+    const auto blank=render(tunnel_ui::Waterfall{});
+    check(row_differs(transitioned,blank,158),
+          "RX spectrum did not follow the retained TX spectrum after a mode change");
+    history.clear();
+    check(render(history)==blank,"Explicit waterfall clear retained rows");
 }
 
 void receiver_views() {
@@ -157,6 +182,7 @@ int main() try {
     live_history_scrolls_in_from_bottom();
     large_append_keeps_early_signal();
     waterfall_breaks_fft_at_tx_boundaries();
+    waterfall_keeps_rows_across_receiver_modes();
     receiver_views();
     map_snapshot_views();
     std::cout << "Tunnel waterfall streaming and clear tests passed\n";

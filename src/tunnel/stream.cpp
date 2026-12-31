@@ -1,4 +1,5 @@
 #include "datapump/tunnel/stream.hpp"
+#include "search_tasks.hpp"
 #include "sideband.hpp"
 #include "page_code.hpp"
 #include <openssl/rand.h>
@@ -400,7 +401,27 @@ void Receiver::consume_group(std::span<Receiver* const> receivers,std::span<cons
         const auto invalid=std::find_if(block.begin(),block.end(),[](float sample){return !std::isfinite(sample);});
         const auto n=static_cast<std::size_t>(invalid-block.begin());
         if(n) {
-            for(auto* rx:receivers)if(rx)rx->impl_->continuous(input.first(n),work);
+            // Auto listens to page and bulk at both slow rates. Only fan
+            // out when several independent USB searches actually fall due.
+            // FM already has its own candidate workers. Retain the shared
+            // history for serial calls, repeated receiver pointers and
+            // explicit worker settings.
+            std::array<Impl*,4> active{};
+            unsigned count=0,due=0;
+            for(auto* rx:receivers)if(rx) {
+                auto* r=rx->impl_.get();
+                if(!r->search.ssb||r->search.workers||count==active.size()||
+                   std::ranges::find(active,r)!=active.end()) {due=0;break;}
+                active[count++]=r;
+                due+=r->pending+n>=scan_hop&&r->history.size()+n>=r->extent;
+            }
+            if(due<2) {
+                for(auto* rx:receivers)if(rx)rx->impl_->continuous(input.first(n),work);
+            } else detail::search_tasks<4>(count,[&](unsigned i,unsigned stride) {
+                detail::SidebandHistory private_work;
+                for(;i<count;i+=stride)
+                    active[i]->continuous(input.first(n),stride==1?work:private_work);
+            });
             input=input.subspan(n);
         } else {
             for(auto* rx:receivers)if(rx)rx->discontinuity();

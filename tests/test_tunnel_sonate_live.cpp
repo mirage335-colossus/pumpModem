@@ -136,6 +136,12 @@ void calendar_guards() {
     rx.observe(slot.utc,valid);
     check(rejects([&]{rx.observe(slot.utc,valid);})&&rx.strong()==1,
           "duplicate scheduled key counted as an independent observation");
+    rx.rebase(slot.utc+120.);
+    check(rx.strong()==1&&rejects([&]{rx.observe(slot.utc,valid);}),
+          "forward time jump discarded earlier evidence or allowed a duplicate");
+    rx.rebase(slot.utc-1.);
+    check(!rx.strong()&&rx.observe(slot.utc,valid).strong==1,
+          "rewinding the virtual clock retained future evidence or blocked the new pass");
     const auto record=seal_page({},"0",Bytes{'a','b','3','p','i'},1798584738);
     const auto code=sonate::encode(record,54);
     sonate::PageReceiver stale({},"0");

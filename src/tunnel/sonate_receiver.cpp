@@ -1,5 +1,6 @@
 #include "datapump/tunnel/sonate_receiver.hpp"
 #include "datapump/tunnel/sonate_projection.hpp"
+#include "search_tasks.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -37,23 +38,29 @@ Fit estimate(const Train& first) {
 Train rescore(const Windows& windows,const Train& first) {
     const auto fit=estimate(first);
     Train out{};
-    for(unsigned i=0;i<slots;++i){
-        auto& d=out[i];d.slot=i;
-        auto [x,origin]=windows[i];
-        if(!fit.support||x.size()<extent||!std::isfinite(origin)||std::abs(origin)>5)continue;
-        const auto lo=std::max(0LL,std::llround((fit.delay-.034-origin)*sample_rate));
-        const auto hi=std::min((long long)x.size()-extent,std::llround((fit.delay+.034-origin)*sample_rate));
-        if(hi<lo)continue;
-        auto start=std::chrono::steady_clock::now();
-        Bank bank(i);
-        Ranked r;
-        bank.search(x.subspan(lo,hi-lo+extent),r,float(fit.hz),1);
-        auto v=r.best();auto hit=r.hits[v];
-        if(hit.vote<=0)continue;
-        d.value=v;d.vote=hit.vote;d.ratio=r.ratio();d.hz=hit.hz;
-        d.delay=origin+(lo+hit.start)/double(sample_rate);d.polarity=hit.polarity;d.tracked=1;
-        d.seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
-    }
+    // Revisit independent stored fields only after the common fit is
+    // fixed. Commit the resulting train in public slot order after join.
+    const auto count=fit.support?std::ranges::count_if(windows,
+        [](const auto& w){return w.audio.size()>=extent;}):0;
+    detail::search_tasks<16>(count,[&](unsigned lane,unsigned stride) {
+        for(unsigned i=lane;i<slots;i+=stride) {
+            auto& d=out[i];d.slot=i;
+            auto [x,origin]=windows[i];
+            if(!fit.support||x.size()<extent||!std::isfinite(origin)||std::abs(origin)>5)continue;
+            const auto lo=std::max(0LL,std::llround((fit.delay-.034-origin)*sample_rate));
+            const auto hi=std::min((long long)x.size()-extent,std::llround((fit.delay+.034-origin)*sample_rate));
+            if(hi<lo)continue;
+            auto start=std::chrono::steady_clock::now();
+            Bank bank(i);
+            Ranked r;
+            bank.search(x.subspan(lo,hi-lo+extent),r,float(fit.hz),1);
+            auto v=r.best();auto hit=r.hits[v];
+            if(hit.vote<=0)continue;
+            d.value=v;d.vote=hit.vote;d.ratio=r.ratio();d.hz=hit.hz;
+            d.delay=origin+(lo+hit.start)/double(sample_rate);d.polarity=hit.polarity;d.tracked=1;
+            d.seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+        }
+    });
     return out;
 }
 } // namespace common
@@ -302,6 +309,15 @@ PageReceiver::PageReceiver(Keys keys,std::string channel,Observations history)
     :impl_(std::make_unique<Impl>(std::move(keys),std::move(channel),history)){}
 PageReceiver::~PageReceiver()=default;
 void PageReceiver::discontinuity(){impl_->gap();}
+void PageReceiver::rebase(double utc) {
+    if(!std::isfinite(utc)||utc<0)throw std::invalid_argument("Invalid SONATE-2 receive time");
+    discontinuity();
+    if(utc<impl_->last_key) {
+        impl_->archive();
+        impl_->previous.clear();
+        impl_->last_key=-1;
+    }
+}
 unsigned PageReceiver::strong() const {return impl_->current.evidence.strong();}
 std::optional<Reception> PageReceiver::finish_pass() {
     impl_->gap();
@@ -321,14 +337,8 @@ std::optional<Reception> PageReceiver::consume(double utc,std::span<const float>
     if(!std::isfinite(utc)||utc<0||block.size()>rate||
        std::ranges::any_of(block,[](float v){return !std::isfinite(v)||std::abs(v)>1.e6f;}))
         throw std::invalid_argument("Invalid SONATE-2 receive interval");
-    if(gap||state.input!=input)state.gap();
-    if(gap&&utc<state.last_key) {
-        // A corrected wall clock may step backwards. Drop evidence from
-        // the other time frame and permit the corrected calendar again.
-        state.archive();
-        state.previous.clear();
-        state.last_key=-1;
-    }
+    if(gap)rebase(utc);
+    else if(state.input!=input)state.gap();
     if(block.empty())return {};
     const double end=utc+block.size()/rate;
     // One block can overlap at most one public acquisition window.

@@ -86,7 +86,7 @@ struct Events {
     std::function<void()> plot_gap;
 };
 // Locally sealed data only. No received event can create or extend a send.
-// The same ciphertext/stripe cursor survives a pass end until a new approval.
+// Only incomplete transfers can retain the sealed record for a new approval.
 struct Outgoing {
     std::vector<tunnel::Record> records;
     unsigned divider=0;

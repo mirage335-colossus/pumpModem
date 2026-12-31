@@ -53,7 +53,9 @@ The waterfall adds each new row at the bottom and scrolls previous rows
 upward. During transmission it shows the actual Bell 202 uplink audio
 after the selected digital gain. The **TX audio** caption identifies the
 source. The display drops partial FFT input across an interruption or a
-change of direction. Display samples cannot enter either receiver.
+change of direction. FM-D transmit and USB/IF receive share the same
+1,024-sample FFT and 3.6 kHz display range, so switching back to listening
+preserves earlier rows. Display samples cannot enter either receiver.
 Unused history stays blank, including after **Clear received**.
 
 For an independently tuned receiver, choose **Manual** under **Radio
@@ -102,6 +104,17 @@ The times use the time zone at Self, including the offset on the date of
 the pass. The preview and armed status also show UTC. The scheduler always
 uses UTC for the actual transmissions.
 
+The preview gives the age of the published elements at the scheduled
+start and identifies any checked fit or phase correction. A receive-only
+hint cannot correct an uplink. With no validated fit, drift can move the
+uplink outside the spacecraft's capture range even on a predicted pass.
+For a new scheduled page, compare the number of fields with the distinct
+correct positions needed. For example, 78 fields for a 54-position page
+allow up to 24 erasures if every remaining position is correct. More
+losses, errors, or overlapping spacecraft activity can prevent delivery.
+The [dated simulation](validation.md#satellite-tunnel-playback-and-delivery)
+shows how this can happen.
+
 Before pressing **Transmit**, review the concrete relay and its time
 window. The button can be used to approve a schedule while the IC-7100 is
 disconnected. After approval, the application waits for station ownership and
@@ -123,7 +136,10 @@ Keep **Live audio** selected for the shared virtual radio. The separate
 available to the virtual host during a scheduled send. A forward jump
 before transmission can reach an approved window. Skipping past it
 cannot authorize the next pass. Clock rate changes do not relax the
-pass coverage, station identity, power or key-time checks.
+pass coverage, station identity, power or key-time checks. **1×** keeps
+the simulated date and time. **Reset** starts again at system UTC.
+Rewinding past a previously observed key discards future SONATE-2 evidence
+so the earlier calendar can be received again.
 
 For each packet spacecraft the host derives one synthetic SGP4 trajectory
 from the local publication. It shifts the initial phase by roughly half a
@@ -200,7 +216,8 @@ coverage planning. The footprint alone cannot establish relay availability.
 The full map offers the same **2D map**, **3D globe**, **Planetarium**
 and directional zooms as the other satellite views. Drag the globe or sky
 to rotate it, or choose a rotation from the menu. Planetarium looks out
-from Self and supports following the selected satellite.
+from Self and supports following the selected satellite. Both views
+remain rotatable during a send. The station locations stay locked.
 
 Set the radius beside **Uplink (Self)** to your location uncertainty.
 The default is 5 miles. For either station, choose from quick picks, search
@@ -274,11 +291,14 @@ negative gain. Power remains the operator's fixed selection.
    declared length never changes a page class or block boundary. Auto searches
    for a complete page across the forecast before choosing partial progress.
    Page requires a complete one-pass page. A percentage caps airtime and may
-   leave a partial page. Auto and percentage sends can continue the same
-   locally sealed text at a later pass after pressing **Transmit** to approve
-   one continuation. **Cancel** discards it. Keep the same text, key and
-   channel. Signed text, attachments, larger text and an explicit divider
-   retain the standard packet path. The field record includes a shortened
+   leave a partial page. **Transmission complete** releases the draft and
+   controls when local playback finishes. Only a reply from the other
+   operator can confirm receipt. You can send a new message requesting one.
+   For a **partial** Auto or percentage page, press **Transmit** to approve
+   one continuation with the same text, key and channel. Editing the draft
+   or pressing **Cancel** discards the continuation. Signed text,
+   attachments, larger text and an explicit divider retain the standard
+   packet path. The field record includes a shortened
    standard packet attempt, so use scheduled fields for small high-sensitivity
    SONATE-2 text. Live scheduling requires at least 24 dB-Hz modeled USB-D
    C/N₀ after subtracting the requested reserve. The scheduled preview shows
@@ -1353,8 +1373,11 @@ SONATE-2 uses its
 separate fixed analog page when the rate divider is Auto and the text is
 eligible. Its scheduler searches the full 24-hour local forecast above 5°,
 accounts for prediction validity and chooses complete windows before partial
-ones. An Auto or percentage send retains the same locally sealed text
-after transmission. Each continuation needs its own approval. **Cancel** discards it. **Page · one
+ones. Count distinct positions actually played across approved attempts,
+excluding expired keys. Once their count reaches the page class minimum
+and playback finishes, release the sealed record. An Auto or percentage
+send below that minimum can retain it for a continuation. Each continuation
+needs its own approval. **Cancel** or a draft edit discards it. **Page · one
 pass** does not continue. A station reset or other equipment failure can still
 end a page attempt and require operator review.
 

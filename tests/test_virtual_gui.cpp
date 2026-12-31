@@ -123,7 +123,8 @@ int exercise(Launch launch) {
     check(app.field(F::transceiver_radio).selected=="virtual-host","Virtual host selection");
     check(app.field(F::transceiver_time_acceleration).selected=="1"&&
         app.field(F::transceiver_added_noise).selected=="-60","Unexpected initial settings");
-    check(app.field(F::transceiver_time_acceleration).options.size()==6&&
+    check(app.field(F::transceiver_time_acceleration).options.size()==7&&
+        app.field(F::transceiver_time_acceleration).options.front().id=="reset"&&
         offered(app,F::transceiver_time_acceleration,"skip")&&
         app.field(F::transceiver_added_noise).options.size()==10,"Virtual settings missing");
     for(auto& c:ui::console_screen())if(c.field==F::transceiver_time_acceleration||
@@ -181,6 +182,12 @@ int exercise(Launch launch) {
     check(vr::guests()==2,"Second guest did not connect");
     app.select(F::transceiver_time_acceleration,"1");
     pump(app,[]{return vr::speed()==1;});
+    check(vr::time_shifted(),"Selecting 1× reset the shifted simulated clock");
+    const auto shifted_epoch=vr::endpoint()->epoch();
+    app.select(F::transceiver_time_acceleration,"reset");
+    pump(app,[&]{return vr::endpoint()->epoch()>shifted_epoch&&!vr::time_shifted()&&
+        std::abs(vr::utc_now()-std::chrono::duration<double>(
+            std::chrono::system_clock::now().time_since_epoch()).count())<.5;});
     const double restored=vr::utc_now();
     pump(app,[&]{return vr::utc_now()>restored+.2;});
     check(vr::guests()==2,"Shared clock reset disconnected a guest");
@@ -231,7 +238,7 @@ int exercise(Launch launch) {
               "satellite skip left the speaker unavailable");
         app.select(F::transceiver_device,"default");
     }
-    app.select(F::transceiver_time_acceleration,"1");
+    app.select(F::transceiver_time_acceleration,"reset");
     pump(app,[&]{return std::abs(vr::utc_now()-std::chrono::duration<double>(
         std::chrono::system_clock::now().time_since_epoch()).count())<.5;});
     app.navigate(ui::Page::console);

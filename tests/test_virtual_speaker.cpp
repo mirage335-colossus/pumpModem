@@ -17,6 +17,7 @@
 #include <vector>
 
 using namespace datapump::virtual_radio;
+using namespace std::chrono_literals;
 
 namespace {
 // A real backend owns the callback until the speaker closes. Exiting early
@@ -184,6 +185,65 @@ void check_accelerated_buffer() {
     if(complete.wait_for(std::chrono::seconds(2))!=std::future_status::ready||!complete.get())
         throw std::runtime_error("6x monitor lost the end of a queued device buffer");
 }
+
+// Feed continuous 700 Hz (14 cycles per packet) to a 50 ms device.
+// A whole packet burst may be delayed while an Auto search completes.
+void check_paced_monitor(unsigned requested,unsigned achieved) {
+    using Clock=std::chrono::steady_clock;
+    struct Pull {Clock::time_point at; unsigned silent,cycles;};
+    std::vector<Pull> heard;
+    const auto start=Clock::now()+100ms;
+    const auto resume=start+1600ms;
+    {
+        Speaker::Hooks hooks;
+        hooks.playback=[&](const auto& next,std::stop_token stop) {
+            std::array<float,sample_rate/20> pcm{};
+            auto deadline=Clock::now();
+            while(!stop.stop_requested()&&next(pcm)==pcm.size()) {
+                unsigned silent=0,cycles=0;
+                for(std::size_t i=1;i<pcm.size();++i) {
+                    silent+=pcm[i]==0&&pcm[i-1]==0;
+                    cycles+=pcm[i-1]<=0&&pcm[i]>0;
+                }
+                heard.push_back({Clock::now(),silent,cycles});
+                deadline+=50ms;
+                std::this_thread::sleep_until(deadline);
+            }
+        };
+        Speaker speaker("default",std::move(hooks));
+        Radio radio;
+        const auto block=tone(.2,700.);
+        const auto supply=[&](auto from,int bursts) {
+            for(int i=0;i<bursts;++i) {
+                std::this_thread::sleep_until(from+i*80ms);
+                // One three-buffer delay models a cold scheduled IF
+                // search. Keep exactly the same PCM and elapsed interval.
+                if(requested>1&&(i==7||i==8))continue;
+                const auto blocks=4*achieved*(requested>1&&i==9?3:1);
+                for(unsigned n=0;n<blocks;++n)speaker.push(block,radio,requested);
+            }
+        };
+        supply(start,17);
+        std::this_thread::sleep_until(start+1360ms);
+        speaker.reset();
+        supply(resume,10);
+        std::this_thread::sleep_until(resume+800ms);
+    }
+    unsigned played=0,cleared=0,recovered=0,cycles=0,missing=0;
+    for(auto p:heard) {
+        if(p.at>start+500ms&&p.at<start+1260ms) {
+            ++played;cycles+=p.cycles;missing+=p.silent;
+        }
+        if(p.at>start+1440ms&&p.at<resume-20ms&&p.silent>2300)++cleared;
+        if(p.at>resume+400ms&&p.at<resume+760ms&&p.silent<50)++recovered;
+    }
+    const double hz=20.*cycles/std::max(1u,played);
+    std::cout<<"monitor requested "<<requested<<"x supplied "<<achieved<<"x, "
+             <<hz<<" Hz, silent samples "<<missing<<", recovered pulls "<<recovered<<'\n';
+    if(played<12||missing>50||!cleared||recovered<4||std::abs(hz-700.*achieved)>120.*achieved)
+        throw std::runtime_error("Monitor lost paced tone, pitch, reset silence or restart");
+}
+
 }
 
 int main() {
@@ -323,6 +383,8 @@ int main() {
 
         check_monitor_agc();
         check_accelerated_buffer();
+        check_paced_monitor(1,1);
+        check_paced_monitor(6,2);
         std::cout << "virtual speaker RX/TX AGC, reset and endpoint checks passed\n";
         return 0;
     } catch (const std::exception& error) {

@@ -396,28 +396,53 @@ struct PairPeak {
     float score=-std::numeric_limits<float>::infinity(),next=score;
     unsigned a=0,b=0;
 };
-PairPeak page_pair(const Lane& a,const Lane& b) {
-    PairPeak best;
-    for(unsigned base=0;base<page_modulation::lane_size;base+=16) {
-        const auto rank=[base](const Lane& lane) {
-            unsigned first=base;
-            float other=-std::numeric_limits<float>::infinity();
-            for(unsigned j=base+1;j<base+16;++j) {
-                if(lane[j]>lane[first]){other=lane[first];first=j;}
-                else other=std::max(other,lane[j]);
+// Store 256 shared nibble pairs contiguously for each local nibble.
+// Permute the butterfly strides in the same way, so each score keeps
+// exactly the original floating-point operation order.
+constexpr unsigned lane_index(unsigned word) {
+    return (word>>4)|((word&15u)<<8);
+}
+void transform(Lane& v) {
+    for(unsigned bit=1;bit<v.size();bit*=2) {
+        const auto step=lane_index(bit);
+        for(unsigned start=0;start<v.size();start+=2*step)
+            for(unsigned i=start;i<start+step;++i) {
+                const auto u=v[i],w=v[i+step];
+                v[i]=u+w;v[i+step]=u-w;
             }
-            return std::pair{first,other};
-        };
-        const auto [i,x]=rank(a);
-        const auto [j,y]=rank(b);
-        const auto metric=a[i]+b[j];
+    }
+}
+struct Maxima {
+    std::array<float,256> first,second;
+    explicit Maxima(const Lane& v) {
+        std::copy_n(v.begin(),256,first.begin());
+        second.fill(-std::numeric_limits<float>::infinity());
+        for(unsigned base=256;base<v.size();base+=256)
+            for(unsigned i=0;i<256;++i) {
+                const auto x=v[base+i];
+                second[i]=std::max(second[i],std::min(first[i],x));
+                first[i]=std::max(first[i],x);
+            }
+    }
+    unsigned nibble(const Lane& v,unsigned i) const {
+        for(unsigned j=0;j<15;++j)if(v[256*j+i]==first[i])return j;
+        return 15;
+    }
+};
+PairPeak page_pair(const Lane& a,const Lane& b) {
+    const Maxima x(a),y(b);
+    PairPeak best;
+    unsigned selected=0;
+    for(unsigned i=0;i<256;++i) {
+        const auto metric=x.first[i]+y.first[i];
         if(metric>best.score) {
-            best.next=std::max({best.score,x+b[j],a[i]+y});
+            best.next=std::max({best.score,x.second[i]+y.first[i],x.first[i]+y.second[i]});
             best.score=metric;
-            best.a=i&255u;
-            best.b=(j&15u)|(base>>4&240u);
+            selected=i;
         } else best.next=std::max(best.next,metric);
     }
+    best.a=((selected&15u)<<4)|x.nibble(a,selected);
+    best.b=(selected&240u)|y.nibble(b,selected);
     return best;
 }
 
@@ -458,23 +483,15 @@ Data page_data(const Projection& p,unsigned divider,bool mark,const Ordinal& cod
                 if(i==0)constant=x+y;
                 else {
                     const auto at=i-1;
-                    scores[at%lanes][page_modulation::masks[at%2][at/lanes]]+=
+                    scores[at%lanes][lane_index(page_modulation::masks[at%2][at/lanes])]+=
                         (page_modulation::polarity(at)?-1.f:1.f)*(previous+x+y);
                 }
                 previous=x-y;
                 phase*=std::conj(advance);
             }
-            scores[lanes-1][page_modulation::masks[1][count/lanes-1]]+=
+            scores[lanes-1][lane_index(page_modulation::masks[1][count/lanes-1])]+=
                 page_modulation::polarity(count-1)?-previous:previous;
-            for(std::size_t lane=0;lane<lanes;++lane) {
-                auto& v=scores[lane];
-                for(unsigned step=1;step<v.size();step*=2)
-                    for(unsigned start=0;start<v.size();start+=2*step)
-                        for(unsigned i=start;i<start+step;++i) {
-                            const auto u=v[i],w=v[i+step];
-                            v[i]=u+w;v[i+step]=u-w;
-                        }
-            }
+            for(auto& lane:scores)transform(lane);
             float metric=constant;
             std::array<PairPeak,2> pairs;
             for(std::size_t i=0;i<lanes/2;++i) {
@@ -766,7 +783,7 @@ std::optional<Stripe> usb_detect(std::span<const float> pcm,unsigned divider,con
     if(hits.empty()||stop.stop_requested())return {};
     const auto n=history.spectrum.size();
     const auto full=n*detail::decimation;
-    const fft::FloatPlan plan(full,stop);
+    static const fft::FloatPlan plan(std::bit_ceil(std::size_t{4}*sample_rate));
     std::vector<Complex> baseband(full);
     // The input can end a few samples past a power-of-two FFT boundary.
     // Only complete decimator steps participate in candidate selection.
@@ -782,7 +799,7 @@ std::optional<Stripe> usb_detect(std::span<const float> pcm,unsigned divider,con
             std::fill(baseband.begin(),baseband.end(),Complex{});
             for(std::size_t j=500*full/sample_rate;j<=2800*full/sample_rate;++j)
                 baseband[j]=history.spectrum[(j+bin)&(n-1)]*float(detail::decimation);
-            fft::fft(baseband,true,plan,stop);
+            fft::fft_prefix(baseband,true,plan,real.size(),stop);
             if(stop.stop_requested())return {};
             for(std::size_t j=0;j<real.size();++j)real[j]=baseband[j].real();
             tuned=h.carrier;
