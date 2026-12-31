@@ -2937,12 +2937,16 @@ IF recovered the bits in one run but failed to reproduce them reliably,
 including on intact input. These replays establish neither reliable
 live IC-7100 acquisition nor a delivery acknowledgement.
 
-Keep the two recordings, timing maps and replay evidence under
-`local-evidence/ao73-live-20261231-1108/` and
-`local-evidence/ao73-20261231-1107/` for the requested listening
-copies and comparison with normal GUI reception. Remove redundant
-intermediates once that comparison is resolved and the requested
-recordings are preserved.
+The [31 December field record](../_ref/satellites/AO-73/20261231-1107/README.md)
+preserves both [web-radio streams and listening copies](../_ref/satellites/AO-73/20261231-1107/remote/README.md),
+timing maps, station screenshots, predictions, measured decisions and
+negative controls. The [replay instructions](../_ref/satellites/AO-73/20261231-1107/REPRODUCE.md)
+reconstruct the exact audio inputs for investigating the abrupt cutoff
+and moving-IF misses. Keep the research measurements and methods together.
+Regenerate scratch projections and audio echoes as needed and discard
+them after comparing the hashes. The earlier TX eligibility warning
+cleared without a bypass. Its cause remains separate from the observed
+receive survey interruption.
 
 ### Interference in recorded Matrix passes
 

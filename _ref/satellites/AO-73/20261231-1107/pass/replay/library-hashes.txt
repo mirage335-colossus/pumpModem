@@ -1,0 +1,2 @@
+f5dd802fd606474ecf6c9f4841e28ab23e7668a5f12fcb0def20e6eb8b411d7f  build/dev/libdatapump_matrix.a
+cce319d00e1d88f2ee81dadcd714cc9057f43b095997d36e039c1845d500b0d8  build/dev/libdatapump_gui_application.a

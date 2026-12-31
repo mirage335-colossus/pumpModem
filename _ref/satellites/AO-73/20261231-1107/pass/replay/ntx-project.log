@@ -1,0 +1,28 @@
+PLAN 0 word=286.720000 looks=80 copies=7 depth=3 iq=8000 carriers=435.411713 clock=0.000000 max_word=286.720000 mean_word=286.720000 wide=0 slots=2048000000
+PLAN 1 word=122.880000 looks=40 copies=6 depth=8 iq=8000 carriers=435.411713 clock=0.000000 max_word=122.880000 mean_word=122.880000 wide=0 slots=2048000000
+PLAN 2 word=61.440000 looks=20 copies=6 depth=7 iq=8000 carriers=435.411713 clock=0.000000 max_word=61.440000 mean_word=61.440000 wide=0 slots=2048000000
+PLAN 3 word=30.720000 looks=10 copies=6 depth=7 iq=8000 carriers=435.411713 clock=0.000000 max_word=30.720000 mean_word=30.720000 wide=0 slots=2048000000
+PLAN 4 word=3.072000 looks=2 copies=3 depth=5 iq=8000 carriers=435.411713 clock=0.000000 max_word=3.072000 mean_word=3.072000 wide=0 slots=3072000000
+CAPTURE NTX rate=48000 samples=17789900 t0=1798715400.563583 end=1798715771.186500 packet_p99_p01=0.572000 max_gap=2.000000 assumed_network_lag=0.170000
+PROGRESS utc=1798715560.000000 seconds=0.000000 IF_offset=-4300.000000 total_correction=1000.000000 output=0
+PROGRESS utc=1798715565.461333 seconds=5.461333 IF_offset=-4300.000000 total_correction=1000.000000 output=27774
+PROGRESS utc=1798715570.922667 seconds=10.922667 IF_offset=-4300.000000 total_correction=1000.000000 output=71464
+PROGRESS utc=1798715576.384000 seconds=16.384000 IF_offset=-4300.000000 total_correction=1000.000000 output=115156
+PROGRESS utc=1798715581.845333 seconds=21.845333 IF_offset=-4300.000000 total_correction=1000.000000 output=158846
+PROGRESS utc=1798715587.306667 seconds=27.306667 IF_offset=-4300.000000 total_correction=1000.000000 output=202536
+PROGRESS utc=1798715592.768000 seconds=32.768000 IF_offset=-4300.000000 total_correction=1000.000000 output=246228
+PROGRESS utc=1798715598.229333 seconds=38.229333 IF_offset=-4300.000000 total_correction=1000.000000 output=289918
+PROGRESS utc=1798715603.690667 seconds=43.690667 IF_offset=-4300.000000 total_correction=1000.000000 output=333608
+PROGRESS utc=1798715609.152000 seconds=49.152000 IF_offset=-4300.000000 total_correction=1000.000000 output=377300
+PROGRESS utc=1798715614.613333 seconds=54.613333 IF_offset=-4300.000000 total_correction=1000.000000 output=420990
+PROGRESS utc=1798715620.074667 seconds=60.074667 IF_offset=-4300.000000 total_correction=1000.000000 output=464680
+PROGRESS utc=1798715625.536000 seconds=65.536000 IF_offset=-4300.000000 total_correction=1000.000000 output=508372
+PROGRESS utc=1798715630.997333 seconds=70.997333 IF_offset=-4300.000000 total_correction=1000.000000 output=552062
+PROGRESS utc=1798715636.458667 seconds=76.458667 IF_offset=-4300.000000 total_correction=1000.000000 output=595752
+PROGRESS utc=1798715641.920000 seconds=81.920000 IF_offset=-4300.000000 total_correction=1000.000000 output=639444
+PROGRESS utc=1798715647.381333 seconds=87.381333 IF_offset=-4300.000000 total_correction=1000.000000 output=683134
+PROGRESS utc=1798715652.842667 seconds=92.842667 IF_offset=-4300.000000 total_correction=1000.000000 output=726824
+PROGRESS utc=1798715658.304000 seconds=98.304000 IF_offset=-4300.000000 total_correction=1000.000000 output=770516
+PROGRESS utc=1798715663.765333 seconds=103.765333 IF_offset=-4300.000000 total_correction=1000.000000 output=814206
+PROGRESS utc=1798715669.226667 seconds=109.226667 IF_offset=-4300.000000 total_correction=1000.000000 output=857896
+OUTPUT IQ frames=880000 rate=8000 epoch=1798715560.000000

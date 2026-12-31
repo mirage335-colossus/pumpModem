@@ -1,0 +1,5 @@
+# Fort Worth audio with a capture cutoff
+
+The [ordinary desktop replay](../desktop-replay/README.md) procedure was repeated with the rebuilt application, the five Auto calendars and the [test ALSA input](../xrun-fixture/ao73cut.c). The first 290 seconds were translated from the physical-cut FW.iq in [the independent test](../interruption/README.md). No future audio was used to determine even the peak for that segment. The rest of the full recording resumes from 305 seconds. The sender waits an extra 15 seconds on the recording clock before resuming. Both segments use a 1,775 Hz audio center.
+
+The [overrun](rerun.log) was reported after exactly 13,920,000 frames. The [snapshot checks](snapshots.log) matched through 34,147,200 bytes, including the cut and the resumption. [The display](after.png) still had no visible DATA about 79 seconds of recording time after the cutoff. This negative result is distinct from native direct I/Q and from a continuous audio recording where the last tones fade into the noise. The later [fixed-length check](stream-check.log) extended the comparison to 36,067,200 bytes before shutdown.

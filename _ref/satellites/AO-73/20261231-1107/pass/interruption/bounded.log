@@ -1,0 +1,82 @@
+INPUT role=full_recording path="/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/ao73-20261231-1107/interruption/../replay/FW.iq" bytes=31214528 frames=3901816 seconds=487.727000000 iq_rate=8000 epoch=1798715515.000000000 expected_word=none expected_ordinal=none
+INPUT role=independent_physical_cut290 path="/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/ao73-20261231-1107/interruption/FW.iq" bytes=18560000 frames=2320000 seconds=290.000000000 iq_rate=8000 epoch=1798715515.000000000 expected_word=none expected_ordinal=none
+BANK mode=single calendar_count=1 public_priority=unchanged shared_workspace_bytes=1153433600
+PLAN update_index=0 word_seconds=286.720000000 looks=80 copies=7 depth=3 iq_rate=8000 address_step=140 opening_period_ns=2048000000 carrier_radius=435.411712646 estimated_receiver_work=0.021170661 quiet_slots=5
+CASE name=original315 genuine_input_samples=2520000 genuine_input_seconds=315 capture_utc=1798715515.000000000 utc_shift_seconds=0.000000000 interrupted=0 source=full_recording replacement=none workers=4 workspace_bytes=1153433600 calendar_count=1
+PROGRESS case=original315 received=241664 supplied=241664 scored=204514 fill=6892258 update_index=none
+PROGRESS case=original315 received=483328 supplied=483328 scored=440034 fill=6892258 update_index=none
+PROGRESS case=original315 received=720896 supplied=720896 scored=685794 fill=6892258 update_index=none
+PROGRESS case=original315 received=962560 supplied=962560 scored=921314 fill=6892258 update_index=none
+PROGRESS case=original315 received=1200128 supplied=1200128 scored=1156834 fill=6892258 update_index=none
+PROGRESS case=original315 received=1441792 supplied=1441792 scored=1402594 fill=6892258 update_index=none
+PROGRESS case=original315 received=1683456 supplied=1683456 scored=1648354 fill=6892258 update_index=none
+PROGRESS case=original315 received=1921024 supplied=1921024 scored=1883874 fill=6892258 update_index=none
+PROGRESS case=original315 received=2162688 supplied=2162688 scored=2119394 fill=6892258 update_index=none
+PROGRESS case=original315 received=2400256 supplied=2400256 scored=2365154 fill=6892258 update_index=none
+RECEIPT case=original315 stage=stream update_index=none decision=DATA word=1004 ordinal=878279066 first=97304 word_end=2391064 scored_through=2406114 score=10.534723282 cutoff=8.908462524 missing_suffix_samples=0 missing_suffix_seconds=0.000000000 satellite_pass_end=0
+RESULT case=original315 received=2520000 supplied=2520000 scored=2406114 fill=6892258 gaps=0 words=1 interrupted_words=0 quiet=0 uncertain=0 complete=0 calendar_count=1 update_index=none elapsed_seconds=5.804634596
+CHECK case=original315 outcome=PASS baseline_word_comparison=available
+CASE name=cut290 genuine_input_samples=2320000 genuine_input_seconds=290 capture_utc=1798715515.000000000 utc_shift_seconds=0.000000000 interrupted=1 source=independent_physical_cut290 replacement=none workers=4 workspace_bytes=1153433600 calendar_count=1
+PROGRESS case=cut290 received=241664 supplied=241664 scored=204514 fill=6892258 update_index=none
+PROGRESS case=cut290 received=483328 supplied=483328 scored=440034 fill=6892258 update_index=none
+PROGRESS case=cut290 received=720896 supplied=720896 scored=685794 fill=6892258 update_index=none
+PROGRESS case=cut290 received=962560 supplied=962560 scored=921314 fill=6892258 update_index=none
+PROGRESS case=cut290 received=1200128 supplied=1200128 scored=1156834 fill=6892258 update_index=none
+PROGRESS case=cut290 received=1441792 supplied=1441792 scored=1402594 fill=6892258 update_index=none
+PROGRESS case=cut290 received=1683456 supplied=1683456 scored=1648354 fill=6892258 update_index=none
+PROGRESS case=cut290 received=1921024 supplied=1921024 scored=1883874 fill=6892258 update_index=none
+PROGRESS case=cut290 received=2162688 supplied=2162688 scored=2119394 fill=6892258 update_index=none
+RECEIPT case=cut290 stage=interrupted_data update_index=none decision=DATA word=1004 ordinal=878279066 first=97304 word_end=2320000 scored_through=2320000 score=10.607915878 cutoff=9.831454277 missing_suffix_samples=71064 missing_suffix_seconds=8.883000000 satellite_pass_end=0
+RESULT case=cut290 received=2320000 supplied=2320000 scored=2320000 fill=6892258 gaps=0 words=1 interrupted_words=1 quiet=0 uncertain=0 complete=0 calendar_count=1 update_index=none elapsed_seconds=5.831841105
+CHECK case=cut290 outcome=PASS baseline_word_comparison=available
+CASE name=rf-tail315 genuine_input_samples=2520000 genuine_input_seconds=315 capture_utc=1798715515.000000000 utc_shift_seconds=0.000000000 interrupted=0 source=full_recording replacement=290..300_from400..410 workers=4 workspace_bytes=1153433600 calendar_count=1
+PROGRESS case=rf-tail315 received=241664 supplied=241664 scored=204514 fill=6892258 update_index=none
+PROGRESS case=rf-tail315 received=483328 supplied=483328 scored=440034 fill=6892258 update_index=none
+PROGRESS case=rf-tail315 received=720896 supplied=720896 scored=685794 fill=6892258 update_index=none
+PROGRESS case=rf-tail315 received=962560 supplied=962560 scored=921314 fill=6892258 update_index=none
+PROGRESS case=rf-tail315 received=1200128 supplied=1200128 scored=1156834 fill=6892258 update_index=none
+PROGRESS case=rf-tail315 received=1441792 supplied=1441792 scored=1402594 fill=6892258 update_index=none
+PROGRESS case=rf-tail315 received=1683456 supplied=1683456 scored=1648354 fill=6892258 update_index=none
+PROGRESS case=rf-tail315 received=1921024 supplied=1921024 scored=1883874 fill=6892258 update_index=none
+PROGRESS case=rf-tail315 received=2162688 supplied=2162688 scored=2119394 fill=6892258 update_index=none
+PROGRESS case=rf-tail315 received=2400256 supplied=2400256 scored=2365154 fill=6892258 update_index=none
+RECEIPT case=rf-tail315 stage=stream update_index=none decision=DATA word=1004 ordinal=878279066 first=97304 word_end=2391064 scored_through=2406114 score=10.612495422 cutoff=8.908462524 missing_suffix_samples=0 missing_suffix_seconds=0.000000000 satellite_pass_end=0
+RESULT case=rf-tail315 received=2520000 supplied=2520000 scored=2406114 fill=6892258 gaps=0 words=1 interrupted_words=0 quiet=0 uncertain=0 complete=0 calendar_count=1 update_index=none elapsed_seconds=7.868407927
+CHECK case=rf-tail315 outcome=PASS baseline_word_comparison=available
+CASE name=wrong-utc315 genuine_input_samples=2520000 genuine_input_seconds=315 capture_utc=1798715546.000000000 utc_shift_seconds=31.000000000 interrupted=0 source=full_recording replacement=none workers=4 workspace_bytes=1153433600 calendar_count=1
+PROGRESS case=wrong-utc315 received=241664 supplied=241664 scored=204514 fill=6892258 update_index=none
+PROGRESS case=wrong-utc315 received=483328 supplied=483328 scored=440034 fill=6892258 update_index=none
+PROGRESS case=wrong-utc315 received=720896 supplied=720896 scored=685794 fill=6892258 update_index=none
+PROGRESS case=wrong-utc315 received=962560 supplied=962560 scored=921314 fill=6892258 update_index=none
+PROGRESS case=wrong-utc315 received=1200128 supplied=1200128 scored=1156834 fill=6892258 update_index=none
+PROGRESS case=wrong-utc315 received=1441792 supplied=1441792 scored=1402594 fill=6892258 update_index=none
+PROGRESS case=wrong-utc315 received=1683456 supplied=1683456 scored=1648354 fill=6892258 update_index=none
+PROGRESS case=wrong-utc315 received=1921024 supplied=1921024 scored=1883874 fill=6892258 update_index=none
+PROGRESS case=wrong-utc315 received=2162688 supplied=2162688 scored=2119394 fill=6892258 update_index=none
+PROGRESS case=wrong-utc315 received=2400256 supplied=2400256 scored=2365154 fill=6892258 update_index=none
+RESULT case=wrong-utc315 received=2520000 supplied=2520000 scored=2518754 fill=6892258 gaps=0 words=0 interrupted_words=0 quiet=0 uncertain=0 complete=0 calendar_count=1 update_index=none elapsed_seconds=11.595551523
+CHECK case=wrong-utc315 outcome=PASS baseline_word_comparison=available
+CASE name=wrong-utc-cut290 genuine_input_samples=2320000 genuine_input_seconds=290 capture_utc=1798715546.000000000 utc_shift_seconds=31.000000000 interrupted=1 source=independent_physical_cut290 replacement=none workers=4 workspace_bytes=1153433600 calendar_count=1
+PROGRESS case=wrong-utc-cut290 received=241664 supplied=241664 scored=204514 fill=6892258 update_index=none
+PROGRESS case=wrong-utc-cut290 received=483328 supplied=483328 scored=440034 fill=6892258 update_index=none
+PROGRESS case=wrong-utc-cut290 received=720896 supplied=720896 scored=685794 fill=6892258 update_index=none
+PROGRESS case=wrong-utc-cut290 received=962560 supplied=962560 scored=921314 fill=6892258 update_index=none
+PROGRESS case=wrong-utc-cut290 received=1200128 supplied=1200128 scored=1156834 fill=6892258 update_index=none
+PROGRESS case=wrong-utc-cut290 received=1441792 supplied=1441792 scored=1402594 fill=6892258 update_index=none
+PROGRESS case=wrong-utc-cut290 received=1683456 supplied=1683456 scored=1648354 fill=6892258 update_index=none
+PROGRESS case=wrong-utc-cut290 received=1921024 supplied=1921024 scored=1883874 fill=6892258 update_index=none
+PROGRESS case=wrong-utc-cut290 received=2162688 supplied=2162688 scored=2119394 fill=6892258 update_index=none
+INTERRUPTION_DATA case=wrong-utc-cut290 result=none
+RESULT case=wrong-utc-cut290 received=2320000 supplied=2320000 scored=2313954 fill=6892258 gaps=0 words=0 interrupted_words=0 quiet=0 uncertain=0 complete=0 calendar_count=1 update_index=none elapsed_seconds=16.337226856
+CHECK case=wrong-utc-cut290 outcome=PASS baseline_word_comparison=available
+CASE name=cut180 genuine_input_samples=1440000 genuine_input_seconds=180 capture_utc=1798715515.000000000 utc_shift_seconds=0.000000000 interrupted=1 source=independent_physical_cut290 replacement=none workers=4 workspace_bytes=1153433600 calendar_count=1
+PROGRESS case=cut180 received=241664 supplied=241664 scored=204514 fill=6892258 update_index=none
+PROGRESS case=cut180 received=483328 supplied=483328 scored=440034 fill=6892258 update_index=none
+PROGRESS case=cut180 received=720896 supplied=720896 scored=685794 fill=6892258 update_index=none
+PROGRESS case=cut180 received=962560 supplied=962560 scored=921314 fill=6892258 update_index=none
+PROGRESS case=cut180 received=1200128 supplied=1200128 scored=1156834 fill=6892258 update_index=none
+PROGRESS case=cut180 received=1440000 supplied=1440000 scored=1402594 fill=6892258 update_index=none
+INTERRUPTION_DATA case=cut180 result=none
+RESULT case=cut180 received=1440000 supplied=1440000 scored=1433314 fill=6892258 gaps=0 words=0 interrupted_words=0 quiet=0 uncertain=0 complete=0 calendar_count=1 update_index=none elapsed_seconds=5.977417477
+CHECK case=cut180 outcome=PASS baseline_word_comparison=available
+CHECK_ALL outcome=PASS

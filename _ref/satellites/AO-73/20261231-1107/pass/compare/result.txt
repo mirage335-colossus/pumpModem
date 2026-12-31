@@ -1,0 +1,9 @@
+expected_text=ab3pi source_bytes=5
+encoder=datapump::matrix::encode_message kind=text max_text_bytes=64
+production_codebook_bits=1111101100 codebook_bit_count=10
+expected_word_count=1 expected_payload_bits=10 expected_words=1004 expected_bits=1111101100
+saved_native_log=/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/ao73-20261231-1107/replay/fw-full-pass.log
+received_word_count=1 received_payload_bits=10 received_words=1004 received_bits=1111101100
+word_count_match=1 bits_match=1
+comparison=MATCH
+scope=post-decode source payload comparison only; no receiver or decoder invoked

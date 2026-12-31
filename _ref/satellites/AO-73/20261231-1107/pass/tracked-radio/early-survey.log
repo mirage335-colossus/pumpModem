@@ -1,0 +1,14 @@
+early 5774400 11:46:52
+prefix-equal
+word 29928000 11:48:14
+echo.raw sent.s16 differ: byte 1, line 1
+pending 40828800 11:48:16
+echo.raw sent.s16 differ: byte 1, line 1
+approach 52224000 11:48:17
+echo.raw sent.s16 differ: byte 1, line 1
+boundary 52574400 11:48:17
+echo.raw sent.s16 differ: byte 1, line 1
+past 52920000 11:48:17
+echo.raw sent.s16 differ: byte 1, line 1
+final 53251200 11:48:17
+echo.raw sent.s16 differ: byte 1, line 1

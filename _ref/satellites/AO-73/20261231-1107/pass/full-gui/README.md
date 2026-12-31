@@ -1,0 +1,7 @@
+# Intact pass in the standard desktop receiver
+
+See the [shared setup](../tracked-radio/README.md) and [interruption comparison](../cut-gui/README.md). This display listens to the original 48 kHz Fort Worth recording using the normal executable with the same public 270 s Pass use, test-radio CI-V tuning and 2× private clock. ALSA uses the file-backed capture device directly. No audio is deliberately omitted and there is no simulated ALSA overrun. The adapter has no real RF devices and rejects PTT.
+
+Snapshots use the actual captured byte count through 474 seconds. The remaining screenshots use elapsed time to allow for the receiver closing the audio device at the guarded horizon. Use only the common verified input prefix if one final write remains buffered when the receiver closes. The [archive](../../REPRODUCE.md) preserves the setup and observations without duplicating the translated streams.
+
+**Observed result.** The [word-time screenshot](word.png) has no receipt. With no DATA hold, the receiver subsequently moved to a survey and stopped accepting the stream [before setting](at-horizon.png). The [comparison](stream-check.log) verifies 37,459,200 bytes in common. The earlier [successful scheduled run](../tracked-radio/word.png) recovered the intended bits, so these separate moving-IF trials did not give repeatable acquisition. Timing of dial changes, IF alignment and execution load vary across the trials.

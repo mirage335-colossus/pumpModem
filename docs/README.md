@@ -119,6 +119,12 @@ show how the antenna model affects inferred loss and why the Auto margin remains
 uncertain. The [high-pass procedure](../_ref/satellite/Astra-6.3/measurements/ao73-power-sweep-20261228/comparison/high-pass-protocol.md)
 pairs repeated callsigns with straight-tone power sweeps from rise to set.
 
+The [31 December AO-73 field record](../_ref/satellites/AO-73/20261231-1107/README.md)
+includes both [web-radio recordings](../_ref/satellites/AO-73/20261231-1107/remote/README.md),
+the scheduled IC-7100 transmission, the Fort Worth `ab3pi` receipt in the
+ordinary GUI, and [replay instructions and controls](../_ref/satellites/AO-73/20261231-1107/REPRODUCE.md)
+for missing audio, a lost signal tail and inconsistent tracking.
+
 The [Satellite tab guide](matrix-satellite.md) covers local orbital files,
 single-radio tracking, passive searches and satellite Auto power and courtesy.
 Legacy uses the shared power menu and elevation breakpoints with a five-degree

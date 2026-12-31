@@ -1,0 +1,19 @@
+Internal ctest changing into directory: /home/user/___quick/p/_cur/dataPump/pumpModem/build/dev
+Test project /home/user/___quick/p/_cur/dataPump/pumpModem/build/dev
+    Start 120: satellite_live
+1/4 Test #120: satellite_live ...................   Passed   27.01 sec
+    Start 125: satellite_link
+2/4 Test #125: satellite_link ...................   Passed    2.51 sec
+    Start 126: satellite_transfer
+3/4 Test #126: satellite_transfer ...............   Passed   36.80 sec
+    Start 140: gui_matrix
+4/4 Test #140: gui_matrix .......................   Passed  202.80 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Label Time Summary:
+gui        = 202.80 sec*proc (1 test)
+matrix     = 269.12 sec*proc (4 tests)
+regular    =  66.32 sec*proc (3 tests)
+
+Total Test time (real) = 269.16 sec

@@ -1,0 +1,5 @@
+# Intact Fort Worth audio in the rebuilt GUI
+
+[Incoming bits](word.png) and [text after interrupting reception](return.png) are from the same ordinary process. This test reuses the [earlier desktop procedure](../desktop-replay/README.md) with the rebuilt [binary hash](gui.sha256). The input was the same tracked Fort Worth audio. The complete PCM stream has SHA-256 4b14ce7227a43c2f94ab5474261218d5cdb22dd74ea6c55751367aaa14c3ce3b, identical to the earlier receiver.s16. It contains the real recorded tail. The GUI has no test word or ordinal.
+
+At replay time 05:17:04 CST the normal GUI received UTC address 878279066, duration approximately 286.749 s and ten bits 1111101100. The row stayed incoming. After 438 s of input had been checked I left the Satellite pane, which interrupted live reception, then immediately returned to it. The GUI displayed ab3pi with the Interrupted warning. This is an operator-interrupted result after DATA, with no quiet-slot completion or geometric pass-end claim. The interrupted FIFO consequently closed. Compare the [separate signal-loss and audio-overrun test](../af-fade/README.md).

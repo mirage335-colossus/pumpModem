@@ -1,0 +1,15 @@
+early 5760000 12:09:37
+prefix-equal
+before 27566400 12:11:31
+prefix-equal
+cut 27849600 12:11:40
+prefix-equal
+resumed 29001600 12:11:46
+prefix-equal
+later 32184000 12:12:02
+prefix-equal
+final 32851200 12:12:06
+after 33465600 12:12:09
+33475200 bytes confirmed
+38e775a92709f2c7d227b107ae2a2ebd6b6c3c4132b2f60a29b3c40cee126e42  sent.s16
+1331aceb9ac6d00ecd1d5540579300b02eea03bcf9c9950ede0c4b0e24853868  -

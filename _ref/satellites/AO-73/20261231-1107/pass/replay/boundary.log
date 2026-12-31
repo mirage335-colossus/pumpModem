@@ -1,0 +1,9 @@
+PLAN 0 word=286.720000 looks=80 copies=7 depth=3 iq=8000 carriers=435.411713 clock=0.000000 max_word=286.720000 mean_word=286.720000 wide=0 slots=2048000000
+PLAN 1 word=122.880000 looks=40 copies=6 depth=8 iq=8000 carriers=435.411713 clock=0.000000 max_word=122.880000 mean_word=122.880000 wide=0 slots=2048000000
+PLAN 2 word=61.440000 looks=20 copies=6 depth=7 iq=8000 carriers=435.411713 clock=0.000000 max_word=61.440000 mean_word=61.440000 wide=0 slots=2048000000
+PLAN 3 word=30.720000 looks=10 copies=6 depth=7 iq=8000 carriers=435.411713 clock=0.000000 max_word=30.720000 mean_word=30.720000 wide=0 slots=2048000000
+PLAN 4 word=3.072000 looks=2 copies=3 depth=5 iq=8000 carriers=435.411713 clock=0.000000 max_word=3.072000 mean_word=3.072000 wide=0 slots=3072000000
+CAPTURE FW rate=48000 samples=26006900 t0=1798715401.292084 end=1798715943.102500 packet_p99_p01=0.139000 max_gap=0.562000 assumed_network_lag=0.100000
+PASS_BOUNDARY native_gui_utc=1798715992.780067 receiver_radius_miles=5 orbit_file=AMSAT-GP.kvn
+PROGRESS utc=1798715515.000000 seconds=0.000000 IF_offset=-4300.000000 total_correction=1000.000000 output=0
+OUTPUT IQ frames=8000 rate=8000 epoch=1798715515.000000

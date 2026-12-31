@@ -1,0 +1,32 @@
+Thu Dec 31 11:35:14 UTC 2026
+    PID                  STARTED     ELAPSED COMMAND
+1140273 Thu Dec 31 05:05:57 2026       29:16 datapump-gui
+/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui
+f8e443234325e2076fafed9f6ee54b527ba9367cb98d4162d341272637848584  /proc/1140273/exe
+_NET_WM_NAME(UTF8_STRING) = "Data Pump"
+WM_NAME(STRING) = "Data Pump"
+_NET_WM_PID(CARDINAL) = 1140273
+
+xwininfo: Window id: 0x2400005 "Data Pump"
+
+  Absolute upper-left X:  0
+  Absolute upper-left Y:  36
+  Relative upper-left X:  0
+  Relative upper-left Y:  0
+  Width: 1920
+  Height: 1000
+  Depth: 24
+  Visual: 0x40
+  Visual Class: TrueColor
+  Border width: 0
+  Class: InputOutput
+  Colormap: 0x3f (installed)
+  Bit Gravity State: ForgetGravity
+  Window Gravity State: NorthWestGravity
+  Backing Store State: NotUseful
+  Save Under State: no
+  Map State: IsViewable
+  Override Redirect State: no
+  Corners:  +0+36  -0+36  -0-44  +0-44
+  -geometry 1920x1000+0+36
+

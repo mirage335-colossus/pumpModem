@@ -1,0 +1,13 @@
+# The field manifest covers the exact archived bytes on all platforms.
+* -text
+*.md text eol=lf
+SHA256SUMS text eol=lf
+*.png binary
+*.wav binary
+*.adpcm binary
+*.s16 binary
+# The original capture and ALSA logs include empty final fields.
+*.log whitespace=-blank-at-eol,-blank-at-eof
+# Original bulletin and window report terminate with an extra newline.
+pass/station-gui/*.kvn whitespace=-blank-at-eof
+pass/station-gui/identity.txt whitespace=-blank-at-eof
