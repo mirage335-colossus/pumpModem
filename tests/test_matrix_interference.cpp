@@ -1,4 +1,5 @@
 #include "matrix/interference.hpp"
+#include "matrix/long_power.hpp"
 #include "matrix_interference_channel.hpp"
 #include "matrix_interference_hf.hpp"
 #include "matrix_interference_center.hpp"
@@ -10,6 +11,7 @@
 #include "matrix_interference_terrestrial.hpp"
 
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <random>
 
@@ -284,6 +286,280 @@ void tracks() {
     std::cout<<"Line checks passed, moving residual dB="<<10*std::log10(left/raw)<<'\n';
 }
 
+// Exercise the delayed emission contract directly. The same raw IQ is also
+// passed through the existing causal path, which acts as the matched control.
+struct StreamResult {
+    std::vector<Sample> cleaned;
+    std::uint64_t conditioned{}, retrospective{};
+    std::size_t peak_pending{};
+};
+
+StreamResult stream_guard(const Profile& p, const Search& s,
+                          std::span<const Sample> input, std::size_t chunk) {
+    detail::LineGuard guard(p,s,p.tone_samples(),true);
+    StreamResult result;
+    std::size_t original_at=0;
+    const auto emit=[&](std::span<const Sample> cleaned, std::span<const Sample> original) {
+        require(cleaned.size()==original.size(),"Lookahead emitted mismatched raw and conditioned spans");
+        require(std::ranges::equal(original,input.subspan(original_at,original.size())),
+                "Lookahead changed the retained original IQ");
+        original_at+=original.size();
+        result.cleaned.insert(result.cleaned.end(),cleaned.begin(),cleaned.end());
+    };
+    for (std::size_t at=0;at<input.size();at+=chunk) {
+        guard.stream(input.subspan(at,std::min(chunk,input.size()-at)),false,{},emit);
+        result.peak_pending=std::max(result.peak_pending,guard.pending());
+        require(guard.pending()<=guard.report().lookahead_samples,
+                "Lookahead exceeded its reported bound");
+    }
+    const auto pending_before_drain=guard.pending();
+    guard.stream({},true,{},emit);
+    result.peak_pending=std::max(result.peak_pending,pending_before_drain);
+    require(original_at==input.size() && result.cleaned.size()==input.size(),
+            "Lookahead EOF failed to release exactly the held physical IQ");
+    require(!guard.pending(),"Lookahead retained IQ after a real EOF drain");
+    result.conditioned=guard.report().conditioned_samples;
+    result.retrospective=guard.report().retrospective_samples;
+    require(result.retrospective<=result.conditioned && result.conditioned<=input.size(),
+            "Retrospective conditioning counted a sample twice");
+    return result;
+}
+
+double energy(std::span<const Sample> samples) {
+    double result=0;
+    for (auto z:samples) result+=std::norm(z);
+    return result;
+}
+
+void lookahead_smoke() {
+    const Profile p{.copies=1,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=4};
+    const Search s{};
+    require(detail::LineGuard::eligible(p,s),"Lookahead smoke profile is not eligible");
+    constexpr unsigned rate=8000;
+    std::vector<Sample> input(3*rate);
+    std::mt19937 rng(0x8ca1);
+    std::normal_distribution<float> noise(0.f,.08f);
+    for (unsigned i=0;i<input.size();++i)
+        input[i]=Sample(std::polar(5.f,float(2*std::numbers::pi*411.7*i/rate)))+
+                 Sample{noise(rng),noise(rng)};
+
+    auto causal=input;
+    detail::LineGuard reference(p,s,p.tone_samples());
+    reference.condition(causal);
+    const auto delayed=stream_guard(p,s,input,173);
+    const auto delayed_whole=stream_guard(p,s,input,input.size());
+    require(delayed.cleaned==delayed_whole.cleaned &&
+            delayed.conditioned==delayed_whole.conditioned,
+            "Lookahead filtering depends on audio read boundaries");
+
+    // Include both detector confirmation and the short opening region. The
+    // initial observations are intentionally held until the stationary line
+    // is confirmed, so that region can receive the same filter as later IQ.
+    const auto opening=std::min<std::size_t>(rate/4,input.size());
+    const auto raw_open=energy(std::span(input).first(opening));
+    const auto causal_open=energy(std::span(causal).first(opening));
+    const auto delayed_open=energy(std::span(delayed.cleaned).first(opening));
+    require(delayed.retrospective>=opening && delayed_open < .35*raw_open &&
+            delayed_open < .65*causal_open,
+            "Confirmed line lookahead did not improve suppression at capture opening");
+    require(delayed.peak_pending>0 && delayed.peak_pending<input.size(),
+            "Lookahead did not use a bounded confirmation hold");
+    // Starting delayed acquisition after a partially scored synchronous
+    // frame must align its first aperture to the new buffer.
+    detail::LineGuard switching(p,s,p.tone_samples());
+    std::array<Sample,173> prefix{};
+    switching.condition(prefix);
+    std::vector<Sample> switched;
+    switching.stream(input,true,{},[&](auto iq,auto){ switched.insert(switched.end(),iq.begin(),iq.end()); });
+    require(switched==delayed.cleaned,"Synchronous prefix shifted delayed aperture positions");
+    // A legal near-limit carrier can cause an IIR overshoot on inversion.
+    // The next acquisition must not see a synthetic discontinuity.
+    std::vector<Sample> loud(33000,Sample{999999.f,0});
+    std::fill(loud.begin()+16121,loud.end(),Sample{-999999.f,0});
+    const auto reversed=stream_guard(p,s,loud,801);
+    require(std::ranges::all_of(reversed.cleaned,detail::valid_matrix_iq),
+            "Filter overshoot became an invalid input sample");
+    // A gently moving line starts after several ring wraps. The earlier
+    // background and the last clear second must stay unmodified.
+    std::vector<Sample> moving(10*rate);
+    for(auto& z:moving) z={noise(rng),noise(rng)};
+    constexpr unsigned onset=6*rate+128;
+    for (unsigned i=0;i<2*rate;++i) {
+        const double t=double(i)/rate;
+        moving[onset+i]+=Sample(std::polar(5.,2*std::numbers::pi*(411.7*t+10.*t*t)));
+    }
+    auto old=moving;
+    detail::LineGuard baseline(p,s,p.tone_samples());
+    baseline.condition(old);
+    const auto later=stream_guard(p,s,moving,331);
+    const auto early=std::span(later.cleaned).subspan(onset,opening);
+    require(energy(early)<.35*energy(std::span(old).subspan(onset,opening)) &&
+            std::equal(later.cleaned.begin(),later.cleaned.begin()+onset,old.begin()) &&
+            std::equal(later.cleaned.end()-rate,later.cleaned.end(),old.end()-rate),
+            "Moving line correction missed onset or changed unrelated frames");
+    // Stagger harmonic entry and remove a tooth for a full fine aperture.
+    // A coasting track must never write a notch into a missing frame.
+    std::vector<Sample> comb(2*rate);
+    for (unsigned i=0; i<comb.size(); ++i) {
+        for (unsigned j=0; j<(i<4096 ? 7u : 12u); ++j) {
+            if (j==0 && i>=4096 && i<6144) continue;
+            comb[i]+=Sample(std::polar(1.,2*std::numbers::pi*(130.+j*43.)*i/rate));
+        }
+    }
+    const auto dense=stream_guard(p,s,comb,389);
+    require(dense.retrospective && dense.cleaned==stream_guard(p,s,comb,comb.size()).cleaned &&
+            energy(std::span(dense.cleaned).first(opening))<energy(std::span(comb).first(opening)),
+            "Delayed harmonic handling depended on packet boundaries or lost its opening");
+    // Delaying admission must not scale memory with a whole slow word.
+    require(detail::LineGuard::workspace(p,s,16*1024*1024)==
+            detail::LineGuard::workspace(p,s,32*1024*1024) &&
+            detail::LineGuard::workspace(p,s,16*1024*1024)<40*1024*1024,
+            "Line history grew beyond its bounded FP32 window");
+
+    // A real keyed word with repeated short tones is the wanted-signal control.
+    // Confirmation still has to span more than three complete tone holds.
+    const auto key=datapump::Crypto::amateur();
+    const auto word_profile=Profile{.copies=4,.waveform=Waveform::mid_15_62,
+                                    .coded_mfsk=true,.mfsk_looks=4};
+    auto word=std::vector<Sample>(word_profile.block_samples());
+    modulate_into(word_profile,make_schedule(word_profile,key,1),0x3ec,word);
+    const auto protected_word=stream_guard(word_profile,s,word,127);
+    require(protected_word.cleaned==word,
+            "Delayed line search changed a clean keyed Matrix word");
+
+    // A recording ending before confirmation has insufficient future evidence
+    // and must still release its genuine IQ when the source ends.
+    std::vector<Sample> short_hold(rate/8);
+    for (unsigned i=0;i<short_hold.size();++i)
+        short_hold[i]=Sample(std::polar(5.f,float(2*std::numbers::pi*411.7*i/rate)));
+    const auto short_result=stream_guard(p,s,short_hold,113);
+    require(short_result.cleaned==short_hold && short_result.peak_pending>0,
+            "EOF treated an unconfirmed short line as established interference");
+
+    std::cout<<"Lookahead conditioner dB opening, causal="
+             <<10*std::log10(causal_open/raw_open)<<" delayed="
+             <<10*std::log10(delayed_open/raw_open)<<" held="
+             <<delayed.peak_pending<<" samples\n";
+
+    // A gap terminates a detector history. The post-gap short hold must not
+    // inherit the first segment's confirmed notch or bridge the missing IQ.
+    auto separated=input;
+    const auto gap_at=std::size_t(rate);
+    separated.insert(separated.begin()+gap_at,Sample{
+        std::numeric_limits<float>::quiet_NaN(),0.f});
+    const auto tail_at=gap_at+1;
+    separated.resize(tail_at+rate/8);
+    for (std::size_t i=tail_at;i<separated.size();++i)
+        separated[i]=Sample(std::polar(5.f,float(2*std::numbers::pi*411.7*(i-tail_at)/rate)));
+    detail::LineGuard gap_guard(p,s,p.tone_samples(),true);
+    std::vector<Sample> gap_cleaned;
+    std::size_t gap_original_at=0;
+    const auto gap_emit=[&](std::span<const Sample> cleaned,std::span<const Sample> original) {
+        require(cleaned.size()==original.size(),"Gap drain split raw and conditioned IQ differently");
+        for (std::size_t i=0;i<original.size();++i) {
+            const auto source=separated[gap_original_at+i];
+            require((std::isnan(source.real()) && std::isnan(original[i].real())) || source==original[i],
+                    "Gap handling changed retained original IQ");
+        }
+        gap_original_at+=original.size();
+        gap_cleaned.insert(gap_cleaned.end(),cleaned.begin(),cleaned.end());
+    };
+    for (std::size_t at=0;at<separated.size();at+=211)
+        gap_guard.stream(std::span<const Sample>(separated).subspan(at,std::min<std::size_t>(211,separated.size()-at)),
+                         false,{},gap_emit);
+    gap_guard.stream({},true,{},gap_emit);
+    require(gap_original_at==separated.size() && gap_cleaned.size()==separated.size(),
+            "Gap handling lost or duplicated real IQ");
+    require(std::ranges::equal(std::span(gap_cleaned).subspan(tail_at),
+                               std::span(separated).subspan(tail_at)),
+            "A gap retained stale interference evidence into a new short hold");
+}
+
+void lookahead_batches() {
+    // Use a single backlogged push. Four rolling checkpoints are required
+    // for direct parallel CPU work, and up to sixteen fit in one dispatch.
+    const auto key=datapump::Crypto::amateur();
+    const Search s{.ordinal_count=1,.quiet_slots=2,.carrier_radius_hz=0,.workers=2,
+                   .compute=Compute::cpu,.keep_detector=false,.configured_start=true};
+    for (const auto cells:{2u,400u}) {
+        const Profile p{.copies=1,.cells_per_tone=cells};
+        const auto block=p.block_samples();
+        const auto batch=p.long_tone_energy() ? detail::LongPower::maximum_batch_samples : 2*block;
+        std::vector<Sample> iq(3*block);
+        modulate_into(p,make_schedule(p,key,0),713,std::span(iq).first(block));
+        std::mt19937 rng(1937);
+        std::normal_distribution<float> noise(0,.01f);
+        for(auto& z:iq) z+=Sample{noise(rng),noise(rng)};
+        // Check the individual intervals, including wraps after several
+        // whole batches. A smaller cap can hide behind equal FFT totals.
+        detail::LineGuard guard(p,s,p.tone_samples());
+        std::size_t emitted=0;
+        guard.stream(iq,true,{},[&](auto cleaned,auto){
+            require(cleaned.size()==std::min(batch,iq.size()-emitted),
+                    "Lookahead split a backlogged projection batch");
+            emitted+=cleaned.size();
+        });
+        require(emitted==iq.size(),"Large lookahead drain lost samples");
+        const auto score=[&](bool delayed) {
+            Receiver rx(p,key,s);
+            const auto receipts=delayed ? rx.push_stream(iq,true) : rx.push(iq);
+            require(receipts.size()==3 && receipts[0].decision==Decision::data &&
+                    receipts[0].payload==713 && receipts[1].decision==Decision::quiet &&
+                    receipts[2].decision==Decision::complete &&
+                    receipts[2].word_end_sample==iq.size(),
+                    "Backlogged reception changed DATA or physical completion");
+            return rx.processing();
+        };
+        const auto a=score(false), b=score(true);
+        require(a.projection.assignments==b.projection.assignments &&
+                a.projection.units==b.projection.units &&
+                (!p.long_tone_energy() || b.host_projection_assignments==iq.size()/batch),
+                "Delayed backlogged receiver changed projection dispatch geometry");
+        std::cout<<"Batch IQ="<<batch<<" total="<<iq.size()<<" projections="<<b.projection.units
+                 <<" assignments="<<b.projection.assignments<<std::endl;
+    }
+}
+
+void compare_lookahead() {
+    using namespace hf_trials;
+    for(const auto [kind,pattern]: {
+            std::pair{InterferenceKind::carriers,Pattern::on_grid},
+            std::pair{InterferenceKind::carriers,Pattern::drifting_off_grid},
+            std::pair{InterferenceKind::carriers,Pattern::randomized},
+            std::pair{InterferenceKind::mixed,Pattern::randomized}}) {
+        unsigned causal=0,delayed=0,lost=0,gained=0;
+        std::uint64_t common_projections=0;
+        double before=0,after=0;
+        for(unsigned i=0;i<16;++i) {
+            const auto iq=fixture(true,30,kind,i%2,0x79085+i,pattern,false,i<8?19.:23.);
+            const auto a=receive(iq,true,false,false,true), b=receive(iq,true);
+            const bool first=a.complete && a.exact_data, second=b.complete && b.exact_data;
+            // Failed acquisition can stop early. Compare work only when
+            // both receivers scored this same full calendar to completion.
+            if (first && second) {
+                require(a.projection_units && a.projection_units==b.projection_units,
+                        "Delayed interference filtering changed the number of projected looks");
+                common_projections+=a.projection_units;
+            }
+            causal+=first;
+            delayed+=second;
+            gained+=!first && second;
+            lost+=first && !second;
+            before+=a.seconds;
+            after+=b.seconds;
+        }
+        for (bool wrong:{false,true}) {
+            const auto iq=fixture(wrong,30,kind,true,0x715ff,pattern,true);
+            const auto result=receive(iq,true,true,wrong);
+            require(!result.any_data && !result.complete,"False receipt in delayed blind search");
+        }
+        std::cout<<"kind="<<int(kind)<<" pattern="<<int(pattern)<<" pairs=16 causal="<<causal
+                 <<" delayed="<<delayed<<" gained="<<gained<<" lost="<<lost
+                 <<" matched_projections="<<common_projections
+                 <<" causal_s="<<before<<" delayed_s="<<after<<std::endl;
+    }
+}
+
 void simultaneous() {
     // The weaker teeth here cannot pass a gate tied to the strongest
     // line. Require actual overlap rather than independent peak counts.
@@ -362,6 +638,9 @@ void families() {
 
 int main(int argc, char** argv) try {
     const auto option=argc==2 ? std::string_view(argv[1]) : std::string_view{};
+    if(option=="--lookahead") { lookahead_smoke(); return 0; }
+    if(option=="--lookahead-batches") { lookahead_batches(); return 0; }
+    if(option=="--compare-lookahead") { compare_lookahead(); return 0; }
     if(option=="--composite") { hf_trials::composite(); return 0; }
     if(option=="--repeat-composite") { hf_trials::composite(hf_trials::CompositeSet::replication); return 0; }
     if(option=="--front-end") { hf_trials::composite(hf_trials::CompositeSet::front_end); return 0; }
@@ -458,6 +737,7 @@ int main(int argc, char** argv) try {
     strong_short_tones();
     long_tone_history();
     sub9_phase_confirmation();
+    lookahead_smoke();
     tracks();
     simultaneous();
     regression_words();

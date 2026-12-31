@@ -136,6 +136,7 @@ enum class Field {
     matrix_mfsk_message_words, tunnel_relays, tunnel_outlook,
     transceiver_time_acceleration, transceiver_added_noise, transceiver_spread,
     virtual_recording_csv, virtual_recording_consent, virtual_recording_status, virtual_recording_stop,
+    tunnel_map_projection, tunnel_map_rotation,
     count
 };
 enum class Command {

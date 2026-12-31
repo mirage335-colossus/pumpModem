@@ -477,6 +477,12 @@ public:
     // batch with its own update_index(), even without further live input.
     void push_batches(std::span<const Sample>, std::stop_token, std::size_t pending_capture_samples,
                       const std::function<void(std::vector<Receipt>)>& emit);
+    // Live receiver path. Interference observations can hold a bounded real
+    // IQ prefix until later samples confirm a line. drain=true releases only
+    // that already observed prefix and never synthesizes quiet samples.
+    void push_stream_batches(std::span<const Sample>, bool drain, std::stop_token,
+                             std::size_t pending_capture_samples,
+                             const std::function<void(std::vector<Receipt>)>& emit);
     void set_capture_utc(UtcTime, std::optional<double> capture_uncertainty_seconds = {});
     void discontinuity();
     Processing processing() const;
@@ -490,6 +496,9 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    void push_batches_impl(std::span<const Sample>, bool stream, bool drain, std::stop_token,
+                           std::size_t pending_capture_samples,
+                           const std::function<void(std::vector<Receipt>)>& emit);
 };
 
 // Blocking session calls, intended for a native background worker.

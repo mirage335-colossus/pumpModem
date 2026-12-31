@@ -512,6 +512,17 @@ and explicitly requested channel appraisals.
 
 ## Simulation and precision
 
+Simulation should reflect reality and not demonstrate successful communications which would have failed with real radios.
+
+Apply this requirement when planning, implementing and reviewing a simulator.
+Use the real transmitter, receiver, integrity and completion checks for a
+communication claim. Preserve the radio's tuning, timing, power, sensitivity,
+simplex operation and pass restrictions. Test losses as well as successes.
+A queued transmission, emitted waveform or modeled relay capture cannot
+establish delivery. A clean component fixture establishes only the path it
+exercises. Identify assumptions about service availability, equipment and
+propagation, and keep simulated results separate from measured reception.
+
 When adding or changing sampled channel behavior, follow
 [channel-models.md](channel-models.md). Preserve selected Doppler, delay-spread,
 selective-amplitude effects, continuous state and complete delayed tails. None/Off

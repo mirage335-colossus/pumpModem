@@ -43,6 +43,7 @@ void check_default_dial(Application& app) {
 int exercise(Launch launch) {
     const auto initial_monitor=launch.virtual_speaker.empty()?"disabled":launch.virtual_speaker;
     std::atomic_uint physical_opens=0;
+    std::atomic_bool playing=false,released=false;
     matrix_ui::SatelliteHardware hardware;
     hardware.discover=[&](std::string_view,std::string_view) {
         if(vr::active())return matrix_ui::virtual_ic7100_usb();
@@ -50,6 +51,18 @@ int exercise(Launch launch) {
         return matrix_ui::Ic7100Usb{};
     };
     Application app(launch,hardware);
+    const auto speaker_released=[&] {
+        return vr::monitor_device()=="disabled"&&vr::status().find("speaker unavailable")==std::string::npos;
+    };
+    if(vr::guest()) {
+        check(app.page()==ui::Page::screensaver&&speaker_released(),
+              "Guest opened the speaker while constructing Screensaver");
+        app.start();
+        app.tick();
+        check(speaker_released()&&app.field(F::transceiver_device).selected==initial_monitor&&
+              !app.field(F::transceiver_device).enabled&&app.field(F::transceiver_device).options.empty(),
+              "Starting Screensaver opened a speaker or discarded the guest's audio preference");
+    }
     const auto& choices=app.field(F::fast_mode).options;
     const auto recorder_count=[&] {return std::ranges::count(choices,"virtual-recording",&ui::Option::id);};
     const auto& controls=ui::console_screen();
@@ -72,7 +85,12 @@ int exercise(Launch launch) {
         app.toggle(*developer,true);
         check(app.field(F::developer_mode).checked&&!offered(app,F::fast_mode,"virtual-recording"),
               "Guest can enter the recorder in Developer mode");
-        app.start();
+        check(vr::monitor_device()==initial_monitor,"Guest did not apply its output on entering Legacy");
+        app.select(F::fast_mode,"screensaver");
+        check(app.page()==ui::Page::screensaver&&speaker_released()&&vr::guest(),
+              "Guest kept the speaker on Screensaver or disconnected from the host");
+        app.select(F::fast_mode,"legacy");
+        check(vr::monitor_device()==initial_monitor,"Guest lost its audio selection on resume");
         pump(app,[&]{return app.closing();},25s);
         return 0;
     }
@@ -167,6 +185,28 @@ int exercise(Launch launch) {
     pump(app,[&]{return vr::utc_now()>restored+.2;});
     check(vr::guests()==2,"Shared clock reset disconnected a guest");
     check(app.field(F::transceiver_rf_shift).text=="14074000","Launching guests reset the host dial");
+    // Observe teardown of a running playback callback, independently of
+    // what the selector reports. Resume goes back to the private null sink.
+    vr::monitor("default",{[&](const auto& next,std::stop_token stop) {
+        vr::Samples block{};
+        while(next(block)==block.size())playing=true;
+        released=stop.stop_requested();
+    }});
+    pump(app,[&]{return playing.load();});
+    app.select(F::fast_mode,"screensaver");
+    check(app.page()==ui::Page::screensaver&&released&&speaker_released()&&vr::active(),
+          "Returning to Screensaver left the virtual host speaker open");
+    const auto paused_epoch=vr::endpoint()->epoch();
+    check(vr::skip_to(vr::utc_now()+3600.),"Cannot advance suspended station's clock");
+    pump(app,[&]{return vr::endpoint()->epoch()>paused_epoch;});
+    check(speaker_released()&&vr::guests()==2,"Clock jump changed audio or guest ownership on Screensaver");
+    app.select(F::fast_mode,"legacy");
+    check(vr::monitor_device()=="default","Returning to Legacy did not restore the selected speaker");
+    app.select(F::transceiver_device,"disabled");
+    app.select(F::fast_mode,"screensaver");
+    app.select(F::fast_mode,"legacy");
+    check(speaker_released(),"Resuming the virtual radio overrode DISABLED");
+    app.select(F::transceiver_device,"default");
     app.navigate(ui::Page::legacy_satellite);
     const auto modes=datapump::satellite::catalog();
     const auto rs=std::ranges::find(modes,44909,&datapump::satellite::Mode::norad);
@@ -205,6 +245,7 @@ int exercise(Launch launch) {
           "Unexpected Developer mode recorder order or cycling behavior");
     app.select(F::fast_mode,"virtual-recording");
     check(app.page()==ui::Page::virtual_recording,"Recorder selection did not open its own page");
+    check(speaker_released(),"Inactive virtual monitor remained open on the recording page");
     check(!app.field(F::virtual_recording_consent).enabled,"Virtual receiver can record");
     for(const auto& c:ui::virtual_recording_screen())
         check(app.control(c).visible&&app.control_layout(c,1280,900).frame.w>0,"Recorder control is missing");

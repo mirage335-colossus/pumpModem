@@ -93,7 +93,7 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
     map.help=tunnel?"Choose either station, then click the map. Right-click sets your station.":
         "Choose either station, then click the map. Otherwise click a satellite to toggle it. Right-click sets your station or adjusts its uncertainty.";
     map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
-    map.placement={.left=8,.top=tunnel?116:146,.right=8,.bottom=tunnel?8:34};
+    map.placement={.left=8,.top=tunnel?116:146,.right=8,.bottom=tunnel?48:34};
     add(map);
     item(Kind::action,F::count,C::dismiss_overlay,"Back to Satellite",8,24,152,"Return to Satellite or press Escape.");
     item(Kind::choice,tunnel?F::tunnel_area:F::satellite_area,C::none,"World region",168,24,155,
@@ -147,7 +147,15 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
             else item(Kind::label,F::satellite_rx_status,C::none,"",status_x,y,244);
         }
     }
-    if(tunnel)return view;
+    if(tunnel) {
+        Control projection{Kind::choice,F::tunnel_map_projection};
+        projection.scope=scope;projection.label="Map view";projection.placement={.left=8,.bottom=8,.width=180,.height=28,.anchor_bottom=true};
+        projection.instance=static_cast<unsigned>(view.controls.size()+1);view.controls.push_back(projection);
+        Control rotation{Kind::choice,F::tunnel_map_rotation};
+        rotation.scope=scope;rotation.label="Rotation";rotation.placement={.left=196,.bottom=8,.width=180,.height=28,.anchor_bottom=true};
+        rotation.instance=static_cast<unsigned>(view.controls.size()+1);view.controls.push_back(rotation);
+        return view;
+    }
     item(Kind::choice,F::satellite_orbit,C::none,"Orbit",8,116,128,"Switch between LEO and attended GEO operation.");
     item(Kind::choice,F::satellite_map_filter,C::none,"Satellites on map",144,116,180,"Map filter only. Target selection stays unchanged.");
     item(Kind::label,F::satellite_utc,C::none,"",332,116,630);

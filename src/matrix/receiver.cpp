@@ -61,7 +61,6 @@ using modem::detail::search_fft::FloatPlan;
 using modem::detail::search_fft::fft;
 
 constexpr unsigned timing_step = cell_samples / 8;
-constexpr std::size_t receive_chunk_samples = 16384;
 constexpr unsigned max_starts = 16;
 constexpr unsigned max_coarse_groups = 4;
 // At 62.5 Bd a 4096-sample read exposes 32 adjacent coded groups.
@@ -897,6 +896,18 @@ struct Receiver::Impl {
     std::optional<CaptureAnchor> capture_utc;
     std::optional<CaptureAnchor> tracked_capture_anchor;
     std::vector<CaptureAnchor> long_capture_history;
+    struct PendingDate {
+        std::uint64_t sample;
+        UtcTime time;
+        std::optional<double> uncertainty;
+    };
+    std::deque<PendingDate> pending_dates;
+    std::size_t held() const { return line_guard ? line_guard->pending() : 0; }
+    void discard_held() {
+        received += held();
+        pending_dates.clear();
+        if (line_guard) line_guard->reset();
+    }
     // Compact bucket fallback leaves the transmitter's position within an
     // acquired key bucket unresolved. The exact calendars need no interval.
     struct TransmitTimeRange {
@@ -6333,7 +6344,6 @@ struct Receiver::Impl {
     }
 
     void gap(bool recover_opening = true) {
-        if (line_guard) line_guard->reset();
         // A physical discontinuity clears the sample lock. UTC reacquires
         // from newly dated input; explicit ordinal mode retains its next address.
         input.clear();
@@ -6511,16 +6521,61 @@ void Receiver::prepare_simulation(unsigned jobs, std::stop_token stop,
 
 std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_token stop,
                                     std::size_t pending_capture_samples) {
-    if (!samples.empty() && impl_->profile.address_mode == AddressMode::utc && !impl_->capture_utc)
-        throw Error("Matrix UTC reception needs the capture time of its first IQ sample.");
+    if (impl_->held()) throw Error("Drain Matrix stream before switching to synchronous input.");
     std::vector<Receipt> receipts;
     impl_->pending_capture_samples = pending_capture_samples;
+    ingest(samples, {}, false, stop, receipts);
+    impl_->update_backlog();
+    for (auto& r : receipts) impl_->publish(r);
+    return receipts;
+}
+
+std::vector<Receipt> Receiver::push_stream(std::span<const Sample> samples, bool drain,
+                                           std::stop_token stop, std::size_t pending_capture_samples) {
+    auto& b = *impl_;
+    if (!b.line_guard) return push(samples, stop, pending_capture_samples);
+    if (!samples.empty() && b.profile.address_mode == AddressMode::utc && !b.capture_utc)
+        throw Error("Matrix UTC reception needs the capture time of its first IQ sample.");
+    if (samples.size() > std::numeric_limits<std::uint64_t>::max()-b.received-b.held())
+        throw Error("Matrix input sample counter exhausted.");
+    b.pending_capture_samples = pending_capture_samples;
+    std::vector<Receipt> receipts;
+    const auto apply_date = [&] {
+        if (b.pending_dates.empty() || b.pending_dates.front().sample != b.received) return;
+        const auto& date = b.pending_dates.front();
+        b.date_capture(date.time, date.uncertainty);
+        b.pending_dates.pop_front();
+    };
+    b.line_guard->stream(samples, drain, stop, [&](auto iq, auto original) {
+        // A refreshed clock dates its original input boundary, never the
+        // oldest sample waiting in the interference estimator.
+        while (!iq.empty()) {
+            apply_date();
+            const auto n = b.pending_dates.empty() ? iq.size() :
+                std::min<std::uint64_t>(iq.size(), b.pending_dates.front().sample - b.received);
+            ingest(iq.first(n), original.empty() ? original : original.first(n), true, stop, receipts);
+            iq = iq.subspan(n);
+            if (!original.empty()) original = original.subspan(n);
+        }
+    });
+    // A date may fall exactly at the end of a drain. It also applies
+    // if the next sample is supplied through the synchronous API.
+    apply_date();
+    b.update_backlog();
+    for (auto& r : receipts) b.publish(r);
+    return receipts;
+}
+
+void Receiver::ingest(std::span<const Sample> samples, std::span<const Sample> original,
+                      bool conditioned, std::stop_token stop, std::vector<Receipt>& receipts) {
+    if (!samples.empty() && impl_->profile.address_mode == AddressMode::utc && !impl_->capture_utc)
+        throw Error("Matrix UTC reception needs the capture time of its first IQ sample.");
     while (!samples.empty()) {
-        constexpr std::size_t fixed_calendar_chunk_limit = 131072;
-        const auto chunk_size = impl_->long_power ? detail::LongPower::maximum_batch_samples :
-            impl_->fixed_timing && impl_->coarse_group_geometry()
-                ? std::clamp(2 * impl_->block, receive_chunk_samples, fixed_calendar_chunk_limit) : receive_chunk_samples;
+        const auto chunk_size = detail::receive_batch_samples(
+            impl_->profile, impl_->fixed_timing && impl_->coarse_group_geometry());
         const auto part = samples.first(std::min(samples.size(), chunk_size));
+        const auto raw = original.empty() ? part : original.first(part.size());
+        if (!original.empty()) original = original.subspan(part.size());
         samples = samples.subspan(part.size());
         if (stop.stop_requested()) throw Error("Matrix reception stopped.");
         if (impl_->received > std::numeric_limits<std::uint64_t>::max() - part.size() -
@@ -6534,13 +6589,14 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
             const auto start = impl_->received;
             impl_->received += static_cast<std::uint64_t>(last - first);
             if (valid) {
+                const auto captured = raw.subspan(first-part.begin(), last-first);
                 if (impl_->long_power) {
                     if (!impl_->stats.acquisition_exhausted) {
                         std::span<const Sample> iq(first, last);
                         // The rolling scope records what arrived (including
                         // impulse times). Only the scorer gets the cleaned IQ.
-                        if (impl_->long_scope) impl_->long_scope->push(start, iq);
-                        if (impl_->line_guard) {
+                        if (impl_->long_scope) impl_->long_scope->push(start, captured);
+                        if (!conditioned && impl_->line_guard) {
                             impl_->rolling_iq.assign(first, last);
                             impl_->line_guard->condition(impl_->rolling_iq, stop);
                             iq = impl_->rolling_iq;
@@ -6548,10 +6604,10 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
                         impl_->accumulate_rolling_power(iq, stop);
                     }
                 } else {
-                    if (impl_->flat_scope) impl_->flat_scope->insert(impl_->flat_scope->end(), first, last);
+                    if (impl_->flat_scope) impl_->flat_scope->insert(impl_->flat_scope->end(), captured.begin(), captured.end());
                     impl_->input.insert(impl_->input.end(), first, last);
                     auto added = std::span(impl_->input).last(last - first);
-                    if (impl_->line_guard) impl_->line_guard->condition(added, stop);
+                    if (!conditioned && impl_->line_guard) impl_->line_guard->condition(added, stop);
                     // Spread the initial minutes of FFT work over arriving
                     // samples instead of generating a burst at first score.
                     if (impl_->mfsk && !impl_->stats.acquisition_exhausted) {
@@ -6561,24 +6617,30 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
                 }
                 impl_->run(receipts, stop);
             } else {
+                // Streaming already drained and reset at the source gap.
+                if (!conditioned && impl_->line_guard) impl_->line_guard->reset();
                 impl_->gap();
                 receipts.push_back(impl_->missing_observation(start));
             }
             first = last;
         }
     }
-    impl_->update_backlog();
-    for (auto& r : receipts) impl_->publish(r);
-    return receipts;
 }
 
 void Receiver::set_capture_utc(UtcTime time, std::optional<double> uncertainty) {
     if (time < UtcTime{})
         throw Error("Matrix capture time precedes the UTC addressing epoch.");
-    impl_->date_capture(time, uncertainty);
+    const auto at = impl_->received + impl_->held();
+    auto& dates = impl_->pending_dates;
+    if (!dates.empty() && dates.back().sample == at) dates.pop_back();
+    if (impl_->held()) {
+        if (dates.size() == 1024) throw Error("Too many Matrix UTC updates during line confirmation.");
+        dates.push_back({at, time, uncertainty});
+    } else impl_->date_capture(time, uncertainty);
 }
 
 void Receiver::discontinuity() {
+    impl_->discard_held();
     impl_->capture_utc.reset();
     impl_->gap();
 }
@@ -6587,6 +6649,8 @@ void Receiver::restart_at(std::uint64_t sample, bool after_completion) {
     const auto maximum = std::numeric_limits<std::uint64_t>::max() - impl_->maximum_support() -
         impl_->fit_radius - impl_->clock_support - max_mfsk_groups * max_starts * impl_->aperture_step;
     if (sample > maximum - impl_->bias) throw Error("Matrix input sample counter exhausted.");
+    impl_->pending_dates.clear();
+    if (impl_->line_guard) impl_->line_guard->reset();
     impl_->received = sample + impl_->bias;
     impl_->pending_capture_samples = 0;
     impl_->capture_utc.reset();
@@ -6597,6 +6661,7 @@ void Receiver::restart_at(std::uint64_t sample, bool after_completion) {
 
 std::optional<Receipt> Receiver::skip_input(std::size_t samples) {
     if (!samples) return {};
+    impl_->discard_held();
     const auto maximum = std::numeric_limits<std::uint64_t>::max() - impl_->maximum_support() -
         impl_->fit_radius - impl_->clock_support - max_mfsk_groups * max_starts * impl_->aperture_step;
     if (impl_->received > maximum || samples > maximum - impl_->received)
@@ -6626,7 +6691,7 @@ std::optional<Receipt> Receiver::skip_input(std::size_t samples) {
 Processing Receiver::processing() const {
     auto result = impl_->stats;
     if (impl_->line_guard) result.interference = impl_->line_guard->report();
-    result.received = impl_->public_sample(impl_->received);
+    result.received = impl_->public_sample(impl_->received + impl_->held());
     result.scored_through = impl_->public_sample(result.scored_through);
     result.elapsed_seconds = seconds(impl_->started);
     if (impl_->long_power) {

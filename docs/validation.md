@@ -140,8 +140,74 @@ was involved.
 
 ## Virtual transceiver
 
+### Satellite Tunnel and prediction coverage, 31 December 2026 UTC
+
+The native Linux Release build on a Ryzen 5 PRO 5650U exercised
+[two separate processes](../tests/test_virtual_tunnel.cpp) with an
+isolated catalog. The host armed a public `ab3pi` page, skipped to
+SONATE-2 and used the 60× ceiling. The guest recovered the exact text
+through its ordinary receiver with both FM-D and the separate
+[12 kHz IF run](building.md#satellite-tunnel). The latter retained
+16 numeric carrier observations in the guest's practice history and
+none in the hardware mission. The public message
+did not grant file saving. TX playback ended with delivery unconfirmed.
+The IF run scheduled 95 fields from 23:11:18 to 23:17:38 UTC on
+25 December. The test chooses the longest pass by duration within
+48 hours of the catalog epoch, before any RF result. Both sites are
+near Austin, with 50 W transmit power and −60 dB added noise.
+
+An earlier short pass yielded 31 strong positions in 82 opportunities,
+insufficient for this page. Another run could not arm past the catalog
+reference. Neither establishes why the original operator run failed.
+A keyed skip interrupted playback and released PTT. Replacing the
+station invalidated the approved job. The
+[RF scene checks](../tests/test_virtual_scene.cpp) exercise weak,
+clipped, mistuned, interrupted and overlapping uplinks and a listener
+that changes its dial. The synthetic phase and drag difference from
+the public orbit grew from about 0.5 km at epoch to 23.75 km for
+SONATE-2 and 12.50 km for ISS after five days. No physical IC-7100,
+onboard decoder or over-the-air service was tested.
+
+A cochannel check initially failed because the ground path vanished
+beyond 10 km. With [distance-dependent interference](satellite-tunnel.md#virtual-packet-relays)
+the same receiver followed a 50 W interferer's distinctive FM deviation
+at 9.9, 10.1 and 20 km with both sites at 240 m. Neither a negligible
+source at 20 km nor the 50 W source at 800 km captured the detector.
+
+In the [six-day forecast](../tests/test_tunnel_gui.cpp), 77 fields
+fit with an estimated 637 Hz uplink allowance required, 567 Hz on
+receive and a 5.04° lower elevation. Narrow USB, a busy IF receiver,
+increased destination uncertainty and an 11 ppm oscillator each
+excluded that window. The latter exceeded the uplink allowance even
+with a usable downlink. The [IF waveform checks](../tests/test_tunnel_packet_carrier.cpp)
+recovered one scheduled position each at −3,850 and +3,750 Hz in
+both IF orientations. They do not measure sustained receiver capacity.
+
+In the [year-long synthetic comparison](satellite-tunnel.md#offline-maintenance-checks)
+an initial narrow USB run fit 501 of 579 combined-signal opportunities.
+The IF comparison first fit 513. A timing correction with a nonzero
+phase rate can leave the fixed speed unknown. Using the shared
+conservative speed bound in that case restored the missing windows.
+With the original 90% combined and 75% packet-only targets, the IF
+scenario fit 570 and 519 respectively. USB fit 514 and 412. These are
+complete schedules inside held-out visibility windows, with no payload
+or service guarantee. A one-second processing stall correctly revoked
+IF capacity in the first queue test. The corrected test separates
+ordinary 250 ms blocks from a deliberate stall and checks both.
+
+All 29 Tunnel tests, 28 shared contracts and 35 selected virtual-radio,
+GUI and station checks passed. The selections overlap. All 15 virtual
+checks passed again after the ground interference change. A repeated
+FLTK transceiver test reported a stale advisory. In four diagnostic runs
+the synthetic motion was outside the repainted bar. The test now supplies
+fresh in-bounds coordinates and requires the widget to handle the event
+and hide the advisory. Four consecutive rechecks, the bitmap pointer
+check and desktop smoke test passed under Xvfb.
+
+### Station and audio checks
+
 The [native Linux station](virtual-transceiver.md) was exercised with the
-Release FLTK build on a Ryzen 5 PRO 5650U. The 14 `virtual_*` checks cover
+Release FLTK build on a Ryzen 5 PRO 5650U. The original 14 `virtual_*` checks cover
 the host and two guest processes, lifecycle and physical-radio isolation,
 the shared clock and reset, recorded and generated FT8, simplex operation,
 RF filtering, delay, noise, link margins, satellite propagation, exact FLAC,
@@ -160,6 +226,17 @@ in progress and a continuously visible GEO satellite. The monitor tests
 use injected sample consumers and a private ALSA null output. They check
 RX and TX playback, the first guest's default, a subsequent guest after
 the first closes, and switching the host monitor off.
+
+The [virtual GUI test](../tests/test_virtual_gui.cpp) reproduced two
+Screensaver defects. The first guest opened Default during construction
+and the host kept an active speaker on returning to the map. The test now
+checks both guest processes before and after selecting a modem. On the host,
+an injected playback callback confirms that the worker has stopped by the
+time Screensaver opens. A time jump leaves playback off and both guests
+connected. Returning to Legacy restores the selection, including DISABLED.
+All 30 focused native checks and 28 shared contract checks passed, along
+with the FLTK pointer, transceiver and desktop smoke checks under Xvfb.
+The test uses no physical speakers or radio.
 
 These tests exposed an epoch publication race and a guest starting a
 transmission before synchronizing with an already shifted clock. The host
@@ -262,6 +339,101 @@ recordings showed a failure in FP32. They give no basis for disabling
 lower precision across the receiver. The following checks used CPU
 processing and the same input for both paths.
 
+### Bounded line lookahead
+
+The live receiver and simulator now delay spectral admission on eligible
+fixed dials. The earlier synchronous conditioner provides the control.
+Run `build/dev/test_matrix_interference --lookahead` for the
+[stream checks](../tests/test_matrix_interference.cpp) and
+`--compare-lookahead` for the paired reception experiment.
+
+In the opening 250 ms of a 411.7 Hz carrier plus noise, the delayed
+conditioner reduced total energy by 32.74 dB. The causal filter had
+yet to act. That value measures suppression on this input. A sensitivity
+estimate would require a separate sweep. Other checks cover a moving line after ring
+wrap, staggered harmonic entry, phase reversal at full scale, a clean
+keyed word, an unconfirmed short hold, a gap, arbitrary read boundaries
+and the memory cap for extremely long tones.
+
+The [HF fixture](../tests/matrix_interference_hf.hpp) below supplied
+identical 8 kHz IQ to both paths with interference 30 dB above DATA.
+Each row used seeds `0x79085` through `0x79094`, the first eight at
+19 dB-Hz and the rest at 23 dB-Hz. Alternate trials lost the first
+twelfth of DATA. Each success required exact DATA and physical quiet.
+
+| Fixed start, one ordinal | Causal | Delayed | Causal successes lost |
+|---|---:|---:|---:|
+| On-grid carrier | 16/16 | 16/16 | 0 |
+| Drifting off-grid carrier | 16/16 | 16/16 | 0 |
+| Random carriers | 16/16 | 16/16 | 0 |
+| Mixed interference | 9/16 | 12/16 | 0 |
+
+Eight additional blind searches, one absent page and one wrong key
+per row, produced no DATA or completion. All 57 paired successes
+projected the same 3,087 looks per capture on both paths.
+On a Ryzen 5 PRO 5650U with two CPU workers, summed receiver calls
+for the 64 pairs took 3.19 s causal and 3.30 s delayed during
+concurrent tests.
+These are small, correlated correctness fixtures. The timings do not
+establish a speedup, a sustained capacity limit or GPU performance.
+
+The first buffer design limited every transfer to 16,384 samples.
+That split bulk input below the 32,768 samples needed to enter the
+parallel rolling projection path. The corrected ring aligns its
+storage to the downstream batch size. In `--lookahead-batches` both
+paths processed 19,660,800 samples in 150 rolling assignments of
+131,072 samples each. A shorter fixed calendar delivered a full
+65,536-sample batch and its 32,768-sample remainder. Both tests
+recovered the same word and closed at the last real sample of the
+second quiet slot. This tests the shape of work offered to the CPU
+or accelerator dispatcher. It used CPU projection.
+
+The [blocked-opening tests](#continuous-interference-through-a-blocked-opening)
+also passed with delayed filtering. Both 819.2 s pages at 12 dB-Hz and
+the 6,553.6 s page at 9 dB-Hz delivered all five words in order and
+closed on two physical quiet slots. The longer test erased 2,048 s of
+DATA while interference continued. Receiver calls for 13,223.3 s of
+input took 16.66 s on two CPU workers under concurrent load, excluding
+signal generation. They projected 826,453 looks with no input gaps.
+The two shorter negative controls
+produced no DATA or completion. Reproduce these checks with
+`--long-continuous` and `--long-continuous-hours`.
+
+The [Sub9 fixture](../tests/matrix_sub9_interference.hpp) also exercises
+the live delayed path. `test_matrix_simulation --sub9-interference`
+retained 39/39 completions and all six reversed or accelerating drift
+checks. At the longest hold, 113-sample and 8,192-sample reads gave
+the same score. Absent and wrong-key captures admitted no DATA.
+
+An early version lost the recorded HF `traffic 3 -12` case. Requiring
+consistent phase advance before treating the opening restored that
+decode. With the phase check, `test_matrix_hf_recordings --all` reported
+80 deliveries in 170 trials and `--sections` reported 10 in 18, both
+with zero failed expectations. The totals include controls and
+measurement cases. The `--terrestrial-long` check also retained the
+five-word pages over [recorded HF backgrounds](#long-hf-interference-and-drifting-sub9-lines)
+at −27.03, −30.03 and −33.03 dB. The messages were added digitally.
+
+A live audio fixture also exposed a lost pre-gap
+tail. Draining real samples under the old capture date restored closure.
+The [satellite bank tests](../tests/matrix_pass_bank.hpp) cover changing
+calendars and an incomplete fifth quiet slot. Charging the extra local
+memory to the common Auto comparison initially changed the 169.4 dB
+quadratic plan. Separating the local buffer charge restored its 7,680
+cells per tone while retaining that charge at receiver admission.
+
+One full simulation failed the held-clock DATA and closure check.
+The simulator generates fresh background noise and the original IQ
+was unavailable for replay. All 80 isolated runs passed, split evenly
+between enabled and bypassed filtering. On 64 more captures at ±1,000 ppm,
+causal input, a separate drain and a final-block drain agreed on words,
+ordinals, acquisition, scored sample boundaries and closure. None of
+these captures triggered retrospective suppression. The full simulation
+passed on rerun. The original miss remains unexplained.
+`test_matrix_simulation --held-clock` now checks
+the three paths on matching samples when no opening was treated and
+compares the two drain paths in every case.
+
 ### HF trials
 
 Run `build/dev/test_matrix_interference --extended` and
@@ -272,8 +444,25 @@ group. The [paired fixture](../tests/matrix_interference_hf.hpp) uses a
 through quiet. Positive dB is aggregate interference relative to nominal
 DATA, as defined for [Runs 8 and 9](channel-models.md#matrix-receiver-interference).
 Both paths must recover the right word and observe completion to count.
-The control disables the two new treatments with
-`Search::suppress_interference = false`.
+The control disables interference treatment with
+`Search::suppress_interference = false`. These trials compare the
+whole suppression chain against untreated input. Only the paired
+lookahead experiment above isolates the effect of delaying projection.
+
+The full chain with lookahead recovered 10/10 random carrier trials
+and 8/10 mixed trials at 23 dB-Hz in `--extended`. Both mixed misses
+were at +40 dB. The same `--sweep` geometry and seeds used in the
+earlier measurements below gave the following results on the updated
+receiver. No untreated success was lost on these 256 captures.
+
+| Input | Untreated / 64 | Full suppression with lookahead / 64 |
+|---|---:|---:|
+| Noise only alongside DATA | 55 | 56 |
+| Steady carriers +30 dB | 0 | 53 |
+| Mixed +10 dB | 29 | 45 |
+| Mixed +20 dB | 0 | 37 |
+
+**Earlier receiver measurements**
 
 At 23 dB-Hz the two starts per strength (intact or first twelfth missing)
 gave 3/10 complete receptions without treatment and 10/10 with it for

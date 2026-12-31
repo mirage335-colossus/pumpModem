@@ -8,6 +8,16 @@ listen on its own. You need neither a microphone nor a recording to try it.
 **For Codex practice, read [Codex as a guest operator](#codex-as-a-guest-operator)
 before starting either station.**
 
+## Simulation fidelity
+
+Simulation should reflect reality and not demonstrate successful communications which would have failed with real radios.
+
+Follow the [development checks](development.md#simulation-and-precision)
+when changing the simulator. A successful decode describes the selected
+scenario. It cannot establish that a particular spacecraft was in service,
+that local obstructions matched the model or that real equipment would
+have delivered the message.
+
 ## First listening session
 
 1. Start the regular desktop app, choose Legacy, then choose **Virtual (host)**
@@ -30,12 +40,18 @@ before starting either station.**
 
 **Audio device** controls listening while the radio is virtual. The modem
 always uses the internal virtual device. **DISABLED** silences just the
-local monitor. The first guest you launch from a host's radio menu starts
-with system default audio. The host and subsequent guests start disabled,
+local monitor. The first guest you launch from a host's radio menu has
+**Default** selected. The host and subsequent guests start disabled,
 even if you close the first guest. A new host session resets this choice.
 You can also supply an initial host output with `--virtual-speaker DEVICE`.
 
-**Check the system default output before launching the first guest.** Set
+**Screensaver** leaves the audio device closed. Select an operating modem
+in the guest to start listening. Returning to Screensaver releases the
+speaker and remembers the selection, including **DISABLED**. The guest
+stays connected and follows the host clock. A time jump cannot start
+playback on Screensaver.
+
+**Check the system default output before operating the first guest.** Set
 it to local speakers or headphones. The operating system chooses that
 route and can change it. Direct hardware choices are limited to verified
 onboard PCI audio outputs. While enabled, the monitor plays the tuned
@@ -95,6 +111,12 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   The jump skips intervening samples, clears channel and monitor history
   and keeps the selected rate. Select **1×** to return to system UTC,
   even if the display already shows **1×\***. The star marks shifted UTC.
+  The host keeps **Acc** while waiting for a pass, armed or transmitting.
+  Changing the rate preserves continuous sample time unless it resets UTC.
+  A skip discards audio in flight. An interrupted packet cannot complete
+  after the jump. A pending approval still covers only its original
+  station, trajectory and time window. Review and re-arm after a missed
+  pass, a rewind or an interrupted send.
 * **Baseband osc.** controls sample timing and **Shift osc.** controls
   the RF reference for both receive and transmit. Each new station draws
   independent uniform offsets. The declared limits cover a pair of radios,
@@ -111,7 +133,8 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   the declared Doppler width and differential delay. A change takes
   effect on a new transmission after the previous tail has drained.
   Recordings already contain their own propagation effects.
-  Satellite tuning hides this control and turns off the extra multipath.
+  Satellite tuning hides this control and turns off the terrestrial preset.
+  Tunnel uses its own HF Best downlink stress.
   Returning to terrestrial tuning restores the choice. Satellite Doppler,
   obstruction and fading still apply.
 * **Noise** sets added noise per receiver. The choices are 0, +3, +6, +10, +20,
@@ -142,6 +165,7 @@ available, start **Virtual (host)** for the user and launch a separate
 for real-time practice. The session grants no authority to operate a
 physical transmitter.
 
+Choose the requested operating modem in the guest to leave Screensaver.
 Listen through the guest's ordinary receiver. Use only what the guest
 could hear or decode. For Morse, allow for missed characters, wait for
 the other station to finish and decide whether a reply fits. A partial
@@ -227,6 +251,31 @@ direct seeking without decoding earlier clips. File size is limited to
 Allow free space for that copy. A reader keeps its original open snapshot.
 See the [storage contract](development.md#material-lifecycle) and
 [measured codec costs](../_ref/interference_distortion-matrixModem/measurements/recording-compression.md).
+
+## Satellite Tunnel practice
+
+Select **Satellite Tunnel** with **Live audio** on the host and guest.
+Choose the same packet service on both. Each station needs its own
+**Self** location. **Other** adds a destination to planning, without
+moving the local receiver. Use a current local prediction and a pass
+visible at both sites. Select **Acc → Skip to satellite** on the host.
+A rise can precede the scheduled first key by several seconds. Check
+the relay, UTC window and pass length before approving **Transmit**.
+A skip finds a rise, even if the pass cannot carry the draft.
+[Pass eligibility](satellite-tunnel.md#prediction-confidence) uses the
+same site, timing and RF checks as the physical radio. The simulated
+spacecraft flies a separate trajectory with a small phase and drag
+difference. Passive measurements can improve the virtual station’s own
+prediction without entering the physical receiver’s saved history.
+The guest can receive passively. To review your own delayed return on
+the sending station, enable echo monitoring. Neither receiver can
+hear while its own transmitter is keyed.
+
+A waterfall row marked **TX audio** shows the local uplink. It does
+not establish reception. A short or obstructed pass can produce some
+strong SONATE-2 positions without delivering a message. Only the
+ordinary receiver can recover and verify the page. See the
+[relay model and limits](satellite-tunnel.md#virtual-packet-relays).
 
 ## What the propagation model covers
 

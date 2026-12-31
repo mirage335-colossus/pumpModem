@@ -13,6 +13,15 @@ notable positive, negative and conditional findings in the relevant maintained
 guide, including their source/geometry limits and when an alternative merits
 reconsideration; a temporary benchmark directory is not durable documentation.
 
+## Simulation fidelity
+
+Simulation should reflect reality and not demonstrate successful communications which would have failed with real radios.
+
+Follow the [simulation contract](docs/development.md#simulation-and-precision).
+Exercise both successful reception and credible failures through the native
+receiver. Preserve the operating limits, impairments and completion checks
+of the corresponding radio path. Record assumptions and evidence limits.
+
 ## Virtual radio practice with Codex
 
 Before working on interactive virtual radio practice, read the

@@ -1,4 +1,7 @@
 #include "../src/gui/tunnel/packet_carrier.hpp"
+#include "../src/gui/tunnel/field_search.hpp"
+#include "datapump/tunnel/sonate_receiver.hpp"
+#include <chrono>
 #include "datapump/tunnel/mission.hpp"
 #include "datapump/tunnel/receiver.hpp"
 #include "datapump/tunnel/simulation.hpp"
@@ -8,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <stdexcept>
@@ -213,6 +217,72 @@ void wide_if_acquisition() {
     }
 }
 
+void displaced_fields() {
+    using namespace datapump::gui::tunnel_ui;
+    namespace sonate=tunnel::sonate;
+    SearchBudget budget;
+    check(!budget.available(0.),"Unmeasured IF capacity");
+    for(int i=0;i<8;++i)budget.account(.25,.125,.1);
+    check(budget.available(.2)&&!budget.available(1.),"Missing IF queue reserve");
+    for(int i=0;i<8;++i)budget.account(.25,.24,.1);
+    check(!budget.available(0.),"Overloaded search kept its extra projection");
+    for(int i=0;i<8;++i)budget.account(.25,.125,.1);
+    check(budget.available(0.),"Search did not recover with spare capacity");
+    budget.account(.25,1.,.1);
+    check(!budget.available(0.),"A stalled field retained search capacity");
+    Fixture f;
+    const auto first=sonate::slot_after(f.start);
+    sonate::PageReceiver receiver({},"0");
+    FieldSearch search;
+    IfAudioProjector nominal;
+    unsigned extras=0;
+    double service=0.;
+    for(unsigned n=0;n<4;++n) {
+        const auto slot=sonate::slot_at(first.utc+n*sonate::spacing);
+        const bool inverted=n>=2;
+        const auto offset=n%2?3750.:-3850.;
+        const auto dial=f.dial_at(slot.utc+1.8)+550.;
+        const auto value=static_cast<std::uint8_t>(73+11*n);
+        const auto field=sonate::field(slot.pilot,value);
+        const auto tx=tunnel::transmit("AB3PI","DP0SNX",field,{true,18,4});
+        tunnel::DownlinkConfig cfg;
+        cfg.front_end=tunnel::FrontEnd::if12;
+        cfg.spread=tunnel::Spread::none;
+        cfg.rf_offset_hz=offset;
+        cfg.add_noise=false;
+        cfg.reply_delay_seconds=.47;
+        auto raw=tunnel::simulate_downlink(tx,cfg).samples;
+        raw.resize(76800);
+        if(inverted)for(std::size_t j=1;j<raw.size();j+=2)raw[j]=-raw[j];
+        std::optional<sonate::Reception> result;
+        const auto start=std::chrono::steady_clock::now();
+        for(std::size_t at=0;at<raw.size();at+=960) {
+            const auto utc=slot.utc+1.+at/double(rate);
+            const auto block=std::span(raw).subspan(at,960);
+            f.carrier.consume_if(f.mission,*f.relay,utc,dial,block,at==0,inverted);
+            search.capture(utc,dial,block,f.carrier.last_measurement());
+            auto usb=nominal.process(block,at==0,inverted);
+            auto received=receiver.consume(utc,usb,at==0,sonate::Input::usb,
+                [&](double t,std::size_t count) {
+                    auto extra=search.project(t,count,inverted,[dial](double){return dial;});
+                    extras+=!extra.empty();
+                    return extra;
+                });
+            if(received)result=std::move(received);
+        }
+        service+=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+        std::cout<<"IF "<<offset<<" Hz, inverted "<<inverted<<", projections "<<extras
+                 <<", strong "<<receiver.strong()<<", service "<<service<<" s\n";
+        check(result&&result->decision.strong()&&result->decision.value==value&&
+              !result->message&&receiver.strong()==n+1&&extras==n+1,
+              "Displaced physical IF did not yield its single correct scheduled coordinate");
+        check(f.count()==0,"A displaced field bypassed independent orbit attribution");
+        search.reset();
+        check(search.project(slot.utc+1.,74880,inverted,[dial](double){return dial;}).empty(),
+              "IF projection bridged a capture break");
+    }
+}
+
 void if12_rejects_tone_and_wrong_dial() {
     Fixture f;
     std::vector<float> tone(rate*3);
@@ -261,11 +331,10 @@ void if12_projects_to_usb_audio() {
     for(std::size_t i=0;i<payload.size();++i)payload[i]=static_cast<std::uint8_t>(33+(i*37)%91);
     const auto source=tunnel::transmit("W2XYZ","DP0SNX",payload,
         tunnel::TransmitOptions{.opening_flags=12,.closing_flags=4});
-    for(const bool inverted:{false,true}) {
+    for(const bool inverted:{false,true})for(const double rf_offset:{-250.,250.}) {
         Fixture usb_fixture, projected_fixture, direct_if_fixture;
         std::vector<float> if_capture(source.size());
         double phase=0.;
-        constexpr double rf_offset=250.;
         const double if_offset=inverted?-rf_offset:rf_offset;
         for(std::size_t n=0;n<source.size();++n) {
             if_capture[n]=static_cast<float>(.7*std::cos(2*std::numbers::pi*(12000.+if_offset)*n/rate+phase));
@@ -278,14 +347,14 @@ void if12_projects_to_usb_audio() {
         config.add_noise=false;
         config.reply_delay_seconds=0;
         config.scenario_time_seconds=usb_fixture.start;
-        config.rf_offset_hz=550.+rf_offset;
+        config.rf_offset_hz=550.;
         const auto usb=tunnel::simulate_downlink(source,config);
         check(!usb.samples.empty(),"USB reference simulation failed");
         IfAudioProjector projector;
         for(std::size_t at=0;at<if_capture.size();) {
             const auto n=std::min<std::size_t>(rate/5,if_capture.size()-at);
             const auto raw=std::span(if_capture).subspan(at,n);
-            const auto projected=projector.process(raw,at==0,inverted);
+            const auto projected=projector.process(raw,at==0,inverted,rf_offset);
             projected_fixture.carrier.consume(projected_fixture.mission,*projected_fixture.relay,
                 projected_fixture.start+static_cast<double>(at)/rate,
                 projected_fixture.dial_at(projected_fixture.start),projected,at==0);
@@ -308,11 +377,44 @@ void if12_projects_to_usb_audio() {
               "IF projection did not retain USB carrier/modulation evidence");
         check(std::abs(a->absolute_rf_hz-b->absolute_rf_hz)<3.,
               "IF projection carrier differs from existing USB-D signal center");
-        check(std::abs(b->absolute_rf_hz-(direct_if_fixture.dial_at(direct_if_fixture.start)+550.+rf_offset))<3.,
-              "inverted/normal IF acquisition mapped RF offset with the wrong polarity");
+        check(std::abs(b->absolute_rf_hz-(projected_fixture.dial_at(projected_fixture.start)+550.))<3.,
+              "corrected IF projection did not place its carrier at the USB-D reference");
         check(std::abs(c->absolute_rf_hz-(direct_if_fixture.dial_at(direct_if_fixture.start)+550.+rf_offset))<3.,
               "IF numeric measurement mapped RF offset with the wrong polarity");
     }
+}
+
+void if12_projection_offset_bounds_and_chunk_continuity() {
+    std::vector<float> capture(rate);
+    for(std::size_t n=0;n<capture.size();++n)
+        capture[n]=static_cast<float>(.5*std::cos(2*std::numbers::pi*(12000.+850.)*n/rate));
+
+    IfAudioProjector whole, chunked, explicit_zero;
+    const auto reference=whole.process(capture,true,false,850.);
+    const auto legacy=explicit_zero.process(capture,true,false);
+    const auto zero=explicit_zero.process(capture,true,false,0.);
+    check(legacy==zero,"explicit zero offset changed the existing projection");
+
+    std::vector<float> pieces;
+    for(std::size_t at=0;at<capture.size();) {
+        const auto count=std::min<std::size_t>(at%4093+1,capture.size()-at);
+        auto out=chunked.process(std::span(capture).subspan(at,count),at==0,false,850.);
+        pieces.insert(pieces.end(),out.begin(),out.end());
+        at+=count;
+    }
+    check(reference.size()==pieces.size(),"chunked projection changed its output length");
+    for(std::size_t i=0;i<reference.size();++i)
+        check(std::abs(reference[i]-pieces[i])<1.e-6f,"chunked offset projection lost phase continuity");
+
+    check(whole.process(capture,true,false,4000.1).empty(),"projection accepted an offset beyond the IF capture bound");
+    check(whole.process(capture,true,false,std::numeric_limits<double>::infinity()).empty(),
+          "projection accepted a non-finite offset");
+    const auto recovered=whole.process(capture,true,false,850.);
+    check(recovered==reference,"invalid projection input did not reset filter and oscillator state");
+    check(whole.process(capture,true,false,-4000.).size()==capture.size(),
+          "projection rejected the inclusive negative IF bound");
+    check(whole.process(capture,true,false,4000.).size()==capture.size(),
+          "projection rejected the inclusive positive IF bound");
 }
 
 void if12_projected_sensitive_payload_decode() {
@@ -361,9 +463,11 @@ int main() try {
     moving_carrier();
     fixed_interferer_and_wrong_frequency();
     wide_if_acquisition();
+    displaced_fields();
     if12_rejects_tone_and_wrong_dial();
     stale_usb_tile_uses_local_carrier_prior();
     if12_projects_to_usb_audio();
+    if12_projection_offset_bounds_and_chunk_continuity();
     if12_projected_sensitive_payload_decode();
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';

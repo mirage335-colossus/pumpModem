@@ -6,6 +6,7 @@
 #include "datapump/resampler.hpp"
 #include "datapump/tuning.hpp"
 #include "matrix/carrier_trajectory.hpp"
+#include "matrix/interference.hpp"
 #include "matrix/long_diffuse.hpp"
 #include "matrix/mfsk_sections.hpp"
 #include "matrix/so131_tracks.hpp"
@@ -744,7 +745,11 @@ std::uint64_t reference_workspace(const LinkPlan& plan) {
     // admission uses the requested detector, waveform and device buffers.
     search.keep_detector = false;
     search.keep_tone_scope = false;
-    return estimate_workspace_bytes(plan.profile, search, {.workers = 1}, carrier);
+    // Receiver-only lookahead must not shift the common waveform choice
+    // across the comparable-workspace boundary. Local admission and the
+    // workspace display still include every buffered aperture and IQ view.
+    return estimate_workspace_bytes(plan.profile, search, {.workers = 1}, carrier) -
+           detail::LineGuard::lookahead_bytes(plan.profile, search);
 }
 
 LinkPlan& select_automatic_plan(std::span<LinkPlan> candidates) {

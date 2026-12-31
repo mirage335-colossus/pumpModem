@@ -119,7 +119,7 @@ struct Replay {
         const double original = rms(m.orbit(id).value(), peak);
         const double corrected = rms(fitted, peak);
         std::cout << target << " held-out Doppler RMS " << original << " -> " << corrected << " Hz\n";
-        check(m.prediction_valid(id, peak-60., peak+60.) && !fitted.published() &&
+        check(m.reference_current(id, peak-60., peak+60.) && !fitted.published() &&
               !fitted.receive_only(), "Later pass lacks a checked orbit");
         const auto relay = id == 59112 ? "sonate-2" : "iss-vhf";
         const auto plan = m.forecast(relay, peak-900., 5., 1800.);
@@ -141,7 +141,7 @@ void iss_disagreement() {
         const double peak = passes.at(i);
         check(uhf.rms(iss, peak) > 7000., "Missing large ISS disagreement");
         uhf.observe(rejected, peak);
-        check(!rejected.prediction_valid(25544, peak+61., peak+90.) &&
+        check(!rejected.reference_current(25544, peak+61., peak+90.) &&
               !rejected.forecast("iss-uhf", peak+61., 5., 1800.).observed,
               "Out-of-band ISS return was treated as a valid fit");
     }
@@ -173,11 +173,11 @@ void abrupt_change() {
     const Replay after{cedar_park, changed, "iss-uhf", 437825000.};
     const auto tests = after.peaks(when+1200.);
     const double first = tests.at(0);
-    check(m.prediction_valid(25544, first-60., first+60.) &&
+    check(m.reference_current(25544, first-60., first+60.) &&
           after.rms(m.tracking_orbit(25544, first).value(), first) > 40.,
           "Missing contradictory pass following a checked orbit");
     after.observe(m, first);
-    check(!m.prediction_valid(25544, first+61., first+90.) &&
+    check(!m.reference_current(25544, first+61., first+90.) &&
           !m.forecast("iss-uhf", first+61., 5., 1800.).observed,
           "Old fit survived contradictory evidence");
     for (int i = 1; i < 8; ++i) after.observe(m, tests.at(i));
@@ -208,8 +208,8 @@ void high_drag() {
     check(restored.orbit(59112).value().gp() == son.gp() &&
           restored.tracking_orbit(59112, utc+1.).value().gp() == fit.gp() &&
           restored.forecast("sonate-2", utc+1., 5., 1800.).valid_until_utc == until &&
-          restored.prediction_valid(59112, passes.at(9)-60., passes.at(9)+60.) &&
-          !restored.prediction_valid(59112, until+1., until+30.),
+          restored.reference_current(59112, passes.at(9)-60., passes.at(9)+60.) &&
+          !restored.reference_current(59112, until+1., until+30.),
           "Restoring the high-drag fit altered the publication, parameters or validity");
 
     const auto rejected = [&](const Orbit& anchor, double bstar) {

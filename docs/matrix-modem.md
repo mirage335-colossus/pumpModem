@@ -4806,10 +4806,50 @@ uses the existing Auto catalogue and schedules one replay per enabled run for ea
 
 On eligible fixed dials a shared FP32 [input filter](../src/matrix/interference.cpp)
 examines incoming IQ before keyed search or low-precision projection.
-It uses past observations at several time scales. At 8 kHz these are
+It uses disjoint observations at several time scales. At 8 kHz these are
 8, 64 and 256 ms. The receiver does this work once per sample stream,
 independent of the number of search hypotheses. It needs no transmitter
 settings for a particular interference type.
+
+**Lookahead is automatic.** Live audio and simulation hold recent FP32
+IQ before it enters spectral history. The detector keeps working on new
+samples. A line that persists beyond the wanted-tone protection interval
+can also be removed from its own buffered opening. Ordinary lines need
+phase advance within 0.12 cycle of their measured frequency on at least
+three quarters of adjacent frame pairs for this earlier treatment.
+Dense teeth have their own phase test. Only the consecutive matched
+frames of that track qualify. A missed frame, a reused slot or a new
+frequency cannot authorize a notch in unrelated earlier audio.
+
+Each opening uses the measured frequency at each original frame and
+separate filter state seeded from its first frame. The ongoing filters,
+short sweep tracker and impulse limiter run on arrival. The receiver
+accounts for existing notches before adding any opening treatment.
+The first samples of an ambiguous or unconfirmed line may remain.
+The detector never reopens committed spectra. Satellite calendars share
+the result through replay and can retain an independent, untouched view
+for the long-window satellite background estimator.
+
+The hold follows the longer of the two line confirmation intervals,
+plus less than one ordinary detector frame for alignment. At 8 kHz a
+16 ms tone needs about 0.51–0.58 s, and a 320 ms tone about 1.28–1.34 s.
+The delay is capped at 4,194,304 samples. Each IQ view rounds that
+storage up to a batch boundary and reserves one extra batch for input.
+The ordinary batch is 16,384 samples. Fixed calendars and rolling
+projection can take up to 131,072 at once. The receiver uses what is
+already on hand without waiting for another read to fill a batch.
+On very slow grids only the still-buffered portion can be treated.
+The full confirmation requirement remains. Local admission
+charges the buffers and track records separately from the common
+waveform comparison used by both stations.
+
+**Processing** shows held IQ separately from scorer backlog. Time,
+address and quiet decisions follow the physical sample clock. Before a
+retune or at the clean end of a recording the receiver can score the
+remaining real samples. No zeros are appended. Cancellation and a
+missing interval cannot establish message completion. Native finite
+sources use `push_stream` with a final drain. The synchronous `push`
+path provides the causal comparison for [paired tests](validation.md#bounded-line-lookahead).
 
 * **Stationary or slowly moving lines.** Up to 24 tracks use a smoothed
   Hann spectrum. A fresh local peak must clear both the in-band median

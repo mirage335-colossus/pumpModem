@@ -23,6 +23,13 @@ namespace datapump::gui { class SatelliteClockEvidence; struct ResourceHistory; 
 namespace datapump::gui::matrix_ui {
 // Retain the difference between the 20- and 75-channel EME searches.
 inline constexpr int observer_ratio_digits=4;
+// A GUI stall is a missed opening on the system clock. Virtual stations can
+// legitimately advance farther between polls when their shared clock runs
+// faster than real time. The separate UTC window bounds still apply.
+inline constexpr bool scheduled_poll_interval_missed(bool virtual_station,
+                                                       double now,double previous) noexcept {
+    return !virtual_station&&now-previous>5.;
+}
 
 struct SatelliteHardware;
 constexpr bool advanced_link_control(ui::Field field) {

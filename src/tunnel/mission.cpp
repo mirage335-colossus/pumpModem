@@ -90,9 +90,8 @@ bool fm_reference(const AcquisitionTarget& t) {
     return r && r->format == RelayFormat::ax25_afsk1200_fm;
 }
 constexpr double stale_fm_reach = 4000.;
-// Approximate displacement budgets for complete messages and brief APRS
-// checks. Both are conservative in the face of recent GP disagreement.
-// This is a visibility / RF planning scenario, never a maneuver forecast.
+// Keep the dated 50 km maintenance benchmark and the separate short APRS
+// probe policy. Neither sets the lifetime of an operator's message.
 double catalog_span(const satellite::Orbit& orbit,bool probe=false) {
     const double budget=probe?99.:49.;
     const double curvature=satellite::drift_curvature(orbit.gp().norad);
@@ -103,11 +102,17 @@ double catalog_span(const satellite::Orbit& orbit,bool probe=false) {
 }
 double survey_reach(const satellite::Orbit& orbit, Site site, double utc, double hz) {
     if (!orbit.published()) return 0.;
-    if (std::abs(utc-orbit.epoch_utc()) >= catalog_span(orbit)) return stale_fm_reach;
-    if (orbit.disagreement_km_day() <= 0.) return 0.;
-    const auto bound = satellite::orbit_error(orbit, site, utc, hz);
-    if (!bound) return stale_fm_reach;
-    return bound->hz > 700. ? std::min(stale_fm_reach, bound->hz) : 0.;
+    const auto p=orbit.at(utc,site);
+    if(!p)return stale_fm_reach;
+    const double days=std::abs(utc-orbit.epoch_utc())/86400.;
+    const double km=1.+std::max(days*orbit.disagreement_km_day(),
+        satellite::drift_curvature(orbit.norad())*days*days);
+    const double reach=satellite::spatial_rate_error_km_s(orbit,*p,{km,false,true})*hz/light_km_s;
+    if(!std::isfinite(reach))return stale_fm_reach;
+    // Keep at least one adjacent pair in the historical broad-acquisition
+    // regime. A small radial error at the shoulder can grow rapidly.
+    const auto minimum=std::abs(utc-orbit.epoch_utc())>=catalog_span(orbit)?900.:0.;
+    return std::max(minimum,reach>700.?std::min(stale_fm_reach,reach):0.);
 }
 bool stale_fm(const AcquisitionTarget& t, const satellite::Orbit& orbit, Site site, double utc, bool corrected) {
     return fm_reference(t) && !corrected && survey_reach(orbit, site, utc, t.frequency_hz) > 0.;
@@ -701,7 +706,7 @@ double Mission::receive_bias(std::string_view id, double utc) const {
     const auto* fit = impl_->active(t->norad, utc);
     return fit && fit->reference_hz == t->frequency_hz ? fit->bias_hz : 0.;
 }
-bool Mission::prediction_valid(int id, double from, double through) const {
+bool Mission::reference_current(int id, double from, double through) const {
     if (!(from >= 0 && through >= from && through < 253402300800.)) return false;
     if (const auto* active = impl_->active(id, from))
         return satellite::observed_usable(id, *active, through);
@@ -710,25 +715,29 @@ bool Mission::prediction_valid(int id, double from, double through) const {
     return parent && !impl_->contradicted(id,from) && from >= parent->epoch_utc() - catalog_span(*parent) &&
         through < parent->epoch_utc() + catalog_span(*parent);
 }
-double Mission::page_guard_seconds(int id,double through) const {
+std::optional<double> Mission::displacement_km(int id,double from,double through) const {
+    if(!(from>=0&&through>=from&&through<253402300800.))return {};
     const auto parent=impl_->orbits.find(id);
-    if(parent==impl_->orbits.end()||!std::isfinite(through))return 0.;
-    const auto* checked=impl_->active(id,through);
-    const auto phase=correction(id,through);
+    if(parent==impl_->orbits.end())return {};
+    const auto* checked=impl_->active(id,from);
+    const auto phase=correction(id,from);
+    if(checked!=impl_->active(id,through)||phase!=correction(id,through)||
+       (!checked&&!phase&&(impl_->contradicted(id,from)||impl_->contradicted(id,through))))return {};
     const auto& orbit=parent->second;
     const auto reference=checked?checked->verified:phase?phase->reference_utc:orbit.epoch_utc();
-    const double days=std::abs(through-reference)/86400.;
+    const double days=std::max(std::abs(from-reference),std::abs(through-reference))/86400.;
     const double curve=checked?satellite::checked_curvature(id,*checked):satellite::drift_curvature(id);
-    const double displacement=1.+std::max(curve*days*days,
+    return 1.+std::max(curve*days*days,
         (checked||phase?0.:orbit.disagreement_km_day())*days);
-    // One second for residual clock skew. Use the same along-track
-    // scenario as admission, plus the station radius. Bound displacement
-    // at the message budget since validity is checked independently.
-    return 1.+(std::min(displacement,50.)+impl_->radius*1.609344)/7.5;
+}
+double Mission::page_guard_seconds(int id,double through) const {
+    // Residual clock skew plus a separate along-track timing allowance.
+    const auto km=displacement_km(id,through,through);
+    return km?1.+(*km+impl_->radius*1.609344)/7.5:std::numeric_limits<double>::infinity();
 }
 bool Mission::probe_prediction_valid(int id,double from,double through) const {
     if(!(from>=0. && through>=from && through<253402300800.))return false;
-    if(impl_->active(id,from)||correction(id,from))return prediction_valid(id,from,through);
+    if(impl_->active(id,from)||correction(id,from))return reference_current(id,from,through);
     // No extra permission from an expired seed, a receive-only hint or a
     // contradictory pass. Only an independent publication can qualify.
     const auto parent=orbit(id);
@@ -787,7 +796,7 @@ Forecast Mission::forecast(std::string_view id, double utc, double minimum, doub
     result.corrected = result.observed || adjustment.has_value();
     if (!result.corrected) {
         result.receive_hint = impl_->pointing_hint(r->norad,utc) != nullptr;
-        result.receive_search_hz = impl_->contradicted(r->norad,utc) ? stale_fm_reach :
+        result.receive_search_hz = result.receive_hint||impl_->contradicted(r->norad,utc) ? stale_fm_reach :
             survey_reach(orbit, impl_->site, utc, r->downlink_hz);
         result.historical_guard = result.receive_search_hz > 0 && orbit.disagreement_km_day() > 0.;
     }
@@ -811,9 +820,9 @@ Forecast Mission::forecast(std::string_view id, double utc, double minimum, doub
     if (!cached || utc < cached->since || utc - cached->since >= 30 ||
         minimum != cached->minimum || horizon != cached->horizon || a != cached->adjustment ||
         cached->verified != (model ? model->verified : 0.)) {
-        const auto span = model ? std::min(horizon, result.valid_until_utc - utc) : horizon;
+        const auto span = result.corrected ? std::min(horizon, result.valid_until_utc - utc) : horizon;
         auto passes = satellite::predict_passes(orbit, impl_->site, utc, span, a, minimum);
-        if (model && span < horizon) {
+        if (result.corrected && span < horizon) {
             for (auto& pass : passes) pass.end_utc = std::min(pass.end_utc, result.valid_until_utc);
             auto future = satellite::predict_passes(found->second, impl_->site, result.valid_until_utc,
                 horizon - span, correction(r->norad, result.valid_until_utc).value_or(satellite::Adjustment{}), minimum);
@@ -1278,6 +1287,7 @@ bool Mission::save_predictions(const std::filesystem::path& directory, double ut
 }
 
 void Mission::save_learning(const std::filesystem::path& file) const {
+    if(impl_->exchange&&impl_->exchange->simulation())throw std::logic_error("Cannot persist simulated measurements");
     if (!satellite::local_path(file)) throw std::invalid_argument("Tunnel learning must use a local file");
     if (!impl_->receiver_tag) throw std::invalid_argument("Tunnel learning needs a receiver binding");
     std::ostringstream out;
@@ -1322,6 +1332,7 @@ void Mission::save_learning(const std::filesystem::path& file) const {
     impl_->dirty_samples.clear();
 }
 std::filesystem::path Mission::save_learning(const std::filesystem::path& directory, double utc) const {
+    if(impl_->exchange&&impl_->exchange->simulation())throw std::logic_error("Cannot persist simulated measurements");
     valid_utc(utc);
     if (!satellite::local_path(directory)) throw std::invalid_argument("Tunnel observations need a local directory");
     std::filesystem::create_directories(directory);

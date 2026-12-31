@@ -67,7 +67,7 @@ inline Result receive(const Profile& p,std::span<const Sample> input,bool enable
     const auto start=std::chrono::steady_clock::now();
     for(std::size_t i=0;i<input.size();i+=chunk) {
         const auto count=std::min(chunk,input.size()-i);
-        for(const auto& r:rx.push(input.subspan(i,count))) {
+        for(const auto& r:rx.push_stream(input.subspan(i,count),i+count==input.size())) {
             if(r.decision==Decision::data) {
                 if(!message || wrong || result.data || r.payload!=341 || r.ordinal!=1 || result.complete)
                     throw std::runtime_error("Sub9 interference admitted unexpected DATA");
@@ -83,7 +83,9 @@ inline Result receive(const Profile& p,std::span<const Sample> input,bool enable
         }
     }
     result.seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
-    if(rx.processing().received!=input.size() || rx.processing().input_gaps)
+    const auto processing=rx.processing();
+    if(processing.received!=input.size() || processing.input_gaps ||
+       processing.interference.pending_samples || (enabled && !processing.interference.lookahead_samples))
         throw std::runtime_error("Sub9 interference lost samples");
     return result;
 }

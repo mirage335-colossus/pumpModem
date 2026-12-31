@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "coverage.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -40,16 +41,10 @@ unsigned fresh_count(const Outgoing* resume,double first,unsigned count) {
 
 std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& relay,
         const satellite::Pass& pass,double ready,unsigned required,const Outgoing* resume,
-        const Mission* predictions,std::span<const satellite::Pass> unmasked) {
+        std::span<const satellite::Pass> unmasked) {
     if(!usable_pass(pass))return {};
     double open=pass.start_utc;
     double close=pass.end_utc;
-    if(settings.live&&predictions) {
-        const double guard=predictions->page_guard_seconds(relay.norad,pass.end_utc);
-        if(!std::isfinite(guard)||guard<0||2*guard>=close-open)return {};
-        open+=guard;
-        close-=guard;
-    }
     open=std::max(open,ready);
     if(!(close>open))return {};
     const double raw_budget=settings.pass_percent?
@@ -74,24 +69,7 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
         if(key+eps<open||key<ready-eps)continue;
         const auto available=static_cast<unsigned>(std::min<std::int64_t>(maximum,end_i-index));
         if(!available)continue;
-        // Prefixes are nested. At a fixed start, length and the number
-        // of fresh positions never decrease. Prediction validity through
-        // a later end implies validity through every earlier end.
-        unsigned count=available;
-        if(predictions&&settings.live) {
-            auto valid=[&](unsigned n) {
-                return predictions->prediction_valid(relay.norad,key,key+n*sonate::spacing);
-            };
-            if(!valid(count)) {
-                unsigned lo=0,hi=count;
-                while(hi-lo>1) {
-                    const auto mid=lo+(hi-lo)/2;
-                    if(valid(mid))lo=mid;
-                    else hi=mid;
-                }
-                count=lo;
-            }
-        }
+        const unsigned count=available;
         if(!count)continue;
         const double end=key+count*sonate::spacing;
         const auto fresh=fresh_count(resume,key,count);
@@ -106,7 +84,7 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
         c.plan.edge_obstructed_seconds=masked_seconds(pass,unmasked);
         c.plan.predicted_pass_start_utc=pass.start_utc;
         c.plan.predicted_peak_deg=pass.peak_elevation_deg;
-        c.plan.predicted_geometry=!settings.live&&!settings.simulation_seconds&&predictions;
+        c.plan.predicted_geometry=!settings.live&&!settings.simulation_seconds;
         c.plan.sonate_required=required;
         c.plan.fresh_positions=fresh;
         c.plan.partial=count<required;
@@ -143,9 +121,14 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
     empty.single_pass=settings.sweep_policy==SweepPolicy::page;
     // Prefer any complete fit to a partial one. Explicit one-pass mode
     // declines partial work, even when there are no complete passes.
+    std::vector<satellite::Pass> usable;
+    if(settings.live&&predictions) {
+        usable=usable_windows(settings,*predictions,relay,100,true,passes);
+        passes=usable;
+    }
     std::optional<Candidate> partial;
     for(const auto& pass:passes) {
-        auto candidate=best_in_pass(settings,relay,pass,ready,required,resume,predictions,unmasked);
+        auto candidate=best_in_pass(settings,relay,pass,ready,required,resume,unmasked);
         if(!candidate)continue;
         if(!candidate->plan.partial)return candidate->plan;
         if(!empty.single_pass&&(!partial||better(*candidate,*partial)))partial=std::move(candidate);

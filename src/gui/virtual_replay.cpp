@@ -19,7 +19,6 @@ namespace datapump::virtual_radio {
 namespace {
 constexpr double pi = std::numbers::pi;
 constexpr double if_center_hz = 12000.;
-constexpr float fallback_noise_rms = 0.00045f;
 constexpr std::size_t filter_radius=63;
 constexpr std::size_t hilbert_radius=31;
 constexpr std::size_t replay_halo=filter_radius+hilbert_radius;
@@ -273,14 +272,14 @@ struct Replay::Impl {
         out.samples.fill(0.f);
         if(!std::isfinite(utc)||std::abs(utc)>1e11||
            !std::isfinite(in.radio.rx_hz)||in.radio.rx_hz<=0) {
-            out.source=Source::invalid;return fallback_noise_rms;
+            out.source=Source::invalid;return reference_noise_rms;
         }
         auto& choice=selections[in.id%max_stations];
         if(choice.tune!=in.radio.rx_hz||choice.mode!=in.radio.rx_mode||choice.width!=in.radio.bandwidth_hz) {
             select(in,choice);
         }
         const auto selected=choice.index;
-        float rms=fallback_noise_rms;
+        float rms=reference_noise_rms;
         const auto absolute_sample=static_cast<std::int64_t>(std::llround(utc*sample_rate));
         const auto sample_time=absolute_sample;
         constexpr std::size_t noise_halo=filter_radius;
@@ -429,7 +428,7 @@ Replay::~Replay()=default;
 Replay::Replay(Replay&&) noexcept=default;
 Replay& Replay::operator=(Replay&&) noexcept=default;
 float Replay::render(const Input& in,double utc,Output& out,std::span<std::complex<float>> rf) {
-    if(!impl_){out={};out.source=Source::invalid;return fallback_noise_rms;}
+    if(!impl_){out={};out.source=Source::invalid;return reference_noise_rms;}
     const float rms=impl_->render(in,utc,out);
     if(in.radio.rx_mode==Mode::am||in.radio.rx_mode==Mode::fm) {
         if(rf.size()!=block_size)out.source=Source::invalid;

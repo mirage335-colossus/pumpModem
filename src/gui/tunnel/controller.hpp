@@ -26,7 +26,7 @@ public:
     std::vector<PassTarget> virtual_pass_targets() const;
     StationDestination station_destination() const;
     void adopt_destination(const StationDestination&);
-    void radio_input(bool manual,std::string device,std::string channels,std::uint64_t shift_hz);
+    void radio_input(bool manual,std::string device,std::string channels,std::uint64_t shift_hz,double shift_ppm=.5);
     bool passive() const;
     const char* listen_label() const;
     void service_clock(SatelliteClock&,bool armed,bool visible,double host_utc);
@@ -36,6 +36,8 @@ public:
     tunnel::Mission* prediction_draft();
     const ui::FieldState& field(ui::Field) const;
     void select(ui::Field,std::string);
+    void map_pointer(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,
+                     bool expanded,bool press,bool dragging,bool click,bool right,bool release,bool cancel);
     void edit(ui::Field,std::string);
     void toggle(ui::Field,bool);
     void activate(ui::Command);

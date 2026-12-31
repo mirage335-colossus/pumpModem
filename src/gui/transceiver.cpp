@@ -49,8 +49,8 @@ std::string ats_input(const legacy_ui::Controller& legacy,const matrix_ui::Contr
 }
 }
 Transceiver::Transceiver(fast_ui::Controller& f,legacy_ui::Controller& l,matrix_ui::Controller& m,bool simulation_only,
-                         bool native_stations,bool separate_windows)
-    :fast(f),legacy(l),matrix(m),lab(simulation_only) {
+                         bool native_stations,bool separate_windows,std::string speaker)
+    :fast(f),legacy(l),matrix(m),initial_monitor(speaker.empty()?"disabled":std::move(speaker)),lab(simulation_only) {
     offer_virtual=native_stations&&virtual_radio::supported()&&!lab;
     offer_guests=offer_virtual&&separate_windows;
     matrix.set_console_if_source([&l]{return l.console_if_tuning();});
@@ -95,10 +95,27 @@ void Transceiver::attach_virtual() {
     if(!satellite())set_dial(std::to_string(virtual_radio::default_dial_hz));
     spread_index=0;
     pass_message({});
+    suspended_monitor=initial_monitor;
+    monitor_outputs.clear();
+}
+void Transceiver::enable_monitor(bool operating) {
+    if(!virtual_radio::active()||lab)return;
+    if(!operating) {
+        if(suspended_monitor)return;
+        suspended_monitor=virtual_radio::monitor_device();
+        // Join the playback worker, including any pending reopen, and
+        // withdraw its request for simulated reception before returning.
+        virtual_radio::monitor("disabled");
+        return;
+    }
+    if(!suspended_monitor)return;
+    // Even device discovery is deferred on a guest's initial Screensaver.
     ui::FieldState outputs;
     audio_controls::set_device_options(outputs,virtual_radio::speaker_devices());
     monitor_outputs=std::move(outputs.options);
     monitor_outputs.insert(monitor_outputs.begin(),{"disabled","DISABLED"});
+    if(*suspended_monitor!="disabled")virtual_radio::monitor(*suspended_monitor);
+    suspended_monitor.reset();
 }
 void Transceiver::configure_virtual(virtual_radio::Radio radio) const {
     const auto& base=field(F::transceiver_baseband).selected;
@@ -275,7 +292,8 @@ const ui::FieldState& Transceiver::field(F id) const {
             state.options.back().label+=" · "+pass_detail;
         } else if(state.selected=="1"&&virtual_radio::time_shifted())state.display_text+="*";
         state.visible=virtual_active;
-        state.enabled=virtual_active&&!virtual_radio::guest()&&editable;
+        // The host owns time even while a modem owns tuning and PTT.
+        state.enabled=virtual_active&&!virtual_radio::guest();
         return state;
     case F::transceiver_added_noise:
         state.options={{"0","0 dB"},{"3","+3 dB"},{"6","+6 dB"},{"10","+10 dB"},
@@ -384,11 +402,11 @@ const ui::FieldState& Transceiver::field(F id) const {
     case F::transceiver_device:
         if(virtual_active) {
             state.options=monitor_outputs;
-            state.selected=virtual_radio::monitor_device();
+            state.selected=suspended_monitor?*suspended_monitor:virtual_radio::monitor_device();
             const auto speed=virtual_radio::speed();
             if(speed>6&&state.selected!="disabled")state.display_text="Muted "+std::to_string(speed)+"×";
             else if(state.selected=="default")state.display_text="Default";
-            state.enabled=true;
+            state.enabled=!suspended_monitor;
             break;
         }
         if(manual_input) {

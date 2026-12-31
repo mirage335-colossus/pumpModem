@@ -17,13 +17,14 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace datapump::virtual_radio {
 namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 constexpr double interval = double(block_size) / sample_rate;
-constexpr std::uint32_t version = 0x44505602;
+constexpr std::uint32_t version = 0x44505603;
 constexpr int noise_levels[] = {0,3,6,10,20,30,-3,-10,-30,-60};
 constexpr unsigned rates[] = {1,2,6,60,1440};
 bool valid_rate(unsigned rate) { return std::ranges::find(rates,rate)!=std::end(rates); }
@@ -67,8 +68,16 @@ bool valid_samples(const Samples& pcm) {
 }
 bool valid(const Input& input) {
     const auto& r=input.radio;
+    const auto& b=input.relay;
+    if((r.tunnel_norad&&r.tunnel_norad!=59112&&r.tunnel_norad!=25544)||
+       b.up_count>24||(b.up_tones>>b.up_count)!=0||
+       b.count>24||(b.tones>>b.count)!=0||b.start>1||b.complete>1||
+       ((b.start||b.count||b.up_count)&&(!input.transmitting||!r.tunnel_norad))||
+       (b.complete&&input.transmitting))return false;
     return input.listening<=1 && input.transmitting<=1 && r.rx_hz>=1 && r.rx_hz<=1e11 &&
         r.tx_hz>=1 && r.tx_hz<=1e11 && r.rx_mode<=Mode::if12 && r.tx_mode<=Mode::fm &&
+        r.antenna_gain_dbi>=-12 && r.antenna_gain_dbi<=40 &&
+        r.indoor_loss_db>=0 && r.indoor_loss_db<=23 && r.downlink_loss_db>=100 && r.downlink_loss_db<=200 &&
         r.power_w>=0 && r.power_w<=1e6 && std::abs(r.margin_db)<=300 &&
         std::abs(r.required_cn0_db)<=1000 && r.norad<=999999999 && r.site_valid<=1 &&
         std::abs(r.latitude)<=90 && std::abs(r.longitude)<=180 && r.altitude_m>=-1000 && r.altitude_m<=100000 &&
@@ -99,6 +108,9 @@ class Station final : public Endpoint {
     bool playing=false, streaming=false;
     std::uint64_t capture_id=0, output_id=0;
     Radio dial,settings;
+    std::vector<std::uint8_t> packet,uplink;
+    std::size_t next_tone=0,next_up=0;
+    bool packet_done=false;
     const double base_fraction=oscillator_fraction(), shift_fraction=oscillator_fraction();
     std::atomic<double> sample_error=0;
     double rf_error=0;
@@ -132,7 +144,12 @@ class Station final : public Endpoint {
         // The same reference drives RX and TX. Recorded RF and the
         // spacecraft's own translation remain in their original frames.
         const double ratio=1.+rf_error*1e-6;
-        r.rx_hz=dial.rx_hz*ratio; r.tx_hz=dial.tx_hz*ratio;
+        // The rig already commanded its Doppler-adjusted shift. Leave the
+        // same step/hold residual as hardware, plus this station's ppm.
+        r.rx_hz=dial.rx_hz*ratio;
+        r.tx_hz=dial.tx_hz*ratio;
+        r.tunnel_norad=dial.tunnel_norad;
+        if(r.tunnel_norad)r.norad=r.tunnel_norad;
         r.rx_mode=dial.rx_mode; r.tx_mode=dial.tx_mode;
         r.tone_tenths_hz=dial.tone_tenths_hz;
         r.bandwidth_hz=dial.bandwidth_hz;
@@ -148,8 +165,20 @@ class Station final : public Endpoint {
             r.altitude_m=r.tx_altitude_m; r.site_valid=1;
         }
         output_id=capture_id;
+        if(!ptt&&packet_done) {
+            in.relay.complete=1;
+            packet_done=false;
+        }
         if(writing) {
             in.samples=tx;
+            if(next_up<uplink.size()) {
+                auto& b=in.relay;
+                b.start=next_up==0;
+                while(b.up_count<24&&next_up<uplink.size())
+                    b.up_tones|=std::uint32_t(uplink[next_up++])<<b.up_count++;
+                while(b.count<24&&next_tone<packet.size())
+                    b.tones|=std::uint32_t(packet[next_tone++])<<b.count++;
+            }
             writing=false;
             ready.notify_all();
         }
@@ -158,7 +187,11 @@ class Station final : public Endpoint {
     void deliver(const Input& in,const Reception& result) {
         std::lock_guard guard(lock);
         const bool discontinuity=result.epoch!=generation.load();
-        if(discontinuity)readable=false;
+        if(discontinuity) {
+            readable=false;
+            packet.clear();uplink.clear();
+            packet_done=false;
+        }
         if(speaker&&(discontinuity||result.rate!=rate))speaker->reset();
         // Publish the new UTC before advertising a rate change or a new epoch.
         time=result.utc+interval;
@@ -201,7 +234,7 @@ class Station final : public Endpoint {
         const auto translation=RelayTranslation::random();
         auto scene=std::make_unique<Scene>(translation);
         auto deadline=Clock::now();
-        double origin=system_utc();
+        double origin=time.load();
         std::uint64_t frames=0, current_epoch=generation;
         unsigned previous=1;
         std::array<Input,max_stations> inputs{};
@@ -241,6 +274,7 @@ class Station final : public Endpoint {
                 for(auto& input:std::span(inputs).first(count)) {
                     input.transmitting=0;
                     input.samples={};
+                    input.relay={};
                 }
                 // Drop delayed audio at the discontinuity without changing
                 // the physical translators shared by the host and guests.
@@ -254,7 +288,7 @@ class Station final : public Endpoint {
             const double utc=origin+double(frames)/sample_rate;
             std::fill_n(outputs.begin(),count,Output{});
             if(std::any_of(inputs.begin(),inputs.begin()+count,
-                           [](auto& i){return i.listening || i.transmitting;}))
+                           [](auto& i){return i.listening || i.transmitting || i.relay.complete;}))
                 scene->mix({inputs.data(),count},{outputs.data(),count},utc);
             for(std::size_t j=0;j<count;++j) {
                 const auto& in=inputs[j];
@@ -282,8 +316,13 @@ class Station final : public Endpoint {
         }
     }
 public:
-    explicit Station(std::unique_ptr<Channel> parent) : child(bool(parent)),upstream(std::move(parent)) {
+    explicit Station(std::unique_ptr<Channel> parent,double initial_utc) : child(bool(parent)),upstream(std::move(parent)) {
         if(child)generation=0;
+        else if(initial_utc) {
+            if(!(initial_utc>0&&initial_utc<1e10))throw std::invalid_argument("Invalid virtual start time");
+            time=initial_utc;
+            shifted=true;
+        }
         declare(gui::ic7100.baseband,gui::ic7100.shift);
     }
     ~Station() override { close(); }
@@ -412,6 +451,7 @@ public:
         using P=satellite::RigProfile;
         std::lock_guard guard(lock);
         const auto profile=p.profile;
+        dial.tunnel_norad=p.tunnel_norad;
         dial.rx_hz=p.legacy_if_hz>0?p.legacy_if_hz:p.rx_dial_hz;
         dial.tx_hz=p.tx_dial_hz>0?p.tx_dial_hz:p.rx_dial_hz;
         dial.rx_mode=p.legacy_if_hz>0 || profile==P::tunnel_if?Mode::if12:
@@ -433,10 +473,29 @@ public:
     void key(bool on) override {
         std::lock_guard guard(lock);
         ptt=on;
-        if(!on)writing=streaming=false;
+        if(!on) {
+            writing=streaming=false;
+            packet.clear();uplink.clear();
+        } else packet_done=false;
         ready.notify_all();
     }
     bool keyed() const override {std::lock_guard guard(lock);return ptt && !ended;}
+    void packet_waveform(std::span<const std::uint8_t> up,std::span<const std::uint8_t> tones) override {
+        std::lock_guard guard(lock);
+        if(!ptt||playing||!dial.tunnel_norad||tones.empty()||tones.size()>up.size()||up.size()>3000||
+           std::ranges::any_of(up,[](auto tone){return tone>1;})||
+           std::ranges::any_of(tones,[](auto tone){return tone>1;}))
+            throw std::runtime_error("Invalid virtual Tunnel waveform");
+        packet.assign(tones.begin(),tones.end());
+        uplink.assign(up.begin(),up.end());
+        next_tone=next_up=0;
+    }
+    void packet_complete() override {
+        std::lock_guard guard(lock);
+        if(!ptt||playing||packet.empty()||next_up!=uplink.size()||next_tone!=packet.size()||reset)
+            throw std::runtime_error("Virtual Tunnel playback interrupted");
+        packet_done=true;
+    }
     bool begin_playback() override {
         std::lock_guard guard(lock);
         if(!ptt || ended || playing)return false;
@@ -445,7 +504,10 @@ public:
     }
     void end_playback() override {
         std::lock_guard guard(lock);
-        playing=streaming=false;
+        playing=false;
+        // Hold the last packet boundary until the rig releases PTT. A
+        // scheduling delay between playback and release is not extra PCM.
+        if(packet.empty())streaming=false;
         ready.notify_all();
     }
     bool begin_capture() override {
@@ -490,9 +552,9 @@ public:
 std::shared_ptr<Station> current() noexcept {
     return std::dynamic_pointer_cast<Station>(endpoint());
 }
-void start(std::unique_ptr<Channel> channel) {
+void start(std::unique_ptr<Channel> channel,double initial_utc=0) {
     if(active())throw std::runtime_error("A virtual station is already running.");
-    auto s=std::make_shared<Station>(std::move(channel));
+    auto s=std::make_shared<Station>(std::move(channel),initial_utc);
     s->start();
     station.store(std::move(s));
 }
@@ -505,7 +567,7 @@ bool supported() noexcept {
     return false;
 #endif
 }
-void start_host() {start({});}
+void start_host(double initial_utc) {start({},initial_utc);}
 void start_guest() {start(Channel::accept_guest());}
 void launch_guest(bool user_started) {
     if(auto s=current())s->launch(user_started);

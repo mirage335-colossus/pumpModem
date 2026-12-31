@@ -103,6 +103,56 @@ bool occupied(double start,double end,const SonateScenario& s) {
     }
     return false;
 }
+
+void validate(const SonateScenario& s) {
+    bound(s.spin_deg_s,-30,30);
+    bound(s.spacecraft_loss_db,0,60);
+    bound(s.vertical_tecu,0,200);
+    bound(s.tx_watts,1e-6,1500);
+    bound(s.tx_gain_dbi,-100,100);
+    bound(s.uplink_midpoint_dbm,-160,-50);
+    bound(s.greeting_seconds,0,120);
+    bound(s.busy_fraction,0,1);
+    bound(s.busy_period_seconds,1,86400);
+}
+
+struct Uplink {
+    bool visible=true;
+    double minimum_dbm=0;
+};
+Uplink uplink(const SonateGeometry& g,const SonateScenario& s) {
+    const Attitude attitude{direction(s.seed,1),direction(s.seed,3),s.spin_deg_s};
+    const double peak_gain_db=10*std::log10(1.5)-s.spacecraft_loss_db;
+    const double up_power=30+10*std::log10(s.tx_watts)+s.tx_gain_dbi+peak_gain_db;
+    Uplink result;
+    double previous=0;
+    for(unsigned i=0;i<3;++i) {
+        const auto& position=g.up[i];
+        result.visible&=position.elevation_deg>=0;
+        const auto path=link(g.source,position,
+            attitude.at(g.start_utc+.5*i*g.up_seconds),s.vertical_tecu,true);
+        const auto power=up_power-path.loss+field_db(previous*path.field<0?0.:path.field);
+        result.minimum_dbm=i?std::min(result.minimum_dbm,power):power;
+        previous=path.field;
+    }
+    return result;
+}
+
+SonateStatus capture_status(const SonateGeometry& g,const SonateScenario& s,
+                            const Uplink& up) {
+    if(!s.active)return SonateStatus::inactive;
+    if(!up.visible)return SonateStatus::horizon;
+    const double reply=g.start_utc+g.up_seconds+g.delay_seconds;
+    const double end=reply+g.down_seconds;
+    const auto phase=std::fmod(g.start_utc+120*uniform(s.seed,5),120.);
+    if(s.greeting_seconds>0&&(phase<s.greeting_seconds||phase+(end-g.start_utc)>120))
+        return SonateStatus::greeting;
+    if(occupied(g.start_utc,end,s))return SonateStatus::busy;
+    const auto probability=1./(1.+std::exp((s.uplink_midpoint_dbm-up.minimum_dbm)/1.5));
+    if(uniform(s.seed,std::bit_cast<std::uint64_t>(g.start_utc))>=probability)
+        return SonateStatus::weak_uplink;
+    return SonateStatus::repeated;
+}
 } // namespace
 
 SonateGeometry sonate_geometry(const satellite::Orbit& orbit,const satellite::Adjustment& adjustment,
@@ -121,20 +171,32 @@ SonateGeometry sonate_geometry(const satellite::Orbit& orbit,const satellite::Ad
     return g;
 }
 
+SonateStatus sonate_capture(const SonateGeometry& g,const SonateScenario& s,double& uplink_dbm) {
+    check(g);
+    validate(s);
+    const auto measured=uplink(g,s);
+    uplink_dbm=measured.minimum_dbm;
+    return capture_status(g,s,measured);
+}
+
+double sonate_downlink_field(satellite::Site destination,const satellite::Position& look,
+                             double utc,const SonateScenario& s) {
+    bound(destination.latitude_deg,-90,90);
+    bound(destination.longitude_deg,-180,180);
+    bound(destination.altitude_m,-1000,100000);
+    bound(utc,0,1e11);
+    validate(s);
+    const Attitude attitude{direction(s.seed,1),direction(s.seed,3),s.spin_deg_s};
+    const auto path=link(destination,look,attitude.at(utc),s.vertical_tecu,false);
+    const double peak_gain_db=10*std::log10(1.5)-s.spacecraft_loss_db;
+    return path.field*std::pow(10.,(peak_gain_db-path.loss)/20.);
+}
+
 SonateExchange sonate_exchange(const SonateGeometry& g,const SonateScenario& s,const DownlinkConfig& base) {
     check(g);
-    bound(s.spin_deg_s,-30,30);
-    bound(s.spacecraft_loss_db,0,60);
-    bound(s.vertical_tecu,0,200);
-    bound(s.tx_watts,1e-6,1500);
-    bound(s.tx_gain_dbi,-100,100);
-    bound(s.uplink_midpoint_dbm,-160,-50);
-    bound(s.greeting_seconds,0,120);
-    bound(s.busy_fraction,0,1);
-    bound(s.busy_period_seconds,1,86400);
+    validate(s);
     const Attitude attitude{direction(s.seed,1),direction(s.seed,3),s.spin_deg_s};
     const double peak_gain_db=10*std::log10(1.5)-s.spacecraft_loss_db;
-    const double up_power=30+10*std::log10(s.tx_watts)+s.tx_gain_dbi+peak_gain_db;
     const double reply=g.start_utc+g.up_seconds+g.delay_seconds;
     SonateExchange x;
     auto& channel=x.channel;
@@ -146,37 +208,22 @@ SonateExchange sonate_exchange(const SonateGeometry& g,const SonateScenario& s,c
     channel.fade_period_seconds=channel.outage_period_seconds=channel.outage_fraction=0;
     channel.fade_min_power=1;
     channel.seed=random_process_mix(base.seed^random_process_mix(s.seed));
-    bool visible=true;
-    double previous=0;
+    const auto up=uplink(g,s);
+    bool visible=up.visible;
     std::array<Link,3> down;
     for(unsigned i=0;i<3;++i) {
-        const auto up=link(g.source,g.up[i],attitude.at(g.start_utc+.5*i*g.up_seconds),s.vertical_tecu,true);
         down[i]=link(g.destination,g.down[i],attitude.at(reply+.5*i*g.down_seconds),s.vertical_tecu,false);
-        visible&=g.up[i].elevation_deg>=0&&g.down[i].elevation_deg>=0;
-        // A full AX.25 frame must survive. Treat a mid-packet null as
-        // losing capture, even if both endpoint magnitudes were adequate.
-        const auto power=up_power-up.loss+field_db(previous*up.field<0?0.:up.field);
-        x.uplink_dbm=i?std::min(x.uplink_dbm,power):power;
-        previous=up.field;
+        visible&=g.down[i].elevation_deg>=0;
     }
+    x.uplink_dbm=up.minimum_dbm;
     channel.loss_db=down[1].loss;
     for(unsigned i=0;i<3;++i)
         channel.reply_field[i]=down[i].field*std::pow(10.,(peak_gain_db+channel.loss_db-down[i].loss)/20.);
     x.eirp_dbm=sonate_output_dbm+peak_gain_db+field_db(std::sqrt(down[1].pattern));
     x.cn0_db_hz=link_budget(channel).cn0_db_hz+field_db(channel.reply_field[1]);
-    const auto end=reply+g.down_seconds;
-    const auto phase=std::fmod(g.start_utc+120*uniform(s.seed,5),120.);
-    // Smooth engineering assumption for a long, error-free packet at
-    // the spacecraft input. Never infer receipt from the downlink budget.
-    const auto probability=1./(1.+std::exp((s.uplink_midpoint_dbm-x.uplink_dbm)/1.5));
     if(!s.active)x.status=SonateStatus::inactive;
     else if(!visible)x.status=SonateStatus::horizon;
-    else if(s.greeting_seconds>0&&(phase<s.greeting_seconds||phase+(end-g.start_utc)>120))
-        x.status=SonateStatus::greeting;
-    else if(occupied(g.start_utc,end,s))x.status=SonateStatus::busy;
-    else if(uniform(s.seed,std::bit_cast<std::uint64_t>(g.start_utc))>=probability)
-        x.status=SonateStatus::weak_uplink;
-    else x.status=SonateStatus::repeated;
+    else x.status=capture_status(g,s,up);
     return x;
 }
 } // namespace datapump::tunnel

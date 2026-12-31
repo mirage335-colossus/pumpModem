@@ -4,7 +4,9 @@
 
 namespace datapump::virtual_radio {
 bool supported() noexcept;
-void start_host();
+// Zero starts at system UTC. A fixed simulation epoch allows reproducible
+// practice with the same archived orbital elements.
+void start_host(double initial_utc=0);
 void start_guest();
 void launch_guest(bool user_started=false);
 void stop() noexcept;

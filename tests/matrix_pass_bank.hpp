@@ -45,6 +45,14 @@ void check_shared_capture() {
         bank.push(std::span(iq).first(4096));
         require(bank.processing().interference.conditioned_samples>0,
                 "Lost short-calendar protection beside a long satellite floor");
+        ReceiveBank delayed(first.profile,key,first.search,options);
+        delayed.set_capture_utc(UtcTime{1'800'000'000s});
+        delayed.push_stream_batches(iq,true,{},0,[](auto){});
+        const auto report=delayed.processing();
+        require(report.interference.retrospective_samples>0 && !report.interference.pending_samples &&
+                delayed.calendar_processing(0).received==iq.size() &&
+                delayed.calendar_processing(1).received==iq.size(),
+                "Mixed calendars did not share a single delayed conditioner and raw history");
         // Exactly one replay ring fits. Keep both calendars and their
         // physical samples without spending an extra ring for filtering.
         const WorkspaceUse use{.workers=s.workers,
@@ -181,6 +189,84 @@ void check_matrix_pass_bank() {
     bank.discontinuity();
     run(secondary, 1, 40, false);
 
+    // The live stream path holds the same physical samples until the shared
+    // line guard has enough future evidence. Draining a file or stopped pass
+    // must release those real samples without appending quiet slots.
+    {
+        matrix::ReceiveBank stream(primary,key,search,alternatives);
+        const auto opening=matrix::utc_data_start_at_or_after(
+            matrix::UtcTime{1798078283776ms}+std::chrono::seconds(80),primary);
+        constexpr std::array<std::uint16_t,2> payload{307,941};
+        matrix::detail::TransmissionWordContext tx(primary,key,
+            matrix::utc_transmit_word_address(primary,opening,0),
+            matrix::utc_opening_address(opening,primary),payload);
+        const auto block=primary.block_samples();
+        const auto prefix=primary.iq_rate()/50;
+        // Four complete physical quiet blocks and one sample of the fifth.
+        // A synthetic tail during drain would incorrectly complete this page.
+        const auto end=prefix+(payload.size()+matrix::satellite_quiet_slots-1)*block+1;
+        std::vector<matrix::Sample> iq(end);
+        for(std::size_t i=0;i<payload.size();++i) {
+            const auto word=tx.prepare(i);
+            matrix::modulate_into(primary,word.schedule,word.payload,
+                std::span(iq).subspan(prefix+i*block,block),1.f,word.adjacent);
+        }
+        std::mt19937 random(44980);
+        std::normal_distribution<float> noise(0,.001f);
+        for(auto& z:iq) z+=matrix::Sample{noise(random),noise(random)};
+        // A refreshed clock at the end of a held prefix is already in
+        // force when the caller switches to synchronous scoring.
+        {
+            matrix::Receiver dated(primary,key,search);
+            dated.set_capture_utc(opening-80s-20ms);
+            dated.push_stream(std::span(iq).first(prefix));
+            dated.set_capture_utc(opening);
+            dated.push_stream({},true);
+            const auto result=dated.push(std::span(iq).subspan(prefix));
+            require(std::ranges::count(result,matrix::Decision::data,&matrix::Receipt::decision)==2 &&
+                    !std::ranges::count(result,matrix::Decision::complete,&matrix::Receipt::decision),
+                    "End-of-drain UTC refresh went missing on synchronous input");
+        }
+        stream.set_capture_utc(opening-20ms);
+        unsigned decoded=0,completed=0;
+        const auto take=[&](std::vector<matrix::Receipt> receipts) {
+            for(const auto& r:receipts) {
+                if(r.decision==matrix::Decision::data) {
+                    require(decoded<payload.size() && r.payload==payload[decoded] &&
+                            r.ordinal==matrix::utc_transmit_word_address(primary,opening,decoded),
+                            "Delayed input changed the satellite payload or UTC address");
+                    ++decoded;
+                }
+                if(r.decision==matrix::Decision::complete) ++completed;
+            }
+        };
+        for(std::size_t at=0;at<iq.size();at+=733) {
+            const auto n=std::min<std::size_t>(733,iq.size()-at);
+            stream.push_stream_batches(std::span(iq).subspan(at,n),false,{},
+                0,take);
+            if(at==0) {
+                const auto elapsed=std::chrono::nanoseconds(
+                    static_cast<std::int64_t>(n)*primary.iq_sample_period_ns());
+                // Refresh while the first raw prefix is still being held.
+                // The next scored aperture must retain this source time.
+                stream.set_capture_utc(opening-20ms+elapsed);
+            }
+        }
+        require(completed==0,"Streaming receiver completed before physical quiet was observed");
+        stream.push_stream_batches({},true,{},0,take);
+        require(decoded==payload.size() && completed==0,
+                "Draining held IQ invented quiet or lost a complete streamed message");
+        const auto streamed=stream.processing();
+        require(streamed.interference.lookahead_samples>0 &&
+                streamed.interference.pending_samples==0,
+                "Shared satellite calendars did not report and drain delayed IQ");
+        require(stream.active_index()==0 && streamed.received==iq.size() &&
+                stream.calendar_processing(0).received==iq.size() &&
+                stream.calendar_processing(1).received>0 &&
+                stream.calendar_processing(1).received<iq.size(),
+                "Delayed IQ changed the sample count or advanced a suspended calendar");
+    }
+
     // A cold receiver joins in the middle of a five-word, independently
     // interleaved message, then sees the full five scored quiet slots and a
     // second message continuously. The two messages use different public
@@ -253,7 +339,7 @@ void check_matrix_pass_bank() {
         const auto chunk = std::span(joined).subspan(pos, count);
         pos += count;
         supplied += count;
-        page_bank.push_batches(chunk, {}, 0, [&](std::vector<matrix::Receipt> batch) {
+        page_bank.push_stream_batches(chunk, pos==joined.size(), {}, 0, [&](std::vector<matrix::Receipt> batch) {
             for (const auto& r : batch) {
                 if (r.decision == matrix::Decision::data) {
                     const bool first_message = completions == 0;

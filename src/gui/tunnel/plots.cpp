@@ -56,9 +56,11 @@ std::vector<double> spectrum(std::span<const float> samples) {
 }
 
 BitmapSource map(const tunnel::Mission& mission, std::string_view relay_id, double utc,
-                 std::optional<tunnel::Site> destination, bool expanded,unsigned destination_radius) {
+                 std::optional<tunnel::Site> destination, bool expanded,unsigned destination_radius,
+                 matrix_ui::MapView view,std::vector<matrix_ui::MapSatellite>* projected_satellites) {
     std::vector<matrix_ui::MapSatellite> items;
     const auto station = mission.station();
+    view.observer=station;
     const auto known = mission.map_positions(utc);
     std::set<int> included_norad;
     const auto relays = tunnel::relays();
@@ -92,12 +94,13 @@ BitmapSource map(const tunnel::Mission& mission, std::string_view relay_id, doub
                 if(!model)return {};
                 return satellite::adjusted_position(*model,when,station,
                     mission.correction(relay.norad,when).value_or(satellite::Adjustment{}));
-            });
+            },view);
         items.push_back(std::move(item));
     }
+    if(projected_satellites)*projected_satellites=items;
     std::optional<matrix_ui::MapReception> reception;
     if(destination)reception=matrix_ui::MapReception{*destination,destination_radius};
-    return matrix_ui::satellite_map(std::move(items), station, mission.radius_miles(), {}, expanded, reception, {}, utc);
+    return matrix_ui::satellite_map(std::move(items), station, mission.radius_miles(), {}, expanded, reception, view, utc);
 }
 
 BitmapSource tuner(const tunnel::Relay& relay,const tunnel::Forecast& forecast) {
@@ -148,6 +151,10 @@ void Waterfall::clear() {
     history_.clear();
     pending_.clear();
     frame_samples_ = 0;
+}
+
+void Waterfall::discontinuity() {
+    pending_.clear();
 }
 
 BitmapSource Waterfall::bitmap() const {

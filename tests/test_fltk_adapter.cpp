@@ -163,9 +163,18 @@ void NativeApp::verify_transceiver_bar() {
                 "The delayed readout must share the full-height plot without a footer");
         if(hint.find("435.")==hint.npos||hint.find("145.")==hint.npos)
             throw std::runtime_error("Native advisory did not show both RS-44 legs · "+hint);
-        Fl::flush();plot->handle(FL_MOVE);apply();
-        require(!(*bar)->caption->visible_r()&&application.bitmap(*(*bar)->control).caption.empty(),
-                "Stale tuning preview after pointer reentry");
+        Fl::flush();
+        // The tick and layout can move the plot. FL_MOVE supplies fresh
+        // window coordinates on reentry, not the earlier departure point.
+        Fl::e_x=plot->x()+plot->w()/2;Fl::e_y=plot->y()+plot->h()-3;
+        require(Fl::event_inside(plot),"Synthetic reentry missed the repainted tuning bar");
+        const auto reentry=plot->handle(FL_MOVE);
+        apply();
+        const auto current=application.bitmap(*(*bar)->control);
+        if(!reentry||(*bar)->caption->visible_r()||!current.caption.empty())
+            throw std::runtime_error("Stale tuning preview after pointer reentry · handled "+
+                std::to_string(reentry)+" · inside "+std::to_string(Fl::event_inside(plot))+
+                " · revision "+std::to_string(current.revision)+" · "+current.caption);
         Fl::flush();
         const auto revision=application.bitmap(*(*bar)->control).revision;
         Fl::e_x=plot->x()+plot->w()/2;Fl::e_y=plot->y()+3;

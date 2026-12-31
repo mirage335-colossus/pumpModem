@@ -68,7 +68,7 @@ void score_pass(tunnel::Mission& mission,const satellite::Orbit& truth,
                 const satellite::Orbit& published,const satellite::Pass& p,
                 Result& result) {
     ++result.checks;
-    if(!mission.prediction_valid(59112,p.start_utc,p.end_utc))return;
+    if(!mission.reference_current(59112,p.start_utc,p.end_utc))return;
     const auto model=mission.tracking_orbit(59112,p.peak_utc);
     if(!model)return;
     if(!model->published())++result.learned;

@@ -4,6 +4,8 @@
 #include "legacy/controller.hpp"
 #include "matrix/controller.hpp"
 #include "tunnel/controller.hpp"
+#include "transceiver.hpp"
+#include "datapump/virtual_radio/station.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -53,6 +55,19 @@ void matrix_relay_identity() {
     matrix.select(F::satellite_operation,"preview");
     matrix.select(F::satellite_target,"auto");
     check(!matrix.radio_index()&&!relay(),"Auto retained a stale relay with no active tuning");
+    matrix.selected(false);
+    namespace vr=datapump::virtual_radio;
+    vr::start_host();
+    struct Stop {~Stop(){vr::stop();}} stop;
+    Transceiver station(fast,legacy,matrix,false);
+    station.view("tunnel",ui::Page::tunnel_satellite,true);
+    station.tunnel_profile("FM-D TX","145825000",std::string(vr::device_id),true);
+    const auto acc=station.field(F::transceiver_time_acceleration);
+    check(acc.visible&&acc.enabled&&std::ranges::any_of(acc.options,[](const auto& item) {
+        return item.id=="skip"&&item.enabled;
+    }),"Tunnel disabled the host clock while armed or keyed");
+    check(!station.field(F::transceiver_radio).enabled&&!station.field(F::transceiver_added_noise).enabled,
+          "Host clock access unlocked the radio configuration");
     matrix.close();
 }
 int main() try {

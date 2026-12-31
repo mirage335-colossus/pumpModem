@@ -118,6 +118,7 @@ struct PageReceiver::Impl {
     std::string channel;
     Assembler deliveries;
     Detector detector,nominal_detector;
+    Detector alternate_detector;
     Segment current;
     std::deque<Segment> previous;
     std::array<Stored,slots> saved{};
@@ -141,7 +142,8 @@ struct PageReceiver::Impl {
             previous.push_front(current);
             if(previous.size()>3)previous.pop_back();
         }
-        current={};detector.reset();nominal_detector.reset();saved={};initial={};buffered=0;last_fit=-1;
+        current={};detector.reset();nominal_detector.reset();alternate_detector.reset();
+        saved={};initial={};buffered=0;last_fit=-1;
     }
     void check(Reception& result,const Evidence& evidence,bool combined) {
         for(bool ranked:{false,true}) {
@@ -224,7 +226,7 @@ struct PageReceiver::Impl {
         } else if(d.weak())search(result,current.evidence);
         return result;
     }
-    std::optional<Reception> complete(Slot slot) {
+    std::optional<Reception> complete(Slot slot,const PageReceiver::AlternateProjection& alternate) {
         if(samples.size()<30720||slot.utc==last_key)return {};
         auto previous_result=new_slot(slot.utc);
         auto& out=saved[slot.pilot];
@@ -249,17 +251,45 @@ struct PageReceiver::Impl {
         // in the recorded pass. Keep the fixed start gate at 1.33..1.85 s.
         auto d=detector.decide(slot.pilot,out.samples,out.origin,1.59,.26,-14.,true,
                                input==Input::usb?usb_scale:1.);
+        std::vector<Decision> candidates{d};
+        std::vector<std::vector<float>> projections;
+        projections.push_back(std::move(out.samples));
         // A prominent unrelated line must not veto a correctly tracked
-        // downlink. Keep both histories isolated and emit one byte at most.
+        // downlink. Keep each projection's tracking history independent.
         if(!usb.nominal.empty()) {
-            auto other=nominal_detector.decide(slot.pilot,usb.nominal,out.origin,1.59,.26,-14.,true,usb_scale);
-            if(other.vote>d.vote) {
-                std::swap(d,other);
-                out.samples=std::move(usb.nominal);
+            candidates.push_back(nominal_detector.decide(slot.pilot,usb.nominal,out.origin,
+                                                         1.59,.26,-14.,true,usb_scale));
+            projections.push_back(std::move(usb.nominal));
+        }
+        if(input==Input::usb&&alternate) {
+            auto projected=alternate(origin,samples.size());
+            if(!projected.empty()) {
+                if(projected.size()!=samples.size()||
+                   std::ranges::any_of(projected,[](float x) {
+                       return !std::isfinite(x)||std::abs(x)>1.e6f;
+                   }))
+                    throw std::invalid_argument("Invalid alternate SONATE projection interval");
+                // The caller supplies a real 48 kHz USB interval with its
+                // carrier recentered. Keep its detector state independent.
+                auto view=project_usb(projected,false);
+                candidates.push_back(alternate_detector.decide(slot.pilot,view.pcm,out.origin,
+                                                               1.59,.26,-14.,true,usb_scale));
+                projections.push_back(std::move(view.pcm));
             }
-            // Include disagreement across projections in the reliability
-            // test. Two copies of the same answer are not extra evidence.
-            if(other.value!=d.value&&other.vote>0)d.ratio=std::min(d.ratio,d.vote/other.vote);
+        }
+        const auto best=static_cast<std::size_t>(std::distance(candidates.begin(),
+            std::ranges::max_element(candidates,{},&Decision::vote)));
+        d=candidates[best];
+        out.samples=std::move(projections[best]);
+        // Multiple views of one capture are competing estimates, never
+        // extra evidence. Penalize a disagreement with the strongest other
+        // view so a better vote cannot hide an inconsistent projection.
+        double conflict=0.;
+        for(std::size_t i=0;i<candidates.size();++i)
+            if(i!=best&&candidates[i].value!=d.value)conflict=std::max(conflict,candidates[i].vote);
+        if(conflict>0.)d.ratio=std::min(d.ratio,d.vote/conflict);
+        if(d.slot!=slot.pilot) {
+            throw std::logic_error("Alternate SONATE projection changed calendar position");
         }
         initial[d.slot]=d;
         ++buffered;
@@ -285,7 +315,8 @@ Reception PageReceiver::observe(double key,const Decision& d) {
     return impl_->accept(slot,d,impl_->new_slot(key));
 }
 
-std::optional<Reception> PageReceiver::consume(double utc,std::span<const float> block,bool gap,Input input) {
+std::optional<Reception> PageReceiver::consume(double utc,std::span<const float> block,bool gap,Input input,
+                                                const AlternateProjection& alternate) {
     auto& state=*impl_;
     if(!std::isfinite(utc)||utc<0||block.size()>rate||
        std::ranges::any_of(block,[](float v){return !std::isfinite(v)||std::abs(v)>1.e6f;}))
@@ -305,7 +336,7 @@ std::optional<Reception> PageReceiver::consume(double utc,std::span<const float>
     if(slot.utc<=state.last_key||end<=slot.utc+begin_audio)return {};
     if(state.gathering!=slot.utc||
        std::abs(state.origin+state.samples.size()/rate-utc)>.05)state.gap();
-    if(utc>=slot.utc+end_audio)return state.complete(slot);
+    if(utc>=slot.utc+end_audio)return state.complete(slot,alternate);
     const auto first=std::size_t(std::max(0LL,std::llround((slot.utc+begin_audio-utc)*rate)));
     const auto limit=std::min(block.size(),std::size_t(std::llround((slot.utc+end_audio-utc)*rate)));
     if(limit<=first)return {};
@@ -317,7 +348,7 @@ std::optional<Reception> PageReceiver::consume(double utc,std::span<const float>
         state.gap();return {};
     }
     state.samples.insert(state.samples.end(),block.begin()+first,block.begin()+limit);
-    if(end+1.e-6>=slot.utc+end_audio)return state.complete(slot);
+    if(end+1.e-6>=slot.utc+end_audio)return state.complete(slot,alternate);
     return {};
 }
 } // namespace datapump::tunnel::sonate

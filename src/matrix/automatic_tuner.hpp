@@ -40,6 +40,9 @@ public:
     double offset_hz() const { return report_.offset_hz; }
     bool settling() const { return settling_; }
     bool dispatching_data() const { return !settling_ && mode_ != Mode::scan; }
+    bool confirmation_due(std::uint64_t through) const {
+        return mode_ == Mode::candidate && !settling_ && through >= confirmation_deadline_;
+    }
     const SimulationTuningReport& report() const { return report_; }
     std::size_t working_bytes() const { return fft_.capacity() * sizeof(Sample) + plan_.working_bytes(); }
     void account_gap(std::size_t samples) {
@@ -64,7 +67,7 @@ public:
                 mode_ = Mode::confirmed;
                 report_.confirmed = true;
                 report_.confirmed_sample = through;
-            } else if (through >= confirmation_deadline_) {
+            } else if (confirmation_due(through)) {
                 tune_next();
             }
             return;

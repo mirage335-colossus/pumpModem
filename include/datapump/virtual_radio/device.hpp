@@ -4,6 +4,7 @@
 #include "datapump/station_clock.hpp"
 #include <chrono>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -29,6 +30,12 @@ struct Endpoint : station_clock::Source {
     virtual void end_capture() = 0;
     virtual bool begin_playback() {return keyed();}
     virtual void end_playback() {}
+    // Available only to an explicitly keyed Tunnel burst. Completion is
+    // separate so cancellation cannot turn a prefix into a full return.
+    virtual void packet_waveform(std::span<const std::uint8_t>,std::span<const std::uint8_t>) {
+        throw std::runtime_error("Virtual packet relay unavailable");
+    }
+    virtual void packet_complete() {}
     virtual bool read(Samples&, double& utc, std::uint64_t& epoch, std::stop_token) = 0;
     virtual bool write(const Samples&, std::stop_token) = 0;
 };

@@ -3451,6 +3451,16 @@ void application() {
     app.close();
 }
 }
+void scheduled_poll_clock() {
+    using matrix_ui::scheduled_poll_interval_missed;
+    check(!scheduled_poll_interval_missed(false,105.0,100.0),
+          "physical five-second poll boundary was rejected");
+    check(scheduled_poll_interval_missed(false,105.001,100.0),
+          "physical scheduler stall did not remain guarded");
+    check(!scheduled_poll_interval_missed(true,10000.0,100.0),
+          "virtual acceleration was mistaken for a physical scheduler stall");
+}
+
 int main(int argc,char** argv) {
     try {
         const std::string_view group=argc==2?argv[1]:"";
@@ -3458,7 +3468,7 @@ int main(int argc,char** argv) {
         if(!all&&group!="--fm"&&group!="--radio"&&group!="--passes"&&group!="--maps"&&group!="--application")
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
-            plan_rollover();power_menu();tuning_scale();virtual_relay_tuning();receiver_controls();courtesy();ao7_paired_schedule();scheduled_contact(false,true);console_power_handoff();
+            plan_rollover();power_menu();tuning_scale();virtual_relay_tuning();receiver_controls();courtesy();ao7_paired_schedule();scheduled_contact(false,true);console_power_handoff();scheduled_poll_clock();
             places();station_height();gnss_station_application();geo_availability();geo_equipment();geo_contact(false);
             geo_contact(true);
         }

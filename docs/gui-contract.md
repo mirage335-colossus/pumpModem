@@ -104,6 +104,10 @@ operator supplies the dial and tuning. Manual cannot transmit, collect
 orbital measurements or scan for time codes. Leaving Tunnel releases the
 receiver.
 
+The Tunnel waterfall shows post-gain TX audio during an uplink, isolated
+from reception. The full map shares the globe, planetarium, rotation and
+directional zoom controls. See [Tunnel map use](satellite-tunnel.md#station-and-map).
+
 Tunnel and Matrix offer **Full Map and Coordinates** with independent
 **Uplink (Self)** and **Downlink (Other)** presets and map placement.
 All operators can edit both sites' coordinates on these full maps and
@@ -239,9 +243,14 @@ and have no effect on scheduling or power.
 **[Virtual transceiver GUI scope](virtual-transceiver.md#gui-scope).**
 Limit additions to the host and guest choices in **Radio control** and
 time acceleration, added noise and terrestrial spread in this row. Hide
-spread for satellite tuning. While virtual, **Audio device** selects only
-the local RX and TX monitor output. Keep the monitor audible at 1×, 2×
-and 6× even between modem capture sessions. Show muted output at faster
+spread for satellite tuning. Keep the host's **Acc** and **Skip to satellite**
+available when a send is scheduled, armed or keyed. Other transmit locks
+and the guest's read-only clock remain in force. While virtual, **Audio device** selects only
+the local RX and TX monitor output. Defer speaker discovery and opening
+until an operating modem starts. Screensaver releases the local speaker
+and cancels any pending reopen while retaining the selection and shared
+clock. During operation, keep the monitor audible at 1×, 2× and 6×
+even between modem capture sessions. Show muted output at faster
 rates and retain the device for resumption. Keep monitor gain independent
 of the modem and of transmitted RF. The sole exception is one
 **Virtual Transceiver Recording** entry with its own page, available only

@@ -53,9 +53,8 @@ private:
 // passband retains the carrier and Bell-202 sidebands while rejecting the real-input
 // image. State is preserved across contiguous chunks. `inverted` conjugates
 // the translated analytic stream for radio paths whose IF spectrum is
-// inverted; this keeps the same positive-audio convention as USB-D. An IF
-// carrier 550 Hz above the dial therefore projects to the established
-// 550 Hz USB-D carrier used by Tunnel sideband tuning.
+// inverted. The RF carrier at dial + offset_hz projects to the established
+// 550 Hz USB-D carrier used by Tunnel sideband tuning in either orientation.
 class IfAudioProjector {
 public:
     IfAudioProjector();
@@ -64,7 +63,8 @@ public:
     IfAudioProjector& operator=(const IfAudioProjector&) = delete;
     void reset();
     std::vector<float> process(std::span<const float> if_pcm,
-                               bool discontinuity = false, bool inverted = false);
+                               bool discontinuity = false, bool inverted = false,
+                               double offset_hz = 0.);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

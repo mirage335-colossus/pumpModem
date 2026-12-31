@@ -71,6 +71,8 @@ struct RigPlan {
     // A borrower must explicitly accept the tracked IF. This acknowledges
     // capture format only. PTT remains under the operator's control.
     bool operator_console_if = false;
+    // Local virtual propagation metadata. Never serialized to CI-V.
+    unsigned tunnel_norad = 0;
     bool valid_if_owner() const {
         if(operator_console_if)return operator_ptt&&profile==RigProfile::data&&legacy_if_hz>0;
         return !legacy_if_hz||!operator_ptt;

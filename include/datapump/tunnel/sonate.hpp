@@ -33,6 +33,18 @@ SonateGeometry sonate_geometry(const satellite::Orbit&,const satellite::Adjustme
     satellite::Site source,satellite::Site destination,double start_utc,
     double up_seconds=1.95,double down_seconds=1.95,double delay_seconds=.35);
 
+// One spacecraft-side decision for a complete emitted uplink. This uses the
+// source geometry and declared transmitter scenario only. It is independent
+// of any receiving station's location, dial or mode.
+SonateStatus sonate_capture(const SonateGeometry&,const SonateScenario&,double& uplink_dbm);
+
+// Signed downlink field ratio for one listener at one sample time. It includes
+// the spacecraft antenna peak gain, attitude/polarization and path loss, so
+// received C/N0 is output dBm + 20*log10(abs(field)) + receive gain - indoor
+// loss - noise density. Keep the sign for coherent carrier phase.
+double sonate_downlink_field(satellite::Site destination,const satellite::Position& look,
+    double utc,const SonateScenario&);
+
 struct SonateExchange {
     SonateStatus status=SonateStatus::inactive;
     // Weakest sampled uplink, midpoint downlink before and after antenna losses.

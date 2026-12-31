@@ -1,6 +1,9 @@
 #pragma once
 #include "datapump/tunnel/sonate_page.hpp"
+#include <cstddef>
+#include <functional>
 #include <memory>
+#include <vector>
 
 namespace datapump::tunnel::sonate {
 // Repeated visits cannot add equations. Try hard decisions and ranked
@@ -37,11 +40,14 @@ struct Reception {
 // Acquisition receives no transmitter state, packet fields or text class.
 class PageReceiver {
 public:
+    using AlternateProjection=std::function<std::vector<float>(double first_utc,
+                                                               std::size_t input_samples)>;
     PageReceiver(Keys,std::string channel,Observations history={});
     ~PageReceiver();
     PageReceiver(const PageReceiver&)=delete;
     PageReceiver& operator=(const PageReceiver&)=delete;
-    std::optional<Reception> consume(double utc,std::span<const float>,bool gap,Input);
+    std::optional<Reception> consume(double utc,std::span<const float>,bool gap,Input,
+                                     const AlternateProjection& alternate={});
     void discontinuity(); // drop incomplete PCM only
     std::optional<Reception> finish_pass();
     unsigned strong() const;

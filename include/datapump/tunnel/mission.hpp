@@ -50,6 +50,9 @@ bool available(const Relay&, unsigned divider);
 std::string_view unavailable_reason(const Relay&, unsigned divider);
 double effective_symbol_rate(const Relay&, unsigned divider);
 
+// Illustrative one-sided FM packet capture, shared by planner and simulated spacecraft.
+inline constexpr double packet_capture_hz=1500.;
+
 struct Tuning {
     double uplink_hz = 0, downlink_hz = 0;
     double uplink_offset_hz = 0, downlink_offset_hz = 0;
@@ -69,6 +72,8 @@ struct Forecast {
     double receive_search_hz = 0;
     bool historical_guard = false, receive_hint = false;
     bool corrected = false, observed = false;
+    // Checked model expiry, or the catalog's 50 km reference for acquisition
+    // and historical comparison. Neither is a message authorization.
     double valid_until_utc = 0;
     double probe_until_utc = 0;
     // Local maintenance diagnostics. No eligibility for message transmission.
@@ -146,7 +151,12 @@ public:
     // Frozen intercept belongs to exactly one RF source. It can move a
     // receive dial, never a TX center or a different downlink on this orbit.
     double receive_bias(std::string_view target_id, double utc) const;
-    bool prediction_valid(int norad, double from_utc, double through_utc) const;
+    // Historical maintenance metric and narrow-acquisition prior only.
+    bool reference_current(int norad, double from_utc, double through_utc) const;
+    // Scenario for one uninterrupted tracking source. No value on a
+    // contradiction, model handoff, unsupported interval or missing orbit.
+    // Callers still have to check both RF legs and visibility throughout.
+    std::optional<double> displacement_km(int norad, double from_utc, double through_utc) const;
     // Per-edge scheduling reserve for a page, evaluated on the active trajectory.
     double page_guard_seconds(int norad, double through_utc) const;
     // A short maintenance status packet can tolerate more catalog drift.

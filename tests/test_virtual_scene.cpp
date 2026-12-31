@@ -1,18 +1,341 @@
 #include "datapump/virtual_radio/scene.hpp"
 #include "datapump/satellite/orbit.hpp"
+#include "datapump/resampler.hpp"
+#include "datapump/tunnel/mission.hpp"
+#include "datapump/tunnel/sonate.hpp"
+#include "datapump/tunnel/transmit.hpp"
 #include "../src/gui/spread_presets.hpp"
 
-#include <chrono>
+#include <random>
 #include <cmath>
 #include <complex>
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
+#include <vector>
+#include <string>
+#include <algorithm>
 
 namespace {
 using namespace datapump::virtual_radio;
 void check(bool okay, const char* message) {
     if (!okay) throw std::runtime_error(message);
+}
+
+struct RelayFixture {
+    std::vector<float> uplink;
+    std::vector<std::uint8_t> up_tones,down_tones;
+    datapump::satellite::Orbit orbit{datapump::satellite::builtin_elements().at(59112)};
+    datapump::satellite::Site site{30.5052,-97.8203,240};
+    double start=0,up_seconds=0,down_seconds=0;
+};
+
+std::uint32_t tone_word(std::span<const std::uint8_t> tones,std::size_t offset,std::size_t count) {
+    std::uint32_t value=0;
+    for(std::size_t i=0;i<count;++i)if(tones[offset+i])value|=std::uint32_t{1}<<i;
+    return value;
+}
+
+RelayFixture relay_fixture(bool boundary=false) {
+    using namespace datapump;
+    RelayFixture result;
+    std::vector<std::uint8_t> payload{'O','K'};
+    if(boundary) {
+        // A heavily stuffed near-maximum payload whose nominal DAC
+        // length ends exactly on a pipe block. No manufactured tone data.
+        payload.assign(256,'~');
+        for(unsigned i=0;i<128;++i) {
+            const auto n=tunnel::transmit_tones("N0CALL","DP0SNX",payload,{}).size();
+            if(n%24==0)break;
+            payload[i]='A';
+        }
+    }
+    result.uplink=tunnel::transmit("N0CALL","DP0SNX",payload);
+    result.up_tones=tunnel::transmit_tones("N0CALL","DP0SNX",payload,{});
+    result.down_tones=tunnel::transmit_tones("N0CALL","DP0SNX",payload,
+        tunnel::TransmitOptions{.path_repeated=true,.opening_flags=18,.closing_flags=4});
+    result.up_seconds=double(result.uplink.size())/sample_rate;
+    result.down_seconds=double(result.down_tones.size()*40)/sample_rate;
+    const double base=result.orbit.epoch_utc();
+    const auto* relay=tunnel::relay("sonate-2");
+    if(!relay)throw std::runtime_error("SONATE-2 Tunnel relay fixture is missing");
+    for(unsigned step=0;step<5760;++step) {
+        const double candidate=base+step*30.;
+        const auto up=result.orbit.at(candidate+result.up_seconds*.5,result.site);
+        const auto down=result.orbit.at(candidate+result.up_seconds+.36+result.down_seconds*.5,result.site);
+        if(!up||!down||up->elevation_deg<30||down->elevation_deg<30)continue;
+        const double flight=(up->range_km+down->range_km)/299792.458;
+        const auto geometry=tunnel::sonate_geometry(result.orbit,{},result.site,result.site,
+            candidate,result.up_seconds,result.down_seconds,.35+flight);
+        tunnel::SonateScenario scenario;
+        scenario.seed=1;
+        scenario.tx_watts=50;
+        tunnel::DownlinkConfig channel;
+        channel.loss_db=145;
+        channel.add_noise=false;
+        const auto exchange=tunnel::sonate_exchange(geometry,scenario,channel);
+        if(exchange.status==tunnel::SonateStatus::repeated&&exchange.uplink_dbm>-107&&
+           exchange.cn0_db_hz>48) {
+            result.start=candidate;
+            return result;
+        }
+    }
+    throw std::runtime_error("No strong overhead SONATE-2 fixture pass in the catalog window");
+}
+
+std::array<Input,3> relay_stations(const RelayFixture& fixture,double tx_power=50) {
+    using namespace datapump;
+    std::array<Input,3> stations{};
+    stations[0].id=10;
+    stations[0].radio.tunnel_norad=59112;
+    stations[0].radio.site_valid=1;
+    stations[0].radio.latitude=fixture.site.latitude_deg;
+    stations[0].radio.longitude=fixture.site.longitude_deg;
+    stations[0].radio.altitude_m=fixture.site.altitude_m;
+    stations[0].radio.power_w=tx_power;
+    stations[0].radio.tx_mode=Mode::fm;
+    stations[1].id=11;
+    stations[2].id=12;
+    for(std::size_t i=1;i<stations.size();++i) {
+        auto& radio=stations[i];
+        radio.listening=1;
+        radio.radio.tunnel_norad=59112;
+        radio.radio.site_valid=1;
+        radio.radio.latitude=fixture.site.latitude_deg;
+        radio.radio.longitude=fixture.site.longitude_deg;
+        radio.radio.altitude_m=fixture.site.altitude_m;
+        radio.radio.rx_mode=Mode::fm;
+        radio.radio.bandwidth_hz=12000;
+    }
+    return stations;
+}
+
+void relay_dials(const RelayFixture& fixture,std::array<Input,3>& stations) {
+    using namespace datapump;
+    const auto* relay=tunnel::relay("sonate-2");
+    const auto up=fixture.orbit.at(fixture.start+fixture.up_seconds*.5,fixture.site);
+    const auto delay=.35+2*up->range_km/299792.458;
+    const auto down=fixture.orbit.at(fixture.start+fixture.up_seconds+delay+
+        fixture.down_seconds*.5,fixture.site);
+    const auto tx=tunnel::doppler_tuning(*relay,up->range_rate_km_s);
+    const auto rx=tunnel::doppler_tuning(*relay,down->range_rate_km_s);
+    stations[0].radio.tx_hz=tx.uplink_hz;
+    stations[1].radio.rx_hz=rx.downlink_hz;
+    stations[2].radio.rx_hz=rx.downlink_hz;
+}
+
+bool relay_packet(Scene& scene,std::array<Input,3>& stations,const RelayFixture& fixture,
+                  double start,bool complete=true,bool collide=false,bool distort=false,
+                  bool random_audio=false) {
+    using namespace datapump;
+    std::array<Output,3> outputs{};
+    auto& tx=stations[0];
+    bool generated_during_key=false;
+    std::mt19937 random(637);
+    const auto blocks=(fixture.uplink.size()+block_size-1)/block_size;
+    for(std::size_t block=0;block<blocks;++block) {
+        tx.transmitting=1;
+        tx.relay.start=block==0;
+        tx.relay.complete=0;
+        const auto samples=std::min(block_size,fixture.uplink.size()-block*block_size);
+        tx.samples.fill(0);
+        std::copy_n(fixture.uplink.begin()+static_cast<std::ptrdiff_t>(block*block_size),samples,
+                    tx.samples.begin());
+        if(distort)std::fill_n(tx.samples.begin(),std::min<std::size_t>(samples,80),1.f);
+        if(random_audio)for(std::size_t i=0;i<samples;++i)
+            tx.samples[i]=std::uniform_real_distribution<float>(-.85f,.85f)(random);
+        const auto up_offset=block*24;
+        tx.relay.up_count=static_cast<std::uint32_t>(std::min<std::size_t>(24,
+            fixture.up_tones.size()-std::min(up_offset,fixture.up_tones.size())));
+        tx.relay.up_tones=tone_word(fixture.up_tones,std::min(up_offset,fixture.up_tones.size()),
+                                    tx.relay.up_count);
+        const auto down_offset=block*24;
+        tx.relay.count=static_cast<std::uint32_t>(std::min<std::size_t>(24,
+            fixture.down_tones.size()-std::min(down_offset,fixture.down_tones.size())));
+        tx.relay.tones=tone_word(fixture.down_tones,std::min(down_offset,fixture.down_tones.size()),
+                                 tx.relay.count);
+        if(collide) {
+            // A second station keying the same field at equal power.
+            stations[2]=tx;
+            stations[2].id=12;
+        }
+        scene.mix(stations,outputs,start+block*.02);
+        generated_during_key|=outputs[1].source==Source::generated||outputs[2].source==Source::generated;
+        stations[2].transmitting=0;
+        stations[2].relay={};
+        tx.relay={};
+    }
+    tx.transmitting=0;
+    tx.samples.fill(0);
+    tx.relay.complete=complete;
+    if(collide)stations[2].relay.complete=1;
+    scene.mix(stations,outputs,start+blocks*.02);
+    tx.relay={};
+    stations[2].relay={};
+    return generated_during_key;
+}
+
+struct RelayReception {double energy=0,sum=0;bool generated=false;};
+std::array<RelayReception,2> relay_output(Scene& scene,std::array<Input,3>& stations,
+                                          double start,unsigned blocks) {
+    std::array<Output,3> outputs{};
+    std::array<RelayReception,2> result{};
+    for(unsigned block=0;block<blocks;++block) {
+        scene.mix(stations,outputs,start+block*.02);
+        for(std::size_t receiver=1;receiver<3;++receiver) {
+            result[receiver-1].generated|=outputs[receiver].source==Source::generated;
+            for(float sample:outputs[receiver].samples) {
+                result[receiver-1].energy+=double(sample)*sample;
+                result[receiver-1].sum+=sample;
+            }
+        }
+    }
+    return result;
+}
+
+void regenerative_tunnel_scene_requires_a_complete_real_uplink_and_tracks_receivers() {
+    using namespace datapump;
+    const auto fixture=relay_fixture();
+    auto stations=relay_stations(fixture);
+    relay_dials(fixture,stations);
+    Scene scene(RelayTranslation{});
+    check(!relay_packet(scene,stations,fixture,fixture.start),
+          "relay return appeared while the source was keyed");
+    const auto count=(fixture.uplink.size()+block_size-1)/block_size;
+    const auto finish=fixture.start+count*.02+.02;
+    const auto heard=relay_output(scene,stations,finish,150);
+    check(heard[0].generated&&heard[1].generated&&heard[0].energy>1e-5&&heard[1].energy>1e-5,
+          "complete regenerated packet did not reach both listening stations");
+
+    const auto long_frame=relay_fixture(true);
+    check(long_frame.uplink.size()%block_size==0&&long_frame.uplink.size()>110000,
+          "Missing long block-boundary packet");
+    for(const double ppm:{-50.,50.}) {
+        auto clocked=long_frame;
+        audio::Resampler dac(sample_rate,sample_rate,true);
+        dac.initialize_timing(0,ppm*1e-6);
+        clocked.uplink.resize(long_frame.uplink.size()+block_size);
+        const auto converted=dac.process(long_frame.uplink,clocked.uplink,true);
+        check(converted.consumed==long_frame.uplink.size()&&dac.finished()&&
+              (ppm<0?converted.produced>converted.consumed:converted.produced<converted.consumed),
+              "DAC did not exercise the selected crystal limit");
+        clocked.uplink.resize(converted.produced);
+        auto peers=relay_stations(clocked);
+        relay_dials(clocked,peers);
+        Scene edge(RelayTranslation{});
+        (void)relay_packet(edge,peers,clocked,clocked.start);
+        const auto first=clocked.start+((converted.produced+block_size-1)/block_size+1)*.02;
+        check(relay_output(edge,peers,first,30)[0].generated,
+              "Legitimate crystal error rejected a complete long packet");
+    }
+
+    // Local cochannel energy must reach the other receiver's FM detector.
+    // The transmitting station cannot receive even its own local signal.
+    auto duplex=relay_stations(fixture);
+    relay_dials(fixture,duplex);
+    Scene half_duplex(RelayTranslation{});
+    check(!relay_packet(half_duplex,duplex,fixture,fixture.start),"early relay audio leaked into TX");
+    duplex[1].transmitting=1;
+    duplex[1].radio.tx_hz=duplex[2].radio.rx_hz;
+    duplex[1].radio.tx_mode=Mode::fm;
+    duplex[1].samples.fill(.6f);
+    const auto half=relay_output(half_duplex,duplex,finish,40);
+    check(half[1].energy>3000.,"cochannel transmitter did not capture the nearby FM detector");
+    check(!half[0].generated&&half[0].energy<1e-12&&half[1].generated&&half[1].energy>1e-5,
+          "half-duplex reception muted the wrong station");
+
+    // A constant +1.5 kHz FM deviation identifies the interferer at
+    // the common detector. Energy alone cannot distinguish it from AFSK.
+    const auto interference=[&](double km,double power) {
+        auto group=relay_stations(fixture);
+        relay_dials(fixture,group);
+        auto& other=group[1];
+        other.radio.latitude+=km/6371.*180./std::numbers::pi;
+        other.radio.power_w=power;
+        other.radio.tx_hz=group[2].radio.rx_hz;
+        other.radio.tx_mode=Mode::fm;
+        Scene overlap(RelayTranslation{});
+        (void)relay_packet(overlap,group,fixture,fixture.start);
+        other.transmitting=1;
+        other.samples.fill(.6f);
+        const auto result=relay_output(overlap,group,finish,40);
+        check(result[1].generated,"Missing satellite return during cochannel test");
+        return result[1].sum;
+    };
+    for(double km:{9.9,10.1,20.})
+        check(interference(km,50.)>4000.,"Elevated clear-path station failed to capture FM during return");
+    check(std::abs(interference(20.,1.e-12))<1500.&&std::abs(interference(800.,50.))<1500.,
+          "Negligible or distant cochannel signal took over the packet receiver");
+
+    // A second complete request starts during the turnaround and spans
+    // the satellite emission. It cannot create a second reply.
+    auto occupied=relay_stations(fixture);
+    relay_dials(fixture,occupied);
+    Scene busy(RelayTranslation{});
+    (void)relay_packet(busy,occupied,fixture,fixture.start);
+    (void)relay_packet(busy,occupied,fixture,finish);
+    const auto following=finish+count*.02+.02;
+    (void)relay_output(busy,occupied,following,16);
+    check(!relay_output(busy,occupied,following+.32,40)[0].generated,
+          "busy satellite independently accepted another packet");
+    const auto no_return=[&](auto adjust,bool complete=true,bool collide=false,bool distort=false,
+                             bool random_audio=false) {
+        auto local=relay_stations(fixture);
+        relay_dials(fixture,local);
+        adjust(local,fixture);
+        Scene isolated(RelayTranslation{});
+        (void)relay_packet(isolated,local,fixture,fixture.start,complete,collide,distort,random_audio);
+        const auto after=fixture.start+(fixture.uplink.size()+block_size-1)/block_size*.02+.02;
+        return relay_output(isolated,local,after,150)[0];
+    };
+    check(!no_return([](auto& local,const auto&){local[0].radio.power_w=0.;}).generated,
+          "zero-power uplink produced a regenerative return");
+    check(!no_return([](auto& local,const auto&){local[0].radio.power_w=.001;}).generated,
+          "weak uplink exceeded the configured receiver threshold");
+    check(!no_return([](auto& local,const auto&){local[0].radio.tx_hz+=5000.;}).generated,
+          "mistuned uplink reached the relay");
+    {
+        auto retuned=relay_stations(fixture);
+        relay_dials(fixture,retuned);
+        Scene retune_scene(RelayTranslation{});
+        (void)relay_packet(retune_scene,retuned,fixture,fixture.start);
+        retuned[1].radio.rx_hz+=20000.;
+        const auto after=fixture.start+(fixture.uplink.size()+block_size-1)/block_size*.02+.02;
+        const auto returned=relay_output(retune_scene,retuned,after,150);
+        check(!returned[0].generated&&returned[1].generated,
+              "receiver retune did not block only the retuned station");
+    }
+    check(!no_return([](auto& local,const auto&){local[0].radio.power_w=50.;},false).generated,
+          "interrupted packet produced a complete relay return");
+    check(!no_return([](auto& local,const auto&){local[0].radio.power_w=50.;},true,true).generated,
+          "colliding uplink still produced a successful return");
+    check(!no_return([](auto&,const auto&){},true,false,true).generated,
+          "clipped uplink audio produced a successful return");
+    check(!no_return([](auto&,const auto&){},true,false,false,true).generated,
+          "level-matched non-AFSK uplink produced a successful return");
+    check(!no_return([](auto& local,const auto&){local[0].radio.tx_mode=Mode::usb;}).generated,
+          "wrong uplink mode reached the FM regenerative relay");
+
+    auto outside=fixture;
+    bool below_horizon=false;
+    for(unsigned seconds=900;seconds<5000;seconds+=30) {
+        const auto up=outside.orbit.at(fixture.start+seconds+fixture.up_seconds*.5,outside.site);
+        const auto down=outside.orbit.at(fixture.start+seconds+fixture.up_seconds+.4+
+            fixture.down_seconds*.5,outside.site);
+        if(up&&down&&up->elevation_deg<0&&down->elevation_deg<0) {
+            outside.start=fixture.start+seconds;
+            below_horizon=true;
+            break;
+        }
+    }
+    check(below_horizon,"could not construct an out-of-pass relay fixture");
+    auto out_stations=relay_stations(outside);
+    relay_dials(outside,out_stations);
+    Scene out_scene(RelayTranslation{});
+    (void)relay_packet(out_scene,out_stations,outside,outside.start);
+    const auto out_after=outside.start+(outside.uplink.size()+block_size-1)/block_size*.02+.02;
+    check(!relay_output(out_scene,out_stations,out_after,150)[0].generated,
+          "below-horizon geometry produced a regenerative return");
 }
 
 double tone_power(const Samples& samples, double hz) {
@@ -472,6 +795,7 @@ int main() {
         am_envelope_uses_the_filtered_rf();
         terrestrial_spread_uses_shared_profiles_and_keeps_echo_tail();
         simplex_and_station_limit_are_enforced();
+        regenerative_tunnel_scene_requires_a_complete_real_uplink_and_tracks_receivers();
         std::cout << "virtual RF scene checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

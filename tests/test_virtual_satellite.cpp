@@ -1,18 +1,76 @@
 #include "datapump/virtual_radio/satellite.hpp"
 #include "datapump/satellite/health.hpp"
 #include "datapump/satellite/orbit.hpp"
+#include "datapump/satellite/observed.hpp"
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/storage.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <iostream>
 #include <limits>
+#include <numbers>
 
 using namespace datapump::virtual_radio;
 
 namespace {
+double orbit_separation_km(const datapump::satellite::Position& a,
+                           const datapump::satellite::Position& b) {
+    constexpr double radius=6378.137,flattening=1./298.257223563;
+    const double e2=flattening*(2.-flattening);
+    const auto xyz=[&](const datapump::satellite::Position& p) {
+        const double lat=p.latitude_deg*std::numbers::pi/180.;
+        const double lon=p.longitude_deg*std::numbers::pi/180.;
+        const double sinlat=std::sin(lat),coslat=std::cos(lat);
+        const double n=radius/std::sqrt(1.-e2*sinlat*sinlat);
+        return std::array<double,3>{(n+p.altitude_km)*coslat*std::cos(lon),
+            (n+p.altitude_km)*coslat*std::sin(lon),(n*(1.-e2)+p.altitude_km)*sinlat};
+    };
+    const auto x=xyz(a),y=xyz(b);
+    return std::hypot(std::hypot(x[0]-y[0],x[1]-y[1]),x[2]-y[2]);
+}
+
+bool regenerative_truth_diverges_coherently() {
+    using namespace datapump;
+    const auto records=satellite::builtin_elements();
+    const satellite::Site site{30.503322,-97.801092,0.};
+    for(const auto id:{25544,59112}) {
+        const auto record=records.find(id);
+        if(record==records.end())return false;
+        const satellite::Orbit publication(record->second);
+        virtual_radio::SatellitePaths first(virtual_radio::RelayTranslation{1});
+        virtual_radio::SatellitePaths second(virtual_radio::RelayTranslation{2});
+        const auto truth=first.regenerative_orbit(id);
+        const auto repeated=second.regenerative_orbit(id);
+        if(!truth||!repeated||truth->epoch_utc()!=publication.epoch_utc()||
+           repeated->epoch_utc()!=truth->epoch_utc())return false;
+        const auto epoch=truth->epoch_utc();
+        const auto p0=publication.at(epoch,site),t0=truth->at(epoch,site),r0=repeated->at(epoch,site);
+        if(!p0||!t0||!r0)return false;
+        const double initial=orbit_separation_km(*p0,*t0);
+        std::cout<<"Initial "<<initial<<" km\n";
+        if(initial<.2||initial>1.5||orbit_separation_km(*t0,*r0)>1e-9)return false;
+        const double day5=epoch+5.*86400.;
+        const auto p5=publication.at(day5,site),t5=truth->at(day5,site),r5=repeated->at(day5,site);
+        if(!p5||!t5||!r5)return false;
+        const double aged=orbit_separation_km(*p5,*t5);
+        const double scenario=1.+satellite::drift_curvature(id)*25.;
+        const double target=.5*satellite::drift_curvature(id)*25.;
+        std::cout<<"Day five "<<aged<<" km\n";
+        if(aged<.25*target||aged>scenario||orbit_separation_km(*t5,*r5)>1e-9)return false;
+        const double day6=day5+86400.;
+        const auto p6=publication.at(day6,site),t6=truth->at(day6,site);
+        if(!p6||!t6||orbit_separation_km(*p6,*t6)>1.+satellite::drift_curvature(id)*36.)return false;
+        const auto before=truth->at(day6-1.,site),after=truth->at(day6+1.,site);
+        if(!before||!after)return false;
+        const double finite_rate=(after->range_km-before->range_km)/2.;
+        if(std::abs(finite_rate-t6->range_rate_km_s)>.02)return false;
+    }
+    return true;
+}
+
 bool translation_envelopes() {
     for(const auto& mode:datapump::satellite::catalog()) {
         const double limit=mode.norad==43700?14.:mode.norad==43803?114.:
@@ -94,6 +152,10 @@ bool receding_passband(SatellitePaths& paths,const datapump::satellite::Orbit& o
 }
 
 int main() {
+    if(!regenerative_truth_diverges_coherently()) {
+        std::cerr<<"regenerative satellite truth did not diverge within the bounded aging scenario\n";
+        return 23;
+    }
     if(!translation_envelopes()) {
         std::cerr<<"virtual translator exceeded the per-mode range or affected a fixed service\n";
         return 16;

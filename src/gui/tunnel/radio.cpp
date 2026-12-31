@@ -44,6 +44,7 @@ struct Radio::Impl {
     std::optional<matrix_ui::Ic7100Playback> scheduled_playback;
     bool scheduled_drive_prepared=false;
     satellite::RigPlan plan;
+    unsigned packet_norad=0;
     bool configured=false;
     std::optional<bool> scheduled_fm;
     std::jthread capture;
@@ -74,6 +75,7 @@ struct Radio::Impl {
     }
     void clear_locked() {
         queue.clear();queued=0;pending_gap=true;
+        ready.notify_all();
     }
     void discard(bool value) {
         std::lock_guard lock(mutex);
@@ -88,10 +90,15 @@ struct Radio::Impl {
     void tune(satellite::RigPlan next,std::stop_token token) {
         check_stop(token);
         paired();
+        const bool packet=usb.port==virtual_radio::device_id&&packet_norad&&
+            (next.profile==satellite::RigProfile::tunnel_fm_data||
+             next.profile==satellite::RigProfile::tunnel_if);
+        next.tunnel_norad=packet?packet_norad:0;
         // Small same-mode Doppler steps preserve the AFSK audio stream.
         // Resetting the decoder at every correction would make a long
         // divided-rate block impossible to collect across a pass.
         const bool changed=!configured||next.profile!=plan.profile||next.wide_rx!=plan.wide_rx||
+            next.tunnel_norad!=plan.tunnel_norad||
             ((next.wide_rx||next.profile==satellite::RigProfile::tunnel_if||
               next.profile==satellite::RigProfile::time_usb)&&
              next.rx_dial_hz!=plan.rx_dial_hz)||
@@ -134,7 +141,11 @@ struct Radio::Impl {
                            timestamp->utc_seconds>=first-2&&timestamp->utc_seconds<=first+.1)
                             first=double(timestamp->utc_seconds);
                         timestamp.reset();
-                        std::lock_guard lock(mutex);
+                        std::unique_lock lock(mutex);
+                        // The virtual scene runs only as fast as its receivers.
+                        // Backpressure here also keeps the dial near capture UTC.
+                        if(device==virtual_radio::device_id)
+                            ready.wait(lock,stop,[&]{return suppress||queued<2*virtual_radio::block_size;});
                         if(stop.stop_requested())return false;
                         if(suppress||pcm.empty())return true;
                         if(pcm.size()>queue_limit-queued)
@@ -206,6 +217,7 @@ struct Radio::Impl {
         const auto count=std::min(max_samples,front.pcm.size());
         RadioBlock result{front.start_utc,front.rx_hz,front.discontinuity,{front.pcm.begin(),front.pcm.begin()+count}};
         queued-=count;
+        ready.notify_all();
         if(count==front.pcm.size())queue.pop_front();
         else {
             front.pcm.erase(front.pcm.begin(),front.pcm.begin()+count);
@@ -247,6 +259,13 @@ Radio::Radio(matrix_ui::SatelliteHardware hardware,TransportFactory transport,ma
 Radio::~Radio() {try {stop();}catch(...) {}}
 void Radio::stop() {impl_->stop();}
 void Radio::pause_receive() {impl_->discard(true);}
+double Radio::queued_seconds() const {
+    std::lock_guard lock(impl_->mutex);
+    return double(impl_->queued)/radio_sample_rate;
+}
+void Radio::track_packet(unsigned norad) {
+    impl_->packet_norad=norad;
+}
 RadioBlock Radio::receive(double hz,std::size_t count,std::stop_token stop) {
     return impl_->receive(hz,count,stop,satellite::RigProfile::tunnel_fm_data);
 }
@@ -288,7 +307,9 @@ RadioBlock Radio::receive_manual(const std::string& device,std::string_view chan
 
 void Radio::transmit(RadioTuning requested,double requested_power_watts,std::span<const float> pcm,
                      bool approved,std::stop_token token,std::function<RadioTuning()> doppler,
-                     std::function<bool()> still_authorized) {
+                     std::function<bool()> still_authorized,
+                     std::function<void(std::span<const float>)> on_transmit_samples,
+                     const PacketTones& relay_tones) {
     check_stop(token);
     if(!approved)throw std::runtime_error("Satellite Tunnel transmission requires explicit operator approval");
     requested=tuning(requested);
@@ -300,6 +321,8 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
        std::ranges::any_of(pcm,[](float value){return !std::isfinite(value)||std::abs(value)>1;}))
         throw std::runtime_error("Invalid Satellite Tunnel 48 kHz transmit PCM block");
     auto& s=*impl_;
+    const auto station=s.usb.port==virtual_radio::device_id?virtual_radio::endpoint():nullptr;
+    const auto epoch=station?station->epoch():0;
     if(s.scheduled_fm&&*s.scheduled_fm!=requested.scheduled_fm)
         throw std::runtime_error("Satellite Tunnel transmission profile changed during the scheduled pass");
     if(!s.scheduled_fm)s.scheduled_fm=requested.scheduled_fm;
@@ -359,6 +382,7 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
             if(position==pcm.size())return std::size_t{0};
             const auto count=std::min(output.size(),pcm.size()-position);
             std::copy_n(pcm.begin()+position,count,output.begin());
+            if(on_transmit_samples)on_transmit_samples(pcm.subspan(position,count));
             position+=count;
             return count;
         },token,[&](const audio::StreamFormat& format) {
@@ -385,13 +409,19 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
                     throw std::runtime_error("Paired IC-7100 device or playback changed during scheduled FM-D preparation");
             }
             const auto error=s.rig->key_transmit([&] {
-                return !token.stop_requested()&&(!still_authorized||still_authorized());
+                return !token.stop_requested()&&(!still_authorized||still_authorized())&&
+                       (!station||station->epoch()==epoch);
             });
             if(!error.empty())throw std::runtime_error(error);
             keyed=true;
+            if(station&&!relay_tones.down.empty())station->packet_waveform(relay_tones.up,relay_tones.down);
         },audio::ChannelMode::stereo,options);
         check_stop(token);
         if(!keyed||position!=pcm.size())throw std::runtime_error("Satellite Tunnel playback incomplete");
+        if(station&&!relay_tones.down.empty()) {
+            if(station->epoch()!=epoch)throw std::runtime_error("Virtual pass changed during transmission");
+            station->packet_complete();
+        }
     } catch(...) {failure=std::current_exception();}
     // The rig owns uncertain key attempts too. Always finish, including when
     // the output open, on_format, key acknowledgement or source callback fails.

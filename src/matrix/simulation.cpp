@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -3289,13 +3290,23 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 const auto elapsed = std::chrono::duration<long double>{elapsed_capture(offset)};
                 receiver.set_capture_utc(*capture_utc + std::chrono::round<std::chrono::nanoseconds>(elapsed));
             }
-            receipts = receiver.push(chunk, stop);
+            // Decide an RF candidate on all real samples available at its
+            // deadline, including the last incomplete detector aperture.
+            const bool drain = offset + count == output_count ||
+                               (tuner && tuner->confirmation_due(offset + count));
+            receipts = receiver.push_stream(chunk, drain, stop);
             if (missed) receipts.insert(receipts.begin(), std::move(*missed));
         }
         work.receiver_seconds += elapsed(receiver_started);
         if (tuner && (!tuner->report().confirmed || !receipts.empty()) && !stop.stop_requested()) {
             const auto tuner_started = Clock::now();
             tuner->observe(chunk, offset + count, receipts, stop);
+            if (dispatching && !tuner->dispatching_data()) {
+                // A keyed recenter can end a capture early. These final
+                // receipts still belong to the old dial, before skip_input.
+                auto tail = receiver.push_stream({}, true, stop);
+                std::move(tail.begin(), tail.end(), std::back_inserter(receipts));
+            }
             work.receiver_seconds += elapsed(tuner_started);
         }
         const auto now = Clock::now();

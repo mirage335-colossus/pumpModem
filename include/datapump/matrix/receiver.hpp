@@ -452,6 +452,8 @@ struct InterferenceReport {
     unsigned max_lines = 0;
     // Counts can overlap when a burst arrives during a swept or fixed line.
     std::uint64_t transient_samples = 0, swept_samples = 0;
+    // Physical IQ awaiting line confirmation is separate from scorer backlog.
+    std::uint64_t lookahead_samples = 0, pending_samples = 0, retrospective_samples = 0;
 };
 
 struct Processing {
@@ -560,6 +562,10 @@ public:
     // EOF never acts as quiet.
     std::vector<Receipt> push(std::span<const Sample>, std::stop_token = {},
                               std::size_t pending_capture_samples = 0);
+    // Live capture and simulation allow bounded lookahead before projection.
+    // Drain at the real end of a finite source. This adds no quiet samples.
+    std::vector<Receipt> push_stream(std::span<const Sample>, bool drain = false,
+                                    std::stop_token = {}, std::size_t pending_capture_samples = 0);
     // Dates the next IQ sample using the capture clock. A continuous update
     // refreshes the UTC search prior without changing a DATA-established lock.
     // Long power reception also retains sparse dates near historical onsets.
@@ -580,6 +586,8 @@ private:
     friend class ReceiveBank;
     // Multiple satellite calendars share one conditioned replay history.
     Receiver(Profile, const Crypto&, Search, bool shared_input);
+    void ingest(std::span<const Sample>, std::span<const Sample> original, bool conditioned,
+                std::stop_token, std::vector<Receipt>&);
     // Rebase onto retained physical IQ at an absolute capture coordinate.
     // The bank must provide a fresh UTC anchor before the first sample.
     void restart_at(std::uint64_t sample, bool after_completion = false);

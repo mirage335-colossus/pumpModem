@@ -1,4 +1,5 @@
 #include "controller.hpp"
+#include "coverage.hpp"
 #include "datapump/virtual_radio/device.hpp"
 #include "plots.hpp"
 #include "../satellite_power.hpp"
@@ -9,6 +10,9 @@
 #include "session.hpp"
 #include "../satellite_clock.hpp"
 #include "screen.hpp"
+#include "../satellite_views.hpp"
+#include "../matrix/pointing.hpp"
+#include "../matrix/satellite_globe.hpp"
 #include "../audio_controls.hpp"
 #include "../text_policy.hpp"
 #include "datapump/audio_entropy.hpp"
@@ -91,12 +95,19 @@ std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double
                 const auto plan=schedule(s,relay,{&*window,1},now+preparation_seconds(s,relay),
                                          size,file,resume,false,&mission);
                 if(!plan.window.repetitions) {
-                    if(!mission.prediction_valid(relay.norad,window->start_utc,window->start_utc))
+                    if(!mission.displacement_km(relay.norad,window->start_utc,window->start_utc))
                         line<<"prediction unavailable";
                     else if(s.destination)line<<"no usable window for both sites";
-                    else line<<"too short or prediction expires";
+                    else {
+                        const auto limit=coverage(s,mission,relay,plan.divider,plan.sonate_required!=0,
+                                                  window->peak_utc,window->peak_utc);
+                        if(!limit.available)line<<"trajectory unavailable";
+                        else if(limit.uplink_hz>tunnel::packet_capture_hz)line<<"uplink uncertainty exceeds capture near peak";
+                        else if(limit.downlink_hz>limit.receiver_hz)line<<"downlink uncertainty exceeds RX search near peak";
+                        else line<<"too little guarded visibility";
+                    }
                 } else if(plan.partial)line<<"partial · "<<plan.exchanges()<<" fields";
-                else if(!mission.prediction_valid(relay.norad,plan.window.open,
+                else if(!mission.displacement_km(relay.norad,plan.window.open,
                         std::min(plan.window.close,plan.window.open+plan.exchanges()*plan.train.exchange)))
                     line<<"prediction expires";
                 else line<<"alternate pass";
@@ -152,6 +163,7 @@ struct Controller::Impl {
     bool probing=false,worker_failed=false,check_release=false,manual=false;
     std::string input_device="default",input_channels="left";
     std::uint64_t shift_hz=0;
+    double shift_ppm=.5;
     Clock::time_point retry{};
     std::string last_outcome;
     tunnel::Keys keys;
@@ -160,6 +172,7 @@ struct Controller::Impl {
     // The live worker owns its operational mission. It passes move-only
     // snapshots through the bounded mailbox; the UI never reads worker state.
     std::optional<tunnel::Mission> operational_mission;
+    std::shared_ptr<virtual_radio::Endpoint> operational_station;
     bool auto_sonate=false,scan_chosen=false;
     RelaySelection auto_relays=Settings{}.auto_relays;
     std::optional<ApprovedPass> tx_offer,noise_offer;
@@ -167,12 +180,19 @@ struct Controller::Impl {
     void invalidate_offers() {tx_offer.reset();noise_offer.reset();}
     double altitude=0;
     Clock::time_point redraw{},reload{};
+    std::uint64_t preview_epoch=0;
     BitmapSource sky,expanded_sky,scale;
+    matrix_ui::MapView map_view;
+    std::vector<matrix_ui::MapSatellite> map_pins;
+    bool map_globe_oriented=false;
+    struct MapDrag {unsigned x=0,y=0,width=0,height=0;std::uint64_t revision=0;matrix_ui::MapView start;bool active=false,moved=false;};
+    MapDrag map_drag;
     C picking=C::none;
     Profile preview_radio;
     std::optional<Profile> active_radio;
     std::string map_label;
     Waterfall waterfall;
+    bool waterfall_transmitting=false;
     struct Item {std::string id;Message message;};
     std::deque<Item> inbox;
     // A simulated peer never displaces a live message. Re-render the last
@@ -188,19 +208,43 @@ struct Controller::Impl {
     // One worker owns the session and all the DSP state. Only snapshots
     // cross this bounded mailbox, never rig or signal-processing objects.
     struct KeyResult {std::vector<tunnel::KeyChoice> groups;std::string path,error,warning;std::uint64_t completion=0;bool generated=false;};
+    struct PlotSamples {std::vector<float> pcm;bool intensive=false,transmit=false,gap=false;};
+    bool new_segment=true;
     struct Updates {
         std::string status,report;
         std::optional<Profile> radio;
         std::optional<KeyResult> key;
         std::optional<tunnel::Mission> prediction;
+        std::shared_ptr<virtual_radio::Endpoint> prediction_station;
         std::deque<Message> messages;
-        std::vector<float> samples;
-        bool intensive=false;
+        std::deque<PlotSamples> samples;
+        std::size_t sample_count=0;
     } updates;
     // Mailboxes are independent of message delivery and never hold any
     // strings from a broadcast decoder. A fix takes minutes to acquire.
     std::optional<TimeFix> time_fix;
     std::mutex mutex;
+    void plot_samples(std::span<const float> input,bool intensive,bool transmit) {
+        std::lock_guard lock(mutex);
+        constexpr std::size_t limit=4*tunnel::sample_rate;
+        if(input.size()>limit)input=input.last(limit);
+        if(input.empty())return;
+        if(!new_segment&&!updates.samples.empty()&&updates.samples.back().intensive==intensive&&
+           updates.samples.back().transmit==transmit) {
+            auto& last=updates.samples.back().pcm;
+            last.insert(last.end(),input.begin(),input.end());
+        } else updates.samples.push_back({std::vector<float>(input.begin(),input.end()),intensive,transmit,new_segment});
+        new_segment=false;
+        updates.sample_count+=input.size();
+        while(updates.sample_count>limit&&!updates.samples.empty()) {
+            auto& first=updates.samples.front().pcm;
+            const auto remove=std::min(updates.sample_count-limit,first.size());
+            first.erase(first.begin(),first.begin()+static_cast<std::ptrdiff_t>(remove));
+            updates.sample_count-=remove;
+            if(first.empty())updates.samples.pop_front();
+            if(!updates.samples.empty())updates.samples.front().gap=true;
+        }
+    }
     void reset_clock_scan() {
         ++memory.clock.generation;
         memory.clock.receive_ms=0;
@@ -211,6 +255,10 @@ struct Controller::Impl {
     std::atomic_bool done=false;
     execution::Task worker;
     explicit Impl(matrix_ui::SatelliteHardware hw,bool allow):hardware(std::move(hw)),allow_radio(allow) {
+        map_view.projection("flat");
+        auto& map_projection=f(F::tunnel_map_projection);
+        map_projection.options=ui::satellite_projections();map_projection.selected="flat";
+        ui::satellite_rotation_choices(f(F::tunnel_map_rotation),"flat");
         if(allow_radio)hardware.use_local_defaults(); // discovery is sysfs-only; no rig/audio is claimed here
         auto& channel=f(F::tunnel_channel);
         choices(channel,"0",numbers({0,1,2,3,4,5,6,7,8,9,10},""));
@@ -308,13 +356,17 @@ struct Controller::Impl {
         s.keys=keys;s.channel=f(F::tunnel_channel).text;s.radius_miles=radius_miles;
         if(!receiving||!manual)s.site=self_site();
         if(!receiving)s.destination=other_site();
+        s.destination_radius_miles=destination.radius_miles;
+        s.shift_ppm=shift_ppm;
         s.target=f(F::tunnel_target).selected;s.callsign=f(F::tunnel_callsign).text;
         s.auto_relays=auto_relays;
         s.divider=divider();
         s.live=live();s.manual=s.live&&manual;
+        if(s.live&&!s.manual)s.virtual_station=virtual_radio::endpoint();
         s.input_device=input_device;s.input_channels=input_channels;s.shift_hz=shift_hz;
         s.tx_power=ui::satellite_power_selection(f(F::tunnel_power).selected).value();
-        if(!s.live)s.simulation_imports=simulation_imports;
+        if(!s.live||s.virtual_station)s.simulation_imports=simulation_imports;
+        s.if_capacity=s.virtual_station||memory.if_capacity.load();
         const auto& policy=f(F::tunnel_pass_use).selected;
         if(policy=="auto")s.sweep_policy=SweepPolicy::automatic;
         else if(policy=="page")s.sweep_policy=SweepPolicy::page;
@@ -437,6 +489,11 @@ struct Controller::Impl {
         std::string_view modes;
         try {
             const auto s=settings();
+            if(operational_station!=s.virtual_station) {
+                operational_mission.reset();
+                operational_station=s.virtual_station;
+                reload={};invalidate_offers();
+            }
             if(s.site!=mission->station())mission->station(s.site);
             if(mission->radius_miles()!=s.radius_miles)mission->radius_miles(s.radius_miles);
             // A receive-only clock correction cannot move a transmit key.
@@ -456,14 +513,15 @@ struct Controller::Impl {
                     const auto tag=usb&&!usb.serial.empty()?satellite::beacon_receiver_tag(usb.serial):0;
                     // Re-entering Live should not require writing a checked
                     // model to disk or having to restart Monitor first.
-                    if(!operational_mission&&tag&&memory.mission.receiver()==tag&&
-                       memory.mission.station()==s.site&&memory.mission.radius_miles()==s.radius_miles)
-                        operational_mission=memory.mission.snapshot();
+                    auto& owner=memory.model(s);
+                    if(!operational_mission&&tag&&owner.receiver()==tag&&
+                       owner.station()==s.site&&owner.radius_miles()==s.radius_miles)
+                        operational_mission=owner.snapshot();
                     // Never attach a live receiver or checked session fits
                     // to the independent simulation preview.
                     if(!operational_mission)operational_mission.emplace();
                     idle_model=&*operational_mission;
-                    idle_model->exchange(exchange);
+                    idle_model->exchange(s.virtual_station?memory.practice_imports:exchange);
                     idle_model->station(s.site);
                     idle_model->radius_miles(s.radius_miles);
                     idle_model->receiver(tag);
@@ -494,7 +552,7 @@ struct Controller::Impl {
             update_loss_control();
             if(draw) {
                 sky=map(*view,target?target->id:"",now,s.destination,false,destination.radius_miles);
-                expanded_sky=map(*view,target?target->id:"",now,s.destination,true,destination.radius_miles);
+                expanded_sky=map(*view,target?target->id:"",now,s.destination,true,destination.radius_miles,map_view,&map_pins);
             }
             map_label=s.destination?"Planning for both stations":"Planning for local coverage";
             const auto fc=target?view->forecast(target->id,now,5,86400):tunnel::Forecast{};
@@ -561,16 +619,17 @@ struct Controller::Impl {
                     else if(!tx_offer)line<<" · "<<schedule_time_label(s.site,plan.open);
                     if(plan.repetitions&&plan.close-plan.open+.001<seconds)line<<" · partial";
                     const double planned_end=std::min(plan.close,plan.open+seconds);
-                    const bool valid=plan.repetitions&&view->prediction_valid(target->norad,
-                        plan.open,planned_end);
+                    const auto limit=coverage(s,*view,*target,tx.divider,tx.sonate_required!=0,
+                                              plan.open,planned_end);
                     if(fc.receive_hint)line<<" · RX-only orbit hint · TX uses publication";
                     else if(!fc.corrected)line<<" · published orbit only · no validated local fit";
                     else if(fc.observed)line<<" · checked orbital fit";
                     else line<<" · checked phase correction";
                     if(fc.historical_guard)line<<" · widened RX search";
                     if(!plan.repetitions)line<<" · no complete window";
-                    else if(!valid)line<<" · prediction not valid through planned window; TX unavailable";
-                    else line<<" · model valid through "<<schedule_time_label(s.site,fc.valid_until_utc);
+                    else if(!limit.fits())line<<" · outside visibility or Doppler allowance";
+                    else line<<" · modeled TX ±"<<std::ceil(limit.uplink_hz)<<"/"<<tunnel::packet_capture_hz
+                             <<" Hz · RX ±"<<std::ceil(limit.downlink_hz)<<"/"<<limit.receiver_hz<<" Hz";
                 } else {
                     if(s.simulation_seconds)
                         line<<(plan.repetitions?" · fits ":" · exceeds ")<<s.simulation_seconds<<" s";
@@ -775,8 +834,9 @@ struct Controller::Impl {
         if(ready.radio){active_radio=std::move(ready.radio);++revision;}
         if(ready.prediction) {
             try {
-                if(ready.prediction->station()==settings(true).site&&
+                if(ready.prediction_station==virtual_radio::endpoint()&&ready.prediction->station()==settings(true).site&&
                    ready.prediction->radius_miles()==radius_miles) {
+                    operational_station=ready.prediction_station;
                     operational_mission=std::move(ready.prediction);
                     redraw={};
                 } else {
@@ -790,7 +850,16 @@ struct Controller::Impl {
             }
         }
         for(auto& item:ready.messages)add(std::move(item));
-        if(!ready.samples.empty()){waterfall.append(ready.samples,ready.intensive);++revision;}
+        if(!ready.samples.empty()) {
+            for(const auto& part:ready.samples) {
+                if(part.gap||waterfall_transmitting!=part.transmit) {
+                    waterfall.discontinuity();
+                    waterfall_transmitting=part.transmit;
+                }
+                waterfall.append(part.pcm,part.intensive);
+            }
+            ++revision;
+        }
         if(!ready.report.empty()) {
             auto& log=f(F::tunnel_suite_results).text;
             if(f(F::tunnel_test_to_fail).checked)append_failures(log,ready.report);
@@ -1048,19 +1117,22 @@ struct Controller::Impl {
                 std::lock_guard lock(mutex);
                 if(generation==memory.clock.generation)time_fix=fix;
             };
-            events.prediction=[this](tunnel::Mission snapshot) {
+            events.prediction=[this,source=job.settings.virtual_station](tunnel::Mission snapshot) {
                 std::lock_guard lock(mutex);
+                updates.prediction_station=source;
                 updates.prediction=std::move(snapshot);
             };
             events.samples=[this](std::span<const float> pcm,bool intensive) {
-                std::lock_guard lock(mutex);
-                constexpr std::size_t limit=4*tunnel::sample_rate;
-                if(pcm.size()>limit)pcm=pcm.last(limit);
-                if(updates.samples.size()+pcm.size()>limit)
-                    updates.samples.erase(updates.samples.begin(),updates.samples.begin()+
-                        static_cast<std::ptrdiff_t>(updates.samples.size()+pcm.size()-limit));
-                updates.samples.insert(updates.samples.end(),pcm.begin(),pcm.end());updates.intensive=intensive;
+                plot_samples(pcm,intensive,false);
             };
+            events.transmit_samples=[this](std::span<const float> pcm,bool intensive) {
+                plot_samples(pcm,intensive,true);
+            };
+            events.plot_gap=[this] {
+                std::lock_guard lock(mutex);
+                new_segment=true;
+            };
+            events.plot_gap();
             events.received=[this](Message message) {
                 std::lock_guard lock(mutex);
                 if(memory.clear_rx.load())return;
@@ -1140,7 +1212,7 @@ std::optional<ScanStation> Controller::scan_station() const {
 }
 std::vector<PassTarget> Controller::virtual_pass_targets() const {
     const auto& p=*impl_;
-    const tunnel::Mission* mission=p.operational_mission?&*p.operational_mission:
+    const tunnel::Mission* mission=p.operational_mission&&p.operational_station==virtual_radio::endpoint()?&*p.operational_mission:
                                     p.mission?&*p.mission:nullptr;
     if(!mission)return {};
     satellite::Site site;
@@ -1156,7 +1228,7 @@ std::vector<PassTarget> Controller::virtual_pass_targets() const {
         if(!relay||!datapump::tunnel::available(*relay,5))continue;
         const auto orbit=mission->tracking_orbit(relay->norad,now);
         if(!orbit)continue;
-        out.push_back({relay->norad,*orbit,site,{},5.,true});
+        out.push_back({relay->norad,*orbit,site,mission->correction(relay->norad,now).value_or(satellite::Adjustment{}),5.,true});
     }
     return out;
 }
@@ -1190,6 +1262,10 @@ void Controller::poll(bool available) {
     if(p.station!=available){p.station=available;p.reload={};p.redraw={};p.refresh();}
     if(p.busy())p.drain();
     if(!available)p.interrupt_rx();
+    if(const auto station=virtual_radio::endpoint();station&&p.preview_epoch!=station->epoch()) {
+        p.preview_epoch=station->epoch();
+        p.redraw={};
+    }
     if(!p.managing&&Clock::now()>=p.redraw)p.preview();
     if(!p.managing&&available&&p.allow_radio&&p.live()&&!p.busy()&&!p.pending&&
        !p.memory.clock.applying&&!p.check_release&&Clock::now()>=p.retry&&
@@ -1207,12 +1283,13 @@ const char* Controller::listen_label() const {
     if(impl_->f(F::tunnel_probes).checked)return "Start probes";
     return impl_->check_release?"Retry RX":"Restart RX";
 }
-void Controller::radio_input(bool manual,std::string device,std::string channels,std::uint64_t shift_hz) {
+void Controller::radio_input(bool manual,std::string device,std::string channels,std::uint64_t shift_hz,double shift_ppm) {
     auto& p=*impl_;
     if(!p.configurable()||p.paused()||p.pending)return;
-    if(p.manual==manual&&(!manual||(device==p.input_device&&channels==p.input_channels&&shift_hz==p.shift_hz)))return;
+    if(p.manual==manual&&p.shift_ppm==shift_ppm&&(!manual||(device==p.input_device&&channels==p.input_channels&&shift_hz==p.shift_hz)))return;
     p.interrupt_rx();
     if(!p.scan_chosen)p.f(F::tunnel_acquisition).selected=manual?"usb":"if";
+    p.shift_ppm=shift_ppm;
     p.manual=manual;p.input_device=std::move(device);p.input_channels=std::move(channels);p.shift_hz=shift_hz;
     p.memory.clear_listeners();p.reset_clock_scan();p.active_radio.reset();p.operational_mission.reset();
     p.f(F::tunnel_monitor_echo).checked=p.f(F::tunnel_probes).checked=false;
@@ -1357,6 +1434,44 @@ void Controller::select(F id,std::string value) {
     }
     const auto found=std::ranges::find(state.options,value,&ui::Option::id);
     if(found==state.options.end()||!found->enabled)return;
+    if(id==F::tunnel_map_projection) {
+        state.selected=value;
+        p.map_view.projection(value);
+        try {
+            p.map_view.observer=p.self_site();
+            if(value=="globe"&&!p.map_globe_oriented) {
+                p.map_view.latitude_deg=p.map_view.observer.latitude_deg;
+                p.map_view.longitude_deg=p.map_view.observer.longitude_deg;
+                p.map_globe_oriented=true;
+            }
+        } catch(const Error&) {}
+        ui::satellite_rotation_choices(p.f(F::tunnel_map_rotation),value);
+        p.map_drag={};p.redraw={};p.preview();
+        return;
+    }
+    if(id==F::tunnel_map_rotation) {
+        state.selected=value;
+        if(value=="rotate")return;
+        satellite::Site home{};
+        try {home=p.self_site();} catch(const Error&) {}
+        if(p.map_view.sky) {
+            p.map_view.rotate_sky(value);
+            p.map_view.observer=home;
+        } else if(p.map_view.globe) {
+            if(value=="home") {p.map_view.latitude_deg=home.latitude_deg;p.map_view.longitude_deg=home.longitude_deg;}
+            else if(value=="east")p.map_view.longitude_deg=std::remainder(p.map_view.longitude_deg+30.,360.);
+            else if(value=="west")p.map_view.longitude_deg=std::remainder(p.map_view.longitude_deg-30.,360.);
+            else if(value=="north")p.map_view.latitude_deg=std::min(90.,p.map_view.latitude_deg+20.);
+            else if(value=="south")p.map_view.latitude_deg=std::max(-90.,p.map_view.latitude_deg-20.);
+            else if(value=="opposite") {
+                p.map_view.longitude_deg=std::remainder(p.map_view.longitude_deg+180.,360.);
+                p.map_view.latitude_deg=-p.map_view.latitude_deg;
+            }
+            p.map_view.latitude_deg=std::clamp(p.map_view.latitude_deg,-90.,90.);
+        }
+        p.map_drag={};p.redraw={};p.preview();
+        return;
+    }
     if(id==F::tunnel_channel) {
         if(value=="suggest")activate(C::tunnel_suggest_channel);
         else edit(id,std::move(value));
@@ -1484,8 +1599,8 @@ void Controller::activate(C command) {
             for(auto f:{F::tunnel_files,F::tunnel_received}){p.f(f).records.clear();p.f(f).selected.clear();}
             if(!p.busy()||!p.live()||suite(p.operation))p.memory.clear_listeners();
             p.memory.clear_rx=true;
-            p.display_simulated(true);p.inbox.clear();p.selected.clear();p.waterfall.clear();
-            {std::lock_guard lock(p.mutex);p.updates.messages.clear();p.updates.samples.clear();}
+            p.display_simulated(true);p.inbox.clear();p.selected.clear();p.waterfall.clear();p.waterfall_transmitting=false;
+            {std::lock_guard lock(p.mutex);p.updates.messages.clear();p.updates.samples.clear();p.updates.sample_count=0;}
             p.status("Received history cleared.");p.refresh();return;
         }
         if(command==C::tunnel_suggest_channel){edit(F::tunnel_channel,tunnel::suggest_channel());return;}
@@ -1577,13 +1692,54 @@ void Controller::map_click(unsigned x,unsigned y,unsigned width,unsigned height,
     const auto action=right?C::tunnel_pick_up:p.picking;
     if(action==C::none||!enabled(action)||p.revision!=revision||!width||!height||
        width>16384||height>16384)return;
-    const auto site=matrix_ui::satellite_site(x,y,width,height,expanded);
+    auto view=p.map_view;
+    try {view.observer=p.self_site();} catch(const Error&) {}
+    const auto site=matrix_ui::satellite_site(x,y,width,height,expanded,view,p.map_pins);
     if(!site)return;
     const bool up=action==C::tunnel_pick_up;
     edit(up?F::tunnel_latitude:F::tunnel_rx_latitude,coordinate_text(site->latitude_deg));
     edit(up?F::tunnel_longitude:F::tunnel_rx_longitude,coordinate_text(site->longitude_deg));
     p.picking=C::none;
     p.preview();
+}
+void Controller::map_pointer(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,
+        bool expanded,bool press,bool dragging,bool click,bool right,bool release,bool cancel) {
+    auto& p=*impl_;
+    if(cancel){p.map_drag={};return;}
+    if(!width||!height||width>16384||height>16384)return;
+    if(press) {
+        if(revision!=p.revision)return;
+        p.map_drag={x,y,width,height,revision,p.map_view,true,false};
+        return;
+    }
+    if(dragging) {
+        if(!p.map_drag.active||p.map_drag.revision!=revision||p.map_drag.width!=width||p.map_drag.height!=height) {
+            p.map_drag={x,y,width,height,revision,p.map_view,true,false};
+        } else {
+            const double dx=double(x)-p.map_drag.x,dy=double(y)-p.map_drag.y;
+            const double radius=matrix_ui::SatelliteGlobe(width,height,p.map_view,{}).surface.radius;
+            const double step=p.map_view.sky?matrix_ui::Pointing::drag_step(width,height):90./std::max(1.,radius);
+            p.map_view.drag_from(p.map_drag.start,dx,dy,step);
+            try {p.map_view.observer=p.self_site();} catch(const Error&) {}
+            p.map_drag.moved=true;
+            p.redraw={};p.preview();p.map_drag.revision=p.revision;
+        }
+        return;
+    }
+    if(click&&!dragging&&!p.map_drag.active) {
+        map_click(x,y,width,height,revision,expanded,right);
+        return;
+    }
+    if(release) {
+        if(p.map_drag.active&&p.map_drag.moved) {
+            p.map_drag={};
+            p.map_view.finish_rotation();
+            p.redraw={};p.preview();
+        } else {
+            p.map_drag={};
+            if(click)map_click(x,y,width,height,revision,expanded,right);
+        }
+    }
 }
 BitmapSource Controller::bitmap(ui::Bitmap id,bool expanded) const {
     if(id==ui::Bitmap::satellite_tuning_bar)return impl_->scale;
@@ -1596,6 +1752,7 @@ std::string Controller::caption(ui::Bitmap id) const {
         if(impl_->picking==C::tunnel_pick_down)return "Click the map to place the downlink site";
         return impl_->map_label;
     }
+    if(impl_->waterfall_transmitting)return "TX audio · FM-D · Bell 202 · 1200 / 2200 Hz";
     const auto& mode=impl_->active_radio?impl_->active_radio->mode:impl_->preview_radio.mode;
     return waterfall_caption(mode=="FM-D"?1:impl_->divider(),mode=="IF 12 kHz");
 }

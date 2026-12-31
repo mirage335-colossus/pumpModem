@@ -33,12 +33,14 @@ struct Outcome {
     bool exact_data=false,any_data=false,complete=false;
     double seconds=0.;
     std::uint64_t backlog=0;
+    std::uint64_t projection_units=0;
     std::uint64_t conditioned_samples=0;
     unsigned max_lines=0;
     std::uint64_t pulses=0, swept=0;
     std::vector<Receipt> receipts;
 };
-inline Outcome receive(std::span<const Sample> iq,bool suppress,bool blind=false,bool wrong_key=false) {
+inline Outcome receive(std::span<const Sample> iq,bool suppress,bool blind=false,bool wrong_key=false,
+                       bool causal=false) {
     const auto right_key=datapump::Crypto::amateur();
     std::array<std::uint8_t,64> wrong_serpent{},wrong_aes{};
     wrong_serpent.fill(0x5a);
@@ -60,13 +62,15 @@ inline Outcome receive(std::span<const Sample> iq,bool suppress,bool blind=false
     Receiver rx(p,key,s);
     const auto before=std::chrono::steady_clock::now();
     Outcome out;
-    out.receipts=rx.push(iq);
+    out.receipts=causal ? rx.push(iq) : rx.push_stream(iq,true);
     out.seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-before).count();
-    out.backlog=rx.processing().backlog_samples;
-    out.conditioned_samples=rx.processing().interference.conditioned_samples;
-    out.max_lines=rx.processing().interference.max_lines;
-    out.pulses=rx.processing().interference.transient_samples;
-    out.swept=rx.processing().interference.swept_samples;
+    const auto stats=rx.processing();
+    out.backlog=stats.backlog_samples;
+    out.projection_units=stats.projection.units;
+    out.conditioned_samples=stats.interference.conditioned_samples;
+    out.max_lines=stats.interference.max_lines;
+    out.pulses=stats.interference.transient_samples;
+    out.swept=stats.interference.swept_samples;
     constexpr std::uint16_t expected=0x3ec;
     for(const auto& r:out.receipts) {
         out.any_data|=r.decision==Decision::data;
@@ -255,7 +259,7 @@ inline void occupied_slots() {
     for(std::size_t offset=0;offset<iq.size();) {
         const auto n=std::min<std::size_t>({2048,iq.size()-offset,block-offset%block});
         if(offset==2*block) check(next>0,"No DATA admitted before interference");
-        const auto receipts=rx.push(std::span(iq).subspan(offset,n));
+        const auto receipts=rx.push_stream(std::span(iq).subspan(offset,n),offset+n==iq.size());
         offset+=n;
         for(const auto& r:receipts) {
             if(r.decision==Decision::data) {
@@ -333,7 +337,7 @@ inline void blind_page(Background background=Background::carrier) {
         const auto began=std::chrono::steady_clock::now();
         while(!input.empty()) {
             const auto batch=input.first(std::min<std::size_t>(4096,input.size()));
-            for(const auto& r:rx.push(batch)) {
+            for(const auto& r:rx.push_stream(batch,batch.size()==input.size())) {
                 if(r.decision==Decision::data) {
                     check(count<payload.size() && r.payload==payload[count] && !closures &&
                           r.ordinal==utc_transmit_word_address(p,start,count),

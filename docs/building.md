@@ -504,6 +504,15 @@ Use `./build.sh test tunnel` for native payload, receiver, security, interrupted
 stream, planning, simulated radio, observation and GUI tests. The group
 includes recorded WWV replay, probe gating, narrow and wide Doppler
 measurements and [offline endurance checks](satellite-tunnel.md#offline-maintenance-checks).
+On Linux, `virtual_tunnel` launches the same native test executable as
+a separate pipe guest with an isolated catalog and a simulated radio.
+It requires an ordinary guest decode on FM-D after an armed skip, plus
+rejection of a keyed interruption and a replacement station. The longer
+IF exercise uses `DATAPUMP_TEST_TUNNEL_IF=1 XDG_DATA_HOME="$PWD/build/dev/virtual-tests/tunnel/if-data" build/dev/virtual-tests/tunnel/test_virtual_tunnel`.
+These fixtures do not key hardware. The `tunnel_packet_carrier` checks
+exercise displaced scheduled fields in both IF orientations, and
+`tunnel_gui` compares the same pass under different receiver limits.
+
 For SONATE-2, `build/dev/test_tunnel_sonate --survey` reports coverage by
 elevation and complete-page feasibility. The [study](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
 gives individual USB-D waveform replay commands and their distinct limits.

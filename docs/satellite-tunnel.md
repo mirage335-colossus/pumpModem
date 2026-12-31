@@ -50,7 +50,11 @@ when no reference or clock survey is due. Those samples cannot confirm
 a quiet pass or update the orbit.
 
 The waterfall adds each new row at the bottom and scrolls previous rows
-upward. Unused history stays blank, including after **Clear received**.
+upward. During transmission it shows the actual Bell 202 uplink audio
+after the selected digital gain. The **TX audio** caption identifies the
+source. The display drops partial FFT input across an interruption or a
+change of direction. Display samples cannot enter either receiver.
+Unused history stays blank, including after **Clear received**.
 
 For an independently tuned receiver, choose **Manual** under **Radio
 control**. Select **Audio device** and, if needed, **Channels** in
@@ -104,11 +108,84 @@ disconnected. After approval, the application waits for station ownership and
 the IC-7100 USB connection. SONATE-2 skips expired grid slots and keeps the
 original UTC keys. A one-pass page still needs enough keys for completion.
 Standard trains require their original start. If the pass expires, the
-application needs a new approval. A clock jump, conflicting radio identity
+application needs a new approval. A system clock jump, conflicting radio identity
 or changed trajectory also stops the job for review. **Cancel** disarms a
 waiting or active schedule. Closing the application ends the approval.
 Check the reason beside **Transmit** if it is unavailable. Live **Transmit
 noise** and active probes always require a specific target.
+
+## Virtual packet relays
+
+For two processes on one computer follow the
+[virtual practice instructions](virtual-transceiver.md#satellite-tunnel-practice).
+Keep **Live audio** selected for the shared virtual radio. The separate
+**Simulation** source runs the local offline experiment. **Acc** remains
+available to the virtual host during a scheduled send. A forward jump
+before transmission can reach an approved window. Skipping past it
+cannot authorize the next pass. Clock rate changes do not relax the
+pass coverage, station identity, power or key-time checks.
+
+For each packet spacecraft the host derives one synthetic SGP4 trajectory
+from the local publication. It shifts the initial phase by roughly half a
+kilometre and varies the drag term to target half the quadratic displacement
+after five days, with a maximum BSTAR change of 0.001. All stations see
+the same spacecraft. Their local predictions, learned adjustments and
+oscillators stay independent. Drag variation is illustrative. It cannot
+predict maneuvers, activation or actual atmospheric conditions.
+
+Each virtual station has a private prediction history for its own radio.
+It can use published elements and selected catalog imports. Motion checks,
+fits and withdrawals stay in that session. They never update the physical
+receiver’s history or the files reviewed by Satellite Predictions. A forward
+skip breaks the capture while retaining dated observations. A rewind clears
+training. Neither action renews a fit.
+
+The host models one half-duplex packet service per spacecraft. An
+explicitly approved local transmission supplies the uplink samples
+and the two Bell 202 tone sequences. The host compares the actual
+modulation to the uplink reference. Weak drive, clipping, corruption,
+poor tuning, missing samples, an intervening key release or overlapping
+uplinks can prevent capture. A successful modeled capture schedules
+one regenerated FM waveform with the repeated path bit, fresh FCS and
+different flag padding. Turnaround is 350 ms plus the two slant-range
+delays. No decoded message or receiver decision goes to the transmitter.
+
+Each receiving site sees its own downlink Doppler, antenna projection,
+directional shadows, gain, indoor loss, HF Best multipath, oscillator
+error, noise and filtering. The signal enters the RF sum before FM
+detection or USB-D / IF projection. Both virtual and physical controls
+set the shift oscillator for the predicted packet midpoint and hold it
+while keyed. Scheduled FM-D sets the receive dial for the delayed return,
+then resumes tracking. Sideband reception uses the captured dial and
+sample UTC to correct the remaining drift. A large error or a retune
+can lose the field.
+
+During a return, other stations transmitting on the same channel enter
+the receiver's RF sum. The [ground path](../src/virtual_radio/packet_relay.cpp)
+uses power, station gains, indoor losses and free-space attenuation.
+For a deliberately strong interfering path the model assumes clear land,
+each site's nonnegative elevation plus two metres of antenna height,
+and an effective Earth radius of four thirds the geometric radius.
+Beyond the combined radio horizon, it adds the change in the distance
+term from [ITU-R P.526-16, §3.1.1.2](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.526-16-202511-I%21%21PDF-E.pdf#page=11)
+with β = 1. This uses only the distance dependence. It omits the
+height-loss terms, intervening terrain and anomalous propagation.
+An unknown site gets a conservative local interference path. A ground
+uplink on its own cannot serve as a regenerated satellite return.
+
+**Assumptions.** Service is presumed active for practice. The
+[SONATE-2 operator information](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/)
+describes half-duplex operation and 500 mW at 145.825 MHz. The model
+uses one consistent pose, the existing greeting and occupancy model,
+and an illustrative −113 dBm uplink midpoint. The ISS VHF and UHF
+alternatives share one busy period. ISS uses a conservative −113 dBm
+uplink cutoff, a synthetic 1 W downlink and the greater of the selected
+and modeled path loss. The 1,500 Hz uplink offset limit, nominal FM
+drive requirements and assumed spacecraft sensitivities are engineering
+choices. No onboard packet decoder, surveyed terrain, current activation
+schedule or measured receiver curve is available in this model. Follow
+the [simulation fidelity requirement](virtual-transceiver.md#simulation-fidelity)
+when interpreting a result.
 
 ## Station and map
 
@@ -116,6 +193,11 @@ Select **Full Map and Coordinates** above the map. Choose **Uplink (Self)** or
 **Downlink (Other)**, then click the site. Right-click places your station directly. A downlink site
 requires simultaneous visibility there. **Clear downlink** restores local
 coverage planning. The footprint alone cannot establish relay availability.
+
+The full map offers the same **2D map**, **3D globe**, **Planetarium**
+and directional zooms as the other satellite views. Drag the globe or sky
+to rotate it, or choose a rotation from the menu. Planetarium looks out
+from Self and supports following the selected satellite.
 
 Set the radius beside **Uplink (Self)** to your location uncertainty.
 The default is 5 miles. For either station, choose from quick picks, search
@@ -336,7 +418,9 @@ the monitored channel. A count alone does not establish a usable orbit.
 * Idle reference visits last up to 24 seconds. On a selected pass lasting at
   least five minutes the first and last 24 seconds can be used for other
   references on that spacecraft. Arming a transmission or detecting payload
-  activity protects the remaining pass. Between selected passes the tuner
+  activity protects the remaining pass. During automatic SONATE-2 reception
+  a silent shoulder can be lent to CW only inside an edge reserve of at
+  least 12 seconds. Packet activity protects the pass. Between passes the tuner
   cycles among eligible visible sources, including RS-44, AO-7 and FO-29 CW.
 * The [ISS channels](https://www.ariss.org/contact-the-iss.html) share a
   trajectory. Each packet channel, 437.800 MHz repeater and 145.800 MHz
@@ -413,15 +497,44 @@ same checked trajectory. An orbit change requires review of an armed plan.
 
 ### Prediction confidence
 
-Use the model's **valid through** time when planning a send. A predicted
-pass can remain useful for listening after the confidence needed for a
-whole message has expired. The program checks the whole planned train
-and checks the prediction again before keying. Auto pages reserve time at
-both edges before choosing the divider and number of repair exchanges.
-The allowance is one second for clock skew plus the estimated displacement
-(up to 50 km) and station radius divided by 7.5 km/s. This is an along-track
-approximation for LEO. Grazing passes and local obstructions can still cost
-more. The optional obstruction setting is additional.
+Check the **TX preview** for the specific draft and pass. A usable
+interval depends on geometry, signal reserve, carrier uncertainty and
+how much work fits before loss of contact. A local rise alone cannot
+establish a common window. **Other** adds the intended receiving site.
+Without it the planner estimates both legs at **Self**. The indicated
+receiver is a planning assumption based on the chosen listening profile.
+The sender cannot know a remote station’s actual search capacity.
+
+[The planner](../src/gui/tunnel/coverage.cpp) checks the following for
+manual and automatic rate selections, including partial sends.
+
+* Reserve a second for clock skew plus the predicted displacement and
+  larger site radius divided by 7.5 km/s at each edge. The displacement
+  keeps growing. A grazing pass can cost more than this along-track estimate.
+* Sample both sites at two-second intervals and the endpoints. Keep
+  contiguous intervals above 5° after allowing for line-of-sight rotation
+  and station location uncertainty at the declared height. A gap near
+  culmination can split a pass in two. A sample grid is an engineering
+  screen and cannot exclude a shorter obstruction or excursion.
+* Convert the possible change of radial speed to Hz on each leg. Include
+  the sight-line effect, orbital angular speed times displacement, the
+  declared local RF oscillator limit, rounding and packet dial holds.
+  The modeled relay allowance is ±1,500 Hz independently of receiver
+  capacity. A wide receiver cannot repair a missed uplink.
+* The FM receive scenario uses ±1,500 Hz. Ordinary sideband stripes
+  use ±450 Hz. Scheduled USB-D fields search ±200 Hz. A controlled
+  12 kHz IF receiver with processing headroom can also try a displaced
+  carrier from the same capture. See [search limits](#receiving-a-displaced-signal).
+  The preview gives modeled TX and RX error alongside the corresponding
+  allowances. The receiver scenario uses the selected local profile and
+  oscillator declaration, including when **Other** changes the geometry.
+  It cannot measure a distant station's hardware, clock or processing load.
+  A measurement or a wider search never establishes delivery.
+* Fit the required exchanges inside one contiguous window, preserving
+  the selected repair, margin and partial-send rules. The sender checks
+  the approved trajectory and the planned interval on preparation, then
+  checks the actual exchange again before keying. Changes cannot move or
+  extend an approved window.
 
 [Prediction lifetimes](../include/datapump/satellite/observed.hpp) use a
 displacement scenario of 1 km plus the larger of quadratic growth and, for
@@ -432,13 +545,14 @@ including AO-129. These engineering assumptions express how quickly we
 expect to lose the orbit. They are neither measured probabilities nor
 maneuver predictions. Use current elements whenever available.
 
-* For a publication alone, Tunnel budgets 50 km for a message and 100 km
-  for an isolated, near-peak maintenance packet. Without disagreement
-  this gives about 7 and 9.95 days for ISS, 5.08 and 7.22 for SONATE-2.
-  Disagreeing updates can shorten either window immediately. The extra
-  time applies only to the publication. A receive-only hint cannot
-  authorize a probe. Contradictory later motion withdraws the fit and
-  widens reception even when the displaced publication is recent.
+* The 50 km reference (about 7 days for ISS and 5.08 days for
+  SONATE-2 without disagreement) remains a maintenance comparison and
+  a cue to survey neighboring frequencies. It does not grant or expire
+  message permission. An older publication can support a short message
+  yet fail for a longer train, a different station or a narrower receiver.
+  Brief maintenance probes retain a separate 100 km budget (9.95 and
+  7.22 days). A listen-only hint never authorizes a probe or a message.
+  A credible contradiction blocks the affected prediction even when new.
 * Checked fits start with two days of confidence from verification,
   or seven for RS-44, AO-7 and FO-29. A longer independent test interval
   can extend this. The interval runs from the end of training through
@@ -499,10 +613,10 @@ Configure **RX scan** on **Satellite Predictions → Satellite Tunnel**. Satelli
 Controlled IC-7100 reception defaults to **IF 12 kHz**. Choose **USB-D**
 for a conventional receiver with demodulated audio. Each carrier measurement searches
 up to 700 Hz either side of the local prediction within the actual passband.
-If recent publications disagree enough to push the estimated error beyond
-700 Hz, Tunnel expands its search before the publication's nominal expiry.
-With older uncorrected elements it revisits the expected frequency between
-12-second steps reaching ±3.6 kHz in 900 Hz increments. A receive hint
+As the geometry-dependent error grows beyond 700 Hz, or once the
+publication crosses the maintenance reference, Tunnel visits neighboring
+USB tiles. It returns to nominal between pairs of 12-second visits.
+Offsets grow in 900 Hz increments up to ±3.6 kHz. A receive hint
 keeps this wider search available and yields to the published pass when
 the hint is below the horizon and the publication is visible.
 A candidate holds its actual tuning for 30 seconds. Payload activity protects
@@ -517,8 +631,28 @@ original settings on release. Verify the actual radio's spectrum and levels
 before relying on it. See the [IC-7100 manual](https://www.icomamerica.com/api/download.php?fl=JTJGdXBsb2FkcyUyRnN1cHBvcnQlMkZtYW51YWwlMkZJQy03MTAwX0VOR19GTV81LnBkZg%3D%3D&post_id=2288#page=36).
 The IC-7100 can display FM while delivering the raw 12 kHz IF over USB.
 This receive-only setup uses the IF output with data mode off. The packet
-carrier search covers ±4 kHz simultaneously. A separate filtered projection
-feeds the narrower upper-sideband payload search. Direct beacons and
+carrier search covers ±4 kHz simultaneously. The ordinary filtered
+projection feeds the narrower upper-sideband payload search.
+
+For scheduled SONATE-2 reception the [IF search](../src/gui/tunnel/field_search.hpp)
+retains at most two seconds of the actual mono IF. A modulation-qualified
+carrier more than 150 Hz from prediction and within ±4 kHz of both
+prediction and dial can trigger one additional projection of that same
+field. The receiver recenters the measured carrier at 550 Hz and removes
+predicted motion. The usual and displaced views compete for **one** byte.
+Conflicting answers reduce confidence. A retune or gap drops the raw
+history. No signal outside the captured spectrum can be reconstructed.
+
+Physical operation measures processing time and the four-second capture
+queue. Two seconds of audio processed in less than 75% of its duration
+with under half a second queued can enable the extra view. One second
+of queued input or a one-second processing stall suspends it. The normal
+projection remains active. The virtual host waits for slower processing
+and may achieve less than the selected acceleration. At any speed, a
+carrier observation must pass separate attribution, motion and later
+orbit checks before it can improve a prediction.
+
+Direct beacons and
 auxiliary FM centers use a fixed slice centered on 1,500 Hz in the software
 detector. Scheduled SONATE-2 sends switch to FM-D for both legs.
 
@@ -807,9 +941,20 @@ so the difference cannot be attributed to a single change.
 A separate check plans a five-byte Auto page two minutes before rise.
 It uses the host clock for TX, the corrected receive timeline for the RF
 samples and a 5° cutoff for forecast and independent truth. A success
-requires a schedule that still has a valid prediction at the last exchange
-and lies entirely within the corresponding actual pass. With Auto clock,
-**567/579** combined and **516/579** packet-only plans passed. An early
+requires a schedule that fits both RF allowances and the corresponding
+actual pass through the last exchange. With Auto clock the same 579
+opportunities produced the following counts.
+
+| Receiver scenario | Packets and beacon | Packets alone |
+|---|---:|---:|
+| Scheduled USB-D, ±200 Hz | 514 | 412 |
+| 12 kHz IF with processing headroom, up to ±4 kHz | 570 | 519 |
+
+The IF row assumes sufficient processing capacity throughout the pass.
+Its additional search helps only when the separate uplink and visibility
+checks also pass. The peak forecast and the page can use different
+parts of the pass, so their counts need not agree. The earlier schedule
+using a fixed displacement cutoff gave 567 and 516. An early
 run without edge reserves had 567 prediction-valid combined plans but
 only 490 fitting the actual pass. That diagnostic also used the receive
 clock for both paths. The denominators count opportunities for an ideal

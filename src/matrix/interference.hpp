@@ -4,9 +4,14 @@
 #include "search_fft.hpp"
 
 #include <array>
+#include <functional>
 #include <vector>
 
 namespace datapump::matrix::detail {
+
+// Keep the streaming conditioner and the downstream projector on the
+// same batch geometry, including backlogged or simulated input.
+std::size_t receive_batch_samples(const Profile&, bool grouped_calendar);
 
 // Protect FFT and accumulator ranges before admitting external input.
 inline bool valid_matrix_iq(Sample z) {
@@ -60,14 +65,16 @@ public:
     bool refine(std::span<float> power, bool include_edges) const;
 };
 
-// Detector-only windowing. No delay, no padding and no reconstructed samples
-// at either end of a capture. All decisions use the same preceding stream
-// regardless of read boundaries. No state here is per search hypothesis.
+// One detector per physical stream. A confirmed track can protect its own
+// opening before projection, without rescoring any historical hypotheses.
 class LineGuard {
     struct Peak { float bin{}, power{}, skirt{}, instantaneous{}; };
     struct Track {
         float bin{}, first_bin{}, velocity{}, skirt{};
         unsigned seen{}, misses{};
+        float measured{};
+        unsigned coherent_pairs{};
+        bool acquired{};
         Sample pole{}, zero{};
         float gain{}, mix{}, width{};
         struct Stage { Sample x{}, y{}; };
@@ -106,6 +113,30 @@ class LineGuard {
     unsigned used_{};
     InterferenceReport report_{};
 
+    // The causal pass already treats confirmed lines, sweeps and impulses.
+    // Only missing leading sections of newly confirmed tracks are eligible
+    // for additional work. Frame locations are in the short detector grid.
+    struct Mark { float bin{}, width{}; };
+    static constexpr unsigned slots = capacity + dense_capacity;
+    struct Aperture {
+        std::array<Mark,slots> marks{};
+        std::uint64_t matched{};
+        float available{}, max_sweep{};
+        unsigned treated{};
+        bool ready{};
+    };
+    static_assert(slots<=64);
+    using Sink = std::function<void(std::span<const Sample>,std::span<const Sample>)>;
+    const std::size_t delay_, transfer_;
+    const bool keep_original_;
+    std::vector<Sample> held_, original_;
+    std::vector<Aperture> apertures_;
+    std::array<Track,slots> leading_{};
+    std::size_t head_{}, pending_{}, current_{};
+    void remember();
+    void filter_opening(std::span<Sample> frame, const Aperture& aperture);
+    void release(std::size_t n, std::stop_token, const Sink&);
+
     void analyze(std::stop_token stop);
     void analyze_dense(std::stop_token stop);
     void analyze_motion(std::stop_token stop);
@@ -114,10 +145,15 @@ class LineGuard {
     void tune(Track& t, float width, bool moving_group = false);
 public:
     static bool eligible(const Profile& p, const Search& s);
-    static std::size_t workspace(const Profile& p, const Search& s);
-    LineGuard(const Profile& p, const Search& s, std::size_t longest_tone);
+    static std::size_t lookahead_bytes(const Profile& p, const Search& s,
+                                       std::size_t longest_tone = 0, bool keep_original = false);
+    static std::size_t workspace(const Profile& p, const Search& s,
+                                 std::size_t longest_tone = 0, bool keep_original = false);
+    LineGuard(const Profile& p, const Search& s, std::size_t longest_tone, bool keep_original = false);
     void reset();
     void condition(std::span<Sample> iq, std::stop_token stop = {});
+    void stream(std::span<const Sample>, bool drain, std::stop_token, const Sink&);
+    std::size_t pending() const { return pending_; }
     const InterferenceReport& report() const { return report_; }
 };
 

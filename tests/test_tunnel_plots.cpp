@@ -75,6 +75,24 @@ void large_append_keeps_early_signal() {
     check(render(signal) == render(tunnel_ui::Waterfall{}), "clear retained waterfall pixels");
 }
 
+void waterfall_breaks_fft_at_tx_boundaries() {
+    std::vector<float> tone(256);
+    for(std::size_t i=0;i<tone.size();++i)
+        tone[i]=static_cast<float>(.5*std::sin(2*3.141592653589793*1200*i/48000));
+    tunnel_ui::Waterfall mixed,blank;
+    mixed.append(tone,false);
+    mixed.discontinuity();
+    mixed.append(tone,false);
+    check(render(mixed)==render(blank),"Waterfall formed a spectrum frame across TX/RX discontinuity");
+    std::vector<float> full(512);
+    for(std::size_t i=0;i<full.size();++i)
+        full[i]=static_cast<float>(.5*std::sin(2*3.141592653589793*1200*i/48000));
+    mixed.append(std::span(full).last(256),false);
+    tunnel_ui::Waterfall expected;
+    expected.append(full,false);
+    check(render(mixed)==render(expected),"Waterfall did not resume after a transmit boundary");
+}
+
 void receiver_views() {
     const auto slow=tunnel_ui::waterfall_caption(0);
     check(slow.find("USB-D")!=std::string::npos&&slow.find("550 Hz carrier")!=std::string::npos&&
@@ -138,6 +156,7 @@ void map_snapshot_views() {
 int main() try {
     live_history_scrolls_in_from_bottom();
     large_append_keeps_early_signal();
+    waterfall_breaks_fft_at_tx_boundaries();
     receiver_views();
     map_snapshot_views();
     std::cout << "Tunnel waterfall streaming and clear tests passed\n";

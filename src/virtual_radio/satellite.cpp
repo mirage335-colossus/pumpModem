@@ -2,6 +2,7 @@
 
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/health.hpp"
+#include "datapump/satellite/observed.hpp"
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/storage.hpp"
 #include "datapump/satellite/traffic.hpp"
@@ -30,6 +31,42 @@ using satellite::Position;
 using satellite::Site;
 constexpr double c_km_s=299792.458;
 constexpr double default_lat=30.503322, default_lon=-97.801092;
+
+// The simulator's regenerative spacecraft has one hidden, immutable truth
+// trajectory. It is reconstructed from the publication when the local
+// prediction set changes, then shared by every virtual station. A small
+// epoch phase residual and a bounded BSTAR change make an old published
+// prediction increasingly different from the simulated spacecraft. This is
+// a practice scenario, not a covariance or an orbital-accuracy claim.
+Orbit regenerative_truth(const Orbit& publication) {
+    auto gp=publication.gp();
+    const double direction=gp.norad==59112?1.:-1.;
+    gp.mean_anomaly_deg=std::fmod(gp.mean_anomaly_deg+direction*.5/6878.*180./std::numbers::pi+360.,360.);
+    // Use the same subpoint separation construction as the publication
+    // disagreement guard. Five days calibrates a synthetic drag mismatch,
+    // never a limit on propagation or on scheduling.
+    const auto utc=gp.epoch_utc+5.*86400.;
+    const auto sub=publication.at(utc,{});
+    if(!sub)return Orbit(gp);
+    const Site site{sub->latitude_deg,sub->longitude_deg,0};
+    const auto zenith=publication.at(utc,site);
+    if(!zenith)return Orbit(gp);
+    const double target=.5*satellite::drift_curvature(gp.norad)*25.;
+    const auto base=gp.bstar;
+    double lo=0.,hi=.001;
+    for(unsigned i=0;i<22;++i) {
+        const auto delta=.5*(lo+hi);
+        gp.bstar=base+direction*delta;
+        const auto p=Orbit(gp).at(utc,site);
+        if(!p){hi=delta;continue;}
+        const auto el=p->elevation_deg*std::numbers::pi/180.;
+        const double km=std::hypot(p->range_km*std::cos(el),p->range_km*std::sin(el)-zenith->range_km);
+        if(km>=target)hi=delta;
+        else lo=delta;
+    }
+    gp.bstar=base+direction*lo;
+    return Orbit(gp);
+}
 
 bool finite_site(const Radio& r) {
     return std::isfinite(r.latitude)&&std::isfinite(r.longitude)&&std::isfinite(r.altitude_m)&&
@@ -61,6 +98,8 @@ double raised_cosine(double distance,double half_width) {
     return .5+.5*std::cos(std::numbers::pi*distance/half_width);
 }
 
+} // namespace
+
 // Stable per-location obstructions. These are deliberately adverse test
 // guards inspired by the virtual-pass calculations, not fitted terrain or a
 // measured probability law. Layout stays fixed while the spacecraft moves.
@@ -81,6 +120,7 @@ double installed_site_loss_db(Site site,const Position& p) {
     return loss;
 }
 
+namespace {
 double antenna_field(const satellite::Mode& m,const Site& tx,const Position& up,
                      const Site& rx,const Position& down,double utc) {
     const auto seed=mix(static_cast<std::uint64_t>(static_cast<unsigned>(m.norad))^0x5654524144494fULL);
@@ -198,6 +238,7 @@ struct SatellitePaths::Impl {
     struct Entry {satellite::Mode mode; Orbit orbit;};
     const RelayTranslation translation;
     std::vector<Entry> entries;
+    std::map<std::uint32_t,Orbit> regenerative;
     std::array<std::unique_ptr<Listener>,max_stations> listeners{};
     std::filesystem::path directory;
     satellite::PredictionWatcher watcher;
@@ -205,8 +246,17 @@ struct SatellitePaths::Impl {
 
     void replace(std::map<int,satellite::Elements> records) {
         auto next=std::vector<Entry>{};
+        auto next_regenerative=std::map<std::uint32_t,Orbit>{};
+        for(const auto norad:{25544,59112}) {
+            const auto found=records.find(norad);
+            if(found!=records.end())try {
+                const Orbit publication(found->second);
+                next_regenerative.emplace(static_cast<std::uint32_t>(norad),
+                                          regenerative_truth(publication));
+            } catch(...) {}
+        }
         // SONATE-2 (59112) has no catalogued analog transponder. Its native
-        // Tunnel model is regenerative and consumes decoded APRS frames. It
+        // Tunnel model handles explicitly keyed packet waveforms and
         // intentionally remains outside this waveform-only link list.
         for(const auto& mode:satellite::catalog()) {
             if(!(mode.uplink_hz>0&&mode.downlink_hz>0))continue;
@@ -215,6 +265,7 @@ struct SatellitePaths::Impl {
             try {next.push_back({mode,Orbit(found->second)});} catch(...) {}
         }
         if(!next.empty())entries=std::move(next);
+        if(!next_regenerative.empty())regenerative=std::move(next_regenerative);
     }
     explicit Impl(RelayTranslation model):translation(model) {
         replace(satellite::builtin_elements());
@@ -240,6 +291,14 @@ SatellitePaths::SatellitePaths(RelayTranslation translation):impl_(std::make_uni
 SatellitePaths::~SatellitePaths()=default;
 SatellitePaths::SatellitePaths(SatellitePaths&&) noexcept=default;
 SatellitePaths& SatellitePaths::operator=(SatellitePaths&&) noexcept=default;
+
+std::optional<satellite::Orbit> SatellitePaths::regenerative_orbit(std::uint32_t norad) {
+    if(!impl_||(norad!=25544&&norad!=59112))return {};
+    impl_->refresh();
+    const auto found=impl_->regenerative.find(norad);
+    if(found==impl_->regenerative.end())return {};
+    return found->second;
+}
 
 std::optional<SatelliteLink> SatellitePaths::path(const Radio& tx,const Radio& rx,double utc) {
     if(!impl_||!std::isfinite(utc)||!std::isfinite(tx.tx_hz)||!std::isfinite(rx.rx_hz)||

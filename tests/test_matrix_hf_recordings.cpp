@@ -137,6 +137,7 @@ Profile profile(char run) {
 
 enum class Expect { complete, absent, measure };
 struct Trials {
+    bool causal = false;
     unsigned runs = 0, delivered = 0, failed = 0;
 
     void check(const std::string& name, const Profile& p, const IQ& input, Expect expected,
@@ -167,7 +168,8 @@ struct Trials {
             std::cout << name << (compare_sections ? (guard ? " sections" : " control") :
                                                        (guard ? " guarded" : " raw"));
             for (std::size_t i = 0; i < samples.size(); i += 800) {
-                for (const auto& r : rx.push(std::span(samples).subspan(i, 800))) {
+                auto input = std::span(samples).subspan(i, 800);
+                for (const auto& r : causal ? rx.push(input) : rx.push_stream(input, i + 800 == samples.size())) {
                     if (r.decision == Decision::data) {
                         invalid |= data || closed || r.ordinal != 0 || r.payload != 1004;
                         data = true;
@@ -436,11 +438,15 @@ int main(int argc, char** argv) try {
         archive_override = true;
         arg = 3;
     }
+    Trials trials;
+    if (arg < argc && std::string_view(argv[arg]) == "--causal") {
+        trials.causal = true;
+        ++arg;
+    }
     const std::string_view mode = arg == argc ? "--all" : argv[arg];
     if (argc > arg + 1 || (mode != "--all" && mode != "--air" && mode != "--margin" &&
                           mode != "--if" && mode != "--early" && mode != "--sections" && mode != "--sections-all"))
-        throw std::runtime_error("Usage: test_matrix_hf_recordings [--archive PATH] [--all|--air|--margin|--if|--early|--sections|--sections-all]");
-    Trials trials;
+        throw std::runtime_error("Usage: test_matrix_hf_recordings [--archive PATH] [--causal] [--all|--air|--margin|--if|--early|--sections|--sections-all]");
     if (mode == "--if" || mode == "--all") injection(trials);
     if (mode == "--sections" || mode == "--sections-all" || mode == "--early") {
         if (!archive_override) archive = HF_SECTION_ARCHIVE;

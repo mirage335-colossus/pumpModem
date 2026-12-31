@@ -1,5 +1,6 @@
 #include "gui/application.hpp"
 #include "gui/tunnel/session.hpp"
+#include "gui/tunnel/coverage.hpp"
 #include "gui/tunnel/screen.hpp"
 #include "gui/tunnel/controller.hpp"
 #include "../src/gui/satellite_power.hpp"
@@ -866,13 +867,14 @@ void pass_planning() {
     check(schedule(s,relay,passes,0,16,false).divider==1,"Overrode a manual high-speed link");
     s.divider=0;
     tunnel::Mission mission;mission.station({30.5052,-97.8203,240});
+    s.site=mission.station();
     for(const auto* id:{"iss-vhf","sonate-2"}) {
         const auto epoch=mission.orbit(tunnel::relay(id)->norad)->epoch_utc();
         const auto initial=mission.forecast(id,epoch,5,86400);
         check(!initial.corrected&&!initial.observed&&initial.valid_until_utc>epoch&&
-              mission.prediction_valid(tunnel::relay(id)->norad,epoch,epoch+60)&&
-              !mission.prediction_valid(tunnel::relay(id)->norad,epoch+8*86400.,epoch+8*86400.+60),
-              "UI prediction preview did not expose the published-model expiry boundary");
+              mission.reference_current(tunnel::relay(id)->norad,epoch,epoch+60)&&
+              !mission.reference_current(tunnel::relay(id)->norad,epoch+8*86400.,epoch+8*86400.+60),
+              "Lost the dated maintenance reference");
         const auto norad=tunnel::relay(id)->norad;
         Settings geo;
         geo.auto_relays={"iss-vhf","iss-uhf","sonate-2"};
@@ -912,17 +914,45 @@ void pass_planning() {
         }
         const double edge=initial.valid_until_utc;
         check(initial.probe_until_utc>edge+10. &&
-              mission.prediction_valid(norad,edge-60.,edge-.01) &&
-              !mission.prediction_valid(norad,edge-60.,edge) &&
+              mission.reference_current(norad,edge-60.,edge-.01) &&
+              !mission.reference_current(norad,edge-60.,edge) &&
               mission.probe_prediction_valid(norad,edge,edge+6.) &&
               !mission.probe_prediction_valid(norad,initial.probe_until_utc-6.,initial.probe_until_utc),
-              "A brief probe and a page must respect their own complete validity windows");
-        const double guard=mission.page_guard_seconds(norad,epoch+600.);
-        const satellite::Pass p{epoch,epoch+600.,epoch+300.,70.};
+              "The maintenance reference and probe lifetimes were conflated");
+        const auto& p=*std::ranges::max_element(initial.passes,{},[](const auto& p) {
+            return p.end_utc-p.start_utc;
+        });
+        const double guard=mission.page_guard_seconds(norad,p.end_utc);
         const auto guarded=schedule(s,*tunnel::relay(id),std::span(&p,1),epoch,5,false,nullptr,false,&mission);
         check(guard>=1. && mission.page_guard_seconds(norad,edge-1.)>guard &&
-              guarded.window.repetitions && guarded.window.open>=epoch+guard &&
+              mission.page_guard_seconds(norad,edge+86400.)>mission.page_guard_seconds(norad,edge)&&
+              guarded.window.repetitions && guarded.window.open>=p.start_utc+guard &&
               guarded.window.close<=p.end_utc-guard,"Auto did not reserve uncertain pass edges");
+        if(norad==59112) {
+            auto aged=s;
+            aged.wide_if=true;
+            aged.if_capacity=true;
+            aged.target=id;
+            aged.sweep_policy=SweepPolicy::page;
+            const auto later=epoch+6*86400.;
+            const auto offer=offer_pass(mission,aged,later,5,false);
+            check(offer&&!offer->plan.partial&&offer->plan.window.open>edge,
+                  "A complete pass within the RF allowance was lost at the old 50 km boundary");
+            const auto limit=coverage(aged,mission,*tunnel::relay(id),100,true,offer->plan.window.open,offer->end());
+            check(limit.fits()&&limit.downlink_hz>200.&&limit.uplink_hz<1500.,"Missing displaced pass discriminator");
+            const auto same=[&]{return coverage(aged,mission,*tunnel::relay(id),100,true,offer->plan.window.open,offer->end());};
+            aged.if_capacity=false;
+            check(!same().fits(),"A busy IF receiver was credited with unprocessed coverage");
+            aged.if_capacity=true;aged.wide_if=false;
+            check(!same().fits(),"Sequential USB tiles were treated as simultaneous payload coverage");
+            aged.wide_if=true;aged.shift_ppm=11.;
+            check(!same().fits()&&same().downlink_hz<same().receiver_hz,
+                  "A broad downlink search rescued an uplink outside the relay passband");
+            aged.shift_ppm=.5;aged.destination=aged.site;aged.destination_radius_miles=500;
+            check(!same().fits(),"A large destination uncertainty was ignored");
+            std::cout<<"Aged SONATE pass · "<<offer->plan.exchanges()<<" fields · TX "<<limit.uplink_hz
+                     <<" Hz · RX "<<limit.downlink_hz<<" Hz · elevation floor "<<limit.elevation_floor_deg<<" deg\n";
+        }
         std::size_t opportunities=0,fallback=0,repaired=0;
         double longest=0;
         for(unsigned day=0;day<7;++day) {
@@ -934,11 +964,15 @@ void pass_planning() {
                 const auto automatic=schedule(s,*tunnel::relay(id),std::span(&p,1),start+3,16,false,nullptr,false,
                     id==std::string_view("sonate-2")?&mission:nullptr);
                 if(id==std::string_view("sonate-2")) {
-                    const double guard=mission.page_guard_seconds(norad,p.end_utc);
-                    const double first=2.+4*std::ceil((std::max(start+3,p.start_utc+guard)-2.)/4.);
+                    const auto windows=usable_windows(s,mission,*tunnel::relay(id),100,true,{&p,1});
                     unsigned available=0;
-                    while(available<96&&first+(available+1)*4.<=p.end_utc-guard&&
-                          mission.prediction_valid(norad,first,first+(available+1)*4.))++available;
+                    for(const auto& window:windows) {
+                        const double first=2.+4*std::ceil((std::max(start+3,window.start_utc)-2.-1e-6)/4.);
+                        unsigned count=0;
+                        while(count<96&&first+(count+1)*4.<=window.end_utc+1e-6)++count;
+                        available=std::max(available,count);
+                        if(count>=automatic.sonate_required)break;
+                    }
                     check((automatic.window.repetitions?automatic.exchanges():0)==available,
                           "Guarded SONATE-2 opportunity missed in the built-in week");
                     if(automatic.window.repetitions&&!automatic.partial)++opportunities;
@@ -1033,6 +1067,26 @@ void map_and_row(Application& app) {
               "Missing full map editor");
         return *c;
     };
+    check(app.field(F::tunnel_map_projection).selected=="flat"&&
+          app.field(F::tunnel_map_projection).options.size()==11,
+          "Tunnel full map projection choices are missing");
+    app.select(item(F::tunnel_map_projection),"globe");
+    check(app.field(F::tunnel_map_projection).selected=="globe"&&
+          app.field(F::tunnel_map_rotation).enabled,
+          "Tunnel globe projection did not enable rotation");
+    app.activate(C::tunnel_pick_up);
+    revision=app.bitmap(*expanded).revision;
+    app.bitmap_pointer(*expanded,350,180,800,400,true,revision);
+    check(app.field(F::tunnel_latitude).text!=previous&&
+          !app.field(F::tunnel_rx_latitude).text.empty(),
+          "Globe picking did not preserve independent uplink and downlink sites");
+    app.select(item(F::tunnel_map_projection),"sky");
+    check(app.field(F::tunnel_map_rotation).options.size()==9,
+          "Planetarium rotation controls are missing");
+    app.select(item(F::tunnel_map_rotation),"zenith");
+    check(app.field(F::tunnel_map_rotation).selected=="zenith",
+          "Planetarium rotation selection was not retained");
+    app.select(item(F::tunnel_map_projection),"flat");
     check(app.field(F::tunnel_radius).selected=="5"&&app.field(F::tunnel_radius).options.size()==8&&
           app.field(F::tunnel_radius).options.front().id=="0"&&
           app.field(F::tunnel_radius).options.back().id=="500",

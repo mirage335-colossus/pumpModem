@@ -19,6 +19,11 @@ struct TransmitOptions {
     double initial_phase = 0;
 };
 
+// Already modulated mark/space choices, in time order. Only the local
+// transmitter can build the simulated relay's candidate waveform.
+[[nodiscard]] std::vector<std::uint8_t> transmit_tones(std::string_view callsign,
+    std::string_view via,std::span<const std::uint8_t> payload,TransmitOptions options);
+
 // Build one APRS UI frame and render it as 48 kHz mono Bell 202 AFSK.
 // `callsign` is the transmitting station; `via` is exactly one supported
 // digipeater path (ARISS or DP0SNX). `payload` is the printable Tunnel info

@@ -7,6 +7,13 @@
 #include <numbers>
 
 namespace datapump::matrix::detail {
+
+std::size_t receive_batch_samples(const Profile& p, bool grouped_calendar) {
+    constexpr std::size_t ordinary=16384, fixed_limit=131072;
+    if (p.long_tone_energy()) return LongPower::maximum_batch_samples;
+    return grouped_calendar ? std::clamp(2*p.block_samples(),ordinary,fixed_limit) : ordinary;
+}
+
 namespace {
 // A 64 ms view resolves an ordinary 8 kHz audio birdie to 15.625 Hz.
 // Keep the RF notch narrow on finer grids and slow links.
@@ -19,6 +26,32 @@ unsigned fine_size(const Profile& p) {
 }
 unsigned tile_size(const Profile& p) {
     return p.iq_rate() == sample_rate ? 32 : frame_size(p) / 8;
+}
+unsigned confirmation(std::size_t hold, unsigned size) {
+    return unsigned(std::max<std::uint64_t>(5, 2 + (3ULL * hold + size - 1) / size));
+}
+unsigned dense_confirmation(std::size_t hold, unsigned fine) {
+    return 2 + unsigned(3ULL * hold / fine);
+}
+std::size_t transfer_size(const Profile& p, const Search& s) {
+    const auto frame=frame_size(p);
+    const auto batch=receive_batch_samples(p,s.configured_start && s.coarse_group_batching);
+    return (batch+frame-1)/frame*frame;
+}
+std::size_t ring_size(std::size_t delay, std::size_t transfer) {
+    // A wrap in the analysis cursor must not break a full output batch.
+    return ((delay+transfer-1)/transfer+1)*transfer;
+}
+std::size_t history_size(const Profile& p, std::size_t hold) {
+    // On extreme multi-hour holds retain only the most recent prefix
+    // evidence. Never shorten the actual confirmation test to fit RAM.
+    const auto size = frame_size(p), fine = fine_size(p);
+    return std::min<std::size_t>(4 * 1024 * 1024, std::max(
+        std::size_t(confirmation(hold,size)) * size,
+        std::size_t(dense_confirmation(hold,fine)) * fine));
+}
+bool raw_scope(const Profile& p, const Search& s) {
+    return !p.coded_mfsk && s.keep_detector && s.keep_tone_scope;
 }
 constexpr float tau = 2 * std::numbers::pi_v<float>;
 
@@ -371,21 +404,35 @@ bool LineGuard::eligible(const Profile& p, const Search& s) {
            !uses_satellite_floor(p, s);
 }
 
-std::size_t LineGuard::workspace(const Profile& p, const Search& s) {
-    if (!eligible(p, s)) return 0;
-    return sizeof(LineGuard) + frame_size(p) * (sizeof(Sample) + 3 * sizeof(float)) +
+std::size_t LineGuard::lookahead_bytes(const Profile& p, const Search& s, std::size_t longest_tone,
+                                       bool keep_original) {
+    // An explicit hold is the already-selected shared bank geometry.
+    // Its primary calendar can itself be an unfiltered floor estimator.
+    if (!longest_tone && !eligible(p, s)) return 0;
+    const auto buffered = ring_size(history_size(p, longest_tone ? longest_tone : p.tone_samples()),
+                                    transfer_size(p,s));
+    return buffered * sizeof(Sample) * (1 + (keep_original || raw_scope(p,s))) +
+           (buffered / frame_size(p)) * sizeof(Aperture);
+}
+
+std::size_t LineGuard::workspace(const Profile& p, const Search& s, std::size_t longest_tone,
+                                 bool keep_original) {
+    const auto held = lookahead_bytes(p,s,longest_tone,keep_original);
+    if (!held) return 0;
+    return sizeof(LineGuard) + held +
+           frame_size(p) * (sizeof(Sample) + 3 * sizeof(float)) +
            // Long FFT, twiddle plan, detector taper and peak-selection scratch.
            fine_size(p) * (2 * sizeof(Sample) + 2 * sizeof(float)) +
            tile_size(p) * (2 * sizeof(Sample) + sizeof(float)) +
            (p.long_tone_energy() ? LongPower::staging_bytes : 0);
 }
 
-LineGuard::LineGuard(const Profile& p, const Search& s, std::size_t longest_tone)
+LineGuard::LineGuard(const Profile& p, const Search& s, std::size_t longest_tone, bool keep_original)
     : size_(frame_size(p)), edge_(std::min(size_ / 2 - 4,
           unsigned(1100. * size_ / p.iq_rate_hz()))),
-      confirm_(unsigned(std::max<std::uint64_t>(5, 2 + (3ULL * longest_tone + size_ - 1) / size_))),
+      confirm_(confirmation(longest_tone, size_)),
       fine_(fine_size(p)), tile_(tile_size(p)),
-      dense_confirm_(2 + unsigned(3ULL * longest_tone / fine_)),
+      dense_confirm_(dense_confirmation(longest_tone, fine_)),
       min_motion_(float(std::max(300.,1.5*s.carrier_slew_hz_per_second.value_or(0.f)) *
                         std::pow(tile_/p.iq_rate_hz(),2))),
       spacing_(float(p.iq_rate_hz() / size_)),
@@ -396,12 +443,16 @@ LineGuard::LineGuard(const Profile& p, const Search& s, std::size_t longest_tone
                                                std::numeric_limits<float>::infinity()),
       plan_(fine_), frame_(size_), window_(size_), power_(size_), trend_(size_), sorted_(fine_),
       fine_frame_(fine_), short_frame_(tile_), previous_(tile_), hann_(fine_), magnitudes_(tile_),
-      sub9_(p.sub9()) {
+      sub9_(p.sub9()), delay_(history_size(p,longest_tone)), transfer_(transfer_size(p,s)),
+      keep_original_(keep_original || raw_scope(p,s)) {
     for (unsigned i = 0; i < fine_; ++i) hann_[i] = .5f - .5f * std::cos(tau * i / fine_);
     for (unsigned i = 0; i < size_; ++i) window_[i] = .5f - .5f * std::cos(tau * i / size_);
 }
 
 void LineGuard::reset() {
+    head_ = pending_ = current_ = 0;
+    report_.pending_samples = 0;
+    leading_ = {};
     used_ = 0;
     tracks_ = {};
     line_phase_ = {};
@@ -512,8 +563,7 @@ void LineGuard::analyze(std::stop_token stop) {
     if (moving_group_ || sub9_)
         for (unsigned i=0; i<count; ++i) peaks[i].bin = peaks[i].instantaneous;
 
-    // Once per disjoint frame. No raw IQ retention or counter growth
-    // proportional to the duration of a slow word. A track may follow a
+    // Once per disjoint frame. A track may follow a
     // sweeping carrier in the Doppler-corrected frame. A slope on its own
     // never classifies a line or changes the declared receiver search.
     std::array<bool, capacity> matched{};
@@ -535,7 +585,7 @@ void LineGuard::analyze(std::stop_token stop) {
         }
         auto& t = tracks_[best];
         matched[best] = true;
-        if (sub9_ && t.seen < confirm_) {
+        if ((sub9_ || !held_.empty()) && t.seen < confirm_) {
             // On five closely spaced positions, consecutive keyed holds
             // can resemble a persistent line in power alone. Require
             // phase advance consistent with the measured frequency too.
@@ -546,8 +596,10 @@ void LineGuard::analyze(std::stop_token stop) {
             const auto phase = frame_[unsigned(k) & mask] * ((k & 1) ? -1.f : 1.f);
             if (t.seen) {
                 const float advance = std::arg(phase * std::conj(line_phase_[best])) / tau;
-                const float cycles = .5f * (p.instantaneous + t.bin);
-                if (std::abs(std::remainder(advance-cycles, 1.f)) > .12f) {
+                const float cycles = .5f * (p.instantaneous + (sub9_ ? t.bin : t.measured));
+                const auto error = std::abs(std::remainder(advance-cycles, 1.f));
+                if (error <= .12f) ++t.coherent_pairs;
+                else if (sub9_) {
                     t = {};
                     t.bin = t.first_bin = p.bin;
                 }
@@ -555,6 +607,7 @@ void LineGuard::analyze(std::stop_token stop) {
             line_phase_[best] = phase;
         }
         const float step = p.bin - t.bin;
+        t.measured = p.instantaneous;
         t.velocity = std::clamp(.75f * t.velocity + .25f * step, -max_step_, max_step_);
         t.bin += moving_group_ ? .90f * step + .10f * t.velocity : .65f * step + .35f * t.velocity;
         t.skirt = .7f * t.skirt + .3f * p.skirt;
@@ -638,6 +691,7 @@ void LineGuard::analyze_dense(std::stop_token stop) {
         matched[best] = true;
         if(t.seen) t.skirt = std::max(.85f*t.skirt, std::abs(center-t.bin));
         t.bin = center;
+        if (!t.seen) t.acquired = false;
         t.misses = 0;
         t.seen = std::min(t.seen+1,dense_confirm_);
         tooth.index = k;
@@ -784,8 +838,172 @@ Sample LineGuard::reject(Track& t, Sample input, float fade) {
     return input+t.mix*(z-input);
 }
 
+void LineGuard::remember() {
+    const auto back = [&](std::size_t age) -> Aperture& {
+        return apertures_[(current_ + apertures_.size() - age) % apertures_.size()];
+    };
+    // Both a track's lifetime and fresh matches bound a confirmation.
+    // A phase-qualified dense tooth can coast before its group qualifies.
+    // No filter state is copied back from the future.
+    const auto record = [&](Track& t, unsigned slot, float bin, unsigned stride) {
+        if (!t.seen || t.acquired || t.misses) return;
+        const auto bit=std::uint64_t{1}<<slot;
+        for (unsigned i = 0; i < stride; ++i) {
+            auto& frame=back(i);
+            frame.matched |= bit;
+            frame.marks[slot].bin = bin;
+        }
+        if (!t.width) return;
+        t.acquired = true;
+        // A sequence of unrelated keyed holds or voice peaks can trace
+        // a plausible power ridge. Demand consistent phase on at least
+        // three quarters of the advances before rewriting its opening.
+        // Each dense tooth already passed a per-pair phase check.
+        if (slot < capacity && 4ULL*t.coherent_pairs < 3ULL*(t.seen-1)) return;
+        const auto length = std::min(delay_/size_, std::size_t(t.seen)*stride);
+        for (std::size_t i = 0; i < length; ++i) {
+            auto& previous = back(i);
+            if (!(previous.matched & bit)) break;
+            // A fine detector can resolve a group after a coarse notch
+            // already treated it. Never cascade the two on that history.
+            if (slot >= capacity) {
+                const float bin = previous.marks[slot].bin;
+                const auto coarse = std::span(previous.marks).first(capacity);
+                if (std::ranges::any_of(coarse, [&](const Mark& m) {
+                    return m.width && std::abs(bin-m.bin)<1.f;
+                })) continue;
+            }
+            previous.marks[slot].width = t.width;
+            previous.ready = true;
+        }
+    };
+    for (unsigned j=0; j<capacity; ++j) {
+        auto& t = tracks_[j];
+        record(t,j,t.measured,1);
+    }
+    for (unsigned j=0; j<dense_capacity; ++j) {
+        auto& t = teeth_[j].filter;
+        if (!fine_used_) record(t,capacity+j,t.bin*size_/fine_,fine_/size_);
+    }
+    current_ = (current_+1) % apertures_.size();
+}
+
+void LineGuard::filter_opening(std::span<Sample> iq, const Aperture& frame) {
+    const auto available=frame.available-frame.max_sweep;
+    if (!frame.ready || available <= 0.f) {
+        for (auto& t:leading_) t.mix=0.f;
+        return;
+    }
+    float sum=0;
+    for (const auto& m:frame.marks) if (m.width>0.f) sum+=m.width;
+    const auto scale=std::min(1.f,available/sum);
+    for (unsigned i=0;i<slots;++i) {
+        auto& t=leading_[i];
+        const auto& m=frame.marks[i];
+        if (m.width<=0.f) { t.mix=0.f; continue; }
+        const bool onset = !t.mix || std::abs(t.bin-m.bin)>max_step_;
+        t.bin=t.first_bin=m.bin;
+        tune(t,m.width*scale);
+        if (onset) {
+            // Seed just the incident sinusoid, not the first noisy sample.
+            // This avoids an IIR startup burst on a capture already mid-line.
+            Sample carrier{}, phase{1,0};
+            for (const auto z:iq) { carrier+=z*phase; phase*=std::conj(t.zero); }
+            t.stages={};
+            t.stages[0].x=carrier*std::conj(t.zero)/float(iq.size());
+            t.mix=.999f;
+        }
+        for (auto& z:iq) z=reject(t,z,0.f);
+    }
+    report_.retrospective_samples+=iq.size();
+    report_.conditioned_samples+=iq.size()-frame.treated;
+}
+
+void LineGuard::release(std::size_t n, std::stop_token stop, const Sink& emit) {
+    while (n) {
+        const auto count=std::min({n,held_.size()-head_,transfer_});
+        auto iq=std::span(held_).subspan(head_,count);
+        for (std::size_t i=0; i+size_<=count; i+=size_) {
+            if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+            filter_opening(iq.subspan(i,size_),apertures_[(head_+i)/size_]);
+        }
+        // A legal full-scale input can transiently overshoot on an abrupt
+        // phase reversal. Keep the downstream IQ bound without turning
+        // a filter transient into a physical gap or resetting this FIFO.
+        for (auto& z:iq) if (!valid_matrix_iq(z)) {
+            if (!std::isfinite(z.real()) || !std::isfinite(z.imag()))
+                throw Error("Non-finite Matrix line filter output.");
+            const float peak=std::max(std::abs(z.real()),std::abs(z.imag()));
+            z*=999999.f/peak;
+        }
+        const auto original=keep_original_ ? std::span<const Sample>(original_).subspan(head_,count) :
+                                            std::span<const Sample>{};
+        head_=(head_+count)%held_.size();
+        pending_-=count;
+        report_.pending_samples=pending_;
+        emit(iq,original);
+        n-=count;
+    }
+}
+
+void LineGuard::stream(std::span<const Sample> input, bool drain, std::stop_token stop, const Sink& emit) {
+    if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+    // A synchronous prefix may have ended partway through a detector
+    // frame. It has already been scored and cannot share this ring's origin.
+    if (!pending_ && !input.empty()) reset();
+    if (held_.empty() && !input.empty()) {
+        held_.resize(ring_size(delay_,transfer_));
+        if (keep_original_) original_.resize(held_.size());
+        apertures_.resize(held_.size()/size_);
+        report_.lookahead_samples=delay_+size_-1;
+    }
+    while (!input.empty()) {
+        if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+        if (!valid_matrix_iq(input.front())) {
+            const auto end=std::ranges::find_if(input,valid_matrix_iq);
+            const auto gap=input.first(end-input.begin());
+            release(pending_,stop,emit);
+            reset();
+            emit(gap,gap);
+            input=input.subspan(gap.size());
+            continue;
+        }
+        const auto write=(head_+pending_)%held_.size();
+        const auto part=input.first(std::min({input.size(),held_.size()-write,delay_+transfer_-pending_}));
+        const auto n=std::size_t(std::ranges::find_if_not(part,valid_matrix_iq)-part.begin());
+        auto block=std::span(held_).subspan(write,n);
+        std::copy_n(input.begin(),n,block.begin());
+        if (keep_original_) std::copy_n(input.begin(),n,original_.begin()+write);
+        condition(block,stop);
+        pending_+=n;
+        report_.pending_samples=pending_;
+        input=input.subspan(n);
+        // Cross an internal write wrap if more IQ is already on hand.
+        // Never wait for another input callback just to fill a batch.
+        if (pending_==delay_+transfer_) release(transfer_,stop,emit);
+        else if (input.empty() && !drain && pending_>delay_)
+            release((pending_-delay_)/size_*size_,stop,emit);
+    }
+    if (drain) {
+        release(pending_,stop,emit);
+        reset();
+    }
+}
+
 void LineGuard::condition(std::span<Sample> iq, std::stop_token stop) {
     while (!iq.empty()) {
+        if (!used_ && !held_.empty()) {
+            auto& frame=apertures_[current_];
+            frame={};
+            frame.available=width_budget_;
+            for (unsigned j=0;j<capacity;++j) if (tracks_[j].width) {
+                const auto& t=tracks_[j];
+                frame.available-=t.width;
+                frame.marks[j]={t.bin,-1.f}; // Already filtered on arrival.
+            }
+            for (const auto& tooth:teeth_) frame.available-=tooth.filter.width;
+        }
+        const auto previous_count=report_.conditioned_samples;
         const unsigned offset = used_%tile_;
         const auto n = std::min<std::size_t>(tile_-offset,iq.size());
         auto block = iq.first(n);
@@ -874,6 +1092,11 @@ void LineGuard::condition(std::span<Sample> iq, std::stop_token stop) {
             }
             if(affected) ++report_.conditioned_samples;
         }
+        if (!held_.empty()) {
+            auto& frame=apertures_[current_];
+            frame.treated+=unsigned(report_.conditioned_samples-previous_count);
+            frame.max_sweep=std::max(frame.max_sweep,sweep_.filter.width);
+        }
         used_ += unsigned(n);
         fine_used_ += unsigned(n);
         if (offset+n == tile_) {
@@ -889,6 +1112,7 @@ void LineGuard::condition(std::span<Sample> iq, std::stop_token stop) {
             }
             if (used_ == size_) {
                 analyze(stop);
+                if (!held_.empty()) remember();
                 used_ = 0;
             }
             analyze_motion(stop);

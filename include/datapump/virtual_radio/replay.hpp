@@ -7,6 +7,8 @@
 
 namespace datapump::virtual_radio {
 
+inline constexpr float reference_noise_rms = 0.00045f;
+
 // Reads only the optional executable-directory library. Invalid libraries are
 // reported through Source::invalid and do not prevent generated practice.
 class Replay {

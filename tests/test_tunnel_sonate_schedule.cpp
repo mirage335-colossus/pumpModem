@@ -149,7 +149,7 @@ void wait_for_same_station_and_cancel() {
     pass.plan.train={96,1,4.,true,54};
     pass.plan.sonate_required=54;
     pass.plan.window={epoch+40.,epoch+440.,1,96};
-    check(mission.prediction_valid(relay->norad,pass.plan.window.open,pass.end()),
+    check(mission.reference_current(relay->norad,pass.plan.window.open,pass.end()),
           "fixture pass exceeded the bundled prediction validity");
 
     const auto make_station=[](std::string serial,std::string generation) {

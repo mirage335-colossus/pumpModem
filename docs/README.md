@@ -40,6 +40,9 @@ operating controls.
 
 ## Virtual transceiver
 
+Read the [simulation fidelity requirement](virtual-transceiver.md#simulation-fidelity)
+before changing simulated radio paths or interpreting simulated reception.
+
 **[Codex as a guest operator](virtual-transceiver.md#codex-as-a-guest-operator)**
 preserves the user's exact requirements for realistic Morse and other
 virtual practice, including when to stay silent and why Data Pump must

@@ -282,7 +282,7 @@ struct PacketCarrier::Impl {
         const bool usb_tile_prior = !if12 &&
             (predicted_offset < minimum_audio_hz || predicted_offset > maximum_audio_hz ||
              (std::abs(predicted_offset-550.)>700. &&
-              (!m.prediction_valid(relay.norad,window_utc,window_utc+.5)||orbit->disagreement_km_day()>0.)));
+              (!m.reference_current(relay.norad,window_utc,window_utc+.5)||orbit->disagreement_km_day()>0.)));
         const double expected_audio = if12 ? 12000. + (inverted ? -predicted_offset : predicted_offset)
             : usb_tile_prior ? 550. : predicted_offset;
         const auto observation = measure(window, expected_audio, if12);
@@ -327,11 +327,13 @@ IfAudioProjector::~IfAudioProjector() = default;
 void IfAudioProjector::reset() { impl_->clear(); }
 
 std::vector<float> IfAudioProjector::process(std::span<const float> if_pcm,
-                                              bool discontinuity, bool inverted) {
+                                              bool discontinuity, bool inverted,
+                                              double offset_hz) {
     auto& state = *impl_;
     if(discontinuity || state.inverted != inverted)state.clear();
     state.inverted = inverted;
     if(if_pcm.empty() || if_pcm.size() > 5 * static_cast<std::size_t>(rate) ||
+       !std::isfinite(offset_hz) || std::abs(offset_hz) > 4000. ||
        std::ranges::any_of(if_pcm, [](float x) {return !std::isfinite(x) || std::abs(x) > 16.f;})) {
         state.clear();
         return {};
@@ -339,7 +341,9 @@ std::vector<float> IfAudioProjector::process(std::span<const float> if_pcm,
     // Map the IF center to Tunnel's established 550 Hz USB-D carrier. For an
     // inverted IF, use the opposite-side LO and conjugate so RF above dial
     // still appears above the 550 Hz audio carrier.
-    const double mixer_hz = inverted ? 12000. + 550. : 12000. - 550.;
+    // The offset is measured RF minus the captured dial frequency.
+    const double mixer_hz = inverted ? 12000. + 550. - offset_hz
+                                     : 12000. - 550. + offset_hz;
     const double step = -2. * std::numbers::pi * mixer_hz / rate;
     const auto& taps = projection_taps();
     std::vector<float> output(if_pcm.size());

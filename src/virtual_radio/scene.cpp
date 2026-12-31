@@ -3,6 +3,7 @@
 #include "datapump/background_noise.hpp"
 #include "datapump/virtual_radio/replay.hpp"
 #include "datapump/virtual_radio/satellite.hpp"
+#include "packet_relay.hpp"
 #include "datapump/tuning.hpp"
 #include "../gui/spread_presets.hpp"
 #include "../channel_random_process.hpp"
@@ -29,7 +30,6 @@ constexpr std::size_t band_taps = 129;
 constexpr std::size_t delay_capacity = sample_rate / 2;
 // Longest shared profile is Acoustic worst (35 ms), plus interpolation.
 constexpr std::size_t spread_delay_capacity = 35 * sample_rate / 1000 + 2;
-
 bool lsb(Mode mode) { return mode == Mode::lsb; }
 bool if_mode(Mode mode) { return mode == Mode::if12; }
 
@@ -177,6 +177,43 @@ struct Scene::Impl {
         Passband band;
         double dial = 0, am_dc = 0, fm_phase = 0;
         bool have_phase = false;
+
+        // Each receiver owns its own filter and oscillator, and receives
+        // only the part of the common emission currently reaching its site.
+        Passband packet_band;
+        double packet_phase=0,packet_start=0,packet_last=0;
+        channel_model::detail::FixedGaussianRay direct{.1,0x7291},echo{.1,0x7292};
+        bool packet(const Radio& radio,const PacketRelay::Ray& ray,double utc,
+                    std::span<std::complex<float>> rf,Samples& out) {
+            const bool nonlinear=radio.rx_mode==Mode::am||radio.rx_mode==Mode::fm;
+            if(packet_start!=ray.start_utc||std::abs(utc-packet_last-.02)>.0001) {
+                packet_start=ray.start_utc;
+                packet_band={};
+                packet_phase=0;
+            }
+            packet_last=utc;
+            if(!nonlinear)packet_band.configure(radio);
+            const double step=tau*ray.offset_hz/sample_rate;
+            const auto at=[&](std::int64_t i) {
+                return i>=0&&i<std::int64_t(ray.carrier.size())?Complex(ray.carrier[i]):Complex{};
+            };
+            // HF Best, two equal-power rays with 0.5 ms delay. Retain the
+            // absolute pass clock and the tail beyond the last keyed sample.
+            for(std::size_t i=0;i<block_size;++i) {
+                const auto index=ray.first+std::int64_t(i);
+                const auto time=utc+double(i)/sample_rate;
+                auto signal=(direct.value(time)*at(index)+echo.value(time)*at(index-24))*
+                     (ray.field*std::polar(std::numbers::sqrt2/2.,packet_phase));
+                packet_phase=std::remainder(packet_phase+step,tau);
+                if(nonlinear)rf[i]+=static_cast<std::complex<float>>(signal);
+                else {
+                    signal=packet_band.filter_sample(signal);
+                    if(if_mode(radio.rx_mode))signal*=std::polar(1.,tau*.25*double(i%4));
+                    out[i]+=static_cast<float>(signal.real());
+                }
+            }
+            return true;
+        }
 
         void detect(const Radio& radio, std::span<const std::complex<float>> rf,
                     bool recorded, double reference, double added, Samples& samples) {
@@ -384,6 +421,7 @@ struct Scene::Impl {
     std::unordered_map<std::uint32_t, Transmitter> tx_state;
     std::unordered_map<std::uint64_t, Link> links;
     std::unordered_map<std::uint32_t, Receiver> receivers;
+    PacketRelay sonate{59112},iss{25544};
     Replay replay;
     SatellitePaths satellites;
 
@@ -418,8 +456,14 @@ struct Scene::Impl {
             if (input.radio.rx_mode > Mode::if12 || input.radio.tx_mode > Mode::fm ||
                 input.radio.bandwidth_hz < 100 || input.radio.bandwidth_hz > 24000 ||
                 input.radio.spread >= gui::fast_spread_presets().size() ||
-                input.transmitting > 1 || input.listening > 1)
-                throw std::invalid_argument("virtual radio mode or bandwidth is invalid");
+                input.transmitting > 1 || input.listening > 1 ||
+                (input.radio.tunnel_norad&&input.radio.tunnel_norad!=59112&&input.radio.tunnel_norad!=25544)||
+                input.relay.start>1||input.relay.complete>1||input.relay.count>24||input.relay.up_count>24||
+                (input.relay.tones>>input.relay.count)||(input.relay.up_tones>>input.relay.up_count))
+                throw std::invalid_argument("virtual radio mode or modulation is invalid");
+            clamp_finite(input.radio.antenna_gain_dbi,-12.,40.,"virtual antenna gain is invalid");
+            clamp_finite(input.radio.indoor_loss_db,0.,23.,"virtual indoor loss is invalid");
+            clamp_finite(input.radio.downlink_loss_db,100.,200.,"virtual downlink loss is invalid");
             if (input.radio.noise_db != 0 && input.radio.noise_db != 3 &&
                 input.radio.noise_db != 6 && input.radio.noise_db != 10 &&
                 input.radio.noise_db != 20 && input.radio.noise_db != 30 &&
@@ -449,6 +493,8 @@ struct Scene::Impl {
             }
             tx_rms[i] = std::sqrt(energy / (2. * block_size));
         }
+        sonate.advance(stations,utc,satellites);
+        iss.advance(stations,utc,satellites);
         for (std::size_t r = 0; r < stations.size(); ++r) {
             const auto& receiver = stations[r];
             auto& out = outputs[r];
@@ -465,18 +511,27 @@ struct Scene::Impl {
             std::array<std::complex<float>, block_size> rf{};
             const float replay_rms = nonlinear ? replay.render(receiver, utc, out, rf) :
                                                  replay.render(receiver, utc, out);
-            if (!nonlinear && receiver.radio.norad &&
+            if (!nonlinear && receiver.radio.norad && !receiver.radio.tunnel_norad &&
                 (out.source == Source::quiet || out.source == Source::noise) &&
                 satellites.listen(receiver.radio, utc, out.samples, receiver.id))
                 out.source = Source::generated;
             for (std::size_t n = 0; n < block_size; ++n)
                 if (!std::isfinite(out.samples[n])) out.samples[n] = 0;
 
+            const auto ray=(receiver.radio.tunnel_norad==59112?sonate:iss).downlink(receiver.radio,utc);
             for (std::size_t t = 0; t < stations.size(); ++t) {
                 const auto& transmitter = stations[t];
                 if (transmitter.id == receiver.id) continue;
+                // Nearby ground transmitters can swamp a spacecraft return.
+                // Use the ordinary RF mixer during overlap, never turn an
+                // unrelayed Tunnel uplink into a substitute downlink.
+                const bool packet_link=receiver.radio.tunnel_norad||transmitter.radio.tunnel_norad;
                 const auto link_id = key(transmitter.id, receiver.id);
                 auto prior_link = links.find(link_id);
+                if(packet_link&&!ray) {
+                    if(prior_link!=links.end()&&prior_link->second.tail)prior_link->second.clear_samples();
+                    continue;
+                }
                 const bool draining = !transmitter.transmitting &&
                     prior_link != links.end() && prior_link->second.tail > 0;
                 if (!transmitter.transmitting && !draining) continue;
@@ -504,6 +559,8 @@ struct Scene::Impl {
                     delay_seconds = link.last_delay_seconds;
                     invert = link.last_inverted;
                     satellite_path = link.last_satellite_path;
+                } else if (packet_link) {
+                    block_gain=packet_interference_gain(transmitter.radio,receiver.radio,delay_seconds);
                 } else if (transmitter.radio.norad || receiver.radio.norad) {
                     if (!transmitter.radio.norad ||
                         transmitter.radio.norad != receiver.radio.norad) continue;
@@ -552,10 +609,9 @@ struct Scene::Impl {
                     link.configure(delay_seconds, block_gain, block_phase);
                 }
                 double channel_gain = link.gain;
-                if (!satellite_path && transmitter.radio.power_w > 0)
+                if (!packet_link && !satellite_path)
                     channel_gain *= std::sqrt(transmitter.radio.power_w / 10.);
-                else if (!satellite_path) channel_gain = 0;
-                if (block_gain > 0)
+                if (!packet_link && block_gain > 0)
                     (void)link.calibrate_margin(transmitter.radio, receiver.radio, utc,
                         tx_rms[t], replay_rms, channel_gain);
                 if (transmitter.transmitting && path_live && block_gain > 0)
@@ -565,7 +621,7 @@ struct Scene::Impl {
                 const bool filter_link = !nonlinear || link.last_clipped_band.has_value();
                 if (filter_link) link.band.configure(receiver.radio, link.last_clipped_band);
                 else if (link.band.filter_bandwidth) link.band = {};
-                const double path_gain = channel_gain * link.calibrated_margin_gain;
+                const double path_gain = packet_link?channel_gain:channel_gain*link.calibrated_margin_gain;
                 for (std::size_t n = 0; n < block_size; ++n) {
                     Complex signal = path_live && block_gain > 0 ?
                         analytic_complex[t][n] : Complex{};
@@ -593,6 +649,7 @@ struct Scene::Impl {
                 }
             }
             auto& front_end = receivers[receiver.id];
+            const bool packet=ray&&front_end.packet(receiver.radio,*ray,utc,rf,out.samples);
             const double ref = std::max(1e-9f, replay_rms);
             const double added = ref * std::pow(10., receiver.radio.noise_db / 20.);
             if (nonlinear) {
@@ -603,6 +660,7 @@ struct Scene::Impl {
                 for (auto& sample : out.samples)
                     sample += static_cast<float>(added * front_end.noise.real());
             }
+            if(packet)out.source=Source::generated;
         }
     }
 };

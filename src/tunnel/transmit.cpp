@@ -1,4 +1,5 @@
 #include "datapump/tunnel/transmit.hpp"
+#include "datapump/tunnel/bell202.hpp"
 
 #include <array>
 #include <cmath>
@@ -11,9 +12,7 @@ namespace {
 
 constexpr std::size_t max_info_bytes = 256;
 constexpr std::size_t samples_per_bit = 40;
-constexpr double sample_rate = 48000.0;
 constexpr double tau = 6.283185307179586476925286766559;
-constexpr float amplitude = 0.7f;
 
 struct Address {
     std::string call;
@@ -128,6 +127,16 @@ std::vector<float> transmit(std::string_view callsign,
                             std::string_view via,
                             std::span<const std::uint8_t> payload,
                             TransmitOptions options) {
+    const auto tones=transmit_tones(callsign,via,payload,options);
+    std::vector<float> pcm(tones.size()*samples_per_bit);
+    Bell202 oscillator{options.path_repeated?options.initial_phase:0.};
+    for(std::size_t i=0;i<tones.size();++i)
+        oscillator.render(tones[i],std::span(pcm).subspan(i*samples_per_bit).first<samples_per_bit>());
+    return pcm;
+}
+
+std::vector<std::uint8_t> transmit_tones(std::string_view callsign,std::string_view via,
+                                        std::span<const std::uint8_t> payload,TransmitOptions options) {
     if (payload.empty())
         throw std::invalid_argument("Tunnel APRS payload must not be empty");
     if (payload.size() > max_info_bytes)
@@ -150,22 +159,14 @@ std::vector<float> transmit(std::string_view callsign,
     if (bits.size() > std::numeric_limits<std::size_t>::max() / samples_per_bit)
         throw std::length_error("Tunnel APRS audio is too large");
 
-    std::vector<float> pcm;
-    pcm.reserve(bits.size() * samples_per_bit);
-    double phase = options.path_repeated ? options.initial_phase : 0.0;
-    double frequency = 1200.0; // NRZI idle state is mark.
+    std::vector<std::uint8_t> tones;
+    tones.reserve(bits.size());
+    bool high=false; // NRZI idle state is mark.
     for (const bool bit : bits) {
-        if (!bit)
-            frequency = frequency == 1200.0 ? 2200.0 : 1200.0;
-        const double increment = tau * frequency / sample_rate;
-        for (std::size_t sample = 0; sample < samples_per_bit; ++sample) {
-            pcm.push_back(amplitude * static_cast<float>(std::sin(phase)));
-            phase += increment;
-            if (phase >= tau)
-                phase -= tau;
-        }
+        if(!bit)high=!high;
+        tones.push_back(high);
     }
-    return pcm;
+    return tones;
 }
 
 } // namespace datapump::tunnel

@@ -84,12 +84,23 @@ void legacy_settings(const legacy_ui::Controller& legacy,Radio& out,bool satelli
 }
 void tunnel_settings(const tunnel_ui::Controller& tunnel,Radio& out) {
     const auto station=tunnel.scan_station();
-    const auto destination=tunnel.station_destination();
-    if(station)set_site(station->site,out,true);
-    if(destination.site)set_site(*destination.site,out,false);
-    else if(station)set_site(station->site,out,false);
+    // The selected local station is both ends of this simplex radio. The
+    // tunnel destination is planning context and must not move its receiver.
+    if(station) {
+        set_site(station->site,out,false);
+        set_site(station->site,out,true);
+    }
     if(const auto* relay=datapump::tunnel::relay(tunnel.field(F::tunnel_target).selected);relay&&relay->norad>0)
         out.norad=static_cast<std::uint32_t>(relay->norad);
+    const auto parse_db=[](std::string_view value,double fallback) {
+        int parsed=0;
+        const auto result=std::from_chars(value.data(),value.data()+value.size(),parsed);
+        return result.ec==std::errc{}&&result.ptr==value.data()+value.size()?
+            static_cast<double>(parsed):fallback;
+    };
+    out.downlink_loss_db=parse_db(tunnel.field(F::tunnel_downlink_loss).selected,145.);
+    out.antenna_gain_dbi=parse_db(tunnel.field(F::tunnel_gain).selected,0.);
+    out.indoor_loss_db=parse_db(tunnel.field(F::tunnel_indoor).selected,0.);
     fixed_power(tunnel.field(F::tunnel_power).selected,out);
 }
 }

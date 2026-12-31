@@ -46,7 +46,7 @@ inline void test_probe_fit() {
         if(forecast.observed) {
             // No sample from this later pass is exposed to the learner.
             const auto operational=mission.tracking_orbit(r->norad,p.peak_utc).value();
-            if(!mission.prediction_valid(r->norad,p.start_utc,p.end_utc))
+            if(!mission.reference_current(r->norad,p.start_utc,p.end_utc))
                 throw std::runtime_error("Recovered trajectory expired before the unseen pass");
             double original=0.,corrected=0.;
             for(int i=-5;i<=5;++i) {

@@ -5,6 +5,7 @@
 #include "datapump/satellite/gp.hpp"
 #include "gui/tunnel/probe.hpp"
 #include "gui/tunnel/session.hpp"
+#include "gui/tunnel/coverage.hpp"
 #include "tunnel_clock_replay.hpp"
 
 #include <algorithm>
@@ -65,6 +66,7 @@ struct Score {
     // remain valid through its last exchange and overlap an independently
     // propagated truth pass. No samples from this held-out pass are fed back.
     unsigned page_checks = 0, page_ideal = 0, page_scheduled = 0, page_valid = 0, page_overlap = 0;
+    unsigned narrow_overlap=0;
     double latest_packet = 0.;
     double squared_error_hz = 0;
 };
@@ -74,6 +76,8 @@ void check_auto_page(tunnel::Mission& mission, const satellite::Pass& actual,
     using namespace gui::tunnel_ui;
     Settings settings;
     settings.live=true;
+    settings.site=mission.station();
+    settings.radius_miles=mission.radius_miles();
     settings.target="sonate-2";
     settings.sweep_policy=SweepPolicy::automatic;
     constexpr std::size_t page_bytes=5;
@@ -100,14 +104,22 @@ void check_auto_page(tunnel::Mission& mission, const satellite::Pass& actual,
     ++score.page_ideal;
     if(predicted==forecast.passes.end())return;
     const std::span<const satellite::Pass> matched_pass(&*predicted,1);
+    // Compare nominal USB and a controlled IF receiver with headroom on
+    // the same held-out geometry. This is not a CPU or decode measurement.
+    const auto narrow=schedule(settings,*tunnel::relay("sonate-2"),matched_pass,
+                               ready,page_bytes,false,nullptr,false,&mission);
+    if(narrow.window.repetitions&&!narrow.partial&&narrow.window.open-host_skew+1e-6>=actual.start_utc&&
+       narrow.window.close-host_skew<=actual.end_utc+1e-6&&narrow.window.open>=ready-1e-6)
+        ++score.narrow_overlap;
+    settings.wide_if=settings.if_capacity=true;
     const auto plan=schedule(settings,*tunnel::relay("sonate-2"),matched_pass,
                              ready,page_bytes,false,nullptr,false,&mission);
     if(!plan.window.repetitions||!plan.train.page||plan.partial)return;
     const double finish=plan.window.open+plan.exchanges()*plan.train.exchange;
     if(!(finish>=plan.window.open&&finish<=plan.window.close+1e-6))return;
     ++score.page_scheduled;
-    if(!(finish<=forecast.valid_until_utc&&
-         mission.prediction_valid(59112,plan.window.open,finish)))return;
+    if(!coverage(settings,mission,*tunnel::relay("sonate-2"),plan.divider,true,
+                 plan.window.open,finish).fits())return;
     ++score.page_valid;
     if(plan.window.open-host_skew+1e-6<actual.start_utc||finish-host_skew>actual.end_utc+1e-6 ||
        plan.window.open<ready-1e-6)return;
@@ -389,7 +401,7 @@ auto simulate() {
                     if (radio_utc+1. < score.latest_packet+48.*3600.)
                         ++score.packet_baseline_reach;
                     const auto forecast = missions[i].forecast("sonate-2", radio_utc, 5., 600.);
-                    if (missions[i].prediction_valid(59112, radio_utc, radio_utc + 1.) &&
+                    if (missions[i].reference_current(59112, radio_utc, radio_utc + 1.) &&
                         forecast.current && forecast.look) {
                         const auto actual = truth.at(held->peak_utc, site);
                         if (actual) {
@@ -433,7 +445,7 @@ int main() try {
                       << score.probes_sent << " gated probes (" << score.returns << " captured, "
                       << score.offline_probes << " offline, " << score.lost << " lost), " << score.late_valid << "/"
                       << score.late_held_out << " late-year valid, ";
-            std::cout<<score.page_valid<<"/"<<score.page_checks
+            std::cout<<score.narrow_overlap<<" narrow USB matches, "<<score.page_valid<<"/"<<score.page_checks
                      <<" complete Auto pages prediction-valid, "<<score.page_overlap
                      <<" fit actual held-out pass ("<<score.page_scheduled<<" scheduled), ";
             if (!treatments[i].beacon && !treatments[i].probes) {
@@ -457,6 +469,9 @@ int main() try {
           "The year-end held-out interval was not reached by the 365-day simulation");
     check(results.back()[0].late_valid > 0,
           "Independent clock correction plus passive beacon observation never maintained a late-year forecast");
+    for(const auto i:{7,8})check(results.back()[i].narrow_overlap>0&&
+        results.back()[i].page_overlap>=results.back()[i].narrow_overlap,
+        "Additional IF carrier search reduced complete-window availability");
     check(results.back()[7].page_ideal>0&&results.back()[7].page_scheduled*10>=
           results.back()[7].page_ideal*9&&results.back()[7].page_valid*10>=
           results.back()[7].page_ideal*9&&results.back()[7].page_overlap*10>=

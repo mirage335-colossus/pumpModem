@@ -122,7 +122,13 @@ identity. It cannot switch to a physical station. There is no listening
 socket, network service, named rendezvous, station discovery or reconnect.
 A command-line switch without the inherited pipes cannot start a guest.
 The fixed-size exchanges carry station settings, timing and sample blocks.
-They contain no received file contents, decoded traffic, remote commands
+During a keyed Tunnel packet, each 20 ms block can also supply up to
+24 uplink reference tones and 24 candidate relay tones as bounded
+bit masks. Both come from the operator-approved local source. A separate
+completion flag requires finished playback. The host models a shared
+satellite emission in the virtual RF scene only. It never keys a guest
+or physical rig. A receiver sees samples through its own front end.
+These exchanges contain no received file contents, decoded traffic, remote commands
 or acknowledgments of successful reception. Pipe closure ends a guest.
 Treat each station as a local process with the user's existing privileges.
 The pipes do not create a sandbox against malicious local code.
@@ -130,8 +136,10 @@ The pipes do not create a sandbox against malicious local code.
 Virtual audio must stay out of radio discovery, physical PTT, entropy
 collection, system-clock changes and saved live prediction learning.
 Virtual **Audio device** controls local playback only. The first guest
-launched from the host's radio menu uses the system default output.
-The operating system can redirect this alias. Before launching a guest,
+launched from the host's radio menu has the system default output selected.
+Screensaver keeps that device closed and releases any active monitor
+when the operator returns. The operating system can redirect the default
+output. Before selecting an operating modem in the guest,
 ensure that the default plays through local speakers or headphones and
 cannot feed a radio. Explicit hardware outputs must pass the onboard PCI
 check. **DISABLED** stops the monitor. No monitor selection can change

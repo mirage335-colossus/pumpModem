@@ -233,11 +233,9 @@ struct Application::Impl {
            hardware.satellite_clock,std::make_shared<const matrix_ui::SatelliteHardware>(hardware)),
         tunnel_controller(hardware,!launch.smoke&&!launch.simulation_only),
         station(fast_controller,legacy_controller,matrix_controller,launch.simulation_only||launch.smoke,
-                launch.native_stations,launch.separate_windows),
+                launch.native_stations,launch.separate_windows,launch.virtual_speaker),
         recorder(hardware),viewer(viewer_fields,{.satellite_clock=hardware.satellite_clock}),
         recovery(std::move(hardware),!launch.smoke&&!launch.simulation_only) {
-        speaker_device=launch.virtual_speaker;
-        if(virtual_radio::guest()&&!speaker_device.empty())virtual_radio::monitor(speaker_device);
         models=std::make_shared<satellite::ObservationExchange>();
         matrix_controller.exchange(models);
         legacy_controller.exchange(models);
@@ -300,7 +298,12 @@ struct Application::Impl {
     }
     Transceiver station;
     VirtualRecording recorder;
-    std::string speaker_device;
+    void sync_virtual_monitor() {
+        // The virtual clock and pipes outlive a modem. The local speaker
+        // belongs to the operating view, including the separate Tunnel owner.
+        station.enable_monitor(started_session&&!controller.closing()&&
+                               !map_mode()&&!predictions()&&!recording());
+    }
     std::future<std::optional<double>> pass_search;
     std::weak_ptr<virtual_radio::Endpoint> searching_station;
     unsigned pending_skips=0;
@@ -385,7 +388,7 @@ struct Application::Impl {
             matrix_controller.resume();
         }
         station.select(ui::Field::transceiver_radio,choice);
-        if(virtual_radio::active())virtual_radio::monitor(speaker_device);
+        sync_virtual_monitor();
         if(operating) {
             station.view(fast_mode.selected,page,started_session);
             // Suspension hides the satellite panel. Apply the user's radio
@@ -482,8 +485,11 @@ struct Application::Impl {
                legacy_controller.suspending()||matrix_controller.suspending();
     }
     void sync_tunnel_input() {
+        const auto& shift=station.field(ui::Field::transceiver_shift).selected;
+        const auto& base=station.field(ui::Field::transceiver_baseband).selected;
+        const auto ppm=OscillatorAccess::local_ppm(shift=="baseband-clock"?base:shift);
         tunnel_controller.radio_input(station.tunnel_manual(),station.tunnel_input(),
-                                      station.tunnel_channels(),station.tunnel_shift());
+                                      station.tunnel_channels(),station.tunnel_shift(),ppm);
     }
     void sync_tunnel_row() {
         auto profile=tunnel_controller.profile();
@@ -858,6 +864,7 @@ void Application::start() {
             f.add("simulation",launch.simulation);});
     }
     impl_->started_session=true;
+    impl_->sync_virtual_monitor();
     impl_->next=impl_->next_presentation=impl_->started=Clock::now();
     if(impl_->map_mode()||impl_->predictions()||impl_->recording())return;
     if(impl_->tunnel_selected()) {
@@ -1067,6 +1074,7 @@ bool Application::finished() const { return impl_->controller.ready_to_close()&&
 int Application::result() const { return launch.smoke&&!impl_->passed?1:0; }
 void Application::close() {
     impl_->radio_change.reset();
+    impl_->station.enable_monitor(false);
     impl_->recorder.view(false,false);
     impl_->satellite_clock.cancel();
     if(impl_->recovering())impl_->recovery.stop();
@@ -1156,6 +1164,11 @@ void Application::select(ui::Field field,std::string id) {
     }
     if(field==ui::Field::satellite_gain||field==ui::Field::legacy_sat_gain||field==ui::Field::tunnel_gain)field=ui::Field::transceiver_gain;
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
+    if(impl_->overlay&&impl_->tunnel_selected()&&
+       (field==ui::Field::tunnel_map_projection||field==ui::Field::tunnel_map_rotation)) {
+        impl_->tunnel_controller.select(field,std::move(id));
+        ++impl_->presentation_revision;return;
+    }
     if(impl_->predictions()&&field!=ui::Field::fast_mode) {
         using F=ui::Field;
         if(!this->field(field).enabled)return;
@@ -1291,6 +1304,7 @@ void Application::select(ui::Field field,std::string id) {
         }
         impl_->page=destination;
         impl_->fast_mode.selected=std::move(id);
+        impl_->sync_virtual_monitor();
         // Only an accepted selector change can activate the two writers.
         // Enabling them also saves eligible work accumulated in memory.
         if(leaving_screensaver&&!launch.smoke&&!impl_->recording()&&!virtual_radio::active()) {
@@ -1664,8 +1678,9 @@ void Application::set_local_key_files_available(bool available) {
 void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
         bool click,std::uint64_t revision,bool detached,bool dragging,bool right,BitmapPhase phase) {
     if(control.bitmap==ui::Bitmap::tunnel_map) {
-        if(control.surface&&impl_->tunnel_selected()&&!detached&&click&&!dragging&&accepts_input(control))
-            impl_->tunnel_controller.map_click(x,y,width,height,revision,control.surface!=0,right);
+        if(control.surface&&impl_->tunnel_selected()&&!detached&&accepts_input(control))
+            impl_->tunnel_controller.map_pointer(x,y,width,height,revision,true,phase==BitmapPhase::press,
+                dragging,click,right,phase==BitmapPhase::release,phase==BitmapPhase::cancel);
         return;
     }
     if(control.bitmap==ui::Bitmap::satellite_tuning_bar) {
@@ -2226,6 +2241,9 @@ const ui::FieldState& Application::field(ui::Field field) const {
         return impl_->automatic_file_saving;
     }
     if(impl_->screensaver()&&viewer_field(field))return impl_->viewer_fields[std::size_t(field)];
+    if(impl_->overlay&&impl_->tunnel_selected()&&
+       (field==ui::Field::tunnel_map_projection||field==ui::Field::tunnel_map_rotation))
+        return impl_->tunnel_controller.field(field);
     if(Transceiver::owns(field))return impl_->station.field(field);
     if(field==ui::Field::prediction_sources)return impl_->prediction_sources;
     if(field==ui::Field::prediction_summary)return impl_->prediction_summary;
@@ -2636,7 +2654,8 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         view.revision=impl_->tunnel_controller.revision();
         view.title=control.label;
         view.caption=impl_->tunnel_controller.caption(control.bitmap);
-        view.pannable=false;
+        view.pannable=control.bitmap==ui::Bitmap::tunnel_map&&
+            ui::rotatable_map(impl_->tunnel_controller.field(ui::Field::tunnel_map_projection).selected);
         return view;
     }
     if(control.scope==ui::ScreenScope::matrix) {

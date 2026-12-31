@@ -4474,6 +4474,11 @@ int main(int argc, char* argv[]) {
             std::cout << "Matrix Helper carrier PCM passed.\n";
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--utc-capture") {
+            require_utc_capture();
+            std::cout << "Dated capture and physical gap isolation passed.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--live-satellite-tuning") {
             require_live_satellite_tuning();
             require_satellite_calendar_capture(false);
@@ -4543,7 +4548,7 @@ int main(int argc, char* argv[]) {
             return 0;
         }
         if (argc != 1) throw std::invalid_argument(
-            "Usage: test_matrix_audio [--hf-fsk-spectrum|--coded-audio|--wide-long|--wide-if|--eme-wide|--eme-train|--uhf-audio|--vhf-cb-audio|"
+            "Usage: test_matrix_audio [--utc-capture|--hf-fsk-spectrum|--coded-audio|--wide-long|--wide-if|--eme-wide|--eme-train|--uhf-audio|--vhf-cb-audio|"
             "--vhf-aurora-audio|--sub9-audio|--satellite-if|--so50-activation|--so50-long-if|--so50-brief-if|--noise]");
         require_hf_fsk_spectrum();
         require_passive_capture_observer();

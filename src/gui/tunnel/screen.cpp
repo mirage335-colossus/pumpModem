@@ -232,7 +232,8 @@ Rect bounds(const Control& c,Rect page) {
 }
 
 bool owns(Field f) {return (f>=Field::tunnel_channel&&f<=Field::tunnel_matches&&f!=Field::retired_tunnel_converter)||
-    f==Field::tunnel_radius||f==Field::tunnel_relays||f==Field::tunnel_outlook;}
+    f==Field::tunnel_radius||f==Field::tunnel_relays||f==Field::tunnel_outlook||
+    f==Field::tunnel_map_projection||f==Field::tunnel_map_rotation;}
 bool owns(Command c) {return c>=Command::tunnel_suggest_channel&&c<=Command::tunnel_suite_stop;}
 const std::vector<Control>& screen() {return definitions().controls;}
 }

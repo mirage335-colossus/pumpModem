@@ -47,6 +47,9 @@ private:
     mutable std::array<ui::FieldState,last-first+1> states;
     mutable std::array<ui::FieldState,3> virtual_states;
     std::vector<ui::Option> monitor_outputs;
+    const std::string initial_monitor;
+    // Present only while the GUI has released the station's local speaker.
+    std::optional<std::string> suspended_monitor;
     std::uint32_t spread_index=0;
     std::string pass_status,pass_detail;
     void attach_virtual();
@@ -73,7 +76,8 @@ private:
     void set_dial(const std::string&);
 public:
     Transceiver(fast_ui::Controller&,legacy_ui::Controller&,matrix_ui::Controller&,bool lab,
-                bool native_stations=true,bool separate_windows=true);
+                bool native_stations=true,bool separate_windows=true,std::string speaker={});
+    void enable_monitor(bool operating);
     static bool owns(F field) {return (field>=F::transceiver_radio&&field<=F::transceiver_gain)||
         (field>=F::transceiver_time_acceleration&&field<=F::transceiver_spread);}
     bool virtual_controls() const;

@@ -306,8 +306,13 @@ int main() try {
               !rig->receive_dsp[0x22]&&!rig->receive_dsp[0x48],
               "Slow page receive did not configure wide USB-D");
     }
-    radio.transmit(slow_dials,10,pcm,true);
+    std::size_t emitted=0;
+    radio.transmit(slow_dials,10,pcm,true,{}, {}, {},[&](std::span<const float> block) {
+        {std::lock_guard lock(rig->mutex);check(rig->keyed,"Tunnel exposed uplink audio before PTT was verified");}
+        emitted+=block.size();
+    });
     unkeyed();
+    check(emitted==pcm.size(),"Tunnel waterfall source omitted keyed uplink samples");
     {
         std::lock_guard lock(rig->mutex);
         check(rig->mode[0]==Fake::Bytes{1,1,1}&&rig->mode[1]==Fake::Bytes{5,1,1}&&rig->split==1,

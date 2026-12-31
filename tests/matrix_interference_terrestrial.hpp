@@ -191,7 +191,7 @@ inline void terrestrial_long() {
                     }
                 }
                 const auto before=std::chrono::steady_clock::now();
-                const auto receipts=rx.push(slice);
+                const auto receipts=rx.push_stream(slice,pos+slice.size()==end);
                 push_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-before).count();
                 for(const auto& receipt:receipts) {
                     if(receipt.decision==Decision::data) {

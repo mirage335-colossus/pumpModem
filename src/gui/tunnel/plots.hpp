@@ -2,6 +2,7 @@
 
 #include "../bitmap.hpp"
 #include "../plot_data.hpp"
+#include "../matrix/satellite_map.hpp"
 #include "datapump/tunnel/mission.hpp"
 #include <memory>
 #include <span>
@@ -14,7 +15,8 @@ namespace datapump::gui::tunnel_ui {
 // Snapshot of the tunnel relay geometry at a UTC instant. The shared
 // satellite map supplies the ordinary world map, track, footprint and labels.
 BitmapSource map(const tunnel::Mission&, std::string_view relay_id, double utc,
-                 std::optional<tunnel::Site> destination={}, bool expanded=false,unsigned destination_radius=0);
+                 std::optional<tunnel::Site> destination={}, bool expanded=false,unsigned destination_radius=0,
+                 matrix_ui::MapView view={},std::vector<matrix_ui::MapSatellite>* projected_satellites=nullptr);
 
 // Fixed relay-channel readout. Each bar is centered on the nominal RF
 // frequency and marks the forecast's live Doppler-corrected frequency.
@@ -29,6 +31,8 @@ class Waterfall {
 public:
     Waterfall();
     void append(std::span<const float> pcm, bool intensive);
+    // Clear partial FFT input while preserving the visible spectrum history.
+    void discontinuity();
     void clear();
     BitmapSource bitmap() const;
 private:

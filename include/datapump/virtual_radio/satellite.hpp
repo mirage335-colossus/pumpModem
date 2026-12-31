@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/virtual_radio/frame.hpp"
+#include "datapump/satellite/orbit.hpp"
 
 #include <memory>
 #include <optional>
@@ -27,6 +28,9 @@ struct RadioBand {
     bool operator==(const RadioBand&) const = default;
 };
 RadioBand radio_band(Mode mode,std::uint32_t bandwidth_hz);
+
+// The same site obstruction model applies to packet and analog links.
+double installed_site_loss_db(satellite::Site,const satellite::Position&);
 
 // An analog path from one ground station through a catalogued spacecraft.
 // gain is a linear field-amplitude ratio relative to the model's 1,000 km
@@ -57,6 +61,9 @@ public:
     SatellitePaths(const SatellitePaths&) = delete;
     SatellitePaths& operator=(const SatellitePaths&) = delete;
     std::optional<SatelliteLink> path(const Radio& tx, const Radio& rx, double utc);
+    // Updated local orbit records for the regenerative Tunnel relay models.
+    // These identifiers do not advertise an analog transponder.
+    std::optional<satellite::Orbit> regenerative_orbit(std::uint32_t norad);
     // Add independent, scheduled FT4 downlink audio only on uncovered RF.
     // Use the receiving station's id to preserve its filter and oscillator.
     bool listen(const Radio& receiver, double utc, Samples& output, std::uint32_t id=0);

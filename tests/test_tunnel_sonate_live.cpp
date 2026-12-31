@@ -173,6 +173,123 @@ void displaced_interferer() {
           result->strong==1&&!result->message,"nominal USB field lost to an unrelated carrier");
 }
 
+std::vector<float> shift_usb(std::span<const float> input,double hz) {
+    constexpr int half=31,size=2*half+1;
+    constexpr double rate=48000.;
+    std::array<double,size> taps{};
+    for(int k=0;k<size;++k) {
+        const int lag=k-half;
+        if(lag%2)taps[static_cast<std::size_t>(k)]=2./(std::numbers::pi*lag)*
+            (.54-.46*std::cos(2.*std::numbers::pi*k/(size-1)));
+    }
+    std::vector<float> output(input.size());
+    for(std::size_t n=0;n<input.size();++n) {
+        double q=0.;
+        for(int k=0;k<size;++k)if(n>=static_cast<std::size_t>(k))
+            q+=taps[static_cast<std::size_t>(k)]*input[n-static_cast<std::size_t>(k)];
+        const double phase=2.*std::numbers::pi*hz*n/rate;
+        output[n]=static_cast<float>((n>=half?input[n-half]:0.f)*std::cos(phase)-q*std::sin(phase));
+    }
+    return output;
+}
+
+std::vector<float> one_usb_field(const sonate::Slot& slot,std::uint8_t value) {
+    const auto field=sonate::field(slot.pilot,value);
+    const auto down=transmit("AB3PI","DP0SNX",field,{true,18,4});
+    DownlinkConfig channel;
+    channel.front_end=FrontEnd::usb;
+    channel.spread=Spread::none;
+    channel.add_noise=false;
+    channel.reply_delay_seconds=.2;
+    auto audio=simulate_downlink(down,channel).samples;
+    audio.resize(76800);
+    return audio;
+}
+
+template<class Projection>
+std::optional<sonate::Reception> feed_usb(sonate::PageReceiver& receiver,
+        const sonate::Slot& slot,std::span<const float> audio,Projection&& projection) {
+    std::optional<sonate::Reception> result;
+    for(std::size_t start=0;start<audio.size();start+=960) {
+        auto hit=receiver.consume(slot.utc+1.+start/48000.,audio.subspan(start,960),
+                                  !start,sonate::Input::usb,projection);
+        if(hit)result=std::move(hit);
+    }
+    return result;
+}
+
+void alternate_projection() {
+    constexpr auto value=0xa6;
+    const auto slot=indexed(32);
+    const auto aligned=one_usb_field(slot,value);
+    const auto displaced=shift_usb(aligned,500.);
+
+    sonate::PageReceiver baseline({},"0");
+    auto plain=feed_usb(baseline,slot,displaced,sonate::PageReceiver::AlternateProjection{});
+    check(!plain||!plain->decision.strong(),
+          "USB detector accepted a carrier outside the nominal projection range");
+
+    sonate::PageReceiver recovered({},"0");
+    unsigned calls=0;
+    double captured_utc=0.;
+    std::size_t captured_samples=0;
+    const sonate::PageReceiver::AlternateProjection recenter=
+        [&](double first_utc,std::size_t count) {
+            ++calls;
+            captured_utc=first_utc;
+            captured_samples=count;
+            std::vector<float> audio(displaced.begin(),displaced.begin()+
+                static_cast<std::ptrdiff_t>(count));
+            return shift_usb(audio,-500.);
+        };
+    auto result=feed_usb(recovered,slot,displaced,recenter);
+    check(calls==1&&std::abs(captured_utc-(slot.utc+1.))<1e-4&&
+          captured_samples==displaced.size()-1920&&result&&result->decision.strong()&&
+          result->decision.value==value&&recovered.strong()==1,
+          "alternate recentered USB view did not recover exactly one field");
+    (void)feed_usb(recovered,slot,displaced,recenter);
+    check(calls==1&&recovered.strong()==1,
+          "alternate and nominal views counted one calendar coordinate twice");
+
+    sonate::PageReceiver invalid({},"0");
+    const sonate::PageReceiver::AlternateProjection wrong_size=[](double,std::size_t) {
+        return std::vector<float>(32,0.f);
+    };
+    bool rejected=false;
+    try {(void)feed_usb(invalid,slot,displaced,wrong_size);}
+    catch(const std::invalid_argument&) {rejected=true;}
+    check(rejected,"alternate projection accepted a mismatched capture interval");
+    sonate::PageReceiver nonfinite({},"0");
+    const sonate::PageReceiver::AlternateProjection invalid_samples=[](double,std::size_t count) {
+        std::vector<float> samples(count,0.f);
+        samples[count/2]=std::numeric_limits<float>::quiet_NaN();
+        return samples;
+    };
+    rejected=false;
+    try {(void)feed_usb(nonfinite,slot,displaced,invalid_samples);}
+    catch(const std::invalid_argument&) {rejected=true;}
+    check(rejected,"alternate projection accepted non-finite samples");
+
+    sonate::PageReceiver fm({},"0");
+    unsigned fm_calls=0;
+    const sonate::PageReceiver::AlternateProjection forbidden=
+        [&](double,std::size_t) {++fm_calls;return aligned;};
+    for(std::size_t start=0;start<displaced.size();start+=960)
+        (void)fm.consume(slot.utc+1.+start/48000.,
+            std::span(displaced).subspan(start,960),!start,sonate::Input::fm,forbidden);
+    check(fm_calls==0,"alternate projection ran on the FM capture path");
+
+    sonate::PageReceiver interrupted({},"0");
+    unsigned gap_calls=0;
+    const sonate::PageReceiver::AlternateProjection after_gap=
+        [&](double,std::size_t) {++gap_calls;return aligned;};
+    (void)interrupted.consume(slot.utc+1.,std::span(displaced).first(960),true,
+                              sonate::Input::usb,after_gap);
+    interrupted.discontinuity();
+    check(gap_calls==0&&interrupted.strong()==0,
+          "alternate projection ran on an incomplete discontinuous capture");
+}
+
 void complete_simulation_path(std::optional<double> rf={},unsigned seed=731,unsigned blocked=0) {
     ui::Settings settings;
     settings.target = "sonate-2";
@@ -219,6 +336,7 @@ int main(int argc,char** argv) try {
     wrong_channel_and_capture_gap();
     calendar_guards();
     displaced_interferer();
+    alternate_projection();
     complete_simulation_path();
     std::cout << "SONATE-2 live receiver and simulation checks passed\n";
     return 0;

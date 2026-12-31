@@ -71,7 +71,7 @@ void shared_history(const std::filesystem::path& folder) {
           && f.historical_guard && f.receive_search_hz>700. && f.receive_search_hz<=4000.,
           "Tunnel did not widen acquisition for published disagreement");
     check(!f.corrected && f.valid_until_utc<utc && f.probe_until_utc<utc &&
-          !m.prediction_valid(25544,utc,utc+60.) && !m.probe_prediction_valid(25544,utc,utc+6.),
+          !m.reference_current(25544,utc,utc+60.) && !m.probe_prediction_valid(25544,utc,utc+6.),
           "Large publication disagreement did not shorten both horizons");
     m.poll_learning();
     m.reload(folder,utc+1.,false);
@@ -87,7 +87,7 @@ void early_contradiction(const std::filesystem::path& folder) {
     m.exchange(exchange);
     const auto now=m.orbit(25544)->epoch_utc()+3600.;
     m.reload(folder,now,true);
-    check(m.prediction_valid(25544,now,now+60.)&&m.probe_prediction_valid(25544,now,now+6.),
+    check(m.reference_current(25544,now,now+60.)&&m.probe_prediction_valid(25544,now,now+6.),
           "Fresh ISS publication unavailable before contradiction");
     satellite::Predictions scope;
     scope.site=m.station();
@@ -99,14 +99,15 @@ void early_contradiction(const std::filesystem::path& folder) {
     const auto snapshot=m.snapshot();
     for(const auto* view:std::array<const tunnel::Mission*,2>{&m,&snapshot}) {
         const auto f=view->forecast("iss-vhf",now);
-        check(!view->prediction_valid(25544,now,now+60.)&&
+        check(!view->displacement_km(25544,now,now+60.)&&
+              !view->reference_current(25544,now,now+60.)&&
               !view->probe_prediction_valid(25544,now,now+6.)&&
               f.valid_until_utc<now&&f.probe_until_utc<now&&f.receive_search_hz>700.,
               "Fresh catalog bypassed a shared contradictory orbit check");
     }
     m.receiver(54322);
     m.reload(folder,now,true);
-    check(m.prediction_valid(25544,now,now+60.),"Cross-receiver rejection leaked to another context");
+    check(m.reference_current(25544,now,now+60.),"Cross-receiver rejection leaked to another context");
 }
 
 void sparse_confirmations() {
@@ -223,7 +224,7 @@ void displaced_packet_arc(const std::filesystem::path& folder) {
             continue;
         }
         check(mission.observation_count("iss-uhf") >= 5 && mission.last_observation(25544) == peak + 12. &&
-              !mission.prediction_valid(25544, peak + 12., peak + 13.) && !mission.last_observation(59112),
+              !mission.reference_current(25544, peak + 12., peak + 13.) && !mission.last_observation(59112),
               "Stale phase did not produce an isolated, receive-only moving arc");
         const auto file = folder / "displaced.tunnelobs";
         mission.save_learning(file);
@@ -238,6 +239,16 @@ void displaced_packet_arc(const std::filesystem::path& folder) {
         const auto mono = Timeline::Time{};
         const auto host = peak + 20.;
         const auto count = restored.observation_count("iss-uhf");
+        {
+            auto model=restored.snapshot();
+            Timeline accelerated(mono,host,0,7);
+            const auto continuous=accelerated.advance(model,mono+100ms,host+144.,0,7,false,false,false);
+            check(!continuous.rebase&&!continuous.host_step&&!continuous.reset,
+                  "Ordinary acceleration looked like a physical clock step");
+            const auto skipped=accelerated.advance(model,mono+101ms,host+3600.,0,7,false,false,true);
+            check(skipped.rebase&&skipped.reset&&!skipped.host_step&&accelerated.last_host==host+3600.,
+                  "Virtual jump failed to rebase pass timing");
+        }
         for (int offset : {1500, -1500}) {
             const double step = .001 * offset;
             Timeline clock(mono, host, offset, 7);
@@ -383,12 +394,12 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
         mission.finish_learning();
 
         if (pass_index < 4) {
-            check(!mission.prediction_valid(c.norad,end,end+5.), "Training-only pass authorized a stale orbit");
+            check(!mission.reference_current(c.norad,end,end+5.), "Training-only pass authorized a stale orbit");
         } else {
             const double test_utc = pass.peak_utc + 400.;
             const auto operational = mission.tracking_orbit(c.norad, test_utc);
             check(operational.has_value(), "No operational orbit after five observed passes");
-            if (mission.prediction_valid(c.norad, test_utc, test_utc + 120.) &&
+            if (mission.reference_current(c.norad, test_utc, test_utc + 120.) &&
                 mission.forecast(c.relay_a, test_utc).observed) {
                 used = pass_index + 1;
                 break;
@@ -405,7 +416,7 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
     const auto status = mission.forecast(c.relay_a, checked_utc);
     check(status.corrected && status.observed && status.valid_until_utc > checked_utc,
           "Forecast did not expose its checked, expiring observed trajectory");
-    check(mission.prediction_valid(c.norad, checked_utc, checked_utc + 300.),
+    check(mission.reference_current(c.norad, checked_utc, checked_utc + 300.),
           "Maintained orbit cannot schedule the current packet window");
 
     // The last physical pass is a holdout from the earlier checked fit. A
@@ -432,9 +443,11 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
     // rise and set times, before the as-yet-unobserved following pass.
     gui::tunnel_ui::Settings settings;
     settings.live = true;
+    settings.site = mission.station();
+    settings.radius_miles = mission.radius_miles();
     const auto plan = gui::tunnel_ui::schedule(settings, *relay(c.relay_a), status.passes,
-                                               checked_utc+3., 5, false);
-    check(plan.window.repetitions && mission.prediction_valid(c.norad, plan.window.open,
+                                               checked_utc+3., 5, false, nullptr, false, &mission);
+    check(plan.window.repetitions && mission.reference_current(c.norad, plan.window.open,
         plan.window.open+plan.exchanges()*plan.train.exchange), "No usable Auto page on the maintained orbit");
     check(std::abs(mission.receive_bias(c.target, checked_utc)-35.)<6.,
           "Lost the fitted reference intercept");
@@ -489,7 +502,7 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
     const auto after_restart = restored.tracking_orbit(c.norad, checked_utc);
     check(after_restart && after_restart->gp()==operational->gp() &&
           restored.forecast(c.relay_a,checked_utc).valid_until_utc==status.valid_until_utc &&
-          restored.prediction_valid(c.norad, checked_utc, checked_utc + 300.),
+          restored.reference_current(c.norad, checked_utc, checked_utc + 300.),
           "Offline reload did not restore a current maintained prediction");
     Mission reacquire;
     reacquire.station(site);
@@ -498,7 +511,7 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
     reacquire.reload(folder, search_time);
     check(reacquire.search_orbit(c.norad,search_time)->gp()==operational->gp() &&
           reacquire.tracking_orbit(c.norad,search_time)->gp()==parent->gp() &&
-          !reacquire.prediction_valid(c.norad,search_time,search_time+1.) &&
+          !reacquire.reference_current(c.norad,search_time,search_time+1.) &&
           reacquire.forecast(c.relay_a,search_time).receive_hint &&
           reacquire.forecast(c.relay_a,search_time).receive_search_hz==4000. &&
           !reacquire.forecast(c.relay_a,search_time).corrected &&
@@ -510,7 +523,7 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
     restored.reset_observation_clock();
     check(!restored.last_observation(c.norad) &&
           restored.forecast(c.relay_a,checked_utc).valid_until_utc == status.valid_until_utc &&
-          restored.prediction_valid(c.norad, checked_utc, checked_utc + 300.),
+          restored.reference_current(c.norad, checked_utc, checked_utc + 300.),
           "Clock change revoked or prolonged an independently verified model");
 
     satellite::Predictions context;
@@ -521,7 +534,7 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
     auto checked = shared.read(folder,context,checked_utc);
     check(checked.contains(c.norad) && checked.at(c.norad).orbit.gp()==operational->gp(),
           "Shared prediction store could not read the exact checked orbit");
-    check(!restored.prediction_valid(c.norad,status.valid_until_utc-1.,status.valid_until_utc),
+    check(!restored.reference_current(c.norad,status.valid_until_utc-1.,status.valid_until_utc),
           "Planned train could overrun checked model validity");
     if (!c.shift_seconds) {
         // After a silence longer than operational validity, the unchanged
@@ -562,7 +575,7 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
             if ((i-used)%3 == 2 && !extended) continue;
             const auto& pass = passes[i];
             const auto start = pass.peak_utc - 80.;
-            check(rolling.prediction_valid(c.norad,start,start+160.),
+            check(rolling.reference_current(c.norad,start,start+160.),
                   "An intermittent source did not maintain its validated prediction");
             for (double utc = start; utc < start+160.; utc += 5.) {
                 const auto p = truth.at(utc,site);
@@ -571,7 +584,7 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
                                   + 35. + (extended ? 90. : 0.);
                 const double dial = std::round((rf-1500.)/1000.)*1000.;
                 rolling.observe({c.target,utc,rf,rf-dial,-12.});
-                if (!rolling.prediction_valid(c.norad,utc,utc)) {
+                if (!rolling.reference_current(c.norad,utc,utc)) {
                     retired = true;
                     break;
                 }
@@ -599,12 +612,12 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
     withdrawn.receiver(73001);
     withdrawn.reload(folder,checked_utc+2.);
     withdrawn.load_learning_directory(folder,checked_utc+2.);
-    check(!withdrawn.prediction_valid(c.norad,checked_utc+2.,checked_utc+4.),
+    check(!withdrawn.reference_current(c.norad,checked_utc+2.,checked_utc+4.),
           "Replaying historical measurements undid a shared withdrawal");
     // Stored observations cannot make a fit immortal. After the configured
     // local lifetime, forecast users must stop scheduling until new passes
     // validate and renew the trajectory.
-    check(!restored.prediction_valid(c.norad, checked_utc + 8. * 86400.,
+    check(!restored.reference_current(c.norad, checked_utc + 8. * 86400.,
                                      checked_utc + 8. * 86400. + 300.),
           "Expired local observations remained eligible for offline scheduling");
 }

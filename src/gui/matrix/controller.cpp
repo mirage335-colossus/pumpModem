@@ -3757,6 +3757,10 @@ struct Controller::Impl {
         text<<" · backlog "<<processing.backlog_samples<<" samples (peak "
             <<processing.peak_backlog_samples<<")";
         const auto rate=static_cast<double>(waterfall.iq_rate());
+        if(processing.interference.lookahead_samples)
+            text<<"\nInterference lookahead · "<<processing.interference.pending_samples
+                <<" / "<<processing.interference.lookahead_samples<<" IQ samples held · "
+                <<processing.interference.retrospective_samples<<" early samples filtered";
         if(processing.interference.max_lines||processing.interference.swept_samples||processing.interference.transient_samples)
             text<<"\nInterference · up to "<<processing.interference.max_lines
                 <<" persistent lines · "<<processing.interference.conditioned_samples<<" IQ samples filtered"
@@ -5008,6 +5012,7 @@ void Controller::poll_live_pass() {
     const auto* pass=p.satellites.live_transfer();
     const double now=p.satellite_clock();
     const double previous=std::exchange(p.scheduled_tx->previous_tick,now);
+    const auto station=virtual_radio::endpoint();
     const auto cancel=[&](std::string reason) {
         const auto message="Scheduled TX cancelled · "+reason;
         p.clear_pass(message);
@@ -5027,9 +5032,16 @@ void Controller::poll_live_pass() {
         if(p.satellites.usb()&&*p.satellites.usb())p.scheduled_tx->device=p.audio_device();
     }
     if(now<pass->start_utc)return;
+    // Virtual acceleration and a host-directed jump can advance UTC much
+    // faster than this GUI poll interval. The pass opening and expiry checks
+    // still use the original approved UTC window. Preserve the
+    // wall-clock polling guard for physical radios.
+    if(scheduled_poll_interval_missed(bool(station),now,previous)) {
+        cancel("missed the pass opening.");return;
+    }
     // A timely opening can use the original launch allowance for hardware
     // setup and capture shutdown. Never catch up a missed opening on resume.
-    if(now-previous>5.||(!p.scheduled_tx->opening_seen&&now-pass->start_utc>5.)) {
+    if(!p.scheduled_tx->opening_seen&&now-pass->start_utc>5.) {
         cancel("missed the pass opening.");return;
     }
     p.scheduled_tx->opening_seen=true;

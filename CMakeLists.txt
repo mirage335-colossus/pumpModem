@@ -1059,6 +1059,20 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
       add_test(NAME virtual_${_case} COMMAND test_virtual_${_case})
       set_tests_properties(virtual_${_case} PROPERTIES LABELS "gui" TIMEOUT 35 SKIP_RETURN_CODE 77)
     endforeach()
+    set_tests_properties(virtual_satellite virtual_scene PROPERTIES
+      ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/satellite/data")
+    add_executable(test_virtual_tunnel tests/test_virtual_tunnel.cpp)
+    target_include_directories(test_virtual_tunnel PRIVATE src)
+    target_compile_options(test_virtual_tunnel PRIVATE -UNDEBUG)
+    target_link_libraries(test_virtual_tunnel PRIVATE datapump_gui_application datapump_tunnel
+      datapump_satellite datapump_legacy datapump_legacy_ftx datapump_matrix datapump)
+    set_target_properties(test_virtual_tunnel PROPERTIES
+      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/tunnel")
+    add_test(NAME virtual_tunnel COMMAND test_virtual_tunnel)
+    set_tests_properties(virtual_tunnel PROPERTIES LABELS "gui;tunnel" TIMEOUT 120
+      ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/tunnel/data"
+      PASS_REGULAR_EXPRESSION "virtual Tunnel guest decoded the scheduled page"
+      FAIL_REGULAR_EXPRESSION "virtual Tunnel guest failed|virtual Satellite Tunnel test failed")
   endif()
   add_executable(test_gui_launch_command tests/test_gui_launch_command.cpp)
   target_link_libraries(test_gui_launch_command PRIVATE datapump_gui_application datapump)

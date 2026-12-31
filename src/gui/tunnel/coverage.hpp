@@ -1,0 +1,21 @@
+#pragma once
+
+#include "session.hpp"
+
+namespace datapump::gui::tunnel_ui {
+
+// Frequency coverage is one-sided about the predicted carrier. A measured
+// IF carrier and a decoded field are distinct results.
+struct Coverage {
+    double uplink_hz=0, downlink_hz=0, receiver_hz=0;
+    double elevation_floor_deg=90.;
+    bool available=false;
+    bool fits() const;
+};
+
+Coverage coverage(const Settings&,const tunnel::Mission&,const tunnel::Relay&,
+                  unsigned divider,bool scheduled,double begin,double end);
+std::vector<satellite::Pass> usable_windows(const Settings&,const tunnel::Mission&,
+                  const tunnel::Relay&,unsigned divider,bool scheduled,
+                  std::span<const satellite::Pass>);
+}

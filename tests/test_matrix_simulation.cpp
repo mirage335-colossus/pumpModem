@@ -5225,14 +5225,45 @@ void held_clock_tolerance() {
             .carrier_hz = 0, .drift_hz_per_second = 0, .clock_ppm = clock_ppm, .arrival_seconds = .037,
             .delay_ms = 0, .spread_hz = 0, .scheduled_data_utc = opening, .capture_clock_offset = 875ms};
         std::vector<Receipt> receipts;
+        std::vector<Sample> capture;
         const auto stats = simulate(profile, key, search, payloads, channel, [&](SessionUpdate update) {
             for (auto& receipt : update.receipts) receipts.push_back(std::move(receipt));
+        }, {}, {}, {}, [&](const CaptureRow& row) {
+            capture.insert(capture.end(),row.iq.begin(),row.iq.begin()+row.sample_count);
         });
-        require(receipts.size() == 4 && receipts[0].decision == Decision::data && receipts[0].payload == payloads[0] &&
+        // A second simulation would add fresh noise. Compare the same real
+        // tail drained separately, plus causal input when no opening changed.
+        require(capture.size()==stats.received, "Held clock comparison needs the complete capture");
+        for (bool causal : {false,true}) {
+            if (causal && stats.interference.retrospective_samples) continue;
+            Receiver rx(profile,key,search);
+            rx.set_capture_utc(opening+channel.capture_clock_offset-round<nanoseconds>(duration<double>{channel.arrival_seconds}));
+            std::vector<Receipt> replay;
+            for (std::size_t at=0; at<capture.size(); at+=4096) {
+                const auto part=std::span(capture).subspan(at,std::min<std::size_t>(4096,capture.size()-at));
+                for (auto& r : causal ? rx.push(part) : rx.push_stream(part))
+                    replay.push_back(std::move(r));
+            }
+            if (!causal)
+                for (auto& r : rx.push_stream({},true)) replay.push_back(std::move(r));
+            require(std::ranges::equal(receipts,replay,[](const Receipt& a,const Receipt& b) {
+                return a.decision==b.decision && a.ordinal==b.ordinal && a.payload==b.payload &&
+                       a.acquired==b.acquired && a.scored_through==b.scored_through;
+            }), "Matrix held clock decisions changed with lookahead or drain partition");
+        }
+        const bool correct = receipts.size() == 4 && receipts[0].decision == Decision::data && receipts[0].payload == payloads[0] &&
                 receipts[0].acquired && receipts[1].decision == Decision::data && receipts[1].payload == payloads[1] &&
                 !receipts[1].acquired && receipts[2].decision == Decision::quiet &&
-                receipts[3].decision == Decision::complete,
-                "Matrix held clock search missed DATA, reacquired inside the message, or closed early");
+                receipts[3].decision == Decision::complete;
+        if (!correct) {
+            std::cerr << "Held clock " << clock_ppm << " ppm, opening treatment "
+                      << stats.interference.retrospective_samples << " samples\n";
+            for (const auto& r : receipts)
+                std::cerr << "decision " << int(r.decision) << " payload " << r.payload.value_or(0)
+                          << " acquired " << r.acquired << " score " << r.score << " cutoff " << r.cutoff
+                          << " through " << r.scored_through << '\n';
+        }
+        require(correct, "Matrix held clock search missed DATA, reacquired inside the message, or closed early");
         for (std::size_t slot = 0; slot < receipts.size(); ++slot)
             require(receipts[slot].ordinal == utc_transmit_word_address(profile, opening, slot) &&
                     receipts[slot].clock_ppm == 0,
@@ -9843,6 +9874,11 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--held-clock") {
+            held_clock_tolerance();
+            std::cout << "Matrix held clock and matched drain validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--rolling-live-gpu") {
             rolling_live_projection(true);
             return 0;

@@ -85,6 +85,13 @@ public:
     // codec open, clears queued PCM and never changes PTT. The next receive
     // or transmit call resumes input; this is not successful reception.
     void pause_receive();
+    double queued_seconds() const;
+
+    // The active service is separate from the operator's Auto selection.
+    void track_packet(unsigned norad);
+    struct PacketTones {
+        std::vector<std::uint8_t> up,down;
+    };
 
     // One finite, explicitly operator-approved FM-D transmission. Requested
     // watts are station-side PEP and are capped/quantized for the selected
@@ -103,7 +110,9 @@ public:
     void transmit(RadioTuning,double requested_power_watts,std::span<const float> pcm,
                   bool operator_approved,std::stop_token={},
                   std::function<RadioTuning()> doppler={},
-                  std::function<bool()> still_authorized={});
+                  std::function<bool()> still_authorized={},
+                  std::function<void(std::span<const float>)> on_transmit_samples={},
+                  const PacketTones& relay_tones={});
     // Close capture and release borrowed radio settings. Reports uncertain
     // restoration. Destruction makes the same cleanup attempt without throwing.
     void stop();

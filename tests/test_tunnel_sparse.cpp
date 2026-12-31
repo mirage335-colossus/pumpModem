@@ -92,7 +92,7 @@ void packet_only() {
           "Fixed audio or too few full visits passed screening");
     const auto fitted=m.tracking_orbit(25544,utc[8]);
     check(fitted && m.forecast("iss-uhf",utc[8]).observed &&
-          m.prediction_valid(25544,utc[8]-60.,utc[8]+60.),"Sparse packet validation failed");
+          m.reference_current(25544,utc[8]-60.,utc[8]+60.),"Sparse packet validation failed");
     const auto error=[&](const satellite::Orbit& orbit) {
         double sum=0.;
         for (int j=-6;j<=6;++j) {

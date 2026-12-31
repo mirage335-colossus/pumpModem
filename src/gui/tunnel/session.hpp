@@ -4,6 +4,7 @@
 #include "datapump/tunnel/simulation.hpp"
 #include "datapump/tunnel/stream.hpp"
 #include "datapump/tunnel/sonate_receiver.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include <array>
 #include <functional>
@@ -25,6 +26,9 @@ struct Settings {
     // Optional second ground site. Scheduling uses common visibility when set.
     std::optional<tunnel::Site> destination;
     unsigned radius_miles=5;
+    unsigned destination_radius_miles=0;
+    double shift_ppm=.5;
+    bool if_capacity=false;
     std::string channel="0",target="auto",callsign;
     // Filters scheduled sends only. A specific target is an explicit override.
     RelaySelection auto_relays{"sonate-2"};
@@ -51,6 +55,8 @@ struct Settings {
     // It is never applied to live radio operation.
     bool simulation_sonate_tumble=false, simulation_clear_horizon=false;
     unsigned blocked_percent=0; // expected loss at each end of the pass
+    // A proposal for a modeled spacecraft is bound to this exact station.
+    std::shared_ptr<virtual_radio::Endpoint> virtual_station{};
 };
 // The planning byte count denotes the corresponding page class only for
 // eligible unsigned text. Never replace the original message used to seal it.
@@ -70,10 +76,14 @@ enum class Action { monitor, send, noise };
 struct Events {
     std::function<void(std::string)> status;
     std::function<void(std::span<const float>,bool)> samples;
+    // Plot the actual post-gain uplink audio separately from receive samples.
+    // It is never sent through a decoder.
+    std::function<void(std::span<const float>,bool)> transmit_samples;
     std::function<void(tunnel::Message)> received;
     std::function<void(tunnel::Mission)> prediction;
     std::function<void(TimeFix,unsigned)> time_fix;
     std::function<void(std::string_view,double,std::string_view)> tuning;
+    std::function<void()> plot_gap;
 };
 // Locally sealed data only. No received event can create or extend a send.
 // The same ciphertext/stripe cursor survives a pass end until a new approval.
@@ -110,7 +120,8 @@ struct CaptureClock {
     CaptureClock(Time mono,double host,int offset,unsigned token)
         :last_mono(mono),last_host(host),previous_ms(offset),applied_ms(offset),generation(token){}
     Change advance(tunnel::Mission&,Time mono,double host,int desired_ms,
-                   unsigned token,bool applying,bool new_segment);
+                   unsigned token,bool applying,bool new_segment,
+                   std::optional<bool> virtual_jump={});
     Time last_mono;
     double last_host;
     int previous_ms,applied_ms;
@@ -124,16 +135,23 @@ struct Memory {
     // The shared station owner can still be draining when the user arms.
     // USB discovery alone does not grant access to the radio.
     std::atomic_bool station_available=true;
+    std::atomic_bool if_capacity=false;
     MaintenanceProbe probes;
     // Session-only, per spacecraft, shared by its alternate frequencies.
     std::map<int,ProbeWatch> watch;
     Outgoing tx;
     tunnel::Mission mission;
+    // Virtual fits never enter the hardware mission, manager or shared exchange.
+    std::optional<tunnel::Mission> practice;
+    std::weak_ptr<virtual_radio::Endpoint> practice_station;
+    std::weak_ptr<virtual_radio::Endpoint> receiver_station;
+    std::shared_ptr<satellite::ObservationExchange> practice_imports;
+    tunnel::Mission& model(const Settings&);
     // Only the serial DSP worker touches these receivers. The UI can retire
     // their contents during a capture without a concurrent reset.
     std::map<std::string,std::unique_ptr<tunnel::Receiver>> listeners;
     std::unique_ptr<tunnel::sonate::PageReceiver> sonate_rx;
-    void clear_listeners() { listeners.clear();sonate_rx.reset(); }
+    void clear_listeners() { listeners.clear();sonate_rx.reset();if_capacity=false; }
     std::atomic_bool clear_rx=false;
     tunnel::Receiver& listen_to(const Settings&,const tunnel::Relay&,unsigned divider,bool page=false);
     // One owner feeds each decoder the same capture. Never select the
@@ -191,6 +209,7 @@ struct ApprovedPass {
     std::optional<satellite::Adjustment> correction;
     std::uint64_t receiver=0;
     satellite::Site site{};
+    std::shared_ptr<virtual_radio::Endpoint> virtual_station{};
     double end() const {
         return std::min(plan.window.close,plan.window.open+plan.exchanges()*plan.train.exchange);
     }
