@@ -41,6 +41,9 @@ struct RadioBlock {
     // is never observed silence and cannot establish message completion.
     bool discontinuity=false;
     std::vector<float> pcm;
+    struct VirtualQueue {
+        std::uint64_t queued=0,peak=0,cleared_blocks=0,stream_breaks=0;
+    } practice;
 };
 
 // A control worker serializes all public calls. A separate capture owner

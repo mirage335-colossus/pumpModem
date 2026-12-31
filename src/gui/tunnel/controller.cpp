@@ -96,7 +96,10 @@ std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double
                 const auto plan=schedule(s,relay,{&*window,1},now+preparation_seconds(s,relay),
                                          size,file,resume,false,&mission);
                 if(!plan.window.repetitions) {
-                    if(!mission.displacement_km(relay.norad,window->start_utc,window->start_utc))
+                    if(plan.practice_positions)
+                        line<<"Virtual Auto · "<<*plan.practice_positions<<" usable positions estimated · "
+                            <<plan.sonate_required+practice_repair_reserve<<" needed with repair reserve";
+                    else if(!mission.displacement_km(relay.norad,window->start_utc,window->start_utc))
                         line<<"prediction unavailable";
                     else if(s.destination)line<<"no usable window for both sites";
                     else {
@@ -185,11 +188,21 @@ struct Controller::Impl {
     std::string map_target;
     std::uint64_t map_revision=0,waterfall_revision=0,tuner_revision=0;
     std::uint64_t preview_epoch=0;
+    int preview_noise_db=-60;
     BitmapSource sky,expanded_sky,scale;
+    // Shared with immutable bitmap snapshots, which may outlive this controller.
+    // Compact-map paints never replace the full-map camera's viewport.
+    std::shared_ptr<std::atomic<std::uint64_t>> map_viewport=
+        std::make_shared<std::atomic<std::uint64_t>>((std::uint64_t{600}<<32)|400);
     matrix_ui::MapView map_view;
     std::vector<matrix_ui::MapSatellite> map_pins;
     bool map_globe_oriented=false;
-    struct MapDrag {unsigned x=0,y=0,width=0,height=0;matrix_ui::MapView start;bool active=false,moved=false;};
+    struct MapDrag {
+        unsigned x=0,y=0,width=0,height=0;
+        matrix_ui::MapView start;
+        double degrees_per_pixel=0;
+        bool active=false,moved=false,expanded=false;
+    };
     MapDrag map_drag;
     C picking=C::none;
     Profile preview_radio;
@@ -368,6 +381,7 @@ struct Controller::Impl {
         s.divider=divider();
         s.live=live();s.manual=s.live&&manual;
         if(s.live&&!s.manual)s.virtual_station=virtual_radio::endpoint();
+        if(s.virtual_station)s.practice_noise_db=s.virtual_station->noise_db();
         s.input_device=input_device;s.input_channels=input_channels;s.shift_hz=shift_hz;
         s.tx_power=ui::satellite_power_selection(f(F::tunnel_power).selected).value();
         if(!s.live||s.virtual_station)s.simulation_imports=simulation_imports;
@@ -501,6 +515,7 @@ struct Controller::Impl {
         std::string_view modes;
         try {
             const auto s=settings();
+            preview_noise_db=s.practice_noise_db;
             if(operational_station!=s.virtual_station) {
                 operational_mission.reset();
                 operational_station=s.virtual_station;
@@ -599,6 +614,9 @@ struct Controller::Impl {
                     if(!tx_offer)line<<target->name<<" · ";
                     const auto count=plan.repetitions?tx.exchanges():0;
                     line<<count<<" fields · "<<tx.sonate_required<<" correct positions needed";
+                    if(tx.practice_positions)
+                        line<<" · Virtual Auto estimates "<<*tx.practice_positions<<" usable · "
+                            <<practice_repair_reserve<<" reserved for repair";
                     if(!resume&&count>=tx.sonate_required)
                         line<<" · up to "<<count-tx.sonate_required<<" erasures";
                     if(resume)line<<" · "<<tx.fresh_positions<<" fresh positions";
@@ -707,7 +725,21 @@ struct Controller::Impl {
         timeline.update(now,now,Clock::now(),virtual_radio::active());
         const auto displayed=timeline.utc();
         sky=map(view,map_target,displayed,s.destination,false,destination.radius_miles);
-        expanded_sky=map(view,map_target,displayed,s.destination,true,destination.radius_miles,map_view,&map_pins);
+        auto expanded=map(view,map_target,displayed,s.destination,true,destination.radius_miles,map_view,&map_pins);
+        const auto sampling=expanded.sampling();
+        const auto extent=expanded.minimum_extent();
+        expanded_sky=BitmapSource([source=std::move(expanded),viewport=map_viewport]
+                (const BitmapRequest& request,const BitmapSink& sink,bool color) {
+            bool recorded=false;
+            source.paint(request,[&](unsigned x,unsigned y,PixelBlock block) {
+                if(!recorded&&request.width&&request.height&&request.width<=16384&&request.height<=16384&&
+                   block.width&&block.height) {
+                    viewport->store((std::uint64_t{request.width}<<32)|request.height,std::memory_order_relaxed);
+                    recorded=true;
+                }
+                sink(x,y,block);
+            },color);
+        },sampling,extent);
         f(F::tunnel_history).scroll=timeline.scroll();
         map_redraw=Clock::now()+std::chrono::milliseconds(500);
         ++map_revision;
@@ -1159,7 +1191,8 @@ struct Controller::Impl {
         }
         if(s.live&&job.action!=Action::monitor) {
             job.pass=job.action==Action::noise?noise_offer:tx_offer;
-            if(!job.pass)throw Error("Review the updated pass before scheduling.");
+            if(!job.pass||(job.pass->plan.practice_positions&&s.practice_noise_db!=preview_noise_db))
+                throw Error("Review the updated pass before scheduling.");
             job.settings.target=job.pass->relay_id;
             armed_relay=job.pass->relay_id;
             memory.station_available=station;
@@ -1273,19 +1306,28 @@ void Controller::station_callsign(std::string_view call) {
     current=call;
     p.refresh();p.preview(false);++p.revision;
 }
+std::optional<satellite::Site> Controller::radio_site() const {
+    try {
+        const auto site=impl_->self_site();
+        if(valid_map_site(site))return site;
+        return {};
+    }
+    catch(const Error&) {return {};} // Incomplete coordinate edits stay local.
+}
 std::optional<ScanStation> Controller::scan_station() const {
+    // The timestamp ranks explicit edits across modems. It is not an RF
+    // eligibility condition for the displayed Self location.
     const auto& p=*impl_;
     if(p.site_chosen==Clock::time_point{})return {};
-    try {return ScanStation{p.self_site(),p.radius_miles,p.site_chosen};}
-    catch(const Error&) {return {};} // Incomplete coordinate edits stay local.
+    if(auto site=radio_site())return ScanStation{*site,p.radius_miles,p.site_chosen};
+    return {};
 }
 std::vector<PassTarget> Controller::virtual_pass_targets() const {
     const auto& p=*impl_;
     const tunnel::Mission* mission=p.operational_mission&&p.operational_station==virtual_radio::endpoint()?&*p.operational_mission:
                                     p.mission?&*p.mission:nullptr;
-    if(!mission)return {};
-    satellite::Site site;
-    try {site=p.self_site();} catch(...) {return {};}
+    const auto site=radio_site();
+    if(!mission||!site)return {};
     const auto selected=p.f(F::tunnel_target).selected;
     std::vector<std::string_view> enabled;
     if(selected!="auto")enabled.push_back(selected);
@@ -1297,7 +1339,7 @@ std::vector<PassTarget> Controller::virtual_pass_targets() const {
         if(!relay||!datapump::tunnel::available(*relay,5))continue;
         const auto orbit=mission->tracking_orbit(relay->norad,now);
         if(!orbit)continue;
-        out.push_back({relay->norad,*orbit,site,mission->correction(relay->norad,now).value_or(satellite::Adjustment{}),5.,true});
+        out.push_back({relay->norad,*orbit,*site,mission->correction(relay->norad,now).value_or(satellite::Adjustment{}),5.,true});
     }
     return out;
 }
@@ -1331,6 +1373,7 @@ void Controller::poll(bool available) {
     if(p.station!=available){p.station=available;p.reload={};p.redraw={};p.refresh();}
     if(p.busy())p.drain();
     if(!available)p.interrupt_rx();
+    if(p.operational_station&&p.preview_noise_db!=p.operational_station->noise_db())p.redraw={};
     if(const auto station=virtual_radio::endpoint();station&&p.preview_epoch!=station->epoch()) {
         p.preview_epoch=station->epoch();
         p.redraw={};
@@ -1535,8 +1578,11 @@ void Controller::select(F id,std::string value) {
         satellite::Site home{};
         try {home=p.self_site();} catch(const Error&) {}
         if(p.map_view.sky) {
-            p.map_view.rotate_sky(value);
             p.map_view.observer=home;
+            const auto viewport=p.map_viewport->load(std::memory_order_relaxed);
+            p.map_view=matrix_ui::Pointing::facing(p.map_view,p.map_pins,
+                static_cast<unsigned>(viewport>>32),static_cast<unsigned>(viewport&0xffffffff));
+            p.map_view.rotate_sky(value);
         } else if(p.map_view.globe) {
             if(value=="home") {p.map_view.latitude_deg=home.latitude_deg;p.map_view.longitude_deg=home.longitude_deg;}
             else if(value=="east")p.map_view.longitude_deg=std::remainder(p.map_view.longitude_deg+30.,360.);
@@ -1800,29 +1846,43 @@ void Controller::map_click(unsigned x,unsigned y,unsigned width,unsigned height,
 void Controller::map_pointer(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,
         bool expanded,bool press,bool dragging,bool click,bool right,bool release,bool cancel) {
     auto& p=*impl_;
-    if(cancel){p.map_drag={};return;}
+    if(cancel) {
+        p.map_drag={};
+        if(p.map_view.finish_rotation())p.repaint_map();
+        return;
+    }
     if(!width||!height||width>16384||height>16384)return;
+    const auto begin_drag=[&] {
+        auto start=p.map_view;
+        try {start.observer=p.self_site();} catch(const Error&) {}
+        const matrix_ui::SatelliteGlobe camera(width,height,start,p.map_pins);
+        const double step=start.sky?matrix_ui::Pointing::drag_step(width,height):90./std::max(1.,camera.surface.radius);
+        // Follow chooses its camera from the painted satellite position.
+        // Freeze that facing before the first motion releases follow mode.
+        p.map_drag={x,y,width,height,matrix_ui::Pointing::facing(start,p.map_pins,width,height),
+                    step,true,false,expanded};
+    };
     if(press) {
-        if(revision!=p.map_revision)return;
-        p.map_drag={x,y,width,height,p.map_view,true,false};
+        p.map_drag={};
+        if(revision!=p.map_revision||x>=width||y>=height||!p.map_view.rotatable()||right)return;
+        begin_drag();
         return;
     }
     if(dragging) {
+        if(!p.map_view.rotatable()||right||x>=width||y>=height)return;
         // A captured drag continues from its original pointer frame even as
         // periodic Tunnel previews publish newer map revisions. Requiring
         // every motion sample to match the newest image discards movement
         // whenever the preview has advanced between input and repaint.
         if(!p.map_drag.active) {
             if(revision!=p.map_revision)return;
-            p.map_drag={x,y,width,height,p.map_view,true,false};
-        } else if(p.map_drag.width!=width||p.map_drag.height!=height) {
+            begin_drag();
+        } else if(p.map_drag.width!=width||p.map_drag.height!=height||p.map_drag.expanded!=expanded) {
             p.map_drag={};
             return;
         } else {
             const double dx=double(x)-p.map_drag.x,dy=double(y)-p.map_drag.y;
-            const double radius=matrix_ui::SatelliteGlobe(width,height,p.map_view,{}).surface.radius;
-            const double step=p.map_view.sky?matrix_ui::Pointing::drag_step(width,height):90./std::max(1.,radius);
-            p.map_view.drag_from(p.map_drag.start,dx,dy,step);
+            p.map_view.drag_from(p.map_drag.start,dx,dy,p.map_drag.degrees_per_pixel);
             try {p.map_view.observer=p.self_site();} catch(const Error&) {}
             p.map_drag.moved=true;
             p.repaint_map();

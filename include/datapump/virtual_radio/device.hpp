@@ -22,6 +22,7 @@ struct Endpoint : station_clock::Source {
     virtual bool guest() const noexcept = 0;
     virtual double utc() const noexcept = 0;
     virtual unsigned speed() const noexcept = 0;
+    virtual int noise_db() const noexcept {return -60;}
     virtual std::uint64_t epoch() const noexcept = 0;
     // This station's actual ADC/DAC error, positive for a fast clock.
     virtual double sample_clock_ppm() const noexcept {return 0.;}

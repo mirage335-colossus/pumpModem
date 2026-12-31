@@ -2,6 +2,7 @@
 
 #include <bitset>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -14,9 +15,13 @@ enum class Outcome {
     clock, scheduled, played, tx_failed, cancelled, partial, received, incomplete,
     rx_failed, pass_end, strong, weak, erasure, verified, refined, relayed,
     outside_capture, below_horizon, busy, greeting, weak_uplink, invalid_uplink,
-    interrupted, collision, missed_key, overload, observation
+    interrupted, collision, missed_key, overload, observation, rf_window
 };
 enum class Backend { unknown, cpu, gpu, mixed };
+enum class Missing { none, discontinuity, short_capture, retune, outside_search, empty_capture };
+enum class Reason { none, site_unset, orbit_unavailable, setting_changed, discontinuity,
+                    framing, clipped, tone_mismatch, absent_source, incomplete };
+inline constexpr double unmeasured=std::numeric_limits<double>::quiet_NaN();
 struct Diagnostic {
     Modem modem;
     Outcome outcome;
@@ -26,10 +31,23 @@ struct Diagnostic {
     unsigned norad=0,required=0,fields=0;
     int position=-1;
     double utc=0; // optional public key or capture time
-    double error_hz=0;
+    double error_hz=unmeasured;
     std::bitset<150> correct{},wrong{}; // public SONATE-2 coordinates only
     unsigned workers=0;
     std::uint64_t backlog_samples=0,peak_backlog_samples=0;
+    double vote=0,ratio=0,timing_s=0,processing_s=0;
+    int tracking=-1;
+    Missing missing=Missing::none;
+    unsigned samples=0;
+    double uplink_dbm=unmeasured,elevation_deg=unmeasured;
+    Reason reason=Reason::none;
+    unsigned rf_blocks=0,rf_missing_site_blocks=0,rf_no_carrier_blocks=0,rf_flat_blocks=0,
+             rf_archive_blocks=0,rf_generated_blocks=0,rf_invalid_blocks=0,rf_preset_blocks=0;
+    double modeled_signal_dbfs=unmeasured,modeled_background_dbfs=unmeasured,modeled_offset_hz=unmeasured;
+    unsigned screened=0;
+    double reserve_db=unmeasured,planned_watts=unmeasured,age_days=unmeasured;
+    int drive_percent=-1;
+    std::uint64_t cleared_blocks=0,stream_breaks=0;
 };
 
 // Bound to the current process's virtual station. No persistence, IPC,

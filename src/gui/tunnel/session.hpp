@@ -18,6 +18,8 @@
 
 namespace datapump::gui::tunnel_ui {
 enum class SweepPolicy { pass_budget, automatic, page, twice, three_times };
+// Two erroneous coordinates consume four positions of page redundancy.
+inline constexpr unsigned practice_repair_reserve=4;
 using RelaySelection=std::set<std::string,std::less<>>;
 struct Settings {
     tunnel::Keys keys;
@@ -57,6 +59,7 @@ struct Settings {
     unsigned blocked_percent=0; // expected loss at each end of the pass
     // A proposal for a modeled spacecraft is bound to this exact station.
     std::shared_ptr<virtual_radio::Endpoint> virtual_station{};
+    int practice_noise_db=-60;
 };
 // The planning byte count denotes the corresponding page class only for
 // eligible unsigned text. Never replace the original message used to seal it.
@@ -199,6 +202,8 @@ struct Schedule {
     // Nonzero for the scheduled DP0SNX analog field. This is the minimum
     // number of distinct equations for the locally selected page class.
     unsigned sonate_required=0, fresh_positions=0;
+    // Screened virtual Auto pages only. A declined offer has no window.
+    std::optional<unsigned> practice_positions;
     bool partial=false;
     std::size_t exchanges() const;
     double exchange_start(std::size_t index) const {return window.open+index*train.exchange;}

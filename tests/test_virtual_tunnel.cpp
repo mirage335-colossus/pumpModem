@@ -124,8 +124,14 @@ int receiver_guest() {
         tunnel_ui::run({settings, tunnel_ui::Action::monitor, {}, false}, memory, {}, events,
                        stop.get_token());
         const auto report=vr::bug_report();
+        const auto decision=report.find(" Tunnel strong CPU ");
+        check(decision!=report.npos,"No strong guest decision in the local report");
+        const auto line=std::string_view(report).substr(decision,report.find('\n',decision)-decision);
         check(report.find("Virtual guest")!=std::string::npos&&
-              report.find("Tunnel strong CPU sat=59112 p=")!=std::string::npos&&
+              line.find(" sat=59112 p=")!=line.npos&&
+              line.find(" vote=")!=line.npos&&line.find(" ratio=")!=line.npos&&
+              line.find(" tracked=")!=line.npos&&line.find(" peak_backlog_samples=")!=line.npos&&
+              line.find(" stream_breaks=")!=line.npos&&report.find(" RF-window ")==report.npos&&
               report.find(message_text)==std::string::npos&&report.find("AB3PI")==std::string::npos&&
               report.find(" relayed ")==std::string::npos,
               "Virtual receiver report lacks observations or exposed payload/identity/host state");
@@ -284,8 +290,28 @@ void run_host_case() {
     practice.live=true;
     rejects(practice);
     const auto aged=orbit->epoch_utc()+6.*86400.;
-    check(tunnel_ui::offer_pass(planning.mission,practice,aged,5,false).has_value(),
+    auto explicit_page=practice;
+    explicit_page.sweep_policy=tunnel_ui::SweepPolicy::page;
+    check(tunnel_ui::offer_pass(planning.mission,explicit_page,aged,5,false).has_value(),
           "An otherwise usable virtual pass was limited by the old catalog reference");
+    const auto earlier=tunnel_ui::offer_pass(planning.mission,practice,orbit->epoch_utc()+3.*86400.,5,false);
+    check(earlier&&earlier->plan.practice_positions&&
+          *earlier->plan.practice_positions>=earlier->plan.sonate_required+4,
+          "Virtual Auto lost the usable older orbit or omitted the repair reserve");
+    auto weak=practice;
+    weak.tx_power.watts=.1;
+    check(!tunnel_ui::offer_pass(planning.mission,weak,orbit->epoch_utc(),2,false),
+          "Virtual Auto approved an inadequate uplink");
+    for(double volume:{.1,.5,1.5,1.75}) {
+        auto bad_drive=practice;
+        bad_drive.volume=volume;
+        check(!tunnel_ui::offer_pass(planning.mission,bad_drive,orbit->epoch_utc(),2,false),
+              "Virtual Auto approved an underdriven or clipped packet");
+    }
+    auto noisy=practice;
+    noisy.practice_noise_db=30;
+    check(!tunnel_ui::offer_pass(planning.mission,noisy,orbit->epoch_utc(),2,false),
+          "Virtual Auto ignored the selected noise floor");
     auto& simulation=planning.model(practice);
     simulation.receiver(6522);
     check(simulation.receiver()!=planning.mission.receiver()&&
@@ -364,6 +390,15 @@ void run_host_case() {
     settings.approved = true;
     check(planning.model(settings).receiver()==0,"A replacement virtual endpoint inherited an old fit");
     const auto now = host->utc();
+    if(adverse()) {
+        // The horizon and ordinary pointing checks allow this particular
+        // pass. Auto must move on. Exercise the same adverse receiver on
+        // the operator's explicit one-page setting, with all RF gates intact.
+        const auto auto_offer=tunnel_ui::offer_pass(planning.mission,settings,now,2,false);
+        check(!auto_offer||auto_offer->plan.window.open>=pass.end_utc,
+              "Virtual Auto approved the known adverse pass");
+        settings.sweep_policy=tunnel_ui::SweepPolicy::page;
+    }
     const auto approval = tunnel_ui::offer_pass(planning.mission, settings, now,
         tunnel_ui::planning_bytes(settings, payload, false), false);
     check(approval.has_value(), "no supported SONATE-2 pass is available in the local orbit catalog");
@@ -452,14 +487,29 @@ void run_host_case() {
     while (vr::guests() && std::chrono::steady_clock::now() < reap_deadline)
         std::this_thread::sleep_for(2ms);
     check(vr::guests() == 0, "Tunnel receiver guest did not finish");
+    // Local playback finishes before the last RF observation window closes.
+    const auto settled=std::chrono::steady_clock::now()+4s;
+    while(host->utc()<approval->end()+.05&&std::chrono::steady_clock::now()<settled)
+        std::this_thread::sleep_for(2ms);
     const auto report=vr::bug_report();
+    if(dated())std::cout<<report<<std::flush;
+    const auto windows=occurrences(report," relay RF-window ");
+    const auto missed=occurrences(report," Tunnel missed-key ");
+    check(windows+missed==approval->plan.exchanges()&&occurrences(report,"x relay ")==2*windows,
+          "Host did not account for every scheduled key, relay outcome and RF window");
+    // While armed, the host still listens locally until the first uplink.
+    // During the simplex train only the guest can observe the downlink.
+    const auto first_relay=report.find("x relay ");
     check(report.find("Tunnel TX-played CPU n10=4")!=std::string::npos&&
           report.find("relay relayed CPU sat=59112")!=std::string::npos&&
+          report.find(" uplink_dBm=")!=report.npos&&report.find(" drive_pct=100")!=report.npos&&
+          report.find(" RF-window CPU sat=59112 p=")!=report.npos&&
+          report.find(" modeled_CN0_dBHz~")!=report.npos&&first_relay!=report.npos&&
+          report.find(" vote=",first_relay)==report.npos&&
           report.find(message_text)==std::string::npos&&report.find("AB3PI")==std::string::npos&&
           report.find(" correct=")==std::string::npos,
           "Sender report lost local transmission or included remote, personal or payload data");
     std::cout<<"Local relay emissions "<<occurrences(report," relay relayed ")<<'\n';
-    if(dated())std::cout<<report<<std::flush;
     vr::stop();
 }
 }

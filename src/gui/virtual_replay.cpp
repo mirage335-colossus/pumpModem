@@ -122,6 +122,7 @@ struct Replay::Impl {
         std::size_t index=std::numeric_limits<std::size_t>::max();
         struct Segment { std::size_t index; std::uint64_t end; };
         std::vector<Segment> segments;
+        float packet_scale=1.f;
         auto segment(std::uint64_t offset) const {
             return std::upper_bound(segments.begin(),segments.end(),offset,
                 [](auto sample,const Segment& part){return sample<part.end;});
@@ -212,6 +213,7 @@ struct Replay::Impl {
         // Repeated captures with identical RF geometry form one timeline.
         // Use the first capture's epoch, including after retuning.
         std::uint64_t end=0;
+        float floor=first.noise_rms;
         for(std::size_t i=choice.index;i<clips.size();++i) {
             const auto& c=clips[i];
             if(c.entry.frequency_hz!=first.entry.frequency_hz||c.entry.low_hz!=first.entry.low_hz||
@@ -219,6 +221,18 @@ struct Replay::Impl {
                c.low_offset_hz!=first.low_offset_hz||c.high_offset_hz!=first.high_offset_hz)continue;
             end+=c.samples;
             choice.segments.push_back({i,end});
+            floor=std::min(floor,c.noise_rms);
+        }
+        if(first.entry.low_hz!=first.entry.high_hz&&floor>=1.f/(32768.f*std::sqrt(12000.f))) {
+            // Range rows supply representative noise, in recorder PCM
+            // units with unknown gain. Use one conversion for the entire
+            // timeline, including louder clips, tones and uncovered bins.
+            // Never estimate gain from the current block or a relay return.
+            const float bandwidth=first.high_offset_hz-first.low_offset_hz;
+            const float target=reference_noise_rms*std::sqrt(bandwidth/(sample_rate/2.f));
+            // The smallest nonzero recorder estimate is one PCM count
+            // in a 250 ms window. Don't amplify untrusted subnormal values.
+            choice.packet_scale=target/floor;
         }
     }
     bool read_samples(const Selection& choice,std::uint64_t offset,std::span<float> out) {
@@ -417,6 +431,10 @@ struct Replay::Impl {
         } else {
             for(std::size_t i=0;i<block_size;++i)
                 if(have_noise)out.samples[i]+=rms*noise_at(sample_time+i);
+        }
+        if(in.radio.tunnel_norad&&out.source==Source::noise) {
+            for(auto& sample:out.samples)sample*=choice.packet_scale;
+            rms*=choice.packet_scale;
         }
         return rms;
     }

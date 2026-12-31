@@ -52,6 +52,7 @@ struct Radio::Impl {
     std::condition_variable_any ready;
     std::deque<RadioBlock> queue;
     std::size_t queued=0;
+    RadioBlock::VirtualQueue practice;
     std::exception_ptr capture_error;
     bool capture_ready=false,capture_finished=false,suppress=false,pending_gap=true;
     double capture_dial=0;
@@ -74,6 +75,7 @@ struct Radio::Impl {
         if(!rig)rig=transport?std::make_unique<satellite::Rig>(transport()):std::make_unique<satellite::Rig>(usb.port);
     }
     void clear_locked() {
+        if(usb.pcm==virtual_radio::device_id)practice.cleared_blocks+=queue.size();
         queue.clear();queued=0;pending_gap=true;
         ready.notify_all();
     }
@@ -131,6 +133,7 @@ struct Radio::Impl {
                     options.capture_timing=[&](const auto& stamp){timestamp=stamp;};
                     options.capture_discontinuity=[this] {
                         std::lock_guard lock(mutex);
+                        if(usb.pcm==virtual_radio::device_id)++practice.stream_breaks;
                         clear_locked();
                     };
                     const auto& device=manual_device.empty()?usb.pcm:manual_device;
@@ -153,6 +156,8 @@ struct Radio::Impl {
                         RadioBlock block{first,capture_dial,pending_gap,{pcm.begin(),pcm.end()}};
                         pending_gap=false;
                         queued+=pcm.size();queue.push_back(std::move(block));
+                        if(device==virtual_radio::device_id)
+                            practice.peak=std::max<std::uint64_t>(practice.peak,queued);
                         ready.notify_all();
                         return true;
                     },stop,[this,if_rx](const audio::StreamFormat& format) {
@@ -217,6 +222,10 @@ struct Radio::Impl {
         const auto count=std::min(max_samples,front.pcm.size());
         RadioBlock result{front.start_utc,front.rx_hz,front.discontinuity,{front.pcm.begin(),front.pcm.begin()+count}};
         queued-=count;
+        if(usb.pcm==virtual_radio::device_id) {
+            result.practice=practice;
+            result.practice.queued=queued;
+        }
         ready.notify_all();
         if(count==front.pcm.size())queue.pop_front();
         else {
@@ -249,6 +258,7 @@ struct Radio::Impl {
         {
             std::lock_guard lock(mutex);
             clear_locked();capture_error={};capture_ready=false;capture_finished=false;suppress=false;capture_passband_hz=0;
+            practice={};
         }
         if(!error.empty())throw std::runtime_error("Check IC-7100. Satellite Tunnel cleanup: "+error);
     }

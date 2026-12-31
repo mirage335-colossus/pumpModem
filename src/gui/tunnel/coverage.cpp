@@ -9,16 +9,16 @@
 #include <sstream>
 
 namespace datapump::gui::tunnel_ui {
-namespace {
-constexpr double light=299792.458;
-constexpr double step=2.; // seconds between geometry samples
-
 double receive_radius(const Settings& s,unsigned divider,bool scheduled) {
     if(!scheduled)return tunnel::sideband_reception(divider)?450.:tunnel::packet_capture_hz;
     if(s.sonate_fm)return tunnel::packet_capture_hz;
     // A swept USB-D dial cannot cover several frequencies in one field.
     return s.wide_if&&s.if_capacity?4000.:200.;
 }
+
+namespace {
+constexpr double light=299792.458;
+constexpr double step=2.; // seconds between geometry samples
 
 void sample(Coverage& out,const Settings& s,const tunnel::Relay& relay,
             const satellite::Orbit& orbit,satellite::Adjustment phase,

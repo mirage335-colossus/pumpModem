@@ -20,6 +20,8 @@ public:
 
     void mix(std::span<const Input> stations, std::span<Output> receivers,
              double utc);
+    // Close any pending RF observation even when no radio needs samples.
+    void idle(double utc);
 
 private:
     struct Impl;

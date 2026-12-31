@@ -1082,6 +1082,11 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
       add_test(NAME virtual_${_case} COMMAND test_virtual_${_case})
       set_tests_properties(virtual_${_case} PROPERTIES LABELS "gui" TIMEOUT 35 SKIP_RETURN_CODE 77)
     endforeach()
+    add_test(NAME virtual_tunnel_gui COMMAND test_virtual_gui)
+    set_tests_properties(virtual_tunnel_gui PROPERTIES LABELS "gui;tunnel" TIMEOUT 480 RUN_SERIAL TRUE
+      ENVIRONMENT "DATAPUMP_TEST_GUI_TUNNEL=1;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/gui/tunnel-data"
+      PASS_REGULAR_EXPRESSION "Virtual GUI guest displayed the scheduled page.*Virtual GUI host completed playback"
+      FAIL_REGULAR_EXPRESSION "Virtual GUI Tunnel failure")
     # These checks require specific historical passes and Doppler misses.
     target_sources(test_virtual_scene PRIVATE tests/virtual_satellite_elements.cpp)
     set_tests_properties(virtual_operating PROPERTIES FAIL_REGULAR_EXPRESSION "virtual guest test failed")

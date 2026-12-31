@@ -518,9 +518,14 @@ It requires an ordinary guest decode on FM-D after an armed skip, plus
 rejection of a keyed interruption and a replacement station.
 It also checks the controller with no listener. A full local send releases
 the draft. An incomplete send can be replaced by editing the message.
-`virtual_tunnel_aged` uses the same processes on the first rise after
-day nine. A full scheduled page must produce some strong positions and
-fail to deliver under the adverse virtual orbit. The longer
+`virtual_tunnel_aged` first requires Virtual Auto to decline the first
+rise after day nine or offer a later pass. Explicit Page then exercises
+the same adverse orbit. It must yield some strong positions without
+delivery. `virtual_tunnel_gui` runs two native applications with a null
+speaker, isolated data and the original unedited Self fields. It uses
+the Transmit, Skip and 2× controls on the 31 December reference pass.
+The check takes several minutes and requires both the guest's displayed
+message and the sender's cleared draft. The separate
 IF exercise uses `DATAPUMP_TEST_TUNNEL_IF=1 XDG_DATA_HOME="$PWD/build/dev/virtual-tests/tunnel/if-data" build/dev/virtual-tests/tunnel/test_virtual_tunnel`.
 Add `DATAPUMP_TEST_TUNNEL_DATED=1` to that command to measure Auto at
 the reference site on the pass around 31 December 2026 10:51:37 UTC.

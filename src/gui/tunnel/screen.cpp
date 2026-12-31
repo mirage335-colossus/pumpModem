@@ -107,7 +107,7 @@ const Screen& definitions() {
 
         field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,220,28},"Packet callsign",packet_help);
         field(Kind::choice,Field::tunnel_pass_use,regular_page,{228,152,228,28},"Pass use",
-              "SONATE-2 Auto and Page schedule eligible unsigned text in 96-character analog fields. 12.5 bit/s applies during a field. Only partial Auto or percentage sends can continue with another approval. Editing the message discards that continuation. Other relays use their existing page and pass-use rules.");
+              "SONATE-2 Auto and Page send eligible unsigned text in 96-character fields at 12.5 bit/s during a field. Virtual Auto also checks predicted losses and a repair reserve. Page allows a riskier complete window. A partial percentage send requires fresh approval to continue. Editing the message discards that continuation.");
         field(Kind::choice,Field::tunnel_source,regular_page,{464,152,238,28},"Source",
               "Simulation uses a virtual receiving station. Live uses the paired IC-7100. Verify the active service and authorization before sending.");
         field(Kind::choice,Field::tunnel_spread,regular_page,{710,152,216,28},"Sim. spread");

@@ -33,6 +33,31 @@ void matrix_relay_identity() {
     fast_ui::Controller fast(no_audio);
     tunnel_ui::Controller tunnel(*hardware);
     matrix_ui::Controller matrix(no_audio,{},false,{},[&]{return utc;},hardware);
+    // A fresh GUI has a usable Self location but no explicit edit to share
+    // with the other modems. Never substitute the intended destination.
+    const auto radio_plan=[&] {return virtual_settings(legacy,matrix,fast,tunnel,"tunnel",true,false);};
+    const Site initial{30.503322,-97.801092,225.};
+    tunnel.show(true,initial);
+    const auto local=radio_plan();
+    check(local.margin_db==13.&&local.required_cn0_db==0.,
+          "Tunnel reserve was lost or applied as receiver gain");
+    check(!tunnel.scan_station()&&local.site_valid&&local.tx_site_valid&&
+          local.latitude==initial.latitude_deg&&local.longitude==initial.longitude_deg&&
+          local.altitude_m==initial.altitude_m&&local.tx_latitude==local.latitude&&
+          local.tx_longitude==local.longitude&&local.tx_altitude_m==local.altitude_m,
+          "Unedited Tunnel location was unavailable to the virtual radio or shared as an edit");
+    tunnel.select(F::tunnel_peer,"Sydney");
+    check(radio_plan().latitude==local.latitude&&radio_plan().tx_longitude==local.longitude,
+          "Planning a remote reception moved the virtual station");
+    tunnel.edit(F::tunnel_latitude,"-");
+    check(!radio_plan().site_valid&&!radio_plan().tx_site_valid&&!tunnel.scan_station(),
+          "Incomplete coordinate became a valid virtual station");
+    tunnel.edit(F::tunnel_latitude,"29.25");
+    const auto edited=radio_plan();
+    check(tunnel.scan_station()&&tunnel.scan_station()->applied()&&edited.site_valid&&edited.tx_site_valid&&
+          edited.latitude==29.25&&edited.tx_latitude==29.25&&edited.tx_longitude==local.longitude,
+          "Virtual radio did not follow the edited Tunnel site");
+    tunnel.show(false);
     const auto relay=[&] {
         return virtual_settings(legacy,matrix,fast,tunnel,"matrix",true,true).norad;
     };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/virtual_radio/satellite.hpp"
+#include "datapump/virtual_radio/diagnostics.hpp"
 #include <complex>
 #include <span>
 #include <vector>
@@ -28,11 +29,14 @@ private:
     std::optional<std::uint32_t> source;
     Radio tx{};
     double start=0,frequency=0,reply=0,shadow=0;
+    double worst_offset=0,uplink_dbm=0;
+    bool measured_uplink=false;
     std::size_t symbols=0,blocks=0;
     std::vector<std::uint8_t> tones;
     std::vector<std::complex<float>> carrier;
     bool collect(const Input&,double utc);
     bool captured(double end);
     void emit();
+    void report(Outcome,Reason=Reason::none) const;
 };
 }

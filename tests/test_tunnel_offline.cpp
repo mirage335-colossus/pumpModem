@@ -2,6 +2,7 @@
 // See the ISS and SONATE-2 aging studies in _ref/satellite/Astra-6.3/.
 #include "gui/tunnel/coverage.hpp"
 #include "datapump/tunnel/symbols.hpp"
+#include "datapump/virtual_radio/station.hpp"
 #include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/gp.hpp"
 #include "datapump/satellite/region.hpp"
@@ -77,6 +78,7 @@ tunnel::Mission freeze(const Publication& parent) {
 
 struct Score {
     unsigned pairs=0,inside=0,passes=0,offered=0,consistent=0,enough=0,partial=0;
+    unsigned screened=0,screened_enough=0;
     unsigned whole_partial=0,partial_positions=0,usable_partial_positions=0;
     int previous_bucket=-1;
     double transverse=0.,velocity=0.;
@@ -161,6 +163,22 @@ void replay(Score& score,const Publication& parent,const Orbit& later,int days) 
         ++score.offered;
         if(good==plan.exchanges())++score.consistent;
         if(good>=plan.sonate_required)++score.enough;
+        if(const auto station=virtual_radio::endpoint()) {
+            // Give the scheduler the parent only. Audit its chosen window
+            // against the independently withheld later publication.
+            auto practice=s;
+            practice.virtual_station=station;
+            practice.sweep_policy=SweepPolicy::automatic;
+            practice.pass_percent=0;
+            auto offer=schedule(practice,relay,{&pass,1},begin+preparation_seconds(practice,relay),
+                                5,false,nullptr,false,&mission);
+            if(offer.window.repetitions) {
+                check(offer.practice_positions&&*offer.practice_positions>=offer.sonate_required+4,
+                      "practice approval omitted the whole-page check");
+                ++score.screened;
+                if(positions(first,later,offer,practice,relay)>=offer.sonate_required)++score.screened_enough;
+            }
+        }
         if(days==10&&score.offered==1) {
             const auto limit=coverage(s,mission,relay,100,true,plan.window.open,plan.window.close);
             std::cout<<std::fixed<<"Example epoch "<<first.epoch_utc()<<" open "<<plan.window.open
@@ -412,6 +430,14 @@ void study(const std::vector<Publication>& data,std::string_view name,bool test=
         if(days>=14)check(score.offered==0,"unexpected distant complete plan");
         if(days>=21)check(score.partial==0,"unexpected distant partial plan");
         std::ranges::sort(score.separation);
+        if(virtual_radio::endpoint()&&days<=10) {
+            std::cout<<"Virtual Auto age "<<days<<" d, enough later positions "
+                     <<score.screened_enough<<'/'<<score.screened<<" vs "
+                     <<score.enough<<'/'<<score.offered<<std::endl;
+            if(days==3)check(score.screened_enough>0,"no useful aged practice opportunities retained");
+            if(days==10)check(score.offered>score.enough&&score.screened==score.screened_enough,
+                              "adverse aged-orbit opportunities passed the virtual screen");
+        }
         std::cout<<days<<' '<<score.pairs<<' '<<score.separation[score.pairs/2]<<' '
                  <<score.separation[score.pairs*9/10]<<' '<<score.transverse<<' '<<score.velocity*1000
                  <<' '<<score.inside<<' '<<score.passes<<' '<<score.offered<<' '<<score.consistent<<' '<<score.enough
@@ -430,10 +456,13 @@ int main() {
         check_envelope(data.front());
         december_example();
         study(data,"Development");
+        if(virtual_radio::supported())virtual_radio::start_host(holdout);
         study(data,"September–December",true);
+        virtual_radio::stop();
         study(archive(SONATE_WINTER,303),"Winter control");
         return 0;
     } catch(const std::exception& e) {
+        virtual_radio::stop();
         std::cerr<<e.what()<<'\n';
         return 1;
     }

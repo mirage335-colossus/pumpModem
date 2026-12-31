@@ -221,6 +221,43 @@ schedule or measured receiver curve is available in this model. Follow
 the [simulation fidelity requirement](virtual-transceiver.md#simulation-fidelity)
 when interpreting a result.
 
+### Virtual page planning
+
+For a new SONATE-2 page, **Pass use → Auto** on a virtual radio screens
+the entire proposed transmission. A high peak alone says little about
+the two legs over several minutes. The planner first keeps the usual
+visibility, prediction and tuning checks, then uses the public practice
+model to compare candidate windows. A declined window can still appear
+on the map. Check the pass outlook for the estimated usable positions
+and the number needed. When none qualify, Auto offers no send.
+
+* For an uncorrected publication the timing stress uses the larger of
+  the current displacement allowance and 1 + 6 × age² km, with age in
+  days. At 7.5 km/s this includes the virtual five-day drag scenario.
+  A checked trajectory uses its own prediction envelope. This screen
+  does not shorten the tracking lifetime or change the real radio's
+  model.
+* Each of three trajectories (early, nominal, late) uses eight fixed
+  scenarios for attitude, greeting phase, traffic and uplink capture.
+  At each four-second position the planner samples both ends and the
+  middle of the uplink and return. It checks the held transmit dial,
+  receiver search width, oscillator allowance, drive, power, vertical
+  antenna, obstruction, indoor loss and received carrier density after
+  reserve. The assumed listener uses the local **Noise** setting.
+* In **each** trajectory at least five of eight scenarios must retain
+  the page dimension plus four positions. Each wrong coordinate costs
+  twice as much redundancy as an erasure. A page needing 54 therefore
+  requires 58 screened opportunities. An explicit **Page · one pass**
+  requests a complete window with the ordinary link and geometry checks
+  even when the extra virtual screen would decline it. Percentage limits
+  retain their separate partial-page semantics.
+
+This is a conservative engineering screen. Scenario counts do not
+estimate a calibrated success probability. Activation, actual fades,
+local interference, the guest's settings and successful decoding remain
+uncertain. The scheduler cannot read the simulated trajectory, guest
+observations or diagnostic log. No result authorizes a later transmission.
+
 ## Station and map
 
 Select **Full Map and Coordinates** above the map. Choose **Uplink (Self)** or
@@ -231,7 +268,10 @@ coverage planning. The footprint alone cannot establish relay availability.
 The full map offers the same **2D map**, **3D globe**, **Planetarium**
 and directional zooms as the other satellite views. Drag the globe or sky
 to rotate it, or choose a rotation from the menu. Planetarium looks out
-from Self and supports following the selected satellite. Both views
+from Self and supports following the selected satellite. A stationary
+click leaves the camera alone. A drag starts from the displayed facing
+and uses the displacement from the press, even when tracking refreshes
+the map. The direction controls preserve the displayed inclination. Both views
 remain rotatable during a send. The station locations stay locked.
 
 Set the radius beside **Uplink (Self)** to your location uncertainty.

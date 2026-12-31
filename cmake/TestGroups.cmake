@@ -8,6 +8,7 @@ foreach(_target IN LISTS _targets)
 endforeach()
 set(_aliases
   "virtual_tunnel_aged=test_virtual_tunnel"
+  "virtual_tunnel_gui=test_virtual_gui"
   "gui_recovery_solar_gaps=test_gui_recovery_solar"
   "gui_recovery_solar_random=test_gui_recovery_solar"
   "gui_recovery_solar_maintain=test_gui_recovery_solar"

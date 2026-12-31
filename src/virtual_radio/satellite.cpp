@@ -54,7 +54,7 @@ Orbit regenerative_truth(const Orbit& publication) {
     // ~4 km/day² puts the week and fortnight stresses between the
     // archived median and 90th percentile. This smooth divergence
     // cannot reproduce a discrete maneuver. See the two aging studies.
-    const double target=gp.norad==59112?150.:100.;
+    const double target=gp.norad==59112?sonate_drift_km_day2*5.*5.:100.;
     const auto base=gp.bstar;
     double lo=0.,hi=.001;
     for(unsigned i=0;i<22;++i) {

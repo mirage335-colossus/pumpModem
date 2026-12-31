@@ -142,9 +142,15 @@ The pipes do not create a sandbox against malicious local code.
 The [Bug report](virtual-transceiver.md#copy-a-virtual-bug-report) is a
 virtual-only exception for local diagnostic metadata. Keep each station's
 ring bounded, in memory and separate from every other station. Accept
-only enumerated events, numeric counters, time, length classes and public
-position masks. Exclude traffic, device and operator identifiers, error
-strings, credentials, raw observations and files. Bind asynchronous events
+only fixed event categories, software revision, relative times, length
+classes, public position masks and bounded numeric diagnostics. Round
+link levels, timing and residual frequency. Never export absolute dates,
+station coordinates, dial frequencies, antenna bearings, filenames,
+traffic, device or operator identifiers, free-form errors, credentials,
+raw observations or decoded symbol values. The host may summarize its
+own model of a radio return across anonymous listeners. A guest may
+report its own detector results. Never forward either report or use
+modeled RF measurements in the receiver. Bind asynchronous events
 to their original endpoint. On exit, drop the ring and revoke undispatched
 copies. Only the operator's **Bug** command may export a snapshot to the
 clipboard. Never add a reception feedback path or use this history to

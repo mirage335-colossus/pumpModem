@@ -6,10 +6,12 @@
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/tunnel/bell202.hpp"
 #include "datapump/tunnel/sonate.hpp"
+#include "datapump/tunnel/sonate_page.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <limits>
 
 namespace datapump::virtual_radio {
 namespace {
@@ -18,6 +20,17 @@ constexpr double interval=double(block_size)/sample_rate;
 constexpr std::size_t max_symbols=3000; // Radio::transmit, 2.5 seconds
 constexpr double vhf=145825000.,uhf=437825000.;
 satellite::Site site(const Radio& r) {return {r.latitude,r.longitude,r.altitude_m};}
+
+void relay_report(unsigned norad,double start,Outcome outcome,Reason reason,
+                  double offset=unmeasured,double uplink=unmeasured) {
+    // This is the absolute, public calendar coordinate, never the encoded
+    // byte choice or an identity supplied by a transmitter.
+    const int position=norad==59112&&start>=0&&start<=253402300799.?
+        int(tunnel::sonate::slot_at(start).position):-1;
+    record({.modem=Modem::relay,.outcome=outcome,.norad=norad,
+            .position=position,.utc=start,.error_hz=offset,
+            .uplink_dbm=uplink,.reason=reason});
+}
 
 // Project the central 24 samples of each emitted bit onto its declared tone.
 // Unknown phase allows small DAC-clock errors. An invalid or underdriven
@@ -38,7 +51,7 @@ struct Tone {
         }
         const double det=ss*cc-sc*sc;
         const double x=(a*cc-b*sc)/det,y=(b*ss-a*sc)/det;
-        return x*x+y*y>=.35*.35&&x*a+y*b>=.96*power;
+        return x*x+y*y>=packet_min_amplitude*packet_min_amplitude&&x*a+y*b>=.96*power;
     }
 };
 
@@ -83,43 +96,71 @@ double packet_interference_gain(const Radio& tx,const Radio& rx,double delay_sec
     return std::min(1.,std::pow(10.,cn0/20.)*2.*reference_noise_rms/(.7*std::sqrt(sample_rate)));
 }
 
+void PacketRelay::report(Outcome outcome,Reason reason) const {
+    relay_report(norad,start,outcome,reason,worst_offset,
+        measured_uplink?uplink_dbm:std::numeric_limits<double>::quiet_NaN());
+}
+
 bool PacketRelay::collect(const Input& in,double utc) {
     const auto& r=in.radio;
     const auto& b=in.relay;
     if(r.tunnel_norad!=norad||r.tx_mode!=Mode::fm||!r.site_valid||
        r.power_w!=tx.power_w||r.latitude!=tx.latitude||
-       r.longitude!=tx.longitude||r.altitude_m!=tx.altitude_m||
-       std::abs(utc-start-blocks*interval)>.0001||
-       symbols+b.up_count>max_symbols||tones.size()+b.count>max_symbols||
-       symbols!=blocks*24)return false;
+       r.longitude!=tx.longitude||r.altitude_m!=tx.altitude_m) {
+        report(Outcome::invalid_uplink,!r.site_valid?Reason::site_unset:Reason::setting_changed);
+        return false;
+    }
+    if(std::abs(utc-start-blocks*interval)>.0001||symbols!=blocks*24) {
+        report(Outcome::interrupted,Reason::discontinuity);
+        return false;
+    }
+    if(symbols+b.up_count>max_symbols||tones.size()+b.count>max_symbols) {
+        report(Outcome::invalid_uplink,Reason::framing);
+        return false;
+    }
     // Up to six samples of DAC clock slip at 50 ppm over 2.5 seconds
     // can require a last padded 960-sample block at an exact boundary.
     if(!b.up_count) {
         if(!blocks||b.count||std::ranges::any_of(std::span(in.samples).subspan(8),
-                [](float value){return value!=0;}))return false;
+                [](float value){return value!=0;})) {
+            report(Outcome::invalid_uplink,Reason::framing);
+            return false;
+        }
         ++blocks;
         return true;
     }
     const auto look=orbit->at(utc+.5*interval,site(tx));
     if(!look||look->elevation_deg<0) {
-        record({.modem=Modem::relay,.outcome=Outcome::below_horizon,.norad=norad,.utc=start});
+        report(Outcome::below_horizon);
         return false;
     }
     const auto error=r.tx_hz*(1-look->range_rate_km_s/c)-frequency;
+    if(!std::isfinite(worst_offset)||std::abs(error)>std::abs(worst_offset))worst_offset=error;
     if(std::abs(error)>tunnel::packet_capture_hz) {
-        record({.modem=Modem::relay,.outcome=Outcome::outside_capture,.norad=norad,.utc=start,.error_hz=error});
+        report(Outcome::outside_capture);
         return false;
     }
     shadow=std::max(shadow,installed_site_loss_db(site(tx),*look));
-    if(norad==25544&&30+10*std::log10(tx.power_w)+tx.antenna_gain_dbi-
-       tx.indoor_loss_db-shadow-iss_loss(frequency,*look,utc)<-113.) {
-        record({.modem=Modem::relay,.outcome=Outcome::weak_uplink,.norad=norad,.utc=start});
-        return false;
+    if(norad==25544) {
+        const double dbm=30+10*std::log10(tx.power_w)+tx.antenna_gain_dbi-
+            tx.indoor_loss_db-shadow-iss_loss(frequency,*look,utc);
+        if(!measured_uplink||dbm<uplink_dbm)uplink_dbm=dbm;
+        measured_uplink=true;
+        if(dbm<-113.) {
+            report(Outcome::weak_uplink);
+            return false;
+        }
     }
     static const Tone references[]{Tone(1200),Tone(2200)};
-    if(std::ranges::any_of(in.samples,[](float v){return !(std::abs(v)<.999f);}))return false;
+    if(std::ranges::any_of(in.samples,[](float v){return !(std::abs(v)<packet_clip_amplitude);})) {
+        report(Outcome::invalid_uplink,Reason::clipped);
+        return false;
+    }
     for(unsigned i=0;i<b.up_count;++i)
-        if(!references[(b.up_tones>>i)&1u].matches(in.samples.data()+40*i+8))return false;
+        if(!references[(b.up_tones>>i)&1u].matches(in.samples.data()+40*i+8)) {
+            report(Outcome::invalid_uplink,Reason::tone_mismatch);
+            return false;
+        }
     for(unsigned i=0;i<b.count;++i)tones.push_back((b.tones>>i)&1u);
     symbols+=b.up_count;
     ++blocks;
@@ -130,14 +171,20 @@ bool PacketRelay::captured(double end) {
     // The keyed source uses 45+3 flags vs 18+4 on the repeated path.
     // The changed H bit and FCS can also change a few stuffed bits.
     if(symbols<584||symbols<tones.size()+196||symbols>tones.size()+220||
-       std::abs(end-start-blocks*interval)>.0001)return false;
+       std::abs(end-start-blocks*interval)>.0001) {
+        report(Outcome::invalid_uplink,Reason::framing);
+        return false;
+    }
     tunnel::SonateGeometry g;
     g.source=site(tx);g.start_utc=start;
     g.up_seconds=double(symbols)/1200.;
     g.down_seconds=double(tones.size())/1200.;
     for(unsigned i=0;i<3;++i) {
         const auto look=orbit->at(start+.5*i*g.up_seconds,g.source);
-        if(!look||look->elevation_deg<0)return false;
+        if(!look||look->elevation_deg<0) {
+            report(Outcome::below_horizon);
+            return false;
+        }
         g.up[i]=*look;
     }
     g.delay_seconds=.35+g.up.back().range_km/c;
@@ -148,12 +195,13 @@ bool PacketRelay::captured(double end) {
     scenario.tx_gain_dbi=tx.antenna_gain_dbi-tx.indoor_loss_db-shadow;
     double dbm=0;
     const auto status=tunnel::sonate_capture(g,scenario,dbm);
+    measured_uplink=true;uplink_dbm=dbm;
     if(status==tunnel::SonateStatus::repeated)return true;
     using Status=tunnel::SonateStatus;
     const auto reason=status==Status::weak_uplink?Outcome::weak_uplink:
         status==Status::greeting?Outcome::greeting:status==Status::busy?Outcome::busy:
         status==Status::horizon?Outcome::below_horizon:Outcome::invalid_uplink;
-    record({.modem=Modem::relay,.outcome=reason,.norad=norad,.utc=start});
+    report(reason);
     return false;
 }
 
@@ -174,7 +222,12 @@ void PacketRelay::emit() {
 void PacketRelay::advance(std::span<const Input> stations,double utc,SatellitePaths& paths) {
     if(!carrier.empty()) {
         // Keep the last wavefront until it has crossed a LEO slant range.
-        if(utc<reply+double(carrier.size())/sample_rate+.02)return;
+        if(utc<reply+double(carrier.size())/sample_rate+.02) {
+            for(const auto& in:stations)
+                if(in.radio.tunnel_norad==norad&&in.relay.start&&in.transmitting)
+                    relay_report(norad,utc,Outcome::busy,Reason::none);
+            return;
+        }
         carrier.clear();
     }
     const Input* active=nullptr;
@@ -182,24 +235,33 @@ void PacketRelay::advance(std::span<const Input> stations,double utc,SatellitePa
         if(source&&in.id==*source)active=&in;
         if(in.radio.tunnel_norad!=norad||!in.relay.start||!in.transmitting)continue;
         if(source) {
-            record({.modem=Modem::relay,.outcome=Outcome::collision,.norad=norad,.utc=start});
+            report(Outcome::collision);
             source.reset();return;
         }
         const auto& r=in.radio;
-        if(!r.site_valid||r.power_w<1.e-6||r.power_w>1500||utc<0)continue;
+        if(!r.site_valid||r.power_w<1.e-6||r.power_w>1500||utc<0) {
+            relay_report(norad,utc,Outcome::invalid_uplink,!r.site_valid?Reason::site_unset:Reason::setting_changed);
+            continue;
+        }
         orbit=paths.regenerative_orbit(norad);
-        if(!orbit)continue;
+        if(!orbit) {
+            relay_report(norad,utc,Outcome::invalid_uplink,Reason::orbit_unavailable);
+            continue;
+        }
         frequency=norad==25544&&std::abs(r.tx_hz-uhf)<20000?uhf:vhf;
         active=&in;source=in.id;tx=r;start=utc;
-        tones.clear();symbols=blocks=0;shadow=0;
+        tones.clear();symbols=blocks=0;shadow=0;worst_offset=unmeasured;measured_uplink=false;
     }
-    if(!active) {source.reset();return;}
+    if(!active) {
+        if(source)report(Outcome::interrupted,Reason::absent_source);
+        source.reset();return;
+    }
     for(const auto& in:stations) {
         if(in.id==*source||!in.transmitting||in.radio.power_w<=0||
            std::abs(in.radio.tx_hz-frequency)>20000)continue;
         const auto look=in.radio.site_valid?orbit->at(utc,site(in.radio)):std::nullopt;
         if(!look||look->elevation_deg>=0) {
-            record({.modem=Modem::relay,.outcome=Outcome::collision,.norad=norad,.utc=start});
+            report(Outcome::collision);
             source.reset();return;
         }
     }
@@ -210,8 +272,9 @@ void PacketRelay::advance(std::span<const Input> stations,double utc,SatellitePa
     source.reset();
     if(active->relay.complete&&active->radio.tunnel_norad==norad&&captured(utc)) {
         emit();
-        record({.modem=Modem::relay,.outcome=Outcome::relayed,.norad=norad,.utc=start});
-    }
+        report(Outcome::relayed);
+    } else if(!active->relay.complete||active->radio.tunnel_norad!=norad)
+        report(Outcome::interrupted,Reason::incomplete);
 }
 
 std::optional<PacketRelay::Ray> PacketRelay::downlink(const Radio& rx,double utc) const {

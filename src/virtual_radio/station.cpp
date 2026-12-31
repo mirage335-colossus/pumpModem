@@ -310,6 +310,7 @@ class Station final : public Endpoint {
             if(std::any_of(inputs.begin(),inputs.begin()+count,
                            [](auto& i){return i.listening || i.transmitting || i.relay.complete;}))
                 scene->mix({inputs.data(),count},{outputs.data(),count},utc);
+            else scene->idle(utc);
             for(std::size_t j=0;j<count;++j) {
                 const auto& in=inputs[j];
                 Reception r{};
@@ -458,7 +459,7 @@ public:
         std::lock_guard guard(lock);
         return {sample_error,rf_error};
     }
-    int noise_db() const noexcept {return noise;}
+    int noise_db() const noexcept override {return noise;}
     virtual_radio::Source origin() const noexcept {return source;}
     void set_noise(int db) {noise=db;}
     void change_speed(unsigned factor) {

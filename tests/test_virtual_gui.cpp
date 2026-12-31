@@ -41,6 +41,63 @@ void check_default_dial(Application& app) {
           app.field(F::matrix_link_rf_shift).text=="1853500",
           "New virtual station did not share the 1.853500 MHz dial across modems");
 }
+// Exercise the production application loop in both processes. In particular
+// do not prime the station with a hand-built Radio, selected site or rig plan.
+int tunnel_pass(Application& app) {
+    using C=ui::Command;
+    const bool guest=vr::guest();
+    constexpr double peak=1798714297.; // 2026-12-31 10:51:37 UTC
+    const auto status=[&]() -> const auto& {return app.field(F::tunnel_status).text;};
+    try {
+        if(!guest) {
+            app.select(F::fast_mode,"legacy");
+            app.select(F::transceiver_radio,"virtual-host");
+            check(vr::active(),"No virtual host");
+            // Establish the dated test clock before the first application
+            // poll, independently of the date of the build machine.
+            vr::stop();
+            vr::start_host(peak-600.);
+        }
+        app.start();
+        app.select(F::fast_mode,"tunnel");
+        app.edit(F::tunnel_callsign,"AB3PI");
+        if(!guest)app.edit(F::tunnel_message,"ab3pi");
+        pump(app,[&]{return guest?status().find("listening")!=std::string::npos:
+                app.enabled(C::tunnel_transmit);},12s);
+        check(app.field(F::tunnel_latitude).text=="30.503322"&&
+              app.field(F::tunnel_longitude).text=="-97.801092",
+              "GUI did not retain the untouched default station location");
+        if(!guest) {
+            app.select(F::transceiver_radio,"virtual-guest");
+            pump(app,[]{return vr::guests()==1;},8s);
+            const auto ready=std::chrono::steady_clock::now()+4s;
+            pump(app,[&]{return std::chrono::steady_clock::now()>=ready;},8s);
+            app.activate(C::tunnel_transmit);
+            pump(app,[&]{return status().find("armed ")!=std::string::npos;},10s);
+            app.select(F::transceiver_time_acceleration,"skip");
+            pump(app,[&]{return vr::utc_now()>peak-300.;},10s);
+            app.select(F::transceiver_time_acceleration,"2");
+        }
+        const auto& inbox=app.field(F::tunnel_received).records;
+        const auto done=[&]{return guest?!inbox.empty()||vr::utc_now()>peak+220.||app.closing():
+            vr::utc_now()>peak+225.||(vr::guests()==0&&app.field(F::tunnel_message).text.empty());};
+        pump(app,done,435s);
+        if(guest) {
+            check(inbox.size()==1&&inbox.front().cells.at(1).text=="ab3pi","GUI guest missed the scheduled page");
+            std::cerr<<"Virtual GUI guest displayed the scheduled page\n";
+        } else {
+            check(app.field(F::tunnel_message).text.empty(),"GUI host did not finish playback");
+            std::cerr<<"Virtual GUI host completed playback\n";
+        }
+    } catch(const std::exception& e) {
+        std::cerr<<"Virtual GUI Tunnel failure ("<<(guest?"guest":"host")<<"): "
+                 <<e.what()<<"\nStatus: "<<status()<<"\n"<<vr::bug_report()<<std::flush;
+        throw;
+    }
+    app.close();
+    pump(app,[&]{return app.finished();},10s);
+    return 0;
+}
 int exercise(Launch launch) {
     const auto initial_monitor=launch.virtual_speaker.empty()?"disabled":launch.virtual_speaker;
     std::atomic_uint physical_opens=0;
@@ -52,6 +109,11 @@ int exercise(Launch launch) {
         return matrix_ui::Ic7100Usb{};
     };
     Application app(launch,hardware);
+    if(std::getenv("DATAPUMP_TEST_GUI_TUNNEL")) {
+        const int result=tunnel_pass(app);
+        if(physical_opens)throw std::runtime_error("Virtual GUI Tunnel failure: physical discovery attempted");
+        return result;
+    }
     const auto speaker_released=[&] {
         return vr::monitor_device()=="disabled"&&vr::status().find("speaker unavailable")==std::string::npos;
     };

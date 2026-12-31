@@ -81,6 +81,16 @@ void install_fixture_without_touching_existing(bool& created) {
     }
     archive.append(Clip{{7102500,7100000,7105000},1700000000.,12000,-2500,2500,
                         .001f,sample_rate},noise_pcm);
+    // Same 2.4 kHz background at two recorder gains. The first timeline
+    // also contains a second, louder interval with the same capture gain.
+    for(const auto& [dial,gain]:{std::pair{145966000,1},std::pair{145966000,2},std::pair{144500000,2}}) {
+        for(std::size_t i=0;i<noise_pcm.size();++i) {
+            const double t=double(i)/sample_rate;
+            noise_pcm[i]=std::int16_t(gain*std::lround(4800*std::cos(2*std::numbers::pi*12600.*t)));
+        }
+        archive.append(Clip{{dial,dial-10000,dial+10000},1700000000.,12000,-1200,1200,
+                            gain*.03f,sample_rate},noise_pcm);
+    }
     for(const auto mode:{Mode::am,Mode::fm}) {
         const std::int64_t dial=mode==Mode::am?5000000:146520000;
         for(std::size_t i=0;i<pcm.size();++i) {
@@ -138,6 +148,38 @@ void matching_noise_density() {
     }
     require(covered>.001&&filled>.75*covered&&filled<1.25*covered,
             "adjacent equal-width noise bands do not have matching spectral density");
+}
+void packet_background_units() {
+    Replay replay;
+    Input in;
+    in.radio.rx_mode=Mode::if12;
+    in.radio.bandwidth_hz=12000;
+    in.radio.rx_hz=145825000.;
+    Output raw,adjusted;
+    const auto floor=replay.render(in,1700000000.2,raw);
+    require(raw.source==Source::noise&&floor>.09,"expected a loud surrogate background");
+    in.radio.tunnel_norad=59112;
+    auto level=replay.render(in,1700000000.2,adjusted);
+    require(std::abs(level-reference_noise_rms)<1e-9,"packet reference is in recorder units");
+    for(std::size_t i=0;i<block_size;++i)
+        require(std::abs(adjusted.samples[i]-raw.samples[i]*level/floor)<1e-8,
+                "the recording and missing spectrum used different scales");
+    const auto tone=amplitude(adjusted.samples,12600.);
+    require(tone>.00055,"packet conversion suppressed an in-band interferer");
+    in.radio.rx_hz+=2500.;
+    level=replay.render(in,1700000001.2,adjusted);
+    require(std::abs(level/reference_noise_rms-2)<1e-5&&
+            std::abs(amplitude(adjusted.samples,12600.)/tone-2)<.1,
+            "retune or clip boundary normalized away the louder interval");
+    in.radio.rx_hz=144500000.;
+    level=replay.render(in,1700000000.2,adjusted);
+    require(std::abs(level-reference_noise_rms)<1e-9&&
+            std::abs(amplitude(adjusted.samples,12600.)/tone-1)<.05,
+            "changing recorder gain changed the modeled interference ratio");
+    in.radio.rx_hz=146520000.;
+    level=replay.render(in,1700000000.2,adjusted);
+    require(adjusted.source==Source::recording&&level>.001&&amplitude(adjusted.samples,12000.)>.1,
+            "packet reference conversion reached an exact-frequency preset");
 }
 void archive_replay() {
     Replay replay;
@@ -266,6 +308,7 @@ int main(int argc,char** argv) {
         install_fixture_without_touching_existing(cleanup.created);
         archive_replay();
         matching_noise_density();
+        packet_background_units();
         analog_replay();
         archived_ft8_decode();
         same_band_noise_relocation();

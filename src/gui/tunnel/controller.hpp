@@ -22,6 +22,8 @@ public:
               std::chrono::steady_clock::time_point chosen={},bool managing=false);
     void poll(bool station_available);
     void station_callsign(std::string_view);
+    // A valid default Self location works for RF even without a user edit.
+    std::optional<satellite::Site> radio_site() const;
     std::optional<ScanStation> scan_station() const;
     std::vector<PassTarget> virtual_pass_targets() const;
     StationDestination station_destination() const;

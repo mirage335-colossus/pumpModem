@@ -827,8 +827,23 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     if(station&&sending&&!noise)virtual_radio::record(station,{
         .modem=Modem::tunnel,.outcome=Outcome::scheduled,.bits=source_bits,
         .norad=unsigned(relay->norad),.required=selected.sonate_required,
-        .fields=unsigned(selected.exchanges())});
+        .fields=unsigned(selected.exchanges()),
+        .elevation_deg=scheduled?selected.predicted_peak_deg:virtual_radio::unmeasured,
+        .screened=selected.practice_positions.value_or(0),
+        .reserve_db=scheduled?link_budget(channel).planning_cn0_db_hz-sonate::planning_cn0:virtual_radio::unmeasured,
+        .planned_watts=satellite::ic7100_drive_watts(relay->uplink_hz,
+            satellite::power_watts(s.tx_power,relay->uplink_hz,0.,satellite::PowerRamp::flat50)),
+        .age_days=planned_orbit?(plan.open-planned_orbit->epoch_utc())/86400.:virtual_radio::unmeasured,
+        .drive_percent=int(std::round(100*s.volume))});
     bool ssb=false,listen_page=false,edge_mode=false;
+    const auto capture_notice=[station,norad=unsigned(relay->norad)](
+            sonate::Slot slot,sonate::PageReceiver::CaptureLoss loss,unsigned samples) {
+        using Loss=sonate::PageReceiver::CaptureLoss;
+        const auto reason=loss==Loss::short_capture?virtual_radio::Missing::short_capture:
+            loss==Loss::format_change?virtual_radio::Missing::retune:virtual_radio::Missing::discontinuity;
+        virtual_radio::record(station,{.modem=Modem::tunnel,.outcome=Outcome::interrupted,
+            .norad=norad,.position=int(slot.position),.utc=slot.utc,.missing=reason,.samples=samples});
+    };
     const auto plot_transmit=[&](std::span<const float> pcm) {
         // Keep the same FFT grid as the surrounding RX rows. Changing the
         // frequency scale would clear SpectrumHistory at every PTT edge.
@@ -843,7 +858,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         edge_mode=packet_edge_mode(*relay,divider,ssb,s.wide_if,listen_page);
         if(listen_page) {
             if(!state.sonate_rx)state.sonate_rx=std::make_unique<sonate::PageReceiver>(
-                s.keys,s.channel,sonate::Observations{},bool(station));
+                s.keys,s.channel,sonate::Observations{},bool(station),capture_notice);
             else if(station)state.sonate_rx->rebase(now());
         }
         if(scheduled||(listen_page&&!ssb))listeners={};
@@ -879,13 +894,15 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     double held_dial=0;
     PacketListenExtension packet_listen_extension;
     unsigned reviewed_fields=0,reviewed_strong=0;
+    RadioBlock::VirtualQueue queue;
+    double outside_search_key=-1.;
     bool heard_message=false;
     auto clear_requested=[&] {
         if(memory.clear_rx.exchange(false)) {
             for(auto& [id,rx]:state.listeners)rx->reset();
             state.sonate_rx.reset();
             if(listen_page)state.sonate_rx=std::make_unique<sonate::PageReceiver>(
-                s.keys,s.channel,sonate::Observations{},bool(station));
+                s.keys,s.channel,sonate::Observations{},bool(station),capture_notice);
             reviewed_fields=reviewed_strong=0;heard_message=false;
         }
     };
@@ -907,7 +924,10 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             virtual_radio::record(station,{.modem=Modem::tunnel,
                 .outcome=d.strong()?Outcome::strong:d.weak()?Outcome::weak:Outcome::erasure,
                 .norad=unsigned(relay->norad),.position=int(result->slot.position),
-                .utc=result->slot.utc,.error_hz=d.weak()?d.hz:0.});
+                .utc=result->slot.utc,.error_hz=d.weak()?d.hz:virtual_radio::unmeasured,
+                .backlog_samples=queue.queued,.peak_backlog_samples=queue.peak,
+                .vote=d.vote,.ratio=d.ratio,.timing_s=d.delay,.processing_s=d.seconds,.tracking=d.tracked,
+                .cleared_blocks=queue.cleared_blocks,.stream_breaks=queue.stream_breaks});
         }
         if(s.live&&(result->decision.strong()||result->message)) {
             last_activity=now();
@@ -1024,6 +1044,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                    ssb?radio->receive_ssb(held_dial,12000,stop):
                        radio->receive(reply_dial?reply_dial:std::round(rf/100.)*100.,12000,stop);
         const auto work_start=ProbeMonoClock::now();
+        if(station)queue=block.practice;
         if(station&&station->epoch()!=epoch) {
             gap(true);
             return;
@@ -1066,7 +1087,20 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             const auto offset=[&](double at){return rx_frequency(at)+(probe_reply?0.:delta)-block.rx_hz-ssb_carrier_hz;};
             const auto first=offset(block.start_utc);
             const auto last=offset(block.start_utc+double(block.pcm.size())/sample_rate);
-            if(std::max(std::abs(first),std::abs(last))>500) {gap();return;}
+            if(std::max(std::abs(first),std::abs(last))>500) {
+                if(station&&listen_page) {
+                    const auto slot=sonate::slot_at(block.start_utc);
+                    if(slot.utc!=outside_search_key&&block.start_utc>=slot.utc+1.&&
+                       block.start_utc<slot.utc+2.56) {
+                        outside_search_key=slot.utc;
+                        virtual_radio::record(station,{.modem=Modem::tunnel,.outcome=Outcome::interrupted,
+                            .norad=unsigned(relay->norad),.position=int(slot.position),.utc=slot.utc,
+                            .backlog_samples=queue.queued,.peak_backlog_samples=queue.peak,
+                            .missing=virtual_radio::Missing::outside_search,.samples=unsigned(block.pcm.size())});
+                    }
+                }
+                gap();return;
+            }
             tracker.correct(block.pcm,first,last);
         }
         if(!block.pcm.empty())receive(block.pcm,decode,block.start_utc);
@@ -1476,7 +1510,11 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             dial.rx_hz=tuning_at(key+duration+.35+.5*down).rx_hz;
             dial.scheduled_fm=true;
             dial.allow_drive=s.volume>0&&s.volume<=1.;
-            if(checked_now()>key-.95) {++late;++sent;continue;}
+            if(checked_now()>key-.95) {
+                if(station)virtual_radio::record(station,{.modem=Modem::tunnel,.outcome=Outcome::missed_key,
+                    .norad=unsigned(relay->norad),.position=int(slot.position),.utc=key});
+                ++late;++sent;continue;
+            }
             report_tuning("FM-D TX",dial.tx_hz);
             try {
                 radio->transmit(dial,satellite::power_watts(s.tx_power,dial.tx_hz,0.,

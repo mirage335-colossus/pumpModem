@@ -128,6 +128,37 @@ int guest_main(bool default_monitor) {
     }
 }
 
+void public_metadata_omits_absolute_station_details() {
+    vr::start_host(1798714297.);
+    vr::Radio settings;
+    settings.site_valid=settings.tx_site_valid=1;
+    settings.latitude=settings.tx_latitude=30.503322;
+    settings.longitude=settings.tx_longitude=-97.801092;
+    settings.rx_hz=settings.tx_hz=145825000.;
+    vr::configure(settings);
+    const auto origin=vr::endpoint();
+    vr::record(origin,{.modem=vr::Modem::tunnel,.outcome=vr::Outcome::weak,
+        .norad=59112,.position=92,.utc=1798714298.,.vote=33.176,.ratio=1.077,
+        .timing_s=1.727,.processing_s=.321,.tracking=0});
+    vr::record(origin,{.modem=vr::Modem::relay,.outcome=vr::Outcome::rf_window,
+        .norad=59112,.position=92,.utc=1798714298.,.rf_blocks=128,.rf_archive_blocks=128,
+        .modeled_signal_dbfs=-32.49,.modeled_background_dbfs=-66.9,.modeled_offset_hz=48.123});
+    vr::record(origin,{.modem=vr::Modem::tunnel,.outcome=vr::Outcome::erasure,
+        .norad=59112,.position=95,.utc=1798714310.});
+    const auto report=vr::bug_report();
+    check(report.find("local metadata v2 | configured revision ")!=report.npos&&
+          report.find("sim_s=")!=report.npos&&report.find("RX_site=set TX_site=set")!=report.npos&&
+          report.find("sat=59112 p=92")!=report.npos&&report.find("ratio=1.08")!=report.npos&&
+          report.find("range-noise")!=report.npos&&report.find("downlink_residual_Hz=50")!=report.npos&&
+          report.find("modeled_CN0_dBHz~")!=report.npos&&report.find("no_decision=93-94")!=report.npos,
+          "Virtual metadata lost quantized RF, missed positions or receiver evidence");
+    for(const auto* value:{"2026-12-31","179871429","30.503322","97.801092","145825000","48.123","33.176","1.727"})
+        check(report.find(value)==report.npos,"Bug exposed absolute time, site, dial or raw measurements");
+    vr::stop();
+    vr::record(origin,{.modem=vr::Modem::relay,.outcome=vr::Outcome::rf_window});
+    check(vr::bug_report().empty(),"Closed report became available after a delayed event");
+}
+
 void guest_joins_in_flight_host_transmission() {
     vr::start_host();
     auto host=vr::endpoint();
@@ -443,6 +474,7 @@ int main(int argc, char** argv) {
     try {
         check(vr::supported(), "virtual station transport is unavailable on this test platform");
         process_audio_round_trip();
+        public_metadata_omits_absolute_station_details();
         guest_joins_in_flight_host_transmission();
         std::cout << "virtual operating path passed\n";
         return 0;

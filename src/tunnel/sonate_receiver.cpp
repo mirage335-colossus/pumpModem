@@ -125,6 +125,8 @@ struct PageReceiver::Impl {
     std::string channel;
     Assembler deliveries;
     const bool review_positions;
+    PageReceiver::CaptureNotice capture_notice;
+    bool loss_reported=false;
     Detector detector,nominal_detector;
     Detector alternate_detector;
     Segment current;
@@ -136,15 +138,25 @@ struct PageReceiver::Impl {
     std::vector<float> samples;
     double origin=0,gathering=-1;
     Input input=Input::fm;
-    Impl(Keys k,std::string c,const Observations& prior,bool review)
-        :keys(std::move(k)),channel(std::move(c)),deliveries(keys,channel,25),review_positions(review) {
+    Impl(Keys k,std::string c,const Observations& prior,bool review,PageReceiver::CaptureNotice notice)
+        :keys(std::move(k)),channel(std::move(c)),deliveries(keys,channel,25),review_positions(review),
+         capture_notice(review?std::move(notice):PageReceiver::CaptureNotice{}) {
         if(prior.count()) {
             auto& p=previous.emplace_back();
             for(unsigned i=0;i<coordinates;++i)if(prior.at[i])
                 p.evidence.add(i,Decision{0,*prior.at[i],1.e6,2.});
         }
     }
-    void gap() {samples.clear();gathering=-1;}
+    void loss(PageReceiver::CaptureLoss reason) {
+        if(capture_notice&&!loss_reported&&gathering>=0&&!samples.empty()) {
+            loss_reported=true;
+            // Diagnostics cannot alter acquisition or fail a radio session.
+            try {capture_notice(slot_at(gathering),reason,unsigned(samples.size()));}
+            catch(...) {}
+        }
+    }
+    void gap() {samples.clear();gathering=-1;loss_reported=false;}
+    void discard(PageReceiver::CaptureLoss reason) {loss(reason);gap();}
     void archive() {
         if(current.evidence.strong()||(buffered>=5&&common::estimate(initial).support)) {
             previous.push_front(current);
@@ -247,7 +259,8 @@ struct PageReceiver::Impl {
         return result;
     }
     std::optional<Reception> complete(Slot slot,const PageReceiver::AlternateProjection& alternate) {
-        if(samples.size()<30720||slot.utc==last_key)return {};
+        if(slot.utc==last_key)return {};
+        if(samples.size()<30720) {loss(PageReceiver::CaptureLoss::short_capture);return {};}
         auto previous_result=new_slot(slot.utc);
         auto& out=saved[slot.pilot];
         out.position=slot.position;
@@ -318,10 +331,10 @@ struct PageReceiver::Impl {
     }
 };
 
-PageReceiver::PageReceiver(Keys keys,std::string channel,Observations history,bool review)
-    :impl_(std::make_unique<Impl>(std::move(keys),std::move(channel),history,review)){}
+PageReceiver::PageReceiver(Keys keys,std::string channel,Observations history,bool review,CaptureNotice notice)
+    :impl_(std::make_unique<Impl>(std::move(keys),std::move(channel),history,review,std::move(notice))){}
 PageReceiver::~PageReceiver()=default;
-void PageReceiver::discontinuity(){impl_->gap();}
+void PageReceiver::discontinuity(){impl_->discard(CaptureLoss::discontinuity);}
 void PageReceiver::rebase(double utc) {
     if(!std::isfinite(utc)||utc<0)throw std::invalid_argument("Invalid SONATE-2 receive time");
     discontinuity();
@@ -333,7 +346,7 @@ void PageReceiver::rebase(double utc) {
 }
 unsigned PageReceiver::strong() const {return impl_->current.evidence.strong();}
 std::optional<Reception> PageReceiver::finish_pass() {
-    impl_->gap();
+    impl_->discard(CaptureLoss::short_capture);
     auto result=impl_->refine();
     impl_->archive();
     return result;
@@ -351,14 +364,15 @@ std::optional<Reception> PageReceiver::consume(double utc,std::span<const float>
        std::ranges::any_of(block,[](float v){return !std::isfinite(v)||std::abs(v)>1.e6f;}))
         throw std::invalid_argument("Invalid SONATE-2 receive interval");
     if(gap)rebase(utc);
-    else if(state.input!=input)state.gap();
+    else if(state.input!=input)state.discard(CaptureLoss::format_change);
     if(block.empty())return {};
     const double end=utc+block.size()/rate;
     // One block can overlap at most one public acquisition window.
     auto slot=slot_at(utc);
     if(slot.utc<=state.last_key||end<=slot.utc+begin_audio)return {};
-    if(state.gathering!=slot.utc||
-       std::abs(state.origin+state.samples.size()/rate-utc)>.05)state.gap();
+    if(state.gathering!=slot.utc)state.discard(CaptureLoss::short_capture);
+    else if(std::abs(state.origin+state.samples.size()/rate-utc)>.05)
+        state.discard(CaptureLoss::discontinuity);
     if(utc>=slot.utc+end_audio)return state.complete(slot,alternate);
     const auto first=std::size_t(std::max(0LL,std::llround((slot.utc+begin_audio-utc)*rate)));
     const auto limit=std::min(block.size(),std::size_t(std::llround((slot.utc+end_audio-utc)*rate)));
@@ -368,7 +382,7 @@ std::optional<Reception> PageReceiver::consume(double utc,std::span<const float>
         state.input=input;state.gathering=slot.utc;
     }
     if(state.samples.size()+limit-first>std::size_t(rate*1.75)) {
-        state.gap();return {};
+        state.discard(CaptureLoss::short_capture);return {};
     }
     state.samples.insert(state.samples.end(),block.begin()+first,block.begin()+limit);
     if(end+1.e-6>=slot.utc+end_audio)return state.complete(slot,alternate);

@@ -83,12 +83,11 @@ void legacy_settings(const legacy_ui::Controller& legacy,Radio& out,bool satelli
     if(satellite_active)fixed_power(legacy.field(F::legacy_sat_power).selected,out);
 }
 void tunnel_settings(const tunnel_ui::Controller& tunnel,Radio& out) {
-    const auto station=tunnel.scan_station();
     // The selected local station is both ends of this simplex radio. The
     // tunnel destination is planning context and must not move its receiver.
-    if(station) {
-        set_site(station->site,out,false);
-        set_site(station->site,out,true);
+    if(const auto site=tunnel.radio_site()) {
+        set_site(*site,out,false);
+        set_site(*site,out,true);
     }
     if(const auto* relay=datapump::tunnel::relay(tunnel.field(F::tunnel_target).selected);relay&&relay->norad>0)
         out.norad=static_cast<std::uint32_t>(relay->norad);
@@ -101,6 +100,9 @@ void tunnel_settings(const tunnel_ui::Controller& tunnel,Radio& out) {
     out.downlink_loss_db=parse_db(tunnel.field(F::tunnel_downlink_loss).selected,145.);
     out.antenna_gain_dbi=parse_db(tunnel.field(F::tunnel_gain).selected,0.);
     out.indoor_loss_db=parse_db(tunnel.field(F::tunnel_indoor).selected,0.);
+    // Tunnel's link reserve is for planning. Leave required_cn0_db unset
+    // so it cannot also change the amplitude of the virtual RF path.
+    out.margin_db=parse_db(tunnel.field(F::tunnel_margin).selected,13.);
     fixed_power(tunnel.field(F::tunnel_power).selected,out);
 }
 }

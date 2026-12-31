@@ -142,6 +142,103 @@ was involved.
 
 ### Virtual pass diagnostics
 
+#### Two-process GUI reproduction, 31 December 2026
+
+The [application-level regression](../tests/test_virtual_gui.cpp) starts
+separate native host and guest processes at the unedited default Self
+location, selects Satellite Tunnel, enters `ab3pi`, arms Transmit,
+skips to the satellite and selects 2×. Both use 12 kHz IF with the
+public channel, a null local monitor and no device access. The case
+depends on the built-in publication that covers 10:48:14–10:54:38 UTC.
+Update the dated fixture deliberately when refreshing those elements.
+
+The original GUI completed all 96 fields but supplied no valid station
+to the relay and produced no strong guest decisions. An unset edit
+timestamp had suppressed the displayed Self location. Using that
+location for local RF while keeping cross-tab sharing opt-in yielded
+78 repeats, ten weak uplinks, four greetings and four busy intervals.
+The guest displayed the exact message at 10:52:36 UTC with 54 matching
+coordinates. This was an independent analog receive, before the sender
+finished. A fixture that initialized its own station radio had missed
+the original problem.
+
+A second reproduction used a temporary private copy of the local
+recording library. Even with a valid site, 79 repeats yielded no strong
+decisions. The selected 2.4 kHz representative background had stored
+RMS 0.03014. The extrapolated 24 kHz level was 0.09531, 46.5 dB above
+the model's 0.00045 reference. The file records PCM, with no calibration
+from the recorder gain to dBm. After applying one fixed conversion to
+the range playlist and its filled spectrum the guest displayed the
+message and the host completed playback. The [replay tests](../tests/test_virtual_replay.cpp)
+check recorder gain, retuning, loud appended intervals and a preserved
+interferer. Exact presets keep their original scale. No original archive
+is required by the regression. Neither the historical guest report nor
+these replays establish which conditions applied in the original session.
+
+#### Virtual Bug reports
+
+The version 2 [clipboard checks](../tests/test_virtual_operating.cpp)
+exercise relative times, omitted coordinates and dials, rounded
+measurements, gaps between public positions and disposal on exit.
+The host can hear its own receiver before keying. Checking for guest
+feedback must distinguish those local observations from decisions made
+during the simplex train. The guest's detector reports contain no relay
+outcomes or modeled RF levels.
+
+In one dated IF run, 96 relay outcomes initially produced 88 RF
+summaries. The diagnostic window used an arrival cutoff measured from
+the nominal key, although PTT authorization precedes actual PCM arrival.
+Using the relay's public block coordinate yielded 95 summaries in fresh
+FM and IF runs. The last window stayed open when the guest had exited
+and all radios stopped requesting audio. The idle clock now closes it at
+its normal boundary. The [scene test](../tests/test_virtual_scene.cpp)
+also checks a late first block with no listeners and a busy turnaround.
+These changes do not extend the actual keying deadline.
+
+In the final dated IF run, all 96 distinct public positions matched
+one relay outcome and one RF summary in order. Of those, 77 were
+relayed, 12 uplinks were weak, four coincided with greetings and three
+found the relay busy. The guest decoded with 57 strong decisions, seven
+weak and three erasures. Verification found 54 matching positions and
+ten wrong ones. Neither clipboard report contained the fixture text,
+callsigns, exact site, dial, UTC or local paths. The ordinary status
+messages in native test output are separate from the clipboard format.
+
+The Linux development build passed all 28 shared contract checks and
+all 32 Tunnel cases across the group run and targeted reruns. Two
+initial report assertions assumed a fixed field order and a host that
+never listened before keying. Their replacements check the individual
+decision row and the actual simplex interval. Fourteen additional
+virtual tests, the desktop smoke test and focused FLTK checks passed.
+These checks used a Ryzen 5 PRO 5650U, without physical RF or GPU
+qualification. They do not estimate delivery probabilities.
+
+#### Screening a virtual Auto page
+
+The [offline check](../tests/test_tunnel_offline.cpp) gives the scheduler
+only a frozen parent publication. The September–December holdout uses
+a five-byte, 58-position page and the 12 kHz IF, under the same timing
+and site assumptions as the aging study. The counts below compare
+coordinates that remain usable against a later publication. The
+denominator counts complete offers and the numerator counts enough
+positions for the page.
+
+| Age | Ordinary complete windows | Virtual Auto |
+| --- | ---: | ---: |
+| 3 days | 90 of 90 | 42 of 42 |
+| 7 days | 52 of 68 | No offers |
+| 10 days | 7 of 17 | No offers |
+
+The additional screen trades opportunities for a reserve against
+correlated timing and RF losses. It declined even some geometrically
+consistent windows. The comparison measures neither actual fades
+nor decode probability. The adverse day-nine receiver fixture retains
+its original on-air geometry through the explicit **Page** control after
+checking that Auto declines it. The physical-radio prediction lifetime,
+ordinary link checks and explicitly requested partial plans are unchanged.
+
+#### Native station fixture
+
 The [dated native measurement](building.md#testing-stages) used the
 built-in SONATE-2 prediction at 30.503322° N, 97.801092° W, 0 m and a
 five-mile radius on 31 December 2026. Two Linux processes selected Auto
@@ -167,7 +264,7 @@ geometry with fresh oscillator draws, noise and a specific local
 catalog. They cannot identify why an earlier operator run failed or
 establish real-world delivery probability.
 The separate aged-orbit test still requires partial reception without
-delivery. The [previous failure analysis](#satellite-tunnel-playback-and-delivery)
+delivery under the explicit Page choice. The [previous failure analysis](#satellite-tunnel-playback-and-delivery)
 remains applicable to its original publication and pass.
 
 The host-only controller check armed a complete send, selected

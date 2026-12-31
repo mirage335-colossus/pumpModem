@@ -1,5 +1,8 @@
 #include "datapump/virtual_radio/scene.hpp"
 #include "datapump/virtual_radio/satellite.hpp"
+#include "datapump/virtual_radio/station.hpp"
+#include "datapump/virtual_radio/diagnostics.hpp"
+#include "datapump/tunnel/sonate_page.hpp"
 #include "datapump/satellite/orbit.hpp"
 #include "datapump/satellite/passes.hpp"
 #include "datapump/resampler.hpp"
@@ -178,7 +181,7 @@ void relay_dials(const RelayFixture& fixture,std::array<Input,3>& stations) {
 
 bool relay_packet(Scene& scene,std::array<Input,3>& stations,const RelayFixture& fixture,
                   double start,bool complete=true,bool collide=false,bool distort=false,
-                  bool random_audio=false) {
+                  bool random_audio=false,bool gap=false) {
     using namespace datapump;
     std::array<Output,3> outputs{};
     auto& tx=stations[0];
@@ -211,7 +214,7 @@ bool relay_packet(Scene& scene,std::array<Input,3>& stations,const RelayFixture&
             stations[2]=tx;
             stations[2].id=12;
         }
-        scene.mix(stations,outputs,start+block*.02);
+        if(!gap||block!=1)scene.mix(stations,outputs,start+block*.02);
         generated_during_key|=outputs[1].source==Source::generated||outputs[2].source==Source::generated;
         stations[2].transmitting=0;
         stations[2].relay={};
@@ -225,6 +228,68 @@ bool relay_packet(Scene& scene,std::array<Input,3>& stations,const RelayFixture&
     tx.relay={};
     stations[2].relay={};
     return generated_during_key;
+}
+
+void relay_diagnostics_explain_one_outcome_per_attempt() {
+    if(!supported())return;
+    const auto fixture=relay_fixture();
+    struct Stop {~Stop(){stop();}} stop_on_exit;
+    const auto occurrences=[](std::string_view text,std::string_view term) {
+        unsigned count=0;
+        for(auto p=text.find(term);p!=text.npos;p=text.find(term,p+term.size()))++count;
+        return count;
+    };
+    for(unsigned test=0;test<5;++test) {
+        start_host(fixture.start);
+        auto stations=relay_stations(fixture);
+        relay_dials(fixture,stations);
+        if(test==1)stations[0].radio.site_valid=0;
+        if(test==2)stations[0].radio.tx_hz+=5000;
+        Scene scene(RelayTranslation{});
+        (void)relay_packet(scene,stations,fixture,fixture.start,true,false,test==3,false,test==4);
+        const auto report=bug_report();
+        check(occurrences(report,"x relay ")==1,
+              "relay attempt diagnostics were absent or duplicated");
+        const auto position=" p="+std::to_string(datapump::tunnel::sonate::slot_at(fixture.start).position);
+        check(report.find(position)!=report.npos,"relay report omitted its public calendar coordinate");
+        if(test==0) {
+            check(report.find("relay relayed")!=report.npos&&report.find("uplink_dBm=")!=report.npos,
+                  "successful relay omitted its measured uplink level");
+            const double next=fixture.start+(std::ceil(fixture.up_seconds/.02)+1)*.02;
+            (void)relay_packet(scene,stations,fixture,next);
+            check(occurrences(bug_report()," relay busy ")==1,
+                  "a new uplink during turnaround lacked a busy outcome");
+        }
+        if(test==1)check(report.find("reason=site-unset")!=report.npos&&
+                         report.find("uplink_residual_Hz=")==report.npos,
+                         "missing site did not explain failed relay admission");
+        if(test==2)check(report.find("relay outside-capture")!=report.npos&&report.find("uplink_residual_Hz=")!=report.npos,
+                         "Doppler rejection omitted its frequency residual");
+        if(test==3)check(report.find("reason=clipped")!=report.npos,
+                         "clipped uplink did not explain failed relay capture");
+        if(test==4)check(report.find("reason=discontinuity")!=report.npos,
+                         "lost uplink block did not explain interrupted capture");
+        stop();
+    }
+    // A block can reach the mixer after the rig's PTT authorization check.
+    // Even the last field with no listeners must age out on the idle clock.
+    const auto slot=datapump::tunnel::sonate::slot_after(fixture.start);
+    start_host(slot.utc);
+    auto inactive=relay_stations(fixture);
+    inactive[1].listening=inactive[2].listening=0;
+    relay_dials(fixture,inactive);
+    Scene idle(RelayTranslation{});
+    (void)relay_packet(idle,inactive,fixture,slot.utc+.18);
+    idle.idle(slot.utc+3.98);
+    check(bug_report().find(" RF-window ")==std::string::npos,"RF window closed before its boundary");
+    idle.idle(slot.utc+4.);
+    idle.idle(slot.utc+4.02);
+    const auto summary=bug_report();
+    check(occurrences(summary," RF-window ")==1&&
+          summary.find(" p="+std::to_string(slot.position)+" RF=no-listener")!=summary.npos,
+          "Idle clock did not close the last unobserved RF window exactly once");
+    stop();
+    check(bug_report().empty(),"relay diagnostics survived the virtual station");
 }
 
 struct RelayReception {double energy=0,sum=0;bool generated=false;};
@@ -884,6 +949,7 @@ int main() {
         terrestrial_spread_uses_shared_profiles_and_keeps_echo_tail();
         simplex_and_station_limit_are_enforced();
         regenerative_tunnel_scene_requires_a_complete_real_uplink_and_tracks_receivers();
+        relay_diagnostics_explain_one_outcome_per_attempt();
         iss_packet_scene_keeps_aging_predictions_physical_on_both_bands();
         std::cout << "virtual RF scene checks passed\n";
     } catch (const std::exception& error) {

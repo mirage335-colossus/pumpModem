@@ -16,6 +16,7 @@ struct Coverage {
     bool fits() const;
 };
 
+double receive_radius(const Settings&,unsigned divider,bool scheduled);
 Coverage coverage(const Settings&,const tunnel::Mission&,const tunnel::Relay&,
                   unsigned divider,bool scheduled,double begin,double end);
 std::vector<satellite::Pass> usable_windows(const Settings&,const tunnel::Mission&,

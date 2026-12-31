@@ -13,6 +13,12 @@ struct SpacecraftState;
 
 namespace datapump::virtual_radio {
 
+// Public practice stress, not an estimate of physical orbit accuracy. A
+// planner may use the magnitude, never the simulated sign or trajectory.
+inline constexpr double sonate_drift_km_day2=6.;
+inline constexpr double packet_min_amplitude=.35;
+inline constexpr float packet_clip_amplitude=.999f;
+
 // One host session owns the virtual translators, even across time jumps.
 // Seed zero is the explicit nominal-frequency reference for native checks.
 struct RelayTranslation {

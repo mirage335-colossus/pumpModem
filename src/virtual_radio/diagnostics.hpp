@@ -22,6 +22,8 @@ class DiagnosticLog {
     std::mutex lock;
     std::array<Entry,capacity> recent{};
     std::uint64_t written=0;
+    std::uint64_t origin_epoch=0;
+    double origin_utc=0;
     Clock::time_point start=Clock::now();
     const std::optional<double> cpu_start=execution::process_cpu_seconds();
     bool closed=false;

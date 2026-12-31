@@ -159,8 +159,9 @@ Choose **Audio device → Bug** in an operating virtual station. The menu
 briefly shows the copy result and returns to the same monitor selection.
 Paste the report somewhere you control before copying the next one.
 For a missed exchange, take one copy from the host and another from the
-receiving guest while both stations are still open. Match the UTC windows
-and clock epochs. The two processes cannot look up each other's results.
+receiving guest while both stations are still open. Match the public
+satellite number and field positions within the same pass. A position
+repeats every ten minutes. Each process sees only its own diagnostics.
 
 Each station holds its last 512 events in RAM and counts older events it
 discarded. Leaving the virtual station clears that history and invalidates
@@ -168,10 +169,15 @@ pending clipboard requests. A copy already made belongs to the system
 clipboard and may remain in clipboard history. There is no automatic
 upload, report file or recording. Reports omit message and file contents,
 names, callsigns, keys, site coordinates, raw audio and decoded symbol
-values. Timing and length classes can still identify activity.
+values. Version 2 also omits dates, absolute clock times, dial frequencies,
+device names, machine identifiers and paths. The short source revision
+describes the build at configuration time. Review the copy before posting.
+Even relative times, length classes and the choice of satellite can
+identify activity to someone who already knows about the experiment.
 
-* Compare simulated UTC with elapsed wall seconds. The requested rate
-  is a ceiling. A change of clock epoch can indicate a skip or reset.
+* Compare changes in `sim_s` with elapsed wall seconds marked by `+`.
+  Simulated seconds restart at the first local observation of an epoch.
+  The requested rate is a ceiling. A skip or reset starts another epoch.
   `n10` rounds the local length up in ten-bit units. Packed lengths can
   differ from editor byte counts. `CPU_s` is cumulative process CPU time
   since attachment, summed across threads. Matrix includes CPU and GPU
@@ -180,11 +186,34 @@ values. Timing and length classes can still identify activity.
   checks. Legacy observations can be individual characters. An unmeasured
   backend gives no evidence of accelerator use. Reports omit hardware
   identifiers and cannot by themselves qualify a machine's capacity.
-* On the host, compare the scheduled count with relay emissions and
-  losses such as `outside-capture` or `weak-uplink`. A played transmission
-  gives no information about the guest's reception.
+* On the host, check the planned power and drive, prediction age,
+  approximate peak elevation, headroom after the link reserve and
+  `screened` opportunities. The header shows current settings, which
+  may have changed since transmission. Compare each `p` with the
+  corresponding relay emission or rejection and its reason.
+  `uplink_residual_Hz` and `downlink_residual_Hz` show the largest signed
+  deviations in magnitude from the predicted tuning, rounded to 25 Hz.
+* Host `RF-window` rows describe the simulator's RF mix across eligible
+  listeners. They do not identify an individual guest. Wait for the
+  four-second position to close before copying the last summary.
+  `no-listener` means no eligible receiver was listening during that
+  window. `absent` means listeners were present but the model provided
+  no return to them. A `missed-key` has no transmitted field to measure.
+  The levels are
+  equivalent real RMS in dBFS, rounded to 3 dB, before receive filtering.
+  `modeled_CN0_dBHz` compares the carrier with the reference noise in a
+  24 kHz band, including added noise. It cannot measure interference inside
+  a recording. A return in the mix never establishes a decode.
 * On the guest, `p` is the public SONATE-2 position from 0 through 149.
-  Strong and weak are confidence classes. Only after page verification
+  Strong and weak are confidence classes. Inspect the detector vote,
+  runner-up ratio, delay from the key, residual offset, tracking flag
+  and selected search duration. Queue depth and its peak count 48 kHz
+  samples. Cleared blocks include intentional tune and simplex changes.
+  Stream breaks count capture discontinuities. A `missing` reason describes
+  a local capture loss, never a conclusion that an uplink failed.
+  `no_decision` lists gaps between observed positions on the same grid.
+  It cannot explain them or infer unobserved beginnings or ends.
+  Only after page verification
   does the receiver compare the observations it used with the recovered
   codeword and list `correct` and `wrong` positions. With no verified page
   the listener cannot know which guesses were right. A pass boundary
@@ -303,14 +332,18 @@ See the [storage contract](development.md#material-lifecycle) and
 
 Select **Satellite Tunnel** with **Live audio** on the host and guest.
 Choose the same packet service on both. Each station needs its own
-**Self** location. **Other** adds a destination to planning, without
+**Self** location. A valid displayed default works immediately. Only
+an explicit location choice is shared with the other modem tabs.
+**Other** adds a destination to planning, without
 moving the local receiver. Use a current local prediction and a pass
 visible at both sites. Select **Acc → Skip to satellite** on the host.
 A rise can precede the scheduled first key by several seconds. Check
 the relay, UTC window and pass length before approving **Transmit**.
 A skip finds a rise, even if the pass cannot carry the draft.
-[Pass eligibility](satellite-tunnel.md#prediction-confidence) uses the
-same site, timing and RF checks as the physical radio. The simulated
+[Pass eligibility](satellite-tunnel.md#prediction-confidence) retains
+the site, timing and RF checks of the physical radio. Virtual SONATE-2
+Auto also [screens the complete page](satellite-tunnel.md#virtual-page-planning).
+The simulated
 spacecraft flies a separate trajectory. The adverse drag scenarios target
 150 km of separation for SONATE-2 and 100 km for ISS by day five. The
 two ISS bands share that flight path. Skipping ahead can
@@ -348,8 +381,18 @@ Nyquist band and attenuates only when the link has surplus margin. It
 holds the gain through fades. A new terrestrial transmission can apply
 an updated budget. This is a stress target, with no guarantee
 of a decode or an absolute sensitivity calibration for every modem.
-Recordings retain their original levels and obstructions. Moving a site on
-a map cannot change the conditions under which a clip was recorded.
+Stored PCM stays exact. A DPVTR range row supplies representative
+background with unknown recorder gain. For the packet satellite receiver,
+one fixed gain maps the quietest indexed RMS of that playlist to the
+modeled noise density, using its recorded bandwidth. For example, the
+reference RMS over 24 kHz is 0.00045. A 2.4 kHz recording therefore has
+a reference RMS of about 0.000142. Recorded samples and flat fill use
+the same factor before mixing. A louder interval stays louder across
+retuning, repeats and appended clips. The satellite signal is independent
+of this conversion. Exact-frequency presets retain their recorded levels.
+An absent or unusable RMS estimate leaves the original scale in place.
+This is an assumed reference. The archive cannot establish absolute RF
+noise power, and persistent interference can bias the estimate.
 
 For an analog satellite link, select the same catalogued spacecraft on
 both stations and use its uplink and downlink during a common pass.

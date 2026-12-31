@@ -1,5 +1,8 @@
 #include "session.hpp"
 #include "coverage.hpp"
+#include "datapump/tunnel/bell202.hpp"
+#include "datapump/tunnel/sonate.hpp"
+#include "datapump/virtual_radio/satellite.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +11,111 @@ namespace datapump::gui::tunnel_ui {
 namespace {
 using namespace tunnel;
 constexpr double eps=1e-6;
+
+// Virtual Auto only. Test a complete pass under each fixed orientation,
+// traffic phase and trajectory. A separate draw per field would smooth
+// out long fades. This is a screening rule, not a delivery probability.
+constexpr unsigned poses=8, trajectories=3;
+using Totals=std::array<unsigned,poses*trajectories>;
+struct Practice {
+    std::vector<Totals> prefix;
+    unsigned positions(unsigned start,unsigned count) const {
+        if(prefix.empty())return 0;
+        unsigned result=count;
+        for(unsigned t=0;t<trajectories;++t) {
+            std::array<unsigned,poses> useful;
+            for(unsigned j=0;j<poses;++j) {
+                const auto i=t*poses+j;
+                useful[j]=prefix[start+count][i]-prefix[start][i];
+            }
+            // Require a strict majority for each orbit, including both
+            // extremes. Never pool spare positions across different paths.
+            std::ranges::sort(useful);
+            result=std::min(result,useful[poses/2-1]);
+        }
+        return result;
+    }
+};
+
+Practice practice_screen(const Settings& s,const Mission& mission,const Relay& relay,
+                         double first,unsigned slots) {
+    Practice result;
+    const auto end=first+slots*sonate::spacing;
+    const auto envelope=mission.prediction_envelope(relay.norad,first,end);
+    const auto orbit=mission.tracking_orbit(relay.norad,first);
+    const auto correction=mission.correction(relay.norad,first);
+    if(!orbit||!envelope)return result;
+    double drift=envelope->displacement_km();
+    if(orbit->published()&&!correction) {
+        const double days=std::max(std::abs(first-orbit->epoch_utc()),std::abs(end-orbit->epoch_utc()))/86400.;
+        drift=std::max(drift,1.+virtual_radio::sonate_drift_km_day2*days*days);
+    }
+    const auto phase=correction.value_or(satellite::Adjustment{});
+    const auto destination=s.destination.value_or(s.site);
+    const double watts=satellite::ic7100_drive_watts(relay.uplink_hz,
+        satellite::power_watts(s.tx_power,relay.uplink_hz,0.,satellite::PowerRamp::flat50));
+    const auto drive=Bell202::amplitude*s.volume;
+    if(!(watts>0&&drive>virtual_radio::packet_min_amplitude&&drive<virtual_radio::packet_clip_amplitude))
+        return result;
+    const double rx_radius=receive_radius(s,100,true);
+    const double gain=s.downlink.antenna_gain_db-s.downlink.indoor_loss_db;
+    // Plan for a receiver with the local noise selection. A guest's
+    // actual station, archive and demodulator state are private.
+    const double floor=s.downlink.noise_density_dbm_hz+
+        10*std::log10(1.+std::pow(10.,s.practice_noise_db/10.));
+    const auto residual=[&](double predicted,double actual) {
+        return sonate_frequency_hz*(std::abs(predicted-actual)/299792.458+s.shift_ppm*1.e-6);
+    };
+    // Conservative stuffed lengths for a 96-character AX.25 field, with
+    // 45+3 flags up and 18+4 down. Include turnaround and flight time.
+    constexpr double up=1.30,down=1.13,delay=.36;
+    const auto geometry=[&](double utc,satellite::Adjustment adjustment) {
+        return sonate_geometry(*orbit,adjustment,s.site,destination,utc,up,down,delay);
+    };
+    result.prefix.resize(slots+1);
+    for(unsigned k=0;k<slots;++k) {
+        const double utc=first+k*sonate::spacing;
+        auto& totals=result.prefix[k+1];
+        totals=result.prefix[k];
+        const auto nominal=geometry(utc,phase);
+        for(unsigned t=0;t<trajectories;++t) {
+            auto offset=phase;
+            offset.shift_seconds+=(int(t)-1)*drift/7.5;
+            const auto path=t==1?nominal:geometry(utc,offset);
+            double shadow=0;
+            bool fits=true;
+            for(unsigned i=0;i<3;++i) {
+                const auto& a=path.up[i];
+                const auto& b=path.down[i];
+                // The uplink dial is held at its predicted midpoint.
+                if(a.elevation_deg<5||b.elevation_deg<5||
+                   residual(nominal.up[1].range_rate_km_s,a.range_rate_km_s)+1>packet_capture_hz||
+                   residual(nominal.down[i].range_rate_km_s,b.range_rate_km_s)+(s.sonate_fm?50.:2.)>rx_radius)
+                    fits=false;
+                shadow=std::max(shadow,virtual_radio::installed_site_loss_db(s.site,a));
+            }
+            if(!fits)continue;
+            SonateScenario scenario;
+            scenario.tx_watts=watts;
+            scenario.tx_gain_dbi=gain-shadow;
+            for(unsigned j=0;j<poses;++j) {
+                scenario.seed=0x53554e00u+j;
+                double level=0;
+                if(sonate_capture(path,scenario,level)!=SonateStatus::repeated)continue;
+                bool audible=true;
+                for(unsigned i=0;i<3;++i) {
+                    const auto& p=path.down[i];
+                    const auto field=sonate_downlink_field(destination,p,utc+up+delay+i*.5*down,scenario);
+                    const double cn0=sonate_output_dbm+gain+20*std::log10(std::abs(field))-
+                        virtual_radio::installed_site_loss_db(destination,p)-floor;
+                    if(!(cn0>=sonate::planning_cn0+s.downlink.margin_db)){audible=false;break;}
+                }
+                if(audible)++totals[t*poses+j];
+            }
+        }
+    }
+    return result;
+}
 
 struct Candidate {
     Schedule plan;
@@ -41,7 +149,7 @@ unsigned fresh_count(const Outgoing* resume,double first,unsigned count) {
 
 std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& relay,
         const satellite::Pass& pass,double ready,unsigned required,const Outgoing* resume,
-        std::span<const satellite::Pass> unmasked) {
+        std::span<const satellite::Pass> unmasked,const Mission* practice,Schedule& declined) {
     if(!usable_pass(pass))return {};
     double open=pass.start_utc;
     double close=pass.end_utc;
@@ -62,6 +170,12 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
     const auto maximum=std::min<std::int64_t>(sonate::max_pass_slots,
         std::min<std::int64_t>(budget_slots,end_i-first_i));
     if(maximum<=0)return {};
+    std::optional<Practice> screen;
+    if(practice) {
+        if(maximum<required)return {};
+        screen=practice_screen(settings,*practice,relay,grid_origin+first_i*sonate::spacing,
+                               unsigned(end_i-first_i));
+    }
 
     std::optional<Candidate> best_complete,best_partial;
     for(std::int64_t index=first_i;index<end_i;++index) {
@@ -74,6 +188,15 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
         const double end=key+count*sonate::spacing;
         const auto fresh=fresh_count(resume,key,count);
         Candidate c;
+        if(screen) {
+            if(count<required)break;
+            const auto usable=screen->positions(unsigned(index-first_i),count);
+            if(usable<required+practice_repair_reserve) {
+                declined.practice_positions=std::max(declined.practice_positions.value_or(0),usable);
+                continue;
+            }
+            c.plan.practice_positions=usable;
+        }
         c.plan.divider=100; // Compatibility label. The slot waveform fixes its rate.
         c.plan.train={sonate::max_pass_slots,1,sonate::spacing,true,required};
         c.plan.window={key,end,1,count};
@@ -129,8 +252,10 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
         passes=usable;
     }
     std::optional<Candidate> partial;
+    const auto practice=settings.live&&settings.virtual_station&&!resume&&
+        settings.sweep_policy==SweepPolicy::automatic&&!settings.pass_percent?predictions:nullptr;
     for(const auto& pass:passes) {
-        auto candidate=best_in_pass(settings,relay,pass,ready,required,resume,unmasked);
+        auto candidate=best_in_pass(settings,relay,pass,ready,required,resume,unmasked,practice,empty);
         if(!candidate)continue;
         if(!candidate->plan.partial)return candidate->plan;
         if(!empty.single_pass&&(!partial||better(*candidate,*partial)))partial=std::move(candidate);

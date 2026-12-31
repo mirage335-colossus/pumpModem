@@ -3,6 +3,8 @@
 #include "gui/tunnel/coverage.hpp"
 #include "gui/tunnel/screen.hpp"
 #include "gui/tunnel/controller.hpp"
+#include "gui/tunnel/plots.hpp"
+#include "gui/matrix/pointing.hpp"
 #include "../src/gui/satellite_power.hpp"
 #include "datapump/satellite/storage.hpp"
 #include "datapump/legacy/auth.hpp"
@@ -1225,6 +1227,82 @@ void display_clock_and_preview() {
           "Tunnel timeline could not return to the live clock");
     panel.show(false);
 }
+void sky_pointer_continuity() {
+    constexpr satellite::Site site{30.503322,-97.801092,0.};
+    constexpr unsigned width=800,height=400;
+    tunnel::Mission mission;
+    mission.station(site);
+    const auto forecast=mission.forecast("sonate-2",mission.orbit(59112)->epoch_utc(),5.,86400.);
+    check(!forecast.passes.empty(),"No SONATE-2 pass for the planetarium interaction fixture");
+    double now=forecast.passes.front().peak_utc;
+    matrix_ui::SatelliteHardware hardware;
+    hardware.satellite_clock=[&]{return now;};
+    tunnel_ui::Controller panel(hardware,false);
+    panel.show(true,site);
+    panel.select(F::tunnel_target,"sonate-2");
+    panel.select(F::tunnel_map_projection,"sky");
+    const auto digest=[&](const BitmapSource& source,unsigned paint_width=800,unsigned paint_height=400) {
+        std::uint64_t hash=1469598103934665603ULL;
+        source.paint(full_bitmap_request(paint_width,paint_height,false,true),
+            [&](unsigned,unsigned,PixelBlock block) {
+                for(std::size_t i=0;i<block.stride_bytes*block.height;++i)
+                    hash=(hash^block.pixels[i])*1099511628211ULL;
+            });
+        return hash;
+    };
+    const auto painted=[&]{return digest(panel.bitmap(ui::Bitmap::tunnel_map,true));};
+    matrix_ui::MapView following;
+    following.projection("sky");following.observer=site;
+    std::vector<matrix_ui::MapSatellite> pins;
+    const auto reference=tunnel_ui::map(mission,"sonate-2",now,{},true,0,following,&pins);
+    const auto before=painted();
+    check(before==digest(reference),"Planetarium fixture differs from its public rendered geometry");
+    auto revision=panel.bitmap_revision(ui::Bitmap::tunnel_map);
+    panel.map_pointer(400,200,width,height,revision,true,true,false,false,false,false,false);
+    panel.map_pointer(400,200,width,height,revision,true,false,false,true,false,true,false);
+    check(painted()==before,"A stationary planetarium click changed its camera");
+    revision=panel.bitmap_revision(ui::Bitmap::tunnel_map);
+    const auto anchor=matrix_ui::Pointing::facing(following,pins,width,height);
+    panel.map_pointer(400,200,width,height,revision,true,true,false,false,false,false,false);
+    panel.map_pointer(401,201,width,height,revision,true,false,true,false,false,false,false);
+    auto expected=anchor;
+    expected.drag_from(anchor,1.,1.,matrix_ui::Pointing::drag_step(width,height));
+    check(painted()==digest(tunnel_ui::map(mission,"sonate-2",now,{},true,0,expected)),
+          "A small planetarium drag jumped away from the displayed following camera");
+    now+=2.;
+    std::this_thread::sleep_for(550ms);
+    panel.poll(false);
+    panel.map_pointer(403,202,width,height,revision,true,false,true,false,false,false,false);
+    expected.drag_from(anchor,3.,2.,matrix_ui::Pointing::drag_step(width,height));
+    check(painted()==digest(tunnel_ui::map(mission,"sonate-2",now,{},true,0,expected)),
+          "A periodic repaint changed the captured planetarium drag anchor");
+    panel.map_pointer(403,202,width,height,revision,true,false,false,false,false,true,false);
+    const auto manual=painted();
+    revision=panel.bitmap_revision(ui::Bitmap::tunnel_map);
+    panel.map_pointer(300,150,width,height,revision,true,true,false,false,false,false,false);
+    panel.map_pointer(300,150,width,height,revision,true,false,false,true,false,true,false);
+    check(painted()==manual,"A manual planetarium click changed its camera");
+    panel.select(F::tunnel_map_rotation,"follow");
+    pins.clear();
+    (void)tunnel_ui::map(mission,"sonate-2",now,{},true,0,following,&pins);
+    expected=matrix_ui::Pointing::facing(following,pins,width,height);
+    expected.rotate_sky("east");
+    panel.select(F::tunnel_map_rotation,"east");
+    check(painted()==digest(tunnel_ui::map(mission,"sonate-2",now,{},true,0,expected)),
+          "Planetarium rotation control did not start from the displayed following bearing");
+    constexpr unsigned resized_width=400,resized_height=600;
+    panel.select(F::tunnel_map_rotation,"follow");
+    (void)digest(panel.bitmap(ui::Bitmap::tunnel_map,true),resized_width,resized_height);
+    // A background compact-map repaint has a separate viewport.
+    (void)digest(panel.bitmap(ui::Bitmap::tunnel_map,false),320,160);
+    expected=matrix_ui::Pointing::facing(following,pins,resized_width,resized_height);
+    expected.rotate_sky("west");
+    panel.select(F::tunnel_map_rotation,"west");
+    check(digest(panel.bitmap(ui::Bitmap::tunnel_map,true),resized_width,resized_height)==
+          digest(tunnel_ui::map(mission,"sonate-2",now,{},true,0,expected),resized_width,resized_height),
+          "Resizing or compact-map painting changed the planetarium toolbar's displayed pitch");
+    panel.show(false);
+}
 void run(bool all) {
     DataHome isolated;
     prediction_settings();
@@ -1232,6 +1310,7 @@ void run(bool all) {
     station_callsign();
     shared_map_positions();
     display_clock_and_preview();
+    sky_pointer_continuity();
     low_pass_outlook();
     offline_transmit_schedule();
     // No physical device can be discovered by the disconnected stub.

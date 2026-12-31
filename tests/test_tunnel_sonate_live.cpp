@@ -149,6 +149,44 @@ void wrong_channel_and_capture_gap() {
     check(interrupted.strong() == 0, "incomplete capture survived a discontinuity");
 }
 
+void capture_loss_metadata() {
+    using Loss=sonate::PageReceiver::CaptureLoss;
+    struct Notice {sonate::Slot slot;Loss reason;unsigned samples;};
+    std::vector<Notice> notices;
+    const auto receive_notice=[&](sonate::Slot slot,Loss reason,unsigned samples) {
+        notices.push_back({slot,reason,samples});
+    };
+    const auto slot=indexed(0);
+    const std::vector<float> fragment(4800,0.f);
+    sonate::PageReceiver physical({},"0",{},false,receive_notice);
+    (void)physical.consume(slot.utc+1.,fragment,false,sonate::Input::fm);
+    physical.discontinuity();
+    check(notices.empty(),"Physical receiver retained virtual capture diagnostics");
+    sonate::PageReceiver virtual_receiver({},"0",{},true,receive_notice);
+    (void)virtual_receiver.consume(slot.utc+1.,fragment,false,sonate::Input::fm);
+    virtual_receiver.discontinuity();
+    virtual_receiver.discontinuity();
+    check(notices.size()==1&&notices[0].slot.position==slot.position&&
+          notices[0].slot.utc==slot.utc&&notices[0].reason==Loss::discontinuity&&
+          notices[0].samples==fragment.size()&&!virtual_receiver.strong(),
+          "Capture loss was duplicated or lost its public coordinate and sample count");
+    (void)virtual_receiver.consume(slot.utc+1.1,fragment,false,sonate::Input::fm);
+    (void)virtual_receiver.consume(slot.utc+1.2,fragment,false,sonate::Input::usb);
+    check(notices.size()==2&&notices.back().reason==Loss::format_change,
+          "Input format change did not identify the discarded capture");
+    (void)virtual_receiver.finish_pass();
+    (void)virtual_receiver.finish_pass();
+    check(notices.size()==3&&notices.back().reason==Loss::short_capture&&
+          notices.back().samples==fragment.size()&&!virtual_receiver.strong(),
+          "Short pass capture was invented as a decision or reported repeatedly");
+    sonate::PageReceiver failed_report({},"0",{},true,[](auto,auto,auto) {
+        throw std::runtime_error("test-only diagnostic failure");
+    });
+    (void)failed_report.consume(slot.utc+1.,fragment,false,sonate::Input::fm);
+    failed_report.discontinuity();
+    check(!failed_report.strong(),"Diagnostic callback altered receiver behavior");
+}
+
 void calendar_guards() {
     sonate::PageReceiver rx({},"0");
     const auto slot=indexed(0);
@@ -196,7 +234,8 @@ void displaced_interferer() {
     audio.resize(76800);
     for(unsigned i=0;i<audio.size();++i)
         audio[i]+=float(3.*std::sin(2.*std::numbers::pi*677*i/48000.));
-    sonate::PageReceiver receiver({}, "0");
+    unsigned capture_losses=0;
+    sonate::PageReceiver receiver({}, "0",{},true,[&](auto,auto,auto){++capture_losses;});
     std::optional<sonate::Reception> result;
     for(unsigned start=0;start<audio.size();start+=960) {
         auto hit=receiver.consume(slot.utc+1.+start/48000.,std::span(audio).subspan(start,960),
@@ -205,6 +244,8 @@ void displaced_interferer() {
     }
     check(result&&result->decision.strong()&&result->decision.value==value&&
           result->strong==1&&!result->message,"nominal USB field lost to an unrelated carrier");
+    receiver.finish_pass();
+    check(!capture_losses,"A complete decoded field produced capture-loss metadata");
 }
 
 std::vector<float> shift_usb(std::span<const float> input,double hz) {
@@ -494,6 +535,7 @@ int main(int argc,char** argv) try {
     verified_position_review();
     split_passes_and_fresh_page_priority();
     wrong_channel_and_capture_gap();
+    capture_loss_metadata();
     calendar_guards();
     displaced_interferer();
     alternate_projection();

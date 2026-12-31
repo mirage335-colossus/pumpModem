@@ -46,9 +46,14 @@ struct Reception {
 // Acquisition receives no transmitter state, packet fields or text class.
 class PageReceiver {
 public:
+    enum class CaptureLoss { discontinuity, short_capture, format_change };
+    // Optional virtual-only observation of a collected interval that could
+    // not reach the detector. Includes the public slot and count, never PCM.
+    using CaptureNotice=std::function<void(Slot,CaptureLoss,unsigned)>;
     using AlternateProjection=std::function<std::vector<float>(double first_utc,
                                                                std::size_t input_samples)>;
-    PageReceiver(Keys,std::string channel,Observations history={},bool review_positions=false);
+    PageReceiver(Keys,std::string channel,Observations history={},bool review_positions=false,
+                 CaptureNotice capture_notice={});
     ~PageReceiver();
     PageReceiver(const PageReceiver&)=delete;
     PageReceiver& operator=(const PageReceiver&)=delete;

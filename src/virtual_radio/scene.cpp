@@ -2,7 +2,9 @@
 
 #include "datapump/background_noise.hpp"
 #include "datapump/virtual_radio/replay.hpp"
+#include "datapump/virtual_radio/diagnostics.hpp"
 #include "datapump/virtual_radio/satellite.hpp"
+#include "datapump/tunnel/sonate_page.hpp"
 #include "packet_relay.hpp"
 #include "datapump/tuning.hpp"
 #include "../gui/spread_presets.hpp"
@@ -184,7 +186,7 @@ struct Scene::Impl {
         double packet_phase=0,packet_start=0,packet_last=0;
         channel_model::detail::FixedGaussianRay direct{.1,0x7291},echo{.1,0x7292};
         bool packet(const Radio& radio,const PacketRelay::Ray& ray,double utc,
-                    std::span<std::complex<float>> rf,Samples& out) {
+                    std::span<std::complex<float>> rf,Samples& out,double* energy=nullptr) {
             const bool nonlinear=radio.rx_mode==Mode::am||radio.rx_mode==Mode::fm;
             if(packet_start!=ray.start_utc||std::abs(utc-packet_last-.02)>.0001) {
                 packet_start=ray.start_utc;
@@ -204,6 +206,7 @@ struct Scene::Impl {
                 const auto time=utc+double(i)/sample_rate;
                 auto signal=(direct.value(time)*at(index)+echo.value(time)*at(index-24))*
                      (ray.field*std::polar(std::numbers::sqrt2/2.,packet_phase));
+                if(energy)*energy+=std::norm(signal);
                 packet_phase=std::remainder(packet_phase+step,tau);
                 if(nonlinear)rf[i]+=static_cast<std::complex<float>>(signal);
                 else {
@@ -425,6 +428,70 @@ struct Scene::Impl {
     Replay replay;
     SatellitePaths satellites;
 
+    // One local host summary for a public SONATE-2 exchange. It combines
+    // anonymous receiver blocks without retaining station identities, sites,
+    // dials, modulation choices or samples. No summary enters an Output.
+    struct RfWindow {
+        Diagnostic event{.modem=Modem::relay,.outcome=Outcome::rf_window,.norad=59112};
+        bool active=false;
+        unsigned carrier_blocks=0;
+        double packet_energy=0,background_power=0,carrier_background_power=0;
+
+        void finish() {
+            if(!active)return;
+            if(event.rf_blocks) {
+                if(carrier_blocks) {
+                    const double real_power=packet_energy/(2.*block_size*carrier_blocks);
+                    if(real_power>0)event.modeled_signal_dbfs=10.*std::log10(real_power);
+                }
+                const double floor=carrier_blocks?carrier_background_power/carrier_blocks:
+                    background_power/event.rf_blocks;
+                if(floor>0)event.modeled_background_dbfs=10.*std::log10(floor);
+            }
+            record(event);
+            *this={};
+        }
+        void begin(std::span<const Input> stations,double utc) {
+            if(active&&utc<event.utc) {*this={};}
+            if(active&&utc>=event.utc+tunnel::sonate::spacing)finish();
+            if(active||!(utc>=0&&utc<=253402300799.))return;
+            for(const auto& input:stations) {
+                if(input.radio.tunnel_norad!=59112||!input.transmitting||!input.relay.start)continue;
+                const auto slot=tunnel::sonate::slot_at(utc);
+                // Match the relay's public coordinate for the actual first
+                // PCM block. The rig checks its deadline before PTT, so
+                // that deadline is not a bound on arrival in the mixer.
+                event.utc=slot.utc;
+                event.position=int(slot.position);
+                active=true;
+                return;
+            }
+        }
+        void observe(const Input& input,Source source,double rms,
+                     const std::optional<PacketRelay::Ray>& ray,double energy) {
+            if(!active||input.radio.tunnel_norad!=59112)return;
+            ++event.rf_blocks;
+            switch(source) {
+            case Source::quiet:++event.rf_flat_blocks;break;
+            case Source::generated:++event.rf_generated_blocks;break;
+            case Source::recording:++event.rf_preset_blocks;break;
+            case Source::noise:++event.rf_archive_blocks;break;
+            case Source::invalid:++event.rf_invalid_blocks;break;
+            }
+            const double power=rms*rms*(1.+std::pow(10.,input.radio.noise_db/10.));
+            background_power+=power;
+            if(!input.radio.site_valid)++event.rf_missing_site_blocks;
+            else if(!ray)++event.rf_no_carrier_blocks;
+            if(!ray)return;
+            ++carrier_blocks;
+            packet_energy+=energy;
+            carrier_background_power+=power;
+            if(!std::isfinite(event.modeled_offset_hz)||
+               std::abs(ray->offset_hz)>std::abs(event.modeled_offset_hz))
+                event.modeled_offset_hz=ray->offset_hz;
+        }
+    } rf_window;
+
     static double light_delay(const Radio& a, const Radio& b) {
         if (!a.site_valid || !b.site_valid) return 0;
         const auto lat1 = a.latitude * pi / 180, lat2 = b.latitude * pi / 180;
@@ -495,6 +562,7 @@ struct Scene::Impl {
         }
         sonate.advance(stations,utc,satellites);
         iss.advance(stations,utc,satellites);
+        rf_window.begin(stations,utc);
         for (std::size_t r = 0; r < stations.size(); ++r) {
             const auto& receiver = stations[r];
             auto& out = outputs[r];
@@ -649,9 +717,13 @@ struct Scene::Impl {
                 }
             }
             auto& front_end = receivers[receiver.id];
-            const bool packet=ray&&front_end.packet(receiver.radio,*ray,utc,rf,out.samples);
+            double packet_energy=0;
+            const bool measure_packet=rf_window.active&&receiver.radio.tunnel_norad==59112;
+            const bool packet=ray&&front_end.packet(receiver.radio,*ray,utc,rf,out.samples,
+                                                    measure_packet?&packet_energy:nullptr);
             const double ref = std::max(1e-9f, replay_rms);
             const double added = ref * std::pow(10., receiver.radio.noise_db / 20.);
+            rf_window.observe(receiver,out.source,ref,ray,packet_energy);
             if (nonlinear) {
                 const bool recorded = out.source == Source::recording || out.source == Source::noise;
                 front_end.detect(receiver.radio, rf, recorded, ref, added, out.samples);
@@ -671,5 +743,8 @@ Scene::Scene(Scene&&) noexcept = default;
 Scene& Scene::operator=(Scene&&) noexcept = default;
 void Scene::mix(std::span<const Input> stations, std::span<Output> receivers, double utc) {
     impl_->mix(stations, receivers, utc);
+}
+void Scene::idle(double utc) {
+    if(impl_->rf_window.active)impl_->rf_window.begin({},utc);
 }
 } // namespace datapump::virtual_radio
