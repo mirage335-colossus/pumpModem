@@ -2,7 +2,6 @@
 
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/health.hpp"
-#include "datapump/satellite/observed.hpp"
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/storage.hpp"
 #include "datapump/satellite/traffic.hpp"
@@ -51,12 +50,11 @@ Orbit regenerative_truth(const Orbit& publication) {
     const Site site{sub->latitude_deg,sub->longitude_deg,0};
     const auto zenith=publication.at(utc,site);
     if(!zenith)return Orbit(gp);
-    // The SONATE-2 study saw ~250 km at seven days and ~540 km at
-    // ten days at the development 90th percentile. Give practice a
-    // comparable adverse trajectory even if a nominal plan fits. The
-    // planner and the receiver never see this synthetic drag change.
-    const double curvature=gp.norad==59112?6.:.5*satellite::drift_curvature(gp.norad);
-    const double target=curvature*25.;
+    // Use adverse trajectories independent of the planner. For ISS,
+    // ~4 km/day² puts the week and fortnight stresses between the
+    // archived median and 90th percentile. This smooth divergence
+    // cannot reproduce a discrete maneuver. See the two aging studies.
+    const double target=gp.norad==59112?150.:100.;
     const auto base=gp.bstar;
     double lo=0.,hi=.001;
     for(unsigned i=0;i<22;++i) {

@@ -59,15 +59,21 @@ bool regenerative_truth_diverges_coherently() {
         const double scenario=1.+satellite::drift_curvature(id)*25.;
         std::cout<<"Day five "<<aged<<" km\n";
         if(orbit_separation_km(*t5,*r5)>1e-9)return false;
-        if(id==59112) {
-            // The real propagation path can miss even an approved plan.
-            if(std::abs(aged-150.)>.1||aged<=scenario)return false;
-        } else if(aged<.125*satellite::drift_curvature(id)*25.||aged>scenario)return false;
+        // Both independent practice paths can exceed the planning scenario.
+        if(std::abs(aged-(id==59112?150.:100.))>.1||aged<=scenario)return false;
         const double day6=day5+86400.;
         const auto p6=publication.at(day6,site),t6=truth->at(day6,site);
         if(!p6||!t6)return false;
         const auto day6_error=orbit_separation_km(*p6,*t6);
-        if(id==59112 ? day6_error<=aged : day6_error>1.+satellite::drift_curvature(id)*36.)return false;
+        if(day6_error<=aged)return false;
+        if(id==25544)for(double days:{7.,14.}) {
+            const auto at=epoch+days*86400.;
+            const auto p=publication.at(at,site),t=truth->at(at,site);
+            if(!p||!t)return false;
+            const auto km=orbit_separation_km(*p,*t);
+            std::cout<<"ISS day "<<days<<" separation "<<km<<" km\n";
+            if(days==7. ? !(km>43.&&km<805.) : !(km>273.&&km<2377.))return false;
+        }
         const auto before=truth->at(day6-1.,site),after=truth->at(day6+1.,site);
         if(!before||!after)return false;
         const double finite_rate=(after->range_km-before->range_km)/2.;

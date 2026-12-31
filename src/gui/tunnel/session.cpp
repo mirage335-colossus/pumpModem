@@ -4,7 +4,7 @@
 #include "datapump/virtual_radio/device.hpp"
 #include "radio.hpp"
 #include "observation.hpp"
-#include "sonate_listen.hpp"
+#include "packet_listen.hpp"
 #include "packet_carrier.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/satellite/beacon_history.hpp"
@@ -819,7 +819,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         throw Error("Pass no longer fits the visibility or Doppler allowance. Review and re-arm.");
     auto channel=budget(s,*relay);
     const bool scheduled=selected.sonate_required!=0;
-    bool ssb=false,listen_page=false;
+    bool ssb=false,listen_page=false,edge_mode=false;
     const auto plot_transmit=[&](std::span<const float> pcm) {
         // Keep the same FFT grid as the surrounding RX rows. Changing the
         // frequency scale would clear SpectrumHistory at every PTT edge.
@@ -831,6 +831,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         // Keep the FM-D split and paired audio open across simplex turns.
         // A separate listening station uses USB-D or IF unless it selects FM-D.
         ssb=sideband_reception(divider)&&!(listen_page&&(s.sonate_fm||(s.live&&sending)));
+        edge_mode=packet_edge_mode(*relay,divider,ssb,s.wide_if,listen_page);
         if(listen_page&&!state.sonate_rx)
             state.sonate_rx=std::make_unique<sonate::PageReceiver>(s.keys,s.channel);
         if(scheduled||(listen_page&&!ssb))listeners={};
@@ -864,7 +865,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     if(!station&&!sending)state.if_capacity=false;
     double last_activity=0.,last_rx=0.;
     double held_dial=0;
-    SonateListenExtension sonate_listen_extension;
+    PacketListenExtension packet_listen_extension;
     auto clear_requested=[&] {
         if(memory.clear_rx.exchange(false)) {
             for(auto& [id,rx]:state.listeners)rx->reset();
@@ -990,8 +991,10 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         if(block.discontinuity)gap();
         // An empty or muted stream cannot establish a quiet channel. Date
         // the last usable audio at capture, never when a backlog is read.
-        const bool edge_audio=wide&&listen_page&&!SonateListenExtension::in_pass(
-            nominal_pass,block.start_utc+.001*applied_ms,double(block.pcm.size())/sample_rate);
+        const double captured_begin=block.start_utc+.001*applied_ms;
+        const bool edge_audio=!sending&&!probe_reply&&edge_mode&&
+            !PacketListenExtension::in_pass(
+                nominal_pass,captured_begin,double(block.pcm.size())/sample_rate);
         last_rx=tracked&&!edge_audio&&
             std::ranges::any_of(block.pcm,[](float v){return std::isfinite(v)&&std::abs(v)>1.e-7f;})
             ?block.start_utc+double(block.pcm.size())/sample_rate:0.;
@@ -1027,11 +1030,13 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         }
         if(!block.pcm.empty())receive(block.pcm,decode,block.start_utc);
         alternate={};
-        if(!station&&wide&&listen_page&&decode) {
+        if(!station&&wide&&decode&&edge_mode) {
             const auto elapsed=std::chrono::duration<double>(ProbeMonoClock::now()-work_start).count();
             const auto queued=radio->queued_seconds();
             search_budget.account(block.pcm.size()/double(sample_rate),elapsed,queued);
-            state.if_capacity=search_budget.available(queued);
+            // Only the scheduled field workload can demonstrate headroom
+            // for SONATE-2 recentering. ISS uses this budget locally.
+            if(listen_page)state.if_capacity=search_budget.available(queued);
         }
     };
     if(!s.live&&!sending)throw Error("Choose IC-7100 for listening or Transmit to run a local simulation.");
@@ -1099,7 +1104,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             }
             const bool reset=change.reset;
             if(change.rebase) {
-                sonate_listen_extension.reset();
+                packet_listen_extension.reset();
                 if(sending&&change.host_step)throw Error("Clock changed during preparation. Review and re-arm.");
                 if(times) {if(reset)times->reset();else times->pause();}
                 if(reset){memory.probes.disarm();history={};}
@@ -1118,6 +1123,9 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 auto selected=choose(mission,s,utc);
                 if(selected&&selected!=relay) {
                     gap();
+                    packet_listen_extension.reset();
+                    search_budget={};
+                    if(!station)state.if_capacity=false;
                     if(in_pass)end_page();
                     in_pass=false;
                     relay=selected;
@@ -1127,12 +1135,12 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 }
             }
             const auto f=mission.forecast(relay->id,utc,5,forecast_seconds);
-            // Only lend an idle IF receiver. A scheduled send, probes,
-            // an active survey or a competing pass always take priority.
-            const bool extension_ready=!sending&&!probing&&listen_page&&ssb&&s.wide_if&&
+            // Lend receive-only edge time to packet services. A scheduled
+            // send, probes, an active survey or a competing pass takes priority.
+            const bool extension_ready=!sending&&!probing&&edge_mode&&
                 !s.manual&&!s.probes&&!on_beacon&&!on_time&&
-                (station||state.if_capacity.load());
-            auto extension=sonate_listen_extension.update(mission,f,relay->norad,utc,extension_ready);
+                (!ssb||station||search_budget.available(radio->queued_seconds()));
+            auto extension=packet_listen_extension.update(mission,f,*relay,utc,extension_ready);
             if(extension) {
                 const auto other=mission.acquisition(utc,5.,90.);
                 if(std::ranges::any_of(other,[&](const auto& candidate) {

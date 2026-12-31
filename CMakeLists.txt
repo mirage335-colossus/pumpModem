@@ -619,6 +619,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
       ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data;HOME=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data;LOCALAPPDATA=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data")
   endforeach()
   target_compile_definitions(test_tunnel_offline PRIVATE
+    TUNNEL_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/forecast-aging.tle"
     SONATE_WINTER="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/sonate-winter.tle"
     SONATE_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/sonate-aging.tle")
   target_compile_definitions(test_tunnel_sonate_recording PRIVATE

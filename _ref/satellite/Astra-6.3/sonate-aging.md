@@ -45,7 +45,7 @@ descriptive, with no assumption of independent trials.
 
 ## What an older orbit gets wrong
 
-The [alignment calculation](../../../tests/sonate_residual.hpp) compares
+The [alignment calculation](../../../tests/orbit_residual.hpp) compares
 Earth-fixed WGS-84 positions at the later epoch. It minimizes separation
 over a half-period on each side of the raw prediction, retaining Earth
 rotation at the true UTC. It measures the full residual after alignment

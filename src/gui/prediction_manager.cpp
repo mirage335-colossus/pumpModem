@@ -30,7 +30,7 @@ double parent_error(const Orbit& orbit,double utc) {
     // FM repeater spacecraft. Do not attribute a publication's uncertainty
     // to a locally fitted orbit.
     const int id=orbit.norad();
-    if(id==25544||id==59112||id==101101)
+    if(id==101101||std::ranges::find(tunnel::relays(),id,&tunnel::Relay::norad)!=tunnel::relays().end())
         return tunnel::PredictionEnvelope::publication(orbit,age).displacement_km();
     return forecast_displacement(orbit,age).km;
 }

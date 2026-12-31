@@ -505,9 +505,13 @@ stream, planning, simulated radio, observation and GUI tests. The group
 includes recorded WWV replay, probe gating, narrow and wide Doppler
 measurements and [offline endurance checks](satellite-tunnel.md#offline-maintenance-checks).
 Run `build/dev/test_tunnel_offline` after that build for the
+[ISS VHF and UHF](../_ref/satellite/Astra-6.3/iss-aging.md) and
 [SONATE-2 tables](../_ref/satellite/Astra-6.3/sonate-aging.md). It reads
-two frozen public TLE archives, runs the single-publication planner and
+three frozen public TLE archives, runs the single-publication planner and
 scores against a later publication. It needs no radio or network access.
+On Linux, `virtual_satellite` checks the host's separate flight path and
+`virtual_scene` tests ISS packet capture on each band, including missed
+uplinks in aged windows.
 On Linux, `virtual_tunnel` launches the same native test executable as
 a separate pipe guest with an isolated catalog and a simulated radio.
 It requires an ordinary guest decode on FM-D after an armed skip, plus

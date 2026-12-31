@@ -42,6 +42,31 @@ constexpr std::array relay_catalog{
           RelayFormat::ax25_afsk1200_fm, true, true,
           "APRS digipeater activates only during operator-announced windows. Telemetry and CW are separate services."},
 };
+
+// A packet service inherits its spacecraft's trajectory, never another
+// service's RF limits. Require a reviewed orbital regime for each relay.
+struct PacketOrbit {
+    int norad;
+    double min_motion,max_motion,min_inclination,max_inclination,max_eccentricity;
+    double max_bstar,max_half_ndot;
+    bool positive_drag;
+
+    bool covers(const satellite::GeneralPerturbations& gp) const {
+        return gp.revs_per_day>=min_motion&&gp.revs_per_day<=max_motion&&
+               gp.inclination_deg>=min_inclination&&gp.inclination_deg<=max_inclination&&
+               gp.eccentricity<=max_eccentricity&&
+               (!positive_drag||(gp.bstar>0.&&gp.half_ndot>0.))&&
+               std::abs(gp.bstar)<=max_bstar&&std::abs(gp.half_ndot)<=max_half_ndot;
+    }
+};
+constexpr std::array packet_orbits{
+    PacketOrbit{25544,15.45,15.55,51.6,51.7,.001,.0012,.0007,false},
+    PacketOrbit{59112,15.39,15.83,97.5,97.6,.002,.0012,.0015,true},
+};
+static_assert(std::ranges::all_of(relay_catalog,[](const Relay& r) {
+    return std::ranges::find(packet_orbits,r.norad,&PacketOrbit::norad)!=packet_orbits.end();
+}));
+
 constexpr std::array targets{
     AcquisitionTarget{"iss-vhf", "ISS VHF packet carrier", 25544, 145825000, false,
                       "Regenerated FM center only. Shared VHF channel requires separation from SONATE-2."},
@@ -735,17 +760,14 @@ PredictionEnvelope PredictionEnvelope::publication(const satellite::Orbit& orbit
     const double drift=1.+satellite::drift_curvature(orbit.norad())*days*days;
     const double history=1.+orbit.disagreement_km_day()*days;
     const PredictionEnvelope sphere{std::max(drift,history)};
-    if(orbit.norad()!=59112||!orbit.published()||age_seconds<0.||drift<=100.)return sphere;
-    // SONATE-2 publication replay shows large timing excursions and much
-    // smaller residuals after phase alignment. Preserve the first 100 km
-    // and all independent disagreement in 3-D. Stress the full aging
-    // term at 2.5 km/day² along the trajectory instead of truncating it.
-    // See _ref/satellite/Astra-6.3/sonate-aging.md for failures and scope.
-    const auto gp=orbit.gp();
-    if(!(gp.revs_per_day>=15.39&&gp.revs_per_day<=15.83&&
-         gp.inclination_deg>=97.5&&gp.inclination_deg<=97.6&&gp.eccentricity<=.002&&
-         gp.bstar>0.&&gp.bstar<=.0012&&gp.half_ndot>0.&&gp.half_ndot<=.0015))
-        return sphere;
+    if(!orbit.published()||age_seconds<0.||drift<=100.)return sphere;
+    const auto profile=std::ranges::find(packet_orbits,orbit.norad(),&PacketOrbit::norad);
+    if(profile==packet_orbits.end()||!profile->covers(orbit.gp()))return sphere;
+    // Keep the first 100 km and all independent disagreement in 3-D.
+    // Both replays show much smaller residuals after phase alignment.
+    // Do not scale the timing stress down with the ISS maintenance
+    // curvature. Reboosts can exceed even the entire phase search.
+    // See _ref/satellite/Astra-6.3/{iss,sonate}-aging.md.
     const double along=1.+2.5*days*days;
     // The receiver only tests phase within this local search. Beyond
     // it, use the whole growing distance rather than clipping the arc.

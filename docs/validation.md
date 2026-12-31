@@ -140,6 +140,47 @@ was involved.
 
 ## Virtual transceiver
 
+### Prediction lifespan across Tunnel packet relays, 31 December 2026 UTC
+
+All 31 Tunnel checks, 28 shared contract checks and eight supplemental
+checks passed. The latter covered five satellite panels, an offline
+replay rerun, virtual flight and the RF scene. In a separate wide-IF
+SONATE-2 run, the guest decoded the page and kept 14 carrier observations
+in its practice history. The host finished all 95 fields without a
+delivery confirmation.
+
+The [ISS replay](../_ref/satellite/Astra-6.3/iss-aging.md)
+uses 77 archived publications and scores the first complete unsigned
+five-byte page in each forecast against a later orbit. At two weeks
+the VHF FM-D result changed from 41/69 to 43/69 consistent offers and
+UHF from 0/1 to 7/11. Neither band's Auto sideband profile had a
+complete offer at that age. No receiver, including FM-D, had a complete
+offer at 21 or 28 days in the sample. A later publication is a cross-check
+on planning and cannot establish that a message would arrive.
+
+The [edge receiver](../src/gui/tunnel/packet_listen.hpp) also follows
+ISS outside a nominal pass when free. An initial test incorrectly
+excluded fixed FM-D when the stored scan preference was wide IF. The
+corrected tests exercise each receive mode, service changes and the
+separate expiration of probe permission. An ISS UHF IF capture 50 s
+before the predicted rise at about 14 days yielded a carrier measurement
+and no orbit observation. Only the SONATE-2 workload establishes
+headroom for extra field projections.
+
+For the [virtual ISS](../tests/test_virtual_satellite.cpp) the day-five
+stress target is now 100 km of separation. The earlier 12.5 km results
+below describe the previous practice profile. In the
+[virtual RF scene](../tests/test_virtual_scene.cpp), fresh ARISS frames
+produced relay audio at both receivers on both bands. Separately, the
+scorer looked for out-of-range exchanges in public plans at days 10–16.
+It sent a short test frame at the exchange time, using the public
+Doppler prediction. On VHF the predicted uplink allowance was 1,324 Hz
+and the frame midpoint missed by 1,537 Hz. On UHF the corresponding
+values were 1,486 and 2,171 Hz. Neither produced a regenerated signal
+at either receiver. The simulated capture limit was ±1,500 Hz. These
+are selected failure cases, not whole-message trials or measured
+spacecraft performance. No physical radio was used.
+
 ### SONATE-2 with no observations or updates, 31 December 2026 UTC
 
 The [native replay](../tests/test_tunnel_offline.cpp) freezes one

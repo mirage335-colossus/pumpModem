@@ -128,10 +128,11 @@ pass coverage, station identity, power or key-time checks.
 For each packet spacecraft the host derives one synthetic SGP4 trajectory
 from the local publication. It shifts the initial phase by roughly half a
 kilometre and varies BSTAR by at most 0.001. After five days the target
-separation is 150 km for SONATE-2 and 12.5 km for ISS. The SONATE-2
-case deliberately stresses timing. Even a window accepted by the planner
-can miss the simulated spacecraft. The [publication study](../_ref/satellite/Astra-6.3/sonate-aging.md)
-includes larger errors. All stations see the same spacecraft. Their local
+separation is 150 km for SONATE-2 and 100 km for ISS. Both cases
+deliberately stress timing. Even a window accepted by the planner
+can miss the simulated spacecraft. The [ISS](../_ref/satellite/Astra-6.3/iss-aging.md)
+and [SONATE-2](../_ref/satellite/Astra-6.3/sonate-aging.md) studies
+include larger errors. All stations see the same spacecraft. Their local
 predictions, learned adjustments and oscillators stay independent. This
 scenario cannot predict maneuvers, activation or atmospheric conditions.
 
@@ -507,6 +508,23 @@ Without it the planner estimates both legs at **Self**. The indicated
 receiver is a planning assumption based on the chosen listening profile.
 The sender cannot know a remote station’s actual search capacity.
 
+**ISS without updates.** Both packet bands use the same orbit and
+timing allowance. The larger Doppler shift at 437.825 MHz can rule out
+a window that would fit at 145.825 MHz. Only select the announced
+service. ISS remains opt-in for scheduled sends. A reboost can move a
+pass beyond the displayed allowance, so refresh the orbit when possible.
+
+For a short unsigned message, compare **Rate divider → 1×** and
+**Pass use → Page** at both stations if the path supports full-rate
+FM-D. Its wider frequency allowance and shorter train can sometimes
+fit when Auto cannot. It needs a stronger signal. In the
+[two-week replay](../_ref/satellite/Astra-6.3/iss-aging.md), Auto had
+no complete window on either band. Of the first FM-D offers, 43 of 69
+on VHF and 7 of 11 on UHF stayed within the later orbit’s limits for
+the whole train. The rest failed at least one check. These figures
+measure agreement between predictions. They cannot verify activation,
+relay capture or delivery.
+
 **SONATE-2 without updates.** Count from the epoch of the elements.
 A short page can sometimes fit around day ten. Check the preview for
 the actual draft. Reducing its size can change the number of four-second
@@ -567,9 +585,11 @@ maneuver predictions. Use current elements whenever available.
   Brief maintenance probes retain a separate 100 km budget (9.95 and
   7.22 days). A listen-only hint never authorizes a probe or a message.
   A credible contradiction blocks the affected prediction even when new.
-* For a forward SONATE-2 message forecast from an uncorrected publication
-  in the [studied orbit range](../_ref/satellite/Astra-6.3/sonate-aging.md#planning-envelope),
-  once the quadratic estimate exceeds 100 km, most additional uncertainty
+* All Tunnel packet relays use a directional model for forward forecasts
+  from uncorrected publications within the studied
+  [ISS](../_ref/satellite/Astra-6.3/iss-aging.md#planning-envelope) or
+  [SONATE-2](../_ref/satellite/Astra-6.3/sonate-aging.md#planning-envelope)
+  orbit range. Once the quadratic estimate exceeds 100 km, most additional uncertainty
   is modeled as a possible timing shift along the orbit. At age *d* days
   the allowance is (1 + 2.5 d²) / 7.5 seconds in each direction. The
   planner checks the entire range of phase shifts at each sample, with
@@ -672,13 +692,17 @@ predicted motion. The usual and displaced views compete for **one** byte.
 Conflicting answers reduce confidence. A retune or gap drops the raw
 history. No signal outside the captured spectrum can be reconstructed.
 
-After the uncorrected SONATE-2 publication passes its maintenance
-reference, an idle controlled IF receiver can also follow predicted
-Doppler just before rise and just after set. **Listening at pass edge**
-uses the page timing reserve, capped at 180 seconds per edge. A virtual
-receiver or measured processing headroom is required. A conflicting pass,
+After an uncorrected publication passes its maintenance reference, an
+idle controlled receiver can also follow predicted Doppler just before
+rise and just after set. **Listening at pass edge** uses the page timing
+reserve, capped at 180 seconds per edge. ISS supports this on either band
+in FM-D at 1× through 3× and in wide IF at Auto or 5× through 100×.
+SONATE-2 uses it for scheduled reception in wide IF. Wide IF requires a
+virtual receiver or measured processing headroom for the active service.
+The extra SONATE-2 field projection does not apply to ordinary ISS
+stripes. Switching services discards the previous edge. A conflicting pass,
 a clock or beacon survey, armed probes or a send takes priority. The
-receiver may use these samples to recover fields. It cannot use them to
+receiver may use these samples to recover traffic. It cannot use them to
 learn an orbit, certify a quiet channel or extend a transmission window.
 
 Physical operation measures processing time and the four-second capture

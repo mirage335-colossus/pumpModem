@@ -264,8 +264,9 @@ the relay, UTC window and pass length before approving **Transmit**.
 A skip finds a rise, even if the pass cannot carry the draft.
 [Pass eligibility](satellite-tunnel.md#prediction-confidence) uses the
 same site, timing and RF checks as the physical radio. The simulated
-spacecraft flies a separate trajectory. The adverse SONATE-2 drag
-scenario targets 150 km of separation by day five. Skipping ahead can
+spacecraft flies a separate trajectory. The adverse drag scenarios target
+150 km of separation for SONATE-2 and 100 km for ISS by day five. The
+two ISS bands share that flight path. Skipping ahead can
 therefore leave a station with a plausible schedule and no usable
 link. See [prediction confidence](satellite-tunnel.md#prediction-confidence)
 for the limits of operating without updates. Passive measurements can

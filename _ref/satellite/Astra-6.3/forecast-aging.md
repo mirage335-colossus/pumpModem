@@ -10,6 +10,9 @@ probability of successful reception, or whether a relay is operating.
 The [later SONATE-2 study](sonate-aging.md) expands that spacecraft's
 sample to 806 element sets and checks full scheduled windows at eight
 forecast ages without new observations or updates.
+The [ISS packet study](iss-aging.md) reuses the 77 archived ISS sets
+to compare the two RF bands, including large timing misses and the
+limits of a phase-only interpretation.
 
 ## Reproduce the comparison
 

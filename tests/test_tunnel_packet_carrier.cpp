@@ -1,6 +1,6 @@
 #include "../src/gui/tunnel/packet_carrier.hpp"
 #include "../src/gui/tunnel/field_search.hpp"
-#include "gui/tunnel/sonate_listen.hpp"
+#include "gui/tunnel/packet_listen.hpp"
 #include "datapump/tunnel/sonate_receiver.hpp"
 #include <chrono>
 #include "datapump/tunnel/mission.hpp"
@@ -40,8 +40,12 @@ struct Fixture {
         check(relay!=nullptr,"missing APRS FM relay fixture");
         mission.station({40.,-78.,0.});
         mission.receiver(1187);
-        const auto elements=satellite::Orbit::from_mean_elements(relay->norad,epoch,
-            97.5588,163.3959,.0003779,214.4474,145.6549,15.80665507).tle(relay->norad);
+        const auto orbit=relay->norad==25544?
+            satellite::Orbit::from_mean_elements(relay->norad,epoch,
+                51.64,30.,.00055,120.,250.,15.50):
+            satellite::Orbit::from_mean_elements(relay->norad,epoch,
+                97.5588,163.3959,.0003779,214.4474,145.6549,15.80665507);
+        const auto elements=orbit.tle(relay->norad);
         check(mission.import_elements(elements.line1+"\n"+elements.line2+"\n")==1,
               "numeric relay orbit fixture rejected");
         for(double utc=epoch;utc<epoch+86400.;utc+=10.) {
@@ -72,7 +76,7 @@ struct Fixture {
             std::vector<std::uint8_t> payload(52+seed%13);
             for(std::size_t i=0;i<payload.size();++i)
                 payload[i]=static_cast<std::uint8_t>(32+(31*i+43*seed)%90);
-            source=tunnel::transmit("W2XYZ","DP0SNX",payload,
+            source=tunnel::transmit("W2XYZ",relay->digipeater_path,payload,
                 tunnel::TransmitOptions{.opening_flags=12,.closing_flags=4});
         } else source.assign(rate,0.f);
         tunnel::DownlinkConfig config;
@@ -243,6 +247,33 @@ void wide_if_measurement_does_not_train() {
     check(!f.carrier.last_measurement()&&f.count()==0,"measurement-only history leaked into learned IF evidence");
 }
 
+void iss_packet_edge_if_stays_measurement_only() {
+    Fixture f("iss-uhf");
+    const auto* vhf=tunnel::relay("iss-vhf");
+    check(vhf&&vhf->norad==f.relay->norad,
+          "ISS packet services do not share the same receiver spacecraft");
+    gui::tunnel_ui::PacketListenExtension extension;
+    const double aged=epoch+14.*86400.;
+    const auto next=f.mission.forecast(f.relay->id,aged,5.,86400.).next;
+    check(next.has_value(),"missing aged ISS UHF pass");
+    const double utc=next->start_utc-50.;
+    const auto forecast=f.mission.forecast(f.relay->id,utc,5.,86400.);
+    const auto edge=extension.update(f.mission,forecast,*f.relay,utc,true);
+    check(!forecast.current&&forecast.probe_until_utc<utc&&edge&&!edge->late&&
+          utc>=edge->begin_utc&&utc<edge->end_utc&&!f.mission.probe_prediction_valid(25544,utc,utc+6.),
+          "ISS UHF arc did not provide a receive-only edge beyond probe expiry");
+    const double dial=f.dial_at(utc)+550.;
+    const auto packet=f.capture(utc,145.,true,91,0.,true,tunnel::FrontEnd::if12);
+    for(std::size_t at=0;at<packet.size();) {
+        const auto n=std::min<std::size_t>(rate/5,packet.size()-at);
+        f.carrier.consume_if(f.mission,*f.relay,utc+static_cast<double>(at)/rate,dial,
+            std::span(packet).subspan(at,n),at==0,false,PacketCarrierPurpose::measurement_only);
+        at+=n;
+    }
+    check(f.carrier.last_measurement()&&f.count()==0,
+          "ISS stale-edge IF carrier became learned orbital evidence");
+}
+
 void displaced_fields(bool edge) {
     using namespace datapump::gui::tunnel_ui;
     namespace sonate=tunnel::sonate;
@@ -258,7 +289,7 @@ void displaced_fields(bool edge) {
     check(!budget.available(0.),"A stalled field retained search capacity");
     Fixture f;
     auto first=sonate::slot_after(f.start);
-    SonateListenExtension extension;
+    PacketListenExtension extension;
     if(edge) {
         const double utc=epoch+10.*86400.;
         const auto next=f.mission.forecast(f.relay->id,utc,5.,86400.).next;
@@ -275,7 +306,7 @@ void displaced_fields(bool edge) {
         const bool inverted=n>=2;
         if(edge) {
             const auto fc=f.mission.forecast(f.relay->id,slot.utc,5.,86400.);
-            const auto window=extension.update(f.mission,fc,f.relay->norad,slot.utc,true);
+            const auto window=extension.update(f.mission,fc,*f.relay,slot.utc,true);
             check(!fc.current&&window&&!window->late&&slot.utc+4.<=window->end_utc,
                   "test field outside the passive early edge");
         }
@@ -504,6 +535,7 @@ int main() try {
     fixed_interferer_and_wrong_frequency();
     wide_if_acquisition();
     wide_if_measurement_does_not_train();
+    iss_packet_edge_if_stays_measurement_only();
     displaced_fields(false);
     displaced_fields(true);
     if12_rejects_tone_and_wrong_dial();

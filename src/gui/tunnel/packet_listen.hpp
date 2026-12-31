@@ -2,6 +2,7 @@
 
 #include "datapump/satellite/passes.hpp"
 #include "datapump/tunnel/mission.hpp"
+#include "datapump/tunnel/symbols.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,18 +10,28 @@
 
 namespace datapump::gui::tunnel_ui {
 
-// Short, receive-only edge allowance for scheduled SONATE-2 audio. The
-// receiver still uses the measured audio and the ordinary public pilot
-// calendar. This class only decides when to keep the receiver on
-// the predicted Doppler curve just before or after a stale catalog pass.
-class SonateListenExtension {
+inline bool packet_edge_mode(const tunnel::Relay& relay,unsigned divider,
+        bool ssb,bool wide_if,bool listen_page) {
+    if(!tunnel::relay(relay.id)||!tunnel::available(relay,divider))return false;
+    if(relay.id=="sonate-2")return listen_page&&ssb&&wide_if;
+    return ssb==tunnel::sideband_reception(divider)&&(!ssb||wide_if);
+}
+
+// Short, receive-only edge allowance for packet-service audio. Reception
+// still depends on captured audio and the ordinary radio receiver. This class
+// only decides when to keep listening on the predicted Doppler curve around
+// a stale catalog pass.
+class PacketListenExtension {
 public:
     struct Window {
         double begin_utc=0, end_utc=0;
         bool late=false;
     };
 
-    void reset() { previous_.reset(); previous_guard_=0; }
+    void reset() {
+        previous_.reset(); previous_guard_=0;
+        parent_.reset(); station_.reset(); service_=nullptr;
+    }
 
     // A block can be queued across rise or set. Only a whole capture
     // inside the nominal pass may contribute to learning or quiet time.
@@ -29,8 +40,10 @@ public:
     }
 
     std::optional<Window> update(const tunnel::Mission& mission,
-            const tunnel::Forecast& forecast,int norad,double utc,bool enabled) {
-        if(!enabled||!std::isfinite(utc)||norad!=59112||forecast.corrected||
+            const tunnel::Forecast& forecast,const tunnel::Relay& relay,double utc,bool enabled) {
+        const auto* registered=tunnel::relay(relay.id);
+        if(!enabled||!registered||registered->norad!=relay.norad||
+           !std::isfinite(utc)||forecast.corrected||
            forecast.observed||forecast.receive_hint||
            !(forecast.element_age_days>0&&forecast.valid_until_utc>0&&
              forecast.probe_until_utc>forecast.valid_until_utc&&
@@ -38,18 +51,20 @@ public:
             reset();
             return {};
         }
-        const auto parent=mission.orbit(norad);
-        if(!parent||!parent->published()||mission.correction(norad,utc)) {
+        const auto parent=mission.orbit(relay.norad);
+        if(!parent||!parent->published()||mission.correction(relay.norad,utc)) {
             reset();
             return {};
         }
         const auto elements=parent->gp();
         const auto station=mission.station();
-        if((parent_&&*parent_!=elements)||(station_&&*station_!=station))reset();
+        if((service_&&service_!=registered)||(parent_&&*parent_!=elements)||
+           (station_&&*station_!=station))reset();
+        service_=registered;
         parent_=elements;
         station_=station;
         const auto edge=[&](double at) {
-            const double guard=mission.page_guard_seconds(norad,at);
+            const double guard=mission.page_guard_seconds(relay.norad,at);
             return std::isfinite(guard)&&guard>0?std::min(tunnel::packet_phase_limit_s,guard):0.;
         };
         if(forecast.current) {
@@ -78,6 +93,7 @@ private:
     double previous_guard_=0;
     std::optional<satellite::GeneralPerturbations> parent_;
     std::optional<satellite::Site> station_;
+    const tunnel::Relay* service_=nullptr; // Static catalog, never the caller's copy.
 };
 
 } // namespace datapump::gui::tunnel_ui

@@ -627,7 +627,8 @@ struct Controller::Impl {
                     else line<<" · checked phase correction";
                     if(fc.historical_guard)line<<" · widened RX search";
                     if(plan.repetitions&&limit.phase_s>0.)
-                        line<<" · aging orbit · actual drift may exceed ±"<<std::ceil(limit.phase_s)<<" s";
+                        line<<(target->norad==25544?" · ISS maneuver may exceed ±":" · aging orbit · actual drift may exceed ±")
+                            <<std::ceil(limit.phase_s)<<" s";
                     if(!plan.repetitions)line<<" · no complete window";
                     else if(!limit.fits())line<<" · outside visibility or Doppler allowance";
                     else line<<" · modeled TX ±"<<std::ceil(limit.uplink_hz)<<"/"<<tunnel::packet_capture_hz

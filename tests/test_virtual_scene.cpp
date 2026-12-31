@@ -1,10 +1,13 @@
 #include "datapump/virtual_radio/scene.hpp"
+#include "datapump/virtual_radio/satellite.hpp"
 #include "datapump/satellite/orbit.hpp"
+#include "datapump/satellite/passes.hpp"
 #include "datapump/resampler.hpp"
 #include "datapump/tunnel/mission.hpp"
 #include "datapump/tunnel/sonate.hpp"
 #include "datapump/tunnel/transmit.hpp"
 #include "../src/gui/spread_presets.hpp"
+#include "../src/gui/tunnel/coverage.hpp"
 
 #include <random>
 #include <cmath>
@@ -25,9 +28,24 @@ void check(bool okay, const char* message) {
 struct RelayFixture {
     std::vector<float> uplink;
     std::vector<std::uint8_t> up_tones,down_tones;
-    datapump::satellite::Orbit orbit{datapump::satellite::builtin_elements().at(59112)};
+    const datapump::tunnel::Relay* relay;
+    datapump::satellite::Orbit orbit;
     datapump::satellite::Site site{30.5052,-97.8203,240};
     double start=0,up_seconds=0,down_seconds=0;
+    explicit RelayFixture(std::string_view service="sonate-2")
+        :relay(datapump::tunnel::relay(service)),
+         orbit(datapump::satellite::builtin_elements().at(relay?relay->norad:0)) {}
+
+    void frame(const std::vector<std::uint8_t>& payload) {
+        using namespace datapump;
+        const auto path=relay->digipeater_path;
+        uplink=tunnel::transmit("N0CALL",path,payload);
+        up_tones=tunnel::transmit_tones("N0CALL",path,payload,{});
+        down_tones=tunnel::transmit_tones("N0CALL",path,payload,
+            tunnel::TransmitOptions{.path_repeated=true,.opening_flags=18,.closing_flags=4});
+        up_seconds=double(uplink.size())/sample_rate;
+        down_seconds=double(down_tones.size()*40)/sample_rate;
+    }
 };
 
 std::uint32_t tone_word(std::span<const std::uint8_t> tones,std::size_t offset,std::size_t count) {
@@ -50,15 +68,8 @@ RelayFixture relay_fixture(bool boundary=false) {
             payload[i]='A';
         }
     }
-    result.uplink=tunnel::transmit("N0CALL","DP0SNX",payload);
-    result.up_tones=tunnel::transmit_tones("N0CALL","DP0SNX",payload,{});
-    result.down_tones=tunnel::transmit_tones("N0CALL","DP0SNX",payload,
-        tunnel::TransmitOptions{.path_repeated=true,.opening_flags=18,.closing_flags=4});
-    result.up_seconds=double(result.uplink.size())/sample_rate;
-    result.down_seconds=double(result.down_tones.size()*40)/sample_rate;
+    result.frame(payload);
     const double base=result.orbit.epoch_utc();
-    const auto* relay=tunnel::relay("sonate-2");
-    if(!relay)throw std::runtime_error("SONATE-2 Tunnel relay fixture is missing");
     for(unsigned step=0;step<5760;++step) {
         const double candidate=base+step*30.;
         const auto up=result.orbit.at(candidate+result.up_seconds*.5,result.site);
@@ -83,11 +94,51 @@ RelayFixture relay_fixture(bool boundary=false) {
     throw std::runtime_error("No strong overhead SONATE-2 fixture pass in the catalog window");
 }
 
+// Score the public plan against the host's independent trajectory only
+// after scheduling. Use an actual exchange time but a short ARISS test
+// frame to isolate the relay capture decision from message recovery.
+RelayFixture aged_iss_exchange(RelayFixture fixture) {
+    using namespace datapump;
+    using namespace gui::tunnel_ui;
+    tunnel::Mission mission;
+    mission.station(fixture.site);
+    Settings s;
+    s.live=true;s.site=fixture.site;s.target=fixture.relay->id;
+    s.sweep_policy=SweepPolicy::page;s.divider=1;
+    mission.radius_miles(s.radius_miles);
+    SatellitePaths paths(RelayTranslation{});
+    const auto truth=paths.regenerative_orbit(25544).value();
+    check(truth.epoch_utc()==fixture.orbit.epoch_utc(),"Unexpected ISS publication");
+    for(int days=10;days<=16;++days) {
+        const auto offer=offer_pass(mission,s,fixture.orbit.epoch_utc()+days*86400.,5,false);
+        if(!offer)continue;
+        const auto& plan=offer->plan;
+        const auto limit=coverage(s,mission,*fixture.relay,plan.divider,false,plan.window.open,offer->end());
+        check(limit.fits()&&limit.phase_s>0.&&!plan.partial,"Incomplete aged ISS page");
+        for(std::size_t i=0;i<plan.exchanges();++i) {
+            fixture.start=plan.exchange_start(i);
+            const double utc=fixture.start+.5*fixture.up_seconds;
+            const auto predicted=fixture.orbit.at(utc,fixture.site).value();
+            const auto actual=truth.at(utc,fixture.site).value();
+            const auto tx=tunnel::doppler_tuning(*fixture.relay,predicted.range_rate_km_s);
+            const double error=std::abs(tx.uplink_hz*(1.-actual.range_rate_km_s/299792.458)-
+                                        fixture.relay->uplink_hz);
+            if(actual.elevation_deg<5.||error<=tunnel::packet_capture_hz)continue;
+            std::cout<<s.target<<" aged exchange "<<i<<" of "<<plan.exchanges()
+                     <<" at "<<std::fixed<<fixture.start<<" phase "<<limit.phase_s
+                     <<" elevation floor "<<limit.elevation_floor_deg<<" TX "<<limit.uplink_hz
+                     <<" RX "<<limit.downlink_hz<<" actual TX error "<<error<<std::defaultfloat<<'\n';
+            return fixture;
+        }
+    }
+    throw std::runtime_error("Aged ISS plans never missed virtual uplink capture");
+}
+
 std::array<Input,3> relay_stations(const RelayFixture& fixture,double tx_power=50) {
     using namespace datapump;
     std::array<Input,3> stations{};
     stations[0].id=10;
-    stations[0].radio.tunnel_norad=59112;
+    stations[0].radio.tunnel_norad=fixture.orbit.norad();
     stations[0].radio.site_valid=1;
     stations[0].radio.latitude=fixture.site.latitude_deg;
     stations[0].radio.longitude=fixture.site.longitude_deg;
@@ -99,7 +150,7 @@ std::array<Input,3> relay_stations(const RelayFixture& fixture,double tx_power=5
     for(std::size_t i=1;i<stations.size();++i) {
         auto& radio=stations[i];
         radio.listening=1;
-        radio.radio.tunnel_norad=59112;
+        radio.radio.tunnel_norad=fixture.orbit.norad();
         radio.radio.site_valid=1;
         radio.radio.latitude=fixture.site.latitude_deg;
         radio.radio.longitude=fixture.site.longitude_deg;
@@ -112,7 +163,7 @@ std::array<Input,3> relay_stations(const RelayFixture& fixture,double tx_power=5
 
 void relay_dials(const RelayFixture& fixture,std::array<Input,3>& stations) {
     using namespace datapump;
-    const auto* relay=tunnel::relay("sonate-2");
+    const auto* relay=fixture.relay;
     const auto up=fixture.orbit.at(fixture.start+fixture.up_seconds*.5,fixture.site);
     const auto delay=.35+2*up->range_km/299792.458;
     const auto down=fixture.orbit.at(fixture.start+fixture.up_seconds+delay+
@@ -336,6 +387,39 @@ void regenerative_tunnel_scene_requires_a_complete_real_uplink_and_tracks_receiv
     const auto out_after=outside.start+(outside.uplink.size()+block_size-1)/block_size*.02+.02;
     check(!relay_output(out_scene,out_stations,out_after,150)[0].generated,
           "below-horizon geometry produced a regenerative return");
+}
+
+void iss_packet_scene_keeps_aging_predictions_physical_on_both_bands() {
+    using namespace datapump;
+    for(const auto* id:{"iss-vhf","iss-uhf"}) {
+        RelayFixture good(id);
+        good.frame({'O','K'});
+        const auto passes=satellite::predict_passes(good.orbit,good.site,good.orbit.epoch_utc(),2*86400.,{},5.);
+        const auto high=std::ranges::find_if(passes,[](const auto& pass){return pass.peak_elevation_deg>=30.;});
+        check(high!=passes.end(),"No fresh ISS control pass");
+        good.start=high->peak_utc-10.;
+        const auto watts=satellite::ic7100_power_scale_watts(good.relay->uplink_hz);
+        auto stations=relay_stations(good,watts);
+        relay_dials(good,stations);
+        Scene fresh(RelayTranslation{});
+        check(!relay_packet(fresh,stations,good,good.start),
+              "ISS return appeared before its uplink ended");
+        const auto after=good.start+(good.uplink.size()+block_size-1)/block_size*.02+.02;
+        const auto received=relay_output(fresh,stations,after,150);
+        check(received[0].generated&&received[1].generated&&
+              received[0].energy>1e-5&&received[1].energy>1e-5,
+              "Fresh public ISS pass failed to carry a real ARISS packet on VHF or UHF");
+
+        const auto stale=aged_iss_exchange(good);
+        auto old_dials=relay_stations(stale,watts);
+        relay_dials(stale,old_dials);
+        Scene aged(RelayTranslation{});
+        (void)relay_packet(aged,old_dials,stale,stale.start);
+        const auto late=stale.start+(stale.uplink.size()+block_size-1)/block_size*.02+.02;
+        const auto missed=relay_output(aged,old_dials,late,150);
+        check(!missed[0].generated&&!missed[1].generated,
+              "An aged ISS prediction bypassed physical uplink capture");
+    }
 }
 
 double tone_power(const Samples& samples, double hz) {
@@ -796,6 +880,7 @@ int main() {
         terrestrial_spread_uses_shared_profiles_and_keeps_echo_tail();
         simplex_and_station_limit_are_enforced();
         regenerative_tunnel_scene_requires_a_complete_real_uplink_and_tracks_receivers();
+        iss_packet_scene_keeps_aging_predictions_physical_on_both_bands();
         std::cout << "virtual RF scene checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

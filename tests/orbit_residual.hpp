@@ -9,7 +9,7 @@
 #include <optional>
 #include <stdexcept>
 
-namespace sonate_study {
+namespace orbit_study {
 namespace satellite = datapump::satellite;
 
 struct Residual {
@@ -32,7 +32,7 @@ inline Vec3 ecef(const satellite::Position& p) {
     constexpr double a=6378.137, e2=6.6943799901413165e-3;
     if(!std::isfinite(p.latitude_deg)||!std::isfinite(p.longitude_deg)||
        !std::isfinite(p.altitude_km))
-        throw std::runtime_error("invalid SONATE geodetic position");
+        throw std::runtime_error("invalid geodetic position");
     const double lat=p.latitude_deg*std::numbers::pi/180.;
     const double lon=p.longitude_deg*std::numbers::pi/180.;
     const double s=std::sin(lat),c=std::cos(lat),n=a/std::sqrt(1.-e2*s*s);
@@ -63,13 +63,13 @@ inline Vec3 velocity(const satellite::Orbit& orbit,double utc,double shift) {
 inline Residual residual(const satellite::Orbit& first,const satellite::Orbit& later) {
     const double utc=later.epoch_utc();
     const auto target=later.at(utc,{0,0,0});
-    if(!target||!std::isfinite(utc))throw std::runtime_error("invalid SONATE comparison epoch");
+    if(!target||!std::isfinite(utc))throw std::runtime_error("invalid comparison epoch");
     const auto reference=detail::ecef(*target);
     const double half=first.period_seconds()*.5;
-    if(!(half>0&&std::isfinite(half)))throw std::runtime_error("invalid SONATE orbital period");
+    if(!(half>0&&std::isfinite(half)))throw std::runtime_error("invalid orbital period");
     const auto separation=[&](double shift) {
         const auto p=detail::shifted(first,utc,shift);
-        if(!p)throw std::runtime_error("invalid phase-shifted SONATE position");
+        if(!p)throw std::runtime_error("invalid phase-shifted position");
         return detail::norm(detail::ecef(*p)-reference);
     };
 
@@ -100,8 +100,8 @@ inline Residual residual(const satellite::Orbit& first,const satellite::Orbit& l
     const auto u=detail::velocity(first,utc,tau);
     if(!(std::isfinite(original)&&std::isfinite(distance)&&std::isfinite(tau)&&
          std::isfinite(detail::norm(v))&&std::isfinite(detail::norm(u-v))))
-        throw std::runtime_error("non-finite SONATE residual");
+        throw std::runtime_error("non-finite residual");
     return {original,tau,distance,
             detail::norm(u-v)};
 }
-} // namespace sonate_study
+} // namespace orbit_study
