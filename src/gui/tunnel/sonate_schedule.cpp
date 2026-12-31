@@ -77,7 +77,8 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
         c.plan.divider=100; // Compatibility label. The slot waveform fixes its rate.
         c.plan.train={sonate::max_pass_slots,1,sonate::spacing,true,required};
         c.plan.window={key,end,1,count};
-        c.plan.single_pass=settings.sweep_policy==SweepPolicy::page;
+        c.plan.single_pass=settings.sweep_policy==SweepPolicy::page||
+            (!resume&&settings.sweep_policy==SweepPolicy::automatic&&!settings.pass_percent);
         c.plan.extra_repair=count>required;
         c.plan.limited_repair=count<=required;
         c.plan.predicted_overlap_seconds=pass.end_utc-pass.start_utc;
@@ -118,9 +119,10 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
     empty.divider=100;
     empty.train={sonate::max_pass_slots,1,sonate::spacing,true,required};
     empty.sonate_required=required;
-    empty.single_pass=settings.sweep_policy==SweepPolicy::page;
-    // Prefer any complete fit to a partial one. Explicit one-pass mode
-    // declines partial work, even when there are no complete passes.
+    empty.single_pass=settings.sweep_policy==SweepPolicy::page||
+        (!resume&&settings.sweep_policy==SweepPolicy::automatic&&!settings.pass_percent);
+    // Auto and Page require a complete source in one pass. An operator's
+    // explicit percentage limit can still select partial progress.
     std::vector<satellite::Pass> usable;
     if(settings.live&&predictions) {
         usable=usable_windows(settings,*predictions,relay,100,true,passes);

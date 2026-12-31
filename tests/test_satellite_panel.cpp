@@ -11,6 +11,7 @@
 #include <fstream>
 #include <thread>
 #include "../src/gui/matrix/satellite_panel.hpp"
+#include "../src/gui/matrix/transmit_quiet.hpp"
 #include "datapump/satellite/places.hpp"
 #include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/legacy/world_map.hpp"
@@ -33,8 +34,99 @@ using namespace datapump::gui::matrix_ui;
 using F=ui::Field;
 using C=ui::Command;
 using P=ui::Page;
+namespace datapump::gui::matrix_ui {
+struct SatellitePanelTestAccess {
+    static void bind_reservation(SatellitePanel& panel,const satellite::Orbit& orbit,
+                                  satellite::Site site,double start,unsigned radius) {
+        const auto modes=satellite::catalog();
+        const auto it=std::ranges::find(modes,orbit.norad(),&satellite::Mode::norad);
+        panel.transfer_=SatelliteTransfer{};
+        panel.transfer_->index=it-modes.begin();
+        panel.transfer_->schedule=SatelliteSchedule::conditional;
+        panel.transfer_->start_utc=start;
+        panel.live_context_=SatellitePanel::LiveTransferContext{
+            site,{},radius,0,0,0,orbit,0,{},site};
+    }
+    static void bind_pass(SatellitePanel& panel,int norad,double channel,double until) {
+        const auto modes=satellite::catalog();
+        const auto it=std::ranges::find(modes,norad,&satellite::Mode::norad);
+        panel.active_=it-modes.begin();
+        panel.channel_=panel.accepted_channel_=channel;
+        std::lock_guard lock(panel.receive_pass_end_->mutex);
+        panel.receive_pass_end_->generation=41;
+        panel.receive_pass_end_->norad=norad;
+        panel.receive_pass_end_->channel=channel;
+        panel.receive_pass_end_->utc=until;
+    }
+    static bool cleared(const SatellitePanel& panel) {
+        std::lock_guard lock(panel.receive_pass_end_->mutex);
+        return panel.receive_pass_end_->generation==0&&panel.receive_pass_end_->utc==0&&
+            panel.receive_pass_end_->norad==0&&panel.receive_pass_end_->channel==0;
+    }
+};
+}
 namespace {
 void check(bool ok,std::string message) {if(!ok)throw std::runtime_error(message);}
+void receive_pass_boundary() {
+    const auto el=builtin_elements().at(44909);
+    const Orbit orbit(el.line1,el.line2);
+    const auto now=orbit.epoch_utc()+360;
+    const auto overhead=orbit.at(now,{});
+    check(overhead.has_value(),"Missing receive-boundary geometry");
+    const Site site{overhead->latitude_deg,overhead->longitude_deg,0};
+    const auto visible=predict_passes(orbit,site,now-600.,1800.,{},0.);
+    const auto pass=std::ranges::find_if(visible,[&](const auto& p) {
+        return p.start_utc<=now&&p.end_utc>=now;
+    });
+    check(pass!=visible.end(),"No zero-degree pass for receive boundary");
+    const auto guard=pass_uncertainty(orbit,site,now,*pass,0.,5);
+    const auto end=matrix_receive_pass_end(orbit,site,now,5);
+    check(guard.end_seconds&&end&&std::abs(*end-pass->end_utc-*guard.end_seconds-3.)<.01,
+          "Matrix closure did not use the setting-crossing uncertainty");
+    const auto planned=predict_passes(orbit,site,now-600.,1800.,{},5.);
+    check(!planned.empty()&&*end>planned.front().end_utc+3.,
+          "Matrix closure used the five-degree planner edge");
+    check(matrix_receive_pass_end(orbit,site,pass->end_utc+90.,5).has_value(),
+          "Delayed same-pass DATA could not establish its visibility boundary");
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    SatellitePanel panel(fields);
+    SatellitePanelTestAccess::bind_reservation(panel,orbit,site,now,5);
+    check(panel.live_pass_end()==end,"TX quiet did not use its frozen reservation geometry");
+    SatellitePanelTestAccess::bind_pass(panel,43803,435104000.,*end+600.);
+    check(panel.live_pass_end()==end,"An unrelated current relay moved the TX quiet horizon");
+    panel.finish_transfer();
+    check(!panel.live_pass_end(),"A discarded reservation retained a TX quiet horizon");
+    SatellitePanelTestAccess::bind_pass(panel,44909,145965000.,*end);
+    check(panel.receiving_pass_tail(now),"Assigned receive pass did not retain its tail");
+    panel.commit_link(145966000.);
+    check(!panel.receiving_pass_tail(now),"Receive pass tail retained an unrelated channel");
+    SatellitePanelTestAccess::bind_pass(panel,44909,145965000.,*end);
+    panel.stop();
+    check(SatellitePanelTestAccess::cleared(panel),"Stopped panel retained a prior pass generation");
+    SatellitePanelTestAccess::bind_pass(panel,44909,145965000.,*end);
+    panel.source_changed();
+    check(SatellitePanelTestAccess::cleared(panel),"Changed station source retained a prior pass boundary");
+}
+void transmit_quiet_clock() {
+    using namespace std::chrono;
+    const auto now=TransmitQuiet::Clock::time_point{seconds(100)};
+    TransmitQuiet quiet;
+    quiet.start(now,seconds(120),1000.);
+    check(quiet.remaining(now+seconds(3),5000.)==117.,
+          "Console quiet wait changed with the station timeline");
+    quiet.start(now,seconds(120),1000.,true,1080.);
+    check(quiet.remaining(now,1000.)==80.&&quiet.remaining(now+seconds(1),1060.)==20.&&
+          quiet.remaining(now+seconds(2),1081.)==0.,
+          "Virtual scheduled TX quiet did not advance and end with the same pass");
+    quiet.start(now,seconds(120),1000.,true);
+    check(quiet.remaining(now+seconds(1),1060.)==60.&&quiet.remaining(now+seconds(1),1060.,false)==0.,
+          "Virtual quiet used wall seconds or survived a replacement station epoch");
+    quiet.start(now,seconds(120),1000.,false,1080.);
+    check(quiet.remaining(now+seconds(5),1079.)==1.&&quiet.remaining(now+seconds(5),1081.)==0.,
+          "Qualified setting did not cap the physical scheduled TX wait");
+    quiet.clear();
+    check(quiet.remaining(now,1000.)==0.,"Cancelled TX quiet retained a deadline");
+}
 void plan_rollover() {
     SatelliteTransfer t{};
     t.schedule=SatelliteSchedule::conditional;
@@ -1422,6 +1514,23 @@ void accelerated_map() {
           "Evicting old spots pulled the map along at simulation speed");
     timeline.update(t+8*86400+1000,t+86400+1000,start+703s);
     check(timeline.utc()==t+6987,"Expired history stopped playing at 1x");
+    SatelliteTimeline virtual_time;
+    virtual_time.update(t,t,start,true);
+    virtual_time.seek(3600,false,start);
+    virtual_time.update(t+6,t+6,start+1s,true);
+    check(virtual_time.utc()==t+3606&&virtual_time.scroll().position==3600,
+          "Virtual preview did not retain its offset at the achieved clock rate");
+    check(!virtual_time.advance(start+5s)&&virtual_time.utc()==t+3606,
+          "A paused virtual station was advanced by wall time");
+    virtual_time.seek(7200,true,start+5s);
+    virtual_time.update(t+60,t+60,start+6s,true);
+    check(virtual_time.utc()==t+7206,"Virtual acceleration moved a dragged cursor");
+    virtual_time.seek(7200,false,start+6s);
+    virtual_time.update(t+120,t+120,start+7s,true);
+    check(virtual_time.utc()==t+7266,"Released virtual preview lost station time");
+    virtual_time.update(t-20,t-20,start+8s,true);
+    check(!virtual_time.selection()&&virtual_time.utc()==t-20,
+          "Virtual rewind retained a future preview");
     check(get(F::satellite_speed).selected=="1000","wrong startup speed");
     panel.poll(t,true,false,false);
     check(get(F::satellite_place).selected=="Cedar Park TX"&&get(F::satellite_latitude).text=="30.5129000"&&
@@ -3468,6 +3577,8 @@ int main(int argc,char** argv) {
         if(!all&&group!="--fm"&&group!="--radio"&&group!="--passes"&&group!="--maps"&&group!="--application")
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
+            receive_pass_boundary();
+            transmit_quiet_clock();
             plan_rollover();power_menu();tuning_scale();virtual_relay_tuning();receiver_controls();courtesy();ao7_paired_schedule();scheduled_contact(false,true);console_power_handoff();scheduled_poll_clock();
             places();station_height();gnss_station_application();geo_availability();geo_equipment();geo_contact(false);
             geo_contact(true);

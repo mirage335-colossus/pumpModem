@@ -154,6 +154,12 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
         Control rotation{Kind::choice,F::tunnel_map_rotation};
         rotation.scope=scope;rotation.label="Rotation";rotation.placement={.left=196,.bottom=8,.width=180,.height=28,.anchor_bottom=true};
         rotation.instance=static_cast<unsigned>(view.controls.size()+1);view.controls.push_back(rotation);
+        Control history{Kind::scrollbar,F::tunnel_history};
+        history.purpose=ControlPurpose::presentation;
+        history.horizontal_scrollbar=true;history.wheel_step=60;history.label="Map time";
+        history.help="Preview the next 24 hours. The left edge follows the current station clock. The radio stays live.";
+        history.placement={.left=384,.right=8,.bottom=10,.height=24,.anchor_bottom=true};
+        add(history);
         return view;
     }
     item(Kind::choice,F::satellite_orbit,C::none,"Orbit",8,116,128,"Switch between LEO and attended GEO operation.");
@@ -163,7 +169,7 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
     Control history{Kind::scrollbar,Field::satellite_history};
     history.scope=ScreenScope::matrix;history.purpose=ControlPurpose::presentation;
     history.horizontal_scrollbar=true;history.wheel_step=60;history.label="Map time";
-    history.help="Review history or preview the next 24 hours. Release for 1× playback, or follow at the receiver marker.";
+    history.help="Review history or preview the next 24 hours. Release to follow the virtual clock, or play at 1× with a physical radio. Follow at the receiver marker.";
     Control follow{Kind::action,Field::count,Command::satellite_follow};
     follow.scope=ScreenScope::matrix;follow.label="Follow receiver";
     follow.help="Return to the current live or processed simulation time.";

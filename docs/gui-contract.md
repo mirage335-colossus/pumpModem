@@ -246,9 +246,12 @@ time acceleration, added noise and terrestrial spread in this row. Hide
 spread for satellite tuning. Keep the host's **Acc** and **Skip to satellite**
 available when a send is scheduled, armed or keyed. **Reset** is the first
 command in **Acc** and returns the group to system UTC at 1×. Selecting
-**1×** alone preserves the timeline. Other transmit locks and the guest's
-read-only clock remain in force. While virtual, **Audio device** selects
-only the local RX and TX monitor output. Defer speaker discovery and opening
+**1×** alone preserves the timeline. A transmitting host can still launch
+a guest. Keep station changes locked and the guest clock read-only.
+While virtual, **Audio device** selects the local RX and TX monitor output.
+Its momentary [Bug action](virtual-transceiver.md#copy-a-virtual-bug-report)
+copies metadata and restores the display without changing the device.
+Defer speaker discovery and opening
 until an operating modem starts. Screensaver releases the local speaker
 and cancels any pending reopen while retaining the selection and shared
 clock. During operation, keep the monitor audible at 1×, 2× and 6×
@@ -259,11 +262,19 @@ exception is one
 **Virtual Transceiver Recording** entry with its own page, available only
 in **Developer mode**. Preserve the interface of every existing modem.
 
+Refresh visible satellite maps, globes and sky views at least once per
+second while time advances. A released timeline preview moves with elapsed
+station time, including achieved virtual acceleration. A drag holds the
+selected time. Previewing does not change the operating clock or tuning.
 In Satellite Tunnel, keep globe and sky rotation available throughout
 an armed send. Preserve the original drag coordinates across repaints.
 Changes to station coordinates still require an editable station.
 Keep visible waterfall rows across simplex turns. A completed local page
-returns to passive receive with an editable draft and no pending retry.
+returns to passive receive with an empty editor and no pending retry.
+Matrix Console, Matrix Satellite, Fast Console and Satellite Tunnel clear
+the submitted text only after successful local playback. A different draft,
+unrelated text during a file or noise send, and text from interrupted
+playback remain available. A later rig cleanup fault must still be shown.
 Only the operator can initiate a new transmission. Remote delivery
 never controls the local send state.
 
@@ -408,15 +419,17 @@ uses **IC-7100 USB** to follow RF Shift without changing RF power. With
 **Auto**, Satellite takes exclusive tracking control with the paired USB codec and shows its
 own live map. Its full-window and tab views share the same projection,
 camera, station and satellite. Escape returns from the expanded map.
-Both modems keep a horizontal time scrollbar below each satellite map and
+Legacy, Matrix and Tunnel keep a horizontal time scrollbar below each satellite map and
 globe, including the expanded view. The shared cursor for each modem
 previews 24 hours of orbital geometry and day/night shading without
 advancing the receiver, scheduling a message or tuning the radio.
 A drag holds the selected time. Release away from the receiver marker
-starts real-time playback from that instant, even during accelerated or
-stalled simulation. Release at the marker to follow the receiver. This applies
+starts playback from that instant. With a virtual radio it advances by
+the actual elapsed virtual time, including slowdown under load. Physical
+radios and standalone simulations use wall time. Release at the marker
+to follow the receiver. This applies
 to Screensaver, the compact maps and their full-window counterparts.
-Legacy follows live time at the left edge. Matrix also retains simulation
+Legacy and Tunnel follow live time at the left edge. Matrix also retains simulation
 history and provides **Follow receiver** to return from either direction.
 Legacy's **Satellites** and **Passes** rows share a second line for
 [pass-start and receive Doppler uncertainty](legacy-modem.md#live-satellite-operation).

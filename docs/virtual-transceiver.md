@@ -90,7 +90,9 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
 
 * **Virtual (host)** starts an independent simplex station. Choose
   **Virtual (guest)** on the running host for each additional station, up to
-  seven. The host stays selected. Each new process runs the same executable,
+  seven. You can do this while the host transmits. The host stays selected
+  and its stream continues. A late listener hears only the remaining signal
+  and can miss acquisition. Each new process runs the same executable,
   has its own controls and can use only the guest radio. Select a modem,
   tune the stations to overlapping RF passbands, then operate their usual
   transmit controls. A keyed radio cannot listen. Other radios hear the mix,
@@ -150,6 +152,43 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   flat noise contribution relative to the background. Even at 0 dB it adds
   noise. The −60 dB default keeps that contribution small. Reducing it cannot
   clean up a historical recording.
+
+## Copy a virtual bug report
+
+Choose **Audio device → Bug** in an operating virtual station. The menu
+briefly shows the copy result and returns to the same monitor selection.
+Paste the report somewhere you control before copying the next one.
+For a missed exchange, take one copy from the host and another from the
+receiving guest while both stations are still open. Match the UTC windows
+and clock epochs. The two processes cannot look up each other's results.
+
+Each station holds its last 512 events in RAM and counts older events it
+discarded. Leaving the virtual station clears that history and invalidates
+pending clipboard requests. A copy already made belongs to the system
+clipboard and may remain in clipboard history. There is no automatic
+upload, report file or recording. Reports omit message and file contents,
+names, callsigns, keys, site coordinates, raw audio and decoded symbol
+values. Timing and length classes can still identify activity.
+
+* Compare simulated UTC with elapsed wall seconds. The requested rate
+  is a ceiling. A change of clock epoch can indicate a skip or reset.
+  `n10` rounds the local length up in ten-bit units. Packed lengths can
+  differ from editor byte counts. `CPU_s` is cumulative process CPU time
+  since attachment, summed across threads. Matrix includes CPU and GPU
+  assignment counts, workers and sample backlog where measured. A
+  `RX-closed` event marks receiver closure before deferred attachment
+  checks. Legacy observations can be individual characters. An unmeasured
+  backend gives no evidence of accelerator use. Reports omit hardware
+  identifiers and cannot by themselves qualify a machine's capacity.
+* On the host, compare the scheduled count with relay emissions and
+  losses such as `outside-capture` or `weak-uplink`. A played transmission
+  gives no information about the guest's reception.
+* On the guest, `p` is the public SONATE-2 position from 0 through 149.
+  Strong and weak are confidence classes. Only after page verification
+  does the receiver compare the observations it used with the recovered
+  codeword and list `correct` and `wrong` positions. With no verified page
+  the listener cannot know which guesses were right. A pass boundary
+  alone provides no evidence that any particular message was sent.
 
 ## Codex as a guest operator
 
@@ -290,11 +329,12 @@ strong SONATE-2 positions without delivering a message. Only the
 ordinary receiver can recover and verify the page. See the
 [relay model and limits](satellite-tunnel.md#virtual-packet-relays).
 
-**Transmission complete** ends the local send and releases the message
+**Transmission complete** ends the local send, clears the sent text and releases the message
 controls, even when the other station was silent or absent. Ask the
-other operator for confirmation in a new message if needed. A genuinely
-partial Auto or percentage page can be resumed explicitly. Editing the
-draft starts a new message and discards that continuation.
+other operator for confirmation in a new message if needed. Auto plans a
+new scheduled page only when it fits in one pass. An explicit percentage
+limit can leave a partial page for a separately approved continuation.
+Editing the draft discards that continuation.
 
 ## What the propagation model covers
 

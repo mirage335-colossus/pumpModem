@@ -74,6 +74,33 @@ void all_protection_classes_and_dedup() {
     }
 }
 
+void verified_position_review() {
+    const auto record=seal_page({},"0",Bytes{'a','b','3','p','i'},1798584738);
+    const auto code=sonate::encode(record,54);
+    sonate::PageReceiver audit({},"0",{},true),ordinary({},"0");
+    for(int i=0;i<56;++i) {
+        const auto slot=indexed(i);
+        const auto vote=decision(slot,static_cast<std::uint8_t>(code[slot.position]^(i==0?1:0)));
+        const auto received=audit.observe(slot.utc,vote);
+        const auto control=ordinary.observe(slot.utc,vote);
+        check(control.message.has_value()==received.message.has_value()&&
+              !control.review.required&&control.review.correct.none()&&control.review.wrong.none(),
+              "Virtual review affected delivery or retained physical receiver metadata");
+        const auto& review=received.review;
+        if(!received.message) {
+            check(review.correct.none()&&review.wrong.none()&&!review.required,
+                  "Unverified decisions claimed position correctness");
+            continue;
+        }
+        check(received.message->bytes==control.message->bytes&&review.required==54&&
+              review.wrong.count()==1&&review.wrong[indexed(0).position]&&
+              review.correct.count()==static_cast<unsigned>(i),
+              "Position review missed a confident but erroneous decision");
+        return;
+    }
+    check(false,"Position review did not recover the single incorrect symbol");
+}
+
 void split_passes_and_fresh_page_priority() {
     constexpr std::int64_t origin = 1798584738;
     const Bytes source{'a','b','3','p','i'};
@@ -464,6 +491,7 @@ int main(int argc,char** argv) try {
     }
     check(argc==1,"usage: test_tunnel_sonate_live [--rf CN0 SEED BLOCKED_PERCENT]");
     all_protection_classes_and_dedup();
+    verified_position_review();
     split_passes_and_fresh_page_priority();
     wrong_channel_and_capture_gap();
     calendar_guards();

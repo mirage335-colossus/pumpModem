@@ -759,6 +759,8 @@ void exclusive_output_recovery() {
     wait([&]{const auto& status=controller.field(F::fast_status).text;
         return status.find("fixture busy")!=std::string::npos&&status.find("Shared TX")!=std::string::npos;},
         "Exclusive output failure did not reach the Fast status");
+    check(controller.field(F::fast_text).text=="fox",
+        "Fast cleared a text draft when the selected output never played it");
     check(fixture::playback_opens==before+1,
         "Fast silently retried a busy Exclusive output");
     {
@@ -1079,6 +1081,8 @@ void continuous_console() {
     wait([&] {return controller.active()&&fixture::capture_active==1&&fixture::capture_opens>opens_before_tx&&
         controller.field(F::fast_text).enabled&&!controller.enabled(C::fast_cancel);},
         "Simplex transmit did not finish and automatically resume reception");
+    check(controller.field(F::fast_text).text.empty(),
+        "Fast retained the submitted text after local playback completed");
     const auto emitted_tape_time=controller.field(F::fast_epoch).text;
     check(emitted_tape_time!=original_tape_time&&emitted_tape_time.size()>=12&&emitted_tape_time.size()<=16&&
           emitted_tape_time[4]=='-'&&emitted_tape_time[7]=='-'&&emitted_tape_time[10]==' ',

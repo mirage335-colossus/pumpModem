@@ -124,6 +124,7 @@ struct PageReceiver::Impl {
     Keys keys;
     std::string channel;
     Assembler deliveries;
+    const bool review_positions;
     Detector detector,nominal_detector;
     Detector alternate_detector;
     Segment current;
@@ -135,8 +136,8 @@ struct PageReceiver::Impl {
     std::vector<float> samples;
     double origin=0,gathering=-1;
     Input input=Input::fm;
-    Impl(Keys k,std::string c,const Observations& prior)
-        :keys(std::move(k)),channel(std::move(c)),deliveries(keys,channel,25) {
+    Impl(Keys k,std::string c,const Observations& prior,bool review)
+        :keys(std::move(k)),channel(std::move(c)),deliveries(keys,channel,25),review_positions(review) {
         if(prior.count()) {
             auto& p=previous.emplace_back();
             for(unsigned i=0;i<coordinates;++i)if(prior.at[i])
@@ -161,6 +162,17 @@ struct PageReceiver::Impl {
                 result.message=std::move(message);
                 result.continuation=combined;
                 result.ranked=ranked;
+                if(review_positions) {
+                    // Reconstruct only this verified word, locally. Include
+                    // weak candidates that a ranked trial left out.
+                    auto& review=result.review;
+                    review.required=static_cast<unsigned>(page_coded_bytes-page->erased.size());
+                    const auto code=encode(page->record,review.required);
+                    for(unsigned i=0;i<coordinates;++i) {
+                        const auto& d=evidence.decisions[i];
+                        if(d.weak())(d.value==code[i]?review.correct:review.wrong).set(i);
+                    }
+                }
             }
             return;
         }
@@ -229,6 +241,7 @@ struct PageReceiver::Impl {
             result.message=std::move(previous_result->message);
             result.continuation=previous_result->continuation;
             result.ranked=previous_result->ranked;
+            result.review=previous_result->review;
             result.refined=true;
         } else if(d.weak())search(result,current.evidence);
         return result;
@@ -305,8 +318,8 @@ struct PageReceiver::Impl {
     }
 };
 
-PageReceiver::PageReceiver(Keys keys,std::string channel,Observations history)
-    :impl_(std::make_unique<Impl>(std::move(keys),std::move(channel),history)){}
+PageReceiver::PageReceiver(Keys keys,std::string channel,Observations history,bool review)
+    :impl_(std::make_unique<Impl>(std::move(keys),std::move(channel),history,review)){}
 PageReceiver::~PageReceiver()=default;
 void PageReceiver::discontinuity(){impl_->gap();}
 void PageReceiver::rebase(double utc) {

@@ -84,6 +84,9 @@ struct Events {
     std::function<void(TimeFix,unsigned)> time_fix;
     std::function<void(std::string_view,double,std::string_view)> tuning;
     std::function<void()> plot_gap;
+    // All locally required source audio was played. Receipt and cleanup
+    // errors cannot turn this event into a retry authorization.
+    std::function<void()> playback_complete;
 };
 // Locally sealed data only. No received event can create or extend a send.
 // Only incomplete transfers can retain the sealed record for a new approval.

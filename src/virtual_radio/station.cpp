@@ -1,4 +1,5 @@
 #include "datapump/virtual_radio/station.hpp"
+#include "diagnostics.hpp"
 #include "datapump/virtual_radio/scene.hpp"
 #include "datapump/virtual_radio/speaker.hpp"
 #include "datapump/virtual_radio/transport.hpp"
@@ -94,6 +95,7 @@ class Station final : public Endpoint {
         std::uint32_t sequence=0;
     };
     const bool child;
+    DiagnosticLog diagnostics;
     std::unique_ptr<Channel> upstream;
     std::array<Peer,max_stations> peers;
     std::mutex joining;
@@ -132,16 +134,9 @@ class Station final : public Endpoint {
     bool speaker_unavailable=false;
     std::jthread worker;
 
-    Emission prepare(std::stop_token token) {
-        std::unique_lock guard(lock);
-        ready.wait(guard,token,[&]{return ended || !readable || reset;});
-        // Keying alone and a scheduled start can have intentional silence.
-        // Once PCM begins, a slow producer must slow every simulated station.
-        ready.wait(guard,token,[&]{return ended || !ptt || !streaming || writing || reset;});
-        Emission e{};
-        Input& in=e.input;
-        in.radio=settings;
-        auto& r=in.radio;
+    // Called under lock by both the RF path and a requested diagnostic snapshot.
+    Radio tuned_radio() const {
+        Radio r=settings;
         // The same reference drives RX and TX. Recorded RF and the
         // spacecraft's own translation remain in their original frames.
         const double ratio=1.+rf_error*1e-6;
@@ -156,6 +151,18 @@ class Station final : public Endpoint {
         r.bandwidth_hz=dial.bandwidth_hz;
         r.noise_db=noise;
         if(planned_power || !(r.power_w>0))r.power_w=dial.power_w;
+        return r;
+    }
+    Emission prepare(std::stop_token token) {
+        std::unique_lock guard(lock);
+        ready.wait(guard,token,[&]{return ended || !readable || reset;});
+        // Keying alone and a scheduled start can have intentional silence.
+        // Once PCM begins, a slow producer must slow every simulated station.
+        ready.wait(guard,token,[&]{return ended || !ptt || !streaming || writing || reset;});
+        Emission e{};
+        Input& in=e.input;
+        in.radio=tuned_radio();
+        auto& r=in.radio;
         // The speaker is a listener in its own right. A pass change can
         // close modem capture or leave it idle until a later rise. Never
         // require a modem reader just to hear this station's tuned RF.
@@ -188,6 +195,8 @@ class Station final : public Endpoint {
     void deliver(const Input& in,const Reception& result) {
         std::lock_guard guard(lock);
         const bool discontinuity=result.epoch!=generation.load();
+        if(discontinuity||result.rate!=rate)
+            diagnostics.append({Modem::station,Outcome::clock},result.utc,result.epoch,result.rate);
         if(discontinuity) {
             readable=false;
             packet.clear();uplink.clear();
@@ -363,6 +372,7 @@ public:
     }
     void close() noexcept {
         ended=true;
+        diagnostics.clear();
         worker.request_stop();
         ready.notify_all();
         if(worker.joinable())worker.join();
@@ -415,6 +425,23 @@ public:
         }
     }
     bool guest() const noexcept override {return child;}
+    void log(const Diagnostic& event) noexcept override {
+        std::lock_guard guard(lock);
+        if(!ended)diagnostics.append(event,time,generation,rate);
+    }
+    std::string report() {
+        Radio r;
+        double utc,sample,rf;
+        std::uint64_t epoch;
+        unsigned speed;
+        {
+            std::lock_guard guard(lock);
+            r=tuned_radio();
+            sample=sample_error;rf=rf_error;
+            utc=time;epoch=generation;speed=rate;
+        }
+        return diagnostics.report(child,utc,epoch,speed,r,sample,rf);
+    }
     bool disconnected() const noexcept {return ended;}
     std::size_t guests() const noexcept {return population;}
     unsigned speed() const noexcept override {return rate;}
@@ -573,6 +600,7 @@ void start(std::unique_ptr<Channel> channel,double initial_utc=0) {
     if(active())throw std::runtime_error("A virtual station is already running.");
     auto s=std::make_shared<Station>(std::move(channel),initial_utc);
     s->start();
+    if(!s->guest())s->log({Modem::station,Outcome::clock});
     station.store(std::move(s));
 }
 }
@@ -586,6 +614,10 @@ bool supported() noexcept {
 }
 void start_host(double initial_utc) {start({},initial_utc);}
 void start_guest() {start(Channel::accept_guest());}
+std::string bug_report() {
+    if(auto s=current())return s->report();
+    return {};
+}
 void launch_guest(bool user_started) {
     if(auto s=current())s->launch(user_started);
     else throw std::runtime_error("Select Virtual (host) first.");

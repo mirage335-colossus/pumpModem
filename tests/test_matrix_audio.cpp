@@ -3623,7 +3623,58 @@ void require_satellite_if() {
 // A dated, real-audio DATA fixture. The physical radio retunes in steps.
 // Between steps the remaining frequency follows a curved LEO trajectory.
 // The 120 Hz persistent offset represents a calibrated transponder offset.
+void require_satellite_pass_boundary() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const Profile profile{.copies=1,.address_mode=AddressMode::utc,
+        .satellite_channel=SatelliteChannel::scheduled(44909)};
+    const auto key=Crypto::amateur();
+    const auto opening=utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}},profile);
+    const auto start=opening-milliseconds(250);
+    const double epoch=duration<double>(start.time_since_epoch()).count();
+    constexpr std::uint16_t word=0x2a5;
+    auto pcm=modulate_audio(profile,expected_utc_schedule(profile,key,opening,0),word,.22f);
+    constexpr std::size_t prefix=rate/4;
+    captured.assign(prefix+pcm.size()+2*profile.audio_samples(profile.block_samples())+rate,0.f);
+    std::copy(pcm.begin(),pcm.end(),captured.begin()+prefix);
+    std::mt19937 random(53219);
+    std::normal_distribution<float> noise(0.f,.001f);
+    for(auto& sample:captured)sample+=noise(random);
+    capture_segments={{0,start}};
+    fixture_iq_rate=profile.iq_rate();
+    Search search;
+    search.compute=Compute::cpu;search.workers=2;search.carrier_radius_hz=0;
+    search.quiet_slots=satellite_quiet_slots;search.spread=false;search.keep_detector=false;
+    const double boundary=epoch+(captured.size()-rate/2.)/rate;
+    for(unsigned mode=0;mode<3;++mode) {
+        unsigned words=0,physical=0,ended=0;
+        const audio::ReceiveTuning tune=[&](double utc)->std::optional<audio::TuningSegment> {
+            audio::TuningSegment segment{0.,0.,utc+.1,1};
+            if(mode)segment.satellite_pass_end_utc=boundary;
+            if(mode==2&&utc>epoch+double(prefix+pcm.size()/2)/rate)segment.generation=2;
+            return segment;
+        };
+        listen(profile,key,search,"fixture",[&](SessionUpdate update) {
+            processed_iq_samples.store(update.processing.received);
+            for(const auto& receipt:update.receipts) {
+                if(receipt.decision==Decision::data&&receipt.payload==word)++words;
+                if(receipt.decision==Decision::complete)
+                    receipt.satellite_pass_end?++ended:++physical;
+            }
+        },{},{},{},{},false,tune);
+        if(mode==0&&(words!=1||physical||ended))
+            throw std::runtime_error("Finite satellite audio synthesized pass or quiet completion");
+        if(mode==1&&(words!=1||physical||ended!=1))
+            throw std::runtime_error("Dated one-pass boundary failed to close the assigned DATA episode");
+        if(mode==2&&(words||physical||ended))
+            throw std::runtime_error("Satellite boundary combined a discontinuous DATA word");
+    }
+    capture_segments.clear();captured.clear();fixture_iq_rate=sample_rate;
+}
+
 void require_live_satellite_tuning() {
+    require_satellite_pass_boundary();
     using namespace datapump;
     using namespace datapump::matrix;
     using namespace std::chrono;

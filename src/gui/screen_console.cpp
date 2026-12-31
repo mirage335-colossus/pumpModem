@@ -183,7 +183,7 @@ const std::vector<Control>& console_screen() {
             transceiver(Kind::choice,Field::transceiver_receive_path,Slot::transceiver_receive_path,"Fixed RX",
                 "IC-7100 USB. For Fast following a Legacy satellite and for fixed Legacy or Matrix dials, Auto uses ordinary receiver audio. Force WideIF selects the 12 kHz IF and puts the speaker in FM. Legacy and Matrix satellite data always use WideIF. Legacy voice uses ordinary audio."),
             transceiver(Kind::choice,Field::transceiver_device,Slot::transceiver_device,"Audio device",
-                "With a virtual transceiver, this selects local monitoring for received and transmitted audio. DISABLED mutes the local speaker while the virtual modem device remains connected internally."),
+                "With a virtual transceiver, select local monitoring for received and transmitted audio. DISABLED mutes the speaker. Bug copies recent virtual session metadata to the clipboard without changing the audio device."),
             transceiver(Kind::choice,Field::transceiver_channels,Slot::transceiver_channels,"Channels",
                 "Select the audio channels for the shared device. The paired IC-7100 uses left-channel RX and stereo TX."),
             transceiver(Kind::text,Field::transceiver_rf_shift,Slot::transceiver_rf_shift,"RF shift (Hz)",

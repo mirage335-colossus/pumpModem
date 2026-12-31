@@ -7,7 +7,7 @@
 
 namespace datapump::gui {
 // The scrollbar measures seconds. The receiver owns the live pivot.
-// Released previews advance at 1x, independent of receiver/DSP progress.
+// Released previews use wall time, or the actual virtual station clock.
 class SatelliteTimeline {
     struct Range {
         double now=0,first=0;
@@ -18,21 +18,27 @@ class SatelliteTimeline {
     std::optional<double> selected_;
     using Clock=std::chrono::steady_clock;
     Clock::time_point resumed_{};
+    bool virtual_clock_=false;
 public:
     static constexpr int ahead=24*60*60;
     bool playing() const {return selected_.has_value()&&!drag_;}
-    // Advance in whole display seconds, carrying sub-second time across
-    // polls. Never derive playback speed from the simulated UTC clock.
+    // Physical-radio previews advance in whole wall seconds, carrying the
+    // fraction across polls. Virtual previews advance only in update().
     bool advance(Clock::time_point wall=Clock::now()) {
-        if(!playing()||wall<=resumed_)return false;
+        if(virtual_clock_||!playing()||wall<=resumed_)return false;
         const auto elapsed=std::chrono::duration_cast<std::chrono::seconds>(wall-resumed_);
         if(!elapsed.count())return false;
         resumed_+=elapsed;
         *selected_+=double(elapsed.count());
         return true;
     }
-    void update(double now,double earliest,Clock::time_point wall=Clock::now()) {
-        advance(wall);
+    void update(double now,double earliest,Clock::time_point wall=Clock::now(),bool virtual_clock=false) {
+        if(virtual_clock_!=virtual_clock) {
+            virtual_clock_=virtual_clock;
+            resumed_=wall;
+        }
+        if(virtual_clock&&playing()&&now>=range_.now)*selected_+=now-range_.now;
+        else advance(wall);
         if(now<range_.now)follow();
         range_={now,std::min(earliest,now)};
         if(drag_&&earliest<now&&drag_->now<earliest)drag_=range_;

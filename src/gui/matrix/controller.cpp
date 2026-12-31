@@ -1,5 +1,6 @@
 #include "controller.hpp"
 #include "datapump/virtual_radio/device.hpp"
+#include "datapump/virtual_radio/diagnostics.hpp"
 #include "datapump/capture_observer.hpp"
 #include "datapump/matrix/console_if.hpp"
 
@@ -21,6 +22,7 @@
 #include "satellite_panel.hpp"
 #include "satellite_calibration.hpp"
 #include "satellite_capture.hpp"
+#include "transmit_quiet.hpp"
 #include "test_suite_batch.hpp"
 #include "test_suite_failures.hpp"
 #include "waterfall.hpp"
@@ -796,6 +798,8 @@ struct Controller::Impl {
         double previous_tick, pair_until;
         bool opening_seen=false,cancel_requested=false;
         std::string_view waiting_for{};
+        std::shared_ptr<virtual_radio::Endpoint> station;
+        std::uint64_t bits=0;
     };
     std::optional<ScheduledTx> scheduled_tx;
     void show_queued_message() {
@@ -814,6 +818,7 @@ struct Controller::Impl {
             return;
         }
         auto& text=fields[index(Field::matrix_message_text)];
+        if(!pending_playback_has_text||text.text!=pending_playback_text)return;
         text.text.clear();
         ++text.text_history_revision;
         refresh_draft();
@@ -1082,10 +1087,16 @@ struct Controller::Impl {
     // capture, acknowledge a quiet slot or reset the receiver's sample clock.
     datapump::execution::Task playback;
     struct PlaybackResult {
-        bool cancelled;
+        bool cancelled=false;
         std::string error;
+        bool waveform_complete=false;
     };
     std::optional<PlaybackResult> pending_playback;
+    std::string pending_playback_text;
+    bool pending_playback_has_text=false;
+    bool pending_virtual_send=false;
+    std::uint64_t pending_playback_bits=0;
+    std::shared_ptr<datapump::virtual_radio::Endpoint> pending_virtual_endpoint;
     bool selected=false, closing=false, suspended=false;
     std::atomic_bool running=false;
     struct SuiteRequest {
@@ -1113,6 +1124,29 @@ struct Controller::Impl {
     std::string operation_workspace;
     ActivityWindow::Counts suite_work_total{};
     bool live_listener=false, live_start_pending=false, live_ready=false;
+    std::shared_ptr<datapump::virtual_radio::Endpoint> virtual_rx_endpoint;
+    std::uint64_t virtual_rx_words=0,virtual_rx_cpu_seen=0,virtual_rx_gpu_seen=0;
+    void begin_virtual_rx_evidence() {
+        virtual_rx_endpoint=live_listener?datapump::virtual_radio::endpoint():nullptr;
+        virtual_rx_words=0;
+        virtual_rx_cpu_seen=processing.cpu_assignments();
+        virtual_rx_gpu_seen=processing.gpu_assignments();
+    }
+    void record_virtual_rx(datapump::virtual_radio::Outcome outcome) {
+        if(!virtual_rx_endpoint)return;
+        using namespace datapump::virtual_radio;
+        const auto cpu=processing.cpu_assignments(),gpu=processing.gpu_assignments();
+        const auto cpu_delta=cpu>=virtual_rx_cpu_seen?cpu-virtual_rx_cpu_seen:cpu;
+        const auto gpu_delta=gpu>=virtual_rx_gpu_seen?gpu-virtual_rx_gpu_seen:gpu;
+        virtual_rx_cpu_seen=cpu;virtual_rx_gpu_seen=gpu;
+        const auto backend=cpu_delta&&gpu_delta?Backend::mixed:
+            gpu_delta?Backend::gpu:cpu_delta?Backend::cpu:Backend::unknown;
+        record(virtual_rx_endpoint,{.modem=on_satellite?Modem::matrix_satellite:Modem::matrix,
+            .outcome=outcome,.bits=virtual_rx_words*10,.backend=backend,
+            .cpu_jobs=cpu_delta,.gpu_jobs=gpu_delta,.workers=processing.workers,
+            .backlog_samples=processing.backlog_samples,.peak_backlog_samples=processing.peak_backlog_samples});
+        virtual_rx_words=0;
+    }
     bool survey_listener=false;
     bool survey_selected() const {
         const auto& operation=fields[index(Field::satellite_operation)].selected;
@@ -1132,7 +1166,10 @@ struct Controller::Impl {
     }
     std::chrono::steady_clock::time_point retry_live_at{};
     std::optional<ReplayClock::time_point> preset_reset_at;
-    std::chrono::steady_clock::time_point transmit_after{};
+    TransmitQuiet transmit_quiet;
+    std::weak_ptr<virtual_radio::Endpoint> quiet_station;
+    bool quiet_virtual=false;
+    std::uint64_t quiet_epoch=0;
     ReplayClock::time_point quiet_cancel_at{};
     std::optional<std::chrono::seconds> shown_quiet_cancel_delay;
     std::chrono::steady_clock::time_point notice_until{};
@@ -1244,7 +1281,13 @@ struct Controller::Impl {
     static constexpr auto quiet_cancel_lockout=std::chrono::seconds(5);
 
     bool tx_quiet_wait(ReplayClock::time_point now) const {
-        return now<transmit_after;
+        return tx_quiet_remaining(now)>0.;
+    }
+    double tx_quiet_remaining(ReplayClock::time_point now) const {
+        const auto station=quiet_station.lock();
+        const bool same=!quiet_virtual||(station&&station==virtual_radio::endpoint()&&quiet_epoch==station->epoch());
+        const double utc=station?station->utc():satellite_clock();
+        return transmit_quiet.remaining(now,utc,same);
     }
 
     // An active operation keeps its own Cancel action. A live listener
@@ -1252,8 +1295,9 @@ struct Controller::Impl {
     std::optional<std::chrono::seconds> quiet_cancel_delay(ReplayClock::time_point now) const {
         if(!tx_quiet_wait(now)||suite_active()||queued_transmit||transmit_worker||
            replay_playing||(running&&!live_listener))return {};
-        const auto until=std::min(transmit_after,quiet_cancel_at);
-        return std::chrono::ceil<std::chrono::seconds>(std::max(until-now,ReplayClock::duration::zero()));
+        const auto lockout=std::max(0.,std::chrono::duration<double>(quiet_cancel_at-now).count());
+        return std::chrono::ceil<std::chrono::seconds>(
+            std::chrono::duration<double>(std::min(tx_quiet_remaining(now),lockout)));
     }
 
     std::string_view editor_mode() const { return fields[index(Field::matrix_editor_mode)].selected; }
@@ -3797,6 +3841,18 @@ struct Controller::Impl {
     void accept_receipt(const std::shared_ptr<const datapump::matrix::Receipt>& observed) {
         const auto& receipt=*observed;
         messages.accept(receipt,signals(),signal_detail(),receive_generation,waterfall.iq_rate());
+        const auto completion=messages.take_completion();
+        if(virtual_rx_endpoint) {
+            using namespace datapump::virtual_radio;
+            if(receipt.decision==datapump::matrix::Decision::data&&receipt.payload)++virtual_rx_words;
+            if(completion!=MessageHistory::Completion::none) {
+                const auto outcome=completion==MessageHistory::Completion::pass_end?Outcome::pass_end:
+                    completion==MessageHistory::Completion::incomplete?Outcome::incomplete:Outcome::received;
+                record_virtual_rx(outcome);
+            } else if(receipt.satellite_pass_end) {
+                record_virtual_rx(Outcome::pass_end);
+            }
+        }
         const auto address_label=receipt.address_mode==datapump::matrix::AddressMode::utc?"UTC address ":"ordinal ";
         const auto scored=static_cast<double>(receipt.scored_through)/waterfall.iq_rate();
         std::ostringstream line;
@@ -3816,11 +3872,13 @@ struct Controller::Impl {
                     <<" ppm · drift "<<std::setprecision(6)<<receipt.drift_hz_per_second
                     <<" Hz/s"<<std::noshowpos;
         } else if(receipt.decision==datapump::matrix::Decision::complete) {
-            ++completed_messages;
-            line<<"MESSAGE COMPLETE";
+            if(!receipt.satellite_pass_end)++completed_messages;
+            line<<(receipt.satellite_pass_end?"PASS ENDED · reception may be partial":"MESSAGE COMPLETE");
             if(open_message_ordinal)line<<" · "<<address_label<<*open_message_ordinal;
-            const auto quiet=messages.quiet_target();
-            line<<" · "<<quiet<<" scored quiet "<<(quiet==1?"slot":"blocks");
+            if(!receipt.satellite_pass_end) {
+                const auto quiet=messages.quiet_target();
+                line<<" · "<<quiet<<" scored quiet "<<(quiet==1?"slot":"blocks");
+            }
             open_message_ordinal.reset();
         } else if(receipt.decision==datapump::matrix::Decision::uncertain) {
             line<<"Uncertain observation · "<<address_label<<receipt.ordinal;
@@ -4778,9 +4836,10 @@ void Controller::update_satellite(bool visible) {
     // capture cannot monopolize tracking. This timer never scores silence.
     const bool completing=word_seconds>0&&closing_profile&&p.messages.awaiting_completion()&&
         p.messages.quiet_target()==datapump::matrix::satellite_quiet_slots&&
-        Impl::ReplayClock::now()-p.last_satellite_data<std::chrono::duration<double>(
+        (p.satellites.receiving_pass_tail(p.satellite_clock())||
+         Impl::ReplayClock::now()-p.last_satellite_data<std::chrono::duration<double>(
             closing_profile->max_word_samples()/closing_profile->iq_rate_hz()*
-            closing_profile->receive_quiet_span(datapump::matrix::satellite_quiet_slots)+3.);
+            closing_profile->receive_quiet_span(datapump::matrix::satellite_quiet_slots)+3.));
     const bool was_maintaining=p.satellites.maintaining();
     p.satellites.retain_if_pep(p.automatic_satellite_calibration()&&p.satellite_calibration_current());
     if(p.satellites.poll(p.satellite_clock(),visible,p.live_selected()&&!p.suite_active(),transmitting(),
@@ -5285,7 +5344,11 @@ void Controller::poll(bool satellite_visible) {
     };
     const bool playback_finished=impl_->pending_playback.has_value();
     if(playback_finished) {
+        const bool was_scheduled=impl_->scheduled_tx.has_value();
+        const auto completed_station=was_scheduled?impl_->scheduled_tx->station:nullptr;
+        const auto completed_pass_end=was_scheduled?impl_->satellites.live_pass_end():std::nullopt;
         auto result=std::move(*impl_->pending_playback);
+        const bool waveform_played=result.waveform_complete;
         // A drained PCM stream alone cannot establish a safe return to RX.
         // Preserve that fault even if the operator cancelled during cleanup.
         if(auto fault=impl_->satellites.end_transmit();!fault.empty()) {
@@ -5300,9 +5363,13 @@ void Controller::poll(bool satellite_visible) {
         impl_->transmit_worker=false;
         if(impl_->scheduled_tx) {
             const bool cancelled=result.cancelled||impl_->scheduled_tx->cancel_requested;
-            const bool played=!cancelled&&result.error.empty();
+            const bool played=waveform_played;
+            virtual_radio::record(impl_->scheduled_tx->station,
+                {virtual_radio::Modem::matrix_satellite,
+                 played?virtual_radio::Outcome::played:cancelled?virtual_radio::Outcome::cancelled:
+                     virtual_radio::Outcome::tx_failed,impl_->scheduled_tx->bits,virtual_radio::Backend::cpu});
             const bool paired=impl_->satellites.paired_next();
-            if(played&&paired&&impl_->satellites.advance_ao7(impl_->satellite_clock())) {
+            if(played&&!cancelled&&paired&&impl_->satellites.advance_ao7(impl_->satellite_clock())) {
                 // Only an explicitly queued pair can reach this transition.
                 // B gets a fresh launch check and its own UTC addresses.
                 impl_->scheduled_tx->opening_seen=false;
@@ -5310,10 +5377,19 @@ void Controller::poll(bool satellite_visible) {
                 impl_->satellite_attempt.reset();
             } else {
                 if(played&&!paired)impl_->consume_scheduled_draft();
-                impl_->clear_pass(!result.error.empty()?"Scheduled TX failed · "+result.error:
-                    cancelled?"Scheduled TX cancelled.":paired?"AO-7 A played · B cancelled.":
+                impl_->clear_pass(!result.error.empty()?(played?"Scheduled TX played · station fault · ":"Scheduled TX failed · ")+result.error:
+                    !played&&cancelled?"Scheduled TX cancelled.":paired?"AO-7 A played · B cancelled.":
                     "Scheduled TX playback complete · delivery unconfirmed.");
             }
+        } else if(waveform_played&&impl_->pending_playback_has_text) {
+            impl_->consume_scheduled_draft();
+        }
+        if(!was_scheduled&&impl_->pending_virtual_send&&impl_->pending_virtual_endpoint) {
+            namespace vr=datapump::virtual_radio;
+            const auto outcome=waveform_played?vr::Outcome::played:
+                result.cancelled?vr::Outcome::cancelled:vr::Outcome::tx_failed;
+            vr::record(impl_->pending_virtual_endpoint,{vr::Modem::matrix,outcome,
+                impl_->pending_playback_bits,vr::Backend::cpu});
         }
         const bool was_noise=std::exchange(impl_->noise_worker,false);
         impl_->transmit_console_link.reset();
@@ -5325,19 +5401,31 @@ void Controller::poll(bool satellite_visible) {
         // A failed open never put DATA on the air. A partially sent message
         // still needs silence, regardless of whether its playback completed.
         if(!was_noise&&((!result.cancelled&&result.error.empty())||impl_->transmit_frames.load())) {
-            impl_->transmit_after=now+impl_->transmit_quiet_duration;
+            impl_->quiet_station=completed_station;
+            impl_->quiet_virtual=bool(completed_station);
+            impl_->quiet_epoch=completed_station?completed_station->epoch():0;
+            impl_->transmit_quiet.start(now,impl_->transmit_quiet_duration,
+                completed_station?completed_station->utc():impl_->satellite_clock(),
+                bool(completed_station),completed_pass_end);
             impl_->quiet_cancel_at=now+Impl::quiet_cancel_lockout;
         }
         if(impl_->live_selected()) {
             auto& status=impl_->fields[index(Field::matrix_status)].text;
             if(!result.error.empty()) {
-                status=(was_noise?"Noise failed: ":"Transmission failed: ")+result.error;
+                status=waveform_played?"Transmission played · station fault: "+result.error:
+                    (was_noise?"Noise failed: ":"Transmission failed: ")+result.error;
                 impl_->notice_until=now+std::chrono::seconds(5);
             } else if(!impl_->duplex_selected()||impl_->running) {
-                status=result.cancelled?(was_noise?"Noise stopped":"Transmission cancelled"):"Transmission completed";
-                impl_->notice_until=now+std::chrono::seconds(result.cancelled?2:1);
+                const bool cancelled=result.cancelled&&!waveform_played;
+                status=cancelled?(was_noise?"Noise stopped":"Transmission cancelled"):"Transmission completed";
+                impl_->notice_until=now+std::chrono::seconds(cancelled?2:1);
             }
         }
+        impl_->pending_playback_has_text=false;
+        impl_->pending_virtual_send=false;
+        impl_->pending_playback_text.clear();
+        impl_->pending_playback_bits=0;
+        impl_->pending_virtual_endpoint.reset();
         ++impl_->revision;
     }
     if(!impl_->terminal_status.empty()) {
@@ -5409,7 +5497,8 @@ void Controller::poll(bool satellite_visible) {
             <<"s/"<<static_cast<std::uint64_t>(captured/rate)<<"s scored";
         const auto now=Impl::ReplayClock::now();
         if(impl_->tx_quiet_wait(now))
-            progress<<" - TX quiet "<<std::chrono::ceil<std::chrono::seconds>(impl_->transmit_after-now).count()<<"s";
+            progress<<" - TX quiet "<<std::chrono::ceil<std::chrono::seconds>(
+                std::chrono::duration<double>(impl_->tx_quiet_remaining(now))).count()<<"s";
         auto& status=impl_->fields[index(Field::matrix_status)].text;
         const auto text=impl_->survey_listener?std::string("Passive satellite survey · Matrix decoding paused"):progress.str();
         if(status!=text){status=text;++impl_->revision;}
@@ -5456,6 +5545,17 @@ void Controller::poll(bool satellite_visible) {
         // All queued capture rows are committed now. Both a requested
         // stop and a device failure interrupt a continuous listener.
         if(impl_->live_listener) {
+            if(impl_->virtual_rx_endpoint&&
+               (impl_->virtual_rx_words>0||(!impl_->terminal_status.empty()&&
+                impl_->terminal_status!="Cancelled"&&impl_->terminal_status!="Satellite input ended"))) {
+                const auto outcome=impl_->terminal_status=="Cancelled"?
+                    datapump::virtual_radio::Outcome::cancelled:
+                    impl_->terminal_status.empty()||impl_->terminal_status=="Satellite input ended"?
+                    datapump::virtual_radio::Outcome::incomplete:
+                    datapump::virtual_radio::Outcome::rx_failed;
+                impl_->record_virtual_rx(outcome);
+                impl_->virtual_rx_endpoint.reset();
+            }
             impl_->waterfall.interrupt();
             ++impl_->bitmap_revision;
         }
@@ -6149,12 +6249,13 @@ void Controller::activate_impl(Command command,bool scheduled) {
             p.satellites.activate(Command::satellite_show_pass);
             if(live_message) {
                 const auto now=p.satellite_clock();
-                const auto remaining=std::max(0.,std::chrono::duration<double>(
-                    p.transmit_after-Impl::ReplayClock::now()).count());
+                const auto remaining=p.tx_quiet_remaining(Impl::ReplayClock::now());
                 if(p.satellites.queue_live(now,payload.size(),repeats,primary,remaining)) {
                     std::optional<std::string> device;
                     if(!p.direct_usb()||(p.satellites.usb()&&*p.satellites.usb()))device=p.audio_device();
                     p.scheduled_tx.emplace(Impl::ScheduledTx{*key,std::move(device),now,now+10.});
+                    p.scheduled_tx->station=virtual_radio::endpoint();
+                    p.scheduled_tx->bits=payload.size()*10;
                     p.satellite_attempt.reset();
                 }
             } else p.satellites.queue_transfer(payload.size(),repeats);
@@ -6195,7 +6296,10 @@ void Controller::activate_impl(Command command,bool scheduled) {
         const auto now=Impl::ReplayClock::now();
         if(const auto delay=impl_->quiet_cancel_delay(now)) {
             if(delay->count()!=0)return;
-            impl_->transmit_after={};
+            impl_->transmit_quiet.clear();
+            impl_->quiet_station.reset();
+            impl_->quiet_virtual=false;
+            impl_->quiet_epoch=0;
             impl_->quiet_cancel_at={};
             impl_->shown_quiet_cancel_delay.reset();
             impl_->fields[index(Field::matrix_status)].text="TX quiet wait skipped";
@@ -6374,6 +6478,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
             return;
         }
         impl_->survey_listener=impl_->live_listener=true;
+        impl_->begin_virtual_rx_evidence();
         impl_->live_ready=impl_->discard_receive_output=impl_->simulation_run=impl_->preview_run=false;
         impl_->terminal_status.clear();
         impl_->running=true;
@@ -6861,6 +6966,14 @@ void Controller::activate_impl(Command command,bool scheduled) {
     }
     impl_->error.clear();
     if(transmit) {
+        impl_->pending_playback_has_text=!noise&&impl_->editor_mode()=="text";
+        impl_->pending_virtual_send=!noise&&!scheduled&&impl_->live_selected();
+        impl_->pending_playback_text=impl_->pending_playback_has_text?
+            impl_->fields[index(Field::matrix_message_text)].text:std::string{};
+        impl_->pending_playback_bits=!noise?
+            static_cast<std::uint64_t>(words.size()-std::ranges::count(words,datapump::matrix::quiet_transmit_slot))*10:0;
+        impl_->pending_virtual_endpoint=impl_->pending_virtual_send?
+            datapump::virtual_radio::endpoint():std::shared_ptr<datapump::virtual_radio::Endpoint>{};
         impl_->transmit_console_link=impl_->console_link(profile);
         impl_->transmit_frames.store(0,std::memory_order_relaxed);
         impl_->transmit_total_frames.store(0,std::memory_order_release);
@@ -6912,6 +7025,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         impl_->pending_capture.clear();
         impl_->captured_through=0;
         impl_->begin_processing(search.compute,long_tone,impl_->simulation_run);
+        impl_->begin_virtual_rx_evidence();
         impl_->waterfall.clear(impl_->live_selected());
         impl_->live_calendars.clear();
         impl_->display_calendar=0;
@@ -7036,6 +7150,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
             state->transmit_fhss_position.reset();
         };
         if(radio_power)radio_report.calibrated_pep_watts=radio_power->calibrated_pep_watts;
+        bool waveform_complete=false;
         try {
             if(command==Command::matrix_start) {
                 search.workspace_bytes=datapump::matrix::workspace_budget_bytes(workspace_percent);
@@ -7070,6 +7185,13 @@ void Controller::activate_impl(Command command,bool scheduled) {
                         courtesy.fm_audio?datapump::matrix::fm::playback_amplitude:.7f,stop,
                         observe_transmit,observe_tones,observe_playback,playback_gain,inter_message_quiet_slots,observe_fhss,simulation.carrier,courtesy,channels);
                 }
+                // The provider must have returned normally, including drain.
+                // A cancelled provider can also return after consuming only a
+                // prefix. Progress alone never certifies successful playback.
+                const auto total=state->transmit_total_frames.load(std::memory_order_acquire);
+                waveform_complete=!noise&&total&&state->transmit_frames.load(std::memory_order_relaxed)==total;
+                if(!noise&&!waveform_complete&&!stop.stop_requested())
+                    throw std::runtime_error("Matrix audio stopped before the complete waveform was played.");
                 if(radio_power) {
                     std::lock_guard lock(state->mutex);
                     state->pending_radio_report=Impl::PendingRadioReport{*radio_power,radio_report,courtesy.enabled()};
@@ -7102,7 +7224,8 @@ void Controller::activate_impl(Command command,bool scheduled) {
                 },stream,exclusive_audio,tuning,channels,calibration,alternatives,sideband);
             }
             std::lock_guard lock(state->mutex);
-            if(transmit)state->pending_playback=Impl::PlaybackResult{stop.stop_requested(),{}};
+            if(transmit)state->pending_playback=Impl::PlaybackResult{
+                stop.stop_requested(),{},waveform_complete};
             else {
                 state->terminal_status=stop.stop_requested()?"Cancelled":
                     command==Command::matrix_preview?"Expected TX preview generated · no propagation or receiver decision":"Matrix operation completed";
@@ -7116,7 +7239,8 @@ void Controller::activate_impl(Command command,bool scheduled) {
                 if(radio_report.status.empty())radio_report.status=error.what();
                 state->pending_radio_report=Impl::PendingRadioReport{*radio_power,std::move(radio_report),courtesy.enabled()};
             }
-            if(transmit)state->pending_playback=Impl::PlaybackResult{stop.stop_requested(),stop.stop_requested()?"":error.what()};
+            if(transmit)state->pending_playback=Impl::PlaybackResult{
+                stop.stop_requested(),stop.stop_requested()?"":error.what(),waveform_complete};
             else {
                 state->terminal_status=stop.stop_requested()?"Cancelled":error.what();
                 state->running.store(false);

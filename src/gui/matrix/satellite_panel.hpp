@@ -31,6 +31,10 @@ namespace datapump::gui::matrix_ui {
 // Station-local schedule line for a composed train. UTC follows the
 // selected live or simulation clock, independently of the map cursor.
 std::string satellite_tx_plan_text(const SatelliteTransfer&,satellite::Site,double utc);
+// Receive-only end of the current LEO pass, after the geometric setting
+// crossing, its independently bounded timing uncertainty and receive tails.
+std::optional<double> matrix_receive_pass_end(const satellite::Orbit&,satellite::Site,
+    double utc,unsigned radius_miles,satellite::Adjustment={});
 
 // One owner on the application thread. Capture sees the passive tap and
 // the monitor's independently synchronized receive-dial history.
@@ -90,6 +94,7 @@ public:
               const matrix::Profile* applied_profile=nullptr,bool completing_rx=false);
     audio::ReceiveTuning matrix_tuning();
     void matrix_data(double utc,std::uint64_t generation);
+    bool receiving_pass_tail(double utc) const;
     void stop();
     // A single owner chooses the serial and PCM endpoints as a pair.
     // A changed pair requires a new input stream and a new CI-V session.
@@ -149,6 +154,7 @@ public:
         return transfer_&&transfer_->schedule==SatelliteSchedule::conditional?&*transfer_:nullptr;
     }
     bool live_transfer_valid(double utc,bool force_refresh=false);
+    std::optional<double> live_pass_end() const;
     bool paired_next() const {return second_mode_.has_value();}
     bool advance_ao7(double utc);
     bool fm_audio() const;
@@ -185,6 +191,7 @@ public:
     static double now();
     std::vector<PassTarget> virtual_pass_targets();
 private:
+    friend struct SatellitePanelTestAccess;
     struct Entry {
         bool enabled=true;
         std::optional<satellite::Position> position;
@@ -434,6 +441,13 @@ private:
     satellite::PassiveSurvey passive_;
     SatelliteClockEvidence* clock_evidence_=nullptr;
     std::shared_ptr<std::atomic<int>> capture_correction_=std::make_shared<std::atomic<int>>(0);
+    struct ReceivePassEnd {
+        std::mutex mutex;
+        std::uint64_t generation=0;
+        double utc=0,channel=0;
+        int norad=0;
+    };
+    std::shared_ptr<ReceivePassEnd> receive_pass_end_=std::make_shared<ReceivePassEnd>();
     bool maintaining_=false,interim_rx_=false;
     struct ProtectedPass {
         satellite::Orbit orbit;

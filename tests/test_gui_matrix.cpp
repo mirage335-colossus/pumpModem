@@ -3508,6 +3508,36 @@ void matrix_private_message_history() {
     {
         matrix_ui::MessageHistory history;
         ui::FieldState signals,detail;
+        Receipt receipt;
+        receipt.decision=Decision::data;receipt.payload=17;
+        history.accept(receipt,signals,detail,1);
+        ++receipt.ordinal;receipt.payload.reset();receipt.decision=Decision::complete;
+        history.accept(receipt,signals,detail,1);
+        check(history.take_completion()==matrix_ui::MessageHistory::Completion::received,
+              "Matrix did not expose native physical completion for raw bits");
+
+        history.reset_history(signals,detail);
+        receipt={};receipt.decision=Decision::data;receipt.payload=17;
+        history.accept(receipt,signals,detail,2);
+        ++receipt.ordinal;receipt.payload.reset();receipt.decision=Decision::uncertain;
+        history.accept(receipt,signals,detail,2);
+        ++receipt.ordinal;receipt.decision=Decision::complete;
+        history.accept(receipt,signals,detail,2);
+        check(history.take_completion()==matrix_ui::MessageHistory::Completion::incomplete,
+              "Matrix classified an uncertain episode as a complete receive");
+
+        history.reset_history(signals,detail);
+        receipt={};receipt.decision=Decision::data;receipt.payload=17;
+        history.accept(receipt,signals,detail,3);
+        ++receipt.ordinal;receipt.payload.reset();receipt.decision=Decision::complete;
+        receipt.satellite_pass_end=true;
+        history.accept(receipt,signals,detail,3);
+        check(history.take_completion()==matrix_ui::MessageHistory::Completion::pass_end,
+              "Matrix pass-end closure was classified as a received message");
+    }
+    {
+        matrix_ui::MessageHistory history;
+        ui::FieldState signals,detail;
         history.set_capture_key(key);
         // The opening and the next ten bits of x.bin also happen to be a
         // complete dictionary string. Neither quiet slot may publish that text.
@@ -3527,6 +3557,8 @@ void matrix_private_message_history() {
         history.accept(end,signals,detail,1);
         check(detail.text.starts_with("Corrupted")&&!history.selected_file(),
               "A truncated private attachment exposed a file or text");
+        check(history.take_completion()==matrix_ui::MessageHistory::Completion::incomplete,
+              "A corrupt private attachment was counted as a received message");
         history.reset_history(signals,detail);
         deliver(history,signals,detail,words,false,false);
         check(!history.selected_file()&&detail.text.find("note.bin")==std::string::npos,

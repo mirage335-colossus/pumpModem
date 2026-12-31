@@ -594,7 +594,7 @@ struct Controller::Impl {
     void redraw(bool force) {
         if(discovery()) {
             const double t=discovery_time();
-            if(!force&&std::abs(last_map-t)<3.)return;
+            if(!force&&std::floor(last_map)==std::floor(t))return;
             last_map=t;
             if(force)map.invalidate();
             cold_orbits.clear();
@@ -621,7 +621,7 @@ struct Controller::Impl {
         }
         const bool cold_sim=cold()&&!live();
         const double t=cold_sim?simulated_utc:wall_utc(hardware);
-        if(!force&&std::abs(last_map-t)<3.)return;
+        if(!force&&std::floor(last_map)==std::floor(t))return;
         last_map=t;
         if(live()&&catalog_view.refresh(root,learned,baseline,receiver,t,models.get(),force)) {
             force=true;

@@ -275,9 +275,13 @@ void checks() {
     compare(actual,*expected);
     check(actual.window.open>=2000,"partial earlier pass displaced a complete later pass");
 
-    // Readiness is rounded up to the next shared UTC slot. A partial pass
-    // remains useful in Auto and carries the exact number of available slots.
+    // Auto declines a pass that cannot hold the source. An explicit
+    // percentage still preserves the available public UTC slots.
     const std::vector<Pass> short_pass{{1000,1199,1099,15}};
+    actual=schedule_sonate(s,*relay,short_pass,1111,5,nullptr,nullptr,short_pass);
+    check(!actual.window.repetitions&&actual.single_pass,
+          "Auto admitted an incomplete source in a short pass");
+    s.sweep_policy=SweepPolicy::pass_budget;s.pass_percent=100;
     actual=schedule_sonate(s,*relay,short_pass,1111,5,nullptr,nullptr,short_pass);
     check(actual.partial&&actual.exchanges()==21&&actual.window.open==1114&&
           actual.window.close==1198&&actual.fresh_positions==21,
@@ -288,7 +292,7 @@ void checks() {
           "explicit Page policy admitted a partial protected page");
 
     // Pass-use is an airtime ceiling and never rounds a request beyond it.
-    s.sweep_policy=SweepPolicy::automatic;s.pass_percent=50;
+    s.sweep_policy=SweepPolicy::pass_budget;s.pass_percent=50;
     const std::vector<Pass> percentage{{1000,1400,1200,15}};
     actual=schedule_sonate(s,*relay,percentage,1000,5,nullptr,nullptr,percentage);
     check(actual.partial&&actual.exchanges()==50&&
@@ -299,7 +303,7 @@ void checks() {
     // coordinate can still be scheduled when no new coordinate is available.
     Outgoing resume;resume.page=true;resume.sonate_required=58;
     resume.attempted.set();
-    s.pass_percent=0;
+    s.pass_percent=0;s.sweep_policy=SweepPolicy::automatic;
     const std::vector<Pass> resume_pass{{3000,3230,3115,15}};
     actual=schedule_sonate(s,*relay,resume_pass,3000,5,&resume,nullptr,resume_pass);
     check(actual.partial&&actual.window.repetitions&&actual.fresh_positions==0&&

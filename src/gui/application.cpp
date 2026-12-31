@@ -5,6 +5,7 @@
 #include "virtual_settings.hpp"
 #include "virtual_pass.hpp"
 #include "datapump/virtual_radio/station.hpp"
+#include "datapump/virtual_radio/diagnostics.hpp"
 #include "satellite_scale.hpp"
 #include "satellite_clock.hpp"
 #include "satellite_views.hpp"
@@ -410,6 +411,7 @@ struct Application::Impl {
             return item.id==choice&&item.enabled;
         }))return;
         radio_change=std::move(choice);
+        cancel_bug();
         cancel_skip();
         satellite_clock.cancel();
         clock_armed=false;
@@ -522,11 +524,8 @@ struct Application::Impl {
         } else viewer.show_screensaver(true);
         next_map=Clock::now()+map_interval();
     }
-    std::chrono::seconds map_interval() const {
-        // Even at rest, a near-zenith bearing can change substantially in
-        // five seconds. A released preview also has a running 1x clock.
-        const bool sky=viewer_fields[std::size_t(ui::Field::legacy_sat_projection)].selected=="sky";
-        return std::chrono::seconds(sky||viewer.playing_map()?1:5);
+    std::chrono::milliseconds map_interval() const {
+        return std::chrono::milliseconds(500);
     }
     std::vector<audio::Device> previous_devices,tunnel_devices;
     // Bind gestures to the displayed relay and controller. A different view
@@ -697,9 +696,44 @@ struct Application::Impl {
     ui::FieldState monitor_choice;
     Clock::time_point monitor_confirmation{};
     std::uint64_t monitor_request=0;
+    // This one-shot clipboard action never selects an audio device or
+    // borrows a modem's received-content export path.
+    ui::FieldState bug_choice;
+    Clock::time_point bug_until{};
+    std::weak_ptr<virtual_radio::Endpoint> bug_origin;
+    std::shared_ptr<bool> bug_valid;
+    std::optional<ui::ServiceRequest> bug_copy;
+    std::uint64_t bug_id=0;
+    void cancel_bug() {
+        if(bug_valid)*bug_valid=false;
+        bug_valid.reset();bug_origin.reset();bug_copy.reset();bug_id=0;
+        bug_until={};
+    }
+    void bug_notice(std::string text) {
+        bug_choice=station.field(ui::Field::transceiver_device);
+        bug_choice.display_text=std::move(text);
+        bug_until=Clock::now()+std::chrono::seconds(1);
+        ++presentation_revision;
+        next_presentation={};
+    }
+    void copy_bug() {
+        auto origin=virtual_radio::endpoint();
+        if(!origin||!station.field(ui::Field::transceiver_device).enabled)return;
+        cancel_bug();
+        auto report=virtual_radio::bug_report();
+        if(report.empty()||origin!=virtual_radio::endpoint())return;
+        bug_origin=origin;
+        bug_id=++next_service;
+        bug_valid=std::make_shared<bool>(true);
+        const auto size=report.size();
+        bug_copy=ui::ServiceRequest{bug_id,ui::ServiceKind::clipboard,
+            "Virtual radio bug report",std::move(report),size,bug_valid};
+        bug_notice("Bug");
+    }
     // Invalidate copies already handed to an adapter before it dispatches
     // them. Cancelling only the eventual reply would be too late.
     void revoke_clipboard() {
+        cancel_bug();
         for(auto it=service_routes.begin();it!=service_routes.end();) {
             const auto& route=it->second;
             if(!route.valid) {++it;continue;}
@@ -887,6 +921,14 @@ bool Application::audio_allowed() const {
 bool Application::tick() {
     const auto now=Clock::now();
     if(virtual_radio::guest()&&virtual_radio::disconnected()&&!closing())close();
+    // Tunnel and the other dedicated views can return before the common
+    // modem polling path. The one-shot selector belongs to the whole station.
+    if(impl_->bug_id&&(!virtual_radio::active()||impl_->bug_origin.lock()!=virtual_radio::endpoint()))
+        impl_->cancel_bug();
+    if(impl_->bug_until!=Clock::time_point{}&&now>=impl_->bug_until) {
+        impl_->bug_until={};++impl_->presentation_revision;
+        impl_->next_presentation=now;
+    }
     if(impl_->radio_change&&!closing()) {
         impl_->controller.poll(false,{});
         impl_->legacy_controller.poll();
@@ -1214,6 +1256,10 @@ void Application::select(ui::Field field,std::string id) {
         return;
     }
     if(Transceiver::owns(field)) {
+        if(field==ui::Field::transceiver_device&&virtual_radio::active()) {
+            if(id=="bug") {impl_->copy_bug();return;}
+            impl_->bug_until={};
+        }
         if(impl_->recording())impl_->recorder.view(false,false);
         if(impl_->tunnel_selected())impl_->sync_tunnel_row();
         if(field==ui::Field::transceiver_time_acceleration&&id=="skip") {
@@ -1478,8 +1524,7 @@ void Application::toggle(ui::Field field,bool value) {
         if(!value)impl_->set_shellcode(false);
         impl_->update_shellcode_availability();
         if(!page_visible(page()))select_page(impl_->tunnel_selected()?ui::Page::tunnel_satellite:ui::Page::console);
-        // The idle map can sleep for five seconds between redraws. Expose
-        // the changed modem choices on the very next presentation tick.
+        // Expose changed modem choices before the next periodic map refresh.
         impl_->next_presentation={};
         ++impl_->presentation_revision;
     } else if(field==ui::Field::shellcode_mode) {
@@ -1495,6 +1540,10 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
     if(declaration.field==ui::Field::matrix_history_scroll)impl_->matrix_controller.scroll_history(position,dragging);
     else if(declaration.field==ui::Field::satellite_history) {
         impl_->matrix_controller.satellite_history(position,dragging);
+        impl_->next_presentation={};
+    }
+    else if(declaration.field==ui::Field::tunnel_history) {
+        impl_->tunnel_controller.seek(position,dragging);
         impl_->next_presentation={};
     }
     else if(declaration.field==ui::Field::legacy_sat_history) {
@@ -2245,6 +2294,8 @@ const ui::FieldState& Application::field(ui::Field field) const {
     if(impl_->overlay&&impl_->tunnel_selected()&&
        (field==ui::Field::tunnel_map_projection||field==ui::Field::tunnel_map_rotation))
         return impl_->tunnel_controller.field(field);
+    if(field==ui::Field::transceiver_device&&impl_->bug_until!=Clock::time_point{}&&
+       virtual_radio::active()&&impl_->station.field(field).enabled)return impl_->bug_choice;
     if(Transceiver::owns(field))return impl_->station.field(field);
     if(field==ui::Field::prediction_sources)return impl_->prediction_sources;
     if(field==ui::Field::prediction_summary)return impl_->prediction_summary;
@@ -2380,6 +2431,12 @@ std::string Application::command_label(ui::Command command) const {
     return fast_ui::owns(command)?impl_->fast_controller.command_label(command):impl_->controller.command_label(command);
 }
 void Application::complete_service(ui::ServiceResult result) {
+    if(impl_->bug_id&&result.id==impl_->bug_id) {
+        const bool same=virtual_radio::active()&&impl_->bug_origin.lock()==virtual_radio::endpoint();
+        impl_->cancel_bug();
+        if(same)impl_->bug_notice(result.cancelled||!result.error.empty()?"Copy failed":"Copied");
+        return;
+    }
     const auto found=impl_->service_routes.find(result.id);
     if(found==impl_->service_routes.end())return;
     const auto global=result.id;
@@ -2439,6 +2496,12 @@ std::vector<ui::ServiceCompletion> Application::take_service_completions() {
 std::vector<ui::ServiceRequest> Application::take_services() {
     if(!impl_->service_completions_enabled)take_service_completions();
     std::vector<ui::ServiceRequest> result;
+    if(impl_->bug_copy) {
+        if(virtual_radio::active()&&impl_->bug_origin.lock()==virtual_radio::endpoint()) {
+            result.push_back(std::move(*impl_->bug_copy));
+            impl_->bug_copy.reset();
+        } else impl_->cancel_bug();
+    }
     const auto collect=[&](std::vector<ui::ServiceRequest> incoming,ui::ScreenScope source) {
         for(auto& request:incoming) {
             const bool fast=source==ui::ScreenScope::fast,matrix_owned=source==ui::ScreenScope::matrix;
@@ -2582,7 +2645,7 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         BitmapPresentation view;
         view.source=impl_->tunnel_controller.bitmap(control.bitmap);
         view.title="Tunnel · fixed relay channels";
-        view.revision=impl_->tunnel_controller.revision();
+        view.revision=impl_->tunnel_controller.bitmap_revision(control.bitmap);
         return view;
     }
     if(control.bitmap==ui::Bitmap::satellite_tuning_bar) {
@@ -2652,7 +2715,7 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
     if(control.bitmap==ui::Bitmap::tunnel_map||control.bitmap==ui::Bitmap::tunnel_waterfall) {
         BitmapPresentation view;
         view.source=impl_->tunnel_controller.bitmap(control.bitmap,control.surface!=0);
-        view.revision=impl_->tunnel_controller.revision();
+        view.revision=impl_->tunnel_controller.bitmap_revision(control.bitmap);
         view.title=control.label;
         view.caption=impl_->tunnel_controller.caption(control.bitmap);
         view.pannable=control.bitmap==ui::Bitmap::tunnel_map&&

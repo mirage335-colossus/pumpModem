@@ -326,7 +326,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     map.pointer_coordinates=map.wide_bitmap=map.hide_label=true;
     add(map,{0,125,545,151});
     auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Map time",
-        "Drag to preview the next 24 hours or revisit history. Release for 1× playback. Follow receiver returns to the receiver clock.");
+        "Drag to preview the next 24 hours or revisit history. Release to follow the virtual clock, or play at 1× with a physical radio. Follow receiver returns to the receiver clock.");
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
     history.wheel_step=60;
     add(history,{0,278,545,22});

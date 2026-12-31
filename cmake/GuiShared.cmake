@@ -28,6 +28,7 @@ if(NOT TARGET datapump_gui_application)
   target_link_libraries(datapump_tunnel PRIVATE datapump_fast datapump_satellite datapump_fft datapump OpenSSL::Crypto)
   add_library(datapump_gui_application STATIC EXCLUDE_FROM_ALL
     src/virtual_radio/transport.cpp src/virtual_radio/station.cpp src/virtual_radio/scene.cpp
+    src/virtual_radio/diagnostics.cpp
     src/virtual_radio/packet_relay.cpp src/virtual_radio/speaker.cpp
     src/virtual_radio/archive.cpp src/virtual_radio/flac.cpp src/gui/virtual_replay.cpp src/virtual_radio/satellite.cpp
     src/gui/virtual_recording.cpp src/gui/screen_virtual_recording.cpp src/gui/virtual_settings.cpp src/gui/virtual_pass.cpp

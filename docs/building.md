@@ -522,6 +522,12 @@ the draft. An incomplete send can be replaced by editing the message.
 day nine. A full scheduled page must produce some strong positions and
 fail to deliver under the adverse virtual orbit. The longer
 IF exercise uses `DATAPUMP_TEST_TUNNEL_IF=1 XDG_DATA_HOME="$PWD/build/dev/virtual-tests/tunnel/if-data" build/dev/virtual-tests/tunnel/test_virtual_tunnel`.
+Add `DATAPUMP_TEST_TUNNEL_DATED=1` to that command to measure Auto at
+the reference site on the pass around 31 December 2026 10:51:37 UTC.
+This optional diagnostic requires a catalog covering that pass. It prints
+both local metadata reports. Check the guest's explicit decode or
+incomplete outcome and any process errors. A host exit alone cannot
+establish delivery. See the [dated result](validation.md#virtual-pass-diagnostics).
 These fixtures do not key hardware. The `tunnel_packet_carrier` checks
 exercise displaced scheduled fields in both IF orientations, and
 `tunnel_gui` compares the same pass under different receiver limits.

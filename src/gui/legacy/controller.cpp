@@ -1,5 +1,6 @@
 #include "controller.hpp"
 #include "datapump/virtual_radio/device.hpp"
+#include "datapump/virtual_radio/diagnostics.hpp"
 #include "screen.hpp"
 #include "traffic.hpp"
 #include "ft_slots.hpp"
@@ -95,6 +96,9 @@ struct Controller::Impl {
     legacy::Session session;
     legacy::Settings settings;
     legacy::Snapshot snapshot;
+    std::shared_ptr<virtual_radio::Endpoint> diagnostic_rx_endpoint,diagnostic_tx_endpoint;
+    std::uint64_t diagnostic_rx_serial=0,diagnostic_tx_transmission=0;
+    std::size_t diagnostic_tx_bytes=0;
     Keys keys{fields};
     Stations stations{fields};
     Traffic traffic{keys,stations};
@@ -192,7 +196,8 @@ struct Controller::Impl {
             // Do not sample all the orbits at audio poll frequency. A
             // receiver handoff, site reload or clock step can redraw early.
             if(reset)ft_map.reset();
-            if(ft_map&&ft_map->listening==listening&&utc>=ft_map->utc&&utc-ft_map->utc<1.)return;
+            if(ft_map&&ft_map->listening==listening&&utc>=ft_map->utc&&
+               std::floor(utc)==std::floor(ft_map->utc))return;
             if(!ft_map)ft_map.emplace();
             const auto empty=ft_map->targets==0&&!ft_map->caption.empty();
             satellites.update_ft_map(*ft_map,utc,matrix_station,listening,search,scan_clock());
@@ -1675,8 +1680,13 @@ struct Controller::Impl {
         f(F::legacy_carrier).text=std::to_string(int(settings.config.carrier_hz));
         valid=true;
     }
-    void submitted() {
+    void submitted(std::shared_ptr<virtual_radio::Endpoint> endpoint={}) {
         const auto transmission=session.poll().transmission;
+        if(endpoint&&!pending_tx->text.empty()&&pending_tx->signing.public_keys.empty()) {
+            diagnostic_tx_endpoint=std::move(endpoint);
+            diagnostic_tx_transmission=transmission;
+            diagnostic_tx_bytes=pending_tx->text.size();
+        }
         traffic.presentation.submitted(pending_tx->text,transmission);
         if(pending_tx->slot)ft_attempt=FtAttempt{*pending_tx->slot,settings.config.mode,transmission};
         pending_tx.reset();
@@ -1691,6 +1701,31 @@ struct Controller::Impl {
     }
     void observe() {
         auto next=session.take_snapshot();
+        // Diagnostics are local to the selected virtual station. A retained
+        // Endpoint cannot append after its station has been shut down or
+        // replaced, and these records contain no decoded text.
+        if(diagnostic_rx_endpoint&&!next.live_loopback) {
+            for(const auto& event:next.events) {
+                if(event.transmitted||!event.serial||event.serial<=diagnostic_rx_serial)continue;
+                diagnostic_rx_serial=event.serial;
+                // A Legacy text event can be just one decoded character.
+                virtual_radio::record(diagnostic_rx_endpoint,{.modem=virtual_radio::Modem::legacy,
+                    .outcome=virtual_radio::Outcome::observation,.bits=event.text.size()*8});
+            }
+        }
+        if(diagnostic_rx_endpoint&&!next.listening) {
+            if(!next.error.empty())virtual_radio::record(diagnostic_rx_endpoint,
+                {virtual_radio::Modem::legacy,virtual_radio::Outcome::rx_failed});
+            diagnostic_rx_endpoint.reset();diagnostic_rx_serial=0;
+        }
+        if(diagnostic_tx_endpoint&&next.transmission==diagnostic_tx_transmission&&!next.active) {
+            const bool played=diagnostic_tx_bytes&&next.sent_bytes>=diagnostic_tx_bytes;
+            const auto outcome=played?virtual_radio::Outcome::played:
+                !next.error.empty()?virtual_radio::Outcome::tx_failed:virtual_radio::Outcome::cancelled;
+            virtual_radio::record(diagnostic_tx_endpoint,{virtual_radio::Modem::legacy,outcome,
+                static_cast<std::uint64_t>(diagnostic_tx_bytes)*8,virtual_radio::Backend::cpu});
+            diagnostic_tx_endpoint.reset();diagnostic_tx_bytes=0;diagnostic_tx_transmission=0;
+        }
         traffic.consume(next,listening);
         if(ft_attempt) {
             // Generated text can be echoed before a failed drain. Only the
@@ -2309,6 +2344,7 @@ void Controller::poll() {
         if(!p.controlled()||Waterfall::Clock::now()<p.capture_retry)return;
         p.failed=false;
     }
+    std::shared_ptr<virtual_radio::Endpoint> submission_endpoint;
     try {
         if(p.acquire_audio&&!p.acquire_audio()) {
             if(p.selected&&p.f(F::legacy_status).text!="Waiting for the other modem to release audio…") {
@@ -2375,21 +2411,28 @@ void Controller::poll() {
             }
         }
         p.live_sample_ppm=settings.rx_sample_ppm;p.live_shift_hz=settings.rx_shift_hz;
+        auto endpoint=settings.device==virtual_radio::device_id?virtual_radio::endpoint():nullptr;
+        if(simplex)submission_endpoint=endpoint;
         p.session.configure(settings);p.reconfigure=false;p.failed=false;p.satellite_wait.clear();
         if(simplex) {
             const auto& submitted=*p.pending_tx;
             const bool announcement=!submitted.signing.public_keys.empty();
             p.session.transmit_text(announcement?"Public key":submitted.text);
             p.radio_output=p.controlled();
-            p.submitted();
+            p.submitted(std::move(submission_endpoint));
         } else {
             p.listening=settings.config;p.traffic.reset_tuned();p.session.listen();
+            p.diagnostic_rx_endpoint=std::move(endpoint);
+            p.diagnostic_rx_serial=0;
             if(p.satellites.visible())p.last_satellite_audio=Waterfall::Clock::now();
             if(p.pending_tx&&!keep_rx)p.start_loopback();
         }
         p.observe();
     } catch(const std::exception& e) {
         const bool send_failure=p.controlled()&&p.pending_tx;
+        if(submission_endpoint&&p.pending_tx&&!p.pending_tx->text.empty())
+            virtual_radio::record(submission_endpoint,{virtual_radio::Modem::legacy,virtual_radio::Outcome::tx_failed,
+                static_cast<std::uint64_t>(p.pending_tx->text.size())*8,virtual_radio::Backend::cpu});
         p.pending_tx.reset();p.failed=!send_failure;
         if(p.failed&&p.controlled())p.capture_retry=Waterfall::Clock::now()+std::chrono::seconds(2);
         if(send_failure)p.radio_tx_error=e.what();

@@ -140,6 +140,60 @@ was involved.
 
 ## Virtual transceiver
 
+### Virtual pass diagnostics
+
+The [dated native measurement](building.md#testing-stages) used the
+built-in SONATE-2 prediction at 30.503322° N, 97.801092° W, 0 m and a
+five-mile radius on 31 December 2026. Two Linux processes selected Auto
+with SONATE-2 enabled, 12 kHz IF reception, a 50 W station setting and
+−60 dB added noise. The operator action was an armed skip with 60×
+requested. The transmitter's RF draw was −0.278 ppm and the guest's
+was +0.226 ppm. The 10:48:14–10:54:38 UTC schedule for `ab3pi` covered
+96 public positions. The relay emitted 76 replies. Thirteen uplinks
+were weak, three encountered a busy relay and four encountered greetings.
+
+At 10:52:32 UTC the guest recovered the page and stopped listening.
+The guest reported 55 strong decisions, five weak decisions and five
+erasures. Comparing the candidate decisions with the verified codeword
+gave 54 matches and six errors, at positions 15, 39 and 140–143.
+The guest never received a reference payload through the station pipes.
+The host finished playback independently. The first diagnostic build
+reported the packed two-byte TX length. A repeat after switching to
+the original editor length showed `n10=4` on both stations. With RF
+draws of +0.216 and +0.196 ppm, 78 of 96 requests were relayed and
+the guest verified the page at the same time with 54 matches, eight
+errors and three erasures. These are two observations at approximate
+geometry with fresh oscillator draws, noise and a specific local
+catalog. They cannot identify why an earlier operator run failed or
+establish real-world delivery probability.
+The separate aged-orbit test still requires partial reception without
+delivery. The [previous failure analysis](#satellite-tunnel-playback-and-delivery)
+remains applicable to its original publication and pass.
+
+The host-only controller check armed a complete send, selected
+Planetarium, requested 60× and skipped to rise. Polling at 20 ms
+intervals observed 19 map revisions, 351 waterfall updates without a
+map change and a longest observed map interval of 0.518 s. These are
+controller updates on one Linux run. Neither a physical display frame
+rate nor sustained 60× throughput was measured. The same check cleared
+the completed text without a listener, retained the deliberately partial
+10% page and allowed a new draft in both cases.
+
+Matrix duplex tests cover failed open, first-block cancellation,
+interrupted drain after full source production and successful playback.
+The synthetic output originally returned before its scheduled UTC
+presentation. An immediate retry could then correctly trip the guard
+against reusing a reserved opening. The fixture now waits for that
+opening to pass. Three consecutive runs passed with the guard intact.
+
+The Linux development checks passed all 28 shared contract cases,
+31 Tunnel cases and 21 focused virtual, map and GUI cases. The Matrix
+group passed 79 of 80 on its initial run. The duplex case above was
+the only failure. Fast checks covered the native session, live GUI and
+continuous console. The desktop smoke and adapter checks ran on an
+isolated virtual display. These checks do not qualify a physical radio,
+a GPU backend or the entire Fast suite.
+
 ### Satellite Tunnel playback and delivery
 
 On 31 December 2026 UTC, two native Linux processes used Auto, wide IF

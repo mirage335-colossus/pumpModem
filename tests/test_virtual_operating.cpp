@@ -2,6 +2,7 @@
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/satellite/rig.hpp"
 #include "datapump/virtual_radio/device.hpp"
+#include "datapump/virtual_radio/diagnostics.hpp"
 #include "datapump/virtual_radio/station.hpp"
 
 #include <algorithm>
@@ -10,6 +11,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <exception>
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
@@ -21,6 +24,7 @@ using namespace std::chrono_literals;
 namespace vr = datapump::virtual_radio;
 
 namespace {
+double tone_correlation(std::span<const float> pcm, double hz, std::uint32_t rate);
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -31,6 +35,28 @@ int guest_main(bool default_monitor) {
         auto station = vr::endpoint();
         check(station && station->guest(), "guest process did not receive a virtual station");
         check(!vr::skip_to(station->utc()+600.),"guest moved the shared clock");
+        if(std::getenv("DATAPUMP_TEST_GUEST_LISTEN_DURING_TX")) {
+            vr::declare_oscillators("off","off");
+            datapump::satellite::RigPlan listen;
+            listen.rx_dial_hz=14'124'000;
+            listen.tx_dial_hz=14'124'000;
+            listen.tx_lsb=false;
+            listen.profile=datapump::satellite::RigProfile::console_usb;
+            station->tune(listen);
+            std::vector<float> received;
+            constexpr std::size_t frames=8'000*7/10;
+            received.reserve(frames);
+            datapump::audio::capture(8'000,std::string(vr::device_id),[&](std::span<const float> samples) {
+                const auto count=std::min(samples.size(),frames-received.size());
+                received.insert(received.end(),samples.begin(),
+                    samples.begin()+static_cast<std::ptrdiff_t>(count));
+                return received.size()<frames;
+            });
+            check(received.size()==frames&&tone_correlation(received,1'000,8'000)>.08,
+                  "joining guest did not receive the in-progress host transmission");
+            vr::stop();
+            return 0;
+        }
         vr::declare_oscillators("crystal","cb-ssb");
         const auto error=vr::oscillator_errors();
         check(std::abs(error.rf_ppm)<=20.&&std::abs(error.sample_ppm)<=50.,"guest oscillator exceeds declaration");
@@ -100,6 +126,88 @@ int guest_main(bool default_monitor) {
         vr::stop();
         return 2;
     }
+}
+
+void guest_joins_in_flight_host_transmission() {
+    vr::start_host();
+    auto host=vr::endpoint();
+    check(host&&!host->guest(),"missing host in guest-join test");
+    vr::declare_oscillators("off","off");
+    datapump::satellite::RigPlan plan;
+    plan.profile=datapump::satellite::RigProfile::tunnel_if;
+    plan.rx_dial_hz=145'825'000;
+    plan.tx_power_watts=25;
+    vr::Radio settings;
+    settings.margin_db=11;settings.power_w=12;
+    vr::configure(settings);
+    host->tune(plan);
+    for(bool keyed:{false,true}) {
+        host->key(keyed);
+        const auto header=vr::bug_report();
+        check(header.find("RX=IF12")!=std::string::npos&&header.find("margin_dB=11")!=std::string::npos&&
+              header.find("power_W=25")!=std::string::npos,"Bug reported the wrong live radio plan");
+    }
+    host->key(false);
+    vr::configure({});
+    plan.tx_power_watts.reset();
+    plan.rx_dial_hz=14'124'000;
+    plan.tx_dial_hz=14'124'000;
+    plan.tx_lsb=false;
+    plan.profile=datapump::satellite::RigProfile::console_usb;
+    host->tune(plan);
+    const char* previous=std::getenv("DATAPUMP_TEST_GUEST_LISTEN_DURING_TX");
+    const std::string saved=previous?previous:"";
+    const bool had_value=previous!=nullptr;
+    check(::setenv("DATAPUMP_TEST_GUEST_LISTEN_DURING_TX","1",1)==0,
+          "cannot set the isolated guest test mode");
+    struct Restore {
+        bool had;
+        std::string value;
+        ~Restore() {if(had)::setenv("DATAPUMP_TEST_GUEST_LISTEN_DURING_TX",value.c_str(),1);
+                    else ::unsetenv("DATAPUMP_TEST_GUEST_LISTEN_DURING_TX");}
+    } restore{had_value,saved};
+    vr::launch_guest(false);
+    const auto deadline=std::chrono::steady_clock::now()+3s;
+    while(vr::guests()<1&&std::chrono::steady_clock::now()<deadline)std::this_thread::sleep_for(2ms);
+    check(vr::guests()==1,"initial listener did not join the host");
+    std::this_thread::sleep_for(60ms);
+    host->key(true);
+    constexpr std::size_t frames=48'000*2;
+    std::vector<float> tone(frames);
+    for(std::size_t i=0;i<tone.size();++i)
+        tone[i]=.3f*std::sin(2*std::numbers::pi*1'000.*double(i)/48'000.);
+    std::atomic_bool second_started=false,second_joined=false;
+    std::exception_ptr launch_error;
+    double previous_utc=host->utc(),first_utc=previous_utc,last_utc=previous_utc;
+    bool monotonic=true;
+    const auto begin=std::chrono::steady_clock::now();
+    std::size_t cursor=0;
+    datapump::audio::playback(48'000,std::string(vr::device_id),[&](std::span<float> output) {
+        const auto now=host->utc();
+        if(now<previous_utc)monotonic=false;
+        last_utc=previous_utc=now;
+        const auto count=std::min(output.size(),tone.size()-cursor);
+        std::copy_n(tone.begin()+static_cast<std::ptrdiff_t>(cursor),count,output.begin());
+        cursor+=count;
+        if(cursor>=7'200&& !second_started.exchange(true)) {
+            try {vr::launch_guest(true);}
+            catch(...) {launch_error=std::current_exception();}
+            if(!launch_error)second_joined=vr::guests()==2&&host->keyed();
+        }
+        return count;
+    });
+    host->key(false);
+    if(launch_error)std::rethrow_exception(launch_error);
+    check(second_started&&second_joined,
+          "second guest was not admitted during host playback");
+    check(cursor==frames&&monotonic&&last_utc-first_utc>1.5&&
+          std::chrono::steady_clock::now()-begin<4s,
+          "admitting a guest interrupted or rewound host playback");
+    const auto joined_deadline=std::chrono::steady_clock::now()+3s;
+    while(vr::guests()&&std::chrono::steady_clock::now()<joined_deadline)
+        std::this_thread::sleep_for(5ms);
+    check(vr::guests()==0&&!vr::disconnected(),"joining listener did not finish cleanly");
+    vr::stop();
 }
 
 double tone_correlation(std::span<const float> pcm, double hz, std::uint32_t rate) {
@@ -335,6 +443,7 @@ int main(int argc, char** argv) {
     try {
         check(vr::supported(), "virtual station transport is unavailable on this test platform");
         process_audio_round_trip();
+        guest_joins_in_flight_host_transmission();
         std::cout << "virtual operating path passed\n";
         return 0;
     } catch (const std::exception& error) {

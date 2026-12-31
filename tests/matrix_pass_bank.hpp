@@ -265,6 +265,18 @@ void check_matrix_pass_bank() {
                 stream.calendar_processing(1).received>0 &&
                 stream.calendar_processing(1).received<iq.size(),
                 "Delayed IQ changed the sample count or advanced a suspended calendar");
+        const auto boundary=stream.finish_satellite_pass();
+        require(boundary&&boundary->decision==matrix::Decision::complete&&boundary->satellite_pass_end&&
+                boundary->address_mode==matrix::AddressMode::utc&&
+                boundary->scored_through==iq.size()&&stream.processing().received==iq.size(),
+                "Explicit satellite boundary lost the admitted message or synthesized input");
+        require(!stream.finish_satellite_pass(),"One pass produced more than one boundary");
+
+        matrix::ReceiveBank interrupted(primary,key,search,alternatives);
+        interrupted.set_capture_utc(opening-20ms);
+        interrupted.push_stream_batches(iq,false,{},0,[](auto){});
+        interrupted.discontinuity();
+        require(!interrupted.finish_satellite_pass(),"A physical gap became satellite completion");
     }
 
     // A cold receiver joins in the middle of a five-word, independently

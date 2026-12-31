@@ -485,6 +485,7 @@ public:
                              const std::function<void(std::vector<Receipt>)>& emit);
     void set_capture_utc(UtcTime, std::optional<double> capture_uncertainty_seconds = {});
     void discontinuity();
+    std::optional<Receipt> finish_satellite_pass();
     Processing processing() const;
     // Per-calendar progress for diagnosing a slow search. After admission,
     // only the winning calendar advances until the quiet boundary.

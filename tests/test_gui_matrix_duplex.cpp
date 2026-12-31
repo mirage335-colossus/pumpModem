@@ -36,9 +36,9 @@ std::atomic<unsigned> capture_opens{}, capture_active{}, output_attempts{};
 using Channels = datapump::audio::ChannelMode;
 std::atomic<Channels> input_channels{}, observed_output_channels{};
 std::atomic<bool> paired_input{}, paired_output{}, wide_input{};
-std::atomic<double> initial_energy{};
+std::atomic<double> initial_energy{},output_epoch{};
 std::atomic<bool> capture_overlap{}, fail_output{}, output_open{}, test_survey{}, hold_capture_end{};
-bool finish_output{}, feed_peer{}, fail_capture{};
+bool finish_output{}, feed_peer{}, fail_capture{},hold_after_drain{},drain_reached{};
 std::mutex fixture_mutex;
 std::condition_variable_any fixture_changed;
 std::optional<matrix::AudioWaveform> peer_wave;
@@ -58,7 +58,8 @@ void wait_for(datapump::gui::matrix_ui::Controller& controller, Predicate predic
         if (predicate()) return;
         std::this_thread::sleep_for(2ms);
     }
-    throw std::runtime_error(message);
+    throw std::runtime_error(std::string(message)+" · "+controller.field(F::matrix_status).text+
+        " · "+controller.transmit_disabled_reason(C::matrix_transmit));
 }
 void calibration_binding() {
     using namespace datapump::gui::matrix_ui;
@@ -159,6 +160,7 @@ void playback(std::uint32_t rate, const std::string& device, const PlaybackCallb
     double energy=0;
     for(std::size_t i=0;i<frames;++i)energy+=double(samples[i])*samples[i];
     initial_energy=energy;
+    output_epoch=static_cast<double>(detail::utc_playback_epoch.value_or(0.));
     output_open = true;
     fixture_changed.notify_all();
     // Keep the output owner open while the independent input stream delivers
@@ -168,6 +170,17 @@ void playback(std::uint32_t rate, const std::string& device, const PlaybackCallb
     lock.unlock();
     if (finish) {
         while (!stop.stop_requested() && next(samples)) {}
+        lock.lock();
+        bool cancelled_drain=false;
+        if(hold_after_drain) {
+            drain_reached=true;
+            fixture_changed.notify_all();
+            const bool released=fixture_changed.wait(lock,stop,[] { return !hold_after_drain; });
+            cancelled_drain=!released&&stop.stop_requested();
+        }
+        lock.unlock();
+        output_open=false;
+        if(cancelled_drain)throw std::runtime_error("fixture drain cancelled after full source production");
     }
     output_open = false;
 }
@@ -626,6 +639,8 @@ int main(int argc,char** argv) {
         require(controller.listening() && capture_opens == 1, "output failure stopped capture");
         require(controller.field(F::matrix_status).text.find("fixture output unavailable") != std::string::npos,
                 "output failure was not reported");
+        require(controller.field(F::matrix_message_text).text=="e",
+                "Matrix cleared a text draft when playback failed before opening");
 
         fail_output = false;
         wait_for(controller, [&] { return controller.enabled(C::matrix_transmit_noise); },
@@ -734,6 +749,8 @@ int main(int argc,char** argv) {
         wait_for(controller, [&] { return !controller.transmitting() && !output_open.load(); },
                  "completed TX did not release output");
         require(controller.field(F::matrix_status).text == "Transmission completed", "TX completion was not reported");
+        require(controller.field(F::matrix_message_text).text.empty(),
+                "Matrix retained the submitted text after local playback completed");
         require(controller.listening() && capture_opens == duplex_capture, "TX completion restarted capture");
         require(controller.field(F::matrix_scope_view).selected == "tones",
                 "TX completion lost the chosen receive scope");
@@ -746,6 +763,66 @@ int main(int argc,char** argv) {
         }
         wait_for(controller, [&] { return controller.enabled(C::matrix_transmit_noise); },
                  "quiet wait did not finish");
+        controller.edit(F::matrix_message_text,"t");
+        const auto open_text_output=[&] {
+            // The fixture consumes PCM without waiting for the scheduled
+            // sound-card presentation. Never ask the same key to reuse
+            // that reserved UTC opening, even after a cancelled first block.
+            const auto previous=output_epoch.load();
+            wait_for(controller,[&] {
+                const auto now=std::chrono::system_clock::now().time_since_epoch();
+                return std::chrono::duration<double>(now).count()>previous;
+            },"preceding UTC opening did not pass");
+            controller.activate(C::matrix_transmit);
+            wait_for(controller,[&]{return output_open.load()||!controller.transmitting();},
+                     "text output startup timed out");
+            if(!output_open)throw std::runtime_error("text output failed to start · "+
+                controller.field(F::matrix_status).text);
+        };
+        open_text_output();
+        // Without finish_output the provider returns normally after just one
+        // source block when cancelled. A normal return alone isn't a drain.
+        controller.activate(C::matrix_cancel);
+        wait_for(controller,[&]{return !controller.transmitting()&&!output_open.load();},
+                 "partial playback did not release the output");
+        require(controller.field(F::matrix_message_text).text=="t"&&
+                controller.field(F::matrix_status).text=="Transmission cancelled",
+                "Matrix consumed a draft after playing only the first block");
+        wait_for(controller,[&]{return controller.enabled(C::matrix_transmit);},
+                 "partial playback did not finish its quiet wait");
+        open_text_output();
+        {
+            std::lock_guard lock(fixture_mutex);
+            finish_output=true;
+            hold_after_drain=true;
+            drain_reached=false;
+        }
+        fixture_changed.notify_all();
+        const auto drain_deadline=std::chrono::steady_clock::now()+25s;
+        while(true) {
+            controller.poll();
+            std::unique_lock lock(fixture_mutex);
+            if(drain_reached)break;
+            fixture_changed.wait_for(lock,100ms,[&]{return drain_reached;});
+            require(std::chrono::steady_clock::now()<drain_deadline,
+                    "audio fixture did not reach the interrupted drain after source production");
+        }
+        controller.activate(C::matrix_cancel);
+        wait_for(controller,[&]{return !controller.transmitting()&&!output_open.load();},
+                 "cancelled post-production drain did not release output");
+        {
+            std::lock_guard lock(fixture_mutex);
+            finish_output=false;
+            hold_after_drain=false;
+            drain_reached=false;
+        }
+        fixture_changed.notify_all();
+        require(controller.field(F::matrix_status).text=="Transmission cancelled",
+                "cancelled provider drain was reported as complete");
+        require(controller.field(F::matrix_message_text).text=="t",
+                "Matrix consumed the draft when the provider drain failed after production");
+        wait_for(controller, [&] { return controller.enabled(C::matrix_transmit_noise); },
+                 "cancelled playback did not finish its quiet wait");
         controller.activate(C::matrix_transmit_noise);
         wait_for(controller, [&] { return output_open.load(); }, "final duplex output did not open");
         require(controller.listening() && capture_active == 1, "final duplex input was not open");

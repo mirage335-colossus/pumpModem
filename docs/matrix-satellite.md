@@ -647,11 +647,11 @@ current position, clipped at the local horizon.
 Drag the horizontal scrollbar below the map to **preview the next 24 hours**
 in Live or Simulation. The right end is one day beyond the receiver clock.
 In Simulation the left part of the bar also covers completed history.
-While you drag, the selected time stays fixed. Release to watch the pass
-at normal speed, one second per second, regardless of receiver progress
-or simulation speed. Releasing at the receiver's current position is
-the exception and resumes following. If the running simulation later
-catches up with the preview, playback stays at 1×.
+While you drag, the selected time stays fixed. Release at the receiver's
+current position to resume following. Elsewhere, a live virtual radio
+advances the preview by the same amount as the shared station clock.
+With physical radios and standalone Simulation the preview advances
+at 1× even if the simulation catches up with it.
 **Follow receiver** returns to the current live or processed simulation
 time. The caption shows the selected station time. The tab and expanded
 map share the same cursor, including when you rotate the globe.
@@ -926,7 +926,7 @@ If terrain hides the start, keep receiving. Each live striped calendar
 can [acquire an earlier opening](matrix-modem.md#cross-word-interleaving-for-coded-mfsk)
 from the surviving part of the group using the first available audio
 timestamp. A five-word page benefits if all five words occupy one group.
-The five quiet slots still require actual observations after DATA.
+The five scored quiet slots still require actual observations after DATA.
 Both ends recompute the public widths, including the clock and work cost
 of each candidate. Without a public duration the compact
 calendar stays fixed at a given rate and copy count, even if extra power
@@ -936,9 +936,22 @@ alone. Check the planned group sizes when assessing a long outage.
 
 The transmitter releases PTT at the end of playback and waits through
 the quiet interval before another send. These slots consume no relay time.
+For a scheduled pass this wait can end at that pass's qualified geometric
+setting time. The virtual station counts this wait in elapsed virtual time.
 LEO scheduling can reserve the next opening after the remaining wait. For
 an attended GEO contact, let the interval finish before clicking Transmit.
 The receive decisions never trigger a reply, retry or power change.
+
+In automatic satellite tracking the receiver can also close an active
+episode at the end of its own noncontinuous pass. It holds the same relay
+and tuning generation through the predicted zero-degree setting, the
+estimated uncertainty of that **setting** and three seconds of signal
+tails. This route requires a finite setting bound of at most 180 seconds.
+Without one, ordinary reception rules continue. The five-degree planning
+edge, a gap, a clock jump, a retune and end of input cannot establish this
+boundary. The receiver drains real samples and labels the result **Pass
+ended**. No quiet samples are synthesized. A valid prefix may be partial,
+especially in raw bits or possible text. File checks still apply.
 
 | Relay | What Auto allows for |
 | --- | --- |
@@ -1621,8 +1634,9 @@ message reservation.
 While a reservation is armed, **Scheduled message** replaces the editor
 with a grey, read-only view. Scroll to check the text or check the
 attachment name and byte count. It remains visible during playback.
-Successful live playback and radio release clear the sent draft. This
-does not confirm reception. Cancelling, a failed launch or a simulation
+Successful live playback clears the sent draft. A later radio release
+fault still requires attention. Only the remote operator can confirm
+reception. Cancellation during playback, a failed launch or a simulation
 leaves the draft available for editing.
 
 Use **Clear received** before comparing configurations. It removes map

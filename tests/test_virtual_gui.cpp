@@ -4,6 +4,7 @@
 #include "datapump/satellite/catalog.hpp"
 #include <atomic>
 #include "datapump/virtual_radio/station.hpp"
+#include "datapump/virtual_radio/diagnostics.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -96,12 +97,47 @@ int exercise(Launch launch) {
     }
     check(!app.field(F::transceiver_time_acceleration).visible,"Manual shows virtual controls");
     check(!offered(app,F::transceiver_radio,"virtual-guest"),"Guest without host");
+    check(!offered(app,F::transceiver_device,"bug")&&vr::bug_report().empty(),
+          "Diagnostics present on an ordinary radio");
     app.edit(F::transceiver_rf_shift,"7100000");
     app.select(F::transceiver_radio,"virtual-host");
     check(vr::active(),"Virtual endpoint must own the station before test startup");
     app.start();
     pump(app,[&]{return vr::active()&&app.field(F::transceiver_device).selected=="disabled";});
     check_default_dial(app);
+    const auto original_station=vr::endpoint();
+    for(unsigned i=0;i<520;++i)
+        vr::record(original_station,{vr::Modem::fast,vr::Outcome::incomplete,21,vr::Backend::cpu});
+    vr::record(original_station,{vr::Modem::matrix,vr::Outcome::received,40,vr::Backend::mixed,16,12});
+    check(offered(app,F::transceiver_device,"bug"),"Virtual speaker menu lacks Bug");
+    app.select(F::transceiver_device,"bug");
+    auto copies=app.take_services();
+    check(copies.size()==1&&copies.front().kind==ui::ServiceKind::clipboard&&
+          copies.front().valid&&*copies.front().valid&&app.take_services().empty(),
+          "Bug did not request exactly one revocable clipboard copy");
+    const auto& metadata=copies.front().value;
+    check(metadata.find("Virtual host")!=std::string::npos&&
+          metadata.find("events=512 older_discarded=10")!=std::string::npos&&
+          metadata.find("RX-incomplete CPU n10=3")!=std::string::npos&&
+          metadata.find("CPU_jobs=16 GPU_jobs=12")!=std::string::npos&&
+          metadata.size()<100000&&vr::monitor_device()=="disabled",
+          "Bug lost the event bound, ten-bit units, route or processing metadata");
+    app.complete_service({copies.front().id,false,{},{}});
+    check(app.field(F::transceiver_device).display_text=="Copied","Clipboard feedback missing");
+    pump(app,[&]{return app.field(F::transceiver_device).display_text!="Copied";});
+    check(app.field(F::transceiver_device).selected=="disabled","Bug switched the audio route");
+    app.select(F::fast_mode,"tunnel");
+    pump(app,[&]{return app.page()==ui::Page::tunnel_satellite&&app.field(F::transceiver_device).enabled;});
+    app.select(F::transceiver_device,"bug");
+    const auto tunnel_copy=app.take_services();
+    check(tunnel_copy.size()==1&&tunnel_copy.front().kind==ui::ServiceKind::clipboard,
+          "Tunnel did not dispatch the virtual Bug action");
+    app.complete_service({tunnel_copy.front().id,false,{},{}});
+    check(app.field(F::transceiver_device).display_text=="Copied","Tunnel clipboard feedback missing");
+    pump(app,[&]{return app.field(F::transceiver_device).display_text!="Copied";});
+    check(app.field(F::transceiver_device).selected=="disabled","Tunnel Bug changed the audio selection");
+    app.select(F::fast_mode,"legacy");
+    pump(app,[&]{return app.field(F::fast_mode).selected=="legacy";});
     app.select(F::legacy_profile,"ft8");
     app.edit(F::transceiver_rf_shift,"14074000");
     app.select(F::transceiver_mode,"USB");
@@ -244,6 +280,10 @@ int exercise(Launch launch) {
     app.navigate(ui::Page::console);
     check(app.field(F::transceiver_spread).visible&&app.field(F::transceiver_spread).selected=="hf-best",
           "leaving satellite tuning did not restore terrestrial spread");
+    app.select(F::transceiver_device,"bug");
+    auto stale_copy=app.take_services();
+    check(stale_copy.size()==1&&stale_copy.front().valid&&*stale_copy.front().valid&&
+          vr::monitor_device()=="default","Bug interrupted live monitoring");
     app.toggle(*developer,true);
     const auto n=choices.size();
     check(recorder_count()==1&&n>=4&&choices[n-4].id=="legacy-monitor"&&
@@ -261,6 +301,15 @@ int exercise(Launch launch) {
     app.select(F::transceiver_radio,"manual");
     pump(app,[]{return !vr::active();});
     check(vr::guests()==0,"Guest survived host departure");
+    check(!*stale_copy.front().valid&&vr::bug_report().empty(),"Bug history or clipboard survived virtual exit");
+    vr::start_host();
+    vr::record(original_station,{vr::Modem::matrix,vr::Outcome::tx_failed});
+    const auto fresh=vr::bug_report();
+    check(fresh.find(" Matrix TX-failed")==std::string::npos&&
+          fresh.find(" Matrix RX-closed")==std::string::npos&&
+          fresh.find("older_discarded=0")!=std::string::npos,
+          "Old station contaminated a new Bug report");
+    vr::stop();
     check(!app.field(F::transceiver_added_noise).visible,"Virtual noise field remained on Manual");
     app.select(F::transceiver_radio,"usb");
     pump(app,[&] {return app.field(F::virtual_recording_consent).enabled;});

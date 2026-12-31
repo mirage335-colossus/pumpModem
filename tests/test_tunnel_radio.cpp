@@ -359,7 +359,11 @@ int main() try {
     expected_power_watts=50.;radio.transmit({145825000,435825000},50,pcm,true);unkeyed();
     expected_power_watts=10.;
     const auto before_error=key_count();
-    fail_playback=true;rejects(send,"underrun");fail_playback=false;unkeyed();
+    bool incomplete_reported=false;
+    fail_playback=true;
+    rejects([&]{radio.transmit(dials,10,pcm,true,{},{},{},{},{},[&]{incomplete_reported=true;});},"underrun");
+    fail_playback=false;unkeyed();
+    check(!incomplete_reported,"An underrun reported the complete source as played");
     check(key_count()==before_error+1,"Failed TX retried PTT");
     std::stop_source interrupted;cancel=&interrupted;
     rejects([&]{radio.transmit(dials,10,pcm,true,interrupted.get_token());},"cancel");
@@ -434,8 +438,11 @@ int main() try {
         std::lock_guard lock(rig->mutex);rig->held_ptt=true;
     }
     const auto before_held=key_count();
-    rejects(send,"PTT release unconfirmed");
-    check(key_count()==before_held+1,"Unconfirmed PTT release repeated TX");
+    bool fully_played=false;
+    rejects([&]{radio.transmit(dials,10,pcm,true,{},{},{},{},{},[&]{fully_played=true;});},
+            "PTT release unconfirmed");
+    check(fully_played&&key_count()==before_held+1,
+          "Unconfirmed PTT release hid completed audio or repeated TX");
     {
         std::lock_guard lock(rig->mutex);rig->held_ptt=false;rig->keyed=0;playback_returned=false;
     }

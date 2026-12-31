@@ -47,6 +47,8 @@ public:
     std::vector<ui::ServiceCompletion> take_service_completions();
     void complete_service(ui::ServiceResult);
     std::uint64_t revision() const;
+    std::uint64_t bitmap_revision(ui::Bitmap) const;
+    bool seek(int position,bool dragging);
     BitmapSource bitmap(ui::Bitmap,bool expanded=false) const;
     void dismiss_map();
     void map_click(unsigned x,unsigned y,unsigned width,unsigned height,

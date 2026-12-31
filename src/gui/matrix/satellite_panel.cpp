@@ -917,16 +917,65 @@ audio::ReceiveTuning SatellitePanel::matrix_tuning() {
     if(!monitor_)monitor_=std::make_shared<Monitor>();
     // A listener can span several passes. Publish just a numeric phase.
     // The audio worker latches it only when a new tuning stream begins.
-    return [tune=Monitor::matrix_tuning(monitor_),phase=capture_correction_](double utc) {
+    return [tune=Monitor::matrix_tuning(monitor_),phase=capture_correction_,boundary=receive_pass_end_](double utc) {
         auto segment=tune(utc);
-        if(segment)segment->capture_correction_ms=phase->load(std::memory_order_relaxed);
+        if(segment) {
+            segment->capture_correction_ms=phase->load(std::memory_order_relaxed);
+            std::lock_guard lock(boundary->mutex);
+            if(boundary->generation==segment->generation&&boundary->utc>0)
+                segment->satellite_pass_end_utc=boundary->utc;
+        }
         return segment;
     };
+}
+std::optional<double> matrix_receive_pass_end(const Orbit& orbit,Site site,double utc,
+                                             unsigned radius,Adjustment fit) {
+    for(const auto& pass:predict_passes(orbit,site,utc-2400.,4800.,fit,0.)) {
+        if(pass.continuous||pass.start_utc>utc||pass.end_utc<utc-180.)continue;
+        const auto guard=pass_uncertainty(orbit,site,utc,pass,0.,radius,fit);
+        if(guard.end_seconds&&std::isfinite(*guard.end_seconds)&&*guard.end_seconds<=180.)
+            return pass.end_utc+*guard.end_seconds+3.;
+        break;
+    }
+    return {};
+}
+std::optional<double> SatellitePanel::live_pass_end() const {
+    if(!live_context_||!live_transfer()||catalog()[transfer_->index].geostationary())return {};
+    const auto& context=*live_context_;
+    // The frozen reservation identifies this pass even if Auto is now
+    // listening elsewhere or the operator is previewing another date.
+    return matrix_receive_pass_end(context.orbit,context.site,transfer_->start_utc,
+                                   context.radius,context.correction);
+}
+bool SatellitePanel::receiving_pass_tail(double utc) const {
+    std::lock_guard lock(receive_pass_end_->mutex);
+    return active_&&channel_&&accepted_channel_==channel_&&
+        catalog()[*active_].norad==receive_pass_end_->norad&&
+        *channel_==receive_pass_end_->channel&&receive_pass_end_->utc>0&&
+        utc<=receive_pass_end_->utc+3.;
 }
 void SatellitePanel::matrix_data(double utc,std::uint64_t generation) {
     if(!monitoring_||!monitor_)return;
     const auto current=Monitor::matrix_tuning(monitor_)(utc);
-    if(current&&current->generation==generation)acquisition_.data(utc);
+    if(!current||current->generation!=generation)return;
+    acquisition_.data(utc);
+    if(!active_||!channel_||!predictions_.site||catalog()[*active_].geostationary())return;
+    const auto& mode=catalog()[*active_];
+    std::lock_guard lock(receive_pass_end_->mutex);
+    if(receive_pass_end_->generation==generation&&receive_pass_end_->utc>utc-180.&&
+       receive_pass_end_->norad==mode.norad&&receive_pass_end_->channel==*channel_)return;
+    receive_pass_end_->generation=generation;
+    receive_pass_end_->utc=0;
+    receive_pass_end_->norad=mode.norad;
+    receive_pass_end_->channel=*channel_;
+    auto orbit=orbits_.at(mode.norad);
+    auto fit=correction(mode.norad,utc);
+    std::tie(orbit,fit)=passive_.reception(predictions_,orbit,utc);
+    // The five-degree planning edge is not a physical end. Preserve the
+    // assigned relay through the geometric horizon, its orbit/site bound
+    // and three seconds for RF propagation and receive filter support.
+    receive_pass_end_->utc=matrix_receive_pass_end(orbit,*predictions_.site,utc,
+        predictions_.radius_miles,fit).value_or(0.);
 }
 void SatellitePanel::start_monitor() {
     if(!monitor_)monitor_=std::make_shared<Monitor>();
@@ -974,6 +1023,14 @@ bool SatellitePanel::protect_matrix(std::size_t i,double utc) {
     return slot.pass&&matrix_receive_window(*slot.pass,mode,utc,slot.guard);
 }
 void SatellitePanel::release(bool restore) {
+    {
+        // No visibility boundary survives a stopped/reopened radio or a
+        // transition between real and virtual station ownership.
+        std::lock_guard lock(receive_pass_end_->mutex);
+        receive_pass_end_->generation=0;
+        receive_pass_end_->utc=receive_pass_end_->channel=0;
+        receive_pass_end_->norad=0;
+    }
     if_split_.reset();
     if_pep_mod_.reset();
     acquisition_.reset();
@@ -3082,7 +3139,7 @@ void SatellitePanel::update_history(double utc) {
     history_.front().utc=std::max(cutoff,history_.front().utc);
     grid_history_.discard_before(history_.front().utc);
     const bool just_expired=simulating_&&was_retained&&*held<history_.front().utc;
-    timeline_.update(utc,history_.front().utc);
+    timeline_.update(utc,history_.front().utc,std::chrono::steady_clock::now(),virtual_radio::active()&&!simulating_);
     // Late decodes can add a dot to a preview at the time of
     // the burst. Later bursts must never change an earlier map.
     if(!held||grids_changed_||held!=timeline_.selection()||just_expired||
@@ -3100,7 +3157,8 @@ bool SatellitePanel::seek(int position,bool dragging) {
 std::string SatellitePanel::map_caption() const {
     if(const auto utc=timeline_.selection()) {
         const auto label=*utc>last_map_?"Preview · ":"Map history · ";
-        const std::string title=std::string(label)+(timeline_.playing()?"1× · ":"")+
+        const std::string title=std::string(label)+(timeline_.playing()?
+            virtual_radio::active()&&!simulating_?"station time · ":"1× · ":"")+
             local_label(*predictions_.site,*utc,true);
         if(simulating_&&!history_.empty()&&*utc<history_.front().utc)return title+" · Geometry only";
         return title+" · "+std::to_string(map_grids_.size())+
@@ -3300,7 +3358,11 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         field(f).enabled=!transmitting&&!transfer_;
     field(F::satellite_rx_radius).enabled=reception_&&!transmitting&&!transfer_;
     if(!visible&&preview&&!monitoring_&&!channel_) {wall_utc_=rate_start_=0;return false;}
-    if(!dirty_&&simulate==simulating_&&utc>=last_tick_&&utc-last_tick_<(simulate?.08:preview?1.:satellite_tracking_seconds))return false;
+    // Repeatedly waiting a full second from the previous poll accumulates
+    // the UI's scheduling jitter and eventually skips a displayed second.
+    if(!dirty_&&simulate==simulating_&&utc>=last_tick_&&
+       (preview&&!simulate?std::floor(utc)==std::floor(last_tick_):
+        utc-last_tick_<(simulate?.08:satellite_tracking_seconds)))return false;
     last_tick_=utc;
     try {
         initialize();
@@ -4379,7 +4441,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         s<<"\nSignals can match multiple satellites. Verify mode, permissions and actual tuning.";
         field(F::satellite_status).text=channel_summary(placement)+s.str();
         if(field(F::satellite_relay_status).visible)update_relay_model(utc);
-        if(visible&&(dirty_||utc<last_map_||utc-last_map_>=1.))refresh_map(utc);
+        if(visible&&(dirty_||utc<last_map_||std::floor(utc)!=std::floor(last_map_)))refresh_map(utc);
         // A stalled simulation still has an independent orbit viewer.
         else if(visible&&!history_.empty()&&timeline_.advance())render_cursor();
         dirty_=false;

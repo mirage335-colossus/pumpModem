@@ -423,7 +423,12 @@ void text_audio_roundtrip() {
         if(!sent.error.empty())throw Error("Live text playback failed. "+sent.error);
         check(sent.source_bytes==text.size()&&sent.encrypted==encrypted,
               "text audio source or encryption selection changed");
-        check(sent.estimated_seconds>6.25&&sent.transmit_fraction==1,"TX estimate and terminal progress missing");
+        check(sent.estimated_seconds>6.25&&sent.transmit_fraction==1&&sent.playback_complete,
+              "TX estimate and terminal playback evidence missing");
+        auto after_playback=sent;
+        fast::detail::finish_worker(after_playback,true);
+        check(!after_playback.cancelled&&after_playback.playback_complete,
+              "A late stop revoked completed audio playback");
         check(sent.waveform_epoch.value_or(0)>0,"Live TX did not expose its original acquisition epoch");
         check(!sent.authenticated&&!sent.complete,"text TX claimed remote authentication or completion");
         check(fixture::played>played,"text transmission did not produce audio");

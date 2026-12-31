@@ -120,7 +120,12 @@ const Screen& definitions() {
         auto map=plot(Bitmap::tunnel_map,Field::tunnel_map,regular_page,"Tunnel map",
             "Open Full Map and Coordinates to place either station.");
         map.wide_bitmap=true;
-        add(map,{0,230,502,221});
+        add(map,{0,230,502,201});
+        auto history=setting(Kind::scrollbar,Field::tunnel_history,regular_page,"Map time");
+        history.horizontal_scrollbar=true;history.wheel_step=60;
+        history.purpose=ControlPurpose::presentation;
+        history.help="Preview the next 24 hours. The left edge follows the current station clock. The radio stays live.";
+        add(history,{0,433,502,18});
         add(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,regular_page,"Receiver waterfall",
                  "Auto and 5× or slower show the tracked carrier and upper FM sideband. Historical search combines the phase and energy of repeated tones. At 1–3× the view shows demodulated FM audio."),
             {0,459,502,209});
@@ -233,7 +238,7 @@ Rect bounds(const Control& c,Rect page) {
 
 bool owns(Field f) {return (f>=Field::tunnel_channel&&f<=Field::tunnel_matches&&f!=Field::retired_tunnel_converter)||
     f==Field::tunnel_radius||f==Field::tunnel_relays||f==Field::tunnel_outlook||
-    f==Field::tunnel_map_projection||f==Field::tunnel_map_rotation;}
+    f==Field::tunnel_map_projection||f==Field::tunnel_map_rotation||f==Field::tunnel_history;}
 bool owns(Command c) {return c>=Command::tunnel_suggest_channel&&c<=Command::tunnel_suite_stop;}
 const std::vector<Control>& screen() {return definitions().controls;}
 }

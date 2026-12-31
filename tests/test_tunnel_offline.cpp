@@ -137,6 +137,9 @@ void replay(Score& score,const Publication& parent,const Orbit& later,int days) 
     Settings s;
     s.live=s.wide_if=s.if_capacity=true;
     s.site=site;s.target=relay.id;
+    // Preserve this study's deliberate partial-window comparison. The
+    // operating Auto choice now requires a complete one-pass source.
+    s.sweep_policy=SweepPolicy::pass_budget;s.pass_percent=100;
     const double begin=first.epoch_utc()+(days-.5)*day;
     for(const auto& pass:mission.forecast(relay.id,begin,5.,day).passes) {
         if(pass.peak_utc<begin||pass.peak_utc>=begin+day)continue;

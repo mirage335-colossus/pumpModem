@@ -19,6 +19,8 @@
 #include "datapump/tuning.hpp"
 #include "datapump/fast/attachment.hpp"
 #include "datapump/fast/preset.hpp"
+#include "datapump/virtual_radio/diagnostics.hpp"
+#include "datapump/virtual_radio/device.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/received_text.hpp"
 #include "datapump/attachment_name.hpp"
@@ -33,6 +35,7 @@
 #include <cmath>
 #include <deque>
 #include <iomanip>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -383,6 +386,13 @@ struct Controller::Impl {
     };
     std::vector<HistoryEntry> history;
     std::string current_history;
+    // Identity of the text whose live PCM is being played. Clear only after
+    // the output callback drains successfully and the draft still matches.
+    std::string submitted_text;
+    bool submitted_text_playback=false;
+    std::uint64_t submitted_source_bits=0;
+    std::shared_ptr<datapump::virtual_radio::Endpoint> submitted_virtual_endpoint;
+    std::shared_ptr<datapump::virtual_radio::Endpoint> receive_virtual_endpoint;
     bool selected=false,current_transmitting=false;
     bool developer_mode=false,shellcode_mode=false,received_draft=false;
     std::uint64_t displayed_noise_transmitted_bits=0;
@@ -1198,6 +1208,42 @@ struct Controller::Impl {
         if(plots.update(next.diagnostics,next.active))++revision;
         update_noise_label(next);
         if(next.revision==snapshot.revision)return;
+        // A live virtual receiver contributes one metadata outcome at the
+        // session's terminal transition. Synthetic loopbacks and test streams
+        // are deliberately excluded; there is no traffic-derived history.
+        if(snapshot.active&&!next.active&&!snapshot.transmitting&&!next.transmitting&&
+           receive_virtual_endpoint&&!next.simulated&&!next.loopback_test) {
+            using namespace datapump::virtual_radio;
+            const auto outcome=next.cancelled?Outcome::cancelled:
+                (!next.error.empty()?Outcome::rx_failed:
+                 (next.complete&&next.physical_complete?Outcome::received:Outcome::incomplete));
+            record(receive_virtual_endpoint,{.modem=Modem::fast,.outcome=outcome,
+                .bits=outcome==Outcome::received?next.source_bytes*8:0,
+                .backend=next.receiver_backend.empty()?Backend::unknown:Backend::cpu});
+            receive_virtual_endpoint.reset();
+        }
+        const bool ended_send=(submitted_text_playback||submitted_virtual_endpoint)&&snapshot.active&&!next.active;
+        const bool text_played=ended_send&&submitted_text_playback&&next.playback_complete;
+        if(ended_send&&submitted_virtual_endpoint) {
+            namespace vr=datapump::virtual_radio;
+            const auto outcome=next.playback_complete?vr::Outcome::played:
+                next.cancelled?vr::Outcome::cancelled:vr::Outcome::tx_failed;
+            vr::record(submitted_virtual_endpoint,{vr::Modem::fast,outcome,
+                submitted_source_bits,vr::Backend::cpu});
+        }
+        if(text_played&&f(F::fast_text).text==submitted_text) {
+            f(F::fast_text).text.clear();
+            ++f(F::fast_text).text_history_revision;
+            ++f(F::fast_text).text_cursor_end_revision;
+            received_draft=false;
+            invalidate_estimates();
+        }
+        if(ended_send) {
+            submitted_source_bits=0;
+            submitted_text_playback=false;
+            submitted_text.clear();
+            submitted_virtual_endpoint.reset();
+        }
         if(show_transmit_tape_time&&next.waveform_epoch) {
             const auto displayed=format_tape_time(*next.waveform_epoch);
             if(!displayed.empty())f(F::fast_epoch).text=displayed;
@@ -1773,6 +1819,15 @@ struct Controller::Impl {
         discard_pending_start();
     }
     void fail_start(C command,std::string error) {
+        if(submitted_text_playback||submitted_virtual_endpoint) {
+            if(submitted_virtual_endpoint) {
+                namespace vr=datapump::virtual_radio;
+                vr::record(submitted_virtual_endpoint,{vr::Modem::fast,vr::Outcome::tx_failed,
+                    submitted_source_bits,vr::Backend::cpu});
+            }
+            submitted_source_bits=0;
+            submitted_text_playback=false;submitted_text.clear();submitted_virtual_endpoint.reset();
+        }
         if(transmit_command(command)&&f(F::fast_simulation).selected=="loopback") {
             last_loopback_status="Loopback test incomplete · "+error;
             last_loopback_snr.reset();
@@ -2401,6 +2456,22 @@ struct Controller::Impl {
         }
         const auto* captured=loopback?&loopback->settings:monitor?&*monitor:nullptr;
         configure_session(captured);plots.begin_stream();current_history.clear();current_transmitting=transmit_command(command);
+        receive_virtual_endpoint=command==C::fast_listen&&!loopback&&
+            f(F::fast_simulation).selected=="live"?
+            datapump::virtual_radio::endpoint():std::shared_ptr<datapump::virtual_radio::Endpoint>{};
+        const bool live_send=current_transmitting&&command==C::fast_transmit&&
+            f(F::fast_simulation).selected=="live"&&!loopback&&
+            (f(F::fast_source).selected=="text"||f(F::fast_source).selected=="file");
+        submitted_text_playback=live_send&&f(F::fast_source).selected=="text";
+        submitted_text=submitted_text_playback?f(F::fast_text).text:std::string{};
+        submitted_virtual_endpoint=live_send?datapump::virtual_radio::endpoint():nullptr;
+        submitted_source_bits=0;
+        if(submitted_virtual_endpoint) {
+            // The editor already inspected this file. Diagnostic bookkeeping
+            // never needs a second filesystem access at transmit time.
+            const auto bytes=submitted_text_playback?submitted_text.size():file_size.value_or(0);
+            if(bytes<=std::numeric_limits<std::uint64_t>::max()/8)submitted_source_bits=bytes*8;
+        }
         show_transmit_tape_time=false;
         stopping_loopback=false;
         receiving_profile=captured?captured->profile:settings.profile;

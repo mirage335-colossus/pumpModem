@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -118,6 +119,23 @@ void waterfall_keeps_rows_across_receiver_modes() {
     check(render(history)==blank,"Explicit waterfall clear retained rows");
 }
 
+void waterfall_callback_chunks_match_continuous_audio() {
+    std::vector<float> pcm(48000);
+    for(std::size_t i=0;i<pcm.size();++i) {
+        const auto hz=i<12000?1200.:i<30000?2200.:1750.;
+        pcm[i]=static_cast<float>(.35*std::sin(2*std::numbers::pi*hz*i/48000.));
+    }
+    tunnel_ui::Waterfall whole,stream;
+    whole.append(pcm,false);
+    std::size_t at=0;
+    for(const auto chunk:{17u,960u,2400u,307u,1024u,113u,121u,24000u,19058u}) {
+        const auto n=std::min<std::size_t>(chunk,pcm.size()-at);
+        stream.append(std::span(pcm).subspan(at,n),false);at+=n;
+    }
+    if(at<pcm.size())stream.append(std::span(pcm).subspan(at),false);
+    check(render(stream)==render(whole),"Waterfall depends on playback callback packet sizes");
+}
+
 void receiver_views() {
     const auto slow=tunnel_ui::waterfall_caption(0);
     check(slow.find("USB-D")!=std::string::npos&&slow.find("550 Hz carrier")!=std::string::npos&&
@@ -183,6 +201,7 @@ int main() try {
     large_append_keeps_early_signal();
     waterfall_breaks_fft_at_tx_boundaries();
     waterfall_keeps_rows_across_receiver_modes();
+    waterfall_callback_chunks_match_continuous_audio();
     receiver_views();
     map_snapshot_views();
     std::cout << "Tunnel waterfall streaming and clear tests passed\n";

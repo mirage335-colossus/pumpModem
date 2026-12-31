@@ -148,10 +148,11 @@ void uncertainty() {
     check(!raw.empty()&&!raw.front().continuous,"missing aged LEO pass");
     const auto parent=pass_uncertainty(o,site,now,raw.front(),5,0);
     check(parent.source==PassUncertainty::elements&&parent.start_seconds&&
-          parent.rate_km_s&&*parent.start_seconds>1&&*parent.rate_km_s>0,
+          parent.end_seconds&&parent.rate_km_s&&*parent.start_seconds>1&&*parent.end_seconds>1&&*parent.rate_km_s>0,
           "missing TLE sensitivity");
     const auto area=pass_uncertainty(o,site,now,raw.front(),5,5);
     check(area.start_seconds&&area.rate_km_s&&
+          area.end_seconds&&*area.end_seconds>*parent.end_seconds&&
           *area.start_seconds>*parent.start_seconds&&*area.rate_km_s>*parent.rate_km_s,
           "station radius did not expand uncertainty");
 
@@ -170,7 +171,7 @@ void uncertainty() {
     const auto learned=pass_uncertainty(o,site,now,passes.front(),5,0,fit,
                                        Recovery::Spread{0.3,1e-7});
     check(unmeasured.source==PassUncertainty::corrected&&learned.source==PassUncertainty::measured&&
-          learned.start_seconds&&learned.rate_km_s&&unmeasured.start_seconds&&
+          learned.start_seconds&&learned.end_seconds&&learned.rate_km_s&&unmeasured.start_seconds&&
           *learned.start_seconds<*unmeasured.start_seconds&&
           *learned.rate_km_s<*unmeasured.rate_km_s,
           "validated observations did not narrow the old-element scenario");
@@ -182,7 +183,14 @@ void uncertainty() {
         const auto moved=predict_passes(o,site,now,7200,perturbed);
         check(!moved.empty()&&std::abs(moved.front().start_utc-passes.front().start_utc)
               <=*learned.start_seconds+0.1,"phase perturbation exceeded timing estimate");
+        check(std::abs(moved.front().end_utc-passes.front().end_utc)<=*learned.end_seconds+0.1,
+              "setting phase perturbation exceeded its own timing estimate");
     }
+    auto clipped=passes.front();
+    clipped.end_utc=clipped.peak_utc;
+    const auto truncated=pass_uncertainty(o,site,now,clipped,5,0,fit,Recovery::Spread{0.3,1e-7});
+    check(truncated.start_seconds&&!truncated.end_seconds,
+          "a clipped end was treated as a geometric setting crossing");
     // A correction that has expired cannot narrow the raw-element scenario.
     const Adjustment expired{30.,0.,now-Adjustment::lifetime};
     const auto stale=pass_uncertainty(o,site,now,raw.front(),5,0,expired,Recovery::Spread{0.3,1e-7});
@@ -195,13 +203,13 @@ void uncertainty() {
     const auto thin=predict_passes(o,site,now,7200,{},grazing);
     check(!thin.empty(),"missing grazing fixture");
     const auto uncertain=pass_uncertainty(o,site,now,thin.front(),grazing,100);
-    check(!uncertain.start_seconds,"disappearing grazing pass reported a reliable rise");
+    check(!uncertain.start_seconds&&!uncertain.end_seconds,"disappearing grazing pass reported a reliable crossing");
 
     const auto g=orbit(43700);
     const auto continuous=predict_passes(g,{0,26,0},now,86400);
     check(continuous.size()==1&&continuous.front().continuous,"missing continuous fixture");
     const auto geo_error=pass_uncertainty(g,{0,26,0},now,continuous.front(),5,0);
-    check(!geo_error.start_seconds&&geo_error.rate_km_s,
+    check(!geo_error.start_seconds&&!geo_error.end_seconds&&geo_error.rate_km_s,
           "continuous GEO should have Doppler sensitivity without a rise");
     const auto invalid=pass_uncertainty(o,{91,0,0},now,raw.front(),5,0);
     check(!invalid.start_seconds&&!invalid.rate_km_s,"invalid site produced uncertainty");

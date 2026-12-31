@@ -1335,11 +1335,13 @@ struct Session::Impl {
                 prepare_source(anchor);
             }
         },audio::output_channels(s.mono,s.channel_mode),std::move(audio_options));
+        const bool played=!stop.stop_requested()&&posted!=0;
         buffer.reset();
         update([&](auto& out) {
-            out.status=stop.stop_requested()?"Transmission cancelled":
+            out.playback_complete=played&&transmitter&&transmitter->finished();
+            out.status=!out.playback_complete?"Transmission cancelled":
                 filler?"Fast noise sent with a termination marker":"Transmission sent with a termination marker";
-            if(!stop.stop_requested()) {
+            if(out.playback_complete) {
                 out.transmit_fraction=1;
                 if(filler) {
                     if(transmitter&&transmitter->finished())out.sent_file=filler->sent_file();

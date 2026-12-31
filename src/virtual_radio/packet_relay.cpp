@@ -1,4 +1,5 @@
 #include "packet_relay.hpp"
+#include "datapump/virtual_radio/diagnostics.hpp"
 #include "datapump/tunnel/mission.hpp"
 #include "datapump/virtual_radio/replay.hpp"
 
@@ -100,11 +101,21 @@ bool PacketRelay::collect(const Input& in,double utc) {
         return true;
     }
     const auto look=orbit->at(utc+.5*interval,site(tx));
-    if(!look||look->elevation_deg<0||
-       std::abs(r.tx_hz*(1-look->range_rate_km_s/c)-frequency)>tunnel::packet_capture_hz)return false;
+    if(!look||look->elevation_deg<0) {
+        record({.modem=Modem::relay,.outcome=Outcome::below_horizon,.norad=norad,.utc=start});
+        return false;
+    }
+    const auto error=r.tx_hz*(1-look->range_rate_km_s/c)-frequency;
+    if(std::abs(error)>tunnel::packet_capture_hz) {
+        record({.modem=Modem::relay,.outcome=Outcome::outside_capture,.norad=norad,.utc=start,.error_hz=error});
+        return false;
+    }
     shadow=std::max(shadow,installed_site_loss_db(site(tx),*look));
     if(norad==25544&&30+10*std::log10(tx.power_w)+tx.antenna_gain_dbi-
-       tx.indoor_loss_db-shadow-iss_loss(frequency,*look,utc)<-113.)return false;
+       tx.indoor_loss_db-shadow-iss_loss(frequency,*look,utc)<-113.) {
+        record({.modem=Modem::relay,.outcome=Outcome::weak_uplink,.norad=norad,.utc=start});
+        return false;
+    }
     static const Tone references[]{Tone(1200),Tone(2200)};
     if(std::ranges::any_of(in.samples,[](float v){return !(std::abs(v)<.999f);}))return false;
     for(unsigned i=0;i<b.up_count;++i)
@@ -136,7 +147,14 @@ bool PacketRelay::captured(double end) {
     scenario.tx_watts=tx.power_w;
     scenario.tx_gain_dbi=tx.antenna_gain_dbi-tx.indoor_loss_db-shadow;
     double dbm=0;
-    return tunnel::sonate_capture(g,scenario,dbm)==tunnel::SonateStatus::repeated;
+    const auto status=tunnel::sonate_capture(g,scenario,dbm);
+    if(status==tunnel::SonateStatus::repeated)return true;
+    using Status=tunnel::SonateStatus;
+    const auto reason=status==Status::weak_uplink?Outcome::weak_uplink:
+        status==Status::greeting?Outcome::greeting:status==Status::busy?Outcome::busy:
+        status==Status::horizon?Outcome::below_horizon:Outcome::invalid_uplink;
+    record({.modem=Modem::relay,.outcome=reason,.norad=norad,.utc=start});
+    return false;
 }
 
 void PacketRelay::emit() {
@@ -163,7 +181,10 @@ void PacketRelay::advance(std::span<const Input> stations,double utc,SatellitePa
     for(const auto& in:stations) {
         if(source&&in.id==*source)active=&in;
         if(in.radio.tunnel_norad!=norad||!in.relay.start||!in.transmitting)continue;
-        if(source) {source.reset();return;}
+        if(source) {
+            record({.modem=Modem::relay,.outcome=Outcome::collision,.norad=norad,.utc=start});
+            source.reset();return;
+        }
         const auto& r=in.radio;
         if(!r.site_valid||r.power_w<1.e-6||r.power_w>1500||utc<0)continue;
         orbit=paths.regenerative_orbit(norad);
@@ -177,14 +198,20 @@ void PacketRelay::advance(std::span<const Input> stations,double utc,SatellitePa
         if(in.id==*source||!in.transmitting||in.radio.power_w<=0||
            std::abs(in.radio.tx_hz-frequency)>20000)continue;
         const auto look=in.radio.site_valid?orbit->at(utc,site(in.radio)):std::nullopt;
-        if(!look||look->elevation_deg>=0) {source.reset();return;}
+        if(!look||look->elevation_deg>=0) {
+            record({.modem=Modem::relay,.outcome=Outcome::collision,.norad=norad,.utc=start});
+            source.reset();return;
+        }
     }
     if(active->transmitting) {
         if(!collect(*active,utc))source.reset();
         return;
     }
     source.reset();
-    if(active->relay.complete&&active->radio.tunnel_norad==norad&&captured(utc))emit();
+    if(active->relay.complete&&active->radio.tunnel_norad==norad&&captured(utc)) {
+        emit();
+        record({.modem=Modem::relay,.outcome=Outcome::relayed,.norad=norad,.utc=start});
+    }
 }
 
 std::optional<PacketRelay::Ray> PacketRelay::downlink(const Radio& rx,double utc) const {

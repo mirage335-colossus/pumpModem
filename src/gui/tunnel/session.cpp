@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "datapump/virtual_radio/diagnostics.hpp"
 #include "coverage.hpp"
 #include "field_search.hpp"
 #include "datapump/virtual_radio/device.hpp"
@@ -436,7 +437,7 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
         else if(noise)candidate.train={1,1,exchange_seconds(d),false};
         else candidate.train=train_for(s,d,bytes,file);
         candidate.single_pass=noise||candidate.train.page||
-            (!resume&&s.sweep_policy==SweepPolicy::automatic&&d>=25);
+            (!resume&&s.sweep_policy==SweepPolicy::automatic);
     }
     if(!count) {
         const auto reason=unavailable_reason(relay,rates.front());
@@ -706,7 +707,8 @@ void listen_manual(const Settings& s,Memory& local,Memory& shared,
 }
 
 static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& events,
-                        std::stop_token stop,std::optional<Radio>& radio,Radio::TransportFactory transport) {
+                        std::stop_token stop,std::optional<Radio>& radio,Radio::TransportFactory transport,
+                        bool& played_all) {
     using namespace tunnel;
     const auto& s=job.settings;
     const bool sending=job.action!=Action::monitor;
@@ -717,7 +719,9 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         listen_manual(s,local,memory,std::move(hw),events,stop);
         return;
     }
-    const auto station=s.virtual_station;
+    const auto station=s.live?s.virtual_station:nullptr;
+    using virtual_radio::Modem;
+    using virtual_radio::Outcome;
     if(s.live&&(station!=virtual_radio::endpoint()||(job.pass&&job.pass->virtual_station!=station)))
         throw Error("Tunnel station changed. Review and re-arm.");
     auto epoch=station?station->epoch():0;
@@ -775,6 +779,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     }
     const auto start=now();
     const auto bytes=planning_bytes(s,job.data,job.file);
+    const auto source_bits=static_cast<std::uint64_t>(job.data.size())*8;
     auto relay=choose(mission,s,start,bytes,job.file,noise);
     if(!relay)throw Error("No compatible Tunnel relay.");
     const bool continuing=s.live&&sending&&!noise&&memory.tx.pending();
@@ -819,6 +824,10 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         throw Error("Pass no longer fits the visibility or Doppler allowance. Review and re-arm.");
     auto channel=budget(s,*relay);
     const bool scheduled=selected.sonate_required!=0;
+    if(station&&sending&&!noise)virtual_radio::record(station,{
+        .modem=Modem::tunnel,.outcome=Outcome::scheduled,.bits=source_bits,
+        .norad=unsigned(relay->norad),.required=selected.sonate_required,
+        .fields=unsigned(selected.exchanges())});
     bool ssb=false,listen_page=false,edge_mode=false;
     const auto plot_transmit=[&](std::span<const float> pcm) {
         // Keep the same FFT grid as the surrounding RX rows. Changing the
@@ -833,7 +842,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         ssb=sideband_reception(divider)&&!(listen_page&&(s.sonate_fm||(s.live&&sending)));
         edge_mode=packet_edge_mode(*relay,divider,ssb,s.wide_if,listen_page);
         if(listen_page) {
-            if(!state.sonate_rx)state.sonate_rx=std::make_unique<sonate::PageReceiver>(s.keys,s.channel);
+            if(!state.sonate_rx)state.sonate_rx=std::make_unique<sonate::PageReceiver>(
+                s.keys,s.channel,sonate::Observations{},bool(station));
             else if(station)state.sonate_rx->rebase(now());
         }
         if(scheduled||(listen_page&&!ssb))listeners={};
@@ -868,11 +878,15 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     double last_activity=0.,last_rx=0.;
     double held_dial=0;
     PacketListenExtension packet_listen_extension;
+    unsigned reviewed_fields=0,reviewed_strong=0;
+    bool heard_message=false;
     auto clear_requested=[&] {
         if(memory.clear_rx.exchange(false)) {
             for(auto& [id,rx]:state.listeners)rx->reset();
             state.sonate_rx.reset();
-            if(listen_page)state.sonate_rx=std::make_unique<sonate::PageReceiver>(s.keys,s.channel);
+            if(listen_page)state.sonate_rx=std::make_unique<sonate::PageReceiver>(
+                s.keys,s.channel,sonate::Observations{},bool(station));
+            reviewed_fields=reviewed_strong=0;heard_message=false;
         }
     };
     const auto progress=[&] {
@@ -884,19 +898,42 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         return counts;
     };
     std::size_t simulated_deliveries=0;
-    const auto page_result=[&](std::optional<sonate::Reception> result) {
+    const auto page_result=[&](std::optional<sonate::Reception> result,bool final=false) {
         if(!result||memory.clear_rx||stop.stop_requested())return;
+        if(station&&!final) {
+            ++reviewed_fields;
+            const auto& d=result->decision;
+            if(d.strong())++reviewed_strong;
+            virtual_radio::record(station,{.modem=Modem::tunnel,
+                .outcome=d.strong()?Outcome::strong:d.weak()?Outcome::weak:Outcome::erasure,
+                .norad=unsigned(relay->norad),.position=int(result->slot.position),
+                .utc=result->slot.utc,.error_hz=d.weak()?d.hz:0.});
+        }
         if(s.live&&(result->decision.strong()||result->message)) {
             last_activity=now();
             state.watch[relay->norad].received(ProbeMonoClock::now(),result->message.has_value());
         }
         if(!result->message)return;
+        if(station) {
+            heard_message=true;
+            const auto& review=result->review;
+            virtual_radio::record(station,{.modem=Modem::tunnel,
+                .outcome=result->refined?Outcome::refined:Outcome::verified,
+                .bits=result->message->bytes.size()*8,.norad=unsigned(relay->norad),
+                .required=review.required,.correct=review.correct,.wrong=review.wrong});
+        }
         if(!s.live&&result->message->bytes==job.data)++simulated_deliveries;
         if(events.received)events.received(std::move(*result->message));
     };
     const auto end_page=[&] {
         clear_requested();
-        if(listen_page&&!stop.stop_requested())page_result(state.sonate_rx->finish_pass());
+        if(listen_page&&!stop.stop_requested())page_result(state.sonate_rx->finish_pass(),true);
+        if(station&&reviewed_fields&&!stop.stop_requested()) {
+            virtual_radio::record(station,{.modem=Modem::tunnel,
+                .outcome=heard_message||!reviewed_strong?Outcome::pass_end:Outcome::incomplete,
+                .norad=unsigned(relay->norad),.fields=reviewed_fields});
+        }
+        reviewed_fields=reviewed_strong=0;heard_message=false;
     };
     const auto drain=[&](auto before) {
         if(s.live&&before!=progress()) {
@@ -904,6 +941,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             state.watch[relay->norad].received(ProbeMonoClock::now(),false);
         }
         for(auto* rx:listeners)if(rx)for(auto& message:rx->take_messages()) {
+            if(station)virtual_radio::record(station,{.modem=Modem::tunnel,.outcome=Outcome::received,
+                .bits=message.bytes.size()*8,.norad=unsigned(relay->norad)});
             if(s.live)state.watch[relay->norad].received(ProbeMonoClock::now(),true);
             else if(!noise&&message.bytes==job.data)++simulated_deliveries;
             if(events.received)events.received(std::move(message));
@@ -1112,6 +1151,9 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 if(reset){memory.probes.disarm();history={};}
                 radio->pause_receive();observe.reset();gap(jumped);
                 if(jumped) {
+                    if(station&&reviewed_fields)virtual_radio::record(station,{.modem=Modem::tunnel,
+                        .outcome=Outcome::interrupted,.norad=unsigned(relay->norad),.fields=reviewed_fields});
+                    reviewed_fields=reviewed_strong=0;heard_message=false;
                     if(state.sonate_rx)state.sonate_rx->rebase(host);
                     in_pass=false;pass_id=0;nominal=false;
                     survey_hz=last_activity=last_external_rf=probe_return_until=0.;
@@ -1329,10 +1371,11 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         epoch=station->epoch();
     }
     const auto& call=s.callsign;
-    // Only an incomplete Auto/percentage page needs a continuation.
+    // Only an explicitly partial percentage page needs a continuation.
     // Its sealed record and cursor depend solely on local transmissions.
     Outgoing page_tx;
-    const bool retain=scheduled&&s.live&&!selected.single_pass;
+    const bool retain=scheduled&&s.live&&!selected.single_pass&&
+        (continuing||s.sweep_policy==SweepPolicy::pass_budget||s.pass_percent);
     auto& tx=train.page&&!retain?page_tx:state.tx;
     if(!noise&&!continuing) {
         const auto sealed_at=static_cast<std::int64_t>(now());
@@ -1351,6 +1394,13 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     }
     const auto total=scheduled?selected.exchanges():noise?1:tx.total();
     std::size_t sent=noise||scheduled?0:tx.next,blocked=0,late=0;
+    const auto complete_playback=[&] {
+        if(played_all||noise||(scheduled&&tx.attempted.count()<tx.sonate_required))return;
+        played_all=true;
+        if(station)virtual_radio::record(station,{virtual_radio::Modem::tunnel,virtual_radio::Outcome::played,source_bits});
+        if(events.playback_complete)events.playback_complete();
+    };
+    const auto played=[&] {if(sent+1==total)complete_playback();};
     // During an armed grid an OS clock step invalidates the entire approval.
     // A slow rig may miss an individual key. It must never move the grid.
     const auto grid_origin=timeline.last_mono;
@@ -1387,7 +1437,11 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         if(s.live&&scheduled) {
             while(!stop.stop_requested()&&checked_now()<key-(sent?1.37:3.2))radio_rx(s.echo);
             if(stop.stop_requested())break;
-            if(checked_now()>key-.95) {++late;++sent;continue;}
+            if(checked_now()>key-.95) {
+                if(station)virtual_radio::record(station,{.modem=Modem::tunnel,.outcome=Outcome::missed_key,
+                    .norad=unsigned(relay->norad),.position=int(slot.position),.utc=key});
+                ++late;++sent;continue;
+            }
         } else if(s.live&&plan.page_exchanges) {
             // Early rig turnaround must not squeeze the whole page into
             // the rising edge. Leave surplus time in RX, without advancing
@@ -1444,13 +1498,17 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                         tuning_at(at+duration,true);
                         if(checked_now()>key+.11)throw MissedSlot("SONATE-2 UTC key expired");
                         return !stop.stop_requested();
-                    },plot_transmit,return_tones(call,relay->digipeater_path,payload));
+                    },plot_transmit,return_tones(call,relay->digipeater_path,payload),[&] {
+                        ++tx.next;
+                        tx.last_key=key;
+                        tx.attempted.set(slot.position);
+                        played();
+                    });
             } catch(const MissedSlot&) {
+                if(station)virtual_radio::record(station,{.modem=Modem::tunnel,.outcome=Outcome::missed_key,
+                    .norad=unsigned(relay->norad),.position=int(slot.position),.utc=key});
                 ++sent;++late;continue;
             }
-            ++tx.next;
-            tx.last_key=key;
-            tx.attempted.set(slot.position);
             reply_dial=dial.rx_hz;
             while(!stop.stop_requested()&&checked_now()<key+2.58)radio_rx(s.echo);
             reply_dial=0.;
@@ -1469,13 +1527,15 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 const auto key_time=now();
                 return exchange_fits(plan,key_time,exchange-1.)&&
                     coverage(s,mission,*relay,divider,false,key_time,key_time+exchange-1.).fits();
-            },plot_transmit,return_tones(call,relay->digipeater_path,payload));
+            },plot_transmit,return_tones(call,relay->digipeater_path,payload),[&] {
+                if(!noise)++tx.next;
+                played();
+            });
             // Fixed turnaround, never an acknowledgement or an input to
             // retransmission. No outgoing-content cache for echo matching.
             const auto turnaround=up.size()/48000.+1.2;
             const auto until=execution::Clock::now()+std::chrono::duration<double>(turnaround);
             const auto virtual_until=station?checked_now()+turnaround:0.;
-            if(!noise)++tx.next;
             while(!stop.stop_requested()&&(station?checked_now()<virtual_until:execution::Clock::now()<until))
                 radio_rx(s.echo);
         } else if(!noise&&blocked_in_simulation(s,selected,sent)) {
@@ -1530,6 +1590,14 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         ++sent;
     }
     const auto strong=scheduled?state.sonate_rx->strong():0;
+    const bool partial=s.live&&scheduled&&tx.attempted.count()<tx.sonate_required;
+    // The final key may have expired after sufficient earlier positions
+    // actually drained. No received evidence is involved in this decision.
+    if(s.live&&scheduled&&sent==total&&sent>late&&!stop.stop_requested()) {
+        if(!partial)complete_playback();
+        else if(station)virtual_radio::record(station,{.modem=Modem::tunnel,.outcome=Outcome::partial,
+            .bits=source_bits,.norad=unsigned(relay->norad),.required=tx.sonate_required,.fields=unsigned(sent-late)});
+    }
     if(radio) {radio->stop();radio.reset();gap();finish();}
     if(scheduled)end_page();
     if(stop.stop_requested())return;
@@ -1542,7 +1610,6 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     }
     // A local send is finished once we have played enough distinct public
     // positions. Remote reception, including our own echo, has no say here.
-    const bool partial=s.live&&scheduled&&tx.attempted.count()<tx.sonate_required;
     if(!noise&&(!retain||!partial||!tx.pending()))tx={};
     if(s.live&&scheduled&&sent==late)
         throw Error("All scheduled UTC keys expired. No field transmitted. Review and re-arm.");
@@ -1570,9 +1637,17 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
 void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& events,std::stop_token stop,
          Radio::TransportFactory transport) {
     std::optional<Radio> radio;
+    const auto station=job.settings.live?job.settings.virtual_station:nullptr;
+    const bool sending=job.action==Action::send;
+    bool played_all=false;
     try {
-        run_session(std::move(job),memory,std::move(hw),events,stop,radio,std::move(transport));
+        run_session(std::move(job),memory,std::move(hw),events,stop,radio,std::move(transport),played_all);
+        if(station&&sending&&!played_all&&stop.stop_requested())
+            virtual_radio::record(station,{virtual_radio::Modem::tunnel,virtual_radio::Outcome::cancelled});
     } catch(const std::exception& cause) {
+        if(station&&!played_all)virtual_radio::record(station,{virtual_radio::Modem::tunnel,
+            stop.stop_requested()?virtual_radio::Outcome::cancelled:
+            sending?virtual_radio::Outcome::tx_failed:virtual_radio::Outcome::rx_failed});
         // A cancelled wait or audio exception must still surface a failed
         // physical restoration to the controller's release interlock.
         if(radio)try {radio->stop();}

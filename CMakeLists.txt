@@ -1084,6 +1084,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     endforeach()
     # These checks require specific historical passes and Doppler misses.
     target_sources(test_virtual_scene PRIVATE tests/virtual_satellite_elements.cpp)
+    set_tests_properties(virtual_operating PROPERTIES FAIL_REGULAR_EXPRESSION "virtual guest test failed")
     target_sources(test_virtual_satellite PRIVATE tests/virtual_satellite_elements.cpp)
     set_tests_properties(virtual_satellite virtual_scene PROPERTIES
       ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/satellite/data")

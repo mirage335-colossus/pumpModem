@@ -22,12 +22,13 @@ struct Pass {
 
 // Sensitivity to orbital error and station radius. Compare opposite phase
 // displacements and, where available, a 3-D displacement scenario.
-// Missing start means no reliable rising crossing of the selected cutoff.
+// Missing start/end means no reliable rising/setting crossing of the cutoff.
 struct PassUncertainty {
     std::optional<double> start_seconds, rate_km_s;
     enum Source { elements, corrected, measured, mixed } source=elements;
     std::optional<double> orbit_rate_km_s, site_rate_km_s;
     bool historical=false; // archival sensitivity, not a probability
+    std::optional<double> end_seconds;
 };
 // Normal areas use common ellipsoid height and projected velocity where
 // known. Coarse FT location estimates additionally need a terrain allowance.

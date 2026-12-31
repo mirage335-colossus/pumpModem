@@ -98,6 +98,9 @@ struct ClockCorrection {
 struct Snapshot {
     bool active=false,transmitting=false,listening=false;
     bool physical_complete=false,complete=false,cancelled=false;
+    // Local finite playback returned normally after the terminal waveform.
+    // Independent of receive completion and any later worker shutdown.
+    bool playback_complete=false;
     // Latched for this transfer even if the latest receiver frame lost lock.
     bool receiver_acquired=false;
     bool encrypted=false,authenticated=false,simulated=false;

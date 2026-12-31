@@ -139,6 +139,17 @@ or acknowledgments of successful reception. Pipe closure ends a guest.
 Treat each station as a local process with the user's existing privileges.
 The pipes do not create a sandbox against malicious local code.
 
+The [Bug report](virtual-transceiver.md#copy-a-virtual-bug-report) is a
+virtual-only exception for local diagnostic metadata. Keep each station's
+ring bounded, in memory and separate from every other station. Accept
+only enumerated events, numeric counters, time, length classes and public
+position masks. Exclude traffic, device and operator identifiers, error
+strings, credentials, raw observations and files. Bind asynchronous events
+to their original endpoint. On exit, drop the ring and revoke undispatched
+copies. Only the operator's **Bug** command may export a snapshot to the
+clipboard. Never add a reception feedback path or use this history to
+schedule, retry, confirm or change a transmission.
+
 Virtual audio must stay out of radio discovery, physical PTT, entropy
 collection, system-clock changes and saved live prediction learning.
 Virtual **Audio device** controls local playback only. The first guest

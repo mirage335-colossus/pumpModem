@@ -585,7 +585,7 @@ void offline_transmit_schedule() {
     check(panel.field(F::tunnel_map_rotation).enabled,
           "An armed transmission disabled globe rotation");
     panel.select(F::tunnel_map_rotation,"east");
-    const auto map_revision=panel.revision();
+    const auto map_revision=panel.bitmap_revision(ui::Bitmap::tunnel_map);
     panel.map_pointer(400,200,800,400,map_revision,true,true,false,false,false,false,false);
     panel.map_pointer(480,232,800,400,map_revision,true,false,true,false,false,false,false);
     panel.select(F::tunnel_map_projection,"sky");
@@ -1003,7 +1003,8 @@ void pass_planning() {
                         available=std::max(available,count);
                         if(count>=automatic.sonate_required)break;
                     }
-                    check((automatic.window.repetitions?automatic.exchanges():0)==available,
+                    check((automatic.window.repetitions?automatic.exchanges():0)==
+                          (available>=automatic.sonate_required?available:0),
                           "Guarded SONATE-2 opportunity missed in the built-in week");
                     if(automatic.window.repetitions&&!automatic.partial)++opportunities;
                 }
@@ -1190,12 +1191,47 @@ void map_and_row(Application& app) {
           app.overlay_key({ui::Key::escape})&&!app.overlay(),"Map clear or Escape failed");
     app.toggle(F::developer_mode,false);
 }
+void display_clock_and_preview() {
+    matrix_ui::SatelliteHardware hardware;
+    double now=tunnel::Mission{}.orbit(59112)->epoch_utc()+300.;
+    hardware.satellite_clock=[&]{return now;};
+    tunnel_ui::Controller panel(hardware,false);
+    panel.show(true,satellite::Site{30.503322,-97.801092,0.});
+    const auto digest=[&] {
+        std::uint64_t hash=1469598103934665603ULL;
+        panel.bitmap(ui::Bitmap::tunnel_map,true).paint(full_bitmap_request(320,160,false,true),
+            [&](unsigned,unsigned,PixelBlock block) {
+                for(std::size_t i=0;i<block.stride_bytes*block.height;++i)
+                    hash=(hash^block.pixels[i])*1099511628211ULL;
+            });
+        return hash;
+    };
+    auto revision=panel.bitmap_revision(ui::Bitmap::tunnel_map);
+    const auto before=digest();
+    now+=12.;
+    std::this_thread::sleep_for(550ms);
+    panel.poll(false);
+    check(panel.bitmap_revision(ui::Bitmap::tunnel_map)>revision&&digest()!=before,
+          "Tunnel map did not refresh from the current clock within one second");
+    revision=panel.bitmap_revision(ui::Bitmap::tunnel_map);
+    const auto profile=panel.profile();
+    check(panel.field(F::tunnel_history).enabled&&panel.seek(3600,true)&&
+          panel.field(F::tunnel_history).scroll.position==3600&&
+          panel.bitmap_revision(ui::Bitmap::tunnel_map)>revision,
+          "Tunnel horizontal timeline did not update map geometry");
+    check(panel.profile().mode==profile.mode&&panel.profile().dial==profile.dial,
+          "Map time preview changed the operational tuning");
+    check(panel.seek(0,false)&&panel.field(F::tunnel_history).scroll.position==0,
+          "Tunnel timeline could not return to the live clock");
+    panel.show(false);
+}
 void run(bool all) {
     DataHome isolated;
     prediction_settings();
     continuous_reception();
     station_callsign();
     shared_map_positions();
+    display_clock_and_preview();
     low_pass_outlook();
     offline_transmit_schedule();
     // No physical device can be discovered by the disconnected stub.

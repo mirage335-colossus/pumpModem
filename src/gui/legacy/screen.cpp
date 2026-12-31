@@ -153,7 +153,7 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
     map.purpose=ControlPurpose::presentation;
     add(map,{0,53,644,249});
     auto timeline=placed(Kind::scrollbar,F::legacy_sat_history,"Map time",Slot::none,page,
-        "Drag right to preview the next 24 hours. Release to play at 1×. The left edge returns to live time. The radio stays live.");
+        "Drag right to preview the next 24 hours. Release to follow the virtual clock, or play at 1× with a physical radio. The left edge returns to live time. The radio stays live.");
     timeline.purpose=ControlPurpose::presentation;timeline.horizontal_scrollbar=true;timeline.wheel_step=60;
     add(timeline,{0,303,644,17});
     auto tab=[&](C command,Rect cell,const char* label,const char* help) {

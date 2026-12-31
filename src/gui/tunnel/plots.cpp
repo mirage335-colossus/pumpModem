@@ -3,10 +3,12 @@
 #include "../matrix/satellite_map.hpp"
 #include "../plot_render.hpp"
 #include "../satellite_scale.hpp"
+#include "../../search_fft.hpp"
 #include "datapump/satellite/recovery.hpp"
 #include "datapump/tunnel/symbols.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <numbers>
@@ -18,34 +20,27 @@ namespace {
 constexpr double earth_radius_km = 6371.0088;
 constexpr double sample_rate = 48000.;
 
-std::vector<double> spectrum(std::span<const float> samples) {
-    const auto n = samples.size();
-    std::vector<std::complex<double>> values(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        const double window = n > 1 ? .5 - .5 * std::cos(2 * std::numbers::pi * i / (n - 1)) : 1.;
-        values[i] = {samples[i] * window, 0};
+constexpr std::size_t frame=1024;
+constexpr double bin_hz=sample_rate/frame;
+constexpr std::size_t visible_bins=static_cast<std::size_t>(3600./bin_hz)+1;
+
+std::array<double,visible_bins> spectrum(std::span<const float,frame> samples) {
+    // Display-only FFT. Reuse native FP32 twiddles and the fixed window
+    // instead of regenerating trigonometry for every scrolling row.
+    static const modem::detail::search_fft::FloatPlan plan(frame);
+    static const auto window=[] {
+        std::array<float,frame> values{};
+        for(std::size_t i=0;i<frame;++i)
+            values[i]=static_cast<float>(.5-.5*std::cos(2*std::numbers::pi*i/(frame-1)));
+        return values;
+    }();
+    std::array<std::complex<float>,frame> values;
+    for (std::size_t i = 0; i < frame; ++i) {
+        values[i] = {samples[i] * window[i], 0};
     }
-    for (std::size_t i = 1, j = 0; i < n; ++i) {
-        std::size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(values[i], values[j]);
-    }
-    for (std::size_t len = 2; len <= n; len <<= 1) {
-        const auto step = std::polar(1., -2 * std::numbers::pi / static_cast<double>(len));
-        for (std::size_t base = 0; base < n; base += len) {
-            std::complex<double> phase{1, 0};
-            for (std::size_t k = 0; k < len / 2; ++k) {
-                const auto even = values[base + k];
-                const auto odd = values[base + k + len / 2] * phase;
-                values[base + k] = even + odd;
-                values[base + k + len / 2] = even - odd;
-                phase *= step;
-            }
-        }
-    }
-    std::vector<double> db(n / 2 + 1);
-    const double scale = 2. / static_cast<double>(n);
+    modem::detail::search_fft::fft(values,false,plan);
+    std::array<double,visible_bins> db;
+    constexpr double scale=2./frame;
     for (std::size_t i = 0; i < db.size(); ++i) {
         const double magnitude = std::abs(values[i]) * scale;
         db[i] = 20 * std::log10(std::max(magnitude, 1e-12));
@@ -121,8 +116,6 @@ Waterfall::Waterfall() = default;
 void Waterfall::append(std::span<const float> pcm, bool intensive) {
     // Keep the display grid fixed across FM-D and USB/IF turns. Changing FFT
     // size also changes the frequency extent, which clears retained history.
-    constexpr std::size_t frame = 1024;
-    constexpr double waterfall_band_hz = 3600.;
     const std::size_t hop = frame / 2;
     if (intensive_ != intensive) discontinuity();
     intensive_ = intensive;
@@ -136,11 +129,8 @@ void Waterfall::append(std::span<const float> pcm, bool intensive) {
         offset += count;
         if (pending_.size() != frame) continue;
 
-        auto bins = spectrum(pending_);
-        const auto bin_hz = sample_rate / frame;
-        const auto visible_bins = std::min(bins.size(),
-            static_cast<std::size_t>(std::floor(waterfall_band_hz / bin_hz)) + 1);
-        history_.push(std::span<const double>(bins).first(visible_bins), bin_hz);
+        const auto bins=spectrum(std::span<const float,frame>{pending_});
+        history_.push(bins,bin_hz);
         pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(hop));
     }
 }

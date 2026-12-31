@@ -38,7 +38,7 @@ private:
 // stopping remains cancellation and cannot expose completed source bytes.
 inline void finish_worker(Snapshot& out,bool stop_requested) {
     if(stop_requested)out.clock_correction.reset();
-    out.cancelled=stop_requested&&!out.complete;
+    out.cancelled=stop_requested&&!out.complete&&!out.playback_complete;
     if(out.cancelled) {
         out.complete=false;out.authenticated=false;out.file.reset();out.sent_file.reset();
         out.status=out.loopback_test?"Cable test cancelled; transfer incomplete":"Cancelled; transfer incomplete";

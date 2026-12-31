@@ -6645,6 +6645,29 @@ void Receiver::discontinuity() {
     impl_->gap();
 }
 
+std::optional<Receipt> Receiver::finish_satellite_pass() {
+    auto& s=*impl_;
+    if(!s.profile.satellite_channel ||
+       !s.profile.satellite_channel->text().ends_with("/scheduled") ||
+       s.profile.address_mode!=AddressMode::utc)
+        throw Error("Matrix pass closure requires a scheduled satellite receiver.");
+    if(!s.open)return {};
+    if(s.held())throw Error("Drain received satellite samples before closing the pass.");
+    Receipt receipt;
+    receipt.decision=Decision::complete;
+    receipt.satellite_pass_end=true;
+    receipt.ordinal=s.ordinal;
+    receipt.address_step=s.address_stride;
+    receipt.address_mode=s.profile.address_mode;
+    receipt.first_sample=receipt.word_end_sample=receipt.scored_through=s.public_sample(s.received);
+    receipt.receive_audio_center_hz=s.profile.receive_audio_center_hz();
+    s.open=false;
+    s.capture_utc.reset();
+    s.gap(false);
+    --s.stats.input_gaps; // An explicit pass boundary is not missing input.
+    return receipt;
+}
+
 void Receiver::restart_at(std::uint64_t sample, bool after_completion) {
     const auto maximum = std::numeric_limits<std::uint64_t>::max() - impl_->maximum_support() -
         impl_->fit_radius - impl_->clock_support - max_mfsk_groups * max_starts * impl_->aperture_step;

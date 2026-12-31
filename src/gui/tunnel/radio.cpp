@@ -309,7 +309,7 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
                      bool approved,std::stop_token token,std::function<RadioTuning()> doppler,
                      std::function<bool()> still_authorized,
                      std::function<void(std::span<const float>)> on_transmit_samples,
-                     const PacketTones& relay_tones) {
+                     const PacketTones& relay_tones,std::function<void()> playback_complete) {
     check_stop(token);
     if(!approved)throw std::runtime_error("Satellite Tunnel transmission requires explicit operator approval");
     requested=tuning(requested);
@@ -422,6 +422,7 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
             if(station->epoch()!=epoch)throw std::runtime_error("Virtual pass changed during transmission");
             station->packet_complete();
         }
+        if(playback_complete)playback_complete();
     } catch(...) {failure=std::current_exception();}
     // The rig owns uncertain key attempts too. Always finish, including when
     // the output open, on_format, key acknowledgement or source callback fails.

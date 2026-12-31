@@ -107,12 +107,15 @@ public:
     // after confirmed PTT release so a delayed simplex echo can be heard.
     // Cancellation/error always attempts PTT release; an unconfirmed
     // physical return to RX is reported as an error and requires inspection.
+    // playback_complete runs only after the finite audio has drained,
+    // before PTT release. A later release error cannot undo that playback.
     void transmit(RadioTuning,double requested_power_watts,std::span<const float> pcm,
                   bool operator_approved,std::stop_token={},
                   std::function<RadioTuning()> doppler={},
                   std::function<bool()> still_authorized={},
                   std::function<void(std::span<const float>)> on_transmit_samples={},
-                  const PacketTones& relay_tones={});
+                  const PacketTones& relay_tones={},
+                  std::function<void()> playback_complete={});
     // Close capture and release borrowed radio settings. Reports uncertain
     // restoration. Destruction makes the same cleanup attempt without throwing.
     void stop();

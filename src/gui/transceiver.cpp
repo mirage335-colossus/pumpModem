@@ -358,7 +358,7 @@ const ui::FieldState& Transceiver::field(F id) const {
         state.options.push_back({"offset","Offset frequency "+(current.empty()?"—":current+" Hz"),false});
         break;
     }
-    case F::transceiver_radio:
+    case F::transceiver_radio: {
         if(virtual_radio::guest()) {
             state.options={{"manual","Manual",false},{ic7100.control,ic7100.name,false},
                            {"virtual-host","Virtual (host)",false},{"virtual-guest","Virtual (guest)"}};
@@ -373,15 +373,22 @@ const ui::FieldState& Transceiver::field(F id) const {
             if(option.id==ic7100.control)option.enabled=!lab||matrix_satellite();
             state.options.push_back(std::move(option));
         }
+        // Starting an additional pipe guest does not change station ownership.
+        // Keep only that action available while a modem has locked the radio.
+        const bool can_launch_guest=offer_virtual&&offer_guests&&virtual_active&&!virtual_radio::guest();
+        const bool can_edit=editable&&(in_tunnel?tunnel_live&&!lab:!observing()&&(!lab||matrix_satellite()));
+        if(!can_edit&&can_launch_guest)
+            for(auto& option:state.options)option.enabled=false;
         if(offer_virtual) {
-            state.options.push_back({"virtual-host","Virtual (host)"});
-            state.options.push_back({"virtual-guest","Virtual (guest)",virtual_active&&offer_guests});
+            state.options.push_back({"virtual-host","Virtual (host)",can_edit});
+            state.options.push_back({"virtual-guest","Virtual (guest)",can_launch_guest});
         }
         state.selected=virtual_active?"virtual-host":in_tunnel?(manual_input?"manual":ic7100.control):
             ats()?ats_mini.control:direct()?"usb":"manual";
         if(virtual_active)state.display_text="Virtual (host) · "+(virtual_notice.empty()?virtual_radio::status():virtual_notice);
-        state.enabled=editable&&(in_tunnel?tunnel_live&&!lab:!observing()&&(!lab||matrix_satellite()));
+        state.enabled=can_edit||can_launch_guest;
         break;
+    }
     case F::transceiver_mode:
         if(in_tunnel) {
             const auto mode=tunnel_mode.empty()?std::string("USB"):tunnel_mode;
@@ -403,6 +410,7 @@ const ui::FieldState& Transceiver::field(F id) const {
     case F::transceiver_device:
         if(virtual_active) {
             state.options=monitor_outputs;
+            if(!suspended_monitor)state.options.push_back({"bug","Bug",true,ui::TextTone::normal,false});
             state.selected=suspended_monitor?*suspended_monitor:virtual_radio::monitor_device();
             const auto speed=virtual_radio::speed();
             if(speed>6&&state.selected!="disabled")state.display_text="Muted "+std::to_string(speed)+"×";
@@ -564,7 +572,7 @@ void Transceiver::select(F id,const std::string& value) {
         return;
     }
     if(id==F::transceiver_device&&virtual_radio::active()) {
-        virtual_radio::monitor(value);
+        if(value!="bug")virtual_radio::monitor(value);
         return;
     }
     if(id==F::transceiver_added_noise) {

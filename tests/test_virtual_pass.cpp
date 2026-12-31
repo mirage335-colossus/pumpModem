@@ -59,7 +59,7 @@ void matrix_relay_identity() {
     namespace vr=datapump::virtual_radio;
     vr::start_host();
     struct Stop {~Stop(){vr::stop();}} stop;
-    Transceiver station(fast,legacy,matrix,false);
+    Transceiver station(fast,legacy,matrix,false,true,true);
     station.view("tunnel",ui::Page::tunnel_satellite,true);
     station.tunnel_profile("FM-D TX","145825000",std::string(vr::device_id),true);
     const auto acc=station.field(F::transceiver_time_acceleration);
@@ -68,8 +68,14 @@ void matrix_relay_identity() {
     check(acc.visible&&acc.enabled&&std::ranges::any_of(acc.options,[](const auto& item) {
         return item.id=="skip"&&item.enabled;
     }),"Tunnel disabled the host clock while armed or keyed");
-    check(!station.field(F::transceiver_radio).enabled&&!station.field(F::transceiver_added_noise).enabled,
-          "Host clock access unlocked the radio configuration");
+    const auto radio=station.field(F::transceiver_radio);
+    const auto offered=[&](std::string_view id) {
+        const auto option=std::ranges::find(radio.options,id,&ui::Option::id);
+        return option!=radio.options.end()&&option->enabled;
+    };
+    check(radio.enabled&&offered("virtual-guest")&&!offered("manual")&&!offered("virtual-host")&&
+          !station.field(F::transceiver_added_noise).enabled,
+          "Keyed host did not offer only the safe extra guest action");
     matrix.close();
 }
 int main() try {

@@ -57,6 +57,20 @@ change of direction. FM-D transmit and USB/IF receive share the same
 1,024-sample FFT and 3.6 kHz display range, so switching back to listening
 preserves earlier rows. Display samples cannot enter either receiver.
 Unused history stays blank, including after **Clear received**.
+The display reuses a fixed single-precision FFT and computes levels only
+for the visible bins. Audio arrivals update the waterfall independently
+of map and tuner repaints. **Map time** under either map previews the
+next 24 hours. Drag to hold a time, then release to advance with the
+station clock. Return to the left edge to follow live time. Previewing
+cannot move an approved transmission or retune the receiver.
+
+The scheduled receiver examines its last available positions when the
+selected pass and its receive extension end. It can deliver only a page
+that passes normal integrity checks. It never waits for quiet from an
+unrelated relay. An incomplete set of positions can support an explicitly
+approved continuation. It cannot authorize another transmission.
+For a missed virtual exchange, compare the two stations'
+[local Bug reports](virtual-transceiver.md#copy-a-virtual-bug-report).
 
 For an independently tuned receiver, choose **Manual** under **Radio
 control**. Select **Audio device** and, if needed, **Channels** in
@@ -89,8 +103,9 @@ the current application session.
 
 With **Target / tracking → Auto**, the planner considers only enabled relays
 that support the selected rate and have a valid transmission plan. It prefers
-the earliest complete feasible pass, then uses a permitted partial plan if no
-complete plan fits. An empty enabled list prevents Auto scheduling and the
+the earliest complete feasible pass. A new scheduled SONATE-2 page in
+Auto requires one complete window. Only policies allowing partial work
+can fall back to a shorter window. An empty enabled list prevents Auto scheduling and the
 status gives an actionable reason. Choosing a concrete target explicitly
 overrides the Auto schedule list for that target. The list does not filter
 passive tracking or reception.
@@ -288,13 +303,12 @@ negative gain. Power remains the operator's fixed selection.
    16 packed source bytes. One field carries one byte position at 12.5 bit/s
    during the coherent interval. Each opportunity uses a shared four-second
    UTC grid. Missing positions stay erasures, and a received packet header or
-   declared length never changes a page class or block boundary. Auto searches
-   for a complete page across the forecast before choosing partial progress.
-   Page requires a complete one-pass page. A percentage caps airtime and may
-   leave a partial page. **Transmission complete** releases the draft and
+   declared length never changes a page class or block boundary. Auto and
+   Page require a complete window for a new page. A percentage caps airtime
+   and may leave a partial page. **Transmission complete** clears the sent text and releases the
    controls when local playback finishes. Only a reply from the other
    operator can confirm receipt. You can send a new message requesting one.
-   For a **partial** Auto or percentage page, press **Transmit** to approve
+   For a **partial** percentage page, press **Transmit** to approve
    one continuation with the same text, key and channel. Editing the draft
    or pressing **Cancel** discards the continuation. Signed text,
    attachments, larger text and an explicit divider retain the standard
@@ -1377,10 +1391,10 @@ sweeps, and at 10× and 25× it prefers two. It can reduce these counts to one.
 SONATE-2 uses its
 separate fixed analog page when the rate divider is Auto and the text is
 eligible. Its scheduler searches the full 24-hour local forecast above 5°,
-accounts for prediction validity and chooses complete windows before partial
-ones. Count distinct positions actually played across approved attempts,
+accounts for prediction validity and requires a complete window in Auto
+or Page mode for a new message. Count distinct positions actually played across approved attempts,
 excluding expired keys. Once their count reaches the page class minimum
-and playback finishes, release the sealed record. An Auto or percentage
+and playback finishes, release the sealed record. An explicit percentage
 send below that minimum can retain it for a continuation. Each continuation
 needs its own approval. **Cancel** or a draft edit discards it. **Page · one
 pass** does not continue. A station reset or other equipment failure can still

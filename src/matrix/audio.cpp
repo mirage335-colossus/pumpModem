@@ -719,6 +719,7 @@ public:
     struct Item {
         std::vector<Sample> iq;
         bool discontinuity = false;
+        bool satellite_pass_end = false;
         std::optional<UtcTime> utc;
         CaptureUtcSource utc_source = CaptureUtcSource::unavailable;
         std::optional<double> uncertainty_seconds{};
@@ -772,8 +773,8 @@ public:
         // more input. Leave gaps and renewed UTC anchors for the next take so
         // the receiver applies each at its corresponding sample boundary.
         constexpr std::size_t push_chunk_samples = 16384;
-        if (!item.discontinuity && item.iq.size() < push_chunk_samples &&
-            !stop.stop_requested() && !items_.empty() && !items_.front().discontinuity && !items_.front().utc &&
+        if (!item.discontinuity && !item.satellite_pass_end && item.iq.size() < push_chunk_samples &&
+            !stop.stop_requested() && !items_.empty() && !items_.front().discontinuity && !items_.front().satellite_pass_end && !items_.front().utc &&
             items_.front().iq.size() <= push_chunk_samples - item.iq.size()) {
             lock.unlock();
             item.iq.reserve(push_chunk_samples);
@@ -781,7 +782,7 @@ public:
 
             std::size_t taken_packets = 1;
             while (!stop.stop_requested() && taken_packets < iq_queue_packet_limit &&
-                   !items_.empty() && !items_.front().discontinuity && !items_.front().utc) {
+                   !items_.empty() && !items_.front().discontinuity && !items_.front().satellite_pass_end && !items_.front().utc) {
                 const auto next_size = items_.front().iq.size();
                 if (next_size > push_chunk_samples - item.iq.size()) break;
                 item.iq.insert(item.iq.end(), items_.front().iq.begin(), items_.front().iq.end());
@@ -1365,6 +1366,19 @@ void ReceiveBank::discontinuity() {
     ++b.input_gaps;
 }
 
+std::optional<Receipt> ReceiveBank::finish_satellite_pass() {
+    auto& b=*impl_;
+    if(b.receivers.size()==1)return b.receivers.front()->finish_satellite_pass();
+    auto source=b.active;
+    auto result=source?b.receivers[*source]->finish_satellite_pass():std::optional<Receipt>{};
+    // The pass boundary cannot let another calendar append DATA to it.
+    const auto gaps=b.input_gaps;
+    discontinuity();
+    b.input_gaps=gaps;
+    b.source=source;
+    return result;
+}
+
 std::vector<Receipt> ReceiveBank::push(std::span<const Sample> samples, std::stop_token stop,
                                        std::size_t pending_capture_samples) {
     if (impl_->receivers.size() == 1)
@@ -1719,6 +1733,14 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             };
             while (auto item = iq_queue.take(stop)) {
                 if (stop.stop_requested()) break;
+                if(item->satellite_pass_end) {
+                    close_interval();
+                    if(stop.stop_requested()||queue.overflowed()||iq_queue.overflowed())continue;
+                    if(auto receipt=receiver.finish_satellite_pass())publish({std::move(*receipt)});
+                    capture_generation.reset();
+                    samples_since_update=0;
+                    continue;
+                }
                 if (item->discontinuity) {
                     // Score the real pre-gap tail under its original date
                     // and tuning generation. Never insert missing quiet.
@@ -1775,6 +1797,9 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             bool short_fm_if = false;
             int capture_correction_ms = 0;
             bool tuning_gap = false;
+            std::optional<double> pass_end;
+            double closed_pass_end=0;
+            std::optional<std::uint64_t> closed_pass_generation;
             const auto deliver_iq = [&](std::vector<Sample> iq) {
                 IqQueue::Item packet;
                 packet.tuning_generation = tuning_generation;
@@ -1824,6 +1849,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 if (!tuning_gap) reset_stream();
                 tuning_gap = true;
                 tuning_generation.reset();
+                pass_end.reset();
             };
             while (!stop.stop_requested()) {
                 auto item = queue.take();
@@ -1864,10 +1890,36 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                                 static_cast<long double>(input_frame - tuning_clock_frame) * step;
                             if (capture_utc_time(utc)) segment = tuning(static_cast<double>(utc));
                         }
+                        // The scorer can identify a pass after converter
+                        // ingress has already reached its end. The same
+                        // uninterrupted tuning generation still owns it.
+                        if(segment&&tuning_generation&&segment->generation==*tuning_generation&&
+                           segment->satellite_pass_end_utc&&std::isfinite(*segment->satellite_pass_end_utc))
+                            pass_end=segment->satellite_pass_end_utc;
+                        if(pass_end&&utc>=*pass_end&&segment&&tuning_generation&&
+                           segment->generation==*tuning_generation&&
+                           (closed_pass_generation!=tuning_generation||*pass_end>closed_pass_end+.1)) {
+                            // This is ordered behind every real pre-set IQ
+                            // packet, distinct from cancellation or a gap.
+                            converter.drain_if(deliver_iq,stop);
+                            IqQueue::Item end;
+                            end.satellite_pass_end=true;
+                            if(!iq_queue.put(std::move(end),capture_may_block.load(),stop)&&!stop.stop_requested())
+                                throw CaptureOverflow("Matrix pass-end queue overflowed");
+                            closed_pass_end=*pass_end;
+                            closed_pass_generation=tuning_generation;
+                            break_tuning();
+                        }
                         bool valid = segment && std::isfinite(segment->offset_hz) &&
                             std::isfinite(segment->rate_hz_s) && std::isfinite(segment->until_utc) &&
                             segment->until_utc > static_cast<double>(utc);
                         if (valid) {
+                            if(segment->satellite_pass_end_utc&&std::isfinite(*segment->satellite_pass_end_utc)&&
+                               *segment->satellite_pass_end_utc>utc) {
+                                pass_end=segment->satellite_pass_end_utc;
+                                const auto frames=std::ceil((*pass_end-utc)/step);
+                                count=static_cast<std::size_t>(std::min<long double>(count,std::max(1.L,frames)));
+                            }
                             const auto frames = std::ceil((static_cast<long double>(segment->until_utc) - utc) / step);
                             count = static_cast<std::size_t>(std::min<long double>(count, std::max(1.L, frames)));
                             if (segment->satellite_if && !if_capable)

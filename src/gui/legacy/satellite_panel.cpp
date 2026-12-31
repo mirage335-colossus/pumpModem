@@ -814,7 +814,7 @@ void SatellitePanel::poll_screensaver() {
         if(mode.geostationary()==(orbit_filter=="geo"))add(i,mode.norad,mode.name);
     }
     const bool previewing=map_time_.selection().has_value();
-    map_time_.update(utc,utc);
+    map_time_.update(utc,utc,std::chrono::steady_clock::now(),virtual_radio::active());
     if(previewing&&!map_time_.selection()) {
         pass_focus_.reset();
         f(F::legacy_sat_passes).selected.clear();
@@ -2113,10 +2113,10 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
     if(wanted=="auto"&&selected&&suppressed_map_selection_==selected)selected.reset();
     else if(suppressed_map_selection_&&selected!=suppressed_map_selection_)suppressed_map_selection_.reset();
     if(!ft_station_&&(!forecast_||utc>=forecast_->refresh||!map_.fresh(map_.revision())||
-       map_selected_!=selected||utc<map_now_||utc-map_now_>=1.)) {
+       map_selected_!=selected||utc<map_now_||std::floor(utc)!=std::floor(map_now_))) {
         map_now_=utc;map_minimum_=minimum;map_positions_=std::move(positions);map_selected_=selected;
         const bool previewing=map_time_.selection().has_value();
-        map_time_.update(utc,utc);
+        map_time_.update(utc,utc,std::chrono::steady_clock::now(),virtual_radio::active());
         if(previewing&&!map_time_.selection()) {
             pass_focus_.reset();
             f(F::legacy_sat_passes).selected.clear();

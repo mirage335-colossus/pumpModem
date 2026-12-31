@@ -198,48 +198,52 @@ PassUncertainty pass_uncertainty(const Orbit& orbit,Site site,double now,std::op
         result.rate_km_s=orbit_rate+site_rate;
     }
     if(!pass||pass->continuous)return result;
-    const double rise=pass->start_utc;
-    const auto start=model(rise);
-    if(start!=peak)result.source=PassUncertainty::mixed;
-    const auto reference=adjusted_position(orbit,rise,site,start);
-    // A clipped segment starting at fit expiry need not be a crossing.
-    if(!reference||std::abs(reference->elevation_deg-minimum)>.02)return result;
-    const double dt=phase(rise,*reference,start);
-    const double span=std::min(900.,orbit.period_seconds()*.2);
-    const double lo=rise-span,hi=std::min(rise+span,t);
-    if(!(dt>0&&dt<span&&hi>rise))return result;
-    // Publication differences are 3-D. A cross-track error can move a
-    // shallow rise more than the same displacement along the orbit. Bound
-    // the sight angle at the nearest possible station and solve both edges.
-    // A measured local phase fit still uses its own time perturbations.
-    const bool spatial=start==Adjustment{}&&forecast_displacement(orbit,rise-orbit.epoch_utc()).spatial;
-    double largest=0;
-    for(double sign:{-1.,1.})for(double side:{-1.,1.}) {
-        if(spatial&&sign!=side)continue;
-        auto trial=start;
-        if(!spatial)trial.shift_seconds+=sign*dt;
-        bool valid=true;
-        const auto elevation=[&](double utc) {
-            const auto q=adjusted_position(orbit,utc,site,trial);
-            if(!q){valid=false;return -90.;}
-            double angle=region_bounds(*q,radius).elevation_error_deg;
-            if(spatial) {
-                const double km=forecast_displacement(orbit,utc-orbit.epoch_utc()).km;
-                const double nearest=q->range_km-1.007*1.609344*radius;
-                if(!(nearest>km)){valid=false;return -90.;}
-                angle+=std::asin(km/nearest)*180./std::numbers::pi;
-            }
-            return q->elevation_deg+side*angle;
-        };
-        // A grazing pass may disappear under one perturbation. Do not
-        // silently substitute the next orbit or display a precise start.
-        if(!(elevation(lo)<minimum&&elevation(hi)>=minimum))return result;
-        const double shifted=crossing(elevation,lo,hi,minimum,true);
-        if(!valid||model(shifted)!=start)return result;
-        largest=std::max(largest,std::abs(shifted-rise));
-        if(!radius&&!spatial)break;
-    }
-    result.start_seconds=largest;
+    const auto edge_uncertainty=[&](double edge,bool rising)->std::optional<double> {
+        const auto edge_model=model(edge);
+        if(rising&&edge_model!=peak)result.source=PassUncertainty::mixed;
+        const auto reference=adjusted_position(orbit,edge,site,edge_model);
+        // A clipped segment at a model transition is not a sky crossing.
+        if(!reference||std::abs(reference->elevation_deg-minimum)>.02)return {};
+        const double dt=phase(edge,*reference,edge_model);
+        const double span=std::min(900.,orbit.period_seconds()*.2);
+        const double lo=rising?edge-span:std::max(edge-span,t);
+        const double hi=rising?std::min(edge+span,t):edge+span;
+        if(!(dt>0&&dt<span&&(rising?hi>edge:lo<edge)))return {};
+        // Bound each physical crossing separately. Local geometry and phase
+        // growth at set need not match their values at rise.
+        const bool spatial=edge_model==Adjustment{}&&
+            forecast_displacement(orbit,edge-orbit.epoch_utc()).spatial;
+        double largest=0;
+        for(double sign:{-1.,1.})for(double side:{-1.,1.}) {
+            if(spatial&&sign!=side)continue;
+            auto trial=edge_model;
+            if(!spatial)trial.shift_seconds+=sign*dt;
+            bool valid=true;
+            const auto elevation=[&](double utc) {
+                const auto q=adjusted_position(orbit,utc,site,trial);
+                if(!q){valid=false;return -90.;}
+                double angle=region_bounds(*q,radius).elevation_error_deg;
+                if(spatial) {
+                    const double km=forecast_displacement(orbit,utc-orbit.epoch_utc()).km;
+                    const double nearest=q->range_km-1.007*1.609344*radius;
+                    if(!(nearest>km)){valid=false;return -90.;}
+                    angle+=std::asin(km/nearest)*180./std::numbers::pi;
+                }
+                return q->elevation_deg+side*angle;
+            };
+            // A missing bracket can mean that the pass disappeared. Never
+            // replace this pass with a crossing from another orbit.
+            if(rising?!(elevation(lo)<minimum&&elevation(hi)>=minimum):
+                      !(elevation(lo)>=minimum&&elevation(hi)<minimum))return {};
+            const double shifted=crossing(elevation,lo,hi,minimum,rising);
+            if(!valid||model(shifted)!=edge_model)return {};
+            largest=std::max(largest,std::abs(shifted-edge));
+            if(!radius&&!spatial)break;
+        }
+        return largest;
+    };
+    result.start_seconds=edge_uncertainty(pass->start_utc,true);
+    result.end_seconds=edge_uncertainty(pass->end_utc,false);
     return result;
 }
 std::vector<Pass> predict_common_passes(const Orbit& orbit,Site tx,Site rx,double from,

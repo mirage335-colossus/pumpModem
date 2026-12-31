@@ -13,10 +13,12 @@
 
 namespace datapump::satellite {struct RigPlan;}
 namespace datapump::virtual_radio {
+struct Diagnostic;
 // Single station in a native process. A stream holds its original endpoint
 // through cancellation, so it can never fall through to a physical device.
 struct Endpoint : station_clock::Source {
     virtual ~Endpoint() = default;
+    virtual void log(const Diagnostic&) noexcept {}
     virtual bool guest() const noexcept = 0;
     virtual double utc() const noexcept = 0;
     virtual unsigned speed() const noexcept = 0;

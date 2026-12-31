@@ -36,6 +36,10 @@ struct TuningSegment {
     IfBand if_band{};
     // An LSB virtual dial needs the conjugate of the RF-oriented IF.
     bool if_lsb=false;
+    // Last possible arrival from the currently assigned one-pass sender,
+    // including orbit uncertainty and propagation/filter tails. Only Matrix
+    // scheduled reception uses this boundary. It is unrelated to dial expiry.
+    std::optional<double> satellite_pass_end_utc{};
 };
 // No callback means ordinary capture. A configured callback returning no
 // segment means that the corresponding audio cannot be assigned to a dial.

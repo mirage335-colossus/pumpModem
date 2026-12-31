@@ -34,6 +34,12 @@ struct Reception {
     unsigned strong=0;
     bool continuation=false,ranked=false,refined=false;
     std::optional<Message> message;
+    // Virtual diagnostics only. Decisions are compared after page integrity
+    // and duplicate suppression, never fed back to the detector.
+    struct Review {
+        unsigned required=0;
+        std::bitset<coordinates> correct,wrong;
+    } review;
 };
 
 // Serial owner of 48 kHz capture blocks. UTC denotes the first sample.
@@ -42,7 +48,7 @@ class PageReceiver {
 public:
     using AlternateProjection=std::function<std::vector<float>(double first_utc,
                                                                std::size_t input_samples)>;
-    PageReceiver(Keys,std::string channel,Observations history={});
+    PageReceiver(Keys,std::string channel,Observations history={},bool review_positions=false);
     ~PageReceiver();
     PageReceiver(const PageReceiver&)=delete;
     PageReceiver& operator=(const PageReceiver&)=delete;

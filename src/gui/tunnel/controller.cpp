@@ -9,6 +9,7 @@
 #include "datapump/satellite/geoid.hpp"
 #include "session.hpp"
 #include "../satellite_clock.hpp"
+#include "../satellite_timeline.hpp"
 #include "screen.hpp"
 #include "../satellite_views.hpp"
 #include "../matrix/pointing.hpp"
@@ -153,14 +154,14 @@ struct Controller::Impl {
     std::vector<ui::FieldState> fields=std::vector<ui::FieldState>(std::size_t(F::count));
     ui::FieldState& f(F id){return fields.at(std::size_t(id));}
     const ui::FieldState& f(F id) const {return fields.at(std::size_t(id));}
-    std::uint64_t revision=0,next_id=0;
+    std::uint64_t revision=0,next_id=0,draft_revision=0;
     Memory memory;
     std::shared_ptr<satellite::ObservationExchange> exchange,simulation_imports;
     unsigned radius_miles=5;
     Clock::time_point site_chosen{};
     StationDestination destination;
     bool callsign_edited=false;
-    bool probing=false,worker_failed=false,check_release=false,manual=false;
+    bool probing=false,worker_failed=false,check_release=false,manual=false,playback_succeeded=false;
     std::string input_device="default",input_channels="left";
     std::uint64_t shift_hz=0;
     double shift_ppm=.5;
@@ -179,7 +180,10 @@ struct Controller::Impl {
     std::string armed_relay;
     void invalidate_offers() {tx_offer.reset();noise_offer.reset();}
     double altitude=0;
-    Clock::time_point redraw{},reload{};
+    Clock::time_point redraw{},reload{},map_redraw{};
+    SatelliteTimeline timeline;
+    std::string map_target;
+    std::uint64_t map_revision=0,waterfall_revision=0,tuner_revision=0;
     std::uint64_t preview_epoch=0;
     BitmapSource sky,expanded_sky,scale;
     matrix_ui::MapView map_view;
@@ -212,6 +216,7 @@ struct Controller::Impl {
     bool new_segment=true;
     struct Updates {
         std::string status,report;
+        std::optional<std::uint64_t> completed_draft;
         std::optional<Profile> radio;
         std::optional<KeyResult> key;
         std::optional<tunnel::Mission> prediction;
@@ -432,6 +437,7 @@ struct Controller::Impl {
         // scheduled transmission owns the station. Map picking still passes
         // through the ordinary enabled-action checks in map_click().
         f(F::tunnel_map).enabled=true;
+        f(F::tunnel_history).enabled=true;
         f(F::tunnel_map_projection).enabled=true;
         f(F::tunnel_map_rotation).enabled=map_view.rotatable();
         const bool idle=configurable()&&!pending&&!paused();
@@ -487,7 +493,7 @@ struct Controller::Impl {
     }
     void preview(bool draw=true) {
         if(!mission||managing)return;
-        if(draw)scale={};
+        if(draw){scale={};++tuner_revision;}
         auto& outlook=f(F::tunnel_outlook).text;
         if(armed_relay.empty())outlook.clear();
         preview_radio.mode.clear();preview_radio.dial.clear();
@@ -555,15 +561,15 @@ struct Controller::Impl {
                 no_auto_offer?nullptr:
                 choose(*view,s,now,size,!attachment.empty(),operation==C::tunnel_transmit_noise);
             auto_sonate=target&&target->id=="sonate-2";
+            map_target=target?target->id:"";
             update_loss_control();
             if(draw) {
-                sky=map(*view,target?target->id:"",now,s.destination,false,destination.radius_miles);
-                expanded_sky=map(*view,target?target->id:"",now,s.destination,true,destination.radius_miles,map_view,&map_pins);
+                draw_map(*view,s,now);
             }
             map_label=s.destination?"Planning for both stations":"Planning for local coverage";
             const auto fc=target?view->forecast(target->id,now,5,86400):tunnel::Forecast{};
             if(target) {
-                if(draw)scale=tuner(*target,fc);
+                if(draw){scale=tuner(*target,fc);++tuner_revision;}
                 const bool ssb=!(target->id=="sonate-2"&&s.sonate_fm&&!s.divider)&&(!s.divider||tunnel::sideband_reception(s.divider));
                 const bool wide=s.live&&ssb&&s.wide_if;
                 const auto center=fc.tuning?fc.tuning->downlink_hz:target->downlink_hz;
@@ -697,6 +703,36 @@ struct Controller::Impl {
         redraw=draw?Clock::now()+std::chrono::seconds(busy()?5:3):Clock::time_point{};
         ++revision;
     }
+    void draw_map(const tunnel::Mission& view,const Settings& s,double now) {
+        timeline.update(now,now,Clock::now(),virtual_radio::active());
+        const auto displayed=timeline.utc();
+        sky=map(view,map_target,displayed,s.destination,false,destination.radius_miles);
+        expanded_sky=map(view,map_target,displayed,s.destination,true,destination.radius_miles,map_view,&map_pins);
+        f(F::tunnel_history).scroll=timeline.scroll();
+        map_redraw=Clock::now()+std::chrono::milliseconds(500);
+        ++map_revision;
+    }
+    void repaint_map() {
+        if(!mission||managing)return;
+        try {
+            const auto s=settings();
+            const tunnel::Mission* view=mission.operator->();
+            if(s.live&&operational_station==s.virtual_station&&operational_mission&&
+               operational_mission->station()==s.site&&operational_mission->radius_miles()==s.radius_miles)
+                view=&*operational_mission;
+            const auto now=utc();
+            draw_map(*view,s,now);
+            if(const auto* relay=tunnel::relay(map_target)) {
+                // Tuning remains on the actual radio clock while geometry
+                // previews are free to visit another time.
+                scale=tuner(*relay,view->forecast(map_target,now,5,86400));
+                ++tuner_revision;
+            }
+            ++revision;
+        } catch(const std::exception&) {
+            map_redraw=Clock::now()+std::chrono::milliseconds(500);
+        }
+    }
     const Item* current() const {
         if(simulated&&simulated->id==selected&&show_simulated())return &*simulated;
         for(const auto& item:inbox)if(item.id==selected)return &item;
@@ -823,7 +859,7 @@ struct Controller::Impl {
     }
     void launch(C command,std::function<void(std::stop_token)> fn) {
         if(busy())return;
-        done=false;worker_failed=false;operation=command;
+        done=false;worker_failed=false;playback_succeeded=false;operation=command;
         refresh();
         try {
             worker=execution::Task([this,fn=std::move(fn)](std::stop_token token) {
@@ -838,6 +874,16 @@ struct Controller::Impl {
         if(finished&&worker.joinable())worker.join();
         Updates ready;
         {std::lock_guard lock(mutex);std::swap(ready,updates);}
+        if(ready.completed_draft==draft_revision) {
+            playback_succeeded=true;
+            f(F::tunnel_message).text.clear();
+            ++f(F::tunnel_message).text_history_revision;
+            ++f(F::tunnel_message).text_cursor_end_revision;
+            ++draft_revision;
+            invalidate_offers();
+            redraw={};
+            ++revision;
+        }
         if(!ready.status.empty()) {
             // Automatic RX may publish its first report before the user has
             // seen the send outcome or the stopped test's failure totals.
@@ -871,6 +917,7 @@ struct Controller::Impl {
                 }
                 waterfall.append(part.pcm,part.intensive);
             }
+            ++waterfall_revision;
             ++revision;
         }
         if(!ready.report.empty()) {
@@ -908,6 +955,9 @@ struct Controller::Impl {
                 ui::ServiceOutput::fast_key_pair:ui::ServiceOutput::standard});
         }
         if(finished) {
+            // The DSP owner has joined. A PTT release failure must retain
+            // its warning without retaining successfully played source.
+            if(operation==C::tunnel_transmit&&playback_succeeded)memory.tx={};
             if(operation==C::tunnel_transmit&&!live()&&simulated)
                 status(f(F::tunnel_status).text+(show_simulated()?"\n"+simulation_caption():" · Show simulated RX to view"));
             active_radio.reset();
@@ -1119,8 +1169,14 @@ struct Controller::Impl {
         if(armed_relay.empty())preview();
         if(!automatic)status(s.live?"Checking station and predictions…":"Preparing regenerated downlink…");
         probing=c==C::tunnel_listen&&s.probes;
-        launch(c,[this,job=std::move(job)](std::stop_token stop) mutable {
+        const auto submitted_draft=draft_revision;
+        const bool text_send=job.action==Action::send&&!job.file;
+        launch(c,[this,job=std::move(job),submitted_draft,text_send](std::stop_token stop) mutable {
             Events events;
+            if(text_send)events.playback_complete=[this,submitted_draft] {
+                std::lock_guard lock(mutex);
+                updates.completed_draft=submitted_draft;
+            };
             events.tuning=[this](std::string_view mode,double hz,std::string_view pcm) {
                 std::lock_guard lock(mutex);
                 updates.radio=Profile{std::string(mode),std::to_string(std::llround(hz)),std::string(pcm)};
@@ -1278,8 +1334,10 @@ void Controller::poll(bool available) {
     if(const auto station=virtual_radio::endpoint();station&&p.preview_epoch!=station->epoch()) {
         p.preview_epoch=station->epoch();
         p.redraw={};
+        p.timeline.follow();p.map_redraw={};
     }
     if(!p.managing&&Clock::now()>=p.redraw)p.preview();
+    else if(!p.managing&&Clock::now()>=p.map_redraw)p.repaint_map();
     if(!p.managing&&available&&p.allow_radio&&p.live()&&!p.busy()&&!p.pending&&
        !p.memory.clock.applying&&!p.check_release&&Clock::now()>=p.retry&&
        tunnel::valid_channel(p.f(F::tunnel_channel).text)) {
@@ -1396,6 +1454,7 @@ void Controller::edit(F id,std::string text) {
         p.retry={};
     }
     auto& state=p.f(id);
+    if(id==F::tunnel_message&&state.text!=text)++p.draft_revision;
     state.text=std::move(text);
     if(id==F::tunnel_channel) {
         p.memory.clear_listeners();
@@ -1467,7 +1526,7 @@ void Controller::select(F id,std::string value) {
             }
         } catch(const Error&) {}
         ui::satellite_rotation_choices(p.f(F::tunnel_map_rotation),value);
-        p.map_drag={};p.redraw={};p.preview();
+        p.map_drag={};p.refresh();p.repaint_map();
         return;
     }
     if(id==F::tunnel_map_rotation) {
@@ -1490,7 +1549,7 @@ void Controller::select(F id,std::string value) {
             }
             p.map_view.latitude_deg=std::clamp(p.map_view.latitude_deg,-90.,90.);
         }
-        p.map_drag={};p.redraw={};p.preview();
+        p.map_drag={};p.repaint_map();
         return;
     }
     if(id==F::tunnel_channel) {
@@ -1537,7 +1596,9 @@ void Controller::select(F id,std::string value) {
         p.retry={};
     }
     if(id==F::tunnel_acquisition)p.scan_chosen=true;
-    if((id==F::tunnel_divider||id==F::tunnel_acquisition)&&state.selected!=value)p.waterfall.clear();
+    if((id==F::tunnel_divider||id==F::tunnel_acquisition)&&state.selected!=value) {
+        p.waterfall.clear();++p.waterfall_revision;
+    }
     state.selected=std::move(value);
     if(id==F::tunnel_key||id==F::tunnel_divider||id==F::tunnel_source||id==F::tunnel_target||
        id==F::tunnel_gain||id==F::tunnel_margin||id==F::tunnel_downlink_loss||id==F::tunnel_indoor||id==F::tunnel_acquisition)
@@ -1620,7 +1681,7 @@ void Controller::activate(C command) {
             for(auto f:{F::tunnel_files,F::tunnel_received}){p.f(f).records.clear();p.f(f).selected.clear();}
             if(!p.busy()||!p.live()||suite(p.operation))p.memory.clear_listeners();
             p.memory.clear_rx=true;
-            p.display_simulated(true);p.inbox.clear();p.selected.clear();p.waterfall.clear();p.waterfall_transmitting=false;
+            p.display_simulated(true);p.inbox.clear();p.selected.clear();p.waterfall.clear();p.waterfall_transmitting=false;++p.waterfall_revision;
             {std::lock_guard lock(p.mutex);p.updates.messages.clear();p.updates.samples.clear();p.updates.sample_count=0;}
             p.status("Received history cleared.");p.refresh();return;
         }
@@ -1696,6 +1757,19 @@ void Controller::complete_service(ui::ServiceResult result) {
     if(request.command==C::tunnel_attach_file)p.preview();
 }
 std::uint64_t Controller::revision() const {return impl_->revision;}
+std::uint64_t Controller::bitmap_revision(ui::Bitmap id) const {
+    if(id==ui::Bitmap::tunnel_map)return impl_->map_revision;
+    if(id==ui::Bitmap::tunnel_waterfall)return impl_->waterfall_revision;
+    if(id==ui::Bitmap::satellite_tuning_bar)return impl_->tuner_revision;
+    return impl_->revision;
+}
+bool Controller::seek(int position,bool dragging) {
+    auto& p=*impl_;
+    if(!p.visible||p.managing)return false;
+    p.timeline.seek(position,dragging);
+    p.repaint_map();
+    return true;
+}
 Controller::Profile Controller::profile() const {
     if(impl_->active_radio)return *impl_->active_radio;
     auto result=impl_->preview_radio;
@@ -1711,7 +1785,7 @@ void Controller::map_click(unsigned x,unsigned y,unsigned width,unsigned height,
                            std::uint64_t revision,bool expanded,bool right) {
     auto& p=*impl_;
     const auto action=right?C::tunnel_pick_up:p.picking;
-    if(action==C::none||!enabled(action)||p.revision!=revision||!width||!height||
+    if(action==C::none||!enabled(action)||p.map_revision!=revision||!width||!height||
        width>16384||height>16384)return;
     auto view=p.map_view;
     try {view.observer=p.self_site();} catch(const Error&) {}
@@ -1729,7 +1803,7 @@ void Controller::map_pointer(unsigned x,unsigned y,unsigned width,unsigned heigh
     if(cancel){p.map_drag={};return;}
     if(!width||!height||width>16384||height>16384)return;
     if(press) {
-        if(revision!=p.revision)return;
+        if(revision!=p.map_revision)return;
         p.map_drag={x,y,width,height,p.map_view,true,false};
         return;
     }
@@ -1739,7 +1813,7 @@ void Controller::map_pointer(unsigned x,unsigned y,unsigned width,unsigned heigh
         // every motion sample to match the newest image discards movement
         // whenever the preview has advanced between input and repaint.
         if(!p.map_drag.active) {
-            if(revision!=p.revision)return;
+            if(revision!=p.map_revision)return;
             p.map_drag={x,y,width,height,p.map_view,true,false};
         } else if(p.map_drag.width!=width||p.map_drag.height!=height) {
             p.map_drag={};
@@ -1751,7 +1825,7 @@ void Controller::map_pointer(unsigned x,unsigned y,unsigned width,unsigned heigh
             p.map_view.drag_from(p.map_drag.start,dx,dy,step);
             try {p.map_view.observer=p.self_site();} catch(const Error&) {}
             p.map_drag.moved=true;
-            p.redraw={};p.preview();
+            p.repaint_map();
         }
         return;
     }
@@ -1763,7 +1837,7 @@ void Controller::map_pointer(unsigned x,unsigned y,unsigned width,unsigned heigh
         if(p.map_drag.active&&p.map_drag.moved) {
             p.map_drag={};
             p.map_view.finish_rotation();
-            p.redraw={};p.preview();
+            p.repaint_map();
         } else {
             p.map_drag={};
             if(click)map_click(x,y,width,height,revision,expanded,right);
