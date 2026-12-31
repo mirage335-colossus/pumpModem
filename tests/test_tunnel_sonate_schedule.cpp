@@ -75,10 +75,10 @@ void approved_offer_is_concrete_and_frozen() {
     settings.callsign="AB3PI";
     settings.target="auto";
     const auto link=tunnel::link_budget(budget(settings,*sonate));
-    check(settings.downlink.loss_db==145&&settings.downlink.margin_db==13&&
+    check(settings.downlink.loss_db==145&&settings.downlink.margin_db==6&&
           settings.downlink.indoor_loss_db==0&&settings.downlink.antenna_gain_db==0&&
-          std::abs(link.cn0_db_hz-46)<.02&&std::abs(link.planning_cn0_db_hz-33)<.02&&
-          std::abs(link.planning_cn0_db_hz-tunnel::sonate::planning_cn0-9)<.02,
+          std::abs(link.cn0_db_hz-46)<.02&&std::abs(link.planning_cn0_db_hz-40)<.02&&
+          std::abs(link.planning_cn0_db_hz-tunnel::sonate::planning_cn0-16)<.02,
           "typical SONATE-2 budget lost its independent operator reserve or scheduling headroom");
     using tunnel::sonate::Profile;
     for(const auto profile:{Profile::balanced,Profile::extended,Profile::alternating}) {
@@ -87,7 +87,7 @@ void approved_offer_is_concrete_and_frozen() {
         check(tunnel::sonate::planning_threshold(profile)==32.&&
               offer_pass(mission,paired,epoch,5,false).has_value(),
               "default live budget should still admit the narrower paired USB estimate");
-        paired.downlink.loss_db+=2;
+        paired.downlink.loss_db=153; // 31.99 dB-Hz with the default reserve.
         check(!offer_pass(mission,paired,epoch,5,false),
               "paired planning assumed only the energy-per-bit penalty");
         paired.sonate_profile=Profile::sensitive;
@@ -222,6 +222,17 @@ void wait_for_same_station_and_cancel() {
     catch(const Error& error){expired=std::string_view(error.what()).find("expired")!=std::string_view::npos;}
     check(expired,"expired approved window still acquired the station");
 
+    // At +123 the next usable key is +124. Of the 96 approved keys
+    // starting at +40, 75 remain. They carry the page but span only 300 s.
+    auto late=pass;
+    late.plan.single_pass=true;
+    late.plan.minimum_span_seconds=300.5;
+    hardware.satellite_clock=[epoch]{return epoch+123.;};
+    expired=false;
+    try {(void)await_station(late,hardware,memory,events,stop.get_token());}
+    catch(const Error& error){expired=std::string_view(error.what()).find("expired")!=std::string_view::npos;}
+    check(expired,"late station acquisition bypassed the approved Auto duration floor");
+
     unsigned clock_reads=0;
     hardware.satellite_clock=[&epoch,&clock_reads] {
         return epoch+(clock_reads++?80.:40.);
@@ -308,17 +319,17 @@ void automatic_profile() {
         return schedule(s,*relay,full,1000,5,false,prior);
     };
     const auto balanced=plan();
-    check(s.downlink.margin_db==13&&s.usable_reply_percent==50&&
+    check(s.downlink.margin_db==6&&s.usable_reply_percent==50&&
           balanced.sonate_profile==Profile::balanced&&balanced.train.minimum_stripes==29&&
           balanced.active_fields==64&&balanced.expected_positions==64&&balanced.reply_risk,
           "default Auto failed to use the paired field calendar and its separate reply forecast");
     s.usable_reply_percent=10;
     const auto fewer=plan();
     check(fewer.sonate_profile==Profile::balanced&&fewer.expected_positions==12&&
-          fewer.window.open==balanced.window.open&&s.downlink.margin_db==13,
+          fewer.window.open==balanced.window.open&&s.downlink.margin_db==6,
           "reply losses changed the waveform or spent the operator's downlink reserve");
     s.usable_reply_percent=50;
-    s.downlink.loss_db=146; // 31.99 dB-Hz after the operator margin.
+    s.downlink.loss_db=153; // 31.99 dB-Hz after the operator margin.
     const auto sensitive=plan();
     check(sensitive.sonate_profile==Profile::sensitive&&sensitive.train.minimum_stripes==58&&
           sensitive.active_fields==96&&sensitive.expected_positions==48,
@@ -338,7 +349,7 @@ void automatic_profile() {
     old.sonate_profile=Profile::balanced;
     check(plan(&old).sonate_profile==Profile::balanced,
           "Auto lost the paired continuation despite a sufficient current budget");
-    s.downlink.loss_db=154; // 23.99 dB-Hz. Never round up for admission.
+    s.downlink.loss_db=161; // 23.99 dB-Hz. Never round up for admission.
     declined=false;
     try {(void)plan();}
     catch(const Error& e) {declined=std::string_view(e.what()).find("24.0 dB-Hz required")!=std::string_view::npos;}
@@ -364,6 +375,59 @@ void automatic_profile() {
     check(percent.sonate_profile==Profile::balanced&&percent.exchanges()==37&&
           percent.window.close-percent.window.open<=.25*(full[0].end_utc-full[0].start_utc),
           "Auto profile selection exceeded the operator's pass-use percentage");
+}
+
+void automatic_shared_span() {
+    using tunnel::sonate::Profile;
+    const auto* relay=tunnel::relay("sonate-2");
+    check(relay,"missing SONATE-2 relay");
+    Settings s;
+    s.live=s.sonate_auto=true;
+    s.downlink.loss_db=135;
+    s.usable_reply_percent=100;
+    // The common interval is 601 s. The full 300.5 s minimum requires
+    // 76 four-second keys, even on a strong link with no assumed losses.
+    const std::vector<Pass> one{{1001,1602,1300,35}};
+    const auto plan=[&](double ready,const Outgoing* resume=nullptr) {
+        return schedule(s,*relay,one,ready,2,false,resume);
+    };
+    const auto fit=plan(1298);
+    check(fit.window.repetitions&&fit.sonate_profile==Profile::balanced&&
+          fit.minimum_span_seconds==300.5&&fit.exchanges()==76&&
+          fit.window.open==1298&&fit.window.close==1602&&
+          fit.active_fields<fit.exchanges()&&fit.available_positions>=54,
+          "Auto failed to round the common visibility floor up to whole UTC keys");
+    check(!plan(1298.01).window.repetitions,
+          "a late start recomputed half the shared duration from the remaining time");
+    const std::vector<Pass> two{one.front(),{2002,2402,2202,45}};
+    const auto later=schedule(s,*relay,two,1302,2,false);
+    check(later.window.repetitions&&later.window.open>=2002&&later.minimum_span_seconds==200,
+          "Auto failed to move an undersized late proposal to the next shared pass");
+
+    Outgoing pending;
+    pending.page=true;pending.sonate_required=54;pending.sonate_profile=Profile::balanced;
+    pending.records.resize(1);pending.attempted.set(5);pending.last_key=1298;
+    s.multipass=true;
+    check(!plan(1001,&pending).window.repetitions,
+          "a pending page bypassed the shared duration floor after its previous key");
+    s.multipass=false;
+    s.sweep_policy=SweepPolicy::page;
+    const auto page=plan(1302);
+    check(page.window.repetitions&&page.exchanges()==75&&page.minimum_span_seconds==0,
+          "explicit Page inherited the Auto floor despite enough remaining coordinates");
+    s.sweep_policy=SweepPolicy::pass_budget;s.pass_percent=25;
+    const auto quarter=plan(1001);
+    check(quarter.window.repetitions&&quarter.exchanges()==37&&quarter.minimum_span_seconds==0,
+          "explicit pass-use budget was rounded up to the Auto minimum");
+
+    s.sweep_policy=SweepPolicy::automatic;s.pass_percent=0;
+    std::vector<Pass> cap{{1002,1770,1386,60}};
+    const auto full=schedule(s,*relay,cap,1002,2,false);
+    check(full.window.repetitions&&full.minimum_span_seconds==384&&full.exchanges()==96,
+          "Auto rejected the exact 96-key half-pass boundary");
+    cap.front().end_utc+=.01;
+    check(!schedule(s,*relay,cap,1002,2,false).window.repetitions,
+          "Auto silently reduced its minimum to the 96-key calendar cap");
 }
 
 void checks() {
@@ -402,7 +466,7 @@ void checks() {
         const auto yield=schedule_sonate(s,*relay,one,1000,5,nullptr,nullptr,one);
         check(yield.expected_positions==2*(64*percent/100)&&yield.reply_risk&&
               yield.window.open==actual.window.open&&yield.active_fields==actual.active_fields&&
-              s.downlink.margin_db==13,
+              s.downlink.margin_db==6,
               "reply percentage changed the downlink margin or the approved calendar");
     }
     s.usable_reply_percent=80;
@@ -506,7 +570,7 @@ void checks() {
     s.divider=50;
     check(!schedule(s,*relay,one,1000,5,false).sonate_required,"manual rate was ignored");
     s.divider=0;
-    s.downlink.loss_db=160;
+    s.downlink.loss_db=170;
     bool insufficient=false;
     try {(void)schedule(s,*relay,one,1000,5,false);}
     catch(const Error&) {insufficient=true;}
@@ -529,6 +593,7 @@ int main() try {
     checks();
     paired_profile_calendar();
     automatic_profile();
+    automatic_shared_span();
     approved_offer_is_concrete_and_frozen();
     local_schedule_time();
     wait_for_same_station_and_cancel();

@@ -27,6 +27,8 @@ const std::string codec="hw:CARD=TUNNEL_FIXTURE,DEV=0";
 const std::string manual_device="Tunnel manual fixture";
 std::vector<float> manual_pcm;
 std::span<const float> expected_field_pcm;
+using Steady=std::chrono::steady_clock;
+std::vector<Steady::time_point>* paced_keys=nullptr;
 std::atomic<unsigned> capture_opens=0;
 std::atomic<unsigned> capture_passband_hz=20000;
 unsigned playback_opens=0,keyed_frames=0;
@@ -100,6 +102,8 @@ public:
         }
         dropped=false;
         const bool sent=local.write(frame,deadline);
+        if(paced_keys&&sent&&frame.size()==8&&frame[4]==0x1c&&frame[5]==0&&frame[6]==1)
+            paced_keys->push_back(Steady::now());
         if(playback_returned&&frame[4]==0x1c&&frame[5]==0&&frame.size()==7) {
             std::lock_guard lock(rig->mutex);
             if(!rig->keyed)playback_returned=false;
@@ -199,15 +203,16 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
         if(!count)break;
         check(count<=pcm.size(),"Unbounded tunnel playback copy");
         for(std::size_t i=0;i<count;++i) {
-            if(expected_field_pcm.empty())check(pcm[i]==.25f,"Tunnel altered the supplied transmit PCM");
+            if(paced_keys)check(std::isfinite(pcm[i])&&std::abs(pcm[i])<=1.f,"Invalid Auto PCM");
+            else if(expected_field_pcm.empty())check(pcm[i]==.25f,"Tunnel altered the supplied transmit PCM");
             else check(samples+i<expected_field_pcm.size()&&pcm[i]==expected_field_pcm[samples+i],
                        "Tunnel altered the scheduled DP0SNX waveform");
         }
         samples+=count;
         if(fail_playback)throw std::runtime_error("Injected output underrun");
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if(!paced_keys)std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    check(samples==(expected_field_pcm.empty()?1440:expected_field_pcm.size()),
+    check(paced_keys?samples>0:samples==(expected_field_pcm.empty()?1440:expected_field_pcm.size()),
           "Tunnel did not emit exactly one supplied PCM block");
     ++keyed_frames;
     playback_returned=true;
@@ -641,8 +646,8 @@ int main() try {
               "Prediction settings left the Manual stream running or keyed the radio");
     }
     {
-        // Resume a known sealed page. Attach with just the last original
-        // key left and verify the emitted waveform, including its pilot.
+        // The same sealed page is too late for Auto, but the operator
+        // may instead approve a percentage-limited partial continuation.
         using namespace tunnel_ui;
         Memory memory;
         Job job;
@@ -657,6 +662,10 @@ int main() try {
         auto& prior=memory.tx;
         prior.records.push_back(record);prior.divider=100;prior.page=true;
         prior.sonate_required=54;prior.attempted.set(0);prior.relay_id=settings.target;
+        const auto automatic=offer_pass(memory.mission,settings,epoch,2,false,&prior);
+        check(automatic&&automatic->plan.minimum_span_seconds>8.,"Missing Auto continuation fixture");
+        settings.sweep_policy=SweepPolicy::pass_budget;
+        settings.pass_percent=25;
         job.pass=offer_pass(memory.mission,settings,epoch,2,false,&prior);
         check(job.pass&&job.pass->plan.exchanges()>3,"Missing late-attachment fixture pass");
         const auto& plan=job.pass->plan;
@@ -679,6 +688,15 @@ int main() try {
             if(message.starts_with("Waiting for IC-7100 USB"))waiting=true;
             status=std::move(message);
         };
+        auto late=job;
+        late.settings.sweep_policy=SweepPolicy::automatic;
+        late.settings.pass_percent=0;
+        late.pass=automatic;
+        auto late_station=station;
+        late_station.satellite_clock=[&]{return automatic->end()-6.;};
+        rejects([&]{run(late,memory,late_station,events,{},transport);},"expired before radio preparation");
+        check(key_count()==before&&!active_transport&&prior.attempted.count()==1,
+              "A late Auto continuation reached PTT or altered sealed progress");
         auto stale=job;
         stale.pass->correction=satellite::Adjustment{1.,0.,epoch};
         rejects([&]{run(stale,memory,station,events,{},transport);},"prediction changed");
@@ -735,6 +753,50 @@ int main() try {
               prior.attempted.test(last.position)&&status.find("1 scheduled 96-character field")!=std::string::npos&&
               status.find(std::to_string(plan.exchanges()-1)+" missed UTC keys")!=std::string::npos,
               "Late attachment moved a key, lost the remaining slot or sent a catch-up burst");
+        unkeyed();
+    }
+    {
+        // A fast playback device returns well before the approved second
+        // exchange. Keep receiving until that key, then cancel after RX resumes.
+        using namespace tunnel_ui;
+        Memory memory;
+        Job job;
+        auto& settings=job.settings;
+        settings.site={30.5052,-97.8203,240};
+        settings.live=settings.approved=true;
+        settings.target="sonate-2";settings.callsign="AB3PI";settings.tx_power.watts=10;
+        settings.divider=5;
+        job.action=Action::send;job.data={'a','b','3','p','i'};
+        memory.mission.station(settings.site);
+        const auto epoch=memory.mission.orbit(59112)->epoch_utc();
+        job.pass=offer_pass(memory.mission,settings,epoch,job.data.size(),false);
+        check(job.pass&&job.pass->plan.minimum_span_seconds>0&&!job.pass->plan.sonate_required&&
+              !job.pass->plan.window.page_exchanges&&job.pass->plan.exchanges()>2,
+              "Missing ordinary Auto pacing fixture");
+        auto station=hardware;
+        const auto start=Steady::now();
+        const auto first=job.pass->plan.exchange_start(0);
+        const auto interval=job.pass->plan.exchange_start(1)-first;
+        station.satellite_clock=[=] {
+            return first-.5+std::chrono::duration<double>(Steady::now()-start).count();
+        };
+        std::vector<Steady::time_point> keys;
+        std::stop_source finish;
+        Events events;
+        events.status=[](std::string){};
+        events.samples=[&](auto,bool) {if(keys.size()>=2)finish.request_stop();};
+        bool completed=false;
+        events.playback_complete=[&] {completed=true;};
+        expected_ssb_rx=true;
+        paced_keys=&keys;
+        run(job,memory,station,events,finish.get_token(),[] {
+            auto result=std::make_unique<Transport>();active_transport=result.get();return result;
+        });
+        paced_keys=nullptr;
+        expected_ssb_rx=false;
+        check(keys.size()==2&&std::chrono::duration<double>(keys[1]-start).count()>=.5+interval-.001&&
+              finish.stop_requested()&&!completed&&!active_transport,
+              "Auto advanced a key after early turnaround or failed to release on cancellation");
         unkeyed();
     }
     std::cout<<"Tunnel FM-D radio fixture passed\n";

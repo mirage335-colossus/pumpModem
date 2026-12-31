@@ -517,9 +517,15 @@ void offline_transmit_schedule() {
           })==1&&std::ranges::any_of(loss.options,[](const auto& option) {
               return option.id=="145"&&option.label=="145 dB (typical expectation)";
           })&&ready.find("Auto → Balanced")!=std::string::npos&&
-          ready.find("33.0 dB-Hz after margin (32.0 dB-Hz required for live TX)")!=std::string::npos,
+          panel.field(F::tunnel_margin).selected=="6"&&
+          ready.find("40.0 dB-Hz after margin (32.0 dB-Hz required for live TX)")!=std::string::npos,
           "Typical downlink default, label or scheduled SONATE-2 budget missing");
     panel.select(F::tunnel_indoor,"10");
+    check(panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.find("Auto → Sensitive")!=std::string::npos&&
+          panel.field(F::tunnel_rate).text.find("30.0 dB-Hz after margin")!=std::string::npos,
+          "A 10 dB indoor loss did not trigger Sensitive with the default reserve");
+    panel.select(F::tunnel_margin,"13");
     check(!panel.enabled(C::tunnel_transmit)&&
           panel.field(F::tunnel_rate).text.starts_with("TX · Next SONATE-2")&&
           panel.field(F::tunnel_rate).text.find("23.0 dB-Hz after margin")!=std::string::npos&&
@@ -561,7 +567,7 @@ void offline_transmit_schedule() {
           "an explicit Balanced choice silently fell back to the other waveform");
     panel.select(F::tunnel_sonate_profile,"auto");
     panel.select(F::tunnel_downlink_loss,"145");
-    panel.select(F::tunnel_margin,"13");
+    panel.select(F::tunnel_margin,"6");
     panel.select(F::tunnel_target,"auto");
     panel.select(F::tunnel_relays,"sonate-2");
     check(relay_row("sonate-2").cells.at(0).text=="ON"&&panel.enabled(C::tunnel_transmit),
@@ -788,6 +794,58 @@ void dephased_record_schedule() {
         }
     }
 }
+void automatic_pass_span() {
+    using namespace tunnel_ui;
+    const auto& relay=*tunnel::relay("iss-vhf");
+    Settings s;
+    s.live=true;
+    s.downlink.loss_db=110;
+    s.divider=5;
+    const std::array<satellite::Pass,1> full{{{0,600,300,80}}};
+    const auto page=schedule(s,relay,full,0,2,false);
+    check(page.minimum_span_seconds==300&&page.train.page&&page.window.repetitions==7&&
+          page.exchanges()==56&&page.train.seconds(6)<300&&page.train.seconds(7)>=300&&
+          std::abs(page.window.close-page.window.open-page.train.seconds(7))<1e-6,
+          "A strong 5x link did not reserve seven actual page sweeps for half the pass");
+    // Six sweeps still fit at this point, but using half of the *remaining*
+    // time would silently drop the minimum promised at the original rise.
+    check(!schedule(s,relay,full,300,2,false).window.repetitions,
+          "Late readiness reduced the Auto minimum to a fraction of the remaining time");
+    const auto noise=schedule(s,relay,full,0,0,false,nullptr,true);
+    check(noise.window.repetitions==1&&noise.exchanges()==1&&noise.minimum_span_seconds==0,
+          "Auto prolonged a noise test");
+    s.sweep_policy=SweepPolicy::page;
+    const auto explicit_page=schedule(s,relay,full,300,2,false);
+    check(explicit_page.minimum_span_seconds==0&&explicit_page.window.repetitions==3&&
+          explicit_page.exchanges()==24,"Explicit Page inherited the Auto duration floor");
+    s.sweep_policy=SweepPolicy::pass_budget;
+    s.pass_percent=25;
+    const auto capped=schedule(s,relay,full,0,2,false);
+    check(capped.minimum_span_seconds==0&&capped.window.repetitions&&
+          capped.exchanges()*capped.train.exchange<=150.000001,
+          "An explicit 25% ceiling was treated as a half-pass minimum");
+
+    s.sweep_policy=SweepPolicy::automatic;
+    s.pass_percent=0;
+    s.divider=1;
+    const auto fast=schedule(s,relay,full,0,1,true);
+    check(!fast.train.page&&fast.minimum_span_seconds==300&&fast.window.repetitions>1&&
+          fast.exchanges()==fast.window.repetitions*fast.train.stripes&&
+          fast.train.seconds(fast.window.repetitions-1)<300&&
+          fast.train.seconds(fast.window.repetitions)>=300&&fast.window.close<=600,
+          "Auto did not round a small fast file up to whole repeated sweeps");
+    // A deliberately long window needs more than the first 80 slow-page
+    // exchanges. Additional rotated sweeps carry the same sealed record.
+    const std::array<satellite::Pass,1> extended{{{0,1200,600,80}}};
+    for(unsigned divider:{50u,100u}) {
+        s.divider=divider;
+        const auto slow=schedule(s,relay,extended,0,2,false);
+        check(slow.minimum_span_seconds==600&&slow.exchanges()==90&&
+              slow.window.page_exchanges==90&&slow.train.exchange*89<600&&
+              slow.train.exchange*90>=600&&slow.window.close<=1200,
+              "A slow page stopped at the first 80 exchanges below the shared-pass minimum");
+    }
+}
 void pass_planning() {
     using namespace tunnel_ui;
     Settings s;
@@ -898,9 +956,12 @@ void pass_planning() {
     const auto tail=schedule(s,relay,passes,3,0,false,&resume);
     check(tail.divider==50&&tail.exchanges()==5&&tail.window.repetitions==1,"Auto changed a paused bulk transfer");
     s.sweep_policy=SweepPolicy::automatic;
+    const auto auto_tail=schedule(s,relay,passes,3,0,false,&resume);
+    check(!auto_tail.minimum_span_seconds&&auto_tail.exchanges()==5&&auto_tail.window.repetitions==1,
+          "Auto padded an already approved bulk tail");
     check(!schedule(s,relay,passes,0,17,false).window.repetitions&&
           !schedule(s,relay,passes,0,1,true).window.repetitions,"Auto shortened bulk or chose a fast divider");
-    s.downlink.loss_db=157; // 100x meets reserve, 50x does not
+    s.downlink.loss_db=164; // 100x meets the 6 dB reserve, 50x does not
     const auto marginal=schedule(s,relay,obstructed,0,16,false);
     check(marginal.divider==100&&marginal.limited_repair&&marginal.window.close<=415&&
           marginal.window.repetitions,"Lost the only usable rate on an early marginal pass");
@@ -935,6 +996,19 @@ void pass_planning() {
         check(live.window.repetitions&&std::ranges::any_of(initial.passes,[&](const auto& p) {
             return live.window.open>=p.start_utc&&live.window.close<=p.end_utc;
         }),"Remote site extended an authorized local pass");
+        // Reconstruct the shared horizon independently of the receiver's
+        // coverage guard or any holes in its safe Doppler interval.
+        const auto from=std::min(epoch,initial.passes.front().start_utc);
+        const auto common=pass_geometry(geo,mission,*tunnel::relay(id),from,epoch+86400.-from,5.);
+        check(std::ranges::any_of(initial.passes,[&](const auto& up) {
+            return std::ranges::any_of(common,[&](const auto& down) {
+                const double rise=std::max(up.start_utc,down.start_utc);
+                const double set=std::min(up.end_utc,down.end_utc);
+                return live.window.open>=rise&&live.window.close<=set&&
+                       std::abs(live.minimum_span_seconds-.5*(set-rise))<1e-6&&
+                       live.exchanges()*live.train.exchange+1e-6>=live.minimum_span_seconds;
+            });
+        }),"Auto used local or guard-trimmed visibility instead of the two-site overlap");
         geo.destination=satellite::Site{-30.5052,82.1797,0.};
         check(!plan_for().window.repetitions,"Opposite sides of Earth had a shared live pass");
         geo.target="auto";
@@ -1037,6 +1111,7 @@ void pass_planning() {
                         const double first=2.+4*std::ceil((std::max(start+3,window.start_utc)-2.-1e-6)/4.);
                         unsigned count=0;
                         while(count<96&&first+(count+1)*4.<=window.end_utc+1e-6)++count;
+                        if(count*4.+1e-6<.5*(p.end_utc-p.start_utc))continue;
                         available=std::max(available,count);
                         if(count>=automatic.sonate_required)break;
                     }
@@ -1046,6 +1121,9 @@ void pass_planning() {
                     if(automatic.window.repetitions&&!automatic.partial)++opportunities;
                 }
                 if(automatic.window.repetitions) {
+                    check(std::abs(automatic.minimum_span_seconds-.5*(p.end_utc-p.start_utc))<1e-6&&
+                          automatic.exchanges()*automatic.train.exchange+1e-6>=automatic.minimum_span_seconds,
+                          "Automatic schedule did not span half the original visible pass");
                     if(id==std::string_view("sonate-2")) {
                         check(automatic.sonate_required>0&&automatic.window.close<=p.end_utc&&
                               automatic.window.open>=p.start_utc&&automatic.train.exchange==4.0&&
@@ -1543,6 +1621,7 @@ void run(bool all) {
         panel.select(F::tunnel_source,"live");
         check(!panel.field(F::tunnel_monitor_echo).checked,"Live echo persisted across source changes");
     }
+    automatic_pass_span();
     pass_planning();
     interrupted_send();
     dephased_record_schedule();
@@ -1572,7 +1651,7 @@ void run(bool all) {
     check(app.field(F::tunnel_channel).text=="0"&&app.field(F::tunnel_power).selected==ui::satellite_auto_power_id&&
           app.field(F::tunnel_divider).selected=="auto"&&app.field(F::tunnel_gain).selected=="0"&&
           app.field(F::tunnel_downlink_loss).selected=="145"&&app.field(F::tunnel_indoor).selected=="0"&&
-          app.field(F::tunnel_margin).selected=="13"&&app.field(F::tunnel_spread).selected=="hf"&&
+          app.field(F::tunnel_margin).selected=="6"&&app.field(F::tunnel_spread).selected=="hf"&&
           app.field(F::tunnel_sim_pass).selected=="0"&&!app.field(F::tunnel_simulated_rx).checked,
           "Bad defaults");
     check(app.field(F::tunnel_sonate_profile).selected=="auto"&&
@@ -1661,7 +1740,7 @@ void run(bool all) {
           "Geometric simulation displayed the manual downlink estimate");
     app.select(F::tunnel_sim_pass,"400");
     check(app.field(F::tunnel_downlink_loss).enabled&&app.field(F::tunnel_downlink_loss).selected=="150"&&
-          app.field(F::tunnel_rate).text.find("28.0 dB-Hz after margin")!=std::string::npos,
+          app.field(F::tunnel_rate).text.find("35.0 dB-Hz after margin")!=std::string::npos,
           "Fixed-duration simulation did not restore the operator's downlink setting");
     app.select(F::tunnel_downlink_loss,"145");
     app.select(F::tunnel_sim_pass,"0");
@@ -1802,10 +1881,14 @@ void run(bool all) {
     check(app.field(F::tunnel_rate).text.find("2 sweeps")!=std::string::npos,"Explicit sweep policy lost");
     app.select(F::tunnel_pass_use,"auto");
     app.select(F::tunnel_divider,"5");
+    check(app.field(F::tunnel_rate).text.find("7 sweeps")!=std::string::npos&&
+          app.field(F::tunnel_rate).text.find("50% of shared pass")!=std::string::npos,
+          "The GUI omitted the actual sweeps or shared duration minimum · "+app.field(F::tunnel_rate).text);
     app.activate(C::tunnel_transmit);wait(app);
     const auto& inbox=app.field(F::tunnel_received).records;
     check(inbox.size()==1&&inbox.front().cells.at(1).text=="CQ TEST","Text round trip · "+app.field(F::tunnel_status).text);
-    check(app.field(F::tunnel_status).text.find("24 exchanges")!=std::string::npos,"Default page did not send three sweeps");
+    check(app.field(F::tunnel_status).text.find("56 exchanges")!=std::string::npos,
+          "The 5x sender did not play the seven sweeps promised by the Auto preview");
     check(inbox.front().cells.at(0).text.find("PUBLIC · UNSIGNED")!=std::string::npos,"Unsigned public page not flagged");
     app.select(F::tunnel_pass_use,"page");
     app.edit(F::tunnel_message,std::string(20,'a'));

@@ -618,13 +618,40 @@ rebuild. These are simulated exchanges, not a paired RF demonstration.
 Auto. The [schedule checks](../tests/test_tunnel_sonate_schedule.cpp) exercise
 the 32 and 24 dB-Hz screens after margin, 50% and 10% usable yields,
 explicit overrides, and retaining the approved waveform across passes.
-In the [shared GUI](../tests/test_tunnel_gui.cpp), 145 dB loss and 13 dB
+In the [shared GUI](../tests/test_tunnel_gui.cpp), 145 dB loss and an explicit 13 dB
 margin showed 33.0 dB-Hz and Balanced. With 155 dB loss and 10 dB margin
 the offer showed 26.0 dB-Hz and Sensitive. The dated two-process
 [virtual GUI](../tests/test_virtual_gui.cpp) left both stations on Auto,
 chose Balanced, displayed `ab3pi` once on the listening station with its
 default IF scan, and completed playback on the host. This run preceded the
 addition of IF view metadata to the recorder.
+
+**Auto duration and margin.** With the new 6 dB reserve, the same 145 dB
+path shows 40.0 dB-Hz and Balanced. Selecting 10 dB indoor loss gives
+30.0 dB-Hz and Sensitive. The reserve changes the planning estimate only.
+The [virtual settings check](../tests/test_virtual_pass.cpp) covers both
+the default and explicitly selected 13 dB. Neither example establishes
+an indoor reception range.
+
+For Auto, the GUI tests check half the original two-site overlap before
+guard intervals. On a strong 600 s path, the 5× page ran seven sweeps
+(56 exchanges, about 344 s). The SONATE-2 calendar needs at least 76
+four-second slots for a 601 s pass. Its 96-slot limit precludes a shared
+pass longer than 768 s under Auto. The [radio fixture](../tests/test_tunnel_radio.cpp)
+originally expected an Auto continuation to key with just one slot left.
+It now verifies rejection before PTT and separately verifies that an
+approved 25% continuation can send that last field without a burst. For
+an ordinary Auto page, fast simulated playback did not advance the second
+PTT ahead of its approved time. Cancelling in RX released the radio.
+
+Eight of ten focused CTest cases passed initially. The radio expectation
+above failed, and [tunnel_pass](../tests/test_tunnel_pass.cpp) timed out
+at 150.13 s during concurrent receiver runs. Its fixed PCM workload passed
+in 82.02 s when run separately under the same limit. The updated radio
+case passed in 13.90 s. With the 6 dB default the two-process virtual GUI
+again displayed `ab3pi` and finished host playback. A separate virtual
+session delivered a page with 60 strong positions, while an aged-orbit
+control had eight and delivered none. These are simulated passes.
 
 The [native page test](../tests/test_tunnel_sonate_page.cpp) feeds the
 same two independent receivers clean Balanced FM and noisy Sensitive FM

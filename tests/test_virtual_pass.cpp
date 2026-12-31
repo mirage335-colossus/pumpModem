@@ -39,8 +39,13 @@ void matrix_relay_identity() {
     const Site initial{30.503322,-97.801092,225.};
     tunnel.show(true,initial);
     const auto local=radio_plan();
-    check(local.margin_db==13.&&local.required_cn0_db==0.,
+    check(local.margin_db==6.&&local.required_cn0_db==0.,
           "Tunnel reserve was lost or applied as receiver gain");
+    tunnel.select(F::tunnel_margin,"13");
+    const auto reserved=radio_plan();
+    check(reserved.margin_db==13.&&reserved.required_cn0_db==0.&&
+          reserved.downlink_loss_db==local.downlink_loss_db,
+          "Explicit Tunnel reserve changed the physical virtual link");
     check(!tunnel.scan_station()&&local.site_valid&&local.tx_site_valid&&
           local.latitude==initial.latitude_deg&&local.longitude==initial.longitude_deg&&
           local.altitude_m==initial.altitude_m&&local.tx_latitude==local.latitude&&

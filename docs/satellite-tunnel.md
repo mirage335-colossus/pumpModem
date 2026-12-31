@@ -210,6 +210,32 @@ web streams use the [separate archive reader](../_ref/satellites/SONATE-2/202612
 
 ## Automatic target schedule
 
+**Pass use → Auto** sets a minimum scheduled span of **50% of the shared
+pass**. With both sites specified, the clock starts when both have visibility
+and ends when either loses it. With only Self specified, the planner uses
+local visibility. Live operation uses the 5° horizon. Predicted simulation
+uses its selected horizon. A fixed-duration simulation uses the duration
+you chose.
+
+The minimum is calculated before preparing the radio, removing edge guards
+or splitting a pass at a Doppler limit. One contiguous usable window must
+fit the plan. A late start or an optimistic downlink estimate cannot shorten
+the minimum. If a pass cannot fit, Auto checks later passes. The preview
+shows the planned span and the minimum. **Page · one pass** and explicit
+percentage or sweep choices keep their own rules. In particular, choosing
+**50%** explicitly sets a budget, whereas **Auto** sets a minimum.
+
+The span covers complete uplink and reply exchanges, including the scheduled
+quiet keys of a paired SONATE-2 profile. The radio listens between uplinks.
+Auto adds actual sweeps or page frames when needed. For example, on a
+600-second pass the minimum is 300 seconds. A standard 5× page needs seven
+whole sweeps, or 56 exchanges, to cover it. A SONATE-2 page uses four-second
+UTC opportunities and retains its 96-slot limit. Thus a shared interval
+longer than 768 seconds cannot fit a SONATE-2 Auto page. The same minimum
+applies to each approved SONATE-2 Auto continuation. Resuming the sealed tail
+of a standard bulk transfer keeps its original repetition count. A noise
+test remains a single exchange.
+
 The **Auto schedule** list controls which relays Auto may choose for a
 live or simulated send. It appears on Satellite and Developer **Live / Test**. Click a
 row to switch it between **ON** and **OFF**. The initial choices are SONATE-2
@@ -450,8 +476,9 @@ negative gain. Power remains the operator's fixed selection.
    **Downlink loss** defaults to **145 dB (typical expectation)**. This
    estimates outdoor loss *from* the spacecraft over useful parts of a pass,
    including propagation, antenna pattern and polarization effects. Adjust it
-   for your path. **Margin** reserves another **13 dB** for your receiving
-   conditions, such as moderate indoor reception. It affects planning only.
+   for your path. **Margin** defaults to **6 dB** for uncertainty in the
+   receiving conditions. The 13 dB option remains available. The reserve
+   affects planning only and does not change the minimum Auto duration.
    **Indoor loss** starts at **0 dB** and attenuates the modeled signal as
    well. Count each loss only once. Receive gain starts at **0 dBi**.
    Fixed-duration simulations use the selected loss. Predicted SONATE-2
@@ -484,8 +511,9 @@ negative gain. Power remains the operator's fixed selection.
    SONATE-2 text. Live scheduling requires at least 24 dB-Hz modeled USB-D
    C/N₀ for Sensitive or 32 dB-Hz for a pair, after the requested reserve. The scheduled preview shows
    this comparison. At the defaults, about 46 dB-Hz before the reserve leaves
-   **33 dB-Hz after margin**, about **9 dB** above the Sensitive threshold
-   or **1 dB** above the paired one. Live planning
+   **40 dB-Hz after margin**, about **16 dB** above the Sensitive threshold
+   or **8 dB** above the paired one. Selecting 10 dB of indoor loss
+   leaves about 30 dB-Hz, so Auto tries Sensitive. Live planning
    checks this estimate separately from pass visibility. The
    [antenna and propagation model](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
    does not establish the actual loss at a given site or predict whether the
@@ -1600,8 +1628,10 @@ rejects attachments, longer text and signing keys. The application never
 truncates the source or removes a chosen signature. For standard pages,
 Auto takes an earlier 50× opportunity before waiting for a longer 100× pass.
 If neither fits, the preview reports the shortfall. Auto never drops to a
-faster profile. At manual rates through 5× the planner prefers three complete
-sweeps, and at 10× and 25× it prefers two. It can reduce these counts to one.
+faster profile. At manual rates through 5× the base preference is three
+complete sweeps, and at 10× and 25× it is two. Auto adds whole sweeps
+to meet the [shared-pass minimum](#automatic-target-schedule). It can reduce
+the base count only if the remaining sweeps still meet that minimum.
 
 SONATE-2 uses its
 separate fixed analog page when the rate divider is Auto and the text is
@@ -1676,8 +1706,9 @@ each choice. Manual rates remain fixed and the edge replies still go out.
 Simulation-only settings are hidden during live operation.
 
 **Pass use → Auto** uses bulk for attachments, signed messages, longer text and
-1×–3× traffic. It uses one sweep at 1× or 25× and slower and two at
-2× through 10×. Auto at 25× or slower declines a transfer without a
+1×–3× traffic. It starts with one sweep at 1× or 25× and slower and two at
+2× through 10×. It adds complete sweeps until it covers at least half of
+the shared pass. Auto at 25× or slower declines a transfer without a
 single-pass fit. For large transfers, choose a faster divider or explicitly
 use **Shortest** (one bulk sweep), **2 sweeps**, **3 sweeps** or a percentage
 of the pass. **Shortest**, **2 sweeps** and **3 sweeps** select bulk.

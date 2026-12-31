@@ -124,6 +124,8 @@ std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double
                                 <<" Hz vs ±"<<limit.receiver_hz<<" Hz) · refresh Satellite Predictions";
                         else line<<"too little guarded visibility";
                     }
+                    if(plan.minimum_span_seconds>0.)
+                        line<<" · Auto needs ≥"<<std::ceil(plan.minimum_span_seconds)<<" s (50% of shared pass)";
                 } else if(plan.partial)line<<"partial · "<<plan.exchanges()<<" fields";
                 else if(!mission.displacement_km(relay.norad,plan.window.open,
                         std::min(plan.window.close,plan.window.open+plan.exchanges()*plan.train.exchange)))
@@ -335,13 +337,14 @@ struct Controller::Impl {
                 numbers({100,110,115,120,125,130,135,140,145,150,155,160,170,180,190,200}," dB"));
         for(auto& option:loss.options)if(option.id==loss.selected)option.label+=" (typical expectation)";
         choices(f(F::tunnel_gain),"0",ui::satellite_gain_options());
-        choices(f(F::tunnel_margin),"13",numbers({0,3,6,10,13,15,20,23,30}," dB"));
+        choices(f(F::tunnel_margin),std::to_string(tunnel::DownlinkConfig::default_margin_db),
+                numbers({0,3,6,10,13,15,20,23,30}," dB"));
         choices(f(F::tunnel_indoor),"0",numbers({0,10,13,20,23}," dB"));
         choices(f(F::tunnel_pass_use),"auto",numbers({0,10,25,50,75},"%"));
         f(F::tunnel_pass_use).options.front().label="Shortest";
         auto& use=f(F::tunnel_pass_use).options;
         use.insert(use.begin()+1,{{"double","2 sweeps"},{"triple","3 sweeps"}});
-        use.insert(use.begin(),{{"auto","Auto"},{"page","Page · one pass"}});
+        use.insert(use.begin(),{{"auto","Auto · ≥50% of pass"},{"page","Page · one pass"}});
         choices(f(F::tunnel_sonate_profile),"auto",{
             {"auto","Auto · prefer Balanced"},
             {"sensitive","Sensitive · 8 bit"},
@@ -717,6 +720,13 @@ struct Controller::Impl {
                     line<<(tx.train.page?"Page":"Bulk")<<" · "<<sweeps<<(sweeps==1?" sweep":" sweeps");
                 }
                 line<<" · "<<std::fixed<<std::setprecision(1)<<seconds<<" s";
+                if(tx.minimum_span_seconds>0.) {
+                    line<<(plan.repetitions?" scheduled":" required by format")
+                        <<" · Auto minimum "<<tx.minimum_span_seconds<<" s (50% of shared pass)";
+                    if(!plan.repetitions&&tx.sonate_required&&
+                       tx.minimum_span_seconds>tunnel::sonate::max_pass_slots*tunnel::sonate::spacing)
+                        line<<" · exceeds 96-slot calendar";
+                }
                 if(!tx.sonate_required&&tx.train.page&&size&&size<=tunnel::short_page_source_bytes)
                     line<<" · compact · extra parity"<<(size<=2?" (10-bit)":size<tunnel::tiny_page_source_bytes?" (26-bit)":
                         size==tunnel::tiny_page_source_bytes?" (34-bit)":" (50-bit)");

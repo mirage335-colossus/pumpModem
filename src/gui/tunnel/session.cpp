@@ -298,14 +298,32 @@ Train train_for(const Settings& s,unsigned divider,std::size_t bytes,bool file) 
     return {stripes,sweeps,exchange_seconds(divider,.35,page),page,minimum};
 }
 
-Window complete_window(std::span<const satellite::Pass> passes,double now,unsigned percent,const Train& t) {
+double minimum_auto_span(const Settings& s,const satellite::Pass& window,
+                         std::span<const satellite::Pass> shared) {
+    if(s.sweep_policy!=SweepPolicy::automatic||s.pass_percent)return 0.;
+    for(const auto& pass:shared)
+        if(window.start_utc>=pass.start_utc&&window.end_utc<=pass.end_utc)
+            return auto_pass_fraction*(pass.end_utc-pass.start_utc);
+    // A scheduler window must always be contained in its parent. A missing
+    // parent must never turn off the minimum or authorize a smaller plan.
+    throw Error("Missing shared visibility for the automatic pass window.");
+}
+
+Window complete_window(std::span<const satellite::Pass> passes,double now,unsigned percent,const Train& t,
+                       double minimum_span_seconds) {
+    if(!(t.exchange>0.)||!t.stripes||!(minimum_span_seconds>=0.)||
+       minimum_span_seconds>satellite::pass_forecast_seconds)return {};
+    const auto minimum_exchanges=std::ceil(std::max(0.,minimum_span_seconds-1.e-6)/t.exchange);
+    if(minimum_exchanges>tunnel::maximum_projected_exchanges)return {};
+    const auto needed=static_cast<std::size_t>(minimum_exchanges);
     for(const auto& pass:passes) {
         const double duration=pass.end_utc-pass.start_utc;
         if(!std::isfinite(duration)||duration<=0||percent>100)continue;
         const double allowance=percent?duration*percent*.01:duration;
         if(t.minimum_stripes) {
             // Fit whole exchanges, including a partial incremental sweep.
-            for(auto count=t.stripes*t.sweeps;count>=t.minimum_stripes;--count) {
+            const auto lower=std::max(needed,t.minimum_stripes);
+            for(auto count=std::max(needed,t.stripes*t.sweeps);count>=lower;--count) {
                 if(t.exchange*count>allowance+1e-6)continue;
                 auto plan=window(pass,now,0,t.exchange*count);
                 if(plan.repetitions) {
@@ -318,7 +336,9 @@ Window complete_window(std::span<const satellite::Pass> passes,double now,unsign
         }
         // Keep every page in the first usable pass. Spend spare time on
         // whole additional sweeps, never sacrifice a complete first sweep.
-        for(unsigned n=std::max(1u,t.sweeps);n>0;--n) {
+        const auto minimum_sweeps=std::max<std::size_t>(1,needed/t.stripes+(needed%t.stripes!=0));
+        if(minimum_sweeps>1024)return {};
+        for(auto n=std::max<std::size_t>(minimum_sweeps,t.sweeps);n>=minimum_sweeps;--n) {
             if(t.page&&t.seconds(n)>allowance+1e-6)continue;
             auto plan=window(pass,now,percent,t.seconds(n));
             if(plan.repetitions) {
@@ -439,6 +459,7 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
         if(!reason.empty())throw Error(std::string(reason));
         throw Error("Auto below downlink reserve. Check loss, gain and margin.");
     }
+    const auto shared=passes;
     std::vector<satellite::Pass> windows;
     if(s.live&&predictions) {
         // Both automatic bulk rates share the same physical sideband
@@ -450,6 +471,9 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
     // displace an earlier opportunity to deliver a complete page.
     for(const auto& pass:passes) {
         std::optional<Schedule> page_fallback;
+        // A paused bulk transfer already has a sealed tail and a fixed
+        // repetition count. Noise is always one exchange.
+        const double minimum=resume||noise?0.:minimum_auto_span(s,pass,shared);
         for(std::size_t i=0;i<count;++i) {
             auto& c=candidates[i];
             c.predicted_geometry=predicted;
@@ -457,7 +481,8 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
             c.predicted_pass_start_utc=pass.start_utc;
             c.predicted_peak_deg=pass.peak_elevation_deg;
             c.edge_obstructed_seconds=masked_seconds(pass,unmasked_geometry);
-            c.window=complete_window(std::span(&pass,1),ready,noise||resume?0:s.pass_percent,c.train);
+            c.minimum_span_seconds=minimum;
+            c.window=complete_window(std::span(&pass,1),ready,noise||resume?0:s.pass_percent,c.train,minimum);
             if(!c.window.repetitions)continue;
             // A live window starts at a 5-degree horizon. Reserve the outer
             // tenth at each end for possible local obstructions. Simulations
@@ -549,7 +574,8 @@ matrix_ui::Ic7100Usb await_station(const ApprovedPass& approval,const matrix_ui:
             const auto fp=tunnel::sonate::field_plan(
                 tunnel::sonate::slot_at(plan.exchange_start(i)),plan.sonate_profile);
             for(unsigned n=0;n<fp.count;++n)available.set(fp.positions[n]);
-            if(available.count()>=required) {
+            if(available.count()>=required&&
+               (plan.exchanges()-i)*plan.train.exchange+1.e-6>=plan.minimum_span_seconds) {
                 deadline=plan.exchange_start(i)-.95;
                 reached=true;
                 break;
@@ -1726,8 +1752,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 recording.event("missed_key",key,checked_now(),"preparation-deadline",fp.count);
                 ++late;++sent;continue;
             }
-        } else if(s.live&&plan.page_exchanges) {
-            // Early rig turnaround must not squeeze the whole page into
+        } else if(s.live&&(plan.page_exchanges||selected.minimum_span_seconds>0.)) {
+            // Early rig turnaround must not squeeze the whole train into
             // the rising edge. Leave surplus time in RX, without advancing
             // any later exchange or extending the end of the armed pass.
             const auto slot=selected.exchange_start(sent);
@@ -1735,7 +1761,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 const auto utc=now();
                 if(utc>=slot)break;
                 if(!std::isfinite(utc)||utc<plan.open||slot-utc>exchange)
-                    throw Error("Clock moved outside the armed page. TX disarmed.");
+                    throw Error("Clock moved outside the armed pass. TX disarmed.");
                 radio_rx(s.echo);
             }
             if(stop.stop_requested())break;

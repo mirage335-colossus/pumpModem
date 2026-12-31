@@ -174,8 +174,14 @@ struct Window {
     double open=0,close=0;
     std::size_t repetitions=0,page_exchanges=0;
 };
+// Auto uses the full common pass, before readiness, edge guards or
+// internal Doppler holes shorten the contiguous window available for TX.
+inline constexpr double auto_pass_fraction=.5;
+double minimum_auto_span(const Settings&,const satellite::Pass& window,
+                         std::span<const satellite::Pass> shared);
 Window window(const satellite::Pass&,double now,unsigned percent,double train_seconds);
-Window complete_window(std::span<const satellite::Pass>,double now,unsigned percent,const Train&);
+Window complete_window(std::span<const satellite::Pass>,double now,unsigned percent,const Train&,
+                       double minimum_span_seconds=0.);
 Window partial_window(const satellite::Pass&,double now,unsigned percent,
                       double exchange,std::size_t remaining);
 // Only an idle receiver may lend brief pass shoulders to another
@@ -200,6 +206,7 @@ struct Schedule {
     bool extra_repair=false, limited_repair=false;
     // Geometry retained for preview reporting and deterministic simulation.
     double predicted_overlap_seconds=0;
+    double minimum_span_seconds=0; // scheduled exchange span, including reply and quiet intervals
     // Time excluded by the low-elevation mask before additional packet losses.
     double edge_obstructed_seconds=0;
     double predicted_pass_start_utc=0, predicted_peak_deg=0;

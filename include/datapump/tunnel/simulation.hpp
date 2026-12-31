@@ -23,8 +23,8 @@ std::string_view spread_name(Spread);
 struct DownlinkConfig {
     // Typical outdoor path including antenna and polarization losses.
     // Keep the operator's separate reception reserve available in full.
-    static constexpr unsigned typical_loss_db=145;
-    double loss_db=typical_loss_db, antenna_gain_db=0, indoor_loss_db=0, margin_db=13;
+    static constexpr unsigned typical_loss_db=145, default_margin_db=6;
+    double loss_db=typical_loss_db, antenna_gain_db=0, indoor_loss_db=0, margin_db=default_margin_db;
     double relay_power_dbm=30, noise_density_dbm_hz=-164;
     Spread spread=Spread::hf_best;
     std::uint64_t seed=1;

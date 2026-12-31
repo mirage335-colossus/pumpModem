@@ -7,6 +7,7 @@
 #include "satellite_power.hpp"
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/tunnel/mission.hpp"
+#include "datapump/tunnel/simulation.hpp"
 
 #include <charconv>
 #include <cmath>
@@ -97,12 +98,14 @@ void tunnel_settings(const tunnel_ui::Controller& tunnel,Radio& out) {
         return result.ec==std::errc{}&&result.ptr==value.data()+value.size()?
             static_cast<double>(parsed):fallback;
     };
-    out.downlink_loss_db=parse_db(tunnel.field(F::tunnel_downlink_loss).selected,145.);
+    out.downlink_loss_db=parse_db(tunnel.field(F::tunnel_downlink_loss).selected,
+                                  datapump::tunnel::DownlinkConfig::typical_loss_db);
     out.antenna_gain_dbi=parse_db(tunnel.field(F::tunnel_gain).selected,0.);
     out.indoor_loss_db=parse_db(tunnel.field(F::tunnel_indoor).selected,0.);
     // Tunnel's link reserve is for planning. Leave required_cn0_db unset
     // so it cannot also change the amplitude of the virtual RF path.
-    out.margin_db=parse_db(tunnel.field(F::tunnel_margin).selected,13.);
+    out.margin_db=parse_db(tunnel.field(F::tunnel_margin).selected,
+                           datapump::tunnel::DownlinkConfig::default_margin_db);
     fixed_power(tunnel.field(F::tunnel_power).selected,out);
 }
 }

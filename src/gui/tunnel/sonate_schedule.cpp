@@ -194,8 +194,8 @@ Train field_train(unsigned required,sonate::Profile profile) {
 
 std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& relay,
         const satellite::Pass& pass,double ready,unsigned required,const Outgoing* resume,
-        sonate::Profile profile,std::span<const satellite::Pass> unmasked,const Mission* practice,Schedule& declined) {
-    if(!usable_pass(pass))return {};
+        sonate::Profile profile,std::span<const satellite::Pass> unmasked,const Mission* practice,
+        Schedule& declined,double minimum_span) {
     double open=pass.start_utc;
     double close=pass.end_utc;
     open=std::max(open,ready);
@@ -214,7 +214,7 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
     if(end_i<=first_i)return {};
     const auto maximum=std::min<std::int64_t>(sonate::max_pass_slots,
         std::min<std::int64_t>(budget_slots,end_i-first_i));
-    if(maximum<=0)return {};
+    if(maximum<=0||maximum*sonate::spacing+eps<minimum_span)return {};
     std::optional<Practice> screen;
     if(practice) {
         // A later window may begin on an active key even if the first
@@ -229,6 +229,7 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
         const double key=grid_origin+index*sonate::spacing;
         if(key+eps<open||key<ready-eps)continue;
         const auto count=static_cast<unsigned>(std::min<std::int64_t>(maximum,end_i-index));
+        if(count*sonate::spacing+eps<minimum_span)break;
         const double end=key+count*sonate::spacing;
         const auto available=availability(resume,key,count,profile);
         if(!available.fields)continue;
@@ -256,6 +257,7 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
         c.plan.extra_repair=available.positions>required;
         c.plan.limited_repair=available.positions<=required;
         c.plan.predicted_overlap_seconds=pass.end_utc-pass.start_utc;
+        c.plan.minimum_span_seconds=minimum_span;
         c.plan.edge_obstructed_seconds=masked_seconds(pass,unmasked);
         c.plan.predicted_pass_start_utc=pass.start_utc;
         c.plan.predicted_peak_deg=pass.peak_elevation_deg;
@@ -344,6 +346,7 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
          !settings.pass_percent&&!settings.multipass);
     // Page and ordinary Auto require a complete source in one pass.
     // An explicit continuation or percentage can select partial progress.
+    const auto shared=passes;
     std::vector<satellite::Pass> usable;
     if(settings.live&&predictions) {
         usable=usable_windows(settings,*predictions,relay,100,true,passes);
@@ -353,8 +356,11 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
     const auto practice=settings.live&&settings.virtual_station&&!resume&&
         settings.sweep_policy==SweepPolicy::automatic&&!settings.pass_percent?predictions:nullptr;
     for(const auto& pass:passes) {
+        if(!usable_pass(pass))continue;
+        const auto minimum=minimum_auto_span(settings,pass,shared);
+        if(!empty.minimum_span_seconds)empty.minimum_span_seconds=minimum;
         const auto attempt=[&](Profile p) {
-            return best_in_pass(settings,relay,pass,ready,required,resume,p,unmasked,practice,empty);
+            return best_in_pass(settings,relay,pass,ready,required,resume,p,unmasked,practice,empty,minimum);
         };
         auto candidate=attempt(profile);
         // Try the lower-threshold calendar on this same pass before

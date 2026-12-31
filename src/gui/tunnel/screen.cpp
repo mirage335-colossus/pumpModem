@@ -101,13 +101,13 @@ const Screen& definitions() {
         field(Kind::choice,Field::tunnel_downlink_loss,regular_page,{574,88,300,28},"Downlink loss",
               "Estimated outdoor loss from the spacecraft, including antenna and polarization effects. Predicted SONATE-2 simulations calculate loss from geometry.");
         field(Kind::choice,Field::tunnel_margin,regular_page,{882,88,138,28},"Margin",
-              "Reserve for your reception conditions. Subtracted from the planning estimate only. Simulated signal strength stays the same.");
+              "Planning reserve, 6 dB by default. Use Indoor loss for building attenuation. Changing the reserve leaves simulated signal strength and the Auto pass minimum unchanged.");
         field(Kind::choice,Field::tunnel_indoor,regular_page,{1028,88,164,28},"Indoor loss",
               "Extra attenuation at the receiver in both planning and simulation. Avoid counting the same loss here and in Margin.");
 
         field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,220,28},"Packet callsign",packet_help);
         field(Kind::choice,Field::tunnel_pass_use,regular_page,{228,152,228,28},"Pass use",
-              "SONATE-2 Auto and Page send eligible unsigned text in 96-character fields. Sensitive runs at 12.5 bit/s; paired profiles run at 25 bit/s during active fields and include quiet slots. Virtual Auto also checks predicted losses and a repair reserve. Page allows a riskier complete window. A partial percentage send requires fresh approval to continue. Editing the message discards that continuation.");
+              "Auto schedules at least half of the full pass shared by the two sites, even on a strong link. The span includes replies and planned quiet slots. It counts complete exchanges, not continuous keyed time. Page requires a complete page without the half-pass minimum. A percentage limits the span. Each continuation needs fresh approval.");
         field(Kind::choice,Field::tunnel_source,regular_page,{464,152,238,28},"Source",
               "Simulation uses a virtual receiving station. Live uses the paired IC-7100. Verify the active service and authorization before sending.");
         field(Kind::choice,Field::tunnel_spread,regular_page,{710,152,216,28},"Sim. spread");
