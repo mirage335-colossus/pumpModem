@@ -845,6 +845,8 @@ struct Receiver::Impl {
     }
     Processing stats;
     std::size_t pending_capture_samples = 0;
+    bool interrupted_interval = false, interval_admitted_data = false;
+    std::uint64_t interval_start = 0;
 
     // Reserve nonnegative coordinates for candidate UTC openings before
     // capture. This is a translation, never input or elapsed quiet time.
@@ -1039,6 +1041,7 @@ struct Receiver::Impl {
         }
         if (profile.address_mode == AddressMode::ordinal || fixed_timing)
             prepare(configured_menu(aligned ? 1 : search.ordinal_count));
+        interval_start = received;
     }
 
     static constexpr auto max_utc_ns = std::uint64_t(std::chrono::nanoseconds::max().count());
@@ -5920,6 +5923,7 @@ struct Receiver::Impl {
         }
         stats.acquisition_observation.reset();
         if (admitted) {
+            interval_admitted_data = true;
             reopening.reset();
             if (winner.restart_tone) ++stats.carrier_restart_words;
             if (!fixed_timing) retire_prefetch();
@@ -6344,6 +6348,8 @@ struct Receiver::Impl {
     }
 
     void gap(bool recover_opening = true) {
+        interrupted_interval = interval_admitted_data = false;
+        interval_start = received;
         // A physical discontinuity clears the sample lock. UTC reacquires
         // from newly dated input; explicit ordinal mode retains its next address.
         input.clear();
@@ -6533,6 +6539,8 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
 std::vector<Receipt> Receiver::push_stream(std::span<const Sample> samples, bool drain,
                                            std::stop_token stop, std::size_t pending_capture_samples) {
     auto& b = *impl_;
+    if (!samples.empty() && b.interrupted_interval)
+        throw Error("Interrupted Matrix input requires a discontinuity and fresh capture date.");
     if (!b.line_guard) return push(samples, stop, pending_capture_samples);
     if (!samples.empty() && b.profile.address_mode == AddressMode::utc && !b.capture_utc)
         throw Error("Matrix UTC reception needs the capture time of its first IQ sample.");
@@ -6566,8 +6574,167 @@ std::vector<Receipt> Receiver::push_stream(std::span<const Sample> samples, bool
     return receipts;
 }
 
+std::optional<Receipt> Receiver::interrupted_data(std::stop_token stop) {
+    auto& b = *impl_;
+    if (stop.stop_requested()) return {};
+    if (b.held()) throw Error("Drain real Matrix input before scoring an interrupted interval.");
+    if (b.interrupted_interval || b.received == b.interval_start) return {};
+    // This API marks a real terminal cut. It never creates a sample gap,
+    // advances a sample clock, or permits a later capture to join this one.
+    b.interrupted_interval = true;
+    const auto& p = b.profile;
+    if (!b.mfsk || b.aligned || b.open || b.interval_admitted_data || b.fixed_timing ||
+        p.address_mode != AddressMode::utc || !p.satellite_channel ||
+        !p.satellite_channel->text().ends_with("/scheduled") || !b.capture_utc || p.copies < 2 ||
+        p.mfsk_message_words || p.fhss.enabled() || p.hopping || p.mfsk_sparse_utc ||
+        p.so131_narrow || p.fm_compact || b.search.mfsk_coherent_symbol ||
+        b.search.mfsk_section_looks(p)) return {};
+
+    // Bound the extra search by one repeated physical round. All earlier
+    // rounds must be present. This gives the final blind singleton another
+    // observation without opening an arbitrary partial-word search family.
+    const auto round = std::uint64_t(symbols) * p.tone_samples();
+    if (b.block != round * p.copies) return {};
+    const auto fastest = 1. + b.search.clock_trial_ppm * 1.e-6;
+    const auto minimum_prefix = std::uint64_t(std::floor((b.block - round) / fastest));
+    if (b.received < minimum_prefix) return {};
+    auto latest = b.received - minimum_prefix;
+    auto first = b.width == 1 ? b.next : b.cursors[0];
+    const auto minimum = b.origin + b.left_support;
+    if (first < minimum)
+        first += ((minimum - first + b.aperture_step - 1) / b.aperture_step) * b.aperture_step;
+    if (b.search.acquisition_window_samples) {
+        if (first - b.acquisition_origin > *b.search.acquisition_window_samples) return {};
+        latest = std::min(latest, b.acquisition_origin + *b.search.acquisition_window_samples);
+    }
+    if (first > latest) return {};
+    const auto count64 = 1 + (latest - first) / b.aperture_step;
+    if (count64 > std::numeric_limits<unsigned>::max())
+        throw Error("Interrupted Matrix onset search exceeds its public bound.");
+    const auto count = unsigned(count64);
+
+    // The regular scorer's maps and UTC/clock menus remain authoritative.
+    // Only the physical extent of each tone row changes. The terminal view
+    // is a separate trial family and pays for every extra candidate.
+    struct Restore {
+        Impl& owner;
+        unsigned width, lane;
+        ~Restore() { owner.width = width; owner.lane = lane; }
+    } restore{b,b.width,b.lane};
+    b.width = 1;
+    b.lane = 0;
+    // Prepare one ordinary coarse group at a time. Its address/code banks
+    // and candidate vector fit the same public geometry as normal receive
+    // work, including its explicit workspace allowance. A counting pass
+    // gives the entire terminal family its exact additional trial charge.
+    const auto visit_groups = [&](const auto& consume) {
+        for (unsigned offset = 0; offset < count;) {
+            if (stop.stop_requested()) return false;
+            const auto n = std::min(b.group_starts,count-offset);
+            const auto group = first + std::uint64_t(offset) * b.aperture_step;
+            const auto menu = b.utc_menu(group,group + std::uint64_t(n-1) * b.aperture_step);
+            offset += n;
+            if (!menu.size()) continue;
+            b.prepare(menu,stop);
+            b.set_mfsk_layout(true);
+            std::vector<Peak> candidates;
+            candidates.reserve(std::size_t(n) * menu.size() *
+                p.mfsk_slopes(b.search.clock_trial_ppm,false));
+            for (const auto [row,address] : b.start_addresses(group,n,0,true)) {
+                if (stop.stop_requested()) return false;
+                const auto start = group + std::uint64_t(row) * b.aperture_step;
+                const auto clocks = b.mfsk_clocks(start);
+                for (unsigned c = 0; c < clocks.count; ++c) {
+                    const auto ppm = clocks.ppm[c];
+                    const auto scale = 1. / (1. + ppm * 1.e-6);
+                    const auto end = start + std::uint64_t(std::llround(b.block * scale));
+                    // Fully observed candidates belong to the regular
+                    // receiver. This path never reconsiders their decisions.
+                    if (end <= b.received) continue;
+                    if (end-b.received > std::uint64_t(std::llround(round * scale))) continue;
+                    Peak peak;
+                    peak.start = start;
+                    peak.schedule = address;
+                    peak.affine.clock_ppm = ppm;
+                    candidates.push_back(peak);
+                }
+            }
+            consume(candidates);
+        }
+        return true;
+    };
+    std::size_t trial_count = 0;
+    if (!visit_groups([&](const auto& candidates) {
+        if (candidates.size() > std::numeric_limits<std::size_t>::max()-trial_count)
+            throw Error("Interrupted Matrix trial count overflow.");
+        trial_count += candidates.size();
+    }) || !trial_count) return {};
+    if (b.search.compute == Compute::gpu)
+        throw Error("Required GPU interrupted MFSK scoring is unavailable.");
+    const auto cutoff = detail::carrier_trajectory_cutoff(
+        b.search.energy_cutoff_for(p,true),trial_count);
+    Peak best;
+    std::uint64_t best_ordinal = 0;
+    std::uint16_t best_mask = 0;
+    std::size_t scored = 0;
+    double cost = 0.;
+    if (!visit_groups([&](auto& candidates) {
+        const auto began = Clock::now();
+        b.energy_search.parallel(candidates.size(),stop,[&](std::size_t i) {
+            auto& peak = candidates[i];
+            const auto result = b.mfsk->score_interrupted(b.mfsk_codes[peak.schedule],
+                peak.start,peak.affine.clock_ppm,cutoff,b.received);
+            peak.word = result.word;
+            peak.score = result.score;
+            peak.cutoff = cutoff;
+            peak.mfsk_window = result.window;
+        });
+        cost += seconds(began);
+        scored += candidates.size();
+        for (const auto& peak : candidates) if (peak.score > best.score) {
+            best = peak;
+            const auto& schedule = b.schedules[peak.schedule];
+            best_ordinal = schedule.ordinal;
+            best_mask = schedule.word_mask;
+        }
+    }) || stop.stop_requested()) return {};
+    if (scored != trial_count)
+        throw Error("Interrupted Matrix terminal trial family changed while scoring.");
+    add_work(b.stats.cpu,trial_count * words * b.search.mfsk_windows(),cost);
+    b.host_scoring_seconds += cost;
+    b.stats.route = b.stats.gpu.units ? "CPU + GPU" : "CPU";
+    const auto* winner = &best;
+    if (!std::isfinite(winner->score) || !(winner->score > cutoff)) return {};
+    const auto end = winner->start + std::uint64_t(std::llround(
+        b.block / (1. + winner->affine.clock_ppm * 1.e-6)));
+    Receipt receipt;
+    receipt.decision = Decision::data;
+    receipt.payload = std::uint16_t(winner->word ^ best_mask);
+    receipt.ordinal = best_ordinal;
+    receipt.address_step = b.address_stride;
+    receipt.address_mode = p.address_mode;
+    receipt.acquired = true;
+    receipt.first_sample = receipt.score_first_sample = winner->start;
+    receipt.word_end_sample = std::min(end,b.received);
+    receipt.missing_suffix_samples = end - receipt.word_end_sample;
+    receipt.scored_through = std::min(end,b.received);
+    receipt.mfsk_depth = 1;
+    receipt.clock_ppm = winner->affine.clock_ppm;
+    receipt.score = winner->score;
+    receipt.cutoff = cutoff;
+    receipt.spread = b.search.spread;
+    receipt.nominal_shift_hz = p.nominal_shift_hz;
+    receipt.receive_audio_center_hz = p.receive_audio_center_hz();
+    b.interval_admitted_data = true;
+    b.stats.scored_through = std::max(b.stats.scored_through,receipt.scored_through);
+    b.publish(receipt);
+    return receipt;
+}
+
 void Receiver::ingest(std::span<const Sample> samples, std::span<const Sample> original,
                       bool conditioned, std::stop_token stop, std::vector<Receipt>& receipts) {
+    if (!samples.empty() && impl_->interrupted_interval)
+        throw Error("Interrupted Matrix input requires a discontinuity and fresh capture date.");
     if (!samples.empty() && impl_->profile.address_mode == AddressMode::utc && !impl_->capture_utc)
         throw Error("Matrix UTC reception needs the capture time of its first IQ sample.");
     while (!samples.empty()) {

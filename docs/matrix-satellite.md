@@ -953,6 +953,25 @@ boundary. The receiver drains real samples and labels the result **Pass
 ended**. No quiet samples are synthesized. A valid prefix may be partial,
 especially in raw bits or possible text. File checks still apply.
 
+If the audio drops out, a valid public satellite word already in
+**Received signals** stays visible as **Interrupted**. A valid text
+interpretation opens with a partial warning. Use **Info** for the bits.
+Words on opposite sides of a capture gap never join into one message.
+An interrupted prefix cannot be copied or used to open an attachment.
+
+For a repeated coded FSK word, a capture gap, device loss or finite input end can
+also trigger one last search after draining the actual audio. This
+applies to blind UTC reception of a single word on supported satellite
+profiles, before any DATA has been accepted in that interval. At most
+one 32-tone repetition may be missing. Only fully observed tones
+contribute evidence. The search charges the additional timing and
+address trials against its threshold. A hit records DATA and the
+missing sample count. It supplies no quiet or completion. Cancelling a
+listener does not request this search. A device error is still reported.
+Queue overflow is a failure. The extra search currently uses the CPU
+and reports unavailable under a required GPU policy. A continuing
+recording of an RF fade uses the normal full-word detector.
+
 | Relay | What Auto allows for |
 | --- | --- |
 | TO-108 | At least eight modeled cycles per word. Budget for one complete missed opening in addition to unfavorable timing. Check the actual service pattern. |
@@ -1760,6 +1779,25 @@ It leaves a subsequent operator change alone. Check the mixer after
 a disconnect or restoration warning. The change from −23 dB to −8 dB
 is a 15 dB audio adjustment. RF output and linearity still need measurement.
 See the [paired 70 cm readings](../_ref/satellite/Astra-6.3/measurements/ic7100-drive-20261227/README.md).
+
+**AO-73 does not borrow that mixer setting.** Check the paired codec
+before arming. On 31 December 2026 at Cedar Park, the normal GUI
+confirmed CI-V PTT and started playback with both PCM channels at
+−23 dB. The operator saw almost no Po. Raising both to −12 dB during
+the supervised transmission brought the indication to about 40% and
+then above 50% as the Auto power target also rose. This observation
+does not calibrate another station or establish the actual watts.
+With standard UHF Matrix Auto, the expected IC-7100 setting on this
+pass rose from 57% (19.95 W nominal) near 20° to 71% (24.85 W nominal)
+at the 49° peak and fell again. A 100% courtesy envelope does not
+change that curve. The [FUNcube team's operating guidance](https://funcube.org.uk/overview/)
+specifies a maximum uplink of 5 W into a 7 dBi antenna.
+
+The [IC-7100 meter table](https://www.manualowl.com/m/Icom/IC-7100/Manual/366347?page=361)
+maps raw Po 143 to 50% and 213 to 100%. The RF POWER control uses a
+different scale. [A nearby 435.425 MHz FM check](../_ref/satellite/Astra-6.3/measurements/ic7100-drive-20261227/FM-summary.csv)
+gave raw Po 212–214 at the maximum setting. An SSB data waveform can
+give a different reading.
 
 **SO-50 has a separate FM-D reference.** The
 [successful field transmission](../_ref/satellites/SO-50/20261229-1807/README.md#observed-radio-operation)
@@ -2832,6 +2870,80 @@ applies to that recording chain only. Keep the station clock independent.
 Check the relay return separately from the telemetry beacon, since the
 beacon bypasses the temperature-sensitive uplink receiver.
 
+On 31 December 2026 the Cedar Park GUI scheduled one 286.72 s FSK
+word on 435.142 MHz. The IC-7100 audio stream ran from about 11:12:07
+to 11:16:54 UTC. Two remote receivers recorded the 145.958 MHz return
+channel using a fixed 145.947 MHz USB dial. The live Fort Worth GUI
+feed missed the start of the word. Its waterfall alone cannot confirm
+reception.
+
+Replaying the Fort Worth recording with site Doppler and the native
+wide IF search moved the initial +1 kHz correction to about +2.42 kHz
+and later +2.75 kHz. The production receiver on the scheduled word
+duration found DATA 1004 at 11:12:07.163 UTC. After input crossed the
+predicted Fort Worth pass end, the production text decoder returned
+`ab3pi`. No expected payload or ordinal was supplied. Timing used packet
+arrivals with an assumed 100 ms transport delay and ±350 ms search
+uncertainty. It cannot measure propagation delay. North Texas produced
+no DATA with the same search and its own orbit and timing. These
+site-specific offsets are unsuitable as general calibration values.
+
+The unmodified GUI also found `1111101100` (1004) at UTC address
+878279066 with all five Auto durations enabled. This was a recording
+replay at 3× wall speed using a private clock. The acquired I/Q was
+translated to 1,775 Hz mono audio and supplied through ALSA in full
+2,400-frame blocks at 48 kHz. The captured PCM matched the input
+byte for byte through the decision. Earlier short FIFO writes made the
+sample counter advance five times too fast. Reject those runs.
+Manual dials showed an incoming word. They lack the automatic radio
+tuning information used to close a message at the predicted pass end.
+Only about 189 s of audio followed DATA, less than one 286.72 s slot.
+The five quiet slots would take 1,433.6 s. Neither EOF nor appended
+silence can qualify that result.
+
+The transmitting GUI showed `ab3pi` and one ten-bit word. A separate
+post-decode check ran the production text encoder on those five bytes.
+The short dictionary encodes them as exactly `1111101100`, with no
+padding. The Fort Worth DATA matches the entire intended payload.
+This comparison establishes payload agreement independently of the
+receiver's indication of how the message ended.
+
+In a separate test the Fort Worth recording was cut at 11:16:45 UTC
+before conversion, removing the final 8.883 s of DATA. The native
+receiver recovered 1004 at the same address with score 10.608 against
+a 9.831 cutoff. It reported 71,064 missing IQ samples at 8 kHz, zero
+quiet and no completion. Replacing 11:16:45–55 with ten seconds of
+background from 110 s later in the same capture also preserved the
+word. Shifting the input date by 31 s in either length test and
+cutting the recording after 180 s yielded no DATA. These examples
+do not establish a guaranteed dropout duration.
+
+The rebuilt desktop GUI displayed `ab3pi` when reception was interrupted
+after DATA on the intact tracked 1,775 Hz recording. It also displayed
+the same text in a controlled replay where 15 s of recorded background
+replaced the end of DATA from 11:16:45 UTC, followed by a separate
+15 s ALSA capture gap at 11:17:25 UTC. Both used the normal five
+Auto durations on manual dials. **Info** retained all ten bits. No
+expected word entered the receiver.
+
+An abrupt cut at 11:16:45 on the 1,775 Hz audio path yielded no GUI
+receipt. A separate dated PCM replay through the native audio converter
+measured a peak of 9.460 against 9.831 for 5,700 terminal candidates.
+That extra audio conversion differs from direct I/Q reception, which
+passed on the same recording. The terminal cutoff includes an additional
+trial allowance. It has no calibrated day-long false-admission rate.
+An independent test with a simulated tracking radio and moving 12 kHz
+IF recovered the bits in one run but failed to reproduce them reliably,
+including on intact input. These replays establish neither reliable
+live IC-7100 acquisition nor a delivery acknowledgement.
+
+Keep the two recordings, timing maps and replay evidence under
+`local-evidence/ao73-live-20261231-1108/` and
+`local-evidence/ao73-20261231-1107/` for the requested listening
+copies and comparison with normal GUI reception. Remove redundant
+intermediates once that comparison is resolved and the requested
+recordings are preserved.
+
 ### Interference in recorded Matrix passes
 
 In the [JO-97 comparison](../_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/interference.md),
@@ -3240,7 +3352,14 @@ Matrix reception. **Pass and radio** identifies the current survey and
 receive dial. A single receiver can miss a burst while it visits another
 frequency.
 
-The receiver protects the [public DATA duration](#pass-duration-and-matching)
+For AO-73, SO-50 and SO-131 the receiver protects the full local pass
+above 5° plus the guards below, subject to relay eligibility. A remote
+station's first word can extend into the local survey interval before
+the receiver has any DATA to hold. This leaves less time for background
+observations. AO-73 thermal checks still apply.
+
+For other scheduled linear relays the receiver protects the
+[public DATA duration](#pass-duration-and-matching)
 around peak elevation, shifting it to fit the pass above 5°. It also
 protects the middle half of that pass and allows 15 seconds plus the
 local rise-time uncertainty at each end. Each end also includes the

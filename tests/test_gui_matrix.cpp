@@ -211,6 +211,114 @@ void utc_message_history_reacquires_after_a_gap() {
           "Restarting Matrix capture discarded its already observed incomplete DATA");
 }
 
+void interrupted_satellite_history() {
+    using namespace matrix;
+    using History=matrix_ui::MessageHistory;
+    History history;
+    ui::FieldState signals,detail;
+    history.set_capture_key(Crypto::amateur(),satellite_quiet_slots);
+    std::uint64_t generation=1,ordinal=878279066;
+    const auto receive=[&](Decision decision,std::optional<std::uint16_t> word={},
+                           std::uint64_t missing=0,bool pass_end=false) {
+        Receipt receipt;
+        receipt.address_mode=AddressMode::utc;
+        receipt.address_step=140;
+        receipt.ordinal=ordinal;
+        receipt.decision=decision;
+        receipt.payload=word;
+        receipt.acquired=decision==Decision::data;
+        receipt.missing_suffix_samples=missing;
+        receipt.satellite_pass_end=pass_end;
+        receipt.scored_through=receipt.word_end_sample=2'293'760-missing;
+        // Exercise the lightweight record retained when the scope rolls off.
+        history.accept(History::Observation(receipt),signals,detail,generation,8000);
+        ordinal+=receipt.address_step;
+    };
+    const auto interrupted=[&] {
+        check(signals.records.size()==1&&
+              signals.records.back().cells.back().text=="Interrupted · possible text · ab3pi"&&
+              history.showing_text()&&detail.display_text=="Interrupted · possibly partial text"&&
+              detail.text=="ab3pi"&&!history.awaiting_completion()&&
+              history.take_completion()==History::Completion::none&&
+              !signals.records.back().activatable&&history.clipboard_text(signals.selected).empty()&&
+              !history.selected_file()&&!history.advance_file_check(signals,detail),
+              "Interrupted UTC satellite DATA was lost, hidden, exportable or treated as complete");
+    };
+    receive(Decision::data,1004,72000);
+    interrupted();
+    const auto id=signals.selected;
+    history.toggle_text(signals,detail);
+    check(detail.display_text.empty()&&detail.text.starts_with(
+              "Interrupted · incomplete reception\nReceived bits: 1111101100\nMissing DATA tail · 72000 IQ samples")&&
+          detail.text.find("ab3pi")==std::string::npos,
+          "Interrupted satellite Info lost raw evidence or mixed it with the received text");
+    receive(Decision::quiet);
+    receive(Decision::data,0x30f);
+    receive(Decision::complete);
+    check(signals.records.size()==2&&signals.records.front().id==id&&
+          signals.records.front().cells.back().text=="Interrupted · possible text · ab3pi"&&
+          detail.text.starts_with("Matrix message not decoded: incomplete · input gap\nReceived bits: 1100001111\n")&&
+          !history.has_text()&&history.take_completion()==History::Completion::incomplete,
+          "A post-cut fragment joined the interrupted word or became an independent verified message");
+
+    history.reset_history(signals,detail);
+    receive(Decision::data,1004);
+    check(history.awaiting_completion()&&!history.has_text()&&detail.text.starts_with(
+              "Incoming · 10 bits\nReceived bits: 1111101100\n"),
+          "Pending satellite DATA showed a text interpretation before interruption or quiet");
+    history.gap(signals,detail);
+    interrupted();
+    history.reset_pending(signals,detail);
+    interrupted();
+    history.clear(signals,detail);
+    receive(Decision::data,1004);
+    history.reset_pending(signals,detail);
+    interrupted();
+    history.erase_selected(signals,detail);
+    receive(Decision::data,1004);
+    ++generation;
+    receive(Decision::quiet);
+    interrupted();
+    receive(Decision::data,0x30f);
+    receive(Decision::complete);
+    check(signals.records.size()==2&&history.take_completion()==History::Completion::received&&
+          history.clipboard_text(signals.selected)=="t"&&!history.showing_text(),
+          "A previous satellite capture contaminated an independent normal receipt");
+
+    history.reset_history(signals,detail);
+    receive(Decision::data,1004);
+    receive(Decision::complete,{},0,true);
+    check(history.take_completion()==History::Completion::pass_end&&
+          detail.display_text=="Pass ended · possibly partial text"&&detail.text=="ab3pi"&&
+          !signals.records.back().activatable&&history.clipboard_text(signals.selected).empty(),
+          "Satellite pass-end DATA did not open as qualified, noncopyable text");
+    history.toggle_text(signals,detail);
+    check(detail.text.starts_with("Possible text\nBits: 1111101100\nUTC addresses ")&&
+          detail.text.find("Reception may be partial")!=std::string::npos,
+          "Satellite pass-end text did not retain its exact bits and warning in Info");
+
+    history.reset_history(signals,detail);
+    const auto words=encode_message(MessageKind::text,Bytes{'<','A','>','\n','B'});
+    for(std::size_t i=0;i<words.size();++i)receive(Decision::data,words[i],i+1==words.size()?8:0);
+    check(detail.text=="_A_\nB"&&signals.records.back().cells.back().text=="Interrupted · possible text · _A_ B",
+          "Interrupted satellite text bypassed the restricted body or one-line preview filter");
+    history.reset_history(signals,detail);
+    receive(Decision::data,0x2ad,8);
+    check(!history.has_text()&&detail.text.starts_with("Interrupted · incomplete reception\nReceived bits: 1010101101"),
+          "Malformed interrupted satellite text lost its raw evidence or gained a text view");
+    for(bool erase:{false,true}) {
+        history.reset_history(signals,detail);
+        receive(Decision::data,1004);
+        if(erase)history.erase_selected(signals,detail);
+        else history.clear(signals,detail);
+        receive(Decision::data,0x30f,8);
+        history.gap(signals,detail);
+        history.reset_pending(signals,detail);
+        check(signals.records.empty()&&detail.text.empty()&&!history.has_text(),
+              "An interruption resurrected a deliberately removed satellite episode");
+    }
+}
+
 void received_data_duration() {
     using namespace matrix;
     matrix_ui::MessageHistory history;
@@ -3543,6 +3651,28 @@ void matrix_private_message_history() {
         // The opening and the next ten bits of x.bin also happen to be a
         // complete dictionary string. Neither quiet slot may publish that text.
         auto interrupted=encode_private_message(prepare_private_file("x.bin",{}),key);
+        // Even a syntactically complete file and a prefix that spells
+        // dictionary text must remain inaccessible after an interrupted score.
+        history.set_capture_key(key,satellite_quiet_slots);
+        for(const auto count:{interrupted.size(),std::size_t{13}}) {
+            Receipt cut;
+            cut.address_mode=AddressMode::utc;
+            cut.address_step=1;
+            cut.decision=Decision::data;
+            for(std::size_t i=0;i<count;++i) {
+                cut.ordinal=i;
+                cut.payload=interrupted.at(i);
+                cut.missing_suffix_samples=i+1==count?1:0;
+                history.accept(cut,signals,detail,1);
+            }
+            check(!history.awaiting_completion()&&!history.has_text()&&!history.selected_file()&&
+                  !history.advance_file_check(signals,detail)&&history.clipboard_text(signals.selected).empty()&&
+                  detail.text.starts_with("Matrix message not decoded: incomplete · missing DATA tail")&&
+                  history.take_completion()==matrix_ui::MessageHistory::Completion::none,
+                  "An interrupted private satellite file entered the text or attachment decoder");
+            history.reset_history(signals,detail);
+        }
+        history.set_capture_key(key);
         interrupted.resize(13);
         check(!decode_message(MessageKind::text,interrupted).text.empty(),"Missing dictionary collision fixture");
         deliver(history,signals,detail,interrupted,false,false);
@@ -9050,6 +9180,14 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 
 int main(int argc,char* argv[]) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--message-history") {
+            provisional_message_history();
+            utc_message_history_reacquires_after_a_gap();
+            interrupted_satellite_history();
+            matrix_private_message_history();
+            std::cout<<"Matrix signal history and interruption checks passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--message-copy") {
             matrix_applied_link_simulation_reports_scored_outcome();
             std::cout<<"Matrix received text double-click copy passed\n";
@@ -9158,6 +9296,7 @@ int main(int argc,char* argv[]) {
         received_data_duration();
         matrix_auxiliary_history();
         utc_message_history_reacquires_after_a_gap();
+        interrupted_satellite_history();
         fast_waveform_history_and_axes();
         wide_if_waterfall_shows_both_carrier_edges();
         matrix_waterfall_includes_measured_carriers();

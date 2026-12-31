@@ -142,7 +142,7 @@ public:
         std::optional<std::uint16_t> payload;
         bool acquired, measured, satellite_pass_end;
         datapump::matrix::AddressMode address_mode;
-        std::uint64_t ordinal, address_step, first_sample, word_end_sample, scored_through;
+        std::uint64_t ordinal, address_step, first_sample, word_end_sample, scored_through, missing_suffix_samples;
         std::uint64_t first, end, last_data_sample;
 
         explicit Observation(const datapump::matrix::Receipt& receipt)
@@ -150,7 +150,8 @@ public:
               measured(!receipt.detector.empty()), satellite_pass_end(receipt.satellite_pass_end),
               address_mode(receipt.address_mode),
               ordinal(receipt.ordinal), address_step(receipt.address_step), first_sample(receipt.first_sample),
-              word_end_sample(receipt.word_end_sample), scored_through(receipt.scored_through) {
+              word_end_sample(receipt.word_end_sample), scored_through(receipt.scored_through),
+              missing_suffix_samples(receipt.missing_suffix_samples) {
             first = measured ? std::min(first_sample, receipt.score_first_sample) : first_sample;
             const auto capture_end = receipt.scope_sample_count ?
                 receipt.scope_first_sample + receipt.scope_sample_count : 0;
@@ -176,6 +177,7 @@ public:
         if (generation_ != generation) {
             abandon_pending();
             last_ordinal_.reset();
+            after_interruption_ = false;
             generation_ = generation;
         }
         // A UTC gap receipt carries the old prediction, not a scored address.
@@ -195,6 +197,10 @@ public:
                 reset_episode();
             }
         }
+        // One quiet observation does not establish closure. Keep the guard
+        // across it, even if the operator deletes the interrupted row.
+        if (ordinal_gap || receipt.decision == datapump::matrix::Decision::complete)
+            after_interruption_ = false;
         last_ordinal_ = receipt.ordinal;
 
         switch (receipt.decision) {
@@ -202,7 +208,11 @@ public:
             if (quiet_seen_ && active_) invalidate("incomplete · DATA resumed after quiet");
             quiet_seen_ = false;
             if (!active_) begin(receipt.ordinal, receipt.first_sample, utc_addressed, iq_rate);
-            if (suppressed_) break;
+            if (suppressed_) {
+                if (receipt.missing_suffix_samples) reset_episode();
+                break;
+            }
+            if (std::exchange(after_interruption_, false)) invalidate("incomplete · input gap");
             observe(receipt);
             if (!receipt.payload) {
                 invalidate("invalid · missing DATA word");
@@ -213,6 +223,12 @@ public:
                 update_incoming();
             } else if (!invalid_) {
                 invalidate("invalid · message exceeds configured bound");
+            }
+            if (receipt.missing_suffix_samples && !interrupt_satellite(receipt.missing_suffix_samples)) {
+                // A cut cannot complete even a malformed or private message.
+                invalidate("incomplete · missing DATA tail");
+                abandon_pending();
+                after_interruption_ = true;
             }
             break;
         case datapump::matrix::Decision::quiet:
@@ -286,7 +302,7 @@ public:
 
     // Keep the observed bits and mark the episode incomplete across an input gap.
     void gap(ui::FieldState& signals, ui::FieldState& detail) {
-        if (active_) invalidate("incomplete · input gap");
+        if (active_ && !interrupt_satellite()) invalidate("incomplete · input gap");
         quiet_seen_ = false;
         project(signals, detail);
     }
@@ -294,14 +310,17 @@ public:
     // Preserve known incomplete UTC rows and completed history across capture restarts.
     void reset_pending(ui::FieldState& signals, ui::FieldState& detail) {
         last_ordinal_.reset();
-        if (!active_) return;
-        abandon_pending();
-        project(signals, detail);
+        if (active_) {
+            abandon_pending();
+            project(signals, detail);
+        }
+        after_interruption_ = false;
     }
 
     void reset_history(ui::FieldState& signals, ui::FieldState& detail) {
         reset_episode();
         last_ordinal_.reset();
+        after_interruption_ = false;
         clear(signals, detail);
     }
 
@@ -377,7 +396,7 @@ private:
         std::uint64_t first_ordinal = 0, last_ordinal = 0;
         std::uint64_t first_sample = 0, data_end_sample = 0;
         double iq_rate = datapump::matrix::sample_rate;
-        bool utc_addressed = false, auxiliary = false, pass_end = false;
+        bool utc_addressed = false, auxiliary = false, pass_end = false, interrupted = false;
         std::optional<Anchor> latest_data;
         std::deque<Event> events;
         std::string label, detail, last_callsign, compact_text;
@@ -386,9 +405,9 @@ private:
         std::optional<std::size_t> original_size;
 
         bool copyable() const {
-            // Only finish() populates text. A forced pass-end closure
-            // can still be a valid prefix of a longer message.
-            return !pass_end && (!compact_text.empty() ||
+            // A pass-end or interrupted candidate can still be a valid
+            // prefix of a longer message.
+            return !pass_end && !interrupted && (!compact_text.empty() ||
                 (decoded && decoded->filename.empty() && !decoded->text.empty()));
         }
     };
@@ -401,6 +420,7 @@ private:
     std::uint64_t first_ordinal_ = 0;
     unsigned quiet_target_ = 2;
     bool active_ = false, suppressed_ = false, invalid_ = false, quiet_seen_ = false;
+    bool after_interruption_ = false;
     bool timeline_selection_ = false;
     bool shellcode_ = false;
     Completion last_completion_ = Completion::none;
@@ -582,7 +602,30 @@ private:
         }
     }
 
+    // Retain only a contiguous, bounded public prefix. The terminal DATA
+    // score and a later loss of capture both leave message closure unknown.
+    // Never invoke the private message or attachment decoder here.
+    bool interrupt_satellite(std::uint64_t missing = 0) {
+        if (!active_ || suppressed_ || invalid_ || private_key_ || words_.empty() ||
+            quiet_target_ != datapump::matrix::satellite_quiet_slots) return false;
+        auto row = find(active_id_);
+        if (row == records_.end() || !row->utc_addressed) return false;
+        row->interrupted = true;
+        row->label = "Interrupted";
+        row->detail = "Interrupted · incomplete reception\nReceived bits: " + accumulated_bits();
+        if (missing) row->detail += "\nMissing DATA tail · " + std::to_string(missing) + " IQ samples";
+        if (auto safe = possible_text(); safe && !safe->empty()) {
+            row->compact_text = std::move(*safe);
+            row->label += " · possible text · " + received_row_text(row->compact_text);
+        }
+        after_interruption_ = true;
+        trim_records();
+        reset_episode();
+        return true;
+    }
+
     void abandon_pending() {
+        if (interrupt_satellite()) return;
         if (auto row = find(active_id_); row != records_.end()) {
             if (row->utc_addressed && invalid_) publish_incomplete(*row);
             else records_.erase(row);
@@ -715,14 +758,14 @@ private:
         if (found == records_.end() && !timeline_selection_ && !records_.empty())
             found = std::prev(records_.end());
         selected_id_ = found == records_.end() ? std::string{} : found->id;
-        // Only closed rows offer a text view. Its title lives outside the
+        // Only terminal rows offer a text view. Its title lives outside the
         // scrollable body so no received line can pose as a receiver status.
         const bool compact = found != records_.end() && !found->compact_text.empty();
         const auto size = found == records_.end() || !found->decoded ? 0 : found->decoded->text.size();
         pages_ = size ? (size - 1) / page_bytes + 1 : 1;
         if (signals.selected != selected_id_ || !has_text_ || page_ >= pages_) {
             page_ = 0;
-            show_text_ = size != 0;
+            show_text_ = size != 0 || (compact && (found->interrupted || found->pass_end));
         }
         has_text_ = compact || size != 0;
         if (!has_text_) show_text_ = false;
@@ -731,7 +774,8 @@ private:
         if (!show_text_) {
             detail.text = found == records_.end() ? std::string{} : describe(*found);
         } else {
-            detail.display_text = found->pass_end?"Pass ended · possibly partial text":"Possible text";
+            detail.display_text = found->interrupted ? "Interrupted · possibly partial text" :
+                found->pass_end ? "Pass ended · possibly partial text" : "Possible text";
             if (pages_ > 1) detail.display_text += " " + std::to_string(page_ + 1) + "/" + std::to_string(pages_);
             if (compact) {
                 detail.text = found->compact_text; // Always the restricted view, even in Shellcode mode.

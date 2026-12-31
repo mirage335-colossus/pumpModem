@@ -1185,7 +1185,7 @@ struct ReceiveBank::Impl {
     // received is the accepted source coordinate. emitted can lag while the
     // live interference conditioner gathers enough future evidence.
     std::uint64_t input_gaps = 0, received = 0, emitted = 0, first = 0;
-    bool streaming = false, needs_date = false;
+    bool streaming = false, needs_date = false, interruption_checked = false;
     static constexpr std::size_t chunk = 16384;
     struct Anchor {
         std::uint64_t sample;
@@ -1353,8 +1353,28 @@ void ReceiveBank::set_capture_utc(UtcTime time, std::optional<double> uncertaint
     b.dates.push_back({b.received, time, uncertainty});
 }
 
+std::optional<Receipt> ReceiveBank::interrupted_data(std::stop_token stop) {
+    auto& b = *impl_;
+    // A winning calendar already owns the episode. Inactive calendars
+    // stopped ingesting at that decision and cannot claim its tail.
+    if (b.active || b.interruption_checked || stop.stop_requested()) return {};
+    if (b.receivers.size() > 1 && b.received != b.emitted)
+        throw Error("Drain observed satellite input before checking an interrupted word.");
+    b.interruption_checked = true;
+    for (std::size_t i = 0; i < b.receivers.size(); ++i) {
+        if (auto receipt = b.receivers[i]->interrupted_data(stop)) {
+            // Preserve the same public priority as a full DATA search.
+            // Never assign active: no later IQ can complete this interval.
+            if (b.receivers.size() > 1) b.source = i;
+            return receipt;
+        }
+    }
+    return {};
+}
+
 void ReceiveBank::discontinuity() {
     auto& b = *impl_;
+    b.interruption_checked = false;
     if (b.receivers.size() == 1) return b.receivers.front()->discontinuity();
     if (b.line_guard) b.line_guard->reset();
     for (auto& receiver : b.receivers) receiver->restart_at(b.received);
@@ -1408,6 +1428,8 @@ void ReceiveBank::push_batches_impl(std::span<const Sample> samples, bool stream
                                     std::stop_token stop, std::size_t pending_capture_samples,
                                     const std::function<void(std::vector<Receipt>)>& emit) {
     auto& b = *impl_;
+    if (b.interruption_checked && !samples.empty())
+        throw Error("Restart satellite reception after an input cut.");
     if (stream) b.streaming = true;
     else if (b.streaming)
         throw Error("Matrix satellite capture cannot return to synchronous replay after live streaming.");
@@ -1668,7 +1690,9 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     ObservationQueue observation_queue(iq_rate);
     std::exception_ptr converter_failure, scorer_failure;
     std::atomic<bool> configured{false};
-    std::atomic<bool> ended{false};
+    // Set before closing the PCM queue at finite EOF or a terminal
+    // satellite device error. Never treat a queue overflow as a clean cut.
+    std::atomic<bool> input_terminated{false};
     std::atomic<bool> converted{false};
     std::atomic<bool> capture_may_block{false};
     const double center_frequency = profile.receive_audio_center_hz();
@@ -1723,13 +1747,21 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
 
     execution::Thread scorer_worker([&] {
         try {
-            const auto close_interval = [&] {
+            const auto close_interval = [&](bool interrupted = false) {
                 if (stop.stop_requested() || queue.overflowed() || iq_queue.overflowed()) return;
                 receiver.push_stream_batches({}, true, stop, iq_queue.pending_samples(),
                     [&](std::vector<Receipt> receipts) {
                         publish(std::move(receipts));
                         samples_since_update = 0;
                     });
+                // A change of clock provider can drain lookahead without
+                // ending the stream. Only a real cut permits tail erasures.
+                if (interrupted && profile.satellite_channel && !stop.stop_requested() &&
+                    !queue.overflowed() && !iq_queue.overflowed()) {
+                    auto receipt = receiver.interrupted_data(stop);
+                    if (receipt && !stop.stop_requested() && !queue.overflowed() && !iq_queue.overflowed())
+                        publish({std::move(*receipt)});
+                }
             };
             while (auto item = iq_queue.take(stop)) {
                 if (stop.stop_requested()) break;
@@ -1744,7 +1776,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 if (item->discontinuity) {
                     // Score the real pre-gap tail under its original date
                     // and tuning generation. Never insert missing quiet.
-                    close_interval();
+                    close_interval(true);
                     receiver.discontinuity();
                     capture_generation.reset();
                     capture_utc_source = CaptureUtcSource::unavailable;
@@ -1773,8 +1805,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     samples_since_update = 0;
                 }
             }
-            if (converted.load(std::memory_order_acquire) && ended.load(std::memory_order_acquire))
-                close_interval();
+            if (converted.load(std::memory_order_acquire) && input_terminated.load(std::memory_order_acquire))
+                close_interval(true);
         } catch (...) {
             scorer_failure = std::current_exception();
             iq_queue.close();
@@ -2091,10 +2123,24 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             }, capture_options);
         if(observer_rate)observe_capture({},0);
         observer_rate=0;
-        ended.store(true, std::memory_order_release);
+        input_terminated.store(true, std::memory_order_release);
         queue.close();
     } catch (...) {
-        const auto capture_failure = std::current_exception();
+        const char* overrun = nullptr;
+        try {
+            throw;
+        } catch (const CaptureOverflow&) {
+            // Already classified. Preserve the original exception below.
+        } catch (const Error& error) {
+            const std::string_view message = error.what();
+            if (message == "audio capture overrun" || message == "host capture overrun")
+                overrun = error.what();
+            // The device may disappear without issuing a discontinuity.
+            // Drain only the continuous prefix it already delivered, then
+            // surface its error even if a word was recovered.
+            if (!overrun && profile.satellite_channel && !stop.stop_requested())
+                input_terminated.store(true, std::memory_order_release);
+        } catch (...) {}
         if(observer_rate)observe_capture({},0);
         queue.close();
         if (converter_worker.joinable()) converter_worker.join();
@@ -2105,14 +2151,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
         if (observation_worker.joinable()) observation_worker.join();
         if (scorer_failure) std::rethrow_exception(scorer_failure);
         if (converter_failure) std::rethrow_exception(converter_failure);
-        try {
-            std::rethrow_exception(capture_failure);
-        } catch (const Error& error) {
-            const std::string_view message = error.what();
-            if (message == "audio capture overrun" || message == "host capture overrun")
-                throw CaptureOverflow(error.what());
-            throw;
-        }
+        if (overrun) throw CaptureOverflow(overrun);
+        throw;
     }
     if (converter_worker.joinable()) converter_worker.join();
     if (tuned) tuned({},0);
@@ -2129,7 +2169,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     }
     if (iq_queue.overflowed())
         throw CaptureOverflow("Matrix converted-IQ queue overflowed; input continuity was lost");
-    if (stop.stop_requested() || !ended.load(std::memory_order_acquire))
+    if (stop.stop_requested() || !input_terminated.load(std::memory_order_acquire))
         throw Error("Matrix capture stopped before completion");
     publish();
 }

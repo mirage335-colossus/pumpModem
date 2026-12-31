@@ -208,13 +208,16 @@ interpretation **Possible text** because raw words can also form valid text.
 A first quiet slot can produce a provisional preview when a second quiet
 slot is required. Once the message closes, **Text** shows the filtered message
 with its line breaks. **Info** returns to receiver details, including exact
-bits when available. Compact messages open on their bits and long private
-messages open on their text. Both text peers need the same framing version.
+bits when available. Compact messages normally open on their bits and long
+private messages open on their text. A satellite **Pass ended** or
+**Interrupted** row with possible text opens on that text with a partial
+warning. Both text peers need the same framing version.
 
 On Console or Satellite, double-click a completed text row in **Received
 signals** to copy all pages of its filtered message with line breaks.
 A single click selects the signal. Provisional previews, raw-only records,
-attachments and **Pass ended** messages that may be partial cannot be copied.
+attachments and potentially partial **Pass ended** or **Interrupted** messages
+cannot be copied.
 
 **Public Amateur** allows compact text and raw bits. For longer text or a file,
 select **Private keyfile** and the same named key at both stations. Choose

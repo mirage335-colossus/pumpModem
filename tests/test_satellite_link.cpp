@@ -51,6 +51,19 @@ void receive_windows() {
           !matrix_receive_window(typical,mode(101101),1916.,0.)&&
           matrix_receive_window(typical,mode(101101),980.,5.),
           "SO-131 receive guard did not preserve its configured uncertainty");
+    const auto& ao73=mode(39444);
+    for(double uncertainty:{0.,5.}) {
+        const double first=typical.start_utc-15.-uncertainty;
+        const double last=typical.end_utc+15.+uncertainty;
+        check(!matrix_receive_window(typical,ao73,first-.001,uncertainty)&&
+              matrix_receive_window(typical,ao73,first,uncertainty)&&
+              matrix_receive_window(typical,ao73,last,uncertainty)&&
+              !matrix_receive_window(typical,ao73,last+.001,uncertainty),
+              "AO-73 receive protection changed its exact visibility or uncertainty boundaries");
+        for(double utc:{1000.,1050.,1450.,1850.,1900.})
+            check(matrix_receive_window(typical,ao73,utc,uncertainty),
+                  "AO-73 survey interrupted a possible first DATA word");
+    }
     const auto& rs=mode(44909);
     // The public 480 s duration dominates the 450 s middle half.
     check(!matrix_receive_window(typical,rs,1194,0)&&matrix_receive_window(typical,rs,1195,0)&&
@@ -86,6 +99,33 @@ void receive_windows() {
           matrix_receive_window(typical,rs,1000,std::numeric_limits<double>::quiet_NaN())&&
           matrix_receive_window({1000,1900,991,50},rs,1000,0),
           "GEO, continuous or unresolved geometry allowed a shoulder survey");
+}
+void ao73_off_center_receive_window() {
+    using namespace satellite;
+    // AO-73's published GP record imported at 11:07 UTC on 31 Dec 2026.
+    // Fort Worth's recorded first word began at 11:12:07.163 UTC, later
+    // relative to this receiver's culmination than the sender's local peak.
+    const GeneralPerturbations gp{39444,1798627531.182912111,97.852,340.6277,.00326901,
+        254.622,105.1397,15.118705,.0003204403,.00005481,0.};
+    const Orbit orbit(gp);
+    const Site site{32.821796,-97.319701,200.};
+    constexpr double first=1798715527.163,duration=286.72,last=first+duration;
+    const auto passes=predict_passes(orbit,site,first-1200.,2400.,{},5.);
+    check(passes.size()==1,"missing recorded Fort Worth AO-73 pass");
+    const auto& pass=passes.front();
+    check(std::abs(pass.peak_utc-1798715635.)<1.&&
+          pass.peak_elevation_deg>50.&&pass.peak_elevation_deg<51.&&
+          first>pass.start_utc&&last<pass.end_utc&&
+          first+.5*duration>pass.peak_utc+30.,
+          "Fort Worth regression lost its visible off-center AO-73 word");
+    const auto bounds=pass_uncertainty(orbit,site,first,pass,5.,5,{});
+    const auto position=orbit.at(first,site);
+    check(bounds.start_seconds&&position,"missing AO-73 receive uncertainty");
+    const double uncertainty=*bounds.start_seconds+matrix_peer_guard_seconds(orbit,position->altitude_km);
+    check(pass_data_target(mode(39444))==270.,"AO-73 receive guard changed its public DATA target");
+    for(double utc:{first,1798715805.,last,last+1.})
+        check(matrix_receive_window(pass,mode(39444),utc,uncertainty),
+              "Fort Worth AO-73 survey displaced an integrating first DATA word");
 }
 void acquisition() {
     const auto modes=satellite::catalog();
@@ -1836,6 +1876,7 @@ void coverage() {
 int main() {
     try {
         receive_windows();
+        ao73_off_center_receive_window();
         acquisition();
         budget();
         elevation_power();

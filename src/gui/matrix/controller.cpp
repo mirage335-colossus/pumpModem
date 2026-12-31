@@ -3858,8 +3858,12 @@ struct Controller::Impl {
         std::ostringstream line;
         line<<std::fixed<<std::setprecision(3)<<scored<<" s · ";
         if(receipt.decision==datapump::matrix::Decision::data&&receipt.payload) {
-            open_message_ordinal=receipt.ordinal;
+            if(receipt.missing_suffix_samples)open_message_ordinal.reset();
+            else open_message_ordinal=receipt.ordinal;
             line<<"DATA "<<address_label<<receipt.ordinal<<" · word "<<*receipt.payload;
+            if(receipt.missing_suffix_samples)
+                line<<" · interrupted · missing final "
+                    <<static_cast<double>(receipt.missing_suffix_samples)/waterfall.iq_rate()<<" s";
             if(receipt.receive_audio_center_hz==datapump::matrix::wide_eme_audio_center_hz)
                 line<<" · RX offset "<<std::showpos<<std::setprecision(1)<<receipt.carrier_hz
                     <<" Hz"<<std::noshowpos;
@@ -3872,8 +3876,10 @@ struct Controller::Impl {
                     <<" ppm · drift "<<std::setprecision(6)<<receipt.drift_hz_per_second
                     <<" Hz/s"<<std::noshowpos;
         } else if(receipt.decision==datapump::matrix::Decision::complete) {
-            if(!receipt.satellite_pass_end)++completed_messages;
-            line<<(receipt.satellite_pass_end?"PASS ENDED · reception may be partial":"MESSAGE COMPLETE");
+            if(completion==MessageHistory::Completion::received)++completed_messages;
+            line<<(receipt.satellite_pass_end?"PASS ENDED · reception may be partial":
+                  completion==MessageHistory::Completion::received?"MESSAGE COMPLETE":
+                  completion==MessageHistory::Completion::incomplete?"MESSAGE INCOMPLETE":"Quiet interval ended");
             if(open_message_ordinal)line<<" · "<<address_label<<*open_message_ordinal;
             if(!receipt.satellite_pass_end) {
                 const auto quiet=messages.quiet_target();
@@ -3909,9 +3915,13 @@ struct Controller::Impl {
     }
     void accept_older(const MessageHistory::Observation& decision) {
         messages.accept(decision,signals(),signal_detail(),receive_generation,waterfall.iq_rate());
-        if(decision.decision==datapump::matrix::Decision::data)open_message_ordinal=decision.ordinal;
+        const auto completion=messages.take_completion();
+        if(decision.decision==datapump::matrix::Decision::data) {
+            if(decision.missing_suffix_samples)open_message_ordinal.reset();
+            else open_message_ordinal=decision.ordinal;
+        }
         if(decision.decision==datapump::matrix::Decision::complete) {
-            ++completed_messages;
+            if(completion==MessageHistory::Completion::received)++completed_messages;
             open_message_ordinal.reset();
         }
     }
@@ -5313,7 +5323,7 @@ void Controller::poll(bool satellite_visible) {
         }
         for(auto& receipt:update.receipts) {
             if(impl_->on_satellite&&impl_->live_listener&&!impl_->survey_listener&&
-               receipt.decision==datapump::matrix::Decision::data) {
+               receipt.decision==datapump::matrix::Decision::data&&!receipt.missing_suffix_samples) {
                 impl_->last_satellite_data=Impl::ReplayClock::now();
                 if(update.capture_tuning_generation)
                     impl_->satellites.matrix_data(impl_->satellite_clock(),*update.capture_tuning_generation);
@@ -5548,6 +5558,11 @@ void Controller::poll(bool satellite_visible) {
         // All queued capture rows are committed now. Both a requested
         // stop and a device failure interrupt a continuous listener.
         if(impl_->live_listener) {
+            if(impl_->on_satellite&&!impl_->survey_listener&&!impl_->discard_receive_output) {
+                impl_->messages.reset_pending(impl_->signals(),impl_->signal_detail());
+                impl_->open_message_ordinal.reset();
+                ++impl_->revision;
+            }
             if(impl_->virtual_rx_endpoint&&
                (impl_->virtual_rx_words>0||(!impl_->terminal_status.empty()&&
                 impl_->terminal_status!="Cancelled"&&impl_->terminal_status!="Satellite input ended"))) {

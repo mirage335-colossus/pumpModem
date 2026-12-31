@@ -316,6 +316,10 @@ struct Receipt {
     // Capture coordinates clip at zero for a late join. For an aperture
     // beginning before capture, this many prefix samples were unavailable.
     std::uint64_t missing_prefix_samples = 0;
+    // A terminal interrupted DATA decision can recover a word whose last
+    // placements were unavailable. Its word_end_sample is clipped to real
+    // input and this extent completes the fitted nominal word boundary.
+    std::uint64_t missing_suffix_samples = 0;
     std::uint64_t score_first_sample = 0;
     std::uint64_t scored_through = 0;
     // Local observation geometry. For a transposed block the score starts
@@ -567,6 +571,15 @@ public:
     // Drain at the real end of a finite source. This adds no quiet samples.
     std::vector<Receipt> push_stream(std::span<const Sample>, bool drain = false,
                                     std::stop_token = {}, std::size_t pending_capture_samples = 0);
+    // After draining a physically ended interval, try one previously
+    // unadmitted blind UTC scheduled-satellite coded-MFSK singleton.
+    // Its missing suffix must be positive. At most one repeated
+    // 32-tone round may be unavailable. Missing/partial tones are neutral
+    // erasures, never input, quiet or message completion. The interval is
+    // consumed even on a miss. Before more input, explicitly report its
+    // discontinuity and supply a fresh capture date. Required-GPU scoring
+    // is unavailable for this bounded host-only terminal operation.
+    std::optional<Receipt> interrupted_data(std::stop_token stop = {});
     // Dates the next IQ sample using the capture clock. A continuous update
     // refreshes the UTC search prior without changing a DATA-established lock.
     // Long power reception also retains sparse dates near historical onsets.

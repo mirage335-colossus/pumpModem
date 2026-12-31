@@ -347,6 +347,8 @@ void capture(std::uint32_t logical_rate, const std::string& device,
         }
         cursor += count;
     }
+    if (device == "disconnected-capture-fixture")
+        throw datapump::Error("audio capture read failed: No such device");
 }
 }
 
@@ -3673,8 +3675,138 @@ void require_satellite_pass_boundary() {
     capture_segments.clear();captured.clear();fixture_iq_rate=sample_rate;
 }
 
+void require_interrupted_satellite_data() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace datapump::gui::matrix_ui;
+    using namespace std::chrono;
+    const auto modes=satellite::catalog();
+    const auto mode=std::ranges::find(modes,39444,&satellite::Mode::norad);
+    if(mode==modes.end())throw std::runtime_error("Missing AO-73");
+    SatelliteSettings settings;
+    settings.fill_pass=true;
+    auto plans=pass_receive_plans(*mode,435142000.,settings);
+    std::ranges::sort(plans,{},&LinkPlan::word_seconds);
+    if(plans.size()<2||!plans[0].profile.coded_mfsk||plans[0].profile.copies<2)
+        throw std::runtime_error("Missing short repeated AO-73 calendars");
+    for(auto& plan:plans) {
+        plan.search.compute=Compute::cpu;
+        plan.search.workers=2;
+        plan.search.keep_detector=false;
+    }
+    const auto& p=plans[0].profile;
+    const auto key=Crypto::amateur();
+    constexpr std::uint16_t word=1004; // ab3pi
+    const auto opening=utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}},p);
+    const auto start=opening-milliseconds(250);
+    const auto tx=modulate(p,expected_utc_schedule(p,key,opening,0),word,.2f);
+    const auto lead=p.iq_rate()/4;
+    const auto lost=tx.size()/25; // Cut through a tone. No samples follow the cut.
+    std::mt19937 random(7344);
+    std::normal_distribution<float> noise(0.f,.005f);
+    std::vector<Sample> background(lead+tx.size()-lost);
+    for(auto& z:background)z={noise(random),noise(random)};
+    auto iq=background;
+    for(std::size_t i=lead;i<iq.size();++i)iq[i]+=tx[i-lead];
+    const auto check=[&](std::span<const Sample> samples,UtcTime time,bool recover) {
+        Receiver rx(p,key,plans[0].search);
+        rx.set_capture_utc(time,.0005);
+        for(const auto& r:rx.push_stream(samples,true))
+            if(r.decision!=Decision::uncertain)
+                throw std::runtime_error("Ordinary drain decided an interrupted satellite word");
+        std::stop_source cancelled;
+        cancelled.request_stop();
+        if(rx.interrupted_data(cancelled.get_token()))
+            throw std::runtime_error("Cancelled terminal search published satellite DATA");
+        const auto r=rx.interrupted_data();
+        if(bool(r)!=recover)
+            throw std::runtime_error(recover?"Lost recoverable AO-73 prefix":
+                time!=start?"AO-73 accepted the wrong UTC source":
+                samples.size()<iq.size()?"AO-73 accepted an insufficient prefix":"AO-73 accepted noise");
+        if(r&&(r->decision!=Decision::data||r->payload!=word||r->satellite_pass_end||
+               r->ordinal!=utc_transmit_word_address(p,opening,0)||!(r->score>=r->cutoff)||
+               r->word_end_sample!=samples.size()||r->scored_through>samples.size()||
+               !r->missing_suffix_samples||std::abs(double(r->missing_suffix_samples)-lost)>p.tone_samples()||
+               std::abs(double(r->first_sample)-lead)>p.tone_samples()))
+            throw std::runtime_error("Interrupted AO-73 DATA lost its address, timing or physical support");
+        const auto stats=rx.processing();
+        if(stats.received!=samples.size()||stats.scored_through>stats.received||stats.input_gaps||
+           rx.interrupted_data()||rx.finish_satellite_pass())
+            throw std::runtime_error("Interrupted AO-73 DATA fabricated input, repetition or completion");
+        bool rejected=false;
+        try { rx.push_stream(samples.first(1)); }
+        catch(const Error&) { rejected=true; }
+        if(!rejected)throw std::runtime_error("AO-73 joined samples across a terminal interruption");
+        rx.discontinuity();
+        if(rx.processing().input_gaps!=1||rx.interrupted_data())
+            throw std::runtime_error("Interrupted AO-73 DATA survived a gap");
+    };
+    check(iq,start,true);
+    check(std::span(iq).first(lead+tx.size()/2),start,false);
+    check(background,start,false);
+    check(iq,start+seconds(90),false);
+
+    // Use the live, dated PCM path with another public calendar first.
+    // A retune interrupts one word, then the capture ends during a new
+    // word at a different UTC opening. Neither interval contains quiet.
+    const std::array openings{opening,utc_data_start_at_or_after(opening+seconds(30),p)};
+    const std::array<std::uint16_t,2> words{word,0x2a5};
+    captured.clear();
+    capture_segments.clear();
+    for(std::size_t i=0;i<openings.size();++i) {
+        capture_segments.push_back({captured.size(),openings[i]-milliseconds(250)});
+        const auto data=modulate_audio(p,expected_utc_schedule(p,key,openings[i],0),words[i],.2f);
+        captured.resize(captured.size()+rate/4,0.f);
+        captured.insert(captured.end(),data.begin(),data.end()-data.size()/25);
+    }
+    for(auto& x:captured)x+=noise(random);
+    fixture_iq_rate=p.iq_rate();
+    const auto change=duration<double>((opening+seconds(15)).time_since_epoch()).count();
+    const audio::ReceiveTuning tune=[&](double utc) {
+        return audio::TuningSegment{0.,0.,utc+.1,utc<change?1u:2u};
+    };
+    const std::array alternatives{ReceiveAlternative{p,plans[0].search}};
+    std::size_t decoded=0;
+    bool invalid=false;
+    const auto observe=[&](SessionUpdate update) {
+        processed_iq_samples.store(update.processing.received);
+        for(const auto& r:update.receipts) {
+            if(r.decision==Decision::uncertain)continue;
+            if(decoded>=words.size()||update.receive_calendar!=1||r.decision!=Decision::data||
+               r.payload!=words[decoded]||r.ordinal!=utc_transmit_word_address(p,openings[decoded],0)||
+               !r.missing_suffix_samples||r.satellite_pass_end||r.scored_through>update.processing.received)
+                invalid=true;
+            else ++decoded;
+        }
+    };
+    const auto receive=[&](const char* device) {
+        listen(plans[1].profile,key,plans[1].search,device,observe,{},{},{},{},false,tune,
+               audio::ChannelMode::left_mono,{},alternatives);
+    };
+    receive("fixture");
+    if(invalid)throw std::runtime_error("Interrupted satellite capture mixed calendars or invented closure");
+    if(decoded!=words.size())throw std::runtime_error(decoded?"Missing satellite DATA at EOF":
+        "Missing satellite DATA at retune");
+
+    // A failed read after the same first prefix must deliver that DATA
+    // before surfacing the device failure. There is no subsequent interval.
+    captured.resize(capture_segments[1].first_frame);
+    capture_segments.resize(1);
+    decoded=0;
+    bool disconnected=false;
+    try { receive("disconnected-capture-fixture"); }
+    catch(const Error& error) {
+        if(std::string_view(error.what())!="audio capture read failed: No such device")throw;
+        disconnected=true;
+    }
+    if(!disconnected||invalid||decoded!=1)
+        throw std::runtime_error("Satellite disconnect lost the read error, DATA or physical boundary");
+    capture_segments.clear();captured.clear();fixture_iq_rate=sample_rate;
+}
+
 void require_live_satellite_tuning() {
     require_satellite_pass_boundary();
+    require_interrupted_satellite_data();
     using namespace datapump;
     using namespace datapump::matrix;
     using namespace std::chrono;
@@ -4528,6 +4660,11 @@ int main(int argc, char* argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--utc-capture") {
             require_utc_capture();
             std::cout << "Dated capture and physical gap isolation passed.\n";
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--interrupted-satellite-data") {
+            require_interrupted_satellite_data();
+            std::cout << "Matrix interrupted satellite DATA passed.\n";
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--live-satellite-tuning") {

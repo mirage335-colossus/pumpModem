@@ -484,6 +484,10 @@ public:
                              std::size_t pending_capture_samples,
                              const std::function<void(std::vector<Receipt>)>& emit);
     void set_capture_utc(UtcTime, std::optional<double> capture_uncertainty_seconds = {});
+    // At a real input cut, after draining observed IQ, make one final
+    // blind DATA search. A recovered prefix never owns a continuation
+    // or supplies quiet. Call discontinuity() before a new interval.
+    std::optional<Receipt> interrupted_data(std::stop_token stop = {});
     void discontinuity();
     std::optional<Receipt> finish_satellite_pass();
     Processing processing() const;

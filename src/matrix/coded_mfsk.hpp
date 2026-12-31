@@ -829,6 +829,37 @@ public:
         return score_windows(code, cutoff, index, skip);
     }
 
+    // A physically terminated capture can retain almost a whole repeated
+    // word. Reuse only fully observed tone rows. A missing row has zero
+    // score, variance and conditional log MGF, as in omit_prefix(). The
+    // projected history and its sample cursor remain unchanged.
+    Result score_interrupted(const MfskCode& code, std::uint64_t start, float ppm,
+                             float cutoff, std::uint64_t observed_end) const {
+        if (start < origin_) return {};
+        const auto scale = 1. / (1. + ppm * 1.e-6);
+        const auto written = next_ / stride_;
+        const auto last = ((looks_ - 1) * phases_) / stride_;
+        const auto index = [&](const auto& tone) -> std::optional<std::size_t> {
+            const auto tone_end = start + std::uint64_t(std::llround(
+                scale * (tone.offset + std::size_t(looks_) * look)));
+            if (tone_end > observed_end) return {};
+            const auto end = mfsk_row_index(start - origin_, scale, tone.offset, hop_ * stride_) + last;
+            if (end >= written || written - end > rows_ ||
+                (end + 1) * stride_ - 1 < first_complete_) return {};
+            return std::size_t(end % rows_);
+        };
+        Result best{};
+        for (unsigned w = 0; w < windows_; ++w) {
+            const auto get = [&](const auto& tone) {
+                const auto i = index(tone);
+                return i ? window_row(*i, w) : Row{};
+            };
+            const auto result = score_rows(code, cutoff, get);
+            if (!w || result.score > best.score) best = {result.word, result.score, w};
+        }
+        return best;
+    }
+
 private:
     struct WindowTrial {
         std::array<double, window_count> variance{};
@@ -1230,6 +1261,12 @@ public:
     }
     Result score(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
         return std::visit([&](const auto& d) { return d.score(code, start, ppm, cutoff); }, data_);
+    }
+    Result score_interrupted(const MfskCode& code, std::uint64_t start, float ppm,
+                             float cutoff, std::uint64_t observed_end) const {
+        return std::visit([&](const auto& d) {
+            return d.score_interrupted(code, start, ppm, cutoff, observed_end);
+        }, data_);
     }
     bool project_prediction(const Profile& p, const MfskCode& code, std::span<const Sample> input,
                             std::uint64_t start, float ppm, std::stop_token stop, std::size_t omitted = 0) {

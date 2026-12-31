@@ -451,10 +451,11 @@ bool matrix_receive_window(const satellite::Pass& pass,const satellite::Mode& mo
     if(pass.continuous||target<=0||!std::isfinite(utc)||!std::isfinite(uncertainty_seconds)||
        uncertainty_seconds<0||!std::isfinite(length)||length<=0||
        !(pass.peak_utc>=pass.start_utc&&pass.peak_utc<=pass.end_utc))return true;
-    // A distant SO-50 or SO-131 sender can reserve a complete word near
-    // either edge. Protect all local visibility from surveys, including
-    // setup and acquisition guards.
-    if(mode.norad==27607||mode.norad==101101)return utc>=pass.start_utc-15.-uncertainty_seconds&&
+    // A remote sender can place a word outside the local central window.
+    // AO-73's 286.72 s word can still be integrating when that window ends,
+    // before a DATA receipt can hold RX. Keep the same guarded visibility
+    // as SO-50/SO-131. The caller retains AO-73's thermal eligibility check.
+    if(mode.norad==27607||mode.norad==101101||mode.norad==39444)return utc>=pass.start_utc-15.-uncertainty_seconds&&
         utc<=pass.end_utc+15.+uncertainty_seconds;
     // Center the public DATA target on culmination like the planner. When
     // one side is short, preserve the duration by borrowing the other side.

@@ -1400,8 +1400,12 @@ belong in the application layer, not separate toolkit-specific modem logic.
 
 In Matrix Console and Satellite **Received signals**, double-click a completed
 text row to copy its full filtered body, even when **Info** or just one page
-of text is showing. Pending, raw-only and potentially partial **Pass ended**
-rows remain selectable without a copy action. In Satellite Tunnel **Received
+of text is showing. Pending, raw-only, **Interrupted** and **Pass ended**
+rows remain selectable without a copy action. A contiguous public satellite
+prefix that decodes as text opens with a visible partial warning after a
+gap or a pass end. **Info** retains its bits. An interrupted prefix cannot
+start private decoding, offer an attachment or count as a completed
+message. Clear or deletion still suppresses it. In Satellite Tunnel **Received
 messages**, double-clicking copies only signature-verified text. Neither
 gesture copies attachments. A single click selects the row.
 
