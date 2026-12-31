@@ -122,8 +122,9 @@ Recording Radio::capture(unsigned target,double dial,std::stop_token token) {
     return recording;
 }
 
-void Radio::transmit(unsigned target,double tone0,double watts,std::string_view message,std::stop_token token) {
-    last_keyed_=0;
+void Radio::transmit(unsigned target,double tone0,double watts,std::string_view message,std::stop_token token,
+                     bool automatic) {
+    last_keyed_=0;last_drive_.clear();
     check_stop(token);
     // The controller already checked the operator's band selection. Recheck
     // relay restrictions independently before touching the station.
@@ -140,12 +141,12 @@ void Radio::transmit(unsigned target,double tone0,double watts,std::string_view 
         throw std::runtime_error("Recovery power outside IC-7100 RF control range");
     plan.tx_power_watts=watts;
     plan.wide_rx=true;
-    transmit_plan(target,plan,message,token);
+    transmit_plan(target,plan,message,token,automatic);
 }
 
 void Radio::transmit_discovery(ProbeWindow request,double tone0,double watts,std::string_view message,
                                std::stop_token token) {
-    last_keyed_=0;
+    last_keyed_=0;last_drive_.clear();
     check_stop(token);
     const auto bounded=probe_window(request);
     if(!bounded||!std::isfinite(tone0)||tone0<bounded->low_hz||tone0>bounded->high_hz)
@@ -160,11 +161,11 @@ void Radio::transmit_discovery(ProbeWindow request,double tone0,double watts,std
         throw std::runtime_error("Unknown-frequency probe power outside IC-7100 RF control range");
     plan.tx_power_watts=watts;
     plan.wide_rx=true;
-    transmit_plan(discovery_target,plan,message,token);
+    transmit_plan(discovery_target,plan,message,token,false);
 }
 
 void Radio::transmit_plan(unsigned target,satellite::RigPlan plan,std::string_view message,
-                          std::stop_token token) {
+                          std::stop_token token,bool automatic) {
     last_keyed_=0;
     check_stop(token);
     legacy::Settings settings;
@@ -175,6 +176,9 @@ void Radio::transmit_plan(unsigned target,satellite::RigPlan plan,std::string_vi
     const auto epoch=tune(target,plan,token,target==discovery_target&&!plan.receive_only);
     auto& radio=*hardware_.monitor;
     matrix_ui::Ic7100PcmLease mixer;
+    matrix_ui::Ic7100TransmitSnapshot tx;
+    tx.opening_watts=*plan.tx_power_watts;
+    tx.station=automatic?"Recovery FT4 Auto":"Recovery FT4 fixed";
     std::optional<steady_clock::time_point> requested;
     settings.device=usb_.pcm;
     settings.minimum_hardware_rate=48000;
@@ -188,22 +192,43 @@ void Radio::transmit_plan(unsigned target,satellite::RigPlan plan,std::string_vi
     };
     settings.playback_ready=[&](std::stop_token internal) {
         if(!current()||internal.stop_requested()||hardware_.discover(usb_.port,usb_.serial)!=usb_)return false;
-        const auto playback=hardware_.playback(usb_);
-        if(playback.muted)throw std::runtime_error("IC-7100 USB playback is muted");
+        const auto original=hardware_.playback(usb_);
+        if(original.muted)throw std::runtime_error("IC-7100 USB playback is muted");
         if(!radio.begin_transmit(target,*plan.tx_power_watts))return false;
-        matrix_ui::ic7100_prepare_drive(usb_,mixer,playback,radio.usb_mod_level(),hardware_.native_mixer);
+        const bool native=hardware_.native_mixer&&usb_.port!=matrix_ui::virtual_ic7100_port;
+        const bool linear_auto=matrix_ui::ic7100_satellite_drive_allowed(automatic,settings.transmit_gain);
+        tx.usb_mod=radio.usb_mod_level();
+        tx.rf_power=radio.rf_power_level();
+        const auto reference=matrix_ui::ic7100_drive_target(original,tx.usb_mod,native,linear_auto);
+        tx.playback=matrix_ui::ic7100_prepare_drive(usb_,mixer,original,tx.usb_mod,native,linear_auto);
+        tx.reference=reference==matrix_ui::Ic7100DriveTarget::none?"unchanged playback":
+            matrix_ui::ic7100_drive_reference(original,tx.playback,reference);
+        // An edit during preparation should fail before asking for PTT.
+        // Repeat the same check at the monitor's final authorization point,
+        // under its lock, without calling back into the monitor.
+        const auto prepared=[device=usb_,expected=tx.playback,discover=hardware_.discover,read=hardware_.playback] {
+            const auto paired=discover(device.port,device.serial);
+            return paired==device&&matrix_ui::ic7100_playback_matches(device,expected,paired,read(paired));
+        };
         if(!current()||internal.stop_requested())return false;
+        if(!prepared())throw std::runtime_error("Paired IC-7100 playback changed during FT4 preparation");
         requested=steady_clock::now();
-        return radio.key_transmit(satellite::TransmitKeying::civ,internal,[current,slot] {
+        tx.keyed=radio.key_transmit(satellite::TransmitKeying::civ,internal,[current,slot,prepared] {
+            if(!current()||!prepared())return false;
             const auto now=virtual_radio::now();
             return current()&&now<slot.utc&&slot.clock_valid(now,steady_clock::now());
         });
+        return tx.keyed;
     };
     settings.playback_heartbeat=[&] {return current()&&radio.transmit_heartbeat();};
     settings.playback_finish=[&] {
         radio.transmitting(false);
         if(requested)last_keyed_=duration<double>(steady_clock::now()-*requested).count();
         const auto restored=mixer.restore();
+        if(tx.keyed) {
+            tx.meters=radio.meter_status();
+            last_drive_=matrix_ui::ic7100_transmit_summary(tx);
+        }
         if(const auto error=radio.transmit_error();!error.empty())throw std::runtime_error(error);
         if(!restored)throw std::runtime_error("Check IC-7100 PCM level. Mixer restoration failed.");
     };

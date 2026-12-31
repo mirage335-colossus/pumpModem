@@ -700,7 +700,7 @@ double satellite_drive_watts(const satellite::Mode& mode,const satellite::Positi
     const double watts=satellite::power_watts(power,mode.uplink_hz,up.elevation_deg,ramp);
     if(!settings.automatic_power)return watts;
     const auto dials=satellite_dials(mode,offset,settings,up.range_rate_km_s);
-    return dials.supported?satellite::ic7100_drive_watts(dials.tx_hz,watts):0.;
+    return dials.supported?satellite::ic7100_planned_watts(dials.tx_hz,watts,power):0.;
 }
 namespace {
 matrix::AveragePower target_courtesy(const satellite::Mode& mode,const SatelliteSettings& settings) {

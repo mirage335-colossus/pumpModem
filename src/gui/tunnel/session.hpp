@@ -40,6 +40,16 @@ struct Settings {
     unsigned divider=0;
     satellite::TxPower tx_power{}; // Tunnel Auto is a flat 50 W station limit.
     double volume=1;
+    double planned_radio_watts(double dial_hz) const {
+        return satellite::ic7100_planned_watts(dial_hz,
+            satellite::power_watts(tx_power,dial_hz,0.,satellite::PowerRamp::flat50),tx_power);
+    }
+    void prepare_fm(RadioTuning& dial,bool scheduled=false) const {
+        // The scheduled field profile also supports its original fixed
+        // RF settings. A volume boost never compounds a codec increase.
+        dial.scheduled_fm=scheduled;
+        dial.allow_drive=matrix_ui::ic7100_satellite_drive_allowed(scheduled||tx_power.automatic(),volume);
+    }
     bool live=false,approved=false,echo=false,save_predictions=false;
     // A manually tuned receiver owns audio only. RF shift is a display
     // value and never authorizes tuning, probing or orbit observations.

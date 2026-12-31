@@ -58,6 +58,11 @@ struct TransmitWindow {
     // keyed carrier. Knots are evenly spaced from earliest to latest_end,
     // including the launch allowance. Never changes the public channel.
     std::vector<double> audio_offsets_hz{};
+    // A scheduled GUI may open the output and prepare the radio before
+    // earliest. The audio owner stays unkeyed until this permission is
+    // published by the final GUI preflight at the approved opening.
+    // Cancellation revokes it. All clock and complete-window checks remain.
+    std::shared_ptr<const std::atomic<bool>> launch_authorized{};
 };
 // The GUI updates the optional live power setting from geometry. Audio
 // never owns an orbit or UI.
@@ -84,6 +89,10 @@ struct TransmitPower {
     std::function<bool(std::stop_token)> ready;
     std::function<bool()> heartbeat;
     std::function<void()> finish;
+    // Actual DATA time committed to the PCM provider after preparation,
+    // readiness, complete-window checks and UTC reservation have succeeded.
+    // This reports the audio schedule, without measuring radiated RF.
+    std::function<void(UtcTime)> observe_data_start;
     std::optional<TransmitWindow> window;
     TransmitPower(AveragePower level = AveragePower::full) : fixed(level) {}
     explicit TransmitPower(std::shared_ptr<const std::atomic<AveragePower>> live)
@@ -401,6 +410,25 @@ public:
 using Update = std::function<void(SessionUpdate)>;
 using AudioReady = std::function<void()>;
 using Observe = std::function<void(CaptureRow)>;
+// Optional local evidence tap on the converter worker, before any frequency
+// translation. The span belongs to this callback only. Empty records mark a
+// real gap or the end of capture. This observer never changes receiver state.
+struct RecordedCapture {
+    std::span<const float> pcm;
+    std::uint64_t first_frame = 0;
+    std::optional<double> utc_seconds;
+    double seconds_per_frame = 1. / 48'000;
+    CaptureUtcSource utc_source = CaptureUtcSource::unavailable;
+    std::optional<double> uncertainty_seconds;
+    std::optional<audio::TuningSegment> tuning;
+    std::optional<double> applied_audio_center_hz;
+    // A source timestamp refresh and a corrected ingress estimate have
+    // different continuity meaning. Flags apply to the first frame only.
+    bool timing_revision = false, clock_discontinuity = false;
+    double ingress_adjustment_seconds = 0.;
+    bool discontinuity = false, ended = false;
+};
+using RecordCapture = std::function<void(const RecordedCapture&)>;
 using ObserveTone = std::function<void(ScopeTone)>;
 using PlaybackProgress = std::function<void(std::uint64_t supplied_frames,
                                            std::uint64_t total_frames)>;
@@ -522,7 +550,8 @@ void listen(const Profile&, const Crypto&, const Search&, std::string_view devic
             audio::ChannelMode channels = audio::ChannelMode::left_mono,
             ReceiveCalibration calibration = {},
             std::span<const ReceiveAlternative> alternatives = {},
-            const audio::CaptureMonitor& tuned_observer = {});
+            const audio::CaptureMonitor& tuned_observer = {},
+            const RecordCapture& record_capture = {});
 // Consecutive Matrix words form one scheduled audio transmission. Payloads
 // are 10-bit values. A wide EME train may also pass quiet_transmit_slot for
 // exactly inter_message_quiet_slots between bursts. UTC and PCM progress

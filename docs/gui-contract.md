@@ -481,7 +481,11 @@ Voice uses the radio's microphone and physical PTT. Show confirmed tuning
 separately from predicted visibility. Keep direct digital audio drive
 independent of RF power. A muted USB modulation input allows reception
 and inhibits software keying. Preserve manual volume and higher mixer
-levels. Release a borrowed mixer setting after PTT using the original
+levels. [Satellite Auto](matrix-satellite.md#transmitting-under-direct-control)
+uses the smallest whole RF POWER step meeting the target up to the band
+limit. Fixed wattages retain their ceiling. Apply the linear or FM-D
+reference according to the physical exciter. A playback-only borrower
+cannot key the rig. Release a borrowed mixer setting after PTT using the original
 device handle. Distinguish zero indicated output from a missing sample.
 The default **Simulation** runs the Morse suite offline and keeps Console
 transmission simplex. **Live loopback** changes the Console action to
@@ -778,6 +782,14 @@ Present new moving-map revisions on the same poll so that right-clicks
 continue to address the displayed map during accelerated playback.
 **Track Matrix** starts on entry so the default live receiver follows
 the Matrix FSK channel. Starting tracking does not schedule or key TX.
+**Record pass** is a separate opt-in for public Matrix satellite reception.
+It can attach to an active listener without restarting acquisition.
+Show recording errors and losses separately from receiver input gaps.
+An interrupted search may expose its score, cutoff and extent on a miss.
+Only an admitted DATA decision can contribute received bits. A capture
+gap cannot supply quiet slots, join two messages or acknowledge delivery.
+See the [satellite operating guide](matrix-satellite.md) for the files,
+retention limits, drive policy and recorded pass examples.
 **Listen only** explicitly switches to an FT4/FT8 survey. It uses input
 capture for live surveys and a local synthetic audio worker for simulated
 surveys. Switching between live and simulated sources clears evidence

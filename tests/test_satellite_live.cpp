@@ -36,6 +36,7 @@ bool reject_open=false;
 std::atomic<unsigned> nonzero_blocks{};
 std::atomic<std::size_t> expected_playback_frames{};
 std::atomic<bool> full_drive_block{};
+std::atomic<double> last_tx_gain{};
 std::atomic<bool> hold_playback{},playback_held{};
 std::atomic<bool> fixture_usb_available{true};
 std::atomic<unsigned> fixture_discoveries{};
@@ -70,7 +71,8 @@ namespace datapump::audio {
 // This test never opens a real audio endpoint. An unexpected operating
 // capture or playback is an error, including during a mode handoff.
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& next,std::stop_token,
-              StreamFormatCallback on_format,double,ChannelMode) {
+              StreamFormatCallback on_format,double gain,ChannelMode) {
+    last_tx_gain=gain;
     ++output_attempts;
     if(!tx_radio||device!="fake-output")throw Error("Unexpected output in passive satellite test");
     check(!keyed(),"CI-V keyed before opening audio");
@@ -115,15 +117,15 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
             // A full-drive 0.7-amplitude DATA tone has mean square about
             // 0.245. Sharing the peak with a +3 dB Aux carrier halves it.
             double energy=0;
-            for(float x:samples)energy+=x*x;
+            for(float x:samples)energy+=x*x*gain*gain;
             if(energy/n>.20)full_drive_block=true;
         }
     }
     throw Error("Unbounded satellite playback");
 }
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,
-              std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options) {
-    playback(rate,device,source,stop,std::move(format),1.0,channels);
+              std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options) {
+    playback(rate,device,source,stop,std::move(format),options.transmit_gain,channels);
 }
 void capture(std::uint32_t requested,const std::string& device,const CaptureCallback& chunk,
              std::stop_token stop,StreamFormatCallback on_format,Options options) {
@@ -526,6 +528,7 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
     controller.selected(true);
     const auto console_power=controller.field(F::matrix_radio_fsk).text;
     const auto console_unit=controller.field(F::matrix_radio_fsk_unit).selected;
+    if(moving)controller.select(F::matrix_volume,"50");
     if(start==ClickStart::tracking) {
         controller.edit(F::matrix_carrier_callsign,"K1TEST");
         controller.select(F::matrix_aux_only,"+3dB");
@@ -697,6 +700,11 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
     },"One-click transmission did not complete");
     require(output_attempts==initial_outputs+1&&nonzero_blocks>0&&!keyed(),
             "One-click message did not play once and return to RX");
+    wait_for(controller,[&] {
+        const auto& receipt=controller.field(F::satellite_status).text;
+        return receipt.find("Window opens ")!=receipt.npos&&
+               receipt.find(" · Audio DATA committed ")!=receipt.npos&&receipt.find(" · delay +")!=receipt.npos;
+    },"Scheduled playback did not retain its window and committed audio opening");
     if(mode.matrix_fm()) {
         // Exercise the real Controller -> SatellitePanel -> Monitor route.
         // Only SO-50 gets a separate timer carrier before the one DATA key.
@@ -748,8 +756,9 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
                 "moving split keyed without final frequency and power verification");
     }
     if(start==ClickStart::tracking)
-        require(full_drive_block&&controller.field(F::matrix_carrier_status).text.find("Aux ")==std::string::npos,
+        require(last_tx_gain==1.&&full_drive_block&&controller.field(F::matrix_carrier_status).text.find("Aux ")==std::string::npos,
                 "Console auxiliary carrier consumed satellite DATA drive");
+    if(moving)require(last_tx_gain==.5&&!full_drive_block,"Auto lost or compounded selected TX volume");
     for(int i=0;i<5;++i)controller.poll(true);
     require(output_attempts==initial_outputs+1&&!keyed(),"Message was transmitted twice");
     require(!unexpected_capture,"Capture used the wrong format or audio endpoint");
@@ -828,6 +837,7 @@ void scheduled_live_panel() {
     isolate_rs44(panel,get(F::satellite_list));
     panel.select(F::satellite_gain,"0");
     panel.select(F::satellite_margin,"8");
+    check(panel.select(F::satellite_courtesy,"auto"),"Scheduled meter fixture could not select automatic courtesy");
     panel.poll(armed_at,true,true,false);
     check(panel.select(F::satellite_ptt,"civ"),"scheduled CI-V choice unavailable");
     const auto& rows=get(F::satellite_list).records;
@@ -941,6 +951,9 @@ void scheduled_live_panel() {
     panel.commit_link(panel.channel());
     panel.poll(opening-9,true,true,false);
     wait_tuned();
+    check(panel.live_transfer_valid(opening-9,false,true)&&
+          !panel.live_transfer_valid(opening-9)&&!keyed()&&!tx_radio->key_entered,
+          "unkeyed preparation changed the approved transmission opening");
     FakeRadio::Bytes prior_frequency;
     {
         std::lock_guard lock(tx_radio->mutex);
@@ -963,12 +976,38 @@ void scheduled_live_panel() {
     auto power=panel.transmit_power(false,true);
     check(power.ready&&power.ready({})&&keyed()&&power.heartbeat&&power.heartbeat(),
           "scheduled CI-V handoff did not key the verified radio");
+    check(get(F::satellite_courtesy).selected=="auto","Scheduled meter fixture needs automatic courtesy");
+    // Render on separate normal tracking ticks. A poll less than 200 ms
+    // after the previous one intentionally keeps the existing text.
+    panel.poll(opening+.6,true,true,true);
+    const auto playback_line=[&] {
+        const auto& status=get(F::satellite_status).text;
+        const auto first=status.find("\nTX USB playback · ");
+        check(first!=status.npos,"Post-key poll omitted the playback reference");
+        return status.substr(first,status.find('\n',first+1)-first);
+    };
+    const auto running_reference=playback_line();
+    panel.poll(opening+.9,true,true,true);
+    check(keyed()&&power.heartbeat()&&playback_line()==running_reference,
+          "Automatic-courtesy polling changed the observed playback reference or lost PTT");
     {
         std::lock_guard lock(tx_radio->mutex);
         check(tx_radio->split==1,"scheduled satellite did not configure split");
     }
+    for(unsigned wait=0;wait<150&&!owner->meter_peaks().alc;++wait) {
+        check(power.heartbeat(),"Scheduled meter evidence lost control");
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(owner->meter_peaks().alc==38,"Scheduled playback did not collect sparse meter evidence");
     power.finish();
     check(panel.end_transmit().empty()&&!keyed(),"scheduled handoff did not return to RX");
+    panel.poll(opening+1.2,true,true,false);
+    const auto completed=get(F::satellite_status).text;
+    check(completed.find("Last TX")!=completed.npos&&completed.find("opening RF setting")!=completed.npos&&
+          completed.find("RF POWER ")!=completed.npos&&completed.find("USB MOD 128/255")!=completed.npos&&
+          completed.find("Fixture weak PCM")!=completed.npos&&completed.find("PO 0/255")!=completed.npos&&
+          completed.find("RF watts unmeasured")!=completed.npos&&completed.find(running_reference)!=completed.npos,
+          "Matrix did not retain observed TX settings and raw meter evidence");
     panel.finish_transfer("Scheduled test complete");
     check(!panel.pending()&&!panel.live_transfer()&&panel.tx_audio_offsets().empty()&&
           banner=="No TX scheduled","completed live pass remained armed");
@@ -989,6 +1028,9 @@ void scheduled_live_panel() {
     check(!panel.pending()&&!keyed(),"cancelled live pass remained armed");
     panel.stop();
     check(!keyed()&&tx_radio->split==0,"scheduled pass left radio keyed or split");
+    panel.poll(window+1,true,true,false);
+    check(get(F::satellite_status).text.find("PO 0/255")!=std::string::npos,
+          "Releasing the radio erased the last Matrix TX evidence");
     tx_radio.reset();
 }
 

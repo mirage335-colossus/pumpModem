@@ -438,8 +438,8 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
                         if(!(requested>0))
                             throw std::runtime_error("Auto TX power is unavailable at the current elevation. Select an explicit TX power.");
                     }
-                    const double dial=p->tone0_hz+(mode.inverting?1500.:-1500.);
-                    probe_watts=satellite::ic7100_drive_watts(dial,requested);
+                    const double dial=std::round(p->tone0_hz)+(mode.inverting?1500.:-1500.);
+                    probe_watts=satellite::ic7100_planned_watts(dial,requested,s.power);
                     if(!(probe_watts>0))throw std::runtime_error("Selected TX power is below the IC-7100 setting floor.");
                 }
                 std::ostringstream line;
@@ -450,7 +450,7 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
                 if(token.stop_requested())break;
                 if(s.live) {
                     auto charge=[&]{budget.charge(monotonic(),radio.last_keyed_seconds(),s.duty);};
-                    try {radio.transmit(p->target,p->tone0_hz,probe_watts,s.cq,token);}
+                    try {radio.transmit(p->target,p->tone0_hz,probe_watts,s.cq,token,s.power.automatic());}
                     catch(...) {charge();throw;}
                     charge();
                 } else {
@@ -459,6 +459,7 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
                     budget.charge(scene,duration,s.duty);
                 }
                 ++sent;
+                if(s.live&&!radio.last_drive().empty())log(radio.last_drive());
                 log(stamp(now())+"  "+line.str()+" · playback only, delivery unknown");
             }
             if(token.stop_requested())break;

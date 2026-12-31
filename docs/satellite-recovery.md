@@ -468,9 +468,19 @@ train or courtesy envelope.
 
 Tracked radio probes default to **Auto**. Each uses the [Legacy elevation
 profile](legacy-modem.md) at the predicted station elevation near the next
-FT4 slot and holds that setting through the probe. A fixed selection needs
-no elevation estimate. Verify actual RF power, especially below the
-IC-7100’s first step, where the selected output requires station attenuation.
+FT4 slot and holds that setting through the probe. The IC-7100 rounds
+Auto up to the next sufficient whole-percent setting within its band
+rating. Fixed power rounds down and needs no elevation estimate.
+Unknown-transponder discovery still requires fixed power to transmit.
+
+Tracked Auto probes can temporarily raise a weak paired Linux IC-7100
+codec to **−8 dB** at USB MOD **44/255**. At USB MOD 1–43, or on fixed
+power at 1–44, the reference is −12 dB. Recovery checks the pairing and
+playback again before PTT. The live probe log records radio settings,
+playback and available meter readings. Verify actual RF power separately,
+especially below the first step, where the station needs attenuation.
+See the [shared drive checks](matrix-satellite.md#transmitting-under-direct-control).
+
 Simulation uses a remote caller EIRP of 50 W for Auto or the selected fixed
 watts. Reception success and received text never control probe power.
 

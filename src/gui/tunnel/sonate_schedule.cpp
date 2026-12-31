@@ -53,8 +53,7 @@ Practice practice_screen(const Settings& s,const Mission& mission,const Relay& r
     }
     const auto phase=correction.value_or(satellite::Adjustment{});
     const auto destination=s.destination.value_or(s.site);
-    const double watts=satellite::ic7100_drive_watts(relay.uplink_hz,
-        satellite::power_watts(s.tx_power,relay.uplink_hz,0.,satellite::PowerRamp::flat50));
+    const double watts=s.planned_radio_watts(relay.uplink_hz);
     const auto drive=Bell202::amplitude*s.volume;
     if(!(watts>0&&drive>virtual_radio::packet_min_amplitude&&drive<virtual_radio::packet_clip_amplitude))
         return result;

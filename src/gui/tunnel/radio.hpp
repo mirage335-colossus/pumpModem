@@ -21,12 +21,11 @@ inline constexpr std::size_t radio_max_transmit_samples=5*radio_sample_rate/2;
 struct RadioTuning {
     double rx_hz=0,tx_hz=0;
     bool ssb_rx=false;
-    // An explicitly scheduled SONATE-2 short FM-D field. Enables only the
-    // calibrated paired-codec drive preparation for this transmission.
+    // An explicitly scheduled SONATE-2 short FM-D field.
     bool scheduled_fm=false;
-    // Keep the operator-selected digital level. This disables only the
-    // automatic paired-codec increase for this scheduled field.
-    bool allow_drive=true;
+    // Set by the session for Auto packets, probes and noise as well as
+    // scheduled fields. A bare manual request does not borrow the mixer.
+    bool allow_drive=scheduled_fm;
 };
 
 // The UTC slot expired at the final pre-PTT authorization check. No audio

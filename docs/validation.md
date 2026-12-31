@@ -58,6 +58,104 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Satellite Auto drive and interrupted AO-73 reception, 31 December 2026 UTC
+
+### What caused the power shortfall
+
+The [station record](../_ref/satellites/AO-73/20261231-1107/README.md)
+shows the paired PCM control at −23 dB with the operator reporting
+negligible output. A change to −12 dB coincided with higher PO. The RF
+command changed with elevation as well. These observations cannot
+separate the contributions or establish antenna power.
+
+Code inspection found two exclusions. Matrix treated the clock wrapper
+installed by the normal desktop application as an injected radio.
+It also restricted the stronger mixer reference to particular relays
+and operating points. Clock callbacks no longer alter device ownership.
+The paired linear reference now follows the exciter across the Auto
+curve. See the [drive policy and measurements](matrix-satellite.md#transmitting-under-direct-control).
+FM-D has its own deviation reference. The nominal RF planner now selects
+the smallest whole percentage meeting an Auto target up to the radio
+limit. Fixed settings keep their ceiling.
+
+Frozen Cedar Park comparisons changed from 26.25, 35, 44.5 and 33.25 W
+to 26.60, 35, 45 and 33.60 W at the common openings. The TO-108
+directional train started at 33.25 W instead of 32.90 W. Fit decisions,
+duration and quarter-dB sensitivity checks were retained. The software
+checks do not establish minimum radiated power, ALC, FM deviation,
+linearity or calibration on another station. No new RF was transmitted.
+
+The development build passed 17 targeted CTest cases across reruns.
+The checks covered the mixer lease, desktop-clock ownership, a changed
+playback path during the manual PTT wait, live Matrix DATA at 100% and
+50% TX Volume, split updates, FM operation, transfer planning, pass
+recording, Legacy, a Fast audio handoff, Recovery and Tunnel. The Auto
+planner check sampled every tenth of a degree from −5° through 90°
+for each Auto multiplier, three exciter bands and all three power
+profiles. The earlier Legacy map test crossed a UTC second during its
+0.4 s same-frame check. Anchoring that fixture on a whole second
+preserved both the same-frame and stale-click assertions.
+
+### Recorded receiver controls
+
+The [field replays](matrix-satellite.md#ao-73-acquisition-in-the-field)
+use the public Amateur channel. The expected message is checked only
+after the receiver decides. These are repeated readings of one recording,
+not independent sensitivity trials.
+
+| Native input | Observation |
+| --- | --- |
+| Dated I/Q, 290 s | DATA 1004 at 878279066, 10.7644 against 9.9017. Missing 71,064 IQ samples. |
+| Reconstructed 1,775 Hz PCM, 290 s | Both one and five calendars gave the same DATA, 9.94645 against 9.90170. Missing 71,280 IQ samples. No completion. |
+| Full recorded input through a modeled 12 kHz IF | Fixed, stepped and 15 ms late tuning acknowledgment scored 10.5347, 10.5346 and 10.4962 against 8.90846. |
+| Negative controls | A 31 s date error on I/Q or moving IF and a 180 s I/Q prefix gave no DATA. |
+
+The fixed IF control centers the predicted sweep. Fixing the opening
+dial instead put late RF outside the usable passband and was unsuitable
+as a full-word control. The model cannot establish the real radio's
+filter, retune delay, timestamp continuity or receive reliability.
+
+The normal desktop executable also ran on a private display with the
+archived elements, manual dials, ALSA fixture, five Auto calendars
+and an accelerated clock. One replay missed. A second showed
+`ab3pi` as interrupted. Its first clock boundary came at 262.85 s.
+The recorder captured 18,031,200 frames with zero dropped blocks
+or events. A later injected ALSA overrun at 290 s and resumed input
+did not create completion. Another run switched from provider dating
+to ingress estimates at 90.35 s, before enough repetitions had arrived.
+It rejected both intervals. Its 290 s prefix was identical at the ALSA
+file boundary. A matching file hash cannot certify timestamp continuity.
+Preserve the timing and event maps for the unresolved variation under
+ignored `local-evidence/ao73-improvements/` in `af-verify` and `af-final`
+until a repeatable provider-clock fixture supersedes them. Reconstruct the PCM
+from the original [field evidence](../_ref/satellites/AO-73/20261231-1107/REPRODUCE.md).
+
+**Desktop comparison with continuous ingress dating.** The rebuilt
+`datapump-gui` (SHA-256
+`74f2c1beeb2c9cfbf9209323d61bf2638d2032a9227cd48364368b09a1d1d15e`)
+used the same isolated three-times clock and 48 kHz mono feed. In
+the ALSA test device alone, the delay callback returned `-ENOSYS`
+from startup. This used the ordinary timestamp fallback throughout.
+The first frame dated to 1798715515.0008855 UTC seconds. The first
+13,920,000 source frames matched the [290 s PCM hash](building.md#ao-73-recorded-receive-checks).
+The device reported an overrun there and resumed after a 15 s gap.
+
+The desktop displayed **ab3pi** as **Interrupted**. Calendar 0 admitted
+one word at ordinal 878279066, samples [97,304, 2,319,784), with
+5,700 candidates, score 9.946453 and cutoff 9.901698. Its 71,280
+missing samples and decision agree with both native PCM checks.
+No scored quiet or completion followed. Recording retained 18,026,400
+frames and reported no missing blocks or events. A native comparison
+matched every saved float to the corresponding signed source sample
+divided by 32768, including resumed input. It also matched all 18,040,800
+frames from the 90.35 s break case. The later fixture shutdown registered
+both capture failure and cancellation. Neither affected the earlier DATA
+decision. This confirms the actual GUI path under a stable
+timestamp source. It does not resolve mid-word timestamp revocation.
+Keep the first-boundary map, receipt and screenshot in ignored
+`local-evidence/ao73-improvements/af-ingress/` alongside the two
+provider comparisons while investigating that limitation.
+
 ## Moving a split satellite pair and monitoring virtual audio
 
 The [shared bar](matrix-satellite.md#satellite-tuning-bar) regression

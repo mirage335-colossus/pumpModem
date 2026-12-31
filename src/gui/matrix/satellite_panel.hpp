@@ -153,7 +153,7 @@ public:
     const SatelliteTransfer* live_transfer() const {
         return transfer_&&transfer_->schedule==SatelliteSchedule::conditional?&*transfer_:nullptr;
     }
-    bool live_transfer_valid(double utc,bool force_refresh=false);
+    bool live_transfer_valid(double utc,bool force_refresh=false,bool preparing=false);
     std::optional<double> live_pass_end() const;
     bool paired_next() const {return second_mode_.has_value();}
     bool advance_ao7(double utc);
@@ -481,11 +481,13 @@ private:
         Ic7100PcmLease lease;
         std::optional<Ic7100Playback> prepared;
         Ic7100DriveTarget target=Ic7100DriveTarget::none;
+        Ic7100TransmitSnapshot observation;
         bool finished=false;
         std::string fault;
     };
     std::shared_ptr<DrivePlayback> drive_;
     std::string drive_notice_;
+    std::string last_tx_notice_;
     decltype(SatelliteHardware::discover) discover_;
     decltype(SatelliteHardware::playback) playback_;
     Ic7100Playback read_playback(const Ic7100Usb&) const;

@@ -165,6 +165,7 @@ bool satellite_field(Field field) {
 }
 bool owns(Field field) {
     return satellite_field(field)||field==Field::matrix_mfsk_message_words||
+           field==Field::matrix_record_pass||field==Field::matrix_recording_status||
            (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
@@ -405,8 +406,14 @@ void add_satellite_screen(std::vector<Control>& controls) {
     action(C::matrix_next_text_page,639,527,31);
     action(C::matrix_transmit_noise,674,527,140);
     add(console_plot(Bitmap::matrix_waterfall,Slot::none,"Detector waterfall",
-        "Survey rows show receiver audio. A horizontal line separates retunes. Matrix history supports wheel scrolling and Ctrl+wheel zoom."),{0,580,814,103});
-    shared(F::matrix_console_status,C::none,{0,690,1200,25});
+        "Survey rows show receiver audio. A horizontal line separates retunes. Matrix history supports wheel scrolling and Ctrl+wheel zoom."),{0,580,814,76});
+    shared(F::matrix_console_status,C::none,{0,661,1200,25});
+    // Keep the full clickable row inside the minimum-height Satellite page.
+    setting(Kind::toggle,F::matrix_record_pass,{0,690,140,24},"Record pass",
+        "Check to record the current or next public Satellite receive session without restarting reception. Uncheck to finish recording while reception continues. Consent is consumed once. Saves up to 900 seconds of raw audio, UTC/tuning and numeric outcomes in a private instance-specific directory.");
+    auto recording=readout(F::matrix_recording_status,"Recording",page,0);
+    recording.hide_label=true;recording.unslotted_height=22;recording.font_size=12;
+    add(recording,{140,690,1060,24});
 
     auto status=readout(F::satellite_status,"Pass and radio",page,0);
     status.scrollable=true;status.hide_label=true;

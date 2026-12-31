@@ -145,6 +145,25 @@ void power() {
 
     // IC-7100 USB drive follows the requested output with the radio's
     // frequency-group full-scale ceiling and one-percent hardware steps.
+    check(ic7100_planned_watts(435e6,20,{})==20.30&&
+          ic7100_planned_watts(435e6,25,{})==25.20&&
+          ic7100_planned_watts(435e6,20,{20})==19.95&&
+          ic7100_planned_watts(435e6,25,{25})==24.85,
+          "Auto undercut its elevation target or fixed PEP exceeded its ceiling");
+    for(const auto& option:datapump::gui::ui::satellite_power_menu) {
+        if(!option.power.automatic())continue;
+        for(double hz:{28.e6,145.e6,435.e6})for(auto ramp:{PowerRamp::matrix,PowerRamp::legacy,PowerRamp::flat50})
+            for(int tenths=-50;tenths<=900;++tenths) {
+                const double rated=ic7100_power_scale_watts(hz);
+                const double wanted=power_watts(option.power,hz,tenths/10.,ramp);
+                const double planned=ic7100_planned_watts(hz,wanted,option.power);
+                check(planned>=std::min(rated,wanted)&&planned<=rated&&planned<wanted+rated/100.+1e-12&&
+                      ic7100_drive_watts(hz,planned)==planned,
+                      "Auto RF POWER undercut, overshoot, band cap or repeat conversion");
+            }
+    }
+    check(!ic7100_planned_watts(0.,20,{})&&!ic7100_planned_watts(435e6,nan,{})&&
+          !ic7100_planned_watts(435e6,20,{0,0}),"invalid Auto drive accepted");
     check(ic7100_drive_watts(435e6,20)==19.95&&ic7100_drive_watts(145e6,30)==30&&
           ic7100_drive_watts(435e6,35)==35&&ic7100_drive_watts(145e6,50)==50,
           "IC-7100 PEP cap or step quantization");

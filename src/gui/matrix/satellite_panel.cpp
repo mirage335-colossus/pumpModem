@@ -1,5 +1,6 @@
 #include "datapump/station_clock.hpp"
 #include "../satellite_clock_evidence.hpp"
+#include "../audio_controls.hpp"
 #include "satellite_panel.hpp"
 #include "datapump/virtual_radio/device.hpp"
 #include "../if_browser.hpp"
@@ -108,6 +109,18 @@ std::string number(double x,int digits=0) {
     std::ostringstream s;s.imbue(std::locale::classic());
     s<<std::fixed<<std::setprecision(digits)<<x;
     return s.str();
+}
+std::string transmit_meter_summary(const Monitor& monitor) {
+    auto text=monitor.meter_status();
+    const auto peaks=monitor.meter_peaks();
+    for(const auto& [name,present]:std::array<std::pair<const char*,bool>,4>{{
+        {"PO",peaks.forward.has_value()},{"ALC",peaks.alc.has_value()},
+        {"SWR",peaks.swr.has_value()},{"Vd",peaks.vd.has_value()}}}) {
+        if(present)continue;
+        if(!text.empty())text+=" · ";
+        text+=std::string(name)+" unavailable";
+    }
+    return text;
 }
 std::string decoded_text(const std::string& source,const Detection& detection) {
     std::string text=source+" "+detection.text;
@@ -226,7 +239,10 @@ double SatellitePanel::now() {
 }
 SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardware hardware):
     fields_(fields),entries_(catalog().size()),
-    native_mixer_(!hardware.monitor&&!hardware.discover&&!hardware.playback&&!hardware.satellite_clock),
+    // Application supplies its station clock even on a physical desktop.
+    // Only endpoint substitutions change mixer ownership. A virtual radio
+    // also has its own port and never passes the physical preflight.
+    native_mixer_(!hardware.monitor&&!hardware.discover&&!hardware.playback),
     monitor_(std::move(hardware.monitor)),
     discover_(std::move(hardware.discover)),playback_(std::move(hardware.playback)) {
     auto& operation=field(F::satellite_operation);
@@ -698,8 +714,6 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
         power=matrix::TransmitPower{};
         power.fm_audio=fm_audio();
         power.so131_compensation=!noise&&catalog()[*active_].norad==101101;
-        allow_drive=allow_drive&&!noise&&live_transfer()&&
-            (catalog()[*active_].norad==27607||catalog()[*active_].norad==101101);
     }
     if(!noise&&active_&&*active_<catalog().size()&&catalog()[*active_].norad==7530)
         power.edge_ramp_seconds=.1;
@@ -707,6 +721,14 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
         // These callbacks belong to this one physical playback, never to
         // a receiver, simulation, preview, manual-dials or Console stream.
         const auto key=automatic_ptt(noise)?TransmitKeying::civ:TransmitKeying::manual;
+        const auto drive=drive_;
+        const auto observed=[owner=monitor_,drive] {
+            const auto mod=owner->usb_mod_level(),rf=owner->rf_power_level();
+            std::lock_guard lock(drive->mutex);
+            drive->observation.keyed=true;
+            drive->observation.usb_mod=mod;
+            drive->observation.rf_power=rf;
+        };
         std::optional<So50Activation> activation;
         if(!noise&&key==TransmitKeying::civ&&active_&&catalog()[*active_].norad==27607) {
             if(const auto* pass=live_transfer();pass&&pass->index==*active_) {
@@ -718,64 +740,85 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
                 power.so50_activation=true;
             }
         }
-        if(allow_drive&&drive_eligible_&&!noise&&key==TransmitKeying::civ&&usb_&&*usb_&&
+        const bool prepare_drive=allow_drive&&drive_eligible_&&usb_&&*usb_&&
            (usb_mixer_.weak_drive||(strong_drive_eligible_&&usb_mixer_.strong_drive))&&
-           !usb_mixer_.muted&&power.current()==matrix::AveragePower::full) {
-            drive_=std::make_shared<DrivePlayback>();
-            const auto drive=drive_;
+           !usb_mixer_.muted;
+        {
+            std::lock_guard lock(drive->mutex);
+            if(!drive->finished)drive->observation.prepare_reference(prepare_drive);
+        }
+        if(prepare_drive) {
             const auto device=*usb_;
             const auto original=usb_mixer_;
-            const auto envelope=power.automatic;
             const bool strong_eligible=strong_drive_eligible_;
-            const bool so131=active_&&catalog()[*active_].norad==101101;
-            power.ready=[owner=monitor_,key,drive,device,original,envelope,strong_eligible,activation,so131](std::stop_token stop) {
-                if(stop.stop_requested()||ic7100_playback(device)!=original||
-                   (envelope&&envelope->load(std::memory_order_relaxed)!=matrix::AveragePower::full))return false;
+            const auto expected_mod=monitor_->usb_mod_level();
+            power.ready=[owner=monitor_,key,drive,device,original,strong_eligible,activation,expected_mod,observed](std::stop_token stop) {
+                if(stop.stop_requested()||!ic7100_playback_current(device,original))return false;
                 Ic7100Playback actual;
                 {
                     std::lock_guard lock(drive->mutex);
                     if(drive->finished)return false;
                     const auto usb_mod=owner->usb_mod_level();
-                    if((activation||so131)&&usb_mod!=44)return false;
+                    if(!usb_mod.value_or(0)||usb_mod!=expected_mod)return false;
                     actual=ic7100_prepare_drive(device,drive->lease,original,usb_mod,true,strong_eligible);
                     drive->target=ic7100_drive_target(original,usb_mod,true,strong_eligible);
-                    if(drive->target!=Ic7100DriveTarget::none)drive->prepared=actual;
+                    if(drive->target!=Ic7100DriveTarget::none) {
+                        drive->prepared=actual;
+                        drive->observation.playback=actual;
+                    }
+                    drive->observation.reference=ic7100_drive_reference(original,actual,drive->target);
                 }
                 // The native mixer read verifies the USB generation before
                 // and after access. Recheck at the serial worker's last PTT
                 // gate, without taking the lease or monitor lock again.
                 auto access=activation;
                 if(access)access->latest_ready_utc-=audio::minimum_lead_seconds()+.05;
-                return owner->key_transmit(key,stop,[device,actual,envelope] {
-                    return (!envelope||envelope->load(std::memory_order_relaxed)==matrix::AveragePower::full)&&
-                           !actual.description.empty()&&ic7100_playback(device)==actual;
+                const bool keyed=owner->key_transmit(key,stop,[device,actual] {
+                    return ic7100_playback_current(device,actual);
                 },access);
-            };
-            power.finish=[owner=monitor_,drive]() noexcept {
-                try {
-                    owner->transmitting(false);
-                    std::lock_guard lock(drive->mutex);
-                    if(!drive->finished) {
-                        if(!drive->lease.restore())drive->fault="Check IC-7100 PCM level. Mixer restoration failed.";
-                        drive->finished=true;
-                    }
-                } catch(...) {
-                    // The panel retains the lease and reports the fault on
-                    // completion. Never throw from the playback cleanup.
-                    try {
-                        std::lock_guard lock(drive->mutex);
-                        drive->fault="Check IC-7100 radio and PCM level. Playback cleanup failed.";
-                    } catch(...) {}
-                }
+                if(keyed)observed();
+                return keyed;
             };
         } else {
-            power.ready=[owner=monitor_,key,activation](std::stop_token stop) {
+            std::function<bool()> current;
+            if(native_mixer_&&usb_&&*usb_&&
+               usb_->port!=virtual_ic7100_port) {
+                // Scheduled preflight can own the output several seconds
+                // before PTT. Recheck an unchanged native mixer too, without
+                // borrowing its control or replacing the original readback.
+                current=[device=*usb_,original=usb_mixer_] {
+                    return ic7100_playback_current(device,original);
+                };
+            }
+            power.ready=[owner=monitor_,key,activation,observed,current=std::move(current)](std::stop_token stop) {
+                if(stop.stop_requested()||(current&&!current()))return false;
                 auto access=activation;
                 if(access)access->latest_ready_utc-=audio::minimum_lead_seconds()+.05;
-                return owner->key_transmit(key,stop,{},access);
+                const bool keyed=owner->key_transmit(key,stop,current,access);
+                if(keyed)observed();
+                return keyed;
             };
-            power.finish=[owner=monitor_] {owner->transmitting(false);};
         }
+        power.finish=[owner=monitor_,drive]() noexcept {
+            try {
+                owner->transmitting(false);
+                const bool has_meters=!owner->meter_status().empty();
+                const auto meters=transmit_meter_summary(*owner);
+                std::lock_guard lock(drive->mutex);
+                if(has_meters||drive->observation.meters.empty())drive->observation.meters=meters;
+                if(!drive->finished) {
+                    if(!drive->lease.restore())drive->fault="Check IC-7100 PCM level. Mixer restoration failed.";
+                    drive->finished=true;
+                }
+            } catch(...) {
+                // The panel retains the lease and reports the fault on
+                // completion. Never throw from the playback cleanup.
+                try {
+                    std::lock_guard lock(drive->mutex);
+                    drive->fault="Check IC-7100 radio and PCM level. Playback cleanup failed.";
+                } catch(...) {}
+            }
+        };
         power.heartbeat=[owner=monitor_] {return owner->transmit_heartbeat();};
     }
     return power;
@@ -846,38 +889,22 @@ bool SatellitePanel::begin_transmit(double applied_watts,const matrix::Profile& 
         if(!monitor_->begin_transmit(*active_,*watts_,true)) {live_courtesy_.reset();return false;}
         transmitting_watts_=watts_;
     }
-    if(active_&&!catalog()[*active_].matrix_fm()&&predictions_.site&&native_mixer_&&live_transfer()) {
-        const auto& mode=catalog()[*active_];
-        const bool scheduled=transfer_->index==*active_;
-        const bool full=live_courtesy_?live_courtesy_->level->load(std::memory_order_relaxed)==matrix::AveragePower::full:
-                                       manual_courtesy()==matrix::AveragePower::full;
-        // Overlap is a scheduling decision under Avoid Fragile. The
-        // mixer follows the selected envelope and radio setup only.
-        const Ic7100MatrixDrivePolicy policy{
-            .requested=true,.native=native_mixer_,.automatic_radio=field(F::satellite_rig).selected=="auto",
-            .selected_watts=settings().watts,.routine_relay=routine_linear_relay(mode),
-            .automatic_ptt=automatic_ptt(false),.full_envelope=full&&transfer_->link.courtesy==matrix::AveragePower::full,
-            .scheduled=scheduled,.fixed_channel=profile.address_mode==matrix::AddressMode::utc&&
-                !profile.hopping&&!profile.fhss.enabled(),
-            .coded_mfsk=profile.coded_mfsk,.tx_dial_hz=tx_dial_,.applied_watts=applied_watts};
-        drive_eligible_=ic7100_matrix_drive_allowed(policy);
-        strong_drive_eligible_=ic7100_matrix_strong_drive_allowed(policy);
+    // The radio owner has now verified this physical DATA split. The RF
+    // target may change during playback. Keep its audio reference constant
+    // across all elevations, scales, payloads and intentional envelope changes.
+    if(active_&&native_mixer_&&monitor_&&transmitting_watts_&&usb_&&*usb_&&
+       usb_->port!=virtual_ic7100_port&&settings().watts==0.) {
+        drive_eligible_=true;
+        // SO-131 uses an SSB exciter even though the satellite relays FM.
+        strong_drive_eligible_=!catalog()[*active_].matrix_fm_audio();
     }
-    if(active_&&(catalog()[*active_].norad==27607||catalog()[*active_].norad==101101)&&native_mixer_&&monitor_&&
-       transmitting_watts_&&usb_&&*usb_&&live_transfer()) {
-        const auto budget=settings();
-        const Ic7100MatrixDrivePolicy policy{
-            .requested=true,.native=native_mixer_,.automatic_radio=field(F::satellite_rig).selected=="auto",
-            .selected_watts=budget.watts,.automatic_ptt=automatic_ptt(false),
-            .full_envelope=manual_courtesy()==matrix::AveragePower::full||catalog()[*active_].matrix_fm(),
-            .scheduled=transfer_->index==*active_,.fixed_channel=profile.address_mode==matrix::AddressMode::utc&&
-                !profile.hopping&&!profile.fhss.enabled(),.coded_mfsk=profile.coded_mfsk,
-            .tx_dial_hz=tx_dial_,.applied_watts=applied_watts};
-        const bool so131=catalog()[*active_].norad==101101;
-        drive_eligible_=budget.auto_scale==1.&&(so131?
-            ic7100_so131_drive_allowed(policy,101101,profile.so131_narrow,monitor_->usb_mod_level()):
-            ic7100_so50_drive_allowed(policy,27607,profile.fm_compact,monitor_->usb_mod_level()));
-        strong_drive_eligible_=so131&&drive_eligible_;
+    if(transmitting_watts_&&monitor_) {
+        drive_=std::make_shared<DrivePlayback>();
+        drive_->observation={.station=(active_?std::string(catalog()[*active_].name):std::string{})+
+                (usb_&&*usb_?" · "+usb_->port+" · "+usb_->pcm:std::string{}),
+            .opening_watts=applied_watts,.rf_power=monitor_->rf_power_level(),
+            .usb_mod=monitor_->usb_mod_level(),.playback=usb_mixer_,
+            .reference=drive_eligible_?"automatic reference pending":"unchanged playback · automatic reference unavailable for this setup"};
     }
     return true;
 }
@@ -889,6 +916,7 @@ std::string SatellitePanel::end_transmit() {
         if(monitoring_)monitor_->transmitting(false);
         fault=monitor_->transmit_error();
         if(drive_) {
+            const auto meters=transmit_meter_summary(*monitor_);
             std::lock_guard lock(drive_->mutex);
             if(drive_->prepared)drive_notice_="Prepared TX USB playback · "+drive_->prepared->description+
                 " · RF watts unmeasured";
@@ -896,6 +924,8 @@ std::string SatellitePanel::end_transmit() {
                 if(!drive_->lease.restore())drive_->fault="Check IC-7100 PCM level. Mixer restoration failed.";
                 drive_->finished=true;
             }
+            if(drive_->observation.meters.empty())drive_->observation.meters=meters;
+            last_tx_notice_=ic7100_transmit_summary(drive_->observation);
             if(!drive_->fault.empty()) {
                 if(!fault.empty())fault+=" · ";
                 fault+=drive_->fault;
@@ -1040,6 +1070,11 @@ void SatellitePanel::release(bool restore) {
         dwell_={}; // No listening-window evidence survives release of the radio.
         tap_.set({});
         const bool controlled=radio_was_set_;
+        if(drive_) {
+            const auto meters=transmit_meter_summary(*monitor_);
+            std::lock_guard lock(drive_->mutex);
+            if(drive_->observation.meters.empty())drive_->observation.meters=meters;
+        }
         monitor_->stop(restore);
         if(controlled) {
             const auto outcome=monitor_->status();
@@ -2484,7 +2519,7 @@ void SatellitePanel::update_relay_model(double utc) {
         budget.watts=*watts_;
         budget.automatic_power=false;
     }
-    if(live_courtesy_&&active_==i)budget.courtesy=transmit_power().current();
+    if(live_courtesy_&&active_==i)budget.courtesy=live_courtesy_->level->load(std::memory_order_relaxed);
     const auto quote=satellite_link(mode,*up,*down,budget,offset(i));
     // Hold the very same local drive for the comparison. A better gain
     // hypothesis cannot improve the estimate by commanding more watts.
@@ -2729,6 +2764,9 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
     std::vector<SatelliteOpportunity> opportunities;
     const auto& target=field(F::satellite_target).selected;
     const bool paired=target=="ao7-pair"&&live;
+    std::size_t in_band_targets=0,ci_v_dial_targets=0;
+    bool local_geometry_exists=false;
+    bool stale_elements=false,future_elements=false;
     for(std::size_t i=0;i<entries_.size();++i) {
         if(!eligible(i))continue;
         const auto& mode=catalog()[i];
@@ -2755,14 +2793,24 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
             }
             continue;
         }
+        ++in_band_targets;
+        const double element_age=utc-orbits_.at(mode.norad).epoch_utc();
+        if(element_age<0)future_elements=true;
+        else if(element_age>7*day)stale_elements=true;
         if(controlled&&!satellite_dials(mode,x,budget).supported) {
             if(paired) {error("AO-7 A then B needs both radio paths.");return false;}
             if(mode.norad==43700&&target!="auto") {
                 error("QO-100 dial cannot be encoded for CI-V. Check converter LOs and Apply radio.");
                 return false;
             }
+            if(target!="auto") {
+                error(std::string(mode.name)+" dial is outside the IC-7100 CI-V range with the current radio setup. "
+                      "Check converter LOs and Apply radio, or select Manual dials.");
+                return false;
+            }
             continue;
         }
+        if(controlled)++ci_v_dial_targets;
         if(mode.norad==43700&&!qo100_limits(budget.qo100->reference)) {
             if(target!="auto") {
                 error("QO-100 needs a verified frequency reference in Pass and radio. Check both converters and monitor the downlink.");
@@ -2771,6 +2819,8 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
             continue;
         }
         const auto& f=forecasts_.at(mode.norad);
+        if(std::ranges::any_of(f.local,[&](const Pass& pass){return pass.end_utc>earliest;}))
+            local_geometry_exists=true;
         for(const auto& w:f.common) {
             if(w.end_utc<=earliest||(mode.geostationary()&&w.start_utc>utc))continue;
             const double setup=live&&controlled&&automatic_ptt()&&mode.norad==27607?
@@ -2782,6 +2832,7 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
     std::ranges::sort(opportunities,{},[](const auto& op){return op.window.start_utc;});
     std::optional<SatelliteTransfer> best;
     Adjustment planned_correction{};
+    bool prediction_rejected=false;
     for(const auto& op:opportunities) {
         if(best&&op.window.start_utc>=best->end_utc)break;
         const auto& mode=catalog()[op.index];
@@ -2790,8 +2841,11 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
             if(mode.inverting)continue;
             auto pair=plan_ao7_mode_diversity(orbit,op,*predictions_.site,destination(),budget,
                 earliest,words,matrix::satellite_quiet_slots,30.,repeats);
-            if(!pair||!eligible(pair->mode_b.index)||
-               !prediction_covers(op,pair->mode_a.start_utc,pair->mode_b.latest_end_utc))continue;
+            if(!pair||!eligible(pair->mode_b.index))continue;
+            if(!prediction_covers(op,pair->mode_a.start_utc,pair->mode_b.latest_end_utc)) {
+                prediction_rejected=true;
+                continue;
+            }
             planned_correction=op.correction;
             best=std::move(pair->mode_a);
             second_mode_=std::move(pair->mode_b);
@@ -2800,11 +2854,35 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
         auto offer=plan_transfer(orbit,op,*predictions_.site,destination(),
                                  budget,earliest,words,matrix::satellite_quiet_slots,repeats,kind);
         if(!offer||(best&&offer->end_utc>=best->end_utc))continue;
-        if(live&&!prediction_covers(op,offer->start_utc,offer->latest_end_utc))continue;
+        if(live&&!prediction_covers(op,offer->start_utc,offer->latest_end_utc)) {
+            prediction_rejected=true;
+            continue;
+        }
         planned_correction=op.correction;
         best=std::move(offer);
     }
     if(!best) {
+        if(prediction_rejected) {
+            error("A pass fits, but its orbit or correction does not cover the full TX window. "
+                  "Refresh satellite predictions and check the correction expiry before scheduling.");
+            return false;
+        }
+        if(opportunities.empty()&&controlled&&in_band_targets&&!ci_v_dial_targets) {
+            error("No enabled in-band Matrix relay has an IC-7100 CI-V-compatible dial. "
+                  "Check converter LOs and Apply radio, or select Manual dials.");
+            return false;
+        }
+        const auto selected=target!="auto"&&target!="ao7-pair"?scale_index():std::nullopt;
+        if(opportunities.empty()&&target!="auto"&&target!="ao7-pair") {
+            if(!selected) {
+                error("No supported target. Enable a Matrix relay in Target / tracking.");
+                return false;
+            }
+            if(!entries_[*selected].enabled) {
+                error(std::string(catalog()[*selected].name)+" is disabled. Enable it or select another relay.");
+                return false;
+            }
+        }
         // The deeper SO-131 calendar may not fit alongside the ordinary
         // Auto bank. Show an independently checked option without silently
         // reserving a waveform the remote receiver may not be searching.
@@ -2828,12 +2906,30 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
         else if(geo_only())error(opportunities.empty()?
             "No current GEO path. Check station and destination coverage above 5°.":
             "No GEO link fits now. Check the station, reference, offset and reserve.");
-        else if(reception_)error(opportunities.empty()?
-            "No shared pass in forecast · check relay selection, station and RX area above 5°.":
-            "No complete message fits across the RX area. Check radius, margin, power and draft length.");
+        else if(opportunities.empty()&&reception_&&local_geometry_exists) {
+            const auto relay=selected?std::string(catalog()[*selected].name):"any enabled in-band relay";
+            error("No shared pass for "+relay+" above 5°. A local pass exists. Check the RX center and radius.");
+        } else if(opportunities.empty()&&selected) {
+            const auto& mode=catalog()[*selected];
+            const double age=utc-orbits_.at(mode.norad).epoch_utc();
+            if(age<0||age>7*day)
+                error(std::string(mode.name)+" elements are "+(age<0?"from the future":"over seven days old")+
+                      ". Refresh satellite predictions and verify the system clock.");
+            else
+                error(std::string(mode.name)+" has no local 5° pass in the seven-day forecast. "
+                      "Check system UTC, station coordinates and current satellite predictions.");
+        } else if(opportunities.empty()) {
+            if(future_elements)
+                error("Enabled in-band Matrix predictions include future element epochs. Verify system UTC and refresh satellite predictions.");
+            else if(stale_elements)
+                error("Enabled in-band Matrix predictions include elements over seven days old. Refresh satellite predictions and verify system UTC.");
+            else if(in_band_targets)
+                error("No enabled in-band Matrix relay has a local 5° pass in the seven-day forecast. Check system UTC, station coordinates and current satellite predictions.");
+            else
+                error("No enabled Matrix relay is in the selected frequency range. Enable a relay or change Bands.");
+        } else if(reception_)error("No complete message fits across the RX area. Check radius, margin, power and draft length.");
         else if(live)error("No live pass fits the forecast. Check enabled linear relays, radio bands, power, reserve and draft length.");
-        else error(opportunities.empty()?"No shared pass in forecast · check target and destination.":
-            "No continuous pass fits. Check draft length, relay schedule, offset and reserve.");
+        else error("No continuous pass fits. Check draft length, relay schedule, offset and reserve.");
         return false;
     }
     transfer_=std::move(best);
@@ -2862,11 +2958,13 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
     notice_.clear();dirty_=true;
     return true;
 }
-bool SatellitePanel::live_transfer_valid(double utc,bool force_refresh) {
+bool SatellitePanel::live_transfer_valid(double utc,bool force_refresh,bool preparing) {
     const auto* t=live_transfer();
-    if(!t||!live_context_||!predictions_.site||!std::isfinite(utc)||utc<t->start_utc||
+    if(!t||!live_context_||!predictions_.site||!std::isfinite(utc)||(!preparing&&utc<t->start_utc)||
        utc>t->start_utc+live_context_->launch_slack||utc>t->latest_end_utc)return false;
     if(!refresh_predictions(utc,force_refresh,false))return false;
+    // Preparing hardware never moves the reserved RF interval earlier.
+    const double launch_utc=std::max(utc,t->start_utc);
     const auto& context=*live_context_;
     const auto& site=*predictions_.site;
     if(site.latitude_deg!=context.site.latitude_deg||site.longitude_deg!=context.site.longitude_deg||
@@ -2878,15 +2976,15 @@ bool SatellitePanel::live_transfer_valid(double utc,bool force_refresh) {
     const auto& orbit=orbits_.at(mode.norad);
     if(orbit.gp()!=context.orbit.gp()||orbit.published()!=context.orbit.published()||
        (!orbit.published()&&!passive_.receive_orbit(mode.norad,t->latest_end_utc))||
-       correction(mode.norad,utc)!=context.correction||
+       correction(mode.norad,launch_utc)!=context.correction||
        correction(mode.norad,t->latest_end_utc)!=context.correction)return false;
     const auto current_destination=destination();
     if(!same_coordinates(current_destination,context.destination)||
        current_destination.altitude_m!=context.destination.altitude_m)return false;
     if(avoid_fragile()&&fragile_overlap(t->index,context.offset+trims_.get(mode).tx_hz,orbits_,site,
-            context.radius,utc,t->latest_end_utc,context.correction,&adjustments(),
+            context.radius,launch_utc,t->latest_end_utc,context.correction,&adjustments(),
             matrix_courtesy_spectrum(mode,context.offset,settings(),t->link.plan.profile)))return false;
-    return live_path_fits(orbit,*t,context.correction,site,context.destination,rx_miles(),settings(),utc);
+    return live_path_fits(orbit,*t,context.correction,site,context.destination,rx_miles(),settings(),launch_utc);
 }
 std::string SatellitePanel::tx_banner(Site station,double utc) const {
     if(!transfer_)return "No TX scheduled";
@@ -3272,6 +3370,25 @@ std::string SatellitePanel::channel_summary(SatellitePlacement placement) {
     const auto label=std::string(m.name)+(manual?" · Matrix manual":" · Matrix Auto");
     std::ostringstream info;
     const auto& op=field(F::satellite_operation).selected;
+    if(op=="track"&&!simulating_&&native_mixer_&&monitoring_&&monitor_&&usb_&&*usb_&&
+       usb_->port!=virtual_ic7100_port&&active_==selected&&field(F::satellite_rig).selected=="auto"&&
+       settings().watts==0.&&!drive_) {
+        const auto& volume=field(F::matrix_volume).selected;
+        const bool calibrated=field(F::matrix_radio_mode).selected=="calibrated"&&!m.matrix_fm_audio();
+        const auto mod=monitor_->usb_mod_level();
+        const auto target=ic7100_drive_target(usb_mixer_,mod,true,!m.matrix_fm_audio());
+        info<<"Auto drive · TX Volume "<<volume<<"% · ";
+        if(usb_mixer_.muted||mod==0)info<<"muted";
+        else if(calibrated)info<<"calibrated playback";
+        else if(volume.empty()||!ic7100_satellite_drive_allowed(true,audio_controls::volume_gain(volume)))
+            info<<"manual volume · mixer unchanged";
+        else if(target!=Ic7100DriveTarget::none)
+            info<<ic7100_drive_target_db(target)<<" dB paired PCM reference";
+        else info<<"mixer unchanged · verify drive";
+        if(!calibrated&&mod!=44)info<<" · check USB MOD (reference 44/255)";
+        if(!calibrated&&volume!="100")info<<" · reference volume 100%";
+        info<<'\n';
+    }
     const bool preview=!transfer_&&(op!="track"||maintaining_);
     if(!transfer_) {
         // Keep the survey needle distinct from the prospective Matrix pair,
@@ -3395,7 +3512,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         auto& clocks=field(F::satellite_utc).text;
         clocks="Now "+timestamp(last_tick_);
         if(simulate)clocks+="  ·  Sim "+timestamp(utc);
-        bool stale=false;
+        bool stale=false,future_elements=false;
         const bool spare=!transfer_||(live_transfer()&&utc<transfer_->start_utc-30.);
         const bool local_rx=live&&visible&&spare&&!transmitting&&!geo_only()&&
             (controlled_track||operation=="maintain")&&field(F::satellite_rig).selected=="auto";
@@ -3408,8 +3525,12 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 if(rx_utc!=utc||!parent.same_propagator(orbit)||fit!=correction(parent.norad(),utc))
                     entries_[i].position=adjusted_position(orbit,rx_utc,station,fit);
             }
-            const double age=utc-orbits_.at(catalog()[i].norad).epoch_utc();
-            if(eligible(i)&&(age<0||age>7*day))stale=true;
+            const auto& mode=catalog()[i];
+            const double age=utc-orbits_.at(mode.norad).epoch_utc();
+            if(eligible(i)&&!mode.matrix_receive_only()&&satellite_in_bands(mode,bands())) {
+                if(age<0)future_elements=true;
+                else if(age>7*day)stale=true;
+            }
         }
         const bool hold_rx=completing_rx&&live&&visible&&!transmitting&&spare&&operation=="track"&&
             active_&&eligible(*active_)&&entries_[*active_].position&&channel_&&accepted_channel_==channel_;
@@ -3733,7 +3854,14 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     s<<catalog()[i].name<<" · outside the selected frequency range.\n";
         }
         if(needs_converter_)s<<"Check converter LOs for USB control or choose Manual dials.\n";
-        if(stale)s<<"Old or future elements · import a new Gpredict file or use Search bands.\n";
+        if(active_&&field(F::satellite_target).selected!="auto") {
+            const auto& mode=catalog()[*active_];
+            const auto age=utc-orbits_.at(mode.norad).epoch_utc();
+            if(age<0||age>7*day)
+                s<<mode.name<<" elements are "<<(age<0?"from the future":"over seven days old")
+                 <<". Verify UTC and refresh satellite predictions.\n";
+        } else if(stale||future_elements)
+            s<<"Some enabled in-band predictions have old or future elements. Check UTC and refresh satellite predictions.\n";
         if(watch) {
             const auto& w=*watch;
             if(!transfer_&&scale_index()==w.index)needle_hz_=w.reference_hz;
@@ -4016,7 +4144,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                             if(elapsed>=w.start_seconds&&elapsed<w.start_seconds+w.duration_seconds)affected.reset();
                     }
                     if(affected||(avoid_fragile()&&m.norad==24278))budget.courtesy=matrix::AveragePower::voice;
-                    if(live_courtesy_)budget.courtesy=transmit_power().current();
+                    if(live_courtesy_)budget.courtesy=live_courtesy_->level->load(std::memory_order_relaxed);
                     s<<(planned?"Planned TX courtesy ":"TX courtesy ")
                      <<(avoid_fragile()?"Auto (Avoid Fragile) · ":automatic_courtesy()?"Auto · ":"")<<static_cast<unsigned>(budget.courtesy)<<"%";
                     if(affected)s<<" · "<<catalog()[affected->index].name<<(affected->uncertain?" possible":"");
@@ -4398,9 +4526,11 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 forecast(utc);
                 const Pass* next=nullptr;
                 std::string_view name;
+                unsigned enabled_in_band=0;
                 for(std::size_t i=0;i<entries_.size();++i) {
                     const auto& m=catalog()[i];
                     if(!eligible(i)||m.matrix_receive_only()||!satellite_in_bands(m,bands()))continue;
+                    ++enabled_in_band;
                     for(const auto& pass:forecasts_.at(m.norad).local) {
                         if(pass.start_utc<=utc)continue;
                         if(!next||pass.start_utc<next->start_utc) {next=&pass;name=m.name;}
@@ -4410,7 +4540,45 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 s<<"Track Matrix · waiting for a pass.";
                 if(next)s<<"\nNext local 5° crossing · "<<name<<" · "<<timestamp(next->start_utc)
                          <<"\nPeak "<<number(next->peak_elevation_deg,1)<<"° · geometry only";
-                else s<<" Check enabled targets and radio bands.";
+                else if(!enabled_in_band)
+                    s<<" No enabled Matrix relay is in the selected frequency range. Enable a relay or change Bands.";
+                else if(field(F::satellite_rig).selected=="auto"&&needs_converter_)
+                    s<<" CI-V cannot represent an eligible dial with these converter LO settings. Check Apply radio or select Manual dials.";
+                else if(future_elements)
+                    s<<" No local 5° pass found. At least one enabled in-band prediction has an epoch in the future. Verify UTC and refresh satellite predictions.";
+                else if(stale)
+                    s<<" No local 5° pass found. At least one enabled in-band prediction is over seven days old. Refresh satellite predictions and verify UTC.";
+                else
+                    s<<" No local 5° pass in the seven-day forecast. Check UTC, station coordinates and refreshed satellite predictions.";
+            }
+            else if(operation=="track"&&field(F::satellite_target).selected!="ao7-pair"&&!transfer_) {
+                const auto selected=scale_index();
+                const auto* mode=selected?&catalog()[*selected]:nullptr;
+                s<<"Track Matrix · ";
+                if(mode)s<<mode->name;
+                else s<<"selected target";
+                s<<" has no current local path.";
+                if(!mode)s<<" Select an enabled target.";
+                else if(!entries_[*selected].enabled)
+                    s<<" This target is disabled. Enable it or select another relay.";
+                else if(!satellite_in_bands(*mode,bands()))
+                    s<<" It is outside the selected frequency range. Change Bands or select another relay.";
+                else if(field(F::satellite_rig).selected=="auto"&&needs_converter_)
+                    s<<" CI-V cannot represent the required dial with these converter LO settings. Check Apply radio or select Manual dials.";
+                else {
+                    forecast(utc);
+                    const auto& passes=forecasts_.at(mode->norad).local;
+                    const auto next=std::ranges::find_if(passes,[&](const Pass& pass){return pass.start_utc>utc;});
+                    const double age=utc-orbits_.at(mode->norad).epoch_utc();
+                    if(age<0||age>7*day)
+                        s<<" Its orbital elements are "<<(age<0?"from the future":"over seven days old")
+                         <<". Refresh satellite predictions and verify UTC.";
+                    if(next!=passes.end())
+                        s<<"\nNext local 5° crossing · "<<timestamp(next->start_utc)
+                         <<"\nPeak "<<number(next->peak_elevation_deg,1)<<"° · geometry only";
+                    else
+                        s<<" No local 5° pass in the seven-day forecast. Check UTC, station coordinates and refreshed satellite predictions.";
+                }
             }
             else s<<"No eligible pass. Select a target or search beyond predicted visibility.";
             if(!simulate&&predictions_.site&&field(F::satellite_rig).selected=="manual") {
@@ -4431,11 +4599,13 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 s<<(usb_mixer_.muted?"\nPlayback muted · ":"\nPlayback · ")<<(usb_mixer_.description.empty()?"mixer level unavailable":usb_mixer_.description);
                 if(drive_) {
                     std::lock_guard lock(drive_->mutex);
-                    if(drive_->prepared)s<<"\nTX USB playback · "<<drive_->prepared->description;
+                    s<<"\nTX USB playback · "<<drive_->observation.playback.description
+                     <<" · "<<drive_->observation.reference;
                 } else if(!drive_notice_.empty())s<<'\n'<<drive_notice_;
             }
             else s<<'\n'<<usb_->error;
         }
+        if(!simulate&&!last_tx_notice_.empty())s<<'\n'<<last_tx_notice_;
         if(!simulate)s<<"\nStation · "<<station_time(station,utc);
         if(simulate&&predictions_.site&&!reception_)s<<"\nSimulation destination · "<<reception_label()<<" (full map)";
         s<<"\nSignals can match multiple satellites. Verify mode, permissions and actual tuning.";

@@ -7,7 +7,9 @@
 #include "datapump/matrix/receiver.hpp"
 #include "datapump/matrix/session.hpp"
 #include "datapump/resampler.hpp"
+#include "datapump/satellite/gp.hpp"
 #include "gui/matrix/satellite_if_plan.hpp"
+#include "gui/matrix/satellite_panel.hpp"
 #include "gui/matrix/satellite_link.hpp"
 #include "matrix/satellite_if.hpp"
 
@@ -45,6 +47,10 @@ struct Capture {
     std::vector<Complex> iq;
     double center;
 };
+
+#ifndef AO73_20261231_ARCHIVE
+#define AO73_20261231_ARCHIVE "_ref/satellites/AO-73/20261231-1107"
+#endif
 
 Capture convert(const fs::path& root, const Excerpt& cut, std::optional<double> coarse_hz) {
     const auto stem = (root / "captures" / cut.station).string();
@@ -418,14 +424,260 @@ void to108(const fs::path& archive) {
         }
     }
 }
+
+// Replays the 31 December Fort Worth capture with the same compiled
+// SatelliteIf, two production resamplers and ReceiveBank used by the GUI.
+// The original recording and packet map stay separate from the expected
+// payload checks performed after reception.
+struct Ao73ProjectionStage {
+    datapump::audio::Resampler real;
+    datapump::audio::Resampler imag;
+    explicit Ao73ProjectionStage(unsigned from, unsigned to) : real(from,to), imag(from,to) {}
+
+    template<typename Consume>
+    void process(std::span<const float> re, std::span<const float> im, Consume&& consume, bool end=false) {
+        std::size_t consumed=0;
+        while (consumed<re.size() || (end && !real.finished())) {
+            std::array<float,2048> a{},b{};
+            const auto ar=real.process(re.subspan(consumed),a,end);
+            const auto ai=imag.process(im.subspan(consumed),b,end);
+            if (ar.consumed!=ai.consumed || ar.produced!=ai.produced)
+                throw std::runtime_error("AO-73 IQ resamplers lost alignment");
+            consumed+=ar.consumed;
+            if(ar.produced) consume(std::span<const float>(a).first(ar.produced),
+                                    std::span<const float>(b).first(ar.produced));
+            if(!ar.consumed&&!ar.produced)break;
+        }
+        if(consumed!=re.size())throw std::runtime_error("AO-73 IQ resampler did not consume its input");
+    }
+};
+
+struct Ao73Data {
+    std::vector<Sample> samples;
+    datapump::satellite::Orbit orbit;
+    std::vector<std::pair<double,double>> range_rate;
+};
+
+std::vector<std::int16_t> read_fw_pcm(const fs::path& path) {
+    std::ifstream in(path,std::ios::binary|std::ios::ate);
+    if(!in)throw std::runtime_error("cannot open archived Fort Worth audio");
+    const auto size=in.tellg();
+    if(size<=0 || size%2)throw std::runtime_error("Fort Worth PCM byte count is invalid");
+    std::vector<std::int16_t> pcm(static_cast<std::size_t>(size)/2);
+    in.seekg(0);
+    if(!in.read(reinterpret_cast<char*>(pcm.data()),size))
+        throw std::runtime_error("short Fort Worth PCM read");
+    return pcm;
+}
+
+double fw_capture_origin(const fs::path& path) {
+    std::ifstream in(path);
+    if(!in)throw std::runtime_error("cannot open Fort Worth packet timing map");
+    std::vector<double> origins;
+    double ms{},hz{};
+    std::uint64_t bytes{};
+    while(in>>ms>>bytes>>hz) {
+        if(hz!=145947000. || bytes%2)
+            throw std::runtime_error("unexpected Fort Worth packet map");
+        origins.push_back(ms*.001-static_cast<double>(bytes)/96000.);
+    }
+    if(origins.size()!=9622)throw std::runtime_error("Fort Worth packet map row count changed");
+    std::ranges::sort(origins);
+    // Match the documented first-percentile source clock estimate and
+    // preserve its 100 ms nominal transport lag as an assumption.
+    return origins[origins.size()/100]-.100;
+}
+
+Ao73Data project_ao73_fw(const fs::path& archive, double first_utc, unsigned seconds) {
+    constexpr unsigned adc_rate=48000, if_rate=4000, iq_rate=8000;
+    constexpr double nominal_downlink=145958000., dial=145947000.;
+    const auto pcm=read_fw_pcm(archive/"remote"/"AO73FW-01.s16");
+    const double origin=fw_capture_origin(archive/"remote"/"AO73FW-01.tsv");
+    const auto begin_signed=std::llround((first_utc-origin)*adc_rate);
+    if(begin_signed<0)throw std::runtime_error("AO-73 start precedes recorded PCM");
+    const auto begin=static_cast<std::size_t>(begin_signed);
+    if(begin>=pcm.size())
+        throw std::runtime_error("AO-73 requested replay exceeds Fort Worth PCM");
+    const auto wanted=seconds ? std::size_t(seconds)*adc_rate : pcm.size()-begin;
+    if(wanted>pcm.size()-begin)
+        throw std::runtime_error("AO-73 requested replay exceeds Fort Worth PCM");
+
+    std::ifstream elements(archive/"pass"/"station-gui"/"2026-12-31-11_07-OMM.kvn");
+    const std::string raw{std::istreambuf_iterator<char>(elements),{}};
+    const auto parsed=datapump::satellite::parse_gp_kvn(raw);
+    const auto found=parsed.find(39444);
+    if(found==parsed.end())throw std::runtime_error("AO-73 OMM is missing NORAD 39444");
+    datapump::satellite::Orbit orbit(found->second);
+    const datapump::satellite::Site fort_worth{32.821796,-97.319701,200};
+    const auto mode=std::ranges::find(datapump::satellite::catalog(),39444,
+                                      &datapump::satellite::Mode::norad);
+    if(mode==datapump::satellite::catalog().end())throw std::runtime_error("AO-73 missing from catalog");
+    const auto ifplan=datapump::gui::matrix_ui::matrix_if_plan(*mode,1000.,0.,false);
+    const double end_utc=first_utc+static_cast<double>(wanted)/adc_rate;
+    std::vector<std::pair<double,double>> range_rate;
+    for(double utc=std::floor(first_utc);utc<=std::ceil(end_utc);utc+=1.) {
+        const auto position=orbit.at(utc,fort_worth);
+        if(!position)throw std::runtime_error("AO-73 orbit does not cover capture interval");
+        range_rate.emplace_back(utc,position->range_rate_km_s);
+    }
+    auto scout=std::make_unique<datapump::matrix::detail::SatelliteIf>();
+    Ao73ProjectionStage input(adc_rate,if_rate),interpolation(if_rate,iq_rate);
+    std::vector<Sample> output;
+    output.reserve((wanted*iq_rate/adc_rate)+64);
+    const auto append=[&](std::span<const float> re,std::span<const float> im) {
+        if(re.size()!=im.size())throw std::runtime_error("AO-73 IQ components changed length");
+        for(std::size_t i=0;i<re.size();++i)output.emplace_back(re[i],im[i]);
+    };
+    const auto resample_if=[&](std::span<const float> re,std::span<const float> im,bool end=false) {
+        interpolation.process(re,im,append,end);
+    };
+    double phase=0.;
+    std::size_t ephemeris=0;
+    for(std::size_t offset=0;offset<wanted;offset+=4096) {
+        const auto count=std::min<std::size_t>(4096,wanted-offset);
+        std::vector<float> re(count),im(count);
+        for(std::size_t j=0;j<count;++j) {
+            const double utc=first_utc+static_cast<double>(offset+j)/adc_rate;
+            while(ephemeris+1<range_rate.size()&&range_rate[ephemeris+1].first<=utc)++ephemeris;
+            if(ephemeris+1>=range_rate.size())throw std::runtime_error("AO-73 orbit table ended");
+            const double fraction=utc-range_rate[ephemeris].first;
+            const double radial_rate=std::lerp(range_rate[ephemeris].second,
+                                                range_rate[ephemeris+1].second,fraction);
+            const double frequency=nominal_downlink*
+                (1.-radial_rate/299792.458)-dial+ifplan.shift_hz;
+            const float value=pcm[begin+offset+j]/32768.f;
+            re[j]=2.f*value*static_cast<float>(std::cos(phase));
+            im[j]=-2.f*value*static_cast<float>(std::sin(phase));
+            phase=std::remainder(phase+2.*matrix_field::pi*frequency/adc_rate,2.*matrix_field::pi);
+        }
+        const auto ready=scout->process(re,im,ifplan.band);
+        input.process(std::span<const float>(re).first(ready),
+                      std::span<const float>(im).first(ready),resample_if,false);
+    }
+    std::array<float,4096> tail_re{},tail_im{};
+    for(;;) {
+        const auto count=scout->flush(tail_re,tail_im);
+        if(!count)break;
+        input.process(std::span<const float>(tail_re).first(count),
+                      std::span<const float>(tail_im).first(count),resample_if,false);
+    }
+    input.process({}, {}, resample_if, true);
+    interpolation.process({}, {}, append, true);
+    const double expected=static_cast<double>(wanted)*iq_rate/adc_rate;
+    if(std::abs(static_cast<double>(output.size())-expected)>16.)
+        throw std::runtime_error("AO-73 projected IQ extent changed");
+    return {std::move(output),std::move(orbit),std::move(range_rate)};
+}
+
+struct Ao73Outcome {
+    std::vector<Receipt> data;
+    unsigned quiet{}, complete{};
+    std::optional<Receipt> pass_end;
+    std::optional<InterruptedSearch> terminal;
+};
+
+Ao73Outcome receive_ao73(const LinkPlan& plan, std::span<const Sample> iq, double start_utc,
+                         std::optional<double> utc_shift, bool interrupted,
+                         const std::optional<datapump::satellite::Orbit>& orbit) {
+    Search search=plan.search;
+    search.compute=Compute::cpu;
+    search.workers=2;
+    search.workspace_bytes=1100ULL*1024*1024;
+    search.keep_detector=false;
+    search.quiet_slots=satellite_quiet_slots;
+    search.track_helper=false;
+    search.satellite_carrier_tracking=true;
+    ReceiveBank receiver(plan.profile,datapump::Crypto::amateur(),search);
+    const double dated_start=start_utc+utc_shift.value_or(0.);
+    receiver.set_capture_utc(UtcTime{std::chrono::nanoseconds{
+        std::llround(dated_start*1.e9)}},.35);
+    Ao73Outcome out;
+    const auto record=[&](const Receipt& receipt) {
+        if(receipt.decision==Decision::data)out.data.push_back(receipt);
+        else if(receipt.decision==Decision::quiet)++out.quiet;
+        else if(receipt.decision==Decision::complete)++out.complete;
+    };
+    const auto emit=[&](std::vector<Receipt> receipts) {
+        for(const auto& receipt:receipts)record(receipt);
+    };
+    for(std::size_t at=0;at<iq.size();at+=4096) {
+        const auto count=std::min<std::size_t>(4096,iq.size()-at);
+        receiver.push_stream_batches(iq.subspan(at,count),false,{},0,emit);
+    }
+    receiver.push_stream_batches({},true,{},0,emit);
+    if(interrupted) {
+        if(const auto receipt=receiver.interrupted_data())record(*receipt);
+        out.terminal=receiver.processing().interrupted_search;
+    } else if(orbit) {
+        const datapump::satellite::Site fort_worth{32.821796,-97.319701,200};
+        const auto end=datapump::gui::matrix_ui::matrix_receive_pass_end(
+            *orbit,fort_worth,start_utc,5);
+        const double observed_end=start_utc+static_cast<double>(iq.size())/plan.profile.iq_rate();
+        if(end && observed_end>=*end)out.pass_end=receiver.finish_satellite_pass();
+    }
+    return out;
+}
+
+void ao73_20261231(const fs::path& archive) {
+    const auto mode=std::ranges::find(datapump::satellite::catalog(),39444,
+                                      &datapump::satellite::Mode::norad);
+    if(mode==datapump::satellite::catalog().end())throw std::runtime_error("AO-73 missing from catalog");
+    datapump::gui::matrix_ui::SatelliteSettings settings;
+    settings.fill_pass=true;
+    const auto plans=datapump::gui::matrix_ui::pass_receive_plans(*mode,435142000.,settings);
+    const auto plan=std::ranges::find_if(plans,[](const LinkPlan& value) {
+        return std::abs(value.word_seconds-286.72)<.01;
+    });
+    if(plan==plans.end() || plan->profile.iq_rate()!=8000)
+        throw std::runtime_error("AO-73 286.72 s public plan unavailable");
+    constexpr double first_utc=1798715515.;
+    const auto full=project_ao73_fw(archive,first_utc,0);
+    const auto completed=receive_ao73(*plan,full.samples,first_utc,{},false,full.orbit);
+    if(completed.data.size()!=1 || completed.data.front().payload!=1004 ||
+       completed.data.front().ordinal!=878279066 || completed.data.front().missing_suffix_samples ||
+       completed.quiet || completed.complete || !completed.pass_end ||
+       completed.pass_end->decision!=Decision::complete)
+        throw std::runtime_error("Full AO-73 native capture did not close one verified word at the local pass end");
+    const std::array<std::uint16_t,1> word{completed.data.front().payload.value()};
+    const auto decoded=decode_message(MessageKind::text,word);
+    if(std::string(decoded.text.begin(),decoded.text.end())!="ab3pi")
+        throw std::runtime_error("AO-73 post-reception text differs from the archived payload");
+
+    const auto cut=project_ao73_fw(archive,first_utc,290);
+    const auto partial=receive_ao73(*plan,cut.samples,first_utc,{},true,{});
+    if(partial.data.size()!=1 || partial.data.front().payload!=1004 ||
+       partial.data.front().ordinal!=878279066 ||
+       partial.data.front().missing_suffix_samples!=71064 ||
+       partial.quiet || partial.complete || partial.pass_end ||
+       !partial.terminal || !partial.terminal->admitted ||
+       partial.terminal->score!=partial.data.front().score)
+        throw std::runtime_error("AO-73 290-second cutoff did not recover only an interrupted word");
+    const auto mistimed=receive_ao73(*plan,cut.samples,first_utc,31.,true,{});
+    if(!mistimed.data.empty() || mistimed.quiet || mistimed.complete || !mistimed.terminal ||
+       mistimed.terminal->admitted || !(mistimed.terminal->score<=mistimed.terminal->cutoff))
+        throw std::runtime_error("AO-73 mistimed terminal search did not reject the same 290-second cut");
+    std::cout<<"AO-73 terminal score/cutoff "<<partial.terminal->score<<'/'<<partial.terminal->cutoff
+             <<", +31 s control "<<mistimed.terminal->score<<'/'<<mistimed.terminal->cutoff<<std::endl;
+    const auto wrong_utc=receive_ao73(*plan,
+        std::span<const Sample>(full.samples).first(315*8000),first_utc,31.,true,{});
+    if(!wrong_utc.data.empty() || wrong_utc.quiet || wrong_utc.complete)
+        throw std::runtime_error("AO-73 wrong-UTC control was accepted");
+    const auto short_cut=project_ao73_fw(archive,first_utc,180);
+    const auto short_result=receive_ao73(*plan,short_cut.samples,first_utc,{},true,{});
+    if(!short_result.data.empty() || short_result.quiet || short_result.complete || short_result.terminal)
+        throw std::runtime_error("AO-73 180-second cutoff was accepted");
+    std::cout<<"AO-73 31 December native archival replay passed: full="<<decoded.text.size()
+             <<" text bytes, cut=8.883 s, wrong-UTC and short-cut controls rejected.\n";
+}
 } // namespace
 
 int main(int argc,char** argv) try {
     const std::string_view mode = argc > 1 ? argv[1] : "--all";
-    if (argc > 2 || (mode != "--so131" && mode != "--ao73" && mode != "--jo97" &&
+    if (argc > 2 || (mode != "--so131" && mode != "--ao73" && mode != "--ao73-20261231" && mode != "--jo97" &&
                      mode != "--ao73-if" && mode != "--jo97-if" && mode != "--so131-if" &&
                      mode != "--so131-compensated" && mode != "--so131-narrow" && mode != "--to108" && mode != "--all"))
-        throw std::runtime_error("Usage: test_matrix_satellite_recordings [--so131|--ao73|--jo97|--so131-if|--so131-compensated|--so131-narrow|--ao73-if|--jo97-if|--to108|--all]");
+        throw std::runtime_error("Usage: test_matrix_satellite_recordings [--so131|--ao73|--ao73-20261231|--jo97|--so131-if|--so131-compensated|--so131-narrow|--ao73-if|--jo97-if|--to108|--all]");
+    if (mode == "--ao73-20261231") ao73_20261231(AO73_20261231_ARCHIVE);
     if (mode == "--all" || mode == "--ao73") ao73(SATELLITE_ARCHIVE,false);
     if (mode == "--all" || mode == "--jo97") jo97(SATELLITE_ARCHIVE,false);
     if (mode == "--all" || mode == "--ao73-if") ao73(SATELLITE_ARCHIVE,true);

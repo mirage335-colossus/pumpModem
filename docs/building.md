@@ -924,6 +924,44 @@ calendars' fine-search radii. The longer AO-7 A check streams one
 573.44 s word and five quiet slots. The archive replay uses local
 recordings in `_ref/`. None of these checks needs a connected radio.
 
+#### AO-73 recorded receive checks
+
+For the [31 December AO-73 capture](../_ref/satellites/AO-73/20261231-1107/README.md)
+use the opt-in native checks below. They need the archived Fort Worth
+audio, timing map and orbit. They open no radio.
+
+```sh
+cmake --build build/dev --target test_matrix_audio test_matrix_satellite_recordings
+build/dev/test_matrix_audio --scheduled-start
+build/dev/test_matrix_audio --capture-timing
+build/dev/test_matrix_audio --interrupted-satellite-data
+build/dev/test_matrix_satellite_recordings --ao73-20261231
+build/dev/test_matrix_audio --ao73-moving-if
+```
+
+The recording test recomputes Doppler from the original elements. The
+moving-IF test uses the saved one-second orbit and the real receiver with
+a modeled dial. Select a single case with `fixed`, `stepped`, `late-ack`
+or `wrong-utc` after `--ao73-moving-if`. These checks use the public
+286.72 s calendar. The desktop Auto receiver also compares other calendars.
+
+For the extra audio conversion, follow the
+[reconstruction procedure](../_ref/satellites/AO-73/20261231-1107/REPRODUCE.md)
+in scratch storage. Stop after translating the independently cut
+`interruption/FW.iq` to `af-cut/receiver.s16`, before appending resumed
+audio. Verify 27,840,000 bytes with SHA-256
+`e4cabda5e57519f00c0eacfe19f911ff6d660c7870d6a624ee4acbe8eef35ed2`.
+Pass that file to `build/dev/test_matrix_audio --ao73-af-cut FILE`.
+For the same input through all five competing public calendars use
+`build/dev/test_matrix_audio --ao73-auto-af-cut FILE`. The latter uses
+four CPU workers and a 3,900 MiB workspace limit. These finite-source
+checks use the native audio receiver with bounded timestamps. A desktop
+audio device can introduce additional timing boundaries.
+See the [desktop comparison](validation.md#recorded-receiver-controls)
+for the actual ALSA overrun, timestamp source and recorded sample check.
+
+#### Additional Matrix device checks
+
 The [blind receiver measurements](matrix-modem.md#coded-mfsk-device-scoring)
 describe the optional CPU, Automatic and forced GPU timing comparisons.
 

@@ -5,6 +5,7 @@
 #include "datapump/legacy/session.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <iostream>
 #include <memory>
@@ -16,7 +17,9 @@ using Fake=satellite::fixture::FakeRadio;
 const auto rig=std::make_shared<Fake>();
 const std::string codec="hw:CARD=RECOVERY_FIXTURE,DEV=0";
 unsigned opens=0,frames=0,attempts=0;
-bool gap=false,muted=false,underrun=false,discovery_probe=false;
+bool gap=false,muted=false,underrun=false,discovery_probe=false,automatic_probe=false;
+std::atomic<unsigned> changed_drive_reads=0;
+bool change_drive=false;
 std::stop_source* cancel=nullptr;
 void check(bool condition,const char* message) {
     if(!condition)throw std::runtime_error(message);
@@ -83,7 +86,9 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
                   "Incorrect RF mapping on inverting relay");
             check(rig->mode[0][0]==1&&rig->mode[0][1]==1&&rig->mode[1][0]==0&&rig->mode[1][1]==1,
                   "Expected USB-D receive and LSB-D transmit");
-            check(rig->power[0]==Fake::Bytes{0,0x26},"Expected literal 5 W at 10% of VHF full scale");
+            if(automatic_probe)
+                check(rig->power[0]==Fake::Bytes{2,0x24},"Recovery Auto did not request the 88% VHF step");
+            else check(rig->power[0]==Fake::Bytes{0,0x26},"Expected literal 5 W at 10% of VHF full scale");
         }
     }
     if(cancel) {cancel->request_stop();return;}
@@ -109,7 +114,11 @@ int main() try {
     });
     std::string generation="1";
     hw.discover=[&](auto,auto) {return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",codec,"TEST",generation,{}};};
-    hw.playback=[](const auto&) {return matrix_ui::Ic7100Playback{"Fixture playback",muted};};
+    hw.playback=[](const auto&) {
+        const bool changed=change_drive&&++changed_drive_reads>1;
+        return matrix_ui::Ic7100Playback{changed?"Edited playback":"Fixture playback",muted};
+    };
+    rig->usb_mod_level=44;
     const auto original=rig->frequency,mode=rig->mode,power=rig->power;
     recovery_ui::Radio radio(hw);
     const auto rs=index(44909);
@@ -181,12 +190,34 @@ int main() try {
     discovery_probe=true;
     radio.transmit_discovery(vhf,145824500,5,cq,{});
     discovery_probe=false;
-    check(radio.last_keyed_seconds()>0&&frames==1,"Unknown-frequency probe did not complete one FT4 frame");
+    check(radio.last_keyed_seconds()>0&&frames==1&&radio.last_drive().find("Recovery FT4 fixed")!=std::string::npos,
+          "Unknown-frequency probe did not complete one fixed-power FT4 frame");
     send();
     check(radio.last_keyed_seconds()>0&&frames==2,"Successful probe occupancy missing");
+    // At 15 degrees the Legacy curve is 35 W. A scaled Auto selection
+    // requests 43.75 W and must reach 44 W nominal on this VHF exciter.
+    const satellite::TxPower automatic{0,1.25};
+    const auto demand=satellite::power_watts(automatic,satellite::catalog()[rs].uplink_hz,15.,satellite::PowerRamp::legacy);
+    const auto planned=satellite::ic7100_planned_watts(145968500.,demand,automatic);
+    check(demand==43.75&&planned==44.&&satellite::ic7100_planned_watts(145968500.,demand,{demand})==43.5,
+          "Recovery Auto floor or fixed ceiling was lost");
+    const auto send_auto=[&]{radio.transmit(rs,145967000,planned,cq,{},automatic.automatic());};
+    automatic_probe=true;
+    send_auto();
+    check(radio.last_keyed_seconds()>0&&frames==3&&radio.last_drive().find("Recovery FT4 Auto")!=std::string::npos&&
+          radio.last_drive().find("USB MOD 44/255")!=std::string::npos&&
+          radio.last_drive().find("Fixture playback")!=std::string::npos,
+          "Recovery Auto omitted the prepared USB drive observation");
+    automatic_probe=false;
     underrun=true;
     rejects(send,"underrun");
-    check(radio.last_keyed_seconds()>0&&frames==2&&attempts==5,"Failed PTT time lost or retried");
+    check(radio.last_keyed_seconds()>0&&frames==3&&attempts==6,"Failed PTT time lost or retried");
+    underrun=false;
+    change_drive=true;
+    rejects(send_auto,"playback changed");
+    check(changed_drive_reads==2&&radio.last_keyed_seconds()==0&&radio.last_drive().empty()&&frames==3&&attempts==7,
+          "An edited paired mixer passed the Auto preflight or retained stale telemetry");
+    change_drive=false;
     radio.stop();
     // The live loop must retire a saved correction from different hardware
     // even when this receiver hears nothing on the first tile. No probe
@@ -207,11 +238,11 @@ int main() try {
         reset=r.learned&&r.learned->receiver_tag&&r.learned->receiver_tag!=123&&r.learned->adjustments.empty();
         stop.request_stop();
     });
-    check(reset&&attempts==5&&!budget.next,"Silent receiver change retained old predictions or keyed");
+    check(reset&&attempts==7&&!budget.next,"Silent receiver change retained old predictions or keyed");
     std::lock_guard lock(rig->mutex);
     check(!rig->keyed&&rig->frequency==original&&rig->power==power&&rig->mode==mode,
           "Recovery failed to restore station");
-    check(std::count(rig->commands.begin(),rig->commands.end(),Fake::Bytes{0x1c,0,1})==4,
+    check(std::count(rig->commands.begin(),rig->commands.end(),Fake::Bytes{0x1c,0,1})==5,
           "Unexpected repeat keying");
     std::cout<<"Recovery USB fixture passed\n";
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

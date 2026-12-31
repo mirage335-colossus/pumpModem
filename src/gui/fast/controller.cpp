@@ -259,9 +259,13 @@ std::string suite_duration(double seconds) {
 }
 struct Controller::Impl {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
+    // Declare the lease before Session so destruction joins the audio
+    // worker before releasing the original codec handle, even without a poll.
+    std::shared_ptr<matrix_ui::Ic7100PcmLease> playback_lease;
     fast::Session session;
     fast::Settings settings;
     std::optional<std::string> radio_audio;
+    std::optional<matrix_ui::Ic7100BorrowedDrive> satellite_drive;
     bool radio_can_play=true;
     audio::ReceiveTuning satellite_if;
     std::uint64_t if_epoch=0;
@@ -1205,9 +1209,14 @@ struct Controller::Impl {
         trim_history();
     }
     void observe_snapshot(const fast::Snapshot& next) {
+        bool restore_failed=false;
+        if(!next.active&&playback_lease) {
+            restore_failed=!playback_lease->restore();
+            playback_lease.reset();
+        }
         if(plots.update(next.diagnostics,next.active))++revision;
         update_noise_label(next);
-        if(next.revision==snapshot.revision)return;
+        if(next.revision==snapshot.revision&&!restore_failed)return;
         // A live virtual receiver contributes one metadata outcome at the
         // session's terminal transition. Synthetic loopbacks and test streams
         // are deliberately excluded; there is no traffic-derived history.
@@ -1269,6 +1278,7 @@ struct Controller::Impl {
         }
         if(!next.loopback_test&&!next.active&&!next.error.empty())
             retry_after=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+        if(restore_failed)status_message+=" · Check IC-7100 PCM level. Mixer restoration failed.";
         const bool sent=!next.active&&!next.cancelled&&next.sent_file&&
             (snapshot.active||next.sent_file!=snapshot.sent_file);
         snapshot=next;
@@ -1466,9 +1476,6 @@ struct Controller::Impl {
         });
         loopback_worker=std::move(task);
         loopback_preflighting=true;
-    }
-    void configure_session(const fast::Settings* captured=nullptr) {
-        session.configure(captured?*captured:effective_settings(!live_audio_mode()));
     }
     double simulation_number(F field,const char* name) const {
         const auto& text=f(field).text;
@@ -2455,7 +2462,8 @@ struct Controller::Impl {
             if(!clock_armed)loopback->settings.receive_time=false;
         }
         const auto* captured=loopback?&loopback->settings:monitor?&*monitor:nullptr;
-        configure_session(captured);plots.begin_stream();current_history.clear();current_transmitting=transmit_command(command);
+        const auto configured=captured?*captured:effective_settings(!live_audio_mode());
+        session.configure(configured);plots.begin_stream();current_history.clear();current_transmitting=transmit_command(command);
         receive_virtual_endpoint=command==C::fast_listen&&!loopback&&
             f(F::fast_simulation).selected=="live"?
             datapump::virtual_radio::endpoint():std::shared_ptr<datapump::virtual_radio::Endpoint>{};
@@ -2476,6 +2484,12 @@ struct Controller::Impl {
         stopping_loopback=false;
         receiving_profile=captured?captured->profile:settings.profile;
         if(current_transmitting) {
+            // The operator owns PTT. A route change can cancel this send but
+            // cannot replace an in-flight lease or release it before playback
+            // stops. A failed launch releases the local lease immediately.
+            std::shared_ptr<matrix_ui::Ic7100PcmLease> lease;
+            if(live_audio_mode()&&radio_audio&&radio_can_play&&satellite_drive)
+                lease=satellite_drive->prepare(configured.device,configured.transmit_gain);
             if(loopback) {
                 last_loopback_snr.reset();
                 if(noise)session.test_loopback_noise(loopback->channel);
@@ -2485,6 +2499,7 @@ struct Controller::Impl {
             else if(noise)session.transmit_noise();
             else if(f(F::fast_source).selected=="text")session.transmit_text(f(F::fast_text).text);
             else session.transmit(path_from_text(f(F::fast_file).text));
+            playback_lease=std::move(lease);
             if(suite&&suite->waiting)suite->started=true;
         }
         else session.listen();
@@ -3131,6 +3146,9 @@ double Controller::satellite_search_radius() const {
     if(!p.live_if()||!state.listening||!state.active||state.cancelled||
        !state.captured_samples||state.receiver_acquired)return 0.;
     return state.satellite_if_radius_hz;
+}
+void Controller::set_satellite_drive(std::optional<matrix_ui::Ic7100BorrowedDrive> drive) {
+    if(!impl_->closing)impl_->satellite_drive=std::move(drive);
 }
 void Controller::set_radio_audio(std::optional<std::string> device,bool can_play,
                                  audio::ReceiveTuning tuning,std::uint64_t epoch,double radius) {

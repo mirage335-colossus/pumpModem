@@ -12,6 +12,7 @@
 #include <thread>
 #include "../src/gui/matrix/satellite_panel.hpp"
 #include "../src/gui/matrix/transmit_quiet.hpp"
+#include "../src/gui/matrix/transmit_timing.hpp"
 #include "datapump/satellite/places.hpp"
 #include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/legacy/world_map.hpp"
@@ -36,6 +37,7 @@ using C=ui::Command;
 using P=ui::Page;
 namespace datapump::gui::matrix_ui {
 struct SatellitePanelTestAccess {
+    static bool native_mixer(const SatellitePanel& panel) {return panel.native_mixer_;}
     static void bind_reservation(SatellitePanel& panel,const satellite::Orbit& orbit,
                                   satellite::Site site,double start,unsigned radius) {
         const auto modes=satellite::catalog();
@@ -3562,6 +3564,18 @@ void application() {
 }
 void scheduled_poll_clock() {
     using matrix_ui::scheduled_poll_interval_missed;
+    check(matrix_ui::scheduled_preparation_seconds(false)==10.&&
+          matrix_ui::scheduled_preparation_seconds(true)==0.,
+          "scheduled hardware preparation lost its bounded physical lead");
+    using namespace std::chrono;
+    const auto plan=datapump::matrix::UtcTime{seconds(1798715523)};
+    check(matrix_ui::scheduled_data_start_text(plan,plan+milliseconds(4163))==
+          "Window opens 2026-12-31 11:12:03.000 UTC · Audio DATA committed 2026-12-31 11:12:07.163 UTC · delay +4.163 s",
+          "scheduled playback receipt lost the actual audio opening or its delay");
+    const auto midnight=datapump::matrix::UtcTime{sys_days{year{2027}/January/1}};
+    check(matrix_ui::scheduled_data_start_text(midnight-milliseconds(100),midnight+milliseconds(25))==
+          "Window opens 2026-12-31 23:59:59.900 UTC · Audio DATA committed 2027-01-01 00:00:00.025 UTC · delay +0.125 s",
+          "scheduled playback receipt lost its date across midnight");
     check(!scheduled_poll_interval_missed(false,105.0,100.0),
           "physical five-second poll boundary was rejected");
     check(scheduled_poll_interval_missed(false,105.001,100.0),
@@ -3577,6 +3591,27 @@ int main(int argc,char** argv) {
         if(!all&&group!="--fm"&&group!="--radio"&&group!="--passes"&&group!="--maps"&&group!="--application")
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
+            // Mirror Application's normal station_hardware clock wrapper
+            // without opening audio, enumerating USB, or enabling a split.
+            SatelliteHardware desktop;
+            desktop.satellite_clock=[] {return virtual_radio::utc_now();};
+            desktop.elapsed_clock=[] {return std::chrono::steady_clock::now();};
+            const auto owns_mixer=[](SatelliteHardware hardware) {
+                std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+                SatellitePanel panel(fields,std::move(hardware));
+                return SatellitePanelTestAccess::native_mixer(panel);
+            };
+            check(owns_mixer({})&&owns_mixer(desktop),
+                  "desktop station clock disabled native IC-7100 drive");
+            desktop.native_mixer=true;
+            auto injected=desktop;
+            injected.playback=[](const Ic7100Usb&){return Ic7100Playback{};};
+            check(!owns_mixer(injected),"injected playback granted native mixer access");
+            injected=desktop;
+            injected.discover=[](std::string_view,std::string_view){return Ic7100Usb{};};
+            check(!owns_mixer(injected),"injected discovery granted native mixer access");
+            desktop.monitor=std::make_shared<Monitor>();
+            check(!owns_mixer(desktop),"injected monitor granted native mixer access");
             receive_pass_boundary();
             transmit_quiet_clock();
             plan_rollover();power_menu();tuning_scale();virtual_relay_tuning();receiver_controls();courtesy();ao7_paired_schedule();scheduled_contact(false,true);console_power_handoff();scheduled_poll_clock();

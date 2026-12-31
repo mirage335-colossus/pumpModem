@@ -990,8 +990,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         .elevation_deg=scheduled?selected.predicted_peak_deg:virtual_radio::unmeasured,
         .screened=selected.practice_positions.value_or(0),
         .reserve_db=scheduled?link_budget(channel).planning_cn0_db_hz-sonate::planning_threshold(s.sonate_profile):virtual_radio::unmeasured,
-        .planned_watts=satellite::ic7100_drive_watts(relay->uplink_hz,
-            satellite::power_watts(s.tx_power,relay->uplink_hz,0.,satellite::PowerRamp::flat50)),
+        .planned_watts=s.planned_radio_watts(relay->uplink_hz),
         .age_days=planned_orbit?(plan.open-planned_orbit->epoch_utc())/86400.:virtual_radio::unmeasured,
         .drive_percent=int(std::round(100*s.volume))});
     bool ssb=false,listen_page=false,edge_mode=false;
@@ -1239,6 +1238,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     auto transmit_tuning=[&](double midpoint) {
         const auto time=now();
         auto result=tuning_at(time+midpoint,true);
+        s.prepare_fm(result);
         if(station)radio->track_packet(relay->norad);
         if(ssb) {
             // Prepare the receive VFO for the delayed reply. Only the
@@ -1610,8 +1610,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                             const auto tune=[&]{return transmit_tuning(.5*duration);};
                             const auto initial=tune();
                             report_tuning("FM-D TX",initial.tx_hz);
-                            radio->transmit(initial,satellite::power_watts(s.tx_power,initial.tx_hz,0.,
-                                satellite::PowerRamp::flat50),up,s.approved,stop,tune,allowed,
+                            radio->transmit(initial,s.planned_radio_watts(initial.tx_hz),up,s.approved,stop,tune,allowed,
                                 plot_transmit,return_tones(frame->callsign,frame->via,text));
                             // The pre-tuned USB-D VFO listens immediately after
                             // release, before any return to an IF capture.
@@ -1812,8 +1811,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             auto dial=tuning_at(key+.5*duration,true);
             if(station)radio->track_packet(relay->norad);
             dial.rx_hz=tuning_at(key+duration+.35+.5*down).rx_hz;
-            dial.scheduled_fm=true;
-            dial.allow_drive=s.volume>0&&s.volume<=1.;
+            s.prepare_fm(dial,true);
             if(checked_now()>key-.95) {
                 if(station)virtual_radio::record(station,{.modem=Modem::tunnel,.outcome=Outcome::missed_key,
                     .norad=unsigned(relay->norad),.position=int(fp.positions[0]),.utc=key});
@@ -1830,8 +1828,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 }
             };
             try {
-                radio->transmit(dial,satellite::power_watts(s.tx_power,dial.tx_hz,0.,
-                    satellite::PowerRamp::flat50),up,s.approved,stop,[&] {
+                radio->transmit(dial,s.planned_radio_watts(dial.tx_hz),up,s.approved,stop,[&] {
                         wait_key(key-1.);
                         return dial;
                     },[&] {
@@ -1873,8 +1870,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             const double midpoint=up.size()/96000.;
             const auto t=transmit_tuning(midpoint);
             report_tuning("FM-D TX",t.tx_hz);
-            radio->transmit(t,satellite::power_watts(s.tx_power,t.tx_hz,0.,
-                satellite::PowerRamp::flat50),up,s.approved,stop,[&]{return transmit_tuning(midpoint);},[&] {
+            radio->transmit(t,s.planned_radio_watts(t.tx_hz),up,s.approved,stop,[&]{return transmit_tuning(midpoint);},[&] {
                 // Radio preparation can span seconds. Recheck with the
                 // actual clock after VFO and power verification, at PTT.
                 refresh(now(),sent==0);

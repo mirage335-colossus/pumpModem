@@ -41,6 +41,7 @@ public:
     // Playback eligibility for a borrowed station with physical PTT.
     // A receive-only USB route still has a valid radio_audio() device.
     bool operator_audio_tx() const;
+    std::optional<matrix_ui::Ic7100BorrowedDrive> borrowed_auto_linear() const;
     std::string radio_dial() const;
     std::string radio_mode() const;
     std::string_view radio_serial() const;

@@ -6582,6 +6582,7 @@ std::optional<Receipt> Receiver::interrupted_data(std::stop_token stop) {
     // This API marks a real terminal cut. It never creates a sample gap,
     // advances a sample clock, or permits a later capture to join this one.
     b.interrupted_interval = true;
+    b.stats.interrupted_search.reset();
     const auto& p = b.profile;
     if (!b.mfsk || b.aligned || b.open || b.interval_admitted_data || b.fixed_timing ||
         p.address_mode != AddressMode::utc || !p.satellite_channel ||
@@ -6671,8 +6672,15 @@ std::optional<Receipt> Receiver::interrupted_data(std::stop_token stop) {
     }) || !trial_count) return {};
     if (b.search.compute == Compute::gpu)
         throw Error("Required GPU interrupted MFSK scoring is unavailable.");
+    // For long, repeated linear words a central strong part of a pass
+    // can be surrounded by two weak edges. Charge both fixed views for
+    // every candidate, even when they have almost identical scores.
+    const bool edge_fade = p.copies >= 3 && p.tone_samples() >= std::size_t(p.iq_rate());
+    const auto views = edge_fade ? 2u : 1u;
+    if (trial_count > std::numeric_limits<std::size_t>::max() / views)
+        throw Error("Interrupted Matrix view count overflow.");
     const auto cutoff = detail::carrier_trajectory_cutoff(
-        b.search.energy_cutoff_for(p,true),trial_count);
+        b.search.energy_cutoff_for(p,true),trial_count * views);
     Peak best;
     std::uint64_t best_ordinal = 0;
     std::uint16_t best_mask = 0;
@@ -6683,7 +6691,7 @@ std::optional<Receipt> Receiver::interrupted_data(std::stop_token stop) {
         b.energy_search.parallel(candidates.size(),stop,[&](std::size_t i) {
             auto& peak = candidates[i];
             const auto result = b.mfsk->score_interrupted(b.mfsk_codes[peak.schedule],
-                peak.start,peak.affine.clock_ppm,cutoff,b.received);
+                peak.start,peak.affine.clock_ppm,cutoff,b.received,edge_fade);
             peak.word = result.word;
             peak.score = result.score;
             peak.cutoff = cutoff;
@@ -6700,13 +6708,17 @@ std::optional<Receipt> Receiver::interrupted_data(std::stop_token stop) {
     }) || stop.stop_requested()) return {};
     if (scored != trial_count)
         throw Error("Interrupted Matrix terminal trial family changed while scoring.");
-    add_work(b.stats.cpu,trial_count * words * b.search.mfsk_windows(),cost);
+    add_work(b.stats.cpu,trial_count * views * words * b.search.mfsk_windows(),cost);
     b.host_scoring_seconds += cost;
     b.stats.route = b.stats.gpu.units ? "CPU + GPU" : "CPU";
     const auto* winner = &best;
-    if (!std::isfinite(winner->score) || !(winner->score > cutoff)) return {};
+    if (!std::isfinite(winner->score)) return {};
     const auto end = winner->start + std::uint64_t(std::llround(
         b.block / (1. + winner->affine.clock_ppm * 1.e-6)));
+    b.stats.interrupted_search = InterruptedSearch{
+        .candidates = trial_count, .score = winner->score, .cutoff = cutoff,
+        .missing_suffix_samples = end - b.received, .admitted = winner->score > cutoff};
+    if (!(winner->score > cutoff)) return {};
     Receipt receipt;
     receipt.decision = Decision::data;
     receipt.payload = std::uint16_t(winner->word ^ best_mask);

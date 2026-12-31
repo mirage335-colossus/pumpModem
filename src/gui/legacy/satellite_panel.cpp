@@ -252,7 +252,7 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
             return RigPlan{(m.downlink_hz+offset)*q,0,false,true,{},RigProfile::fm_voice};
         }
         const double requested=power_watts(power,up/q,p.elevation_deg,PowerRamp::flat50);
-        const double watts=ic7100_drive_watts(up/q,requested);
+        const double watts=ic7100_planned_watts(up/q,requested,power);
         if(!(watts>0))return {};
         return RigPlan{(m.downlink_hz+offset)*q,up/q,false,false,watts,RigProfile::fm_voice,
                        op=="so50-tone"&&!operator_audio?744u:670u};
@@ -295,7 +295,7 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     // Use the same nominal, full-drive RF policy as Matrix. Legacy modes
     // retain their native envelopes and have no scheduled peer link budget.
     const double requested=power_watts(power,up/q,p.elevation_deg,PowerRamp::legacy);
-    const double watts=ic7100_drive_watts(result.tx_dial_hz,requested);
+    const double watts=ic7100_planned_watts(result.tx_dial_hz,requested,power);
     if(mic&&watts<=0&&!m.geostationary())return {}; // Never invite microphone PTT on a simplex downlink.
     if(watts>0&&(m.norad!=24278||mic||(!operator_audio&&config.mode==Profile::morse))) {
         result.tx_power_watts=watts;
@@ -700,6 +700,7 @@ void SatellitePanel::external_operator(bool external,bool if_consumer) {
     if(external_operator_==external&&external_if_consumer_==if_consumer)return;
     external_operator_=external;
     external_if_consumer_=if_consumer;
+    if(external)next_usb_=0;
     // Never expose a previous external IF route while ownership or the
     // consumer type is changing; the next poll must confirm the new plan.
     invalidate();
@@ -849,7 +850,17 @@ std::string SatellitePanel::radio_audio(bool external) const {
 bool SatellitePanel::operator_audio_tx() const {
     return f(F::legacy_sat_operation).selected!="maintain"&&external_operator_&&!scan_&&!dirty_&&target_&&plan_.operator_ptt&&
         plan_.profile==RigProfile::data&&!plan_.receive_only&&plan_.tx_power_watts&&
+        !(hardware_.native_mixer&&mixer_.muted)&&
         radio_confirmed(true)&&hardware_.monitor->usb_mod_level().value_or(0)>0;
+}
+std::optional<matrix_ui::Ic7100BorrowedDrive> SatellitePanel::borrowed_auto_linear() const {
+    const auto selected=ui::satellite_power_selection(f(F::legacy_sat_power).selected);
+    if(!selected||!selected->automatic()||!hardware_.native_mixer||virtual_source_||
+       usb_.port==matrix_ui::virtual_ic7100_port||mixer_.muted||mixer_.description.empty()||
+       !operator_audio_tx()||catalog()[*target_].fm_only||catalog()[*target_].geostationary())return {};
+    const auto mod=hardware_.monitor->usb_mod_level();
+    if(!mod.value_or(0))return {};
+    return matrix_ui::Ic7100BorrowedDrive{usb_,mixer_,mod};
 }
 void SatellitePanel::render_map() {
     const auto preview=map_time_.selection();
@@ -1742,7 +1753,7 @@ bool SatellitePanel::poll(double utc,const legacy::Config& config,bool sending) 
             usb_=std::move(device);
             if(usb_)serial_=usb_.serial;
         }
-        if(setup()&&usb_)mixer_=hardware_.playback(usb_);
+        if(usb_&&(setup()||(external_operator_&&hardware_.native_mixer)))mixer_=hardware_.playback(usb_);
         next_usb_=utc+1;
     }
     update(utc,config,sending);
@@ -2431,33 +2442,50 @@ bool SatellitePanel::configure(legacy::Settings& settings,bool sending) {
     if(plan_.track_tx_power) {
         const auto selected=ui::satellite_power_selection(f(F::legacy_sat_power).selected).value_or(TxPower{});
         const auto& mode=catalog()[*target_];
-        permitted_watts=ic7100_drive_watts(plan_.tx_dial_hz,
-            power_watts(selected,mode.uplink_hz,90.,PowerRamp::legacy));
+        permitted_watts=ic7100_planned_watts(plan_.tx_dial_hz,
+            power_watts(selected,mode.uplink_hz,90.,PowerRamp::legacy),selected);
     }
+    // All software-keyed Legacy sends here are linear DATA. Keep a
+    // selected digital boost separate from a physical mixer increase.
+    const auto volume=settings.transmit_gain;
+    const bool native=hardware_.native_mixer&&usb_.port!=matrix_ui::virtual_ic7100_port&&
+        !virtual_source_&&volume>0&&volume<=1.;
+    const bool linear_auto=native&&matrix_ui::ic7100_satellite_drive_allowed(plan_.track_tx_power,volume);
+    // The two complementary Olivia/Contestia windows sum to .5. Bring
+    // their peak bound to the same .8 as Morse, PSK and FT in this one
+    // playback settings copy. Never compound an operator boost.
+    const bool normalize=linear_auto&&legacy::is_mfsk(settings.config.mode);
+    if(normalize)settings.transmit_gain=volume*(.8/.5);
     settings.playback_ready=[radio,lease,device=usb_,discover=hardware_.discover,playback=hardware_.playback,
-                             native=hardware_.native_mixer,mode=*target_,watts=permitted_watts](std::stop_token stop) {
+                             native,linear_auto,mode=*target_,watts=permitted_watts](std::stop_token stop) {
         if(stop.stop_requested()||!lease->current(*radio)||discover(device.port,device.serial)!=device)return false;
         lease->playback=playback(device);
         if(lease->playback.muted)throw std::runtime_error("IC-7100 USB playback is muted");
         if(!radio->begin_transmit(mode,watts))return false;
         lease->usb_mod=radio->usb_mod_level();
-        lease->playback=matrix_ui::ic7100_prepare_drive(device,lease->mixer_lease,lease->playback,lease->usb_mod,native);
+        lease->playback=matrix_ui::ic7100_prepare_drive(device,lease->mixer_lease,lease->playback,lease->usb_mod,
+                                                       native,linear_auto);
         // The monitor owns the last pre-key check. Avoid self-ownership
         // and reject even a brief reconnect between two GUI polls.
         lease->keyed=lease->current(*radio)&&!stop.stop_requested()&&radio->key_transmit(
-            TransmitKeying::civ,stop,[lease,monitor=radio.get()]{return lease->current(*monitor);});
+            TransmitKeying::civ,stop,[lease,monitor=radio.get(),device,discover,playback] {
+                if(!lease->current(*monitor)||discover(device.port,device.serial)!=device)return false;
+                const auto actual=playback(device);
+                return matrix_ui::ic7100_playback_matches(device,lease->playback,
+                    discover(device.port,device.serial),actual);
+            });
         return lease->keyed;
     };
     settings.playback_heartbeat=[radio,lease]{return lease->current(*radio)&&radio->transmit_heartbeat();};
     settings.playback_finish=[radio,lease,history=history_,mode=*target_,serial=usb_.serial,
-                              power=power_target(*plan_.tx_power_watts,plan_.tx_dial_hz),gain=settings.transmit_gain] {
+                              power=power_target(*plan_.tx_power_watts,plan_.tx_dial_hz),volume,normalize] {
         radio->transmitting(false);
         lease->valid.store(false);
         const bool restored=lease->mixer_lease.restore();
         if(lease->keyed) {
             const auto peaks=radio->meter_peaks();
             const auto text="Last TX · "+std::string(catalog()[mode].name)+" · "+power+" · audio "+
-                fixed(100*gain,gain<.01?2:0)+"%\n"+
+                fixed(100*volume,volume<.01?2:0)+"%"+(normalize?" · MFSK ×1.6":"")+"\n"+
                 "Raw peaks · PO "+raw(peaks.forward)+" · ALC "+raw(peaks.alc)+" · uncalibrated\n"+
                 "TX USB MOD "+raw(lease->usb_mod)+" · "+playback_level(lease->playback)+"\n"+
                 (lease->tracking.empty()?std::string{}:lease->tracking+"\n");

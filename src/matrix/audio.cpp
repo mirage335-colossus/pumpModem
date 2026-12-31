@@ -2,6 +2,7 @@
 #include "datapump/matrix/auxiliary_monitor.hpp"
 
 #include "matrix/cover.hpp"
+#include "matrix/capture_dating.hpp"
 #include "matrix/interference.hpp"
 #include "datapump/matrix/fm.hpp"
 #include "matrix/fm_exciter.hpp"
@@ -272,7 +273,7 @@ void check_transmit_window(const TransmitWindow& window, const Profile& profile,
 }
 
 template<class Prepare>
-void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_key, std::size_t word_count,
+UtcTime schedule_utc_transmission(const Profile& profile, const Crypto* reusable_key, std::size_t word_count,
                                std::size_t helper_lead, std::stop_token stop, Prepare&& prepare,
                                const std::shared_ptr<const StreamReservationOwner>& owner = {},
                                const TransmitWindow* window = nullptr, std::size_t helper_tail = 0) {
@@ -342,7 +343,7 @@ void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_ke
                 reserve_utc_transmit_address(profile, fingerprint, reserved_words, data_start, reserved_end, owner);
             }
             audio::schedule_output(duration<double>(first_pcm.time_since_epoch()).count(), stop);
-            return;
+            return data_start;
         }
         if (data_start > UtcTime::max() - period)
             throw Error("Matrix transmission has no later opening in the UTC address range");
@@ -442,161 +443,11 @@ HelperMeasures measure_helper(std::span<const Sample> waveform, const Profile& p
     return {db, power_sum / double(waveform.size())};
 }
 
-struct CaptureDate {
-    long double utc_seconds;
-    double seconds_per_frame;
-    CaptureUtcSource source;
-    std::optional<double> uncertainty_seconds{};
-};
-
-std::optional<UtcTime> capture_utc_time(long double seconds) {
-    using Nanoseconds = std::chrono::nanoseconds;
-    const auto nanoseconds = seconds * 1'000'000'000.L;
-    if (!std::isfinite(nanoseconds) || nanoseconds < 0 ||
-        nanoseconds >= static_cast<long double>(std::numeric_limits<Nanoseconds::rep>::max()))
-        return {};
-    return UtcTime(Nanoseconds(static_cast<Nanoseconds::rep>(nanoseconds)));
-}
-
-constexpr auto capture_refresh_period = std::chrono::seconds(30);
-constexpr auto capture_refresh_frames = capture_refresh_period.count() * audio_sample_rate;
-
-struct IngressReview {
-    long double phase;
-    long double minimum_phase;
-    std::uint64_t first_frame;
-    std::chrono::steady_clock::time_point began;
-
-    std::optional<long double> observe(long double observed_phase, std::uint64_t frame,
-                                       std::chrono::steady_clock::time_point now) {
-        // Delivery stalls make a packet appear late. Follow the least-delayed
-        // observation over a full window of real time and captured audio.
-        minimum_phase = std::min(minimum_phase, observed_phase);
-        if (frame - first_frame < capture_refresh_frames || now - began < capture_refresh_period) return {};
-        constexpr long double deadband_seconds = .05L;
-        constexpr long double maximum_correction_seconds = .25L;
-        const auto correction = minimum_phase - phase;
-        first_frame = frame;
-        began = now;
-        minimum_phase = observed_phase;
-        if (std::abs(correction) < deadband_seconds) return {};
-        // A sustained change in delivery latency can bias even this estimate.
-        // Limit its effect per window while following ordinary sample drift.
-        phase += std::clamp(correction, -maximum_correction_seconds, maximum_correction_seconds);
-        return phase;
-    }
-};
-
-class CaptureDating {
-public:
-    std::optional<CaptureDate> observe(std::size_t frames, const std::optional<audio::TimePrediction>& timing,
-                                       bool refresh_tuning, double source_step) {
-        // Device timestamps already describe the physical input clock. Only
-        // the ingress fallback needs an estimate of raw seconds per frame.
-        const double input_rate = audio_sample_rate * source_step;
-        const double nominal_step = 1. / input_rate;
-        constexpr auto wall_step = std::chrono::milliseconds(250);
-        constexpr auto provider_hold_frames = 2 * audio_sample_rate;
-        // A sparse refresh keeps the affine UTC estimate nearby over long
-        // sessions without splitting batches of interpreted IQ at each callback.
-        bool dated = timing && (timing->quality == audio::TimingQuality::estimated ||
-            timing->quality == audio::TimingQuality::bounded) &&
-            capture_utc_time(timing->utc_seconds) && std::isfinite(timing->seconds_per_frame) &&
-            timing->seconds_per_frame > 0 && std::isfinite(timing->uncertainty_seconds) &&
-            timing->uncertainty_seconds >= 0;
-        std::optional<CaptureDate> date;
-        bool clock_step = false;
-        const auto station=station_clock::endpoint();
-        const bool simulated=bool(station);
-        const auto epoch=station?station->epoch():0;
-        if(simulated!=simulated_||station.get()!=source_.get()||(simulated&&epoch!=source_epoch_))reset();
-        simulated_=simulated;source_epoch_=epoch;
-        source_=station;
-        if (dated && provider_) {
-            const auto elapsed = double(frame_ - provider_->frame) * provider_->timing.seconds_per_frame;
-            const auto observed = timing->utc_seconds - provider_->timing.utc_seconds;
-            const auto bound = std::chrono::duration<double>(wall_step).count() +
-                timing->uncertainty_seconds + provider_->timing.uncertainty_seconds + .002 * elapsed;
-            clock_step = observed < -bound || (observed > 0 && std::abs(observed - elapsed) > bound);
-            // Duplicate dates and small backwards corrections cannot advance
-            // the capture model, even after a long run of repeated stamps.
-            dated = clock_step || observed > 0;
-        }
-        if (dated) {
-            if (clock_step || !provider_active_ || frame_ - anchor_frame_ >= capture_refresh_frames) {
-                date = CaptureDate{timing->utc_seconds, timing->seconds_per_frame, CaptureUtcSource::provider_timestamp,
-                                   timing->uncertainty_seconds};
-                anchor_frame_ = frame_;
-            }
-            provider_ = ProviderObservation{*timing, frame_};
-            provider_active_ = true;
-            ingress_clock_.reset();
-            ingress_review_.reset();
-        } else {
-            const ClockRead clock{station_clock::now(), std::chrono::steady_clock::now()};
-            if (ingress_clock_&&!simulated) {
-                const auto wall_elapsed = clock.wall - ingress_clock_->wall;
-                const auto steady_elapsed = clock.steady - ingress_clock_->steady;
-                clock_step = std::chrono::abs(wall_elapsed - steady_elapsed) > wall_step;
-            }
-            // Hold through short metadata fades. Keep the last observation
-            // for freshness checks after expiry so a repeated stamp cannot
-            // restore a stale UTC anchor.
-            if (clock_step || (provider_ && frame_ - provider_->frame >= provider_hold_frames))
-                provider_active_ = false;
-            if (!provider_active_) {
-                // Date the first frame at producer ingress, allowing for this
-                // chunk's duration. Unknown device buffering remains in the estimate.
-                const auto seconds = std::chrono::duration<long double>(clock.wall.time_since_epoch()).count() -
-                    static_cast<long double>(frames) / input_rate;
-                const auto nominal_seconds = static_cast<long double>(frame_) / input_rate;
-                const auto phase = seconds - nominal_seconds;
-                if (!ingress_review_ || clock_step) {
-                    ingress_review_.emplace(IngressReview{phase, phase, frame_, clock.steady});
-                    date = CaptureDate{seconds, nominal_step, CaptureUtcSource::ingress_estimate};
-                } else if (const auto adjusted = ingress_review_->observe(phase, frame_, clock.steady)) {
-                    date = CaptureDate{*adjusted + nominal_seconds, nominal_step, CaptureUtcSource::ingress_estimate};
-                } else if (refresh_tuning && ingress_review_->first_frame == frame_) {
-                    // A completed review with negligible drift also extends
-                    // the tuning clock. No change in latency is required.
-                    date = CaptureDate{ingress_review_->phase + nominal_seconds, nominal_step,
-                                       CaptureUtcSource::ingress_estimate};
-                }
-            }
-            ingress_clock_ = clock;
-        }
-        frame_ += frames;
-        return date;
-    }
-
-    void reset() {
-        provider_.reset();
-        provider_active_ = false;
-        ingress_clock_.reset();
-        ingress_review_.reset();
-        frame_ = 0;
-        anchor_frame_ = 0;
-    }
-
-private:
-    struct ProviderObservation {
-        audio::TimePrediction timing;
-        std::uint64_t frame;
-    };
-    struct ClockRead {
-        std::chrono::system_clock::time_point wall;
-        std::chrono::steady_clock::time_point steady;
-    };
-    std::optional<ProviderObservation> provider_;
-    bool provider_active_ = false;
-    std::optional<ClockRead> ingress_clock_;
-    std::optional<IngressReview> ingress_review_;
-    std::uint64_t frame_ = 0;
-    std::uint64_t anchor_frame_ = 0;
-    bool simulated_=false;
-    std::uint64_t source_epoch_=0;
-    std::shared_ptr<station_clock::Source> source_;
-};
+using detail::CaptureDate;
+using detail::CaptureDateChange;
+using detail::CaptureDating;
+using detail::capture_utc_time;
+using detail::capture_refresh_frames;
 
 class AudioQueue {
 public:
@@ -724,6 +575,7 @@ public:
         CaptureUtcSource utc_source = CaptureUtcSource::unavailable;
         std::optional<double> uncertainty_seconds{};
         std::optional<HelperTuningReport> helper_tuning{};
+        std::optional<CarrierAcquisition> carrier_acquisition{};
         std::optional<std::uint64_t> tuning_generation{};
     };
     // Reserve packet metadata as well as samples. The additional queue
@@ -788,6 +640,7 @@ public:
                 item.iq.insert(item.iq.end(), items_.front().iq.begin(), items_.front().iq.end());
                 if (items_.front().helper_tuning)
                     item.helper_tuning = items_.front().helper_tuning;
+                item.carrier_acquisition = items_.front().carrier_acquisition;
                 queued_samples_ -= next_size;
                 items_.pop_front();
                 ++taken_packets;
@@ -915,9 +768,14 @@ class CaptureConverter {
     ReceiveCalibration calibration_;
     detail::SatelliteIf::Tracking tracking_;
     std::unique_ptr<detail::SatelliteIf> scout_;
+    double prior_hz_ = 0.;
     std::optional<detail::IfSideband> sideband_;
 
 public:
+    std::optional<CarrierAcquisition> carrier_acquisition() const {
+        if (!scout_) return {};
+        return CarrierAcquisition{prior_hz_, scout_->offset_hz(), scout_->supported()};
+    }
     explicit CaptureConverter(const Profile& profile, ReceiveCalibration calibration = {},
                               detail::SatelliteIf::Tracking tracking = detail::SatelliteIf::Tracking::general)
         : input_(audio_sample_rate, profile.sub9() ? sub9_intermediate_rate :
@@ -984,6 +842,7 @@ public:
                 sideband_->observe(real,imag,offset/calibration_.source_step(),audio_hz,observer);
             }
             if (steer) {
+                prior_hz_ = band.prior;
                 if (!scout_) scout_=std::make_unique<detail::SatelliteIf>(1./calibration_.source_step(),tracking_);
                 const auto ready=scout_->process(real,imag,band,stop);
                 real.resize(ready);
@@ -1186,6 +1045,7 @@ struct ReceiveBank::Impl {
     // live interference conditioner gathers enough future evidence.
     std::uint64_t input_gaps = 0, received = 0, emitted = 0, first = 0;
     bool streaming = false, needs_date = false, interruption_checked = false;
+    std::optional<InterruptedSearch> last_search;
     static constexpr std::size_t chunk = 16384;
     struct Anchor {
         std::uint64_t sample;
@@ -1361,14 +1221,26 @@ std::optional<Receipt> ReceiveBank::interrupted_data(std::stop_token stop) {
     if (b.receivers.size() > 1 && b.received != b.emitted)
         throw Error("Drain observed satellite input before checking an interrupted word.");
     b.interruption_checked = true;
+    std::optional<InterruptedSearch> closest;
     for (std::size_t i = 0; i < b.receivers.size(); ++i) {
-        if (auto receipt = b.receivers[i]->interrupted_data(stop)) {
+        auto receipt = b.receivers[i]->interrupted_data(stop);
+        if (stop.stop_requested()) return {};
+        // Compare margins for display only. The first admitted calendar
+        // still wins, independent of any other calendar's score.
+        if (auto search = b.receivers[i]->processing().interrupted_search;
+            search && (receipt || !closest || search->score-search->cutoff > closest->score-closest->cutoff)) {
+            search->calendar = i;
+            closest = search;
+        }
+        if (receipt) {
+            b.last_search = closest;
             // Preserve the same public priority as a full DATA search.
             // Never assign active: no later IQ can complete this interval.
             if (b.receivers.size() > 1) b.source = i;
             return receipt;
         }
     }
+    if (closest) b.last_search = closest;
     return {};
 }
 
@@ -1571,6 +1443,7 @@ Processing ReceiveBank::calendar_processing(std::size_t index) const {
 Processing ReceiveBank::processing() const {
     const auto& b = *impl_;
     auto result = b.receivers[b.source.value_or(0)]->processing();
+    result.interrupted_search = b.last_search;
     if (b.line_guard) result.interference = b.line_guard->report();
     if (b.receivers.size() > 1) {
         // A calendar change must not move cumulative job counts backwards.
@@ -1623,7 +1496,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::stop_token stop, const Observe& observe, const audio::CaptureMonitor& capture_observer,
             bool exclusive_audio, const audio::ReceiveTuning& tuning, audio::ChannelMode channels,
             ReceiveCalibration calibration, std::span<const ReceiveAlternative> alternatives,
-            const audio::CaptureMonitor& tuned_observer) {
+            const audio::CaptureMonitor& tuned_observer, const RecordCapture& record_capture) {
     profile.validate();
     if (!std::isfinite(calibration.sample_ppm) || std::abs(calibration.sample_ppm) > 200 ||
         !std::isfinite(calibration.shift_hz) || std::abs(calibration.shift_hz) > 2000)
@@ -1708,10 +1581,12 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     CaptureUtcSource capture_utc_source = CaptureUtcSource::unavailable;
     std::optional<std::uint64_t> capture_generation;
     std::optional<HelperTuningReport> helper_tuning;
+    std::optional<CarrierAcquisition> carrier_acquisition;
     const auto processing = [&] {
         auto state = receiver.processing();
         state.capture_utc_source = capture_utc_source;
         state.helper_tuning = helper_tuning;
+        state.carrier_acquisition = carrier_acquisition;
         return state;
     };
     const auto publish = [&](std::vector<Receipt> receipts = {}) {
@@ -1759,14 +1634,18 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 if (interrupted && profile.satellite_channel && !stop.stop_requested() &&
                     !queue.overflowed() && !iq_queue.overflowed()) {
                     auto receipt = receiver.interrupted_data(stop);
-                    if (receipt && !stop.stop_requested() && !queue.overflowed() && !iq_queue.overflowed())
-                        publish({std::move(*receipt)});
+                    if (!stop.stop_requested() && !queue.overflowed() && !iq_queue.overflowed()) {
+                        if (receipt) publish({std::move(*receipt)});
+                        else if (receiver.processing().interrupted_search) publish();
+                    }
                 }
             };
             while (auto item = iq_queue.take(stop)) {
                 if (stop.stop_requested()) break;
                 if(item->satellite_pass_end) {
-                    close_interval();
+                    // Score the final observed prefix before a multi-calendar
+                    // bank discards it. Only an already open stream can close.
+                    close_interval(true);
                     if(stop.stop_requested()||queue.overflowed()||iq_queue.overflowed())continue;
                     if(auto receipt=receiver.finish_satellite_pass())publish({std::move(*receipt)});
                     capture_generation.reset();
@@ -1781,6 +1660,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     capture_generation.reset();
                     capture_utc_source = CaptureUtcSource::unavailable;
                     helper_tuning.reset();
+                    carrier_acquisition.reset();
                     samples_since_update = 0;
                     publish();
                     continue;
@@ -1795,6 +1675,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 }
                 capture_generation = item->tuning_generation;
                 if (item->helper_tuning) helper_tuning = item->helper_tuning;
+                carrier_acquisition = item->carrier_acquisition;
                 samples_since_update += item->iq.size();
                 receiver.push_stream_batches(item->iq, false, stop, iq_queue.pending_samples(), [&](std::vector<Receipt> receipts) {
                     publish(std::move(receipts));
@@ -1814,12 +1695,49 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     });
 
     execution::Thread converter_worker([&] {
+        // Optional evidence is copied only on this worker. Callback failures
+        // cannot interrupt capture or turn missing samples into observations.
+        const auto record=[&](const RecordedCapture& block) noexcept {
+            if(record_capture)try{record_capture(block);}catch(...) {}
+        };
+        const auto record_boundary=[&](bool ended) {
+            RecordedCapture boundary{};
+            boundary.first_frame=input_frame;
+            boundary.discontinuity=!ended;
+            boundary.ended=ended;
+            record(boundary);
+        };
         try {
             const auto pcm_per_iq = static_cast<long double>(audio_sample_rate) * profile.iq_sample_period_ns() /
                 1'000'000'000 * calibration.source_step();
             std::uint64_t next_iq = 0;
             std::uint64_t dated_pcm = 0;
             std::optional<CaptureDate> date;
+            std::optional<CaptureDate> recording_clock;
+            std::uint64_t recording_clock_frame=0;
+            const auto raw_record=[&](std::span<const float> pcm,
+                                      std::optional<audio::TuningSegment> segment={},
+                                      std::optional<double> applied_center={}) {
+                if(!record_capture)return;
+                RecordedCapture block{};
+                block.pcm=pcm;
+                block.first_frame=input_frame;
+                block.tuning=std::move(segment);
+                block.applied_audio_center_hz=applied_center;
+                if(recording_clock) {
+                    block.utc_seconds=double(recording_clock->utc_seconds+
+                        static_cast<long double>(input_frame-recording_clock_frame)*recording_clock->seconds_per_frame);
+                    block.seconds_per_frame=recording_clock->seconds_per_frame;
+                    block.utc_source=recording_clock->source;
+                    block.uncertainty_seconds=recording_clock->uncertainty_seconds;
+                    if(input_frame==recording_clock_frame) {
+                        block.timing_revision=recording_clock->change==CaptureDateChange::ingress_revision;
+                        block.clock_discontinuity=recording_clock->change==CaptureDateChange::discontinuity;
+                        block.ingress_adjustment_seconds=double(recording_clock->ingress_adjustment_seconds);
+                    }
+                }
+                record(block);
+            };
             // Keep the capture clock independently of the one-shot IQ timestamp.
             // Frames skipped during an unassigned tuning interval still advance it.
             std::optional<CaptureDate> tuning_clock;
@@ -1835,6 +1753,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             const auto deliver_iq = [&](std::vector<Sample> iq) {
                 IqQueue::Item packet;
                 packet.tuning_generation = tuning_generation;
+                packet.carrier_acquisition = converter.carrier_acquisition();
                 if (pilot_tuner) {
                     pilot_tuner->observe(iq, stop);
                     packet.helper_tuning = pilot_tuner->report();
@@ -1887,6 +1806,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 auto item = queue.take();
                 if (!item) break;
                 if (item->discontinuity) {
+                    record_boundary(false);
+                    recording_clock.reset();recording_clock_frame=0;
                     if (tuning) {
                         break_tuning();
                         tuning_clock.reset();
@@ -1894,15 +1815,13 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     input_frame = 0;
                     continue;
                 }
+                if(item->date) {recording_clock=item->date;recording_clock_frame=input_frame;}
                 if (tuning) {
                     if (item->date) {
-                        if (tuning_clock) {
-                            const auto expected = tuning_clock->utc_seconds +
-                                static_cast<long double>(input_frame - tuning_clock_frame) * tuning_clock->seconds_per_frame;
-                            const double uncertainty = item->date->uncertainty_seconds.value_or(0) +
-                                tuning_clock->uncertainty_seconds.value_or(0);
-                            if (std::abs(item->date->utc_seconds - expected) > .05L + uncertainty)
-                                break_tuning();
+                        if (tuning_clock && !detail::continuous_capture_date(
+                                *tuning_clock, *item->date, input_frame - tuning_clock_frame)) {
+                            if(recording_clock)recording_clock->change=CaptureDateChange::discontinuity;
+                            break_tuning();
                         }
                         tuning_clock = item->date;
                         tuning_clock_frame = input_frame;
@@ -1973,7 +1892,16 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                                     throw Error(unsupported_band);
                             }
                         }
+                        auto recorded_segment=segment;
+                        if(recorded_segment) {
+                            const auto requested=recorded_segment->capture_correction_ms;
+                            const auto limit=audio::max_capture_correction_ms;
+                            recorded_segment->capture_correction_ms=tuning_generation==
+                                std::optional{recorded_segment->generation}&&!tuning_gap?capture_correction_ms:
+                                requested>=-limit&&requested<=limit?requested:0;
+                        }
                         if (!valid) {
+                            raw_record(std::span(item->samples).subspan(first,count),recorded_segment);
                             break_tuning();
                             input_frame += count;
                         } else {
@@ -2008,6 +1936,10 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                             const double pilot_offset = pilot_tuner ? pilot_tuner->offset_hz() : 0.;
                             const bool lsb = segment->satellite_if && segment->if_lsb;
                             const auto chunk=std::span(item->samples).subspan(first,count);
+                            if(recorded_segment)recorded_segment->capture_correction_ms=capture_correction_ms;
+                            const auto applied_center=(segment->satellite_if?detail::SatelliteIf::center_hz:center_frequency)+
+                                segment->offset_hz+(lsb?-pilot_offset:pilot_offset);
+                            raw_record(chunk,recorded_segment,applied_center);
                             if (tuned && !segment->satellite_if) tuned(chunk,audio_sample_rate);
                             converter.process(chunk, input_frame,
                                 (segment->satellite_if?detail::SatelliteIf::center_hz:center_frequency) +
@@ -2024,6 +1956,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     dated_pcm = input_frame;
                 }
                 if (!pilot_tuner) {
+                    raw_record(item->samples,{},center_frequency);
                     converter.process(item->samples, input_frame, center_frequency, deliver_iq, stop);
                 } else {
                     // Apply a measured correction only to subsequent PCM. Small
@@ -2031,6 +1964,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     constexpr std::size_t tuning_chunk = audio_sample_rate / 100;
                     for (std::size_t first = 0; first < item->samples.size() && !stop.stop_requested();) {
                         const auto count = std::min(tuning_chunk, item->samples.size() - first);
+                        raw_record(std::span(item->samples).subspan(first,count),{},
+                            center_frequency+pilot_tuner->offset_hz());
                         converter.process(std::span(item->samples).subspan(first, count), input_frame,
                             center_frequency + pilot_tuner->offset_hz(), deliver_iq, stop, false, true);
                         first += count;
@@ -2038,8 +1973,10 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 }
             }
             converter.drain_if(deliver_iq,stop);
+            record_boundary(true);
             converted.store(true,std::memory_order_release);
         } catch (...) {
+            record_boundary(true);
             converter_failure = std::current_exception();
             queue.close();
             iq_queue.close();
@@ -2233,34 +2170,12 @@ public:
         // The SO-50 serial worker must wake the relay first. It approaches
         // a sparse DATA opening in verified RX, before taking the PTT lease.
         const bool serial_approach = power.so50_activation && power.window && profile.mfsk_sparse_utc;
-        if (power.ready && !serial_approach && profile.address_mode == AddressMode::utc &&
-            (audio::minimum_lead_seconds() == 0. || profile.mfsk_sparse_utc)) {
-            // Approach the opening unkeyed for raw PCM and for long UTC
-            // grids even with buffered audio. The actual reservation is selected
-            // after readiness, since manual keying may take much longer.
-            const auto source=station_clock::endpoint();
-            const auto epoch=source?source->epoch():0;
-            const auto initial=wall_now();
-            const auto target = initial +
-                nanoseconds(helper_lead * profile.iq_sample_period_ns()) +
-                ceil<nanoseconds>(duration<double>(audio::minimum_lead_seconds())) +
-                milliseconds(profile.mfsk_sparse_utc ? 1000 : 500);
-            // Keep the helper, provider and operator lead before DATA.
-            const auto deadline=initial+(utc_data_start_at_or_after(target,profile)-target);
-            while (!stop.stop_requested()) {
-                if(station_clock::endpoint()!=source||(source&&source->epoch()!=epoch))
-                    throw Error("Matrix clock changed while approaching UTC opening.");
-                const auto delay=deadline-wall_now();
-                if(delay<=nanoseconds::zero())break;
-                const auto poll=source?microseconds(100):milliseconds(20);
-                execution::sleep_for(std::min(delay,duration_cast<nanoseconds>(poll)));
-            }
-            if(stop.stop_requested())throw Error("Matrix playback cancelled while approaching UTC opening.");
-        }
-        const auto preflight = [&] {
+        const bool prepared_window = power.window && bool(power.window->launch_authorized);
+        const auto preflight = [&](bool preparing = false) {
             if (!power.window) return;
-            const auto now = wall_now();
+            const auto actual = wall_now();
             const auto& window = *power.window;
+            const auto now = preparing ? std::max(actual, window.earliest) : actual;
             if (now < window.earliest)
                 throw Error("Matrix scheduled transmission has not reached its satellite window.");
             const auto helper = nanoseconds(helper_lead * profile.iq_sample_period_ns());
@@ -2272,7 +2187,7 @@ public:
             check_transmit_window(window, profile, data_start - helper, data_start,
                                   utc_transmit_word_address(profile, data_start, 0), words, helper_tail);
         };
-        preflight();
+        preflight(prepared_window);
         if (power.window) {
             wall_anchor_ = wall_now();
             steady_anchor_ = steady_clock::now();
@@ -2281,6 +2196,64 @@ public:
                 clock_source_=source.get();
             } else {simulated_clock_=false;clock_epoch_=0;clock_source_=nullptr;}
         }
+        if (prepared_window) {
+            // Opening the PCM device can take seconds on a physical rig.
+            // Do that ahead of the reservation and wait here without PTT.
+            // The GUI publishes permission only after its opening-time
+            // geometry check. Keep checking UTC while waiting for it.
+            while (!stop.stop_requested()) {
+                check_clock(false);
+                preflight(true);
+                if (wall_now() >= power.window->earliest &&
+                    power.window->launch_authorized->load(std::memory_order_acquire))break;
+                execution::sleep_for(simulated_clock_ ? microseconds(100) : milliseconds(10));
+            }
+            if (stop.stop_requested())throw Error("Matrix scheduled preparation cancelled before PTT.");
+            preflight();
+        }
+        const bool raw_long_opening=audio::minimum_lead_seconds()==0.&&
+            profile.utc_opening_period()>seconds(3);
+        if (power.ready && !serial_approach && profile.address_mode == AddressMode::utc &&
+            ((!prepared_window&&audio::minimum_lead_seconds()==0.) || raw_long_opening || profile.mfsk_sparse_utc)) {
+            // Output negotiation and GUI permission can finish just after a
+            // sparse opening. Approach its next grid in RX, keeping the PTT
+            // lease for readiness and PCM delivery. SO-50 does this in its
+            // serial activation sequence instead.
+            const auto source=station_clock::endpoint();
+            const auto epoch=source?source->epoch():0;
+            const auto lead=nanoseconds(helper_lead*profile.iq_sample_period_ns())+
+                ceil<nanoseconds>(duration<double>(audio::minimum_lead_seconds()));
+            const auto allowance=milliseconds(profile.mfsk_sparse_utc?1000:500);
+            const auto target_for=[&](UtcTime now) {
+                return utc_data_start_at_or_after(now+lead+allowance,profile);
+            };
+            auto opening=target_for(wall_now());
+            while (!stop.stop_requested()) {
+                if(station_clock::endpoint()!=source||(source&&source->epoch()!=epoch))
+                    throw Error("Matrix clock changed while approaching UTC opening.");
+                check_clock(false);
+                preflight();
+                if(prepared_window&&!power.window->launch_authorized->load(std::memory_order_acquire))
+                    throw Error("Matrix scheduled launch authorization was withdrawn before PTT.");
+                const auto now=wall_now();
+                const auto delay=opening-lead-allowance-now;
+                if(delay<=nanoseconds::zero()) {
+                    // A delayed host or accelerated clock may have crossed
+                    // this grid. Approach the fresh opening before keying.
+                    if(utc_data_start_at_or_after(now+lead+milliseconds(50),profile)>opening) {
+                        opening=target_for(now);
+                        continue;
+                    }
+                    break;
+                }
+                const auto poll=source?microseconds(100):milliseconds(20);
+                execution::sleep_for(std::min(delay,duration_cast<nanoseconds>(poll)));
+            }
+            if(stop.stop_requested())throw Error("Matrix playback cancelled while approaching UTC opening.");
+            preflight();
+        }
+        if(prepared_window&&!power.window->launch_authorized->load(std::memory_order_acquire))
+            throw Error("Matrix scheduled launch authorization was withdrawn before PTT.");
         if (!power.ready) { armed_ = true; return; }
         if (stop.stop_requested() || !power.ready(stop) || stop.stop_requested())
             throw Error("Matrix transmitter did not confirm readiness.");
@@ -2598,12 +2571,17 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
             // Adaptive coded-FSK transitions are part of the waveform for
             // every transmitter. Do not condition them on radio identity,
             // drive setting or a margin-dependent callback.
+            std::optional<UtcTime> committed;
             if (use_utc)
-                schedule_utc_transmission(profile, noise ? nullptr : &key, noise ? 1 : payloads.size(), 0, stop,
-                                          prepare, reservation_owner, courtesy.window ? &*courtesy.window : nullptr);
+                committed=schedule_utc_transmission(profile, noise ? nullptr : &key, noise ? 1 : payloads.size(), 0, stop,
+                                          prepare, reservation_owner, courtesy.window ? &*courtesy.window : nullptr,
+                                          0);
             if (playback_carrier && format.usable_passband_hz < playback_carrier->high_hz())
                 throw Error("Selected audio device cannot pass the configured Matrix carrier band");
-            if (use_utc) publish_schedule();
+            if (use_utc) {
+                publish_schedule();
+                if(courtesy.observe_data_start)courtesy.observe_data_start(*committed);
+            }
         }, playback_gain);
     if (monitor) monitor->finish();
 }
@@ -3263,9 +3241,10 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             const auto helper_tail = power.helper ? power.helper->tail_samples() : 0;
             gate.ready(profile, helper_lead, stop, payloads.size(), noise, helper_tail);
             if (use_utc) {
-                schedule_utc_transmission(profile, noise ? nullptr : &key, payloads.size(), helper_lead, stop, prepare,
+                const auto committed=schedule_utc_transmission(profile, noise ? nullptr : &key, payloads.size(), helper_lead, stop, prepare,
                                           {}, courtesy.window ? &*courtesy.window : nullptr, helper_tail);
                 publish_schedule();
+                if(courtesy.observe_data_start)courtesy.observe_data_start(committed);
             }
             report.supported = true;
         }, playback_gain);

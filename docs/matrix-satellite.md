@@ -425,6 +425,51 @@ radio bands. This is a visibility forecast. It does not establish relay
 availability, a fit to the destination or a TX reservation. A future
 message can already be scheduled while the satellite is below the horizon.
 
+If scheduling fails, check **Target**, enabled relays, the radio bands and
+CI-V dial coverage first. The panel distinguishes missing or stale
+predictions from a missing local pass. For a destination, the two sites
+also need overlapping visibility. A crossing alone cannot establish
+that the selected word length and repetitions fit.
+
+For a physical scheduled transmission the app may release half-duplex
+reception and prepare playback up to ten seconds before the opening.
+Preparation stays unkeyed. At the opening the GUI checks the station,
+frozen plan and current predictions again. The audio worker still checks
+UTC, readiness and fit on the permitted DATA grid. Cancelling during
+preparation withdraws permission. Virtual operation keeps its own clock
+and handoff at the opening. Compare **Window opens** with **Audio DATA
+committed** and the delay in seconds. The opening is the earliest
+permission to key. Audio handoff can require the next DATA grid even
+with everything ready. The commitment is the audio provider's scheduled
+start. RF onset requires a separate measurement.
+
+### Record a public Matrix pass
+
+On Satellite with **Live audio** and the public key, check **Record pass**
+before receiving or during a reception. Starting mid-pass captures only
+subsequent audio. Watch for the active recording and path. Uncheck to
+finish without stopping reception. A new session needs fresh consent.
+Recordings from separate instances use distinct directories. Leave the
+second instance on **Map only** when using it for the planetarium.
+
+The app creates a folder under `matrix-passes/` beside the satellite
+prediction directory. Each recording holds up to 900 seconds of mono
+48 kHz audio, about 173 MB. Keep these files together.
+
+* `capture.f32le` contains raw little-endian float samples before frequency
+  conversion. **Raw audio can contain private conversations.** Protect it
+  accordingly and remove the recording when its purpose is complete.
+* `capture.tsv` relates file offsets to the received frames, UTC source
+  and uncertainty, signed tuning, generation, IF settings and boundaries.
+  Honor the gaps. Adjacent saved samples need not be adjacent in time.
+* `session.txt` identifies the receiver settings. `events.tsv` preserves
+  numeric receiver evidence. Neither file stores the key or decoded text.
+
+The disk writer has its own bounded queue. Check the final status for
+missing blocks, missing events or a write failure before using a recording
+as evidence. The recording limit never supplies quiet slots or a DATA
+decision.
+
 Choose **Listen only** for an FT4/FT8 activity survey. While surveying,
 the tuning needle follows the survey frequency and the Matrix pair is a
 preview. Click the **Matrix** marker to return to that satellite's standard
@@ -959,8 +1004,9 @@ interpretation opens with a partial warning. Use **Info** for the bits.
 Words on opposite sides of a capture gap never join into one message.
 An interrupted prefix cannot be copied or used to open an attachment.
 
-For a repeated coded FSK word, a capture gap, device loss or finite input end can
-also trigger one last search after draining the actual audio. This
+For a repeated coded FSK word, a capture gap, device loss, a qualified
+pass boundary or finite input end can also trigger one last search
+after draining the actual audio. This
 applies to blind UTC reception of a single word on supported satellite
 profiles, before any DATA has been accepted in that interval. At most
 one 32-tone repetition may be missing. Only fully observed tones
@@ -971,6 +1017,22 @@ listener does not request this search. A device error is still reported.
 Queue overflow is a failure. The extra search currently uses the CPU
 and reports unavailable under a required GPU policy. A continuing
 recording of an RF fade uses the normal full-word detector.
+
+Long linear words with at least three repetitions and tones of at least
+one second use two fixed views in that final search. One gives every
+observed row equal weight. The other gives rows nearer the middle of
+the pass more weight, using `4t(1−t)` at each tone midpoint as a
+fraction of the physical word. It can help when both edges fade.
+Each view uses its own noise normalization. Both count toward the
+cutoff even if they agree. Neither view extrapolates missing tones.
+
+In **Pass and radio** and **Receiver processing**, **Satellite IF** shows
+the carrier scout's current offset and prior relative to the IF search
+centre. Tracking alone cannot verify a word. **Last interrupted search**
+shows the calendar, candidate count, peak, cutoff, missing IQ samples and
+decision. A miss shows the closest margin across the calendars searched.
+No proposed bits or address are exposed on a miss. Priority among
+admitted calendars is unchanged.
 
 | Relay | What Auto allows for |
 | --- | --- |
@@ -1757,68 +1819,80 @@ RF power, inhibit PTT or stop playback. The separate PTT check detects
 an actual return to receive.
 See the [attended test and mixer readings](../_ref/satellite/Astra-6.3/ic7100-field-log.md).
 
-**Check USB drive independently of RF POWER.** A full RF setting can
-coexist with low playback volume. On native Linux, a scheduled Auto
-message on RS-44, JO-97 or TO-108 can temporarily raise the paired
-IC-7100 PCM control. This applies at positive TX Volume up to 100% with
-uncalibrated audio, automatic CI-V keying, full envelope and an Auto
-power selection. **Incidental overlap never suppresses the mixer
-adjustment.** AO-7 avoidance acts when scheduling and rechecking the
-transmission. It requires
-equal, unmuted channels on the recognized 1 dB scale, initially at
-least −30 dB. The usual target is −12 dB with USB MOD 1–44 of 255.
-For fixed-channel coded MFSK at an actual **35 W setting** with a
-420–450 MHz TX dial and USB MOD exactly 44, the target is **−8 dB**.
-Auto's menu value alone cannot establish the power setting. Reducing
-TX Volume to 50% halves the digital amplitude at the same mixer reference.
-Above 100% the program leaves the mixer alone to avoid combining two
-boosts. Existing levels at or above the target are left alone.
-The app checks the pairing
-and mixer again before PTT and restores its own change on release.
-It leaves a subsequent operator change alone. Check the mixer after
-a disconnect or restoration warning. The change from −23 dB to −8 dB
-is a 15 dB audio adjustment. RF output and linearity still need measurement.
-See the [paired 70 cm readings](../_ref/satellite/Astra-6.3/measurements/ic7100-drive-20261227/README.md).
+**Check USB drive independently of RF POWER.** A full RF command can
+coexist with nearly silent audio. On native Linux, Auto prepares the
+paired IC-7100 playback control separately from the elevation curve.
+This applies to scheduled and immediate Matrix playback, including
+supported noise operation, at every Auto scale. It also applies to
+Legacy data, tracked Recovery probes and the paired satellite split
+lent to Fast or Matrix. Borrowed audio leaves PTT with the operator.
+Tuning, watching a map and receiving never request a drive change.
 
-**AO-73 does not borrow that mixer setting.** Check the paired codec
-before arming. On 31 December 2026 at Cedar Park, the normal GUI
+| Exciter and input | Paired playback reference |
+| --- | --- |
+| Linear USB-D or LSB-D, USB MOD 44/255 | **−8 dB**, including AO-73, lower elevation-curve settings and SO-131 |
+| FM-D, USB MOD 44/255 | **−12 dB** for deviation, including Tunnel packets and probes |
+| USB MOD 1–43 | **−12 dB** fallback with unverified drive |
+| Muted, unrecognized or higher USB MOD | No automatic increase. Verify the chain. Mute inhibits software keying. |
+
+Use **TX Volume 100%** for the reference waveform. A lower positive
+volume still attenuates it. At 50%, digital amplitude is halved.
+Courtesy and any waveform-specific limits still apply. A boost above
+100% or calibrated operation keeps its own audio chain. Fixed PEP
+selections retain their previous policies. The application leaves USB MOD
+unchanged. A recognized stereo codec must have matched, enabled channels
+at or above −30 dB with the expected 1 dB steps. A higher mixer setting
+stays in place. The app verifies the paired device and playback again
+before software keying. It restores its change on the original device
+when the playback owner releases it and preserves later operator edits.
+Check the mixer after a disconnect or restoration warning.
+
+The adjustment from −23 to −8 dB adds 15 dB of audio drive. The
+[paired 70 cm readings](../_ref/satellite/Astra-6.3/measurements/ic7100-drive-20261227/README.md)
+and [AO-73 Auto trial](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/README.md)
+support the linear reference across the curve on this station.
+Extending that reference to other linear waveforms is an engineering
+choice. Crest factor, ALC, antenna loading and radio protection can
+change actual power. Measure power into a load to establish a wattage
+floor. No raw meter value drives an automatic gain increase.
+
+Before keying, **Auto drive** in **Pass and radio** shows TX volume
+and the proposed PCM setting or why the mixer will stay unchanged.
+With a valid zero peak the monitor reports **No PO indicated yet**.
+An unavailable reading does not trigger this warning. Check audio
+routing and drive if PO remains at zero during DATA.
+
+After release, **Last TX** in **Pass and radio** retains the opening
+nominal setting, RF POWER and USB MOD readbacks, playback level and
+reference, and available raw PO, ALC, SWR and Vd observations. Unavailable
+readings are marked. A preflight without observed keying is identified
+separately. Check the paired codec before arming.
+
+On 31 December 2026 at Cedar Park, the normal GUI
 confirmed CI-V PTT and started playback with both PCM channels at
 −23 dB. The operator saw almost no Po. Raising both to −12 dB during
 the supervised transmission brought the indication to about 40% and
 then above 50% as the Auto power target also rose. This observation
 does not calibrate another station or establish the actual watts.
-With standard UHF Matrix Auto, the expected IC-7100 setting on this
+With the earlier UHF Matrix Auto rounding, the expected setting on this
 pass rose from 57% (19.95 W nominal) near 20° to 71% (24.85 W nominal)
 at the 49° peak and fell again. A 100% courtesy envelope does not
 change that curve. The [FUNcube team's operating guidance](https://funcube.org.uk/overview/)
 specifies a maximum uplink of 5 W into a 7 dBi antenna.
 
+The [Icom manual, pp. 3-22–3-23](https://icomuk.co.uk/files/icom/pdf/productmanual/ic-7100_eng_paper_0.pdf#page=54)
+describes Po as relative RF output and explains how ALC can limit it.
 The [IC-7100 meter table](https://www.manualowl.com/m/Icom/IC-7100/Manual/366347?page=361)
 maps raw Po 143 to 50% and 213 to 100%. The RF POWER control uses a
 different scale. [A nearby 435.425 MHz FM check](../_ref/satellite/Astra-6.3/measurements/ic7100-drive-20261227/FM-summary.csv)
 gave raw Po 212–214 at the maximum setting. An SSB data waveform can
 give a different reading.
 
-**SO-50 has a separate FM-D reference.** The
-[successful field transmission](../_ref/satellites/SO-50/20261229-1807/README.md#observed-radio-operation)
-used the paired codec at **−12 dB** and USB MOD **44**. At Auto 100%
-and an actual 50 W setting, a scheduled compact SO-50 train can borrow
-that level from a recognized weaker, matched pair under the same native
-playback and volume checks. It requires USB MOD exactly 44 and leaves
-that control unchanged. The 70 cm boost does not apply. This is one
-station's field reference. The deviation at another radio can differ.
-
-**SO-131 has a separate USB-D reference.** For a scheduled narrow-grid
-transmission with Auto at 100%, an actual 50 W setting near 145.925 MHz,
-automatic CI-V keying, uncalibrated output and TX Volume exactly 100%,
-the app can temporarily raise a recognized, matched native IC-7100
-playback pair to **−8 dB**. It requires USB MOD **44** at setup and
-rechecks that value before preparing the mixer. The same pairing and
-restoration checks apply. It leaves USB MOD and stronger settings alone.
-A reduced volume, calibrated audio, manual PTT or fixed watt setting
-does not authorize this adjustment. The [trial C station record](../_ref/satellites/SO-131/20261229-1652/field/README.md)
-used this mixer level with a higher digital peak. Measure the RF output
-separately when changing the radio or audio chain.
+The [SO-50 field transmission](../_ref/satellites/SO-50/20261229-1807/README.md#observed-radio-operation)
+used the −12 dB FM-D reference. The [SO-131 trial C record](../_ref/satellites/SO-131/20261229-1652/field/README.md)
+used −8 dB on a linear USB-D exciter with a higher digital peak. Select
+the reference by the actual uplink modulation. An FM relay can use a
+linear exciter.
 
 <a id="peak-limited-ic-7100-playback"></a>
 
@@ -2025,10 +2099,13 @@ the selected curve. Choose a numeric setting if the station will run
 at constant power. Measure its actual output. Matrix Console keeps its
 own fixed power and unit when you release satellite tuning.
 
-**IC-7100 USB** limits requests to the radio's nominal range and rounds
-down to whole percentage steps. The [IC-7100 ratings](https://www.icomjapan.com/lineup/products/131/?open=4)
-are 50 W on 144 MHz and 35 W on 430/440 MHz. A 20 W UHF request gives
-57% or 19.95 W in the model. A 40 W UHF request saturates at 100%.
+**IC-7100 USB** caps requests at the nominal band limit. Auto uses
+the lowest whole percentage step that reaches the target. A fixed
+wattage uses the highest step within its ceiling. The [IC-7100 ratings](https://www.icomjapan.com/lineup/products/131/?open=4)
+are 50 W on 144 MHz and 35 W on 430/440 MHz. On UHF, Auto
+20 W commands 58% (20.30 W nominal) and Auto 25 W commands 72%
+(25.20 W). Fixed 20 W commands 57% (19.95 W). A 40 W UHF request
+saturates at 100%.
 On extended dials the [scale is an estimate](../_ref/satellite/Astra-6.3/ic7100-power.md#extended-dials).
 
 **Below the first step the radio still receives 1%.** A smaller numeric
@@ -2926,7 +3003,7 @@ replaced the end of DATA from 11:16:45 UTC, followed by a separate
 Auto durations on manual dials. **Info** retained all ten bits. No
 expected word entered the receiver.
 
-An abrupt cut at 11:16:45 on the 1,775 Hz audio path yielded no GUI
+In the original replay, an abrupt cut at 11:16:45 on the 1,775 Hz audio path yielded no GUI
 receipt. A separate dated PCM replay through the native audio converter
 measured a peak of 9.460 against 9.831 for 5,700 terminal candidates.
 That extra audio conversion differs from direct I/Q reception, which
@@ -2936,6 +3013,28 @@ An independent test with a simulated tracking radio and moving 12 kHz
 IF recovered the bits in one run but failed to reproduce them reliably,
 including on intact input. These replays establish neither reliable
 live IC-7100 acquisition nor a delivery acknowledgement.
+
+With the two-view search, the same 290 s prefix gave **1004** at
+**878279066** on both native paths. Direct I/Q scored 10.7644 and the
+reconstructed audio scored 9.94645 against 9.9017. The audio converter
+withheld 216 IQ samples at the boundary, leaving 71,280 missing.
+Neither run supplied quiet or completion. The small audio margin makes
+this a useful regression, with no general claim about dropout tolerance.
+
+Desktop Auto results varied. One accelerated replay missed. In another
+the normal GUI displayed `ab3pi` as **Interrupted** on the first of five
+calendars. **Record pass** revealed an earlier timestamp discontinuity
+at 262.85 s, before the intended 290 s ALSA overrun. The first interval
+alone scored 9.95384 against 9.81345 with 288,480 missing IQ samples.
+The resumed segments yielded no additional DATA. Verify the actual
+boundaries in `capture.tsv` before comparing desktop and fixed-cut tests.
+
+With ingress dating from startup the rebuilt desktop also displayed
+**ab3pi** at the intended 290 s cutoff, with the same score, cutoff
+and missing sample count as the native PCM check. A separate replay
+lost device timestamps at 90.35 s and gave no receipt. See the
+[controlled desktop comparison](validation.md#recorded-receiver-controls).
+An early clock break can leave too few repetitions on either side.
 
 The [31 December field record](../_ref/satellites/AO-73/20261231-1107/README.md)
 preserves both [web-radio streams and listening copies](../_ref/satellites/AO-73/20261231-1107/remote/README.md),

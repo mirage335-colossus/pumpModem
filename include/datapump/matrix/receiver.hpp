@@ -461,9 +461,27 @@ struct InterferenceReport {
     std::uint64_t lookahead_samples = 0, pending_samples = 0, retrospective_samples = 0;
 };
 
+// Inspection only. A rejected hypothesis must never expose its word or
+// address, or become a DATA receipt through these diagnostics.
+struct InterruptedSearch {
+    std::size_t candidates = 0, calendar = 0;
+    double score = 0., cutoff = 0.;
+    std::uint64_t missing_suffix_samples = 0;
+    bool admitted = false;
+};
+
+struct CarrierAcquisition {
+    // Relative to the predicted IF centre. Support is a scout indication,
+    // independent of the modem's DATA decision.
+    double prior_hz = 0., offset_hz = 0.;
+    bool supported = false;
+};
+
 struct Processing {
     InterferenceReport interference{};
     std::optional<HelperTuningReport> helper_tuning{};
+    std::optional<InterruptedSearch> interrupted_search{};
+    std::optional<CarrierAcquisition> carrier_acquisition{};
     Work schedule, projection, cpu, gpu, coherent, statistical, timing, helper;
     Work opening_verification, coherent_opening_verification;
     std::uint64_t opening_rejections = 0, coherent_opening_rejections = 0;

@@ -490,7 +490,7 @@ correction. See the [JO-97 comparison and limitations](../_ref/satellite/Astra-6
 **RF power and audio drive.** Legacy Satellite and Matrix Satellite
 use the same ordered **TX power** menu. Each tab keeps its own selection.
 **Auto** uses the physical uplink frequency and transmitter elevation for
-LEO linear transponders. Its UHF station PEP limits are 35 W from 60° to
+LEO linear transponders. Its UHF station PEP targets are 35 W from 60° to
 90°, 25 W from 30° to 60°, 20 W from 15° to 30°, 25 W from 10° to 15°,
 and 35 W from −5° to 10°. VHF uses 50, 35, 30, 35 and 50 W over those
 same regions. Legacy ramps over five degrees on the lower-power side of
@@ -500,13 +500,15 @@ Outside the Auto elevation interval the profile does not authorize an
 automatic transmit level.
 
 The **Auto 400%**, **Auto 200%**, **Auto 150%**, **Auto 125%**,
-**Auto 75%** and **Auto 50%** choices scale those PEP limits. For FM and
+**Auto 75%** and **Auto 50%** choices scale those PEP targets. For FM and
 digipeater/tunnel services, Auto is a fixed 50 W PEP limit. GEO links use
 a static selection and default to **100 mW**. QO-100 is not available for
 IC-7100 transmission. Fixed watt selections are station PEP declarations.
-The IC-7100 drive is quantized in one-percent steps and capped at the
-radio's nominal output for its dial. The radio's displayed scale is not a
-calibrated measurement of antenna output.
+The IC-7100 uses the lowest whole-percent RF POWER setting that reaches
+the Auto target, capped at the dial's nominal rating. A fixed selection
+rounds down to stay within the declared ceiling. For example, 20 W on
+UHF gives 58% (20.30 W nominal) in Auto and 57% (19.95 W nominal) for
+fixed power. The displayed scale cannot verify antenna output.
 
 Operators remain responsible for selecting a suitable limit for their
 station, antenna, path, service and local rules. The documentation's
@@ -542,18 +544,24 @@ power does not scale those samples. A manual volume change still applies.
 Too little drive can give little useful output, while too much can cause
 distortion. Verify the signal separately before relying on a level.
 
-On direct Linux IC-7100 data sends, Legacy checks the radio's USB data
-source and drive and examines the paired playback mixer before PTT.
-An explicitly muted source prevents software transmission. With USB MOD
-1–44/255 and the recognized 0–128, 1 dB per step stereo control, equal
-unmuted channels at −30 through −13 dB temporarily rise to −12 dB.
-Legacy verifies that setting and restores it after PTT release if the
-operator has left it unchanged. It never lowers a higher level or
-automatically unmutes. Other scales, asymmetric settings, very low
-levels and missing metadata get no automatic boost. An unknown level
-needs operator verification. This adjustment applies only to direct
-Legacy playback. Voice, Matrix calibration and ordinary audio devices
-remain independent.
+On direct Linux IC-7100 data sends, Legacy checks USB modulation,
+the paired codec and its playback level before keying. With **Auto**
+and USB MOD **44/255**, linear data uses a **−8 dB** reference throughout
+the RF ramp. At USB MOD 1–43, or with fixed power at 1–44, the reference
+is −12 dB. Auto also scales Olivia and Contestia by 1.6 to bring their
+0.5 peak bound up to the 0.8 used by other Legacy waveforms. The user’s
+volume still applies once. Above 100% neither increase applies.
+
+Only equal, enabled channels at −30 dB or higher on the recognized
+0–128 stereo control with 1 dB steps can rise to a reference. Legacy
+preserves louder settings and leaves operator edits in place when
+restoring after PTT. A mute blocks software keying. Check unknown levels
+independently. See the [paired IC-7100 drive evidence](matrix-satellite.md#transmitting-under-direct-control).
+
+Fast and Matrix Console can use the same Auto reference while playing
+through a Legacy linear satellite data split. **You operate PTT** on
+these borrowed routes. The software releases the mixer when playback
+ends. Microphone voice and ordinary audio devices remain independent.
 
 **Setup** shows the paired mixer and USB MOD for satellite data.
 Check raw Po and ALC after sending. Zero Po merits a drive and output

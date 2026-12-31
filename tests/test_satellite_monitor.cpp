@@ -705,6 +705,7 @@ void explicit_transmission() {
         check(first.forward==0&&first.alc==38,"raw zero PO or nonzero ALC missing from meter snapshot");
         check(first.swr==42&&first.vd==83,"initial SWR or supply voltage missing");
         check(monitor.meter_status().find("PO 0/255 (n=1)")!=std::string::npos&&
+              monitor.meter_status().find("No PO indicated")!=std::string::npos&&
               monitor.meter_status().find("ALC 38/255 (n=1)")!=std::string::npos,"raw meter readout");
         std::array<Bytes,2> keyed_power;
         {
@@ -717,6 +718,7 @@ void explicit_transmission() {
         }
         await([&]{monitor.transmit_heartbeat();return monitor.meter_status().find("PO 5/255")!=std::string::npos;},
               "independent raw meter peak not updated",400);
+        check(monitor.meter_status().find("No PO indicated")==std::string::npos,"stale PO warning");
         check(monitor.transmit_heartbeat()&&monitor.transmit_error().empty(),"meter value interrupted playback");
         {
             std::lock_guard lock(radio->mutex);
@@ -861,6 +863,25 @@ void explicit_transmission() {
         output.request_stop();output.join();monitor.transmitting(false);
         std::lock_guard lock(radio->mutex);
         check(outcome==0&&!radio->keyed,"cancellation during key acknowledgement retained PTT");
+    }
+    {
+        const auto radio=std::make_shared<FakeRadio>();
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,.5),"changed manual drive preflight");
+        std::atomic<int> outcome=-1;
+        std::atomic<bool> current=true;
+        std::jthread output([&](std::stop_token stop) {
+            outcome=monitor.key_transmit(TransmitKeying::manual,stop,[&]{return current.load();});
+        });
+        await([&]{return monitor.status().find("waiting for manual")!=std::string::npos;},"manual drive wait");
+        current=false;
+        {std::lock_guard lock(radio->mutex);radio->keyed=1;}
+        await([&]{return outcome!=-1;},"manual drive recheck stalled");
+        check(outcome==0&&!monitor.transmit_heartbeat()&&count_tx(radio)==0,
+              "stale playback authorized audio after the manual PTT wait");
+        {std::lock_guard lock(radio->mutex);radio->keyed=0;}
+        monitor.transmitting(false);
     }
     {
         const auto radio=std::make_shared<FakeRadio>();

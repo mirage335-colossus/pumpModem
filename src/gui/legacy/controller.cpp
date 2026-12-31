@@ -1905,6 +1905,11 @@ bool Controller::operator_audio_tx() const {
     if(p.role==Impl::Role::external_satellite)return p.satellites.operator_audio_tx();
     return p.role==Impl::Role::external_console&&p.console_rig.operator_audio_tx();
 }
+std::optional<matrix_ui::Ic7100BorrowedDrive> Controller::borrowed_auto_linear() const {
+    const auto& p=*impl_;
+    if(p.closing||p.role!=Impl::Role::external_satellite)return {};
+    return p.satellites.borrowed_auto_linear();
+}
 std::string Controller::radio_dial() const {
     const auto& p=*impl_;
     return p.satellites.visible()?p.satellites.radio_dial():p.console_rig.radio_dial();

@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <limits>
 #include <locale>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -85,54 +86,20 @@ struct Ic7100Playback {
     bool strong_drive = false;
     bool operator==(const Ic7100Playback&) const = default;
 };
+inline bool ic7100_playback_matches(const Ic7100Usb& expected,const Ic7100Playback& original,
+        const Ic7100Usb& current,const Ic7100Playback& actual) {
+    // Missing dB metadata remains unavailable. A fresh paired USB identity
+    // is still required, while a known mute or any playback edit invalidates
+    // the original preflight observation.
+    return expected&&current==expected&&!original.muted&&!actual.muted&&actual==original;
+}
 
-// A codec adjustment changes the physical drive. Limit it to an ordinary
-// scheduled Matrix transfer using the native paired codec and full envelope.
-// Each condition is established by the caller from the current TX plan.
-struct Ic7100MatrixDrivePolicy {
-    bool requested=false, native=false, automatic_radio=false;
-    double selected_watts=0;
-    bool routine_relay=false, automatic_ptt=false, full_envelope=false;
-    bool scheduled=false, fixed_channel=false;
-    bool coded_mfsk=false;
-    double tx_dial_hz=0, applied_watts=0;
-};
-// TX Volume attenuates the samples relative to one prepared mixer level.
-// Never compound a user-selected digital boost with a mixer increase.
-inline bool ic7100_matrix_drive_requested(bool scheduled,bool calibrated,double playback_gain) {
-    return scheduled&&!calibrated&&playback_gain>0.&&playback_gain<=1.;
-}
-inline bool ic7100_so131_drive_requested(bool scheduled,bool calibrated,double playback_gain) {
-    return scheduled&&!calibrated&&playback_gain==1.;
-}
-inline bool ic7100_matrix_drive_allowed(const Ic7100MatrixDrivePolicy& p) {
-    return p.requested&&p.native&&p.automatic_radio&&std::isfinite(p.selected_watts)&&
-        p.selected_watts==0&&
-        p.routine_relay&&p.automatic_ptt&&p.full_envelope&&
-        p.scheduled&&p.fixed_channel;
-}
-inline bool ic7100_matrix_strong_drive_allowed(const Ic7100MatrixDrivePolicy& p) {
-    // The applied power and the active uplink identify the measured case.
-    return ic7100_matrix_drive_allowed(p)&&p.coded_mfsk&&
-        p.tx_dial_hz>=420.e6&&p.tx_dial_hz<=450.e6&&std::abs(p.applied_watts-35.)<1.e-6;
-}
-inline bool ic7100_so50_drive_allowed(const Ic7100MatrixDrivePolicy& p,int norad,
-                                      bool compact,std::optional<unsigned> usb_mod) {
-    // The supervised SO-50 field reference used this radio's 44/255 USB
-    // MOD and a paired -12 dB PCM setting. A known weaker native pair can
-    // borrow that fallback for a scheduled Auto 50 W compact FM-D train.
-    return norad==27607&&compact&&usb_mod==44&&p.requested&&p.native&&p.automatic_radio&&
-        p.selected_watts==0&&p.automatic_ptt&&p.full_envelope&&p.scheduled&&p.fixed_channel&&
-        p.coded_mfsk&&std::abs(p.tx_dial_hz-145850000.)<5000.&&p.applied_watts==50.;
-}
-inline bool ic7100_so131_drive_allowed(const Ic7100MatrixDrivePolicy& p,int norad,
-                                       bool narrow,std::optional<unsigned> usb_mod) {
-    // Trial C used this exact MOD level and a paired −8 dB codec at
-    // Auto 50 W on 145.925 MHz. Its PCM peak was greater than the native
-    // uncalibrated 0.7 peak at full TX Volume. Do not infer other levels.
-    return norad==101101&&narrow&&usb_mod==44&&p.requested&&p.native&&p.automatic_radio&&
-        p.selected_watts==0&&p.automatic_ptt&&p.full_envelope&&p.scheduled&&p.fixed_channel&&
-        p.coded_mfsk&&std::abs(p.tx_dial_hz-145925000.)<5000.&&p.applied_watts==50.;
+// The elevation curve sets RF POWER. The codec reference belongs to the
+// modulation and the paired output path, independent of satellite, elevation,
+// schedule and payload. Apply intentional digital attenuation only once.
+// An explicit boost or a calibrated amplitude must keep its original chain.
+inline bool ic7100_satellite_drive_allowed(bool automatic,double playback_gain,bool calibrated=false) {
+    return automatic&&!calibrated&&playback_gain>0.&&playback_gain<=1.;
 }
 
 // The description includes both channels, the switch and the actual dB
@@ -325,28 +292,46 @@ inline Ic7100Playback ic7100_playback(const Ic7100Usb& usb) {
     }
     return ic7100_pcm_access(usb,nullptr,0);
 }
+inline bool ic7100_playback_current(const Ic7100Usb& expected,const Ic7100Playback& original) {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    const auto current=ic7100_usb(expected.port,expected.serial);
+    if(current!=expected)return false;
+    const auto actual=ic7100_playback(expected);
+    return ic7100_playback_matches(expected,original,current,actual)&&
+        ic7100_usb(expected.port,expected.serial)==expected;
+#else
+    (void)expected;(void)original;
+    return false;
+#endif
+}
 
-// At USB MOD 44, supervised UHF and SO-131 comparisons on this IC-7100
-// support a −8 dB paired-codec reference. It is a PCM mixer target,
-// not an RF-power measurement or servo. The existing −12 dB path remains the
-// fallback for previously eligible cases. Unknown, muted, or already stronger
-// operator mixer settings remain untouched.
+// At USB MOD 44 the station used −8 dB throughout a linear Auto ramp,
+// including reduced RF settings. FM-D uses −12 dB for deviation. Preserve
+// the low-MOD fallback, mute, unknown scales and higher operator levels.
+// Neither setting measures RF power.
 inline bool ic7100_weak_drive_profile(std::optional<unsigned> usb_mod) {
     return usb_mod&&*usb_mod>0&&*usb_mod<=44;
 }
 inline bool ic7100_strong_drive_profile(std::optional<unsigned> usb_mod) {
     return usb_mod&&*usb_mod==44;
 }
-enum class Ic7100DriveTarget { none, fallback_minus_12_db, full_power_minus_8_db };
+enum class Ic7100DriveTarget { none, fallback_minus_12_db, linear_minus_8_db };
 inline int ic7100_drive_target_db(Ic7100DriveTarget target) {
     return target==Ic7100DriveTarget::fallback_minus_12_db?-12:
-        target==Ic7100DriveTarget::full_power_minus_8_db?-8:0;
+        target==Ic7100DriveTarget::linear_minus_8_db?-8:0;
+}
+inline std::string ic7100_drive_reference(const Ic7100Playback& original,
+        const Ic7100Playback& actual,Ic7100DriveTarget target) {
+    if(target==Ic7100DriveTarget::none)
+        return "unchanged playback · automatic reference unavailable for this USB MOD";
+    const auto level=std::to_string(ic7100_drive_target_db(target))+" dB reference";
+    return actual==original?"unchanged playback · already at "+level:"borrowed "+level;
 }
 inline Ic7100DriveTarget ic7100_drive_target(const Ic7100Playback& current,
         std::optional<unsigned> usb_mod,bool native_mixer,bool strong_eligible) {
     if(!native_mixer||current.muted||current.description.empty())return Ic7100DriveTarget::none;
     if(strong_eligible&&ic7100_strong_drive_profile(usb_mod)&&current.strong_drive)
-        return Ic7100DriveTarget::full_power_minus_8_db;
+        return Ic7100DriveTarget::linear_minus_8_db;
     return current.weak_drive&&ic7100_weak_drive_profile(usb_mod)?
         Ic7100DriveTarget::fallback_minus_12_db:Ic7100DriveTarget::none;
 }
@@ -363,5 +348,59 @@ inline Ic7100Playback ic7100_prepare_drive(const Ic7100Usb& usb,Ic7100PcmLease& 
         throw std::runtime_error("Cannot verify paired IC-7100 playback level");
     }
     return set;
+}
+
+// Fast or Matrix can borrow Legacy's satellite split with operator PTT.
+// Copy the pairing, never the panel or its radio owner, into the audio job.
+// The capability grants playback adjustment only, with no access to PTT.
+struct Ic7100BorrowedDrive {
+    Ic7100Usb device;
+    Ic7100Playback playback;
+    std::optional<unsigned> usb_mod;
+    std::shared_ptr<Ic7100PcmLease> prepare(std::string_view pcm,double gain,bool calibrated=false) const {
+        if(!ic7100_satellite_drive_allowed(true,gain,calibrated))return {};
+        if(!device||device.port==virtual_ic7100_port||device.pcm!=pcm||!usb_mod.value_or(0)||
+           !ic7100_playback_current(device,playback))
+            throw std::runtime_error("Check the paired satellite USB device, playback and USB MOD before transmitting");
+        auto lease=std::make_shared<Ic7100PcmLease>();
+        const auto prepared=ic7100_prepare_drive(device,*lease,playback,usb_mod,true,true);
+        if(!ic7100_playback_current(device,prepared))
+            throw std::runtime_error("Satellite USB playback changed before audio start");
+        return lease;
+    }
+};
+
+struct Ic7100TransmitSnapshot {
+    std::string station;
+    double opening_watts=0;
+    std::optional<unsigned> rf_power,usb_mod;
+    Ic7100Playback playback;
+    bool keyed=false;
+    std::string reference,meters;
+    void prepare_reference(bool adjust) {
+        if(keyed)return;
+        reference=adjust?"automatic reference pending":
+            playback.strong_drive&&!playback.weak_drive?
+            "unchanged playback · existing codec level at or above -12 dB":
+            "unchanged playback · automatic reference unavailable for this setup";
+    }
+};
+inline std::string ic7100_transmit_summary(const Ic7100TransmitSnapshot& tx) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out<<(tx.keyed?"Last TX":"TX preflight · no keyed playback observed");
+    if(!tx.station.empty())out<<" · "<<tx.station;
+    if(std::isfinite(tx.opening_watts)&&tx.opening_watts>0)
+        out<<" · opening RF setting "<<std::fixed<<std::setprecision(2)<<tx.opening_watts<<" W nominal";
+    out<<"\nRF POWER ";
+    if(tx.rf_power)out<<*tx.rf_power<<"/255";else out<<"unavailable";
+    out<<" · USB MOD ";
+    if(tx.usb_mod)out<<*tx.usb_mod<<"/255";else out<<"unavailable";
+    out<<" · settings at "<<(tx.keyed?"keying":"preflight");
+    out<<"\nTX USB playback · "<<(tx.playback.description.empty()?"level unavailable":tx.playback.description);
+    if(!tx.reference.empty())out<<" · "<<tx.reference;
+    if(tx.keyed)out<<'\n'<<(tx.meters.empty()?"PO unavailable · ALC unavailable · SWR unavailable · Vd unavailable":tx.meters);
+    out<<" · RF watts unmeasured";
+    return out.str();
 }
 }

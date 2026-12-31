@@ -517,7 +517,7 @@ struct Controller::Impl {
                     watts=satellite::power_watts(*selected,m.uplink_hz,position->elevation_deg,satellite::PowerRamp::legacy);
                     if(!(watts>0))return "Auto TX power is unavailable at the current elevation. Select an explicit TX power.";
                 }
-                if(satellite::ic7100_drive_watts(m.uplink_hz,watts)<=0.)
+                if(satellite::ic7100_planned_watts(m.uplink_hz,watts,*selected)<=0.)
                     return "Selected TX power is below the IC-7100 setting floor.";
             }
         }

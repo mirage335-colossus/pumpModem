@@ -30,10 +30,10 @@ development measurements only.
 Tunnel Auto applies a fixed 50 W PEP station limit to supported FM,
 digipeater and tunnel transmissions. The limit is independent of LEO
 elevation. The common power menu also provides scaled Auto choices and
-fixed PEP selections. The IC-7100 caps output at its nominal band rating
-and quantizes it by configured RF dial, so the 50 W station limit does
-not mean the UHF radio can produce 50 W. Below the first step the
-station must provide the necessary attenuation. Verify actual output
+fixed PEP selections. The IC-7100 rounds Auto up to the first sufficient
+whole-percent RF setting and fixed power down. The band rating caps
+both, so a 50 W target gives at most 35 W nominal on UHF. Below the
+first step the station must provide attenuation. Verify actual output
 independently. See the [shared PEP choices](matrix-satellite.md#choosing-tx-power).
 
 ## Continuous reception
@@ -455,7 +455,17 @@ offset. IC-7100 control uses
 the paired IC-7100 USB codec, left input and stereo playback. Tunnel
 sets the radio mode, dial and oscillator profile. **Gain (dBi)** is shared
 with Legacy and Matrix and affects the estimated downlink, including
-negative gain. Power remains the operator's fixed selection.
+negative gain. Antenna gain has no effect on the selected TX power.
+
+**FM-D drive.** Audio level sets deviation. On Auto, ordinary packets,
+active probes, noise and scheduled fields all use the paired IC-7100
+FM-D reference, even with USB-D reception. At USB MOD 1–44/255 and
+positive TX volume through 100%, a recognized weak stereo pair can
+rise to **−12 dB**. A higher volume leaves the mixer alone. Tunnel
+rechecks the device and playback before PTT. It can keep the setting
+between exchanges and restores it when releasing the session, preserving
+operator edits. Verify deviation and actual RF output separately.
+See the [paired drive checks](matrix-satellite.md#transmitting-under-direct-control).
 
 ## Operating procedure
 
@@ -1669,10 +1679,8 @@ discards this evidence. Approving a continuation prioritizes untried
 positions, while allowing previously attempted positions to be repeated.
 The transmitter never knows which ones arrived.
 
-The IC-7100 path verifies its paired playback device and applies the
-existing weak-drive correction only on a recognized native profile with
-TX volume at or below 100%. The original mixer setting is restored on
-release. A higher digital volume does not add a mixer increase.
+Scheduled fields also use the FM-D playback reference with fixed TX
+power. Ordinary fixed-power packets and probes leave the mixer alone.
 
 At 100× the first 60 replies contain 15 initialization equations and
 45 encrypted symbols. Every extra reply through 80 adds one distinct

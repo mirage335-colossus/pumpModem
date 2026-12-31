@@ -393,7 +393,8 @@ if(NOT DATAPUMP_BUILD_WASM)
     target_include_directories(test_matrix_satellite_recordings PRIVATE src)
     target_link_libraries(test_matrix_satellite_recordings PRIVATE datapump_gui_application datapump_matrix datapump_satellite)
     target_compile_definitions(test_matrix_satellite_recordings PRIVATE
-      SATELLITE_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements")
+      SATELLITE_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements"
+      AO73_20261231_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/AO-73/20261231-1107")
     # Explicit offline field replay only. Neither capture support library
     # belongs to the application or the regular synthetic test suite.
     find_library(DATAPUMP_HF_SNDFILE NAMES sndfile libsndfile.so.1)
@@ -451,6 +452,8 @@ if(NOT DATAPUMP_BUILD_WASM)
     add_test(NAME matrix_auxiliary COMMAND test_matrix_auxiliary)
     add_executable(test_matrix_audio tests/test_matrix_audio.cpp src/gui/matrix/satellite_link.cpp)
     target_include_directories(test_matrix_audio PRIVATE src)
+    target_compile_definitions(test_matrix_audio PRIVATE
+      AO73_20261231_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/AO-73/20261231-1107")
     target_link_libraries(test_matrix_audio PRIVATE datapump_matrix datapump_satellite)
     add_test(NAME matrix_audio COMMAND test_matrix_audio)
     add_test(NAME matrix_audio_sub9 COMMAND test_matrix_audio --sub9-audio)
@@ -614,6 +617,11 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   add_executable(test_gui_matrix tests/test_gui_matrix.cpp)
   target_link_libraries(test_gui_matrix PRIVATE datapump_gui_application datapump_matrix datapump)
   add_test(NAME gui_matrix COMMAND test_gui_matrix)
+  add_executable(test_matrix_pass_recording tests/test_matrix_pass_recording.cpp)
+  target_include_directories(test_matrix_pass_recording PRIVATE src)
+  target_link_libraries(test_matrix_pass_recording PRIVATE datapump_gui_application datapump_matrix datapump)
+  add_test(NAME matrix_pass_recording COMMAND test_matrix_pass_recording)
+  set_tests_properties(matrix_pass_recording PROPERTIES LABELS "matrix;gui" TIMEOUT 30)
   # The family replays check a wall-clock deadline. Do not compete with
   # another complete Matrix simulation during this check.
   set_tests_properties(gui_matrix PROPERTIES RUN_SERIAL TRUE)

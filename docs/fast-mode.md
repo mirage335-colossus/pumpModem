@@ -581,6 +581,13 @@ explicit Legacy voice operation continue to use ordinary audio in either
 setting. WideIF does not add a Fast pass scheduler, automatic keying or
 satellite loopback. Use a matching Fast waveform at both ends.
 
+For live playback through a Legacy linear satellite data split, operate
+PTT yourself. With Legacy **TX power → Auto**, the paired Linux IC-7100
+can temporarily raise weak stereo playback to −8 dB at USB MOD 44/255
+or −12 dB at 1–43. Your TX volume still applies. Above 100% the mixer
+stays unchanged. Check actual RF output separately. See the
+[shared drive checks](matrix-satellite.md#transmitting-under-direct-control).
+
 The tuner retains the [full satellite scale](legacy-frequencies.md).
 Click or type a downlink offset. Start a drag or a 100 Hz wheel step
 in the top third for downlink, the bottom third for uplink, or the

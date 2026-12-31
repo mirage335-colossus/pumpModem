@@ -1,6 +1,7 @@
 #pragma once
 #include "../ui_contract.hpp"
 #include "../bitmap.hpp"
+#include "../matrix/ic7100_mixer.hpp"
 #include "clock_control.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/receive_tuning.hpp"
@@ -31,6 +32,9 @@ public:
     // A paired radio may still receive while using its mic or an RX-only pass.
     void set_radio_audio(std::optional<std::string> device,bool can_play=true,
                          audio::ReceiveTuning tuning={},std::uint64_t epoch=0,double radius_hz=0.);
+    // A borrowed satellite route leaves PTT with the operator. Only its
+    // paired playback reference may be held during a live send.
+    void set_satellite_drive(std::optional<matrix_ui::Ic7100BorrowedDrive>);
     double satellite_search_radius() const;
     // Declared C/N0 (dB-Hz) and reserve over Fast's admitted preset (dB).
     std::optional<std::pair<double,double>> virtual_link_budget() const;

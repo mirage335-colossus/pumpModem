@@ -408,6 +408,7 @@ public:
         for(int i=0;i<8*n;++i)window_[i]=float(.5-.5*std::cos(std::numbers::pi*i/(4*n)));
     }
     double offset_hz() const {return frequency_;}
+    bool supported() const {return locked_;}
     std::size_t process(std::span<float> re,std::span<float> im,const audio::IfBand& band,std::stop_token stop={}) {
         // The compact FM grid can use another 500 Hz on each side
         // within the same ±7.5 kHz history and 500 Hz tracking reserve.

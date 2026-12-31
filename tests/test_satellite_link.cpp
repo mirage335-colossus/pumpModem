@@ -321,15 +321,15 @@ void elevation_power() {
           satellite_drive_watts(vhf,up,settings)==45,
           "Auto ignored scaling or used distance, antenna gain or receiver elevation");
     settings.automatic_power=true;
-    check(satellite_drive_watts(uhf,up,settings)==29.75&&
+    check(satellite_drive_watts(uhf,up,settings)==30.1&&
           satellite_drive_watts(uhf,down,settings)==35&&satellite_drive_watts(vhf,down,settings)==50,
-          "USB did not round scaled power down or respect the hardware limit");
+          "USB did not round scaled Auto up or respect the hardware limit");
     settings.watts=40;
     check(satellite_drive_watts(vhf,up,settings)==40&&satellite_drive_watts(uhf,up,settings)==35,
           "manual PEP inherited an Auto multiplier or missed the USB limit");
     settings.watts=0;
     settings.auto_scale=1.;
-    check(satellite_drive_watts(uhf,up,settings)==19.95&&
+    check(satellite_drive_watts(uhf,up,settings)==20.3&&
           satellite_drive_watts(uhf,path(500,90),settings)==35,
           "AO-73 gained an additional gain-based or modeled demand reduction");
 }

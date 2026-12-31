@@ -2412,6 +2412,48 @@ void matrix_pass_use_controls() {
           "A LEO pass duration leaked into GEO or vanished on return");
 }
 
+void matrix_satellite_no_pass_diagnostics() {
+    using F=ui::Field;
+    using C=ui::Command;
+    using namespace matrix_ui;
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="live";
+    panel.poll(1'800'000'000.,true,false,false);
+    const auto draft=panel.prediction_draft();
+    const auto elements=draft.current?draft.current->elements.at(39444):satellite::builtin_elements().at(39444);
+    const satellite::Orbit orbit(elements.line1,elements.line2);
+    const double utc=orbit.epoch_utc();
+    const auto point=orbit.at(utc,{}).value();
+    panel.poll(utc,true,false,false);
+    get(F::satellite_latitude).text=std::to_string(point.latitude_deg);
+    get(F::satellite_longitude).text=std::to_string(point.longitude_deg);
+    const auto catalog=satellite::catalog();
+    const auto found=std::ranges::find(catalog,39444,&satellite::Mode::norad);
+    check(found!=catalog.end(),"AO-73 missing from satellite diagnostic fixture");
+    const auto index=static_cast<std::size_t>(found-catalog.begin());
+    check(panel.activate(C::satellite_set_site)&&
+          panel.select(F::satellite_target,"mode-"+std::to_string(index))&&
+          panel.select(F::satellite_operation,"track")&&
+          panel.select(F::satellite_bands,"microwave"),
+          "Could not configure the selected-target no-pass diagnostic");
+    panel.poll(utc,true,false,false);
+    const auto& status=get(F::satellite_status).text;
+    // "Incl. microwave" still includes UHF. It cannot exclude AO-73.
+    check(status.find("AO-73 U/v")!=std::string::npos&&
+          status.find("outside the selected frequency range")==std::string::npos&&
+          status.find("No eligible pass. Select a target")==std::string::npos,
+          "An in-band AO-73 target was incorrectly excluded");
+    check(panel.select(F::satellite_bands,"amateur"),"Could not enable AO-73's operating band");
+    panel.poll(utc-8*86400.,true,false,false);
+    check(get(F::satellite_status).text.find("elements are from the future")!=std::string::npos,
+          "A future element epoch was not distinguished from stale predictions");
+    panel.poll(utc+8*86400.,true,false,false);
+    check(get(F::satellite_status).text.find("elements are over seven days old")!=std::string::npos,
+          "Old elements were not reported with the stale prediction guidance");
+}
+
 void matrix_clock_sync_controls() {
     using F=ui::Field;
     using namespace std::chrono_literals;
@@ -9203,6 +9245,7 @@ int main(int argc,char* argv[]) {
         }
         if(argc==2&&std::string_view(argv[1])=="--pass-use") {
             matrix_pass_use_controls();
+            matrix_satellite_no_pass_diagnostics();
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--station-fhss") {
@@ -9337,6 +9380,7 @@ int main(int argc,char* argv[]) {
         matrix_private_message_history();
         matrix_private_message_workflow();
         matrix_pass_use_controls();
+        matrix_satellite_no_pass_diagnostics();
         matrix_clock_sync_controls();
         matrix_carrier_console_controls();
         matrix_fhss_controls_and_link_round_trip();

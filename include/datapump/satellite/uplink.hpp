@@ -103,6 +103,19 @@ inline double ic7100_drive_watts(double tx_dial_hz,double requested_watts) {
     return std::min(requested_watts,percent*ic7100_power_scale_watts(tx_dial_hz)/100.);
 }
 
+// Auto specifies a nominal target. Choose the first whole RF POWER step
+// that can reach it, capped at the exciter's rating. A fixed selection
+// remains a ceiling. Keep this distinction at the planning boundary so
+// repeated conversion by the rig cannot lower an already planned step.
+inline double ic7100_planned_watts(double dial_hz,double requested,TxPower selection) {
+    if(!selection.automatic())return ic7100_drive_watts(dial_hz,requested);
+    const int base=ic7100_power_percent(dial_hz,requested);
+    if(!base||!(selection.scale>0&&selection.scale<=4))return 0.;
+    const double rated=ic7100_power_scale_watts(dial_hz);
+    const int step=base+int(base<100&&base*rated/100.<requested);
+    return step*rated/100.;
+}
+
 // Reference demand for link diagnostics and simulated traffic only.
 inline constexpr double nominal_output_target=.20;
 // The catalog contains sensitive payloads, intermittent service and

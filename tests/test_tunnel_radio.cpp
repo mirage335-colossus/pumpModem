@@ -509,6 +509,67 @@ int main() try {
         rejects([&]{scheduled.transmit(field_dials,10,pcm,true);},"playback level is unknown");
         check(key_count()==before,"Unknown paired codec metadata reached PTT");
         scheduled.stop();
+        tunnel_ui::Settings settings;
+        auto ordinary=dials;
+        settings.prepare_fm(ordinary);
+        rejects([&]{scheduled.transmit(ordinary,10,pcm,true);},"playback level is unknown");
+        check(key_count()==before,"Unknown Auto packet playback reached PTT");
+        scheduled.stop();
+    }
+    {
+        // Exercise the same Auto policy for ordinary packets, noise and
+        // USB-D return probes. No system mixer is opened by this fixture.
+        tunnel_ui::Settings settings;
+        settings.tx_power={0,.5};
+        auto ordinary=dials;
+        settings.prepare_fm(ordinary);
+        check(!ordinary.scheduled_fm&&ordinary.allow_drive&&
+              settings.planned_radio_watts(145825000)==25.&&
+              settings.planned_radio_watts(435825000)==25.2,
+              "Tunnel scaled Auto missed the next available RF step or codec reference");
+        auto probe=slow_dials;
+        settings.prepare_fm(probe);
+        check(probe.ssb_rx&&probe.allow_drive,"USB-D reply disabled the FM-D uplink reference");
+        for(double gain:{0.,1.01,1.75}) {
+            settings.volume=gain;
+            auto option=dials;
+            settings.prepare_fm(option);
+            check(!option.allow_drive,"Auto changed the codec with zero or boosted TX Volume");
+            settings.prepare_fm(option,true);
+            check(!option.allow_drive,"Scheduled FM-D compounded digital gain");
+        }
+        settings.volume=.75;
+        settings.tx_power={25.};
+        auto fixed=dials;
+        settings.prepare_fm(fixed);
+        check(!fixed.allow_drive&&settings.planned_radio_watts(435825000)==24.85,
+              "Fixed Tunnel power changed the mixer or exceeded its ceiling");
+        settings.prepare_fm(fixed,true);
+        check(fixed.allow_drive,"Manual scheduled FM-D lost its paired drive reference");
+        auto paired=hardware;
+        paired.native_mixer=true;
+        bool edited=false;
+        paired.playback=[&](const auto&) {
+            return matrix_ui::Ic7100Playback{edited?"Operator edit":"Paired FM reference",false,false,true};
+        };
+        tunnel_ui::Radio auto_radio(paired,[]{auto result=std::make_unique<Transport>();active_transport=result.get();return result;});
+        const auto before=key_count();
+        rejects([&]{auto_radio.transmit(probe,10,pcm,true,{},[&]{return probe;},[&] {
+            edited=true;return true;
+        });},"playback changed");
+        edited=false;
+        rejects([&]{auto_radio.transmit(ordinary,10,pcm,true,{},[&]{return dials;});},"profile");
+        check(key_count()==before,"Changed Auto drive or callback profile reached PTT");
+        ordinary.tx_hz=435825000;
+        expected_power_watts=25.2;
+        settings.tx_power={0,.5};
+        auto_radio.transmit(ordinary,settings.planned_radio_watts(ordinary.tx_hz),pcm,true);
+        unkeyed();
+        edited=true;
+        rejects([&]{auto_radio.transmit(ordinary,25.2,pcm,true);},"playback changed");
+        check(key_count()==before+1,"A stale paired playback setting triggered another TX");
+        auto_radio.stop();
+        expected_power_watts=10.;
     }
     {
         tunnel_ui::Radio scheduled(hardware,[]{auto result=std::make_unique<Transport>();active_transport=result.get();return result;});

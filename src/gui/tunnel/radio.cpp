@@ -41,8 +41,8 @@ struct Radio::Impl {
     audio::ChannelMode capture_channel=audio::ChannelMode::left_mono;
     std::unique_ptr<satellite::Rig> rig;
     matrix_ui::Ic7100PcmLease drive_lease;
-    std::optional<matrix_ui::Ic7100Playback> scheduled_playback;
-    bool scheduled_drive_prepared=false;
+    std::optional<matrix_ui::Ic7100Playback> verified_playback;
+    std::optional<unsigned> prepared_usb_mod;
     satellite::RigPlan plan;
     unsigned packet_norad=0;
     bool passive_page=false;
@@ -273,8 +273,8 @@ struct Radio::Impl {
         }
         configured=false;manual_device.clear();capture_channel=audio::ChannelMode::left_mono;
         scheduled_fm.reset();
-        scheduled_playback.reset();
-        scheduled_drive_prepared=false;
+        verified_playback.reset();
+        prepared_usb_mod.reset();
         {
             std::lock_guard lock(mutex);
             clear_locked();capture_error={};capture_ready=false;capture_finished=false;suppress=false;capture_passband_hz=0;
@@ -374,30 +374,34 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
     try {
         auto playback=s.hardware.playback(s.usb);
         if(playback.muted)throw std::runtime_error("IC-7100 USB playback is muted");
-        if(requested.scheduled_fm&&s.hardware.native_mixer) {
-            const auto paired=s.hardware.discover(s.usb.port,s.usb.serial);
-            if(!paired||paired!=s.usb)
-                throw std::runtime_error("Paired IC-7100 USB device changed before scheduled FM-D playback");
-            if(playback.description.empty())
-                throw std::runtime_error("Paired IC-7100 playback level is unknown for scheduled FM-D");
-            if(s.scheduled_playback&&playback!=*s.scheduled_playback)
-                throw std::runtime_error("Paired IC-7100 playback changed during scheduled FM-D operation");
-            if(s.scheduled_drive_prepared&&!requested.allow_drive) {
+        const bool native=s.hardware.native_mixer&&s.usb.port!=matrix_ui::virtual_ic7100_port;
+        const auto usb_mod=s.rig->usb_mod_level();
+        if(native) {
+            s.paired();
+            if(playback.description.empty()&&(requested.scheduled_fm||requested.allow_drive))
+                throw std::runtime_error("Paired IC-7100 playback level is unknown for FM-D");
+            if(s.verified_playback&&playback!=*s.verified_playback)
+                throw std::runtime_error("Paired IC-7100 playback changed during FM-D operation");
+            if(s.prepared_usb_mod&&!requested.allow_drive) {
                 if(!s.drive_lease.restore())
                     throw std::runtime_error("Paired mixer restoration unconfirmed");
-                s.scheduled_drive_prepared=false;
+                s.prepared_usb_mod.reset();
                 playback=s.hardware.playback(s.usb);
                 if(playback.muted||playback.description.empty())
                     throw std::runtime_error("Paired IC-7100 playback readback failed after mixer restore");
-                s.scheduled_playback=playback;
-            } else if(requested.allow_drive&&!s.scheduled_drive_prepared) {
-                playback=matrix_ui::ic7100_prepare_drive(s.usb,s.drive_lease,playback,
-                    s.rig->usb_mod_level(),s.hardware.native_mixer,false);
-                s.scheduled_playback=playback;
-                s.scheduled_drive_prepared=true;
-            } else {
-                s.scheduled_playback=playback;
+            } else if(requested.allow_drive) {
+                if(!usb_mod.value_or(0))throw std::runtime_error("IC-7100 USB MOD is muted or unavailable");
+                if(s.prepared_usb_mod&&s.prepared_usb_mod!=usb_mod)
+                    throw std::runtime_error("IC-7100 USB MOD changed during FM-D operation");
+                if(!s.prepared_usb_mod) {
+                    // The uplink is always FM-D, even for a USB-D reply.
+                    // Use the deviation reference, never the linear drive.
+                    playback=matrix_ui::ic7100_prepare_drive(s.usb,s.drive_lease,playback,
+                        usb_mod,s.hardware.native_mixer,false);
+                    s.prepared_usb_mod=usb_mod;
+                }
             }
+            s.verified_playback=playback;
         }
         audio::Options options;
         options.exclusive=true;
@@ -434,14 +438,17 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
                 s.tune(plan,token);
                 s.discard(true);
             }
-            if(requested.scheduled_fm&&s.hardware.native_mixer) {
-                const auto current=s.hardware.discover(s.usb.port,s.usb.serial);
-                if(!current||current!=s.usb||s.hardware.playback(s.usb)!=playback)
-                    throw std::runtime_error("Paired IC-7100 device or playback changed during scheduled FM-D preparation");
-            }
             const auto error=s.rig->key_transmit([&] {
-                return !token.stop_requested()&&(!still_authorized||still_authorized())&&
-                       (!station||station->epoch()==epoch);
+                if(token.stop_requested()||(still_authorized&&!still_authorized())||
+                   (station&&station->epoch()!=epoch))return false;
+                // Slot authorization can wait, and Doppler can retune. Check
+                // the actual playback path after both, just before PTT.
+                if(native) {
+                    s.paired();
+                    if(s.rig->usb_mod_level()!=usb_mod||s.hardware.playback(s.usb)!=playback)
+                        throw std::runtime_error("Paired IC-7100 playback changed during FM-D preparation");
+                }
+                return !token.stop_requested();
             });
             if(!error.empty())throw std::runtime_error(error);
             keyed=true;
@@ -460,10 +467,10 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
     try {release_error=s.rig->finish_transmit();}
     catch(const std::exception& error) {release_error=error.what();}
     std::string mixer_error;
-    if(failure) {
+    if(failure||!release_error.empty()) {
         const bool restored=s.drive_lease.restore();
-        s.scheduled_playback.reset();
-        s.scheduled_drive_prepared=false;
+        s.verified_playback.reset();
+        s.prepared_usb_mod.reset();
         if(!restored)mixer_error="paired mixer restoration unconfirmed";
     }
     if(release_error.empty())s.discard(false);

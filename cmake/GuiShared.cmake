@@ -52,7 +52,8 @@ if(NOT TARGET datapump_gui_application)
     src/gui/legacy/satellite_panel.cpp src/gui/legacy/satellite_map.cpp src/gui/legacy/satellite_passes.cpp
     src/gui/legacy/console_rig.cpp src/gui/satellite_scale.cpp src/gui/transceiver.cpp
     src/gui/matrix/satellite_map.cpp src/gui/matrix/satellite_panel.cpp src/gui/matrix/satellite_link.cpp src/gui/matrix/satellite_transfer.cpp
-    src/gui/matrix/controller.cpp src/gui/matrix/screen.cpp src/gui/matrix/tone_scope.cpp src/gui/matrix/waterfall.cpp)
+    src/gui/matrix/controller.cpp src/gui/matrix/screen.cpp src/gui/matrix/tone_scope.cpp src/gui/matrix/waterfall.cpp
+    src/gui/matrix/pass_recording.cpp)
   add_dependencies(datapump_gui_application datapump_gui_boundary)
   target_include_directories(datapump_gui_application PUBLIC src/gui)
   # Static-library link dependencies still reach the executable, but modem

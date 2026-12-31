@@ -1,19 +1,114 @@
 #include "../src/gui/matrix/ic7100_mixer.hpp"
 
 #include <cmath>
+#include <array>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <cstdarg>
+
+#ifdef DATAPUMP_IC7100_ALSA_MIXER
+namespace lease_fixture {
+bool active=false,fail_write=false,fail_readback=false;
+unsigned reads=0,writes=0;
+int last_fd=-1;
+std::array<long,2> values{105,105};
+}
+// The lease keeps a duplicated file descriptor. Exercise its actual ioctl
+// lifetime on a private pipe, without opening an audio or control device.
+extern "C" int ioctl(int fd,unsigned long request,...) noexcept {
+    using namespace lease_fixture;
+    if(!active){errno=EBADF;return -1;}
+    if(::fcntl(fd,F_GETFD)<0)return -1;
+    va_list arguments;va_start(arguments,request);
+    auto* data=va_arg(arguments,snd_ctl_elem_value*);
+    va_end(arguments);
+    last_fd=fd;
+    if(request==SNDRV_CTL_IOCTL_ELEM_READ) {
+        ++reads;
+        if(fail_readback&&writes==1){fail_readback=false;errno=EIO;return -1;}
+        std::copy(values.begin(),values.end(),data->value.integer.value);
+        return 0;
+    }
+    if(request==SNDRV_CTL_IOCTL_ELEM_WRITE) {
+        ++writes;
+        if(fail_write){fail_write=false;errno=EIO;return -1;}
+        std::copy_n(data->value.integer.value,values.size(),values.begin());
+        return 0;
+    }
+    errno=EINVAL;return -1;
+}
+#endif
 
 namespace {
 using namespace datapump::gui::matrix_ui;
 void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
+#ifdef DATAPUMP_IC7100_ALSA_MIXER
+void lease_restoration() {
+    int pipe_fds[2];
+    check(::pipe(pipe_fds)==0,"Cannot create private lease fixture");
+    struct Close {int a,b;~Close(){::close(a);::close(b);lease_fixture::active=false;}} close{pipe_fds[0],pipe_fds[1]};
+    auto reset=[] {
+        using namespace lease_fixture;
+        active=true;fail_write=fail_readback=false;reads=writes=0;last_fd=-1;values={105,105};
+    };
+    snd_ctl_elem_value original{},wanted{};
+    original.value.integer.value[0]=original.value.integer.value[1]=105;
+    wanted.value.integer.value[0]=wanted.value.integer.value[1]=116;
+    reset();
+    int owned=-1;
+    {
+        Ic7100PcmLease lease;
+        const auto opened=::fcntl(pipe_fds[0],F_DUPFD_CLOEXEC,0);
+        check(opened>=0,"Cannot open a private lease control");
+        const bool applied=lease.apply(opened,original,wanted,2);
+        ::close(opened);
+        check(applied&&lease_fixture::values==std::array<long,2>{116,116},"Native PCM lease could not apply the fallback");
+        // Initial preparation uses the caller's open control. Restoration
+        // must still work after that handle closes, using the owned copy.
+        check(lease.restore()&&lease_fixture::values==std::array<long,2>{105,105},"Lease failed to restore both PCM channels");
+        owned=lease_fixture::last_fd;
+        check(owned!=opened&&lease.restore(),"Lease failed to own its duplicated control or release idempotently");
+        check(::fcntl(owned,F_GETFD)<0&&errno==EBADF,"Restored lease retained its descriptor");
+    }
+    reset();
+    {
+        Ic7100PcmLease lease;
+        check(lease.apply(pipe_fds[0],original,wanted,2),"Lease operator-edit setup");
+        lease_fixture::values={112,113};
+    }
+    check(lease_fixture::values==std::array<long,2>{112,113}&&lease_fixture::writes==1,
+          "Destruction overwrote a later operator mixer edit");
+    reset();lease_fixture::fail_readback=true;
+    {
+        Ic7100PcmLease lease;
+        check(!lease.apply(pipe_fds[0],original,wanted,2)&&lease_fixture::values==std::array<long,2>{105,105},
+              "Failed prepare readback did not roll back the PCM change");
+    }
+    reset();lease_fixture::values={104,105};
+    {
+        Ic7100PcmLease lease;
+        check(!lease.apply(pipe_fds[0],original,wanted,2)&&!lease_fixture::writes,
+              "Preparation overwrote an operator edit since preflight");
+    }
+    reset();
+    {
+        Ic7100PcmLease lease;
+        check(lease.apply(pipe_fds[0],original,wanted,2),"Failed-restore fixture preparation");
+        lease_fixture::fail_write=true;
+        check(!lease.restore()&&lease_fixture::values==std::array<long,2>{116,116},"Restore failure was reported successful");
+    }
+}
+#endif
 }
 
 int main() {
     try {
+#ifdef DATAPUMP_IC7100_ALSA_MIXER
+        lease_restoration();
+#endif
         const auto db=ic7100_pcm_gain_db(105,0,128,1,-12800,100);
         check(db && *db==-23., "ALSA dB scale conversion");
         const auto low=ic7100_pcm_gain_db(0,0,128,1,-12800,0x10000u|100u);
@@ -47,115 +142,13 @@ int main() {
         }
         check(!ic7100_weak_drive_profile({})&&!ic7100_weak_drive_profile(0)&&ic7100_weak_drive_profile(44)&&
               !ic7100_weak_drive_profile(45),"USB drive guard");
-        const Ic7100MatrixDrivePolicy allowed{
-            .requested=true,.native=true,.automatic_radio=true,.selected_watts=0,
-            .routine_relay=true,.automatic_ptt=true,.full_envelope=true,
-            .scheduled=true,.fixed_channel=true};
         for(double gain:{.0001,.5,.95,1.})
-            check(ic7100_matrix_drive_requested(true,false,gain),
+            check(ic7100_satellite_drive_allowed(true,gain),
                   "software attenuation also removed the prepared mixer reference");
         for(double gain:{-1.,0.,1.05,1.75,std::numeric_limits<double>::quiet_NaN()})
-            check(!ic7100_matrix_drive_requested(true,false,gain),"mute or boost requested mixer change");
-        check(!ic7100_matrix_drive_requested(false,false,.5)&&!ic7100_matrix_drive_requested(true,true,.5),
+            check(!ic7100_satellite_drive_allowed(true,gain),"mute or boost requested mixer change");
+        check(!ic7100_satellite_drive_allowed(false,.5)&&!ic7100_satellite_drive_allowed(true,.5,true),
               "manual or calibrated playback requested mixer change");
-        check(ic7100_matrix_drive_allowed(allowed),"ordinary scheduled native drive was excluded");
-        auto so50=allowed;
-        so50.routine_relay=false;so50.coded_mfsk=true;so50.tx_dial_hz=145850000.;so50.applied_watts=50.;
-        check(ic7100_so50_drive_allowed(so50,27607,true,44),"SO-50 field-reference fallback excluded");
-        for(auto member:{&Ic7100MatrixDrivePolicy::requested,&Ic7100MatrixDrivePolicy::native,
-                         &Ic7100MatrixDrivePolicy::automatic_radio,&Ic7100MatrixDrivePolicy::automatic_ptt,
-                         &Ic7100MatrixDrivePolicy::full_envelope,&Ic7100MatrixDrivePolicy::scheduled,
-                         &Ic7100MatrixDrivePolicy::fixed_channel,&Ic7100MatrixDrivePolicy::coded_mfsk}) {
-            auto denied=so50;denied.*member=false;
-            check(!ic7100_so50_drive_allowed(denied,27607,true,44),"SO-50 fallback lost a required eligibility condition");
-        }
-        for(int id:{25544,101101,44909})
-            check(!ic7100_so50_drive_allowed(so50,id,true,44),"SO-50 PCM reference leaked to another relay");
-        check(!ic7100_so50_drive_allowed(so50,27607,false,44)&&
-              !ic7100_so50_drive_allowed(so50,27607,true,{})&&
-              !ic7100_so50_drive_allowed(so50,27607,true,43)&&
-              !ic7100_so50_drive_allowed(so50,27607,true,45),"SO-50 waveform or USB MOD reference was guessed");
-        for(double watts:{0.,25.,49.9,100.}) {
-            auto denied=so50;denied.applied_watts=watts;
-            check(!ic7100_so50_drive_allowed(denied,27607,true,44),"SO-50 fallback ignored actual Auto 50 W setting");
-        }
-        for(double watts:{1.,50.,std::numeric_limits<double>::quiet_NaN()}) {
-            auto denied=so50;denied.selected_watts=watts;
-            check(!ic7100_so50_drive_allowed(denied,27607,true,44),"SO-50 fallback overwrote an explicit RF policy");
-        }
-        for(double hz:{145840000.,435850000.,std::numeric_limits<double>::quiet_NaN()}) {
-            auto denied=so50;denied.tx_dial_hz=hz;
-            check(!ic7100_so50_drive_allowed(denied,27607,true,44),"SO-50 fallback ignored the actual uplink band");
-        }
-        auto so131=so50;
-        so131.tx_dial_hz=145925000.;
-        check(ic7100_so131_drive_requested(true,false,1.),"SO-131 full-volume native request excluded");
-        for(double gain:{.0001,.5,.95,0.,-1.,1.05,std::numeric_limits<double>::quiet_NaN()})
-            check(!ic7100_so131_drive_requested(true,false,gain),"SO-131 changed a user TX Volume setting");
-        check(!ic7100_so131_drive_requested(false,false,1.)&&
-              !ic7100_so131_drive_requested(true,true,1.),"SO-131 manual or calibrated playback requested a codec loan");
-        check(ic7100_so131_drive_allowed(so131,101101,true,44),"SO-131 measured paired-codec reference excluded");
-        for(auto member:{&Ic7100MatrixDrivePolicy::requested,&Ic7100MatrixDrivePolicy::native,
-                         &Ic7100MatrixDrivePolicy::automatic_radio,&Ic7100MatrixDrivePolicy::automatic_ptt,
-                         &Ic7100MatrixDrivePolicy::full_envelope,&Ic7100MatrixDrivePolicy::scheduled,
-                         &Ic7100MatrixDrivePolicy::fixed_channel,&Ic7100MatrixDrivePolicy::coded_mfsk}) {
-            auto denied=so131;denied.*member=false;
-            check(!ic7100_so131_drive_allowed(denied,101101,true,44),"SO-131 codec loan lost a required guard");
-        }
-        for(int id:{25544,27607,44909})
-            check(!ic7100_so131_drive_allowed(so131,id,true,44),"SO-131 codec reference leaked to another satellite");
-        check(!ic7100_so131_drive_allowed(so131,101101,false,44)&&
-              !ic7100_so131_drive_allowed(so131,101101,true,{})&&
-              !ic7100_so131_drive_allowed(so131,101101,true,43)&&
-              !ic7100_so131_drive_allowed(so131,101101,true,45),"SO-131 grid or USB MOD reference was guessed");
-        for(double watts:{0.,25.,49.9,100.,std::numeric_limits<double>::quiet_NaN()}) {
-            auto denied=so131;denied.applied_watts=watts;
-            check(!ic7100_so131_drive_allowed(denied,101101,true,44),"SO-131 reference ignored applied Auto 50 W");
-        }
-        for(double watts:{-1.,1.,50.,std::numeric_limits<double>::quiet_NaN()}) {
-            auto denied=so131;denied.selected_watts=watts;
-            check(!ic7100_so131_drive_allowed(denied,101101,true,44),"SO-131 reference overrode an explicit watt policy");
-        }
-        for(double hz:{145850000.,145920000.,145930000.,435925000.,std::numeric_limits<double>::quiet_NaN()}) {
-            auto denied=so131;denied.tx_dial_hz=hz;
-            check(!ic7100_so131_drive_allowed(denied,101101,true,44),"SO-131 reference ignored its measured uplink");
-        }
-        for(double hz:{145921000.,145928000.}) {
-            auto doppler=so131;doppler.tx_dial_hz=hz;
-            check(ic7100_so131_drive_allowed(doppler,101101,true,44),"SO-131 reference rejected normal uplink Doppler");
-        }
-        auto strong=allowed;
-        strong.coded_mfsk=true;
-        strong.tx_dial_hz=435.1e6;
-        strong.applied_watts=35.;
-        check(ic7100_matrix_strong_drive_allowed(strong),"Auto at actual full UHF power was excluded");
-        strong.coded_mfsk=false;
-        check(!ic7100_matrix_strong_drive_allowed(strong),"uncoded format received stronger drive");
-        strong.coded_mfsk=true;
-        for(double hz:{145.9e6,1.2e9,std::numeric_limits<double>::quiet_NaN()}) {
-            auto denied=strong;
-            denied.tx_dial_hz=hz;
-            check(!ic7100_matrix_strong_drive_allowed(denied),"unexpected frequency received stronger drive");
-        }
-        for(double watts:{0.,20.,34.99,40.,std::numeric_limits<double>::quiet_NaN()}) {
-            auto denied=strong;
-            denied.applied_watts=watts;
-            check(!ic7100_matrix_strong_drive_allowed(denied),"non-full UHF power received stronger drive");
-        }
-        for(auto member:{&Ic7100MatrixDrivePolicy::requested,&Ic7100MatrixDrivePolicy::native,
-                         &Ic7100MatrixDrivePolicy::automatic_radio,&Ic7100MatrixDrivePolicy::routine_relay,
-                         &Ic7100MatrixDrivePolicy::automatic_ptt,&Ic7100MatrixDrivePolicy::full_envelope,
-                         &Ic7100MatrixDrivePolicy::scheduled,&Ic7100MatrixDrivePolicy::fixed_channel}) {
-            auto denied=strong;
-            denied.*member=false;
-            check(!ic7100_matrix_drive_allowed(denied)&&!ic7100_matrix_strong_drive_allowed(denied),"missing drive condition accepted");
-        }
-        auto denied=strong;
-        for(double watts:{-1.,.002,1.,4.,35.,40.,1500.,std::numeric_limits<double>::quiet_NaN(),
-                          std::numeric_limits<double>::infinity()}) {
-            denied.selected_watts=watts;
-            check(!ic7100_matrix_drive_allowed(denied)&&!ic7100_matrix_strong_drive_allowed(denied),"explicit or invalid watt limit accepted");
-        }
         Ic7100PcmLease inert;
         check(inert.restore()&&inert.restore(),"empty mixer release");
         const auto ready=ic7100_pcm_description(0,128,1,-12800,100,{105,105},{1});
@@ -163,16 +156,44 @@ int main() {
         const auto at_minus9=ic7100_pcm_description(0,128,1,-12800,100,{119,119},{1});
         const auto at_minus8=ic7100_pcm_description(0,128,1,-12800,100,{120,120},{1});
         const auto higher=ic7100_pcm_description(0,128,1,-12800,100,{121,121},{1});
+        const Ic7100Usb paired{"/dev/ttyUSB99","hw:CARD=TEST,DEV=0","paired","generation-1",{}};
+        check(ic7100_playback_matches(paired,at_minus12,paired,at_minus12)&&
+              ic7100_playback_matches(paired,higher,paired,higher),
+              "Unchanged native levels failed final read-only preflight");
+        auto replacement=paired;replacement.generation="generation-2";
+        auto mute=at_minus12;mute.muted=true;
+        check(!ic7100_playback_matches(paired,at_minus12,replacement,at_minus12)&&
+              !ic7100_playback_matches(paired,at_minus12,{},at_minus12)&&
+              !ic7100_playback_matches(paired,at_minus12,paired,mute)&&
+              !ic7100_playback_matches(paired,at_minus12,paired,higher)&&
+              !ic7100_playback_matches(paired,at_minus12,paired,{}),
+              "Final unchanged-drive preflight accepted mute, edit, lost metadata or a replaced codec");
+        check(ic7100_playback_matches(paired,{},paired,{})&&
+              !ic7100_playback_matches(paired,{},replacement,{})&&
+              !ic7100_playback_matches({}, {}, {}, {}),
+              "Unavailable metadata must retain fresh pairing without inventing a drive observation");
+        const Ic7100BorrowedDrive loan{paired,ready,44};
+        check(!loan.prepare(paired.pcm,1.,true)&&!loan.prepare(paired.pcm,1.25),
+              "calibrated or boosted borrowed playback changed its codec");
+        bool stale=false;
+        try { (void)loan.prepare("different endpoint",1.); } catch(const std::runtime_error&) { stale=true; }
+        check(stale,"stale borrowed endpoint accepted");
+        check(ic7100_drive_reference(ready,at_minus12,Ic7100DriveTarget::fallback_minus_12_db)==
+                  "borrowed -12 dB reference"&&
+              ic7100_drive_reference(at_minus8,at_minus8,Ic7100DriveTarget::linear_minus_8_db)==
+                  "unchanged playback · already at -8 dB reference"&&
+              ic7100_drive_reference(higher,higher,Ic7100DriveTarget::none).find("borrowed")==std::string::npos,
+              "Reference provenance claimed an unchanged operator level was borrowed");
         check(ready.weak_drive&&ready.strong_drive&&at_minus12.strong_drive&&at_minus9.strong_drive&&
               at_minus8.strong_drive&&!higher.strong_drive,"paired PCM reference recognition boundaries");
-        check(ic7100_drive_target(ready,44,true,true)==Ic7100DriveTarget::full_power_minus_8_db&&
-              ic7100_drive_target(at_minus12,44,true,true)==Ic7100DriveTarget::full_power_minus_8_db&&
-              ic7100_drive_target(at_minus9,44,true,true)==Ic7100DriveTarget::full_power_minus_8_db&&
-              ic7100_drive_target(at_minus8,44,true,true)==Ic7100DriveTarget::full_power_minus_8_db,
-              "USB MOD 44 eligible UHF cases choose −8 dB target");
-        check(ic7100_drive_target(ready,44,true,ic7100_so131_drive_allowed(so131,101101,true,44))==
-                  Ic7100DriveTarget::full_power_minus_8_db&&
-              ic7100_drive_target_db(Ic7100DriveTarget::full_power_minus_8_db)==-8,
+        check(ic7100_drive_target(ready,44,true,true)==Ic7100DriveTarget::linear_minus_8_db&&
+              ic7100_drive_target(at_minus12,44,true,true)==Ic7100DriveTarget::linear_minus_8_db&&
+              ic7100_drive_target(at_minus9,44,true,true)==Ic7100DriveTarget::linear_minus_8_db&&
+              ic7100_drive_target(at_minus8,44,true,true)==Ic7100DriveTarget::linear_minus_8_db,
+              "USB MOD 44 linear Auto cases choose −8 dB target");
+        check(ic7100_drive_target(ready,44,true,true)==
+                  Ic7100DriveTarget::linear_minus_8_db&&
+              ic7100_drive_target_db(Ic7100DriveTarget::linear_minus_8_db)==-8,
               "SO-131 eligible playback did not select its measured −8 dB reference");
         check(ic7100_drive_target(ready,43,true,true)==Ic7100DriveTarget::fallback_minus_12_db&&
               ic7100_drive_target(ready,45,true,true)==Ic7100DriveTarget::none&&
@@ -194,6 +215,32 @@ int main() {
         check(ic7100_pcm_description(0,128,1,-12800,100,{105},{2}).description.empty() &&
               ic7100_pcm_description(0,128,1,-12800,100,{105,105},{}).description.empty() &&
               ic7100_playback({}).description.empty(), "invalid mixer accepted");
+        Ic7100TransmitSnapshot report{.station="AO-73 · paired output",.opening_watts=20.30,.rf_power=148,.usb_mod=44,
+            .playback=at_minus8,.keyed=true,.reference="borrowed -8 dB reference",
+            .meters="Raw peaks · PO 0/255 (n=1) · ALC 38/255 (n=1) · uncalibrated"};
+        const auto summary=ic7100_transmit_summary(report);
+        report.prepare_reference(false);
+        report.prepare_reference(true);
+        check(ic7100_transmit_summary(report)==summary,
+              "Post-key setup or a status read replaced the observed borrowed reference");
+        check(summary.find("Last TX · AO-73 · paired output")!=summary.npos&&
+              summary.find("opening RF setting 20.30 W nominal")!=summary.npos&&
+              summary.find("RF POWER 148/255")!=summary.npos&&summary.find("USB MOD 44/255")!=summary.npos&&
+              summary.find("PCM 120/128 (-8.00 dB, on)")!=summary.npos&&
+              summary.find("PO 0/255 (n=1)")!=summary.npos&&summary.find("RF watts unmeasured")!=summary.npos,
+              "TX evidence lost its setting, observed zero or lack of RF calibration");
+        report.rf_power.reset();report.usb_mod.reset();report.meters.clear();
+        const auto missing=ic7100_transmit_summary(report);
+        check(missing.find("RF POWER unavailable")!=missing.npos&&missing.find("USB MOD unavailable")!=missing.npos&&
+              missing.find("PO unavailable")!=missing.npos&&missing.find("PO 0/255")==missing.npos,
+              "Missing meter observations were retained as zero");
+        report.keyed=false;
+        report.prepare_reference(false);
+        check(report.reference.find("existing codec level at or above -12 dB")!=std::string::npos&&
+              report.reference.find("borrowed")==std::string::npos,
+              "A recognized existing codec level was misreported as borrowed or unavailable");
+        check(ic7100_transmit_summary(report).find("no keyed playback observed")!=std::string::npos,
+              "Cancelled preflight claimed a keyed transmission");
         std::cout << "IC-7100 mixer conversion tests passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

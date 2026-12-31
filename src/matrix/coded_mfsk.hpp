@@ -834,7 +834,7 @@ public:
     // score, variance and conditional log MGF, as in omit_prefix(). The
     // projected history and its sample cursor remain unchanged.
     Result score_interrupted(const MfskCode& code, std::uint64_t start, float ppm,
-                             float cutoff, std::uint64_t observed_end) const {
+                             float cutoff, std::uint64_t observed_end, bool edge_fade) const {
         if (start < origin_) return {};
         const auto scale = 1. / (1. + ppm * 1.e-6);
         const auto written = next_ / stride_;
@@ -856,6 +856,25 @@ public:
             };
             const auto result = score_rows(code, cutoff, get);
             if (!w || result.score > best.score) best = {result.word, result.score, w};
+            if (edge_fade) {
+                // A weak pass edge can occupy many tones. Use a fixed
+                // parabolic taper in physical word time, independent of
+                // which word, position, start or aperture scored best.
+                // Scale the entire row, including the conditional null
+                // distribution used by finish(). Missing rows stay zero.
+                const float duration = float(code.tones.size() * looks_ * look);
+                const auto tapered = [&](const auto& tone) {
+                    auto row = get(tone);
+                    const float t = (tone.offset + .5f * looks_ * look) / duration;
+                    const float weight = 4.f * t * (1.f - t);
+                    for (unsigned i = 0; i < positions_; ++i) row.power[i] *= weight;
+                    row.mean *= weight;
+                    row.variance *= weight * weight;
+                    return row;
+                };
+                const auto faded = score_rows(code, cutoff, tapered);
+                if (faded.score > best.score) best = {faded.word, faded.score, w};
+            }
         }
         return best;
     }
@@ -1263,9 +1282,9 @@ public:
         return std::visit([&](const auto& d) { return d.score(code, start, ppm, cutoff); }, data_);
     }
     Result score_interrupted(const MfskCode& code, std::uint64_t start, float ppm,
-                             float cutoff, std::uint64_t observed_end) const {
+                             float cutoff, std::uint64_t observed_end, bool edge_fade) const {
         return std::visit([&](const auto& d) {
-            return d.score_interrupted(code, start, ppm, cutoff, observed_end);
+            return d.score_interrupted(code, start, ppm, cutoff, observed_end, edge_fade);
         }, data_);
     }
     bool project_prediction(const Profile& p, const MfskCode& code, std::span<const Sample> input,

@@ -1299,8 +1299,8 @@ void comparative_passes() {
     // and separately exercise the elevation profile on the same orbits.
     struct Comparison {unsigned index; double fixed,automatic,deficit;};
     for(const auto [i,fixed,automatic,deficit]:{
-            Comparison{1,2.1,26.25,0},Comparison{5,2.8,35,0},
-            Comparison{6,10,44.5,16},Comparison{7,9.8,33.25,30.75}}) {
+            Comparison{1,2.1,26.6,0},Comparison{5,2.8,35,0},
+            Comparison{6,10,45,16},Comparison{7,9.8,33.6,30.75}}) {
         const auto elements=builtin_elements().at(catalog()[i].norad);
         const Orbit orbit(elements.line1,elements.line2);
         const auto passes=predict_common_passes(orbit,cedar,nearby,now,86400.);
@@ -1340,16 +1340,16 @@ void comparative_passes() {
                 fixed_35.watts=35.;
                 const auto control=assess_transfer(orbit,op,cedar,nearby,fixed_35,now,1,1);
                 require(!control.transfer&&control.sensitivity_deficit_db==.25&&
-                        alternate&&alternate->link.effective_watts==33.25&&
+                        alternate&&alternate->link.effective_watts==33.6&&
                         alternate->link.relay.compression_db>0&&alternate->min_margin_db>=13&&
                         std::abs(alternate->end_utc-alternate->start_utc-126.976)<1e-5&&
                         alternate->end_utc<op.window.end_utc,
                         "TO-108 rounded link or ordinary omnidirectional forecast changed");
                 // A modest directional receiver enables a shorter calendar
-                // at 32.9 W opening PEP on the same pass.
+                // at 33.25 W opening PEP on the same pass.
                 s.peer_gain_db=6;
                 alternate=plan_transfer(orbit,op,cedar,nearby,s,now,1,1);
-                require(alternate&&alternate->link.effective_watts==32.9&&alternate->min_margin_db>=13&&
+                require(alternate&&alternate->link.effective_watts==33.25&&alternate->min_margin_db>=13&&
                         alternate->link.plan.profile.copies==110&&
                         alternate->link.plan.profile.mfsk_interleave_depth()==2&&
                         alternate->link.plan.profile.fsk_rate_hz()==62.5&&

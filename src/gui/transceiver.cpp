@@ -235,6 +235,10 @@ void Transceiver::route_audio() {
     matrix.set_radio_audio(modem=="matrix"?paired:std::nullopt,follows_legacy,
                            modem!="matrix"||playback,dial,epoch,
                            follows_legacy?legacy.satellite_norad():std::nullopt);
+    const auto drive=paired&&!paired->empty()&&playback&&legacy_satellite()?
+        legacy.borrowed_auto_linear():std::nullopt;
+    fast.set_satellite_drive(modem=="fast"?drive:std::nullopt);
+    matrix.set_satellite_drive(modem=="matrix"?drive:std::nullopt);
 }
 OscillatorAccess Transceiver::oscillator_access() const {
     if(ats()) {

@@ -109,6 +109,8 @@ public:
     std::string radio_mode() const;
     std::string radio_audio(bool external=false) const;
     bool operator_audio_tx() const;
+    // Only an external modem borrowing the paired linear DATA split.
+    std::optional<matrix_ui::Ic7100BorrowedDrive> borrowed_auto_linear() const;
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
     double scale_uplink_hz() const;

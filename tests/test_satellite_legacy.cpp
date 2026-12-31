@@ -605,6 +605,24 @@ void test_shared_power() {
     // Legacy uses the common direct PEP profile and applies no Matrix
     // courtesy, link rescue or antenna-gain reduction.
     const legacy::Config cw{legacy::Mode::morse,700};
+    for(const int norad:{39444,44909}) {
+        const auto& m=mode(norad);
+        const double rated=norad==39444?35.:50.;
+        for(const double elevation:{7.,12.3,20.,32.1,48.,57.3,70.}) {
+            const Position p{0,0,600,0,elevation,900,-3};
+            for(const double scale:{.5,1.,1.25,2.}) {
+                const TxPower selection{0,scale};
+                const auto target=std::min(rated,power_watts(selection,m.uplink_hz,elevation,PowerRamp::legacy));
+                const auto plan=legacy_ui::radio_plan(m,p,"data",cw,0,selection);
+                check(plan&&plan->track_tx_power&&plan->tx_power_watts&&*plan->tx_power_watts>=target&&
+                      *plan->tx_power_watts<target+rated/100.&&*plan->tx_power_watts<=rated,
+                      "Legacy Auto power missed the elevation target or exceeded the next RF step");
+            }
+            const auto fixed=legacy_ui::radio_plan(m,p,"data",cw,0,TxPower{19.9});
+            check(fixed&&!fixed->track_tx_power&&fixed->tx_power_watts&&*fixed->tx_power_watts<=19.9,
+                  "Legacy fixed PEP rounded up");
+        }
+    }
     for(const auto& m:catalog())if(!m.receive_only()&&!m.geostationary()) {
         for(double gain:{0.,10.,20.})for(double range:{700.,2200.}) {
             const Position p{0,0,600,0,20,range,-3};
@@ -613,7 +631,7 @@ void test_shared_power() {
                 check(selected.has_value(),"shared menu option has no power mapping");
                 const auto requested=satellite::power_watts(*selected,m.uplink_hz,p.elevation_deg,
                     m.fm_only?satellite::PowerRamp::flat50:satellite::PowerRamp::legacy);
-                const auto expected=satellite::ic7100_drive_watts(m.uplink_hz,requested);
+                const auto expected=satellite::ic7100_planned_watts(m.uplink_hz,requested,*selected);
                 const auto plan=legacy_ui::radio_plan(m,p,"data",cw,0,*selected,gain);
                 check(plan&&plan->tx_power_watts.value_or(0)==expected&&plan->receive_only==(expected==0)&&
                       plan->track_tx_power==(selected->automatic()&&!m.fm_only),
@@ -902,9 +920,9 @@ void test_search_windows() {
         } else if(norad==39444) {
             double expected=50.;
             for(int n=0;n<=103;++n)
-                expected=std::min(expected,satellite::ic7100_drive_watts(mode(norad).uplink_hz,
+                expected=std::min(expected,satellite::ic7100_planned_watts(mode(norad).uplink_hz,
                     satellite::power_watts({},mode(norad).uplink_hz,orbit.at(utc+n*.25,station)->elevation_deg,
-                                           satellite::PowerRamp::legacy)));
+                                           satellite::PowerRamp::legacy),{}));
             check(expected>0&&std::abs(target_watts()-expected)<.0051&&
                   detail.find("relay demand")==detail.npos,
                   "AO-73 Auto does not follow the Legacy direct elevation profile in "+status);
@@ -939,8 +957,8 @@ void test_search_windows() {
                     panel.poll(when,{legacy::Mode::ft8,1500},false);
                     const auto& m=mode(norad);
                     const auto p=orbit.at(when,station);
-                    const double expected=p?satellite::ic7100_drive_watts(m.uplink_hz,
-                        satellite::power_watts({},m.uplink_hz,p->elevation_deg,satellite::PowerRamp::legacy)):0.;
+                    const double expected=p?satellite::ic7100_planned_watts(m.uplink_hz,
+                        satellite::power_watts({},m.uplink_hz,p->elevation_deg,satellite::PowerRamp::legacy),{}):0.;
                     check(expected>0&&std::abs(target_watts()-expected)<.0051,
                           "FT8 power did not follow instantaneous elevation");
                 }
@@ -976,9 +994,9 @@ void test_search_windows() {
                                         geoid_undulation_m(overlap_site);
                 const auto expected_auto=[&](double when) {
                     const auto position=orbit.at(when,overlap_site);
-                    return position?satellite::ic7100_drive_watts(mode(norad).uplink_hz,
+                    return position?satellite::ic7100_planned_watts(mode(norad).uplink_hz,
                         satellite::power_watts({},mode(norad).uplink_hz,position->elevation_deg,
-                                               satellite::PowerRamp::legacy)):0.;
+                                               satellite::PowerRamp::legacy),{}):0.;
                 };
                 panel.poll(overlap,ft,false);
                 check(std::abs(target_watts()-expected_auto(overlap))<.0051&&detail.find("relay demand")==detail.npos&&
@@ -1459,7 +1477,9 @@ void test_sky() {
     for(int norad:{24278,7530}) {
         const auto e=builtin_elements().at(norad);
         const Orbit orbit(e.line1,e.line2);
-        auto utc=orbit.epoch_utc();
+        // Map snapshots advance on UTC second boundaries. Anchor the
+        // +0.4 s CAT poll inside the same second for every element epoch.
+        auto utc=std::floor(orbit.epoch_utc());
         auto subpoint=orbit.at(utc,{});
         for(int n=0;n<120&&subpoint&&sunlight_fraction(*subpoint,utc)<.99;++n) {
             utc+=60;subpoint=orbit.at(utc,{});
@@ -2302,6 +2322,9 @@ void test_station() {
     std::string last_serial;
     matrix_ui::SatelliteHardware hw{monitor,[&](auto,auto serial){last_serial=serial;return usb;},
         [&](auto const&){return matrix_ui::Ic7100Playback{mixer,muted};}};
+    // Exercise the native policy with injected endpoints. This fixture
+    // has no adjustable ALSA scale and never hands out a real mixer.
+    hw.native_mixer=true;
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
     auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
     legacy_ui::SatellitePanel panel(fields,hw);
@@ -2336,10 +2359,23 @@ void test_station() {
     check(!panel.configure(rx,false)&&!panel.can_send()&&!radio->key_entered,"parked without playing or capturing");
     seek([](double el){return el>10&&el<25;});
     advance([&]{return monitor->tuned(id)&&panel.configure(rx,false);});
-    check(!panel.can_send()&&rx.device==usb.pcm&&rx.exclusive&&!rx.playback_ready&&
+    check(!panel.can_send()&&!panel.borrowed_auto_linear()&&rx.device==usb.pcm&&rx.exclusive&&!rx.playback_ready&&
           panel.radio_mode()=="USB"&&panel.radio_audio()==usb.pcm,"mic voice with matched capture");
     panel.external_operator(true);
     advance([&]{return panel.operator_audio_tx();});
+    const auto borrowed=panel.borrowed_auto_linear();
+    check(borrowed&&borrowed->device==usb&&borrowed->playback.description==mixer&&borrowed->usb_mod==128,
+          "Borrowed Auto DATA lost the paired USB drive snapshot");
+    panel.select(F::legacy_sat_power,"4");
+    advance([&]{return panel.operator_audio_tx();});
+    check(!panel.borrowed_auto_linear(),"Fixed PEP inherited borrowed Auto drive");
+    panel.select(F::legacy_sat_power,"auto75");
+    advance([&]{return panel.borrowed_auto_linear().has_value();});
+    muted=true;
+    advance([&]{return !panel.operator_audio_tx()&&!panel.borrowed_auto_linear()&&panel.radio_audio(true)==usb.pcm;});
+    muted=false;
+    panel.select(F::legacy_sat_power,"auto");
+    advance([&]{return panel.borrowed_auto_linear().has_value();});
     check(panel.radio_audio(true)==usb.pcm&&panel.radio_mode()=="USB-D"&&!panel.can_send()&&
           panel.external_if_dial()==0&&!panel.external_if_tuning()&&
           field(F::legacy_sat_operation).selected=="voice"&&!radio->key_entered,
@@ -2350,7 +2386,8 @@ void test_station() {
           "Matrix Console inherited the old voice AF path instead of tracked DATA");
     panel.external_operator(false);
     advance([&]{return panel.radio_mode()=="USB";});
-    check(!panel.operator_audio_tx()&&!radio->key_entered,"Legacy voice handoff left a software playback path");
+    check(!panel.operator_audio_tx()&&!panel.borrowed_auto_linear()&&!radio->key_entered,
+          "Legacy voice handoff left a software playback path");
     panel.select(F::legacy_sat_operation,"data");
     advance([&]{return panel.can_send();});
     panel.external_operator(true,true);
@@ -2378,7 +2415,7 @@ void test_station() {
         check(selected&&position,"missing live power selection or geometry");
         const auto requested=satellite::power_watts(*selected,mode(44909).uplink_hz,
             position->elevation_deg,satellite::PowerRamp::legacy);
-        const auto delivered=satellite::ic7100_drive_watts(mode(44909).uplink_hz,requested);
+        const auto delivered=satellite::ic7100_planned_watts(mode(44909).uplink_hz,requested,*selected);
         const auto percent=satellite::ic7100_power_percent(mode(44909).uplink_hz,delivered);
         const auto expected=static_cast<unsigned>((percent*255+50)/100);
         for(int i=0;i<100&&monitor->rf_power_level()!=expected;++i)std::this_thread::sleep_for(5ms);
@@ -2387,7 +2424,28 @@ void test_station() {
     };
     verify_power(ui::satellite_auto_power_id,"Auto elevation tracking");
     check(detail.find("relay demand")==detail.npos,"Auto exposed obsolete relay-demand limiting");
+    const auto prepared_gain=[&](legacy::Mode mode,double volume) {
+        legacy::Settings settings;settings.config={mode,1500};settings.transmit_gain=volume;
+        check(panel.configure(settings,true)&&!radio->key_entered,"Legacy Auto audio preparation");
+        settings.playback_finish();
+        return settings.transmit_gain;
+    };
+    for(auto mode:{legacy::Mode::olivia4_2000,legacy::Mode::olivia16_1000,
+                   legacy::Mode::contestia4_125,legacy::Mode::contestia64_2000}) {
+        const auto gain=prepared_gain(mode,1.);
+        check(prepared_gain(mode,.5)==.5*gain&&prepared_gain(mode,1.25)==1.25,
+              "Legacy Auto applied volume twice or boosted an explicit gain");
+        legacy::Transmitter source({mode,1500},"TEST");
+        std::array<float,4096> samples{};
+        const auto n=source.read(samples);
+        double peak=0;
+        for(auto sample:std::span(samples).first(n))peak=std::max(peak,std::abs(sample*gain));
+        check(n&&peak>.79&&peak<=.80001,"Legacy Auto MFSK failed to reach its .8 peak bound");
+    }
+    for(auto mode:{legacy::Mode::morse,legacy::Mode::bpsk31,legacy::Mode::ft4,legacy::Mode::ft8})
+        check(prepared_gain(mode,1.)==1.,"Legacy Auto changed an existing .8 waveform");
     verify_power("0.5","0.50 W target");
+    check(prepared_gain(legacy::Mode::olivia8_250,1.)==1.,"Fixed PEP inherited Auto MFSK normalization");
     check(detail.find("relay demand")==detail.npos,"manual maximum inherited Auto demand");
     verify_power("1","1.00 W target");
     verify_power("0.002","2 mW declared");
@@ -2525,8 +2583,9 @@ void test_live_prediction_refresh() {
     auto radio=std::make_shared<fixture::FakeRadio>();
     auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
     auto usb=matrix_ui::Ic7100Usb{"/dev/ttyUSB2","hw:CARD=RIG,DEV=0","paired","1",{}};
+    unsigned reads=0;
     matrix_ui::SatelliteHardware hw{monitor,[&](auto,auto){return usb;},
-        [](auto const&){return matrix_ui::Ic7100Playback{"fake PCM",false};}};
+        [&](auto const&){return matrix_ui::Ic7100Playback{++reads==1?"fake PCM":"operator edit",false};}};
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     legacy_ui::SatellitePanel panel(fields,hw);
     panel.show(true);
@@ -2561,6 +2620,14 @@ void test_live_prediction_refresh() {
           "A newly superseded prediction allowed the stale split to be armed");
     expect(replacement);
     check(panel.configure(tx,true)&&!radio->key_entered,"The retuned prediction did not restore TX readiness");
+    reads=0;
+    check(!tx.playback_ready({})&&reads>=2&&!radio->key_entered,
+          "An operator mixer change between preflight and keying was ignored");
+    try {tx.playback_finish();}
+    catch(const std::runtime_error& e) {
+        check(std::string_view(e.what()).find("cancelled before PTT")!=std::string_view::npos,
+              "Unexpected failure after the playback interlock");
+    }
     panel.show(false);
 }
 void test_maintain_receive_only() {

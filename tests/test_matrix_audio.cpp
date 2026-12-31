@@ -7,6 +7,7 @@
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/radio.hpp"
 #include "datapump/resampler.hpp"
+#include "datapump/station_clock.hpp"
 #include "datapump/satellite/monitor.hpp"
 #include "datapump/satellite/so50.hpp"
 #include "fixture_satellite_radio.hpp"
@@ -18,6 +19,7 @@
 #include "../src/gui/matrix/satellite_link.hpp"
 #include "datapump/matrix/console_if.hpp"
 #include "../src/matrix/satellite_if.hpp"
+#include "../src/matrix/capture_dating.hpp"
 
 #include <algorithm>
 #include <ranges>
@@ -71,6 +73,7 @@ struct CaptureFixtureSegment {
     double source_step = 1.;
 };
 std::vector<CaptureFixtureSegment> capture_segments;
+std::function<void(std::size_t)> capture_fixture_step;
 double playback_passband = 24000;
 double capture_passband = 4000;
 std::atomic<unsigned> captures_started{0};
@@ -302,6 +305,7 @@ void capture(std::uint32_t logical_rate, const std::string& device,
     std::array<float, chunk_size> storage;
     while (cursor < total_frames) {
         if (stop.stop_requested()) throw datapump::Error("fixture capture cancelled");
+        if (capture_fixture_step) capture_fixture_step(cursor);
         auto count = std::min(chunk_size, total_frames - cursor);
         const CaptureFixtureSegment* segment = nullptr;
         if (!capture_segments.empty()) {
@@ -868,8 +872,10 @@ void require_scheduled_transmit_window() {
         const auto now = time_point_cast<nanoseconds>(system_clock::now());
         const auto before = transmitted.size(), epochs = playback_epochs.size();
         unsigned ready = 0, finishes = 0, beats = 0;
+        std::vector<UtcTime> committed;
         TransmitPower tx;
         tx.window = TransmitWindow{now - seconds(10), now + seconds(600), 2};
+        tx.observe_data_start=[&](UtcTime when) {committed.push_back(when);};
         if (trial == early) tx.window->earliest = now + seconds(60);
         if (trial == expired) tx.window->latest_end = now - seconds(1);
         if (trial == short_window) tx.window->latest_end = now + milliseconds(1);
@@ -899,12 +905,181 @@ void require_scheduled_transmit_window() {
         const bool succeeds = trial == raw || trial == calibrated;
         if (failed == succeeds || finishes != 1 || ready != unsigned(succeeds || trial == late_ready) ||
             (succeeds ? !beats : beats != 0) || transmitted.size() != before + succeeds ||
-            playback_epochs.size() != epochs + succeeds)
+            playback_epochs.size() != epochs + succeeds || committed.size()!=unsigned(succeeds) ||
+            (succeeds&&committed.front()!=scheduled_data_time(profile)))
             throw std::runtime_error("Matrix scheduled window failed on trial " + std::to_string(trial));
         transmitted.resize(before);
         playback_schedule_lead = .5;
     }
     playback_schedule_lead = saved_lead;
+}
+
+void require_scheduled_preparation() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const auto saved_lead=std::exchange(playback_schedule_lead,.5);
+    const auto saved_rate=fixture_iq_rate;
+    const Profile profile{.copies=1,.address_mode=AddressMode::utc,.waveform=Waveform::fast_62};
+    fixture_iq_rate=profile.iq_rate();
+    enum Trial { authorized, cancelled, revoked_clock, missed_window, no_permission };
+    for(const auto trial:{authorized,cancelled,revoked_clock,missed_window,no_permission}) {
+        const auto before=transmitted.size(),epochs=playback_epochs.size();
+        auto permit=std::make_shared<std::atomic<bool>>(false);
+        struct Clock final:station_clock::Source {
+            std::atomic<std::uint64_t> generation{0};
+            double utc() const noexcept override {
+                return duration<double>(system_clock::now().time_since_epoch()).count();
+            }
+            std::uint64_t epoch() const noexcept override {return generation.load();}
+        };
+        const auto clock=std::make_shared<Clock>();
+        const auto saved_clock=station_clock::station.exchange(trial==revoked_clock?clock:nullptr);
+        const auto now=time_point_cast<nanoseconds>(system_clock::now());
+        TransmitPower tx;
+        tx.window=TransmitWindow{now+milliseconds(80),now+seconds(30),0,{},permit};
+        if(trial==missed_window)tx.window->latest_end=now+milliseconds(100);
+        unsigned ready=0,finished=0;
+        std::vector<UtcTime> committed;
+        bool timely=true;
+        std::stop_source stop;
+        tx.ready=[&](std::stop_token) {
+            ++ready;
+            timely&=station_clock::now()>=tx.window->earliest&&permit->load();
+            return true;
+        };
+        tx.heartbeat=[] {return true;};
+        tx.finish=[&] {++finished;};
+        tx.observe_data_start=[&](UtcTime when) {committed.push_back(when);};
+        std::jthread owner([&,trial](std::stop_token) {
+            std::this_thread::sleep_for(milliseconds(30));
+            if(trial==cancelled)stop.request_stop();
+            else if(trial==revoked_clock)++clock->generation;
+            else if(trial==authorized) {
+                // Authorization alone cannot key before the opening.
+                permit->store(true,std::memory_order_release);
+            } else if(trial==no_permission) {
+                std::this_thread::sleep_for(milliseconds(100));
+                stop.request_stop();
+            }
+        });
+        bool failed=false;
+        try {
+            constexpr std::array<std::uint16_t,1> data{713};
+            transmit(profile,Crypto::temporary(),0,data,"fixture",.22f,stop.get_token(),
+                {},{},{},1.,0,{},{},tx);
+        } catch(const Error&) {failed=true;}
+        owner.join();
+        station_clock::station.store(saved_clock);
+        const bool succeeds=trial==authorized;
+        if(failed==succeeds||!timely||ready!=unsigned(succeeds)||finished!=1||
+           transmitted.size()!=before+unsigned(succeeds)||playback_epochs.size()!=epochs+unsigned(succeeds)||
+           committed.size()!=unsigned(succeeds)||(succeeds&&committed.front()!=scheduled_data_time(profile)))
+            throw std::runtime_error("Matrix unkeyed scheduled preparation failed on trial "+std::to_string(trial));
+        transmitted.resize(before);
+        playback_epochs.resize(epochs);
+    }
+    playback_schedule_lead=saved_lead;
+    fixture_iq_rate=saved_rate;
+}
+
+void require_prepared_sparse_opening() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const Profile sparse_profile{.copies=6,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_62,
+        .audio_carrier_hz=1775.,.absolute_carrier_hz=435275000.,.coded_mfsk=true,.mfsk_looks=4,
+        .mfsk_blind_limit=2,.mfsk_sparse_utc=true};
+    if(sparse_profile.utc_opening_period()!=milliseconds(12288))
+        throw std::runtime_error("Sparse prepared opening lost its TO-108 calendar");
+    const auto saved_lead=playback_schedule_lead;
+    const auto saved_rate=std::exchange(fixture_iq_rate,sparse_profile.iq_rate());
+    const auto saved_clock=station_clock::endpoint();
+    struct Restore {
+        double lead;
+        std::uint32_t rate;
+        std::shared_ptr<station_clock::Source> clock;
+        ~Restore() {playback_schedule_lead=lead;fixture_iq_rate=rate;station_clock::station.store(clock);}
+    } restore{saved_lead,saved_rate,saved_clock};
+    enum Trial { buffered,raw,raw_long,cancelled,revoked,clock_changed,jumped,expired };
+    for(const auto trial:{buffered,raw,raw_long,cancelled,revoked,clock_changed,jumped,expired}) {
+        auto profile=sparse_profile;
+        if(trial==raw_long) {
+            profile.copies=3;profile.mfsk_looks=2;profile.mfsk_sparse_utc=false;
+            if(profile.utc_opening_period()!=milliseconds(3072))
+                throw std::runtime_error("Prepared raw output lost its long ordinary UTC calendar");
+        }
+        playback_schedule_lead=trial==raw||trial==raw_long?0.:.5;
+        const auto before=transmitted.size(),epochs=playback_epochs.size();
+        const auto origin=utc_data_start_at_or_after(time_point_cast<nanoseconds>(system_clock::now())+
+            seconds(1),profile)+milliseconds(100);
+        auto permission=std::make_shared<std::atomic<bool>>(true);
+        std::stop_source stop;
+        struct Clock final:station_clock::Source {
+            UtcTime origin;
+            Trial trial;
+            std::shared_ptr<std::atomic<bool>> permission;
+            std::stop_source stop;
+            mutable std::atomic<std::int64_t> elapsed{0};
+            mutable std::atomic<std::uint64_t> generation{0};
+            mutable bool injected=false;
+            std::atomic<bool> keyed=false;
+            Clock(UtcTime at,Trial which,std::shared_ptr<std::atomic<bool>> allow,std::stop_source cancel)
+                :origin(at),trial(which),permission(std::move(allow)),stop(std::move(cancel)) {}
+            double utc() const noexcept override {
+                auto at=elapsed.load();
+                if(!keyed.load()) {
+                    // Advance by observed clock reads, making the test
+                    // independent of host timing and concurrent compilation.
+                    at+=50'000'000;
+                    if(!injected&&at>=2'000'000'000) {
+                        injected=true;
+                        if(trial==cancelled)stop.request_stop();
+                        if(trial==revoked)permission->store(false);
+                        if(trial==clock_changed)++generation;
+                        if(trial==jumped)at+=25'000'000'000;
+                        if(trial==expired)at+=40'000'000'000;
+                    }
+                    elapsed.store(at);
+                }
+                return (origin.time_since_epoch().count()+at)/1.e9;
+            }
+            std::uint64_t epoch() const noexcept override {return generation.load();}
+        };
+        const auto clock=std::make_shared<Clock>(origin,trial,permission,stop);
+        station_clock::station.store(clock);
+        std::optional<UtcTime> keyed_at,committed;
+        unsigned ready=0,finishes=0;
+        TransmitPower tx;
+        tx.window=TransmitWindow{origin,origin+seconds(trial==expired?30:80),0,{},permission};
+        tx.ready=[&](std::stop_token) {
+            ++ready;
+            keyed_at=time_point_cast<nanoseconds>(station_clock::now());
+            clock->keyed=true;
+            return true;
+        };
+        tx.observe_data_start=[&](UtcTime when) {committed=when;};
+        tx.heartbeat=[&] {
+            // A raw provider waits until the committed grid before its
+            // first PCM heartbeat. The radio's PTT lease is three seconds.
+            return keyed_at&&committed&&*committed-*keyed_at<seconds(3);
+        };
+        tx.finish=[&] {++finishes;};
+        bool failed=false;
+        try {
+            constexpr std::array<std::uint16_t,1> data{713};
+            transmit(profile,Crypto::temporary(),0,data,"fixture",.22f,stop.get_token(),
+                {},{},{},1.,0,{},{},tx);
+        } catch(const Error&) {failed=true;}
+        station_clock::station.store(saved_clock);
+        const bool success=trial==buffered||trial==raw||trial==raw_long||trial==jumped;
+        if(failed==success||ready!=unsigned(success)||finishes!=1||committed.has_value()!=success||
+           transmitted.size()!=before+unsigned(success)||playback_epochs.size()!=epochs+unsigned(success)||
+           (success&&(!keyed_at||*keyed_at<origin||*committed-*keyed_at>=seconds(3)||
+               *committed!=scheduled_data_time(profile)||*keyed_at-origin<seconds(trial==jumped?25:trial==raw_long?2:8))))
+            throw std::runtime_error("Prepared sparse UTC approach failed on trial "+std::to_string(trial));
+        transmitted.resize(before);playback_epochs.resize(epochs);
+    }
 }
 
 void require_short_page_launch() {
@@ -3730,6 +3905,14 @@ void require_interrupted_satellite_data() {
                std::abs(double(r->first_sample)-lead)>p.tone_samples()))
             throw std::runtime_error("Interrupted AO-73 DATA lost its address, timing or physical support");
         const auto stats=rx.processing();
+        const auto& search=stats.interrupted_search;
+        if((samples.size()==iq.size() && time==start && !search) ||
+           (samples.size()<iq.size() && search) ||
+           (search&&(!search->candidates||!search->missing_suffix_samples||!std::isfinite(search->score)||
+                    search->admitted!=recover||search->admitted!=(search->score>search->cutoff)||
+                    (r&&(search->score!=r->score || search->cutoff!=r->cutoff ||
+                         search->missing_suffix_samples!=r->missing_suffix_samples)))))
+            throw std::runtime_error("Interrupted search diagnostics disagree with the evidence");
         if(stats.received!=samples.size()||stats.scored_through>stats.received||stats.input_gaps||
            rx.interrupted_data()||rx.finish_satellite_pass())
             throw std::runtime_error("Interrupted AO-73 DATA fabricated input, repetition or completion");
@@ -3772,7 +3955,9 @@ void require_interrupted_satellite_data() {
         processed_iq_samples.store(update.processing.received);
         for(const auto& r:update.receipts) {
             if(r.decision==Decision::uncertain)continue;
-            if(decoded>=words.size()||update.receive_calendar!=1||r.decision!=Decision::data||
+            const auto& search=update.processing.interrupted_search;
+            if(!search||search->calendar!=1||!search->admitted||search->score!=r.score||
+               decoded>=words.size()||update.receive_calendar!=1||r.decision!=Decision::data||
                r.payload!=words[decoded]||r.ordinal!=utc_transmit_word_address(p,openings[decoded],0)||
                !r.missing_suffix_samples||r.satellite_pass_end||r.scored_through>update.processing.received)
                 invalid=true;
@@ -3801,7 +3986,162 @@ void require_interrupted_satellite_data() {
     }
     if(!disconnected||invalid||decoded!=1)
         throw std::runtime_error("Satellite disconnect lost the read error, DATA or physical boundary");
+
+    // A real geometric boundary closes the receiving pass while the
+    // audio source continues. The unselected bank must check its prefix
+    // before retiring all calendars. It cannot invent a completed stream.
+    const auto pass_end=duration<double>(start.time_since_epoch()).count()+
+        double(captured.size())/rate;
+    const audio::ReceiveTuning at_set=[&](double utc) {
+        audio::TuningSegment segment{0.,0.,utc+.1,1};
+        segment.satellite_pass_end_utc=pass_end;
+        return segment;
+    };
+    captured.insert(captured.end(),rate/4,0.f);
+    decoded=0;
+    listen(plans[1].profile,key,plans[1].search,"fixture",observe,{},{},{},{},false,at_set,
+           audio::ChannelMode::left_mono,{},alternatives);
+    if(invalid||decoded!=1)
+        throw std::runtime_error("Pass boundary discarded interrupted DATA or treated the cut as completion");
     capture_segments.clear();captured.clear();fixture_iq_rate=sample_rate;
+}
+
+void require_capture_timing_continuity() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace datapump::matrix::detail;
+    using namespace std::chrono;
+    constexpr long double epoch = 1'800'000'000.L;
+    const auto clock_at = [&](long double seconds, long double latency = 0.L) {
+        return CaptureClockRead{
+            system_clock::time_point(duration_cast<system_clock::duration>(duration<long double>(epoch + seconds + latency))),
+            steady_clock::time_point(duration_cast<steady_clock::duration>(duration<long double>(seconds))), {}, 0};
+    };
+    CaptureDating ingress;
+    std::optional<CaptureDate> previous;
+    std::uint64_t previous_frame = 0;
+    unsigned revisions = 0;
+    // Two complete review windows, with a sustained 100 ms delivery change.
+    // Both clocks advance deterministically. This does not wait 60 seconds.
+    for (unsigned packet = 0; packet <= 1200; ++packet) {
+        const auto frame = std::uint64_t(packet) * (rate / 20);
+        const auto stamp = ingress.observe_at(rate / 20, {}, true, 1.,
+            clock_at((packet + 1) / 20.L, packet ? .1L : 0.L));
+        if (!stamp) continue;
+        if (previous && !continuous_capture_date(*previous, *stamp, frame - previous_frame))
+            throw std::runtime_error("A bounded ingress review interrupted continuous Matrix audio");
+        if (stamp->change == CaptureDateChange::ingress_revision) {
+            if (std::abs(stamp->ingress_adjustment_seconds - .1L) > 1.e-8L)
+                throw std::runtime_error("Matrix ingress review lost its measured signed correction");
+            ++revisions;
+        }
+        previous = stamp;
+        previous_frame = frame;
+    }
+    if (revisions != 1 || !previous)
+        throw std::runtime_error("Matrix did not expose the bounded ingress clock revision");
+    const auto jump = ingress.observe_at(rate / 20, {}, true, 1., clock_at(60.1L, 1.L));
+    if (!jump || jump->change != CaptureDateChange::discontinuity ||
+        continuous_capture_date(*previous, *jump, rate / 20))
+        throw std::runtime_error("Matrix treated a real host clock step as an ingress revision");
+
+    CaptureDate anchor{epoch, 1. / rate, CaptureUtcSource::ingress_estimate};
+    for (const long double adjustment : {-.25L, .1L, .25L}) {
+        CaptureDate revised{epoch + 1 + adjustment, 1. / rate,
+            CaptureUtcSource::ingress_estimate, {}, CaptureDateChange::ingress_revision, adjustment};
+        if (!continuous_capture_date(anchor, revised, rate))
+            throw std::runtime_error("Matrix rejected an explicitly bounded ingress correction");
+        revised.utc_seconds += .1L;
+        if (continuous_capture_date(anchor, revised, rate))
+            throw std::runtime_error("Matrix ignored a residual beyond the declared ingress correction");
+        revised.utc_seconds -= .1L;
+        revised.ingress_adjustment_seconds = .3L;
+        if (continuous_capture_date(anchor, revised, rate))
+            throw std::runtime_error("Matrix accepted an oversized ingress correction");
+    }
+    CaptureDate provider{epoch + 1, 1. / rate, CaptureUtcSource::provider_timestamp, .0005};
+    if (continuous_capture_date(anchor, provider, rate))
+        throw std::runtime_error("Matrix tuning silently spliced a different capture date provider");
+    provider.change = CaptureDateChange::discontinuity;
+    if (continuous_capture_date(provider, provider, 0))
+        throw std::runtime_error("An equal UTC stamp hid a Matrix capture clock restart");
+
+    CaptureDating dated;
+    const audio::TimePrediction provider_stamp{epoch, .0005, 1. / rate, audio::TimingQuality::bounded};
+    if (!dated.observe_at(rate / 20, provider_stamp, true, 1., clock_at(.05L)))
+        throw std::runtime_error("Matrix discarded the first bounded capture stamp");
+    std::optional<CaptureDate> expired;
+    for (unsigned packet = 1; packet <= 42; ++packet)
+        if (const auto stamp = dated.observe_at(rate / 20, provider_stamp, true, 1., clock_at((packet + 1) / 20.L)))
+            expired = stamp;
+    if (!expired || expired->source != CaptureUtcSource::ingress_estimate ||
+        expired->change == CaptureDateChange::discontinuity)
+        throw std::runtime_error("Repeated provider metadata renewed a stale Matrix capture anchor");
+    const auto provider_jump = dated.observe_at(rate / 20,
+        audio::TimePrediction{epoch + 9, .0005, 1. / rate, audio::TimingQuality::bounded},
+        true, 1., clock_at(2.2L));
+    if (!provider_jump || provider_jump->change != CaptureDateChange::discontinuity)
+        throw std::runtime_error("Matrix lost a measured provider clock step");
+
+    struct Clock final : station_clock::Source {
+        double seconds = 0;
+        std::uint64_t generation = 0;
+        double utc() const noexcept override { return seconds; }
+        std::uint64_t epoch() const noexcept override { return generation; }
+    };
+    struct Restore {
+        std::shared_ptr<station_clock::Source> source = station_clock::endpoint();
+        std::uint32_t iq = fixture_iq_rate;
+        std::vector<float> pcm = std::move(captured);
+        std::vector<CaptureFixtureSegment> dates = std::move(capture_segments);
+        std::function<void(std::size_t)> step = std::move(capture_fixture_step);
+        ~Restore() {
+            station_clock::station.store(source);
+            fixture_iq_rate = iq;
+            capture_fixture_step = std::move(step);
+            capture_segments = std::move(dates);
+            captured = std::move(pcm);
+        }
+    } restore;
+    const Profile profile{.copies = 1, .address_mode = AddressMode::utc};
+    Search search;
+    search.compute = Compute::cpu;
+    search.workers = 2;
+    search.keep_detector = false;
+    const auto key = Crypto::amateur();
+    for (unsigned trial = 0; trial < 4; ++trial) {
+        auto clock = std::make_shared<Clock>();
+        clock->seconds = double(epoch);
+        station_clock::station.store(clock);
+        fixture_iq_rate = profile.iq_rate();
+        captured.assign(rate / 2, .001f);
+        capture_segments = {{0, UtcTime{seconds{std::int64_t(epoch)}}}};
+        if (trial == 3)
+            capture_segments.push_back({7, *capture_segments.front().utc + seconds(1) +
+                duration_cast<nanoseconds>(duration<double>(7. / rate))});
+        capture_fixture_step = [&, clock](std::size_t frame) {
+            clock->seconds = double(epoch) + double(frame) / rate;
+            if (frame != 7) return;
+            // The initial seven-frame packet has not produced filtered IQ.
+            // The next timestamp must still carry the hard source/epoch break.
+            if (trial == 1) ++clock->generation;
+            if (trial == 2) {
+                auto replacement = std::make_shared<Clock>();
+                replacement->seconds = clock->seconds;
+                station_clock::station.store(replacement);
+            }
+        };
+        std::uint64_t gaps = 0;
+        const audio::ReceiveTuning tuning = [](double utc) -> std::optional<audio::TuningSegment> {
+            return audio::TuningSegment{0., 0., utc + 1., 19};
+        };
+        listen(profile, key, search, "fixture", [&](SessionUpdate update) {
+            processed_iq_samples.store(update.processing.received);
+            gaps = update.processing.input_gaps;
+        }, {}, {}, {}, {}, false, tuning);
+        if (gaps != (trial ? 1u : 0u))
+            throw std::runtime_error("Matrix capture hid a clock step or source change before the first converted IQ");
+    }
 }
 
 void require_live_satellite_tuning() {
@@ -4578,11 +4918,32 @@ void require_additive_carrier_phase() {
         throw std::runtime_error("Matrix accepted carrier phase for an unsupported profile");
 }
 
+#include "matrix_ao73_capture.hpp"
+
 int main(int argc, char* argv[]) {
     using namespace datapump;
     using namespace datapump::matrix;
     try {
         require_additive_carrier_phase();
+        if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--ao73-moving-if") {
+            ao73_capture::run(argc == 3 ? std::string_view(argv[2]) : std::string_view("all"));
+            std::cout << "AO-73 recorded dated IF controls passed.\n";
+            return 0;
+        }
+        if (argc == 3 && (std::string_view(argv[1]) == "--ao73-af-cut" ||
+                          std::string_view(argv[1]) == "--ao73-auto-af-cut")) {
+            ao73_capture::run_af_cut(argv[2],std::string_view(argv[1]) == "--ao73-auto-af-cut");
+            std::cout << "AO-73 recorded audio cutoff passed.\n";
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--scheduled-start") {
+            require_scheduled_transmit_window();
+            require_scheduled_preparation();
+            require_prepared_sparse_opening();
+            require_playback_interlock();
+            std::cout<<"Matrix scheduled preparation, opening and cancellation passed.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--satellite-if-contrast") {
             satellite_if_contrast();
             return 0;
@@ -4655,6 +5016,11 @@ int main(int argc, char* argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--helper-audio") {
             require_carrier_audio();
             std::cout << "Matrix Helper carrier PCM passed.\n";
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--capture-timing") {
+            require_capture_timing_continuity();
+            std::cout << "Matrix capture timing revisions and hard continuity breaks passed.\n";
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--utc-capture") {
@@ -4736,11 +5102,14 @@ int main(int argc, char* argv[]) {
             return 0;
         }
         if (argc != 1) throw std::invalid_argument(
-            "Usage: test_matrix_audio [--utc-capture|--hf-fsk-spectrum|--coded-audio|--wide-long|--wide-if|--eme-wide|--eme-train|--uhf-audio|--vhf-cb-audio|"
-            "--vhf-aurora-audio|--sub9-audio|--satellite-if|--so50-activation|--so50-long-if|--so50-brief-if|--noise]");
+            "Usage: test_matrix_audio [--scheduled-start|--capture-timing|--utc-capture|--live-satellite-tuning|--interrupted-satellite-data|"
+            "--hf-fsk-spectrum|--coded-audio|--wide-long|--wide-if|--eme-wide|--eme-train|--uhf-audio|--vhf-cb-audio|"
+            "--vhf-aurora-audio|--sub9-audio|--satellite-if|--so50-activation|--so50-long-if|--so50-brief-if|--noise|"
+            "--ao73-moving-if [all|fixed|stepped|late-ack|wrong-utc]|--ao73-af-cut FILE|--ao73-auto-af-cut FILE]");
         require_hf_fsk_spectrum();
         require_passive_capture_observer();
         require_calibrated_capture();
+        require_capture_timing_continuity();
         require_capture_overflow_report();
         require_wide_if_conversion();
         require_wide_long_audio_capture(LongAudioCapture::uhf, -449.);
@@ -5210,6 +5579,8 @@ int main(int argc, char* argv[]) {
         require_playback_interlock();
         require_so131_command_band();
         require_scheduled_transmit_window();
+        require_scheduled_preparation();
+        require_prepared_sparse_opening();
         require_short_page_launch();
         require_scheduled_audio_translation();
         require_scheduled_audio_translation(true);

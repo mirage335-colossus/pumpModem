@@ -3,6 +3,7 @@
 #include "datapump/receive_tuning.hpp"
 
 #include "../ui_contract.hpp"
+#include "ic7100_mixer.hpp"
 #include "../scan_station.hpp"
 #include "../virtual_pass.hpp"
 #include "datapump/matrix/receiver.hpp"
@@ -29,6 +30,12 @@ inline constexpr int observer_ratio_digits=4;
 inline constexpr bool scheduled_poll_interval_missed(bool virtual_station,
                                                        double now,double previous) noexcept {
     return !virtual_station&&now-previous>5.;
+}
+// Physical capture shutdown, AF restoration and output negotiation can run
+// unkeyed ahead of the approved opening. A shared virtual clock keeps its
+// existing immediate ownership handoff.
+inline constexpr double scheduled_preparation_seconds(bool virtual_station) noexcept {
+    return virtual_station?0.:10.;
 }
 
 struct SatelliteHardware;
@@ -102,6 +109,7 @@ public:
     // tuning. Empty PCM reserves the route until pairing succeeds. A Legacy
     // satellite route without a resolved target must wait for its identity.
     void set_console_if_source(std::function<audio::ReceiveTuning()>);
+    void set_satellite_drive(std::optional<Ic7100BorrowedDrive> drive);
     void set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play=true,
                          std::uint64_t console_if_dial=0,std::uint64_t console_if_epoch=0,
                          std::optional<int> satellite_norad={});

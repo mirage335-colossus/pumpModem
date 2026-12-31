@@ -705,6 +705,20 @@ void station_audio_handoff() {
     controller.set_radio_audio("usb-2");
     wait([&]{return listening("usb-2",audio::ChannelMode::stereo);},"Fast did not resume after radio re-enumeration");
     check(fixture::playback_opens==sends&&!controller.transmitting(),"Fast replayed a queued transmission after USB loss");
+    // A stale Auto drive capability must fail before looking up any native
+    // mixer, even if the new PCM route itself is ready for operator PTT.
+    controller.set_satellite_drive(matrix_ui::Ic7100BorrowedDrive{
+        {"fixture-port","usb-1","fixture-serial","old",{}},{"fixture"},44});
+    for(const auto action:{C::fast_transmit,C::fast_transmit_noise}) {
+        check(controller.enabled(action),"Fast fixture did not reach the Auto playback guard");
+        controller.activate(action);
+        wait([&]{return !controller.transmitting()&&
+            controller.field(F::fast_status).text.find("paired satellite USB")!=std::string::npos;},
+            "Fast accepted a stale satellite codec identity");
+        check(fixture::playback_opens==sends&&controller.field(F::fast_text).text=="station handoff",
+              "A rejected Fast satellite send opened playback or lost the draft");
+    }
+    controller.set_satellite_drive(std::nullopt);
     controller.activate(C::fast_transmit);
     wait([&] {
         std::lock_guard lock(fixture::mutex);

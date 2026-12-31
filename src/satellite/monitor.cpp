@@ -636,6 +636,12 @@ struct Monitor::Impl {
                     if(closing||!requested||!transmitting||window!=this_window||ticket!=key_ticket) {
                         finish_requested=true;wake.notify_all();continue;
                     }
+                    // The operator may spend up to 45 s waiting to key.
+                    // Confirm the playback path after that wait and before
+                    // releasing audio. Physical PTT remains operator-owned.
+                    if(error.empty()&&manual&&physical&&!already_keyed&&
+                       (key_stop_token.stop_requested()||(current_pass&&!current_pass())))
+                        error="Satellite playback authorization changed while waiting for manual PTT";
                     if(error.empty()&&already_keyed&&!physical)error="Radio returned to RX during satellite playback";
                     if(error.empty()&&!physical&&Steady::now()>=manual_deadline)
                         error="No manual PTT detected before the playback wait expired";
@@ -1239,6 +1245,8 @@ std::string Monitor::meter_status() const {
         add("Vd min ",peaks.vd,s.vd_samples);
     }
     if(!result.empty())result+=" · uncalibrated";
+    if(peaks.forward==0)
+        result+="\nNo PO indicated yet · check TX audio, USB MOD and the radio";
     return result;
 }
 void Monitor::transmitting(bool active) {
