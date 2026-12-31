@@ -60,6 +60,34 @@ Samples background(double amplitude) {
     }
     return samples;
 }
+using MonoClock=std::chrono::steady_clock;
+struct PacedPull {MonoClock::time_point at;unsigned silent,cycles;};
+struct PacedCapture {
+    std::vector<PacedPull> pulls;
+    std::promise<void> started;
+    Speaker::Hooks sink() {
+        return {[this](const auto& next,std::stop_token stop) {
+            std::array<float,sample_rate/20> pcm{};
+            auto deadline=MonoClock::now();
+            while(!stop.stop_requested()&&next(pcm)==pcm.size()) {
+                unsigned silent=0,cycles=0;
+                for(std::size_t i=1;i<pcm.size();++i) {
+                    cycles+=pcm[i-1]<=0&&pcm[i]>0;
+                    silent+=pcm[i]==0&&pcm[i-1]==0;
+                }
+                pulls.push_back({MonoClock::now(),silent,cycles});
+                if(pulls.size()==1)started.set_value();
+                deadline+=50ms;
+                std::this_thread::sleep_until(deadline);
+            }
+        }};
+    }
+    MonoClock::time_point start() {
+        if(started.get_future().wait_for(2s)!=std::future_status::ready)
+            throw std::runtime_error("Monitor did not start paced pitch check");
+        return MonoClock::now()+100ms;
+    }
+};
 std::vector<Samples> monitor_sequence(const std::vector<MonitorEvent>& events) {
     const auto expected=std::ranges::count_if(events,[](const auto& event){return !event.reset;});
     std::mutex mutex;
@@ -190,27 +218,11 @@ void check_accelerated_buffer() {
 // A whole packet burst may be delayed while an Auto search completes.
 void check_paced_monitor(unsigned requested,unsigned achieved) {
     using Clock=std::chrono::steady_clock;
-    struct Pull {Clock::time_point at; unsigned silent,cycles;};
-    std::vector<Pull> heard;
+    PacedCapture capture;
     const auto start=Clock::now()+100ms;
     const auto resume=start+1600ms;
     {
-        Speaker::Hooks hooks;
-        hooks.playback=[&](const auto& next,std::stop_token stop) {
-            std::array<float,sample_rate/20> pcm{};
-            auto deadline=Clock::now();
-            while(!stop.stop_requested()&&next(pcm)==pcm.size()) {
-                unsigned silent=0,cycles=0;
-                for(std::size_t i=1;i<pcm.size();++i) {
-                    silent+=pcm[i]==0&&pcm[i-1]==0;
-                    cycles+=pcm[i-1]<=0&&pcm[i]>0;
-                }
-                heard.push_back({Clock::now(),silent,cycles});
-                deadline+=50ms;
-                std::this_thread::sleep_until(deadline);
-            }
-        };
-        Speaker speaker("default",std::move(hooks));
+        Speaker speaker("default",capture.sink());
         Radio radio;
         const auto block=tone(.2,700.);
         const auto supply=[&](auto from,int bursts) {
@@ -229,10 +241,11 @@ void check_paced_monitor(unsigned requested,unsigned achieved) {
         supply(resume,10);
         std::this_thread::sleep_until(resume+800ms);
     }
-    unsigned played=0,cleared=0,recovered=0,cycles=0,missing=0;
-    for(auto p:heard) {
+    unsigned played=0,cleared=0,recovered=0,cycles=0,missing=0,bad=0;
+    for(auto p:capture.pulls) {
         if(p.at>start+500ms&&p.at<start+1260ms) {
             ++played;cycles+=p.cycles;missing+=p.silent;
+            if(p.cycles<35*achieved-2||p.cycles>35*achieved+2||p.silent)++bad;
         }
         if(p.at>start+1440ms&&p.at<resume-20ms&&p.silent>2300)++cleared;
         if(p.at>resume+400ms&&p.at<resume+760ms&&p.silent<50)++recovered;
@@ -240,8 +253,96 @@ void check_paced_monitor(unsigned requested,unsigned achieved) {
     const double hz=20.*cycles/std::max(1u,played);
     std::cout<<"monitor requested "<<requested<<"x supplied "<<achieved<<"x, "
              <<hz<<" Hz, silent samples "<<missing<<", recovered pulls "<<recovered<<'\n';
-    if(played<12||missing>50||!cleared||recovered<4||std::abs(hz-700.*achieved)>120.*achieved)
+    if(played<12||missing>50||!cleared||recovered<4||bad||std::abs(hz-700.*achieved)>120.*achieved)
         throw std::runtime_error("Monitor lost paced tone, pitch, reset silence or restart");
+}
+
+// A constant-frequency source is delivered at its nominal station rate,
+// with periodic decoder stalls followed by the virtual clock's faster
+// deadline recovery. Inspect each 50 ms pull, not only the whole-run mean.
+void check_paced_pitch_stability(unsigned speed,bool wide_if) {
+    using Clock=std::chrono::steady_clock;
+    PacedCapture capture;
+    Clock::time_point origin;
+    {
+        Speaker speaker("default",capture.sink());
+        Radio radio;
+        radio.rx_mode=wide_if?Mode::if12:Mode::fm;
+        origin=capture.start();
+        const auto source=tone(.2,wide_if?12700.:700.);
+        const auto supply=[&](Clock::time_point start,unsigned blocks,
+                              std::chrono::milliseconds interval) {
+            for(unsigned i=0;i<blocks;++i) {
+                std::this_thread::sleep_until(start+i*interval);
+                speaker.push(source,radio,speed);
+            }
+        };
+        for(unsigned cycle=0;cycle<4;++cycle) {
+            const auto start=origin+cycle*900ms;
+            supply(start,30*speed,std::chrono::milliseconds(20/speed));
+            supply(start+750ms,15*speed,std::chrono::milliseconds(10/speed));
+        }
+    }
+    unsigned checked=0,min_cycles=1000,max_cycles=0,silent=0,bad=0;
+    const unsigned expected=35*speed;
+    for(const auto& pull:capture.pulls) {
+        if(pull.at>=origin+500ms&&pull.at<origin+4*900ms-250ms) {
+            ++checked;
+            min_cycles=std::min(min_cycles,pull.cycles);
+            max_cycles=std::max(max_cycles,pull.cycles);
+            silent+=pull.silent;
+            if(pull.cycles<expected-2||pull.cycles>expected+2||pull.silent>0)++bad;
+        }
+    }
+    std::cout<<speed<<"x "<<(wide_if?"IF ":"")<<"monitor pitch over "<<checked
+             <<" steady pulls: "<<min_cycles<<"–"<<max_cycles
+             <<" cycles per 50 ms, "<<bad<<" off-pitch pulls, silent pairs "<<silent<<'\n';
+    if(checked<50||bad)
+        throw std::runtime_error("speaker pitch drifted or dropped during periodic receiver delays");
+}
+
+// Beyond the station's catch-up allowance the whole group really slows.
+// Each field contains four simulated seconds plus a search pause.
+// Check for one stable lower pitch through each pause, even at 6×
+// where a second search follows very soon after the first.
+void check_tunnel_search_pacing(unsigned speed,std::chrono::milliseconds search) {
+    PacedCapture capture;
+    MonoClock::time_point start;
+    const auto field_time=4'000'000us/speed+search;
+    {
+        Speaker speaker("default",capture.sink());
+        Radio radio;
+        radio.tunnel_norad=59112;
+        radio.rx_mode=Mode::if12;
+        const auto packet=tone(.2,12700.);
+        start=capture.start();
+        for(unsigned field=0;field<3;++field) {
+            for(unsigned i=0;i<200;++i) {
+                std::this_thread::sleep_until(start+field*field_time+i*20'000us/speed);
+                speaker.push(packet,radio,speed);
+            }
+        }
+        // A longer search in the GUI delayed the next field by ~420 ms.
+        // Keep feeding after the pause so a re-prime cannot hide in drain.
+        const auto resume=start+3*field_time-search+420ms;
+        for(unsigned i=0;i<30*speed;++i) {
+            std::this_thread::sleep_until(resume+i*20'000us/speed);
+            speaker.push(packet,radio,speed);
+        }
+    }
+    unsigned steady=0;
+    const double expected=700.*4./std::chrono::duration<double>(field_time).count()*.050;
+    for(const auto& p:capture.pulls) {
+        if(p.at<start+650ms)continue;
+        if(p.silent)throw std::runtime_error("Buffered Tunnel search interrupted the speaker");
+        if(p.at<start+field_time+800ms||p.at>=start+3*field_time)continue;
+        ++steady;
+        if(std::abs(p.cycles-expected)>2.)
+            throw std::runtime_error("Tunnel monitor did not settle at the sustained station rate");
+    }
+    if(steady*50ms<2*field_time-1100ms)throw std::runtime_error("Too few sustained Tunnel speaker pulls");
+    std::cout<<"Tunnel "<<speed<<"x, "<<search.count()<<" ms searches, "<<steady
+             <<" steady pulls at "<<expected<<" cycles per 50 ms\n";
 }
 
 }
@@ -383,6 +484,10 @@ int main() {
 
         check_monitor_agc();
         check_accelerated_buffer();
+        check_paced_pitch_stability(2,false);
+        check_paced_pitch_stability(1,true);
+        check_tunnel_search_pacing(2,300ms);
+        check_tunnel_search_pacing(6,420ms);
         check_paced_monitor(1,1);
         check_paced_monitor(6,2);
         std::cout << "virtual speaker RX/TX AGC, reset and endpoint checks passed\n";

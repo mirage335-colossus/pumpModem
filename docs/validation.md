@@ -368,6 +368,44 @@ completed 95 fields. The GUI self-check, FLTK bitmap pointer and
 transceiver probes and desktop smoke passed using an isolated virtual
 display for the windowed checks. No physical radio or on-air test ran.
 
+### Virtual speaker pitch during Satellite Tunnel searches
+
+The [native speaker test](../tests/test_virtual_speaker.cpp) counts rising
+zero crossings in each 50 ms device buffer. With a steady 700 Hz tone
+at 2× and periodic 150 ms pauses followed by catch-up, the original
+monitor varied from 55 to 70 cycles. Five of 57 steady buffers missed the
+target even though none went silent. The revised monitor held 70 cycles
+in all 57 buffers and 35 in all 57 at 1× with the 12 kHz IF.
+
+The [speaker clock](../src/virtual_radio/speaker.cpp) compares arrivals
+200 packets apart. A 480 ms startup reserve still ran dry in a two-station
+GUI run with a 422 ms gap. Raising the reserve to 520 ms exposed a
+10 ms monitor drop at the 640 ms queue limit during recovery. The Tunnel
+limit is now 800 ms. At 6×, waiting for the previous queue peak to age
+out still interrupted repeated 420 ms searches. The clock now uses the
+first complete field immediately if it ran more than 250 ms late.
+Both the 2× test with 300 ms searches and the 6× test with 420 ms
+searches held the expected lower pitch within two cycles per buffer.
+Both continued through a final 420 ms pause and resumed input.
+
+A separate native replay fed a 12.7 kHz test tone at packet times from
+the [GUI host and guest](../tests/test_virtual_gui.cpp) running the dated
+SONATE-2 case at 2×. The original guest timing gave 59–62 cycles per
+buffer after 10 s, averaging 1,217 Hz over 472 buffers. With the more
+variable host timing, four adjacent changes exceeded two cycles over
+598 buffers after 10 s. They coincided with actual changes in delivery
+speed around 28–30 s and 35 s. Neither replay had consecutive silent
+samples after startup. Pitch still follows sustained changes in speed.
+
+All nine focused virtual tests passed. An instrumented GUI application
+run with paced software playback covered 40 s on the host and 36 s on
+the guest at 2×. Neither monitor ran dry, restarted buffering or dropped
+a packet after startup. The longest arrival gaps were 399 ms and 443 ms
+respectively. An earlier run had a 696 ms gap before the time skip at
+1× and ran dry. Long stalls can still exhaust the reserve. These checks
+cover speaker playback, without a physical sound card, a full pass
+decode or RF transmission.
+
 ### Prediction lifespan across Tunnel packet relays, 31 December 2026 UTC
 
 All 31 Tunnel checks, 28 shared contract checks and eight supplemental

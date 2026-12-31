@@ -15,12 +15,10 @@
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 namespace datapump::virtual_radio {
 namespace {
-// At most 640 ms at the selected rate. The monitor can discard
-// excess audio without delaying the radio or changing a modem sample.
-constexpr std::size_t queue_blocks_at_1x = 32;
 constexpr std::size_t hilbert_taps = 129;
 
 std::array<double, hilbert_taps> hilbert_coefficients() {
@@ -158,39 +156,72 @@ public:
     }
 };
 
-// A simulation packet represents 20 ms on the radio clock. The decoder
-// can stall that clock. Estimate its delivered rate over many packets,
-// then trim slowly to keep enough local PCM to bridge a burst of DSP.
-// This clock is downstream of the anti-alias filter and never controls RF.
+// Each packet is 20 ms on the radio clock. A scheduled search may delay
+// a whole batch, then the stations catch up or run at a lower sustained
+// speed. Only the speaker resampler uses this estimate.
 struct PlayoutClock {
     using Clock=std::chrono::steady_clock;
+    // Compare arrivals a full four-second field apart. Measuring a short
+    // interval across just the search or its recovery bends a steady tone.
+    static constexpr auto cycle=4*sample_rate/block_size;
+    std::array<Clock::time_point,cycle> history{};
     Clock::time_point first{},window{};
     std::size_t packets=0;
-    double ratio=1.,reserve=.16;
-    void push(unsigned speed,bool wide_if) {
+    // Capacity in 20 ms packets at 1×. Leave room for the station's
+    // 250 ms catch-up burst above the Tunnel reserve without waiting
+    // for that extra audio before starting playback.
+    std::size_t queue_limit=32;
+    double ratio=1.,reserve=.16,peak_queue=0.,trend=0.;
+
+    void push(unsigned speed,bool wide_if,bool tunnel) {
         const auto now=Clock::now();
-        // Scheduled IF search can pause for several device buffers at
-        // once. Keep the lower latency for normal voice and keying.
-        if(speed>1||wide_if)reserve=.36;
-        if(first==Clock::time_point{}) {first=window=now;return;}
-        ++packets;
-        const double elapsed=std::chrono::duration<double>(now-window).count();
-        if(elapsed<.32)return;
-        const double measured=packets*double(block_size)/(sample_rate*speed*elapsed);
-        ratio=window==first?measured:std::lerp(ratio,measured,.5);
-        packets=0;
+        // Cover a ~420 ms Tunnel search plus two 50 ms device pulls.
+        // Keep the shorter delay for ordinary listening and sidetones.
+        if(tunnel) {
+            reserve=.52;
+            queue_limit=40;
+        }
+        else if(speed>1||wide_if)reserve=std::max(reserve,.36);
+        const auto n=packets++;
+        const auto prior=std::exchange(history[n%cycle],now);
+        if(!n) {first=window=now;return;}
+        const bool startup=window==first;
+        if(now-window<(startup?std::chrono::milliseconds(300):std::chrono::milliseconds(500)))return;
+        const auto elapsed=std::chrono::duration<double>(now-(n>=cycle?prior:first)).count();
+        const double nominal=std::min(n,cycle)*double(block_size)/(sample_rate*speed);
+        const double measured=nominal/elapsed;
+        if(startup) {
+            // Estimate the sustainable speed before draining the initial
+            // reserve. Small start-up jitter needn't detune a full-speed group.
+            ratio=measured>.97?1.:measured;
+        } else {
+            // Average overlapping cycles. Before the first complete cycle
+            // the only available measurement spans the whole session.
+            if(n>=cycle) {
+                // The first field may already have exceeded the station's
+                // 250 ms catch-up allowance. Its pre-search peak would
+                // delay slowing down until too late for the next 6× field.
+                if(!trend&&elapsed-nominal>.25)ratio=std::min(ratio,measured);
+                trend=trend?std::lerp(trend,measured,.16):measured;
+            }
+            const double target=trend?trend:measured;
+            const double lead=peak_queue/ratio;
+            // Allow one extra 50 ms pull before raising the rate.
+            // During a recoverable stall the high point stays in range.
+            if(lead<reserve*.78&&measured<ratio)ratio=std::min(ratio,target);
+            if(lead>reserve+.05&&measured>ratio)ratio=std::max(ratio,target);
+            // When audio builds up beyond the reserve, follow a faster
+            // source without waiting for the average.
+            if(peak_queue>.56)ratio=std::max(ratio,measured);
+            if(ratio>.995&&lead>=reserve)ratio=1.;
+        }
+        ratio=std::clamp(ratio,.25/speed,1.);
+        peak_queue=0.;
         window=now;
     }
-    double rate(double queued,unsigned speed) const {
-        // The first partial measurement covers the startup reserve.
-        const double elapsed=std::chrono::duration<double>(Clock::now()-first).count();
-        if(elapsed<.12)return 1.;
-        const double estimate=window==first?
-            packets*double(block_size)/(sample_rate*speed*elapsed):ratio;
-        const auto nominal=std::clamp(estimate,.25/speed,1.);
-        const double lead=queued/nominal;
-        if(nominal>.98&&lead>=reserve*.75)return 1.;
-        return std::clamp(nominal+(queued-reserve*nominal)*1.5,.25/speed,1.);
+    double rate(double queued) {
+        peak_queue=std::max(peak_queue,queued);
+        return ratio;
     }
 };
 
@@ -242,8 +273,8 @@ struct Speaker::Impl {
             ready.notify_one();
         }
         if(factor!=1&&factor!=2&&factor!=6)return;
-        pacing.push(factor,radio&&radio->rx_mode==Mode::if12);
-        if(queue.size()==queue_blocks_at_1x*factor)queue.pop_front();
+        pacing.push(factor,radio&&radio->rx_mode==Mode::if12,radio&&radio->tunnel_norad);
+        if(queue.size()==pacing.queue_limit*factor)queue.pop_front();
         queue.push_back({input,!radio,radio&&radio->rx_mode==Mode::if12});
         ready.notify_one();
     }
@@ -301,7 +332,7 @@ struct Speaker::Impl {
                         priming=false;
                     }
                     const auto available=end-cursor+queue.size()*(block_size/speed);
-                    step=pacing.rate(double(available)/sample_rate,speed);
+                    step=pacing.rate(double(available)/sample_rate);
                 }
                 if(cursor<end) {
                     lock.unlock();

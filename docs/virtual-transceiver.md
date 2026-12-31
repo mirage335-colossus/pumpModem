@@ -65,12 +65,16 @@ listening. It leaves the modem input, simulated RF and recordings unchanged.
 
 At 1×, 2× and 6×, pitch follows the rate the stations actually sustain.
 For example, a 700 Hz tone sounds near 1,400 Hz if the group manages
-2× with 6× selected. The monitor buffers short bursts of work, filters
-before reducing the sample rate and adjusts speaker playback to the
-arriving blocks. Steady 1× operation uses normal pitch. A long stall can
-still empty the buffer. The modem always receives the original samples.
-At 60×
-and 1,440× the audio row shows **Muted** with the rate. Choose an audible
+2× with 6× selected. Steady 1× operation uses normal pitch. The monitor
+filters before reducing the sample rate. It estimates sustained speed
+over four simulated seconds and holds pitch through short pauses when
+the stations catch up. If each field takes longer to process, the tone
+can settle at a lower pitch.
+
+Satellite Tunnel allows about half a second for speaker buffering at
+startup or after a skip. Very long stalls can still interrupt playback.
+The modem always receives the original samples on the virtual radio clock.
+At 60× and 1,440× the audio row shows **Muted** with the rate. Choose an audible
 rate to resume on the same output. A skip clears old audio and gain
 history. If the output fails, Data Pump retries that device twice. If it
 remains unavailable, the row returns to **DISABLED** and you can select
