@@ -90,8 +90,9 @@ public:
     void pause_receive();
     double queued_seconds() const;
 
-    // The active service is separate from the operator's Auto selection.
-    void track_packet(unsigned norad);
+    // Only a passive virtual page listener can buffer through a scheduled
+    // field search. Keep the short control queue for sends and probes.
+    void track_packet(unsigned norad,bool passive_page=false);
     struct PacketTones {
         std::vector<std::uint8_t> up,down;
     };

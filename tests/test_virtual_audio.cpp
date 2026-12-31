@@ -1,34 +1,116 @@
 #include "datapump/virtual_radio/audio.hpp"
 #include "datapump/virtual_radio/device.hpp"
 #include "datapump/satellite/rig.hpp"
+#include "tunnel/radio.hpp"
+#include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <iostream>
+#include <thread>
 
 using namespace datapump;
 
 namespace {
+namespace tunnel_ui=gui::tunnel_ui;
 class Fake final : public virtual_radio::Endpoint {
 public:
     bool transmit=false;
-    unsigned reads=0,writes=0,opened=0,closed=0;
+    std::atomic_uint reads{0},timeline{1};
+    unsigned writes=0,opened=0,closed=0,norad=0;
     bool guest() const noexcept override {return false;}
-    double utc() const noexcept override {return 1700000000.;}
+    double utc() const noexcept override {return 1700000000.+reads.load()*.02;}
     unsigned speed() const noexcept override {return 1;}
-    std::uint64_t epoch() const noexcept override {return 1;}
-    void tune(const satellite::RigPlan&) override {}
+    std::uint64_t epoch() const noexcept override {return timeline.load();}
+    void tune(const satellite::RigPlan& p) override {norad=p.tunnel_norad;}
     void key(bool value) override {transmit=value;}
     bool keyed() const override {return transmit;}
     bool begin_capture() override {++opened;return true;}
     void end_capture() override {++closed;}
     bool read(virtual_radio::Samples& block,double& time,std::uint64_t& generation,std::stop_token) override {
-        block.fill(.25f);time=1700000000.+reads*.02;generation=1;++reads;return true;
+        block.fill(.25f);time=1700000000.+reads.fetch_add(1)*.02;generation=epoch();return true;
     }
     bool write(const virtual_radio::Samples& block,std::stop_token) override {
         for(float value:block) assert(std::isfinite(value));
         ++writes;return true;
     }
 };
+
+void wait_for_buffer(tunnel_ui::Radio& radio,double seconds) {
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    while(std::chrono::steady_clock::now()<deadline) {
+        if(radio.queued_seconds()>=seconds)return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    assert(false&&"virtual Tunnel capture did not reach its bounded look-ahead");
+}
+
+void check_virtual_tunnel_capture_lookahead() {
+    using namespace std::chrono_literals;
+    auto station=std::make_shared<Fake>();
+    virtual_radio::station.store(station);
+    gui::matrix_ui::SatelliteHardware hardware;
+    hardware.discover=[](std::string_view,std::string_view){return gui::matrix_ui::virtual_ic7100_usb();};
+    tunnel_ui::Radio radio(hardware);
+    constexpr double first_dial=435825000., second_dial=435827000.;
+
+    radio.track_packet(59112,true);
+    auto block=radio.receive_if(first_dial,12000);
+    assert(block.rx_hz==first_dial&&block.discontinuity&&!block.pcm.empty()&&block.pcm.size()<=12000);
+    assert(station->norad==59112);
+    wait_for_buffer(radio,.98);
+    assert(radio.queued_seconds()<=1.);
+    const auto frames_at_limit=station->reads.load();
+    std::this_thread::sleep_for(25ms);
+    assert(radio.queued_seconds()<=1.&&station->reads.load()-frames_at_limit<=2);
+
+    double previous_end=block.start_utc+double(block.pcm.size())/tunnel_ui::radio_sample_rate;
+    for(unsigned i=0;i<32;++i) {
+        block=radio.receive_if(first_dial,12000);
+        assert(block.rx_hz==first_dial&&!block.pcm.empty()&&block.pcm.size()<=12000);
+        assert(std::abs(block.start_utc-previous_end)<.0001);
+        previous_end=block.start_utc+double(block.pcm.size())/tunnel_ui::radio_sample_rate;
+    }
+
+    wait_for_buffer(radio,.98);
+    block=radio.receive_if(second_dial,12000);
+    assert(block.discontinuity&&block.rx_hz==second_dial&&!block.pcm.empty());
+    previous_end=block.start_utc+double(block.pcm.size())/tunnel_ui::radio_sample_rate;
+    block=radio.receive_if(second_dial,12000);
+    assert(block.rx_hz==second_dial&&!block.pcm.empty()&&std::abs(block.start_utc-previous_end)<.0001);
+
+    // A time skip invalidates all the queued PCM from the previous
+    // timeline. A blocked producer observes the new epoch on its next read.
+    wait_for_buffer(radio,.98);
+    const auto before_skip=station->utc();
+    ++station->timeline;
+    for(unsigned i=0;i<55&&!block.practice.stream_breaks;++i)
+        block=radio.receive_if(second_dial,12000);
+    assert(block.practice.stream_breaks==1&&block.discontinuity);
+    assert(block.start_utc>=before_skip-.021);
+
+    radio.pause_receive();
+    block=radio.receive_if(second_dial,12000);
+    assert(block.discontinuity&&block.rx_hz==second_dial&&!block.pcm.empty());
+    block=radio.receive_if(second_dial,12000);
+    assert(block.rx_hz==second_dial&&!block.pcm.empty());
+
+    wait_for_buffer(radio,.90);
+    const auto stopped=std::chrono::steady_clock::now();
+    radio.stop();
+    assert(station->closed==1);
+    assert(std::chrono::steady_clock::now()-stopped<std::chrono::seconds(1));
+
+    // Ordinary tracking and keyed/probe paths retain their short FIFO.
+    tunnel_ui::Radio ordinary(hardware);
+    ordinary.track_packet(59112);
+    block=ordinary.receive_if(second_dial,12000);
+    assert(block.rx_hz==second_dial&&!block.pcm.empty());
+    wait_for_buffer(ordinary,.025);
+    assert(ordinary.queued_seconds()<.08);
+    ordinary.stop();
+    virtual_radio::station.store({});
+}
 }
 
 int main() {
@@ -87,5 +169,6 @@ int main() {
     },{}, {},true);
     assert(fake->writes==1&&consumed==2);
     virtual_radio::station.store({});
+    check_virtual_tunnel_capture_lookahead();
     std::cout<<"virtual audio routing ok\n";
 }

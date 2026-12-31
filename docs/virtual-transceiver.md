@@ -71,9 +71,11 @@ over four simulated seconds and holds pitch through short pauses when
 the stations catch up. If each field takes longer to process, the tone
 can settle at a lower pitch.
 
-Satellite Tunnel allows about half a second for speaker buffering at
-startup or after a skip. Very long stalls can still interrupt playback.
-The modem always receives the original samples on the virtual radio clock.
+When listening to Satellite Tunnel, allow about half a second for speaker
+buffering at startup or after a skip. Playback waits until enough audio
+has arrived, which can take longer if the stations stall during startup.
+Very long stalls can still interrupt playback. The modem receives the
+original samples on the virtual radio clock.
 At 60× and 1,440× the audio row shows **Muted** with the rate. Choose an audible
 rate to resume on the same output. A skip clears old audio and gain
 history. If the output fails, Data Pump retries that device twice. If it
@@ -359,6 +361,14 @@ receiver’s saved history.
 The guest can receive passively. To review your own delayed return on
 the sending station, enable echo monitoring. Neither receiver can
 hear while its own transmitter is keyed.
+
+During passive SONATE-2 page reception, up to one second of captured
+radio audio can wait while the receiver searches a field. The receiver
+works through those samples in order, using their capture times and
+dial settings. A full queue slows the group. Sending and active probe
+sessions keep the shorter queue so radio controls stay close to capture
+time. The [playback checks](validation.md#virtual-tunnel-pauses-at-normal-speed)
+cover a host and guest at 1×.
 
 A waterfall row marked **TX audio** shows the local uplink. It does
 not establish reception. A short or obstructed pass can produce some

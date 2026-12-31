@@ -406,6 +406,47 @@ respectively. An earlier run had a 696 ms gap before the time skip at
 cover speaker playback, without a physical sound card, a full pass
 decode or RF transmission.
 
+### Virtual Tunnel pauses at normal speed
+
+On the Ryzen 5 PRO 5650U, the dated two-application SONATE-2 Auto
+case reproduced an interruption at 1× on `0f8f6b28`. A skip had already
+queued three 20 ms packets when the first 50 ms speaker request arrived.
+Both stations started playing with just 60 ms of audio, ran dry during
+the first long search and had to buffer again. The
+[regression](../tests/test_virtual_speaker.cpp) failed on that revision.
+It now checks both the preloaded first request and a search that delays
+input past the nominal startup time.
+
+With the speaker reserve enforced alone, there were no empty pulls in
+31 seconds, but the guest's searches still held up the group. The longest
+packet gap was 300 ms and the group averaged 0.982×. The
+[capture thread](../src/gui/tunnel/radio.cpp) now accepts up to 48,000
+queued samples for a passive virtual page listener. The
+[capture test](../tests/test_virtual_audio.cpp) checks the bound, ordered
+timestamps, IF retuning, time skips, pause, stop and ordinary tracking.
+A callback waiting during a queue reset discards the old block.
+
+Two bounded repeats used the [GUI host and guest](../tests/test_virtual_gui.cpp)
+with 50 ms paced software playback. The virtual clock held 1× for 49 s
+and 2× for 37 s. Maximum packet gaps were 39 ms and 127 ms respectively.
+Neither speaker ran dry, restarted buffering or dropped a packet after
+startup. The earlier 2× baseline averaged 1.805× and both speakers ran dry.
+
+A further 48 s at 1× used the native playback converter and ALSA writes
+with the [test device](../tests/alsa_stub.cpp) paced at 48 kHz. During
+a 590 ms search the guest queued about 580 ms of audio. The queue drained
+again, both speakers held normal pitch and neither needed to restart.
+These timing checks cover part of the pass. The separate full
+`virtual_tunnel_gui` run at 2× passed in 199 s. The guest displayed
+the exact scheduled page and the host completed playback. This checks
+delivery with a null speaker. It does not qualify physical audio hardware,
+RF or sustained processing on other machines.
+
+All 73 distinct checks passed across the runs, covering 33 Tunnel checks
+including the full GUI pass, 28 shared contracts, nine additional virtual
+radio checks and three ALSA checks. The broader run was terminated after
+nine passes. All 63 remaining checks passed on resumption.
+
 ### Prediction lifespan across Tunnel packet relays, 31 December 2026 UTC
 
 All 31 Tunnel checks, 28 shared contract checks and eight supplemental

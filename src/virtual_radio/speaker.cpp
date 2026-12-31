@@ -170,16 +170,23 @@ struct PlayoutClock {
     // Capacity in 20 ms packets at 1×. Leave room for the station's
     // 250 ms catch-up burst above the Tunnel reserve without waiting
     // for that extra audio before starting playback.
-    std::size_t queue_limit=32;
+    bool tunnel=false;
+    std::size_t queue_limit() const {return tunnel?40:32;}
     double ratio=1.,reserve=.16,peak_queue=0.,trend=0.;
 
-    void push(unsigned speed,bool wide_if,bool tunnel) {
+    bool primed(std::size_t blocks,unsigned speed) const {
+        if(!blocks||Clock::now()-first<std::chrono::duration<double>(reserve))return false;
+        // A search may have occupied most of that elapsed time. Count
+        // usable audio at the actual playout rate before starting Tunnel.
+        return !tunnel||blocks*block_size>=reserve*sample_rate*speed*ratio;
+    }
+    void push(unsigned speed,bool wide_if,bool packet_rx) {
         const auto now=Clock::now();
         // Cover a ~420 ms Tunnel search plus two 50 ms device pulls.
         // Keep the shorter delay for ordinary listening and sidetones.
-        if(tunnel) {
+        if(packet_rx) {
             reserve=.52;
-            queue_limit=40;
+            tunnel=true;
         }
         else if(speed>1||wide_if)reserve=std::max(reserve,.36);
         const auto n=packets++;
@@ -274,7 +281,7 @@ struct Speaker::Impl {
         }
         if(factor!=1&&factor!=2&&factor!=6)return;
         pacing.push(factor,radio&&radio->rx_mode==Mode::if12,radio&&radio->tunnel_norad);
-        if(queue.size()==pacing.queue_limit*factor)queue.pop_front();
+        if(queue.size()==pacing.queue_limit()*factor)queue.pop_front();
         queue.push_back({input,!radio,radio&&radio->rx_mode==Mode::if12});
         ready.notify_one();
     }
@@ -314,7 +321,10 @@ struct Speaker::Impl {
                     active_generation=generation;
                     cursor=end=produced=0;
                     fraction=step=0;previous=0;
-                    priming=queue.size()*(block_size/speed)<out.size();
+                    // A skip can queue a full device pull before this
+                    // callback sees the new epoch. Tunnel still needs its
+                    // search reserve. Keep preloaded sidetones immediate.
+                    priming=pacing.tunnel||queue.size()*(block_size/speed)<out.size();
                     demodulator.reset();decimator.reset();
                     rx={};tx={};
                 }
@@ -322,7 +332,7 @@ struct Speaker::Impl {
                     if(priming) {
                         // Don't drain each short burst as soon as it arrives.
                         // Return silence until the first reserve is ready.
-                        if(queue.empty()||steady_clock::now()-pacing.first<duration<double>(pacing.reserve)) {
+                        if(!pacing.primed(queue.size(),speed)) {
                             ready.wait_until(lock,stop,deadline,[&]{return active_generation!=generation;});
                             if(stop.stop_requested())return 0;
                             if(active_generation!=generation)continue;

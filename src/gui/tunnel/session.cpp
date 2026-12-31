@@ -1240,7 +1240,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             return tracked?tuning_at(at).rx_hz:double(relay->downlink_hz);
         };
         const auto rf=rx_frequency(utc);
-        if(station)radio->track_packet(relay->norad);
+        if(station)radio->track_packet(relay->norad,listen_page&&!sending&&!probing);
         if(ssb)held_dial=sideband_dial(rf+delta,rx_frequency(utc+2.5)+delta,held_dial);
         auto block=wide?radio->receive_if(held_dial+ssb_carrier_hz,12000,stop):
                    ssb?radio->receive_ssb(held_dial,12000,stop):

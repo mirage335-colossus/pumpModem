@@ -45,6 +45,7 @@ struct Radio::Impl {
     bool scheduled_drive_prepared=false;
     satellite::RigPlan plan;
     unsigned packet_norad=0;
+    bool passive_page=false;
     bool configured=false;
     std::optional<bool> scheduled_fm;
     std::jthread capture;
@@ -52,6 +53,8 @@ struct Radio::Impl {
     std::condition_variable_any ready;
     std::deque<RadioBlock> queue;
     std::size_t queued=0;
+    std::uint64_t capture_generation=0;
+    bool buffer_search=false;
     RadioBlock::VirtualQueue practice;
     std::exception_ptr capture_error;
     bool capture_ready=false,capture_finished=false,suppress=false,pending_gap=true;
@@ -75,6 +78,7 @@ struct Radio::Impl {
         if(!rig)rig=transport?std::make_unique<satellite::Rig>(transport()):std::make_unique<satellite::Rig>(usb.port);
     }
     void clear_locked() {
+        ++capture_generation;
         if(usb.pcm==virtual_radio::device_id)practice.cleared_blocks+=queue.size();
         queue.clear();queued=0;pending_gap=true;
         ready.notify_all();
@@ -112,6 +116,7 @@ struct Radio::Impl {
             plan=next;configured=true;
             std::lock_guard lock(mutex);
             capture_dial=next.rx_dial_hz;
+            buffer_search=packet&&passive_page;
             suppress=false;
         } catch(...) {
             discard(true);
@@ -145,15 +150,30 @@ struct Radio::Impl {
                             first=double(timestamp->utc_seconds);
                         timestamp.reset();
                         std::unique_lock lock(mutex);
-                        // The virtual scene runs only as fast as its receivers.
-                        // Backpressure here also keeps the dial near capture UTC.
-                        if(device==virtual_radio::device_id)
-                            ready.wait(lock,stop,[&]{return suppress||queued<2*virtual_radio::block_size;});
+                        const auto captured_dial=capture_dial;
+                        if(device==virtual_radio::device_id) {
+                            // A cold page search can take several hundred ms.
+                            // Let the existing capture thread fill one second
+                            // of the FIFO during that burst, then slow the
+                            // scene rather than dropping any receiver input.
+                            const auto generation=capture_generation;
+                            ready.wait(lock,stop,[&] {
+                                return suppress||generation!=capture_generation||
+                                    (buffer_search?queued+pcm.size()<=radio_sample_rate:
+                                                   queued<2*virtual_radio::block_size);
+                            });
+                            // A retune, pause or PTT can clear the queue while
+                            // this callback is waiting with pre-change audio.
+                            if(generation!=capture_generation) {
+                                ++practice.cleared_blocks;
+                                return !stop.stop_requested();
+                            }
+                        }
                         if(stop.stop_requested())return false;
                         if(suppress||pcm.empty())return true;
                         if(pcm.size()>queue_limit-queued)
                             throw std::runtime_error("Satellite Tunnel RX backlog exceeded four-second audio queue");
-                        RadioBlock block{first,capture_dial,pending_gap,{pcm.begin(),pcm.end()}};
+                        RadioBlock block{first,captured_dial,pending_gap,{pcm.begin(),pcm.end()}};
                         pending_gap=false;
                         queued+=pcm.size();queue.push_back(std::move(block));
                         if(device==virtual_radio::device_id)
@@ -258,7 +278,7 @@ struct Radio::Impl {
         {
             std::lock_guard lock(mutex);
             clear_locked();capture_error={};capture_ready=false;capture_finished=false;suppress=false;capture_passband_hz=0;
-            practice={};
+            practice={};buffer_search=false;
         }
         if(!error.empty())throw std::runtime_error("Check IC-7100. Satellite Tunnel cleanup: "+error);
     }
@@ -273,8 +293,9 @@ double Radio::queued_seconds() const {
     std::lock_guard lock(impl_->mutex);
     return double(impl_->queued)/radio_sample_rate;
 }
-void Radio::track_packet(unsigned norad) {
+void Radio::track_packet(unsigned norad,bool passive_page) {
     impl_->packet_norad=norad;
+    impl_->passive_page=passive_page;
 }
 RadioBlock Radio::receive(double hz,std::size_t count,std::stop_token stop) {
     return impl_->receive(hz,count,stop,satellite::RigProfile::tunnel_fm_data);

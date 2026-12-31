@@ -214,6 +214,54 @@ void check_accelerated_buffer() {
         throw std::runtime_error("6x monitor lost the end of a queued device buffer");
 }
 
+// Tunnel epoch reset can leave three 20 ms blocks waiting before the first
+// 50 ms device pull. Keep the playback callback gated until those blocks are
+// present, then start it before the 520 ms reserve has elapsed.
+void check_tunnel_epoch_startup() {
+    PacedCapture capture;
+    std::promise<void> queued;
+    auto queued_ready=queued.get_future();
+    auto hooks=capture.sink();
+    auto playback=std::move(hooks.playback);
+    hooks.playback=[&](const auto& next,std::stop_token stop) {
+        if(queued_ready.wait_for(2s)==std::future_status::ready)
+            playback(next,stop);
+    };
+    MonoClock::time_point start;
+    {
+        Speaker speaker("default",std::move(hooks));
+        Radio radio;
+        radio.tunnel_norad=59112;
+        radio.rx_mode=Mode::if12;
+        const auto packet=tone(.2,12700.);
+        speaker.reset();
+        start=MonoClock::now();
+        for(unsigned i=0;i<3;++i)speaker.push(packet,radio,1);
+        queued.set_value();
+        for(unsigned i=3;i<70;++i) {
+            // Wall time alone reaches 520 ms during this search, with
+            // just 400 ms of audio available. Then deliver the backlog.
+            if(i==20)std::this_thread::sleep_until(start+660ms);
+            std::this_thread::sleep_until(start+i*20ms);
+            speaker.push(packet,radio,1);
+        }
+    }
+    if(capture.pulls.empty())
+        throw std::runtime_error("Tunnel speaker did not handle its prequeued first pull");
+    unsigned stable=0;
+    for(const auto& pull:capture.pulls) {
+        if(pull.at<start+650ms&&(pull.silent!=sample_rate/20-1||pull.cycles))
+            throw std::runtime_error("Tunnel monitor drained epoch audio before its startup reserve");
+        if(pull.at<start+800ms)continue;
+        ++stable;
+        if(pull.silent||pull.cycles<33||pull.cycles>37)
+            throw std::runtime_error("Tunnel monitor did not play steady audio after priming");
+    }
+    if(stable<8)throw std::runtime_error("Too few post-prime Tunnel speaker pulls");
+    std::cout<<"Tunnel epoch startup held its reserve and resumed "<<stable
+             <<" steady speaker pulls\n";
+}
+
 // Feed continuous 700 Hz (14 cycles per packet) to a 50 ms device.
 // A whole packet burst may be delayed while an Auto search completes.
 void check_paced_monitor(unsigned requested,unsigned achieved) {
@@ -484,6 +532,7 @@ int main() {
 
         check_monitor_agc();
         check_accelerated_buffer();
+        check_tunnel_epoch_startup();
         check_paced_pitch_stability(2,false);
         check_paced_pitch_stability(1,true);
         check_tunnel_search_pacing(2,300ms);
