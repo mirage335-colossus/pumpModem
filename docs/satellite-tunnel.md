@@ -261,17 +261,20 @@ observations or diagnostic log. No result authorizes a later transmission.
 ## Station and map
 
 Select **Full Map and Coordinates** above the map. Choose **Uplink (Self)** or
-**Downlink (Other)**, then click the site. Right-click places your station directly. A downlink site
+**Downlink (Other)**, then click the site on a geographic map or globe.
+Right-click there places your station directly. A downlink site
 requires simultaneous visibility there. **Clear downlink** restores local
 coverage planning. The footprint alone cannot establish relay availability.
 
 The full map offers the same **2D map**, **3D globe**, **Planetarium**
 and directional zooms as the other satellite views. Drag the globe or sky
 to rotate it, or choose a rotation from the menu. Planetarium looks out
-from Self and supports following the selected satellite. A stationary
-click leaves the camera alone. A drag starts from the displayed facing
-and uses the displacement from the press, even when tracking refreshes
-the map. The direction controls preserve the displayed inclination. Both views
+from Self and supports following the selected satellite. Clicking in
+Planetarium leaves the view and the station locations unchanged. Drag
+from anywhere, release, then grab another part of the sky to keep turning
+through 360°. Each drag starts from the current view and uses the distance
+moved since that press, even when tracking refreshes the map. The
+direction controls preserve the displayed inclination. Both views
 remain rotatable during a send. The station locations stay locked.
 
 Set the radius beside **Uplink (Self)** to your location uncertainty.

@@ -680,6 +680,7 @@ struct Application::Impl {
         changed|=matrix_controller.finish_rotation();
         changed|=legacy_controller.finish_rotation();
         changed|=recovery.finish_rotation();
+        changed|=tunnel_controller.finish_rotation();
         if(changed)next_presentation={};
     }
     bool started_session=false,passed=false;
@@ -1728,9 +1729,14 @@ void Application::set_local_key_files_available(bool available) {
 void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
         bool click,std::uint64_t revision,bool detached,bool dragging,bool right,BitmapPhase phase) {
     if(control.bitmap==ui::Bitmap::tunnel_map) {
-        if(control.surface&&impl_->tunnel_selected()&&!detached&&accepts_input(control))
-            impl_->tunnel_controller.map_pointer(x,y,width,height,revision,true,phase==BitmapPhase::press,
-                dragging,click,right,phase==BitmapPhase::release,phase==BitmapPhase::cancel);
+        if(!control.surface||!impl_->tunnel_selected()||detached||!accepts_input(control))return;
+        // Pannable maps share Screensaver's BitmapGesture protocol. During
+        // a pan, click distinguishes motion from a fresh press. The adapter
+        // sends a separate click only if the pointer stayed put.
+        if(dragging&&!right)
+            impl_->rotated(impl_->tunnel_controller.map_drag(x,y,width,height,click));
+        else if(click&&!dragging)
+            impl_->tunnel_controller.map_click(x,y,width,height,revision,true,right);
         return;
     }
     if(control.bitmap==ui::Bitmap::satellite_tuning_bar) {

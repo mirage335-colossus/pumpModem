@@ -1536,6 +1536,77 @@ void screensaver_presentation() {
     require(app.application.field(F::legacy_sat_passes).selected==pass_id&&
         app.application.field(F::fast_mode).selected=="screensaver","Pass preview changed the modem selection");
 }
+void tunnel_planetarium_native_drag_reanchors() {
+    using F=ui::Field;
+    Launch launch;launch.simulation=true;launch.simulation_only=true;
+    NativeApp app(launch);
+    auto& model=app.application;
+    auto* window=application_window();
+    require(window,"Tunnel fixture has no native window");
+    model.select(F::fast_mode,"tunnel");
+    model.activate(ui::Command::tunnel_full_map);
+    const auto overlay=model.overlay();
+    require(bool(overlay),"Satellite Tunnel full map did not open");
+    model.select(F::tunnel_map_projection,"sky");
+    const auto map_control=std::ranges::find(overlay->controls,ui::Bitmap::tunnel_map,&ui::Control::bitmap);
+    require(map_control!=overlay->controls.end(),"Tunnel map control missing");
+    NativeBitmap* map=nullptr;
+    const auto until=Clock::now()+std::chrono::seconds(5);
+    while(Clock::now()<until) {
+        Fl::wait(.005);
+        const auto bounds=model.control_layout(*map_control,window->w(),window->h(),overlay->controls).widget;
+        map=visible_bitmap_at(*window,bounds);
+        if(map&&map->pannable)break;
+    }
+    require(map&&map->pannable&&map->w()>80&&map->h()>40,"Tunnel planetarium is not a pannable native bitmap");
+    // Layout may be ready before the window's first expose. NativeBitmap
+    // accepts coordinates only after drawing the current image and bounds.
+    window->wait_for_expose();window->redraw();Fl::flush();
+    const auto digest=[&] {
+        const auto source=model.bitmap(*map_control).source;
+        std::uint64_t value=1469598103934665603ULL;
+        source.paint(full_bitmap_request(320,160,false,true),[&](unsigned,unsigned,PixelBlock block) {
+            for(std::size_t i=0;i<block.stride_bytes*block.height;++i)
+                value=(value^block.pixels[i])*1099511628211ULL;
+        });
+        return value;
+    };
+    const int saved_x=Fl::e_x,saved_y=Fl::e_y,saved_key=Fl::e_keysym,saved_state=Fl::e_state;
+    const auto pointer=[&](int event,int x,int y) {
+        Fl::e_x=map->x()+x;Fl::e_y=map->y()+y;
+        Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;
+        Fl::e_state=event==FL_RELEASE?0:FL_BUTTON1;
+        require(map->handle(event),event==FL_PUSH?"Native Tunnel map ignored a press":
+                event==FL_DRAG?"Native Tunnel map ignored a drag":"Native Tunnel map ignored a release");
+    };
+    const auto before=digest();
+    const int cx=map->w()/2,cy=map->h()/2;
+    pointer(FL_PUSH,cx,cy);
+    require(digest()==before,"A stationary Tunnel planetarium press changed its view");
+    pointer(FL_DRAG,cx+map->w()/8,cy+map->h()/12);
+    const auto first_turn=digest();
+    require(first_turn!=before,"First native Tunnel drag did not rotate the planetarium");
+    pointer(FL_RELEASE,cx+map->w()/8,cy+map->h()/12);
+    // Let the adapter present the rotated sky before grabbing it elsewhere.
+    const auto refresh=Clock::now()+std::chrono::milliseconds(130);
+    while(Clock::now()<refresh)Fl::wait(.005);
+    Fl::flush();
+    const auto resting=digest();
+    const int second_x=map->w()*9/10,second_y=cy;
+    pointer(FL_PUSH,second_x,second_y);
+    require(digest()==resting,
+            "A new off-center press reused the previous native Tunnel drag anchor");
+    pointer(FL_DRAG,second_x-8,second_y+6);
+    const auto second_turn=digest();
+    require(second_turn!=resting,"Native Tunnel failed to rotate from the second press");
+    pointer(FL_RELEASE,second_x-8,second_y+6);
+    require(digest()==second_turn,"Tunnel planetarium release changed the completed rotation");
+    pointer(FL_PUSH,cx/3,cy/2);
+    pointer(FL_RELEASE,cx/3,cy/2);
+    require(digest()==second_turn,"A click without dragging moved the Tunnel planetarium");
+    Fl::e_x=saved_x;Fl::e_y=saved_y;Fl::e_keysym=saved_key;Fl::e_state=saved_state;
+    model.dismiss_overlay();
+}
 void recovery_presentation() {
     using F=ui::Field;
     using P=ui::Page;
@@ -4886,6 +4957,9 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--screensaver") {
             theme::apply_palette();screensaver_presentation();return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--tunnel-pointer") {
+            theme::apply_palette();tunnel_planetarium_native_drag_reanchors();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--recovery") {
             theme::apply_palette();recovery_presentation();return 0;
         }
@@ -4956,6 +5030,7 @@ int main(int argc,char** argv) {
             Probe{"disabled_editor_presentation",disabled_editor_presentation},
             Probe{"disabled_transmit_tooltip",disabled_transmit_tooltip},
             Probe{"screensaver_presentation",screensaver_presentation},
+            Probe{"tunnel_planetarium_native_drag_reanchors",tunnel_planetarium_native_drag_reanchors},
             Probe{"recovery_presentation",recovery_presentation},
             Probe{"transceiver_bar",transceiver_bar},
             Probe{"styled_transcript_and_pointer",styled_transcript_and_pointer},

@@ -201,9 +201,8 @@ struct Controller::Impl {
         unsigned x=0,y=0,width=0,height=0;
         matrix_ui::MapView start;
         double degrees_per_pixel=0;
-        bool active=false,moved=false,expanded=false;
     };
-    MapDrag map_drag;
+    std::optional<MapDrag> map_drag;
     C picking=C::none;
     Profile preview_radio;
     std::optional<Profile> active_radio;
@@ -864,6 +863,7 @@ struct Controller::Impl {
         if(const auto reason=transmit_blocker(c))return reason->empty();
         if(!visible||managing||!owns(c))return false;
         if(c==C::tunnel_full_map)return true;
+        if(map_view.sky&&(c==C::tunnel_pick_up||c==C::tunnel_pick_down))return false;
         if(c==C::tunnel_cancel)return !configurable()||paused();
         if(c==C::tunnel_suite_stop)return suite(operation);
         if(c==C::tunnel_clear_received)return simulated||!inbox.empty()||!f(F::tunnel_status).text.empty();
@@ -1264,6 +1264,7 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::stri
                       unsigned miles,Clock::time_point chosen,bool managing) {
     auto& p=*impl_;
     if(!visible) {
+        p.map_drag.reset();p.map_view.finish_rotation();
         stop();p.last_outcome.clear();p.picking=C::none;p.memory.tx={};p.memory.clear_listeners();p.reload={};p.visible=false;p.station=false;p.pending.reset();p.services.clear();
         p.operational_mission.reset();p.invalidate_offers();
         {std::lock_guard lock(p.mutex);p.updates.prediction.reset();}
@@ -1560,6 +1561,7 @@ void Controller::select(F id,std::string value) {
     if(id==F::tunnel_map_projection) {
         state.selected=value;
         p.map_view.projection(value);
+        if(p.map_view.sky)p.picking=C::none;
         try {
             p.map_view.observer=p.self_site();
             if(value=="globe"&&!p.map_globe_oriented) {
@@ -1824,15 +1826,18 @@ Controller::Profile Controller::profile() const {
     return result;
 }
 void Controller::dismiss_map() {
+    impl_->map_drag.reset();
+    finish_rotation();
     impl_->picking=C::none;
     ++impl_->revision;
 }
 void Controller::map_click(unsigned x,unsigned y,unsigned width,unsigned height,
                            std::uint64_t revision,bool expanded,bool right) {
     auto& p=*impl_;
+    p.map_drag.reset();
     const auto action=right?C::tunnel_pick_up:p.picking;
     if(action==C::none||!enabled(action)||p.map_revision!=revision||!width||!height||
-       width>16384||height>16384)return;
+       width>16384||height>16384||x>=width||y>=height)return;
     auto view=p.map_view;
     try {view.observer=p.self_site();} catch(const Error&) {}
     const auto site=matrix_ui::satellite_site(x,y,width,height,expanded,view,p.map_pins);
@@ -1843,66 +1848,36 @@ void Controller::map_click(unsigned x,unsigned y,unsigned width,unsigned height,
     p.picking=C::none;
     p.preview();
 }
-void Controller::map_pointer(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,
-        bool expanded,bool press,bool dragging,bool click,bool right,bool release,bool cancel) {
+bool Controller::map_drag(unsigned x,unsigned y,unsigned width,unsigned height,bool motion) {
     auto& p=*impl_;
-    if(cancel) {
-        p.map_drag={};
-        if(p.map_view.finish_rotation())p.repaint_map();
-        return;
-    }
-    if(!width||!height||width>16384||height>16384)return;
-    const auto begin_drag=[&] {
+    // Each press replaces the previous anchor, even after a drag for
+    // which the frontend did not need to send a release.
+    if(!motion)p.map_drag.reset();
+    if(!p.map_view.rotatable()||x>=width||y>=height||width>16384||height>16384)return false;
+    if(!motion) {
         auto start=p.map_view;
         try {start.observer=p.self_site();} catch(const Error&) {}
-        const matrix_ui::SatelliteGlobe camera(width,height,start,p.map_pins);
-        const double step=start.sky?matrix_ui::Pointing::drag_step(width,height):90./std::max(1.,camera.surface.radius);
-        // Follow chooses its camera from the painted satellite position.
-        // Freeze that facing before the first motion releases follow mode.
-        p.map_drag={x,y,width,height,matrix_ui::Pointing::facing(start,p.map_pins,width,height),
-                    step,true,false,expanded};
-    };
-    if(press) {
-        p.map_drag={};
-        if(revision!=p.map_revision||x>=width||y>=height||!p.map_view.rotatable()||right)return;
-        begin_drag();
-        return;
+        const double step=start.sky?matrix_ui::Pointing::drag_step(width,height):
+            90./std::max(1.,matrix_ui::SatelliteGlobe(width,height,start,p.map_pins).surface.radius);
+        p.map_drag=Impl::MapDrag{x,y,width,height,
+            matrix_ui::Pointing::facing(start,p.map_pins,width,height),step};
+        return false;
     }
-    if(dragging) {
-        if(!p.map_view.rotatable()||right||x>=width||y>=height)return;
-        // A captured drag continues from its original pointer frame even as
-        // periodic Tunnel previews publish newer map revisions. Requiring
-        // every motion sample to match the newest image discards movement
-        // whenever the preview has advanced between input and repaint.
-        if(!p.map_drag.active) {
-            if(revision!=p.map_revision)return;
-            begin_drag();
-        } else if(p.map_drag.width!=width||p.map_drag.height!=height||p.map_drag.expanded!=expanded) {
-            p.map_drag={};
-            return;
-        } else {
-            const double dx=double(x)-p.map_drag.x,dy=double(y)-p.map_drag.y;
-            p.map_view.drag_from(p.map_drag.start,dx,dy,p.map_drag.degrees_per_pixel);
-            try {p.map_view.observer=p.self_site();} catch(const Error&) {}
-            p.map_drag.moved=true;
-            p.repaint_map();
-        }
-        return;
+    if(!p.map_drag||p.map_drag->width!=width||p.map_drag->height!=height) {
+        p.map_drag.reset();
+        return false;
     }
-    if(click&&!dragging&&!p.map_drag.active) {
-        map_click(x,y,width,height,revision,expanded,right);
-        return;
-    }
-    if(release) {
-        if(p.map_drag.active&&p.map_drag.moved) {
-            p.map_drag={};
-            p.map_view.finish_rotation();
-            p.repaint_map();
-        } else {
-            p.map_drag={};
-            if(click)map_click(x,y,width,height,revision,expanded,right);
-        }
-    }
+    // Repaints may advance the orbit during a drag. Keep the same
+    // camera and origin for every motion in this gesture.
+    const auto& anchor=*p.map_drag;
+    p.map_view.drag_from(anchor.start,double(x)-anchor.x,double(y)-anchor.y,anchor.degrees_per_pixel);
+    p.repaint_map();
+    return true;
+}
+bool Controller::finish_rotation() {
+    if(!impl_->map_view.finish_rotation())return false;
+    impl_->repaint_map();
+    return true;
 }
 BitmapSource Controller::bitmap(ui::Bitmap id,bool expanded) const {
     if(id==ui::Bitmap::satellite_tuning_bar)return impl_->scale;

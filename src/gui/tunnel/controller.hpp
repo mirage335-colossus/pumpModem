@@ -38,8 +38,6 @@ public:
     tunnel::Mission* prediction_draft();
     const ui::FieldState& field(ui::Field) const;
     void select(ui::Field,std::string);
-    void map_pointer(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,
-                     bool expanded,bool press,bool dragging,bool click,bool right,bool release,bool cancel);
     void edit(ui::Field,std::string);
     void toggle(ui::Field,bool);
     void activate(ui::Command);
@@ -53,6 +51,8 @@ public:
     bool seek(int position,bool dragging);
     BitmapSource bitmap(ui::Bitmap,bool expanded=false) const;
     void dismiss_map();
+    bool map_drag(unsigned x,unsigned y,unsigned width,unsigned height,bool motion);
+    bool finish_rotation();
     void map_click(unsigned x,unsigned y,unsigned width,unsigned height,
                    std::uint64_t revision,bool expanded,bool right);
     struct Profile {std::string mode,dial,device;};

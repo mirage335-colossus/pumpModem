@@ -1,4 +1,5 @@
 #include "gui/application.hpp"
+#include "gui/bitmap_gesture.hpp"
 #include "gui/tunnel/session.hpp"
 #include "gui/tunnel/coverage.hpp"
 #include "gui/tunnel/screen.hpp"
@@ -9,6 +10,7 @@
 #include "datapump/satellite/storage.hpp"
 #include "datapump/legacy/auth.hpp"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -587,9 +589,8 @@ void offline_transmit_schedule() {
     check(panel.field(F::tunnel_map_rotation).enabled,
           "An armed transmission disabled globe rotation");
     panel.select(F::tunnel_map_rotation,"east");
-    const auto map_revision=panel.bitmap_revision(ui::Bitmap::tunnel_map);
-    panel.map_pointer(400,200,800,400,map_revision,true,true,false,false,false,false,false);
-    panel.map_pointer(480,232,800,400,map_revision,true,false,true,false,false,false,false);
+    check(!panel.map_drag(400,200,800,400,false)&&panel.map_drag(480,232,800,400,true),
+          "An armed transmission prevented globe dragging");
     panel.select(F::tunnel_map_projection,"sky");
     panel.select(F::tunnel_map_rotation,"zenith");
     check(panel.field(F::tunnel_map_projection).selected=="sky"&&
@@ -1116,32 +1117,70 @@ void map_and_row(Application& app) {
             });
         return digest;
     };
-    auto before_rotation=map_digest();
-    revision=app.bitmap(*expanded).revision;
-    // Match the frontends' captured press and subsequent drag samples.
-    app.bitmap_pointer(*expanded,400,200,800,400,false,revision,false,false,false,BitmapPhase::press);
-    app.bitmap_pointer(*expanded,480,232,800,400,false,revision,false,true,false);
-    auto after_first_motion=map_digest();
+    // Use the same pan adapter as the desktop. A completed drag emits no
+    // release sample, and the next press can be anywhere on the sky.
+    BitmapGesture pan;
+    const auto send=[&](unsigned x,unsigned y,unsigned w,unsigned h,bool click,
+                        std::uint64_t rev,bool dragging,bool right) {
+        app.bitmap_pointer(*expanded,x,y,w,h,click,rev,false,dragging,right);
+    };
+    const auto current=[&] {return app.bitmap(*expanded).revision;};
+    const auto before_rotation=map_digest();
+    revision=current();
+    pan.press(400,200,800,400,revision,send);
+    pan.move(480,232,800,400,revision,send);
+    const auto after_first_motion=map_digest();
     check(after_first_motion!=before_rotation,"Tunnel globe did not move during a drag");
-    // The frontend may deliver another sample from the same captured image
-    // before the refreshed bitmap is painted. It must continue the gesture.
-    app.bitmap_pointer(*expanded,520,248,800,400,false,revision,false,true,false);
+    // The next motion sample can refer to the same displayed revision.
+    pan.move(520,248,800,400,revision,send);
     check(map_digest()!=after_first_motion,"Tunnel globe dropped a captured drag sample after preview");
-    app.bitmap_pointer(*expanded,520,248,800,400,false,revision,false,false,false,BitmapPhase::release);
+    pan.release(520,248,800,400,current(),send);
+    app.activate(C::tunnel_pick_down);
     app.select(item(F::tunnel_map_projection),"sky");
-    revision=app.bitmap(*expanded).revision;
-    before_rotation=map_digest();
-    app.bitmap_pointer(*expanded,400,200,800,400,false,revision,false,false,false,BitmapPhase::press);
-    app.bitmap_pointer(*expanded,480,232,800,400,false,revision,false,true,false);
-    after_first_motion=map_digest();
-    check(after_first_motion!=before_rotation,"Tunnel planetarium did not move during a drag");
-    app.bitmap_pointer(*expanded,520,248,800,400,false,revision,false,true,false);
-    check(map_digest()!=after_first_motion,"Tunnel planetarium dropped a captured drag sample after preview");
-    app.bitmap_pointer(*expanded,520,248,800,400,false,revision,false,false,false,BitmapPhase::release);
+    app.select(item(F::tunnel_map_rotation),"home");
+    check(!app.enabled(C::tunnel_pick_up)&&!app.enabled(C::tunnel_pick_down),
+          "Planetarium offered geographic site picking");
+    const auto still=current();
+    pan.press(284,31,320,160,still,send);
+    pan.release(284,31,320,160,still,send);
+    app.bitmap_pointer(*expanded,45,122,320,160,true,still,false,false,true);
+    check(current()==still&&app.field(F::tunnel_latitude).text==previous,
+          "A stationary planetarium click moved the camera or station");
+    const auto sweep=[&](unsigned from,unsigned to,unsigned y) {
+        const auto rev=current();
+        pan.press(from,y,320,160,rev,send);
+        check(current()==rev,"Re-grabbing the planetarium rotated it before any motion");
+        pan.move(from+1,y+1,320,160,rev,send);
+        check(current()==rev,"Sub-threshold pointer jitter rotated the planetarium");
+        pan.move((from+to)/2,y,320,160,rev,send);
+        check(current()!=rev,"Tunnel planetarium did not move during a drag");
+        const auto halfway=current();
+        pan.move(to,y,320,160,rev,send);
+        check(current()!=halfway,"Tunnel planetarium dropped motion during a repaint");
+        pan.release(to,y,320,160,current(),send);
+    };
+    check(app.bitmap(*expanded).pannable&&640*matrix_ui::Pointing::drag_step(320,160)>360.,
+          "Planetarium fixture must pan through a full turn");
+    std::array<std::uint64_t,5> sky{map_digest()};
+    for(unsigned i=0;i<4;++i) {
+        const unsigned start=20+i*30;
+        sweep(start,start+160,40+i*16);
+        sky[i+1]=map_digest();
+        check(sky[i+1]!=sky[i],"An additional sky drag stopped rotating the camera");
+    }
+    for(unsigned i=4;i>0;--i) {
+        sweep(300,140,110);
+        check(map_digest()==sky[i-1],"Opposite drags did not recover the same planetarium orientation");
+    }
     app.select(item(F::tunnel_map_projection),"globe");
+    const auto down=app.field(F::tunnel_rx_latitude).text;
+    pan.press(350,180,800,400,current(),send);
+    pan.release(350,180,800,400,current(),send);
+    check(app.field(F::tunnel_rx_latitude).text==down,"A site pick survived switching to the sky");
     app.activate(C::tunnel_pick_up);
     revision=app.bitmap(*expanded).revision;
-    app.bitmap_pointer(*expanded,350,180,800,400,true,revision);
+    pan.press(350,180,800,400,revision,send);
+    pan.release(350,180,800,400,revision,send);
     check(app.field(F::tunnel_latitude).text!=previous&&
           !app.field(F::tunnel_rx_latitude).text.empty(),
           "Globe picking did not preserve independent uplink and downlink sites");
@@ -1258,13 +1297,12 @@ void sky_pointer_continuity() {
     const auto before=painted();
     check(before==digest(reference),"Planetarium fixture differs from its public rendered geometry");
     auto revision=panel.bitmap_revision(ui::Bitmap::tunnel_map);
-    panel.map_pointer(400,200,width,height,revision,true,true,false,false,false,false,false);
-    panel.map_pointer(400,200,width,height,revision,true,false,false,true,false,true,false);
+    panel.map_drag(400,200,width,height,false);
+    panel.map_click(400,200,width,height,revision,true,false);
     check(painted()==before,"A stationary planetarium click changed its camera");
-    revision=panel.bitmap_revision(ui::Bitmap::tunnel_map);
     const auto anchor=matrix_ui::Pointing::facing(following,pins,width,height);
-    panel.map_pointer(400,200,width,height,revision,true,true,false,false,false,false,false);
-    panel.map_pointer(401,201,width,height,revision,true,false,true,false,false,false,false);
+    panel.map_drag(400,200,width,height,false);
+    panel.map_drag(401,201,width,height,true);
     auto expected=anchor;
     expected.drag_from(anchor,1.,1.,matrix_ui::Pointing::drag_step(width,height));
     check(painted()==digest(tunnel_ui::map(mission,"sonate-2",now,{},true,0,expected)),
@@ -1272,15 +1310,14 @@ void sky_pointer_continuity() {
     now+=2.;
     std::this_thread::sleep_for(550ms);
     panel.poll(false);
-    panel.map_pointer(403,202,width,height,revision,true,false,true,false,false,false,false);
+    panel.map_drag(403,202,width,height,true);
     expected.drag_from(anchor,3.,2.,matrix_ui::Pointing::drag_step(width,height));
     check(painted()==digest(tunnel_ui::map(mission,"sonate-2",now,{},true,0,expected)),
           "A periodic repaint changed the captured planetarium drag anchor");
-    panel.map_pointer(403,202,width,height,revision,true,false,false,false,false,true,false);
     const auto manual=painted();
     revision=panel.bitmap_revision(ui::Bitmap::tunnel_map);
-    panel.map_pointer(300,150,width,height,revision,true,true,false,false,false,false,false);
-    panel.map_pointer(300,150,width,height,revision,true,false,false,true,false,true,false);
+    panel.map_drag(300,150,width,height,false);
+    panel.map_click(300,150,width,height,revision,true,false);
     check(painted()==manual,"A manual planetarium click changed its camera");
     panel.select(F::tunnel_map_rotation,"follow");
     pins.clear();

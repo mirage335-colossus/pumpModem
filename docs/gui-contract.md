@@ -268,6 +268,10 @@ station time, including achieved virtual acceleration. A drag holds the
 selected time. Previewing does not change the operating clock or tuning.
 In Satellite Tunnel, keep globe and sky rotation available throughout
 an armed send. Preserve the original drag coordinates across repaints.
+Use the same pan events as Screensaver. Each press replaces the anchor
+without moving the camera. After a drag the adapter may send no release.
+A stationary click in Planetarium does nothing. Site picking is available
+only on geographic maps and the globe.
 Changes to station coordinates still require an editable station.
 Keep visible waterfall rows across simplex turns. A completed local page
 returns to passive receive with an empty editor and no pending retry.
