@@ -1,0 +1,4 @@
+{"id": 65123, "receivedUtc": "2026-12-31T10:51:48.528Z", "sourceCall": "AB3PI", "path": "DP0SNX*,qAO,NG5P-10", "gateway": "NG5P-10", "viaCall": "DP0SNX", "destination": "APZDP1", "length": 96}
+{"id": 65122, "receivedUtc": "2026-12-31T10:51:36.521Z", "sourceCall": "AB3PI", "path": "DP0SNX*,qAO,NG5P-10", "gateway": "NG5P-10", "viaCall": "DP0SNX", "destination": "APZDP1", "length": 96}
+{"id": 64849, "receivedUtc": "2026-12-29T22:54:44.928Z", "sourceCall": "AB3PI", "path": "DP0SNX*,qAR,W0JW-6", "gateway": "W0JW-6", "viaCall": "DP0SNX", "destination": "APZDP1", "length": 96}
+{"id": 64755, "receivedUtc": "2026-12-29T10:16:46.06Z", "sourceCall": "AB3PI", "path": "DP0SNX*,qAO,KD4ADC-2", "gateway": "KD4ADC-2", "viaCall": "DP0SNX", "destination": "APZDP1", "length": 17}

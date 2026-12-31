@@ -1,0 +1,9 @@
+scheduled strong_rows=120 unique=79 extra=26 extra_multi_source=5 multi_source=32 disagree=28 fully_agree=4
+scheduled single=strong distinct=31 verified=0
+scheduled slot=46 value=150 src=IC7100 strong=0 delivery_utc=1798714274 prior=1 ranked=1 refined=0 page_utc=1798714090 length=5 signed=0 text_hex=6162337069
+scheduled slot=87 value=95 src=NTX_NFM strong=0 delivery_utc=1798714438 prior=1 ranked=1 refined=0 page_utc=1798714090 length=5 signed=0 text_hex=6162337069
+scheduled slot=95 value=56 src=FW_IF_USB strong=0 delivery_utc=1798714470 prior=1 ranked=1 refined=0 page_utc=1798714090 length=5 signed=0 text_hex=6162337069
+scheduled single=weak distinct=236 verified=3
+shifted strong_rows=140 unique=84 extra=31 extra_multi_source=10 multi_source=49 disagree=49 fully_agree=0
+shifted single=strong distinct=41 verified=0
+shifted single=weak distinct=187 verified=0

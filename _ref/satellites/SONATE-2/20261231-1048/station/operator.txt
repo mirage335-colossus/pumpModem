@@ -1,0 +1,5 @@
+Operator reported hearing satellite responses at approximately 10:50:12 UTC. This is an observation by ear. Check matching slots separately from page verification.
+Operator reported no longer hearing responses at approximately 10:50:46 UTC.
+Operator reported hearing responses again at approximately 10:51:40 UTC.
+After the pass the operator described many clear replies, separated by some long gaps, and estimated that most transmissions received a reply. This is qualitative local listening evidence. No count of on-air returns follows from it, the remote gateway count, or the GUI's strong-position count.
+For this pass the operator had parked in an open parking lot with minimal vegetation and relevant buildings more than several hundred metres away. There was some fog in the area. The operator described the local conditions as about as good as achievable. This site-specific observation supersedes the earlier general concern about trees for this pass.

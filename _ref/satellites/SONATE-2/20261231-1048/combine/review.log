@@ -1,0 +1,6 @@
+source=IC7100 slot=46 verified_utc=1798714090 required=54 local_correct=53 additional_match=1 unsigned=1
+source=NTX_NFM slot=87 verified_utc=1798714090 required=54 local_correct=53 additional_match=1 unsigned=1
+source=FW_IF_USB slot=95 verified_utc=1798714090 required=54 local_correct=53 additional_match=1 unsigned=1
+identical_verified_codewords=3
+scheduled strong_positions=79 with_match=53 with_disagreement=49
+shifted strong_positions=70 with_match=0 with_disagreement=70

@@ -1,0 +1,20 @@
+Before merged trials • 31 Dec 2026
+Only the 10:48:14–10:54:38 UTC SONATE-2 channel 0 transmission. No imported
+earlier pages, known text, selected reference bytes, packet data or synthetic
+audio. Use the local GUI's archived decisions for scheduled slots only.
+Use all four remote audio files, with two independent projections for each IF.
+1. For each of six paths separately, replay samples with the existing native
+   PageReceiver::consume and finish_pass using the local accepted observations
+   as a prior. Compare with independent blank-history replays including shifted controls.
+2. Merge the saved decisions by UTC with Evidence::add and PageReceiver::observe
+   in slot order. Compare local only, remote only, IF with local, NFM with local,
+   and all paths. Check native strong and ranked policies. Keep source conflicts.
+3. In a separate sensitivity check, use only the 53 local strong positions and
+   one additional actually observed choice for a missing position per attempt.
+   Test each unique strong remote choice, then available weak choices, with the
+   same verification and time-shift controls. This is offline selection outside
+   the automatic GUI policy. A valid page found by trying many noisy alternatives
+   is not automatically evidence for a 54th RF reception. No guessing missing
+   bytes, fabricating samples or using expected text. Keep all negative results.
+4. Compare timing, carrier and independent controls and check the documented
+   relay behavior. A missing strong field does not demonstrate RF silence.

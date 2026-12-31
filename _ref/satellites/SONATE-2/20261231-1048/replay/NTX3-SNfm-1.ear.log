@@ -1,0 +1,9 @@
+slot_utc=1798714190 strong=0 field_strong=0 position=17 value=245 vote=64.4058914185 ratio=1.00835716724 delay_s=1.58816666667 tone_hz=-10 page_verified=0
+slot_utc=1798714194 strong=1 field_strong=1 position=18 value=70 vote=81.9969024658 ratio=1.06496119499 delay_s=1.47766666667 tone_hz=-18 page_verified=0
+slot_utc=1798714198 strong=1 field_strong=0 position=19 value=55 vote=62.5072174072 ratio=1.02549469471 delay_s=1.82633333333 tone_hz=-15 page_verified=0
+slot_utc=1798714202 strong=1 field_strong=0 position=20 value=246 vote=62.6817359924 ratio=1.03854489326 delay_s=1.416 tone_hz=-13 page_verified=0
+slot_utc=1798714206 strong=2 field_strong=1 position=21 value=41 vote=70.2535629272 ratio=1.05559659004 delay_s=1.349 tone_hz=-12 page_verified=0
+slot_utc=1798714210 strong=2 field_strong=0 position=22 value=132 vote=66.6689682007 ratio=1.04632735252 delay_s=1.84866666667 tone_hz=-16.5 page_verified=0
+slot_utc=1798714214 strong=2 field_strong=0 position=23 value=127 vote=71.5607681274 ratio=1.05057430267 delay_s=1.44016666667 tone_hz=-12.5 page_verified=0
+slot_utc=1798714218 strong=3 field_strong=1 position=24 value=237 vote=82.0545578003 ratio=1.11787176132 delay_s=1.44883333333 tone_hz=-20 page_verified=0
+capture_utc_begin=1798714190 capture_utc_end=1798714222 projected_epoch_utc=1798714190 source_clock_hz=12000 control=0 blocks=128 samples=1536000 seconds=32 completed_fields=8 strong_fields=3 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0

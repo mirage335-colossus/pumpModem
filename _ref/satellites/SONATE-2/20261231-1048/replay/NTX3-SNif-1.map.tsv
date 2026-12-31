@@ -1,0 +1,14 @@
+mode	if
+source	/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20261231-1048/remote/NTX3-SNif-1.adpcm
+cursor_map	/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20261231-1048/remote/NTX3-SNif-1.packets.tsv
+source_samples	28175900
+source_nominal_hz	48000
+source_clock_hz	48000.000000000
+source_origin_utc	1798713936.737583160
+output_epoch_utc	1798714094.000000000
+output_rate_hz	12000
+output_samples	4608000
+arrival_latency_subtracted_s	0.180000000
+median_commanded_dial_hz	145815547.000000000
+wide_mix_hz	12000.209610940
+padded_output_samples	0

@@ -1,0 +1,10 @@
+Additional analysis after successful page verification
+Use only the two wide IF recordings demodulated to FM for this timing check.
+Center windows on each site's median blind strong delay, 1.4230 seconds (FW)
+and 1.369417 seconds (NTX), no target bytes. Use the production Bank, common
+fit's ±34 ms, −14 Hz nominal audio correction and stride 1. Score every possible
+field equally. Compare to identical windows 1.10 s late. Check gap intervals,
+retained local strong intervals, and slot 95 separately. After committing the
+blind decisions only, compare them with the already verified page in review.cpp.
+A chance hit late or in a known missed slot cannot demonstrate reception.
+This extra check is retrospective and does not change the original GUI attempt.

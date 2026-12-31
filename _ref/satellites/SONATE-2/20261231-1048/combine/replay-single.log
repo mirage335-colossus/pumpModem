@@ -1,0 +1,26 @@
+single-FW2-SNif-1.fm.scheduled.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=48000 control=0 blocks=1536 samples=18432000 seconds=384 completed_fields=43 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0
+single-NTX3-SNif-1.fm.scheduled.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=48000 control=0 blocks=1536 samples=18432000 seconds=384 completed_fields=43 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0
+single-FW2-SNfm-1.fm.scheduled.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=12000 control=0 blocks=1536 samples=18432000 seconds=384 completed_fields=43 strong_fields=18 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0
+single-NTX3-SNfm-1.fm.scheduled.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=12000 control=0 blocks=1536 samples=18432000 seconds=384 completed_fields=43 strong_fields=21 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=1
+single-FW2-SNif-1.usb.scheduled.log
+delivery_utc=1798714470 prior=1 ranked=1 refined=0 page_utc=1798714090 length=5 signed=0 text_hex=6162337069
+capture_utc_begin=1798714094 capture_utc_end=1798714478 output_epoch_utc=1798714094 output_end_utc=1798714478 source_origin_utc=1798713943.51 source_clock_hz=48000 decoded_samples=18431999 seconds=383.999979167 blocks=1536 fields=43 strong_fields=0 verified_messages_during_stream=1 verified_at_finish=0 control_offset_s=0
+single-NTX3-SNif-1.usb.scheduled.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 output_epoch_utc=1798714094 output_end_utc=1798714478 source_origin_utc=1798713936.74 source_clock_hz=48000 decoded_samples=18431999 seconds=383.999979167 blocks=1536 fields=43 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 control_offset_s=0
+single-FW2-SNif-1.fm.shifted.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=48000 control=1 blocks=1536 samples=18432000 seconds=384 completed_fields=43 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0
+single-NTX3-SNif-1.fm.shifted.log
+delivery_utc=1798714238 prior=1 ranked=1 refined=0 page_utc=1798714090 length=5 signed=0 text_hex=6162337069
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=48000 control=1 blocks=1536 samples=18432000 seconds=384 completed_fields=43 strong_fields=0 verified_messages_during_stream=1 verified_at_finish=0 zero_samples_in_projected_file=0
+single-FW2-SNfm-1.fm.shifted.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=12000 control=1 blocks=1536 samples=18432000 seconds=384 completed_fields=43 strong_fields=22 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0
+single-NTX3-SNfm-1.fm.shifted.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=12000 control=1 blocks=1536 samples=18432000 seconds=384 completed_fields=43 strong_fields=19 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=1
+single-FW2-SNif-1.usb.shifted.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 output_epoch_utc=1798714094 output_end_utc=1798714478 source_origin_utc=1798713943.51 source_clock_hz=48000 decoded_samples=18431999 seconds=383.999979167 blocks=1536 fields=43 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 control_offset_s=1.1
+single-NTX3-SNif-1.usb.shifted.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 output_epoch_utc=1798714094 output_end_utc=1798714478 source_origin_utc=1798713936.74 source_clock_hz=48000 decoded_samples=18431999 seconds=383.999979167 blocks=1536 fields=43 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 control_offset_s=1.1

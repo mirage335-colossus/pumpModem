@@ -1,0 +1,14 @@
+mode	if
+source	/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20261231-1048/remote/FW2-SNif-1.s16
+cursor_map	/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20261231-1048/remote/FW2-SNif-1.packets.tsv
+source_samples	13967900
+source_nominal_hz	48000
+source_clock_hz	48000.000000000
+source_origin_utc	1798713943.513583183
+output_epoch_utc	1798714190.000000000
+output_rate_hz	12000
+output_samples	384000
+arrival_latency_subtracted_s	0.180000000
+median_commanded_dial_hz	145816425.000000000
+wide_mix_hz	12000.281867872
+padded_output_samples	0

@@ -1361,10 +1361,26 @@ Verification
 of an unsigned page still grants no sender authentication or export rights.
 
 The [field recordings and maintenance checks](../_ref/satellites/SONATE-2/README.md)
-preserve all three IC-7100 passes and selected remote IF. In live testing
-the later pass verified only with 25 earlier observations. Preserve a
-local-only branch when combining sites and count remote outages separately
-from failed detections. The [few-byte trials](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md#few-byte-sensitivity)
+preserve three 29 December IC-7100 passes and selected remote IF. In live
+testing the later 29 December pass verified only with 25 earlier observations.
+The added [31 December 2026 Cedar Park record](../_ref/satellites/SONATE-2/20261231-1048/README.md)
+includes four web-radio recordings, cursor and Doppler maps, decoded receiver
+outputs, the 53-position local GUI export, gateway records and replay sources.
+Its later offline verification found all 53 local strong choices correct,
+while all 26 strong web-only additions were wrong. Automatic combining and
+continuous audio replay failed. Adding one actual weak local choice to the 53
+strong local positions recovered the unsigned page. The missed-uplink slot
+and time-shifted audio controls also recovered it, so that result cannot
+attribute the last coordinate to a real downlink. Keep these results and
+source-specific conflicts visible. Preserve a local-only branch when combining
+sites and count remote outages separately from failed detections.
+The [mission team reports](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/)
+half-duplex operation and a greeting every two minutes while active, with no
+one-minute timeout documented. The observed 56-second middle gap does not
+establish a duty limit or its cause. See the
+[position-by-position analysis](../_ref/satellites/SONATE-2/20261231-1048/combine/README.md)
+and [raw IF energy check](../_ref/satellites/SONATE-2/20261231-1048/combine/energy/README.md).
+The [few-byte trials](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md#few-byte-sensitivity)
 measure the slow analog symbol decision before page verification.
 Their +15 to +17 dB-Hz post-FM results assume resolved common tone error
 and replies present. At −17 dB-Hz the same test failed. The saved recording

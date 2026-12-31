@@ -1,0 +1,4 @@
+Native calendar and classifier agreed for 95 retained positions.
+Minimum correct positions: 54.
+Archived segment strong=53 verified_strong=0 verified_ranked=0
+Scheduled subset strong=53 verified_strong=0 verified_ranked=0

@@ -1,0 +1,42 @@
+Thu Dec 31 11:03:16 UTC 2026
+WM_NAME(STRING) = "Data Pump"
+_NET_WM_PID(CARDINAL) = 1084270
+MainPID=1084270
+NRestarts=0
+ExecMainStartTimestamp=Thu 2026-12-31 04:44:42 CST
+ActiveState=active
+SubState=running
+f8e443234325e2076fafed9f6ee54b527ba9367cb98d4162d341272637848584  /proc/1084270/exe
+f8e443234325e2076fafed9f6ee54b527ba9367cb98d4162d341272637848584  build/dev/datapump-gui
+Timezone=America/Chicago
+NTPSynchronized=yes
+       Server: 74.50.48.56 (0.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: CC093677
+    Precision: 1us (-24)
+Root distance: 32.165ms (max: 5s)
+       Offset: -3.416ms
+        Delay: 51.222ms
+       Jitter: 8.555ms
+ Packet count: 1807
+    Frequency: +9.315ppm
+Post-pass USB audio snapshot during idle listening
+CODEC
+access: RW_INTERLEAVED
+format: S16_LE
+subformat: STD
+channels: 1
+rate: 48000 (48000/1)
+period_size: 1200
+buffer_size: 4800
+closed
+Simple mixer control 'PCM',0
+  Capabilities: pvolume pswitch pswitch-joined
+  Playback channels: Front Left - Front Right
+  Limits: Playback 0 - 128
+  Mono:
+  Front Left: Playback 105 [82%] [-23.00dB] [on]
+  Front Right: Playback 105 [82%] [-23.00dB] [on]

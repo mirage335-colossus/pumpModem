@@ -1,0 +1,97 @@
+slot	UTC	position	pilot	IC7100	FW_IF_FM	NTX_IF_FM	FW_NFM	NTX_NFM	FW_IF_USB	NTX_IF_USB	unique_strong_values	strong_winner	winner_source	local_USB_playback	winner_matches_verified_page	local_archive
+1	10:48:14	143	83					155			1	155	NTX_NFM	yes	0	saved
+2	10:48:18	144	84								0			yes		saved
+3	10:48:22	145	85	11							1	11	IC7100	yes	1	saved
+4	10:48:26	146	86					179			1	179	NTX_NFM	yes	0	saved
+5	10:48:30	147	87	181							1	181	IC7100	yes	1	saved
+6	10:48:34	148	88	228							1	228	IC7100	yes	1	saved
+7	10:48:38	149	89	133			211	122			3	133	IC7100	yes	1	saved
+8	10:48:42	0	90	210							1	210	IC7100	yes	1	saved
+9	10:48:46	1	91	97			207	215			3	97	IC7100	yes	1	saved
+10	10:48:50	2	92	68			120				2	68	IC7100	yes	1	saved
+11	10:48:54	3	93	28			60	37			3	28	IC7100	yes	1	saved
+12	10:48:58	4	94	63							1	63	IC7100	yes	1	saved
+13	10:49:02	5	95	47							1	47	IC7100	yes	1	saved
+14	10:49:06	6	0	42							1	42	IC7100	yes	1	saved
+15	10:49:10	7	1	106							1	106	IC7100	yes	1	saved
+16	10:49:14	8	2	126				180			2	126	IC7100	yes	1	saved
+17	10:49:18	9	3	243							1	243	IC7100	yes	1	saved
+18	10:49:22	10	4	64			79				2	64	IC7100	yes	1	saved
+19	10:49:26	11	5	102				180			2	102	IC7100	yes	1	saved
+20	10:49:30	12	6	61				26			2	61	IC7100	yes	1	saved
+21	10:49:34	13	7	15							1	15	IC7100	yes	1	saved
+22	10:49:38	14	8	99				186			2	99	IC7100	yes	1	saved
+23	10:49:42	15	9	101							1	101	IC7100	yes	1	saved
+24	10:49:46	16	10	199							1	199	IC7100	yes	1	saved
+25	10:49:50	17	11	211			178				2	211	IC7100	yes	1	saved
+26	10:49:54	18	12	251				70			2	251	IC7100	yes	1	saved
+27	10:49:58	19	13	71							1	71	IC7100	yes	1	saved
+28	10:50:02	20	14	90			160				2	90	IC7100	yes	1	saved
+29	10:50:06	21	15	88				41			2	88	IC7100	yes	1	saved
+30	10:50:10	22	16	238			15				2	238	IC7100	yes	1	saved
+31	10:50:14	23	17	164							1	164	IC7100	yes	1	saved
+32	10:50:18	24	18	122				237			2	122	IC7100	yes	1	saved
+33	10:50:22	25	19	20							1	20	IC7100	yes	1	saved
+34	10:50:26	26	20	12				47			2	12	IC7100	yes	1	saved
+35	10:50:30	27	21	10				198			2	10	IC7100	yes	1	saved
+36	10:50:34	28	22				120	54			2	120	FW_NFM	yes	0	saved
+37	10:50:38	29	23								0			yes		saved
+38	10:50:42	30	24								0			yes		saved
+39	10:50:46	31	25				131	146			2	131	FW_NFM	yes	0	saved
+40	10:50:50	32	26				135	35			2	35	NTX_NFM	yes	0	saved
+41	10:50:54	33	27					150			1	150	NTX_NFM	yes	0	saved
+42	10:50:58	34	28				235				1	235	FW_NFM	yes	0	saved
+43	10:51:02	35	29				67	102			2	102	NTX_NFM	yes	0	saved
+44	10:51:06	36	30								0			yes		saved
+45	10:51:10	37	31								0			yes		saved
+46	10:51:14	38	32				122				1	122	FW_NFM	yes	0	saved
+47	10:51:18	39	33								0			yes		saved
+48	10:51:22	40	34					15			1	15	NTX_NFM	yes	0	saved
+49	10:51:26	41	35								0			yes		saved
+50	10:51:30	42	36	240	240						1	240	IC7100	yes	1	saved
+51	10:51:34	43	37	177	177						1	177	IC7100	yes	1	saved
+52	10:51:38	44	38	121							1	121	IC7100	yes	1	saved
+53	10:51:42	45	39	209							1	209	IC7100	yes	1	saved
+54	10:51:46	46	40	109							1	109	IC7100	yes	1	saved
+55	10:51:50	47	41	138							1	138	IC7100	yes	1	saved
+56	10:51:54	48	42	195							1	195	IC7100	yes	1	saved
+57	10:51:58	49	43	159				74			2	159	IC7100	yes	1	saved
+58	10:52:02	50	44	22				226			2	22	IC7100	yes	1	saved
+59	10:52:06	51	45	31							1	31	IC7100	yes	1	saved
+60	10:52:10	52	46	104							1	104	IC7100	yes	1	saved
+61	10:52:14	53	47	99							1	99	IC7100	yes	1	saved
+62	10:52:18	54	48	127							1	127	IC7100	yes	1	saved
+63	10:52:22	55	49	101		101	128	101			2	101	IC7100	yes	1	saved
+64	10:52:26	56	50	244		244		244			1	244	IC7100	yes	1	saved
+65	10:52:30	57	51				160				1	160	FW_NFM	yes	0	saved
+66	10:52:34	58	52	146			134	112			3	146	IC7100	yes	1	saved
+67	10:52:38	59	53	2							1	2	IC7100	yes	1	saved
+68	10:52:42	60	54	28							1	28	IC7100	yes	1	saved
+69	10:52:46	61	55	137	137						1	137	IC7100	yes	1	saved
+70	10:52:50	62	56	78	78			147			2	78	IC7100	yes	1	saved
+71	10:52:54	63	57	125			249	3			3	125	IC7100	yes	1	saved
+72	10:52:58	64	58								0			yes		saved
+73	10:53:02	65	59					166			1	166	NTX_NFM	yes	0	saved
+74	10:53:06	66	60								0			yes		saved
+75	10:53:10	67	61					104			1	104	NTX_NFM	yes	0	saved
+76	10:53:14	68	62					169			1	169	NTX_NFM	yes	0	saved
+77	10:53:18	69	63					25			1	25	NTX_NFM	yes	0	saved
+78	10:53:22	70	64				116				1	116	FW_NFM	yes	0	saved
+79	10:53:26	71	65								0			yes		saved
+80	10:53:30	72	66				6				1	6	FW_NFM	yes	0	saved
+81	10:53:34	73	67								0			yes		saved
+82	10:53:38	74	68				36				1	36	FW_NFM	yes	0	saved
+83	10:53:42	75	69								0			yes		saved
+84	10:53:46	76	70								0			yes		saved
+85	10:53:50	77	71								0			yes		saved
+86	10:53:54	78	72				92				1	92	FW_NFM	yes	0	saved
+87	10:53:58	79	73								0			yes		saved
+88	10:54:02	80	74				73				1	73	FW_NFM	yes	0	saved
+89	10:54:06	81	75				20	141			2	141	NTX_NFM	yes	0	saved
+90	10:54:10	82	76								0			yes		saved
+91	10:54:14	83	77				143				1	143	FW_NFM	yes	0	saved
+92	10:54:18	84	78				104				1	104	FW_NFM	yes	0	saved
+93	10:54:22	85	79								0			yes		saved
+94	10:54:26	86	80					219			1	219	NTX_NFM	yes	0	unavailable
+95	10:54:30	87	81				143				1	143	FW_NFM	missed	0	unavailable
+96	10:54:34	88	82					72			1	72	NTX_NFM	yes	0	unavailable

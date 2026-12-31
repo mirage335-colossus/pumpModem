@@ -1,0 +1,1 @@
+audio/NTX3-SNfm-1.wav verified 12k mono PCM16 seconds=384 peak=0.898769 rms=0.273359

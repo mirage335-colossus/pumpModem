@@ -1,0 +1,16 @@
+UTC sample
+1798714094.1645074
+access: RW_INTERLEAVED
+format: S16_LE
+subformat: STD
+channels: 2
+rate: 48000 (48000/1)
+period_size: 240
+buffer_size: 960
+Simple mixer control 'PCM',0
+  Capabilities: pvolume pswitch pswitch-joined
+  Playback channels: Front Left - Front Right
+  Limits: Playback 0 - 128
+  Mono:
+  Front Left: Playback 116 [91%] [-12.00dB] [on]
+  Front Right: Playback 116 [91%] [-12.00dB] [on]

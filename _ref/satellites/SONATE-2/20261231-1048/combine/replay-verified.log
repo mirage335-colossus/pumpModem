@@ -1,0 +1,24 @@
+FW2-SNif-1.fm.scheduled.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=48000 control=0 blocks=1536 samples=18432000 seconds=384 completed_fields=96 strong_fields=4 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0
+NTX3-SNif-1.fm.scheduled.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=48000 control=0 blocks=1536 samples=18432000 seconds=384 completed_fields=96 strong_fields=2 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0
+FW2-SNfm-1.fm.scheduled.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=12000 control=0 blocks=1536 samples=18432000 seconds=384 completed_fields=96 strong_fields=27 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0
+NTX3-SNfm-1.fm.scheduled.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=12000 control=0 blocks=1536 samples=18432000 seconds=384 completed_fields=96 strong_fields=34 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=1
+FW2-SNif-1.usb.scheduled.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 output_epoch_utc=1798714094 output_end_utc=1798714478 source_origin_utc=1798713943.51 source_clock_hz=48000 decoded_samples=18431999 seconds=383.999979167 blocks=1536 fields=96 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 control_offset_s=0
+NTX3-SNif-1.usb.scheduled.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 output_epoch_utc=1798714094 output_end_utc=1798714478 source_origin_utc=1798713936.74 source_clock_hz=48000 decoded_samples=18431999 seconds=383.999979167 blocks=1536 fields=96 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 control_offset_s=0
+FW2-SNif-1.fm.shifted.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=48000 control=1 blocks=1536 samples=18432000 seconds=384 completed_fields=96 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0
+NTX3-SNif-1.fm.shifted.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=48000 control=1 blocks=1536 samples=18432000 seconds=384 completed_fields=96 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0
+FW2-SNfm-1.fm.shifted.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=12000 control=1 blocks=1536 samples=18432000 seconds=384 completed_fields=96 strong_fields=40 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=0
+NTX3-SNfm-1.fm.shifted.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 projected_epoch_utc=1798714094 source_clock_hz=12000 control=1 blocks=1536 samples=18432000 seconds=384 completed_fields=96 strong_fields=47 verified_messages_during_stream=0 verified_at_finish=0 zero_samples_in_projected_file=1
+FW2-SNif-1.usb.shifted.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 output_epoch_utc=1798714094 output_end_utc=1798714478 source_origin_utc=1798713943.51 source_clock_hz=48000 decoded_samples=18431999 seconds=383.999979167 blocks=1536 fields=96 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 control_offset_s=1.1
+NTX3-SNif-1.usb.shifted.log
+capture_utc_begin=1798714094 capture_utc_end=1798714478 output_epoch_utc=1798714094 output_end_utc=1798714478 source_origin_utc=1798713936.74 source_clock_hz=48000 decoded_samples=18431999 seconds=383.999979167 blocks=1536 fields=96 strong_fields=0 verified_messages_during_stream=0 verified_at_finish=0 control_offset_s=1.1

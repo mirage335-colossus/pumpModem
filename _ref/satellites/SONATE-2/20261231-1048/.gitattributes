@@ -1,0 +1,6 @@
+# Preserve recorded samples, screenshots and public responses verbatim.
+*.s16 binary
+*.png binary
+remote/omm.json -text whitespace=cr-at-eol
+# Empty fields in frozen measurements represent missing observations.
+*.tsv whitespace=-blank-at-eol
