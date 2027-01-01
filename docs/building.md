@@ -1336,11 +1336,51 @@ build/dev/test_matrix_capture_replay --rs44-auto "$capture" 320
 
 The second argument after `--rs44` adds Hz to the recorded first-mixer
 offset. The third moves the capture and its tuning deadlines by seconds.
+The optional fourth adds deterministic Gaussian noise of the specified
+RMS to normalized PCM before conversion. The fifth, `word` or `none`,
+asserts an exact DATA recovery with pass-end closure or no DATA.
 The 60 s wrong-UTC control must produce no DATA. The positive controls
 require the expected word and address followed by pass-end closure. The
 last command uses the five public Auto calendars from the station record
 in place of the single recorded 160-look calendar.
 See [the evidence and limits](validation.md#rs-44-receive-and-transmit-evidence-1-january-2027-utc).
+
+For the [original fixed USB recording](../_ref/satellites/RS-44/20270101-wideif/source/README.md),
+build both temporary sources below. Use the full real path in **Satellite
+Matrix → Replay pass**. Select `raw/capture.tsv` for the unchanged Loveland
+audio. The second source applies the GUI's held dial to a modeled filter.
+The [private desktop procedure](../_ref/satellites/RS-44/20270101-wideif/desktop/README.md)
+uses the normal executable. The Linux TX regression uses the production
+GUI controller with a private clock and memory-only radio and PCM providers.
+
+```sh
+cmake --build build/dev --target datapump-gui test_satellite_monitor test_satellite_live \
+    test_matrix_capture_replay test_matrix_gui_replay
+build/dev/test_satellite_monitor --matrix-if-hold
+build/dev/test_satellite_live --rs44-archive
+w=local-evidence/wide-source
+pass=_ref/satellites/RS-44/20270101-0125/pass
+mkdir -p "$w"
+c++ -std=c++20 -O3 -Itests -Iinclude -Isrc \
+    _ref/satellites/RS-44/20270101-wideif/source/build_raw.cpp -o "$w/build_raw"
+"$w/build_raw" "$pass" "$w/raw"
+"$w/build_raw" --held-if "$pass" "$w/held"
+build/dev/test_matrix_gui_replay --recorded "$w/raw/capture.tsv"
+build/dev/test_matrix_capture_replay --rs44 "$w/held" 0 0 0 word
+capture="$pass/calibrated/data/datapump/matrix-passes/pass-1798767015372717-0"
+for shift in -3000 0 3000; do
+    build/dev/test_matrix_capture_replay --rs44 "$capture" "$shift" 0 0.065 word
+done
+build/dev/test_matrix_capture_replay --rs44 "$capture" 6000 0 0 none
+build/dev/test_matrix_capture_replay --rs44 "$capture" 0 0 0.26 none
+```
+
+Use `--rs44-auto` in place of `--rs44` for all five calendars. Allow
+several minutes for a complete Auto replay. Run timing-sensitive live
+fixtures separately. The source builder requires fresh output directories.
+Retire the generated audio when the comparison is complete. The archived
+recording, builder and [measurement results](../_ref/satellites/RS-44/20270101-wideif/README.md)
+are the durable evidence.
 
 #### AO-73 recorded receive checks
 

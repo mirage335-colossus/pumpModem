@@ -348,9 +348,12 @@ void held_carrier_controls() {
     require(no_train->offset_hz()==0.,"A sweeping carrier alone became a Matrix train");
 }
 
-void rs44_capture(const std::string& directory, double shift, double date_shift, bool automatic) {
-    require(std::isfinite(shift) && std::abs(shift)<=2000.,"Invalid replay mixer shift");
+void rs44_capture(const std::string& directory, double shift, double date_shift, bool automatic,
+                  double noise_rms, std::string_view expectation) {
+    require(std::isfinite(shift) && std::abs(shift)<=7500.,"Invalid replay mixer shift");
     require(std::isfinite(date_shift)&&std::abs(date_shift)<=120.,"Invalid replay UTC shift");
+    require(std::isfinite(noise_rms)&&noise_rms>=0.&&noise_rms<=1.,"Invalid added noise RMS");
+    require(expectation.empty()||expectation=="word"||expectation=="none","Invalid replay expectation");
     Profile p{.copies=6,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_62,
               .audio_carrier_hz=1650.,.rf_shift_hz=145967350.,.coded_mfsk=true,.mfsk_looks=160,
               .mfsk_blind_limit=7};
@@ -382,9 +385,19 @@ void rs44_capture(const std::string& directory, double shift, double date_shift,
     std::cout<<'\n';
     auto source=recorded_capture_source(directory);
     const auto read=source.read;
-    source.read=[read,shift,date_shift](const RecordCapture& put,std::stop_token stop) {
+    source.read=[read,shift,date_shift,noise_rms](const RecordCapture& put,std::stop_token stop) {
+        // Pair exactly the same added noise across displacement trials.
+        // Apply it to the input, before any IF conversion or peak selection.
+        std::mt19937 engine(44909);
+        std::normal_distribution<float> gaussian;
+        std::vector<float> samples;
         read([&](const RecordedCapture& input) {
             auto block=input;
+            if(noise_rms>0.) {
+                samples.assign(input.pcm.begin(),input.pcm.end());
+                for(auto& x:samples)x+=float(noise_rms)*gaussian(engine);
+                block.pcm=samples;
+            }
             if(block.utc_seconds)*block.utc_seconds+=date_shift;
             if (block.tuning) {
                 block.tuning->offset_hz+=shift;
@@ -419,15 +432,16 @@ void rs44_capture(const std::string& directory, double shift, double date_shift,
                 <<" supported="<<last.carrier_acquisition->supported<<'\n';
         }
     },{}, {}, {}, {},false,{},audio::ChannelMode::left_mono,{},alternatives, {}, {}, &source);
-    std::cout<<"SUMMARY shift="<<shift<<" date_shift="<<date_shift<<" DATA="<<data<<" complete="<<complete
+    std::cout<<"SUMMARY shift="<<shift<<" date_shift="<<date_shift<<" noise_rms="<<noise_rms
+        <<" DATA="<<data<<" complete="<<complete
         <<" pass_end="<<pass_end<<" gaps="<<last.input_gaps
         <<" maximum="<<last.energy_maximum.value_or(0)
         <<" cutoff="<<last.energy_maximum_cutoff.value_or(0)<<" workers="<<last.workers
         <<" peak_backlog="<<last.peak_backlog_samples
         <<" seconds="<<std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count()<<'\n';
     require(correct,"Recorded acquisition admitted an incorrect payload or address");
-    if(std::abs(date_shift)>12.)require(data==0,"Incorrect UTC admitted recorded DATA");
-    else if(date_shift==0. && (shift==0. || shift==320.))
+    if(std::abs(date_shift)>12.||expectation=="none")require(data==0,"Negative control admitted recorded DATA");
+    else if(expectation=="word"||(date_shift==0. && !noise_rms && (shift==0. || shift==320.)))
         require(data==1&&complete==1&&pass_end==1,
                 "RS-44 replay did not recover its one word and close at the observed pass end");
 }
@@ -435,12 +449,12 @@ void rs44_capture(const std::string& directory, double shift, double date_shift,
 
 int main(int argc,char** argv) try {
     std::cout<<std::setprecision(12);
-    if (argc>=3 && argc<=5 && (std::string_view(argv[1])=="--rs44"||std::string_view(argv[1])=="--rs44-auto")) {
-        rs44_capture(argv[2],argc>=4?std::stod(argv[3]):0.,argc==5?std::stod(argv[4]):0.,
-                     std::string_view(argv[1])=="--rs44-auto");
+    if (argc>=3 && argc<=7 && (std::string_view(argv[1])=="--rs44"||std::string_view(argv[1])=="--rs44-auto")) {
+        rs44_capture(argv[2],argc>=4?std::stod(argv[3]):0.,argc>=5?std::stod(argv[4]):0.,
+                     std::string_view(argv[1])=="--rs44-auto",argc>=6?std::stod(argv[5]):0.,argc>=7?argv[6]:"");
         return 0;
     }
-    require(argc==1,"usage: test_matrix_capture_replay [--rs44|--rs44-auto capture-directory [mixer-shift-hz [utc-shift-seconds]]]");
+    require(argc==1,"usage: test_matrix_capture_replay [--rs44|--rs44-auto capture-directory [mixer-shift-hz [utc-shift-seconds [noise-rms [word|none]]]]]");
     exact_capture();
     dated_capture_origin();
     clock_loss();

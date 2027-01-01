@@ -3799,7 +3799,9 @@ struct Controller::Impl {
 
         std::string text;
         auto tone=TextTone::normal;
-        if(receive_overflow&&live_selected()) {
+        if(pass_replay_mode) {
+            text=running?"Matrix replaying pass":"Matrix offline replay";
+        } else if(receive_overflow&&live_selected()) {
             text="Matrix RX overflow · capture stopped";
             if(transmit_worker)text+=" · TX active";
             tone=TextTone::negative;
@@ -5910,6 +5912,9 @@ void Controller::start_saved_pass() {
         if(!p.pending_pass_replay)return;
         const auto path=std::exchange(p.pending_pass_replay,std::nullopt);
         p.running=true;
+        // Shutdown has joined the old listener. Errors from this point
+        // belong to the new recording (including manifest/open failures).
+        p.discard_receive_output=false;
         p.live_listener=p.survey_listener=p.live_start_pending=p.stop_for_restart=false;
         p.live_ready=false;
         p.terminal_status.clear();

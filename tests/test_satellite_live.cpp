@@ -2,6 +2,7 @@
 #include "../src/gui/launch_command.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/utc_timing.hpp"
+#include "datapump/station_clock.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/station_time.hpp"
 #include "datapump/satellite/storage.hpp"
@@ -19,6 +20,7 @@
 #include <map>
 #include <iostream>
 #include <iomanip>
+#include <functional>
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
@@ -42,6 +44,8 @@ std::atomic<double> last_tx_gain{};
 std::atomic<bool> hold_playback{},playback_held{};
 std::atomic<bool> fixture_usb_available{true};
 std::atomic<unsigned> fixture_discoveries{};
+std::function<void(std::span<const float>,std::size_t)> inspect_playback;
+std::atomic<bool> prepared_playback{};
 bool keyed() {
     std::lock_guard lock(tx_radio->mutex);
     return tx_radio->keyed!=0;
@@ -84,7 +88,7 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
               "playback opened before restoring the AF split");
     }
     if(reject_open)throw Error("Simulated playback failure");
-    detail::UtcPlaybackScope utc_scope(true);
+    detail::UtcPlaybackScope utc_scope(true,prepared_playback);
     StreamFormat format;
     format.logical_rate=format.hardware_rate=rate;
     format.usable_passband_hz=rate/2.;
@@ -113,6 +117,7 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
         }
         check(keyed()&&n<=samples.size(),"PCM escaped the verified TX interval");
         check(n<=expected-emitted,"Satellite playback exceeded the planned DATA boundary");
+        if(inspect_playback)inspect_playback(std::span(samples).first(n),emitted);
         emitted+=n;
         if(std::any_of(samples.begin(),samples.begin()+n,[](auto x){return x!=0;}))++nonzero_blocks;
         if(n==samples.size()) {
@@ -151,8 +156,7 @@ void capture(std::uint32_t requested,const std::string& device,const CaptureCall
         if(on_format)on_format(format);
         constexpr std::size_t block=1024;
         std::array<float,block> pcm{};
-        const auto utc=std::chrono::duration<long double>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
+        const long double utc=station_clock::utc_now();
         const auto start=std::chrono::steady_clock::now();
         std::size_t cursor=0;
         while(!stop.stop_requested()) {
@@ -1315,6 +1319,7 @@ void controlled_playback() {
     tx_radio.reset();
 }
 }
+#include "matrix_rs44_tx.hpp"
 int main(int argc,char** argv) {
     try {
         // Avoid reading an operator's saved prediction files during the test.
@@ -1335,6 +1340,10 @@ int main(int argc,char** argv) {
         const auto local=datapump::satellite::prediction_directory().lexically_relative(root);
         check(!local.empty()&&*local.begin()!="..","test predictions are outside the isolated root");
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        if(argc==2&&std::string_view(argv[1])=="--rs44-archive") {
+            rs44_archived_transmit();
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--fm") {
             for(const auto i:{9u,10u,11u}) {
                 check(datapump::satellite::catalog()[i].matrix_fm(),"Missing FM fixture");

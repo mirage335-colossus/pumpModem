@@ -1,0 +1,14 @@
+receipt_origin_p01=1798766474.8585835
+receipt_origin_p99_minus_p01_s=0.093999862670898438
+packet_rows=27403
+source_samples=79928900
+first_source_frame=24246788
+last_source_frame_exclusive=66006787
+first_sample_utc=1798766980
+last_sample_exclusive_utc=1798767849.9999793
+output_samples=41759999
+minimum_predicted_usb_hz=3019.610790014267
+maximum_predicted_usb_hz=17260.881910026073
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0

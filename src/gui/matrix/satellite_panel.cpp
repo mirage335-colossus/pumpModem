@@ -1086,6 +1086,7 @@ void SatellitePanel::release(bool restore) {
         receive_pass_end_->norad=0;
     }
     if_split_.reset();
+    held_if_dial_.reset();
     if_pep_mod_.reset();
     acquisition_.reset();
     // stop() serializes RX verification ahead of restoration. An unverified
@@ -4122,6 +4123,11 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     acquisition=matrix_if_plan(m,thermal,allowance,
                                                configured.rx_hz.has_value()||learned.has_value()||virtual_relay);
                     if_tuning=acquisition.tune(predicted+satellite_audio_hz(up),learned,receiver_shift_,receiver_serial_);
+                    if(!m.geostationary()) {
+                        std::optional<double> previous;
+                        if(held_if_dial_&&held_if_dial_->mode==i)previous=held_if_dial_->hz;
+                        if_tuning->radio_hz=acquisition.receive_dial(if_tuning->model_hz,previous);
+                    }
                 }
                 rx_shift=*matrix_dial-predicted;
                 plan.rx_dial_hz=tuned.radio;
@@ -4475,6 +4481,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     s<<"\nIF acquisition "<<number(acquisition.shift_hz+band.low)<<" to "
                      <<number(acquisition.shift_hz+band.high)<<" Hz · prior "
                      <<number(acquisition.shift_hz+band.prior)<<" Hz";
+                    s<<" · digital center "<<number(12000.+if_tuning->model_hz-if_tuning->radio_hz)<<" Hz";
                 }
                 s<<"\nMatrix carrier search ±"<<number(*matrix_radius_hz,2)<<" Hz";
                 if(guard>*matrix_radius_hz)s<<" · site error alone may exceed search";
@@ -4580,12 +4587,14 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 const double slope=before&&after?-down*(after->range_rate_km_s-before->range_rate_km_s)/c:0;
                 if(controlled)radio_was_set_=true;
                 if_split_.reset();
+                held_if_dial_.reset();
                 if(if_tuning) {
                     // A single receive VFO cannot authorize PTT. Preserve the
                     // separate AF plan for fresh split verification at launch.
                     if_split_=IfSplit{i,plan,slope};
                     plan=RigPlan{if_tuning->radio_hz,0,false,true,{},RigProfile::tunnel_if};
                     plan.if_band=acquisition.band;
+                    held_if_dial_=ReceiveDial{i,if_tuning->radio_hz};
                     matrix_dial=if_tuning->model_hz;
                 }
                 monitor_->tune(i,plan,scan?scan_slope_:0,controlled,scan?0:slope,device_,

@@ -1,0 +1,9 @@
+98db35cf2f31fc7c23ab7d78df65452bc35c8abf23d8ba616d318de00ca44197  _ref/satellites/RS-44/20270101-0125/pass/LV-RS44-1.adpcm
+f5cd2b42033f16c54156c8768ba68d252ea30c9a292586ece7a639f6882e377f  _ref/satellites/RS-44/20270101-0125/pass/LV-RS44-1.tsv
+206e4acaa26c5e58655cd3f0e555445af95578416f743a9ffb581ea3d28ec5c1  _ref/satellites/RS-44/20270101-0125/pass/LV.orbit
+fecda067ac19df9e609cd743bc9bf326e965124d1b88ca810374c8e8e1c0d628  local-evidence/wide-source/raw/capture.f32le
+e2a174a562e9fa67542e8335b4a79644daf7405db4b28b8d2077dd9371af1d80  local-evidence/wide-source/raw/capture.tsv
+9fb7297be0b4c0513a677d2628f89acf9c22addd4af856677cf38c43a88625e6  local-evidence/wide-source/raw/session.txt
+c048e6df491e5b873b85f6b29cb37a26865a836357ace336bf4956d7acb96261  local-evidence/wide-source/held/capture.f32le
+a3c4d426db600ea4a732e7a207afc3196fd714b3b9a1f6a76ff720543ddcf319  local-evidence/wide-source/held/capture.tsv
+9fb7297be0b4c0513a677d2628f89acf9c22addd4af856677cf38c43a88625e6  local-evidence/wide-source/held/session.txt

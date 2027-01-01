@@ -477,6 +477,8 @@ private:
     bool protect_matrix(std::size_t,double);
     void start_monitor();
     SatelliteAcquisition acquisition_;
+    struct ReceiveDial { std::size_t mode; double hz; };
+    std::optional<ReceiveDial> held_if_dial_;
     ReceiverShift receiver_shift_;
     bool dirty_=true,initialized_=false,monitoring_=false,baseline_valid_=false,virtual_source_=false;
     bool automatic_file_saving_=false;

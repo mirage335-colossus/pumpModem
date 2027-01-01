@@ -136,6 +136,8 @@ void ordinary_gui_contract() {
     }
     require(controller.field(F::matrix_status).text=="Recorded pass ended without scored message completion · replay only",
         "Ordinary GUI did not complete the saved-audio receiver path");
+    require(controller.field(F::matrix_header_status).text=="Matrix offline replay",
+        "Header mislabeled the offline receiver as a live idle station");
     require(controller.processing().received>0,"Replay supplied no samples to the production receiver");
     require(controller.field(F::satellite_status).text.starts_with("Offline replay · ")&&
         controller.field(F::satellite_status).text.find("TX disabled")!=std::string::npos&&
@@ -152,6 +154,26 @@ void ordinary_gui_contract() {
     require(controller.field(F::satellite_operation).selected=="track",
         "Leaving replay did not restore satellite receive routing");
     require(controller.field(F::matrix_signals).records.empty(),"Replay history crossed into live reception");
+    controller.close();
+}
+void opening_failure_contract() {
+    Scratch scratch;const auto path=fixture(scratch);
+    replace(path/"session.txt","calendar_count=1","calendar_count=2");
+    unsigned acquisitions=0,discoveries=0;
+    mu::Controller controller([&]{++acquisitions;return false;},[]{return std::optional{Crypto::amateur()};},
+        false,{}, {},hardware(discoveries));
+    prepare(controller);const auto selected=request(controller);
+    controller.complete_service({selected.id,false,(path/"capture.tsv").string()});
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    const auto& status=controller.field(F::matrix_status).text;
+    while(std::chrono::steady_clock::now()<deadline&&!status.starts_with("Recorded pass replay failed")) {
+        controller.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    if(status!="Recorded pass replay failed · Matrix pass settings are incomplete")
+        throw std::runtime_error("Replay preparation hid the manifest error. Status was "+status);
+    require(!controller.enabled(C::matrix_transmit)&&!controller.using_device()&&!acquisitions&&!discoveries,
+            "A failed replay opened the live station");
     controller.close();
 }
 void cancellation_contract() {
@@ -179,7 +201,9 @@ void recorded_rs44_contract(const std::filesystem::path& capture) {
     controller.toggle(F::matrix_gpu,false);
     prepare(controller);const auto selected=request(controller);
     controller.complete_service({selected.id,false,capture.string(),{},true});
-    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
+    // An unpaced five-calendar field replay can take several minutes.
+    // Bound this opt-in check by the recording's real-time duration.
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(870);
     while(std::chrono::steady_clock::now()<deadline) {
         controller.poll();
         const auto& status=controller.field(F::matrix_status).text;
@@ -209,7 +233,7 @@ int main(int argc,char** argv) try {
         return 0;
     }
     require(argc==1,"Usage: test_matrix_gui_replay [--recorded CAPTURE.tsv]");
-    profile_contract();ordinary_gui_contract();cancellation_contract();
+    profile_contract();ordinary_gui_contract();opening_failure_contract();cancellation_contract();
     std::cout<<"Matrix GUI saved pass replay passed\n";
     return 0;
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

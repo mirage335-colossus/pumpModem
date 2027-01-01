@@ -11,6 +11,7 @@
 #include <fstream>
 #include <thread>
 #include "../src/gui/matrix/satellite_panel.hpp"
+#include "../src/gui/matrix/satellite_if_plan.hpp"
 #include "../src/gui/matrix/transmit_quiet.hpp"
 #include "../src/gui/matrix/transmit_timing.hpp"
 #include "datapump/satellite/places.hpp"
@@ -80,6 +81,47 @@ struct SatellitePanelTestAccess {
 }
 namespace {
 void check(bool ok,std::string message) {if(!ok)throw std::runtime_error(message);}
+
+void wide_if_placement() {
+    // Across the catalog, cover the whole declared interval at fractional
+    // RF centers, and change dial only when the existing one stops fitting.
+    for(const auto& mode:catalog())if(!mode.matrix_receive_only()) {
+        for(double extra:{0.,42.5,6000.}) {
+            const auto plan=matrix_if_plan(mode,0.,extra,false);
+            std::optional<double> held;
+            for(int j=0;j<=400;++j) {
+                const auto model=mode.downlink_hz+plan.shift_hz+10000.375-50.*j;
+                const auto dial=plan.receive_dial(model,held);
+                const auto offset=model-dial;
+                check(dial==std::round(dial)&&
+                      offset+plan.band.low-plan.band.half_span-500.>=-8500.&&
+                      offset+plan.band.high+plan.band.half_span+500.<=6800.,
+                      "Matrix held IF lost an edge of the guarded search");
+                if(held)check((dial==*held)==IfAcquisition::covers(plan.band,model-*held),
+                              "Matrix IF made an unnecessary or late radio step");
+                held=dial;
+            }
+        }
+    }
+    // Values from the Loveland orbit, rounded outwards across the DATA
+    // interval. The full uncertainty needs two VFO placements. The web
+    // receiver had a wider passband and retained one physical dial.
+    const MatrixIfPlan rs44{0.,{-3000.,3000.,0.,1000.}};
+    std::optional<double> held;
+    unsigned placements=0;
+    for(int hz=435635356;hz>=435625241;--hz) {
+        const auto next=rs44.receive_dial(hz,held);
+        if(!held||next!=*held)++placements;
+        held=next;
+    }
+    check(placements==2,"RS-44 DATA no longer spans two guarded IF placements");
+    const auto dial=rs44.receive_dial(435635356.,{});
+    check(rs44.receive_dial(435629156.,dial)==dial&&rs44.receive_dial(435629155.,dial)!=dial,
+          "Matrix held IF mishandled the exact lower shoulder");
+    const MatrixIfPlan wider{0.,{-6000.,6000.,0.,1000.}};
+    check(wider.receive_dial(435635356.,dial)!=dial,
+          "Increase in orbit uncertainty did not recheck the VFO");
+}
 void receive_pass_boundary() {
     const auto el=builtin_elements().at(44909);
     const Orbit orbit(el.line1,el.line2);
@@ -3772,6 +3814,7 @@ int main(int argc,char** argv) {
         if(!all&&group!="--fm"&&group!="--radio"&&group!="--passes"&&group!="--maps"&&group!="--application")
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
+            wide_if_placement();
             // Mirror Application's normal station_hardware clock wrapper
             // without opening audio, enumerating USB, or enabling a split.
             SatelliteHardware desktop;

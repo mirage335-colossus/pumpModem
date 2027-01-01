@@ -2858,17 +2858,33 @@ attenuated signal. The sequential readings include propagation and
 source variations. They do not establish a calibrated filter response,
 an equal loss of signal-to-noise ratio, or VHF/UHF performance.
 
-The receiver examines ±7.5 kHz around its digital search center. It
-reserves 500 Hz beyond the DATA grid for tracking. If the upper edge
-including that reserve exceeds +6.8 kHz, the IC-7100 dial moves up by
-the excess. A full ±6 kHz search with a ±1 kHz grid uses a +700 Hz
-dial offset, placing the guarded interval at −8.2 to +6.8 kHz relative
-to 12 kHz. The compact ±500 Hz grid leaves room for a ±6.5 kHz
-center search with the same +700 Hz bias and guarded interval.
-The first mixer accounts for the actual acknowledged dial, including
-rounding and Doppler steps. The nominal channel, search limits, uplink
-and number of decoder trials stay the same. The host capture must
-still pass 19.5 kHz.
+The receiver examines ±7.5 kHz around its **digital** search center.
+For controlled low-orbit Matrix reception in **Track**, Data Pump holds
+the radio dial as long as the complete search, outer tones and a 500 Hz
+guard on each side fit between 3.5 and 18.8 kHz in the IF. The host
+capture must still pass 19.5 kHz. Changing the predicted position or
+the search uncertainty rechecks that fit. Data Pump does not retune the
+radio to follow individual tones or the coarse frequency estimate.
+
+At entry or when the search would cross an edge, the new whole-Hz
+dial places the signal near the upper end of the available interval.
+It leaves up to 100 Hz for small reversals or a growing uncertainty.
+The usual falling Doppler can then use the remaining width. For RS-44
+at ±3 kHz uncertainty the guarded grid spans 9 kHz. Its center starts
+near 14.2 kHz and can fall to 8 kHz before another radio step. The
+full ±6 kHz search with a ±1 kHz grid occupies 15 kHz including guards,
+leaving only 300 Hz of center travel. The compact ±500 Hz grid with
+±6.5 kHz uncertainty leaves the same room.
+
+The digital center follows the timestamped orbit even when the VFO
+doesn't move. At a planned step, the first mixer switches from the old
+acknowledged dial to the new one at the CI-V acknowledgement. The
+hardware can switch slightly earlier. A continuous model preserves
+interleaved evidence through an intentional reposition. Unexplained
+changes, stale predictions and missing acknowledgements retain their
+gap checks. The initial placement and tracking stay separate from the
+TX split, the nominal channel and the number of decoder trials. The
+virtual transceiver receives the same dial commands.
 
 These are initial engineering ranges **after** the normal RX trim and
 Doppler correction. The prediction allowance expands the search up to
@@ -2895,9 +2911,9 @@ report](https://mail.amsat.org/archives/pipermail/amsat-bb/2014-June/049513.html
 and [436.800 MHz alternate](https://amsat-uk.org/beginners/how-to-work-fm-satellites/).
 The receiver starts at the nominal 436.795 MHz carrier and searches the
 whole range simultaneously. The +900 Hz upper sideband reference, −1000 Hz
-search displacement and +700 Hz IF bias place the physical VFO **600 Hz
-above the Doppler-corrected carrier** before local oscillator correction
-and rounding. The tuning needle stays at the +900 Hz reference. A numeric
+search displacement and initial +800 Hz IF placement put the VFO about
+700 Hz above the Doppler-corrected carrier on entry before local oscillator
+correction and rounding. The tuning needle stays at the +900 Hz reference. A numeric
 trim replaces the −1000 Hz displacement and centers the same 13 kHz
 window on the trimmed reference. The former −10 to −7.5 kHz portion of
 the automatic search now requires such a trim. The uplink is unchanged.
@@ -2905,8 +2921,8 @@ the automatic search now requires such a trim. The uplink is unchanged.
 LASARsat has no Matrix channel. Beacon and FT surveys keep their own
 receive profiles. The programmed VFO can differ from the nominal
 downlink shown by the tuning needle. For instance, AO-73's initial
-search center is +5300 Hz. With no extra prediction allowance the dial
-is another 500 Hz higher. One window covers the warm return and most
+search center is +5300 Hz. With no extra prediction allowance the new dial
+starts about 600 Hz higher. One window covers the warm return and most
 of the thermally shifted returns still reachable by the agreed uplink. The
 +1000 Hz cooling estimate biases only the initial digital mixer. It
 does not exclude zero or move the uplink into other traffic.
@@ -3324,6 +3340,15 @@ frequency and time alignment. See [thresholds, controls and remaining
 limitations](validation.md#matrix-interference-reception).
 
 ### RS-44 acquisition replay
+
+For the 1 January 2027 UTC pass, see the
+[fixed-dial Loveland replay and TX reconstruction](../_ref/satellites/RS-44/20270101-wideif/README.md).
+It uses the original 435.622 MHz web receiver audio and the recorded
+orbit. The center traversed 10.115 kHz during DATA. That exceeds the
+IC-7100's estimated 6.3 kHz of travel with the full ±3 kHz search.
+The broader web receiver could stay on one dial. The IC-7100 model
+needs more than one placement. The [replay checks](building.md#rs-44-recorded-receive-checks)
+keep the known tone reference on the scoring side.
 
 The [26 December capture](../_ref/satellite/Astra-6.3/measurements/rs44-matrix-20261226/README.md)
 includes local Doppler predictions and a −2600 Hz reference trim.

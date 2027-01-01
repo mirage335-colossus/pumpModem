@@ -4,6 +4,7 @@
 #include "datapump/satellite/catalog.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace datapump::satellite {
 
@@ -14,12 +15,26 @@ struct IfAcquisition {
     double shift_hz=0;
     audio::IfBand band;
 
+    // Conservative working interval relative to the 12 kHz IF. Include
+    // the *whole* search, not just the scout's current peak. The Cedar
+    // Park sweep is an engineering guide, not a calibrated UHF response.
+    static constexpr double lower_shoulder=-8500., upper_shoulder=6800., tracking_guard=500.;
+    static constexpr double minimum_offset(const audio::IfBand& b) {
+        return lower_shoulder-b.low+b.half_span+tracking_guard;
+    }
+    static constexpr double maximum_offset(const audio::IfBand& b) {
+        return upper_shoulder-b.high-b.half_span-tracking_guard;
+    }
+    static bool covers(const audio::IfBand& b,double model_minus_dial_hz) {
+        return b.low<=b.prior&&b.prior<=b.high&&b.low<b.high&&b.half_span>0&&
+               model_minus_dial_hz>=minimum_offset(b)&&model_minus_dial_hz<=maximum_offset(b);
+    }
+
     // Cedar Park's FM FIL1 sweep reached about -3 dB at +6.8 kHz.
     // Raising the physical dial lowers the desired signal within the
     // 12 kHz IF. Retain 500 Hz of room above the occupied data grid.
     double dial_bias_hz() const {
-        constexpr double tracking_guard=500., upper_shoulder=6800.;
-        return std::max(0.,band.high+band.half_span+tracking_guard-upper_shoulder);
+        return std::max(0.,-maximum_offset(band));
     }
 };
 

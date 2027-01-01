@@ -272,6 +272,56 @@ Linux Release build from the working tree based on `7f413c2e`, SHA-256
 
 ## RS-44 receive and transmit evidence, 1 January 2027 UTC
 
+### Auto reconstruction and fixed-dial reception
+
+The [follow-up experiment](../_ref/satellites/RS-44/20270101-wideif/README.md)
+separates the dated TX rehearsal, desktop RX and native displacement
+controls. The Linux GUI controller with the archived OMM, Auto pass use,
+Auto power and 6 dB reserve offered 491.52 s. Cancellation emitted no audio.
+The second Transmit action committed DATA at 01:31:48.096 UTC. The test
+verified the keyed LSB-D split, 23,592,960 frames, the interiors of all
+192 archived tone placements and 33, 41, 50 and 35 W nominal settings
+at four points. This used private time and in-memory device providers.
+It cannot confirm RF output, physical sample pacing or delivery.
+
+The [ordinary desktop executable](../_ref/satellites/RS-44/20270101-wideif/desktop/README.md)
+recovered `ab3pi` at UTC address 878304252 from the original fixed
+435.622 MHz Loveland USB recording. All five public calendars were
+enabled. There was no receiver-specific −320 Hz or fitted clock correction.
+The public orbit, packet-derived recording clock and recorded pass end
+were available. The GUI showed possibly partial text at the geometric
+boundary. A first attempt to select a symlink exposed a silent open
+failure. Replay now reports the rejected path after the previous live
+listener has stopped. The regression also checks a malformed manifest.
+The [final desktop run](../_ref/satellites/RS-44/20270101-wideif/desktop/held-gui.png)
+recovered the same text and address from a separate projection of the
+Loveland recording through the estimated IF filter and two dial changes.
+Both five-calendar replays ended before five quiet slots could be scored.
+
+Single-calendar replay scored 12.89107 on the original samples and
+12.89108 when the same recording was projected through the modeled
+held-dial filter with two VFO changes. Both ±3 kHz first-mixer
+displacements on the calibrated source passed with additional RMS 0.065
+white noise, on both the one- and five-calendar receivers. An out-of-band
+6 kHz displacement, a 60 s clock error and RMS 0.26 added noise each
+yielded no DATA in the single-calendar controls. See the
+[individual trials](../_ref/satellites/RS-44/20270101-wideif/replay.tsv)
+for thresholds, elapsed time, CPU work and peak backlog. These are
+finite software replays. The field radio's UHF IF response, live service
+under contention and a general sensitivity curve remain unqualified.
+
+The Linux Release checks passed for `satellite_rs44_archive`,
+`satellite_live`, `satellite_live_fm`, `satellite_panel`, `satellite_monitor`,
+`matrix_satellite_if`, `matrix_capture_replay` and `matrix_gui_replay`.
+Two attempts at `satellite_panel` exceeded the simulated train's deadline
+under concurrent replay load. It passed separately with the same deadline.
+The monitor regression follows a held dial through 2.2 kHz of changing
+Doppler over 200 s. Updating the AF detector for each slope change had
+introduced a spurious settling gap. The IF path now uses the dated model
+directly. [Additional recorded controls](../_ref/satellites/RS-44/20270101-wideif/README.md#other-receiver-checks-and-limits)
+recovered AO-73, JO-97 and SO-131 with five quiet slots. Disabling jump
+recovery on the same SO-131 input produced no DATA.
+
 The [Cedar Park field report](../_ref/satellites/RS-44/20270101-0125/pass/RECORDING.md)
 separates station playback, web SDR reception and the later GUI decode.
 The Loveland 5° pass ran from 01:23:33.793 to 01:42:27.041 UTC. The

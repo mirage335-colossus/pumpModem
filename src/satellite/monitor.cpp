@@ -252,8 +252,10 @@ struct Monitor::Impl {
     }
     void accept(RigPlan p,bool controlled,double rate,bool physical_ack=false) {
         const double now=utc_now();
+        const bool placed_if=controlled&&valid_matrix_if(p)&&
+            matrix.planned_placement(now,physical_rx(p));
         double virtual_hz=p.rx_dial_hz;
-        if(!dials.empty()) {
+        if(!dials.empty()&&!placed_if) {
             virtual_hz=virtual_at(dials.back(),now);
             // A clock step, stale trajectory or very large correction cannot
             // be safely represented in the existing audio window.
@@ -950,8 +952,17 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     if(!s.requested&&!s.radio_owned)s.release_result=RadioRelease::no_session;
     if(!s.requested||device!=s.device)s.snapshot_lost=false;
     if(!s.requested||device!=s.device||automatic!=s.automatic)s.clear_meters();
+    const double now=utc_now();
+    // The Matrix RF trajectory is independent of its held IF VFO. An
+    // explicitly modeled, in-band reposition retains the receiver epoch.
+    // Other profiles and unmodeled writes keep their window boundaries.
+    const bool placed_if=automatic&&s.automatic&&s.requested&&s.ready&&s.radio_owned&&
+        !s.transmitting&&!s.external_ptt&&!s.key_actions&&!s.tx_fault&&
+        valid_matrix_if(p)&&valid_matrix_if(s.desired)&&valid_matrix_if(s.applied)&&
+        matrix_dial_hz&&s.matrix.continuous_placement(beacon_utc,*matrix_dial_hz,
+            dial_slope,now,p.if_band,physical_rx(p));
     const bool new_window=device!=s.device||!s.requested||mode!=s.mode||automatic!=s.automatic||
-        std::abs(slope-s.slope)>0.01||!same_window(p,s.desired)||((beacon_hz>0)!=(s.beacon_hz>0))||
+        std::abs(slope-s.slope)>0.01||(!placed_if&&!same_window(p,s.desired))||((beacon_hz>0)!=(s.beacon_hz>0))||
         probe!=s.center_probe;
     if((s.transmitting||s.key_actions)&&
         (console_profile(p.profile)||console_profile(s.desired.profile) ? new_window :
@@ -972,11 +983,12 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     s.beacon_hz=beacon_hz;s.beacon_utc=beacon_utc;s.center_probe=probe;
     // The virtual USB dial is a continuous model. Retain its epoch even
     // when no physical CI-V step is necessary.
-    const double now=utc_now();
     if(p.legacy_if_hz)matrix_dial_hz=p.rx_dial_hz;
     if(matrix_dial_hz&&automatic&&matrix_receive_profile(p)&&!s.transmitting&&
        !s.external_ptt&&!s.key_actions&&!s.tx_fault&&!s.detector_failed&&!s.radio_failed) {
-        s.matrix.model(beacon_utc,*matrix_dial_hz,dial_slope,now,p.if_band);
+        const auto placement=valid_matrix_if(p)&&IfAcquisition::covers(p.if_band,*matrix_dial_hz-physical_rx(p))?
+            std::optional{physical_rx(p)}:std::nullopt;
+        s.matrix.model(beacon_utc,*matrix_dial_hz,dial_slope,now,p.if_band,placement);
         if(s.ready&&s.radio_owned&&!s.radio_busy&&!s.matrix.has_dial()&&
            s.physical_ack_utc>0&&physical_rx(p)==physical_rx(s.applied))
             s.matrix.acknowledged(s.physical_ack_utc,physical_rx(s.applied));
@@ -984,7 +996,10 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     if(changed)++s.request;
     if(!automatic&&(!s.ready||!same(p,s.applied)||s.dials.empty()||s.dials.back().virtual_rate!=dial_slope))
         s.accept(p,false,dial_slope);
-    else if(automatic&&s.ready&&!s.external_ptt&&same(p,s.applied)&&!s.dials.empty()&&s.dials.back().virtual_rate!=dial_slope)
+    // Matrix IF already receives the dated trajectory above. Its held
+    // physical VFO must not advance the AF detector's virtual-dial model.
+    else if(automatic&&s.ready&&!s.external_ptt&&same(p,s.applied)&&!valid_matrix_if(p)&&
+            !s.dials.empty()&&s.dials.back().virtual_rate!=dial_slope)
         s.accept(p,true,dial_slope);
     else if(automatic&&!s.ready&&new_window)s.state="Waiting for IC-7100 CI-V";
     s.wake.notify_all();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/receive_tuning.hpp"
+#include "datapump/satellite/if_acquisition.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -13,17 +14,25 @@ namespace datapump::satellite::detail {
 class MatrixTuningHistory {
     // The zoom and prior belong to a capture epoch. Either may change
     // without a new CI-V write, even while older PCM is still queued.
-    struct Model { double utc, hz, rate; audio::IfBand band; };
+    struct Model {
+        double utc, hz, rate;
+        audio::IfBand band;
+        std::optional<double> placement;
+    };
     struct Dial { double utc; std::optional<double> hz; };
+    struct Placement { double utc, hz; std::uint64_t generation; };
     std::deque<Model> models_;
     std::deque<Dial> dials_;
     std::optional<Model> last_ack_model_;
     std::optional<double> last_ack_hz_;
+    std::optional<Placement> pending_;
     double since_=0, clock_=0;
     std::uint64_t generation_=1;
     static constexpr double freshness=1.5, retention=180.;
     template<class T> static void trim(std::deque<T>& q,double now) {
-        while(q.size()>4096||(!q.empty()&&q.front().utc<now-retention))q.pop_front();
+        // A held VFO may have no new acknowledgement for an entire pass.
+        // Retain the predecessor of the oldest supported sample as its anchor.
+        while(q.size()>4096||(q.size()>1&&q[1].utc<=now-retention))q.pop_front();
     }
     static double predict(const Model& m,double utc) {return m.hz+(utc-m.utc)*m.rate;}
     std::optional<Model> model_at(double utc) const {
@@ -32,9 +41,13 @@ class MatrixTuningHistory {
         if(it==models_.begin())return {};
         return *std::prev(it);
     }
+    static bool valid_model(double utc,double hz,double rate,double now) {
+        return std::isfinite(utc)&&std::isfinite(hz)&&std::isfinite(rate)&&std::isfinite(now)&&
+            hz>0&&hz<=1e11&&std::abs(rate)<=2000&&utc>0&&utc<=now+.25&&utc>=now-freshness;
+    }
 public:
     void reset() {
-        models_.clear();dials_.clear();last_ack_model_.reset();last_ack_hz_.reset();
+        models_.clear();dials_.clear();last_ack_model_.reset();last_ack_hz_.reset();pending_.reset();
         since_=0;++generation_;
     }
     // Check the wall clock under the same lock as history updates.
@@ -45,9 +58,20 @@ public:
         clock_=now;
         return ok;
     }
-    void model(double utc,double hz,double rate,double now,audio::IfBand band={}) {
-        if(!clock(now)||!std::isfinite(utc)||!std::isfinite(hz)||!std::isfinite(rate)||
-           hz<=0||hz>1e11||std::abs(rate)>2000||utc<=0||utc>now+.25||utc<now-freshness) {
+    // Only the owned Matrix IF caller supplies a physical placement. Its
+    // RF trajectory stays continuous while the VFO is held or recentered.
+    bool continuous_placement(double utc,double hz,double rate,double now,
+                              const audio::IfBand& band,double dial) const {
+        if(!valid_model(utc,hz,rate,now)||now<clock_||models_.empty()||!has_dial()||
+           !IfAcquisition::covers(band,hz-dial))return false;
+        const auto& old=models_.back();
+        return old.placement&&utc>=old.utc&&utc<=old.utc+freshness&&
+            std::abs(hz-predict(old,utc))<=100.;
+    }
+    void model(double utc,double hz,double rate,double now,audio::IfBand band={},
+               std::optional<double> placement={}) {
+        if(!clock(now)||!valid_model(utc,hz,rate,now)||
+           (placement&&(!std::isfinite(*placement)||!IfAcquisition::covers(band,hz-*placement)))) {
             reset();return;
         }
         if(!models_.empty()) {
@@ -56,13 +80,13 @@ public:
             // A changed channel, trim or deliberate model jump starts a new
             // capture generation even if the physical dial has yet to move.
             if(std::abs(hz-predict(old,utc))>100.) {
-                models_.clear();dials_.clear();last_ack_model_.reset();last_ack_hz_.reset();
+                models_.clear();dials_.clear();last_ack_model_.reset();last_ack_hz_.reset();pending_.reset();
                 since_=utc;++generation_;
             } else if(utc==old.utc) {
-                models_.back()={utc,hz,rate,band};return;
+                models_.back()={utc,hz,rate,band,placement};return;
             }
         }
-        models_.push_back({utc,hz,rate,band});trim(models_,now);
+        models_.push_back({utc,hz,rate,band,placement});trim(models_,now);
     }
     // Small Doppler writes retain the last acknowledged dial until the
     // next ACK. CI-V cannot timestamp the physical step more precisely.
@@ -71,12 +95,24 @@ public:
         if(!std::isfinite(utc)||!std::isfinite(target)||models_.empty())return;
         if(!dials_.empty()&&utc<dials_.back().utc) {reset();return;}
         const auto m=model_at(utc);
+        pending_.reset();
+        if(m&&m->placement&&utc<m->utc+freshness&&target==*m->placement&&
+           IfAcquisition::covers(m->band,predict(*m,utc)-target)) {
+            pending_=Placement{utc,target,generation_};
+            return;
+        }
         const double motion=m&&last_ack_model_?predict(*m,utc)-last_ack_model_->hz:0.;
         if(!last_ack_hz_||std::abs(target-*last_ack_hz_-motion)>100.) {
             if(dials_.empty()||dials_.back().hz) {
                 dials_.push_back({utc,{}});trim(dials_,utc);
             }
         }
+    }
+    bool planned_placement(double utc,double hz) const {
+        if(!pending_||pending_->generation!=generation_||hz!=pending_->hz||
+           utc<pending_->utc||utc>=pending_->utc+freshness)return false;
+        const auto m=model_at(utc);
+        return m&&utc<m->utc+freshness&&IfAcquisition::covers(m->band,predict(*m,utc)-hz);
     }
     void acknowledged(double utc,double hz) {
         if(models_.empty()||!std::isfinite(utc)||!std::isfinite(hz)||hz<=0)return;
@@ -85,7 +121,7 @@ public:
         // Ordinary Doppler steps remain in the same generation. A large
         // unexplained step (including an acquisition tile change) cannot be
         // joined phase-continuously to the earlier capture.
-        if(last_ack_hz_&&last_ack_model_&&m) {
+        if(last_ack_hz_&&last_ack_model_&&m&&!planned_placement(utc,hz)) {
             const double expected=predict(*m,utc)-predict(*last_ack_model_,last_ack_model_->utc);
             // last_ack_model_ is stored at the actual acknowledgement epoch.
             if(std::abs((hz-*last_ack_hz_)-expected)>100.) {
@@ -98,7 +134,8 @@ public:
         else if(dials_.empty()||!dials_.back().hz||*dials_.back().hz!=hz)
             dials_.push_back({utc,hz});
         last_ack_hz_=hz;
-        last_ack_model_=m?std::optional<Model>{{utc,predict(*m,utc),m->rate,m->band}}:std::nullopt;
+        last_ack_model_=m?std::optional<Model>{{utc,predict(*m,utc),m->rate,m->band,m->placement}}:std::nullopt;
+        pending_.reset();
         trim(dials_,utc);
     }
     bool has_dial() const {return !dials_.empty()&&dials_.back().hz.has_value();}

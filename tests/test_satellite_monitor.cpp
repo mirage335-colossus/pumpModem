@@ -3,6 +3,7 @@
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/monitor.hpp"
 #include "datapump/satellite/so50.hpp"
+#include "datapump/station_clock.hpp"
 #include "../src/satellite/dial_history.hpp"
 #include "../src/satellite/matrix_tuning_history.hpp"
 #include <algorithm>
@@ -142,6 +143,58 @@ void matrix_tuning_history() {
     check(h.segment(101.45).has_value(),"new model after regression missing");
     check(!h.clock(101.2)&&!h.segment(101.45),"clock regression retained history");
 }
+void matrix_held_if_history() {
+    detail::MatrixTuningHistory h;
+    constexpr double rf=435636000.,first_dial=rf+850.;
+    const datapump::audio::IfBand band{-3000.,3000.,0.,1000.};
+    h.model(100.,rf,-10.,100.,band,first_dial);
+    h.acknowledged(100.,first_dial);
+    const auto first=h.segment(100.5);
+    check(first&&first->offset_hz==-855.,"Held IF has no initial acknowledged placement");
+    // A real pass can hold one VFO longer than the history retention.
+    // Refresh the orbit model, without inventing further radio ACKs.
+    for(unsigned second=101;second<=299;++second)
+        h.model(second,rf-10.*(second-100),-10.,second,band,first_dial);
+    const auto held=h.segment(299.5);
+    check(held&&held->generation==first->generation&&held->offset_hz==-2845.,
+          "Held IF lost its acknowledged VFO after history retention");
+    const auto oldest=h.segment(119.5);
+    check(oldest&&oldest->offset_hz==-1045.,"Held IF lost its delayed-sample dial anchor");
+    constexpr double second_dial=rf-1150.;
+    check(h.continuous_placement(300.,rf-2000.,-10.,300.,band,second_dial),
+          "Continuous in-band IF placement was rejected");
+    check(!h.continuous_placement(300.,rf-1500.,-10.,300.,band,second_dial)&&
+          !h.continuous_placement(300.,rf-2000.,-10.,300.,band,rf+3000.)&&
+          !h.continuous_placement(302.,rf-2020.,-10.,302.,band,second_dial),
+          "Changed model, clipped placement or stale trajectory authorized recentering");
+    h.model(300.,rf-2000.,-10.,300.,band,second_dial);
+    h.changing(300.1,second_dial);
+    const auto pending=h.segment(300.15);
+    check(pending&&pending->generation==first->generation&&
+          std::abs(pending->offset_hz+2851.5)<1.e-6,
+          "Planned IF move discarded its last acknowledged dial");
+    h.acknowledged(300.2,second_dial);
+    const auto moved=h.segment(300.3),before=h.segment(300.1);
+    check(moved&&before&&moved->generation==first->generation&&
+          before->generation==first->generation&&std::abs(moved->offset_hz+853.)<1.e-6&&
+          std::abs(before->offset_hz+2851.)<1.e-6&&before->until_utc==300.2,
+          "Planned IF move changed the generation or rewrote earlier PCM tuning");
+    // The request must be proved before the hardware write. A physically
+    // unexpected ACK cannot borrow permission from a later model update.
+    h.model(300.4,rf-2004.,-10.,300.4,band,second_dial);
+    h.changing(300.45,rf+500.);
+    check(!h.segment(300.46),"Unrequested large IF move retained an input segment");
+    h.acknowledged(300.5,rf+500.);
+    const auto unexpected=h.segment(300.55);
+    check(unexpected&&unexpected->generation!=first->generation&&!h.segment(300.3),
+          "Unrequested IF ACK preserved an earlier capture generation");
+    h.model(300.6,rf-2006.,-10.,300.6,band,second_dial);
+    h.changing(300.65,second_dial);
+    h.acknowledged(300.7,second_dial+200.);
+    const auto wrong_ack=h.segment(300.75);
+    check(wrong_ack&&wrong_ack->generation!=unexpected->generation,
+          "Incorrect placement ACK retained a planned capture generation");
+}
 void matrix_tuning_monitor() {
     const auto now=[] {return std::chrono::duration<double>(
         std::chrono::system_clock::now().time_since_epoch()).count();};
@@ -163,6 +216,81 @@ void matrix_tuning_monitor() {
     check(!tuning(now()),"stopped Matrix dial retained");
     monitor.reset();
     check(!tuning(now()),"expired Matrix owner retained");
+}
+void matrix_held_if_monitor() {
+    const auto now=[] {return std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();};
+    const auto radio=std::make_shared<FakeRadio>();
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<LocalRadio>(radio);});
+    auto tuning=Monitor::matrix_tuning(monitor);
+    constexpr double model=435636000.;
+    RigPlan plan{model+850.,0,false,true,{},RigProfile::tunnel_if};
+    plan.if_band={-3000,3000,0,1000};
+    monitor->tune(0,plan,0,true,0,"fake-local",0,now(),model);
+    await([&]{return monitor->tuned_exactly(0,plan);},"Held Matrix IF was not acknowledged");
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    const auto epoch=now();
+    monitor->tune(0,plan,0,true,0,"fake-local",0,epoch,model);
+    const auto initial=tuning(epoch);
+    check(initial&&initial->satellite_if&&initial->offset_hz==-850.,
+          "Held Matrix IF has no dated initial segment");
+    const auto connection=monitor->connection_epoch();
+    plan.rx_dial_hz=model-1500.;
+    monitor->tune(0,plan,0,true,0,"fake-local",0,now(),model);
+    await([&]{return monitor->tuned_exactly(0,plan);},"Planned held Matrix IF did not recenter");
+    const auto moved=tuning(now()),before=tuning(epoch);
+    check(moved&&before&&moved->satellite_if&&moved->offset_hz==1500.&&
+          moved->generation==initial->generation&&before->offset_hz==-850.&&
+          monitor->connection_epoch()==connection,
+          "Planned Matrix IF recenter discarded live or delayed interleaved evidence");
+    check(!monitor->can_prepare_transmit(0,25.)&&!monitor->key_transmit(TransmitKeying::civ),
+          "Held Matrix IF placement granted transmit authorization");
+    // A new logical RF channel is a real capture boundary even if its IF
+    // VFO placement is individually valid.
+    plan.rx_dial_hz=model+2850.;
+    monitor->tune(0,plan,0,true,0,"fake-local",0,now(),model+2000.);
+    check(monitor->connection_epoch()!=connection&&!tuning(epoch),
+          "Changed Matrix RF model crossed a preserved IF capture epoch");
+    await([&]{return monitor->tuned_exactly(0,plan);},"New Matrix IF channel was not acknowledged");
+    monitor->stop();
+    check(!tuning(now())&&!radio->key_entered,"Stopped held IF retained capture or keyed PTT");
+}
+void matrix_held_if_changing_slope() {
+    struct Clock final:datapump::station_clock::Source {
+        std::atomic<double> seconds{1800000000.};
+        double utc() const noexcept override {return seconds.load();}
+        std::uint64_t epoch() const noexcept override {return 1;}
+    };
+    const auto clock=std::make_shared<Clock>();
+    struct RestoreClock {
+        std::shared_ptr<datapump::station_clock::Source> previous;
+        ~RestoreClock() {datapump::station_clock::station.store(std::move(previous));}
+    } restore{datapump::station_clock::station.exchange(clock)};
+    const auto radio=std::make_shared<FakeRadio>();
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<LocalRadio>(radio);});
+    auto tuning=Monitor::matrix_tuning(monitor);
+    constexpr double origin=435636000.,epoch=1800000000.;
+    RigPlan plan{origin+850.,0,false,true,{},RigProfile::tunnel_if};
+    plan.if_band={-3000,3000,0,1000};
+    monitor->tune(0,plan,0,true,10.,"fake-local",0,epoch,origin);
+    await([&]{return monitor->tuned_exactly(0,plan);},"Changing-slope IF initial dial was not acknowledged");
+    const auto connection=monitor->connection_epoch();
+    std::optional<std::uint64_t> generation;
+    // Accumulate 2200 Hz of Doppler while holding one actual VFO. Each
+    // successive orbital slope changes, including past the AF model's
+    // 1500 Hz reset threshold and the 180 s dial-history retention.
+    for(unsigned t=1;t<=200;++t) {
+        clock->seconds=epoch+t;
+        const double rf=origin+10.*t+.005*t*t,rate=10.+.01*t;
+        monitor->tune(0,plan,0,true,rate,"fake-local",0,clock->utc(),rf);
+        const auto segment=tuning(clock->utc());
+        check(segment&&segment->satellite_if&&std::abs(segment->offset_hz-(rf-plan.rx_dial_hz))<1.e-6&&
+              segment->rate_hz_s==rate&&monitor->connection_epoch()==connection,
+              "Changing Doppler slope reset a held Matrix IF capture");
+        if(!generation)generation=segment->generation;
+        check(segment->generation==generation,"Held changing-slope IF changed decoder generation");
+    }
+    monitor->stop();
 }
 void matrix_if_monitor() {
     const auto now=[] {return std::chrono::duration<double>(
@@ -1514,6 +1642,11 @@ int main(int argc,char**argv) {
         if(argc==2&&std::string_view(argv[1])=="--so50-activation") {
             so50_activation_monitor();std::cout<<"SO-50 activation checks passed\n";return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--matrix-if-hold") {
+            matrix_tuning_history();matrix_held_if_history();matrix_tuning_monitor();
+            matrix_held_if_monitor();matrix_held_if_changing_slope();matrix_if_monitor();legacy_if_monitor();
+            std::cout<<"Matrix held IF checks passed\n";return 0;
+        }
         Monitor monitor;
         check(monitor.status().find("off")!=std::string::npos,"initially off");
         monitor.tune(4,{435600000,0,true,true},0,false);
@@ -1597,7 +1730,8 @@ int main(int argc,char**argv) {
         adjacent_capture_blocks();
         stepped_dial();
         ft_dial_history();
-        matrix_tuning_history();matrix_tuning_monitor();matrix_if_monitor();legacy_if_monitor();
+        matrix_tuning_history();matrix_held_if_history();matrix_tuning_monitor();
+        matrix_held_if_monitor();matrix_held_if_changing_slope();matrix_if_monitor();legacy_if_monitor();
         legacy_if_passive_tone();
         std::cout<<"Satellite monitor passed\n";
         return 0;
