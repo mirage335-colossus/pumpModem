@@ -687,17 +687,29 @@ sonate::Input page_input(bool ssb,bool wide,bool inverted) {
     return ssb?sonate::Input::usb:sonate::Input::fm;
 }
 
+// Only give up analysis to protect the actual four-second FIFO. A virtual
+// producer waits at one second or two blocks, so its normal acceleration
+// backpressure must never be mistaken for lost physical input.
+sonate::PageReceiver::Pressure capture_pressure(Radio& radio,std::stop_token stop) {
+    return [&radio,stop] {
+        return stop.stop_requested()||radio.queued_seconds()>=radio_refinement_limit;
+    };
+}
+
 std::string candidate_counts(const sonate::ProfileReceiver& profiles,bool last=false) {
     std::string out;
+    bool limited=false;
     for(unsigned i=0;i<profiles.size();++i) {
         const auto& rx=profiles.at(i);
+        limited|=(last?rx.last_pass():rx.pass()).refinement_limited;
         if(i)out+=" / ";
         out+=sonate::profile_name(rx.profile());
         out+=" "+std::to_string(last?rx.last_pass_strong():rx.pass_strong());
     }
     return out+(last?" strong positions last pass":" strong positions")+
         " · page needs "+std::to_string(sonate::source_count)+
-        "+ candidates in one profile, including weak";
+        "+ candidates in one profile, including weak"+
+        (limited?" · analysis limited to protect live audio":"");
 }
 
 // One writer for the selected pass. A monitor can wait many hours before
@@ -804,6 +816,7 @@ void listen_manual(const Settings& s,Memory& local,Memory& shared,
     reset_page();
     const bool wide=ssb&&s.wide_if;
     Radio radio(std::move(hw));
+    const auto pressure=capture_pressure(radio,stop);
     IfAudioProjector projector;
     if(events.tuning)events.tuning(wide?"IF 12 kHz":ssb?"USB-D":"FM-D",s.shift_hz,s.input_device);
     if(events.status)events.status(wide&&scheduled?"Manual RX · 12 kHz IF · SONATE-2 carrier tracking · tune near IF center.":
@@ -840,7 +853,7 @@ void listen_manual(const Settings& s,Memory& local,Memory& shared,
         if(events.samples)events.samples(audio,ssb);
         if(scheduled) {
             auto r=local.sonate_rx->consume(block.start_utc,block.pcm,block.discontinuity,
-                                            page_input(ssb,wide,s.if_inverted));
+                                            page_input(ssb,wide,s.if_inverted),{},pressure);
             if((r[0]||r[1]||r[2])&&events.status)
                 events.status("Manual SONATE-2 · "+candidate_counts(*local.sonate_rx)+recording.status());
             for(unsigned i=0;i<local.sonate_rx->size();++i)if(r[i]&&r[i]->message) {
@@ -1177,13 +1190,18 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         if(!s.live&&result->message->bytes==job.data)++simulated_deliveries;
         if(events.received)events.received(std::move(*result->message));
     };
+    // Synchronous callbacks only. The session owns the optional radio and
+    // cannot reset it while consume or finish_pass is joining its workers.
+    // Simulation and the final post-stop echo have no capture to protect.
+    sonate::PageReceiver::Pressure pressure;
+    if(radio)pressure=capture_pressure(*radio,stop);
     const auto end_page=[&] {
         clear_requested();
         if(listen_page&&!stop.stop_requested()) {
             for(unsigned i=0;i<state.sonate_rx->size();++i) {
                 if(sending&&i!=echo_branch)continue;
                 auto& branch=state.sonate_rx->at(i);
-                page_result(branch.finish_pass(),branch.profile(),true);
+                page_result(radio?branch.finish_pass(pressure):branch.finish_pass(),branch.profile(),true);
                 const auto& summary=branch.last_pass();
                 recording.event("pass_end",summary.fields,summary.strong(),summary.quiet,
                                 summary.controls,summary.control_hits,summary.rejected,
@@ -1244,10 +1262,10 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             const auto elapsed=[&]{return std::chrono::duration<double>(ProbeMonoClock::now()-started).count();};
             if(sending) {
                 auto& branch=state.sonate_rx->at(echo_branch);
-                auto result=branch.consume(utc,page_pcm,false,input,alternate);
+                auto result=branch.consume(utc,page_pcm,false,input,alternate,pressure);
                 page_result(std::move(result),branch.profile(),false,elapsed());
             } else {
-                auto results=state.sonate_rx->consume(utc,page_pcm,false,input,alternate);
+                auto results=state.sonate_rx->consume(utc,page_pcm,false,input,alternate,pressure);
                 // One duration for the whole scheduled call, including
                 // all projections, detectors, quiet controls and verification.
                 double duration=elapsed();

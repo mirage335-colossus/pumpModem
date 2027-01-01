@@ -666,6 +666,76 @@ void rapid_field_native_decode() {
     same_decisions(legacy_audio,cross);
 }
 
+// Compare the sliding letter cache against literal full-pilot correlations.
+// Include a short window, a non-aligned tail and overlapping starts more
+// than one character apart. Both adjacent calendars wrap at these keys.
+void marker_correlation_parity() {
+    using Complex=std::complex<double>;
+    using Template=std::array<Complex,sonate::training>;
+    constexpr double tau=2.*std::numbers::pi;
+    for(unsigned slot:{0u,sonate::slots-1}) {
+        const auto prev=(slot+sonate::slots-1)%sonate::slots,next=(slot+1)%sonate::slots;
+        const std::array words{
+            sonate::paired_field(slot,0,0),sonate::paired_field(prev,0,0),sonate::paired_field(next,0,0),
+            sonate::rapid_field(slot,{}),sonate::rapid_field(prev,{}),sonate::rapid_field(next,{}),
+            sonate::field(slot,0)};
+        std::array<std::array<Template,7>,2> waveform{};
+        for(unsigned state=0;state<2;++state)for(unsigned j=0;j<words.size();++j) {
+            Complex phase=1.;
+            unsigned n=0;
+            for(unsigned i=0;i<10;++i) {
+                const auto letter=character_baseband(words[j][i],state!=0);
+                for(unsigned k=0;k<letter.size();k+=4,++n)
+                    if(n>=sonate::skip)waveform[state][j][n-sonate::skip]=phase*Complex(letter[k]);
+                phase*=Complex(letter.back())*Complex(letter.back())*std::conj(Complex(letter[letter.size()-2]));
+            }
+        }
+        sonate::Bank bank(slot);
+        for(unsigned stride:{1u,2u,4u})for(unsigned state:{0u,1u})for(unsigned target:{0u,3u}) {
+            const unsigned extra=stride==2?37:127,start=extra/stride*stride;
+            const float hz=state?3.5f:-14.f;
+            const auto rotation=[&](unsigned n){return std::polar(1.,tau*hz*n/sonate::sample_rate);};
+            std::vector<float> audio(sonate::extent+extra);
+            const auto adjacent=target+(slot?2:1);
+            for(unsigned n=0;n<sonate::training;++n) {
+                const auto y=waveform[state][target][n]+.35*waveform[state][adjacent][n];
+                audio[start+n]=float(std::real(y*std::polar(.6,.73)*rotation(start+n)));
+            }
+            sonate::Hit hit{};
+            float competitor=0;
+            if(target==0) {
+                std::array<sonate::Ranked,2> ranks{};
+                bank.search_pair(audio,ranks,hz,stride,&hit,&competitor,true);
+            } else {
+                std::array<sonate::Ranked,4> ranks{};
+                bank.search_rapid(audio,ranks,hz,stride,&hit,&competitor,true);
+            }
+            double best=0,other=0;
+            unsigned at=0,polarity=0;
+            for(unsigned i=0;i<=extra;i+=stride) {
+                Template samples{};
+                double energy=0;
+                for(unsigned n=0;n<samples.size();++n) {
+                    samples[n]=double(audio[i+n])*std::conj(rotation(i+n));
+                    energy+=std::norm(samples[n]);
+                }
+                for(unsigned s=0;s<2;++s)for(unsigned j=0;j<words.size();++j) {
+                    if(target==0&&(j==4||j==5))continue;
+                    Complex sum{};
+                    for(unsigned n=0;n<samples.size();++n)
+                        sum+=samples[n]*std::conj(waveform[s][j][n]);
+                    const double score=2.*std::norm(sum)/energy;
+                    if(j!=target)other=std::max(other,score);
+                    else if(score>best){best=score;at=i;polarity=s;}
+                }
+            }
+            check(at==start&&polarity==state&&hit.start==at&&hit.polarity==polarity&&hit.hz==hz&&
+                  std::abs(hit.vote-best)<.01&&std::abs(competitor-other)<.01,
+                  "Sliding marker search disagreed with literal pilot competition");
+        }
+    }
+}
+
 void shared_sideband_trials() {
     using Complex=std::complex<float>;
     constexpr unsigned pilot=67;
@@ -853,6 +923,27 @@ void sideband_page_continuation() {
           "Automatic IF receiver did not continue one sideband strategy across pass segments");
 }
 
+void partial_clock_selection() {
+    using namespace sonate;
+    const auto first=[](unsigned count) {
+        std::bitset<coordinates> mask;
+        for(unsigned j=0;j<count;++j)mask.set(j);
+        return mask;
+    };
+    std::deque<MatchedSegment> prior(2);
+    for(unsigned j=47;j<53;++j)prior[0].picks[0][j].separation=1;
+    prior[1].picks[1][53].separation=1;
+    const auto stranded=clock_priority(first(52),{});
+    check(clock_priority(first(48),prior)<stranded,
+          "different orderings or overlapping positions were counted together");
+    prior[1].picks[0][53].separation=1;
+    const auto complete=clock_priority(first(48),prior);
+    check(complete>stranded&&complete<clock_priority(first(54),{}),
+          "a compatible continuation must beat an insufficient fit and yield to a fresh page");
+    check(clock_priority(first(48),{})<stranded&&clock_priority(first(0),prior).second==0,
+          "another clock's history or stale evidence won without new coordinates");
+}
+
 void direct_if_waveform_match() {
     using Complex=std::complex<float>;
     constexpr unsigned pilot=42;
@@ -863,7 +954,10 @@ void direct_if_waveform_match() {
     // audio into outer FM at 1,500 Hz deviation, then retain the exact public
     // Rapid field extent after its ten-sample alignment skip. This exercises
     // the candidate-specific complex matcher without an RF front end.
-    const auto capture=[&](bool mark,bool phase_jumps,unsigned first_mask=0) {
+    const auto capture=[&](bool mark,bool phase_jumps,unsigned first_mask=0,
+                           float deviation=1500.f,float residual=0.f,
+                           float bell_offset=0.f) {
+        const float bell_tone=tone+bell_offset;
         auto bytes=values;
         bytes[0]^=first_mask;
         const auto characters=sonate::rapid_field(pilot,bytes);
@@ -880,7 +974,7 @@ void direct_if_waveform_match() {
             }
             for(unsigned k=0;k<waveform.size();++k) {
                 const auto audio=std::real(audio_phase*waveform[k]*
-                    std::polar(1.f,2.f*float(std::numbers::pi)*tone*float(k)/48000.f));
+                    std::polar(1.f,2.f*float(std::numbers::pi)*bell_tone*float(k)/48000.f));
                 if(k%4==0) {
                     const unsigned whole=character*sonate::width+k/4;
                     if(whole>=sonate::skip) {
@@ -888,14 +982,51 @@ void direct_if_waveform_match() {
                         out[output++]=std::polar(1.f,float(rf_phase));
                     }
                 }
-                rf_phase+=2.*std::numbers::pi*1500.*audio/48000.;
+                rf_phase+=2.*std::numbers::pi*(deviation*audio+residual)/48000.;
             }
             audio_phase*=waveform.back()*waveform.back()*std::conj(waveform[waveform.size()-2]);
-            audio_phase*=std::polar(1.f,2.f*float(std::numbers::pi)*tone*320.f/48000.f);
+            audio_phase*=std::polar(1.f,2.f*float(std::numbers::pi)*bell_tone*320.f/48000.f);
         }
         check(output==out.size(),"Matched IF synthesis changed Rapid field extent");
         return out;
     };
+
+    // The public ten-character training interval contains no payload bytes.
+    // Fit its full complex waveform for both Bell starting states and at the
+    // modulation search limits, with a residual RF slope and ±2-sample lag.
+    for(bool mark:{false,true})for(float deviation:{750.f,3000.f}) {
+        constexpr float residual=12.f;
+        const auto field=capture(mark,false,0,deviation,residual);
+        auto pilot_samples=std::vector<Complex>(field.begin(),field.begin()+sonate::training);
+        for(int lag:{-2,2}) {
+            std::vector<Complex> shifted(pilot_samples.size());
+            for(unsigned i=0;i<shifted.size();++i) {
+                const int source=int(i)-lag;
+                if(source>=0&&source<int(pilot_samples.size()))shifted[i]=pilot_samples[source];
+            }
+            const auto fit=sonate::fit_rapid_pilot(shifted,pilot,tone);
+            check(fit.coherence>.90f&&std::abs(fit.deviation_hz-deviation)<=250.f&&
+                  std::abs(fit.residual_hz-residual)<=3.f&&fit.lag==lag&&fit.state==unsigned(mark),
+                  "Pilot-only Rapid fit missed a bounded modulation, RF or timing hypothesis");
+        }
+    }
+    std::vector<Complex> silent(sonate::training);
+    check(sonate::fit_rapid_pilot(silent,pilot,tone).coherence==0.f,
+          "Silent pilot produced nonzero fit coherence");
+    bool rejected=false;
+    try { (void)sonate::fit_rapid_pilot(silent,pilot+sonate::slots,tone); }
+    catch(const std::invalid_argument&) { rejected=true; }
+    check(rejected,"Pilot fit accepted an invalid scheduled pilot index");
+    rejected=false;
+    try { (void)sonate::fit_rapid_pilot(std::span(silent).first(sonate::training-1),pilot,tone); }
+    catch(const std::invalid_argument&) { rejected=true; }
+    check(rejected,"Pilot fit accepted a truncated training interval");
+    auto malformed=silent;
+    malformed[sonate::training/2]={std::numeric_limits<float>::quiet_NaN(),0.f};
+    rejected=false;
+    try { (void)sonate::fit_rapid_pilot(malformed,pilot,tone); }
+    catch(const std::invalid_argument&) { rejected=true; }
+    check(rejected,"Pilot fit accepted non-finite training samples");
 
     for(bool mark:{false,true}) {
         const auto continuous=capture(mark,false);
@@ -905,6 +1036,25 @@ void direct_if_waveform_match() {
                   matched.half[lane].best()==values[lane]&&
                   matched.character[lane].best()==values[lane],
                   "Direct complex IF matching lost a known Rapid lane");
+        }
+
+        // The automatic narrow tone refinement covers a small offset around
+        // the pilot fit. It must preserve all three established byte views.
+        const auto displaced_tone=capture(mark,false,0,1500.f,0.f,2.f);
+        const auto adaptive=sonate::match_rapid_if_adaptive(displaced_tone,pilot,tone);
+        const auto central=sonate::match_rapid_if_fine(displaced_tone,pilot,tone);
+        const auto exact=sonate::match_rapid_if(displaced_tone,pilot,tone+2.f);
+        for(unsigned lane=0;lane<values.size();++lane) {
+            check(adaptive.character[lane].best()==values[lane],
+                  "Adaptive Rapid tone search lost a known lane near its marker offset");
+            for(unsigned v=0;v<sonate::choices;++v) {
+                const auto power=adaptive.character[lane].hits[v].vote;
+                check(power>=central.character[lane].hits[v].vote&&
+                      power>=exact.character[lane].hits[v].vote&&
+                      adaptive.half[lane].hits[v].vote==central.half[lane].hits[v].vote&&
+                      adaptive.lane[lane].hits[v].vote==central.lane[lane].hits[v].vote,
+                      "Adaptive tone profiling changed coherent fits or dropped a hypothesis");
+            }
         }
 
         // Halfway between coarse RF bins, all four lanes carry one
@@ -1357,9 +1507,11 @@ int main(int argc,char** argv) try {
     carrier_projection();
     paired_field_native_decode();
     rapid_field_native_decode();
+    marker_correlation_parity();
     shared_sideband_trials();
     coherent_history_field();
     sideband_page_continuation();
+    partial_clock_selection();
     direct_if_waveform_match();
     drifting_rapid_clock();
     alternate_projection();

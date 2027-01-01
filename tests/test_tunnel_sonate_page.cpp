@@ -305,6 +305,35 @@ void paired_audio_page() {
     check(!rx.last_pass_strong(),"empty pass displayed the previous pass's strong count");
 }
 
+// Overload is an input, independent of wall-clock speed on the test host.
+// A manual listener may roll over without a scheduled finish_pass call.
+void capture_pressure() {
+    PageReceiver rx({},"0",{},false,{},Profile::rapid);
+    const auto first=slot_at(1798714094.);
+    const std::vector<float> silence(48000);
+    unsigned limited=0;
+    rx.trace([&](Slot,std::string_view stage,unsigned,const Decision&) {
+        if(stage=="refinement-limited")++limited;
+    });
+    const auto feed=[&](unsigned index,bool busy) {
+        const double utc=first.utc+index*spacing;
+        const auto pressure=[busy]{return busy;};
+        check(!rx.consume(utc+1.,silence,true,Input::fm,{},pressure),"early capture result");
+        auto hit=rx.consume(utc+2.,silence,false,Input::fm,{},pressure);
+        check(hit&&hit->slot.utc==utc&&!hit->message,"pressure lost or invented a field");
+    };
+    for(unsigned i=0;i<10;++i)feed(i,false);
+    feed(slots,true);
+    check(limited==1&&rx.pass().refinement_limited&&rx.pass().fields+rx.pass().quiet==11,
+          "calendar rollover failed to yield to live capture");
+    for(unsigned i=1;i<10;++i)feed(slots+i,false);
+    check(!rx.finish_pass([]{return true;})&&rx.last_pass().refinement_limited&&limited==1,
+          "live finish failed to report bounded pressure exactly once");
+    for(unsigned i=0;i<10;++i)feed(2*slots+i,false);
+    check(!rx.finish_pass()&&!rx.last_pass().refinement_limited&&limited==1,
+          "a prior capture budget leaked into a later pass");
+}
+
 void paired_usb_views() {
     const auto slot=slot_at(1798714094.);
     const auto reply=[&](unsigned pilot,unsigned a,unsigned b) {
@@ -644,6 +673,7 @@ int main() try {
     paired_profile_page();
     rapid_profile_page();
     paired_audio_page();
+    capture_pressure();
     paired_usb_views();
     noisy_acquisition();
     check(noisy_page(Profile::balanced,planning_threshold(Profile::balanced),false),

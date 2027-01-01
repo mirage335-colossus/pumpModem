@@ -170,6 +170,15 @@ int receiver_guest() {
         events.status = [&](std::string status) {
             if(status.find("Pass recording saved")!=status.npos)saved=status;
             std::cout << status << std::endl;
+            // At high requested speeds the producer normally fills the
+            // bounded practice queue. The scene can wait for the guest.
+            if(memory.sonate_rx&&!stop.stop_requested()) {
+                for(unsigned i=0;i<memory.sonate_rx->size();++i) {
+                    const auto& branch=memory.sonate_rx->at(i);
+                    check(!branch.pass().refinement_limited&&!branch.last_pass().refinement_limited,
+                          "Virtual backpressure discarded scheduled receiver analysis");
+                }
+            }
             if(!finish)return;
             if(memory.sonate_rx)strong=std::max(strong,memory.sonate_rx->strong());
             if(station->utc()>=finish)stop.request_stop();

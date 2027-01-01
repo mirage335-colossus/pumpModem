@@ -255,6 +255,7 @@ struct Segment {
     // Test the second branch independently when a later pass arrives.
     std::optional<Evidence> fitted;
 };
+struct Timing { Decision on,off; double center=0; };
 struct Stored {
     enum class View { measured, nominal, alternate } view=View::measured;
     std::vector<float> samples;
@@ -270,6 +271,13 @@ struct Stored {
     // Only Rapid raw IF retains this extra, bounded, independent trial.
     std::vector<float> history_input,history_control;
     std::array<double,2> history_center{};
+    struct PilotView {
+        std::vector<float> pcm;
+        Decision marker;
+        common::Fit fit{};
+        Timing scored{};
+    };
+    std::array<PilotView,2> pilots;
 };
 using Pair=std::array<Decision,4>;
 
@@ -300,6 +308,7 @@ std::vector<float> control_audio(const Stored& w) {
 // A branch that started later or lost capture independently must not
 // inherit a different window. Locks and page evidence remain private.
 struct PageReceiver::ProjectionCache {
+    const Pressure& pressure;
     bool shared=false;
     std::array<PilotReuse,3> pilots;
     double first=-1;
@@ -317,6 +326,25 @@ struct PageReceiver::ProjectionCache {
         return projection;
     }
 };
+
+// Prefer a self-contained geometry. For a partial segment, changing
+// views can strand the previous pass's coordinates. Count only prior
+// positions which can enter the SAME ordering and clock strategy.
+// The byte values themselves never participate in this choice.
+std::pair<unsigned,std::size_t> clock_priority(const std::bitset<coordinates>& positions,
+                                              const std::deque<MatchedSegment>& prior) {
+    const auto n=positions.count();
+    if(n>=source_count)return {2,n};
+    if(!n)return {};
+    for(unsigned k=0;k<3&&!prior.empty();++k) {
+        auto combined=positions;
+        for(const auto& pass:prior)
+            for(unsigned j=0;j<coordinates;++j)
+                if(pass.picks[k][j].separation>0)combined.set(j);
+        if(combined.count()>=source_count)return {1,n};
+    }
+    return {0,n};
+}
 
 struct PageReceiver::Impl {
     Keys keys;
@@ -338,13 +366,16 @@ struct PageReceiver::Impl {
     Segment current;
     std::deque<Segment> previous;
     std::array<Stored,slots> saved{};
+    unsigned next_pilot=0;
     common::Train initial{};
     struct HistoryTrial {common::Train markers{}; Segment segment;};
     std::array<std::deque<Segment>,2> earlier;
-    using DirectPicks=std::array<Decision,coordinates>;
-    struct MatchedSegment {double end;std::array<DirectPicks,3> picks;};
     // Different clock estimates and likelihood models never share a page.
-    std::array<std::deque<MatchedSegment>,2> ranked_history;
+    enum class Match { standard,extended,adaptive };
+    std::array<std::deque<MatchedSegment>,3> ranked_history;
+    bool isolated_match() const {
+        return trials==IfTrials::matched||trials==IfTrials::extended||trials==IfTrials::adaptive;
+    }
     std::array<HistoryTrial,2> history{};
     bool enabled(unsigned i) const {
         return trials==IfTrials::automatic||trials==(i?IfTrials::coherent:IfTrials::history);
@@ -391,7 +422,7 @@ struct PageReceiver::Impl {
             if(earlier[i].size()>3)earlier[i].pop_back();
         }
         current={};detector.reset();nominal_detector.reset();alternate_detector.reset();
-        saved={};initial={};history={};verified_segment=false;buffered=0;last_fit=-1;
+        saved={};next_pilot=0;initial={};history={};verified_segment=false;buffered=0;last_fit=-1;
     }
     void deliver(Reception& result,const Recovery& page,const std::array<Decision,coordinates>& choices,
                  bool ranked,bool combined,bool direct=false) {
@@ -480,9 +511,16 @@ struct PageReceiver::Impl {
             }
         }
     }
-    struct Timing { Decision on,off; double center=0; };
     using Timings=std::array<Timing,slots>;
-    std::optional<Reception> refine_reference(Timings& timing) {
+    struct QueueBusy {};
+    static void checkpoint(const Pressure& pressure) {
+        if(pressure&&pressure())throw QueueBusy{};
+    }
+    void limited() {
+        if(!pass.refinement_limited)report(slot_at(current.end),"refinement-limited",0,{});
+        pass.refinement_limited=true;
+    }
+    std::optional<Reception> refine_reference(Timings& timing,const Pressure& pressure) {
         const auto fit=common::estimate(initial);
         const auto lanes=bytes_per_field(profile);
         common::ClockFit drift{};
@@ -517,6 +555,7 @@ struct PageReceiver::Impl {
         std::vector<std::array<Trial,search_count>> trials(slots);
         detail::search_tasks<16>(buffered,[&](unsigned lane,unsigned stride) {
             for(unsigned j=lane;j<slots;j+=stride) {
+                checkpoint(pressure);
                 const auto& w=saved[j];
                 if(w.samples.empty())continue;
                 const bool active=field_plan(w.slot,profile).active;
@@ -553,6 +592,7 @@ struct PageReceiver::Impl {
         }
         if(this->trials==IfTrials::matched)return {};
         for(auto s:{wide,narrow,clock_fit}) {
+            checkpoint(pressure);
             if(!enabled[s])continue;
             std::vector<double> floor;
             for(unsigned j=0;j<slots;++j) {
@@ -608,71 +648,163 @@ struct PageReceiver::Impl {
         }
         return {};
     }
-    std::optional<Reception> refine() {
-        if(buffered<5||current.end==last_fit)return {};
-        last_fit=current.end;
-        Timings timing{};
-        if(trials==IfTrials::extended)return refine_matched(long_pilots(),true);
-        if(auto result=refine_reference(timing))return result;
-        if(profile!=Profile::rapid||trials==IfTrials::reference)return {};
-        for(unsigned i=0;i<history.size();++i)if(enabled(i))
-            if(auto result=refine_history(i,timing))return result;
-        if(verified_segment)return {};
-        if(trials==IfTrials::matched)return refine_matched(timing,false);
-        if(trials==IfTrials::automatic) {
-            if(auto result=refine_matched(timing,false))return result;
-            if(std::ranges::any_of(saved,[](const auto& w){return !w.history_input.empty()&&!w.usb_scale;}))
-                return refine_matched(long_pilots(),true);
-        }
-        return {};
+    static constexpr std::array views{Match::extended,Match::adaptive};
+    bool use_view(Match mode) const {
+        return trials==IfTrials::automatic||
+               trials==(mode==Match::adaptive?IfTrials::adaptive:IfTrials::extended);
     }
 
-    // Refit the pass from the carrier averaged across several characters.
-    // The cold search is pilot-only. Neither data winners nor quiet fields
-    // may steer its clock. If it fails, retry the original marker clock.
-    Timings long_pilots() const {
-        std::array<double,slots> utc{};
-        common::Train markers{};
-        std::vector<std::vector<float>> projections(slots);
-        Timings timing{};
-        detail::search_tasks<8>(buffered,[&](unsigned lane,unsigned stride) {
-            Detector detector;
-            for(unsigned j=lane;j<slots;j+=stride) {
-                const auto& w=saved[j];
-                utc[j]=w.slot.utc;
-                if(w.history_input.empty()||w.usb_scale||!w.carrier_hz)continue;
-                auto& t=timing[j];
-                t.center=w.carrier_hz;
-                auto& pcm=projections[j];
-                pcm=long_reference(w.history_input,w.input==Input::if12_inverted,t.center);
+    // One cold acquisition per public field, sharing the same translated
+    // IF. Quiet keys supply only controls. Never rescan the complete pass
+    // for a second marker family at a boundary.
+    void prepare_pilots(Stored& w,const Pressure& pressure) {
+        if(w.history_input.empty()||w.usb_scale||!w.carrier_hz||verified_segment||
+           (!use_view(Match::extended)&&!use_view(Match::adaptive)))return;
+        if(pressure&&pressure()){limited();return;}
+        const auto side=complex_if(w.history_input,w.input==Input::if12_inverted,w.carrier_hz);
+        detail::search_tasks<2>(views.size(),[&](unsigned lane,unsigned stride) {
+            for(unsigned k=lane;k<views.size();k+=stride) {
+                if(!use_view(views[k]))continue;
+                auto& v=w.pilots[k];
+                v.pcm=k?pilot_reference(side):long_reference(side);
                 if(field_plan(w.slot,profile).active)
-                    markers[j]=detector.rapid_marker(j,pcm,w.origin);
+                    v.marker=Detector{}.rapid_marker(w.slot.pilot,v.pcm,w.origin);
             }
         });
-        auto fit=common::estimate_clock(markers,utc);
-        if(!fit.first.support)fit=common::estimate_clock(markers,utc,true);
-        if(!fit.first.support)fit=common::estimate_clock(initial,utc);
-        if(!fit.first.support)fit=common::estimate_clock(initial,utc,true);
-        if(!fit.first.support)return {};
+    }
+
+    using Clocks=std::array<common::ClockFit,2>;
+    Clocks clocks() const {
+        std::array<double,slots> utc{};
+        Clocks fits{};
+        for(unsigned j=0;j<slots;++j)utc[j]=saved[j].slot.utc;
+        for(unsigned k=0;k<views.size();++k)if(use_view(views[k])) {
+            common::Train markers{};
+            for(unsigned j=0;j<slots;++j)markers[j]=saved[j].pilots[k].marker;
+            auto& fit=fits[k];
+            fit=common::estimate_clock(markers,utc);
+            if(!fit.first.support)fit=common::estimate_clock(markers,utc,true);
+            if(!fit.first.support)fit=common::estimate_clock(initial,utc);
+            if(!fit.first.support)fit=common::estimate_clock(initial,utc,true);
+        }
+        return fits;
+    }
+
+    // Once a key closes its raw and delayed inputs are immutable. A new
+    // global clock can reuse its result only for exactly the same sample
+    // limits and tone grid on BOTH windows. No approximate drift tolerance.
+    static bool ready(const Stored& w,unsigned k,const common::ClockFit& clock) {
+        const auto& v=w.pilots[k];
+        if(!clock.first.support||v.pcm.empty())return true;
+        const auto fit=clock.at(w.slot.utc);
+        if(!v.fit.support||fit.hz!=v.fit.hz)return false;
+        for(double origin:{w.origin,w.background_origin-late_shift})
+            for(double edge:{-common::clock_radius,common::clock_radius})
+                if(std::llround((fit.delay+edge-origin)*sample_rate)!=
+                   std::llround((v.fit.delay+edge-origin)*sample_rate))return false;
+        return true;
+    }
+
+    void score_pilots(unsigned j,const Clocks& fits) {
+        auto& w=saved[j];
+        std::vector<std::complex<float>> background;
+        for(unsigned k=0;k<views.size();++k) {
+            if(ready(w,k,fits[k]))continue;
+            auto& v=w.pilots[k];
+            const auto fit=fits[k].at(w.slot.utc);
+            const auto score=[&](std::span<const float> x,double origin,bool control) {
+                return common::score({x,origin},j,fit,4,common::clock_radius,control,true,true)[0];
+            };
+            Timing t{};
+            t.center=w.carrier_hz;
+            if(field_plan(w.slot,profile).active) {
+                t.on=score(v.pcm,w.origin,false);
+                if(w.background.size()>=30720) {
+                    if(background.empty())background=complex_if(
+                        w.background,w.input==Input::if12_inverted,t.center);
+                    const auto bg=k?pilot_reference(background):long_reference(background);
+                    t.off=score(bg,w.background_origin-late_shift,true);
+                }
+            } else t.off=score(v.pcm,w.origin,true);
+            v.scored=t;
+            v.fit=fit;
+        }
+    }
+
+    // Service a small batch of closed keys while receiving. Keep only
+    // the latest requested geometry, never a queue of prior clock fits.
+    void advance_pilots(const Pressure& pressure) {
+        if(profile!=Profile::rapid||verified_segment||buffered<5||
+           (!use_view(Match::extended)&&!use_view(Match::adaptive)))return;
+        if(pressure&&pressure())return;
+        const auto fits=clocks();
+        if(!fits[0].first.support&&!fits[1].first.support)return;
+        std::array<unsigned,4> jobs{};
+        unsigned count=0;
+        for(unsigned n=0;n<slots&&count<jobs.size();++n) {
+            const auto j=next_pilot;
+            next_pilot=(next_pilot+1)%slots;
+            const auto& w=saved[j];
+            if(w.slot.utc>=current.end)continue;
+            if(!ready(w,0,fits[0])||!ready(w,1,fits[1]))jobs[count++]=j;
+        }
+        if(count)detail::search_tasks<4>(count,[&](unsigned lane,unsigned stride) {
+            for(unsigned n=lane;n<count;n+=stride)score_pilots(jobs[n],fits);
+        });
+    }
+
+    // Late anchors can improve early fields. Only stale or as-yet
+    // unscored windows need work before the final coverage reduction.
+    Match select_clock(Timings& timing,const Pressure& pressure) {
+        const auto fits=clocks();
+        if(!fits[0].first.support&&!fits[1].first.support)return Match::standard;
+        std::array<Timings,2> candidates{};
         detail::search_tasks<8>(buffered,[&](unsigned lane,unsigned stride) {
             for(unsigned j=lane;j<slots;j+=stride) {
-                auto& t=timing[j];
-                if(!t.center)continue;
-                const auto& w=saved[j];
-                const auto score=[&](std::span<const float> x,double origin,bool control) {
-                    return common::score({x,origin},j,fit.at(w.slot.utc),4,
-                                         common::clock_radius,control,true,true)[0];
-                };
-                if(field_plan(w.slot,profile).active) {
-                    t.on=score(projections[j],w.origin,false);
-                    if(w.background.size()>=30720) {
-                        const auto bg=long_reference(w.background,w.input==Input::if12_inverted,t.center);
-                        t.off=score(bg,w.background_origin-late_shift,true);
-                    }
-                } else t.off=score(projections[j],w.origin,true);
+                checkpoint(pressure);
+                score_pilots(j,fits);
+                for(unsigned k=0;k<views.size();++k)
+                    if(fits[k].first.support)candidates[k][j]=saved[j].pilots[k].scored;
             }
         });
-        return timing;
+        const auto priority=[&](const Timings& t,Match mode) {
+            return clock_priority(admit(t).positions,ranked_history[unsigned(mode)]);
+        };
+        auto best=priority(timing,Match::standard);
+        Match selected=Match::standard;
+        for(unsigned k=0;k<views.size();++k) {
+            const auto covered=priority(candidates[k],views[k]);
+            if(covered.second&&covered>=best) {
+                best=covered;
+                selected=views[k];
+                timing=std::move(candidates[k]);
+            }
+        }
+        return selected;
+    }
+
+    std::optional<Reception> refine(const Pressure& pressure={}) try {
+        if(buffered<5||current.end==last_fit)return {};
+        last_fit=current.end;
+        checkpoint(pressure);
+        Timings timing{};
+        if(trials!=IfTrials::extended&&trials!=IfTrials::adaptive) {
+            if(auto result=refine_reference(timing,pressure))return result;
+            if(profile!=Profile::rapid||trials==IfTrials::reference)return {};
+            for(unsigned i=0;i<history.size();++i)if(enabled(i))
+                if(auto result=refine_history(i,timing,pressure))return result;
+        }
+        // Original control and strong-position summaries still cover
+        // verified segments. No direct waveform work remains for them.
+        if(verified_segment||(!isolated_match()&&trials!=IfTrials::automatic))return {};
+        checkpoint(pressure);
+        const auto mode=select_clock(timing,pressure);
+        return refine_matched(timing,mode,pressure);
+    } catch(const QueueBusy&) {
+        // Worker results are private until the stage joins. A stopped
+        // search cannot publish an incomplete control set or enqueue work.
+        limited();
+        return {};
     }
 
     struct Admitted {
@@ -703,12 +835,14 @@ struct PageReceiver::Impl {
 
     // Revisit original complex IF only after ordinary acquisition. The
     // chosen pilot train supplies time, tone and center, never data bytes.
-    std::optional<Reception> refine_matched(const Timings& timing,bool extended) {
-        auto& matched_history=ranked_history[extended];
-        const bool isolated=trials==IfTrials::matched||trials==IfTrials::extended;
+    std::optional<Reception> refine_matched(const Timings& timing,Match mode,const Pressure& pressure) {
+        auto& matched_history=ranked_history[unsigned(mode)];
+        const bool isolated=isolated_match();
+        const bool extended=mode==Match::extended,adaptive=mode==Match::adaptive;
         const auto eligible=admit(timing).keys;
         if(eligible.empty())return {};
-        for(auto j:eligible)report(saved[j].slot,extended?"long-pilot":"match-pilot",0,timing[j].on);
+        const auto label=adaptive?"adaptive-pilot":extended?"long-pilot":"match-pilot";
+        for(auto j:eligible)report(saved[j].slot,label,0,timing[j].on);
         // Store only the three tentative winners per lane. All banks see
         // the entire 256-choice alphabet. They never share a page equation.
         using Winners=std::array<Pair,3>;
@@ -724,7 +858,9 @@ struct PageReceiver::Impl {
             float peak=0;
             for(auto z:data)peak=std::max({peak,std::abs(z.real()),std::abs(z.imag())});
             if(peak>1.f)for(auto& z:data)z/=peak;
+            const auto confidence=adaptive?fit_rapid_pilot(data.first(training),j,float(marker.hz)).coherence:1.f;
             const auto banks=regenerated?regenerated(data,j,float(marker.hz),marker.polarity!=0):
+                adaptive?match_rapid_if_adaptive(data,j,float(marker.hz)):
                 extended?match_rapid_if_fine(data,j,float(marker.hz)):
                          match_rapid_if(data,j,float(marker.hz));
             for(unsigned k=0;k<3;++k)for(unsigned l=0;l<4;++l) {
@@ -736,7 +872,10 @@ struct PageReceiver::Impl {
                 d.value=rank.best();d.ratio=rank.ratio();
                 // The matched powers have a different noise distribution.
                 // Keep vote zero. Never promote them to strong positions.
-                d.separation=rank.separation();
+                // Poor pilot agreement reduces the priority of a large
+                // gap found after profiling independent character fits.
+                // Never transfer a fitted lag or RF rate into a data byte.
+                d.separation=rank.separation()*(k==0?confidence:1.f);
             }
         };
         std::vector<Winners> results(slots);
@@ -746,6 +885,7 @@ struct PageReceiver::Impl {
         std::vector<Winners> off(isolated?slots:0);
         detail::search_tasks<8>(unsigned(eligible.size()),[&](unsigned worker,unsigned stride) {
             for(unsigned i=worker;i<eligible.size();i+=stride) {
+                checkpoint(pressure);
                 const auto j=eligible[i];
                 const auto& w=saved[j];
                 score(j,w.history_input,w.origin,results[j]);
@@ -756,9 +896,11 @@ struct PageReceiver::Impl {
         Reception result{};
         result.slot=slot_at(current.end);
         result.refined=result.paired=true;
-        const auto stages=extended?std::array{"long-character","long-half","long-lane"}:
+        const auto stages=adaptive?std::array{"adaptive-character","adaptive-half","adaptive-lane"}:
+                          extended?std::array{"long-character","long-half","long-lane"}:
                                    std::array{"match-character","match-half","match-lane"};
-        const auto verified=extended?std::array{"verified-long-character","verified-long-half","verified-long-lane"}:
+        const auto verified=adaptive?std::array{"verified-adaptive-character","verified-adaptive-half","verified-adaptive-lane"}:
+                            extended?std::array{"verified-long-character","verified-long-half","verified-long-lane"}:
                                      std::array{"verified-character","verified-half","verified-lane"};
         constexpr std::array background{"off-character","off-half","off-lane"};
         MatchedSegment fresh{current.end,{}};
@@ -785,6 +927,7 @@ struct PageReceiver::Impl {
         // Try all fresh rankings before consulting earlier segments.
         // Every continuation uses only one integration length.
         const auto attempt=[&](unsigned k,const DirectPicks& best,bool combined) {
+            checkpoint(pressure);
             std::vector<unsigned> order;
             for(unsigned i=0;i<coordinates;++i)if(best[i].separation>0)order.push_back(i);
             if(order.size()<source_count)return;
@@ -823,7 +966,7 @@ struct PageReceiver::Impl {
         return {};
     }
 
-    std::optional<Reception> refine_history(unsigned index,Timings& timing) {
+    std::optional<Reception> refine_history(unsigned index,Timings& timing,const Pressure& pressure) {
         const auto mode=index?HistoryMode::coherent:HistoryMode::power;
         // A carrier fade may have kept the reference branch from acquiring
         // any pilot. Derive a second fit from sideband observations alone.
@@ -835,6 +978,7 @@ struct PageReceiver::Impl {
         std::vector<Trial> results(slots);
         detail::search_tasks<8>(buffered,[&](unsigned lane,unsigned stride) {
             for(unsigned j=lane;j<slots;j+=stride) {
+                checkpoint(pressure);
                 const auto& w=saved[j];
                 if(w.history_input.empty()||!w.history_center[index])continue;
                 const auto estimate=fit.at(w.slot.utc);
@@ -900,13 +1044,13 @@ struct PageReceiver::Impl {
         if(result.message)return result;
         return {};
     }
-    std::optional<Reception> new_slot(double key) {
+    std::optional<Reception> new_slot(double key,const Pressure& pressure={}) {
         // Manual and untracked inputs can run without a forecast boundary.
         // Never fold a second visit to a pilot onto the preceding waveform.
         std::optional<Reception> completed;
         if(current.end>=0&&(key-current.end>segment_gap||key<current.end||
                             key-current.first>=spacing*slots)) {
-            completed=refine();
+            completed=refine(pressure);
             archive();
         }
         const auto expired=[&](const auto& p) {
@@ -950,7 +1094,7 @@ struct PageReceiver::Impl {
             result.ranked=previous_result->ranked;
             result.review=previous_result->review;
             result.refined=true;
-        } else if(any&&trials!=IfTrials::matched&&trials!=IfTrials::extended)search(result,current.evidence,previous);
+        } else if(any&&!isolated_match())search(result,current.evidence,previous);
         if(review_positions&&!previous_result)result.review.candidates=unsigned(std::ranges::count_if(
             current.evidence.decisions,[](const Decision& d){return d.weak();}));
         return result;
@@ -959,7 +1103,7 @@ struct PageReceiver::Impl {
                                       ProjectionCache& cache) {
         if(slot.utc==last_key)return {};
         if(samples.size()<30720) {loss(PageReceiver::CaptureLoss::short_capture);return {};}
-        auto previous_result=new_slot(slot.utc);
+        auto previous_result=new_slot(slot.utc,cache.pressure);
         auto& out=saved[slot.pilot];
         out.slot=slot;
         out.input=input;
@@ -1077,6 +1221,8 @@ struct PageReceiver::Impl {
         }
         gap();
         auto result=accept(slot,decisions,std::move(previous_result));
+        prepare_pilots(out,cache.pressure);
+        if(!out.history_input.empty())advance_pilots(cache.pressure);
         for(unsigned i=0;i<history.size();++i)if(new_history[i]&&!result.message) {
             search(result,history[i].segment.evidence,earlier[i]);
             if(result.message)report(slot,i?"verified-coherent":"verified-history",4,{});
@@ -1136,9 +1282,9 @@ void PageReceiver::trace(Trace trace) {impl_->trace=std::move(trace);}
 void PageReceiver::on_capture_loss(CaptureNotice notice) {
     if(impl_->review_positions)impl_->capture_notice=std::move(notice);
 }
-std::optional<Reception> PageReceiver::finish_pass() {
+std::optional<Reception> PageReceiver::finish_pass(const Pressure& pressure) {
     impl_->discard(CaptureLoss::short_capture);
-    auto result=impl_->refine();
+    auto result=impl_->refine(pressure);
     impl_->last_pass=impl_->pass;
     impl_->pass={};
     impl_->archive();
@@ -1165,8 +1311,8 @@ Reception PageReceiver::observe_rapid(double key,const std::array<Decision,4>& d
 }
 
 std::optional<Reception> PageReceiver::consume(double utc,std::span<const float> block,bool gap,Input input,
-                                                const AlternateProjection& alternate) {
-    ProjectionCache cache;
+                                                const AlternateProjection& alternate,const Pressure& pressure) {
+    ProjectionCache cache{pressure};
     return consume_block(utc,block,gap,input,alternate,cache);
 }
 std::optional<Reception> PageReceiver::consume_block(double utc,std::span<const float> block,bool gap,
@@ -1238,9 +1384,10 @@ bool ProfileReceiver::matches(Profile profile,bool automatic) const {
     return automatic?size()==3:size()==1&&at(0).profile()==profile;
 }
 ProfileReceiver::Results ProfileReceiver::consume(double utc,std::span<const float> block,bool gap,
-                                                Input input,const PageReceiver::AlternateProjection& alternate) {
+                                                Input input,const PageReceiver::AlternateProjection& alternate,
+                                                const PageReceiver::Pressure& pressure) {
     Results out;
-    PageReceiver::ProjectionCache cache;
+    PageReceiver::ProjectionCache cache{pressure};
     cache.shared=size()>1;
     if(size()==1||!alternate||input==Input::fm) {
         for(unsigned i=0;i<size();++i)out[i]=at(i).consume_block(utc,block,gap,input,alternate,cache);
@@ -1261,9 +1408,9 @@ ProfileReceiver::Results ProfileReceiver::consume(double utc,std::span<const flo
     for(unsigned i=0;i<size();++i)out[i]=at(i).consume_block(utc,block,gap,input,project,cache);
     return out;
 }
-ProfileReceiver::Results ProfileReceiver::finish_pass() {
+ProfileReceiver::Results ProfileReceiver::finish_pass(const PageReceiver::Pressure& pressure) {
     Results out;
-    for(unsigned i=0;i<size();++i)out[i]=at(i).finish_pass();
+    for(unsigned i=0;i<size();++i)out[i]=at(i).finish_pass(pressure);
     return out;
 }
 void ProfileReceiver::discontinuity(PageReceiver::CaptureLoss reason) {

@@ -604,12 +604,14 @@ design with the standard map on three longer weak passes. The three
 `banks` digits report separate verification results in each scorer's order.
 `--clock` compares the isolated standard matcher with the integrated Rapid
 receiver on weak IF and includes a noise-only pass. The printed pilot
-counts distinguish the initial matched trial and the long-reference retry.
-An earlier verified page can skip either trial.
+counts identify the selected geometry for the single detailed search.
+Earlier verification or missing pilot support can leave all three at zero.
 
 For [Rapid sensitivity and payload energy](validation.md#rapid-wide-if-sensitivity-and-payload-energy),
-`--gui-retry` records the 28 dB-Hz draw 9833 and reopens the weak IF in
-the GUI's Auto replay path. The ordinary test includes this case.
+the historical command name `--gui-retry` checks the isolated long
+reference, then records the unified receiver's 28 dB-Hz draw 9833 and
+reopens the weak IF in the GUI's Auto replay path. The ordinary test
+includes this case.
 `--sensitivity` exercises complete Rapid reception at 26 and 27 dB-Hz,
 two protected messages and a noise-only control. `--energy-reference`
 compares four payloads with known timing in white complex noise.
@@ -683,7 +685,7 @@ The `tunnel_sonate_if_recording` test writes temporary `capture.f32le` and
 replays them through the GUI's normal `replay_pass` entry point and native
 scheduled receiver. The default run checks both stations and repeats
 Alamogordo with its carrier band suppressed and separately with +14 dB
-added noise (seeds 7112 and 7501). Each trial supplies all 384
+added noise (seeds 7112 and 7501) and +15 dB (7501). Each trial supplies all 384
 seconds. The input has no stored decisions, page bytes or externally
 demodulated waveform. No radio or transmit path is involved. After building
 the `tunnel` group, use these commands to run individual cases.
@@ -695,23 +697,32 @@ build/dev/test_tunnel_sonate_if_recording nm-cut
 build/dev/test_tunnel_sonate_if_recording nm9
 build/dev/test_tunnel_sonate_if_recording nm14
 build/dev/test_tunnel_sonate_if_recording nm14 7501
+build/dev/test_tunnel_sonate_if_recording nm15
 build/dev/test_tunnel_sonate_if_recording nm-late
 build/dev/test_tunnel_sonate_if_recording split
 build/dev/test_tunnel_sonate_if_recording cost
 build/dev/test_tunnel_sonate_if_recording cost-weak
+build/dev/test_tunnel_sonate_if_recording boundaries
 ```
 
 `nm9` adds one deterministic Gaussian perturbation at +9 dB relative
 to whole-recording mean square. `nm14` uses +14 dB and accepts an
-optional seed after the mode. Both require exactly one correct delivery.
+optional seed after the mode. `nm15` uses +15 dB and defaults to 7501.
+Each positive GUI case requires exactly one correct delivery.
 These are replay conditions only.
 `nm-late` shifts the capture time by 1.10 seconds as a negative control and
 expects no page.
-The default test also runs both direct waveform comparisons on Alamogordo
+The default test also runs the three isolated waveform comparisons on Alamogordo
 and checks continuation separately for each. The `split` check replays two disjoint
 18-key stretches with 12 active fields each and checks expiry and clock
 rewind using the same timed samples. Each stretch alone has fewer than
 the required 54 positions.
+
+Run `boundaries` separately on an otherwise idle host. It measures real
+native Auto processing in a model of 1× input arrivals over consecutive
+96-key segments and a nine-key tail. Check peak and final queue duration,
+pressure, explicit finish, and the verified count together. The test
+cannot measure driver buffering, virtual scene pacing or GUI redraws.
 
 Use `cost` and `cost-weak` separately on an otherwise idle machine.
 They time main-window IF projection, carrier-only Rapid, each native
@@ -772,11 +783,26 @@ off-time prefix fails the check. The extra control comparisons are
 diagnostic work and are included in the reported finish time.
 
 Use `extended` in place of `match` for the 481-sample pilot reference
-and fine RF grid. Use `integrated` for the normal Rapid receiver in
-its operating order, including earlier delivery and conditional retries.
+and fine RF grid. Use `adaptive` to isolate the tapered pilot reference,
+pilot coherence weighting and five Bell offsets. Use `integrated` for
+the normal Rapid receiver with automatic clock selection. Only one set
+of detailed waveform rankings can run in a segment.
 For example, `"$t" integrated nm 15 7501` reports the acquisition counts
 and actual delivery on a difficult noise draw. This exercises one Rapid
 receiver. The GUI Auto replay above runs all enabled profiles.
+
+```sh
+t=build/dev/test_tunnel_sonate_if_recording
+for mode in adaptive integrated; do
+    for seed in 7112 7501 8087 7301 7302 8039 9157; do
+        "$t" "$mode" nm 15 "$seed"
+    done
+    "$t" "$mode" noise 0 7201
+    "$t" "$mode" late -inf 7201
+done
+for seed in 7112 7501 8087; do "$t" integrated nm 14.5 "$seed"; done
+for seed in 7112 7501; do "$t" integrated nm 16 "$seed"; done
+```
 
 ```sh
 for trial in 'nm -inf 7201' 'fw -inf 7201' 'nm 13 7112' 'nm 14 7112' \
@@ -801,11 +827,11 @@ and the [receiver guide](satellite-tunnel.md#replay-a-recorded-sonate-2-pass).
 
 For the harder queue check, include another eight seconds from the
 same recording. Manual monitoring then crosses the 96-key boundary
-while samples continue to arrive. This exercises the buffered retry
+while samples continue to arrive. This exercises the buffered search
 without treating shutdown as reception. The preparation uses the same
 noise generator, +14 dB and seed 7112, and applies a uniform gain of
 1/16 to simulate an unclipped audio input. The current receiver should
-deliver the original unsigned message once during the rollover retry.
+deliver the original unsigned message once at rollover.
 The pre-change tapered-reference build required `--expect-none` for
 this same input.
 

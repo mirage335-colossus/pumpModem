@@ -15,6 +15,9 @@
 namespace datapump::gui::tunnel_ui {
 
 inline constexpr unsigned radio_sample_rate=48000;
+inline constexpr std::size_t radio_queue_samples=4*radio_sample_rate;
+// Leave half the physical queue for work already in flight and capture.
+inline constexpr double radio_refinement_limit=.5*radio_queue_samples/radio_sample_rate;
 inline constexpr std::size_t radio_max_receive_samples=radio_sample_rate;
 inline constexpr std::size_t radio_max_transmit_samples=5*radio_sample_rate/2;
 

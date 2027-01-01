@@ -38,6 +38,11 @@ independently. See the [shared PEP choices](matrix-satellite.md#choosing-tx-powe
 
 ## Continuous reception
 
+Read the [receiver evidence](satellite-tunnel-reception.md) for the six
+field passes, the FM audio and original IF discrepancy, timing, interference
+and receiver limits. The [waveform study](satellite-tunnel-waveforms.md)
+covers printable AX.25 payloads, line concentration and matched filters.
+
 Live reception resumes automatically after a send, cancellation or test.
 Tunnel retries an unavailable input after a short delay. **Restart RX**
 reopens the receiver. If the radio reports an unconfirmed PTT release or
@@ -1789,17 +1794,51 @@ illustrate why this matters. An intact narrow carrier helps in broad
 noise. Paired sidebands may still support acquisition when the center
 is missing. The combined estimate can bridge some intermittent fades.
 
-**If the Rapid segment still has no verified page**, the receiver
-revisits the buffered raw IF. It goes back to the complex signal
-before any phase decision. This [waveform search](../src/tunnel/sonate_matched.cpp)
-prefers the carrier clock fit. If that fit covers fewer than 54 positions,
-a sideband fit can replace it only when it covers more. The search uses
-one fit's measured IF center, start and Bell 202 offset for each key. It requires a full raw field and a fitted
-marker score of at least 32, 1.20 times the competitor. The score must
-also beat its paired late marker when available and the 90th percentile
-of at least five measured quiet or late markers. A partial segment can supply
-rankings for a later pass. At least 54 distinct coordinates are needed
-for a page check. Alternate USB audio cannot supply raw IF samples.
+### Unified Rapid IF search
+
+A Rapid field gets one detailed waveform search. At field arrival the
+[receiver](../src/tunnel/sonate_receiver.cpp) translates the selected
+Wide IF center once for two additional pilot views. They share the
+public marker and the input samples. A centered 481-sample average
+estimates carrier phase over about 40 ms. Two 181-sample averages in
+series give a triangular reference with a 361-sample span. In that view
+an 81-tap centered Hann-windowed 700–2,650 Hz bandpass selects the
+region around the two Bell tones. The two views provide timing evidence.
+The filter never replaces the original complex samples for data scoring.
+Alternate USB audio cannot supply these views. Neither view demodulates FM.
+
+The receiver caches the projected samples and cold pilot estimates for
+at most one 96-key segment. Only active fields can propose a clock.
+Each view fits delay against UTC using at least five anchors across at
+least 32 seconds. If necessary it tests a tighter consensus or the
+original marker clock. A final ±5 ms timing search includes competing
+markers and the same tone grid on the quiet and delayed controls.
+
+As new fields arrive, the receiver visits up to four closed keys needing
+work. It keeps just the latest result per key and view. A provisional
+result is valid for the final fit only if the Bell tone and both rounded
+search endpoints match for both the expected and the displaced window.
+The field still receiving its delayed control is excluded. Late markers
+can therefore change earlier results without creating a queue of old
+clock estimates. At the 1.75 s input limit the two retained 12 kHz
+float views add at most 16,128,000 bytes of sample storage across 96 keys.
+
+For an unverified page, the receiver compares the original timing solution
+(including an eligible sideband fit if carrier coverage falls short)
+with the two additional solutions. Each uses its own controls. A full
+raw field must have a marker score of at least 32 and a ratio of at
+least 1.20 against its competitor. The score must exceed both its own
+available delayed control and the 90th percentile of at least five
+quiet or delayed controls. A solution covering at least 54 distinct
+coordinates in the current segment takes priority. Otherwise, a fit
+that can reach 54 with its own earlier positions in a single ranking
+beats a fit that falls short. Within each group, the largest fresh
+coverage wins. Ties favor the triangular view, then the long view.
+At least one new observation is required to consider a continuation.
+No candidate byte value or known message chooses between clocks. The
+receiver never combines the clocks' positions or queues another pass.
+A wrong choice can cost a page. See the
+[comparisons and limits](validation.md#unified-rapid-if-acquisition).
 
 The first 790 samples at 12 kHz are retained training. For each of the
 four remaining lanes the matcher considers both NRZI states and 16
@@ -1830,28 +1869,15 @@ between keys. See the [parity and recording checks](validation.md#rapid-if-fragm
 | Two blocks | Once after character 11 | 73.33 ms then 66.67 or 73.33 ms |
 | Entire lane | At the lane boundary | 140 or 146.67 ms |
 
-In the first waveform search the two longer trials use five residual RF rates, −8 through
+With the original timing solution the two longer trials use five residual RF rates, −8 through
 +8 Hz in 4 Hz steps. The correction changes at character boundaries,
 leaving at most 0.0534 cycles of unmodeled within-character rotation
 at the grid endpoints. They share the accumulated complex sums. Taking
 the squared magnitude separately on either side of the midpoint permits
 one phase jump. RF phase never needs to persist across spacecraft replies.
 
-**A final Wide IF retry** runs automatically when the earlier searches
-have not verified a page. It reuses the selected IF center and the raw
-samples. Fields whose selected view was alternate USB cannot enter.
-The [pilot projection](../src/tunnel/sonate_projection.cpp) averages
-481 centered complex samples at 12 kHz, about 40 ms, for a less noisy
-carrier phase. This can lose a wandering or suppressed carrier, so the
-usual 43-sample view still gets its full independent attempt first.
-The long projection supplies pilot timing only. Its cold search on active
-keys does not score bytes or steer live locks. It fits delay against UTC
-from at least five markers over at least 32 seconds, trying the tight
-consensus proposal if needed. When neither fit exists it can retry the
-original marker clock. The same ±5 ms timing search, tone sweep and
-marker competition apply to the delayed and quiet control windows.
-The admission thresholds above remain in force.
-
+**Fine carrier fit.** When either additional pilot view wins, the
+[waveform matcher](../src/tunnel/sonate_matched.cpp) uses a finer grid.
 For each admitted window the receiver returns to the original complex
 IF. The half and whole correlations now cover −8 through +8 Hz in 1 Hz
 steps. Rapid's two data characters both preserve the entering NRZI tone.
@@ -1864,11 +1890,31 @@ possible peer support preserves ordering and leaves zero evidence in
 a silent lane. The RF phase remains free per lane. The character and
 two-block orderings retain independent lane fits.
 
-The additional 2 × 4 × 256 × 17 FP32 powers occupy 136 KiB per active
-scorer, released after that field. A pass retains at most 96 temporary
-long projections during the clock fit. They are released before direct
-scoring. No new mode selection, transmitted characters or FM demodulator
-are involved. See [equal-energy checks and limits](validation.md#rapid-wide-if-sensitivity-and-payload-energy).
+The 2 × 4 × 256 × 17 FP32 powers occupy 136 KiB per active scorer,
+released after that field. See the
+[equal-energy checks](validation.md#rapid-wide-if-sensitivity-and-payload-energy).
+
+**Triangular view.** A short marker can leave enough Bell frequency
+uncertainty to lose phase across a lane. For each byte the character
+ranking maximizes power over five Bell offsets at −2, −1, 0, +1 and +2 Hz
+relative to the fitted tone. The center calculation also produces the
+two coherent rankings. The four additional offsets compute character
+power only.
+
+The 790 known samples also provide a measure of how well this reply
+matches a regenerated signal. For each entering tone the receiver
+integrates the known complex Bell oscillator once, then projects its
+integral onto 16 starting phases and ten deviation values from 750 to
+3,000 Hz in 250 Hz steps. It tests ±2 samples of lag and −18 to +18 Hz
+of residual carrier in 3 Hz steps, rotating once per character. All
+lags use the same 786 central template samples and stay within the
+pilot. The best correlation magnitude divided by the square root of
+786 times the full pilot energy gives a weight from zero to one.
+Silence has zero weight. This weight scales only the character ranking's
+standardized gap. It cannot admit a pilot. Fitted deviation, lag and
+residual RF are nuisance parameters, with no direct correction applied
+to the payload. In particular, they do not establish the spacecraft's
+modulation settings.
 
 Each ordering selects one value per coordinate using the winner's gap
 over its runner-up divided by the standard deviation across all 256
@@ -1881,10 +1927,20 @@ saved set stays with its own receiver strategy and, for waveform matching,
 its own clock strategy and integration length. Rewinding the receive clock clears later evidence.
 Only compact position decisions survive rollover. The raw IF is released.
 
-For scheduled reception and replay the
-retry runs at pass end. Continuous manual reception revisits the segment
-when the next field crosses the 96-key boundary or a gap ends the segment.
-Stopping capture early need not trigger this retry.
+The final reduction runs at scheduled pass end or at a segment boundary
+in continuous reception, including 96-key rollover and gaps longer than
+90 seconds. The [live session](../src/gui/tunnel/session.cpp) checks
+capture pressure during optional processing. At two seconds of queued
+audio, half the physical FIFO, it stops optional work. The virtual
+producer waits at one second for passive scheduled listening or at two
+blocks otherwise. Normal virtual backpressure can slow the scene while
+keeping the full search. Both inputs honor cancellation. These checks
+are cooperative. Work already running can finish past the threshold.
+A constrained pass reports
+`refinement-limited` and retains completed evidence. Incomplete batches
+cannot contribute a partial control distribution. Raw work cannot
+accumulate across passes. Replay and post-capture processing have no live
+queue limit. Stopping capture early can leave a segment incomplete.
 
 Paired and Rapid fields use one timing and carrier estimate followed by
 two or four independent 256-choice searches. A ten-character prefix

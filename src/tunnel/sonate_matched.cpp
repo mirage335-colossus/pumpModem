@@ -3,6 +3,7 @@
 #include "datapump/tunnel/symbols.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <memory>
 #include <numbers>
@@ -219,19 +220,19 @@ void score_lane(MatchedRanks& out,unsigned lane,const LaneCodes& codes,
     }
 }
 
-template<bool fine>
-MatchedRanks match(std::span<const Complex> baseband,unsigned pilot,float tone_hz,
-                   const std::array<std::uint8_t,4>& map) {
-    if(baseband.size()!=extent||pilot>=slots||!std::isfinite(tone_hz)||
+void validate(std::span<const Complex> baseband,unsigned length,unsigned pilot,float tone_hz) {
+    if(baseband.size()!=length||pilot>=slots||!std::isfinite(tone_hz)||
        std::abs(tone_hz)>100.0f||
        std::ranges::any_of(baseband,[](Complex x) {
            return !std::isfinite(x.real())||!std::isfinite(x.imag())||
                   std::abs(x.real())>1.0e6f||std::abs(x.imag())>1.0e6f;
        }))
         throw std::invalid_argument("Invalid SONATE Rapid matched IF interval");
+}
 
-    MatchedRanks out;
-    const auto codes=make_codes(pilot);
+template<bool fine,bool character_only=false>
+void accumulate(MatchedRanks& out,std::span<const Complex> baseband,const ByteCodes& codes,
+                float tone_hz,const std::array<std::uint8_t,4>& map) {
     std::array<Complex,320> oscillator{};
     const float tone_step=float(tau*tone_hz/48000.0);
     for(unsigned n=0;n<oscillator.size();++n)
@@ -240,7 +241,8 @@ MatchedRanks match(std::span<const Complex> baseband,unsigned pilot,float tone_h
     // Residual correction stays at character boundaries. At 8 Hz
     // the ignored within-character movement is at most 0.053 cycles.
     constexpr auto offsets=[] {
-        if constexpr(fine)return fine_hz;
+        if constexpr(character_only)return std::array<float,0>{};
+        else if constexpr(fine)return fine_hz;
         else return residual_hz;
     }();
     std::array<std::array<Complex,offsets.size()>,characters> residual_rotation{};
@@ -299,6 +301,14 @@ MatchedRanks match(std::span<const Complex> baseband,unsigned pilot,float tone_h
         }
     }
     if constexpr(fine)profile_carrier(out,*states);
+}
+
+template<bool fine>
+MatchedRanks match(std::span<const Complex> baseband,unsigned pilot,float tone_hz,
+                   const std::array<std::uint8_t,4>& map) {
+    validate(baseband,extent,pilot,tone_hz);
+    MatchedRanks out;
+    accumulate<fine>(out,baseband,make_codes(pilot),tone_hz,map);
     return out;
 }
 
@@ -319,6 +329,77 @@ MatchedRanks match_rapid_if(std::span<const Complex> baseband,unsigned pilot,flo
 
 MatchedRanks match_rapid_if_fine(std::span<const Complex> baseband,unsigned pilot,float tone_hz) {
     return match<true>(baseband,pilot,tone_hz,rapid_map());
+}
+
+MatchedRanks match_rapid_if_adaptive(std::span<const Complex> baseband,unsigned pilot,float tone_hz) {
+    validate(baseband,extent,pilot,tone_hz);
+    const auto codes=make_codes(pilot);
+    MatchedRanks out;
+    accumulate<true>(out,baseband,codes,tone_hz,rapid_map());
+    // The short pilot can miss part of a cycle of Bell rotation over a
+    // lane. Profile each byte over the local offsets BEFORE ranking the
+    // full alphabet. An empty RF grid adds only character powers. The
+    // two coherent rankings retain their original, joint center fit.
+    for(int offset:{-2,-1,1,2})
+        accumulate<false,true>(out,baseband,codes,tone_hz+offset,rapid_map());
+    return out;
+}
+
+PilotFit fit_rapid_pilot(std::span<const Complex> x,unsigned pilot,float tone_hz) {
+    validate(x,training,pilot,tone_hz);
+    double energy=0.;
+    for(auto sample:x)energy+=std::norm(sample);
+    if(!(energy>0.))return {};
+    const auto field=rapid_field(pilot,{});
+    constexpr int radius=2;
+    constexpr unsigned letters=10;
+    static_assert(letters*width-skip==training);
+    PilotFit best{};
+    float maximum=0;
+    for(unsigned state=0;state<2;++state) {
+        // Integrate the complex Bell oscillator once. Projecting this
+        // integral onto each launch phase and scaling it by deviation
+        // gives the outer phase before each 12 kHz sample.
+        std::array<Complex,training> integral{};
+        Complex sum{},launch=1.f;
+        bool mark=state!=0;
+        for(unsigned c=0;c<letters;++c) {
+            const auto w=character_baseband(field[c],mark);
+            for(unsigned i=0;i<w.size();++i) {
+                const unsigned n=c*320+i;
+                if(n%4==0&&n/4>=skip)integral[n/4-skip]=sum;
+                sum+=float(tau/48000.)*launch*w[i]*std::polar(1.f,float(tau*tone_hz*n/48000.));
+            }
+            launch*=w.back()*w.back()*std::conj(w[w.size()-2]);
+            mark^=std::popcount(field[c])%2;
+        }
+        for(unsigned phase=0;phase<phases;++phase)for(int dev=750;dev<=3000;dev+=250) {
+            const auto z=std::polar(float(dev),float(tau*phase/phases));
+            std::array<Complex,training> model{};
+            for(unsigned i=radius;i<training-radius;++i)
+                model[i]=std::polar(1.f,-(z*integral[i]).real());
+            // Every lag sees the same 786 template samples. Neither
+            // margin may read a payload sample. Unknown RF phase drops
+            // out in power, with residual rotation at letter boundaries.
+            for(int lag=-radius;lag<=radius;++lag) {
+                std::array<Complex,letters> groups{};
+                for(int i=radius;i<int(training)-radius;++i)
+                    groups[(i+skip)/width]+=model[i]*x[i+lag];
+                for(int hz=-18;hz<=18;hz+=3) {
+                    const auto step=std::polar(1.f,float(-tau*hz*width/sample_rate));
+                    Complex rotation=1.f,total{};
+                    for(auto v:groups){total+=rotation*v;rotation*=step;}
+                    const auto power=std::norm(total);
+                    if(power>maximum) {
+                        maximum=power;
+                        best={0,float(dev),float(hz),lag,phase,state};
+                    }
+                }
+            }
+        }
+    }
+    best.coherence=float(std::sqrt(std::min(1.,maximum/((training-2*radius)*energy))));
+    return best;
 }
 
 } // namespace datapump::tunnel::sonate

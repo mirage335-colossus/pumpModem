@@ -378,7 +378,7 @@ Bytes page(const Fixture& fixture) {
 struct Outcome {
     unsigned verified=0,consensus=0,admitted=0;
     std::array<unsigned,3> banks{};
-    unsigned long_pilots{},long_verified{};
+    unsigned long_pilots{},long_verified{},adaptive_pilots{},adaptive_verified{};
 };
 struct Alternative {
     const inv::Book* book{};
@@ -404,25 +404,32 @@ Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
         }),sn::IfTrials::extended):automatic?sn::IfComparison::make(sn::IfTrials::automatic):
         book?sn::IfComparison::compare(alternative.rank):sn::IfComparison::regenerated(map);
     unsigned admitted=0,verified=0,off=0,consensus=0,bits=0;
-    unsigned long_pilots=0,long_verified=0;
+    unsigned long_pilots=0,long_verified=0,adaptive_pilots=0;
     bool invalid_trace=false;
     std::array<unsigned,3> long_correct{},long_total{},long_banks{};
+    std::array<unsigned,3> adaptive_correct{},adaptive_total{},adaptive_banks{};
     std::array<unsigned,3> correct{},total{},decoded{};
     std::array<std::array<sn::Decision,sn::coordinates>,3> displaced{};
     rx->trace([&](sn::Slot slot,std::string_view stage,unsigned lane,const sn::Decision& d) {
         if(stage=="clock-consensus")consensus=unsigned(d.pilot_score);
         if(stage=="match-pilot")++admitted;
         if(stage=="long-pilot")++long_pilots;
+        if(stage=="adaptive-pilot")++adaptive_pilots;
+        constexpr std::array adaptive_label{"adaptive-character","adaptive-half","adaptive-lane"};
+        constexpr std::array adaptive_success{"verified-adaptive-character","verified-adaptive-half","verified-adaptive-lane"};
         constexpr std::array long_label{"long-character","long-half","long-lane"};
         constexpr std::array long_success{"verified-long-character","verified-long-half","verified-long-lane"};
         for(unsigned j=0;j<3;++j) {
             if(stage==long_success[j]){++long_verified;++long_banks[j];}
-            if(stage==long_label[j]) {
+            if(stage==adaptive_success[j])++adaptive_banks[j];
+            if(stage==long_label[j]||stage==adaptive_label[j]) {
                 // Observers are isolated from the receiver. Defer any
                 // failure until after finish_pass so it cannot be swallowed.
                 if(lane>=4||d.strong()||d.weak()||d.vote!=0) {invalid_trace=true;return;}
-                ++long_total[j];
-                long_correct[j]+=d.value==code[sn::field_plan(slot,sn::Profile::rapid).positions.at(lane)];
+                const bool adaptive=stage==adaptive_label[j];
+                ++(adaptive?adaptive_total:long_total)[j];
+                (adaptive?adaptive_correct:long_correct)[j]+=
+                    d.value==code[sn::field_plan(slot,sn::Profile::rapid).positions.at(lane)];
             }
         }
         if(stage=="off-lane")++off;
@@ -502,6 +509,8 @@ Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
     require(!invalid_trace,"tentative IF vote promoted or invalid lane");
     if(long_verified)for(auto n:long_total)
         require(n==4*long_pilots,"missing extended IF data lanes");
+    if(std::ranges::any_of(adaptive_banks,[](auto n){return n!=0;}))
+        for(auto n:adaptive_total)require(n==4*adaptive_pilots,"missing adaptive IF data lanes");
     for(const auto& bank:displaced) {
         std::vector<unsigned> order;
         for(unsigned j=0;j<bank.size();++j)if(bank[j].separation>0)order.push_back(j);
@@ -534,12 +543,20 @@ Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
         for(unsigned k=0;k<3;++k)std::cout<<' '<<long_correct[k]<<'/'<<long_total[k];
         std::cout<<" banks "<<long_banks[0]<<long_banks[1]<<long_banks[2];
     }
+    if(automatic) {
+        std::cout<<" adaptive-pilots "<<adaptive_pilots<<" correct";
+        for(unsigned k=0;k<3;++k)std::cout<<' '<<adaptive_correct[k]<<'/'<<adaptive_total[k];
+        std::cout<<" banks "<<adaptive_banks[0]<<adaptive_banks[1]<<adaptive_banks[2];
+    }
     std::cout<<" bits "<<bits<<" verified "<<verified<<std::endl;
     require(verified<=1,"duplicate delivery");
-    if(cn0==0)require(!verified&&!admitted&&!consensus&&!long_pilots,"noise-only admission");
+    if(cn0==0)require(!verified&&!admitted&&!consensus&&!long_pilots&&!adaptive_pilots,"noise-only admission");
     if(cn0==60&&!automatic)
         require(verified&&off>=sn::source_count,"clean page failed control or verification");
-    return {verified,consensus,admitted,decoded,long_pilots,long_verified};
+    require(unsigned(admitted>0)+unsigned(long_pilots>0)+unsigned(adaptive_pilots>0)<=1,
+            "a segment ran more than one detailed waveform search");
+    return {verified,consensus,admitted,decoded,long_pilots,long_verified,adaptive_pilots,
+            adaptive_banks[0]+adaptive_banks[1]+adaptive_banks[2]};
 }
 
 // These comparisons share the native IF alignment, verification and delayed
@@ -731,8 +748,8 @@ void inverse_edge() {
     }
 }
 
-// Exercise the actual Auto replay entry point with the same weak IF that
-// needs the extended search in the isolated native Rapid receiver.
+// Keep the original isolated long-reference success as a separate check.
+// The unified receiver must pick a clock before scoring the data once.
 void gui_retry() {
     namespace ui=gui::tunnel_ui;
     namespace fs=std::filesystem;
@@ -743,9 +760,12 @@ void gui_retry() {
         ~Temporary(){std::error_code error;fs::remove_all(root,error);}
     } tmp;
     ui::PassRecording capture(tmp.root/"recording");
-    const auto rescued=trial(standard,28,9833,26,{},true,original,false,&capture);
-    require(rescued.verified==1&&rescued.long_verified==1&&rescued.long_pilots>=14,
+    const auto original_fit=trial(standard,28,9833,26,{},false,original,true);
+    require(original_fit.verified==1&&original_fit.long_verified>=1&&original_fit.long_pilots>=14,
             "extended IF pilot search failed to recover a weak page");
+    const auto rescued=trial(standard,28,9833,26,{},true,original,false,&capture);
+    require(rescued.verified==1&&rescued.adaptive_verified==1&&rescued.adaptive_pilots>=14,
+            "unified IF pilot selection lost a weak page");
     const auto status=capture.finish();
     require(status.find("saved")!=status.npos&&status.find("missing")==status.npos,
             "incomplete weak IF pass recording");

@@ -34,6 +34,19 @@ MatchedRanks match_rapid_if(std::span<const std::complex<float>> baseband,
 MatchedRanks match_rapid_if_fine(std::span<const std::complex<float>> baseband,
                                 unsigned pilot,float tone_hz);
 
+// Only the public ten-character prefix participates. The nuisance fit
+// describes one reply. Its coherence orders tentative character evidence
+// and cannot admit a pilot or confer trust on a decoded byte.
+struct PilotFit {
+    float coherence{},deviation_hz{},residual_hz{};
+    int lag{};
+    unsigned phase{},state{};
+};
+PilotFit fit_rapid_pilot(std::span<const std::complex<float>> pilot_samples,
+                         unsigned pilot,float tone_hz);
+MatchedRanks match_rapid_if_adaptive(std::span<const std::complex<float>> baseband,
+                                    unsigned pilot,float tone_hz);
+
 // Internal waveform comparison only. The four data characters are indexed
 // by (previous sign, next sign), in order 00, 01, 10, 11. The pilot and all
 // byte, phase, NRZI and residual frequency hypotheses remain unchanged.

@@ -2,6 +2,7 @@
 // The replay decoder sees only PCM, UTC and IF mode. No side tables, prior
 // bytes, FM demodulation or transmitted payload enter receiver processing.
 #include "gui/tunnel/pass_replay.hpp"
+#include "gui/tunnel/radio.hpp"
 #include "tunnel_sonate_recording_input.hpp"
 #include "datapump/tunnel/sonate_receiver.hpp"
 #include "datapump/tunnel/sonate_projection.hpp"
@@ -94,11 +95,11 @@ unsigned run_replay(const fs::path& directory,bool expect_page) {
 
 void case_replay(std::string_view mode,std::string_view site,bool expect_page,unsigned seed=7112) {
     std::cout<<mode;
-    if(mode=="nm14")std::cout<<" seed "<<seed;
+    if(mode=="nm14"||mode=="nm15")std::cout<<" seed "<<seed;
     std::cout<<": "<<std::flush;
     TemporaryDirectory output;
     auto pcm=input_pcm(site);
-    const double noise_db=mode=="nm9"?9.:mode=="nm14"?14.:clean;
+    const double noise_db=mode=="nm9"?9.:mode=="nm14"?14.:mode=="nm15"?15.:clean;
     const double shift=mode=="nm-late"?-1.10:0.;
     save_pair(output.path,pcm,site=="nm"?145815200.:145814690.,noise_db,
               mode=="nm9"?7101:seed,mode=="nm-cut",shift);
@@ -157,6 +158,94 @@ void cost(bool noisy) {
     });
 }
 
+// One serial Auto receiver, continuous 20 ms input and no sleeps. A block
+// arrives every 20 ms at 1x. Charge each complete call against that interval,
+// retaining any debt into the next block, including across both rollovers.
+// This models the DSP queue only. It cannot certify hardware capture service.
+void boundaries() {
+    using Clock=std::chrono::steady_clock;
+    const auto input=input_pcm("nm");
+    const auto noise=prepare(input,0.,7201,false,true);
+    const auto recorded=prepare(input,15.,7501,false);
+    sn::ProfileReceiver rx({},"0",false,sn::Profile::rapid,true);
+    constexpr double interval=double(block_samples)/rate;
+    constexpr double limit=radio_refinement_limit;
+    constexpr unsigned tail_keys=9;
+    static_assert(pass_samples==sn::slots*4*rate&&pass_samples%block_samples==0);
+    double debt=0,peak=0;
+    unsigned deliveries=0,keys=0;
+    const auto inspect=[&](const sn::ProfileReceiver::Results& results,bool finish) {
+        for(unsigned i=0;i<rx.size();++i) {
+            const auto& r=results[i];
+            if(!finish)require(bool(r)==bool(results[0]),"Auto profiles lost field alignment");
+            if(!r)continue;
+            if(!finish)require(r->slot.utc==opening+(double(keys)-sn::slots)*sn::spacing,
+                               "Auto skipped or repeated a scheduled key");
+            if(!r->message)continue;
+            const auto& m=*r->message;
+            require(keys>=sn::slots&&rx.at(i).profile()==sn::Profile::rapid&&
+                    m.bytes==Bytes{'a','b','3','p','i'}&&m.utc==message_utc&&
+                    !m.file&&!m.authenticated&&!m.save_allowed(),"unexpected boundary delivery");
+            require(++deliveries==1,"duplicate boundary delivery");
+        }
+        if(!finish&&results[0])++keys;
+    };
+    const auto feed=[&](std::string_view name,std::span<const float> pcm,bool finish) {
+        const unsigned before=keys;
+        const auto wall=Clock::now();
+        const auto cpu=std::clock();
+        double longest=0,local_peak=debt,finish_s=0;
+        auto start=wall;
+        const auto elapsed=[&]{return std::chrono::duration<double>(Clock::now()-start).count();};
+        // The pressure predicate is read-only while the joined DSP workers
+        // are running. No virtual idle time can be banked for later work.
+        const sn::PageReceiver::Pressure pressure=[&]{return debt+elapsed()>=limit;};
+        for(std::size_t i=0;i<pcm.size();i+=block_samples) {
+            const double utc=opening+(double(before)-sn::slots)*sn::spacing+double(i)/rate;
+            debt=std::max(0.,debt-interval);
+            start=Clock::now();
+            const auto result=rx.consume(utc,pcm.subspan(i,block_samples),!before&&!i,
+                                         sn::Input::if12,{},pressure);
+            const auto seconds=elapsed();
+            longest=std::max(longest,seconds);
+            debt+=seconds;
+            local_peak=std::max(local_peak,debt);
+            inspect(result,false);
+        }
+        require(keys-before==pcm.size()/(4*rate),"incomplete boundary segment");
+        if(finish) {
+            start=Clock::now();
+            const auto result=rx.finish_pass(pressure);
+            finish_s=elapsed();
+            debt+=finish_s;
+            local_peak=std::max(local_peak,debt);
+            inspect(result,true);
+        }
+        peak=std::max(peak,local_peak);
+        bool limited=false;
+        for(unsigned i=0;i<rx.size();++i) {
+            const auto& summary=finish?rx.at(i).last_pass():rx.at(i).pass();
+            require(summary.fields+summary.quiet==keys,"Auto boundary count lost a key");
+            limited|=summary.refinement_limited;
+        }
+        std::cout<<"Auto 1x DSP model "<<name<<" keys "<<keys-before
+                 <<" wall-s "<<std::chrono::duration<double>(Clock::now()-wall).count()
+                 <<" cpu-s "<<double(std::clock()-cpu)/CLOCKS_PER_SEC
+                 <<" max-consume-s "<<longest<<" finish-s "<<finish_s
+                 <<" peak-debt-s "<<local_peak<<" tail-debt-s "<<debt
+                 <<" limited-so-far "<<limited<<" verified-so-far "<<deliveries<<std::endl;
+    };
+    // First block of the next field triggers refinement of the preceding
+    // segment when its acquisition interval completes. The tail also gives
+    // the last burst time to drain, then exercises an explicit pass end.
+    feed("synthetic noise 7201",noise,false);
+    feed("Alamogordo IF +15 dB 7501",recorded,false);
+    feed("synthetic noise tail",std::span(noise).first(tail_keys*4*rate),true);
+    std::cout<<"Auto 1x DSP model peak-debt-s "<<peak<<" limit-s "<<limit
+             <<" four-second-overflow "<<(peak*radio_sample_rate>=radio_queue_samples)
+             <<" verified "<<deliveries<<std::endl;
+}
+
 // Two chronological stretches of the same pass. Each contains only 12
 // active fields, hence at most 48 of the minimum 54 page coordinates.
 // Force the fitted matcher to establish its continuation independently of
@@ -199,7 +288,8 @@ void matched_continuation(sn::IfTrials trial=sn::IfTrials::matched) {
 // A negative control must deliver nothing on any path.
 void compare(std::string_view mode,double db,unsigned seed,sn::IfTrials trial) {
     const bool extended=trial==sn::IfTrials::extended;
-    const bool match=extended||trial==sn::IfTrials::matched;
+    const bool adaptive=trial==sn::IfTrials::adaptive;
+    const bool match=extended||adaptive||trial==sn::IfTrials::matched;
     const bool integrated=trial==sn::IfTrials::automatic;
     const bool noise=mode=="noise",late=mode=="late";
     const bool masked=mode=="intermittent",whole=mode=="whole";
@@ -232,19 +322,22 @@ void compare(std::string_view mode,double db,unsigned seed,sn::IfTrials trial) {
     decltype(picks) off{};
     std::array<std::vector<float>,3> gaps,control;
     std::array<unsigned,3> verified{};
-    unsigned pilots=0,long_pilots=0;
+    unsigned pilots=0,long_pilots=0,adaptive_pilots=0;
     std::string verified_stage;
     if(integrated)reference->trace([&](sn::Slot,std::string_view stage,unsigned,const sn::Decision&) {
         if(stage=="match-pilot")++pilots;
         if(stage=="long-pilot")++long_pilots;
+        if(stage=="adaptive-pilot")++adaptive_pilots;
         if(stage.starts_with("verified-"))verified_stage=stage;
     });
     else if(match)reference->trace([&](sn::Slot slot,std::string_view stage,unsigned lane,const sn::Decision& d) {
-        if(stage==(extended?"long-pilot":"match-pilot"))++pilots;
-        const auto labels=extended?std::array{"long-character","long-half","long-lane"}:
+        if(stage==(adaptive?"adaptive-pilot":extended?"long-pilot":"match-pilot"))++pilots;
+        const auto labels=adaptive?std::array{"adaptive-character","adaptive-half","adaptive-lane"}:
+                          extended?std::array{"long-character","long-half","long-lane"}:
                                    std::array{"match-character","match-half","match-lane"};
         constexpr std::array background{"off-character","off-half","off-lane"};
-        const auto passes=extended?std::array{"verified-long-character","verified-long-half","verified-long-lane"}:
+        const auto passes=adaptive?std::array{"verified-adaptive-character","verified-adaptive-half","verified-adaptive-lane"}:
+                          extended?std::array{"verified-long-character","verified-long-half","verified-long-lane"}:
                                    std::array{"verified-character","verified-half","verified-lane"};
         const auto field=sn::field_plan(slot,sn::Profile::rapid);
         for(unsigned j=0;j<labels.size();++j) {
@@ -290,7 +383,10 @@ void compare(std::string_view mode,double db,unsigned seed,sn::IfTrials trial) {
     if(auto hit=reference->finish_pass())result(a,sn::slots,*hit);
     const auto finish=std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count();
     if(integrated) {
+        require(unsigned(pilots>0)+unsigned(long_pilots>0)+unsigned(adaptive_pilots>0)<=1,
+                "receiver ran multiple detailed waveform searches on the same segment");
         std::cout<<mode<<' '<<db<<' '<<seed<<" Rapid pilots "<<pilots<<" long-pilots "<<long_pilots
+                 <<" adaptive-pilots "<<adaptive_pilots
                  <<" verified "<<a.delivered<<" first "<<a.first<<" finish-s "<<finish<<' '
                  <<verified_stage<<'\n';
         return;
@@ -355,7 +451,7 @@ void compare(std::string_view mode,double db,unsigned seed,sn::IfTrials trial) {
                 ++wrong;
                 if(i<sn::source_count)++head;
             }
-            std::cout<<mode<<' '<<db<<' '<<seed<<(extended?" extended ":" ")<<names[j]<<" pilots "<<pilots<<" choices "
+            std::cout<<mode<<' '<<db<<' '<<seed<<(adaptive?" adaptive ":extended?" extended ":" ")<<names[j]<<" pilots "<<pilots<<" choices "
                      <<order.size()<<" wrong "<<wrong<<" wrong-in-first-54 "<<head
                      <<" verified "<<verified[j]
                      <<" median "<<quantile(gaps[j],50)
@@ -389,39 +485,46 @@ int main(int argc,char** argv)try {
         case_replay("nm-cut","nm",true);
         case_replay("nm14","nm",true);
         // On the held-out draw none of the three ordinary Rapid trials
-        // verified independently. Exercise the default waveform retry.
+        // verified independently. Exercise the unified waveform search.
         case_replay("nm14","nm",true,7501);
+        // These +15 dB samples missed on both previous waveform fits.
+        case_replay("nm15","nm",true,7501);
         // The undamaged Auto replays deliver before refinement. Also
         // exercise the real template fallback and its off-time controls.
         compare("nm",clean,7201,sn::IfTrials::matched);
         matched_continuation();
         compare("nm",clean,7201,sn::IfTrials::extended);
         matched_continuation(sn::IfTrials::extended);
+        compare("nm",clean,7201,sn::IfTrials::adaptive);
+        matched_continuation(sn::IfTrials::adaptive);
         return 0;
     }
     if(argc==5) {
         const std::string_view command=argv[1];
-        require(command=="compare"||command=="match"||command=="extended"||command=="integrated",
+        require(command=="compare"||command=="match"||command=="extended"||command=="adaptive"||command=="integrated",
                 "unknown IF receiver comparison");
         const auto trial=command=="compare"?sn::IfTrials::reference:
                          command=="match"?sn::IfTrials::matched:
+                         command=="adaptive"?sn::IfTrials::adaptive:
                          command=="extended"?sn::IfTrials::extended:sn::IfTrials::automatic;
         compare(argv[2],std::stod(argv[3]),std::stoul(argv[4]),trial);
         return 0;
     }
-    if(argc==3&&std::string_view(argv[1])=="nm14") {
-        case_replay("nm14","nm",true,std::stoul(argv[2]));
+    if(argc==3&&(std::string_view(argv[1])=="nm14"||std::string_view(argv[1])=="nm15")) {
+        case_replay(argv[1],"nm",true,std::stoul(argv[2]));
         return 0;
     }
-    require(argc==2,"usage: test_tunnel_sonate_if_recording [nm|fw|nm-cut|nm9|nm14 [SEED]|nm-late|split|cost|cost-weak] "
-            "or compare|match|extended|integrated nm|fw|half|quarter|intermittent|whole|cut|noise|late DB SEED");
+    require(argc==2,"usage: test_tunnel_sonate_if_recording [nm|fw|nm-cut|nm9|nm14 [SEED]|nm15 [SEED]|nm-late|split|cost|cost-weak|boundaries] "
+            "or compare|match|extended|adaptive|integrated nm|fw|half|quarter|intermittent|whole|cut|noise|late DB SEED");
     const std::string_view mode=argv[1];
     if(mode=="nm")case_replay(mode,"nm",true);
     else if(mode=="nm-cut")case_replay(mode,"nm",true);
     else if(mode=="fw")case_replay(mode,"fw",true);
     else if(mode=="nm9"||mode=="nm14")case_replay(mode,"nm",true);
+    else if(mode=="nm15")case_replay(mode,"nm",true,7501);
     else if(mode=="nm-late")case_replay(mode,"nm",false);
     else if(mode=="split")matched_continuation();
+    else if(mode=="boundaries")boundaries();
     else if(mode=="cost"||mode=="cost-weak")cost(mode=="cost-weak");
     else throw std::runtime_error("unknown IF recording test mode");
     return 0;

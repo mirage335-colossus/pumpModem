@@ -60,7 +60,6 @@ struct Radio::Impl {
     bool capture_ready=false,capture_finished=false,suppress=false,pending_gap=true;
     double capture_dial=0;
     double capture_passband_hz=0;
-    static constexpr std::size_t queue_limit=4*radio_sample_rate;
 
     Impl(matrix_ui::SatelliteHardware hw,TransportFactory tf,matrix_ui::Ic7100Usb expected)
         :hardware(std::move(hw)),transport(std::move(tf)),usb(std::move(expected)) {
@@ -171,7 +170,7 @@ struct Radio::Impl {
                         }
                         if(stop.stop_requested())return false;
                         if(suppress||pcm.empty())return true;
-                        if(pcm.size()>queue_limit-queued)
+                        if(pcm.size()>radio_queue_samples-queued)
                             throw std::runtime_error("Satellite Tunnel RX backlog exceeded four-second audio queue");
                         RadioBlock block{first,captured_dial,pending_gap,{pcm.begin(),pcm.end()}};
                         pending_gap=false;

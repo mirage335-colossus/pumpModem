@@ -59,6 +59,7 @@ struct Reception {
 struct PassSummary {
     std::bitset<coordinates> positions;
     unsigned fields=0, quiet=0, controls=0, control_hits=0, rejected=0;
+    bool refinement_limited=false;
     // Never form a union of two competing trials for a coverage claim.
     std::array<std::bitset<coordinates>,2> history_positions;
     unsigned strong() const {
@@ -75,6 +76,9 @@ public:
     // Optional virtual-only observation of a collected interval that could
     // not reach the detector. Includes the public slot and count, never PCM.
     using CaptureNotice=std::function<void(Slot,CaptureLoss,unsigned)>;
+    // Optional live queue pressure. May be polled concurrently by field
+    // scorers during this call only. Replay has no live capture deadline.
+    using Pressure=std::function<bool()>;
     using AlternateProjection=std::function<std::vector<float>(double first_utc,
                                                                std::size_t input_samples)>;
     PageReceiver(Keys,std::string channel,Observations history={},bool review_positions=false,
@@ -83,10 +87,10 @@ public:
     PageReceiver(const PageReceiver&)=delete;
     PageReceiver& operator=(const PageReceiver&)=delete;
     std::optional<Reception> consume(double utc,std::span<const float>,bool gap,Input,
-                                     const AlternateProjection& alternate={});
+                                     const AlternateProjection& alternate={},const Pressure& pressure={});
     void discontinuity(CaptureLoss reason=CaptureLoss::discontinuity); // drop incomplete PCM only
     void rebase(double utc); // also discard future evidence after a clock rewind
-    std::optional<Reception> finish_pass();
+    std::optional<Reception> finish_pass(const Pressure& pressure={});
     unsigned strong() const;
     Profile profile() const;
     const PassSummary& pass() const;
@@ -125,8 +129,9 @@ public:
     const PageReceiver& at(unsigned) const;
     bool matches(Profile profile,bool automatic) const;
     Results consume(double utc,std::span<const float>,bool gap,Input,
-                    const PageReceiver::AlternateProjection& alternate={});
-    Results finish_pass();
+                    const PageReceiver::AlternateProjection& alternate={},
+                    const PageReceiver::Pressure& pressure={});
+    Results finish_pass(const PageReceiver::Pressure& pressure={});
     void discontinuity(PageReceiver::CaptureLoss reason=PageReceiver::CaptureLoss::discontinuity);
     void rebase(double utc);
     unsigned strong() const; // greatest single-branch count, never a sum

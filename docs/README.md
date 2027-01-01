@@ -27,6 +27,11 @@ misses the selected receiver.
 [Satellite Tunnel](satellite-tunnel.md) covers one-way group messaging through
 digital relays, the raw audio receiver, local simulation, operator-approved
 simplex tests and [shared offline orbit maintenance](satellite-tunnel.md#offline-prediction-maintenance).
+The [waveform and payload findings](satellite-tunnel-waveforms.md) compare
+APRS regeneration, tone concentration and matched waveform reception.
+The [receiver evidence](satellite-tunnel-reception.md) follows the six
+passes from field observations to controlled FM and IF replays and the
+[unified receiver checks](validation.md#unified-rapid-if-acquisition).
 The [SONATE-2 recordings and maintenance notes](../_ref/satellites/SONATE-2/README.md)
 connect six live passes to native receiver replays. The 31 December archives
 preserve the [10:48 UTC web recordings and GUI decisions](../_ref/satellites/SONATE-2/20261231-1048/README.md)

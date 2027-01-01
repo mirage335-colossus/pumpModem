@@ -163,10 +163,53 @@ std::vector<Complex> complex_if(std::span<const float> input,bool inverted,doubl
     return baseband;
 }
 
-std::vector<float> long_reference(std::span<const float> input,bool inverted,double center_hz) {
+std::vector<float> long_reference(std::span<const Complex> side) {
     // A 481-sample centered reference integrates about 40 ms of carrier.
     // Use it for pilot acquisition only. Complex IF includes inversion.
-    return quadrature(complex_if(input,inverted,center_hz),false,{},240);
+    return quadrature(side,false,{},240);
+}
+
+// Pilot acquisition only. Two centered 181-sample averages make a
+// triangular carrier reference. This follows faster phase motion than
+// the 481-sample rectangular reference and tapers distant contributions.
+std::vector<float> pilot_reference(std::span<const Complex> side) {
+    using Sum=std::complex<double>;
+    std::vector<Sum> first(side.size());
+    std::vector<float> audio(side.size());
+    const auto smooth=[](const auto& samples,auto emit) {
+        constexpr int radius=90;
+        const int size=int(samples.size());
+        Sum sum{};
+        for(int i=-radius;i<size;++i) {
+            if(i+radius<size)sum+=samples[i+radius];
+            if(i>radius)sum-=samples[i-radius-1];
+            if(i>=0)emit(i,sum/double(2*radius+1));
+        }
+    };
+    smooth(side,[&](int i,Sum z){first[i]=z;});
+    smooth(first,[&](int i,Sum carrier) {
+        audio[i]=.5f*std::imag(side[i]*std::conj(Complex(carrier)))/
+                 float(std::max(std::abs(carrier),1.e-7));
+    });
+
+    // Hann-windowed 700–2650 Hz band pass. Compute the centered, valid
+    // part only. Never delay the marker or borrow from the other end of
+    // this capture. The same filter is required for every control.
+    constexpr int radius=40;
+    static const auto kernel=[] {
+        std::array<float,2*radius+1> taps{};
+        for(int k=-radius;k<=radius;++k) {
+            const double a=std::numbers::pi*k;
+            const double ideal=k?(std::sin(2*a*2650/sample_rate)-std::sin(2*a*700/sample_rate))/a:
+                                 2.*(2650-700)/sample_rate;
+            taps[k+radius]=float(ideal*(.5+.5*std::cos(a/radius)));
+        }
+        return taps;
+    }();
+    std::vector<float> out(side.size());
+    for(std::size_t i=radius;i+radius<audio.size();++i)
+        for(unsigned k=0;k<kernel.size();++k)out[i]+=audio[i-radius+k]*kernel[k];
+    return out;
 }
 
 Projection project_if(std::span<const float> input,bool inverted,double origin,

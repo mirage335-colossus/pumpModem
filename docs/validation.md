@@ -1738,11 +1738,12 @@ decode nor a change in RF sensitivity.
 
 #### Rapid Wide IF sensitivity and payload energy
 
-The [operating receiver](satellite-tunnel.md#tone-duration-and-interruption-tolerance)
-keeps the existing Rapid waveform and all its earlier verification
-attempts. At the end of an unverified raw IF segment it can try a longer
-carrier reference for pilot timing and finer carrier fitting on the
-original complex data. The [native checks](building.md#testing-stages)
+The receiver in this comparison used the existing Rapid waveform and
+kept all its earlier verification attempts. At the end of an unverified
+raw IF segment it could try a longer carrier reference for pilot timing
+and finer carrier fitting on the original complex data. The
+[unified search](#unified-rapid-if-acquisition) below supersedes this
+sequential strategy. The [native checks](building.md#testing-stages)
 separate page recovery, synchronized byte decisions and spectral design.
 These are bounded paired comparisons on a Ryzen 5 PRO 5650U with GCC 14.2
 Release, CPU only. The integrated baseline is `a026517e`.
@@ -1891,8 +1892,8 @@ search on unmodified Alamogordo admitted 41 replies, yielding 106
 distinct positions. Character, two-block and whole rankings had 4, 16
 and 34 errors respectively, none in each ranking's first 54 positions.
 All three verified independently. The initial matcher had 2, 15 and
-20 errors across 116 positions. This difference supports keeping
-the initial matcher first. Both isolated searches passed the split
+20 errors across 116 positions. This difference originally favored
+trying the initial matcher first. Both isolated searches passed the split
 continuation and expiry checks. The extended branch admitted zero
 pilots on noise alone and on the displaced notched signal. Shifting the
 original recording by 1.10 seconds in Auto replay produced no delivery
@@ -1910,6 +1911,205 @@ union of independently admitted timings also failed on +15 and +16
 with 7501, even with 22 replies in the latter case. Neither variant
 was retained. These are perturbations of one recording with unknown
 RF C/N₀. No additional live or recorded sensitivity margin is claimed.
+
+#### Unified Rapid IF acquisition
+
+The [operating search](satellite-tunnel.md#unified-rapid-if-search)
+retains the standard Rapid payload. The [format findings](satellite-tunnel-waveforms.md)
+explain why the line-energy, transition-map and word-design experiments did
+not justify a change on air. The [reception record](satellite-tunnel-reception.md)
+links the six field passes and the original FM and IF discrepancy. This
+entry continues the measurements above from `e92661b3`. All new inputs
+were archived or generated locally. No new RF reception is claimed.
+
+**Pilot model and failed approaches.** In a native diagnostic on the 41
+previously admitted long-reference fields of unmodified Alamogordo IF,
+the best public-pilot deviation was 750 / 1,250 / 1,500 / 1,750 / 2,000 Hz
+on 1 / 5 / 32 / 2 / 1 fields. These are hypotheses in a model fitted
+after filtering, timing estimation and noisy pilot selection. They are
+not measurements of the spacecraft's deviation. The pilot search uses
+both entering states, 16 phases, a 750–3,000 Hz grid, ±2 samples of lag
+and ±18 Hz RF residual. The payload and expected codeword are excluded.
+All runs kept the original calendar and IF orientation.
+
+Changing only the payload template deviation to the pilot maximum left
+four character errors in 106 clean choices. It also left 21 errors in
+74 choices on +14.5 dB seed 8087 and 27 in 64 on +15 seed 7112, the
+same as the fixed template. Applying lag and RF corrections too reduced
+these to 3, 20 and 23. On the noisy cases it still left 3 and 15 errors
+among the first 54. Summing coherent power over the 3–4 character
+fragments instead of using the two larger blocks also failed to recover
+these pages. Replacing the long-view pilot with the coherent first
+harmonic alone gave 19 and 17 admitted replies respectively and neither
+page. The production matcher therefore uses the pilot's normalized
+coherence only to weight the profiled character ranking. Consider direct
+correction again if a measured modulation or phase model predicts
+held-out payloads better across more than one recording.
+
+**Where the additional signal came from.** The following are independent
+diagnostics on the same archived 1 January Alamogordo IF. Noise power
+is relative to the entire recording's mean square, with the same noise
+samples per seed. Tapered pilot acquisition uses the triangular carrier
+average and 700–2,650 Hz filter followed by the original marker competition,
+quiet controls, delayed controls and clock fitting. Narrowing the passband
+changes the distribution of normalized marker scores. The numeric floor
+alone does not guarantee equal false admission. The filtered pilot audio
+is never scored as the original RF data.
+
+| Added noise and seed | Tapered pilots | Distinct choices | Fixed character errors, first 54 | Five offsets plus coherence, errors overall / first 54 | Verified with profiled characters |
+| --- | ---: | ---: | ---: | ---: | --- |
+| +14.5 dB, 7112 | 22 | 88 | 2 | 24 / 0 | yes |
+| +14.5 dB, 8087 | 25 | 94 | 2 | 32 / 0 | yes |
+| +15 dB, 7112 | 23 | 92 | 2 | 30 / 0 | yes |
+| +15 dB, 7501 | 23 | 92 | 1 | 25 / 0 | yes |
+| +15 dB, 8087 | 24 | 94 | 0 | 29 / 1 | yes |
+
+The fixed character order with the new pilot view already verified
+8087 at both levels and +15/7501. It missed both 7112 cases. On
++15/7112 the five offsets alone left one error in the first 54 and the
+pilot weight removed it. On +15/8087 the weight moved an error into
+that prefix. The native verifier still recovered the page. A large
+candidate count is not a verified page. These comparisons used the
+same aligned IF within each row, with truth read after ranking. They
+guided development and cannot estimate a probability of reception.
+
+**Bounded scheduling.** An early implementation rescanned whole passes
+sequentially, with Rapid finish alone taking 7.46–9.06 seconds across
+the three +15 dB development draws. That exceeds the four-second
+physical FIFO. Moving cold pilot searches to field arrival and selecting
+one geometry before scoring reduced the 7501 finish to 1.93 seconds in
+one run. A continuous Auto test then reached a 1.5 s pressure limit,
+kept every field and lost the weak page. Simply sharing the two possible
+character correlations across sliding windows made the nine-tone,
+121-start marker measurement slower on this CPU (about 39–40 ms versus
+10–11 ms). An eight-start batch did not reverse that loss. Neither
+prototype remains. Revisit those algorithms only with measured benefit
+on the actual marker search and complete service.
+
+**Unified receiver.** The [native recording comparison](building.md#satellite-tunnel)
+uses `integrated` for one Rapid receiver with ordinary automatic timing
+selection. It rejects traces with more than one family of detailed
+waveform fits in a segment. The unmodified on-air alphabet, admission
+controls and restricted delivery checks apply throughout. Each result
+below is one pass through the indicated input. The three development
+seeds at +15 dB all failed with the earlier sequential receiver.
+At +14.5 dB that receiver recovered only 7501. The unified receiver
+kept that page, selecting the triangular view with 26 pilots.
+
+| Added Gaussian noise | Seeds | Verified `ab3pi` | Missed seeds |
+| --- | --- | ---: | --- |
+| +14.5 dB | 7112, 7501, 8087 | 3/3 | none |
+| +15 dB | 7112, 7501, 8087 | 3/3 | none |
+| +15 dB | 7301, 7302, 8039, 9157 | 2/4 | 7301, 7302 |
+| +16 dB | 7501, 7112 | 0/2 | both |
+
+The +15 dB development draws selected the triangular pilot view with
+23, 23 and 24 admitted replies respectively and verified through the
+character ordering. Even 20 or more pilots can leave too many wrong
+bytes. On a partial pass the chooser considers whether an earlier
+segment could supply the missing coordinates for the same clock and
+one integration length. It does not add evidence from other clocks.
+This is a coverage estimate. A candidate with ample coverage can have
+poorer byte decisions than another model. The runner-up is not rescored.
+
+**GUI and controls.** The normal Auto GUI replay handler delivered one
+unsigned, unsavable `ab3pi` per input. On the original Alamogordo and
+Fort Worth IF it reported 118 and 104 strong Rapid positions. With the
+Alamogordo carrier notch it reported 82. On the +14 dB draws 7112 and
+7501 it reported 49 and 50, and on +15 dB 7501 only 24. The last case
+illustrates why a verified page and a strong count answer different
+questions. In isolation, the triangular fit on +15 dB 7501 offered
+92 choices. Character, two-block and whole-lane rankings had 0, 3
+and 25 wrong among the first 54. Only the first ranking verified.
+None of the tested prefixes of the 92 displaced controls per ordering
+verified. With seed 7201 the isolated triangular view admitted zero
+pilots on both pure noise and a carrier-notched input shifted by 1.10 s.
+GUI Auto on the original IF displaced by the same amount reported
+38 strong Sensitive positions, one Balanced and zero Rapid. None
+of those profiles verified a page.
+
+On unmodified Alamogordo IF that fit admitted 45 replies for 118
+positions. The three rankings contained 4, 18 and 40 wrong values
+overall, but none among the first 54 in each. All three verified
+separately and none of the displaced prefixes verified. The original,
+long and triangular clock strategies independently passed continuation,
+expiry and clock-rewind checks on the split recording. A separate
+selection regression checks that 48 fresh positions plus six distinct
+earlier ones from a single ranking can beat an isolated set of 52.
+Splitting the six across rankings or counting overlaps cannot do so.
+
+**Regenerated controls.** The same 26-reply fixture and seeds as in
+[the earlier comparison](#rapid-wide-if-sensitivity-and-payload-energy)
+gave 5/5 and 3/4 at 27 dB-Hz with `ab3pi`, and 1/2 at 26 dB-Hz.
+At 27, 9833 now verified with 18 pilots and 66 correct character
+decisions among 72 positions. The previously held-out 12401 still
+failed, as did 12373 at 26 with just 52 positions. The 27 dB-Hz
+literal `cq` trials still missed 12401 and verified 12413. A noise-only
+input produced no delivery. These seeds have now been reused.
+
+At 28 dB-Hz on 9833 the isolated long view still verified in each
+of its three orderings with 21 admitted replies. Automatic selection
+chose the triangular view with 22 replies. Of 88 positions, the
+character, two-block and whole-lane rankings had 86, 83 and 84
+correct values respectively. The first ranking verified. GUI Auto
+`replay_pass` on that generated IF reported 27 strong Rapid positions
+and one unsigned delivery. These diagnostics count tentative choices
+separately from strong votes.
+
+**Continuous input.** On the Ryzen 5 PRO 5650U (12 logical CPUs, 14.95 GiB
+usable RAM, GCC 14.2 Release, CPU only), `boundaries` fed all Auto
+profiles 96 noise keys, 96 Alamogordo keys at +15 dB on 7501 and nine
+more noise keys without a reset. The receiver processed 201 keys in
+order. It verified the original unsigned message once at the second
+rollover. The modeled peak lag was 1.478 s, below the 2 s guard. The
+last nine keys drained it to 0.00012 s or less including explicit
+finish. An earlier run with the rolling pilot cache and a stricter
+1.5 s guard peaked at 1.536 s and also delivered. The guard checks
+between work units and cannot preempt the last one.
+
+The model subtracts 20 ms per arriving 960-sample block down to zero,
+then adds the measured native processing time. It never banks unused
+time. The clock, FIFO, GUI and radio driver are not running in real
+time in this diagnostic. It measures one sequence of input on this host.
+The separate pressure test forces busy rollover and pass end, checks
+the limited-analysis flag and verifies that it clears on the next
+pass. Capture takes priority when processing falls behind. A curtailed
+search can lose a weak page. No pending waveform job is carried forward.
+These runs do not establish live reception, a universal service bound,
+an RF link-margin adjustment or a population sensitivity threshold.
+
+**Regression scope.** The native CTest selection passed
+`tunnel_simulation`, `tunnel_sonate_recording`, `tunnel_sonate_if_recording`,
+`tunnel_regenerated`, `tunnel_pass_replay`, `tunnel_radio`,
+`tunnel_packet_carrier` and `tunnel_gui`. The live-receiver and fixed-page
+executables also passed, including the phase and frequency checks,
+partial-clock selection and forced queue pressure. The live-receiver
+test uses generated input. The [reproduction commands](building.md#satellite-tunnel)
+separate focused diagnostics from the main test group.
+
+**Backpressure in virtual practice.** A first version also stopped
+analysis at 0.75 s of queued audio on a passive virtual station. In
+the [two-process IF test](building.md#testing-stages) with 60× requested,
+the Sensitive guest reported limited analysis near exchange 95 and
+ended with 65 strong positions, no verified page and a capture stop
+when the host timed out. The physical FIFO had not overflowed. The
+[virtual producer](../src/gui/tunnel/radio.cpp) waits at one second of
+queued audio during passive scheduled reception or at two blocks
+otherwise. Filling the smaller queue is normal at high requested speed.
+The receiver now checks the same two-second threshold for every live
+input. The [guest test](../tests/test_virtual_tunnel.cpp) checks current
+and previous pass summaries for curtailed work before cancellation.
+
+After the change, the same `DATAPUMP_TEST_TUNNEL_IF=1` test passed
+without limiting analysis. The guest decoded the scheduled page with
+59 strong and nine weak decisions and one erasure. The host completed
+96 fields with 72 relay emissions. This checks live session scheduling
+and virtual input handling on the Sensitive profile. It does not
+exercise Rapid's detailed waveform fit. The two simulations drew
+different oscillator errors and the second guest finished before
+rollover. The result cannot establish that extra processing alone
+would have rescued the first input. The radio, pass-replay and GUI
+checks also passed again with the shared threshold.
 
 #### Rapid IF clock recovery
 

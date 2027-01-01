@@ -1,0 +1,230 @@
+# Satellite Tunnel receiver evidence
+
+This guide records what the SONATE-2 field material establishes about the
+Satellite Tunnel receive path and its limits. It complements the
+[operating guide](satellite-tunnel.md#replay-a-recorded-sonate-2-pass),
+[transmit waveform findings](satellite-tunnel-waveforms.md), and the dated
+[validation record](validation.md#rapid-wide-if-sensitivity-and-payload-energy).
+The source captures and their detailed analyses remain in
+[`_ref/satellites/SONATE-2/`](../_ref/satellites/SONATE-2/README.md). This
+summary does not replace those records.
+
+## Evidence boundary
+
+“Strong position” is a receiver decision for one scheduled byte coordinate,
+not proof that a satellite supplied it. A page is a successful decode only
+when the native receiver's page integrity check succeeds. Even that does not
+authenticate the sender. Site merges, gateway reports, fitted timing and
+post-capture rankings are useful analyses, but they are not equivalent to the
+GUI receiving a page live. Comparisons below distinguish the live station,
+the ordinary GUI Replay pass handler, and offline branches using the same
+recorded samples.
+
+No archived field recording has calibrated RF input power or noise density.
+Noise added to a recording is relative to that recording's RMS and is not
+absolute receiver sensitivity, C/N₀, Eb/N₀, or a link-margin measurement.
+These are individual pass and receiver observations, not independent
+population trials.
+
+## Dated field record
+
+| UTC pass and site | What the receiver evidence says | Limits |
+| --- | --- | --- |
+| 29 Dec 2026, 10:16, Cedar Park | Twenty 256-byte cycles gave no local stripe. A gateway showed 17 sync characters. | The Highland recording supports an early ending. No uplink recording established the cause. |
+| 29 Dec, 11:47, Cedar Park | Across 59 exchanges and 11 lengths, offline combining found 25 correct protected bytes. Three of five 96-byte trials succeeded at two sites. | No complete page. A time-shifted control admitted one wrong byte. |
+| 29 Dec, 22:55, Cedar Park | The IC-7100 recovered 31 strong repair bytes. Combined with the earlier evidence, the page verified with two positions to spare. | Remote outages missed all 31. A gateway independently confirmed one relay. See the [three original pass records](../_ref/satellites/SONATE-2/README.md#what-happened-at-cedar-park). |
+| 31 Dec, 10:48 UTC, Cedar Park | Normal GUI retained 53 strong positions. Four web captures contributed 26 more strong choices. All 26 were wrong in the eventual offline reference. A weak local choice and a shifted-audio control also completed the unsigned page in retrospective analysis. | A strong count or eventual page alone cannot establish the provenance of a marginal final byte. The [pass record](../_ref/satellites/SONATE-2/20261231-1048/README.md) documents the ambiguity. |
+| 31 Dec, 23:26 UTC, Cedar Park | Of 62 played fields, 25 yielded two strong local positions. The GUI replay also reported 50 strong positions and no verified page. Alamogordo added four, leaving 54 distinct strong choices against 56 correct positions needed. | Weaker alternatives did not produce a page. This is a field failure, not a receiver sensitivity threshold. |
+| 1 Jan 2027, 11:05 UTC, Round Rock Public Library parking garage | The GUI was armed for a 52.1° modeled peak. Its station clock reported synchronized. The IC-7100 live echo path produced no strong position. Gateway records later showed 13 relays, and all 13 local receive windows covered their expected reply interval. The operator reported more local RF noise than at Cedar Park. | There were no internal breaks in those covered windows, but this cannot identify whether interference, propagation, antenna, receiver, or another cause prevented local decoding. Gateway reports are incomplete and cannot establish a spacecraft duty limit. See the [station timeline](../_ref/satellites/SONATE-2/20270101-1105/README.md#station-and-pass). |
+
+On the same 1 January pass, the Alamogordo KD5OH RTL-2 Wide USB stream yielded
+98 strong Rapid positions and the normal GUI Replay pass handler verified
+`ab3pi` from FM-demodulated audio alone. Fort Worth yielded 47 strong
+positions but no page. Muenster and Hyde Park yielded none. The position
+table and receiver results are in the [field archive](../_ref/satellites/SONATE-2/20270101-1105/README.md#analog-evidence).
+Those four independent streams had their own Doppler tracking, transport,
+clock and site conditions. They are not four observations of identical RF
+input.
+
+## Why FM audio decoded when the initial IF path failed
+
+On the Alamogordo recording, the unmodified GUI Auto replay of the nominal
+12 kHz IF produced zero strong Rapid positions and no message, even when
+given the full-window clock. The FM-D audio replay produced 97–98 strong
+positions and one verified page. The normal GUI performed scheduled FSK
+search, ranking, error correction and integrity checking in both cases. An
+external discriminator produced the FM audio. Thus the archive demonstrates
+that this recording contained enough information for the GUI's analog
+decoder after FM demodulation, while the original IF-to-USB GUI route failed.
+It does not establish the same result for other radios, live streams, or
+signal levels. See the exact [GUI inputs, counts and build identity](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#normal-application).
+
+The follow-up retained the same original IF samples and separately replayed
+each experimental projection through the unmodified production `PageReceiver`
+and page verifier. A carrier-referenced quadrature projection, corrected
+center and both sidebands verified the page from Fort Worth alone. Centered
+FM and the initial IF path comparisons changed substantially with tuning,
+phase reference, sideband and filter response. Consequently the original
+FM/IF contrast did not isolate a fundamental sensitivity advantage of FM
+demodulation. The original IF path had a frequency and phase-reference problem.
+In matched noisy trials the IF
+reference outperformed centered FM at +12 dB added recording noise, but
+other shared-timing experiments found the FM discriminator could also
+recover pages when given improved pilot acquisition and candidate ordering.
+All such dB values are recording-relative. The [receiver study](../_ref/satellites/SONATE-2/20270101-1105/receiver/README.md)
+contains the filters, counts, controls and negative results.
+
+A short carrier reference can preserve quadrature evidence
+over more of a tone interval than a noisy adjacent-phase difference. Useful
+energy can occur on both sides of the carrier. But there is no demonstrated
+fixed 3 dB benefit, and an IF projection's improved byte count is not by
+itself a page decode. The compared methods and branch conditions are
+described in the [two-sided projection analysis](../_ref/satellites/SONATE-2/20270101-1105/receiver/README.md#how-much-does-the-second-side-help)
+and its [matched-timing follow-up](../_ref/satellites/SONATE-2/20270101-1105/receiver/matched.md).
+
+## Timing, gaps and local setup
+
+The 1 January Round Rock record preserves pre-pass synchronization status,
+estimated site coordinates, a five-mile GUI location uncertainty, and the
+operator's parking-garage location. These support reproducibility of that
+run's prediction and replay alignment, not a measurement of remote SDR
+latency or time error. A fixed web callback delay can shift a pass outcome.
+Packet arrival timestamps include unknown buffering and oscillator error.
+The archive explicitly retained arrival-based mappings and tested clock
+variants. Use the input-specific timing provenance in the
+[replay instructions](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#reproduce-the-inputs)
+when reproducing a result.
+
+The Round Rock live capture recorded all 64 active application fields and
+32 quiet keys. No active key was missed. Its 63 gaps in 212.93 seconds of
+local FM-D playback are half-duplex listening intervals. The first local
+pass's long reply gaps and the later quiet intervals do not prove satellite
+transmit-time limiting. Likewise, reported fog, sparse nearby vegetation,
+clear deck view and local noise are contextual observations, not controlled
+attenuation measurements. Do not attribute missing replies to a spacecraft
+duty cycle, propagation, trees, antenna, or interference without a
+discriminator that measures those mechanisms.
+
+The Round Rock web streams and station use different receive sites and
+independent clocks. Recorded wide audio was transport-processed (including
+Alamogordo ADPCM). No raw RF IQ, calibrated receiver noise density, or common
+station clock exists. The archive's TLE/SGP4 and site inputs establish
+prediction provenance, not received carrier accuracy. Keep corrected mixer
+center, local phase, filter response, sideband and packet timing as separate
+possible explanations when an IF replay misses a decode.
+
+## Receiver improvements and evidence limits
+
+The IF follow-up isolated three effects. The GUI's
+stock IF mix was over 1 kHz away from the productive line. Its two-lobed
+translated filter attenuated one upper tone heavily. Carrier phase
+movement within useful windows made a fixed real projection fragile. The
+carrier-referenced quadrature experiment and a flatter filter rescued
+decoding, but flattening by itself selected many wrong positions. Wider
+bandwidth alone is therefore not an adequate remedy. Both sides can add
+useful evidence, while one side still decoded in some clean branches.
+
+The historical receiver at `e92661b3` used a longer public-pilot carrier
+reference and finer frequency fitting on the original complex IF. It then
+tried distinct candidate orderings through bounded production verification.
+It retained the transmitted waveform and performed no FM demodulation.
+See the [historical conditions and results](validation.md#rapid-wide-if-sensitivity-and-payload-energy)
+and the [current receiver](satellite-tunnel.md#unified-rapid-if-search).
+
+On the simulator's complete regenerated page, the long-reference retry
+recovered the known 28 dB-Hz
+shortfall, 4/5 draws at 27 dB-Hz, 3/4 held-out draws at 27, and 1/2 at
+26 dB-Hz. The remaining misses were 9833 at 27, 12401 held out at 27, and
+12373 at 26. The GUI-path regression called ordinary Auto
+`replay_pass` on a simulated IF recording and verified the 28 dB-Hz/9833
+sample once. Its 84 tentative positions were not 84 strong votes. These are
+bounded simulator fixtures, not a population curve or physical radio
+qualification. The [energy accounting and limitations](validation.md#rapid-wide-if-sensitivity-and-payload-energy)
+should be read with those successes.
+
+Branch comparisons on the Alamogordo recording likewise have a finite
+envelope. The initial clean-data projections verified but varied in strong
+and wrong-position counts. Some deceptively high counts contained errors.
+At +9 dB added noise, the original six paired production trials favored the
+two-sided carrier reference (5 verified versus 0 for centered FM). With
+pilot acquisition and ranking held common, the FM discriminator also
+verified all three +9 dB trials. At +12 dB, both IF branches verified all
+three fresh trials while centered FM verified none. These small, reused
+same-pass noise trials support investigation of IF references, but do not
+rank receiver methods universally. The later known-alignment lane test is
+not a blind decode and must not be presented as one.
+
+## Unified reception
+
+The [new IF measurements](validation.md#unified-rapid-if-acquisition)
+distinguish three causes of a missed page. Too few accepted pilots leave
+too few coordinates. A noisy Bell-frequency estimate can make byte
+decisions unreliable even with enough coordinates. Finally, an incorrect
+choice early in the ranking can consume the available correction budget.
+The [receiver](satellite-tunnel.md#unified-rapid-if-search) uses measured
+pilot coverage to choose a single timing solution, profiles character
+energy over nearby Bell rates, then weights the ordering by the agreement
+of the known pilot with a regenerated RF model. Payload data and the
+verified word never participate in choosing a pilot view.
+
+On the three development draws at +15 dB added noise, the previous
+receiver missed all three. The unified receiver verified `ab3pi` on all
+three. Two other draws at the same level failed. Reusing the same
+recording limits what can be inferred even with new noise seeds. The
+receiver spends extra work as the pilots arrive and runs one detailed
+waveform search on the selected timing solution. Live input pressure can
+curtail this work. Only compact evidence from completed searches can
+contribute to a later pass.
+
+## Controls and revisit criteria
+
+These controls distinguish a new result from a change in test conditions.
+
+* Use fresh receivers and the same original samples, public calendar, key,
+  and receiver entry point. Do not supply expected text, gateway packets,
+  stored decisions, or post-hoc erased coordinates to the decoder.
+* Preserve pass timing, raw IF orientation, sample gaps, clock provenance,
+  capture hashes and tuning corrections. A fixed latency change can alter
+  selected fields. Do not call these inputs matched when the clocks differ.
+* Keep a displaced-time or off-window control, quiet controls, and a
+  noise-only check. A page must pass the native integrity verifier. Report
+  strong positions, wrong values after independent reference comparison,
+  tentative candidates, and verified pages separately.
+* Compare full production paths and separately controlled branches. Label
+  known-clock or known-position tests as aided. Do not mix their outcomes
+  with blind, live, or ordinary GUI replay results.
+* Report noise levels as added power relative to the stated recording or
+  simulator quantity. Do not translate them to RF sensitivity or dB of
+  link margin without calibrated RF input and noise measurements.
+
+Revisit an operating FM path only if matched IF/FM recordings show a repeatable
+page-level advantage after equal tuning, clock, pilot and ranking conditions,
+and the proposed implementation is measured in the normal GUI path. Revisit
+the IF design if controlled captures demonstrate further page-level gains
+from a specific phase, filter or sideband change without raising false
+verification or losing required operating coverage. Revisit satellite
+reply-duty claims only with independent transmit observation or another
+measurement that distinguishes spacecraft silence from local reception loss.
+Revisit predicted link margins only with calibrated site, antenna, receiver
+and received-power evidence. Until then, preserve both successful and failed
+branches and their stated conditions.
+
+## Reproducing and finding evidence
+
+The source-of-record archive is the dated pass material, not this summary.
+Start with the records below.
+
+* [All field-pass chronology and interpretations](../_ref/satellites/SONATE-2/README.md)
+* [Round Rock 1 January station and gateway timeline](../_ref/satellites/SONATE-2/20270101-1105/README.md)
+* [Normal GUI FM/IF replay and paced receiver results](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md)
+* [IF receiver branch study and matched comparisons](../_ref/satellites/SONATE-2/20270101-1105/receiver/README.md)
+* [Native test commands](building.md#satellite-tunnel)
+
+For the recorded-data comparison, start from the commands in
+[`docs/building.md`](building.md#satellite-tunnel), which use
+`build/dev/test_tunnel_sonate_if_recording`. The commands `compare nm -inf 7201`
+and `compare fw -inf 7201` replay the original nominal recordings.
+`compare nm 9 7101` and `compare nm 12 7111` are noise-added branches. Use
+`match` only when intentionally isolating the candidate ordering branches.
+It is not equivalent to a full Auto decode. For GUI-path replay, use the
+archived normal-application procedure in the [replay README](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#normal-application).
