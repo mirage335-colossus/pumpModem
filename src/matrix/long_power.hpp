@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/matrix/workspace.hpp"
+#include "../dsp_cancelled.hpp"
 #include "matrix/energy_search.hpp"
 #include "matrix/long_diffuse.hpp"
 #include "search_fft.hpp"
@@ -72,7 +73,7 @@ public:
         if (buffer_checkpoints_) return push_checkpoints(input, workers, stop, device);
         std::size_t work = 0;
         while (!input.empty()) {
-            if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
+            if (stop.stop_requested()) throw DspCancelled("Matrix long power projection interrupted");
             if (!filled_ && !pending_cells_ && input.size() >= minimum_parallel_samples &&
                 (device || workers.available_coordinators() > 1)) {
                 const auto count = std::min(input.size(), maximum_batch_samples) / checkpoint_samples;
@@ -253,7 +254,7 @@ private:
         const auto checkpoint = checkpoint_length_samples();
         const auto batch = maximum_batch_checkpoints * checkpoint;
         while (!input.empty()) {
-            if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
+            if (stop.stop_requested()) throw DspCancelled("Matrix long power projection interrupted");
             const auto available = filled_ + std::min(input.size(), std::size_t(batch) - filled_);
             const auto count = available / checkpoint;
             const auto complete = count * checkpoint;
@@ -307,7 +308,7 @@ private:
         }
         // Publish only complete increments, in chronological order. The
         // integer prefix addition is independent of the projection route.
-        if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
+        if (stop.stop_requested()) throw DspCancelled("Matrix long power projection interrupted");
         for (std::size_t index = 0; index < count; ++index)
             append_checkpoint<columns>([&](unsigned bin) { return increments[index * columns + bin]; });
     }

@@ -782,9 +782,26 @@ Present new moving-map revisions on the same poll so that right-clicks
 continue to address the displayed map during accelerated playback.
 **Track Matrix** starts on entry so the default live receiver follows
 the Matrix FSK channel. Starting tracking does not schedule or key TX.
+With automatic pass use and relay gaps, each eligible scheduled relay
+has priority over surveys for its [full guarded local pass](matrix-satellite.md#automatic-observation-between-matrix-windows).
+The DATA duration still sets the public calendars. Existing reservation,
+preflight and eligibility checks apply.
+
 **Record pass** is a separate opt-in for public Matrix satellite reception.
 It can attach to an active listener without restarting acquisition.
-Show recording errors and losses separately from receiver input gaps.
+Show recording errors and losses separately from receiver input gaps and
+the receiver's reason for stopping. **Log TX** independently reserves a
+numeric [transmission log](matrix-satellite.md#log-a-scheduled-transmission)
+for the first leg of one public live schedule. Neither control authorizes TX.
+The scheduled receipt reports the window opening, committed audio time,
+delay and first DATA address when available.
+
+In the native GUI, [**Replay pass**](matrix-satellite.md#replay-a-saved-matrix-pass)
+opens a local `capture.tsv` for public reception. Release live tracking
+before processing the recording. Keep transmission disabled and stay
+offline after the file ends until the operator selects **Live receive**.
+Recompute decisions from dated audio with the native receiver. Saved
+results supply no decisions and file end supplies no quiet slots.
 An interrupted search may expose its score, cutoff and extent on a miss.
 Only an admitted DATA decision can contribute received bits. A capture
 gap cannot supply quiet slots, join two messages or acknowledge delivery.

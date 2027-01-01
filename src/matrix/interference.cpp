@@ -1,4 +1,5 @@
 #include "interference.hpp"
+#include "../dsp_cancelled.hpp"
 #include "long_power.hpp"
 
 #include <algorithm>
@@ -924,7 +925,7 @@ void LineGuard::release(std::size_t n, std::stop_token stop, const Sink& emit) {
         const auto count=std::min({n,held_.size()-head_,transfer_});
         auto iq=std::span(held_).subspan(head_,count);
         for (std::size_t i=0; i+size_<=count; i+=size_) {
-            if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+            if (stop.stop_requested()) throw DspCancelled("Matrix reception stopped.");
             filter_opening(iq.subspan(i,size_),apertures_[(head_+i)/size_]);
         }
         // A legal full-scale input can transiently overshoot on an abrupt
@@ -947,7 +948,7 @@ void LineGuard::release(std::size_t n, std::stop_token stop, const Sink& emit) {
 }
 
 void LineGuard::stream(std::span<const Sample> input, bool drain, std::stop_token stop, const Sink& emit) {
-    if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+    if (stop.stop_requested()) throw DspCancelled("Matrix reception stopped.");
     // A synchronous prefix may have ended partway through a detector
     // frame. It has already been scored and cannot share this ring's origin.
     if (!pending_ && !input.empty()) reset();
@@ -958,7 +959,7 @@ void LineGuard::stream(std::span<const Sample> input, bool drain, std::stop_toke
         report_.lookahead_samples=delay_+size_-1;
     }
     while (!input.empty()) {
-        if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+        if (stop.stop_requested()) throw DspCancelled("Matrix reception stopped.");
         if (!valid_matrix_iq(input.front())) {
             const auto end=std::ranges::find_if(input,valid_matrix_iq);
             const auto gap=input.first(end-input.begin());

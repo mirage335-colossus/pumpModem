@@ -36,11 +36,15 @@ private:
     static constexpr int slow_rows=384;
     std::array<std::bitset<bins>,slow_rows> held_{};
     std::bitset<bins> previous_long_;
+    static constexpr int stationary_views=6, fine_bins=2*edge*8+1;
+    using FinePeaks=std::bitset<fine_bins>;
+    std::array<FinePeaks,stationary_views> fine_history_{};
     modem::detail::search_fft::FloatPlan plan_{8*n};
     std::size_t write_=0, size_=0;
     std::uint64_t frames_=0;
     double frequency_=0,phase_=0,clock_scale_;
-    bool locked_=false, short_fm_, integrate_fm_;
+    bool locked_=false, short_fm_, integrate_fm_, long_tone_, mixed_short_;
+    std::uint64_t held_support_frame_=0, held_hold_frames_=0;
     double train_half_span_;
     static constexpr int grid_scale=4, grid_radius=edge*grid_scale;
     std::array<float,2*grid_radius+1> grid_power_{};
@@ -304,7 +308,7 @@ private:
     }
 
     template<int scale>
-    void project(Peaks& row,std::stop_token stop) {
+    void project(Peaks& row,std::stop_token stop,FinePeaks* fine=nullptr) {
         constexpr int count=n*scale, radius=edge*scale, width=2*radius+1;
         transform<scale>(stop);
         std::array<float,width> power;
@@ -315,6 +319,7 @@ private:
         // noise floor the upper quartile is about twice the median.
         const float floor=1.e-8f* *std::max_element(power.begin(),power.end());
         row.fill(0);
+        if(fine)fine->reset();
         float threshold=floor;
         for(int j=2;j<width-2;++j) {
             if((j-2)%8==0) {
@@ -324,8 +329,10 @@ private:
                 threshold=std::max(floor,local[24]*(scale==8?10:6));
             }
             if(power[j]>threshold&&power[j]>power[j-1]&&power[j]>=power[j+1]&&
-               power[j]>2*std::max(power[j-2],power[j+2]))
+               power[j]>2*std::max(power[j-2],power[j+2])) {
                 row[(j+scale/2)/scale]=std::min(1.f,.5f*power[j]/std::max(threshold,1.e-30f));
+                if(fine)fine->set(j);
+            }
         }
     }
 
@@ -340,8 +347,23 @@ private:
             // single-look threshold at 43 ms. Accumulate a coherent
             // 171 ms view and require recurrence in consecutive views.
             Peaks longer;
-            project<8>(longer,stop);
+            auto& fine=fine_history_[(frames_/8-1)%stationary_views];
+            project<8>(longer,stop,long_tone_?&fine:nullptr);
             auto& bits=held_[(frames_/8-1)%slow_rows];
+            if(long_tone_) {
+                // A held position stays within one fine FFT cell over six
+                // disjoint 171 ms views. A stationary RF interferer sweeps
+                // through the orbit-compensated frame and fails that test.
+                // This coarse vote uses no DATA schedule or expected text.
+                bits.reset();
+                if(frames_/8>=stationary_views)
+                    for(int j=1;j<fine_bins-1;++j)if(fine[j]) {
+                        bool held=true;
+                        for(const auto& view:fine_history_)
+                            held&=view[j-1]||view[j]||view[j+1];
+                        if(held)bits.set((j+4)/8);
+                    }
+            } else
             for(int j=0;j<bins;++j) {
                 int hits=0;
                 for(int i=1;i<=4;++i)hits+=sustained_[(frames_/2-i)%(rows/2)][j]>0;
@@ -356,9 +378,26 @@ private:
         // frequency resolution and use the 21.3 ms view as a fallback.
         // The multi-second held-tone votes can follow a sweeping line
         // through a fade long after the actual positions have changed.
-        bool found=short_fm_ ? steer(band,sustained_)||steer(band,peaks_) :
+        // A long held tone can outlast the entire short history. That view
+        // cannot distinguish its alphabet from a nearby sweeping carrier.
+        // Once enough disjoint history exists, let that history own the LO.
+        // Ambiguous short proposals must not erase the established train.
+        if(long_tone_&&frames_%8)return;
+        bool found=false;
+        if(long_tone_) {
+            const int horizon=int(std::min<std::uint64_t>(slow_rows,frames_/8));
+            if(horizon>=144)found=steer(band,{},horizon);
+            if(!found)for(int window:{96,48,24})
+                if(frames_>=8u*window&&steer(band,{},window)) {found=true;break;}
+            if(found)held_support_frame_=frames_;
+            // Auto shares this one LO across its public calendars. Preserve
+            // fast-tone acquisition when no held train owns the history, and
+            // release a prior held owner after one tone plus the short FIFO.
+            if(!found&&mixed_short_&&(!held_support_frame_||frames_-held_support_frame_>held_hold_frames_))
+                found=steer(band,peaks_)||steer(band,sustained_);
+        } else found=short_fm_ ? steer(band,sustained_)||steer(band,peaks_) :
                                steer(band,peaks_)||steer(band,sustained_);
-        if(!short_fm_&&!found&&frames_%8==0&&(!band.intermittent||!locked_)) {
+        if(!long_tone_&&!short_fm_&&!found&&frames_%8==0&&(!band.intermittent||!locked_)) {
             const int horizon=int(std::min<std::uint64_t>(slow_rows,frames_/8));
             if(horizon>=144&&band.half_span==1000&&!band.intermittent)
                 found=steer(band,{},horizon);
@@ -370,8 +409,9 @@ private:
         if(found) {
             empty_intervals_=0;
             locked_=true;
-            if(supported_looks_<settled_looks)++supported_looks_;
-        } else if(++empty_intervals_>=(band.intermittent?rows:short_fm_?rows/2:rows/4)) {
+            supported_looks_=std::min(settled_looks,supported_looks_+(long_tone_?2u:1u));
+        } else if(++empty_intervals_>=unsigned((band.intermittent?rows:short_fm_?rows/2:rows/4)/
+                                             (long_tone_?2:1))) {
             // Keep the LO during a dropout. After 4.096 s without support
             // on short FM (normally 2.048 s) allow free acquisition again.
             locked_=false;
@@ -392,6 +432,14 @@ private:
     }
 public:
     static constexpr double center_hz=12000;
+    // One 8192-point cell across the five separations between six disjoint
+    // views. Faster or unbounded declarations retain the ordinary scout;
+    // stationary recurrence cannot represent their admissible motion.
+    static constexpr double held_slew_limit_hz_s=
+        (rate/(8*n))/((stationary_views-1)*8*n/rate);
+    static bool held_slew_supported(std::optional<float> slew) {
+        return slew&&std::isfinite(*slew)&&*slew>=0&&*slew<=held_slew_limit_hz_s;
+    }
     static constexpr std::size_t workspace=1200*1024;
     static constexpr std::size_t lookahead_samples(Tracking tracking=Tracking::general) {
         return capacity*(tracking==Tracking::so131 || tracking==Tracking::so131_31 ? 2 : 1);
@@ -399,11 +447,15 @@ public:
     static constexpr std::size_t workspace_for(Tracking tracking=Tracking::general) {
         return workspace+(lookahead_samples(tracking)-capacity)*sizeof(Complex);
     }
-    explicit SatelliteIf(double raw_scale=1,Tracking tracking=Tracking::general):
+    explicit SatelliteIf(double raw_scale=1,Tracking tracking=Tracking::general,double tone_seconds=0,
+                         bool mixed_short=false):
         delay_capacity_(lookahead_samples(tracking)),
         delay_(delay_capacity_),clock_scale_(raw_scale),
         short_fm_(tracking==Tracking::so50 || tracking==Tracking::so50_64ms),
         integrate_fm_(tracking==Tracking::so50_64ms),
+        long_tone_(tracking==Tracking::general&&tone_seconds>double(capacity)/rate),
+        mixed_short_(mixed_short),
+        held_hold_frames_(std::uint64_t(std::ceil(tone_seconds*rate/n))+rows),
         train_half_span_(tracking==Tracking::so131 ? 500. : tracking==Tracking::so131_31 ? 250. : 0.) {
         for(int i=0;i<8*n;++i)window_[i]=float(.5-.5*std::cos(std::numbers::pi*i/(4*n)));
     }

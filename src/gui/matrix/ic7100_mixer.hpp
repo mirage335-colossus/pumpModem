@@ -4,6 +4,7 @@
 #include "datapump/satellite/uplink.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -75,6 +76,12 @@ inline std::optional<long> ic7100_pcm_target(long min,long max,unsigned type,int
     return 128+target_db;
 }
 
+struct Ic7100PlaybackChannel {
+    std::optional<long> raw,maximum;
+    std::optional<double> gain_db;
+    std::optional<bool> enabled;
+    bool operator==(const Ic7100PlaybackChannel&) const = default;
+};
 struct Ic7100Playback {
     std::string description;
     // Unknown metadata does not imply silence. Reject an explicitly muted
@@ -84,6 +91,9 @@ struct Ic7100Playback {
     // The measured UHF and SO-131 references recognize a paired IC-7100
     // codec setting through −8 dB, including a setting already at −8 dB.
     bool strong_drive = false;
+    // Numeric provenance for two physical PCM channels. Missing metadata stays
+    // missing and does not imply silence or a zero-gain setting.
+    std::array<Ic7100PlaybackChannel,2> channels{};
     bool operator==(const Ic7100Playback&) const = default;
 };
 inline bool ic7100_playback_matches(const Ic7100Usb& expected,const Ic7100Playback& original,
@@ -125,9 +135,17 @@ inline Ic7100Playback ic7100_pcm_description(long min, long max, unsigned type, 
         else out << std::fixed << std::setprecision(2) << *db << " dB";
         out << ", " << (enabled ? "on" : "off") << ")";
     }
+    std::array<Ic7100PlaybackChannel,2> channels{};
+    for(std::size_t i=0;i<raw.size();++i) {
+        channels[i].raw=raw[i];
+        channels[i].maximum=max;
+        if(const auto db=ic7100_pcm_gain_db(raw[i],min,max,type,db_min,db_value);db&&std::isfinite(*db))
+            channels[i].gain_db=*db;
+        channels[i].enabled=switches[switches.size()==1?0:i]!=0;
+    }
     return {out.str(), muted,
             ic7100_pcm_target(min,max,type,db_min,db_value,raw,switches,-12).has_value(),
-            ic7100_pcm_target(min,max,type,db_min,db_value,raw,switches,-8,true).has_value()};
+            ic7100_pcm_target(min,max,type,db_min,db_value,raw,switches,-8,true).has_value(),channels};
 }
 
 // Borrow only the paired codec's PCM playback control. Keep its original fd
@@ -377,6 +395,8 @@ struct Ic7100TransmitSnapshot {
     Ic7100Playback playback;
     bool keyed=false;
     std::string reference,meters;
+    // Observation time after the keying gate returned, not an RF measurement.
+    std::optional<double> keyed_utc;
     void prepare_reference(bool adjust) {
         if(keyed)return;
         reference=adjust?"automatic reference pending":

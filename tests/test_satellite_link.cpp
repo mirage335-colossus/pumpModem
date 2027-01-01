@@ -41,37 +41,24 @@ satellite::Position path(double range,double elevation) {
 }
 void receive_windows() {
     constexpr satellite::Pass typical{1000,1900,1450,50};
-    for(double utc:{1000.,1050.,1850.,1900.})
-        check(matrix_receive_window(typical,mode(27607),utc,0.),
-              "An asymmetric SO-50 reservation could lose IF capture near a pass edge");
-    for(double utc:{985.,1000.,1050.,1850.,1900.,1915.})
-        check(matrix_receive_window(typical,mode(101101),utc,0.),
-              "An asymmetric SO-131 reservation could lose IF capture near a pass edge");
-    check(!matrix_receive_window(typical,mode(101101),984.,0.)&&
-          !matrix_receive_window(typical,mode(101101),1916.,0.)&&
-          matrix_receive_window(typical,mode(101101),980.,5.),
-          "SO-131 receive guard did not preserve its configured uncertainty");
-    const auto& ao73=mode(39444);
-    for(double uncertainty:{0.,5.}) {
-        const double first=typical.start_utc-15.-uncertainty;
-        const double last=typical.end_utc+15.+uncertainty;
-        check(!matrix_receive_window(typical,ao73,first-.001,uncertainty)&&
-              matrix_receive_window(typical,ao73,first,uncertainty)&&
-              matrix_receive_window(typical,ao73,last,uncertainty)&&
-              !matrix_receive_window(typical,ao73,last+.001,uncertainty),
-              "AO-73 receive protection changed its exact visibility or uncertainty boundaries");
-        for(double utc:{1000.,1050.,1450.,1850.,1900.})
-            check(matrix_receive_window(typical,ao73,utc,uncertainty),
-                  "AO-73 survey interrupted a possible first DATA word");
+    // No signal or DATA receipt is required to keep the first word intact.
+    // The remote sender's central window can occupy either local shoulder.
+    for(int norad:{27607,25544,101101,39444,44909,43803,7530,24278,44881}) {
+        const auto& relay=mode(norad);
+        for(double uncertainty:{0.,5.,20.}) {
+            const double first=typical.start_utc-15.-uncertainty;
+            const double last=typical.end_utc+15.+uncertainty;
+            check(!matrix_receive_window(typical,relay,first-.001,uncertainty)&&
+                  matrix_receive_window(typical,relay,first,uncertainty)&&
+                  matrix_receive_window(typical,relay,last,uncertainty)&&
+                  !matrix_receive_window(typical,relay,last+.001,uncertainty),
+                  "Matrix receive protection lost its visibility or uncertainty boundaries");
+            for(double utc:{1000.,1050.,1450.,1850.,1900.})
+                check(matrix_receive_window(typical,relay,utc,uncertainty),
+                      "Matrix survey interrupted a possible first DATA word");
+        }
     }
     const auto& rs=mode(44909);
-    // The public 480 s duration dominates the 450 s middle half.
-    check(!matrix_receive_window(typical,rs,1194,0)&&matrix_receive_window(typical,rs,1195,0)&&
-          matrix_receive_window(typical,rs,1705,0)&&!matrix_receive_window(typical,rs,1706,0),
-          "Matrix shoulder survey clipped the retune guard or never resumed");
-    check(matrix_receive_window(typical,rs,1175,20)&&matrix_receive_window(typical,rs,1725,20)&&
-          !matrix_receive_window(typical,rs,1174,20)&&!matrix_receive_window(typical,rs,1726,20),
-          "pass uncertainty did not widen both sides of the receive window");
     const auto& jo=mode(43803);
     const auto elements=satellite::builtin_elements();
     const satellite::Orbit high(elements.at(rs.norad)),low(elements.at(jo.norad));
@@ -80,25 +67,50 @@ void receive_windows() {
     check(high_guard>=1.&&high_guard<=2.&&low_guard>=11.&&low_guard<=13.&&
           matrix_peer_guard_seconds(high.with_disagreement(20.),1200.)>low_guard,
           "week-old peer timing missed orbit-specific aging or publication disagreement");
-    check(!matrix_receive_window(typical,rs,1010,high_guard+3.)&&
-          !matrix_receive_window(typical,rs,1875,high_guard+3.)&&
-          matrix_receive_window(typical,jo,1197,low_guard+3.)&&
-          matrix_receive_window(typical,jo,1703,low_guard+3.)&&
-          !matrix_receive_window(typical,jo,1197,3.)&&!matrix_receive_window(typical,jo,1703,3.),
-          "peer and local guard combination lost useful shoulders or missed stale DATA");
-    check(matrix_receive_window(typical,jo,1210,0)&&matrix_receive_window(typical,jo,1690,0)&&
-          !matrix_receive_window(typical,jo,1209,0)&&!matrix_receive_window(typical,jo,1691,0),
-          "shorter public target did not protect the middle half of a long pass");
+    check(matrix_receive_window(typical,jo,985.-low_guard-3.,low_guard+3.)&&
+          matrix_receive_window(typical,jo,1915.+low_guard+3.,low_guard+3.)&&
+          !matrix_receive_window(typical,jo,985.-low_guard-3.001,low_guard+3.)&&
+          !matrix_receive_window(typical,jo,1915.+low_guard+3.001,low_guard+3.),
+          "peer and local guard combination lost its finite receive boundaries");
     constexpr satellite::Pass short_pass{1000,1300,1210,12};
-    check(matrix_receive_window(short_pass,rs,1000,0)&&matrix_receive_window(short_pass,rs,1300,0)&&
-          !matrix_receive_window(short_pass,rs,1316,0)&&!matrix_receive_window(short_pass,jo,1000,0)&&
-          matrix_receive_window(short_pass,jo,1060,0)&&matrix_receive_window(short_pass,jo,1300,0),
-          "short or late-peaking pass did not preserve all usable Matrix DATA");
+    for(const auto& relay:{rs,jo})
+        check(matrix_receive_window(short_pass,relay,1000,0)&&
+              matrix_receive_window(short_pass,relay,1300,0)&&
+              !matrix_receive_window(short_pass,relay,984.,0)&&
+              !matrix_receive_window(short_pass,relay,1316.,0),
+              "short asymmetric pass lost DATA or prevented inter-pass observation");
     check(matrix_receive_window(typical,mode(43700),1000,0)&&
           matrix_receive_window({1000,1900,1450,50,true},rs,1000,0)&&
           matrix_receive_window(typical,rs,1000,std::numeric_limits<double>::quiet_NaN())&&
           matrix_receive_window({1000,1900,991,50},rs,1000,0),
           "GEO, continuous or unresolved geometry allowed a shoulder survey");
+}
+void rs44_off_center_receive_window() {
+    using namespace satellite;
+    // Published elements from the 1 Jan 2027 archive. Cedar Park sent one
+    // 491.52 s word. Loveland's local culmination preceded its midpoint.
+    const GeneralPerturbations gp{44909,1798724104.507296,82.5193,208.5442,.021816,
+        43.0585,318.7355,12.79751122,.0000077568,.00000014,0.};
+    const Orbit orbit(gp);
+    const Site site{40.42,-105.06,1520.};
+    constexpr double first=1798767108.096,last=first+491.52;
+    const auto passes=predict_passes(orbit,site,first-1200.,2400.,{},5.);
+    check(passes.size()==1,"missing recorded Loveland RS-44 pass");
+    const auto& pass=passes.front();
+    check(first>pass.start_utc&&last<pass.end_utc&&
+          first+.5*(last-first)>pass.peak_utc+120.,
+          "Loveland regression lost its visible off-center RS-44 word");
+    const auto bounds=pass_uncertainty(orbit,site,first,pass,5.,5,{});
+    const auto position=orbit.at(first,site);
+    check(bounds.start_seconds&&position,"missing RS-44 receive uncertainty");
+    const double uncertainty=*bounds.start_seconds+matrix_peer_guard_seconds(orbit,position->altitude_km);
+    check(pass_data_target(mode(44909))==480.,"RS-44 reception changed its public waveform target");
+    for(double utc:{first,1798767483.,last,last+1.})
+        check(matrix_receive_window(pass,mode(44909),utc,uncertainty),
+              "Loveland survey displaced an integrating RS-44 DATA word");
+    check(!matrix_receive_window(pass,mode(44909),pass.start_utc-uncertainty-15.001,uncertainty)&&
+          !matrix_receive_window(pass,mode(44909),pass.end_utc+uncertainty+15.001,uncertainty),
+          "RS-44 receive protection did not release outside the guarded pass");
 }
 void ao73_off_center_receive_window() {
     using namespace satellite;
@@ -1876,6 +1888,7 @@ void coverage() {
 int main() {
     try {
         receive_windows();
+        rs44_off_center_receive_window();
         ao73_off_center_receive_window();
         acquisition();
         budget();

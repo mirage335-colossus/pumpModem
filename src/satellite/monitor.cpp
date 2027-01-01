@@ -169,6 +169,7 @@ struct Monitor::Impl {
     Steady::time_point lease{}, manual_deadline{}, next_key_check{};
     Steady::time_point next_meter_check{};
     TransmitMeters peaks;
+    std::shared_ptr<TransmitMeterLog> transmit_meter_log;
     std::uint64_t po_samples=0,alc_samples=0,swr_samples=0,vd_samples=0;
     bool extended_meters=false;
     std::uint64_t meter_session=0;
@@ -213,11 +214,12 @@ struct Monitor::Impl {
         head=count=0;
         results.clear();
     }
-    void clear_meters(bool extended=false) {
+    void clear_meters(bool extended=false,bool clear_log=true) {
         ++meter_session;
         peaks={};
         po_samples=alc_samples=swr_samples=vd_samples=0;
         extended_meters=extended;
+        if(clear_log)transmit_meter_log.reset();
     }
     bool acknowledged_power(std::size_t index,double watts) const {
         return std::isfinite(watts)&&watts>0&&requested&&automatic&&ready&&
@@ -666,10 +668,19 @@ struct Monitor::Impl {
                    Steady::now()>=next_meter_check&&lease-Steady::now()>std::chrono::milliseconds(200)) {
                     const auto session=meter_session;
                     const bool extended=extended_meters;
+                    const auto sample_log=transmit_meter_log;
+                    const auto sample_dial=applied.tx_dial_hz;
+                    const auto sample_power=applied.tx_power_watts;
+                    const auto sample_rf_power=rf_power;
+                    const auto sample_usb_mod=usb_mod;
                     radio_busy=true;lock.unlock();
                     const auto meters=rig->transmit_meters(std::chrono::milliseconds(100),extended);
+                    const double sample_utc=sample_log?utc_now():0.;
                     lock.lock();radio_busy=false;
-                    // A late response must not populate the next radio's meters.
+                    // Preserve the established meter snapshot behavior for
+                    // every keyed send, including Console. A late response
+                    // may enter the optional timeline only while the same
+                    // satellite send and acknowledged plan remain current.
                     if(session==meter_session) {
                         if(meters.forward) {
                             peaks.forward=std::max(peaks.forward.value_or(0),*meters.forward);
@@ -687,6 +698,13 @@ struct Monitor::Impl {
                             peaks.vd=std::min(peaks.vd.value_or(255),*meters.vd);
                             ++vd_samples;
                         }
+                        // A device change invalidates meter_session. A newer
+                        // requested Doppler step cannot reach the radio until
+                        // this serial owner finishes the outstanding poll.
+                        if(sample_log&&sample_log==transmit_meter_log&&keyed&&transmitting&&
+                           applied.tx_dial_hz==sample_dial&&applied.tx_power_watts==sample_power)
+                            sample_log->append({sample_utc,sample_dial,sample_power,
+                                sample_rf_power,sample_usb_mod,meters});
                     }
                     next_meter_check=Steady::now()+std::chrono::seconds(1);
                     wake.notify_all();
@@ -1105,13 +1123,15 @@ RadioRelease Monitor::stop(bool restore_radio) {
     s.wake.wait(lock,[&]{return !s.radio_owned||s.radio_failed||s.closing;});
     return s.release_result;
 }
-bool Monitor::begin_transmit(std::size_t mode,double watts,bool extended_meters) {
-    return verify_transmit(mode,watts,extended_meters);
+bool Monitor::begin_transmit(std::size_t mode,double watts,bool extended_meters,
+                             std::shared_ptr<TransmitMeterLog> meter_log) {
+    return verify_transmit(mode,watts,extended_meters,std::move(meter_log));
 }
 bool Monitor::begin_console_transmit(std::size_t mode) {
-    return verify_transmit(mode,{},false);
+    return verify_transmit(mode,{},false,{});
 }
-bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts,bool extended_meters) {
+bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts,bool extended_meters,
+                              std::shared_ptr<TransmitMeterLog> meter_log) {
     auto& s=*impl_;
     std::lock_guard control(s.control);
     std::unique_lock lock(s.mutex);
@@ -1140,7 +1160,12 @@ bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts,bool 
         !s.radio_failed&&!s.detector_failed&&!s.tx_fault&&!s.external_ptt&&s.mode==mode&&
         s.usb_mod.value_or(0)&&eligible(s.applied)&&same(s.desired,s.applied);
     if(!verified)s.transmitting=false;
-    else s.clear_meters(extended_meters);
+    else {
+        s.clear_meters(extended_meters);
+        // Accept the caller's opt-in buffer only after the transmit plan has
+        // passed every acknowledged hardware and power check.
+        if(watts)s.transmit_meter_log=std::move(meter_log);
+    }
     return verified;
 }
 bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::function<bool()> current,
@@ -1174,7 +1199,9 @@ bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::funct
         }
     }
     const auto ticket=++s.key_ticket;
-    s.clear_meters(s.extended_meters);
+    // Preserve the accepted log through PTT keying. Polls from this point on
+    // belong to the one keyed send and use the new meter-session generation.
+    s.clear_meters(s.extended_meters,false);
     s.key_stop=stop;s.current_pass=std::move(current);s.activation=activation;
     s.manual_key=keying==TransmitKeying::manual;
     s.manual_checked=false;
@@ -1271,6 +1298,7 @@ void Monitor::transmitting(bool active) {
     // Stop a pre-TX configuration exchange before allowing physical output.
     s.wake.notify_all();
     s.wake.wait(lock,[&]{return (!s.radio_busy&&(!finish||s.finish_done>=finish))||s.radio_failed||s.closing;});
+    if(!active)s.transmit_meter_log.reset();
 }
 bool Monitor::power_ready(std::size_t mode,double watts) const {
     const auto& s=*impl_;
@@ -1423,7 +1451,7 @@ Monitor::FtCorrector Monitor::ft_corrector(std::weak_ptr<Monitor>,std::size_t) {
 bool Monitor::tuned(std::size_t) const {return false;}
 bool Monitor::physical_ptt() const {return false;}
 RadioRelease Monitor::stop(bool) {return RadioRelease::no_session;}
-bool Monitor::begin_transmit(std::size_t,double,bool) {return false;}
+bool Monitor::begin_transmit(std::size_t,double,bool,std::shared_ptr<TransmitMeterLog>) {return false;}
 bool Monitor::begin_console_transmit(std::size_t) {return false;}
 bool Monitor::key_transmit(TransmitKeying,std::stop_token,std::function<bool()>,std::optional<So50Activation>) {return false;}
 bool Monitor::transmit_heartbeat() {return false;}

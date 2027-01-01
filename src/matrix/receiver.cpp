@@ -1,4 +1,5 @@
 #include "datapump/matrix/receiver.hpp"
+#include "../dsp_cancelled.hpp"
 
 #include "datapump/crypto.hpp"
 #include "datapump/execution_resources.hpp"
@@ -2031,7 +2032,7 @@ struct Receiver::Impl {
                 const auto rows_per_chunk = max_apertures / cells;
                 const auto process_accelerator_rows = [&](std::size_t first_row, std::size_t active_rows,
                                                           bool use_workers = true) {
-                    if (stop.stop_requested()) throw Error("Matrix accelerator projection was cancelled.");
+                    if (stop.stop_requested()) throw DspCancelled("Matrix accelerator projection was cancelled.");
                     std::vector<Sample> apertures(active_rows * cells * projection_bins);
                     const auto row_window = [&](std::size_t offset, unsigned cell) {
                         return std::span<Sample, projection_bins>(
@@ -2979,7 +2980,7 @@ struct Receiver::Impl {
                 std::string device, failure;
                 bool requires_reference = false;
                 const auto project = [&] {
-                    if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
+                    if (stop.stop_requested()) throw DspCancelled("Matrix long power projection interrupted");
                     return projection_device.project_long(samples, increments, strategy == Strategy::tensor,
                         device, failure, assignments, energy_search.available_coordinators(), &requires_reference,
                         diffuse ? &*diffuse : nullptr);
@@ -3009,7 +3010,7 @@ struct Receiver::Impl {
                     host_shape = shape;
                     return false;
                 }
-                if (stop.stop_requested()) throw Error("Matrix long power projection interrupted");
+                if (stop.stop_requested()) throw DspCancelled("Matrix long power projection interrupted");
                 if ((diffuse || (tensor && !forced)) &&
                     !audit_rolling_projection(samples, increments, assignments, diffuse.has_value(), stop)) {
                     ++stats.rolling_projection_reference_batches;
@@ -3600,7 +3601,7 @@ struct Receiver::Impl {
                 if (stop.stop_requested()) break;
                 score_path(path, lane, finalists ? &local : nullptr);
             }
-            if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
+            if (stop.stop_requested()) throw DspCancelled("Matrix scoring was cancelled.");
             if (finalists) for (const auto& peak : local.peaks) finalists->offer(peak);
             return {lane.peak, lane.pruning};
         }
@@ -3660,7 +3661,7 @@ struct Receiver::Impl {
                     unresolved.store(true, std::memory_order_relaxed);
             }
         });
-        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
+        if (stop.stop_requested()) throw DspCancelled("Matrix scoring was cancelled.");
         return !unresolved.load(std::memory_order_relaxed);
     }
 
@@ -3724,7 +3725,7 @@ struct Receiver::Impl {
                 }
             }
         });
-        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
+        if (stop.stop_requested()) throw DspCancelled("Matrix scoring was cancelled.");
         if (grouped) stats.long_wander_grouped_paths += paths.size();
         std::erase_if(bank.eligible, [](const auto& range) { return range.first_shift > range.last_shift; });
         std::size_t retained = 0;
@@ -3816,7 +3817,7 @@ struct Receiver::Impl {
         std::size_t work = 0;
         Peak best;
         for (unsigned timing = 0; timing < count; ++timing) {
-            if (stop.stop_requested()) throw Error("Matrix carrier restart search was cancelled.");
+            if (stop.stop_requested()) throw DspCancelled("Matrix carrier restart search was cancelled.");
             const auto addresses = std::ranges::equal_range(pairs, timing, {}, &StartAddress::row);
             if (addresses.empty()) continue;
             for (unsigned tone = 0; tone < tones; ++tone) {
@@ -4017,7 +4018,7 @@ struct Receiver::Impl {
             if (valid < minimum) continue;
             for (const auto& pair : pairs) {
                 if (pair.row != row || (timing_only && pair.address != primary.schedule)) continue;
-                if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+                if (stop.stop_requested()) throw DspCancelled("Matrix reception stopped.");
                 const auto& schedule = schedules[pair.address];
                 unsigned word = primary.word, hits = 0;
                 if (timing_only) {
@@ -4088,7 +4089,7 @@ struct Receiver::Impl {
         std::array<double, grid_positions> reference;
         detail::CoherentOpeningTail tail;
         for (unsigned slot = 0; slot < tones; ++slot) {
-            if (stop.stop_requested()) throw Error("Matrix coherent opening verification was cancelled.");
+            if (stop.stop_requested()) throw DspCancelled("Matrix coherent opening verification was cancelled.");
             const auto& tone = schedule.tones[slot];
             const auto position = tone.position[peak.word];
             const auto offset = (first_row + slot * tile.stride) * projection_bins;
@@ -4116,7 +4117,7 @@ struct Receiver::Impl {
         const auto first = profile.position_begin(), step = profile.position_stride();
         auto positions = std::span(scratch).first(profile.position_count());
         for (unsigned slot = 0; slot < tones; ++slot) {
-            if (stop.stop_requested()) throw Error("Matrix coherent placement verification was cancelled.");
+            if (stop.stop_requested()) throw DspCancelled("Matrix coherent placement verification was cancelled.");
             const auto& tone = schedule.tones[slot];
             const auto offset = (first_row + slot * tile.stride) * projection_bins;
             for (unsigned p = 0; p < positions.size(); ++p)
@@ -4188,7 +4189,7 @@ struct Receiver::Impl {
         detail::KeyedPlacementTail tail;
         std::array<float, grid_positions> marks;
         for (unsigned tone = 0; tone < tones; ++tone) {
-            if (stop.stop_requested()) throw Error("Matrix opening verification was cancelled.");
+            if (stop.stop_requested()) throw DspCancelled("Matrix opening verification was cancelled.");
             const auto offset = std::size_t(moving ? tone : start_row + tone * tile.stride) * projection_bins;
             auto row = std::span(evidence).subspan(offset, projection_bins);
             std::array<float, projection_bins> restart_spread;
@@ -4794,7 +4795,7 @@ struct Receiver::Impl {
         if (strategy == detail::Strategy::vulkan) {
             projector = [&](std::span<Sample> apertures) {
                 if (failed) return false;
-                if (stop.stop_requested()) throw Error("Matrix MFSK projection interrupted.");
+                if (stop.stop_requested()) throw DspCancelled("Matrix MFSK projection interrupted.");
                 const auto started_device = Clock::now();
                 std::vector<detail::ProjectionAssignment> assignments;
                 std::string device, error;
@@ -5176,7 +5177,7 @@ struct Receiver::Impl {
                 for (const bool use_tracks : {false,true}) {
                     if (ratio(best)>1.f || (use_tracks && !tracks)) break;
                     for (std::size_t j=g ? ends[g-1] : 0; j<ends[g]; ++j) {
-                        if (stop.stop_requested()) throw Error("Matrix acquisition cancelled.");
+                        if (stop.stop_requested()) throw DspCancelled("Matrix acquisition cancelled.");
                         const auto& p = candidates[j];
                         const auto& code = mfsk_codes[p.schedule];
                         const auto hit = use_tracks ?
@@ -5209,7 +5210,7 @@ struct Receiver::Impl {
                 if (ratio(groups[g].energy) > 1.f) continue;
                 auto& best = groups[g].coherent;
                 for (std::size_t j = g ? ends[g-1] : 0; j < ends[g]; ++j) {
-                    if (stop.stop_requested()) throw Error("Matrix phase scoring cancelled.");
+                    if (stop.stop_requested()) throw DspCancelled("Matrix phase scoring cancelled.");
                     const auto& p = candidates[j];
                     const auto hit = mfsk->score_phase(mfsk_codes[p.schedule], p.start,
                                                        p.affine.clock_ppm, retry_cutoff);
@@ -5413,7 +5414,7 @@ struct Receiver::Impl {
             using Guard = detail::ManualGuardProjection;
             const auto source = aperture(first, word_support(schedule.ordinal) + last_offset);
             for (std::size_t i = 0; i < source.size(); i += cell_samples) {
-                if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+                if (stop.stop_requested()) throw DspCancelled("Matrix reception stopped.");
                 const auto offset = std::min(i, source.size() - cell_samples);
                 const auto cell = source.subspan(offset).first<cell_samples>();
                 const auto blend = Guard::strength(cell);
@@ -5816,7 +5817,7 @@ struct Receiver::Impl {
 
     void commit_group(std::uint64_t start, unsigned count, const SearchPeaks& peaks,
                       std::vector<Receipt>& receipts, std::stop_token stop) {
-        if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+        if (stop.stop_requested()) throw DspCancelled("Matrix reception stopped.");
         const auto support_end = start + acquisition_support() + std::uint64_t(count - 1) * aperture_step +
                                  (fixed_timing ? 0 : fit_radius + clock_support);
         const auto retain_maximum = [](std::optional<float>& maximum, float score) {
@@ -5965,7 +5966,7 @@ struct Receiver::Impl {
             else capture_tone_scope(receipt, peak, stop);
             if (mfsk) std::vector<Tone>().swap(schedules[peak.schedule].tones);
         }
-        if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+        if (stop.stop_requested()) throw DspCancelled("Matrix reception stopped.");
         if (!bucket_calendar) {
             if (schedule.ordinal > std::numeric_limits<std::uint64_t>::max() - receipt.address_step)
                 throw Error("Matrix ordinal limit reached.");
@@ -6213,7 +6214,7 @@ struct Receiver::Impl {
             const auto i = width - 1;
             next = reopening->cursor[i];
             while (!reopening->crossing[i] && ready()) {
-                if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+                if (stop.stop_requested()) throw DspCancelled("Matrix reception stopped.");
                 const auto count = group_starts;
                 const auto groups = ready_groups(count);
                 const auto menu = utc_menu(next, next + (count - 1) * aperture_step);
@@ -6256,7 +6257,7 @@ struct Receiver::Impl {
 
     void run(std::vector<Receipt>& receipts, std::stop_token stop) {
         while (next_aperture()) {
-            if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+            if (stop.stop_requested()) throw DspCancelled("Matrix reception stopped.");
             const auto left = aligned && !fixed_timing && next >= origin + left_support ?
                 std::min<std::uint64_t>((next - origin - left_support) / aperture_step, track_steps) : 0;
             const auto start = next - left * aperture_step;
@@ -6756,7 +6757,7 @@ void Receiver::ingest(std::span<const Sample> samples, std::span<const Sample> o
         const auto raw = original.empty() ? part : original.first(part.size());
         if (!original.empty()) original = original.subspan(part.size());
         samples = samples.subspan(part.size());
-        if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+        if (stop.stop_requested()) throw DspCancelled("Matrix reception stopped.");
         if (impl_->received > std::numeric_limits<std::uint64_t>::max() - part.size() -
                 impl_->maximum_support() - impl_->fit_radius - impl_->clock_support -
                 max_mfsk_groups * max_starts * impl_->aperture_step)

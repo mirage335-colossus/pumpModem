@@ -3,8 +3,10 @@
 #include "datapump/matrix/session.hpp"
 
 #include <filesystem>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace datapump::gui::matrix_ui {
 
@@ -14,6 +16,22 @@ struct RecordingConfiguration {
     audio::ChannelMode channels=audio::ChannelMode::left_mono;
     bool exclusive_audio=false;
 };
+
+// Safe, bounded receiver-session termination labels. Provider error strings
+// are deliberately excluded because they can contain device or user data.
+enum class ReceiveEndReason : std::uint8_t {
+    completed,
+    cancelled,
+    receive_error,
+    capture_overflow,
+    cancelled_with_receive_error,
+    cancelled_with_capture_overflow
+};
+
+// Reserves a private session directory under matrix-passes. TX journals use a
+// separate prefix so that receive and transmit evidence cannot collide.
+[[nodiscard]] std::filesystem::path reserve_recording_directory(std::filesystem::path path,
+                                                                 bool transmit=false);
 
 // One operator-approved, bounded receive session. The converter worker only
 // copies into a bounded queue. The owned writer performs all filesystem I/O.
@@ -27,7 +45,7 @@ public:
     void audio(const matrix::RecordedCapture&) noexcept;
     // Numeric receiver provenance only. Never stores text, DATA values or keys.
     void update(const matrix::SessionUpdate&) noexcept;
-    void ending(bool capture_failed,bool cancelled) noexcept;
+    void ending(ReceiveEndReason,matrix::ReceiveStage stage=matrix::ReceiveStage::unknown) noexcept;
     // Nonblocking. The writer drains its queue and publishes the final state.
     void request_finish() noexcept;
     [[nodiscard]] std::string status() const;
@@ -50,7 +68,7 @@ public:
     bool request(bool enabled) noexcept;
     void audio(const matrix::RecordedCapture&) noexcept;
     void update(const matrix::SessionUpdate&) noexcept;
-    void ending(bool capture_failed,bool cancelled) noexcept;
+    void ending(ReceiveEndReason,matrix::ReceiveStage stage=matrix::ReceiveStage::unknown) noexcept;
     [[nodiscard]] std::string status() const;
     void request_finish() noexcept;
     [[nodiscard]] bool finished() const noexcept;

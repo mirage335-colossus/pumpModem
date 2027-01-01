@@ -451,21 +451,14 @@ bool matrix_receive_window(const satellite::Pass& pass,const satellite::Mode& mo
     if(pass.continuous||target<=0||!std::isfinite(utc)||!std::isfinite(uncertainty_seconds)||
        uncertainty_seconds<0||!std::isfinite(length)||length<=0||
        !(pass.peak_utc>=pass.start_utc&&pass.peak_utc<=pass.end_utc))return true;
-    // A remote sender can place a word outside the local central window.
-    // AO-73's 286.72 s word can still be integrating when that window ends,
-    // before a DATA receipt can hold RX. Keep the same guarded visibility
-    // as SO-50/SO-131. The caller retains AO-73's thermal eligibility check.
-    if(mode.norad==27607||mode.norad==101101||mode.norad==39444)return utc>=pass.start_utc-15.-uncertainty_seconds&&
-        utc<=pass.end_utc+15.+uncertainty_seconds;
-    // Center the public DATA target on culmination like the planner. When
-    // one side is short, preserve the duration by borrowing the other side.
-    // Also reserve the central half of unusually long or asymmetric passes.
-    const double duration=std::min(target,length);
-    const double start=std::clamp(pass.peak_utc-pass.start_utc-.5*duration,0.,length-duration);
-    const double guard=15.+uncertainty_seconds; // Retune, reacquire and allow for timing error.
-    const double elapsed=utc-pass.start_utc;
-    return elapsed>=std::min(start,.25*length)-guard&&
-           elapsed<=std::max(start+duration,.75*length)+guard;
+    // The public DATA duration chooses waveform calendars, not the remote
+    // sender's launch time. Its first word can still be integrating when
+    // the local central interval ends, before any DATA receipt can hold RX.
+    // Reserve the whole guarded pass for every scheduled relay. Eligibility,
+    // active reception, paired-mode changes and TX ownership remain with
+    // the caller. Background observation resumes outside this visibility.
+    const double guard=15.+uncertainty_seconds;
+    return utc>=pass.start_utc-guard&&utc<=pass.end_utc+guard;
 }
 namespace {
 struct Calendar {

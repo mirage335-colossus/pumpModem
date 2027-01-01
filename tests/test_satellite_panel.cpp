@@ -65,6 +65,17 @@ struct SatellitePanelTestAccess {
         return panel.receive_pass_end_->generation==0&&panel.receive_pass_end_->utc==0&&
             panel.receive_pass_end_->norad==0&&panel.receive_pass_end_->channel==0;
     }
+    static bool protects_matrix(SatellitePanel& panel,const satellite::Orbit& orbit,
+                                satellite::Site site,double utc) {
+        const auto modes=satellite::catalog();
+        const auto it=std::ranges::find(modes,orbit.norad(),&satellite::Mode::norad);
+        const auto i=static_cast<std::size_t>(it-modes.begin());
+        panel.predictions_.site=site;
+        panel.orbits_.insert_or_assign(orbit.norad(),orbit);
+        panel.parents_.insert_or_assign(orbit.norad(),orbit);
+        panel.entries_[i].position=orbit.at(utc,site);
+        return panel.eligible(i)&&panel.protect_matrix(i,utc);
+    }
 };
 }
 namespace {
@@ -108,6 +119,40 @@ void receive_pass_boundary() {
     SatellitePanelTestAccess::bind_pass(panel,44909,145965000.,*end);
     panel.source_changed();
     check(SatellitePanelTestAccess::cleared(panel),"Changed station source retained a prior pass boundary");
+}
+void automatic_receive_visibility() {
+    // The remote sender's word finishes later than the central part of the
+    // Loveland pass. There is no received DATA yet to hold the dial.
+    const GeneralPerturbations gp{44909,1798724104.507296,82.5193,208.5442,.021816,
+        43.0585,318.7355,12.79751122,.0000077568,.00000014,0.};
+    const Orbit orbit(gp);
+    const Site site{40.42,-105.06,1520.};
+    constexpr double first=1798767108.096,last=first+491.52;
+    const auto passes=predict_passes(orbit,site,first-1200.,2400.,{},5.);
+    check(passes.size()==1,"No Loveland pass for automatic receive protection");
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    SatellitePanel panel(fields);
+    auto& target=fields[static_cast<unsigned>(F::satellite_target)];
+    check(fields[static_cast<unsigned>(F::satellite_pass_use)].selected=="auto"&&
+          fields[static_cast<unsigned>(F::satellite_relay_gaps)].selected=="auto",
+          "Automatic receive test does not exercise the default public calendars");
+    for(const char* selection:{"auto","mode-0"}) {
+        target.selected=selection;
+        for(double utc:{first,1798767483.,last,last+1.})
+            check(SatellitePanelTestAccess::protects_matrix(panel,orbit,site,utc),
+                  "An eligible automatic or pinned RS-44 receiver abandoned its first word");
+        // Lack of DATA cannot extend this reservation into another pass.
+        check(!SatellitePanelTestAccess::protects_matrix(panel,orbit,site,passes.front().end_utc+45.),
+              "An idle Matrix receiver prevented observation after its guarded visibility");
+    }
+    target.selected="mode-1";
+    check(!SatellitePanelTestAccess::protects_matrix(panel,orbit,site,first),
+          "A different selected satellite retained RS-44 receive ownership");
+    target.selected="auto";
+    check(panel.select(F::satellite_list,"mode-0")&&
+          !SatellitePanelTestAccess::protects_matrix(panel,orbit,site,first),
+          "A disabled satellite displaced background observation");
+    panel.stop();
 }
 void transmit_quiet_clock() {
     using namespace std::chrono;
@@ -3618,7 +3663,7 @@ int main(int argc,char** argv) {
             places();station_height();gnss_station_application();geo_availability();geo_equipment();geo_contact(false);
             geo_contact(true);
         }
-        if(all||group=="--passes") {scheduled_contact(false);scheduled_contact(true);}
+        if(all||group=="--passes") {automatic_receive_visibility();scheduled_contact(false);scheduled_contact(true);}
         if(all||group=="--fm")panel_fm_schedule();
         if(all||group=="--maps") {
             moving_globe();model();row_calendar();row_diagnostics();map_coverage_history();global_map_coverage();

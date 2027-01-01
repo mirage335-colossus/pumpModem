@@ -726,6 +726,7 @@ matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive
             const auto mod=owner->usb_mod_level(),rf=owner->rf_power_level();
             std::lock_guard lock(drive->mutex);
             drive->observation.keyed=true;
+            drive->observation.keyed_utc=SatellitePanel::now();
             drive->observation.usb_mod=mod;
             drive->observation.rf_power=rf;
         };
@@ -846,7 +847,8 @@ void SatellitePanel::update_transmit_power(double utc) {
     tx.level->store((tx.hold_reduced||affected)?matrix::AveragePower::voice:matrix::AveragePower::full,std::memory_order_relaxed);
     tx.updated=utc;
 }
-bool SatellitePanel::begin_transmit(double applied_watts,const matrix::Profile& profile) {
+bool SatellitePanel::begin_transmit(double applied_watts,const matrix::Profile& profile,
+        std::shared_ptr<satellite::TransmitMeterLog> meters) {
     drive_eligible_=false;
     strong_drive_eligible_=false;
     drive_notice_.clear();
@@ -886,7 +888,7 @@ bool SatellitePanel::begin_transmit(double applied_watts,const matrix::Profile& 
             monitor_->tune(split.mode,split.plan,0,true,split.slope,device_);
             if_split_.reset();
         }
-        if(!monitor_->begin_transmit(*active_,*watts_,true)) {live_courtesy_.reset();return false;}
+        if(!monitor_->begin_transmit(*active_,*watts_,true,std::move(meters))) {live_courtesy_.reset();return false;}
         transmitting_watts_=watts_;
     }
     // The radio owner has now verified this physical DATA split. The RF
@@ -908,7 +910,7 @@ bool SatellitePanel::begin_transmit(double applied_watts,const matrix::Profile& 
     }
     return true;
 }
-std::string SatellitePanel::end_transmit() {
+std::string SatellitePanel::end_transmit(Ic7100TransmitSnapshot* snapshot) {
     live_courtesy_.reset();
     std::string fault;
     if(transmitting_watts_&&monitor_) {
@@ -926,6 +928,7 @@ std::string SatellitePanel::end_transmit() {
             }
             if(drive_->observation.meters.empty())drive_->observation.meters=meters;
             last_tx_notice_=ic7100_transmit_summary(drive_->observation);
+            if(snapshot)*snapshot=std::move(drive_->observation);
             if(!drive_->fault.empty()) {
                 if(!fault.empty())fault+=" · ";
                 fault+=drive_->fault;
@@ -4606,6 +4609,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             else s<<'\n'<<usb_->error;
         }
         if(!simulate&&!last_tx_notice_.empty())s<<'\n'<<last_tx_notice_;
+        if(!simulate&&!tx_log_notice_.empty())s<<'\n'<<tx_log_notice_;
         if(!simulate)s<<"\nStation · "<<station_time(station,utc);
         if(simulate&&predictions_.site&&!reception_)s<<"\nSimulation destination · "<<reception_label()<<" (full map)";
         s<<"\nSignals can match multiple satellites. Verify mode, permissions and actual tuning.";

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/matrix/receiver.hpp"
+#include "../dsp_cancelled.hpp"
 #include "guard_projection.hpp"
 #include "interference.hpp"
 #include "mfsk_frequency.hpp"
@@ -761,7 +762,7 @@ public:
         const auto old = next_;
         auto pending = pending_looks(first, input.size());
         while (pending) {
-            if (stop.stop_requested()) throw Error("Matrix MFSK projection interrupted.");
+            if (stop.stop_requested()) throw DspCancelled("Matrix MFSK projection interrupted.");
             const auto count = projector ? std::min(maximum_device_looks, pending) : std::size_t{1};
             pending -= count;
             bool projected = false;

@@ -1,4 +1,5 @@
 #include "search_fft.hpp"
+#include "dsp_cancelled.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -11,7 +12,7 @@
 #endif
 namespace datapump::modem::detail::search_fft {
 namespace {
-void cancelled(std::stop_token stop){if(stop.stop_requested())throw Error("FFT cancelled");}
+void cancelled(std::stop_token stop){if(stop.stop_requested())throw DspCancelled("FFT cancelled");}
 void valid_size(std::size_t n){if(!n || (n&(n-1)))throw Error("table FFT requires a nonempty power of two");}
 bool use_avx2(Kernel k){
 #if defined(DATAPUMP_SEARCH_FFT_X86)

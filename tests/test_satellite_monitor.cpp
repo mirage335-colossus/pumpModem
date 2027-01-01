@@ -698,8 +698,9 @@ void explicit_transmission() {
     {
         const auto radio=std::make_shared<FakeRadio>();
         Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        auto meter_log=std::make_shared<TransmitMeterLog>();
         monitor.tune(0,plan,0,true,0,"fake-local");
-        check(monitor.begin_transmit(0,.5,true)&&monitor.key_transmit(TransmitKeying::civ),"meter preflight");
+        check(monitor.begin_transmit(0,.5,true,meter_log)&&monitor.key_transmit(TransmitKeying::civ),"meter preflight");
         await([&]{monitor.transmit_heartbeat();return !monitor.meter_status().empty();},"raw meters unavailable");
         const auto first=monitor.meter_peaks();
         check(first.forward==0&&first.alc==38,"raw zero PO or nonzero ALC missing from meter snapshot");
@@ -725,6 +726,29 @@ void explicit_transmission() {
             check(radio->keyed&&radio->power==keyed_power,"diagnostics changed PTT or RF power");
         }
         monitor.transmitting(false);
+        check(!meter_log->values().empty()&&meter_log->dropped()==0,
+              "TX meter timeline was not readable after radio ownership returned");
+        const auto captured=meter_log->values().front();
+        check(std::isfinite(captured.utc)&&captured.utc>0&&captured.tx_dial_hz==plan.tx_dial_hz&&
+              captured.tx_power_watts==plan.tx_power_watts&&captured.rf_power==monitor.rf_power_level()&&
+              captured.usb_mod==128,"TX meter event lost its acknowledged UTC, dial, power or raw readbacks");
+        check(captured.meters.forward==0&&captured.meters.alc==38&&
+              captured.meters.swr==42&&captured.meters.vd==83,
+              "TX meter event lost valid zero or nonzero raw meter fields");
+        const auto logged_missing=std::find_if(meter_log->values().begin(),meter_log->values().end(),
+            [](const auto& sample){return sample.meters.forward==5&&!sample.meters.alc&&
+                sample.meters.swr==255&&sample.meters.vd==0;});
+        check(logged_missing!=meter_log->values().end(),
+              "TX meter timeline did not preserve a later missing field and raw peaks");
+        const auto first_send_samples=meter_log->values().size();
+        TransmitMeterLog full_log;
+        for(std::size_t i=0;i<TransmitMeterLog::capacity+3;++i)
+            full_log.append({static_cast<double>(i),plan.tx_dial_hz,plan.tx_power_watts,{}, {},{}});
+        check(full_log.values().size()==TransmitMeterLog::capacity&&full_log.dropped()==3&&
+              full_log.values().front().utc==0&&full_log.values().back().utc==TransmitMeterLog::capacity-1,
+              "bounded TX meter log overflow handling");
+        full_log.clear();
+        check(full_log.values().empty()&&full_log.dropped()==0,"new meter log did not clear its bounded storage");
         const auto last=monitor.meter_peaks();
         check(last.swr==255&&last.vd==0&&
               monitor.meter_status().find("SWR max 255/255 (n=2)")!=std::string::npos&&
@@ -742,6 +766,8 @@ void explicit_transmission() {
         check(monitor.key_transmit(TransmitKeying::civ),"second meter playback");
         await([&]{monitor.transmit_heartbeat();return monitor.meter_peaks().forward==5;},"second PO peak missing");
         monitor.transmitting(false);
+        check(meter_log->values().size()==first_send_samples,
+              "an uninstrumented later send appended to the completed meter log");
         check(!monitor.meter_peaks().alc,"unsupported ALC was reported as zero or inherited from last playback");
         check(!monitor.meter_peaks().swr&&!monitor.meter_peaks().vd,
               "standard playback inherited or requested extended meters");

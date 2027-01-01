@@ -441,7 +441,9 @@ and handoff at the opening. Compare **Window opens** with **Audio DATA
 committed** and the delay in seconds. The opening is the earliest
 permission to key. Audio handoff can require the next DATA grid even
 with everything ready. The commitment is the audio provider's scheduled
-start. RF onset requires a separate measurement.
+start. Use the displayed **DATA address** for the first word when matching
+the transmission to a recording. A one-grid delay can change every tone
+placement. RF onset requires a separate measurement.
 
 ### Record a public Matrix pass
 
@@ -453,8 +455,10 @@ Recordings from separate instances use distinct directories. Leave the
 second instance on **Map only** when using it for the planetarium.
 
 The app creates a folder under `matrix-passes/` beside the satellite
-prediction directory. Each recording holds up to 900 seconds of mono
-48 kHz audio, about 173 MB. Keep these files together.
+prediction directory. Allow up to 30 minutes of mono 48 kHz audio
+(346 MB) plus the index and logs. The limit starts with the first
+recorded samples. Leave room for the setting arc if you start early.
+Keep these files together.
 
 * `capture.f32le` contains raw little-endian float samples before frequency
   conversion. **Raw audio can contain private conversations.** Protect it
@@ -465,10 +469,84 @@ prediction directory. Each recording holds up to 900 seconds of mono
 * `session.txt` identifies the receiver settings. `events.tsv` preserves
   numeric receiver evidence. Neither file stores the key or decoded text.
 
-The disk writer has its own bounded queue. Check the final status for
-missing blocks, missing events or a write failure before using a recording
-as evidence. The recording limit never supplies quiet slots or a DATA
-decision.
+The disk writer has its own bounded queue. Check the final status and
+`capture_summary` in `events.tsv` for missing blocks, samples or events,
+the recording limit and any write failure. Compare these with receiver
+input gaps and `session_end_reason`. An attached recording can report
+`completed`, `cancelled`, `capture_overflow`, `receive_error` or cancellation
+alongside either error. A recording closed before the receiver finished
+can say `not_reported`. Check `session_end_stage` in the same footer.
+It identifies setup, input, conversion or scoring for the error surfaced
+by the receiver. It can also report an intentional stop (`stopped`),
+normal return (`finished`) or an unavailable stage (`unknown`). A provider
+error during cancellation still counts as an error. The stage cannot
+establish which of several concurrent events happened first. No exception
+text is stored. A clean file can contain a failed reception. Receiver
+shutdown and message completion are separate events.
+
+### Replay a saved Matrix pass
+
+1. In the native GUI, select **Satellite Matrix** and the public key.
+   Finish or cancel any scheduled operation. Save any live evidence you
+   need first. Opening a recording releases live tracking and starts a new
+   receive history.
+2. Choose **Replay pass** and open the local `capture.tsv` in a finished
+   recording directory. Keep `session.txt` and `capture.f32le` beside it.
+   The [archived Loveland capture](../_ref/satellites/RS-44/20270101-0125/pass/calibrated/data/datapump/matrix-passes/pass-1798767015372717-0/capture.tsv)
+   uses four ordered `capture.f32le.part00` through `.part03` files.
+   Leave those parts together without a second, joined copy.
+3. Inspect **Received signals** and the receiver status. **Cancel** stops
+   the replay. After the file ends the station stays offline on this page.
+   Choose **Live receive** to return to the station.
+
+Replay accepts supported public, fixed-channel UTC MFSK recordings of
+scheduled LEO relays with 48 kHz mono float audio. Use regular local files with
+their original names and no symbolic links. A listening WAV or a raw
+web-radio stream alone lacks the capture index and waveform settings.
+The native receiver uses the saved sample times, tuning, calibration,
+gaps and public calendars. It rebuilds its search and scores the audio
+again without reading `events.tsv`, a known message or an expected DATA
+address. Results can differ across receiver versions. A gap, the
+30-minute limit and the end of the file supply no quiet slots. A decoded
+word can still leave a partial message.
+
+### Log a scheduled transmission
+
+On Satellite, select **Live audio** and the public key. Check **Log TX**
+before clicking **Transmit**. This separate opt-in covers the first leg of
+the next accepted public schedule, including a cancelled launch. It does
+not arm the transmitter or change power, courtesy or preflight. Check it
+again for another schedule. **Record pass** controls only the receiver.
+A simplex station needs an independent receiver to record its downlink
+during transmission. Arrange web-radio recordings separately.
+
+After release or cancellation, check **Pass and radio** for the result
+and the `matrix-passes/tx-pass-…` directory. The log excludes audio,
+message contents, keys and device identifiers.
+
+* `tx.tsv` identifies the satellite, queue time, planned window, preparation,
+  authorization, observed keying, committed DATA start and address when
+  available. Compare the frame count and waveform completion with
+  cancellation, playback error, station fault and stop reason. If a launch
+  expires, check `waiting_at_stop` for the last pending check, such as
+  capture shutdown or the IC-7100 split and drive settings. A dash means
+  no wait was recorded. Times with
+  `_utc_ns` are Unix nanoseconds. Times with `_utc_s` and offsets from
+  the opening use seconds. The log also records the DATA grid, playback
+  gain, Auto power selection, preflight courtesy level and whether courtesy
+  can change automatically. Where the paired mixer supplies them, both
+  channel settings include the raw level, maximum, dB gain and switch state.
+  The preflight level alone cannot reconstruct subsequent courtesy changes.
+  A zero in `keyed` means the application did not observe keying. A manual
+  station may have no radio readback at all.
+* `meters.tsv` holds up to 1,024 timestamped IC-7100 polls with the
+  acknowledged dial, nominal power setting, RF POWER and USB MOD, plus
+  raw PO, ALC, SWR and Vd replies on the 0–255 scale. A dash means unavailable. Zero is a
+  reading. Check the sample and drop counts. A complete meter log means
+  at least one sample and no buffer drops. Polls are intermittent and
+  cannot establish RF onset, delivered watts or reception.
+
+### Survey other signals
 
 Choose **Listen only** for an FT4/FT8 activity survey. While surveying,
 the tuning needle follows the survey frequency and the Matrix pair is a
@@ -857,7 +935,9 @@ See the [recorded contacts and planning checks](../_ref/satellite/Astra-6.3/cont
 One deep fade can erase a short message even if the interleaver spreads
 every word perfectly. Matrix Satellite therefore targets about half a
 typical pass in useful coded DATA. It increases repetitions within the
-waveform. A normal reservation sends the message once, without filler, a
+waveform. This duration sets the public calendars and the transmit plan.
+The [receive window](#automatic-observation-between-matrix-windows)
+covers the guarded local pass. A normal reservation sends the message once, without filler, a
 length field, an end marker or an acknowledgement. The explicit AO-7
 two-mode target below schedules two independent trains. The Console and
 GEO keep their separate timing policies.
@@ -899,7 +979,13 @@ TO-108 also has an [intermediate short-page option](#relay-gaps) at
 The sender then recomputes the physical margin with its own
 two-leg link budget and enforces its selected reserve. An
 explicit Shared C/N₀ replaces the reference and also sets a hard path
-requirement. The live receiver evaluates the public profiles against
+requirement. During scheduled TX, **min RX margin** in the footer comes
+from the reserved transfer, just as in **Pass and radio**. It includes
+the reserve. It is a forecast for the chosen destination, which defaults
+to a return to the sender when no destination is set. Live tracking
+outside TX can instead show the current path estimate.
+
+The live receiver evaluates the public profiles against
 the same dated audio and follows a detected message through five scored
 quiet slots. It accounts for the combined DSP workspace before opening
 capture. When resources are scarce, both operators can choose one matching
@@ -1676,6 +1762,8 @@ see [QO-100 narrowband](#qo-100-narrowband).
    conditions. Choose **Live audio** or **Live duplex audio**. Leave the
    radio on **IC-7100 USB** and PTT on **Auto** for automatic tuning and
    message keying. Choose one relay or leave the target on **Auto**.
+   To save timing and meter samples for a public message, check
+   [**Log TX**](#log-a-scheduled-transmission) now.
 2. Prepare text or an attachment and click **Transmit** once. From **Listen
    only** this selects **Track Matrix** for the message. You can also select
    **Track Matrix** yourself first. Data Pump tries the current pass and
@@ -1692,7 +1780,9 @@ see [QO-100 narrowband](#qo-100-narrowband).
    With radio calibration enabled, check the PEP confirmation for that
    specific setting. While queued, **Apply + PEP** can confirm the existing
    measured reference at the verified setting. Cancel first to edit it.
-4. At the opening, half-duplex operation releases capture for playback.
+4. On a physical half-duplex station, capture can stop up to ten seconds
+   before the opening for unkeyed playback preparation. At the opening
+   the application rechecks the plan before it permits keying.
    With Manual PTT under direct control, press only at the radio prompt.
    With **Radio control → Manual**, the application only schedules playback on the
    selected audio output. You supply tuning, split, power and keying.
@@ -3178,6 +3268,16 @@ satellite rotation can affect the result. The remainder cannot be assigned
 to the Cedar Park vertical, trees or terrain. These relative SNR
 measurements have no absolute power calibration.
 
+The [reconstructed link budget](../_ref/satellites/RS-44/20270101-link-budget/README.md)
+explains why the archived TX footer's +41.3 dB was misleading. It used
+the waveform reference. The scheduled Cedar Park return had 23.2 dB
+minimum modeled margin, including 13 dB reserve. Substituting the actual
+web receivers' geometry, the model exceeded the full-word tone estimates
+by 18.2 dB in Colorado and 26.6 dB in New York. The free-space terms
+checked out. Unmeasured TX efficiency, relay gain, antenna patterns and
+receiver noise prevent a unique correction. Treat a fit as conditional
+on the chosen destination and link assumptions.
+
 The station was simplex and could not receive its own live downlink. In a
 calibrated, normal-speed replay of Colorado audio after the pass, the
 ordinary GUI displayed the exact ten bits for `ab3pi` at the matching UTC
@@ -3192,12 +3292,30 @@ capture writer reported no missing blocks, samples or events. Receiver
 input-gap flags and writer loss counts are separate counters. Interpret them
 alongside a comparison of the recorded frames with the delivered audio.
 
-For future field runs, use a receiver window that covers the transmitting
-site's entire DATA interval. Here, selecting RS-44 and 480 s of pass use
-kept the 491.52 s profile active through the last tone. Enable the GUI pass
-record and independent web SDR recordings, then preserve the final receiver
-events and visible status before closing. Record TX meter readings with
-their raw scale and observation count. Keep modeled power, raw meter
+Long tones can outlast the IF tracker's 2.048 s short history. For a
+general linear-relay calendar with a longer tone, the tracker looks for a
+peak that stays within one fine frequency bin over six consecutive
+8,192-sample views at 48 kHz. The 1.024 s of evidence helps separate a
+held position from a crossing carrier in the Doppler-corrected band. An
+Auto bank that also contains shorter tones retains the fast acquisition
+path when there is no recent held train. All calendars must bound
+residual drift to about 6.87 Hz/s or less for this discriminator. That
+is one 5.859 Hz bin over the five intervals between the six views.
+Faster or unspecified motion keeps the existing search. This steers the shared mixer.
+The DATA receiver still has to find the address and clear its own cutoff.
+The [matched Colorado replay](validation.md#rs-44-receive-and-transmit-evidence-1-january-2027-utc)
+recovered the word with the default tuning difference reproduced. Leave
+other sites' trims independent of the Colorado measurement.
+
+In that trial, selecting RS-44 and 480 s of pass use kept the 491.52 s
+profile active through the last tone. [Auto reception](#automatic-observation-between-matrix-windows)
+now protects the full guarded local pass. For another field run, check
+visibility at both sites and allow for the actual grid opening.
+Enable [Log TX](#log-a-scheduled-transmission) at the sender and
+[Record pass](#record-a-public-matrix-pass) at each receiving station.
+Keep the original web SDR streams and their own timestamp and tuning maps.
+Use [Replay pass](#replay-a-saved-matrix-pass) to recheck a saved GUI
+capture. Keep modeled power, raw meter
 observations, listener packet timing, display estimates and relative SNR as
 distinct evidence. Do not attribute an antenna or terrain effect without
 matched controls.
@@ -3499,27 +3617,29 @@ Matrix reception. **Pass and radio** identifies the current survey and
 receive dial. A single receiver can miss a burst while it visits another
 frequency.
 
-For AO-73, SO-50 and SO-131 the receiver protects the full local pass
-above 5° plus the guards below, subject to relay eligibility. A remote
-station's first word can extend into the local survey interval before
-the receiver has any DATA to hold. This leaves less time for background
-observations. AO-73 thermal checks still apply.
+For every eligible scheduled relay, **Auto · 50%** protects the full
+predicted local pass above 5° against survey retunes. The percentage
+sets the [public DATA duration](#pass-duration-and-matching). The sender
+and receiver can reach peak elevation at different times, as in the
+[Cedar Park to Loveland pass](#rs-44-near-zenith-pass-at-cedar-park).
+Even the first word may require the receiver to stay on channel well
+past its own peak before there is a DATA decision to hold.
 
-For other scheduled linear relays the receiver protects the
-[public DATA duration](#pass-duration-and-matching)
-around peak elevation, shifting it to fit the pass above 5°. It also
-protects the middle half of that pass and allows 15 seconds plus the
-local rise-time uncertainty at each end. Each end also includes the
-satellite's estimated phase error for a peer using seven-day-old published
-elements, rounded up to whole seconds. This includes the history of
-disagreement between publications. These are timing allowances. The
-transmit window stays unchanged. A short or uncertain pass can
-leave very little survey time. Without that shared calendar, Matrix keeps
-the visible relay for reception. An incoming message keeps the receiver
-through quiet-slot completion. Survey audio cannot count as quiet slots.
-The scheduled transmitter takes priority starting 30 seconds before launch.
-A remote station can have a different pass window, so this policy cannot
-guarantee reception of every message.
+Each end gets 15 seconds plus the local rise-time uncertainty and the
+estimated phase error for a peer using seven-day-old published elements,
+rounded up to whole seconds. New acquisition still requires a predicted
+elevation of at least 0°. Relay selection, band limits, individual opt-in,
+AO-73 thermal checks and AO-7 sunlight and paired-mode rules still apply.
+Without a shared calendar, Matrix keeps the eligible visible relay for
+reception. One receiver can miss another overlapping pass. Longer
+protected intervals leave less time for background observations.
+
+After DATA, the receiver can retain the channel through the bounded pass
+tail while waiting for five scored quiet slots. Survey audio and elapsed
+time cannot supply these observations. The transmit reservation stays
+unchanged and takes priority starting 30 seconds before launch. Physical
+playback preparation can take the receiver off the air up to ten seconds
+before the opening.
 
 For full-time observation choose **Maintain orbits** on Matrix or
 **Maintain predictions · RX only** on [Legacy](legacy-modem.md#live-satellite-operation).

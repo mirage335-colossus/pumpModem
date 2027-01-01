@@ -4,6 +4,7 @@
 #include "datapump/satellite/rig.hpp"
 #include "datapump/receive_tuning.hpp"
 #include "datapump/if_slice.hpp"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -36,6 +37,44 @@ struct Reception {
     // Chord of the actual virtual dial history over the FT fit. Absent
     // when the history is incomplete or the physical dial was assumed.
     std::optional<double> virtual_rate_hz_s{};
+};
+
+// One sparse, raw CI-V meter poll during an explicitly prepared DATA send.
+// UTC is sampled when the reply is collected. Dial and power are the
+// acknowledged transmit plan in effect at that poll. Meter values are the
+// radio's native 0–255 readings, not calibrated watts or SWR.
+struct TransmitMeterSample {
+    double utc=0;
+    double tx_dial_hz=0;
+    std::optional<double> tx_power_watts;
+    std::optional<unsigned> rf_power,usb_mod;
+    TransmitMeters meters;
+};
+
+// Fixed-capacity storage for one opt-in transmit. The monitor is the sole
+// writer under its radio-state lock. Read values and dropped() only after
+// Monitor::transmitting(false) has returned. The radio worker never allocates
+// or performs file I/O while appending. New samples beyond capacity are
+// counted and discarded.
+class TransmitMeterLog {
+public:
+    static constexpr std::size_t capacity=1024;
+    void append(const TransmitMeterSample& sample) noexcept {
+        if(size_==capacity) {
+            ++dropped_;
+            return;
+        }
+        samples_[size_++]=sample;
+    }
+    void clear() noexcept {size_=dropped_=0;}
+    [[nodiscard]] std::span<const TransmitMeterSample> values() const noexcept {
+        return {samples_.data(),size_};
+    }
+    [[nodiscard]] std::uint64_t dropped() const noexcept {return dropped_;}
+private:
+    std::array<TransmitMeterSample,capacity> samples_{};
+    std::size_t size_=0;
+    std::uint64_t dropped_=0;
 };
 
 // A passive listener. The capture callback only copies into a bounded queue.
@@ -98,7 +137,8 @@ public:
     // Auto tracking holds the preflight level until PTT is verified.
     // begin_transmit waits for in-flight configuration and atomically checks
     // the acknowledged active mode and ceiling. It never keys the radio.
-    bool begin_transmit(std::size_t mode_index, double maximum_watts, bool extended_meters = false);
+    bool begin_transmit(std::size_t mode_index, double maximum_watts, bool extended_meters = false,
+                        std::shared_ptr<TransmitMeterLog> meter_log = {});
     // A separate preflight for one fixed USB-D or LSB-D Console dial.
     // Neither sets nor restores an operator's RF power.
     bool begin_console_transmit(std::size_t mode_index);
@@ -146,7 +186,8 @@ public:
     std::string status() const;
 private:
     static audio::ReceiveTuning tracked_tuning(std::weak_ptr<Monitor>,bool legacy,bool passive=false);
-    bool verify_transmit(std::size_t mode_index, std::optional<double> maximum_watts, bool extended_meters);
+    bool verify_transmit(std::size_t mode_index, std::optional<double> maximum_watts, bool extended_meters,
+                         std::shared_ptr<TransmitMeterLog> meter_log = {});
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

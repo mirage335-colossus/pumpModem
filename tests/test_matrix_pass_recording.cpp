@@ -125,6 +125,8 @@ void writer_contract() {
         "Recorded search/drop diagnostics were lost");
     require(std::count(log.begin(),log.end(),'\n')==6,"Unchanged diagnostics generated repeated log rows");
     const auto manifest=read(path/"session.txt");
+    require(manifest.find("maximum_samples=86400000\n")!=std::string::npos,
+        "Pass recording cap no longer covers the full guarded RS-44 pass");
     require(manifest.find("key_material=excluded")!=std::string::npos&&
         manifest.find("receiver_payloads=excluded")!=std::string::npos,
         "Recording did not declare its content boundary");
@@ -171,6 +173,7 @@ void live_attachment_contract() {
     session.request(false);session.request(true);
     wait_active("part-2");
     session.audio({.pcm=pcm,.first_frame=102,.utc_seconds=1800000000.+2./48000});
+    session.ending(mu::ReceiveEndReason::cancelled,matrix::ReceiveStage::scoring);
     session.request(false);
     (void)session.finish();
     require(!session.request(true),"A finished receive session inherited a fresh recording request");
@@ -179,6 +182,93 @@ void live_attachment_contract() {
         "Rapid record toggle lost the old or newly attached recording");
     require(read(scratch.directory/"part-2"/"capture.tsv").find("\t102\t")!=std::string::npos,
         "Starting recording reset the live receiver's source frame coordinate");
+    const auto events=read(scratch.directory/"part-2"/"events.tsv");
+    require(events.find("session_end reason=cancelled")!=std::string::npos&&
+        events.find("stage=scoring")!=std::string::npos&&
+        events.find("session_end_reason=cancelled")!=std::string::npos&&
+        events.find("session_end_stage=scoring")!=std::string::npos,
+        "The final receiver stop reason was not preserved after the writer closed");
+    require(session.status().find("receiver cancelled")!=std::string::npos,
+        "The final receiver status did not retain the stop reason");
+    require(session.status().find("receive stage scoring")!=std::string::npos,
+        "The final receiver status lost the end stage through its wrapper");
+}
+
+void session_end_stage_contract() {
+    Scratch scratch;
+    matrix::Profile profile;
+    matrix::Search search;
+    const std::vector<std::pair<matrix::ReceiveStage,std::string_view>> cases{
+        {matrix::ReceiveStage::unknown,"unknown"},
+        {matrix::ReceiveStage::setup,"setup"},
+        {matrix::ReceiveStage::input,"input"},
+        {matrix::ReceiveStage::conversion,"conversion"},
+        {matrix::ReceiveStage::scoring,"scoring"},
+        {matrix::ReceiveStage::stopped,"stopped"},
+        {matrix::ReceiveStage::finished,"finished"}
+    };
+    for(std::size_t i=0;i<cases.size();++i) {
+        const auto path=scratch.directory/("stage-"+std::to_string(i));
+        mu::PassRecording recording(profile,search,path);
+        recording.ending(mu::ReceiveEndReason::receive_error,cases[i].first);
+        recording.ending(mu::ReceiveEndReason::completed,matrix::ReceiveStage::finished);
+        const auto status=recording.finish();
+        const auto log=read(path/"events.tsv");
+        const auto reason="session_end reason=receive_error stage="+std::string(cases[i].second);
+        const auto footer="session_end_reason=receive_error session_end_stage="+std::string(cases[i].second);
+        require(log.find(reason)!=std::string::npos&&log.find(footer)!=std::string::npos,
+            "The receive stage was not retained independently with the first stop reason");
+        if(cases[i].first==matrix::ReceiveStage::unknown)
+            require(status.find("receive stage ")==std::string::npos,
+                "Unknown receive stage was shown as a user-visible diagnosis");
+        else require(status.find("receive stage "+std::string(cases[i].second))!=std::string::npos,
+            "A known receive stage was absent from final user-visible status");
+        require(log.find("session_end reason=completed")==std::string::npos,
+            "A later end callback replaced the first reason or stage");
+    }
+}
+
+void session_end_contract() {
+    Scratch scratch;
+    matrix::Profile profile;
+    matrix::Search search;
+    const std::vector<std::pair<mu::ReceiveEndReason,std::string_view>> cases{
+        {mu::ReceiveEndReason::completed,"completed"},
+        {mu::ReceiveEndReason::cancelled,"cancelled"},
+        {mu::ReceiveEndReason::receive_error,"receive_error"},
+        {mu::ReceiveEndReason::capture_overflow,"capture_overflow"},
+        {mu::ReceiveEndReason::cancelled_with_receive_error,"cancelled_with_receive_error"},
+        {mu::ReceiveEndReason::cancelled_with_capture_overflow,"cancelled_with_capture_overflow"}
+    };
+    for(std::size_t i=0;i<cases.size();++i) {
+        const auto path=scratch.directory/("end-"+std::to_string(i));
+        mu::PassRecording recording(profile,search,path);
+        recording.ending(cases[i].first);
+        recording.ending(mu::ReceiveEndReason::completed);
+        const auto status=recording.finish();
+        const auto log=read(path/"events.tsv");
+        require(log.find("session_end reason="+std::string(cases[i].second))!=std::string::npos,
+            "The bounded receiver stop reason was absent from the event log");
+        require(log.find("session_end_reason="+std::string(cases[i].second))!=std::string::npos,
+            "The final writer summary did not repeat the receiver stop reason");
+        require(status.find("receiver "+std::string(cases[i].second))!=std::string::npos,
+            "The final UI status did not retain the receiver stop reason");
+        const auto first=log.find("session_end reason=");
+        require(first==log.rfind("session_end reason="),"A repeated end callback changed the recorded reason");
+        for(const auto forbidden:{"device path","payload","secret","key="})
+            require(log.find(forbidden)==std::string::npos,
+                "A receiver termination diagnostic included content or an unbounded provider detail");
+    }
+}
+
+void directory_reservation_contract() {
+    Scratch scratch;
+    const auto receives=mu::reserve_recording_directory(scratch.directory/"receives");
+    const auto transmits=mu::reserve_recording_directory(scratch.directory/"transmits",true);
+    require(receives==scratch.directory/"receives"&&transmits==scratch.directory/"transmits",
+        "An explicit recording destination was rewritten");
+    require(std::filesystem::is_directory(receives)&&std::filesystem::is_directory(transmits),
+        "The common TX/RX directory reservation did not create its destination");
 }
 
 void consent_contract() {
@@ -190,12 +280,17 @@ void consent_contract() {
     mu::Controller controller([]{return false;},[&] {
         return std::optional{private_key?secret:Crypto::amateur()};
     },false,{}, {},station);
-    require(mu::owns(F::matrix_record_pass)&&mu::owns(F::matrix_recording_status),
+    require(mu::owns(F::matrix_record_pass)&&mu::owns(F::matrix_record_tx)&&mu::owns(F::matrix_recording_status),
         "Shared GUI did not route the Matrix recording controls");
     require(!controller.field(F::matrix_record_pass).checked,"A new instance inherited recording consent");
     controller.toggle(F::matrix_record_pass,true);
     require(!controller.field(F::matrix_record_pass).checked,"Console armed Satellite recording");
+    controller.toggle(F::matrix_record_tx,true);
+    require(!controller.field(F::matrix_record_tx).checked,"Console armed TX logging");
     controller.satellite_page(true);
+    controller.toggle(F::matrix_record_tx,true);
+    require(controller.field(F::matrix_record_tx).checked&&!controller.field(F::matrix_record_pass).checked,
+            "TX log consent missing or coupled to RX recording");
     controller.toggle(F::matrix_record_pass,true);
     require(controller.field(F::matrix_record_pass).checked,"Public Satellite recording could not be requested");
     controller.toggle(F::matrix_record_pass,false);
@@ -203,15 +298,22 @@ void consent_contract() {
     controller.toggle(F::matrix_record_pass,true);
     controller.select(F::matrix_source,"simulation");
     require(!controller.field(F::matrix_record_pass).checked,"Recording consent crossed a source change");
+    controller.toggle(F::matrix_record_tx,true);
+    require(!controller.field(F::matrix_record_tx).checked,"Simulation retained or armed TX logging");
     controller.toggle(F::matrix_record_pass,true);
     require(!controller.field(F::matrix_record_pass).checked,"Simulation armed a live recording");
     controller.select(F::matrix_source,"live");
+    controller.toggle(F::matrix_record_tx,true);
     controller.toggle(F::matrix_record_pass,true);
     controller.satellite_page(false);
+    require(!controller.field(F::matrix_record_tx).checked,"TX logging survived leaving Satellite");
     require(!controller.field(F::matrix_record_pass).checked,"Recording consent survived leaving Satellite");
     controller.satellite_page(true);
     controller.toggle(F::matrix_record_pass,true);
+    controller.toggle(F::matrix_record_tx,true);
     private_key=true;controller.key_changed(false);
+    controller.toggle(F::matrix_record_tx,true);
+    require(!controller.field(F::matrix_record_tx).checked,"Private mode retained or armed TX logging");
     require(!controller.field(F::matrix_record_pass).checked,"Recording consent crossed a key boundary");
     controller.toggle(F::matrix_record_pass,true);
     require(!controller.field(F::matrix_record_pass).checked,"Private reception armed a recording");
@@ -284,6 +386,7 @@ void application_checkbox_contract() {
 }
 
 int main()try {
-    writer_contract();live_attachment_contract();consent_contract();application_checkbox_contract();
+    writer_contract();live_attachment_contract();session_end_contract();session_end_stage_contract();directory_reservation_contract();
+    consent_contract();application_checkbox_contract();
     std::cout<<"Matrix recording PCM, provenance, loss and consent checks passed\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

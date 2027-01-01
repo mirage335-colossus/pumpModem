@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vulkan_loader.hpp"
+#include "dsp_cancelled.hpp"
 
 // Shared native Vulkan device, bounded allocations, command ownership and VkFFT plans.
 #include "vulkan_error.hpp"
@@ -45,7 +46,7 @@ inline void check(VkResult status, const char* operation) {
     if (status != VK_SUCCESS) throw Error(std::string("Vulkan ") + operation + " failed (" + std::to_string(status) + ")");
 }
 inline void cancelled(std::stop_token stop) {
-    if (stop.stop_requested()) throw Error("Vulkan operation cancelled");
+    if (stop.stop_requested()) throw DspCancelled("Vulkan operation cancelled");
 }
 inline std::size_t add(std::size_t a, std::size_t b) {
     if (b > SIZE_MAX - a) throw ReceiverWorkspaceError("Vulkan workspace extent overflow");

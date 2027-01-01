@@ -273,7 +273,8 @@ add_library(datapump_matrix STATIC EXCLUDE_FROM_ALL
   src/matrix/carrier.cpp src/matrix/auxiliary_monitor.cpp
   src/matrix/energy_search.cpp src/matrix/assignment.cpp src/matrix/scoring_vulkan.cpp src/matrix/projection_vulkan.cpp
   src/matrix/coherent_tensor.cpp src/matrix/preview.cpp
-  src/matrix/simulation.cpp src/matrix/simulation_vulkan.cpp src/matrix/audio.cpp src/matrix/message.cpp)
+  src/matrix/simulation.cpp src/matrix/simulation_vulkan.cpp src/matrix/audio.cpp
+  src/matrix/recorded_capture.cpp src/matrix/message.cpp)
 target_include_directories(datapump_matrix PUBLIC include PRIVATE src)
 target_link_libraries(datapump_matrix PUBLIC datapump PRIVATE datapump_fft datapump_helper)
 if(DATAPUMP_TRIAD_VULKAN_ENABLED)
@@ -450,6 +451,14 @@ if(NOT DATAPUMP_BUILD_WASM)
     add_executable(test_matrix_auxiliary tests/test_matrix_auxiliary.cpp)
     target_link_libraries(test_matrix_auxiliary PRIVATE datapump_matrix)
     add_test(NAME matrix_auxiliary COMMAND test_matrix_auxiliary)
+    add_executable(test_matrix_capture_replay tests/test_matrix_capture_replay.cpp)
+    target_link_libraries(test_matrix_capture_replay PRIVATE datapump_matrix datapump)
+    add_test(NAME matrix_capture_replay COMMAND test_matrix_capture_replay)
+    set_tests_properties(matrix_capture_replay PROPERTIES LABELS matrix TIMEOUT 60)
+    add_executable(test_matrix_recorded_capture tests/test_matrix_recorded_capture.cpp)
+    target_link_libraries(test_matrix_recorded_capture PRIVATE datapump_matrix datapump)
+    add_test(NAME matrix_recorded_capture COMMAND test_matrix_recorded_capture)
+    set_tests_properties(matrix_recorded_capture PROPERTIES LABELS matrix TIMEOUT 30)
     add_executable(test_matrix_audio tests/test_matrix_audio.cpp src/gui/matrix/satellite_link.cpp)
     target_include_directories(test_matrix_audio PRIVATE src)
     target_compile_definitions(test_matrix_audio PRIVATE
@@ -622,6 +631,16 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_matrix_pass_recording PRIVATE datapump_gui_application datapump_matrix datapump)
   add_test(NAME matrix_pass_recording COMMAND test_matrix_pass_recording)
   set_tests_properties(matrix_pass_recording PROPERTIES LABELS "matrix;gui" TIMEOUT 30)
+  add_executable(test_matrix_transmit_recording tests/test_matrix_transmit_recording.cpp)
+  target_include_directories(test_matrix_transmit_recording PRIVATE src)
+  target_link_libraries(test_matrix_transmit_recording PRIVATE datapump_gui_application datapump_matrix datapump)
+  add_test(NAME matrix_transmit_recording COMMAND test_matrix_transmit_recording)
+  set_tests_properties(matrix_transmit_recording PROPERTIES LABELS "matrix;gui" TIMEOUT 30)
+  add_executable(test_matrix_gui_replay tests/test_matrix_gui_replay.cpp)
+  target_include_directories(test_matrix_gui_replay PRIVATE src)
+  target_link_libraries(test_matrix_gui_replay PRIVATE datapump_gui_application datapump_matrix datapump)
+  add_test(NAME matrix_gui_replay COMMAND test_matrix_gui_replay)
+  set_tests_properties(matrix_gui_replay PROPERTIES LABELS "matrix;gui" TIMEOUT 30)
   # The family replays check a wall-clock deadline. Do not compete with
   # another complete Matrix simulation during this check.
   set_tests_properties(gui_matrix PROPERTIES RUN_SERIAL TRUE)

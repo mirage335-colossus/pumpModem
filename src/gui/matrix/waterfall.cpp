@@ -1261,10 +1261,10 @@ std::string Waterfall::inspector_text() const {
     return output.str();
 }
 
-std::string Waterfall::decision_text() const {
+std::string Waterfall::decision_text(bool recorded) const {
     const auto* reference = selected_ref();
     if (!reference) return live_rows_.empty()?"Waiting for a scored Matrix receipt":
-        replay_through_?"Waiting for a scored replay receipt\nRaw FFT and IQ are observations only":
+        (replay_through_||recorded)?"Waiting for a scored replay receipt\nRaw FFT and IQ are observations only":
         "Live capture pending detector scoring\nRaw FFT and IQ are observations only";
 
     const auto& receipt = *reference->receipt;
@@ -1401,15 +1401,15 @@ std::string_view Waterfall::view_title() const {
     return "Detector waterfall";
 }
 
-std::string Waterfall::live_caption() const {
+std::string Waterfall::live_caption(bool recorded) const {
     std::ostringstream text;
-    if (live_rows_.empty()) return "Waiting for live IQ capture";
+    if (live_rows_.empty()) return recorded?"Waiting for recorded IQ":"Waiting for live IQ capture";
     if (!follow_) {
         const auto end=selected_capture_end();
         return "History · "+number(end/static_cast<double>(iq_rate()),2)+
             " s · "+inspector_text();
     }
-    text << "Live capture · " << iq_rate() << " IQ samples/s";
+    text << (recorded?"Recorded pass":"Live capture") << " · " << iq_rate() << " IQ samples/s";
     if (!live_rows_.empty()) {
         const auto first = live_rows_.front().capture->first_sample;
         const auto& last = *live_rows_.back().capture;

@@ -402,6 +402,11 @@ struct SessionUpdate {
     std::optional<std::size_t> receive_calendar{};
 };
 
+// The stage of the propagated error or terminal outcome. Only listen's
+// calling thread writes it. Inspect after return or exception, never while
+// capture is running. This does not infer which concurrent event came first.
+enum class ReceiveStage { unknown, setup, input, conversion, scoring, stopped, finished };
+
 class CaptureOverflow : public Error {
 public:
     using Error::Error;
@@ -429,6 +434,16 @@ struct RecordedCapture {
     bool discontinuity = false, ended = false;
 };
 using RecordCapture = std::function<void(const RecordedCapture&)>;
+// A finite, receive-only PCM source. Each callback borrows unchanged 48 kHz
+// mono samples and the capture-time metadata which belongs to those samples.
+// The ordinary converter, receiver and bounded queues process replay exactly
+// as they process live capture. The source may block on the callback and must
+// honor cancellation. It must never synthesize missing audio or a quiet tail.
+struct CaptureReplay {
+    audio::StreamFormat format;
+    bool tuned = false;
+    std::function<void(const RecordCapture&, std::stop_token)> read;
+};
 using ObserveTone = std::function<void(ScopeTone)>;
 using PlaybackProgress = std::function<void(std::uint64_t supplied_frames,
                                            std::uint64_t total_frames)>;
@@ -551,7 +566,8 @@ void listen(const Profile&, const Crypto&, const Search&, std::string_view devic
             ReceiveCalibration calibration = {},
             std::span<const ReceiveAlternative> alternatives = {},
             const audio::CaptureMonitor& tuned_observer = {},
-            const RecordCapture& record_capture = {});
+            const RecordCapture& record_capture = {},
+            const CaptureReplay* replay = nullptr, ReceiveStage* receive_stage = nullptr);
 // Consecutive Matrix words form one scheduled audio transmission. Payloads
 // are 10-bit values. A wide EME train may also pass quiet_transmit_slot for
 // exactly inter_message_quiet_slots between bursts. UTC and PCM progress

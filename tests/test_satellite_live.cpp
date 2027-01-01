@@ -15,6 +15,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <iostream>
 #include <iomanip>
 #include <numbers>
@@ -323,8 +325,11 @@ void matrix_pass_shoulders() {
         throw std::runtime_error("shoulder radio handoff failed · "+get(F::satellite_status).text);
     };
     panel.poll(early,true,true,false);
-    check(panel.maintaining()&&!panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(1.),
-          "rising shoulder did not enter receive-only maintenance");
+    check(!panel.maintaining()&&panel.channel()==145969000.&&panel.effective_watts()&&
+          !panel.begin_transmit(1.)&&!keyed()&&!tx_radio->key_entered,
+          "rising shoulder did not protect an unkeyed first Matrix word");
+    panel.commit_link(panel.channel());
+    panel.poll(early+.5,true,true,false);
     wait_for_dial(true);
     panel.poll(pass.peak_utc,true,true,false);
     check(!panel.maintaining()&&panel.channel()==145969000.&&panel.effective_watts(),
@@ -346,8 +351,9 @@ void matrix_pass_shoulders() {
           panel.live_transfer()->start_utc==opening&&!panel.begin_transmit(1.),
           "a future launch displaced RX completion or its public receive calendar");
     panel.poll(late+1.,true,true,false);
-    check(panel.maintaining()&&!panel.channel()&&panel.live_transfer()->start_utc==opening,
-          "idle descending shoulder did not resume surveying");
+    check(!panel.maintaining()&&panel.channel()==145969000.&&panel.live_transfer()->start_utc==opening&&
+          !panel.begin_transmit(1.)&&!keyed()&&!tx_radio->key_entered,
+          "idle descending shoulder abandoned a possible first word or allowed early TX");
     wait_for_dial(true);
     panel.finish_transfer("End of reservation test");
     check(panel.select(F::satellite_operation,"maintain"),"explicit survey unavailable");
@@ -506,6 +512,28 @@ void receding_live_receiver(bool shared) {
     tx_radio.reset();
 }
 
+using TxFields=std::map<std::string,std::string>;
+std::vector<TxFields> saved_transmissions() {
+    const auto root=datapump::satellite::prediction_directory().parent_path()/"matrix-passes";
+    std::vector<TxFields> result;
+    if(!std::filesystem::is_directory(root))return result;
+    for(const auto& entry:std::filesystem::directory_iterator(root)) {
+        if(!entry.path().filename().string().starts_with("tx-pass-"))continue;
+        std::ifstream in(entry.path()/"tx.tsv");
+        std::string comment,header,row;
+        check(std::getline(in,comment)&&std::getline(in,header)&&std::getline(in,row)&&
+              std::filesystem::file_size(entry.path()/"meters.tsv"),"incomplete scheduled TX journal");
+        std::istringstream names(header),values(row);
+        TxFields fields;
+        for(std::string name,value;std::getline(names,name,'\t');) {
+            check(bool(std::getline(values,value,'\t'))&&!value.empty(),"missing TX journal field");
+            fields.emplace(name,value);
+        }
+        result.push_back(std::move(fields));
+    }
+    return result;
+}
+
 void one_click_live_message(ClickStart start,std::size_t index=0) {
     using namespace datapump;
     using namespace datapump::satellite;
@@ -631,7 +659,15 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
     struct ReleasePlayback {~ReleasePlayback(){hold_playback=false;}} release_playback;
     if(start==ClickStart::tracking)hold_playback=true;
     reject_open=start==ClickStart::failed_open;
+    const auto previous_logs=saved_transmissions().size();
+    const bool log_tx=start==ClickStart::tracking||start==ClickStart::failed_open;
+    if(log_tx) {
+        controller.toggle(F::matrix_record_tx,true);
+        require(controller.field(F::matrix_record_tx).checked,"Public TX log toggle rejected");
+    }
     controller.activate(C::matrix_run_operation);
+    controller.toggle(F::matrix_record_tx,true);
+    require(!controller.field(F::matrix_record_tx).checked,"Queued TX retained or accepted new log consent");
     require(controller.field(F::satellite_operation).selected=="track",
             "Transmit did not select Track Matrix");
     const auto draft_locked=[&](std::string_view expected) {
@@ -650,12 +686,14 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
                                         SatelliteSettings{.margin_db=8,.fill_pass=true});
     const auto& banner=controller.field(F::satellite_tx_plan).text;
     std::size_t frames=0;
+    std::ostringstream calendar_margin;
     for(const auto& plan:plans) {
         std::ostringstream label;
         label<<"duration "<<std::fixed<<std::setprecision(1)<<plan.word_seconds<<" s";
         if(banner.find(label.str())==banner.npos)continue;
         require(!frames,"Ambiguous scheduled DATA duration");
         frames=plan.profile.audio_samples(plan.profile.block_samples());
+        calendar_margin<<std::fixed<<std::setprecision(1)<<plan.margin_db<<" dB";
     }
     require(frames>0,"Scheduled DATA does not match a public satellite calendar");
     expected_playback_frames=frames;
@@ -684,6 +722,11 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
                 "Failed playback discarded the draft or retained radio ownership");
         controller.close();
         wait_for(controller,[&]{return controller.ready_to_close()&&active==0;},"Failed launch did not close");
+        const auto logs=saved_transmissions();
+        require(logs.size()==previous_logs+1&&std::ranges::any_of(logs,[](const auto& fields) {
+            return fields.at("playback_error")=="1"&&fields.at("keyed")=="0"&&
+                   fields.at("data_start_utc_ns")=="-"&&fields.at("waveform_complete")=="0";
+        }),"GUI close lost the failed, unkeyed TX record");
         tx_radio.reset();
         return;
     }
@@ -691,6 +734,16 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
         wait_for(controller,[]{return playback_held.load();},"Playback did not reach the observation point");
         require(draft_locked("e"),
                 "Scheduled message disappeared or became editable during playback");
+        // Pass and radio quotes the native reservation minimum. The public
+        // waveform calendar for this RS-44 fixture uses a different C/N₀.
+        const auto& pass=controller.field(F::satellite_status).text;
+        const auto begin=pass.find("min RX margin ");
+        const auto end=pass.find(" dB",begin);
+        require(begin!=pass.npos&&end!=pass.npos,"Missing booked pass margin during playback");
+        const auto minimum=pass.substr(begin,end+3-begin);
+        require(minimum!="min RX margin "+calendar_margin.str(),"Pass fixture did not distinguish calendar margin");
+        const auto& footer=controller.field(F::matrix_console_status).text;
+        require(footer.find(minimum+" est")!=footer.npos,"TX footer did not show the booked minimum RX margin");
         hold_playback=false;
     }
     const auto expected=start==ClickStart::listening?"listen":"track";
@@ -703,8 +756,25 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
     wait_for(controller,[&] {
         const auto& receipt=controller.field(F::satellite_status).text;
         return receipt.find("Window opens ")!=receipt.npos&&
-               receipt.find(" · Audio DATA committed ")!=receipt.npos&&receipt.find(" · delay +")!=receipt.npos;
+               receipt.find(" · Audio DATA committed ")!=receipt.npos&&receipt.find(" · delay +")!=receipt.npos&&
+               receipt.find(" · DATA address ")!=receipt.npos;
     },"Scheduled playback did not retain its window and committed audio opening");
+    if(log_tx) {
+        wait_for(controller,[&] {
+            return controller.field(F::satellite_status).text.find("TX recording saved")!=std::string::npos;
+        },"TX journal did not report its path in Pass and radio");
+        const auto logs=saved_transmissions();
+        require(logs.size()==previous_logs+1&&std::ranges::any_of(logs,[&](const auto& fields) {
+            return fields.at("norad")==std::to_string(mode.norad)&&fields.at("waveform_complete")=="1"&&
+                   fields.at("waiting_at_stop")=="-"&&fields.at("data_ordinal")!="-"&&fields.at("keyed")=="1"&&fields.at("keyed_utc_s")!="-"&&
+                   fields.at("prepared_utc_s")!="-"&&fields.at("authorized_utc_s")!="-"&&
+                   fields.at("automatic_power")=="1"&&fields.at("automatic_courtesy")=="0"&&
+                   fields.at("courtesy_percent_preflight")=="100"&&std::stod(fields.at("playback_gain"))==1.&&
+                   std::stod(fields.at("grid_seconds"))>0&&
+                   fields.at("frames")==std::to_string(frames)&&fields.at("cancelled")=="0"&&
+                   std::stoll(fields.at("data_start_utc_ns"))>=std::stoll(fields.at("opening_utc_ns"));
+        }),"Scheduled TX journal lost playback timing, address, keying or frame count");
+    }
     if(mode.matrix_fm()) {
         // Exercise the real Controller -> SatellitePanel -> Monitor route.
         // Only SO-50 gets a separate timer carrier before the one DATA key.
@@ -794,9 +864,23 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
                     controller.field(F::matrix_carrier_status).text.find("Aux ")!=std::string::npos,
                     "returning to Console lost its auxiliary carrier");
     }
+    require(saved_transmissions().size()==previous_logs+unsigned(log_tx),
+            "Logging was inherited by a later schedule or ran without consent");
+    if(moving) {
+        controller.toggle(F::matrix_record_tx,true);
+        controller.activate(C::matrix_run_operation);
+        require(controller.station_armed()&&!keyed(),"Missing queued close fixture");
+    }
     controller.close();
     wait_for(controller,[&]{return controller.ready_to_close()&&active==0;},
              "One-click session failed to close");
+    if(moving) {
+        const auto logs=saved_transmissions();
+        require(logs.size()==previous_logs+1&&std::ranges::any_of(logs,[](const auto& fields) {
+            return fields.at("stop_reason")=="closed"&&fields.at("frames")=="0"&&
+                   fields.at("keyed")=="0"&&fields.at("data_start_utc_ns")=="-";
+        })&&!keyed()&&output_attempts==initial_outputs+1,"Closing a queued TX lost evidence or started playback");
+    }
     tx_radio.reset();
 }
 #endif
@@ -937,12 +1021,21 @@ void scheduled_live_panel() {
         throw std::runtime_error("scheduled radio did not verify its tuned power");
     };
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
-    const auto passes=predict_passes(orbit,{point->latitude_deg,point->longitude_deg},armed_at,3600.);
-    check(passes.size()==1&&passes.front().start_utc+40.<opening,"missing pre-launch survey interval");
-    panel.poll(passes.front().start_utc+10.,true,true,false);
+    const Site local{point->latitude_deg,point->longitude_deg};
+    const auto passes=predict_passes(orbit,local,armed_at,3600.);
+    check(passes.size()==1&&passes.front().start_utc+40.<opening,"missing pre-launch receive interval");
+    // Background observation can use the gap before the guarded 5-degree
+    // Matrix window. The receiver still has geometric visibility here.
+    const double survey_utc=passes.front().start_utc-60.;
+    check(orbit.at(survey_utc,local)->elevation_deg>0.,"pre-window survey fixture is below the horizon");
+    panel.poll(survey_utc,true,true,false);
     check(panel.maintaining()&&panel.live_transfer()==plan&&plan->start_utc==opening&&
           !panel.begin_transmit(1.)&&!keyed()&&!tx_radio->key_entered,
-          "rising-pass survey displaced the reservation or allowed early TX");
+          "pre-window survey displaced the reservation or allowed early TX");
+    panel.poll(passes.front().start_utc+10.,true,true,false);
+    check(!panel.maintaining()&&panel.channel()==145969000.&&panel.live_transfer()==plan&&
+          plan->start_utc==opening&&!panel.begin_transmit(1.)&&!keyed()&&!tx_radio->key_entered,
+          "automatic first-word reception displaced the reservation or allowed early TX");
 #endif
     panel.poll(opening-10,true,true,false);
     check(!panel.maintaining()&&panel.live_transfer()==plan&&panel.channel(),

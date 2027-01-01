@@ -929,6 +929,34 @@ calendars' fine-search radii. The longer AO-7 A check streams one
 573.44 s word and five quiet slots. The archive replay uses local
 recordings in `_ref/`. None of these checks needs a connected radio.
 
+#### RS-44 recorded receive checks
+
+The regular Matrix group checks the capture reader, replay transport,
+GUI file service, recorder end reasons, TX logging and receiver tracking.
+For the [archived Colorado field recording](../_ref/satellites/RS-44/20270101-0125/README.md),
+run the following optional checks from the repository root. Keep the
+four PCM parts in place. The first replay uses the GUI controller and
+the recorded public calendars. The remaining checks exercise the native
+receiver with fixed test resources and public RS-44 geometry.
+
+```sh
+cmake --build build/dev --target test_matrix_gui_replay test_matrix_capture_replay
+capture=_ref/satellites/RS-44/20270101-0125/pass/calibrated/data/datapump/matrix-passes/pass-1798767015372717-0
+build/dev/test_matrix_gui_replay --recorded "$capture/capture.tsv"
+build/dev/test_matrix_capture_replay --rs44 "$capture"
+build/dev/test_matrix_capture_replay --rs44 "$capture" 320
+build/dev/test_matrix_capture_replay --rs44 "$capture" 320 60
+build/dev/test_matrix_capture_replay --rs44-auto "$capture" 320
+```
+
+The second argument after `--rs44` adds Hz to the recorded first-mixer
+offset. The third moves the capture and its tuning deadlines by seconds.
+The 60 s wrong-UTC control must produce no DATA. The positive controls
+require the expected word and address followed by pass-end closure. The
+last command uses the five public Auto calendars from the station record
+in place of the single recorded 160-look calendar.
+See [the evidence and limits](validation.md#rs-44-receive-and-transmit-evidence-1-january-2027-utc).
+
 #### AO-73 recorded receive checks
 
 For the [31 December AO-73 capture](../_ref/satellites/AO-73/20261231-1107/README.md)

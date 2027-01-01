@@ -1,5 +1,6 @@
 #include "pass_recording.hpp"
 
+#include "datapump/matrix/recorded_capture.hpp"
 #include "datapump/satellite/storage.hpp"
 
 #include <algorithm>
@@ -26,10 +27,10 @@
 namespace datapump::gui::matrix_ui {
 namespace {
 constexpr std::size_t queue_audio_limit=32, event_limit=4096, block_limit=48'000;
-constexpr std::uint64_t sample_limit=48'000ULL*900;
+constexpr auto sample_limit=matrix::recorded_capture_sample_limit;
 static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559);
 
-std::filesystem::path reserve_directory(std::filesystem::path path) {
+std::filesystem::path reserve_directory(std::filesystem::path path,bool transmit) {
     const auto create=[](const std::filesystem::path& directory) {
 #if defined(__linux__)
         if(::mkdir(directory.c_str(),0700)==0)return true;
@@ -46,11 +47,12 @@ std::filesystem::path reserve_directory(std::filesystem::path path) {
     }
     auto parent=satellite::prediction_directory().parent_path()/"matrix-passes";
     std::filesystem::create_directories(parent);
+    const auto prefix=transmit?"tx-pass-":"pass-";
     const auto now=std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     static std::atomic_uint64_t sequence{};
     for(unsigned i=0;i<100;++i) {
-        path=parent/("pass-"+std::to_string(now)+"-"+std::to_string(sequence.fetch_add(1)));
+        path=parent/(std::string(prefix)+std::to_string(now)+"-"+std::to_string(sequence.fetch_add(1)));
         if(create(path))return path;
     }
     throw std::runtime_error("Cannot reserve a Matrix recording directory");
@@ -59,6 +61,33 @@ std::filesystem::path reserve_directory(std::filesystem::path path) {
 void optional(std::ostream& out,const std::optional<double>& value) {
     if(value)out<<*value;else out<<'-';
 }
+std::string_view end_reason_name(ReceiveEndReason reason) noexcept {
+    switch(reason) {
+        case ReceiveEndReason::completed:return "completed";
+        case ReceiveEndReason::cancelled:return "cancelled";
+        case ReceiveEndReason::receive_error:return "receive_error";
+        case ReceiveEndReason::capture_overflow:return "capture_overflow";
+        case ReceiveEndReason::cancelled_with_receive_error:return "cancelled_with_receive_error";
+        case ReceiveEndReason::cancelled_with_capture_overflow:return "cancelled_with_capture_overflow";
+    }
+    return "unknown";
+}
+std::string_view receive_stage_name(matrix::ReceiveStage stage) noexcept {
+    switch(stage) {
+        case matrix::ReceiveStage::unknown:return "unknown";
+        case matrix::ReceiveStage::setup:return "setup";
+        case matrix::ReceiveStage::input:return "input";
+        case matrix::ReceiveStage::conversion:return "conversion";
+        case matrix::ReceiveStage::scoring:return "scoring";
+        case matrix::ReceiveStage::stopped:return "stopped";
+        case matrix::ReceiveStage::finished:return "finished";
+    }
+    return "unknown";
+}
+}
+
+std::filesystem::path reserve_recording_directory(std::filesystem::path path,bool transmit) {
+    return reserve_directory(std::move(path),transmit);
 }
 
 struct PassRecording::Impl {
@@ -77,13 +106,16 @@ struct PassRecording::Impl {
     std::uint64_t sequence{},submitted{},queued_audio{},events{},lost_audio{},lost_samples{},lost_events{};
     std::atomic_uint64_t written{};
     bool gap{},closing{},finished{},failed{},limit_reached{};
+    bool session_ended{};
+    std::string session_end_reason="not_reported";
+    std::string session_end_stage="unknown";
     std::string failure;
     std::string last_carrier,last_interruption;
     std::uint64_t last_input_gaps{};
 
     Impl(const matrix::Profile& profile,const matrix::Search& search,std::filesystem::path path,
          const RecordingConfiguration& configuration)
-        :directory(reserve_directory(std::move(path))) {
+        :directory(reserve_recording_directory(std::move(path))) {
         std::ofstream manifest(directory/"session.txt",std::ios::binary);
         std::ofstream map(directory/"capture.tsv",std::ios::binary);
         std::ofstream audio(directory/"capture.f32le",std::ios::binary);
@@ -250,7 +282,9 @@ struct PassRecording::Impl {
                     if(queue.empty()&&closing) {
                         log<<sequence++<<"\tcapture_summary samples="<<written.load()
                             <<" missing_blocks="<<lost_audio<<" missing_samples="<<lost_samples
-                            <<" missing_events="<<lost_events<<" audio_limit_reached="<<limit_reached<<'\n';
+                            <<" missing_events="<<lost_events<<" audio_limit_reached="<<limit_reached
+                            <<" session_end_reason="<<session_end_reason
+                            <<" session_end_stage="<<session_end_stage<<'\n';
                         break;
                     }
                     item=std::move(queue.front());queue.pop_front();
@@ -307,7 +341,9 @@ struct PassRecording::Impl {
             <<" · "<<written.load()<<" samples";
         if(lost_audio)out<<" · "<<lost_audio<<" audio blocks missing ("<<lost_samples<<" samples)";
         if(lost_events)out<<" · "<<lost_events<<" event rows missing";
-        if(limit_reached)out<<" · 900 second audio bound reached";
+        if(limit_reached)out<<" · "<<sample_limit/48'000<<" second audio limit reached";
+        if(session_ended)out<<" · receiver "<<session_end_reason;
+        if(session_ended&&session_end_stage!="unknown")out<<" · receive stage "<<session_end_stage;
         if(failed)out<<" · "<<failure;
         return out.str();
     }
@@ -368,9 +404,26 @@ void PassRecording::update(const matrix::SessionUpdate& update) noexcept {
         }
     } catch(...) {impl_->event("receiver_event_unavailable=1");}
 }
-void PassRecording::ending(bool failed,bool cancelled) noexcept {
-    impl_->event(std::string("session_end capture_failed=")+(failed?"1":"0")+
-        " cancelled="+(cancelled?"1":"0"));
+void PassRecording::ending(ReceiveEndReason reason,matrix::ReceiveStage stage) noexcept {
+    try {
+        std::unique_lock lock(impl_->mutex);
+        if(impl_->session_ended)return;
+        impl_->session_ended=true;
+        impl_->session_end_reason=end_reason_name(reason);
+        impl_->session_end_stage=receive_stage_name(stage);
+        if(impl_->closing)return;
+        if(impl_->failed||impl_->events>=event_limit) {++impl_->lost_events;return;}
+        impl_->queue.emplace_back(Impl::Event{impl_->sequence++,
+            "session_end reason="+impl_->session_end_reason+" stage="+impl_->session_end_stage});
+        ++impl_->events;
+        lock.unlock();impl_->ready.notify_one();
+    } catch(...) {
+        std::lock_guard lock(impl_->mutex);
+        impl_->session_ended=true;
+        impl_->session_end_reason="event_unavailable";
+        impl_->session_end_stage="unknown";
+        ++impl_->lost_events;
+    }
 }
 void PassRecording::request_finish() noexcept {
     {std::lock_guard lock(impl_->mutex);impl_->closing=true;}
@@ -481,8 +534,8 @@ void ReceiveRecording::audio(const matrix::RecordedCapture& block) noexcept {
 void ReceiveRecording::update(const matrix::SessionUpdate& update) noexcept {
     if(const auto writer=impl_->active.load(std::memory_order_acquire))writer->update(update);
 }
-void ReceiveRecording::ending(bool failed,bool cancelled) noexcept {
-    if(const auto writer=impl_->active.load(std::memory_order_acquire))writer->ending(failed,cancelled);
+void ReceiveRecording::ending(ReceiveEndReason reason,matrix::ReceiveStage stage) noexcept {
+    if(const auto writer=impl_->active.load(std::memory_order_acquire))writer->ending(reason,stage);
 }
 std::string ReceiveRecording::status() const {return impl_->status();}
 void ReceiveRecording::request_finish() noexcept {impl_->request_finish();}

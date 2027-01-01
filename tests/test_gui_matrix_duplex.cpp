@@ -493,11 +493,17 @@ void scheduled_playback() {
         check(false,failure);
     };
     wait([&]{return session.listening();},"No RX while waiting for the pass");
-    wall+=29.;
+    // Check the idle wait before the 10 s preparation interval. Inside
+    // that interval the half-duplex handoff reserves output while unkeyed.
+    wall+=18.;
     session.poll(true);
     check(session.field(F::matrix_operation_status).text.find("manual PTT")!=std::string::npos,
           "Scheduled TX hid manual keying");
     check(output_attempts==before&&!session.transmitting(),"Early playback during pass wait");
+    wall+=11.;
+    session.poll(true);
+    check(session.field(F::matrix_operation_status).text.find("manual PTT")!=std::string::npos&&
+          output_attempts==before&&!output_open,"Preflight hid manual PTT or played early");
     wall+=4.5; // Include the UTC opening-grid alignment, still within the launch guard.
     fail_output=true;
     wait([&]{return output_attempts>before&&!session.transmitting()&&session.listening();},
@@ -510,11 +516,11 @@ void scheduled_playback() {
     wall=now()-36.;
     arm();
     wait([&]{return session.listening();},"No RX after rescheduling");
+    hold_capture_end=true;
     wall+=29.;
     session.poll(true);
     // A timely launch can take over five simulated seconds to drain
     // capture. Stay within the original 15 s reservation in that case.
-    hold_capture_end=true;
     wall+=4.5;
     session.poll(true);
     wall+=4.;

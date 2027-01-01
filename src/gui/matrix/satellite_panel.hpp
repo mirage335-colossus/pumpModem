@@ -121,12 +121,14 @@ public:
     std::optional<std::string> calibration_context(bool require_verified=true) const;
     void retain_if_pep(bool confirmed);
     bool transmit_configured(double applied_watts) const;
-    bool begin_transmit(double applied_watts,const matrix::Profile& profile={});
+    bool begin_transmit(double applied_watts,const matrix::Profile& profile={},
+                        std::shared_ptr<satellite::TransmitMeterLog> meters={});
     bool radio_transmission() const {return transmitting_watts_.has_value();}
     bool automatic_ptt(bool noise=false) const;
     matrix::TransmitPower transmit_power(bool noise=false,bool allow_drive=false);
     void update_transmit_power(double utc);
-    std::string end_transmit();
+    std::string end_transmit(Ic7100TransmitSnapshot* snapshot=nullptr);
+    void tx_log_notice(std::string text) {tx_log_notice_=std::move(text);dirty_=true;}
     std::optional<double> cn0() const {return cn0_;}
     std::optional<std::pair<double,double>> virtual_link_budget() const {
         if(!cn0_||!link_margin_||!std::isfinite(*cn0_)||!std::isfinite(*link_margin_))return {};
@@ -487,7 +489,7 @@ private:
     };
     std::shared_ptr<DrivePlayback> drive_;
     std::string drive_notice_;
-    std::string last_tx_notice_;
+    std::string last_tx_notice_,tx_log_notice_;
     decltype(SatelliteHardware::discover) discover_;
     decltype(SatelliteHardware::playback) playback_;
     Ic7100Playback read_playback(const Ic7100Usb&) const;

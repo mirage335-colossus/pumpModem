@@ -84,10 +84,10 @@ public:
     std::size_t scope_window_samples() const;
     void select_row(std::size_t newest_index);
     std::string inspector_text() const;
-    std::string decision_text() const;
+    std::string decision_text(bool recorded=false) const;
     std::string band_caption() const;
     std::string_view view_title() const;
-    std::string live_caption() const;
+    std::string live_caption(bool recorded=false) const;
     std::string scope_caption() const;
     BitmapSource scope_source(unsigned width = 640, unsigned height = 112) const;
     std::string tone_caption(bool fallback_to_iq = false) const;

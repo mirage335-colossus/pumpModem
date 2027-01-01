@@ -58,6 +58,187 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## RS-44 receive and transmit evidence, 1 January 2027 UTC
+
+The [Cedar Park field report](../_ref/satellites/RS-44/20270101-0125/pass/RECORDING.md)
+separates station playback, web SDR reception and the later GUI decode.
+The Loveland 5° pass ran from 01:23:33.793 to 01:42:27.041 UTC. The
+491.52 s word occupied 01:31:48.096–01:39:59.616 on the reconstructed
+DATA grid. A local peak-centered survey handoff cut off about 117 s of
+that word before the receiver could hold it. The regression in
+`satellite_link` checks the archived orbit, including the last tone.
+Auto reserves the local pass plus its existing guards. This costs passive
+survey time. The test does not guarantee coverage of overlapping spacecraft,
+or of a first word outside that interval. TX eligibility is independent.
+
+Recording from the Loveland 5° rise under the former 900 s audio limit
+would also have lost the final 85.8 s of DATA. The Matrix writer and
+reader now share a 30-minute limit (86,400,000 samples or 345.6 MB
+of raw audio). This covers either local window in this example with
+the setup guards. It does not extend the independent waveform duration
+or queue limits. A recording begun too far in advance can still fill up.
+The reader accepted a sparse seven-part fixture exactly at the limit
+and rejected one sample more, missing or extra parts and mixed storage.
+Testing cancellation exposed a second boundary. A one-second recording
+row exceeded the live queue's 50 ms packet limit. Replay now splits
+these rows before admission and advances the tuning model at each
+packet, retaining the original sample indices and clock revision.
+
+### Matched wide IF checks
+
+The [native replay checks](building.md#rs-44-recorded-receive-checks)
+used the same 39,945,600 mono samples and their capture map from Loveland.
+The public profile has 160 looks, six copies and a 2.56 s position. These
+CPU comparisons used two receiver workers and the seven-calendar cutoff.
+The decoder received neither the expected text nor a known opening.
+The test compared its output against the archive afterward.
+
+| First-mixer change | Clock change | Coarse tracking | Score | Cutoff | DATA |
+|---|---|---|---:|---:|---|
+| +320 Hz | none | Held-tone discriminator disabled | 8.570 | 8.851 | None |
+| +320 Hz | none | Held-tone discriminator enabled | 9.125 | 8.851 | 1004 |
+| None | none | Held-tone discriminator enabled | 9.496 | 8.851 | 1004 |
+| +320 Hz | +60 s | Held-tone discriminator enabled | 6.309 | 8.851 | None |
+
+The +320 Hz adjustment undoes the recorded receiver-specific trim while
+keeping sample timing fixed. It does not reproduce the separate 2× ALSA
+run. A matched diagnostic build disabled only the held-tone discriminator
+for the first row. A longer history alone still followed the crossing
+carrier. Requiring recurring fine peaks in disjoint looks stabilized the
+coarse center. This result supports that choice for this pass. It cannot
+identify the interferer or determine a universal trim.
+
+Both positives recovered the ten-bit word for `ab3pi` at UTC address
+878304252. The recorded geometric pass end closed a possibly partial
+message. The audio did not establish five scored quiet slots. The replay
+reported two input gaps. The original recording writer reported zero
+missing samples. These counters describe different stages.
+
+With the same +320 Hz change, the five public Auto calendars (160, 80,
+40, 20 and 10 looks in that order) recovered just the same word on
+calendar 0. It scored 9.12532234 against 8.85093498, with two input gaps
+and one pass-end closure. Unpaced replay processed 832.2 s of audio in
+269.917 s with a peak backlog of 5,756,696 IQ samples. This checks
+acquisition with competing calendars. It does not qualify sustained
+live service, reception at a different site or a false-alarm rate.
+
+### Reproduction and build identities
+
+The trials used the working changes based on
+`fc42d7642392352a2601c3c44b1a48306f725b79`, Linux x86-64, GCC 14.2.0
+and CMake/Ninja Release (`-O3 -DNDEBUG`). The calibrated session's four
+PCM parts, capture index, events and session descriptor matched the
+[archive checksums](../_ref/satellites/RS-44/20270101-0125/SHA256SUMS).
+The matched trials used the same receiver sources. The disabled control
+set `longest_tone_seconds` to zero unconditionally at the held-slew guard
+in `src/matrix/audio.cpp` and relinked the test with that object. Its
+positive-case assertion failed as expected. The production rule retains
+the original tracker when the declared residual slew cannot support the
+longer observation.
+
+| Executed comparison | Executable SHA-256 |
+|---|---|
+| Matched single-calendar trials and wrong UTC | `9596963b184868b3c302201180866f57ef09ea91e5e88364e61d383f161a7b7d` |
+| Disabled control | `0673f8e315add977916520d1e23c864fa89487e94c436746724a4e8d7d271bc9` |
+| Five-calendar trial | `a2ca0f2480f138333b139749cbd650c188a5ede27a4735be5a1ca1c99b6cd3a1` |
+| Desktop file-picker trial | `93a600b8988878767b45ac7242ecc06a981062275610f9335b843e11b032fd2b` |
+| GUI controller after status corrections | `b7ccbd5a54a9bc3348d430063ae98e6a3191f4209f48f74801d32ffe930c7956` |
+
+The matched source fingerprint was
+`c6dadfa5fe4bba1ee393665e122a0099187a9ae9561b4e1859a6c7c64b3679fa`
+from `sha256sum src/matrix/audio.cpp src/matrix/satellite_if.hpp src/matrix/recorded_capture.cpp tests/test_matrix_capture_replay.cpp | sha256sum`.
+The desktop and five-calendar trials preceded the residual slew guard.
+All five RS-44 calendars meet that guard. The matched trials and GUI
+controller check included the guard. These identities precede the
+additional receive-stage diagnostics and identify experiments only.
+
+After extending the recording limit and adding stop diagnostics, the
+desktop file-picker check ran again on executable
+`772bf8f773c6ebf507b65a4108f0ddfbdf1f14090e6f689da0a4b4927cd65cc3`.
+An initial automation attempt remained on the live page. Waiting for the
+Satellite page and confirming the file dialog established that the retry
+actually entered replay. The status and result below were visible together.
+
+The subsequent packet-splitting and cooperative DSP stop fixes left
+the same GUI controls and acquisition thresholds in place. The normal
+`./build.sh --build-jobs 3` build and the final replay checks used the
+following executables.
+
+| Build output | SHA-256 |
+|---|---|
+| `datapump-gui` | `e3d3f7733bad63cf2c38d37f4949e17b4d46aa9f8258cc702e6f909f94a0a174` |
+| `test_matrix_gui_replay` | `e8fc12e44cd7d39fca538d316314452501429a701d8ad26610b91db5eb7e360a` |
+| `test_matrix_capture_replay` | `d7cac82322cd0f178461359eb0d29bfd1d76c6054756ef14b660d0a2f1b433c9` |
+
+The 43 changed source, test and build files relative to the base above
+gave `be1a54af264d02282a658877632d33bf76fad19b126531cd8440205fbd3d11c9`
+when their repository-relative names were sorted in the C locale and
+the output of `sha256sum` over those files was hashed with `sha256sum`.
+
+All 11 final focused CTests passed. They cover capture transport and
+storage, satellite link and simulated live operation including FM, both
+recorders, GUI replay, duplex handoff, GUI startup and the shared FFT.
+The archived GUI controller replay again displayed the partial word
+`ab3pi`. The +320 Hz single-calendar rerun recovered DATA 1004 at
+878304252 with the same 9.12532234 score. These are focused regression
+checks. No GPU throughput, release or new hardware qualification was run.
+
+### Desktop replay and station checks
+
+In an isolated display with no network, physical sound devices or station
+serial ports, the ordinary FLTK `datapump-gui` opened the archived
+`capture.tsv` through **Replay pass**. **Received signals** showed
+`878304252`, 8.19 min and `ab3pi` with **Pass ended · possibly partial
+text**. A separate GUI controller check verified the same text, address
+and incomplete end condition without audio acquisition, device discovery
+or clock adjustment. The initial desktop trial exposed stale live-receiver
+labels. On the retry the panel showed **Offline replay · RS-44/scheduled**
+and **Radio released · TX disabled**. The spectrum said **Recorded pass**
+and **Live receive** was available to restore the station.
+This verifies reception from saved analog audio. It does not qualify
+live WebSDR transport or use of a simplex radio to
+receive while transmitting.
+
+The original session reported both a capture error and cancellation
+after pass closure. Its exact cause remains unknown. The recorder now
+retains a separate end reason and the stage of the propagated failure.
+Tests inject bad setup, bad sample metadata, unsupported IF bandwidth
+during conversion and a failing receiver update. The audio provider's
+cooperative stop and a deliberate scoring exit have a separate outcome.
+An input stall or overrun during cancellation still counts as an error.
+Writer tests check that cleanup cannot replace the first recorded end.
+
+The scheduled IC-7100 checks used a fake CI-V transport and PCM endpoints.
+They exercised unkeyed preparation, changing split and power, final
+authorization, audio delivery, a forced open failure, closing a queued
+request and release back to RX. The manual PTT indication stays visible
+during capture shutdown. The tests compare actual provider frame counts,
+the DATA address, and the saved timing and power-policy fields. The
+archive's actual opening was one 2.048 s grid interval later than planned.
+It did not retain the limiting readiness check. The new log separates
+the earliest authorization, committed DATA start and last pending check
+when a launch expires. Separate monitor checks cover missing and zero
+raw readings, bounded overflow, session isolation and Console meters.
+The optional log preserves sparse
+readbacks. It cannot confirm radiated watts, antenna efficiency, reception
+or the precise RF onset. No new over-the-air transmission was used.
+
+The [link-budget reconstruction](../_ref/satellites/RS-44/20270101-link-budget/README.md)
+reproduced the booked 23.2 dB minimum and the unrelated +41.3 dB
+waveform reference margin in the archived TX footer. The scheduled
+`satellite_live` test holds fake playback open and checks that the footer
+matches **Pass and radio** to one decimal on a case where the two
+margins differ. This check, `satellite_live_fm`, `gui_matrix_duplex`
+and `gui_self_check` passed on the footer revision. They test display and
+controller behavior. The recorded tone comparison leaves the physical
+budget uncalibrated.
+
+The original research archive remains unchanged. The isolated desktop
+screens and local test receipts under `local-evidence/rs44-improvement-gui/`
+and `local-evidence/rs44-improve/` support review of the implementation.
+Retire those local copies after review. The reconstruction instructions
+and source recordings remain in the repository.
+
 ## Satellite Auto drive and interrupted AO-73 reception, 31 December 2026 UTC
 
 ### What caused the power shortfall

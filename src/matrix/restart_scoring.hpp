@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/types.hpp"
+#include "../dsp_cancelled.hpp"
 #include "scoring.hpp"
 
 #include <algorithm>
@@ -140,13 +141,13 @@ inline std::vector<CarrierRestartCandidate> nominate_carrier_restarts(
         std::ranges::fill(after, FragmentChoices{});
 #if defined(DATAPUMP_MATRIX_RESTART_AVX2)
         if (tile_words == 1) {
-            if (stop.stop_requested()) throw Error("Matrix carrier restart search was cancelled.");
+            if (stop.stop_requested()) throw DspCancelled("Matrix carrier restart search was cancelled.");
             collect_centers(power, positions, tones, first_word, first_shift, last_shift, false, before.data());
             collect_centers(power, positions, tones, first_word, first_shift, last_shift, true, after.data());
         } else
 #endif
         for (int shift = first_shift; shift <= last_shift; ++shift) {
-            if (stop.stop_requested()) throw Error("Matrix carrier restart search was cancelled.");
+            if (stop.stop_requested()) throw DspCancelled("Matrix carrier restart search was cancelled.");
             std::array<double, word_tile> prefix{}, suffix{};
             const auto accumulate = [&](unsigned tone, unsigned split, auto& sums, auto& choices) {
                 const auto row = power.subspan(std::size_t(tone) * projection_bins);

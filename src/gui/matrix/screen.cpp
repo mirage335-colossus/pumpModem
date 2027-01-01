@@ -165,7 +165,7 @@ bool satellite_field(Field field) {
 }
 bool owns(Field field) {
     return satellite_field(field)||field==Field::matrix_mfsk_message_words||
-           field==Field::matrix_record_pass||field==Field::matrix_recording_status||
+           field==Field::matrix_record_pass||field==Field::matrix_record_tx||field==Field::matrix_recording_status||
            (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
@@ -194,7 +194,7 @@ bool owns(Command command) {
            command==Command::matrix_toggle_signal_text||command==Command::matrix_previous_text_page||command==Command::matrix_next_text_page||
            command==Command::matrix_load_link_command||
            command==Command::matrix_run_operation||
-           command==Command::matrix_transmit_noise||
+           command==Command::matrix_transmit_noise||command==Command::matrix_replay_pass||
            command==Command::matrix_fhss_apply||command==Command::matrix_run_clock_suite||
            command==Command::matrix_zoom_in||command==Command::matrix_zoom_out||
            command==Command::matrix_run_suite||command==Command::matrix_cancel_suite||
@@ -410,10 +410,16 @@ void add_satellite_screen(std::vector<Control>& controls) {
     shared(F::matrix_console_status,C::none,{0,661,1200,25});
     // Keep the full clickable row inside the minimum-height Satellite page.
     setting(Kind::toggle,F::matrix_record_pass,{0,690,140,24},"Record pass",
-        "Check to record the current or next public Satellite receive session without restarting reception. Uncheck to finish recording while reception continues. Consent is consumed once. Saves up to 900 seconds of raw audio, UTC/tuning and numeric outcomes in a private instance-specific directory.");
+        "Record the current or next public Satellite receive session once. Uncheck to finish while reception continues. Saves up to 30 minutes of raw audio (346 MB), UTC, tuning and numeric outcomes in a private directory.");
+    setting(Kind::toggle,F::matrix_record_tx,{140,690,125,24},"Log TX",
+        "Save timing, power settings and raw meter replies for the first leg of the next public scheduled transmission. No audio, message, key or device identifiers. See Pass and radio for the result. Independent of Record pass.");
     auto recording=readout(F::matrix_recording_status,"Recording",page,0);
     recording.hide_label=true;recording.unslotted_height=22;recording.font_size=12;
-    add(recording,{140,690,1060,24});
+    add(recording,{405,690,795,24});
+    button(C::matrix_replay_pass,{265,690,140,24},"Replay pass",
+        "Open capture.tsv from a saved public Matrix satellite recording and decode its audio offline. "
+        "The recording supplies sample timing and public waveform geometry. Receiver decisions are recomputed. "
+        "Choose Live receive to return to the station after replay.");
 
     auto status=readout(F::satellite_status,"Pass and radio",page,0);
     status.scrollable=true;status.hide_label=true;

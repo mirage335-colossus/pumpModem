@@ -1,4 +1,5 @@
 #include "matrix/energy_search.hpp"
+#include "../dsp_cancelled.hpp"
 
 #include "matrix/lanes.hpp"
 #include "matrix/vulkan_placement.hpp"
@@ -546,7 +547,7 @@ struct EnergySearch::Impl {
                   const std::function<void(std::size_t)>& job,
                   unsigned helper_limit = std::numeric_limits<unsigned>::max()) {
         if (job_count == 0) return;
-        if (stop.stop_requested()) throw Error("Matrix scoring was cancelled.");
+        if (stop.stop_requested()) throw DspCancelled("Matrix scoring was cancelled.");
         std::unique_lock lock(mutex);
         if (pending.load(std::memory_order_acquire) || action)
             throw Error("Matrix worker pool does not allow nested batches.");
@@ -586,7 +587,7 @@ struct EnergySearch::Impl {
         batch_stop = {};
         lock.unlock();
         if (thrown) std::rethrow_exception(thrown);
-        if (cancelled) throw Error("Matrix scoring was cancelled.");
+        if (cancelled) throw DspCancelled("Matrix scoring was cancelled.");
     }
 
     void adopt_scorers(std::vector<AdapterScorer> ready) {
