@@ -1,0 +1,8 @@
+# Frozen before 2027-01-01 01:33:10 UTC, using first 31-37 seconds of DATA only.
+# Source start is actual native DATA opening 1798767108.096 UTC, ordinal 878304252.
+# delta is relative to packet-p01-minus-170ms sample UTC. Residual adds to orbit column 3.
+site	delta_s	residual_hz	status	pilot
+LV	-0.125	-320	identified expected pattern	LV-pilot-fit.txt
+NYB	0.125	1512	identified expected pattern	NY-pilot-fit.txt
+WV			unconfirmed	WV-pilot-fit.txt
+NM2			unconfirmed	NM-pilot-fit.txt

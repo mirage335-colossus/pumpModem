@@ -1,0 +1,5 @@
+ALSA RUNNING observations 190 first and last (UTC epoch, hardware frames) (1798767108.4869487, 19440) (1798767599.0752163, 23567520)
+Inferred start from first four and first 10 median [1798767108.0819488, 1798767108.0833375, 1798767108.0847688, 1798767108.082302] 1798767108.082405
+Hardware pointer strictly increasing True
+Mixer during playback {'[-8.00dB]'} last state 1798767655.987822991	closed 105 [-23.00dB] [on]
+This is sampled playback status, not a measurement of forward RF watts.

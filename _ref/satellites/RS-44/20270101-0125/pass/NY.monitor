@@ -1,0 +1,42 @@
+1798766274972 NY ws://w2ndg.mynetgear.com:8073/ws/ USB 435622000 90-23000 Hz 48000 sps, stop 2027-01-01T01:49:00.000Z
+1798766275524 NY config undefined undefined adpcm true undefined undefined {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766275524 NY clients 3
+1798766275524 NY config undefined undefined adpcm true undefined undefined {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766276200 NY config 137000000 2048000 adpcm true rtlsdr 9a18029c-5b5c-43e2-a84c-85ee1228bf81 {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766276502 NY UHF [{"id":"rtlsdr|c5efff74-10f3-4c2b-9d8d-8118beb9ac9a","name":"RTL-SDR USB Stick 432 - 434"},{"id":"rtlsdr|75b15925-7511-48f1-8136-f63bd877521f","name":"RTL-SDR USB Stick 434 - 436"},{"id":"rtlsdr|582999cc-20af-447c-b5a5-56f952b21ba9","name":"RTL-SDR USB Stick 436 - 438"},{"id":"rtlsdr|70cm","name":"RTL-SDR USB Stick 70cm HotSpots"},{"id":"rtlsdr|67641354-fcea-4021-bab4-fd4e4364cd85","name":"RTL-SDR USB Stick 70cm LOW 440-442"},{"id":"rtlsdr|a2483e8c-387c-4130-ab0f-7840f96a97b0","name":"RTL-SDR USB Stick 70cm LOW 442-444"},{"id":"rtlsdr|2f8c4348-d18d-4bb0-8cbf-60e064974a04","name":"RTL-SDR USB Stick 70cm MID 444-446"},{"id":"rtlsdr|d7cdc08e-1f3a-4f27-a895-9ebedbf094a6","name":"RTL-SDR USB Stick 70cm MID 446-448"},{"id":"rtlsdr|f466429a-190d-459c-b857-3824aa30ccef","name":"RTL-SDR USB Stick 70cm High 448-450"},{"id":"rtlsdr|cbaf3fdc-a3cb-4e06-9ed4-abc41527e557","name":"RTL-SDR USB Stick ISM 433 Mhz"},{"id":"6dbad004-bae6-4cbc-9bee-dfc33da724e8|4d5692b8-1d4b-42ce-a192-334814ad153e","name":"RTL-SDR V4 434 - 436"},{"id":"6dbad004-bae6-4cbc-9bee-dfc33da724e8|f286f2a8-10ca-4916-9037-1712f0fa0a76","name":"RTL-SDR V4 436 - 438"}]
+1798766276503 NY select 6dbad004-bae6-4cbc-9bee-dfc33da724e8|4d5692b8-1d4b-42ce-a192-334814ad153e RTL-SDR V4 434 - 436
+1798766277101 NY config null null adpcm true rtlsdr null {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766277994 NY config 4000000 2148000 adpcm true 6dbad004-bae6-4cbc-9bee-dfc33da724e8 65d4c918-e18b-4b7b-836c-78181bfceee3 {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766291059 NY clients 2
+1798766291141 NY clients 2
+1798766310047 NY NY-RS44-1 no-audio 0
+1798766310053 NY NY-RS44-1 closed 1006 0
+1798766319618 NY config undefined undefined adpcm true undefined undefined {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766319618 NY clients 2
+1798766319618 NY config undefined undefined adpcm true undefined undefined {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766320241 NY config 137000000 2048000 adpcm true rtlsdr 9a18029c-5b5c-43e2-a84c-85ee1228bf81 {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766320569 NY UHF [{"id":"rtlsdr|c5efff74-10f3-4c2b-9d8d-8118beb9ac9a","name":"RTL-SDR USB Stick 432 - 434"},{"id":"rtlsdr|75b15925-7511-48f1-8136-f63bd877521f","name":"RTL-SDR USB Stick 434 - 436"},{"id":"rtlsdr|582999cc-20af-447c-b5a5-56f952b21ba9","name":"RTL-SDR USB Stick 436 - 438"},{"id":"rtlsdr|70cm","name":"RTL-SDR USB Stick 70cm HotSpots"},{"id":"rtlsdr|67641354-fcea-4021-bab4-fd4e4364cd85","name":"RTL-SDR USB Stick 70cm LOW 440-442"},{"id":"rtlsdr|a2483e8c-387c-4130-ab0f-7840f96a97b0","name":"RTL-SDR USB Stick 70cm LOW 442-444"},{"id":"rtlsdr|2f8c4348-d18d-4bb0-8cbf-60e064974a04","name":"RTL-SDR USB Stick 70cm MID 444-446"},{"id":"rtlsdr|d7cdc08e-1f3a-4f27-a895-9ebedbf094a6","name":"RTL-SDR USB Stick 70cm MID 446-448"},{"id":"rtlsdr|f466429a-190d-459c-b857-3824aa30ccef","name":"RTL-SDR USB Stick 70cm High 448-450"},{"id":"rtlsdr|cbaf3fdc-a3cb-4e06-9ed4-abc41527e557","name":"RTL-SDR USB Stick ISM 433 Mhz"},{"id":"6dbad004-bae6-4cbc-9bee-dfc33da724e8|4d5692b8-1d4b-42ce-a192-334814ad153e","name":"RTL-SDR V4 434 - 436"},{"id":"6dbad004-bae6-4cbc-9bee-dfc33da724e8|f286f2a8-10ca-4916-9037-1712f0fa0a76","name":"RTL-SDR V4 436 - 438"}]
+1798766320569 NY select 6dbad004-bae6-4cbc-9bee-dfc33da724e8|4d5692b8-1d4b-42ce-a192-334814ad153e RTL-SDR V4 434 - 436
+1798766321138 NY config null null adpcm true rtlsdr null {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766322073 NY config 4000000 2148000 adpcm true 6dbad004-bae6-4cbc-9bee-dfc33da724e8 65d4c918-e18b-4b7b-836c-78181bfceee3 {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766325776 NY config 4000000 2048000 adpcm true 6dbad004-bae6-4cbc-9bee-dfc33da724e8 4d5692b8-1d4b-42ce-a192-334814ad153e {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766325953 NY config 435000000 2048000 adpcm true 6dbad004-bae6-4cbc-9bee-dfc33da724e8 4d5692b8-1d4b-42ce-a192-334814ad153e {"lat":41.74308783474001,"lon":-74.02872667382042}
+1798766326076 NY NY-RS44-2 start 435000000 435622000
+1798766326279 NY NY-RS44-2 audio 1466
+1798766341287 NY NY-RS44-2 audio 364346
+1798766356322 NY NY-RS44-2 audio 728734
+1798766371388 NY NY-RS44-2 audio 1093122
+1798766386423 NY NY-RS44-2 audio 1456002
+1798766401461 NY NY-RS44-2 audio 1820390
+1798766416467 NY NY-RS44-2 audio 2183262
+1798766431542 NY NY-RS44-2 audio 2547650
+1798766446620 NY NY-RS44-2 audio 2913554
+1798766461657 NY NY-RS44-2 audio 3276434
+1798766474494 NY clients 3
+1798766474844 NY NY-RS44-2 closed 1006 3592438
+1798766484240 NY NY-RS44-3 
+1798766484240 NY NY-RS44-3 closed 1006 0
+1798766493448 NY NY-RS44-4 
+1798766493477 NY NY-RS44-4 closed 1006 0
+1798766502660 NY NY-RS44-5 
+1798766502661 NY NY-RS44-5 closed 1006 0

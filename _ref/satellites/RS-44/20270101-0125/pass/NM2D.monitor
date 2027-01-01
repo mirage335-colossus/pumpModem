@@ -1,0 +1,12 @@
+1798767567668 NM ws://www.kd5oh.net:8073/ws/ USB 435622000 90-23000 Hz 48000 sps, stop 2027-01-01T01:49:00.000Z
+1798767568166 NM clients 1
+1798767568317 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798767568318 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798767568784 NM config 52000000 4000000 adpcm true sdrplay 6m {"lat":32.74884,"lon":-105.9776}
+1798767572192 NM UHF [{"id":"rtlsdr|433 MHZ ISM","name":"RTL-SDR 433 MHZ ISM"},{"id":"rtlsdr|428-430 UHF","name":"RTL-SDR 428-430 UHF"},{"id":"rtlsdr|430-432 UHF","name":"RTL-SDR 430-432 UHF"},{"id":"rtlsdr|432-434 UHF","name":"RTL-SDR 432-434 UHF"},{"id":"rtlsdr|434-436 UHF","name":"RTL-SDR 434-436 UHF"},{"id":"rtlsdr|438-440 UHF","name":"RTL-SDR 438-440 UHF"},{"id":"rtl2|433 MHZ ISM","name":"RTL-2 433 MHZ ISM"},{"id":"rtl2|428-430 UHF","name":"RTL-2 428-430 UHF"},{"id":"rtl2|430-432 UHF","name":"RTL-2 430-432 UHF"},{"id":"rtl2|432-434 UHF","name":"RTL-2 432-434 UHF"},{"id":"rtl2|434-436 UHF","name":"RTL-2 434-436 UHF"},{"id":"rtl2|438-440 UHF","name":"RTL-2 438-440 UHF"},{"id":"sdrplay|ism433","name":"SDRPlay 433MHz ISM"}]
+1798767572193 NM select rtl2|434-436 UHF RTL-2 434-436 UHF
+1798767572585 NM config null null adpcm true sdrplay null {"lat":32.74884,"lon":-105.9776}
+1798767573837 NM config 435000000 2048000 adpcm true rtl2 434-436 UHF {"lat":32.74884,"lon":-105.9776}
+1798767573946 NM NM2-RS44D-1 start 435000000 435622000
+1798767578751 NM NM2-RS44D-1 audio 1466
+1798767588357 NM NM2-RS44D-1 closed 1006 54382

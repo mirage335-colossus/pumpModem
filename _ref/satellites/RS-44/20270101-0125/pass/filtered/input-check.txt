@@ -1,0 +1,7 @@
+ALSA echoes match the first 60998400 audio bytes after the 44-byte WAV header
+Source ../interference/static-notch.wav
+c061293d8b0da1595572e307b28ac0066b9e5f3d6d86b6242ba17391bb3af8c5  -
+a8fdddd0e03aca7655107c26801711fea7965262f2e8f6bf3d61e0b9e81865f5  ../interference/static-notch.wav
+seq	detail
+3	input_gaps=1 through_sample=73568
+12452	capture_summary samples=29882400 missing_blocks=0 missing_samples=0 missing_events=0 audio_limit_reached=0

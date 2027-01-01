@@ -1,0 +1,13 @@
+Source NM2-RS44C-4.adpcm
+Packet map NM2-RS44C-4.tsv
+Orbit table NM.orbit
+Dial Hz 435622000
+Orbit column 3, linearly interpolated, then mixed to 1650 Hz
+Measured residual Hz 2290.000000 (added to predicted RF center; positive means received center above the prediction)
+Packet lag assumption ms 170.000000
+First sample UTC Unix seconds 1798767497.424583
+Packet-clock p01 UTC 1798767497.594583 p99 UTC 1798767499.342583 spread s 1.748000
+Largest packet callback interval s 0.989000 intervals >0.5 s 13 (arrival gaps do not prove missing RF samples)
+Samples 1151900 duration s 23.997917 last sample UTC Unix seconds 1798767521.422479 output gain 0.500000
+Input peak 30062 input endpoint clips 0 output peak 11294 output clips 0
+Band shaping: fourth-order Butterworth high-pass 300 Hz and low-pass 3100 Hz; audio center target 1650 Hz

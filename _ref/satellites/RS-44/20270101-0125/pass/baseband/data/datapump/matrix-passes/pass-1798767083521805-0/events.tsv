@@ -1,0 +1,3 @@
+seq	detail
+2590	input_gaps=1 through_sample=1135384
+12002	capture_summary samples=28800000 missing_blocks=0 missing_samples=0 missing_events=0 audio_limit_reached=0

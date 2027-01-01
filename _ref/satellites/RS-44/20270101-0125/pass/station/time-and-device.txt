@@ -1,0 +1,31 @@
+Fri Jan  1 01:37:11 UTC 2027
+aidev
+               Local time: Thu 2026-12-31 19:37:11 CST
+           Universal time: Fri 2027-01-01 01:37:11 UTC
+                 RTC time: Fri 2027-01-01 01:37:11
+                Time zone: America/Chicago (CST, -0600)
+System clock synchronized: yes
+              NTP service: active
+          RTC in local TZ: no
+       Server: 74.50.48.56 (0.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: CC093677
+    Precision: 1us (-24)
+Root distance: 35.353ms (max: 5s)
+       Offset: -2.493ms
+        Delay: 37.879ms
+       Jitter: 99.279ms
+ Packet count: 1869
+    Frequency: +9.462ppm
+/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui
+d4066e870a19856ddefab213b03a7279c58d3bc91f6b63d7df03ff059ede9619  /proc/2551181/exe
+    PID    PPID     ELAPSED %CPU   RSS COMMAND
+2551181    2080       21:13 32.4 110728 datapump-gui
+2551183 2551181       21:13  0.0  1796 datapump-gui
+2571717 2571716       04:13  116 233516 datapump-gui
+                     USER        PID ACCESS COMMAND
+/dev/ttyUSB0:        user      2551181 F.... datapump-gui
+/dev/snd/pcmC2D0p:   user      2551181 F...m datapump-gui

@@ -1,0 +1,7 @@
+ALSA echoes match the first 60436800 audio bytes after the 44-byte WAV header
+Source ../manual/playback.wav
+9c9a1de7d1556ccf03f9c41b3448167273c1c79cece58a93ca56a6a22eb69260  -
+19220db6b4d0d802f921e538c7489741d57c7ba2c10a77e1c715f669c3f1afe6  ../manual/playback.wav
+seq	detail
+2590	input_gaps=1 through_sample=1135384
+12002	capture_summary samples=28800000 missing_blocks=0 missing_samples=0 missing_events=0 audio_limit_reached=0

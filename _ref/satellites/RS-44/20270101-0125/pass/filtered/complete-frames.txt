@@ -1,0 +1,2 @@
+First 2400 samples uniquely match bridge frame 436800 within the first 120 seconds.
+All 29882400 GUI frames equal the bridge PCM after the application's int16 / 32768 conversion.

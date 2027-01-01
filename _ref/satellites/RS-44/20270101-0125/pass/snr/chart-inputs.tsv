@@ -1,0 +1,6 @@
+# Final measurement outputs, produced after DATA ended. Raw recording continues separately.
+site	source_prefix	orbit	status	final_series	final_fixed20_buckets	final_fixed48_buckets	tracked_series
+LV	LV-RS44-1	LV.orbit	identified	LV-final-series.csv	LV-final-buckets.csv	LV-final-48hz-buckets.csv	LV-tracked-series.csv
+NY	NYB-RS44-1	NY.orbit	identified	NY-final-series.csv	NY-final-buckets.csv	NY-final-48hz-buckets.csv	NY-tracked-series.csv
+WV	WV-RS44-4	WV.orbit	unconfirmed; qualified tables empty		WV-final-buckets.csv	WV-final-48hz-buckets.csv	WV-extended-pilot-series.csv
+NM	NM2-RS44C-N / NM2-RS44D-N	NM.orbit	exploratory; qualified tables empty		NM-final-buckets.csv	NM-final-48hz-buckets.csv	NM-CN-candidate-series.csv

@@ -3158,6 +3158,50 @@ gaps. Successful acquisition changes subsequent work. These timings
 do not establish a hardware ceiling, GPU performance or a speedup for
 general inputs.
 
+### RS-44 near-zenith pass at Cedar Park
+
+The [1 January 2027 pass archive](../_ref/satellites/RS-44/20270101-0125/README.md)
+preserves the Texas station record, 15 external web-radio recordings,
+timestamped packet maps, tone measurements, SNR plot data and GUI reception
+evidence. RS-44 culminated at 76.51°. The station scheduled the 491.52 s
+DATA train with Auto transmit power and no courtesy reduction. The opening
+setting was 32.5 W and the model reached 50 W near the peak. Forward power
+was not measured.
+
+Colorado and West Virginia covered the whole pass. New York also covered the
+complete transmission. Colorado's expected-tone SNR averaged +13.1 dB in the
+minute around culmination. At the same modeled 35 W and 40–50° Cedar Park
+elevation, the rising arc measured +16.5 dB and the setting arc +0.4 dB. A
+simple two-leg distance model predicts about 6.3 dB of the difference.
+Bearing and receive elevation also changed. Polarization, interference and
+satellite rotation can affect the result. The remainder cannot be assigned
+to the Cedar Park vertical, trees or terrain. These relative SNR
+measurements have no absolute power calibration.
+
+The station was simplex and could not receive its own live downlink. In a
+calibrated, normal-speed replay of Colorado audio after the pass, the
+ordinary GUI displayed the exact ten bits for `ab3pi` at the matching UTC
+address. The GUI used a receiver trim of −2920 Hz, adding the measured −320
+Hz for this recording to the −2600 Hz default. Its score exceeded the cutoff
+narrowly. Auto switched to survey with 117 s of DATA left. The 2×
+default-trim replay and both completed manual-dial comparisons yielded no
+word. This one post-pass decode does not establish live reception,
+unassisted default acquisition, repeatability or five-quiet-slot completion.
+A later recording exception followed the DATA and pass-end decisions. The
+capture writer reported no missing blocks, samples or events. Receiver
+input-gap flags and writer loss counts are separate counters. Interpret them
+alongside a comparison of the recorded frames with the delivered audio.
+
+For future field runs, use a receiver window that covers the transmitting
+site's entire DATA interval. Here, selecting RS-44 and 480 s of pass use
+kept the 491.52 s profile active through the last tone. Enable the GUI pass
+record and independent web SDR recordings, then preserve the final receiver
+events and visible status before closing. Record TX meter readings with
+their raw scale and observation count. Keep modeled power, raw meter
+observations, listener packet timing, display estimates and relative SNR as
+distinct evidence. Do not attribute an antenna or terrain effect without
+matched controls.
+
 ## Import and save local predictions
 
 Choose **Satellite Predictions → Files → Open file…** for a local Gpredict `.sat` file,

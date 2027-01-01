@@ -1,0 +1,4 @@
+8ceda387ecbf166ddf05a7d20d88f57ffdf04515fca79d0806b7b22adfec258b  automatic/echo.raw
+8ceda387ecbf166ddf05a7d20d88f57ffdf04515fca79d0806b7b22adfec258b  automatic/sent.s16
+628f3c67a99bb786449c787e589d351fa9bf1a8353d4018c742d969e795e7899  locked/interrupted/echo.raw
+1cb7ef1fe53bdc73b014d59ef02845f3489fd600b0c6ec890703b8dc8fbf76f3  locked/interrupted/sent.s16

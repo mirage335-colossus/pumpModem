@@ -1,0 +1,36 @@
+input=/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/rs44-20270101/NYB-RS44-1.adpcm
+analyzed_prefix_bytes=22243405
+decoded_samples=44134090
+first_sample_utc=1798766735.64
+assumed_lag_s=0.17
+packet_origin_p99_minus_p01_s=0.119499921799
+frames=4412
+window_s=0.25
+step_s=0.125
+signal_aperture_hz=20
+Hann_ENBW_hz=6
+noise_reference=4 bands per side at +-64,88,112,136 Hz, each 20 Hz
+even_fit_delta=0.25
+even_fit_offset=1512
+even_log_ratio=0.302476587906
+odd_holdout_log_ratio=0.233637134993
+odd_fit_delta=-0.25
+odd_fit_offset=1512
+odd_log_ratio=0.274023257736
+even_holdout_log_ratio=0.254717980111
+alignment_consistent=1
+track_mid=30 even_offset=1512 odd_offset=1512 even_holdout=0.628006895452 odd_holdout=0.608415937759 accepted=1
+track_mid=90 even_offset=1512 odd_offset=1516 even_holdout=0.10149652346 odd_holdout=0.101059144247 accepted=0
+track_mid=150 even_offset=1512 odd_offset=1576 even_holdout=-0.207747815284 odd_holdout=0.00174274050514 accepted=0
+track_mid=210 even_offset=1504 odd_offset=1512 even_holdout=0.194212931473 odd_holdout=-0.0829685320523 accepted=0
+track_mid=270 even_offset=1512 odd_offset=1508 even_holdout=0.221275481782 odd_holdout=0.313863082948 accepted=1
+track_mid=330 even_offset=1448 odd_offset=1532 even_holdout=-0.329754012511 odd_holdout=-0.235826151971 accepted=0
+track_mid=390 even_offset=1468 odd_offset=1468 even_holdout=-0.148449308349 odd_holdout=-0.123222168502 accepted=0
+track_mid=450 even_offset=1572 odd_offset=1496 even_holdout=-0.064417630685 odd_holdout=-0.0777018509618 accepted=0
+display_delta=0
+display_offset=1512
+qualification=known-template cross-checked diagnostic; untouched_late uses frozen fit and physical reception checks remain required
+untouched_late_utc_boundary=1798767288.85
+untouched_late_windows=2061
+untouched_late_frozen_mean_log_ratio=0.00910919459184
+untouched_late_wrong_pattern_log_ratio=-0.132394818857

@@ -1,0 +1,18 @@
+# Retain measured byte sequences, including line endings and empty fields.
+* -text
+*.md text eol=lf
+SHA256SUMS text eol=lf
+*.adpcm binary
+*.wav binary
+*.raw binary
+*.png binary
+*.f32le binary
+*.part[0-9][0-9] binary
+*.csv whitespace=cr-at-eol
+*.tsv whitespace=-blank-at-eol,cr-at-eol
+*.log whitespace=-blank-at-eol,-blank-at-eof
+*.monitor whitespace=-blank-at-eol,-blank-at-eof
+*.kvn whitespace=-blank-at-eof
+# Provider record has CRLF and blank values. Station verification ends in a blank row.
+pass/celestrak.kvn whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof
+pass/station/pre-close/verification.txt whitespace=-blank-at-eof

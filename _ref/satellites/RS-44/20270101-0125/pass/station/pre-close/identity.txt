@@ -1,0 +1,40 @@
+2027-01-01T02:11:52,763774456+00:00
+WM_NAME(STRING) = "Data Pump"
+_NET_WM_PID(CARDINAL) = 2551181
+_NET_WM_STATE(ATOM) = _NET_WM_STATE_MAXIMIZED_VERT, _NET_WM_STATE_MAXIMIZED_HORZ, _NET_WM_STATE_HIDDEN
+WM_STATE(WM_STATE):
+		window state: Iconic
+		icon window: 0x0
+
+xwininfo: Window id: 0x2400005 "Data Pump"
+
+  Absolute upper-left X:  0
+  Absolute upper-left Y:  36
+  Relative upper-left X:  0
+  Relative upper-left Y:  0
+  Width: 1920
+  Height: 1000
+  Depth: 24
+  Visual: 0x40
+  Visual Class: TrueColor
+  Border width: 0
+  Class: InputOutput
+  Colormap: 0x3f (installed)
+  Bit Gravity State: ForgetGravity
+  Window Gravity State: NorthWestGravity
+  Backing Store State: NotUseful
+  Save Under State: no
+  Map State: IsUnMapped
+  Override Redirect State: no
+  Corners:  +0+36  -0+36  -0-44  +0-44
+  -geometry 1920x1000+0+36
+
+/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui
+/home/user/___quick/p/_cur/dataPump/pumpModem
+d4066e870a19856ddefab213b03a7279c58d3bc91f6b63d7df03ff059ede9619  /proc/2551181/exe
+    PID                  STARTED     ELAPSED STAT COMMAND
+2551181 Thu Dec 31 19:15:57 2026       55:54 Sl   datapump-gui
+2027-01-01T02:12:07,528796096+00:00
+2027-01-01T02:12:33,316765893+00:00
+2027-01-01T02:12:43,076549104+00:00
+2027-01-01T02:13:09,212508629+00:00

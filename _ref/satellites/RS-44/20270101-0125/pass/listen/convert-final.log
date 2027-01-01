@@ -1,0 +1,8 @@
+Wrote "listen/Colorado.wav" first_sample_utc=1798767104.000 duration_s=502.000 residual_hz=-320.000 output_clips=0
+Wrote "listen/New-York.wav" first_sample_utc=1798767104.000 duration_s=502.000 residual_hz=1512.000 output_clips=0
+Wrote "listen/West-Virginia-nominal.wav" first_sample_utc=1798767104.000 duration_s=502.000 residual_hz=0.000 output_clips=0
+Wrote "listen/New-Mexico-C-2-candidate.wav" first_sample_utc=1798767123.178 duration_s=59.748 residual_hz=2290.000 output_clips=0
+Wrote "listen/New-Mexico-C-3-candidate.wav" first_sample_utc=1798767202.880 duration_s=273.935 residual_hz=2290.000 output_clips=0
+Wrote "listen/New-Mexico-C-4-candidate.wav" first_sample_utc=1798767497.425 duration_s=23.998 residual_hz=2290.000 output_clips=0
+No calibrated audio origin for NM2-RS44C-5
+No calibrated audio origin for NM2-RS44D-1

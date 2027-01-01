@@ -1,0 +1,3 @@
+Exact leading 17505600 audio bytes in 3647 complete blocks before input closed
+dec7d1eaa91564a6614881fefc9c5254132835bc4c0ad9ebd175f9100ea30e7d  manual/echo.raw
+19220db6b4d0d802f921e538c7489741d57c7ba2c10a77e1c715f669c3f1afe6  manual/playback.wav

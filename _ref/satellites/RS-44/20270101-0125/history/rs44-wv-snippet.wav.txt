@@ -1,0 +1,13 @@
+Source local-evidence/rs44-20270101/WV-RS44-4.adpcm
+Packet map local-evidence/rs44-20270101/WV-RS44-4.tsv
+Orbit table local-evidence/rs44-20270101/WV.orbit
+Dial Hz 435622000
+Orbit column 3, linearly interpolated, then mixed to 1650 Hz
+Measured residual Hz 0.000000 (added to predicted RF center; positive means received center above the prediction)
+Packet lag assumption ms 170.000000
+First sample UTC Unix seconds 1798766313.342583
+Packet-clock p01 UTC 1798766313.512583 p99 UTC 1798766313.619416 spread s 0.106833
+Largest packet callback interval s 0.403000 intervals >0.5 s 0 (arrival gaps do not prove missing RF samples)
+Samples 22022 duration s 0.458792 last sample UTC Unix seconds 1798766313.801354 output gain 1.000000
+Input peak 28138 input endpoint clips 0 output peak 16835 output clips 0
+Band shaping: fourth-order Butterworth high-pass 300 Hz and low-pass 3100 Hz; audio center target 1650 Hz

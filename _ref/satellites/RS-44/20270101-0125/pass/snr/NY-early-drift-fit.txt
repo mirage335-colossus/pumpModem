@@ -1,0 +1,34 @@
+input=NYB-RS44-1.adpcm
+first_sample_utc=1798766735.64
+assumed_lag_s=0.17
+packet_origin_p99_minus_p01_s=0.119499921799
+frames=1431
+window_s=0.25
+step_s=0.125
+signal_aperture_hz=20
+Hann_ENBW_hz=6
+noise_reference=4 bands per side at +-64,88,112,136 Hz, each 20 Hz
+even_fit_delta=0.25
+even_fit_offset=1512
+even_log_ratio=0.354176579858
+odd_holdout_log_ratio=0.266069958896
+odd_fit_delta=-0.25
+odd_fit_offset=1512
+odd_log_ratio=0.308237519425
+even_holdout_log_ratio=0.277465140291
+alignment_consistent=1
+track_mid=30 even_offset=1512 odd_offset=1512 even_holdout=0.628006895452 odd_holdout=0.608415937759 accepted=1
+track_mid=90 even_offset=1512 odd_offset=1516 even_holdout=0.10149652346 odd_holdout=0.101059144247 accepted=0
+track_mid=150 even_offset=1476 odd_offset=1576 even_holdout=-0.242599990219 odd_holdout=-0.168673544184 accepted=0
+track_mid=210 even_offset=0 odd_offset=0 even_holdout=nan odd_holdout=nan accepted=0
+track_mid=270 even_offset=0 odd_offset=0 even_holdout=nan odd_holdout=nan accepted=0
+track_mid=330 even_offset=0 odd_offset=0 even_holdout=nan odd_holdout=nan accepted=0
+track_mid=390 even_offset=0 odd_offset=0 even_holdout=nan odd_holdout=nan accepted=0
+track_mid=450 even_offset=0 odd_offset=0 even_holdout=nan odd_holdout=nan accepted=0
+display_delta=0
+display_offset=1512
+qualification=known-template cross-checked diagnostic; untouched_late uses frozen fit and physical reception checks remain required
+untouched_late_utc_boundary=1798767288.85
+untouched_late_windows=0
+untouched_late_frozen_mean_log_ratio=nan
+untouched_late_wrong_pattern_log_ratio=nan

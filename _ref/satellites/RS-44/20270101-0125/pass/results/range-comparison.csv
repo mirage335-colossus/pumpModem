@@ -1,0 +1,5 @@
+CP_elevation_band,arc,mean_CP_bearing_deg,mean_CP_range_km,mean_Auto_PEP_W,mean_LV_elevation_deg,mean_LV_range_km,mean_NY_elevation_deg,mean_NY_range_km,LV_two_leg_geometric_change_vs_rising_dB,NY_two_leg_geometric_change_vs_rising_dB
+40–50,Rising,341.26,1794.52,35.0,74.18,1411.96,16.96,2914.96,0.0,0.0
+40–50,Setting,191.63,1856.57,35.0,19.7,2821.22,5.36,3926.34,-6.27,-2.86
+50–60,Rising,335.37,1615.4,35.0,64.87,1491.95,16.13,2981.7,0.0,0.0
+50–60,Setting,197.44,1657.26,35.0,24.86,2530.61,7.59,3707.17,-4.78,-2.1

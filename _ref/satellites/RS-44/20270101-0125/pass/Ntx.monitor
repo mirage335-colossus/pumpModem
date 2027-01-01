@@ -1,0 +1,8 @@
+1798766274972 Ntx wss://openweb.kwolf.us/ws/ USB 435622000 90-23000 Hz 48000 sps, stop 2027-01-01T01:49:00.000Z
+1798766275268 Ntx clients 2
+1798766275272 Ntx config undefined undefined adpcm true undefined undefined {"lat":33.651711406052094,"lon":-97.37675717638865}
+1798766275277 Ntx config undefined undefined adpcm true undefined undefined {"lat":33.651711406052094,"lon":-97.37675717638865}
+1798766275479 Ntx config 131000000 2400000 adpcm true rtlsdr cc133ff5-26ab-4d0a-9509-89694c5e4a07 {"lat":33.651711406052094,"lon":-97.37675717638865}
+1798766275756 Ntx UHF [{"id":"rtlsdr|70cm","name":"RTL-SDR 70cm Repeaters"}]
+1798766275757 Ntx Ntx-RS44-1 no-matching-profile 0
+1798766275758 Ntx Ntx-RS44-1 closed 1006 0

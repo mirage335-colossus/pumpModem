@@ -1,0 +1,4 @@
+seq	detail
+12	input_gaps=2 through_sample=1070442
+8491	session_end capture_failed=1 cancelled=1
+8492	capture_summary samples=7133569 missing_blocks=0 missing_samples=0 missing_events=0 audio_limit_reached=0

@@ -1,0 +1,25 @@
+# A separate full-pass time scale shows actual receiver coverage beyond DATA.
+path([(55,1100),(1592,1100)],grid,1.4)
+text(55,1145,'Recording coverage during the full Cedar Park pass',22,ink,650)
+text(1590,1145,'Bars show recorded audio, including unconfirmed sites',18,quiet,400,'end')
+lo,hi=1798766721,1798768047
+X=lambda t: 270+(right-270)*(t-lo)/(hi-lo)
+rec(X(D),1190,X(END)-X(D),123,'#dae9ef')
+text((X(D)+X(END))/2,1182,'DATA   ·   491.52 s',17,ink,600,'middle')
+for t in [lo,hi]:text(X(t),1182,clock(t),17,quiet,500,'start' if t==lo else 'end')
+coverage='results/coverage.csv' if p=='results' else '/tmp/rs44-coverage.csv'
+segs=list(csv.DictReader(open(coverage)))
+for i,(key,label,c) in enumerate([('LV','Colorado',co),('NY','New York',ny),('WV','West Virginia','#758897'),('NM','New Mexico','#758897')]):
+ cy=1208+i*30
+ text(55,cy+4,label,17,ink,500)
+ rec(X(lo),cy-8,X(hi)-X(lo),11,'#ecf0f2',.7)
+ for seg in segs:
+  if not seg['source'].startswith(key):continue
+  a=max(lo,dt.datetime.fromisoformat(seg['estimated_start_UTC'].replace('Z','+00:00')).timestamp())
+  b=min(hi,dt.datetime.fromisoformat(seg['estimated_end_exclusive_UTC'].replace('Z','+00:00')).timestamp())
+  if b>a:rec(X(a),cy-8,X(b)-X(a),11,c)
+for t in (D,END):path([(X(t),1190),(X(t),1313)],'#577783',1.4,.85,'4 4')
+path([(55,1333),(1592,1333)],grid,1.4)
+text(55,1372,'Each trace compares predicted tones with nearby noise. The thick line pools five seconds of linear power before conversion to dB.',18)
+text(55,1405,'Gray ticks indicate no positive excess. An unrelated carrier near 435.62939 MHz affected some Colorado measurements. Display range is −20 to +25 dB.',18)
+text(55,1438,'Receiver gain, interference and propagation affect these levels. The power curve is modeled. These recordings cannot establish absolute downlink watts.',18,quiet)

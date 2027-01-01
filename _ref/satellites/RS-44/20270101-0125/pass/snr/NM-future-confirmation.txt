@@ -1,0 +1,5 @@
+Predeclared 2027-01-01 01:37:50 UTC, before the confirmation interval.
+
+Status remains exploratory/unconfirmed. Original C3 early folds suggested residual +2292/+2288 Hz and timing -0.25/+0.375 s, with positive cross-checks. Timing disagreement exceeded the original heuristic. The already-seen frozen late check was adverse, mean clipped log ratio -1.284 for expected tones versus -0.152 for the displaced-pattern control over 907 windows. No received-power curve is qualified by that evidence.
+
+The one new confirmation interval is [1798767495,1798767599.616) UTC, corresponding to 01:38:15 through the expected DATA finish. Freeze residual +2290 Hz, timing delta +0.0625 s relative to packet p01 minus 170ms, production actual.tsv with native start1798767108.096. Use C3 original audio and sample clock, 20Hz and48Hz frozen apertures, the same wrong-tone control. Do not fit frequency, timing or choose a best interval inside it. Preserve signed excess and expected/control mean clipped log ratios. There is no automatic promotion threshold or new reception claim solely from positive individual samples. A negative or inconclusive future outcome keeps NM unconfirmed.

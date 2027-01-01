@@ -1,0 +1,10 @@
+RS-44 station clock check
+
+Observed 2027-01-01 01:16:10 UTC on host aidev. Local zone America/Chicago (CST, UTC-6). `timedatectl status` reported system clock synchronized: yes, NTP service active, RTC in UTC. `timedatectl timesync-status` reported server 0.debian.pool.ntp.org (74.50.48.56), stratum 2, offset -25.626 ms, delay 42.313 ms, jitter 98.777 ms, root distance 41.602 ms, normal leap state, and 1 us precision.
+
+Independent bounded NTP samples at the same check:
+- time.cloudflare.com (162.159.200.123), stratum 3: server-minus-local +4.1 ms, round trip 37.9 ms.
+- time.google.com (35.1.1.1): timed out after 2 s.
+- time.windows.com (168.61.215.74), stratum 4: server-minus-local +6.4 ms, round trip 97.7 ms.
+
+Conclusion: the checked host reports active synchronization and two independent reachable sources agree within 11 ms of it. No clock adjustment was made. This measures the host reached as `aidev`; it does not independently establish the physical station computer’s clock unless that station uses this same host.

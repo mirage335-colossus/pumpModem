@@ -1,0 +1,16 @@
+GUI pass recording pass-1798767015372717-0 timeline through 2027-01-01T01:44:07.550Z
+Total rows 23070 indexed frames 39945600 file frames 39945600
+Stream boundary rows 2
+sequence 2015 previous end 2027-01-01T01:31:23.800Z next start 2027-01-01T01:31:23.899Z ended 0
+sequence 23116 previous end 2027-01-01T01:44:07.550Z next start - ended 1
+DATA rows 14240 bracket 2027-01-01T01:31:48.049Z 2027-01-01T01:39:59.650Z
+tuning_generation ['5']
+satellite_if ['1']
+utc_source ['2']
+clock_discontinuity ['0']
+timing_revision ['0', '1']
+first_frame breaks 0
+sample_offset breaks 0
+Largest adjacent timestamp discrepancy during DATA, ms 99.03979
+Ingress time revision 2027-01-01T01:31:53.900Z -99.03980803210288 ms
+Whole DATA interval bracketed in one GUI recording sequence.

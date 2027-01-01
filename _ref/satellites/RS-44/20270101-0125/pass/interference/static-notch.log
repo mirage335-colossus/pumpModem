@@ -1,0 +1,3 @@
+ENERGY_MAXIMUM=7.65703
+ENERGY_CUTOFF=8.62828
+SUMMARY seconds=780 data=0 quiet=0 complete=0 input_gaps=0 cpu_wall_ms=51226.3 receiver_workers=1

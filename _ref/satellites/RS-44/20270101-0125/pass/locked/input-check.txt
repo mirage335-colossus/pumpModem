@@ -1,0 +1,7 @@
+GUI ALSA file-plugin capture compared with the bytes supplied by the native bridge
+matched bytes 61795200 feed offset 1123200 session recording-derived start 1798766996.25 through 1798767639.95
+SHA256 a9a0704cbd3d22ee64d57121b30917c4e608a6c2970d9748ff2c41f56aa99044
+DATA window sampled by 9835 50ms blocks, first 1798767108.0 last 1798767599.7
+maximum absolute pacing error, ms 384.2371
+dial range 435625241 435635367 maximum step 11
+Full DATA audio input and tracked tuning verified. GUI message result is separate.

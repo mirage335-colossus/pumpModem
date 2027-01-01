@@ -1,0 +1,50 @@
+seq	detail
+9	input_gaps=2 through_sample=139392
+10	carrier_prior_hz=0 carrier_offset_hz=0 supported=0 through_sample=139392
+2022	input_gaps=3 through_sample=701568
+2840	carrier_prior_hz=0 carrier_offset_hz=-796.875 supported=1 through_sample=985768
+3303	carrier_prior_hz=0 carrier_offset_hz=-796.875 supported=0 through_sample=1111768
+3355	carrier_prior_hz=0 carrier_offset_hz=-23.4375 supported=1 through_sample=1125768
+3678	carrier_prior_hz=0 carrier_offset_hz=-1101.5625 supported=1 through_sample=1213768
+3767	carrier_prior_hz=0 carrier_offset_hz=-1101.5625 supported=0 through_sample=1237768
+3791	carrier_prior_hz=0 carrier_offset_hz=-843.75 supported=1 through_sample=1243768
+4012	carrier_prior_hz=0 carrier_offset_hz=-2765.625 supported=1 through_sample=1303768
+4205	carrier_prior_hz=0 carrier_offset_hz=-23.4375 supported=1 through_sample=1355768
+4688	carrier_prior_hz=0 carrier_offset_hz=-1851.5625 supported=1 through_sample=1487768
+4797	carrier_prior_hz=0 carrier_offset_hz=-1312.5 supported=1 through_sample=1517768
+4826	carrier_prior_hz=0 carrier_offset_hz=-1617.1875 supported=1 through_sample=1525768
+5399	carrier_prior_hz=0 carrier_offset_hz=-750 supported=1 through_sample=1683768
+5749	carrier_prior_hz=0 carrier_offset_hz=-281.25 supported=1 through_sample=1779768
+6235	carrier_prior_hz=0 carrier_offset_hz=-281.25 supported=0 through_sample=1913768
+6739	carrier_prior_hz=0 carrier_offset_hz=-281.25 supported=1 through_sample=2051768
+7370	carrier_prior_hz=0 carrier_offset_hz=-46.875 supported=1 through_sample=2223768
+7584	carrier_prior_hz=0 carrier_offset_hz=46.875 supported=1 through_sample=2281768
+7680	carrier_prior_hz=0 carrier_offset_hz=140.625 supported=1 through_sample=2307768
+7755	carrier_prior_hz=0 carrier_offset_hz=234.375 supported=1 through_sample=2327768
+7851	carrier_prior_hz=0 carrier_offset_hz=328.125 supported=1 through_sample=2353768
+7956	carrier_prior_hz=0 carrier_offset_hz=445.3125 supported=1 through_sample=2381768
+8073	carrier_prior_hz=0 carrier_offset_hz=539.0625 supported=1 through_sample=2413768
+8310	carrier_prior_hz=0 carrier_offset_hz=773.4375 supported=1 through_sample=2477768
+8605	carrier_prior_hz=0 carrier_offset_hz=1078.125 supported=1 through_sample=2557768
+8810	carrier_prior_hz=0 carrier_offset_hz=0 supported=1 through_sample=2613768
+8818	carrier_prior_hz=0 carrier_offset_hz=1148.4375 supported=1 through_sample=2615768
+8842	carrier_prior_hz=0 carrier_offset_hz=-70.3125 supported=1 through_sample=2621768
+8931	carrier_prior_hz=0 carrier_offset_hz=1195.3125 supported=1 through_sample=2645768
+9386	carrier_prior_hz=0 carrier_offset_hz=1500 supported=1 through_sample=2770168
+9686	carrier_prior_hz=0 carrier_offset_hz=1500 supported=0 through_sample=2852168
+9701	carrier_prior_hz=0 carrier_offset_hz=-210.9375 supported=1 through_sample=2856168
+10511	carrier_prior_hz=0 carrier_offset_hz=-210.9375 supported=0 through_sample=3077368
+10540	carrier_prior_hz=0 carrier_offset_hz=23.4375 supported=1 through_sample=3085368
+11386	carrier_prior_hz=0 carrier_offset_hz=23.4375 supported=0 through_sample=3316168
+11496	carrier_prior_hz=0 carrier_offset_hz=-234.375 supported=1 through_sample=3346168
+11592	carrier_prior_hz=0 carrier_offset_hz=-234.375 supported=0 through_sample=3372168
+11651	carrier_prior_hz=0 carrier_offset_hz=-234.375 supported=1 through_sample=3388168
+11933	carrier_prior_hz=0 carrier_offset_hz=70.3125 supported=1 through_sample=3465368
+12497	carrier_prior_hz=0 carrier_offset_hz=70.3125 supported=0 through_sample=3619368
+12512	carrier_prior_hz=0 carrier_offset_hz=70.3125 supported=1 through_sample=3623368
+12571	carrier_prior_hz=0 carrier_offset_hz=70.3125 supported=0 through_sample=3639368
+17165	decision=0 first_sample=896152 word_end_sample=4827919 scored_through=4857796 ordinal=878304252 score=8.8843088150024414 cutoff=8.8509349822998047 missing_suffix_samples=0 pass_end=0 tuning_generation=5
+23112	decision=3 first_sample=6809396 word_end_sample=6809396 scored_through=6809396 ordinal=878304492 score=0 cutoff=0 missing_suffix_samples=0 pass_end=1 tuning_generation=5
+23113	input_gaps=4 through_sample=6809396
+23117	session_end capture_failed=1 cancelled=1
+23118	capture_summary samples=39945600 missing_blocks=0 missing_samples=0 missing_events=0 audio_limit_reached=0

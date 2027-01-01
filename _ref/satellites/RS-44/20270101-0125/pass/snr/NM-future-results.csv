@@ -1,0 +1,3 @@
+segment,windows,first_utc,last_utc,expected_mean_log_ratio,wrong_mean_log_ratio,contrast_db,status
+NM2-RS44C-4,134,1798767497.55,1798767521.17,-0.07940428911261542,-0.2109241610488241,0.39475207164424964,exploratory; original failures retained
+NM2-RS44C-5,11,1798767539.98,1798767546.86,-0.11212048056807224,0.03234921781782389,-0.2640297297757706,exploratory; original failures retained

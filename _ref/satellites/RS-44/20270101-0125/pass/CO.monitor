@@ -1,0 +1,8 @@
+1798766466282 CO wss://sdr.fomitchev.net/ws/ USB 435622000 90-23000 Hz 48000 sps, stop 2027-01-01T01:49:00.000Z
+1798766466754 CO clients 3
+1798766466756 CO config undefined undefined adpcm true undefined undefined {"lat":38.943781769843426,"lon":-104.74556}
+1798766466787 CO config undefined undefined adpcm true undefined undefined {"lat":38.943781769843426,"lon":-104.74556}
+1798766467843 CO config 446000000 6000000 adpcm true 7a006a27-bc8b-40df-9e7d-be976540b422 d6b79a8e-b576-45b9-b560-d6c7bf010657 {"lat":38.943781769843426,"lon":-104.74556}
+1798766468312 CO UHF [{"id":"7a006a27-bc8b-40df-9e7d-be976540b422|d6b79a8e-b576-45b9-b560-d6c7bf010657","name":"PlutoSDR 70cm upper"},{"id":"7a006a27-bc8b-40df-9e7d-be976540b422|e1773ca4-6267-48f9-b1a3-811b385f4529","name":"PlutoSDR 70cm lower"}]
+1798766468312 CO CO-RS44-1 busy-no-switch 0
+1798766468313 CO CO-RS44-1 closed 1006 0

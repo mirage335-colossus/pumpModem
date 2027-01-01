@@ -1,0 +1,7 @@
+site,mode,seconds,first_utc,last_utc,contrast_db,snr_2500hz_db,status
+LV,fixed20,492,1798767108.5,1798767599.5,11.176269604214648,-10.137395971701778,identified expected pattern; GUI result separate
+LV,fixed48,492,1798767108.5,1798767599.5,8.132266760378752,-9.759658195220606,identified expected pattern; GUI result separate
+LV,tracked20,493,1798767107.5,1798767599.5,11.264175660278804,-10.042310295609083,identified expected pattern; GUI result separate
+NY,fixed20,492,1798767108.5,1798767599.5,1.2437707511066738,-25.762822852057184,identified expected pattern; GUI result separate
+NY,fixed48,492,1798767108.5,1798767599.5,0.5705006880587773,-25.69389660230873,identified expected pattern; GUI result separate
+NY,tracked20,492,1798767108.5,1798767599.5,1.3032498100974357,-25.528758642235815,identified expected pattern; GUI result separate

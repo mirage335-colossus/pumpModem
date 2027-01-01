@@ -1,0 +1,3 @@
+/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui
+d4066e870a19856ddefab213b03a7279c58d3bc91f6b63d7df03ff059ede9619  /proc/2551181/exe
+Fri Jan  1 01:21:53 UTC 2027

@@ -1,0 +1,26 @@
+DATAPUMP-MATRIX-CAPTURE 1
+rate=48000
+channels=1
+format=f32le
+maximum_samples=43200000
+maximum_queued_audio_blocks=32
+iq_rate=8000
+waveform=6
+looks=160
+copies=6
+tone_seconds=2.5600000000000001
+word_seconds=491.51999999999998
+fec_channel=0
+carrier_radius_hz=291.15875244140625
+quiet_slots=5
+key_material=excluded
+receiver_payloads=excluded
+satellite_channel=RS-44/scheduled
+sample_correction_ppm=0
+frequency_correction_hz=0
+audio_channels=0
+exclusive_audio=1
+calendar_count=1
+calendar=0 waveform=6 coded_mfsk=1 copies=6 looks=160 cells_per_tone=1 iq_rate=8000 word_seconds=491.51999999999998 audio_center_hz=1650 nominal_shift_hz=0 position_pool=0 wide_if=0 wide_eme=0 fm_compact=0 so131_narrow=0 address_mode=1 fec_channel=0 epoch=0 hopping=0 rf_shift_hz=145967350 mfsk_message_words=0 mfsk_blind_limit=7 mfsk_page_search=0 mfsk_sparse_utc=0 carrier_radius_hz=291.15875244140625 clock_trial_ppm=100 spread=1 spread_bins=11 satellite_carrier_tracking=1 quiet_slots=5
+calendar_search=0 first_ordinal=0 ordinal_count=8 configured_start=0 configured_utc_opening=- acquisition_window_samples=- energy_cutoff=6.6999998092651367 coherent_cutoff=20 acquisition_energy_cutoff=8.7259283065795898 stationary_acquisition_cutoff=8.8509349822998047 clock_tolerance_ppm=0 drift_trial_hz_per_second=0 wide_offset_guard_hz=102.59124755859375 wide_offset_flat_spread=0 suppress_interference=1 helper_assistance=0 track_helper=0 fine_phase_search=0 mfsk_coherent_symbol=0 mfsk_offset_windows=0 so131_jump_recovery=0 mfsk_section_doppler_hz=0.10000000149011612 mfsk_section_slew_hz_per_second=1.1636345386505127 mfsk_section_phase_rad_sqrt_s=0.0087701715528964996 mfsk_fhss_doppler_hz=- diffuse_covariance_hz=- covariance_delay_ms=0 long_carrier_wander_hz=0 long_diffuse_projection=0 long_diffuse_doppler_hz=0.5 long_diffuse_phase_rad_sqrt_s=0 long_diffuse_translations=0 grouped_carrier_corrections=1 carrier_slew_hz_per_second=1.1636345386505127 carrier_restart_bins=- wide_eme_carrier_bank=0 compute=0 workers=0 workspace_bytes=- projection_compute=0 coherent_compute=0 tensor_compute=0 projection_lookahead=1 coarse_group_batching=1 keep_detector=1 keep_tone_scope=1 wide_offset_section_bins=-
+calendar_clock=0 guidance=0 arrival_no_provider_earliest_ns=-6000000000 arrival_no_provider_latest_ns=6000000000

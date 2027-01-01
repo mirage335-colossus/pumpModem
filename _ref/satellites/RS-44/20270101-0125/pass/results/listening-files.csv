@@ -1,0 +1,7 @@
+clip,source,frames,sample_rate,duration_s,input_endpoint_clips,output_clips
+listen/Colorado.wav,LV-RS44-1.adpcm,24096000,48000,502.0,158,0
+listen/New-Mexico-C-2-candidate.wav,NM2-RS44C-2.adpcm,2867900,48000,59.7479,0,0
+listen/New-Mexico-C-3-candidate.wav,NM2-RS44C-3.adpcm,13148900,48000,273.9354,0,0
+listen/New-Mexico-C-4-candidate.wav,NM2-RS44C-4.adpcm,1151900,48000,23.9979,0,0
+listen/New-York.wav,NYB-RS44-1.adpcm,24096000,48000,502.0,0,0
+listen/West-Virginia-nominal.wav,WV-RS44-4.adpcm,24096000,48000,502.0,1,0

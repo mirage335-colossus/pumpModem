@@ -1,0 +1,8 @@
+01:25:44 0 0
+01:25:59 0 0
+01:26:14 0 0
+01:26:30 0 0
+01:26:45 0 0
+01:27:00 0 0
+XIO:  fatal IO error 2 (No such file or directory) on X server ":4172"
+      after 8 requests (8 known processed) with 0 events remaining.

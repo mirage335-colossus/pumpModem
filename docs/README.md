@@ -26,6 +26,10 @@ The [SONATE-2 recordings and maintenance notes](../_ref/satellites/SONATE-2/READ
 connect five live passes to native receiver replays. The 31 December archives
 preserve the [10:48 UTC web recordings and GUI decisions](../_ref/satellites/SONATE-2/20261231-1048/README.md)
 and the [23:26 UTC IC-7100 audio, six web streams and Balanced reception analysis](../_ref/satellites/SONATE-2/20261231-2326/README.md).
+The [1 January RS-44 Cedar Park pass](../_ref/satellites/RS-44/20270101-0125/README.md)
+preserves the 15 web-radio recordings, Matrix tone and SNR measurements,
+scheduled IC-7100 transmit observations, GUI replay evidence and reception
+limits from a near-zenith pass.
 The [ISS VHF and UHF](../_ref/satellite/Astra-6.3/iss-aging.md) and
 [SONATE-2](../_ref/satellite/Astra-6.3/sonate-aging.md) studies check
 aging publications against later orbits with no intervening updates.

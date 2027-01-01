@@ -1,0 +1,6 @@
+Independent check after reception, no audio or receiver input.
+GUI bits transcribed from calibrated/shots/020302.png 1111101100 decimal 1004
+Production text decoder returned ab3pi
+Station text from station/013148.png ab3pi
+Production encoder, 1 word(s), 10 dictionary bits, 1111101100
+Exact payload match true

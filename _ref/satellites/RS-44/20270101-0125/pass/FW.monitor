@@ -1,0 +1,8 @@
+1798766274972 FW wss://sdr2.hamencounters.com/ws/ USB 435622000 90-23000 Hz 48000 sps, stop 2027-01-01T01:49:00.000Z
+1798766275426 FW clients 1
+1798766275427 FW config undefined undefined none true undefined undefined {"lat":32.82179606253518,"lon":-97.31970057388764}
+1798766275481 FW config undefined undefined none true undefined undefined {"lat":32.82179606253518,"lon":-97.31970057388764}
+1798766276763 FW config 146500000 2048000 none true 4c38a70d-511e-4f9d-bcc2-1a896c7c4a0c d4fbe8fc-8fdb-45a8-b5d7-a1fa336796c2 {"lat":32.82179606253518,"lon":-97.31970057388764}
+1798766284016 FW UHF []
+1798766284016 FW FW-RS44-1 no-matching-profile 0
+1798766284018 FW FW-RS44-1 closed 1006 0
