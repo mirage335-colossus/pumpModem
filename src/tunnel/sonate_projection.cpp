@@ -22,7 +22,10 @@ constexpr std::size_t minimum_input = 30720; // 640 ms
 constexpr std::size_t maximum_input = 84000; // 1.75 s
 constexpr double lower_carrier_hz = 350;
 constexpr double upper_carrier_hz = 750;
-constexpr double if_hz=12000., capture_range=4000.;
+// Scan the full captured IF for each reply with the same short FFTs.
+// A carrier near a filter edge can retain only its inward sideband.
+// Folding a symmetric pair still needs both sides (see folded_center).
+constexpr double if_hz=12000., capture_range=if_half_band_hz;
 constexpr std::size_t scan_size=16384, scan_samples=12288;
 const fft::FloatPlan& projection_plan() {
     static const fft::FloatPlan plan(std::bit_ceil(maximum_input));
@@ -43,7 +46,7 @@ void validate(std::span<const float> input,double origin,std::optional<double> c
 struct Center { double hz; bool nominal; };
 Center locate(std::span<const float> input,double origin) {
     constexpr double step=double(input_rate)/scan_size;
-    constexpr unsigned first=unsigned((if_hz-capture_range)/step)+1;
+    constexpr unsigned first=unsigned((if_hz-capture_range)/step);
     constexpr unsigned last=unsigned((if_hz+capture_range)/step);
     constexpr unsigned mid=scan_size/4;
     std::vector<Complex> bins(scan_size);

@@ -3,7 +3,8 @@
 // bytes, FM demodulation or transmitted payload enter receiver processing.
 #include "gui/tunnel/pass_replay.hpp"
 #include "gui/tunnel/radio.hpp"
-#include "tunnel_sonate_recording_input.hpp"
+#include "tunnel_fixed_if_input.hpp"
+#include "tunnel_recorded_windows.hpp"
 #include "datapump/tunnel/sonate_receiver.hpp"
 #include "datapump/tunnel/sonate_projection.hpp"
 #include "tunnel/sonate_history.hpp"
@@ -48,10 +49,8 @@ struct TemporaryDirectory {
     ~TemporaryDirectory(){std::error_code error;fs::remove_all(path,error);}
 };
 
-void save_pair(const fs::path& directory,std::span<const std::int16_t> input,
-               double dial,double noise_db,unsigned seed,bool cut,double sample_time_shift) {
-    require(input.size()==pass_samples,"wrong full-pass PCM sample count");
-    auto pcm=prepare(input,noise_db,seed,cut);
+void save_pcm(const fs::path& directory,std::vector<float> pcm,double dial,double sample_time_shift) {
+    require(pcm.size()==pass_samples,"wrong IF replay sample count");
     little_endian(std::span(pcm));
     std::ofstream raw(directory/"capture.f32le",std::ios::binary);
     std::ofstream map(directory/"capture.tsv");
@@ -66,6 +65,13 @@ void save_pair(const fs::path& directory,std::span<const std::int16_t> input,
     }
     raw.close();map.close();
     require(bool(raw)&&bool(map),"short temporary IF pair write");
+}
+
+void save_pair(const fs::path& directory,std::span<const std::int16_t> input,
+               double dial,double noise_db,unsigned seed,bool cut,double sample_time_shift) {
+    require(input.size()==pass_samples,"wrong full-pass PCM sample count");
+    auto pcm=prepare(input,noise_db,seed,cut);
+    save_pcm(directory,std::move(pcm),dial,sample_time_shift);
 }
 
 // A half-duplex station listens from +1.25 to +2.58 s on active keys.
@@ -123,12 +129,14 @@ void save_echo_geometry(const fs::path& directory,std::span<const std::int16_t> 
 // DSP timing only. Charge actual consume calls to a 20 ms input timeline.
 // Do not bank idle time. A deadline miss invalidates a timing claim even
 // if the decoder recovers from a recording that contains every field.
-void echo_service() {
+void echo_service(bool fixed=false) {
     using Clock=std::chrono::steady_clock;
     using Work=sn::PageReceiver::PilotWork;
     const auto original=input_pcm("nm");
-    for(const auto db:{clean,15.}) {
-        const auto pcm=prepare(original,db,7501,false);
+    for(const auto db:{clean,fixed?9.:15.}) {
+        const auto seed=fixed?8473u:7501u;
+        const auto pcm=fixed?fixed_if(original,"nm",db==clean,db==clean?5500.:4422.,db,seed):
+                             prepare(original,db,seed,false);
         sn::PageReceiver rx({},"0",{},false,{},sn::Profile::rapid);
         double available=0.,slowest=0.,least_slack=4.;
         unsigned keys=0,due=0,late=0,delivered=0;
@@ -160,9 +168,10 @@ void echo_service() {
         });
         if(const auto r=rx.finish_pass())check_page(*r);
         require(keys==96&&due==63&&(db!=clean||delivered==1),"echo service lost the schedule or clean page");
-        std::cout<<"Rapid echo 1x DSP db "<<db<<" seed 7501 reviewed "<<keys<<" before-key "<<due
+        std::cout<<"Rapid echo 1x DSP db "<<db<<" seed "<<seed<<" fixed "<<fixed<<" reviewed "<<keys<<" before-key "<<due
                  <<" peak-lag-s "<<slowest<<" min-slack-s "<<least_slack<<" late "<<late
                  <<" verified "<<delivered<<" strong "<<rx.last_pass_strong()<<std::endl;
+        if(fixed)require(delivered==1,"fixed IF service missed the page");
         require(!late,"echo DSP missed a transmit preparation deadline");
     }
 }
@@ -584,6 +593,31 @@ void compare(std::string_view mode,double db,unsigned seed,sn::IfTrials trial) {
 }
 
 int main(int argc,char** argv)try {
+    // Translate a whole continuous recording before applying any PTT cuts.
+    // The fresh GUI Auto receiver sees only a capture pair. An optional
+    // new directory retains that same pair for opening in the desktop GUI.
+    if((argc==8||argc==9)&&std::string_view(argv[1])=="fixed") {
+        const std::string_view site=argv[2],motion=argv[3],windows=argv[4];
+        require((motion=="raw"||motion=="shift"||motion=="orbit")&&
+                (windows=="full"||windows=="station"),"invalid IF recording geometry");
+        const double hz=std::stod(argv[5]),db=std::stod(argv[6]);
+        const unsigned seed=std::stoul(argv[7]);
+        const auto raw=input_pcm(site);
+        require(motion!="raw"||hz==0,"raw input cannot be translated");
+        auto pcm=motion=="raw"?prepare(raw,db,seed,false):fixed_if(raw,site,motion=="orbit",hz,db,seed);
+        TemporaryDirectory scratch;
+        const fs::path out=argc==9?fs::path(argv[8]):scratch.path;
+        if(argc==9)require(fs::create_directory(out),"capture destination must be new");
+        std::cout<<"source "<<site<<" motion "<<motion<<" windows "<<windows<<" added-Hz "<<hz
+                 <<" dB "<<db<<" seed "<<seed<<std::endl;
+        if(windows=="station")save_station_windows(out,pcm,145825000.);
+        else save_pcm(out,std::move(pcm),145825000.,0.);
+        const auto start=std::chrono::steady_clock::now();
+        run_replay(out,true);
+        std::cout<<"Auto replay wall-s "<<std::chrono::duration<double>(
+            std::chrono::steady_clock::now()-start).count()<<std::endl;
+        return 0;
+    }
     if(argc==1) {
         case_replay("nm","nm",true);
         echo_geometry();
@@ -620,7 +654,8 @@ int main(int argc,char** argv)try {
         case_replay(argv[1],"nm",true,std::stoul(argv[2]));
         return 0;
     }
-    require(argc==2,"usage: test_tunnel_sonate_if_recording [nm|fw|nm-cut|nm9|nm14 [SEED]|nm15 [SEED]|nm-late|echo-geometry|echo-service|split|cost|cost-weak|boundaries] "
+    require(argc==2,"usage: test_tunnel_sonate_if_recording [nm|fw|nm-cut|nm9|nm14 [SEED]|nm15 [SEED]|nm-late|echo-geometry|echo-service|fixed-service|split|cost|cost-weak|boundaries] "
+            "or fixed nm|fw raw|shift|orbit station|full HZ DB SEED [NEW_DIRECTORY] "
             "or compare|match|extended|adaptive|integrated nm|fw|half|quarter|intermittent|whole|cut|noise|late DB SEED");
     const std::string_view mode=argv[1];
     if(mode=="nm")case_replay(mode,"nm",true);
@@ -631,6 +666,7 @@ int main(int argc,char** argv)try {
     else if(mode=="nm-late")case_replay(mode,"nm",false);
     else if(mode=="echo-geometry")echo_geometry();
     else if(mode=="echo-service")echo_service();
+    else if(mode=="fixed-service")echo_service(true);
     else if(mode=="split")matched_continuation();
     else if(mode=="boundaries")boundaries();
     else if(mode=="cost"||mode=="cost-weak")cost(mode=="cost-weak");

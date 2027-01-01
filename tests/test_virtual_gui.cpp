@@ -2,6 +2,7 @@
 #include "matrix/ic7100_hardware.hpp"
 #include "spread_presets.hpp"
 #include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/storage.hpp"
 #include <atomic>
 #include "datapump/virtual_radio/station.hpp"
 #include "datapump/virtual_radio/diagnostics.hpp"
@@ -10,7 +11,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <thread>
 
 using namespace datapump::gui;
@@ -48,9 +51,50 @@ int tunnel_pass(Application& app) {
     using C=ui::Command;
     const bool guest=vr::guest();
     const bool realtime=std::getenv("DATAPUMP_TEST_GUI_TUNNEL_1X")!=nullptr;
-    constexpr double peak=1798714297.; // 2026-12-31 10:51:37 UTC
+    const bool deck=std::getenv("DATAPUMP_TEST_GUI_TUNNEL_DECK")!=nullptr;
+    constexpr double old_peak=1798714297.; // 2026-12-31 10:51:37 UTC
+    constexpr double deck_start=1798801514.; // 2027-01-01 11:05:14 UTC, archived approval
+    constexpr double deck_end=1798801898.; // 2027-01-01 11:11:38 UTC
+    constexpr double deck_peak=1798801704.; // 2027-01-01 11:08:24 UTC, archived forecast
+    const double peak=deck?deck_peak:old_peak;
+    const double window_start=deck?deck_start:peak-323.;
+    const double window_end=deck?deck_end:peak+61.;
+    const double initial_utc=deck?deck_start-600.:peak-600.;
+    const double skip_target=deck?deck_start-110.:peak-300.;
     const auto status=[&]() -> const auto& {return app.field(F::tunnel_status).text;};
     try {
+        if(deck) {
+#ifdef SONATE_IF_ARCHIVE
+            std::ifstream forecast(std::filesystem::path(SONATE_IF_ARCHIVE)/"station/forecast.txt");
+            std::ostringstream saved;
+            saved<<forecast.rdbuf();
+            const auto text=saved.str();
+            check(forecast.good()||forecast.eof(),"Cannot read the archived Round Rock forecast");
+            const bool window_ok=text.find("05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST")!=text.npos;
+            const bool peak_ok=text.find("el=52.0855")!=text.npos;
+            const bool yield_ok=text.find("frac=50")!=text.npos&&text.find("E=89")!=text.npos;
+            if(!window_ok||!peak_ok||!yield_ok) {
+                throw std::runtime_error("Archived Round Rock forecast mismatch at "+
+                    std::string(SONATE_IF_ARCHIVE)+"/station/forecast.txt: window="+
+                    (window_ok?"ok":"missing")+" peak="+(peak_ok?"ok":"missing")+
+                    " 50%-yield E=89="+(yield_ok?"ok":"missing")+"; first row="+
+                    text.substr(0,text.find('\n')));
+            }
+            std::ifstream orbit(std::filesystem::path(SONATE_IF_ARCHIVE)/"orbit/59112.amsat.kvn",
+                                std::ios::binary);
+            std::ostringstream contents;
+            contents<<orbit.rdbuf();
+            check(orbit.good()||orbit.eof(),"Cannot read the archived Round Rock orbit");
+            const auto prediction_dir=datapump::satellite::prediction_directory();
+            std::filesystem::create_directories(prediction_dir);
+            std::ofstream imported(prediction_dir/"2027-01-01-10_30-OMM.kvn",std::ios::binary);
+            imported<<contents.str();
+            imported.close();
+            check(bool(imported),"Cannot seed the isolated GUI with the archived orbit");
+#else
+            throw std::runtime_error("Deck scenario requires the SONATE_IF_ARCHIVE test definition");
+#endif
+        }
         if(!guest) {
             app.select(F::fast_mode,"legacy");
             app.select(F::transceiver_radio,"virtual-host");
@@ -58,24 +102,43 @@ int tunnel_pass(Application& app) {
             // Establish the dated test clock before the first application
             // poll, independently of the date of the build machine.
             vr::stop();
-            vr::start_host(peak-600.);
+            vr::start_host(initial_utc);
         }
         app.start();
         app.select(F::fast_mode,"tunnel");
         check(app.field(F::tunnel_sonate_profile).selected=="auto",
               "Fresh virtual GUI did not default to automatic profile selection");
-        if(std::getenv("DATAPUMP_TEST_TUNNEL_PAIRED")) {
+        if(!deck&&std::getenv("DATAPUMP_TEST_TUNNEL_PAIRED")) {
             app.select(F::tunnel_sonate_profile,"balanced");
             check(app.field(F::tunnel_sonate_profile).selected=="balanced",
                   "GUI station did not accept the matching Balanced calendar");
+        }
+        if(deck) {
+            app.edit(F::tunnel_latitude,"30.510399");
+            app.edit(F::tunnel_longitude,"-97.677470");
+            // The physical GUI forecast selected Rapid from Auto. The virtual
+            // GUI intentionally retains its established Balanced Auto choice,
+            // so reproduce the approved Rapid offer explicitly while keeping
+            // the ordinary GUI pass planner and all forecast gates active.
+            app.select(F::tunnel_sonate_profile,"rapid");
+            app.select(F::tunnel_reply_yield,"50");
+            app.toggle(F::tunnel_record_pass,true);
+            app.toggle(F::tunnel_monitor_echo,true);
+            check(app.field(F::tunnel_sonate_profile).selected=="rapid"&&
+                  app.field(F::tunnel_divider).selected=="auto"&&app.field(F::tunnel_power).selected=="auto"&&
+                  app.field(F::tunnel_downlink_loss).selected=="145"&&app.field(F::tunnel_margin).selected=="6"&&
+                  app.field(F::tunnel_indoor).selected=="0"&&app.field(F::tunnel_pass_use).selected=="auto"&&
+                  app.field(F::tunnel_reply_yield).selected=="50"&&
+                  app.field(F::tunnel_record_pass).checked&&app.field(F::tunnel_monitor_echo).checked,
+                  "GUI did not retain the archived Rapid / forecast / Record pass / Decode echoes settings");
         }
         app.edit(F::tunnel_callsign,"AB3PI");
         if(!guest)app.edit(F::tunnel_message,"ab3pi");
         pump(app,[&]{return guest?status().find("listening")!=std::string::npos:
                 app.enabled(C::tunnel_transmit);},12s);
-        check(app.field(F::tunnel_latitude).text=="30.503322"&&
-              app.field(F::tunnel_longitude).text=="-97.801092",
-              "GUI did not retain the untouched default station location");
+        check(app.field(F::tunnel_latitude).text==(deck?"30.510399":"30.503322")&&
+              app.field(F::tunnel_longitude).text==(deck?"-97.677470":"-97.801092"),
+              "GUI did not retain the expected archived/default station location");
         if(guest&&realtime) {
             // The ALSA null sink accepts writes immediately. For a 1x
             // playout check, request a real 50 ms buffer every 50 ms.
@@ -87,7 +150,7 @@ int tunnel_pass(Application& app) {
             }});
         }
         if(!guest) {
-            if(!std::getenv("DATAPUMP_TEST_TUNNEL_PAIRED"))
+            if(!deck&&!std::getenv("DATAPUMP_TEST_TUNNEL_PAIRED"))
                 check(app.field(F::tunnel_rate).text.find("Auto → Balanced")!=std::string::npos,
                       "Default virtual GUI did not resolve the dated offer to Balanced");
             app.select(F::transceiver_radio,"virtual-guest");
@@ -97,12 +160,20 @@ int tunnel_pass(Application& app) {
             app.activate(C::tunnel_transmit);
             pump(app,[&]{return status().find("armed ")!=std::string::npos;},10s);
             app.select(F::transceiver_time_acceleration,"skip");
-            pump(app,[&]{return vr::utc_now()>peak-300.;},10s);
+            pump(app,[&]{return vr::utc_now()>skip_target;},10s);
             app.select(F::transceiver_time_acceleration,realtime?"1":"2");
         }
+        if(deck&&!guest) {
+            check(status().find("11:05:14–11:11:38 UTC")!=std::string::npos,
+                  "Planner did not arm the archived approved UTC window");
+            check(app.field(F::tunnel_rate).text.find("Rapid")!=std::string::npos,
+                  "Normal GUI planner did not retain the archived Rapid offer");
+        }
         const auto& inbox=app.field(F::tunnel_received).records;
-        const auto done=[&]{return guest?!inbox.empty()||vr::utc_now()>peak+220.||app.closing():
-            vr::utc_now()>peak+225.||(vr::guests()==0&&app.field(F::tunnel_message).text.empty());};
+        const auto done=[&]{return guest?!inbox.empty()||
+                vr::utc_now()>(deck?window_end+220.:peak+220.)||app.closing():
+            vr::utc_now()>(deck?window_end+225.:peak+225.)||
+            (vr::guests()==0&&app.field(F::tunnel_message).text.empty());};
         pump(app,done,435s);
         if(guest) {
             check(inbox.size()==1&&inbox.front().cells.at(1).text=="ab3pi","GUI guest missed the scheduled page");
@@ -112,15 +183,17 @@ int tunnel_pass(Application& app) {
                 check(log.find("speaker=started")!=log.npos&&log.find(" underruns=0 dropped_blocks=0")!=log.npos,
                       "Paced guest monitor starved or dropped audio during reception");
             }
-            check(log.find("profile=Balanced")!=log.npos&&log.find(" marker=pass")!=log.npos&&
+            check(log.find(deck?"profile=Rapid":"profile=Balanced")!=log.npos&&log.find(" marker=pass")!=log.npos&&
                   log.find(" strong_positions=")!=log.npos&&log.find(" candidates=")!=log.npos&&
                   log.find(" profiles_s=")!=log.npos&&log.find(" after_profiles_samples=")!=log.npos&&
                   log.find(" correct=")!=log.npos&&log.find("ab3pi")==log.npos,
                   "Guest Bug report lost the profile, marker, timing or verification boundary");
-            std::cerr<<"Virtual GUI guest displayed the scheduled page\n";
+            std::cerr<<(deck?"Virtual GUI guest displayed the scheduled page (Round Rock deck)\n":
+                              "Virtual GUI guest displayed the scheduled page\n");
         } else {
             check(app.field(F::tunnel_message).text.empty(),"GUI host did not finish playback");
-            std::cerr<<"Virtual GUI host completed playback\n";
+            std::cerr<<(deck?"Virtual GUI host completed playback (Round Rock deck)\n":
+                              "Virtual GUI host completed playback\n");
         }
     } catch(const std::exception& e) {
         std::cerr<<"Virtual GUI Tunnel failure ("<<(guest?"guest":"host")<<"): "
@@ -437,5 +510,20 @@ int main(int argc,char** argv) {
     // Use the native playback path but never the operator's audio routes.
     const auto sink=std::filesystem::path(__FILE__).parent_path()/"fixtures/virtual-null.conf";
     if(!std::filesystem::is_regular_file(sink)||setenv("ALSA_CONFIG_PATH",sink.c_str(),1))return 1;
-    return gui_main(argc,argv,"virtual-test",exercise);
+    std::filesystem::path deck_data;
+    if(std::getenv("DATAPUMP_TEST_GUI_TUNNEL_DECK")) {
+        const char* xdg=std::getenv("XDG_DATA_HOME");
+        const auto base=xdg&&*xdg?std::filesystem::path(xdg):std::filesystem::temp_directory_path();
+        deck_data=base/(
+            "datapump-round-rock-"+
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(deck_data);
+        if(setenv("XDG_DATA_HOME",deck_data.c_str(),1)) {
+            std::filesystem::remove_all(deck_data);
+            return 1;
+        }
+    }
+    const int result=gui_main(argc,argv,"virtual-test",exercise);
+    if(!deck_data.empty())std::filesystem::remove_all(deck_data);
+    return result;
 }

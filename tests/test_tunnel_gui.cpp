@@ -1399,6 +1399,11 @@ void pass_planning() {
             check(prediction_label(forecast,later,offer)==label,"Expired fit shown on a future key");
             const auto limit=coverage(aged,mission,*tunnel::relay(id),100,true,offer->plan.window.open,offer->end());
             check(limit.fits()&&limit.downlink_hz>200.&&limit.uplink_hz<1500.,"Missing displaced pass discriminator");
+            auto edge_limit=limit;
+            check(limit.fixed_if_hz>limit.downlink_hz&&limit.fixed_if_hz<=6000.,
+                  "Fixed IF coverage omitted the actual orbital excursion");
+            edge_limit.fixed_if_hz=6000.1;
+            check(!edge_limit.fits(),"Excess total Doppler plus uncertainty ignored");
             const auto same=[&]{return coverage(aged,mission,*tunnel::relay(id),100,true,offer->plan.window.open,offer->end());};
             aged.if_capacity=false;
             check(!same().fits(),"A busy IF receiver was credited with unprocessed coverage");
@@ -1791,7 +1796,7 @@ void sky_pointer_continuity() {
           "Resizing or compact-map painting changed the planetarium toolbar's displayed pitch");
     panel.show(false);
 }
-void pass_recording_replay(const std::filesystem::path& rapid_if={}) {
+void pass_recording_replay(const std::filesystem::path& rapid_if={},bool station_windows=false) {
     Temp temp;
     const auto directory=temp.dir/"session";
     if(rapid_if.empty())write_balanced_pass(directory);
@@ -1828,7 +1833,7 @@ void pass_recording_replay(const std::filesystem::path& rapid_if={}) {
               "Replay did not use Auto reception · "+status);
     } else {
         const auto rapid=status.find("Rapid ");
-        check(rapid!=status.npos&&status.find("Pass replay complete · 0 gaps")!=status.npos&&
+        check(rapid!=status.npos&&status.find(station_windows?"Pass replay complete · 63 gaps":"Pass replay complete · 0 gaps")!=status.npos&&
               status.find("1 verified",rapid)!=status.npos,"Archived Rapid IF replay failed · "+status);
         std::cout<<status<<'\n';
     }
@@ -2352,9 +2357,9 @@ void run(bool all) {
 }
 int main(int argc,char** argv) {
     try {
-        if(argc==3&&std::string_view(argv[1])=="--sonate-if") {
+        if(argc==3&&(std::string_view(argv[1])=="--sonate-if"||std::string_view(argv[1])=="--sonate-station-if")) {
             DataHome isolated;
-            pass_recording_replay(argv[2]);
+            pass_recording_replay(argv[2],std::string_view(argv[1])=="--sonate-station-if");
         } else run(argc==2&&std::string_view(argv[1])=="--all");
     }
     catch(const std::exception& e){std::cerr<<"Tunnel GUI · "<<e.what()<<'\n';return 1;}

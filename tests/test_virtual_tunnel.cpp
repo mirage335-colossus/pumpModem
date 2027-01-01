@@ -88,7 +88,7 @@ void check_capture(std::string_view status,bool host) {
             const auto* relay=datapump::tunnel::relay("sonate-2");
             check(relay&&played==64&&occurrences(journal,"\techo_if\\t")==played,
                   "Wide IF echo processing missed a scheduled key or its journal row");
-            check(occurrences(journal,"\techo_carrier\\t")>=2,
+            check(occurrences(journal,"\techo_center\\t")>=2&&occurrences(journal,"\techo_carrier\\t")>=2,
                   "No independent carrier confirmation in the played echo train");
             std::istringstream log(journal);
             std::string row;
@@ -98,10 +98,10 @@ void check_capture(std::string_view status,bool host) {
                 auto detail=row.substr(pos+1);
                 for(auto i=detail.find("\\t");i!=row.npos;i=detail.find("\\t",i+1))detail.replace(i,2," ");
                 std::istringstream fields(detail);
-                std::string event,profile;
+                std::string event,profile,policy;
                 double key,dial,bias;
-                check((fields>>event>>key>>dial>>bias>>profile)&&key>0.&&profile=="Rapid"&&
-                      std::abs(dial-relay->downlink_hz)<=10000.&&std::abs(bias)<=6000.,
+                check((fields>>event>>key>>dial>>bias>>profile>>policy)&&key>0.&&profile=="Rapid"&&
+                      dial==relay->downlink_hz&&bias==0.&&policy=="fixed",
                       "Echo journal lost the UTC key, IF center, RX correction or Rapid profile");
             }
             std::ifstream map(dir/"capture.tsv");
@@ -115,7 +115,7 @@ void check_capture(std::string_view status,bool host) {
                 std::string mode;
                 bool gap;
                 check((fields>>seq>>utc>>dial>>mode>>gap>>offset>>count)&&mode=="IF"&&utc>prior&&
-                      std::abs(dial-relay->downlink_hz)<=10000.&&count&&count<=48000,
+                      dial==relay->downlink_hz&&count&&count<=48000,
                       "Scheduled echoes lost raw IF, sample UTC, RF dial or bounded audio");
                 prior=utc;
                 gaps+=gap;

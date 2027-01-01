@@ -121,10 +121,8 @@ WindowMeasurement measure(std::span<const float> pcm, double expected_audio_hz,
     static const modem::detail::search_fft::FloatPlan plan(fft_size);
     modem::detail::search_fft::fft(spectrum, false, plan);
     const double bin_hz = static_cast<double>(rate) / fft_size;
-    // A carrier just outside the field search can leave a very strong
-    // in-band sideband. Inspect the guard region in this same FFT before
-    // allowing a line to steer later receive dials. An out-of-range peak
-    // vetoes feedback only; the raw field still goes to the decoder.
+    // Echo measurements span the complete nominal passband without
+    // steering the hardware. Passive orbit learning retains its own limits.
     const double lower_bound = echo ? 6000. : if12 ? 7500. : minimum_audio_hz;
     const double upper_bound = echo ? 18000. : if12 ? 16500. : maximum_audio_hz;
     const double search_half_width = echo ? 6000. : if12 ? 4000. : 700.;
@@ -284,7 +282,7 @@ struct PacketCarrier::Impl {
     std::optional<double> next_utc;
     double buffer_utc = 0;
     std::vector<float> pcm;
-    std::optional<PacketCarrierMeasurement> last,edge;
+    std::optional<PacketCarrierMeasurement> last;
 
     void clear() {
         mission = nullptr;
@@ -297,7 +295,6 @@ struct PacketCarrier::Impl {
         buffer_utc = 0;
         pcm.clear();
         last.reset();
-        edge.reset();
     }
 
     void analyze(tunnel::Mission& m, const tunnel::Relay& relay, double dial,
@@ -330,14 +327,6 @@ struct PacketCarrier::Impl {
         if(!std::isfinite(rf) || rf <= 0)return;
         const PacketCarrierMeasurement point{center_utc, rf, measured_offset,
                                              observation.modulation_span_hz};
-        if(purpose==PacketCarrierPurpose::echo&&std::abs(measured_offset)>4000.) {
-            // A qualified guard peak contradicts an older in-band estimate
-            // from this burst. Ordinary trailing noise has no such veto.
-            last.reset();
-            edge=point;
-            return;
-        }
-        edge.reset();
         last=point;
         // Relay ID, measured absolute RF, physical audio center and timestamp
         // are the only passed values. No AX.25 or message state exists here.
@@ -354,10 +343,6 @@ void PacketCarrier::reset() { impl_->clear(); }
 std::optional<PacketCarrierMeasurement> PacketCarrier::last_measurement() const {
     return impl_->last;
 }
-std::optional<PacketCarrierMeasurement> PacketCarrier::echo_edge() const {
-    return impl_->edge;
-}
-
 struct IfAudioProjector::Impl {
     std::array<std::complex<float>, projection_tap_count> history{};
     std::size_t cursor = 0;

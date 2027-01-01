@@ -1,5 +1,6 @@
 #include "controller.hpp"
 #include "coverage.hpp"
+#include "datapump/tunnel/sonate_projection.hpp"
 #include "datapump/virtual_radio/device.hpp"
 #include "plots.hpp"
 #include "../satellite_power.hpp"
@@ -155,6 +156,9 @@ std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double
                         else if(limit.downlink_hz>limit.receiver_hz)
                             line<<"downlink uncertainty exceeds RX search near peak (±"<<std::ceil(limit.downlink_hz)
                                 <<" Hz vs ±"<<limit.receiver_hz<<" Hz) · refresh Satellite Predictions";
+                        else if(limit.fixed_if_hz>tunnel::sonate::if_half_band_hz)
+                            line<<"Doppler plus uncertainty exceeds the fixed IF passband ("
+                                <<std::ceil(limit.fixed_if_hz)<<" Hz)";
                         else line<<"too little guarded visibility";
                     }
                     scalar_reference(line,s,relay,plan);
@@ -824,8 +828,8 @@ struct Controller::Impl {
                           s.if_inverted?" · Listen IF inverted":
                           s.wide_if?" · Listen IF 12 kHz":" · Listen USB-D";
                     modes+=s.echo?
-                        (s.if_inverted?" · TX FM-D · echo decode IF inverted":
-                                       " · TX FM-D · echo decode IF 12 kHz"):
+                        (s.if_inverted?" · TX FM-D · echo decode IF inverted · fixed RX":
+                                       " · TX FM-D · echo decode IF 12 kHz · fixed RX"):
                         " · TX FM-D · echo decode off";
                 }
                 else if(!tunnel::sideband_reception(tx.divider))modes=" · RX/TX FM-D";

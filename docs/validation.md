@@ -1914,13 +1914,18 @@ RF C/N₀. No additional live or recorded sensitivity margin is claimed.
 
 #### Scheduled Wide IF echoes
 
+These are the earlier tracking trials through `dcfa22411877`. The
+[fixed-dial receiver](#fixed-wide-if-on-the-round-rock-pass) supersedes
+the RX feedback and guard trials. The results below preserve how those
+alternatives behaved.
+
 On the 1 January 2027 pass, the transmitting IC-7100 at Round Rock
 recorded FM-D audio with zero strong positions. Independent raw IF at
 Alamogordo and Fort Worth verified the unchanged Rapid page. The
 [field record and timing limits](satellite-tunnel-reception.md#scheduled-echo-reception)
 motivate a separate RX output and TX input, without an output-mode change
 after each PTT release. The [operating guide](satellite-tunnel.md#wide-if-echoes-on-a-scheduled-sonate-2-send)
-describes the opt-in split, guard bands, recording and correction limits.
+describes the current opt-in split, recording and capture limits.
 The tests below are offline, based on the receiver at `4e3a815b` and
 the Wide IF echo changes. No additional pass or physical RF test occurred.
 
@@ -2032,6 +2037,127 @@ observations, no edge observations and no reported recording loss.
 The initial large-offset checks above used regenerated fields, not this
 nominal virtual pass. The [build guide](building.md) gives the opt-in
 two-station and archived-recording commands.
+
+#### Fixed Wide IF on the Round Rock pass
+
+The question is whether the current GUI can emit the approved train and
+recover its message from actual radio samples, even with half-duplex gaps
+and substantial frequency error. The [1 January archive](../_ref/satellites/SONATE-2/20270101-1105/README.md)
+contains different RF paths. The local IC-7100 saved FM-D with no strong
+positions. It did **not** record local Wide IF. The two most useful remote
+receivers tracked Doppler. A fixed local dial therefore requires a modeled
+comparison. There was no new transmission or physical rig qualification.
+
+**Transmit evidence.** The [archive test](../tests/test_tunnel_sonate_archive_tx.cpp)
+pins the station's AMSAT OMM, the estimated parking garage site and a
+five-mile radius. The ordinary live IC-7100 planner with Auto profile,
+gain and power, 145 dB loss, 6 dB reserve and 50% usable replies reproduced
+Rapid at 11:05:14–11:11:38 UTC, 54 required and 89 forecast positions.
+Passing five uncompressed bytes directly to scheduling had incorrectly
+predicted 58 required. The GUI's normal text planning conversion is
+essential. All 96 UTC keys, 64 active fields, 32 quiet slots and active
+position lists matched. Using the original payloads' stuffed durations
+and midpoints, the maximum difference from the station's 64 logged
+`tx_audio` frequencies was **0.578 Hz**. These are requested frequencies.
+
+Regenerating the text alone gave different packets because each new seal
+uses a fresh nonce. Recovering the original page from the 98 Alamogordo
+entries in the [earlier observation table](../_ref/satellites/SONATE-2/20270101-1105/replay/positions.tsv)
+and then re-encoding it reproduced all **13 of 13** independently logged
+[gateway information fields](../_ref/satellites/SONATE-2/20270101-1105/station/gateway-fields.tsv)
+byte for byte at the correct keys. The test separately seals a new
+`ab3pi` at the same message UTC and verifies it from the transmitted
+coordinates. For both sets of 64 fields a test reader measures 1200 and
+2200 Hz energy in each 40-sample interval of the native uplink PCM,
+checks NRZI, flags, stuffing, destination, AB3PI, DP0SNX, UI/PID, the
+96-byte field and FCS. These checks use clean local audio with known
+symbol boundaries. They cannot infer power or deviation at the antenna.
+
+**Receive evidence.** Fresh GUI Auto replays below use PCM, public UTC,
+IF orientation and gaps. Neither the TX test nor its observation table,
+gateway fields, centers or RF shifts feed the decoder. Positive rows each
+delivered exactly one unsigned, non-exportable `ab3pi` in Rapid at
+11:05:10 UTC. Counts below are distinct strong Rapid positions. Weak
+candidates can contribute to a verified page. A count alone cannot
+establish delivery.
+
+| Receiver input | Added Gaussian noise (dB) | Strong | Result |
+|---|---:|---:|---|
+| Original tracked IF, full NM / FW | none | 118 / 104 | both verified |
+| Full NM, carrier region suppressed | none | 82 | verified |
+| Full NM, seeds 7112 / 7501 | +14 | 49 / 50 | both verified |
+| Full NM, seed 7501 | +15 | 24 | verified |
+| Fixed dial with motion, station gaps, NM / FW | none | 105 / 104 | both verified |
+| Same, NM | +9 | 104 | verified |
+| Same, FW | +3 / +6 / +9 | 50 / 40 / 6 | verified / missed / missed |
+| NM, motion plus +3000 / −3000 Hz, station gaps | none | 69 / 106 | both verified |
+| NM, motion plus +5500 / −5500 Hz, station gaps | none | 60 / 87 | both verified |
+| NM, approximately +5500 / −5500 Hz total, station gaps | none | 109 / 117 | both verified |
+| Same static displacement pair | +9 | 56 / 52 | both verified |
+
+NM is Alamogordo and FW is Fort Worth. Noise is added after filtering
+at the specified power relative to the original entire 384 s recording,
+seed 8473 for the station cases. These trials use one realization of
+traffic, fading and interference. They are neither calibrated RF C/N₀
+nor delivery probabilities. A 1.10 s timing displacement failed to
+deliver, as did a separate Rapid noise-only control (0 dB, 8473).
+
+The [Alamogordo spectral measurement](../_ref/satellites/SONATE-2/20270101-1105/receiver/spectrum.md)
+put 28 productive carrier lines +1051 to +1094 Hz above 12 kHz,
+median +1077.8 Hz. Only the static tests translate by +4422 or −6578 Hz
+to put the median near the two edges. The motion tests instead restore
+the predicted change of the web receiver's 145.813 MHz dial using the
+site's [one-second range rates](../_ref/satellites/SONATE-2/20270101-1105/orbit/README.md)
+and add the indicated error to the whole signal. Restored motion ranges
+from −3214 to +3489 Hz at NM and −3422 to +3525 Hz at FW. Oscillator
+error, command latency, the web receiver's filtering and any original
+dropouts remain. Neither these offsets nor the received line identify
+a spacecraft oscillator error.
+
+The [native transform](../tests/tunnel_fixed_if_input.hpp) rejects the
+real-input image, translates continuously and applies the same 255-tap
+Blackman low-pass at 6 kHz as the simulator, retaining its group delay.
+The [station map](../tests/tunnel_recorded_windows.hpp) then selects
+10,874 actual blocks, 10,220,640 samples (212.93 s) and 63 gaps. Each run
+starts at its nearest archived sample and follows contiguous sample
+indices. Within-run journal jitter relative to that clock reached
+18.45 samples. No local FM-D audio, silence or missing samples are spliced
+into IF. The simulated passband cannot reproduce an unmeasured IC-7100
+transfer function. A center outside ±6 kHz can be lost completely.
+A successful page across the full pass does not imply every field survived.
+
+**GUI and service.** The stock FLTK `datapump-gui` opened the +4422 Hz,
++9 dB pair through the actual Replay pass chooser on a private X display
+with physical devices and network isolated. It showed 63 gaps, Rapid
+56 strong / 1 verified and the unsigned message in Received messages.
+The same desktop also verified the motion plus 5500 Hz case with 60 strong.
+After clearing the inbox before each replay, the original tracked NM and
+FW records gave 118 and 104 strong respectively, each with zero gaps
+and the identical message and UTC. The separate TX preview on that
+screen concerns a new simulation draft and does not label the replay.
+The native application test checked cancel, an invalid path, the retained
+draft, disabled export and clearing. The result now puts the verified
+profile first so it fits the visible status. In a separate two-application
+virtual run, the dated garage scenario armed the exact UTC interval,
+finished playback and displayed the message at the guest. Virtual Auto
+uses Balanced, so that run explicitly selected Rapid. It used generated
+satellite audio. A separate virtual echo run played 64 fields with 32
+quiet slots and zero RX dial changes. Both endpoints delivered and
+fresh replays verified with 98 host and 64 guest strong positions.
+
+A native 1× Rapid timing check on the Ryzen 5 PRO 5650U used the earlier
+nominal 213.12 s clipped geometry. All four cases reviewed 96 keys,
+verified once and met all 63 preparation deadlines. With motion plus
+5500 Hz and with static +4422 Hz plus 9 dB noise respectively, peak
+lag was 95 and 166 ms, minimum slack 385 and 314 ms, and strong counts
+70 and 52. The original tracked IF clean and +15 dB cases gave 110 and
+25 strong, minimum slack 386 and 365 ms. These timings exclude the radio,
+secondary diagnostics, GUI and I/O. The receiver reuses its FFTs and
+existing profile searches. Widening the line scan adds frequency bins,
+without a new history per offset. Individual regenerated replies at
+±3750, ±4200 and ±5500 Hz recovered the correct four lanes and center
+within 10 Hz in both orientations, including sign changes with no warm-up.
+See the [reproduction guide](building.md#reproduce-the-fixed-wide-if-pass).
 
 #### Unified Rapid IF acquisition
 

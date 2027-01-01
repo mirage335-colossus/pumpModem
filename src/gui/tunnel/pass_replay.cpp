@@ -80,8 +80,7 @@ Block parse(std::string_view line,std::uint64_t expected,unsigned columns) {
             mode,fields[4]=="1",number<unsigned>(fields[6]),{},{}};
     if(columns>=9&&(fields[7]!="-"||fields[8]!="-")) {
         const auto first=number<double>(fields[7]),last=number<double>(fields[8]);
-        if(mode==Mode::fm||!std::isfinite(first)||!std::isfinite(last)||
-           std::abs(first)>500||std::abs(last)>500)
+        if(mode==Mode::fm||!valid_audio_ramp(mode==Mode::if12||mode==Mode::if12_inverted,first,last))
             throw Error("Invalid Doppler correction in the pass recording.");
         b.correction=std::pair{first,last};
     }
@@ -190,7 +189,7 @@ std::string replay_pass(const fs::path& index,const Settings& s,const Events& ev
             // Match the radio's same-mode Doppler steps. Every IF retune
             // invalidates filter state, while small FM/USB steps need not.
             gap|=std::abs(b.utc-end)>sn::capture_gap_seconds||previous->mode!=b.mode||
-                 previous->correction.has_value()!=b.correction.has_value()||
+                 (!wide&&previous->correction.has_value()!=b.correction.has_value())||
                  (wide&&b.dial!=previous->dial)||std::abs(b.dial-previous->dial)>=1000.;
             if(gap)++gaps;
         }
@@ -199,17 +198,18 @@ std::string replay_pass(const fs::path& index,const Settings& s,const Events& ev
         auto samples=captured;
         if(gap) {tracker.reset();search.reset();}
         std::vector<float> projected;
+        const double mixer=wide&&b.correction?if_mixer_hz(b.correction->first,b.correction->second):0.;
         if(wide) {
             has_if=true;
             if(columns==14)search.capture(b.utc,b.dial,samples,{});
-            projected=projector.process(samples,gap,b.mode==Mode::if12_inverted);
+            projected=projector.process(samples,gap,b.mode==Mode::if12_inverted,mixer);
             if(projected.size()!=samples.size())throw Error("Invalid recorded IF input.");
             samples=projected;
         }
         // Restore the original block boundaries and continuous phase, even
         // for a recorded zero offset (the analytic FIR still adds delay).
         if(b.correction) {
-            tracker.correct(samples,b.correction->first,b.correction->second);
+            tracker.correct(samples,b.correction->first-mixer,b.correction->second-mixer);
             tracked=true;
         } else nominal_usb|=b.mode==Mode::usb;
         if(events.samples)events.samples(samples,b.mode!=Mode::fm);
@@ -247,15 +247,17 @@ std::string replay_pass(const fs::path& index,const Settings& s,const Events& ev
 
     std::ostringstream summary;
     summary<<"Pass replay complete · "<<gaps<<" gaps";
+    // Put verified delivery above the fold in the two-line GUI status.
+    for(bool success:{true,false})for(unsigned i=0;i<rx.size();++i)
+        if(bool(verified[i])==success)
+            summary<<" · "<<sn::profile_name(rx.at(i).profile())<<' '<<rx.at(i).last_pass_strong()
+                   <<" strong / "<<verified[i]<<" verified";
     if(has_if)summary<<" · IF carrier tracking";
     if(tracked)summary<<" · recorded Doppler on USB audio";
     if(nominal_usb)summary<<(tracked?" · some nominal USB-D":" · nominal USB-D");
     if(has_if&&columns==14)summary<<" · alternate IF views "<<restored_views<<" restored / "
                                    <<unavailable_views<<" unavailable";
     else if(has_if)summary<<" · alternate IF views not replayed";
-    for(unsigned i=0;i<rx.size();++i)
-        summary<<" · "<<sn::profile_name(rx.at(i).profile())<<' '<<rx.at(i).last_pass_strong()
-               <<" strong / "<<verified[i]<<" verified";
     if(events.received)for(auto& message:messages) {
         if(stop.stop_requested())return std::string(cancelled);
         events.received(std::move(message));

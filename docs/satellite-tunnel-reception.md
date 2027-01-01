@@ -136,12 +136,22 @@ sample window 1.10 s late during fixture development missed the page.
 See the [timing and tracking checks](validation.md#scheduled-wide-if-echoes)
 for the live receiver workload and the limits of this model.
 
-This isolates one effect of half-duplex timing on a known decodable
-remote signal. There is no corresponding local IF capture from that
+A second test uses all 10,874 actual Round Rock capture intervals and
+the remotely recorded IF at the matching times. Restoring the web radios’
+predicted Doppler, filtering at a fixed nominal dial and then applying the
+station gaps yielded **105** Rapid strong positions at Alamogordo and
+**104** at Fort Worth. Each independently verified the page. With an
+additional ±5.5 kHz frequency error on top of the restored motion, the
+Alamogordo results were **60** (+) and **87** (−), both verified. This is
+pass-level recovery. Some replies move entirely outside the filter.
+See the [GUI, timing and noise results](validation.md#fixed-wide-if-on-the-round-rock-pass)
+and [reproduction commands](building.md#reproduce-the-fixed-wide-if-pass).
+
+This isolates half-duplex timing on a known decodable remote signal. There is no corresponding local IF capture from that
 pass. The result cannot establish how the IC-7100 would have performed
 at either location. To qualify the physical setup, preserve the paired
 capture and journal from a supervised send, check first-sample UTC after
-each played key, inspect dial corrections and missed keys, then replay
+each played key, check for RX dial changes and missed keys, then replay
 the raw capture with the original channel and key. A verified page is
 stronger evidence than a count of candidate positions.
 

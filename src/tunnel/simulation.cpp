@@ -8,6 +8,7 @@
 #include "datapump/tunnel/symbols.hpp"
 #include "page_code.hpp"
 #include "rf_exciter.hpp"
+#include "if_filter.hpp"
 #include "../channel_random_process.hpp"
 
 #include <algorithm>
@@ -124,23 +125,7 @@ DownlinkConfig relay_config(const Relay& target,const SuiteOptions& options) {
 }
 std::uint64_t mix(std::uint64_t seed,std::uint64_t domain);
 using Complex=std::complex<float>;
-double sinc(double x) {
-    return std::abs(x)<1e-12?1:std::sin(std::numbers::pi*x)/(std::numbers::pi*x);
-}
-std::vector<Complex> lowpass_taps(std::size_t count,double cutoff_hz) {
-    std::vector<Complex> result(count);
-    const auto half=static_cast<double>(count-1)/2;
-    double total=0;
-    for(std::size_t i=0;i<count;++i) {
-        const auto lag=static_cast<double>(i)-half;
-        const auto window=.42-.5*std::cos(2*std::numbers::pi*i/(count-1))+
-                          .08*std::cos(4*std::numbers::pi*i/(count-1));
-        const auto value=2*cutoff_hz/sample_rate*sinc(2*cutoff_hz*lag/sample_rate)*window;
-        result[i]=static_cast<float>(value);total+=value;
-    }
-    for(auto& tap:result)tap/=static_cast<float>(total);
-    return result;
-}
+using rf_filter::sinc;
 std::vector<Complex> bandpass_taps(std::size_t count,double low_hz,double high_hz) {
     std::vector<Complex> result(count);
     const auto half=static_cast<double>(count-1)/2;
@@ -292,7 +277,7 @@ ChannelOutput simulate_rf_front_end(std::span<const float> input,const DownlinkC
         // to 12 kHz and retain a nominal ±6 kHz slice. This is an explicit
         // simulation assumption; a particular radio's IF output may be
         // narrower or unavailable.
-        const auto taps=lowpass_taps(255,6000);
+        const auto taps=rf_filter::if12_taps();
         const auto filtered_samples=received.size()+taps.size()-1;
         report.rf_peak_workspace_bytes=(transmitted.size()+received.size()+filtered_samples)*sizeof(Complex)+
             taps.size()*sizeof(Complex)+filtered_samples*sizeof(float);
@@ -307,7 +292,7 @@ ChannelOutput simulate_rf_front_end(std::span<const float> input,const DownlinkC
     } else {
         // Matched conventional FM control: 12 kHz RF channel, phase
         // discriminator, then the same 200–3450 Hz recovered-audio band.
-        const auto rf_taps=lowpass_taps(255,6000);
+        const auto rf_taps=rf_filter::if12_taps();
         const auto filtered_samples=received.size()+rf_taps.size()-1;
         const auto discriminator_samples=filtered_samples-1;
         const auto output_samples=discriminator_samples+255-1;

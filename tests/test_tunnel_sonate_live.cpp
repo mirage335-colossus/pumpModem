@@ -399,7 +399,7 @@ void projection_bounds() {
         const auto x=std::span(samples).first(size);
         const bool lo=size==30720;
         const auto usb=sonate::project_usb(x,false,UsbProjection::carrier_referenced,lo?350.:750.);
-        const auto raw=sonate::project_if(x,false,1.,lo?8000.:16000.);
+        const auto raw=sonate::project_if(x,false,1.,lo?6000.:18000.);
         check(raw.pcm.size()==size/4&&raw.pcm==usb.pcm&&
               std::ranges::all_of(raw.pcm,[](float v){return v==0;}),
               "Boundary projection changed silence or its duration");
@@ -412,8 +412,8 @@ void projection_bounds() {
     };
     invalid(30719,550.,12000.);
     invalid(84001,550.,12000.);
-    invalid(30720,349.,7999.);
-    invalid(84000,751.,16001.);
+    invalid(30720,349.,5999.);
+    invalid(84000,751.,18001.);
     const double nan=std::numeric_limits<double>::quiet_NaN();
     invalid(48000,nan,nan);
     check(rejects([&]{sonate::project_if(std::span(samples).first(48000),true,nan);}),

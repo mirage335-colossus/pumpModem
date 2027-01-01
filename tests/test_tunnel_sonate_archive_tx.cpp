@@ -1,0 +1,272 @@
+// Archived SONATE-2 page → public Rapid field → native APRS uplink encoder.
+// This is a deterministic planner/waveform regression, not an RF simulation.
+#include "gui/tunnel/session.hpp"
+#include "datapump/satellite/gp.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
+#include "datapump/tunnel/mission.hpp"
+#include "datapump/tunnel/sonate_page.hpp"
+#include "datapump/tunnel/transmit.hpp"
+
+#include <algorithm>
+#include <array>
+#include <complex>
+#include <numbers>
+#include <span>
+#include <cmath>
+#include <cstdint>
+#include <sstream>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+namespace tunnel = datapump::tunnel;
+namespace sonate = datapump::tunnel::sonate;
+
+void require(bool ok, const char* why) {
+    if (!ok) throw std::runtime_error(why);
+}
+
+std::vector<std::string> columns(const std::string& line) {
+    std::vector<std::string> out;
+    std::size_t first = 0;
+    for (;;) {
+        const auto tab = line.find('\t', first);
+        out.push_back(line.substr(first, tab == std::string::npos ? tab : tab - first));
+        if (tab == std::string::npos) return out;
+        first = tab + 1;
+    }
+}
+
+// Independently read the ideal local TX PCM at known bit boundaries.
+// Check the actual Bell tones, stuffing, command frame and HDLC residue.
+// This is a waveform assertion, with no off-air acquisition claim.
+void check_pcm(std::span<const float> audio,std::span<const std::uint8_t> expected) {
+    constexpr unsigned width=40,opening=45*8,closing=3*8;
+    require(audio.size()%width==0&&audio.size()/width>opening+closing,"bad uplink sample count");
+    static const auto tones=[] {
+        std::array<std::array<std::complex<float>,width>,2> result{};
+        for(unsigned i=0;i<2;++i)for(unsigned n=0;n<width;++n)
+            result[i][n]=std::polar(1.f,2*std::numbers::pi_v<float>*(i?2200:1200)*n/48000.f);
+        return result;
+    }();
+    std::vector<std::uint8_t> frame;
+    unsigned ones=0,bits=0;
+    bool previous=false;
+    std::uint16_t crc=0xffff;
+    const auto stop=audio.size()/width-closing;
+    for(std::size_t k=0;k<audio.size()/width;++k) {
+        std::complex<float> mark{},space{};
+        for(unsigned n=0;n<width;++n) {
+            const float x=audio[k*width+n];
+            mark+=x*tones[0][n];
+            space+=x*tones[1][n];
+        }
+        const bool high=std::norm(space)>std::norm(mark);
+        const bool bit=high==previous;
+        previous=high;
+        if(k<opening||k>=stop) {
+            const auto i=k<opening?k:k-stop;
+            require(bit==bool(0x7e&(1u<<(i%8))),"uplink lost opening or closing flag");
+            continue;
+        }
+        if(ones==5) {
+            require(!bit,"missing AX.25 stuffed bit");
+            ones=0;
+            continue;
+        }
+        ones=bit?ones+1:0;
+        if(bits%8==0)frame.push_back(0);
+        frame.back()|=unsigned(bit)<<(bits++%8);
+        crc=(crc>>1)^(((crc&1u)^bit)?0x8408:0);
+    }
+    require(bits==8*(23+expected.size()+2)&&crc==0xf0b8,"invalid AX.25 length or FCS");
+    constexpr std::string_view calls="APZDP1AB3PI DP0SNX";
+    for(unsigned i=0;i<calls.size();++i)
+        require(frame[i+i/6]==(calls[i]<<1),"wrong AX.25 station or path");
+    require(frame[6]==0xe0&&frame[13]==0x60&&frame[20]==0x61&&frame[21]==3&&frame[22]==0xf0&&
+            std::equal(expected.begin(),expected.end(),frame.begin()+23),
+            "wrong AX.25 command, repeat flag or Rapid payload");
+}
+
+// Exercise the live IC-7100 planner without connecting to a device. Pin
+// the AMSAT record from the actual transmitter, even on newer catalogs.
+datapump::gui::tunnel_ui::ApprovedPass archived_offer(std::span<const std::uint8_t> message) {
+    using namespace datapump;
+    namespace ui=gui::tunnel_ui;
+    std::ifstream in(std::string(SONATE_IF_ARCHIVE)+"/orbit/59112.amsat.kvn");
+    std::ostringstream kvn;
+    kvn<<in.rdbuf();
+    satellite::Predictions elements;
+    elements.elements=satellite::parse_gp_kvn(kvn.str());
+    auto exchange=std::make_shared<satellite::ObservationExchange>();
+    exchange->publish_imports(elements,{});
+    ui::Settings s;
+    s.site={30.510399,-97.677470,0.};
+    s.callsign="AB3PI";
+    s.live=s.echo=s.record_pass=s.wide_if=s.if_capacity=s.sonate_auto=true;
+    s.select_gain(std::nullopt);
+    tunnel::Mission mission;
+    mission.station(s.site);
+    mission.radius_miles(s.radius_miles);
+    mission.exchange(exchange);
+    mission.reload("absent-tunnel-replay-directory",1798800914.);
+    auto offer=ui::offer_pass(mission,s,1798800914.,ui::planning_bytes(s,message,false),false);
+    require(offer&&offer->relay_id=="sonate-2","physical Auto did not propose SONATE-2");
+    const auto& plan=offer->plan;
+    std::cout<<"Auto "<<sonate::profile_name(plan.sonate_profile)<<" start delta "
+             <<plan.window.open-1798801514.<<" s, slots "<<plan.exchanges()
+             <<" end delta "<<offer->end()-1798801898.<<" epoch delta "
+             <<offer->orbit.epoch_utc()-1798713815.3421121<<" K "<<plan.sonate_required
+             <<" active "<<plan.active_fields<<" expected "<<plan.expected_positions<<'\n';
+    require(std::abs(offer->orbit.epoch_utc()-1798713815.3421121)<.00001&&
+            plan.sonate_profile==sonate::Profile::rapid&&plan.sonate_required==54&&
+            plan.window.open==1798801514.&&offer->end()==1798801898.&&
+            plan.exchanges()==96&&plan.active_fields==64&&plan.expected_positions==89,
+            "normal IC-7100 Auto proposal differs from archived approval");
+    return *offer;
+}
+
+void run() {
+    constexpr std::int64_t message_utc = 1798801510;
+    constexpr std::array<std::uint8_t, 5> message{'a','b','3','p','i'};
+
+    // Each new sender generates a fresh random nonce. Preserve the original
+    // sealed page by recovering it from Alamogordo's observations alone.
+    // No gateway data or verified_word values participate in recovery.
+    tunnel::Keys keys;
+    std::ifstream observations(std::string(SONATE_IF_ARCHIVE)+"/replay/positions.tsv");
+    std::string line;
+    require(bool(std::getline(observations,line)),"no analog observations");
+    sonate::Observations analog;
+    for(unsigned i=0;i<sonate::coordinates;++i) {
+        require(bool(std::getline(observations,line)),"truncated analog observations");
+        const auto c=columns(line);
+        require(c.size()>=2&&std::stoul(c[0])==i,"wrong analog coordinate");
+        if(c[1]!="-") {
+            const auto v=std::stoul(c[1]);
+            require(v<256,"invalid analog byte");
+            analog.at[i]=static_cast<std::uint8_t>(v);
+        }
+    }
+    const auto recovered=sonate::recover(analog,keys,"0",sonate::source_count);
+    require(recovered&&recovered->message.utc==message_utc&&
+            std::ranges::equal(recovered->message.bytes,message)&&!recovered->message.authenticated&&
+            !recovered->message.save_allowed(),"Alamogordo observations failed original-page verification");
+    const auto codeword = sonate::encode(recovered->record);
+    const auto fresh = sonate::encode(tunnel::seal_page(keys,"0",message,message_utc));
+    sonate::Observations sent;
+    // Assert the current common relay contract and run the native encoder for
+    // every archived played key. Quiet keys must remain silent.
+    const auto* relay = tunnel::relay("sonate-2");
+    require(relay && relay->norad == 59112 && relay->format == tunnel::RelayFormat::ax25_afsk1200_fm &&
+            relay->symbol_rate_hz == 1200 && relay->uplink_hz == 145825000 &&
+            relay->digipeater_path == "DP0SNX" && tunnel::available(*relay, 1),
+            "SONATE-2 no longer selects the archived AX.25 AFSK1200 uplink format");
+
+    const auto offer=archived_offer(message);
+    std::ifstream journal(std::string(SONATE_IF_ARCHIVE)+"/station/pass-1798801510807815-0/events.log");
+    double max_rf_error=0.;
+    std::ifstream timeline(std::string(SONATE_IF_ARCHIVE) + "/field-timeline.tsv");
+    require(bool(timeline), "cannot open archived SONATE-2 field timeline");
+    require(bool(std::getline(timeline, line)), "missing SONATE-2 timeline header");
+    unsigned played = 0, quiet = 0;
+    for (; std::getline(timeline, line);) {
+        const auto c = columns(line);
+        require(c.size() >= 6, "malformed SONATE-2 timeline row");
+        const auto utc = std::stod(c[2]);
+        require(utc==offer.plan.exchange_start(played+quiet),"scheduled key moved");
+        const auto pilot = unsigned(std::stoul(c[3]));
+        const auto key = sonate::slot_at(utc);
+        const auto plan = sonate::field_plan(key, sonate::Profile::rapid);
+        require(key.pilot == pilot, "archive pilot disagrees with native public calendar");
+        if (c[4] == "quiet") {
+            require(!plan.active && c[5] == "-", "archived quiet key became a transmit key");
+            ++quiet;
+            continue;
+        }
+        require(c[4] == "played" && plan.active && plan.count == 4,
+                "archived played key disagrees with native Rapid schedule");
+        std::string planned;
+        for (unsigned lane = 0; lane < plan.count; ++lane) {
+            if (lane) planned += ',';
+            planned += std::to_string(plan.positions[lane]);
+        }
+        require(c[5] == planned, "archived public positions disagree with native Rapid plan");
+        std::array<unsigned, 4> values{};
+        for (unsigned lane = 0; lane < values.size(); ++lane) {
+            const auto pos=plan.positions[lane];
+            values[lane]=fresh[pos];
+            sent.at[pos]=fresh[pos];
+        }
+        const auto field = sonate::rapid_field(key.pilot, values);
+        const auto audio = tunnel::transmit("AB3PI", relay->digipeater_path, field);
+        check_pcm(audio,field);
+        // Recreate the archived waveform for its exact bit-stuffed
+        // duration. The session chooses TX Doppler at audio midpoint.
+        for(unsigned i=0;i<4;++i)values[i]=codeword[plan.positions[i]];
+        const auto original=sonate::rapid_field(key.pilot,values);
+        const auto archived=tunnel::transmit("AB3PI",relay->digipeater_path,original);
+        check_pcm(archived,original);
+        const auto at=utc+.5*archived.size()/48000.;
+        const auto position=offer.orbit.at(at,offer.site);
+        require(bool(position),"no archived TX geometry");
+        const double tx=tunnel::doppler_tuning(*relay,position->range_rate_km_s).uplink_hz;
+        std::string row;
+        while(std::getline(journal,row)&&row.find("\ttx_audio\\t")==row.npos){}
+        require(bool(journal),"missing archived TX audio entry");
+        for(auto i=row.find("\\t");i!=row.npos;i=row.find("\\t",i+1))row.replace(i,2,"\t");
+        const auto log=columns(row);
+        require(log.size()==7&&std::stod(log[4])==utc,"misaligned TX audio journal");
+        const auto error=std::abs(tx-std::stod(log[6]));
+        require(std::isfinite(error),"invalid TX frequency");
+        max_rf_error=std::max(max_rf_error,error);
+        ++played;
+    }
+    require(played == 64 && quiet == 32, "archive does not contain the expected 64/32 schedule");
+    std::cout<<"maximum TX midpoint disagreement "<<max_rf_error<<" Hz\n";
+    require(max_rf_error<1.,"archived TX midpoint differs by at least one Hz");
+    const auto page=sent.verify();
+    require(page&&page->utc==message_utc&&std::ranges::equal(page->bytes,message),
+            "new page could not be verified from the played positions");
+
+    // Compare every one of the 13 independently reported gateway information
+    // fields to its same-key native field generated from the recovered page.
+    std::ifstream gateway(std::string(SONATE_IF_ARCHIVE) + "/station/gateway-fields.tsv");
+    require(bool(gateway), "cannot open archived gateway information fields");
+    unsigned matched = 0;
+    for (; std::getline(gateway, line);) {
+        const auto c = columns(line);
+        require(c.size() == 2, "malformed gateway-field row");
+        const auto utc = std::stod(c[0]);
+        const auto slot = sonate::slot_at(utc);
+        const auto plan = sonate::field_plan(slot, sonate::Profile::rapid);
+        require(plan.active && c[1].size() == sonate::field_size,
+                "gateway packet does not map to a played fixed Rapid field");
+        std::array<unsigned, 4> values{};
+        for (unsigned lane = 0; lane < values.size(); ++lane)
+            values[lane] = codeword[plan.positions[lane]];
+        const auto field = sonate::rapid_field(slot.pilot, values);
+        require(std::equal(field.begin(), field.end(), c[1].begin(), c[1].end()),
+                "native Rapid field differs from an archived gateway packet");
+        ++matched;
+    }
+    require(matched == 13, "archive does not contain all 13 gateway reports");
+    std::cout<<"played "<<played<<" quiet "<<quiet<<" archived gateway matches "<<matched
+             <<" Alamogordo observations "<<analog.count()<<'\n';
+}
+} // namespace
+
+int main() {
+    try {
+        run();
+        std::cout << "SONATE-2 archived Rapid field and native TX format verified\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "test_tunnel_sonate_archive_tx: " << e.what() << '\n';
+        return 1;
+    }
+}

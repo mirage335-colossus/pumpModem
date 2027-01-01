@@ -2,7 +2,6 @@
 #include "datapump/virtual_radio/diagnostics.hpp"
 #include "coverage.hpp"
 #include "field_search.hpp"
-#include "echo_tracking.hpp"
 #include "datapump/virtual_radio/device.hpp"
 #include "radio.hpp"
 #include "observation.hpp"
@@ -1122,8 +1121,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     if(!station&&!sending)state.if_capacity=false;
     double last_activity=0.,last_rx=0.;
     double held_dial=0,consumed_until=0;
-    EchoTracking echo_tracking;
-    double reply_dial=0.,reply_key=-1.,echo_bias=0.;
+    double reply_dial=0.,reply_key=-1.;
     double next_tx=echo_if?selected.exchange_start(0):0.;
     PacketListenExtension packet_listen_extension;
     unsigned reviewed_fields=0,reviewed_strong=0;
@@ -1137,7 +1135,6 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             state.sonate_rx.reset();
             if(listen_page)state.sonate_rx=new_receiver();
             if(listen_page)recording.attach_trace(*state.sonate_rx);
-            echo_tracking.reset();
             recording.event("clear");
             reviewed_fields=reviewed_strong=0;heard_message=false;
             verified_profile.clear();
@@ -1294,13 +1291,13 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 const auto pilots=echo_if&&next_tx>0.&&next_tx<=utc+2.?
                     PilotWork::defer:PilotWork::immediate;
                 auto result=branch.consume(utc,page_pcm,false,input,alternate,pressure,pilots);
-                if(echo_if&&result&&result->slot.utc==reply_key) {
-                    if(const auto m=carrier.last_measurement();m&&result->if_offset_hz&&
-                       echo_tracking.observe(*result,*m,reply_dial,tuning_at(m->utc).rx_hz))
-                        recording.event("echo_carrier",reply_key,m->utc,m->absolute_rf_hz,*result->if_offset_hz);
-                    else if(const auto edge=carrier.echo_edge();edge&&
-                            echo_tracking.observe_edge(*result,*edge,reply_dial,tuning_at(edge->utc).rx_hz))
-                        recording.event("echo_edge",reply_key,edge->utc,edge->absolute_rf_hz);
+                if(echo_if&&result&&result->slot.utc==reply_key&&result->if_offset_hz) {
+                    const auto offset=*result->if_offset_hz;
+                    recording.event("echo_center",reply_key,reply_dial,offset);
+                    if(const auto m=carrier.last_measurement();m&&m->utc>=reply_key+1.33&&
+                       m->utc<=reply_key+sonate::end_audio&&
+                       std::abs(m->absolute_rf_hz-reply_dial-offset)<=100.)
+                        recording.event("echo_carrier",reply_key,m->utc,m->absolute_rf_hz,offset);
                 }
                 page_result(std::move(result),branch.profile(),false,elapsed());
             } else {
@@ -1348,16 +1345,17 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         const double delta=probe_reply?probe_shift:survey_hz;
         const double utc=now()+.001*applied_ms;
         const auto rx_frequency=[&](double at) {
-            return tracked?tuning_at(at).rx_hz+echo_bias:double(relay->downlink_hz);
+            return tracked?tuning_at(at).rx_hz:double(relay->downlink_hz);
         };
         const auto rf=rx_frequency(utc);
         if(station)radio->track_packet(relay->norad,listen_page&&!sending&&!probing);
         const auto previous_dial=held_dial;
         const bool page_if=wide&&tracked&&decode&&listen_page&&!probing;
-        // Do not retune or flush the beginning of the response on release.
-        if(echo_if&&reply_dial)held_dial=reply_dial-ssb_carrier_hz;
-        else if(page_if)held_dial=page_if_dial(utc,consumed_until,rf+delta,
-            rx_frequency(page_if_window_end(utc))+delta,held_dial);
+        // Center the whole scheduled service on nominal RF. Real IF
+        // contains Doppler and spacecraft bias. Recover both from PCM
+        // without changing VFOs or dropping samples between replies.
+        const bool fixed_if=wide&&listen_page&&!probe_reply;
+        if(fixed_if)held_dial=relay->downlink_hz-ssb_carrier_hz;
         else if(ssb)held_dial=sideband_dial(rf+delta,rx_frequency(utc+2.5)+delta,held_dial);
         auto block=wide?radio->receive_if(held_dial+ssb_carrier_hz,12000,stop):
                    ssb?radio->receive_ssb(held_dial,12000,stop):
@@ -1396,6 +1394,17 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         std::span<float> input=block.pcm;
         std::optional<FieldSearch::Projection> view;
         PassRecording::Correction ramp;
+        const auto dial=block.rx_hz-(wide?ssb_carrier_hz:0.);
+        const auto offset=[&](double at){return rx_frequency(at)+(probe_reply?0.:delta)-dial-ssb_carrier_hz;};
+        double mixer=0.;
+        if(ssb&&decode&&!input.empty()) {
+            const auto first=offset(block.start_utc);
+            const auto last=offset(block.start_utc+double(block.pcm.size())/sample_rate);
+            if(valid_audio_ramp(wide,first,last)) {
+                ramp=std::pair{first,last};
+                if(wide)mixer=if_mixer_hz(first,last);
+            }
+        }
         alternate={};
         const bool search_field=wide&&tracked&&listen_page&&decode;
         if(ssb&&!block.pcm.empty()) {
@@ -1406,7 +1415,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 if(search_field) {
                     field_search.capture(block.start_utc,block.rx_hz,block.pcm,carrier.last_measurement());
                     alternate=[&](double first,std::size_t count) {
-                        if((echo_if&&(!ramp||carrier.echo_edge()||pressure()))||
+                        if(!ramp||(echo_if&&pressure())||
                            (!station&&!search_budget.available(radio->queued_seconds())))
                             return std::vector<float>{};
                         FieldSearch::Projection applied{};
@@ -1415,19 +1424,14 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                         return result;
                     };
                 } else field_search.reset();
-                projected=projector.process(block.pcm,block.discontinuity,s.if_inverted);
+                projected=projector.process(block.pcm,block.discontinuity,s.if_inverted,mixer);
                 input=projected;
             } else if(tracked)carrier.consume(mission,*relay,block.start_utc,block.rx_hz,block.pcm,block.discontinuity);
             if(auto m=carrier.last_measurement();tracked&&m&&m->utc>probe_return_until)
                 last_external_rf=std::max(last_external_rf,m->utc);
         }
         if(ssb&&decode&&!input.empty()) {
-            const auto dial=block.rx_hz-(wide?ssb_carrier_hz:0.);
-            const auto offset=[&](double at){return rx_frequency(at)+(probe_reply?0.:delta)-dial-ssb_carrier_hz;};
-            const auto first=offset(block.start_utc);
-            const auto last=offset(block.start_utc+double(block.pcm.size())/sample_rate);
-            const bool in_band=std::max(std::abs(first),std::abs(last))<=500;
-            if(!in_band&&!echo_if) {
+            if(!ramp&&!fixed_if) {
                 if(listen_page)recording.audio(block,mode);
                 if(station&&listen_page) {
                     const auto slot=sonate::slot_at(block.start_utc);
@@ -1444,10 +1448,9 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 gap();return;
             }
             // The narrow display projection must not veto a raw IF field.
-            if(in_band) {
-                ramp=std::pair{first,last};
+            if(ramp) {
                 if(listen_page&&!wide)recording.audio(block,mode,ramp);
-                tracker.correct(input,first,last);
+                tracker.correct(input,ramp->first-mixer,ramp->second-mixer);
             }
         } else if(listen_page&&!wide)recording.audio(block,mode);
         // IF input is still raw. The optional recentered view is selected
@@ -1540,7 +1543,6 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             }
             const bool reset=change.reset;
             if(change.rebase) {
-                echo_tracking.reset();
                 packet_listen_extension.reset();
                 if(sending&&change.host_step)throw Error("Clock changed during preparation. Review and re-arm.");
                 if(times) {if(reset)times->reset();else times->pause();}
@@ -1959,9 +1961,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             if(station)radio->track_packet(relay->norad);
             dial.rx_hz=tuning_at(key+duration+.35+.5*down).rx_hz;
             s.prepare_fm(dial,true);
-            auto prepared_tracking=echo_tracking;
             if(echo_if) {
-                dial.rx_hz=std::round(dial.rx_hz+prepared_tracking.prepare(key));
+                dial.rx_hz=relay->downlink_hz;
                 dial.echo_if=true;
             }
             if(checked_now()>key-.95) {
@@ -2006,12 +2007,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                             fp.positions[1],dial.tx_hz,fp.positions[2],fp.positions[3]);
                         else recording.event("played",now(),key,fp.count?fp.positions[0]:0,
                                              fp.count>1?fp.positions[1]:0,dial.tx_hz);
-                        if(echo_if) {
-                            echo_tracking=prepared_tracking;
-                            echo_bias=echo_tracking.dial_offset();
-                            recording.event("echo_if",key,dial.rx_hz,echo_bias,sonate::profile_name(s.sonate_profile),
-                                            echo_tracking.probing()?"trial":"normal");
-                        }
+                        if(echo_if)recording.event("echo_if",key,dial.rx_hz,0,
+                                                   sonate::profile_name(s.sonate_profile),"fixed");
                         played();
                     });
             } catch(const MissedSlot&) {
@@ -2154,7 +2151,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         summary+=" · "+std::to_string(quiet)+" quiet slots";
         if(late)summary+=" · "+std::to_string(late)+" missed UTC keys";
         if(!s.live||s.echo) {
-            if(echo_if)summary+=" · Wide IF echoes · last RX correction "+std::to_string(std::lround(echo_bias))+" Hz";
+            if(echo_if)summary+=" · Wide IF echoes · fixed RX "+std::to_string(std::llround(relay->downlink_hz))+" Hz";
             const auto& pass=state.sonate_rx->at(echo_branch).last_pass();
             summary+=" · "+std::to_string(pass.strong())+" strong positions (candidates)";
             if(pass.controls)summary+=" · "+std::to_string(pass.control_hits)+"/"+

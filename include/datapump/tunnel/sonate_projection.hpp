@@ -25,6 +25,10 @@ Projection project_usb(std::span<const float> input,bool include_nominal=false,
                        UsbProjection method=UsbProjection::fixed,
                        std::optional<double> center_hz={});
 
+// The real 12 kHz IF passband limits total Doppler plus dial error.
+// Its edges can lose a sideband even when the carrier is observable.
+inline constexpr double if_half_band_hz=6000.;
+
 // A single already captured field. The measured carrier is an audio
 // frequency in the original real 48 kHz stream, including for inverted IF.
 // An explicit center reuses that geometry for the corresponding control.

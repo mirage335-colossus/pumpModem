@@ -122,7 +122,7 @@ const Screen& definitions() {
         field(Kind::toggle,Field::tunnel_record_pass,regular_page,{879,188,139,24},"Record pass",
               "Opt in to a bounded, UTC-indexed receive recording for this SONATE pass. Status and saved path are reported after the pass.");
         field(Kind::toggle,Field::tunnel_monitor_echo,regular_page,{1026,188,166,24},"Decode echoes",
-              "Decode the scheduled SONATE-2 return with the Wide IF receiver on the same radio. The receive VFO keeps the 12 kHz IF output while the transmit VFO sends FM-D. IF inverted follows RX scan. This is opt-in and never schedules another transmission.");
+              "Decode the scheduled SONATE-2 return with the Wide IF receiver on the same radio. RX stays at nominal RF with 12 kHz IF output. TX follows uplink Doppler in FM-D. IF inverted follows RX scan. This is opt-in and never schedules another transmission.");
         clock_status(regular_page,{710,152,482,36});
 
         button(Command::tunnel_full_map,regular_page,{0,234,316,26},"Full Map and Coordinates",

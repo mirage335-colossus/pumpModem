@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 
 namespace {
@@ -183,6 +184,68 @@ void replay_corrections(const fs::path& dir) {
           "Recorded Doppler or IF replay counts missing from the summary");
 }
 
+void fixed_if_ramps(const fs::path& root) {
+    fs::create_directory(root);
+    using Correction=std::optional<std::pair<double,double>>;
+    // A fixed IF dial removes the coarse carrier offset in the projector;
+    // only the narrow residual ramp reaches the USB-D display tracker.
+    for(const bool inverted:{false,true}) {
+        const double sign=inverted?-1.:1.;
+        const double first=sign*3520.,last=sign*3540.;
+        const double mixer=sign*3530.;
+        check(if_mixer_hz(first,last)==mixer&&valid_audio_ramp(true,first,last),
+              "IF mixer did not select the ramp midpoint");
+        check(!valid_audio_ramp(true,sign*4001.,sign*4001.)&&
+              !valid_audio_ramp(true,sign*2000.,sign*4000.),
+              "IF ramp bounds accepted an overlarge mixer or residual");
+        check(if_mixer_hz(-35.125,22.75)==0.&&
+              valid_audio_ramp(false,-500.,500.)&&
+              !valid_audio_ramp(false,500.1,500.1),
+              "Legacy USB-D ramp bounds changed");
+
+        const auto dir=root/(inverted?"inverted":"normal");
+        PassRecording recording(dir);
+        IfAudioProjector expected_projector;
+        tunnel::SidebandTracker expected_tracker;
+        std::vector<std::vector<float>> expected;
+        // No ramp, a coarse ±3.53 kHz ramp, and a changed coarse ramp all
+        // remain contiguous raw IF. The latter two leave only ±10 Hz residual.
+        const std::array<Correction,3> ramps={Correction{},Correction{std::pair{first,last}},
+            Correction{std::pair{sign*3540.,sign*3520.}}};
+        constexpr std::size_t count=960;
+        constexpr double rate=48000.;
+        std::size_t absolute=0;
+        for(const auto& ramp:ramps) {
+            std::vector<float> raw(count);
+            const double source_hz=inverted?12000.+550.-mixer:12000.-550.+mixer;
+            for(std::size_t i=0;i<count;++i,++absolute)
+                raw[i]=float(.45*std::cos(2.*std::numbers::pi*source_hz*absolute/rate+.2));
+            recording.audio(100.+(absolute-count)/rate,145825000.,
+                            inverted?"IF-inverted":"IF",absolute==count,raw,ramp);
+            auto projected=expected_projector.process(raw,absolute==count,inverted,
+                                                       ramp?if_mixer_hz(ramp->first,ramp->second):0.);
+            if(ramp)expected_tracker.correct(projected,
+                ramp->first-if_mixer_hz(ramp->first,ramp->second),
+                ramp->second-if_mixer_hz(ramp->first,ramp->second));
+            expected.push_back(std::move(projected));
+        }
+        const auto saved=recording.finish();
+        check(saved.find("saved")!=saved.npos&&saved.find("missing")==saved.npos,
+              "Could not record fixed-dial IF ramps");
+        Events events;
+        std::size_t seen=0;
+        events.samples=[&](std::span<const float> pcm,bool ssb) {
+            check(ssb&&seen<expected.size()&&std::ranges::equal(pcm,expected[seen]),
+                  "Replay failed to remove the IF midpoint and track only its residual");
+            ++seen;
+        };
+        const auto summary=replay_pass(dir/"capture.tsv",Settings{},events,{});
+        check(seen==expected.size()&&summary.find("0 gaps")!=summary.npos&&
+              summary.find("recorded Doppler")!=summary.npos,
+              "IF display-ramp transitions created a raw IF gap");
+    }
+}
+
 void displaced_views(const fs::path& dir) {
     // Each ordinary public acquisition starts at slot+1.00, ends at
     // slot+2.56 and is supplied as eight 200 ms blocks. Silence makes a
@@ -345,6 +408,10 @@ void integrity_and_gaps(const fs::path& dir) {
         replace_index("1\t100\t145825000\tUSB-D\t0\t0\t1\t"+std::string(bad)+"\n");
         rejects();
     }
+    for(const auto bad:{"4001\t4001","2000\t4000","-4001\t-4001","-2000\t-4000"}) {
+        replace_index("1\t100\t145825000\tIF\t0\t0\t1\t"+std::string(bad)+"\n");
+        rejects();
+    }
     replace_index("1\t100\t145825000\tFM-D\t0\t0\t1\t0\t0\n");rejects();
     header+="\tview_utc\tview_samples\tview_offset_hz\tview_start_hz\tview_end_hz";
     for(const auto bad:{"-\t-\t-\t-\t0","100\t1\t-\t0\t0","nan\t1\t0\t0\t0",
@@ -379,6 +446,7 @@ int main() try {
     Temp tmp;
     integrity_and_gaps(tmp.root/"bounds");
     replay_corrections(tmp.root/"correction");
+    fixed_if_ramps(tmp.root/"fixed-if-ramp");
     displaced_views(tmp.root/"alternate");
     displaced_page(tmp.root);
     generated_page(tmp.root/"recorded");

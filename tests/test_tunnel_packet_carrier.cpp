@@ -1,6 +1,5 @@
 #include "../src/gui/tunnel/packet_carrier.hpp"
 #include "../src/gui/tunnel/field_search.hpp"
-#include "../src/gui/tunnel/echo_tracking.hpp"
 #include "gui/tunnel/packet_listen.hpp"
 #include "datapump/tunnel/sonate_receiver.hpp"
 #include <chrono>
@@ -595,7 +594,7 @@ void if12_projected_sensitive_payload_decode() {
 
 struct EchoEvidence {
     tunnel::sonate::Reception field;
-    std::optional<gui::tunnel_ui::PacketCarrierMeasurement> carrier,edge;
+    std::optional<gui::tunnel_ui::PacketCarrierMeasurement> carrier;
     std::size_t mission_observations=0;
     double dial=0,predicted=0;
 };
@@ -642,54 +641,40 @@ EchoEvidence scheduled_echo(Fixture& f,double key,double dial,double residual,
             result=std::move(received);
     }
     if(require_field) {
-        check(result&&!result->quiet&&result->if_offset_hz&&carrier.last_measurement(),
+        check(result&&!result->quiet&&result->if_offset_hz,
               "scheduled echo failed native IF field reception or offset measurement");
         const std::array decoded{result->decision,result->second,result->third,result->fourth};
         for(unsigned i=0;i<4;++i)
             check(decoded[i].strong()&&decoded[i].value==values[i],
                   "displaced Rapid echo failed to recover the correct four public lanes");
     }
-    return {result.value_or(sonate::Reception{}),carrier.last_measurement(),carrier.echo_edge(),
+    return {result.value_or(sonate::Reception{}),carrier.last_measurement(),
             f.count(),dial,predicted};
 }
 
-void scheduled_echo_tracking() {
+void fixed_if_echoes() {
     namespace sonate=tunnel::sonate;
-    using gui::tunnel_ui::EchoTracking;
+    using gui::tunnel_ui::PacketCarrierPurpose;
     const auto active_after=[](double from) {
         for(double key=sonate::slot_after(from).utc;key<from+120.;key+=sonate::spacing)
             if(sonate::field_plan(sonate::slot_at(key),sonate::Profile::rapid).active)return key;
         throw std::runtime_error("no active Rapid echo key in test interval");
     };
+    // No warm-up, confirmation, orbit correction or VFO trial. Each
+    // truncated PTT return has to stand on its own, including sign jumps.
     for(const bool inverted:{false,true})for(const double sign:{-1.,1.}) {
         Fixture f;
-        EchoTracking tracker;
-        double key=active_after(f.start);
-        for(unsigned n=0;n<4;++n) {
-            const double applied=tracker.prepare(key);
-            const double expected_applied=n<2?0.:sign*(3750.+150.*(n-1));
-            check(std::abs(applied-expected_applied)<.5,
-                  "echo tracker applied an unconfirmed point or failed to carry a confirmed point");
-            const double dial=f.dial_at(key)+550.+applied;
-            const double wanted=sign*(3750.+150.*n);
-            auto evidence=scheduled_echo(f,key,dial,wanted,inverted,31+n);
-            check(evidence.carrier.has_value()&&
-                  std::isfinite(evidence.carrier->absolute_rf_hz),
-                  "echo carrier did not provide a finite modulation-qualified measurement");
-            check(evidence.mission_observations==0,
-                  "scheduled echo trained Mission orbital observations");
-            const bool accepted=tracker.observe(evidence.field,*evidence.carrier,evidence.dial,evidence.predicted);
-            check(accepted,"native field and FM carrier did not jointly qualify a public echo");
-            const double physical_offset=*evidence.field.if_offset_hz;
-            check(std::abs(physical_offset)<=4000.&&
-                  (n<2||std::abs(physical_offset)<250.),
-                  "tracked dial did not keep each public IF field inside the recenter span");
-            check(!tracker.observe(evidence.field,*evidence.carrier,evidence.dial,evidence.predicted),
-                  "one public field was counted twice after tracker movement");
+        auto key=active_after(f.start);
+        const double dial=f.dial_at(key)+550.;
+        unsigned seed=31;
+        for(double hz:{5500.,-4200.,3750.,-5500.}) {
+            const double wanted=sign*hz;
+            const auto e=scheduled_echo(f,key,dial,dial+wanted-(f.dial_at(key)+550.),
+                                        inverted,seed++);
+            check(std::abs(*e.field.if_offset_hz-wanted)<10.&&!e.mission_observations,
+                  "fixed IF field lost carrier offset or trained orbital prediction");
             key=active_after(key+1.);
         }
-        check(std::abs(tracker.prepare(key)-sign*4200.)<.5,
-              "echo tracker did not follow the four-key prediction-relative carrier ramp");
     }
 
     // Broadband IF noise can swamp the phase-span check well before the
@@ -701,94 +686,6 @@ void scheduled_echo_tracking() {
         check(e.carrier&&e.carrier->modulation_span_hz>6500.&&
               std::abs(e.carrier->absolute_rf_hz-e.dial-1800.)<10.&&!e.mission_observations,
               "Noisy paired sidebands failed independent echo-only carrier confirmation");
-    }
-
-    // Confirm a real offset first. A single missing or disagreeing
-    // field must leave it intact. Two must reopen the nominal window.
-    for(const bool disagree:{false,true}) {
-        Fixture f;
-        EchoTracking tracker;
-        double key=active_after(f.start);
-        for(unsigned n=0;n<4;++n,key=active_after(key+1.)) {
-            const auto correction=tracker.prepare(key);
-            check(correction==(n<2?0.:700.),"isolated dropout or outlier moved the dial");
-            if(n>=2&&!disagree)continue;
-            const double residual=n<2?700.:n==2?-900.:-1200.;
-            const auto e=scheduled_echo(f,key,f.dial_at(key)+550.+correction,residual,false,81+n);
-            auto wrong=*e.carrier;
-            wrong.absolute_rf_hz+=180.;
-            check(!tracker.observe(e.field,wrong,e.dial,e.predicted),
-                  "inconsistent raw field and spectral center trained the receiver");
-            check(tracker.observe(e.field,*e.carrier,e.dial,e.predicted),
-                  "qualifying measurement rejected after a conflicting center");
-        }
-        check(tracker.prepare(key)==0.,"tracking did not expire after two unconfirmed keys");
-    }
-
-    // Just outside the search, the nearest in-band sideband can itself
-    // produce four strong lanes. A stronger carrier in the guard region
-    // must veto that false center independently of successful data recovery.
-    for(const double magnitude:{4200.,5500.})for(const bool inverted:{false,true})for(const double sign:{-1.,1.}) {
-        Fixture f;
-        EchoTracking tracker;
-        auto key=active_after(f.start);
-        const double wanted=sign*magnitude;
-        auto misleading=tracker;
-        for(unsigned i=0;i<2;++i,key=active_after(key+1.)) {
-            check(tracker.prepare(key)==0.,"unacquired echo moved the starting dial");
-            const auto e=scheduled_echo(f,key,f.dial_at(key)+550.,wanted,inverted,88+i,false);
-            check(!e.carrier&&!e.mission_observations&&e.edge&&
-                  tracker.observe_edge(e.field,*e.edge,e.dial,e.predicted),
-                  "out-of-window IF carrier lost its guard classification");
-            check(!tracker.observe_edge(e.field,*e.edge,e.dial,e.predicted),
-                  "one edge observation counted twice");
-            check(misleading.prepare(key)==0.,"single edge burst shifted the dial");
-            auto wrong=*e.edge;
-            if(i)wrong.absolute_rf_hz=e.dial-wanted;
-            check(misleading.observe_edge(e.field,wrong,e.dial,e.predicted),
-                  "test edge observation unexpectedly absent");
-        }
-        check(misleading.prepare(key)==0.,"conflicting edge directions opened a trial");
-        // Mirror session preparation. A missed PTT never commits the
-        // tentative tracker, so both actual opportunities remain.
-        auto missed=tracker;
-        check(missed.prepare(key)==sign*2000.,"trial not prepared before a missed key");
-        key=active_after(key+1.);
-        auto failed=tracker;
-        for(unsigned i=0;i<2;++i,key=active_after(key+1.)) {
-            const auto bias=tracker.prepare(key);
-            check(bias==sign*2000.&&tracker.probing()&&failed.prepare(key)==bias,
-                  "two matching edge carriers did not open a bounded receive trial");
-            const auto e=scheduled_echo(f,key,f.dial_at(key)+550.+bias,wanted,inverted,91+i);
-            check(tracker.observe(e.field,*e.carrier,e.dial,e.predicted),
-                  "shifted receive window failed to confirm its field");
-        }
-        check(std::abs(tracker.prepare(key)-wanted)<.5&&!tracker.probing(),
-              "trial was not replaced by a confirmed RX correction");
-        check(failed.prepare(key)==0.&&!failed.probing(),"unverified receive trial persisted");
-        const auto e=scheduled_echo(f,key,f.dial_at(key)+550.,wanted,inverted,94,false);
-        check(e.edge&&!failed.observe_edge(e.field,*e.edge,e.dial,e.predicted),
-              "failed edge trial repeated without new frequency evidence");
-    }
-
-    // A later guard peak must invalidate an earlier estimate even without
-    // a gap, a VFO change or a new key to clear the carrier estimator.
-    Fixture mixed;
-    const double key=active_after(mixed.start);
-    const auto frame=tunnel::transmit("AB3PI",mixed.relay->digipeater_path,
-        tunnel::sonate::rapid_field(tunnel::sonate::slot_at(key).pilot,{37,43,53,61}),{true,18,4});
-    tunnel::DownlinkConfig cfg;
-    cfg.front_end=tunnel::FrontEnd::if12;
-    cfg.spread=tunnel::Spread::none;
-    cfg.add_noise=false;
-    cfg.reply_delay_seconds=0;
-    for(unsigned i=0;i<2;++i) {
-        cfg.rf_offset_hz=i?4200.:1900.;
-        const auto pcm=tunnel::simulate_downlink(frame,cfg).samples;
-        check(pcm.size()>=rate/2,"mixed echo fixture too short");
-        mixed.carrier.consume_if(mixed.mission,*mixed.relay,key+1.33+.5*i,
-            mixed.dial,std::span(pcm).first(rate/2),i==0,false,PacketCarrierPurpose::echo);
-        check(bool(mixed.carrier.last_measurement())==(i==0),"stale carrier after guard-region evidence");
     }
 
     Fixture interferer;
@@ -825,7 +722,7 @@ int main() try {
     if12_projection_offset_bounds_and_chunk_continuity();
     if12_projector_preserves_bell_202_tones();
     if12_projected_sensitive_payload_decode();
-    scheduled_echo_tracking();
+    fixed_if_echoes();
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';
     return 1;

@@ -3,6 +3,7 @@
 #include "datapump/tunnel/mission.hpp"
 
 #include <memory>
+#include <cmath>
 #include <optional>
 #include <span>
 #include <vector>
@@ -14,8 +15,8 @@ struct PacketCarrierMeasurement {
     double modulation_span_hz = 0;
 };
 
-// Scheduled echoes can already have a local RX bias applied to their
-// physical dial. Search about that dial, never submit it as orbit data.
+// Scheduled echoes use a fixed RX dial. The independent line measurement
+// is diagnostic only. Never submit it as orbit data.
 enum class PacketCarrierPurpose { learn_orbit, measurement_only, echo };
 
 // Numeric receive-only center estimator for ordinary regenerated FM/AFSK
@@ -39,7 +40,8 @@ public:
                  bool discontinuity = false);
     // Native mono 48 kHz real IF capture. The audio spectrum is centered at
     // 12 kHz and the IF center is the requested RF dial. Search covers a
-    // bounded ±4 kHz carrier offset; `inverted` reverses the RF/audio offset
+    // bounded ±4 kHz for orbit learning and ±6 kHz about the fixed dial
+    // for echo diagnostics. `inverted` reverses the RF/audio offset
     // sign for radios whose IF spectrum is spectrally inverted.
     // Measurement-only samples can recenter a field but never train an
     // orbit. Switching purpose starts a fresh measurement window.
@@ -49,14 +51,22 @@ public:
                     PacketCarrierPurpose purpose = PacketCarrierPurpose::learn_orbit);
     // Last modulation-qualified numeric estimate, for acquisition diagnostics.
     std::optional<PacketCarrierMeasurement> last_measurement() const;
-    // Echo only. A line in the outer IF skirt may guide a temporary
-    // acquisition window, never a field projection or an orbit fit.
-    std::optional<PacketCarrierMeasurement> echo_edge() const;
 
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// Recorded Doppler corrections describe the total offset. Preserve the
+// original narrow correction for legacy captures. For a fixed IF dial,
+// remove the coarse component in the continuous mixer before filtering.
+inline double if_mixer_hz(double first,double last) {
+    return std::abs(first)<=500.&&std::abs(last)<=500.?0.:.5*(first+last);
+}
+inline bool valid_audio_ramp(bool wide,double first,double last) {
+    const double mixer=wide?if_mixer_hz(first,last):0.;
+    return std::abs(mixer)<=4000.&&std::abs(first-mixer)<=500.&&std::abs(last-mixer)<=500.;
+}
 
 // Stateful real-IF to ordinary USB-D audio projection. Input and output are
 // mono 48 kHz PCM; the input IF center is 12 kHz. The 200–3450 Hz complex

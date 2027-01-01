@@ -117,34 +117,34 @@ The radio is half-duplex. Capture excludes PTT, then resumes on the dial
 prepared for the delayed reply without an output switch or audio reopen.
 The station releases the borrowed radio settings at session end.
 
-Each field searches ±4 kHz around its physical receive center. A strong
-scheduled decision from the measured IF view must agree within 100 Hz
-with a modulation-qualified carrier from the same reply. The receiver
-checks the spectrum out to ±6 kHz to avoid following a sideband of a
-stronger carrier outside ±4 kHz. Such a carrier vetoes a tuning estimate
-without discarding the raw samples. When broadband noise obscures the
-modulation, both sidebands of the same Bell 202 tone can confirm the
-carrier. This check uses the existing spectrum. The receiver subtracts
-predicted downlink RF at the measurement time from measured RF.
-Two different active keys agreeing within 250 Hz allow the next receive
-dial to follow this residual, up to ±6 kHz from prediction. A single
-missing reply preserves the correction. Two missed or unconfirmed
-opportunities, a gap over 16 seconds, a backward time step, a receiver
-clear or a new send retire it. Quiet keys do not count as misses.
-The next field still searches the full range around its new dial.
+The controlled Wide IF receiver stays at [145.825 MHz](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/)
+throughout a scheduled pass. This applies to both passive SONATE-2 page
+reception and opt-in echoes. The transmit dial still follows the separate
+uplink prediction at the midpoint of each FM-D packet. Manual operation
+leaves the dial with the operator.
 
-If the satellite first appears between 4 and 6 kHz off center, its
-sidebands can be clipped. With no existing lock, two matching modulated
-carriers on the same side of the dial allow a temporary 2 kHz receive
-shift in that direction. This brings the signal farther inside the
-physical passband. Only two played replies use the trial setting.
-Missed transmissions do not consume them. Without two ordinary strong
-field confirmations the receiver returns to prediction and suppresses
-another trial on the same failed estimate. This is conditional on
-detecting the carrier. A large jump or clipping can still defeat it.
-An unrelated edge signal could temporarily reduce coverage on the
-opposite side of the dial. Tracking never adjusts the transmitted frequency,
-prediction history, pass selection, UTC keys or retransmission policy.
+Each scheduled field uses the existing short spectra to find a carrier
+between **6 and 18 kHz** in real 48 kHz audio. For example, a +5.5 kHz
+total offset appears near 17.5 kHz in normal IF or 6.5 kHz in inverted IF.
+The receiver can still use the inward sideband when the outward one is
+clipped. The paired-sideband search stays within ±4 kHz where there can
+be energy on both sides. The measured center belongs to that field and
+its controls. A new reply can arrive on the opposite side without waiting
+for confirmation. More frequency bins do not create more page histories,
+extra passes over a frequency grid, tuning trials or retries. Auto listen
+still checks its three public profiles. A scheduled sender monitors the
+approved profile.
+
+The **±6 kHz** limit applies to the combined offset at the receiver.
+Spacecraft frequency error, Doppler, ground oscillator error and tuning
+all contribute. A 3.5 kHz Doppler shift leaves 2.5 kHz in the same direction
+before the center reaches that limit. Sidebands can be lost sooner.
+[Icom's FM selectivity specification](https://www.icomjapan.com/lineup/products/131/?open=1)
+and the [manual's IF output description](https://icomuk.co.uk/files/icom/pdf/productmanual/ic-7100_eng_paper_0.pdf#page=30)
+do not establish the usable USB transfer function at every offset.
+The [recorded pass comparisons](validation.md#fixed-wide-if-on-the-round-rock-pass)
+measure decoding with a modeled filter. A pass may deliver using just the
+intervals that remain in band.
 
 Only genuine capture intervals enter the scheduled receiver. It can
 decode a field ending at key + 2.56 s even when PTT hid its leading
@@ -256,10 +256,11 @@ change. A session records one pass, with at most 900 seconds of audio.
   application playback, without measuring RF. Scheduled and quiet decisions,
   wide and narrow fits, controls, rejections and per-profile pass summaries are separate
   records. A played echo key adds `echo_if` with key UTC, physical RX dial,
-  applied correction in Hz, profile and trial or normal status.
-  `echo_edge` records a possible edge carrier separately. `echo_carrier` records accepted
-  evidence with key UTC, observation UTC, absolute RF and the signed field
-  offset. A single observation does not move the dial. The journal admits
+  zero tuning correction, profile and `fixed`. `echo_center` adds the dial and
+  signed offset of a measured field. `echo_carrier` records the key UTC,
+  observation UTC, absolute RF and signed field offset when an independent
+  modulated carrier agrees within 100 Hz. Echo estimates are diagnostic.
+  They never train the orbit or move either VFO. The journal admits
   16,384 events with at most 4 MiB of queued event text. The independent
   recording queue holds at most 64 s of audio and 1,024 blocks, whichever
   fills first. Losses appear in status and a final loss
@@ -347,7 +348,7 @@ upper sideband. It can recover a nominal-carrier field when the measured
 center is displaced. The legacy recentered alternate view still extracts the
 upper sideband around its own measured center. An off-time control uses the
 same selected center and projection method as its corresponding on-time
-field. Raw IF acquisition is bounded to the SONATE field and ±4 kHz about
+field. Raw IF acquisition is bounded to the SONATE field and ±6 kHz about
 12 kHz. Neither input can recover a carrier outside recorded bandwidth,
 bridge capture gaps, or establish RF sensitivity from replay.
 Scheduled fits remain subject to existing pilot, on-time/control and complete
@@ -1016,9 +1017,11 @@ manual and automatic rate selections, including partial sends.
   capacity. A wide receiver cannot repair a missed uplink.
 * The FM receive scenario uses ±1,500 Hz. Ordinary sideband stripes
   use ±450 Hz. Scheduled USB-D fields search ±200 Hz. A 12 kHz IF
-  capture has independent scheduled acquisition out to ±4 kHz.
-  Processing headroom can also permit a recentered USB view from that
-  capture. See [search limits](#receiving-a-displaced-signal).
+  capture searches ±6 kHz total. The planner checks absolute predicted
+  Doppler plus the error envelope against this limit at each sample.
+  Its separate residual uncertainty allowance stays conservative at ±4 kHz
+  with processing headroom and ±200 Hz while busy. A recentered USB view
+  also depends on headroom. See [search limits](#receiving-a-displaced-signal).
   The preview gives modeled TX and RX error alongside the corresponding
   allowances. The receiver scenario uses the selected local profile and
   oscillator declaration, including for the separate **Other** check.
@@ -1147,9 +1150,13 @@ original settings on release. Verify the actual radio's spectrum and levels
 before relying on it. See the [IC-7100 manual](https://www.icomamerica.com/api/download.php?fl=JTJGdXBsb2FkcyUyRnN1cHBvcnQlMkZtYW51YWwlMkZJQy03MTAwX0VOR19GTV81LnBkZg%3D%3D&post_id=2288#page=36).
 The IC-7100 can display FM while delivering the raw 12 kHz IF over USB.
 This receive-only setup uses the IF output with data mode off. The packet
-carrier search covers ±4 kHz simultaneously. For scheduled SONATE-2, raw
-samples also feed the native field receiver described above. The ordinary
-filtered projection still feeds the GUI audio view and other listeners.
+carrier estimator for passive orbit learning retains its ±4 kHz search
+about prediction. For scheduled SONATE-2, raw samples feed the independent
+±6 kHz field receiver above. For the GUI and ordinary listeners the
+projector removes coarse Doppler before its narrow filter and the
+audio tracker removes the remaining ramp. Corrections up to ±500 Hz
+retain their original processing. A missing display correction never
+discards the corresponding raw scheduled IF samples.
 
 The historical [IF search](../src/gui/tunnel/field_search.hpp) can retain at
 most two seconds of actual mono IF to request an additional view when there is
@@ -2025,16 +2032,11 @@ coordinate once. A mismatched Sensitive receiver can show many strong
 candidates on a paired or Rapid transmission. In Auto, use the profile
 of the verified message to identify a successful decode.
 
-During passive 12 kHz IF tracking the receiver checks the predicted
-offset now and at the end of the current or upcoming acquisition interval.
-Routine corrections beyond 240 Hz wait until it has consumed the reply
-(1.00–2.56 s after the public key) and the late control (2.60–3.96 s).
-The queue may still contain these samples after the station clock has
-advanced to the next key. A forecast outside the ±500 Hz correction
-range can force an earlier retune. Actual IF dial changes still clear
-the queue and break continuity. The receiver never fills a gap with
-invented samples. These timing guards do not apply to transmit or probe
-preparation.
+During passive scheduled Wide IF reception the dial stays fixed through
+the reply (1.00–2.56 s after the key) and late control (2.60–3.96 s),
+including any samples still queued when the station clock advances.
+Actual mode or dial changes, PTT and gaps still break capture continuity.
+No invented samples complete an interrupted field.
 
 At a segment boundary, at least five consistent anchors support a ±34 ms
 historical fit. Five strong anchors within ±12 ms of that fit also enable

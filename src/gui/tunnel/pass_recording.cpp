@@ -208,7 +208,7 @@ struct PassRecording::Impl {
                      std::span<const float> pcm,Correction correction,
                      std::optional<FieldSearch::Projection> view) noexcept {
         const bool invalid_correction=correction&&(mode=="FM-D"||
-            !(std::abs(correction->first)<=500.&&std::abs(correction->second)<=500.));
+            !valid_audio_ramp(mode=="IF"||mode=="IF-inverted",correction->first,correction->second));
         const bool invalid_view=view&&(!correction||(mode!="IF"&&mode!="IF-inverted")||
             !std::isfinite(view->utc)||!view->count||view->count>84'000||
             !(std::abs(view->offset)<=4000.&&std::abs(view->first)<=500.&&std::abs(view->last)<=500.));

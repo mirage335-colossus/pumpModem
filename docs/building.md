@@ -900,6 +900,68 @@ See the
 [Satellite Tunnel guide](satellite-tunnel.md#simulation-and-evidence) for the
 additional developer grid and equal-airtime comparison.
 
+#### Reproduce the fixed Wide IF pass
+
+After building the Tunnel tests, run the independent Auto planner and
+waveform comparison, one Auto replay and both GUI checks. Use an unused
+directory for the exported capture. The desktop check opens the same
+`capture.tsv` under **Satellite Tunnel → Source → Simulation → Replay pass**,
+with Channel 0, AMATEUR zeros and Auto. The virtual test creates two native
+application instances, uses a private data directory and the null speaker,
+and needs both the guest delivery and host completion messages. The archived
+physical Auto proposal and the explicitly selected virtual Rapid run
+exercise different planners.
+
+```sh
+t=build/dev/test_tunnel_sonate_if_recording
+build/dev/test_tunnel_sonate_archive_tx
+mkdir -p local-evidence
+scratch=$(mktemp -d "$PWD/local-evidence/sonate-replay-XXXXXX")
+"$t" fixed nm raw full 0 -inf 7501 "$scratch/alamogordo"
+"$t" fixed fw raw full 0 -inf 7501 "$scratch/fort-worth"
+"$t" fixed nm shift station 4422 9 8473 "$scratch/edge"
+"$t" fixed nm orbit station 5500 -inf 8473 "$scratch/moving"
+build/dev/test_tunnel_gui --sonate-if "$scratch/alamogordo/capture.tsv"
+build/dev/test_tunnel_gui --sonate-station-if "$scratch/edge/capture.tsv"
+DATAPUMP_TEST_GUI_TUNNEL=1 DATAPUMP_TEST_GUI_TUNNEL_DECK=1 \
+  build/dev/virtual-tests/gui/test_virtual_gui
+```
+
+For the [recorded comparison](validation.md#fixed-wide-if-on-the-round-rock-pass),
+`nm` means Alamogordo and `fw` means Fort Worth. `orbit` restores predicted
+Doppler and adds the specified Hz. `shift` adds only that offset. Both
+apply a modeled IF filter. `raw` requires zero shift and preserves the
+original tuning. `station` applies the recorded Round Rock gaps while
+`full` keeps the entire 384 s. Noise is in dB relative to the original
+recording power. Omit the final directory for automatic cleanup. A missing
+page fails a positive replay, including the known Fort Worth misses at
++6 and +9 dB. No external recorder or device is needed.
+
+```sh
+for hz in 0 -3000 3000 -5500 5500; do
+  "$t" fixed nm orbit station "$hz" -inf 8473 || exit 1
+done
+for hz in 4422 -6578; do
+  "$t" fixed nm shift station "$hz" -inf 7501 || exit 1
+  "$t" fixed nm shift station "$hz" 9 8473 || exit 1
+done
+"$t" fixed nm orbit station 0 9 8473
+"$t" fixed fw orbit station 0 -inf 7501
+"$t" fixed fw orbit station 0 3 8473
+"$t" integrated noise 0 8473
+"$t" nm-late
+"$t" fixed-service
+```
+
+Run `fixed-service` without other heavy jobs. It checks native Rapid
+delivery and preparation deadlines on nominal half-duplex windows, first
+with restored motion and +5500 Hz, then with a static +4422 Hz translation
+and +9 dB noise. Neither case times the hardware. CTest
+`tunnel_sonate_fixed_if` covers restored motion plus 5500 Hz using
+the station windows. Remove exported capture pairs and temporary logs
+after comparing the GUI and receiver. The original recordings, orbits,
+journal and timing maps stay in the [pass archive](../_ref/satellites/SONATE-2/20270101-1105/README.md).
+
 ### Fast modem
 
 Normal Fast tests assure functionality across supported configurations, using
