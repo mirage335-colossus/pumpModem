@@ -1,0 +1,3 @@
+capture	mode	blocks	samples	seconds	initial_discontinuity	internal_discontinuities	event_rows	last_sequence	last_event
+main	FM-D	10874	10220640	212.930	1	63	736	11609	pass_end
+tail	IF	511	478752	9.974	1	0	27	537	pass_end

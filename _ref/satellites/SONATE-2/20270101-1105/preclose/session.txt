@@ -1,0 +1,22 @@
+Window capture UTC 2027-01-01T11:50:08Z
+Window 0x2400005 on display :0
+Fri Jan  1 11:50:09 UTC 2027
+    PID    PPID                  STARTED STAT COMMAND
+3313872     968 Fri Jan  1 04:46:15 2027 Ssl  datapump-gui
+WM_NAME(STRING) = "Data Pump"
+WM_CLASS(STRING) = "FLTK", "FLTK"
+_NET_WM_PID(CARDINAL) = 3313872
+_NET_WM_STATE(ATOM) = _NET_WM_STATE_MAXIMIZED_VERT, _NET_WM_STATE_MAXIMIZED_HORZ
+Running executable build/dev/datapump-gui (replaced on disk)
+SHA-256 6435ca213c1872b77744b3dfd958aac04ea1c151f1bd3cb8826c53f34db1a313
+Open pass files, sound or serial devices observed on station PID: none
+
+Fri Jan  1 11:50:29 UTC 2027
+MainPID=3313872
+Result=success
+ExecMainStartTimestamp=Fri 2027-01-01 04:46:15 CST
+Id=datapump-sonate-20270101-garage.service
+ActiveState=active
+SubState=running
+User journal for the station process: no entries
+User journal for the unit: service start only

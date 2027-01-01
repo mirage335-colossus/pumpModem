@@ -29,6 +29,9 @@ three profiles across 212.93 s of received FM-D audio and 63 gaps. The gaps
 separate half-duplex listening intervals. The [capture index](station/pass-1798801510807815-0/capture.tsv)
 and adjacent original float audio open directly in Replay pass. The short
 [passive tail](station/pass-1798801897954974-1/events.log) is a separate session.
+The [pre-close station record](preclose/README.md) includes the operator
+window, running build identity, all 401 local detector rows and the
+checks against the six original files.
 
 The operator heard more local RF noise than at the earlier Cedar Park site
 and reported a clear view for transmission. [Gateway records](station/relayed-packets.jsonl)

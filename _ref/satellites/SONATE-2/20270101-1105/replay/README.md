@@ -67,6 +67,11 @@ including the incoming block was 59,520 (1.24 s). The original floating-point
 FM replay had 92 strong positions before pass-end refinement and 98 afterward.
 The message had already verified during the stream.
 
+The [repeat with the retained driver](monitor-repeat.log) independently
+reproduced the same delivery at 266.56 s of audio (266.661 s elapsed).
+All 18,432,000 samples reached the monitor in 384.052 s with zero clipping.
+The peak submitted minus consumed count was 20,160 samples (0.42 s).
+
 The separate [paced IF check](manual-if-1x.log) failed. It reached 291 s with
 zero strong Rapid positions before exceeding the four-second queue while
 other replays were running. This observation under concurrent load does
