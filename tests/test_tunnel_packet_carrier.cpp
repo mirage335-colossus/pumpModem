@@ -652,7 +652,7 @@ EchoEvidence scheduled_echo(Fixture& f,double key,double dial,double residual,
             f.count(),dial,predicted};
 }
 
-void fixed_if_echoes() {
+void tracked_if_echoes() {
     namespace sonate=tunnel::sonate;
     using gui::tunnel_ui::PacketCarrierPurpose;
     const auto active_after=[](double from) {
@@ -665,14 +665,13 @@ void fixed_if_echoes() {
     for(const bool inverted:{false,true})for(const double sign:{-1.,1.}) {
         Fixture f;
         auto key=active_after(f.start);
-        const double dial=f.dial_at(key)+550.;
         unsigned seed=31;
         for(double hz:{5500.,-4200.,3750.,-5500.}) {
             const double wanted=sign*hz;
-            const auto e=scheduled_echo(f,key,dial,dial+wanted-(f.dial_at(key)+550.),
-                                        inverted,seed++);
+            const double dial=std::round(f.dial_at(key)+550.);
+            const auto e=scheduled_echo(f,key,dial,wanted,inverted,seed++);
             check(std::abs(*e.field.if_offset_hz-wanted)<10.&&!e.mission_observations,
-                  "fixed IF field lost carrier offset or trained orbital prediction");
+                  "Doppler-tracked IF lost independent offset or trained orbital prediction");
             key=active_after(key+1.);
         }
     }
@@ -722,7 +721,7 @@ int main() try {
     if12_projection_offset_bounds_and_chunk_continuity();
     if12_projector_preserves_bell_202_tones();
     if12_projected_sensitive_payload_decode();
-    fixed_if_echoes();
+    tracked_if_echoes();
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';
     return 1;

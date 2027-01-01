@@ -6,11 +6,10 @@ namespace datapump::gui::tunnel_ui {
 
 std::string prediction_label(const tunnel::Forecast&,double now,const std::optional<ApprovedPass>&);
 
-// Keep uncertainty about the prediction separate from the absolute
-// excursion a fixed IF dial must capture at the same sample time.
+// Frequency coverage is residual error about the tracked carrier. A measured
+// IF carrier and a decoded field are distinct results.
 struct Coverage {
     double uplink_hz=0, downlink_hz=0, receiver_hz=0;
-    double fixed_if_hz=0;
     double elevation_floor_deg=90.;
     double phase_s=0; // Half-width of the published packet orbit's timing arc.
     bool available=false;

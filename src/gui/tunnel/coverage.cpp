@@ -5,7 +5,6 @@
 #include "datapump/satellite/region.hpp"
 #include "datapump/satellite/station_loss.hpp"
 #include "datapump/tunnel/sonate.hpp"
-#include "datapump/tunnel/sonate_projection.hpp"
 #include "datapump/tunnel/symbols.hpp"
 
 #include <algorithm>
@@ -19,6 +18,8 @@ namespace datapump::gui::tunnel_ui {
 double receive_radius(const Settings& s,unsigned divider,bool scheduled) {
     if(!scheduled)return tunnel::sideband_reception(divider)?450.:tunnel::packet_capture_hz;
     if(s.sonate_fm)return tunnel::packet_capture_hz;
+    // Predicted Doppler is already applied to RX. Preserve the residual
+    // allowance for model and oscillator errors inside the wider IF scan.
     // A swept USB-D dial cannot cover several frequencies in one field.
     return s.wide_if&&s.if_capacity?4000.:200.;
 }
@@ -60,10 +61,6 @@ void sample(Coverage& out,const Settings& s,const tunnel::Relay& relay,
                 const double hold=tx?1.+1.25*slope:fm?50.+.25*slope:2.;
                 const double error=velocity*hz/light+hz*s.shift_ppm*1.e-6+hold;
                 if(!(error>=0&&std::isfinite(error)))return false;
-                if(!tx&&scheduled&&!fm&&s.wide_if) {
-                    const double motion=std::abs(center->range_rate_km_s)*hz/light;
-                    out.fixed_if_hz=std::max(out.fixed_if_hz,motion+error);
-                }
                 required=std::max(error,required);
                 return true;
             };
@@ -134,7 +131,7 @@ std::string prediction_label(const tunnel::Forecast& forecast,double now,const s
 
 bool Coverage::fits() const {
     return available&&elevation_floor_deg>=5.&&uplink_hz<=tunnel::packet_capture_hz&&
-           downlink_hz<=receiver_hz&&fixed_if_hz<=tunnel::sonate::if_half_band_hz;
+           downlink_hz<=receiver_hz;
 }
 
 Coverage coverage(const Settings& s,const tunnel::Mission& mission,const tunnel::Relay& relay,

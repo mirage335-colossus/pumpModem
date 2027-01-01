@@ -1261,13 +1261,18 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         if(!interrupted&&!stop.stop_requested())drain(before);
     };
     auto stripes_seen=[&] {return progress().first;};
-    auto tuning_at=[&](double utc,bool transmitting=false) {
+    enum class TuningLeg { receive, transmit, page_if };
+    auto tuning_at=[&](double utc,TuningLeg leg=TuningLeg::receive) {
+        const bool transmitting=leg==TuningLeg::transmit;
         const bool search=!transmitting&&!sending;
         auto orbit=search?mission.search_orbit(relay->norad,utc):mission.tracking_orbit(relay->norad,utc);
         if(!orbit)throw Error("No elements for this relay.");
         auto look=satellite::adjusted_position(*orbit,utc,s.site,mission.correction(relay->norad,utc).value_or(satellite::Adjustment{}));
         if(!look||(transmitting&&look->elevation_deg<5))throw Error("Relay left the usable pass. TX disarmed.");
         const auto t=doppler_tuning(*relay,look->range_rate_km_s);
+        // Keep the wide page dial on the orbital curve. The field FFT
+        // handles any residual, including an observed carrier bias.
+        if(leg==TuningLeg::page_if)return RadioTuning{t.downlink_hz,t.uplink_hz};
         const auto bias=search?mission.search_bias(relay->id,utc):mission.receive_bias(relay->id,utc);
         return RadioTuning{t.downlink_hz+bias,t.uplink_hz};
     };
@@ -1325,7 +1330,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     };
     auto transmit_tuning=[&](double midpoint) {
         const auto time=now();
-        auto result=tuning_at(time+midpoint,true);
+        auto result=tuning_at(time+midpoint,TuningLeg::transmit);
         s.prepare_fm(result);
         if(station)radio->track_packet(relay->norad);
         if(ssb) {
@@ -1344,18 +1349,21 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         const bool wide=echo_if||(ssb&&s.wide_if&&!sending&&!probe_reply);
         const double delta=probe_reply?probe_shift:survey_hz;
         const double utc=now()+.001*applied_ms;
+        const bool wide_page=wide&&listen_page&&!probe_reply;
         const auto rx_frequency=[&](double at) {
-            return tracked?tuning_at(at).rx_hz:double(relay->downlink_hz);
+            if(!tracked)return double(relay->downlink_hz);
+            return tuning_at(at,wide_page?TuningLeg::page_if:TuningLeg::receive).rx_hz;
         };
         const auto rf=rx_frequency(utc);
         if(station)radio->track_packet(relay->norad,listen_page&&!sending&&!probing);
         const auto previous_dial=held_dial;
         const bool page_if=wide&&tracked&&decode&&listen_page&&!probing;
-        // Center the whole scheduled service on nominal RF. Real IF
-        // contains Doppler and spacecraft bias. Recover both from PCM
-        // without changing VFOs or dropping samples between replies.
-        const bool fixed_if=wide&&listen_page&&!probe_reply;
-        if(fixed_if)held_dial=relay->downlink_hz-ssb_carrier_hz;
+        // Prepare the echo center before PTT and leave it untouched until
+        // the reply is consumed. Passive Doppler steps must also protect
+        // the queued reply and the matched late control.
+        if(echo_if&&reply_dial)held_dial=reply_dial-ssb_carrier_hz;
+        else if(page_if)held_dial=page_if_dial(utc,consumed_until,rf,
+            rx_frequency(page_if_window_end(utc)),held_dial);
         else if(ssb)held_dial=sideband_dial(rf+delta,rx_frequency(utc+2.5)+delta,held_dial);
         auto block=wide?radio->receive_if(held_dial+ssb_carrier_hz,12000,stop):
                    ssb?radio->receive_ssb(held_dial,12000,stop):
@@ -1431,7 +1439,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                 last_external_rf=std::max(last_external_rf,m->utc);
         }
         if(ssb&&decode&&!input.empty()) {
-            if(!ramp&&!fixed_if) {
+            if(!ramp&&!wide_page) {
                 if(listen_page)recording.audio(block,mode);
                 if(station&&listen_page) {
                     const auto slot=sonate::slot_at(block.start_utc);
@@ -1957,12 +1965,15 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             refresh(checked_now(),true);
             const double duration=double(up.size())/sample_rate;
             const double down=double(transmit(call,relay->digipeater_path,payload,{true,18,4}).size())/sample_rate;
-            auto dial=tuning_at(key+.5*duration,true);
+            auto dial=tuning_at(key+.5*duration,TuningLeg::transmit);
             if(station)radio->track_packet(relay->norad);
-            dial.rx_hz=tuning_at(key+duration+.35+.5*down).rx_hz;
+            // TX and RX have different midpoint times and opposite
+            // Doppler directions. Program both before keying the split.
+            dial.rx_hz=tuning_at(key+duration+.35+.5*down,
+                echo_if?TuningLeg::page_if:TuningLeg::receive).rx_hz;
             s.prepare_fm(dial,true);
             if(echo_if) {
-                dial.rx_hz=relay->downlink_hz;
+                dial.rx_hz=std::round(dial.rx_hz);
                 dial.echo_if=true;
             }
             if(checked_now()>key-.95) {
@@ -1995,8 +2006,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                         const auto at=checked_now();
                         if(at<key||!exchange_fits(plan,at,duration+down+.85)||
                            !coverage(s,mission,*relay,divider,true,at,at+duration+down+.85).fits())return false;
-                        tuning_at(at,true);
-                        tuning_at(at+duration,true);
+                        tuning_at(at,TuningLeg::transmit);
+                        tuning_at(at+duration,TuningLeg::transmit);
                         if(checked_now()>key+.11)throw MissedSlot("SONATE-2 UTC key expired");
                         return !stop.stop_requested();
                     },tx_audio,return_tones(call,relay->digipeater_path,payload),[&] {
@@ -2008,7 +2019,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                         else recording.event("played",now(),key,fp.count?fp.positions[0]:0,
                                              fp.count>1?fp.positions[1]:0,dial.tx_hz);
                         if(echo_if)recording.event("echo_if",key,dial.rx_hz,0,
-                                                   sonate::profile_name(s.sonate_profile),"fixed");
+                                                   sonate::profile_name(s.sonate_profile),"doppler");
                         played();
                     });
             } catch(const MissedSlot&) {
@@ -2151,7 +2162,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         summary+=" · "+std::to_string(quiet)+" quiet slots";
         if(late)summary+=" · "+std::to_string(late)+" missed UTC keys";
         if(!s.live||s.echo) {
-            if(echo_if)summary+=" · Wide IF echoes · fixed RX "+std::to_string(std::llround(relay->downlink_hz))+" Hz";
+            if(echo_if)summary+=" · Wide IF echoes · RX Doppler tracking";
             const auto& pass=state.sonate_rx->at(echo_branch).last_pass();
             summary+=" · "+std::to_string(pass.strong())+" strong positions (candidates)";
             if(pass.controls)summary+=" · "+std::to_string(pass.control_hits)+"/"+

@@ -1400,10 +1400,11 @@ void pass_planning() {
             const auto limit=coverage(aged,mission,*tunnel::relay(id),100,true,offer->plan.window.open,offer->end());
             check(limit.fits()&&limit.downlink_hz>200.&&limit.uplink_hz<1500.,"Missing displaced pass discriminator");
             auto edge_limit=limit;
-            check(limit.fixed_if_hz>limit.downlink_hz&&limit.fixed_if_hz<=6000.,
-                  "Fixed IF coverage omitted the actual orbital excursion");
-            edge_limit.fixed_if_hz=6000.1;
-            check(!edge_limit.fits(),"Excess total Doppler plus uncertainty ignored");
+            check(edge_limit.receiver_hz==4000.,"Wide IF lost its residual error allowance");
+            edge_limit.downlink_hz=4000.;
+            check(edge_limit.fits(),"Predicted Doppler was charged against the residual search twice");
+            edge_limit.downlink_hz=4000.1;
+            check(!edge_limit.fits(),"Wide IF exceeded the planned residual limit");
             const auto same=[&]{return coverage(aged,mission,*tunnel::relay(id),100,true,offer->plan.window.open,offer->end());};
             aged.if_capacity=false;
             check(!same().fits(),"A busy IF receiver was credited with unprocessed coverage");

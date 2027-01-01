@@ -675,7 +675,9 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   set_tests_properties(tunnel_sonate_if_recording PROPERTIES TIMEOUT 480 RUN_SERIAL TRUE)
   add_test(NAME tunnel_sonate_fixed_if COMMAND test_tunnel_sonate_if_recording
     fixed nm orbit station 5500 -inf 8473)
-  set_tests_properties(tunnel_sonate_fixed_if PROPERTIES LABELS "gui;tunnel" TIMEOUT 150 RUN_SERIAL TRUE)
+  add_test(NAME tunnel_sonate_tracked_if COMMAND test_tunnel_sonate_if_recording
+    tracked nm 4000 9 8473)
+  set_tests_properties(tunnel_sonate_fixed_if tunnel_sonate_tracked_if PROPERTIES LABELS "gui;tunnel" TIMEOUT 150 RUN_SERIAL TRUE)
   target_compile_definitions(test_tunnel_sonate_recording PRIVATE
     SONATE_RECORDING="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20261229-2255"
     SONATE_DECEMBER31="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20261231-1048"

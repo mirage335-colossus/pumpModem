@@ -73,6 +73,16 @@ void check_capture(std::string_view status,bool host) {
     const std::string journal{std::istreambuf_iterator<char>(events),{}};
     check(journal.find("capture_summary")==journal.npos&&journal.find("virtual")!=journal.npos,
           "Incomplete virtual pass journal");
+    datapump::tunnel::Mission prediction;
+    prediction.station(practice_site);
+    const auto expected_rx=[&](double utc) {
+        const auto orbit=prediction.tracking_orbit(59112,utc);
+        check(bool(orbit),"Missing predicted orbit for the Wide IF dial");
+        const auto look=orbit->at(utc,practice_site);
+        check(bool(look),"Missing position for the Wide IF dial");
+        return 145825000.*(1.-look->range_rate_km_s/299792.458);
+    };
+    std::vector<std::pair<double,double>> prepared;
     if(host) {
         const auto played=occurrences(journal,"\tplayed\\t");
         // A calendar row has four fields after "quiet". The individual
@@ -101,27 +111,50 @@ void check_capture(std::string_view status,bool host) {
                 std::string event,profile,policy;
                 double key,dial,bias;
                 check((fields>>event>>key>>dial>>bias>>profile>>policy)&&key>0.&&profile=="Rapid"&&
-                      dial==relay->downlink_hz&&bias==0.&&policy=="fixed",
-                      "Echo journal lost the UTC key, IF center, RX correction or Rapid profile");
+                      std::abs(dial-expected_rx(key+2.))<10.&&dial==std::round(dial)&&
+                      bias==0.&&policy=="doppler",
+                      "Echo journal lost the UTC key, Doppler-tuned IF center, correction or Rapid profile");
+                prepared.emplace_back(key,dial);
             }
-            std::ifstream map(dir/"capture.tsv");
-            check(bool(std::getline(map,row)),"Missing raw echo IF index");
-            unsigned gaps=0;
-            double prior=0.;
-            while(std::getline(map,row)) {
-                std::istringstream fields(row);
-                unsigned seq,count,offset;
-                double utc,dial;
-                std::string mode;
-                bool gap;
-                check((fields>>seq>>utc>>dial>>mode>>gap>>offset>>count)&&mode=="IF"&&utc>prior&&
-                      dial==relay->downlink_hz&&count&&count<=48000,
-                      "Scheduled echoes lost raw IF, sample UTC, RF dial or bounded audio");
-                prior=utc;
-                gaps+=gap;
-            }
-            check(gaps>=played,"Scheduled echo recording omitted a PTT gap");
         }
+    }
+    if(echo_if()) {
+        std::ifstream map(dir/"capture.tsv");
+        std::string row;
+        check(bool(std::getline(map,row)),"Missing raw Wide IF index");
+        unsigned gaps=0;
+        double prior=0.,last_dial=0.,lo=1e30,hi=0.;
+        std::size_t next=0;
+        while(std::getline(map,row)) {
+            std::istringstream fields(row);
+            unsigned seq,count,offset;
+            double utc,dial;
+            std::string mode;
+            bool gap;
+            check((fields>>seq>>utc>>dial>>mode>>gap>>offset>>count)&&mode=="IF"&&
+                  utc>prior&&count&&count<=48000&&dial==std::round(dial),
+                  "Invalid Wide IF samples or tuning metadata");
+            // A held center need not equal the instantaneous prediction.
+            // Every actual frequency step must break the sample history.
+            if(last_dial!=dial) {
+                check(gap&&std::abs(dial-expected_rx(utc))<=500.,
+                      "IF step lacked a capture gap or left the Doppler curve");
+                last_dial=dial;
+            }
+            if(next<prepared.size()&&utc>=prepared[next].first+1.) {
+                check(utc<=prepared[next].first+2.56&&dial==prepared[next].second&&gap,
+                      "First post-PTT IF samples did not retain their prepared RX dial");
+                ++next;
+            }
+            if(next&&utc<prepared[next-1].first+2.56)
+                check(dial==prepared[next-1].second,"IF changed dial during a scheduled reply");
+            lo=std::min(lo,dial);
+            hi=std::max(hi,dial);
+            prior=utc;
+            gaps+=gap;
+        }
+        check(next==prepared.size()&&gaps>=prepared.size()&&hi-lo>100.,
+              "Missing echo gaps or Doppler dial motion");
     }
     if(!host||echo_if()) {
         check(journal.find("\tverified\\t")!=journal.npos&&

@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -169,7 +170,22 @@ void run() {
 
     const auto offer=archived_offer(message);
     std::ifstream journal(std::string(SONATE_IF_ARCHIVE)+"/station/pass-1798801510807815-0/events.log");
+    std::ifstream capture(std::string(SONATE_IF_ARCHIVE)+
+        "/station/pass-1798801510807815-0/capture.tsv");
+    require(bool(capture),"cannot open archived SONATE-2 FM-D capture index");
+    require(bool(std::getline(capture,line)),"missing SONATE-2 capture header");
+    std::vector<std::pair<double,double>> capture_dials;
+    while(std::getline(capture,line)) {
+        const auto c=columns(line);
+        require(c.size()==14,"malformed SONATE-2 capture row");
+        require(c[3]=="FM-D","archived SONATE-2 played-key capture is not FM-D");
+        if(c[4]=="1")capture_dials.emplace_back(std::stod(c[1]),std::stod(c[2]));
+    }
+    require(capture_dials.size()==64,"archive does not contain 64 FM-D capture discontinuities");
     double max_rf_error=0.;
+    double max_rx_error=0.,max_dial_error=0.;
+    double first_rx_prediction=0.,last_rx_prediction=0.;
+    double first_rx_dial=0.,last_rx_dial=0.;
     std::ifstream timeline(std::string(SONATE_IF_ARCHIVE) + "/field-timeline.tsv");
     require(bool(timeline), "cannot open archived SONATE-2 field timeline");
     require(bool(std::getline(timeline, line)), "missing SONATE-2 timeline header");
@@ -224,11 +240,49 @@ void run() {
         const auto error=std::abs(tx-std::stod(log[6]));
         require(std::isfinite(error),"invalid TX frequency");
         max_rf_error=std::max(max_rf_error,error);
+
+        // A scheduled reply uses the actual bit-stuffed uplink duration,
+        // then the 350 ms relay delay and the regenerated reply midpoint.
+        // Compare that independent orbital prediction with the recorded
+        // integer-Hz FM-D receive dial; this is not a Wide IF measurement.
+        const auto reply=tunnel::transmit("AB3PI",relay->digipeater_path,original,{true,18,4});
+        const double reply_midpoint=utc+double(archived.size())/48000.+.35+
+            .5*double(reply.size())/48000.;
+        const auto reply_position=offer.orbit.at(reply_midpoint,offer.site);
+        require(bool(reply_position),"no archived reply midpoint geometry");
+        const double rx=tunnel::doppler_tuning(*relay,reply_position->range_rate_km_s).downlink_hz;
+        const auto [capture_utc,capture_dial]=capture_dials.at(played);
+        require(capture_utc>=utc+1.&&capture_utc<utc+2.56&&capture_dial==std::round(capture_dial),
+                "FM-D receive dial does not align with a played reply window");
+        const auto rx_error=std::abs(rx-capture_dial);
+        require(std::isfinite(rx_error),"invalid FM-D receive dial");
+        max_rx_error=std::max(max_rx_error,rx_error);
+        max_dial_error=std::max(max_dial_error,std::abs(std::round(rx)-capture_dial));
+        if(played==0) {
+            first_rx_prediction=rx;
+            first_rx_dial=capture_dial;
+        }
+        last_rx_prediction=rx;
+        last_rx_dial=capture_dial;
         ++played;
     }
     require(played == 64 && quiet == 32, "archive does not contain the expected 64/32 schedule");
     std::cout<<"maximum TX midpoint disagreement "<<max_rf_error<<" Hz\n";
     require(max_rf_error<1.,"archived TX midpoint differs by at least one Hz");
+    const double predicted_rx_span=std::abs(last_rx_prediction-first_rx_prediction);
+    const double captured_rx_span=std::abs(last_rx_dial-first_rx_dial);
+    std::cout<<"maximum FM-D reply-midpoint disagreement "<<max_rx_error
+             <<" Hz, maximum dial difference "<<max_dial_error
+             <<" Hz, predicted/captured pass span "<<predicted_rx_span<<"/"
+             <<captured_rx_span<<" Hz\n";
+    // The archive site is an estimate. Compare actual integer-Hz commands
+    // at the radio boundary and separately bound the unrounded difference
+    // by the observed uplink prediction discrepancy plus half a dial step.
+    require(max_dial_error<=1.&&max_rx_error<=max_rf_error+.5,
+            "archived FM-D dial departed from the predicted Doppler curve");
+    require(captured_rx_span>7000.,"recorded receive dials did not follow the pass");
+    require(std::abs(predicted_rx_span-captured_rx_span)<=2.,
+            "archived FM-D pass span differs from orbital midpoint prediction");
     const auto page=sent.verify();
     require(page&&page->utc==message_utc&&std::ranges::equal(page->bytes,message),
             "new page could not be verified from the played positions");

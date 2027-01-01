@@ -900,6 +900,45 @@ See the
 [Satellite Tunnel guide](satellite-tunnel.md#simulation-and-evidence) for the
 additional developer grid and equal-airtime comparison.
 
+#### Reproduce the Doppler-tracked Wide IF pass
+
+Use the same Tunnel test binaries and fresh capture directories as below.
+`tracked` restores each web radio's predicted dial motion and models a
+separate receive dial at the predicted Rapid reply midpoint. The radio
+filter runs before the archived Round Rock PTT gaps are applied. The
+arguments after the site are additional frequency error in Hz, noise
+power in dB relative to the original recording (`-inf` for none) and seed.
+The optional last argument exports a new GUI capture pair.
+`tracked-negative` requires zero deliveries on an out-of-band control. The
+[tracked results](validation.md#doppler-tracked-wide-if-on-the-round-rock-pass)
+separate this model from the original station recording.
+
+```sh
+t=build/dev/test_tunnel_sonate_if_recording
+build/dev/test_tunnel_sonate_archive_tx
+mkdir -p local-evidence
+scratch=$(mktemp -d "$PWD/local-evidence/sonate-tracked-XXXXXX")
+"$t" tracked nm 4000 9 8473 "$scratch/plus"
+"$t" tracked nm -4000 9 8473 "$scratch/minus"
+"$t" tracked-negative nm 9500 9 8473
+"$t" tracked nm 4422 -inf 8473
+"$t" tracked nm -6578 -inf 8473
+"$t" tracked nm 0 -inf 8473
+"$t" tracked fw 0 -inf 8473
+build/dev/test_tunnel_gui --sonate-station-if "$scratch/plus/capture.tsv"
+"$t" tracked-service
+HOME="$scratch" XDG_DATA_HOME="$scratch" DATAPUMP_TEST_TUNNEL_ECHO=1 \
+  build/dev/virtual-tests/tunnel/test_virtual_tunnel
+DATAPUMP_TEST_GUI_TUNNEL=1 DATAPUMP_TEST_GUI_TUNNEL_DECK=1 \
+  build/dev/virtual-tests/gui/test_virtual_gui
+```
+
+In `datapump-gui`, select **Satellite Tunnel → Source → Simulation**.
+Use Channel 0, AMATEUR zeros and Auto. Open `plus/capture.tsv` via
+**Replay pass**, clear the test inbox, then open `minus/capture.tsv`.
+The receive status identifies the verified profile. The separate TX
+preview describes the current draft.
+
 #### Reproduce the fixed Wide IF pass
 
 After building the Tunnel tests, run the independent Auto planner and

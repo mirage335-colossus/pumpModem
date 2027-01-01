@@ -137,7 +137,14 @@ See the [timing and tracking checks](validation.md#scheduled-wide-if-echoes)
 for the live receiver workload and the limits of this model.
 
 A second test uses all 10,874 actual Round Rock capture intervals and
-the remotely recorded IF at the matching times. Restoring the web radios’
+the remotely recorded IF at the matching times. With a modeled
+Doppler-tracked receive dial, both stations verified independently
+(108 strong Rapid positions at Alamogordo and 104 at Fort Worth).
+Alamogordo still verified with an extra +4 or −4 kHz of error and
++9 dB of added noise. See the [tracked tests and limits](validation.md#doppler-tracked-wide-if-on-the-round-rock-pass)
+and [reproduction commands](building.md#reproduce-the-doppler-tracked-wide-if-pass).
+
+In the earlier fixed-dial comparison, restoring the web radios’
 predicted Doppler, filtering at a fixed nominal dial and then applying the
 station gaps yielded **105** Rapid strong positions at Alamogordo and
 **104** at Fort Worth. Each independently verified the page. With an

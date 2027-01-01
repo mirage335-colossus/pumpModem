@@ -122,7 +122,7 @@ WindowMeasurement measure(std::span<const float> pcm, double expected_audio_hz,
     modem::detail::search_fft::fft(spectrum, false, plan);
     const double bin_hz = static_cast<double>(rate) / fft_size;
     // Echo measurements span the complete nominal passband without
-    // steering the hardware. Passive orbit learning retains its own limits.
+    // altering the Doppler dial. Passive orbit learning retains its own limits.
     const double lower_bound = echo ? 6000. : if12 ? 7500. : minimum_audio_hz;
     const double upper_bound = echo ? 18000. : if12 ? 16500. : maximum_audio_hz;
     const double search_half_width = echo ? 6000. : if12 ? 4000. : 700.;

@@ -49,10 +49,13 @@ inline std::array<double,385> restore_doppler(std::string_view site) {
 }
 } // namespace detail
 
-inline std::vector<float> fixed_if(std::span<const std::int16_t> input,std::string_view site,
-                                  bool moving,double shift,double noise_db,unsigned seed) {
+inline std::vector<float> model_if(std::span<const std::int16_t> input,std::string_view site,
+                                  bool moving,double shift,double noise_db,unsigned seed,
+                                  std::span<const double> dials={}) {
+    if(!dials.empty()&&(!moving||dials.size()!=pass_samples/(4*rate)))
+        throw std::invalid_argument("tracked IF needs a dial per key and orbital motion");
     if(input.size()!=pass_samples||!(std::abs(shift)<=10000.))
-        throw std::invalid_argument("invalid fixed IF impairment");
+        throw std::invalid_argument("invalid IF impairment");
     using namespace datapump::tunnel;
     using detail::C;
     constexpr std::array<C,4> osc{{{1,0},{0,1},{-1,0},{0,-1}}};
@@ -67,7 +70,10 @@ inline std::vector<float> fixed_if(std::span<const std::int16_t> input,std::stri
     double phase=0;
     for(std::size_t k=0;k<iq.size();++k) {
         const auto i=k/rate;
-        const auto hz=shift+std::lerp(offsets[i],offsets[i+1],double(k%rate)/rate);
+        // Restore the SDR correction first, then mix against the simulated
+        // radio dial. No correction derived from measured replies is used.
+        const double tuning=dials.empty()?0.:dials[i/4]-145825000.;
+        const auto hz=shift-tuning+std::lerp(offsets[i],offsets[i+1],double(k%rate)/rate);
         iq[k]=k+delay<iq.size()?iq[k+delay]*std::polar(1.f,float(phase)):C{};
         phase=std::remainder(phase+2.*std::numbers::pi*hz/rate,2.*std::numbers::pi);
     }

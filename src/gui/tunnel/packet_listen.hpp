@@ -12,6 +12,34 @@
 
 namespace datapump::gui::tunnel_ui {
 
+inline double page_if_window_end(double utc) {
+    using namespace tunnel::sonate;
+    const double end=slot_at(utc).utc+end_audio;
+    return utc<end?end:end+spacing;
+}
+
+// IF dial changes flush the radio queue. Prefer the gap between the
+// background control and the next reply, and check the *consumed* time
+// as well as the station clock before dropping anything. Large prediction changes
+// force an explicit gap to preserve the Wide IF residual search margin.
+// Only geometric Doppler enters this decision. A displaced reply must
+// never cause a sweep or shift the next predicted center.
+inline double page_if_dial(double utc,double consumed_until,double now_hz,
+                           double end_hz,double held_hz) {
+    using namespace tunnel::sonate;
+    const double end=page_if_window_end(utc);
+    const double key=end-end_audio;
+    const double center=held_hz+tunnel::ssb_carrier_hz;
+    const double error=std::max(std::abs(now_hz-center),std::abs(end_hz-center));
+    if(held_hz>0&&error<=500.) {
+        const bool reply=utc>=key+begin_audio;
+        const double control_end=key-spacing+end_background;
+        const bool pending=utc<control_end||(consumed_until>0&&consumed_until<control_end);
+        if(reply||pending||error<=240.)return held_hz;
+    }
+    return tunnel::sideband_dial(now_hz,end_hz,0.);
+}
+
 inline bool packet_edge_mode(const tunnel::Relay& relay,unsigned divider,
         bool ssb,bool wide_if,bool listen_page) {
     if(!tunnel::relay(relay.id)||!tunnel::available(relay,divider))return false;

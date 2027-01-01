@@ -15,7 +15,7 @@ struct PacketCarrierMeasurement {
     double modulation_span_hz = 0;
 };
 
-// Scheduled echoes use a fixed RX dial. The independent line measurement
+// Scheduled echoes hold the predicted RX dial during each reply. The independent line measurement
 // is diagnostic only. Never submit it as orbit data.
 enum class PacketCarrierPurpose { learn_orbit, measurement_only, echo };
 
@@ -40,7 +40,7 @@ public:
                  bool discontinuity = false);
     // Native mono 48 kHz real IF capture. The audio spectrum is centered at
     // 12 kHz and the IF center is the requested RF dial. Search covers a
-    // bounded ±4 kHz for orbit learning and ±6 kHz about the fixed dial
+    // bounded ±4 kHz for orbit learning and ±6 kHz about the tracked dial
     // for echo diagnostics. `inverted` reverses the RF/audio offset
     // sign for radios whose IF spectrum is spectrally inverted.
     // Measurement-only samples can recenter a field but never train an
@@ -58,7 +58,7 @@ private:
 };
 
 // Recorded Doppler corrections describe the total offset. Preserve the
-// original narrow correction for legacy captures. For a fixed IF dial,
+// original narrow correction for legacy captures. For a large IF offset,
 // remove the coarse component in the continuous mixer before filtering.
 inline double if_mixer_hz(double first,double last) {
     return std::abs(first)<=500.&&std::abs(last)<=500.?0.:.5*(first+last);

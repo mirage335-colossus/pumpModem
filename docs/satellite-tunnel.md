@@ -117,15 +117,18 @@ The radio is half-duplex. Capture excludes PTT, then resumes on the dial
 prepared for the delayed reply without an output switch or audio reopen.
 The station releases the borrowed radio settings at session end.
 
-The controlled Wide IF receiver stays at [145.825 MHz](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/)
-throughout a scheduled pass. This applies to both passive SONATE-2 page
-reception and opt-in echoes. The transmit dial still follows the separate
-uplink prediction at the midpoint of each FM-D packet. Manual operation
-leaves the dial with the operator.
+Controlled Wide IF follows predicted downlink Doppler around
+[145.825 MHz](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/).
+For each active key, the app prepares both VFOs before PTT. It predicts
+TX at the midpoint of the actual FM-D uplink and RX at the midpoint of
+the regenerated reply, allowing 350 ms for turnaround. It holds that
+receive dial through the reply. A passive listener also follows Doppler,
+[timing the steps](#passive-wide-if-doppler-steps) to protect queued audio.
+Manual operation leaves the dial with the operator.
 
 Each scheduled field uses the existing short spectra to find a carrier
 between **6 and 18 kHz** in real 48 kHz audio. For example, a +5.5 kHz
-total offset appears near 17.5 kHz in normal IF or 6.5 kHz in inverted IF.
+residual offset appears near 17.5 kHz in normal IF or 6.5 kHz in inverted IF.
 The receiver can still use the inward sideband when the outward one is
 clipped. The paired-sideband search stays within ±4 kHz where there can
 be energy on both sides. The measured center belongs to that field and
@@ -135,14 +138,16 @@ extra passes over a frequency grid, tuning trials or retries. Auto listen
 still checks its three public profiles. A scheduled sender monitors the
 approved profile.
 
-The **±6 kHz** limit applies to the combined offset at the receiver.
-Spacecraft frequency error, Doppler, ground oscillator error and tuning
-all contribute. A 3.5 kHz Doppler shift leaves 2.5 kHz in the same direction
-before the center reaches that limit. Sidebands can be lost sooner.
+The **±6 kHz** center search is relative to the actual receive dial.
+For example, with +3.5 kHz predicted Doppler the radio tunes to
+145.828500 MHz. A further +4 kHz error now puts the carrier at 16 kHz
+in normal IF. Spacecraft and ground oscillator errors, prediction error
+and motion during a dial hold share this residual range. Sidebands can
+be lost before the center reaches the limit.
 [Icom's FM selectivity specification](https://www.icomjapan.com/lineup/products/131/?open=1)
 and the [manual's IF output description](https://icomuk.co.uk/files/icom/pdf/productmanual/ic-7100_eng_paper_0.pdf#page=30)
 do not establish the usable USB transfer function at every offset.
-The [recorded pass comparisons](validation.md#fixed-wide-if-on-the-round-rock-pass)
+The [recorded pass comparisons](validation.md#doppler-tracked-wide-if-on-the-round-rock-pass)
 measure decoding with a modeled filter. A pass may deliver using just the
 intervals that remain in band.
 
@@ -256,7 +261,7 @@ change. A session records one pass, with at most 900 seconds of audio.
   application playback, without measuring RF. Scheduled and quiet decisions,
   wide and narrow fits, controls, rejections and per-profile pass summaries are separate
   records. A played echo key adds `echo_if` with key UTC, physical RX dial,
-  zero tuning correction, profile and `fixed`. `echo_center` adds the dial and
+  zero additional bias, profile and `doppler`. `echo_center` adds the dial and
   signed offset of a measured field. `echo_carrier` records the key UTC,
   observation UTC, absolute RF and signed field offset when an independent
   modulated carrier agrees within 100 Hz. Echo estimates are diagnostic.
@@ -1017,10 +1022,9 @@ manual and automatic rate selections, including partial sends.
   capacity. A wide receiver cannot repair a missed uplink.
 * The FM receive scenario uses ±1,500 Hz. Ordinary sideband stripes
   use ±450 Hz. Scheduled USB-D fields search ±200 Hz. A 12 kHz IF
-  capture searches ±6 kHz total. The planner checks absolute predicted
-  Doppler plus the error envelope against this limit at each sample.
-  Its separate residual uncertainty allowance stays conservative at ±4 kHz
-  with processing headroom and ±200 Hz while busy. A recentered USB view
+  capture searches ±6 kHz about the Doppler-tracked dial. Only the
+  remaining uncertainty counts against the planner's allowance of
+  ±4 kHz with processing headroom and ±200 Hz while busy. A recentered USB view
   also depends on headroom. See [search limits](#receiving-a-displaced-signal).
   The preview gives modeled TX and RX error alongside the corresponding
   allowances. The receiver scenario uses the selected local profile and
@@ -2032,11 +2036,18 @@ coordinate once. A mismatched Sensitive receiver can show many strong
 candidates on a paired or Rapid transmission. In Auto, use the profile
 of the verified message to identify a successful decode.
 
-During passive scheduled Wide IF reception the dial stays fixed through
-the reply (1.00–2.56 s after the key) and late control (2.60–3.96 s),
-including any samples still queued when the station clock advances.
-Actual mode or dial changes, PTT and gaps still break capture continuity.
-No invented samples complete an interrupted field.
+#### Passive Wide IF Doppler steps
+
+During passive scheduled reception, the app compares the held dial with
+predictions for now and the end of the next reply window. It holds within
+240 Hz. Above that, a routine step waits until the previous late control
+has passed both on the clock and in the consumed audio, and takes place
+before the next reply starts. This protects the reply (1.00–2.56 s after
+the key) and late control (2.60–3.96 s) despite queued samples. A predicted
+departure over 500 Hz permits an immediate step. These thresholds concern
+predicted motion alone. A displaced echo cannot trigger a retune. Actual
+mode or dial changes, PTT and gaps break capture continuity. No invented
+samples complete an interrupted field.
 
 At a segment boundary, at least five consistent anchors support a ±34 ms
 historical fit. Five strong anchors within ±12 ms of that fit also enable

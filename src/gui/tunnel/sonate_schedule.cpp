@@ -2,7 +2,6 @@
 #include "coverage.hpp"
 #include "datapump/tunnel/bell202.hpp"
 #include "datapump/tunnel/sonate.hpp"
-#include "datapump/tunnel/sonate_projection.hpp"
 #include "datapump/virtual_radio/satellite.hpp"
 
 #include <algorithm>
@@ -96,8 +95,7 @@ Practice practice_screen(const Settings& s,const Mission& mission,const Relay& r
                 // The uplink dial is held at its predicted midpoint.
                 if(a.elevation_deg<5||b.elevation_deg<5||
                    residual(nominal.up[1].range_rate_km_s,a.range_rate_km_s)+1>packet_capture_hz||
-                   residual(nominal.down[i].range_rate_km_s,b.range_rate_km_s)+(s.sonate_fm?50.:2.)>rx_radius||
-                   (s.wide_if&&!s.sonate_fm&&residual(0.,b.range_rate_km_s)+2.>sonate::if_half_band_hz))
+                   residual(nominal.down[i].range_rate_km_s,b.range_rate_km_s)+(s.sonate_fm?50.:2.)>rx_radius)
                     fits=false;
                 shadow=std::max(shadow,virtual_radio::installed_site_loss_db(s.site,a));
             }

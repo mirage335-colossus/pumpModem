@@ -23,7 +23,10 @@ namespace sonate_capture {
 
 #ifdef SONATE_IF_ARCHIVE
 inline void save_station_windows(const fs::path& directory,
-                                 std::span<const float> pcm, double dial) {
+                                 std::span<const float> pcm, double dial,
+                                 std::span<const double> dials = {}) {
+    if (!dials.empty() && dials.size() != pass_samples / (4 * rate))
+        throw std::invalid_argument("station replay requires a dial per key");
     constexpr auto station = "station/pass-1798801510807815-0/capture.tsv";
     constexpr std::size_t expected_rows = 10'874;
     constexpr std::uint64_t expected_samples = 10'220'640;
@@ -110,6 +113,12 @@ inline void save_station_windows(const fs::path& directory,
             min_gap = std::min(min_gap, gap_seconds);
             max_gap = std::max(max_gap, gap_seconds);
             total_gap += gap_seconds;
+        }
+        if (!dials.empty()) {
+            const double next = dials[source_at / (4 * rate)];
+            if ((!discontinuity && dial != next) || next != dials[(source_at + count - 1) / (4 * rate)])
+                throw std::runtime_error("tracked dial changed inside an uninterrupted RX window");
+            dial = next;
         }
         map << rows << '\t' << utc << '\t' << dial << "\tIF\t" << discontinuity
             << '\t' << packed << '\t' << count << '\n';

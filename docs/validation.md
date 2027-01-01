@@ -1915,8 +1915,9 @@ RF C/N₀. No additional live or recorded sensitivity margin is claimed.
 #### Scheduled Wide IF echoes
 
 These are the earlier tracking trials through `dcfa22411877`. The
-[fixed-dial receiver](#fixed-wide-if-on-the-round-rock-pass) supersedes
-the RX feedback and guard trials. The results below preserve how those
+[fixed-dial comparison](#fixed-wide-if-on-the-round-rock-pass) removed
+echo feedback. The [current receiver](#doppler-tracked-wide-if-on-the-round-rock-pass)
+tracks orbital motion only. The results below preserve how the earlier
 alternatives behaved.
 
 On the 1 January 2027 pass, the transmitting IC-7100 at Round Rock
@@ -2038,9 +2039,94 @@ The initial large-offset checks above used regenerated fields, not this
 nominal virtual pass. The [build guide](building.md) gives the opt-in
 two-station and archived-recording commands.
 
+#### Doppler-tracked Wide IF on the Round Rock pass
+
+The controlled SONATE-2 receiver now follows orbital Doppler independently
+on each leg. The [fixed-dial trials](#fixed-wide-if-on-the-round-rock-pass)
+at `1700e7a7` showed that a whole page can survive clipping even when
+some replies are out of band. The current receiver reserves the field
+search for residual error. An observed echo never adjusts the next VFO
+setting. There is no separate history search or retry per offset.
+
+**Dial check.** The [native archive test](../tests/test_tunnel_sonate_archive_tx.cpp)
+still reproduces 64 played and 32 quiet keys, the 13 gateway fields and
+the TX frequencies within 0.578 Hz. Using the actual stuffed packet lengths,
+350 ms turnaround and the regenerated reply midpoint, predicted receive
+frequencies span 7,041.69 Hz. The 64 first post-PTT rows in the
+[station index](../_ref/satellites/SONATE-2/20270101-1105/station/pass-1798801510807815-0/capture.tsv)
+go from 145,828,524 to 145,821,482 Hz. The largest difference between
+predicted and recorded dial commands is one step (1 Hz). Comparing
+unrounded predictions at the estimated
+site to integer dial values originally failed a 1 Hz cutoff at 1.05117 Hz.
+The test checks rounded commands and separately bounds the raw difference
+by the largest TX prediction discrepancy plus 0.5 Hz. This is a check
+of the historical FM-D dial log. It cannot establish the signal on a
+local Wide IF input that was never recorded.
+
+**Remote IF with local listening times.** The [native input model](../tests/tunnel_fixed_if_input.hpp)
+restores the web receiver's predicted 145.813 MHz motion and subtracts
+an independently calculated 145.825 MHz downlink Doppler correction
+at each active key + 2 s, an approximation of the Rapid reply midpoint.
+It holds through quiet keys. The receive dial ranges were 145,821,820 to
+145,828,487 Hz at Alamogordo and 145,821,594 to 145,828,523 Hz at Fort
+Worth. Translation and modeled IF filtering precede the [actual 10,874
+station intervals](../tests/tunnel_recorded_windows.hpp). All changes of
+dial are inside PTT gaps. The replay input contains 10,220,640 samples
+and 63 gaps. It provides no measured carrier, decisions or message hints.
+Each row below verified exactly one unsigned Rapid `ab3pi` at 11:05:10
+UTC in a fresh Auto replay.
+
+| Web IF | Additional shift (Hz) | Added noise (dB) | Strong Rapid positions |
+|---|---:|---:|---:|
+| Alamogordo | 0 | none | 108 |
+| Fort Worth | 0 | none | 104 |
+| Alamogordo | +4,000 / −4,000 | +9 | 56 / 97 |
+| Alamogordo | +4,422 / −6,578 | none | 106 / 115 |
+
+The final pair puts the productive carrier near ±5.5 kHz **after** the
+original line displacement of about +1.078 kHz. That displacement cannot
+be attributed to the spacecraft alone. Noise power uses the entire original
+recording as reference, seed 8473. The GUI application test also opened
+the +4,000 Hz, +9 dB capture, verified once and preserved the restrictions
+on received content. The normal FLTK `datapump-gui` also opened both
+±4 kHz noisy captures through **Replay pass** on an isolated display.
+With the inbox cleared between runs, it showed 63 gaps, the same 56 and
+97 Rapid strong positions, one verified page and the original text and
+UTC on each run. The separate TX draft preview describes a simulation.
+The out-of-band control (+9,500 Hz with the same +9 dB noise) produced
+zero Rapid strong positions and no delivery in
+any profile. Sensitive counted 47 candidates without verification.
+These are perturbations of one recorded pass, with
+the original web-radio filtering and a modeled second filter. They cannot
+calibrate hardware sensitivity or guarantee delivery at every offset.
+
+**Live code and timing.** The two-application Round Rock virtual test
+used the archived orbit and the ordinary GUI Transmit action. The host
+armed 11:05:14–11:11:38 UTC and completed playback. The guest displayed
+`ab3pi`. This test explicitly chose Rapid because the virtual planner
+defaults to Balanced. The archive test separately checks Auto with the
+IC-7100 configuration. No real device was opened.
+
+In a separate 60× virtual session the host and guest
+both delivered live. Fresh Auto replays each verified once, with 113 and
+78 strong Rapid positions respectively. The test checks all 64 planned
+RX centers against orbital predictions, their first post-PTT samples,
+dial holds through replies and explicit gaps on steps at both stations.
+A separate queued-audio test protects late controls during routine steps.
+Regenerated fields in both IF orientations handled sign changes at 3,750,
+4,200 and 5,500 Hz magnitude without training the orbit.
+
+On the Ryzen 5 PRO 5650U, `tracked-service` used the nominal 213.12 s
+clipped geometry and the Rapid receiver on a 1× input timeline. Both
+runs delivered once, reviewed 96 keys and met all 63 preparation deadlines.
+At −4 kHz without added noise and +4 kHz with +9 dB added noise, respectively,
+minimum slack was 220 and 365 ms, peak lag 260 and 115 ms, and strong
+counts 105 and 55. These are single DSP measurements excluding radio,
+GUI, diagnostics and I/O. See the [reproduction commands](building.md#reproduce-the-doppler-tracked-wide-if-pass).
+
 #### Fixed Wide IF on the Round Rock pass
 
-The question is whether the current GUI can emit the approved train and
+This comparison at `1700e7a7` asked whether the GUI could emit the approved train and
 recover its message from actual radio samples, even with half-duplex gaps
 and substantial frequency error. The [1 January archive](../_ref/satellites/SONATE-2/20270101-1105/README.md)
 contains different RF paths. The local IC-7100 saved FM-D with no strong

@@ -116,7 +116,7 @@ void check_virtual_tunnel_capture_lookahead() {
     virtual_radio::station.store({});
 }
 
-void check_page_fixed_if() {
+void check_page_if_retune_window() {
     namespace sonate=tunnel::sonate;
     constexpr double key=1798714094.,rf=145825000.,held=rf-tunnel::ssb_carrier_hz;
     gui::matrix_ui::SatelliteHardware hardware;
@@ -151,17 +151,21 @@ void check_page_fixed_if() {
         wait_for_buffer(radio,.98);
         const auto utc=station->utc();
         assert(utc>=key+2.35&&utc<key+2.56);
-        const auto next=protect?held:
+        const auto next=protect?tunnel_ui::page_if_dial(utc,consumed,rf+245.,rf+260.,held):
                                 tunnel::sideband_dial(rf+245.,rf+260.,held);
         assert(read(next)==!protect);
         while(consumed<key+2.60)read(next);
         assert(losses==unsigned(!protect)&&decisions==unsigned(protect));
         if(protect) {
-            // Stay on one RF dial through the queued control. An
-            // actual retune must still discard queued capture.
-            while(consumed<key+sonate::end_background)assert(!read(held));
-            assert(read(held+520.));
+            // Preserve both the queued reply and the late matched control.
+            assert(tunnel_ui::page_if_dial(key+4.1,key+2.5,rf+245.,rf+260.,held)==held);
+            assert(tunnel_ui::page_if_dial(key+4.1,key+3.2,rf+245.,rf+260.,held)==held);
+            while(consumed<key+sonate::end_background)read(held);
+            const auto correction=tunnel_ui::page_if_dial(key+4.1,consumed,rf+220.,rf+260.,held);
+            assert(correction!=held&&read(correction));
             assert(radio.receive(rf,12000).discontinuity);
+            const auto urgent=tunnel_ui::page_if_dial(key+1.3,key+1.3,rf+180.,rf+520.,held);
+            assert(urgent!=held);
         }
         radio.stop();
         virtual_radio::station.store({});
@@ -226,6 +230,6 @@ int main() {
     assert(fake->writes==1&&consumed==2);
     virtual_radio::station.store({});
     check_virtual_tunnel_capture_lookahead();
-    check_page_fixed_if();
+    check_page_if_retune_window();
     std::cout<<"virtual audio routing ok\n";
 }
