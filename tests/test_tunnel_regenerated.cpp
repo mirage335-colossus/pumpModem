@@ -2,7 +2,9 @@
 // carry over, so compare fresh Bell 202 transmissions, never uplink PCM.
 #include "tunnel_regenerated_field.hpp"
 #include "tunnel_inverse_design.hpp"
-#include "tunnel_inverse_matched.hpp"
+#include "tunnel_inverse_comb.hpp"
+#include "tunnel_inverse_periodic.hpp"
+#include "tunnel_inverse_concentration.hpp"
 #include "tunnel_regenerated_screen.hpp"
 
 #include "datapump/tunnel/simulation.hpp"
@@ -11,6 +13,7 @@
 #include "tunnel/sonate_history.hpp"
 #include "tunnel/sonate_matched.hpp"
 
+#include <chrono>
 #include <iostream>
 #include <random>
 
@@ -342,33 +345,54 @@ void exact() {
     }
 }
 
-// One sealed amateur page, fixed after generation to pair every noise draw
+// Sealed amateur pages, fixed after generation to pair every noise draw
 // and candidate against the exact same protected data. Receiver input below
 // is restricted to the map, PCM, public UTC, IF mode and gap indication.
-const Bytes message{'a','b','3','p','i'};
-Bytes page() {
-    constexpr std::array<std::uint8_t,sn::source_count> prefix{
+struct Fixture {
+    Bytes message;
+    Bytes prefix;
+};
+const Fixture original{{'a','b','3','p','i'},{
         124,21,55,35,25,47,75,39,162,40,54,134,80,19,112,237,204,151,
         198,25,31,151,19,116,246,198,14,131,180,83,173,219,229,123,210,197,
-        9,159,131,233,55,178,104,43,196,102,250,156,222,39,44,27,179,5};
+        9,159,131,233,55,178,104,43,196,102,250,156,222,39,44,27,179,5}};
+// Literal "cq" uses the 58-coordinate class. Its two raw bytes are
+// not a nano dictionary token. Only the transmitter uses the prefix size.
+const Fixture holdback{{'c','q'},{
+    71,80,212,198,249,34,211,145,162,173,179,175,71,228,22,29,144,33,45,150,
+    183,54,165,26,216,92,124,97,249,85,123,222,69,180,207,158,142,97,57,111,
+    48,139,226,218,12,200,228,207,174,33,4,146,207,113,176,138,62,0}};
+Bytes page(const Fixture& fixture) {
+    const auto& prefix=fixture.prefix;
     sn::Observations obs;
     for(unsigned i=0;i<prefix.size();++i)obs.at[i]=prefix[i];
-    const auto decoded=sn::recover(obs,{},"0",sn::source_count);
-    require(decoded&&decoded->message.bytes==message,"bad generated page fixture");
-    return sn::encode(decoded->record);
+    const auto decoded=sn::recover(obs,{},"0",unsigned(prefix.size()));
+    require(decoded&&decoded->message.bytes==fixture.message,"bad generated page fixture");
+    return sn::encode(decoded->record,unsigned(prefix.size()));
 }
 
-struct Outcome { unsigned verified=0,consensus=0,admitted=0; };
+struct Outcome {
+    unsigned verified=0,consensus=0,admitted=0;
+    std::array<unsigned,3> banks{};
+};
+struct Alternative {
+    const inv::Book* book{};
+    sn::IfComparison::Scorer rank;
+    std::string_view name;
+};
+
+Alternative tones(const inv::Book& book,bool sweep=false) {
+    return {&book,[grid=book.grid,sweep](auto data,unsigned,float hz,bool mark) {
+        return inv::detect(data,hz,mark,grid,sweep);
+    },sweep?"offsets":"lines"};
+}
+
 Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
-              const inv::Book* book=nullptr,bool automatic=false,const inv::Templates* waves=nullptr,
-              bool sweep=false) {
-    const auto code=page();
+              Alternative alternative={},bool automatic=false,const Fixture& fixture=original) {
+    const auto code=page(fixture);
+    const auto* book=alternative.book;
     auto rx=automatic?sn::IfComparison::make(sn::IfTrials::automatic):
-        waves?sn::IfComparison::compare([waves](auto data,unsigned,float,bool) {
-            return waves->detect(data);
-        }):book?sn::IfComparison::compare([grid=book->grid,sweep](auto data,unsigned,float hz,bool mark) {
-            return inv::detect(data,hz,mark,grid,sweep);
-        }):sn::IfComparison::regenerated(map);
+        book?sn::IfComparison::compare(alternative.rank):sn::IfComparison::regenerated(map);
     unsigned admitted=0,verified=0,off=0,consensus=0;
     std::array<unsigned,3> correct{},total{},decoded{};
     std::array<std::array<sn::Decision,sn::coordinates>,3> displaced{};
@@ -393,7 +417,7 @@ Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
     });
     const auto accept=[&](const std::optional<sn::Reception>& r) {
         if(r&&r->message) {
-            require(r->message->bytes==message&&!r->message->file&&!r->message->save_allowed(),
+            require(r->message->bytes==fixture.message&&!r->message->file&&!r->message->save_allowed(),
                     "incorrect or trusted experimental message");
             ++verified;
         }
@@ -451,10 +475,13 @@ Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
         }
     }
     std::cout<<"page ";
-    if(waves)std::cout<<"templates ";
-    if(sweep)std::cout<<"offsets ";
-    if(book)std::cout<<book->grid.center<<"/"<<book->grid.spacing
-                     <<(book->goal==inv::Objective::paired?" paired":" dominant");
+    std::cout<<std::string(fixture.message.begin(),fixture.message.end())<<' ';
+    if(book) {
+        std::cout<<alternative.name<<' ';
+        if(book->goal==inv::Objective::periodic)std::cout<<"periodic";
+        else std::cout<<book->grid.center<<"/"<<book->grid.spacing
+                      <<(book->goal==inv::Objective::paired?" paired":" dominant");
+    }
     else std::cout<<(automatic?"integrated-Rapid":std::string(map.begin(),map.end()));
     std::cout<<" cn0 "<<cn0<<" seed "<<seed<<" consensus "<<consensus
              <<" pilots "<<admitted<<'/'<<replies<<" displaced "<<off<<" correct";
@@ -464,7 +491,169 @@ Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
     if(cn0==0)require(!verified&&!admitted&&!consensus,"noise-only admission");
     if(cn0==60&&!automatic)
         require(verified&&off>=sn::source_count,"clean page failed control or verification");
-    return {verified,consensus,admitted};
+    return {verified,consensus,admitted,decoded};
+}
+
+// These comparisons share the native IF alignment, verification and delayed
+// control paths. The callback receives the observation, never field truth.
+template<class Detector>
+Alternative whole(const inv::Book& book,const Detector& detector,std::string_view name) {
+    return {&book,[&detector](auto data,unsigned,float,bool) {
+        return detector.detect(data);
+    },name};
+}
+
+void comb_joins(const inv::Book& book,const inv::Comb& comb) {
+    std::array<unsigned,3> correct{};
+    for(unsigned i=0;i<128;++i)for(const auto* call:calls) {
+        const Values data{i,i,i+128,i+128};
+        const auto frame=study::regenerate(inv::field(book,23,data),call,"DP0SNX",.337);
+        const auto z=rf(frame,1650.);
+        std::array<Complex,sn::extent> input{};
+        for(unsigned n=0;n<input.size();++n)input[n]=z[frame.data_sample+4*n-4*sn::training];
+        const auto rank=comb.detect(input);
+        for(unsigned j=0;j<4;++j) {
+            correct[0]+=rank.character[j].best()==data[j];
+            correct[1]+=rank.half[j].best()==data[j];
+            correct[2]+=rank.lane[j].best()==data[j];
+        }
+    }
+    std::cout<<"clean byte joins "<<correct[0]<<' '<<correct[1]<<' '<<correct[2]<<"/1024"<<std::endl;
+}
+
+void comb_screen() {
+    for(const auto& book:{inv::design({1700.,1.},inv::Objective::paired),inv::periodic_book()}) {
+        const inv::Templates full(book);
+        for(auto kind:{inv::Comb::Support::individual,inv::Comb::Support::shared}) {
+            std::cout<<(book.goal==inv::Objective::periodic?"periodic":"1700/1")
+                     <<(kind==inv::Comb::Support::shared?" shared":" individual")<<std::endl;
+            const inv::Comb comb(full,kind);
+            inv::concentration(book,comb);
+            comb_joins(book,comb);
+        }
+    }
+}
+
+void comb_sides() {
+    const auto book=inv::design({1700.,1.},inv::Objective::paired);
+    const inv::Templates full(book);
+    const inv::Comb sides(full,inv::Comb::Support::sides);
+    const auto compare=whole(book,sides,"upper/lower/both");
+    for(int cn0:{60,34,30})trial(standard,cn0,9317,18,compare);
+    for(unsigned seed:{9419,9539})trial(standard,29,seed,26,compare);
+    // A separately sealed two-letter message and fresh noise realizations.
+    trial(standard,32,10103,18,compare,false,holdback);
+    for(unsigned seed:{10103,10211}) {
+        trial(standard,29,seed,26,{},false,holdback);
+        trial(standard,29,seed,26,compare,false,holdback);
+        trial(standard,29,seed,26,whole(book,full,"templates"),false,holdback);
+    }
+}
+
+// A wider support prefix challenges the observed 32-pair misses and
+// two untouched draws. Keep its evidence separate from the first screen.
+void comb_wide() {
+    const auto book=inv::design({1700.,1.},inv::Objective::paired);
+    const inv::Templates full(book);
+    const inv::Comb wide(full,inv::Comb::Support::wide);
+    const auto compare=whole(book,wide,"48/64/96");
+    trial(standard,29,10211,26,compare,false,holdback);
+    for(unsigned seed:{10477,10561}) {
+        trial(standard,29,seed,26,{},false,holdback);
+        trial(standard,29,seed,26,compare,false,holdback);
+        trial(standard,29,seed,26,whole(book,full,"templates"),false,holdback);
+    }
+    const auto periodic=inv::periodic_book();
+    const inv::Comb repeat(inv::Templates{periodic},inv::Comb::Support::wide);
+    trial(standard,30,9317,18,whole(periodic,repeat,"48/64/96"));
+    trial(standard,29,9539,26,whole(periodic,repeat,"48/64/96"));
+}
+
+void comb_pages(bool edge) {
+    for(const auto& book:{inv::design({1700.,1.},inv::Objective::paired),inv::periodic_book()}) {
+        const inv::Templates full(book);
+        const inv::Comb sparse(full),shared(full,inv::Comb::Support::shared);
+        const auto compare=[&](int cn0,unsigned seed,unsigned count) {
+            trial(standard,cn0,seed,count,whole(book,sparse,"comb"));
+            trial(standard,cn0,seed,count,whole(book,shared,"shared"));
+            trial(standard,cn0,seed,count,whole(book,full,"templates"));
+        };
+        if(edge)for(unsigned seed:{9419,9539,9689})compare(29,seed,26);
+        else for(int cn0:{60,38,34,32,30,26,0})compare(cn0,9317,18);
+    }
+}
+
+// Compare every coherent score, including losers, against the time-domain
+// matched filter. This checks the DFT sign, DC and energy normalization,
+// both lengths and the carried boundary across unequal words.
+void check_comb(const inv::Book& book,const inv::Templates& full,const inv::Comb& sparse) {
+    const inv::Comb all(full,inv::Comb::Support::complete);
+    for(const auto* call:calls) {
+        constexpr Values data{0x7c,0x15,0x37,0xed};
+        const auto frame=study::regenerate(inv::field(book,23,data),call,"DP0SNX",.337);
+        const auto z=rf(frame,1650.);
+        std::array<Complex,sn::extent> input{};
+        for(unsigned i=0;i<input.size();++i)
+            input[i]=z[frame.data_sample+4*i-4*sn::training]*std::polar(1.f,float(tau*8*i/sn::sample_rate));
+        const auto joined=sparse.detect(input);
+        const auto single=sparse.detect(input,1);
+        for(unsigned j=0;j<4;++j) {
+            require(joined.lane[j].best()==data[j],"clean comb byte mismatch");
+            for(unsigned b=0;b<256;++b)
+                require(joined.half[j].hits[b].vote==single.half[j].hits[b].vote,
+                        "shared support prefix changed vote");
+        }
+        std::mt19937 rng(4351);
+        std::normal_distribution<float> noise(0,.75f);
+        for(auto& x:input)x+=Complex{noise(rng),noise(rng)};
+        const auto a=full.detect(input),b=all.detect(input,2);
+        for(unsigned j=0;j<4;++j) {
+            require(a.lane[j].best()==b.lane[j].best(),"all-bin DFT changed winner");
+            for(unsigned v=0;v<256;++v) {
+                const float expected=a.lane[j].hits[v].vote;
+                require(std::abs(expected-b.lane[j].hits[v].vote)<.0001f*(1+expected),
+                        "all-bin DFT changed coherent vote");
+            }
+        }
+    }
+}
+
+void comb_cost() {
+    using Clock=std::chrono::steady_clock;
+    const auto book=inv::design({1700.,1.},inv::Objective::paired);
+    const auto t0=Clock::now();
+    const inv::Templates full(book);
+    const auto t1=Clock::now();
+    const inv::Comb sparse(full);
+    const auto t2=Clock::now();
+    const inv::Comb wide(full,inv::Comb::Support::wide);
+    auto millis=[](auto dt){return std::chrono::duration<double,std::milli>(dt).count();};
+    std::cout<<"setup ms templates "<<millis(t1-t0)<<" extra comb "<<millis(t2-t1)<<'\n';
+    std::mt19937 rng(42335);
+    std::normal_distribution<float> noise;
+    std::array<Complex,sn::extent> input;
+    std::array<std::vector<double>,9> elapsed;
+    float checksum=0;
+    for(unsigned rep=0;rep<=11;++rep) {
+        for(auto& z:input)z={noise(rng),noise(rng)};
+        for(unsigned i=0;i<elapsed.size();++i) {
+            const unsigned j=(rep+i)%elapsed.size();
+            const auto start=Clock::now();
+            const auto rank=j==0?inv::detect(input,0,true,book.grid,true):
+                            j==1?full.detect(input):j<6?sparse.detect(input,int(j)-3):
+                            wide.detect(input,int(j)-6);
+            const double ms=millis(Clock::now()-start);
+            if(rep)elapsed[j].push_back(ms);
+            for(auto* group:{&rank.character,&rank.half,&rank.lane})
+                for(const auto& lane:*group)for(const auto& hit:lane.hits)checksum+=hit.vote;
+        }
+    }
+    std::cout<<"median ms lines / templates / all three / 4 / 12 / 32 / 48 / 64 / 96";
+    for(auto& times:elapsed) {
+        std::ranges::sort(times);
+        std::cout<<' '<<times[times.size()/2];
+    }
+    std::cout<<" checksum "<<checksum<<std::endl;
 }
 
 enum class Compare { fixed,offsets,templates };
@@ -477,8 +666,8 @@ void inverse_pages(Compare mode) {
     if(full) {a.emplace(strong);b.emplace(spread);}
     for(int cn0:{60,38,34,32,30,26,0}) {
         if(mode==Compare::fixed)trial(standard,cn0,9317,18);
-        trial(standard,cn0,9317,18,&strong,false,full?&*a:nullptr,sweep);
-        trial(standard,cn0,9317,18,&spread,false,full?&*b:nullptr,sweep);
+        trial(standard,cn0,9317,18,full?whole(strong,*a,"templates"):tones(strong,sweep));
+        trial(standard,cn0,9317,18,full?whole(spread,*b,"templates"):tones(spread,sweep));
     }
 }
 
@@ -489,18 +678,18 @@ void inverse_edge() {
     const inv::Templates waves(book);
     for(unsigned seed:{9419,9539,9689}) {
         trial(standard,29,seed,26);
-        trial(standard,29,seed,26,&book);
-        trial(standard,29,seed,26,&book,false,&waves);
+        trial(standard,29,seed,26,tones(book));
+        trial(standard,29,seed,26,whole(book,waves,"templates"));
     }
 }
 
 void clock_trials() {
     for(unsigned seed:{9419,9317,9539,9689}) {
         trial(standard,29,seed,26);
-        trial(standard,29,seed,26,nullptr,true);
+        trial(standard,29,seed,26,{},true);
     }
-    for(unsigned seed:{9419,9689,9833})trial(standard,28,seed,26,nullptr,true);
-    trial(standard,0,9419,26,nullptr,true);
+    for(unsigned seed:{9419,9689,9833})trial(standard,28,seed,26,{},true);
+    trial(standard,0,9419,26,{},true);
 }
 } // namespace
 
@@ -510,7 +699,16 @@ int main(int argc,char** argv) try {
         const auto book=inv::design({1700.,1.},inv::Objective::paired);
         matrix(book,1);
         joined_words(book,1);
-        trial(standard,60,9317,18,&book);
+        const auto periodic=inv::periodic_book();
+        const inv::Templates full(periodic);
+        const inv::Comb sparse(full);
+        check_comb(periodic,full,sparse);
+        trial(standard,60,9317,18,whole(periodic,sparse,"comb"));
+        const inv::Comb sides(inv::Templates{book},inv::Comb::Support::sides);
+        const auto weak_comb=trial(standard,29,9539,26,whole(book,sides,"upper/lower/both"));
+        require(weak_comb.verified==1&&weak_comb.banks[2]==1,"coherent comb failed a weak page");
+        trial(standard,0,9317,18,whole(book,sides,"upper/lower/both"));
+        trial(standard,60,9317,18,tones(book));
         const auto weak=trial(standard,29,9419,26);
         require(weak.consensus>=5&&weak.admitted>=14&&weak.verified==1,
                 "Rapid IF marker consensus failed to recover the weak page");
@@ -523,6 +721,12 @@ int main(int argc,char** argv) try {
     else if(argc==2&&std::string_view(argv[1])=="--inverse-templates")inverse_pages(Compare::templates);
     else if(argc==2&&std::string_view(argv[1])=="--inverse-offsets")inverse_pages(Compare::offsets);
     else if(argc==2&&std::string_view(argv[1])=="--inverse-edge")inverse_edge();
+    else if(argc==2&&std::string_view(argv[1])=="--comb")comb_screen();
+    else if(argc==2&&std::string_view(argv[1])=="--comb-wide")comb_wide();
+    else if(argc==2&&std::string_view(argv[1])=="--comb-sides")comb_sides();
+    else if(argc==2&&std::string_view(argv[1])=="--comb-pages")comb_pages(false);
+    else if(argc==2&&std::string_view(argv[1])=="--comb-edge")comb_pages(true);
+    else if(argc==2&&std::string_view(argv[1])=="--comb-cost")comb_cost();
     else if(argc==2&&std::string_view(argv[1])=="--clock")clock_trials();
     else if(argc==2&&std::string_view(argv[1])=="--screen")census(true);
     else if(argc==2&&std::string_view(argv[1])=="--pages") {
@@ -532,7 +736,7 @@ int main(int argc,char** argv) try {
         // longer pass, then change only the noise in two untouched draws.
         for(unsigned seed:{9317,9419,9539})
             for(auto map:{standard,two,four,band,asym})trial(map,29,seed,26);
-    } else throw std::runtime_error("usage: test_tunnel_regenerated [--screen|--pages|--edge|--inverse|--inverse-pages|--inverse-templates|--inverse-offsets|--inverse-edge|--clock]");
+    } else throw std::runtime_error("usage: test_tunnel_regenerated [--screen|--pages|--edge|--inverse|--inverse-pages|--inverse-templates|--inverse-offsets|--inverse-edge|--comb|--comb-wide|--comb-sides|--comb-pages|--comb-edge|--comb-cost|--clock]");
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';

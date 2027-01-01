@@ -568,6 +568,12 @@ build/dev/test_tunnel_regenerated --inverse-pages
 build/dev/test_tunnel_regenerated --inverse-offsets
 build/dev/test_tunnel_regenerated --inverse-templates
 build/dev/test_tunnel_regenerated --inverse-edge
+build/dev/test_tunnel_regenerated --comb
+build/dev/test_tunnel_regenerated --comb-pages
+build/dev/test_tunnel_regenerated --comb-edge
+build/dev/test_tunnel_regenerated --comb-sides
+build/dev/test_tunnel_regenerated --comb-wide
+build/dev/test_tunnel_regenerated --comb-cost
 build/dev/test_tunnel_regenerated --clock
 ```
 
@@ -595,6 +601,21 @@ design with the standard map on three longer weak passes. The three
 receiver on weak IF and includes a noise-only pass. The printed pilot
 count concerns only the final matched trial. An earlier verified page can
 skip that trial entirely.
+
+For the [coherent line comparison](validation.md#coherent-groups-of-fsk-lines),
+`--comb` measures RF energy, distinct bins and clean byte joins on the
+1,700 Hz word grid and a second alphabet made of repeated character pairs.
+`--comb-pages` and `--comb-edge` use the same RF draws as the corresponding
+inverse tests. The three counts and verification digits on `comb` and
+`shared` rows represent 4, 12 and 32 frequency pairs. `--comb-sides`
+holds the 32 pairs fixed and scores the upper side, lower side and coherent
+sum in that order. It also tests a second protected message. `--comb-wide`
+tests 48, 64 and 96 pairs on earlier misses and fresh draws.
+`--comb-cost` reports setup and median isolated scores in milliseconds
+for an aligned four-lane field. Run it without competing heavy jobs.
+The line and time-domain references each calculate three rankings.
+Single-budget runs calculate just the requested ranking. None of these
+commands operates a radio or selects a new format in the GUI.
 
 The [SONATE-2 field fixture](../_ref/satellites/SONATE-2/README.md#replay-from-the-repository)
 replays the IC-7100 FM-D audio and verifies the two-pass continuation.

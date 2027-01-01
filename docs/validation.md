@@ -1559,6 +1559,183 @@ messages and actual relay responses, and a demonstrated complete-receiver
 advantage. The measurements do not bound arbitrary grids, variable-length
 stuffed words or other relay models.
 
+#### Coherent groups of FSK lines
+
+**Decision.** Keep the standard Rapid transmission and its single Wide IF
+receiver. Several predictable lines can recover much of the information
+lost by a single-tone detector. A small set shared by the entire alphabet
+lost weak pages, and simply repeating the data pattern sometimes made
+the symbols harder to tell apart. These are [native regeneration tests](../tests/test_tunnel_regenerated.cpp).
+The alternative payloads have never been measured through this relay.
+
+The first alphabet is the paired 1,700 Hz, one-bin design above. A
+[second design](../tests/tunnel_inverse_periodic.hpp) enumerates closed
+two-character cells with no stuffing, repeats each five times and adds
+a closing letter for 11 characters. Closure means a Mark start returns
+to Mark and the same Bell phase. The other entering tone complements
+the sequence and can rotate the phase between repeats. Pick the strongest
+signature at ±1,200 and ±1,700 Hz, then greedily maximize the minimum
+normalized complex distance to the selected words, weighted by energy.
+Both entering states and 12 phases contribute. The two alphabets share
+the standard 10-character pilot and calendar only for comparison.
+Neither is an additional wire format the GUI can select.
+
+The [spectral receiver](../tests/tunnel_inverse_comb.hpp) rotates out
+each of the five common RF residuals. One [exact-length DFT](../tests/tunnel_inverse_fourier.hpp)
+of 800 or 880 samples per word and offset feeds all 16 candidates, both
+entering tones and 12 phases. For each length and entering tone, rank
+signed frequency pairs by mean template energy across phases for each
+candidate. The shared alternative ranks pairs by summed energy after
+subtracting the mean template across candidates. Only selection uses
+this subtraction. Neither uses the received word to choose a support.
+
+For a word of length N, correlate with the complex conjugate template
+spectrum divided by N. Selected template energy is the sum of squared
+spectral magnitudes divided by N. Exclude DC. Carry RF phase, residual
+rotation, Bell phase and NRZI state into the second word, then score
+squared joint magnitude divided by joint template energy. The maximum
+over consistent nuisance hypotheses supplies each byte vote. Every
+budget produces its own ranking and page check. At full support, counting
+Nyquist once, all 2,048 noisy coherent votes agreed with the time-domain
+reference within 0.0001 × (1 + reference), with the same winners.
+
+**Energy and separability.** The [48 kHz audit](../tests/tunnel_inverse_concentration.hpp)
+uses six fractional launch phases, two calls, 16 patterns and three
+deviations (1,250, 1,650 and 1,875 Hz) for 384 short and 1,152 long
+word observations per row. Entries are mean percentages of total RF
+energy at the true word boundaries. K counts mirrored pairs per template.
+The union counts distinct signed bins across both entering tones and all
+symbols. It explains why keeping four pairs per symbol can require many
+more than eight coordinates.
+
+| Alphabet and selection | Characters | K=4 | K=12 | K=32 | K=32 P10 | K=32 union |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,700 individual | 10 | 19.12 | 28.86 | 37.21 | 24.51 | 290 |
+| 1,700 individual | 11 | 18.38 | 28.01 | 36.22 | 24.87 | 288 |
+| 1,700 shared | 10 | 9.96 | 16.96 | 27.20 | 18.29 | 66 |
+| 1,700 shared | 11 | 9.84 | 16.75 | 27.00 | 17.79 | 72 |
+| Repeated individual | 10 | 21.41 | 32.94 | 42.16 | 21.71 | 252 |
+| Repeated individual | 11 | 17.10 | 27.20 | 37.03 | 22.17 | 250 |
+| Repeated shared | 10 | 16.19 | 27.72 | 38.73 | 18.60 | 120 |
+| Repeated shared | 11 | 13.23 | 22.82 | 33.17 | 19.33 | 122 |
+
+Even choosing the stronger side with knowledge of each transmitted
+word would average only 18.87% and 18.39% at K=32 for the individual
+1,700 Hz design. These raw RF fractions include common energy and tones
+outside the 2,550–3,450 Hz IF filter taper. They do not measure usable
+IF SNR. On clean joins of all 256 bytes at both lane lengths and both
+entry states, individual sets recovered 1,024/1,024 at each budget for
+both designs. Shared sets gave 1,015 / 1,022 / 1,024 at 1,700 Hz and
+974 / 1,024 / 1,024 for repeated cells.
+
+**Blind pages.** Use the preceding scheduled IF simulation with the
+same noise, offsets, drift and deviation sequence. No data boundary,
+payload, tone state or phase is supplied to the receiver. Correct byte
+winners are shown out of admitted positions. A star means that particular
+ordering verified the protected message. The simulated 18-reply pass
+uses draw 9317. The 29 dB-Hz rows use 26 replies.
+
+| Alphabet | dB-Hz / draw | Admitted | K=4 | K=12 | K=32 | Shared 32 | Full byte |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,700 | 34 / 9317 | 72 | 72* | 72* | 72* | 72* | 72* |
+| 1,700 | 32 / 9317 | 72 | 71* | 72* | 72* | 72* | 72* |
+| 1,700 | 30 / 9317 | 56 | 43 | 54 | 56* | 55* | 56* |
+| 1,700 | 29 / 9419 | 72 | 47 | 67* | 72* | 64* | 72* |
+| 1,700 | 29 / 9539 | 72 | 44 | 56 | 61* | 56 | 63* |
+| 1,700 | 29 / 9689 | 0 | — | — | — | — | — |
+| Repeated | 34 / 9317 | 72 | 53 | 70* | 72* | 71* | 72* |
+| Repeated | 32 / 9317 | 72 | 46 | 64* | 70* | 71* | 72* |
+| Repeated | 30 / 9317 | 56 | 27 | 46 | 51 | 52 | 54* |
+| Repeated | 29 / 9419 | 72 | 29 | 56 | 61* | 63* | 65* |
+| Repeated | 29 / 9539 | 76 | 17 | 39 | 52 | 55 | 62 |
+| Repeated | 29 / 9689 | 72 | 21 | 55 | 62* | 62* | 70* |
+
+The same pilot does not guarantee the same fit on different RF fields.
+For example, the repeated book supplied eight consistent timing peaks
+on draw 9689. The 1,700 Hz book admitted no pilots. Both books verified
+at 60 and 38 dB-Hz with individual supports. Neither admitted a pilot
+at 26 dB-Hz or on noise. No displaced ordering verified.
+
+At K=32 on the 1,700 Hz book, upper alone / lower alone / coherent
+both gave 46 / 47 / 56 at 30 dB-Hz, 58 / 52 / 72 on 9419 and
+51 / 44 / 61 on 9539. Only both verified each time. All three verified
+at 34 and 60 dB-Hz. This comparison preserves the same candidate support
+and accounts for the energy of each side separately.
+
+**Second message and wider filters.** A separately sealed literal
+`cq` needs 58 positions. An initial 54-position fixture failed the
+native recovery check before any RF comparison. The corrected fixture
+passes that check and leaves the receiver's class search unchanged.
+On draw 10103 at 32 dB-Hz all three sign choices verified. At 29 dB-Hz,
+upper / lower / both recovered 62 / 60 / 75 of 76 positions and only
+both verified. On 10211 they got 48 / 49 / 61 of 68 and all failed.
+Standard Rapid and the full inverse waveform verified both draws.
+
+Increasing K to 48 / 64 / 96 recovered 63 / 64 / 63 on 10211 and
+all verified. On two further 29 dB-Hz draws, all three verified
+(84 / 86 / 87 of 88 on 10477 and 68 / 68 / 68 on 10561). Standard
+Rapid and full inverse templates also verified both. All three wider
+budgets still missed the repeated book's 30 dB-Hz draw 9317 and
+29 dB-Hz draw 9539. Even 54 correct winners among 56 did not guarantee
+an eligible prefix. Keep integrity verification as the success criterion.
+
+**Cost.** On the Ryzen 5 PRO 5650U below, three runs of 11 warm,
+rotating-order measurements used the same generated complex noise per
+iteration and the five RF residuals. Median of the run medians in ms per
+four-lane interval was 2.27 for the line detector, 13.59 for the full
+inverse waveforms and 3.75 for all three small comb budgets together.
+One budget alone took 2.12 / 2.37 / 3.00 / 3.67 / 4.21 / 5.16 ms for
+4 / 12 / 32 / 48 / 64 / 96 pairs. Setup took 56–73 ms for the time
+templates plus 29–34 ms for the small spectral bank. The line and full
+references produce three different orderings. These costs include
+rotation, spectral extraction where used and byte ranking. They exclude
+acquisition, history and page recovery. They show no complete-service
+advantage over standard Rapid, no Matrix historical-search qualification
+and no sensitivity threshold. Reconsider a new wire format only with a
+distinguishable pilot and a measured gain after complete reception.
+
+#### Rapid IF fragment reuse
+
+The [operating fallback](../src/tunnel/sonate_matched.cpp) shares short
+character sequences across all 256 bytes. Its six groups preserve the
+11-character split, lane-relative RF residual phase and every byte's
+continuous RF carry. The symmetric alphabet reuses phase pairs π apart.
+Asymmetric maps form all 16 phases explicitly. Per-call byte indices
+occupy 6,144 bytes and fragment scratch 9,984 bytes on this build.
+There is no persistent table of captured signals.
+
+Compared to `84447020`, 72 initial pairs and a further 288 pairs across
+all 96 pilots and three maps gave **4,320 identical winners** from
+1,105,920 vote comparisons across the three rankings. Maximum relative
+change was 4.93 × 10⁻⁶. Inputs included regenerated frames, complex noise,
+noisy frames and the ±1,000,000 component boundary. Offsets included
+−100 and +100 Hz. A [permanent regression](../tests/test_tunnel_sonate_live.cpp)
+also conjugates a symmetric field at nonzero fitted tone and checks every
+vote. Conjugation swaps the launch phase by π and reverses the RF grid.
+
+On an AMD Ryzen 5 PRO 5650U with 15,677,412 KiB RAM, GCC 14.2.0,
+`-O3 -ffp-contract=off -fno-fast-math` and native complex FP32 scoring,
+the median isolated standard-map call fell from 11.88 to 4.09 ms
+in the initial pairs and 14.91 to 5.34 ms in the all-pilot comparison.
+Load varied. The measured 2.8–2.9× factor applies only to this retry.
+Ordinary successful reception can skip it entirely.
+
+For a complete comparison, relink the same native IF test with just the
+matcher from `84447020`. Run `nm14 7501` in new / baseline / baseline /
+new order. An interrupted preliminary timing pair was discarded. The
+four completed process wall times were 26.36 / 25.61 / 24.80 / 25.37 s.
+All four reported zero gaps, 50 strong Rapid positions and one verified
+page. These times include preparation and replay. The new mean was
+0.67 s slower and the two ranges overlapped. This small sample shows
+no full-pass speedup. The matcher is only a small part of this workload.
+
+The native GUI replay tests verified the Alamogordo and Fort Worth
+recordings, a carrier notch and both +14 dB noise draws, including 7501
+which requires the retry. The independent matched replay and continuation
+also passed. A displaced full replay delivered no message. These checks
+cover the existing waveform only. They establish neither a new live
+decode nor a change in RF sensitivity.
+
 #### Rapid IF clock recovery
 
 On the 26-reply 29 dB-Hz draw 9419, the original isolated standard

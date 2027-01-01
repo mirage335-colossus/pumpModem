@@ -1763,6 +1763,13 @@ The pure tone receiver lost weak pages. Matching the remaining RF waveform
 recovered those pages, with no demonstrated advantage over Rapid. These
 experimental words are confined to native tests.
 
+[Combining groups of spectral lines](validation.md#coherent-groups-of-fsk-lines)
+recovered weak simulated pages that either RF sign alone missed. Keeping
+relative phase across both sides and both words of a byte mattered.
+Concentrating more power in a few lines did not reliably separate the
+16 possible symbols. No recording in this repository contains the
+experimental words. The GUI keeps the interoperable Rapid payload.
+
 The joint IF trial matches the first harmonic **in the unknown starting
 Bell phase**. A [cached template](../src/tunnel/sonate_signal.cpp) integrates
 the character at 48 ksample/s with a nominal 1,500 Hz deviation. At
@@ -1803,6 +1810,19 @@ of the satellite. No discriminator or decoded packet supplies symbols.
 All 256 byte hypotheses reuse the same character correlations. Each
 candidate's sequence determines which signed templates to use and how
 their RF end phases carry forward.
+
+The matcher groups each lane into 4, 4, 3 characters followed by
+4, 4, 2 or 3 more. For each group the entering sign and up to four
+sign changes select one of at most 32 table entries. Each holds the
+character power sum, RF end phase and five complex correlations.
+The residual phase uses each character's position in the lane. Carrying
+RF phase from one group to the next lets every byte hypothesis reuse
+these entries without assuming a phase reset. The third group ends at
+the two-block split. For the symmetric Rapid alphabet, adding π to the
+starting audio phase simply toggles every group's entering sign. Eight
+explicit launch phases and their mirrors therefore cover all 16.
+The tables belong to one scoring call and never retain received data
+between keys. See the [parity and recording checks](validation.md#rapid-if-fragment-reuse).
 
 | Separate ordering | Where RF phase can change | Coherent interval |
 | --- | --- | --- |

@@ -76,7 +76,18 @@ LetterMatch correlate_character(std::span<const Complex,width> input,
     return out;
 }
 
-using ByteCodes=std::array<std::array<std::array<unsigned char,characters>,choices>,4>;
+// Pack an entering sign (bit 0) and up to four flips per fragment. The
+// third fragment ends at the 11-character split, and only the last one
+// differs between the 21- and 22-character lanes.
+constexpr std::array<unsigned,7> cuts{0,4,8,11,15,19,characters};
+constexpr unsigned groups=cuts.size()-1;
+using LaneCodes=std::array<std::array<unsigned char,groups>,choices>;
+using ByteCodes=std::array<LaneCodes,4>;
+
+unsigned group_size(unsigned group,unsigned count) {
+    return std::min(cuts[group+1],count)-cuts[group];
+}
+
 ByteCodes make_codes(unsigned pilot) {
     ByteCodes codes{};
     const auto alphabet=datapump::tunnel::binary_alphabet();
@@ -85,16 +96,81 @@ ByteCodes make_codes(unsigned pilot) {
         const auto field=rapid_field(pilot,bytes);
         for(unsigned lane=0;lane<4;++lane) {
             unsigned sign=0;
-            for(unsigned c=0;c<boundary[lane+1]-boundary[lane];++c) {
-                const auto symbol=field[boundary[lane]+c];
-                const unsigned bit=symbol==alphabet[1];
-                if(symbol!=alphabet[bit])throw std::logic_error("Invalid Rapid alphabet symbol");
-                codes[lane][value][c]=static_cast<unsigned char>(2*sign+bit);
-                sign^=bit;
+            for(unsigned g=0;g<groups;++g) {
+                unsigned code=sign;
+                const auto n=group_size(g,boundary[lane+1]-boundary[lane]);
+                for(unsigned j=0;j<n;++j) {
+                    const auto symbol=field[boundary[lane]+cuts[g]+j];
+                    const unsigned bit=symbol==alphabet[1];
+                    if(symbol!=alphabet[bit])throw std::logic_error("Invalid Rapid alphabet symbol");
+                    code|=bit<<(j+1);
+                    sign^=bit;
+                }
+                codes[lane][value][g]=static_cast<unsigned char>(code);
             }
         }
     }
     return codes;
+}
+
+using Grid=std::array<Complex,residual_hz.size()>;
+struct Fragment {
+    Grid correlation{};
+    Complex end{1.f,0.f};
+    float power{};
+};
+
+void score_lane(MatchedRanks& out,unsigned lane,const LaneCodes& codes,
+                std::span<const LetterMatch> matches,
+                const std::array<Grid,characters>& rotation,unsigned mirrors) {
+    // Share the work within a fragment across all 256 byte hypotheses.
+    // Only the RF carry is local. The Bell fit and residual rotation use
+    // absolute character positions, including at nonzero fitted offsets.
+    std::array<std::array<Fragment,32>,groups> fragments{};
+    for(unsigned g=0;g<groups;++g) {
+        const auto n=group_size(g,unsigned(matches.size()));
+        for(unsigned index=0;index<(2u<<n);++index) {
+            auto& p=fragments[g][index];
+            unsigned sign=index&1;
+            for(unsigned j=0;j<n;++j) {
+                const unsigned c=cuts[g]+j;
+                const unsigned bit=(index>>(j+1))&1;
+                const unsigned t=2*sign+bit;
+                const auto& letter=matches[c];
+                p.power+=letter.power[t];
+                const auto z=letter.correlation[t]*p.end;
+                for(unsigned grid=0;grid<residual_hz.size();++grid)
+                    p.correlation[grid]+=z*rotation[c][grid];
+                p.end*=letter.end[t];
+                sign^=bit;
+            }
+        }
+    }
+
+    for(unsigned mirror=0;mirror<mirrors;++mirror) {
+        for(unsigned value=0;value<choices;++value) {
+            const auto& code=codes[value];
+            auto total=fragments[0][code[0]^mirror];
+            Grid first_half{};
+            for(unsigned g=1;g<groups;++g) {
+                const auto& p=fragments[g][code[g]^mirror];
+                total.power+=p.power;
+                for(unsigned grid=0;grid<residual_hz.size();++grid)
+                    total.correlation[grid]+=total.end*p.correlation[grid];
+                total.end*=p.end;
+                if(cuts[g+1]==11)first_half=total.correlation;
+            }
+            auto& independent=out.character[lane].hits[value].vote;
+            independent=std::max(independent,total.power);
+            auto& whole=out.lane[lane].hits[value].vote;
+            auto& halves=out.half[lane].hits[value].vote;
+            for(unsigned grid=0;grid<residual_hz.size();++grid) {
+                const auto z=total.correlation[grid];
+                whole=std::max(whole,std::norm(z));
+                halves=std::max(halves,std::norm(first_half[grid])+std::norm(z-first_half[grid]));
+            }
+        }
+    }
 }
 
 } // namespace
@@ -123,11 +199,13 @@ MatchedRanks match_rapid_if(std::span<const Complex> baseband,
     for(unsigned n=0;n<oscillator.size();++n)
         oscillator[n]=std::polar(1.0f,tone_step*float(n));
 
-    std::array<std::array<Complex,characters>,residual_hz.size()> residual_rotation{};
+    // Coarse residual correction stays at character boundaries. At 8 Hz
+    // the ignored within-character movement is at most 0.053 cycles.
+    std::array<Grid,characters> residual_rotation{};
     for(unsigned grid=0;grid<residual_hz.size();++grid)
         for(unsigned c=0;c<characters;++c) {
             const float elapsed=float(c*width)/sample_rate;
-            residual_rotation[grid][c]=std::polar(
+            residual_rotation[c][grid]=std::polar(
                 1.0f,-float(tau)*residual_hz[grid]*elapsed);
         }
 
@@ -148,7 +226,13 @@ MatchedRanks match_rapid_if(std::span<const Complex> baseband,
             throw std::invalid_argument("SONATE Bell 202 templates have incompatible endpoints");
         const Complex step=common*std::polar(1.0f,tone_step*320.0f);
 
-        for(unsigned phase=0;phase<phases;++phase) {
+        // A symmetric map at phase + pi uses the same letters with
+        // inverted entering signs. Toggle bit 0 of every fragment to score
+        // that phase as well, preserving all 16 hypotheses. An asymmetric
+        // map needs both sets of templates explicitly.
+        static_assert(phases%2==0);
+        const unsigned mirrors=negative?1:2;
+        for(unsigned phase=0;phase<phases/mirrors;++phase) {
             std::array<LetterTemplate,characters> templates{};
             Complex initial=std::polar(1.0f,float(tau*phase/phases));
             for(unsigned c=0;c<characters;++c) {
@@ -164,39 +248,8 @@ MatchedRanks match_rapid_if(std::span<const Complex> baseband,
                     const std::span<const Complex,width> samples(baseband.data()+sample_at,width);
                     matches[c]=correlate_character(samples,templates[c]);
                 }
-                for(unsigned value=0;value<choices;++value) {
-                    float independent=0.0f;
-                    std::array<Complex,residual_hz.size()> accumulated{};
-                    std::array<Complex,residual_hz.size()> first_half{};
-                    Complex carry{1.0f,0.0f};
-                    for(unsigned c=0;c<count;++c) {
-                        const unsigned t=codes[lane][value][c];
-                        const auto& letter=matches[c];
-                        independent+=letter.power[t];
-                        // Coarse residual correction is applied at character
-                        // boundaries. At 8 Hz, ignored within-character phase
-                        // movement is at most 0.053 cycles.
-                        for(unsigned grid=0;grid<residual_hz.size();++grid) {
-                            accumulated[grid]+=letter.correlation[t]*carry*
-                                               residual_rotation[grid][c];
-                        }
-                        carry *= letter.end[t];
-                        if(c+1==11)first_half=accumulated;
-                    }
-                    float best_coherent=0.0f;
-                    float best_half=0.0f;
-                    for(unsigned grid=0;grid<residual_hz.size();++grid) {
-                        best_coherent=std::max(best_coherent,std::norm(accumulated[grid]));
-                        const auto second_half=accumulated[grid]-first_half[grid];
-                        best_half=std::max(best_half,std::norm(first_half[grid])+std::norm(second_half));
-                    }
-                    auto& a=out.character[lane].hits[value];
-                    if(independent>a.vote)a.vote=independent;
-                    auto& b=out.lane[lane].hits[value];
-                    if(best_coherent>b.vote)b.vote=best_coherent;
-                    auto& h=out.half[lane].hits[value];
-                    if(best_half>h.vote)h.vote=best_half;
-                }
+                score_lane(out,lane,codes[lane],std::span(matches).first(count),
+                           residual_rotation,mirrors);
             }
         }
     }

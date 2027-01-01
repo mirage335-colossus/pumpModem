@@ -905,6 +905,20 @@ void direct_if_waveform_match() {
                   "Direct complex IF matching lost a known Rapid lane");
         }
 
+        // Conjugating a symmetric capture swaps launch phases by pi and
+        // reverses the residual grid. Even losing byte scores must survive.
+        auto reversed=continuous;
+        for(auto& z:reversed)z=std::conj(z);
+        const auto mirror=sonate::match_rapid_if(reversed,pilot,tone);
+        for(auto member:{&sonate::MatchedRanks::character,&sonate::MatchedRanks::half,
+                         &sonate::MatchedRanks::lane})
+            for(unsigned lane=0;lane<values.size();++lane)
+                for(unsigned byte=0;byte<sonate::choices;++byte) {
+                    const float a=(matched.*member)[lane].hits[byte].vote;
+                    const float b=(mirror.*member)[lane].hits[byte].vote;
+                    check(std::abs(a-b)<1.e-5f*(1.f+a),"Rapid IF mirror lost a phase or RF offset");
+                }
+
         // A single pi phase change after character eleven in each lane removes
         // its full-lane phase relationship. Half-lane and character scoring
         // can still collect the two intervals independently.
