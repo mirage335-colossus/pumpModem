@@ -1,13 +1,17 @@
 # Satellite Tunnel waveform and payload findings
 
-This note records the transmit-format experiments for Satellite Tunnel and
-the conditions under which their results apply. The current decision is to
-keep the standard Rapid payload and one integrated Wide IF receiver. The
-alternative payloads described here are research fixtures. The GUI does not
-offer them as wire formats. These results concern the scheduled SONATE-2
-APRS relay. They cover the format studies through `e92661b3` and the
+**Keep standard Rapid and one integrated Wide IF receiver for SONATE-2.**
+Printable APRS words can concentrate energy at chosen frequencies, but
+decoding just those lines lost weak messages. Using more of the waveform
+recovered them without a repeatable advantage over standard Rapid.
+Prioritize carrier and timing estimation, phase tracking and efficient
+matching of the regenerated signal. Reconsider a new payload under the
+[comparison criteria below](#re-entry-criteria).
+
+This note covers the format studies through `e92661b3` and the
 [unified Rapid receiver](validation.md#unified-rapid-if-acquisition) tested
-on 1 January 2027.
+on 1 January 2027. The alternative payloads are offline research fixtures.
+None was sent through SONATE-2 or offered as a GUI wire format.
 
 ## The relay determines which waveform survives
 
@@ -16,26 +20,67 @@ The relay type determines which signal the downlink receiver can match.
 | Path | What crosses the relay | What the payload designer can shape |
 | --- | --- | --- |
 | Transparent FM voice repeater | The received audio/FM waveform is repeated, with relay filtering, gain and a new RF carrier | The continuous FM input waveform, including its tone phases |
-| APRS packet digipeater | AX.25 is detected and checked, then the packet is sent as newly generated Bell 202 audio and newly modulated RF | Packet bits, which determine the regenerated audio after framing, bit stuffing and modulation |
+| SONATE-2 APRS digipeater | AX.25 is detected and checked, then the packet is sent as newly generated Bell 202 audio and newly modulated RF | Packet bits, which determine the regenerated audio after framing, bit stuffing and modulation |
 
-Matrix Modem's asymmetric FM shaping belongs to the first case. It
-intentionally drives phase-coherent energy toward one sideband through a
-transparent FM voice path. An APRS digipeater discards the incoming RF
-sidebands and carrier phase when it recovers the packet.
-It re-creates Bell 202 from decoded packet bits. Therefore, an uplink tone
-concentration result cannot be carried over as a downlink result. On the
-second path, only a demonstrated property of the *regenerated* RF waveform
-can support a claim about receiver sensitivity.
+The [Matrix FM exciter](../src/matrix/fm_exciter.hpp) controls the relative
+amplitudes and phases of up to six harmonics within the
+[modeled voice passband](channel-models.md#matrix-satellite-fm-and-limiting-relays).
+It directs coherent power toward the desired first sideband. SONATE-2
+discards the uplink audio and RF phase when it recovers the packet.
+The sender can choose a sequence of tones through the payload, but the
+spacecraft chooses the oscillator, deviation and filtering. Making the
+station's audio asymmetric cannot carry that shape through packet decoding.
 
 For the same reason, the receiver comparison is made at the regenerated
 downlink IF and keeps carrier uncertainty and acquisition in scope. A
 transmitter may know the packet it sent, but the receiving site does not
 know the repeater's post-decode RF phase, exact carrier, filtering or
 frequency error. A tone score with oracle symbol timing or oracle phase is
-not an acquisition result. Other satellites must be classified from their
-actual packet and RF relay path. These experiments do not establish that
-all APRS digipeaters re-modulate identically, nor that an APRS satellite
-offers a transparent FM path.
+not an acquisition result.
+
+**Select a waveform model by the regenerated downlink.** The uplink must
+independently satisfy the relay's input modem. The [Tunnel catalog](../src/tunnel/mission.cpp)
+contains two ISS ARISS packet frequencies and SONATE-2, all using
+[1,200-baud AFSK over FM](satellite-tunnel.md#relay-profiles-and-observations).
+That common format does not establish identical filtering or phase behavior.
+The SONATE-2 tests do not qualify an ISS implementation.
+[AMSAT's digipeater catalog](https://www.amsat.org/live-digipeater-satellites/)
+also lists IO-86 and NO-44 as 1,200-baud AFSK/APRS, but KNACKSAT-2 as
+9,600-baud FSK and AO-129 as GMSK with special framing. The latter two
+lack this Bell 202 audio stage. [Earlier APRS experiments](https://www.aprs.org/PFS3.html)
+used PSK on AO-16 and IO-26. These examples concern modulation only,
+with no implication of current activation or application support.
+
+### Why a long Bell tone does not select one RF sideband
+
+At 1,200 baud, each Mark (M) spans one cycle at 1,200 Hz and each Space
+(S) spans 11/6 cycles at 2,200 Hz. With an incoming Mark, the
+[Rapid data alphabet](../src/tunnel/symbols.cpp) produces these sequences
+in transmission order. An incoming Space interchanges M and S.
+
+| Character | NRZI tones | Five-bit hold |
+| --- | --- | --- |
+| `<` | `S M M M M M S M` | Mark |
+| `{` | `M M S S S S S M` | Space |
+
+Both characters avoid stuffing within the data run and restore the
+incoming NRZI state. The hold lasts 4.167 ms. Replacing three Mark bits
+with Space adds 2½ audio cycles, leaving a half-cycle phase difference.
+[Rapid](../src/tunnel/sonate_signal.cpp) exploits that phase
+relationship across characters. It does not send a slow, uninterrupted
+RF tone. [AX.25 §§3.6–3.8](https://files.tapr.org/tech_docs/AX25/AX25.2.2.pdf)
+requires a zero after five successive ones in the data, and an NRZI
+zero changes the tone. Even a sustained sinusoid through ideal FM would
+give equal power at the two first-order sidebands.
+
+Two uncertainties matter separately. Changing the entering NRZI state
+swaps the tone sequence. Changing the starting **audio phase** by π
+negates the same audio. In the [ideal FM model](../src/tunnel/rf_exciter.hpp),
+after removing the common carrier this conjugates the RF envelope up to
+a constant phase, swapping the upper and lower spectra. If both phases
+are equally likely, a fixed payload has equal mean power on the two
+sides. An individual reply can still favor one side. A design that relies
+on picking that side must demonstrate how the receiver identifies it.
 
 ## What was tried
 
@@ -62,49 +107,68 @@ peak. That is a useful optimistic screening metric, but no fixed receiver
 knows those per-pair choices. The selected stronger-band map improved the
 best three-bin holdout score by 0.43 dB and the stronger-band mean by only
 0.052 dB. Maximizing imbalance instead lost 11.5% of full waveform
-separation. In blind scheduled-IF trials, map-dependent outcomes depended
-on acquisition. One map gained a success in one small draw, but other
-maps tied or lost. The fixture count was too small to infer a sensitivity
-threshold. This did not justify changing the transmitted alphabet.
+separation. In blind scheduled-IF trials, several maps acquired enough
+pilots to recover a page on a draw where the isolated standard matcher
+initially missed acquisition. [A later timing fit](validation.md#rapid-if-clock-recovery)
+recovered that draw with the existing alphabet. The integrated receiver
+already verified it. These trials did not establish a sensitivity threshold.
 
 ### Inverse-designed printable FSK words
 
 The next search kept the pilot and protected-byte positions, but mapped
-each protected byte to two 16-way printable symbols. The candidate word
-lengths (10 or 11 characters) preserve the 96-character duration, but the
-data alphabet is **not compatible with standard Rapid**. AX.25 framing,
+each protected byte to two 16-way printable symbols. Each 10- or
+11-character word carries four bits in 66.7 or 73.3 ms. This preserves
+the 96-character field duration, but the data alphabet is **not compatible
+with standard Rapid**. AX.25 framing,
 stuffing, FCS and FM regeneration were included in the RF checks.
 
-An analytic directional bound for a *per-case chosen word* estimated the
-maximum mean power projected onto one specified signed frequency line at
-5.580% for a 1,200 Hz center and 3.422% for 1,700 Hz, under the documented
-nominal Bell 202 integrator assumptions. Those are upper bounds after
-relaxing word-closure restrictions, not achieved powers of one deployable
-codebook and not a receiver sensitivity gain. The corresponding closed
-word bounds were 5.192% and 3.257%. A deployable codebook must use the same
-word for each symbol across unknown launch phases and entering states.
-Its measured paired-line powers were smaller. See the table and assumptions
-under [Inverse synthesis of printable FSK words](validation.md#inverse-synthesis-of-printable-fsk-words).
+The [word search](../tests/tunnel_inverse_trellis.hpp) allows 89 printable
+characters that avoid stuffing within the word. The nominal Bell phase
+at a bit boundary depends on the Space count modulo six. Together with
+the two NRZI states this gives 12 states for the ideal continuous-phase
+model. Dynamic programming over whole words therefore tests a much wider
+family than substituting a character at each Rapid transition.
 
-The fixed-word receiver trials then compared line-only scores, coherent
-paired lines and full waveform templates against standard Rapid. Full
-templates generally retained more useful information and verified pages in
-draws where narrow-line methods did not. In the separate 26-reply, 29 dB-Hz
-tests, the paired 1,700 Hz line score recovered 13 and 10 correct byte
-winners in two draws and verified neither page. The full-byte template
-recovered 72 and 63 and verified both, as did standard Rapid. Adding 48,
-64 or 96 pairs repaired some weak cases, but still missed other draws that
-full templates or standard Rapid passed. Even a high count of individually
-correct bytes did not guarantee an eligible protected-page prefix. A
-frequency-line fraction is not by itself the coded-message success
-criterion.
+The [directional bounds](validation.md#inverse-synthesis-of-printable-fsk-words)
+allow a different word for every known phase, entering state and target.
+At 1,500 Hz deviation and one-bin spacing the relaxed upper bounds on
+**mean power in one specified signed line** were 5.580% for the 1,200 Hz
+grid and 3.422% for the 1,700 Hz grid. Requiring word closure reduced
+them to 5.192% and 3.257%. These are conditional averages over the tested
+frequencies, phases and lengths. They do not bound every frequency,
+every possible payload or the total power on both sides.
+
+A separate simulation fixed one word per length and symbol across launch
+states, varied deviation over 1,250, 1,650 and 1,875 Hz and measured the
+regenerated RF at known word boundaries. Each row uses one-bin spacing
+and 3,072 correlated symbol observations. Percentages refer to total RF
+power. The paired column sums the two target lines.
+
+| Grid center | Upper | Lower | Paired | Correct paired symbols |
+| --- | ---: | ---: | ---: | ---: |
+| 1,200 Hz | 4.60% | 4.59% | 9.19% | 3,008 / 3,072 |
+| 1,700 Hz | 3.00% | 2.99% | 6.00% | 3,072 / 3,072 |
+
+The 1,200 Hz design put more energy on target but confused more symbols.
+Optimizing the stronger side increased its mean from 4.91% to 5.08%
+while correct paired decisions fell to 3,004. The stronger-side power
+metric lets the evaluator choose the better side for each true symbol.
+The blind receiver has no such information. Values are rounded independently.
+
+In the [blind page tests](validation.md#inverse-synthesis-of-printable-fsk-words),
+one mirrored pair per symbol recovered only 17 of 56 admitted bytes
+at 30 dB-Hz on draw 9317 for either grid. Full templates and standard
+Rapid each recovered all 56 and verified the page. Searching five
+residual frequencies from −8 through +8 Hz in the line trial did not
+recover any extra page. Carrier error alone did not explain the loss
+in this comparison.
 
 ### Shared and repeated spectral supports
 
 The line search was extended to per-symbol and shared sets of mirrored
 frequency pairs, plus a closed two-character cell repeated five times.
-The shared support is cheaper to prepare, but it leaves less symbol-specific
-energy. At 32 pairs, the individual 1,700 Hz set averaged 37.21% / 36.22%
+The shared set uses fewer distinct bins across the alphabet. At 32 pairs,
+the individual 1,700 Hz set averaged 37.21% / 36.22%
 of total RF energy for the two word lengths, while the shared set averaged
 27.20% / 27.00%. These are raw line-energy fractions at exact word
 boundaries, including common energy and components outside the stated IF
@@ -113,25 +177,44 @@ for the individual support contained 288–290 frequencies, despite selecting
 32 mirrored pairs per template. Thus “32 pairs” is not a 64-bin total
 receiver.
 
-The broader support did not make line scores a superior practical receiver.
-At 30 dB-Hz on one draw, 32 pairs and full-byte templates verified while a
-smaller set did not. On other draws, 48–96 pairs sometimes recovered a page,
-but sometimes failed where full-byte templates or standard Rapid passed.
-Repeated cells also changed timing-pilot fit from draw to draw. These
-negative and conditional outcomes are retained in the validation tables.
-They preclude claiming a universal winner or a reliable sensitivity
-threshold from the few simulated pages.
+The [26-reply simulations at 29 dB-Hz](validation.md#coherent-groups-of-fsk-lines)
+separate two questions. How much does combining both sides help the
+1,700 Hz design, and does that design outperform the existing Rapid
+format? Each entry counts correct byte winners out of 72 admitted
+positions. A check mark means the ranking verified the page.
+
+| Receiver and waveform | Draw 9419 | Draw 9539 |
+| --- | ---: | ---: |
+| 1,700 Hz, one mirrored pair per symbol | 13 | 10 |
+| 1,700 Hz, 32 pairs, upper only | 58 | 51 |
+| 1,700 Hz, 32 pairs, lower only | 52 | 44 |
+| 1,700 Hz, 32 pairs, coherent both sides | 72 ✓ | 61 ✓ |
+| 1,700 Hz, full byte waveform | 72 ✓ | 63 ✓ |
+| Standard Rapid, [isolated matcher with clock recovery](validation.md#rapid-if-clock-recovery) | 71 ✓ | 63 ✓ |
+
+Combining both sides verified the same message on two draws where
+neither side verified alone. Standard Rapid succeeded on both draws.
+On a different message
+(`cq`, draw 10211), 32 pairs missed a page that 48, 64 and 96 pairs,
+full templates and standard Rapid all recovered. The wider sets still
+missed two cases with the repeated-cell alphabet. On draw 9689, that
+alphabet verified with 32 pairs while the 1,700 Hz design acquired no
+pilots. The integrated Rapid receiver also verified 9689. Even with a
+shared pilot sequence, different data waveforms can change acquisition.
+Neither experimental alphabet admitted pilots at 26 dB-Hz or on noise
+alone. No displaced trial verified a page. These checks establish no
+minimum pair count, sensitivity threshold or false-alarm rate.
 
 ## Why 53.76%, 5.58% and “32–48 pairs” are not a head-to-head result
 
 Each figure has a different denominator or counts a different quantity.
 
 * **53.76%** is the shaped mean line-projection power for Matrix Modem's
-  16-position, 500 Hz transparent-FM schedule, measured on settled 64 ms
-  keyed intervals through its modeled nonlinear FM relay. Its comparison
-  and coherent-power definition are in
-  [Matrix 500 Hz schedule evidence](validation.md#compact-fm-d-in-a-22-khz-ssb-receiver)
-  (look for the `16 × 31.25 Hz` row). It is not an APRS payload result.
+  16-position, 500 Hz transparent-FM schedule, measured on the settled
+  portions of 64 ms keyed intervals through its modeled nonlinear FM relay.
+  The optimized sine control on that grid gave 32.40%, a 2.20 dB difference
+  in projected power. See the `16 × 31.25 Hz` row in the
+  [Matrix 500 Hz schedule evidence](validation.md#compact-fm-d-in-a-22-khz-ssb-receiver).
 * **5.580%** and **3.422%** are relaxed upper bounds on one specified signed
   line for a case-specific printable Bell 202 word at 1,200 Hz and 1,700 Hz.
   The word may change with each case. The relaxed bound also drops closure
@@ -144,12 +227,39 @@ Each figure has a different denominator or counts a different quantity.
   signed frequency bins over the alphabet. Results differed by draw and
   could trail full-waveform scores.
 
-The experiments did not reproduce
-Matrix Modem's single-sideband concentration benefit through the tested
-regenerated APRS path. Dividing these percentages would compare different
-signals and objectives. The tested printable maps, inverse words, line supports and
-repeated cells did not establish an unambiguous complete-receiver gain
-over standard Rapid.
+The experiments did not reproduce Matrix Modem's single-sideband
+concentration benefit through the tested regenerated APRS path. Dividing
+these percentages would compare different signals and objectives. The
+tested printable maps, inverse words, line supports and repeated cells did
+not establish a repeatable gain over standard Rapid in verified pages.
+
+## What the recorded Wide IF adds
+
+Wide capture and narrow detection serve different purposes. After
+[predicted Doppler correction](satellite-tunnel.md#wide-if-echoes-on-a-scheduled-sonate-2-send),
+Wide IF leaves room for residual frequency error. The receiver can then
+integrate a narrow component or match a full waveform at the estimated
+center. Processing cannot recover components outside the captured band.
+
+On the [Alamogordo recording](../_ref/satellites/SONATE-2/20270101-1105/receiver/spectrum.md),
+the median dominant line in 28 retrospectively selected strong fields was
+1,077.8 Hz above nominal IF. The median lower-minus-upper level was
++0.18 dB. The nominal +500 to +2,800 Hz aperture covered a median of
+29.5% of the measured power in the two sidebands. The overlap includes
+noise and cannot be converted directly to a sensitivity loss. The
+recording alone cannot assign the displacement to the satellite, the
+SDR oscillator or tuning latency.
+
+In the [paired filter comparison](../_ref/satellites/SONATE-2/20270101-1105/receiver/matched.md#does-using-both-sidebands-help),
+all three paths used the same full-band carrier estimate and known
+alignment. At +12 dB added recording-relative noise, the two-sided input
+gave 252 correct byte choices out of 312, versus 207 for upper and 199
+for lower. The six noise draws reused 13 held-out fields. On the original
+audio the respective counts were 48, 48 and 47 out of 52. This checks
+the contribution of the second side on one Rapid recording. It cannot
+establish a fixed 3 dB gain, independent acquisition, or the performance
+of an alternative alphabet. See the [receiver evidence](satellite-tunnel-reception.md)
+for complete replay and physical radio limits.
 
 ## Energy and receiver implications
 
@@ -191,12 +301,14 @@ reported Ryzen 5 PRO 5650U cost comparison was a bounded isolated scoring
 measurement (2.27 ms line, 13.59 ms full inverse templates, and 3.75 ms for
 three small comb budgets per four-lane interval). It excluded acquisition,
 history and page recovery and did not establish a complete-service
-advantage. The decision turns on complete page recovery under realistic uncertainty.
+advantage. The [standard Rapid fragment cache](validation.md#rapid-if-fragment-reuse)
+illustrates the distinction. Reusing character groups preserved 4,320
+winning decisions and sped up that retry by 2.8–2.9× in isolation.
+The four full replays showed no overall speedup.
 
-The production receiver keeps the existing Rapid alphabet and selects
-one timing estimate per segment from independently gated pilot views.
-Fitting the known pilot helps order tentative character decisions. All
-payload matching returns to the original complex samples. The
+For an unverified page, the production Rapid receiver selects one timing
+estimate per segment from independently checked pilot views. Its detailed
+waveform search returns to the original complex samples. The
 [receiver evidence](satellite-tunnel-reception.md) links the chronological
 field observations and replay results to the
 [unified implementation](satellite-tunnel.md#unified-rapid-if-search).
@@ -225,6 +337,13 @@ relay path identified. A useful comparison needs the following checks.
 5. Use independent messages/headers, launch states, deviations and relay
    conditions. Preserve cases where a format wins and loses. One page or
    one selected RF phase cannot establish a general sensitivity advantage.
+6. Compare on the same hardware with equal worker, memory and real-time
+   input budgets. Measure queue growth through acquisition, retries and
+   pass boundaries. If cheaper spectral processing frees capacity for
+   longer integration or a wider frequency and drift search, test that
+   complete receiver too. Combining lines before a shared historical
+   search remains a design possibility. The spectral trials did not run
+   the Matrix Modem historical receiver or establish its capacity.
 
 Only a repeatable complete-receiver gain, or a measured application
 constraint that makes the full waveform receiver impractical, would justify
@@ -251,7 +370,9 @@ Run the native Tunnel group from the repository root.
 ./build.sh test tunnel
 ```
 
-Use the current [testing stages](building.md#testing-stages) for the exact
-group members and prerequisites. The native comparison test is useful to
-reproduce the simulation evidence. It is not a qualification of an
-alternative GUI-selectable format or real satellite path.
+The group includes a short regression. To reproduce the separate studies,
+see the [native diagnostic commands](building.md#satellite-tunnel) for
+`test_tunnel_regenerated`. Use `--inverse` for the power bounds and fixed
+words, `--inverse-edge` and `--comb-edge` for the weak draws, `--comb-sides`
+for the one-sided controls, `--comb-wide` for larger supports and
+`--comb-cost` for isolated timings.
