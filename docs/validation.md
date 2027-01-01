@@ -140,8 +140,9 @@ At the original RS-44 slot, the [fixed booking check](../_ref/satellites/2027010
 found **10.81 dB** usable headroom at Loveland over the eight possible
 UTC openings. This compares with 8.00 dB at the weakest instant and
 about 10.19 dB from the pooled field observation. The model allows
-negative SNR in a 2.5 kHz reference bandwidth. The operating reserve
-remains 13 dB. The result does not identify the weakest decodable signal.
+negative SNR in a 2.5 kHz reference bandwidth. The 13 dB reserve used
+in that check exceeded the usable margin by 2.19 dB. The 6 dB default
+leaves 4.81 dB spare. The result does not identify the weakest decodable signal.
 
 The native SONATE-2 exchange, virtual packet relay and virtual Auto
 practice calculation all use the declared gain before obstructions.
@@ -150,6 +151,8 @@ assumes net vertical gain. The study-only flag preserved its prior
 model outputs exactly at 14 instants on one pass with four seeded cases
 each, including signed fields, capture status, received C/N₀, uplink
 power and spacecraft EIRP. This control is unavailable from the GUI.
+The [reconstructed comparison and all 56 rows](../_ref/satellites/20270101-matrix-admission/README.md#sonate-2-source-compatibility)
+reproduce the agreement with the historical source.
 
 On January 1, 2027, **62 distinct CTest cases passed** across the
 shared contract and focused Matrix, satellite, Tunnel and virtual tests
@@ -161,6 +164,32 @@ The full `gui_matrix` rerun passed. In `virtual_tunnel_gui` the guest
 displayed the scheduled page and host playback completed. In
 `virtual_tunnel_aged` the guest heard positions without recovering the
 page. These offline checks cover selected tests and include no live RF.
+
+### Matrix satellite default reserve
+
+The [6 dB operating choice](../_ref/satellites/20270101-matrix-admission/README.md#why-the-operating-default-is-6-db)
+changes the initial physical margin. Public Auto waveforms retain their
+13 dB design reference. All six native study tables reproduced byte for
+byte with the new default. The original RS-44 calculation now requests
+its historical 13 dB explicitly. The archived flat track and pooled data
+also reproduced exactly. The [recording inventory](../_ref/satellites/20270101-matrix-admission/README.md#recording-and-data-integrity)
+lists the eight manifests checked against committed Git data.
+
+The first `satellite_transfer` run failed because the [SO-131
+test](../tests/matrix_so131_sparse.hpp) assumed an overhead link needed
+the coordinated 24.576 s sensitivity waveform. With 35 dB-Hz at the
+local peak, the 6 dB setting admitted an ordinary 20.48 s word at
+7.41 dB modeled margin over the 6.25% area reference. The revised test
+checks that booking and live preflight, then explicitly requests 13 dB
+for the original sensitivity, loss and coverage checks. The complete
+transfer test passed on rerun.
+
+All **14 focused CTest cases passed** after that correction in the
+Linux Release dev build. The full `gui_matrix` test and live-panel
+fixture verified a 6 dB reservation using the ordinary scheduling code.
+The application test also verified a 9 dB selection after switching to
+the Console and back. `virtual_pass` kept the Matrix default independent
+of a 13 dB Tunnel selection. The checks were offline and did not use RF.
 
 ### Auto station losses and pass admission
 
@@ -4204,7 +4233,7 @@ search remain a limitation.
 
 The short-tone sweep cannot predict performance on long words. For
 the public pass calendars, subtract the reference margin from the
-reference C/N₀ and add the default 13 dB reserve. This gives the nominal
+reference C/N₀ and add the 13 dB reserve used in this study. This gives the nominal
 admission level before whole-dB loss rounding and any other link charges.
 The 573.44 s AO-7 A calendar reaches 23.106 dB-Hz with 2.56 s positions.
 Another AO-7 A calendar uses 1.28 s positions, 64 tones and 24.505 dB-Hz.
@@ -4863,7 +4892,7 @@ SO-131, which retains its own interruption model.
 **Physical feasibility versus scheduling.** The laboratory fixture sends
 the public page even if the reference budget would reject a launch. For
 the distributed sweep at 0 dBi, the first angle with any passing flat
-reference checks at *both* endpoints under the default 13 dB reserve was
+reference checks at *both* endpoints under the study's 13 dB reserve was
 62° (21/240). At 70° it was 102/240. This endpoint check omits full
 scheduling and does not grant TX permission. The live scheduler retains
 the 5° horizon, configured reserve, pass window, entire-train checks and

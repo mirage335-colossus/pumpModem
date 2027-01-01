@@ -349,7 +349,7 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     auto& margin=field(F::satellite_margin);
     for(int db=0;db<=30;++db)
         margin.options.push_back({std::to_string(db),std::to_string(db)+" dB"});
-    margin.selected="13";
+    margin.selected=std::to_string(SatelliteSettings::default_margin_db);
     auto& noise=field(F::satellite_noise);
     noise.options={{"quiet","Quiet"},{"typical","Typical"},{"noisy","Noisy"}};
     noise.selected="typical";

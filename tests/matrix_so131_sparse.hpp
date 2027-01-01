@@ -113,9 +113,8 @@ void check_so131_sparse() {
     run(1,0.f,31.,true);
     run(1,0.f,31.,false,true);
 
-    // A weak but good overhead pass can satisfy the deeper exposure while
-    // missing both established automatic calendars. The explicit setting
-    // remains useful even when a third simultaneous search cannot fit.
+    // One overhead path fits the ordinary 20.48 s word at 6 dB. At the
+    // stricter 13 dB reserve it needs the coordinated sensitivity calendar.
     const Orbit orbit(builtin_elements().at(mode->norad));
     const double epoch=orbit.epoch_utc();
     const auto subpoint=orbit.at(epoch,{}).value();
@@ -128,6 +127,14 @@ void check_so131_sparse() {
     budget.fill_pass=true;
     const auto peak=orbit.at(op.window.peak_utc,site).value();
     budget.indoor_loss_db=satellite_budget(*mode,peak,peak,budget).cn0_db_hz-35.;
+    const auto fresh=plan_transfer(orbit,op,site,site,budget,epoch-600.,1,
+                                  satellite_quiet_slots,{},SatelliteSchedule::conditional);
+    require(fresh&&fresh->link.inputs.reserve_db==6.&&fresh->min_margin_db>=6.&&
+            fresh->min_margin_db<13.&&!fresh->link.plan.profile.mfsk_sparse_utc&&
+            std::abs(fresh->link.plan.word_seconds-20.48)<.001&&
+            live_path_fits(orbit,*fresh,{},site,site,0,budget,fresh->start_utc),
+            "SO-131 missed the ordinary calendar at the default reserve");
+    budget.margin_db=13.;
     const auto automatic=plan_transfer(orbit,op,site,site,budget,epoch-600.,1,
                                       satellite_quiet_slots,{},SatelliteSchedule::conditional);
     const auto options=pass_receive_plans(*mode,mode->uplink_hz,budget);

@@ -23,13 +23,14 @@ void check_so50_auto(bool replay=false,const char* archive=nullptr) {
     constexpr double field_start=1798568026.112; // 2026-12-29, Arkansas A
     const auto from=archive?1798502400.:orbit.epoch_utc();
     SatelliteSettings defaults;
+    defaults.margin_db=13.; // Retain the broad-coverage comparison at its original reserve.
     defaults.watts=0.;
     defaults.automatic_power=defaults.fill_pass=true;
     defaults.orbit_scenario=OrbitScenario::exact;
     unsigned brief=0,deep=0,pages=0,singles=0;
     const auto week=predict_passes(orbit,tx,from,7*86400.);
     bool brief_half_area=false;
-    // The default single uses a deeper calendar to cover more area.
+    // At 13 dB the single uses a deeper calendar to cover more area.
     // Also exercise a brief single at half area with a 6 dBi RX antenna.
     struct Trial {unsigned words;bool directional;};
     for(auto pass:week) {

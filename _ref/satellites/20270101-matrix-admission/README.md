@@ -6,6 +6,31 @@ a short dip a poor stand-in for the usable power of a whole DATA word.
 The new calculation retains the actual losses on both legs, including
 antenna pattern, and compares the reserve against each interleaved word.
 
+## Why the operating default is 6 dB
+
+The [Matrix satellite control](../../../src/gui/matrix/satellite_panel.cpp)
+and [native settings](../../../src/gui/matrix/satellite_link.hpp) now start
+at **6 dB**. This leaves approximately four times the estimated threshold
+power after the separate station and propagation allowances. The public
+Auto waveform reference stays at 13 dB so a receiver can construct its
+calendar independently of the sender's margin selection.
+
+On the [same 110 local passes](word-week.csv), 6 dB kept all 31 passes
+offered at 13 dB and added 47. Of the 78 offers, **50** reached the
+half-footprint reference, **20** reached 25%, **7** reached 12.5% and
+**1** reached 6.25%. Lowering the reserve further to 0 dB added only
+three offers overall, although more reached the widest footprint.
+A fixed Loveland receiver retained 23 of the 78 offers. These counts
+use separate searches at each reserve and cannot predict delivery.
+
+At Loveland the [fixed RS-44 word](linear.md#did-the-original-rs-44-booking-need-positive-snr)
+had 10.81 dB of modeled usable margin, leaving **4.81 dB** above the new
+reserve. Comparable JO-97 and AO-73 words also fell between 6 and 13 dB.
+The [FM results](fm.md) include recoveries below 6 dB of estimated margin.
+The [fade trials](fades.md) include misses above it. The default
+is an operating choice for attended experiments. It does not establish
+a universal decoder threshold or calibrate either radio path.
+
 ## Matched Cedar Park forecasts
 
 The [word-energy run](word-week.csv) and [original run](week.csv)
@@ -118,6 +143,59 @@ these observations. In particular, RS-44's noise-weighted forecast
 exceeded observations by about 1 dB at Loveland and 14.5 dB at Highland,
 where the pass also fell below the receiver elevation guard.
 
+## Recording and data integrity
+
+The archive links below lead to the recorded inputs behind the comparisons.
+At commit `558782c7`, all **987 entries** in these eight SHA-256 manifests
+matched the Git blobs (1,456,831,889 bytes checked). Entries include
+recordings, timing, observations and related files. Several archives
+also cover other signals or experiments. To repeat the check in a clean
+checkout, run `sha256sum --quiet -c FILE` in each manifest's directory,
+using the linked filename for `FILE`.
+
+| Field archive | Verified manifests | Entries |
+|---|---|---:|
+| [RS-44, 1 January](../RS-44/20270101-0125/README.md) | [SHA256SUMS](../RS-44/20270101-0125/SHA256SUMS) | 592 |
+| [JO-97, 28 December](../../satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/README.md) | [SHA256SUMS](../../satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/SHA256SUMS) | 144 |
+| [AO-73 sweep, 28 December](../../satellite/Astra-6.3/measurements/ao73-power-sweep-20261228/README.md) | [SHA256SUMS](../../satellite/Astra-6.3/measurements/ao73-power-sweep-20261228/SHA256SUMS) | 151 |
+| [AO-73, 31 December](../AO-73/20261231-1107/README.md) | [recordings.sha256](../AO-73/20261231-1107/remote/recordings.sha256), [wav.sha256](../AO-73/20261231-1107/remote/wav.sha256) | 4 + 4 |
+| [SO-50, 29 December](../SO-50/README.md) | [16:29 SHA256SUMS](../SO-50/20261229-1629/recordings/SHA256SUMS), [18:07 SHA256SUMS](../SO-50/20261229-1807/recordings/SHA256SUMS) | 11 + 12 |
+| [SO-131, 29 December](../SO-131/README.md) | [SHA256SUMS](../SO-131/20261229-1652/field/SHA256SUMS) | 69 |
+
+## SONATE-2 source compatibility
+
+This separate Satellite Tunnel control checks the vertical-antenna
+study model. The original temporary comparison logs were removed.
+The [56-row table](sonate-equivalence.tsv) comes from a reconstruction
+using the recorded inputs. All 56 rows matched between the exchange
+source at `c2eec21b` and the implementation at `558782c7`. Each row
+contains [status](../../../include/datapump/tunnel/sonate.hpp), uplink
+input, spacecraft EIRP, C/N₀ and three signed reply fields. Floating-point
+values use 17 significant digits. Both builds use the same public
+headers and [30 December elements](../../../tests/virtual_satellite_elements.cpp).
+Both stations are at 30.5052° N, 97.8203° W, 240 m in Cedar Park.
+Starts are `1798584738 + 4 × slot` seconds with slot values 0 through 91
+in increments of 7. There are four seeds at each of 14 instants. Seeds
+1 and 35 spin at 5 degrees per second and use 5 TECU. Seeds 2 and 10
+have zero spin and use 0 and 20 TECU, respectively. Seed 10 uses
++5.5/+5.9 dBi TX/RX corrections and the other cases use 0 dBi on both
+legs. Uplink, reply and delay durations are 1.30,
+1.13 and 0.36 seconds. The study-only `net_vertical_reference` flag is
+set, which the historical implementation ignores.
+
+From a Linux Ninja checkout with the baseline commit available, run
+
+```sh
+cmake --build build/dev --target test_tunnel_sonate --parallel 2
+python3 _ref/satellites/20270101-matrix-admission/sonate-equivalence.py
+```
+
+The [comparison script](sonate-equivalence.py) links the
+[C++ probe](sonate-equivalence.cpp) separately against each exchange
+implementation with the same compiler flags and libraries. It compares
+both outputs and the archived table byte for byte without replacing it.
+The result covers only these synthetic geometries and impairments.
+
 ## Earlier minimum-sample comparison at `c2eec21b`
 
 The following results preserve the baseline, including the earlier
@@ -135,7 +213,7 @@ power over the estimated waveform requirement at the weakest checked
 instant. **8 dB** trades opportunities for more headroom. **13 dB**
 asks for about twenty times the threshold power. No field series
 establishes any of these as a universal requirement or reliability level.
-The operating default remains 13 dB.
+The operating default at that revision was 13 dB.
 
 ## One week at Cedar Park
 
@@ -235,8 +313,10 @@ search for a different opening.
 * **AO-73, Fort Worth.** The scheduled window including launch slack had
   4.59 dB minimum. During DATA the minimum was 5.84 dB and the energy
   average 12.88 dB. Replay recovered the word with pass-end closure.
-  A 6 dB floor still excludes this booking. A 4 dB floor clears the
-  physical margin check. A similar forecast in North Texas yielded no
+  Under the earlier minimum-sample rule, a 6 dB floor excluded this
+  booking and a 4 dB floor cleared the physical margin check. The
+  [usable word estimate](linear.md#usable-energy-across-one-recorded-word)
+  for the transmitted DATA is 11.80 dB. A similar forecast in North Texas yielded no
   DATA at the original tuning.
 * **[RS-44, Loveland](../RS-44/20270101-link-budget/AUTO.md).** The
   booked minimum was 21.6483 dB-Hz against 13.6507 dB-Hz required.

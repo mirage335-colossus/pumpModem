@@ -1601,7 +1601,11 @@ void gain_envelope() {
 void planning() {
     const auto& rs=mode(44909);
     const auto high=path(1300,75),low=path(2100,10);
-    const auto quote=continuous_link(rs,high,high,{4});
+    const auto fresh=continuous_link(rs,high,high,{4});
+    check(fresh.inputs.reserve_db==6.&&fresh.plan.fits&&fresh.plan.margin_db>=6.,
+          "fresh Matrix satellite budget did not apply the 6 dB operating reserve");
+    const auto quote=continuous_link(rs,high,high,{4,0,13});
+    check(quote.cn0_db_hz==fresh.cn0_db_hz,"reserve changed the physical satellite path");
     check(quote.inputs.path_loss_db==quote.path_loss_db&&quote.inputs.reserve_db==13&&
           quote.inputs.shift_oscillator=="ic-7100"&&quote.inputs.spread=="hf-best","satellite declarations");
     check(quote.plan.fits&&quote.plan.margin_db>=13&&quote.plan.cn0_db_hz<=quote.cn0_db_hz&&
@@ -1625,10 +1629,10 @@ void planning() {
           marginal.profile.address_step()==shaped.profile.address_step()&&
           marginal.profile.mfsk_interleave_depth()==shaped.profile.mfsk_interleave_depth(),
           "A marginal actual path silently changed shaping, cost or public calendar");
-    const auto strong=continuous_link(rs,high,high,{4,6},500);
+    const auto strong=continuous_link(rs,high,high,{4,6,13},500);
     // Around this operating point Auto improves throughput both by
     // increasing symbol rate and by dropping redundant copies.
-    const auto slower=continuous_link(rs,high,high,{3.5});
+    const auto slower=continuous_link(rs,high,high,{3.5,0,13});
     check(slower.plan.fits&&strong.plan.fits&&strong.plan.margin_db>=13&&
           strong.plan.profile.fsk_rate_hz()>slower.plan.profile.fsk_rate_hz()&&
           strong.plan.profile.copies<slower.plan.profile.copies&&
@@ -1636,9 +1640,9 @@ void planning() {
           strong.plan.profile.fsk_rate_hz()>quote.plan.profile.fsk_rate_hz()&&strong.ten_seconds<quote.ten_seconds,
           "Auto did not respond to the improved satellite path");
     check(strong.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"offset omitted from profile");
-    const auto shifted=continuous_link(rs,high,high,{4},500);
+    const auto shifted=continuous_link(rs,high,high,{4,0,13},500);
     check(shifted.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"cache lost RF carrier");
-    const auto weak=continuous_link(rs,low,low,{.1});
+    const auto weak=continuous_link(rs,low,low,{.1,0,13});
     check(!weak.plan.fits&&!weak.ten_seconds,"inadequate energy quoted as a usable duration");
     const auto better=detail::sensitivity_quote(weak,3.25);
     check(std::abs(better.cn0_db_hz-weak.relay.with_rx_improvement(3.25))<1.e-10&&

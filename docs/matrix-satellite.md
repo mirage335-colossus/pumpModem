@@ -123,7 +123,7 @@ IC-7100 control and **PTT → Auto** or **CI-V**, then schedule the message.
 On both ends leave **Pass use**, **Shared C/N₀**, **Relay gaps** and
 **RX trim** on **Auto** for the [four public waveforms](#so-50-sensitivity-and-airtime).
 Keep the same key, satellite address and FEC channel. The sender can
-leave **Margin** at 13 dB. Check the displayed duration before scheduling.
+leave **Margin** at its 6 dB default. Check the displayed duration before scheduling.
 The displayed opening begins the launch window. The scheduler reserves at
 least 25 s for setup and selection of a public UTC opening. It rejects a
 train whose reservation would exceed the ten-minute timer. Each new
@@ -237,9 +237,10 @@ apart. This limits the number of candidate addresses and permits the
 longer integration alongside the original schedules. Extra payload
 words do not add energy to the preceding word.
 
-The model requires about **42.67** and **39.35 dB-Hz** of total
-downlink C/N₀ for the 12.288 s and 147.456 s words respectively at
-**13 dB Margin**, with the default one-second gap. Both assume
+At the default **6 dB Margin**, the model requires about **35.67**
+and **32.35 dB-Hz** of total downlink C/N₀ for the 12.288 s and
+147.456 s words respectively. Selecting 13 dB raises the requirements to
+42.67 and 39.35 dB-Hz. Both comparisons use the default one-second gap and assume
 uplink capture. Within each [broadcast area reference](#set-a-reception-area)
 the scheduler tries complete trains closest to the 25 s target first.
 If preferred placements fail, it checks the remaining eligible UTC
@@ -1009,8 +1010,10 @@ that fits before filling in intermediate choices. This keeps protection
 for short pages while leaving a practical option for longer attachments.
 The counts guide the search. They impose no message format or length
 restriction.
-Auto selects geometry with a 13 dB nominal reserve and a fixed reference
-of 55 dB-Hz, or **42 dB-Hz for TO-108 with its recurring gaps**.
+Auto selects matching public waveforms at both stations using a fixed
+13 dB reference reserve and 55 dB-Hz, or **42 dB-Hz for TO-108 with its
+recurring gaps**. This reference stays fixed when the operator changes
+**Margin**. The physical link pays the selected reserve only once.
 TO-108 also has an [intermediate short-page option](#relay-gaps) at
 39 dB-Hz when Shared C/N₀ is Auto.
 The sender then recomputes the physical margin with its own
@@ -1565,7 +1568,7 @@ the modeled path to one receiver. The planner tries enabled modes or
 just the pinned one. An excellent local pass is not required.
 For a vertical antenna example, use Cedar Park,
 **Default · no RX target**, **RS-44**, **IC-7100 USB** in Simulation,
-**Gain (dBi) → Auto** and 13 dB reserve. This can exclude passes that
+**Gain (dBi) → Auto** and the default 6 dB reserve. This can exclude passes that
 fit earlier flat 0 dBi tests. It runs without opening a serial port. The separate high-gain
 simulation uses **Radio control → Manual**, **40 W**, **18 dB** gain and **8 dB**
 reserve. Neither example prescribes an on-air power setting.
@@ -2138,7 +2141,7 @@ the idle radio. Remove the rule before reassigning the UID.
 ### Antenna gain and station loss
 
 For LEO, **Gain (dBi)** and **TX power** both default to **Auto**.
-**Margin** starts at **13 dB**. Check **Vertical** in **Pass and
+**Margin** starts at **6 dB**. Check **Vertical** in **Pass and
 radio** to see which legs use the model. **Station loss** shows the
 TX and RX penalties already included in the displayed budget.
 
@@ -2204,9 +2207,9 @@ sample calculation admitted 14, 58 and 74 respectively. A point receiver
 at Loveland retained 7, 21 and 23 of the new bookings. **Other** can
 exclude the chosen broadcast. It cannot move or reshape it.
 
-For attended experiments **6 dB** is a possible starting reserve with
-both gains on Auto or 0 dBi. It asks for about four times the modeled
-threshold power. The default **13 dB** asks for about twenty times.
+The **6 dB** Matrix satellite default asks for about four times the
+modeled threshold power after the station losses. Select **13 dB**
+for a more conservative requirement of about twenty times the threshold.
 Neither value predicts a success rate. The [five-relay comparison](../_ref/satellites/20270101-matrix-admission/README.md#checks-against-field-experiments)
 includes recoveries with less than 6 dB of modeled headroom and misses
 despite apparently adequate energy.

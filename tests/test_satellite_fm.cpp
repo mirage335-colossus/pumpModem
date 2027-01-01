@@ -303,6 +303,7 @@ void pass_replay() {
         SatelliteSettings settings;
         // Cross-check SO-50 at both 0 and 6 dBi receive gain. Keep the
         // uplink omnidirectional and price the full 13 dB reserve.
+        settings.margin_db=13.;
         settings.watts=0.;
         settings.automatic_power=true;
         settings.fill_pass=true;

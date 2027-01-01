@@ -1159,13 +1159,13 @@ void receiver_controls() {
     check(panel.select(F::satellite_shared_cn0,"35"),"live shared waveform selection rejected");
     panel.poll(utc,true,false,false);
     check(panel.effective_watts()==power&&panel.cn0()==physical_cn0&&
-          status().find("Shared C/N₀ 35 dB-Hz · Margin 13 dB · RS-44")!=status().npos&&
+          status().find("Shared C/N₀ 35 dB-Hz · Margin 6 dB · RS-44")!=status().npos&&
           status().find("Match satellite, shared C/N₀ and Margin at both stations")!=status().npos,
           "shared waveform changed physical power or omitted coordination settings");
     check(panel.select(F::satellite_indoor_loss,"15"),"receiver loss setting rejected");
     panel.poll(utc,true,false,false);
     check(panel.cn0()&&physical_cn0&&*panel.cn0()<*physical_cn0-10&&panel.effective_watts()==power&&
-          tx_line()==expected_tx&&get(F::satellite_shared_cn0).selected=="35"&&get(F::satellite_margin).selected=="13"&&
+          tx_line()==expected_tx&&get(F::satellite_shared_cn0).selected=="35"&&get(F::satellite_margin).selected=="6"&&
           status().find("Peer indoor loss 15 dB")!=status().npos,
           "building loss failed to reach the peer or changed the transmitting station");
     check(panel.select(F::satellite_indoor_loss,"0"),"could not restore unobstructed receiver");
@@ -1483,7 +1483,8 @@ void row_diagnostics() {
     SatellitePanel panel(fields);
     get(F::matrix_source).selected="simulation";
     // Compare the earliest local waveform independently of Auto pass use.
-    check(panel.select(F::satellite_pass_use,"shortest"),"Cannot compare unrestricted link budgets");
+    check(panel.select(F::satellite_pass_use,"shortest")&&panel.select(F::satellite_margin,"13"),
+          "Cannot compare unrestricted link budgets at the 13 dB reference");
     constexpr double t=1797777780.;
     panel.poll(t,true,false,false);
     const auto& rows=get(F::satellite_list).records;
@@ -2788,7 +2789,7 @@ void panel_fm_schedule() {
               panel.activate(C::satellite_set_site)&&panel.activate(C::satellite_apply_tx)&&
               panel.select(F::satellite_peer,"Cedar Park TX")&&
               panel.select(F::satellite_gain,"6")&&panel.select(F::satellite_indoor_loss,"6")&&
-              get(F::satellite_margin).selected=="13"&&
+              panel.select(F::satellite_margin,"13")&&
               panel.select(F::satellite_courtesy,"100"),"Could not configure live SO-50 fixture");
         panel.refresh_usb(true);
         const double utc=next_fm_peak(9)-60.;
@@ -3670,7 +3671,7 @@ void application() {
     for(auto f:{F::satellite_power,F::satellite_margin,F::satellite_noise,F::satellite_courtesy})
         check(control(f).kind==ui::Kind::choice&&!app.field(f).options.empty(),"missing satellite dropdown");
     check(app.field(F::satellite_gain).selected=="auto"&&app.field(F::satellite_power).selected=="auto"&&
-          app.field(F::satellite_margin).selected=="13"&&app.field(F::satellite_noise).selected=="typical",
+          app.field(F::satellite_margin).selected=="6"&&app.field(F::satellite_noise).selected=="typical",
           "wrong satellite link defaults");
     const auto& courtesy=app.field(F::satellite_courtesy);
     check(courtesy.selected=="avoid"&&courtesy.options.size()==5&&
@@ -3705,7 +3706,7 @@ void application() {
     check(carrier!="Auto"&&std::stod(carrier)==145969000.,"no nominal channel: "+carrier+" "+app.field(F::satellite_status).text);
     check(app.field(F::matrix_link_spread).selected=="hf-best","wrong spread");
     check(std::stod(app.field(F::matrix_radio_fsk).text)==50&&app.field(F::matrix_radio_fsk_unit).selected=="w"&&
-          std::stod(app.field(F::matrix_link_loss).text)!=old_loss&&std::stod(app.field(F::matrix_link_reserve).text)==13,
+          std::stod(app.field(F::matrix_link_loss).text)!=old_loss&&std::stod(app.field(F::matrix_link_reserve).text)==6,
           "satellite defaults not transferred to Matrix");
     const double sat_loss=std::stod(app.field(F::matrix_link_loss).text);
     app.select(control(F::satellite_noise),"noisy");
@@ -3737,6 +3738,8 @@ void application() {
           "operator budget not restored");
     app.select_page(P::matrix_satellite);
     check(app.field(F::satellite_operation).selected=="track","return did not resume Matrix tracking");
+    check(app.field(F::satellite_margin).selected=="9"&&std::stod(app.field(F::matrix_link_reserve).text)==9,
+          "return to satellite tracking replaced the operator's selected margin");
     app.close();
 }
 }

@@ -2371,7 +2371,8 @@ void matrix_pass_use_controls() {
               return plan.fits&&plan.profile.coded_mfsk&&plan.profile.address_mode==matrix::AddressMode::utc&&
                   plan.profile.absolute_carrier_hz==panel.channel()&&plan.search.quiet_slots==matrix::satellite_quiet_slots;
           }),"LEO Auto did not expose its public UTC calendars for live tracking");
-    check(panel.queue_live(utc,1,0,true)&&panel.pending()->pass_target_seconds>0&&panel.receive_plans().empty(),
+    check(panel.queue_live(utc,1,0,true)&&panel.pending()->pass_target_seconds>0&&
+          panel.pending()->link.inputs.reserve_db==6.&&panel.receive_plans().empty(),
           "Scheduling did not reserve a single Auto waveform");
     poll();
     const auto& scheduled=panel.pending()->link.plan.profile;
@@ -2396,11 +2397,12 @@ void matrix_pass_use_controls() {
           !panel.pending()->link.inputs.interruption.minimum_word_seconds&&
           !panel.select(F::satellite_pass_use,"30"),"Relay gaps Off extended Auto or allowed a scheduled change");
     panel.finish_transfer();
-    check(panel.select(F::satellite_relay_gaps,"auto")&&panel.select(F::satellite_pass_use,"30"),
+    check(panel.select(F::satellite_relay_gaps,"auto")&&panel.select(F::satellite_pass_use,"30")&&
+          panel.select(F::satellite_margin,"13"),
           "Could not restore a fixed LEO word duration");
     poll();
-    // A fixed 30 s floor no longer fits this overhead track with two
-    // installed 0 dBi verticals. Retain the same floor and reserve.
+    // At 13 dB reserve the 30 s floor does not fit this overhead track
+    // with two installed 0 dBi verticals. Retain the same floor and reserve.
     check(!panel.queue_live(utc,1,0,true)&&!panel.pending()&&
           panel.select(F::satellite_gain,"0"),"A weak Auto path was booked or numeric zero was lost");
     poll();
@@ -2408,7 +2410,8 @@ void matrix_pass_use_controls() {
           panel.select(F::satellite_gain,"5"),"Zero gain bypassed the installed vertical losses");
     poll();
     check(panel.queue_live(utc,1,0,true)&&panel.pending()->link.inputs.interruption.minimum_word_seconds==30&&
-          panel.pending()->min_margin_db>=13.&&panel.pending()->link.relay.uplink_station_loss_db>=3.&&
+          panel.pending()->link.inputs.reserve_db==13.&&panel.pending()->min_margin_db>=13.&&
+          panel.pending()->link.relay.uplink_station_loss_db>=3.&&
           panel.pending()->link.relay.downlink_station_loss_db>=3.,
           "The scheduled profile ignored the selected word floor");
     poll();

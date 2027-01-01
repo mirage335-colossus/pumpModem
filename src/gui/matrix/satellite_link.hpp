@@ -45,7 +45,8 @@ enum class SatelliteBands { amateur, extended, microwave };
 bool satellite_in_bands(const satellite::Mode&,SatelliteBands);
 
 struct SatelliteSettings {
-    double watts=40,gain_db=0,margin_db=13; // Zero watts selects the Auto profile.
+    static constexpr int default_margin_db=6;
+    double watts=40,gain_db=0,margin_db=default_margin_db; // Zero watts selects the Auto profile.
     satellite::NoiseEnvironment noise=satellite::NoiseEnvironment::typical;
     bool automatic_power=false; // IC-7100 USB control, including fixed PEP selections.
     satellite::SpacecraftScenario scenario=satellite::SpacecraftScenario::reference;

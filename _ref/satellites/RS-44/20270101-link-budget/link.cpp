@@ -24,6 +24,7 @@ int main(int argc,char** argv) {
     if(mode==catalog.end())throw std::runtime_error("RS-44 missing");
     const satellite::Site cp{30.5129,-97.8187,286},lv{40.42,-105.06,1520},ny{41.74309,-74.02873,200};
     SatelliteSettings settings;
+    settings.margin_db=13.; // Original fixed booking, independent of today's GUI default.
     settings.watts=0; // IC-7100 Auto, 100% mean power on this relay.
     settings.automatic_power=true;
     settings.automatic_tx_antenna=antenna=="tx"||antenna=="both";

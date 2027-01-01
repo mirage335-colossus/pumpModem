@@ -202,6 +202,7 @@ void so50_coverage(std::string_view condition,unsigned count,int first_elevation
             if(combined)continue;
             if(screen) {
                 // Separate flat reference, fixed page and 13 dB design reserve.
+                settings.margin_db=13.;
                 settings.fill_pass=true;
                 settings.minimum_word_seconds=5.;
                 const auto fits=[&](double t) {

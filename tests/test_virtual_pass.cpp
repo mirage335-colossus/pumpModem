@@ -78,6 +78,8 @@ void matrix_relay_identity() {
     };
     matrix.selected(true);
     matrix.satellite_page(true);
+    check(matrix.field(F::satellite_margin).selected=="6"&&tunnel.field(F::tunnel_margin).selected=="13",
+          "Virtual Matrix satellite reserve inherited the explicit Tunnel setting");
     matrix.select(F::satellite_rig,"manual");
     matrix.select(F::satellite_operation,"listen");
     const auto targets=matrix.virtual_pass_targets();

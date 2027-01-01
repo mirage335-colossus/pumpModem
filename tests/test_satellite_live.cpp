@@ -922,12 +922,13 @@ void scheduled_live_panel() {
     // Auto and explicit 0 dBi must book the same vertical station.
     panel.poll(armed_at,true,true,false);
     check(get(F::satellite_gain).selected=="auto"&&get(F::satellite_peer_gain).selected=="same"&&
-          get(F::satellite_power).selected=="auto"&&get(F::satellite_margin).selected=="13",
+          get(F::satellite_power).selected=="auto"&&get(F::satellite_margin).selected=="6",
           "unexpected RS-44 live station defaults");
     if(!panel.queue_live(armed_at,1,{},true)||!panel.live_transfer()||keyed())
         throw std::runtime_error("missing default RS-44 reservation "+panel.notice());
     const auto installed=*panel.live_transfer();
-    check(installed.broadcast&&installed.power.automatic()&&installed.min_margin_db>=13.&&
+    check(installed.broadcast&&installed.power.automatic()&&installed.link.inputs.reserve_db==6.&&
+          installed.min_margin_db>=6.&&
           installed.link.relay.uplink_station_loss_db>=3.&&installed.link.relay.downlink_station_loss_db>=3.&&
           !tx_radio->key_entered,"live booking omitted Auto station losses or consumed the reserve");
     panel.finish_transfer();

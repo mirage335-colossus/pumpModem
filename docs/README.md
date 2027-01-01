@@ -37,7 +37,8 @@ scheduled IC-7100 transmit observations, GUI replay evidence and reception
 limits from a near-zenith pass. The [Auto link comparison](../_ref/satellites/RS-44/20270101-link-budget/AUTO.md)
 checks the original reservation and each web receiver's measured word.
 The [Matrix pass study](../_ref/satellites/20270101-matrix-admission/README.md)
-compares word energy and instantaneous reserve over a week of passes.
+explains the **6 dB Matrix satellite default** and compares word energy
+and instantaneous reserve over a week of passes.
 It checks the forecast against recordings from RS-44, JO-97, AO-73,
 SO-50 and SO-131 and tests controlled fades in the native receiver.
 The [ISS VHF and UHF](../_ref/satellite/Astra-6.3/iss-aging.md) and
