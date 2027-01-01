@@ -231,7 +231,7 @@ std::vector<ExchangeMargins> exchange_margins(const Settings& s,const tunnel::Mi
             const auto center=satellite::adjusted_position(*orbit,start+fraction*duration,site,phase);
             const auto bound=center?satellite::reception_bound(*center,site,miles):std::nullopt;
             if(!bound||bound->elevation_deg<0)return std::numeric_limits<double>::infinity();
-            const double installed=s.automatic_antenna?
+            const double installed=s.vertical_antenna()?
                 satellite::installed_loss_db(satellite::upper_elevation_deg(*center,miles)):0.;
             worst=std::max(worst,satellite::path_loss_db(hz,bound->range_km,bound->elevation_deg)+installed);
         }

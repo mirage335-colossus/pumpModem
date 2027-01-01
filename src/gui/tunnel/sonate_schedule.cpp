@@ -102,7 +102,8 @@ Practice practice_screen(const Settings& s,const Mission& mission,const Relay& r
             const double required_cn0=sonate::planning_threshold(profile)+s.downlink.margin_db;
             SonateScenario scenario;
             scenario.tx_watts=watts;
-            scenario.tx_gain_dbi=s.downlink.antenna_gain_db-shadow;
+            scenario.tx_gain_dbi=s.downlink.antenna_gain_db;
+            scenario.tx_obstruction_db=shadow;
             for(unsigned j=0;j<poses;++j) {
                 scenario.seed=0x53554e00u+j;
                 double level=0;
@@ -110,7 +111,8 @@ Practice practice_screen(const Settings& s,const Mission& mission,const Relay& r
                 bool audible=true;
                 for(unsigned i=0;i<3;++i) {
                     const auto& p=path.down[i];
-                    const auto field=sonate_downlink_field(destination,p,utc+up+delay+i*.5*down,scenario);
+                    const auto field=sonate_downlink_field(destination,p,utc+up+delay+i*.5*down,
+                                                           scenario,s.downlink.antenna_gain_db);
                     const double cn0=sonate_output_dbm+gain+20*std::log10(std::abs(field))-
                         virtual_radio::installed_site_loss_db(destination,p)-floor;
                     if(!(cn0>=required_cn0)){audible=false;break;}

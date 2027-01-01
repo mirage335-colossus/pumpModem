@@ -8,6 +8,12 @@
 
 namespace datapump::satellite {
 
+// Operator declarations for LEO. Auto resolves to zero. Classify each
+// broadside gain before applying losses, never the resulting net gain.
+inline constexpr bool uses_vertical_antenna(double gain_dbi) {
+    return gain_dbi<=5.;
+}
+
 // Planning scenario for an uncharacterized outdoor station. These are
 // additional to free space, polarization and low-angle clutter. Do not
 // apply the projection again to a simulated vector antenna field.

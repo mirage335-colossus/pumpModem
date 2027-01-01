@@ -52,6 +52,8 @@ Trial edge(const satellite::Orbit& orbit,double mask,unsigned divider,int side=1
     return best;
 }
 void configure(std::string_view name,SonateScenario& s,DownlinkConfig& c) {
+    // The December 28 study's 0 dBi already includes installation losses.
+    s.net_vertical_reference=true;
     c.spread=Spread::none;
     if(name=="spin")s.spin_deg_s=5;
     else if(name=="indoor")c.indoor_loss_db=13;
@@ -112,6 +114,7 @@ void angles(const satellite::Orbit& orbit) {
                                          frame.up,frame.down);
             DownlinkConfig c;
             SonateScenario s;
+            s.net_vertical_reference=true;
             for(unsigned seed=1;seed<=n;++seed) {
                 s.seed=seed;
                 const auto x=sonate_exchange(g,s,c);

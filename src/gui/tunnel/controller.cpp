@@ -79,8 +79,13 @@ double coordinate(const std::string& text,double limit) {
 std::string path_label(const Settings& s,const Schedule& plan) {
     if(!plan.rf)return {};
     const bool remote=plan.rf->fits()?s.destination.has_value():plan.receiver_excluded;
-    return std::string(remote?"Self → Other":"Self return")+
-        (s.automatic_antenna?" · Auto vertical · ":" · net gain · ")+broadcast_budget_label(plan);
+    std::ostringstream label;
+    label<<(remote?"Self → Other":"Self return")<<" · ";
+    if(s.antenna==Antenna::automatic)label<<"Auto vertical";
+    else label<<s.downlink.antenna_gain_db<<" dBi "<<
+        (s.vertical_antenna()?"vertical":s.antenna==Antenna::directional?"directional":"reference");
+    label<<" · "<<broadcast_budget_label(plan);
+    return label.str();
 }
 void scalar_reference(std::ostream& line,const Settings& s,const tunnel::Relay& relay,const Schedule& plan) {
     if(!plan.sonate_required||(!s.live&&!s.simulation_seconds))return;
@@ -489,8 +494,8 @@ struct Controller::Impl {
         auto& d=s.downlink;
         d.loss_db=value(F::tunnel_downlink_loss);
         const auto& gain=f(F::tunnel_gain).selected;
-        s.automatic_antenna=gain=="auto";
-        d.antenna_gain_db=s.automatic_antenna?0.:std::stoi(gain);
+        if(gain=="auto")s.select_gain(std::nullopt);
+        else s.select_gain(std::stoi(gain));
         d.margin_db=value(F::tunnel_margin);d.indoor_loss_db=value(F::tunnel_indoor);
         d.spread=s.live||f(F::tunnel_spread).selected=="hf"?tunnel::Spread::hf_best:tunnel::Spread::none;
         return s;

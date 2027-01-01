@@ -62,6 +62,8 @@ void matrix_relay_identity() {
     check(tunnel.scan_station()&&tunnel.scan_station()->applied()&&edited.site_valid&&edited.tx_site_valid&&
           edited.latitude==29.25&&edited.tx_latitude==29.25&&edited.tx_longitude==local.longitude,
           "Virtual radio did not follow the edited Tunnel site");
+    tunnel.select(F::tunnel_gain,"12");
+    check(radio_plan().antenna_gain_dbi==12.,"Virtual Tunnel radio lost its own antenna gain");
     tunnel.show(false);
     const auto matrix_radio=[&] {
         return virtual_settings(legacy,matrix,fast,tunnel,"matrix",true,true);
@@ -85,6 +87,18 @@ void matrix_relay_identity() {
     const auto other=matrix.station_destination();
     check(other.site&&other.applied()&&!matrix.scan_station()&&at_self(targets.front().site),
           "Planning for Other moved an unedited virtual Matrix station");
+    matrix.select(F::satellite_peer_gain,"18");
+    check(matrix.field(F::satellite_peer_gain).selected=="18"&&matrix_radio().antenna_gain_dbi==0.,
+          "Virtual Matrix Auto inherited a peer or Tunnel gain");
+    matrix.set_station_gain("-3");
+    check(matrix_radio().antenna_gain_dbi==-3.,"Virtual Matrix lost its local vertical gain");
+    matrix.set_station_gain("6");
+    matrix.select(F::satellite_peer_gain,"-15");
+    check(matrix_radio().antenna_gain_dbi==6.&&
+          virtual_settings(legacy,matrix,fast,tunnel,"matrix",false,false).antenna_gain_dbi==0.,
+          "Local directional gain followed the peer or leaked into a terrestrial radio");
+    matrix.set_station_gain("auto");
+    matrix.select(F::satellite_peer_gain,"same");
     matrix.edit(F::satellite_latitude,std::to_string(overhead->latitude_deg));
     matrix.edit(F::satellite_longitude,std::to_string(overhead->longitude_deg));
     matrix.activate(ui::Command::satellite_set_site);

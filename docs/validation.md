@@ -93,7 +93,79 @@ The simulations keep the physical receiver and its impairments.
 These are offline scheduling and native receiver checks. The dated
 field results below retain their original schedules and RF conditions.
 
+### Word energy, antenna gains and field checks
+
+The [matched week and five-relay study](../_ref/satellites/20270101-matrix-admission/README.md)
+compares 110 identical Cedar Park opportunities before and after the
+[word-energy change](matrix-satellite.md#word-energy-and-reserve).
+Conditional admissions at 13, 8 and 6 dB went from **14, 58 and 74**
+to **31, 69 and 78**. Every previous admission still had an offer at
+the same reserve. Each new booking passed preflight at both ends of
+the 15 s launch allowance. These are offline predictions on archived
+elements. The explicit Loveland check kept 7, 21 and 23 bookings.
+
+The scheduler integrates the two-leg signal in linear units on the actual
+interleaved tones of each word. A proportional outage correction initially
+overcredited paths with strong signal during the possible gap. The current
+estimate allows any lost subset up to the calendar bound and credits only
+the weakest surviving set. A raw variance penalty also rejected a four-word
+AO-7 path despite more than 43 dB of instantaneous headroom. Bounding the
+credit for unusually bright placements restores monotonicity on the planning
+grid and preserves pointwise lower bounds for receiver disks.
+[Analytic controls](../tests/matrix_satellite_energy.hpp) include bright
+tones, true zero intervals, delayed openings and 4+5 interleaved groups.
+An independent calculation in [the transfer test](../tests/test_satellite_transfer.cpp)
+integrates the actual orbit at two points per tone and solves the cap by
+bisection. The installed RS-44 example admits the 25-mile disk and vetoes
+the 50-mile disk. A separate receiver fails despite full visibility.
+
+[Controlled native replays](../_ref/satellites/20270101-matrix-admission/fades.md)
+limit the interpretation. Two 24-of-96 cases recovered despite modeled
+rejection. A single +20 dB excursion at the lower baseline caused a
+miss despite adequate modeled energy. The estimator represents gradual
+orbital variation and is neither a simulation of those fast changes nor
+a guaranteed receiver threshold. The physical channel, including antenna
+orientation, fading, interruptions and actual receiver location, still
+feeds the native detector.
+
+The GUI uses the installed vertical through 5 dBi, independently for TX
+and RX. Auto and explicit zero therefore give the same result. Larger
+values assume a tracking antenna. The tests include mixed antennas on
+SO-50 and independent virtual radio legs. Satellite Tunnel retains packet
+capture and record recovery constraints. Its ISS and SONATE-2 checks
+exercise the new gain boundary. Earlier numeric-zero results below
+refer to the previous flat study controls.
+
+At the original RS-44 slot, the [fixed booking check](../_ref/satellites/20270101-matrix-admission/linear.md#did-the-original-rs-44-booking-need-positive-snr)
+found **10.81 dB** usable headroom at Loveland over the eight possible
+UTC openings. This compares with 8.00 dB at the weakest instant and
+about 10.19 dB from the pooled field observation. The model allows
+negative SNR in a 2.5 kHz reference bandwidth. The operating reserve
+remains 13 dB. The result does not identify the weakest decodable signal.
+
+The native SONATE-2 exchange, virtual packet relay and virtual Auto
+practice calculation all use the declared gain before obstructions.
+The original [survey](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
+assumes net vertical gain. The study-only flag preserved its prior
+model outputs exactly at 14 instants on one pass with four seeded cases
+each, including signed fields, capture status, received C/N₀, uplink
+power and spacecraft EIRP. This control is unavailable from the GUI.
+
+On January 1, 2027, **62 distinct CTest cases passed** across the
+shared contract and focused Matrix, satellite, Tunnel and virtual tests
+in the Release dev build. The first `gui_matrix` run assumed a 30 s
+booking that the installed 0 dBi path could not support. The corrected
+test checks refusal at Auto and numeric zero, then verifies the same
+30 s floor and 13 dB reserve with 5 dBi verticals (13.40 dB predicted).
+The full `gui_matrix` rerun passed. In `virtual_tunnel_gui` the guest
+displayed the scheduled page and host playback completed. In
+`virtual_tunnel_aged` the guest heard positions without recovering the
+page. These offline checks cover selected tests and include no live RF.
+
 ### Auto station losses and pass admission
+
+The following comparisons describe the earlier instantaneous admission
+rule and antenna menu at `c2eec21b`. See the updated rules above.
 
 The [archived RS-44 comparison](../_ref/satellites/RS-44/20270101-link-budget/AUTO.md)
 uses the same word, site geometry, drive and noise weights in four

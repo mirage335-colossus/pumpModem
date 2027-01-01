@@ -193,7 +193,7 @@ const std::vector<Control>& console_screen() {
             transceiver(Kind::choice,Field::transceiver_shift,Slot::transceiver_shift,"Shift osc.",
                 "Allow for both stations' RF errors. Use a wider model for a less stable peer. Direct control limits precision to supported radio classes."),
             transceiver(Kind::choice,Field::transceiver_gain,Slot::transceiver_gain,"Gain (dBi)",
-                "For Matrix and Tunnel LEO planning, Auto assumes a 0 dBi vertical with 3 dB installation loss and up to 12 dB extra loss overhead. A number gives net gain toward the satellite, including feedline loss. Legacy uses 0 dBi for Auto. Peer and QO-100 gains can be set separately."),
+                "For Matrix and Tunnel LEO planning, Auto means 0 dBi. Gains through 5 dBi use a vertical with 3 dB installation loss plus up to 12 dB more overhead. Above 5 dBi enter directional gain toward the satellite, including feedline loss. Margin is extra. Legacy uses 0 dBi for Auto. Peer and QO-100 gains can be set separately."),
             transceiver(Kind::text,Field::transceiver_fhss_lower,Slot::transceiver_fhss_lower,"FHSS Lower",
                 "Lower hopping offset in Hz from RF shift. Satellite hopping is disabled."),
             transceiver(Kind::text,Field::transceiver_fhss_upper,Slot::transceiver_fhss_upper,"FHSS Upper",

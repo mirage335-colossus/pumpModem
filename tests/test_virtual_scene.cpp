@@ -193,7 +193,7 @@ void relay_dials(const RelayFixture& fixture,std::array<Input,3>& stations) {
     stations[2].radio.rx_hz=rx.downlink_hz;
 }
 
-bool relay_packet(Scene& scene,std::array<Input,3>& stations,const RelayFixture& fixture,
+bool relay_packet(auto& scene,std::array<Input,3>& stations,const RelayFixture& fixture,
                   double start,bool complete=true,bool collide=false,bool distort=false,
                   bool random_audio=false,bool gap=false) {
     using namespace datapump;
@@ -483,6 +483,53 @@ void regenerative_tunnel_scene_requires_a_complete_real_uplink_and_tracks_receiv
           "below-horizon geometry produced a regenerative return");
 }
 
+void packet_antenna_legs(const RelayFixture& fixture) {
+    // Inspect the regenerated carrier before FM limiting hides amplitude.
+    struct Probe {
+        SatellitePaths paths{RelayTranslation{}};
+        PacketRelay relay;
+        explicit Probe(unsigned norad):relay(norad){}
+        void mix(std::span<const Input> stations,std::span<Output>,double utc) {
+            relay.advance(stations,utc,paths);
+        }
+    };
+    const auto norad=fixture.orbit.norad();
+    const bool iss=norad==25544;
+    // At the two fixed December ISS passes these powers are below capture
+    // with a 5 dBi installed vertical, but inside with a 6 dBi beam.
+    const double watts=!iss?50.:fixture.relay->id=="iss-vhf"?.2:1.5;
+    auto stations=relay_stations(fixture,watts);
+    relay_dials(fixture,stations);
+    const double at=fixture.start+fixture.up_seconds+.4;
+    auto rx=stations[1].radio;
+    rx.downlink_loss_db=100.;
+    rx.antenna_gain_dbi=6.;
+    if(iss) {
+        Probe vertical(norad);
+        stations[0].radio.antenna_gain_dbi=5.;
+        (void)relay_packet(vertical,stations,fixture,fixture.start);
+        check(!vertical.relay.downlink(rx,at),"ISS vertical bypassed uplink installation or pattern loss");
+    }
+    Probe beam(norad);
+    stations[0].radio.antenna_gain_dbi=6.;
+    (void)relay_packet(beam,stations,fixture,fixture.start);
+    const auto field=[&](double gain) {
+        auto listener=rx;
+        listener.antenna_gain_dbi=gain;
+        const auto ray=beam.relay.downlink(listener,at);
+        check(ray&&std::abs(ray->field)>0&&std::abs(ray->field)<.7,"Missing or limited packet return");
+        return ray->field;
+    };
+    const auto look=beam.paths.regenerative_orbit(norad).value().at(at+.01,fixture.site).value();
+    const double pattern=-20.*std::log10(std::cos(look.elevation_deg*std::numbers::pi/180.));
+    const auto db_step=[&](double a,double b){return 20.*std::log10(field(b)/field(a));};
+    check(std::abs(db_step(-3.,5.)-8.)<1.e-6&&std::abs(db_step(5.,6.)-4.-pattern)<1.e-6,
+          "Packet receiver gain did not remove exactly one installed vertical pattern");
+    rx.downlink_loss_db=190.;
+    check(std::abs(db_step(5.,6.)-(iss?1.:4.+pattern))<1.e-6,
+          "Packet receiver did not respect the service's modeled or selected loss floor");
+}
+
 void iss_packet_scene_keeps_aging_predictions_physical_on_both_bands() {
     using namespace datapump;
     for(const auto* id:{"iss-vhf","iss-uhf"}) {
@@ -495,6 +542,7 @@ void iss_packet_scene_keeps_aging_predictions_physical_on_both_bands() {
         const auto high=std::ranges::find_if(passes,[](const auto& pass){return pass.peak_elevation_deg>=30.;});
         check(high!=passes.end(),"No fresh ISS control pass");
         good.start=high->peak_utc-10.;
+        packet_antenna_legs(good);
         const auto watts=satellite::ic7100_power_scale_watts(good.relay->uplink_hz);
         auto stations=relay_stations(good,watts);
         relay_dials(good,stations);
@@ -998,6 +1046,7 @@ int main() {
         terrestrial_spread_uses_shared_profiles_and_keeps_echo_tail();
         simplex_and_station_limit_are_enforced();
         regenerative_tunnel_scene_requires_a_complete_real_uplink_and_tracks_receivers();
+        packet_antenna_legs(relay_fixture());
         relay_diagnostics_explain_one_outcome_per_attempt();
         iss_packet_scene_keeps_aging_predictions_physical_on_both_bands();
         std::cout << "virtual RF scene checks passed\n";

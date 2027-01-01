@@ -2400,6 +2400,7 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                     if (p.mfsk_message_words) cutoff = std::max(cutoff, plan.search.energy_cutoff_for(p, false));
                     const auto minimum_tones = (channel.doppler_hz ? 2. : 1.) * cutoff * cutoff *
                         illuminated / (p.position_count() - illuminated);
+                    plan.mfsk_minimum_tones = minimum_tones;
                     if (local && .5 * *aperture.carrier_slew_hz_per_second * p.mfsk_history_span() /
                         (p.iq_rate_hz() * (1. - aperture.clock_trial_ppm * 1.e-6)) > drift_room) {
                         if (p.mfsk_interleave_depth() > 1) continue;

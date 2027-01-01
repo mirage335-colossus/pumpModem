@@ -19,8 +19,8 @@ struct Radio {
     double power_w = 10;
     // Positive excess above estimated requirement before extra attenuation.
     double margin_db = 0, required_cn0_db = 0;
-    // Tunnel listener model. Values come from its operator controls: antenna
-    // gain -12..40 dBi, indoor loss 0..23 dB, and path loss 100..200 dB.
+    // Local LEO antenna gain on TX and RX (-12..40 dBi, Auto = 0).
+    // Indoor (0..23 dB) and loss floor (100..200 dB) are Tunnel RX controls.
     double antenna_gain_dbi = 0, indoor_loss_db = 0, downlink_loss_db = 145;
     std::uint32_t site_valid = 0, norad = 0;
     Mode rx_mode = Mode::usb, tx_mode = Mode::usb;

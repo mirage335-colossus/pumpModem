@@ -296,30 +296,61 @@ void to108_public_pages() {
         return plan_transfer(orbit,op,tx,rx,s,op.window.start_utc,1,matrix::satellite_quiet_slots,0,
                              SatelliteSchedule::conditional);
     };
-    // The former common-window estimates were 0.75 and 1.75 dB short.
-    // Now both Auto schedules fit locally but fail the same receiver veto.
+    // The 13 dB reserve used to reject Fort Worth on both calendars.
+    // A brief loss near the edge of the high-power plateau no longer
+    // determines whether a complete, interleaved DATA word fits.
     auto broadcast=op;
     broadcast.check_receiver=false;
     for(double floor:{0.,45.}) {
         auto s=settings;
         s.minimum_word_seconds=floor;
-        const auto local=plan_transfer(orbit,broadcast,tx,tx,s,op.window.start_utc,1,
-            matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
-        const auto checked=assess_transfer(orbit,op,tx,rx,s,op.window.start_utc,1,
-            matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
-        check(local&&local->broadcast&&local->coverage_fraction==0.&&!local->receiver_margin_db&&
-              local->min_margin_db>=s.margin_db&&std::abs(local->start_utc-1798604587.52)<.001&&
-              std::abs(local->end_utc-local->start_utc-56.32)<.001&&
-              live_path_fits(orbit,*local,{},tx,tx,0,s,local->start_utc)&&
+        const auto general=[&] {
+            return plan_transfer(orbit,broadcast,tx,tx,s,op.window.start_utc,1,
+                matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
+        };
+        const auto assessed=[&] {
+            return assess_transfer(orbit,op,tx,rx,s,op.window.start_utc,1,
+                matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
+        };
+        const auto local=general();
+        const auto admitted=schedule(s);
+        const double opening=floor?1798604587.52:1798604562.432;
+        const double duration=floor?56.32:98.304;
+        check(local&&local->broadcast&&local->coverage_fraction==(floor?0.:.0625)&&!local->receiver_margin_db&&
+              std::abs(local->start_utc-opening)<.001&&std::abs(local->end_utc-local->start_utc-duration)<.001&&
+              local->weakest_sample_margin_db&&std::abs(local->min_margin_db-(floor?14.351:13.452))<.01&&
+              (floor||*local->weakest_sample_margin_db<s.margin_db)&&
+              admitted&&admitted->opening==local->opening&&admitted->end_utc==local->end_utc&&
+              admitted->coverage_fraction==local->coverage_fraction&&admitted->min_margin_db==local->min_margin_db&&
+              admitted->receiver_margin_db&&std::abs(*admitted->receiver_margin_db-(floor?13.018:13.367))<.01&&
+              live_path_fits(orbit,*admitted,{},tx,rx,0,s,admitted->start_utc)&&
+              live_path_fits(orbit,*admitted,{},tx,rx,0,s,admitted->start_utc+op.launch_slack_seconds),
+              "TO-108 lost a complete word or let the receiver change its Auto schedule");
+        // A 50-mile disk fails at the original opening. A stricter
+        // reserve forces a Self fallback which still cannot cover 100 miles.
+        op.reception_radius_miles=50;
+        const auto area=assessed();
+        check(!area.transfer&&area.failure==SatellitePassAssessment::receiver_unreachable&&
+              !area.sensitivity_deficit_db&&!live_path_fits(orbit,*admitted,{},tx,rx,50,s,admitted->start_utc),
+              "TO-108 accepted a point forecast for a wider reception area");
+        op.reception_radius_miles=100;
+        s.margin_db=14.;
+        const auto fallback=general();
+        const auto checked=assessed();
+        check(fallback&&fallback->broadcast&&fallback->coverage_fraction==0.&&!fallback->receiver_margin_db&&
+              fallback->min_margin_db>=s.margin_db&&
+              std::abs(fallback->start_utc-(floor?opening:1798604574.72))<.001&&
+              std::abs(fallback->end_utc-fallback->start_utc-duration)<.001&&
+              live_path_fits(orbit,*fallback,{},tx,tx,0,s,fallback->start_utc)&&
               !checked.transfer&&checked.failure==SatellitePassAssessment::receiver_unreachable&&
               !checked.sensitivity_deficit_db,
               "TO-108 receiver changed the local fallback or became a sensitivity deficit");
-        // A further quarter dB of reserve now defeats even the local
-        // fallback. Auto can still recover before the original calendars.
-        s.margin_db+=.25;
-        const auto near=assess_transfer(orbit,op,tx,rx,s,op.window.start_utc,1,
-            matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
-        check(!near.transfer&&near.sensitivity_deficit_db==(floor?.5:.25),
+        // Compare both calendars at the same reserve, just above the
+        // integrated limit of the more sensitive sparse page.
+        op.reception_radius_miles=0;
+        s.margin_db=15.;
+        const auto near=assessed();
+        check(!near.transfer&&near.sensitivity_deficit_db==(floor?.75:.25),
               "TO-108 lost the short page advantage at the reserve boundary");
     }
     const auto automatic=settings;

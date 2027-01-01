@@ -173,6 +173,9 @@ struct LinkPlan {
     // Mean on-bin projection cost of the transmitted keyed transitions.
     // Included once in required_en0_db, without assuming any RF gain.
     double mfsk_glide_loss_db = 0;
+    // Uniform placement count at which the signal's own contribution
+    // to row variance saturates the MFSK acquisition statistic.
+    double mfsk_minimum_tones = 0;
 };
 
 // Returns a theoretical energy estimate and a receiver search proposal ranked

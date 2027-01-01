@@ -207,8 +207,10 @@ identify activity to someone who already knows about the experiment.
   initial buffering and cannot detect interruptions after output reaches
   the operating system. They do not count modem capture losses.
 * On the host, check the planned power and drive, prediction age,
-  approximate peak elevation, headroom after the link reserve and
-  `screened` opportunities. The header shows current settings, which
+  approximate peak elevation and `screened` opportunities. For a
+  scheduled Tunnel page, `headroom_dB` reports the smaller of the
+  uplink and downlink planning margins across active keys. The downlink
+  margin already includes the requested reserve. The header shows current settings, which
   may have changed since transmission. Compare each `p` with the
   corresponding relay emission or rejection and its reason.
   `uplink_residual_Hz` and `downlink_residual_Hz` show the largest signed
@@ -443,15 +445,36 @@ an unedited default or saved location. [Matrix](matrix-satellite.md#set-a-recept
 and [Satellite Tunnel](satellite-tunnel.md#automatic-target-schedule) use
 their normal broadcast scheduling rules in virtual sessions. **Other**
 can exclude a pass but cannot move the broadcast or either radio.
-Set the guest's **Self** to the site you want to test.
+Set the guest's **Self** to the site you want to test. The
+[LEO antenna rule](matrix-satellite.md#antenna-gain-and-station-loss)
+applies to both planners. **Auto** means 0 dBi. All gains through 5 dBi
+use the installed vertical. Above 5 dBi the planner assumes a tracking
+directional antenna.
+
+For a Matrix LEO transmission, each radio's own **Gain (dBi)** determines
+its field on its leg. The sender's **Peer RX gain** is a planning input
+only. A vertical keeps its declared gain, pays the 3 dB installation
+allowance once and uses the signed antenna projection. Near zenith
+the simulated null can exceed the planner's 12 dB pattern limit.
+A directional antenna keeps its net on-axis gain while tracking.
+Spacecraft orientation and polarization still affect both cases.
+
+ISS packet and SONATE-2 stations also classify the transmitting and
+listening antennas separately, before any obstruction or indoor loss.
+The virtual ISS path retains the selected downlink loss as a floor.
+SONATE-2 uses the signed field on each leg, including spacecraft attitude
+and polarization. Successful capture regenerates the packet at the
+spacecraft's modeled output. Increasing uplink watts cannot increase
+that output. The virtual scheduling check and the generated waveform
+use the same antenna rule. Actual recovery still depends on the guest's
+site, receiver and noise.
 
 The model uses local orbital predictions, the two ranges and Doppler
 shifts, mode-specific translation or inversion, spacecraft health and
-frequency errors, and signed vertical-antenna fields. It adds fixed
+frequency errors and signed antenna fields. It adds fixed
 site-dependent directional shadows of up to 15 dB and narrow nulls of up
 to 25 dB on each leg so a moving pass can cross the failure threshold
-repeatedly. This deliberately tests adverse
-installed verticals. See the [field evidence and stress assumptions](../_ref/satellite/Astra-6.3/virtual-pass.md),
+repeatedly. See the [field evidence and stress assumptions](../_ref/satellite/Astra-6.3/virtual-pass.md),
 including the moving SONATE-2 tests.
 
 **Practice correcting a linear transponder.** A new virtual host draws

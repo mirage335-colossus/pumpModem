@@ -5,6 +5,7 @@
 #include "datapump/tunnel/stream.hpp"
 #include "datapump/tunnel/sonate_receiver.hpp"
 #include "datapump/virtual_radio/device.hpp"
+#include "datapump/satellite/station_loss.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include <array>
 #include <functional>
@@ -18,6 +19,9 @@
 
 namespace datapump::gui::tunnel_ui {
 enum class SweepPolicy { pass_budget, automatic, page, twice, three_times };
+// Reference is for direct scalar experiments. Every GUI selection resolves
+// both the station gain and its propagation model together.
+enum class Antenna { reference, automatic, vertical, directional };
 // Two erroneous coordinates consume four positions of page redundancy.
 inline constexpr unsigned practice_repair_reserve=4;
 using RelaySelection=std::set<std::string,std::less<>>;
@@ -63,7 +67,15 @@ struct Settings {
     unsigned usable_reply_percent=50;
     bool multipass=false,record_pass=false;
     tunnel::DownlinkConfig downlink;
-    bool automatic_antenna=false; // Numeric gain is already a net station estimate.
+    Antenna antenna=Antenna::reference;
+    void select_gain(std::optional<double> dbi) {
+        downlink.antenna_gain_db=dbi.value_or(0.);
+        antenna=!dbi?Antenna::automatic:
+            satellite::uses_vertical_antenna(*dbi)?Antenna::vertical:Antenna::directional;
+    }
+    bool vertical_antenna() const {
+        return antenna==Antenna::automatic||antenna==Antenna::vertical;
+    }
     unsigned pass_percent=0;
     SweepPolicy sweep_policy=SweepPolicy::automatic;
     // Zero selects orbit-predicted geometry; nonzero is an explicit fixture pass.

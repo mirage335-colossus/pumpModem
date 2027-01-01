@@ -51,9 +51,19 @@ void fixed_power(std::string_view selection,Radio& out) {
     if(const auto p=ui::satellite_power_selection(selection);p&&!p->automatic()&&
        std::isfinite(p->watts)&&p->watts>0)out.power_w=p->watts;
 }
+double parse_db(std::string_view value,double fallback) {
+    int parsed=0;
+    const auto result=std::from_chars(value.data(),value.data()+value.size(),parsed);
+    return result.ec==std::errc{}&&result.ptr==value.data()+value.size()?
+        static_cast<double>(parsed):fallback;
+}
 void matrix_settings(const matrix_ui::Controller& matrix,Radio& out,bool satellite_active) {
     if(const auto site=matrix.radio_site())set_site(*site,out);
     if(satellite_active) {
+        // Each real or virtual guest declares its own antenna. The peer
+        // estimate is advisory and never changes either local RF leg.
+        if(matrix.field(F::satellite_orbit).selected!="geo")
+            out.antenna_gain_dbi=parse_db(matrix.field(F::satellite_gain).selected,0.);
         // Ground dials include IF and Doppler corrections, and some relay
         // bands overlap. A future reservation may also differ from live RX.
         const auto& target=matrix.field(F::satellite_target).selected;
@@ -82,12 +92,6 @@ void tunnel_settings(const tunnel_ui::Controller& tunnel,Radio& out) {
     if(const auto site=tunnel.radio_site())set_site(*site,out);
     if(const auto* relay=datapump::tunnel::relay(tunnel.field(F::tunnel_target).selected);relay&&relay->norad>0)
         out.norad=static_cast<std::uint32_t>(relay->norad);
-    const auto parse_db=[](std::string_view value,double fallback) {
-        int parsed=0;
-        const auto result=std::from_chars(value.data(),value.data()+value.size(),parsed);
-        return result.ec==std::errc{}&&result.ptr==value.data()+value.size()?
-            static_cast<double>(parsed):fallback;
-    };
     out.downlink_loss_db=parse_db(tunnel.field(F::tunnel_downlink_loss).selected,
                                   datapump::tunnel::DownlinkConfig::typical_loss_db);
     out.antenna_gain_dbi=parse_db(tunnel.field(F::tunnel_gain).selected,0.);

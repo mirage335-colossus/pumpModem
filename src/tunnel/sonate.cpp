@@ -1,5 +1,6 @@
 #include "datapump/tunnel/sonate.hpp"
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/station_loss.hpp"
 #include "../channel_random_process.hpp"
 
 #include <algorithm>
@@ -61,7 +62,8 @@ struct Attitude {
 struct Link {
     double loss,field,pattern;
 };
-Link link(satellite::Site site,const satellite::Position& look,Vec arm,double tecu,bool uplink) {
+Link link(satellite::Site site,const satellite::Position& look,Vec arm,
+          const SonateScenario& s,double gain_dbi,bool uplink) {
     bound(look.elevation_deg,-90,90);
     bound(look.range_km,1.,50000.);
     bound(look.azimuth_deg,-360,360);
@@ -77,14 +79,19 @@ Link link(satellite::Site site,const satellite::Position& look,Vec arm,double te
     const auto incidence=std::sqrt(1-std::pow(ratio*std::cos(el),2));
     const auto pierce=up*ratio+ray*(incidence-ratio*std::sin(el));
     const auto magnetic=(Vec{0,0,1}+pierce*(-3.*pierce.z))*(30.e-6*ratio*ratio*ratio);
-    const auto rotation=(uplink?1.:-1.)*2.36e-14*magnetic.dot(ray)*(tecu*1.e16/incidence)/(ghz*ghz);
+    const auto rotation=(uplink?1.:-1.)*2.36e-14*magnetic.dot(ray)*(s.vertical_tecu*1.e16/incidence)/(ghz*ghz);
+    // A tracked antenna has unit transverse field in the elevation plane,
+    // including at zenith. Keep the spacecraft pattern and signed rotation.
+    const bool vertical=s.net_vertical_reference||satellite::uses_vertical_antenna(gain_dbi);
+    const Vec ground=vertical?up:up*std::cos(el)+horizontal*(-std::sin(el));
     const auto axial=ray.dot(arm);
-    const auto field=(up.dot(arm)-std::sin(el)*axial)*std::cos(rotation)+
-                     ray.cross(up).dot(arm)*std::sin(rotation);
+    const auto projection=vertical?up.dot(arm)-std::sin(el)*axial:ground.dot(arm);
+    const auto field=projection*std::cos(rotation)+ray.cross(ground).dot(arm)*std::sin(rotation);
     // Retain the shared low-angle path allowance. The signed dot product
     // accounts for both antenna patterns and polarization, exactly once.
+    const double installation=vertical&&!s.net_vertical_reference?satellite::installation_allowance_db:0.;
     const double loss=satellite::path_loss_db(sonate_frequency_hz,look.range_km,look.elevation_deg)
-                      -satellite::polarization_allowance_db;
+                      -satellite::polarization_allowance_db+installation;
     return {loss,field,std::max(0.,1.-axial*axial)};
 }
 double field_db(double field) {return 20.*std::log10(std::max(1.e-5,std::abs(field)));}
@@ -110,6 +117,7 @@ void validate(const SonateScenario& s) {
     bound(s.vertical_tecu,0,200);
     bound(s.tx_watts,1e-6,1500);
     bound(s.tx_gain_dbi,-100,100);
+    bound(s.tx_obstruction_db,0,100);
     bound(s.uplink_midpoint_dbm,-160,-50);
     bound(s.greeting_seconds,0,120);
     bound(s.busy_fraction,0,1);
@@ -123,14 +131,14 @@ struct Uplink {
 Uplink uplink(const SonateGeometry& g,const SonateScenario& s) {
     const Attitude attitude{direction(s.seed,1),direction(s.seed,3),s.spin_deg_s};
     const double peak_gain_db=10*std::log10(1.5)-s.spacecraft_loss_db;
-    const double up_power=30+10*std::log10(s.tx_watts)+s.tx_gain_dbi+peak_gain_db;
+    const double up_power=30+10*std::log10(s.tx_watts)+s.tx_gain_dbi+peak_gain_db-s.tx_obstruction_db;
     Uplink result;
     double previous=0;
     for(unsigned i=0;i<3;++i) {
         const auto& position=g.up[i];
         result.visible&=position.elevation_deg>=0;
         const auto path=link(g.source,position,
-            attitude.at(g.start_utc+.5*i*g.up_seconds),s.vertical_tecu,true);
+            attitude.at(g.start_utc+.5*i*g.up_seconds),s,s.tx_gain_dbi,true);
         const auto power=up_power-path.loss+field_db(previous*path.field<0?0.:path.field);
         result.minimum_dbm=i?std::min(result.minimum_dbm,power):power;
         previous=path.field;
@@ -180,14 +188,15 @@ SonateStatus sonate_capture(const SonateGeometry& g,const SonateScenario& s,doub
 }
 
 double sonate_downlink_field(satellite::Site destination,const satellite::Position& look,
-                             double utc,const SonateScenario& s) {
+                             double utc,const SonateScenario& s,double rx_gain_dbi) {
     bound(destination.latitude_deg,-90,90);
     bound(destination.longitude_deg,-180,180);
     bound(destination.altitude_m,-1000,100000);
     bound(utc,0,1e11);
+    bound(rx_gain_dbi,-100,100);
     validate(s);
     const Attitude attitude{direction(s.seed,1),direction(s.seed,3),s.spin_deg_s};
-    const auto path=link(destination,look,attitude.at(utc),s.vertical_tecu,false);
+    const auto path=link(destination,look,attitude.at(utc),s,rx_gain_dbi,false);
     const double peak_gain_db=10*std::log10(1.5)-s.spacecraft_loss_db;
     return path.field*std::pow(10.,(peak_gain_db-path.loss)/20.);
 }
@@ -212,7 +221,8 @@ SonateExchange sonate_exchange(const SonateGeometry& g,const SonateScenario& s,c
     bool visible=up.visible;
     std::array<Link,3> down;
     for(unsigned i=0;i<3;++i) {
-        down[i]=link(g.destination,g.down[i],attitude.at(reply+.5*i*g.down_seconds),s.vertical_tecu,false);
+        down[i]=link(g.destination,g.down[i],attitude.at(reply+.5*i*g.down_seconds),s,
+                     base.antenna_gain_db,false);
         visible&=g.down[i].elevation_deg>=0;
     }
     x.uplink_dbm=up.minimum_dbm;

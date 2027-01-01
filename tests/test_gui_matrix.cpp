@@ -2399,7 +2399,17 @@ void matrix_pass_use_controls() {
     check(panel.select(F::satellite_relay_gaps,"auto")&&panel.select(F::satellite_pass_use,"30"),
           "Could not restore a fixed LEO word duration");
     poll();
-    check(panel.queue_live(utc,1,0,true)&&panel.pending()->link.inputs.interruption.minimum_word_seconds==30,
+    // A fixed 30 s floor no longer fits this overhead track with two
+    // installed 0 dBi verticals. Retain the same floor and reserve.
+    check(!panel.queue_live(utc,1,0,true)&&!panel.pending()&&
+          panel.select(F::satellite_gain,"0"),"A weak Auto path was booked or numeric zero was lost");
+    poll();
+    check(!panel.queue_live(utc,1,0,true)&&!panel.pending()&&
+          panel.select(F::satellite_gain,"5"),"Zero gain bypassed the installed vertical losses");
+    poll();
+    check(panel.queue_live(utc,1,0,true)&&panel.pending()->link.inputs.interruption.minimum_word_seconds==30&&
+          panel.pending()->min_margin_db>=13.&&panel.pending()->link.relay.uplink_station_loss_db>=3.&&
+          panel.pending()->link.relay.downlink_station_loss_db>=3.,
           "The scheduled profile ignored the selected word floor");
     poll();
     check(panel.tracking_interruption()==panel.pending()->link.inputs.interruption&&

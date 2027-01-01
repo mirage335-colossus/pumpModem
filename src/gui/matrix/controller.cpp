@@ -2758,7 +2758,7 @@ struct Controller::Impl {
 
     ConsoleLink console_link(const datapump::matrix::Profile& profile,const SatelliteTransfer* pass=nullptr) const {
         // The public calendar can use a reference C/N₀ solely to choose a
-        // waveform. Only a reservation supplies a minimum over the RF window.
+        // waveform. Use the reservation's limiting word or shared floor.
         if(pass)return {profile,pass->min_margin_db,true};
         if(scheduled_channel_required())return {profile,{}};
         return {profile, applied_link ? std::optional(applied_link->margin_db) : std::nullopt};

@@ -10,9 +10,9 @@
 
 namespace datapump::satellite {
 
-// Signed field transfer between a ground vertical and a spacecraft whip.
-// Both antennas are approximated by short dipoles. The station's declared
-// net gain is broadside. Include 1.5 directivity and spacecraft loss
+// Signed field transfer between a ground antenna and a spacecraft whip.
+// A vertical has a short dipole pattern. A tracked directional antenna
+// keeps its declared on-axis gain. Include 1.5 directivity and spacecraft loss
 // separately from conducted PA power. Both arms rotate on one rigid body.
 class VerticalAttitude {
     static constexpr double rad=std::numbers::pi/180.;
@@ -33,15 +33,17 @@ class VerticalAttitude {
         const double c=std::cos(angle);
         return arm*c+spin.cross(arm)*std::sin(angle)+spin*(spin.dot(arm)*(1.-c));
     }
-    double field(Site site,const Position& p,V whip,double vertical_tecu,bool uplink) const {
+    double field(Site site,const Position& p,V whip,double vertical_tecu,bool uplink,bool vertical) const {
         const double lat=site.latitude_deg*rad,lon=site.longitude_deg*rad;
         const double az=p.azimuth_deg*rad,el=p.elevation_deg*rad;
         const V up=spherical(std::sin(lat),lon),east{-std::sin(lon),std::cos(lon),0};
         const V horizontal=up.cross(east)*std::cos(az)+east*std::sin(az);
         const V ray=horizontal*std::cos(el)+up*std::sin(el);
-        // Transverse projection includes BOTH terminal patterns and
-        // polarization mismatch. A null can reverse phase.
-        double projection=up.dot(whip)-up.dot(ray)*ray.dot(whip);
+        // A tracking antenna stays polarized in the elevation plane.
+        // Construct its transverse unit vector directly, even at zenith.
+        // A fixed vertical additionally loses cos(el) in amplitude.
+        const V ground=vertical?up:up*std::cos(el)+horizontal*(-std::sin(el));
+        double projection=ground.dot(whip)-ground.dot(ray)*ray.dot(whip);
         if(vertical_tecu>0.) {
             // ITU-R P.531-16 (4). Approximate the below-spacecraft
             // electron column by a 350 km shell and the magnetic field
@@ -56,7 +58,7 @@ class VerticalAttitude {
             // Both rays use the outward unit vector. For reception project
             // onto the rotated spacecraft field instead of rotating TX up.
             projection=projection*std::cos(angle)+
-                ray.cross(up).dot(whip)*std::sin(uplink?angle:-angle);
+                ray.cross(ground).dot(whip)*std::sin(uplink?angle:-angle);
         }
         return projection*field_scale;
     }
@@ -80,10 +82,10 @@ public:
     }
     struct Fields {double uplink,downlink;};
     Fields fields(Site station,const Position& up,Site peer,const Position& down,double turns,
-                  double vertical_tecu=0.) const {
+                  double vertical_tecu=0.,bool tx_vertical=true,bool rx_vertical=true) const {
         const double angle=turns*2.*std::numbers::pi;
-        return {field(station,up,rotate(rx,angle),vertical_tecu,true),
-                field(peer,down,rotate(tx,angle),vertical_tecu,false)};
+        return {field(station,up,rotate(rx,angle),vertical_tecu,true,tx_vertical),
+                field(peer,down,rotate(tx,angle),vertical_tecu,false,rx_vertical)};
     }
 };
 } // namespace datapump::satellite

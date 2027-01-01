@@ -359,7 +359,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     calibration.scrollable=true;calibration.hide_label=true;
     add(calibration,{814,567,386,116});
     setting(Kind::choice,F::satellite_peer_gain,{953,123,247,28},"Peer RX gain",
-        "LEO broadcast estimate and Other check. Same follows the local antenna setting. Auto models a 0 dBi vertical with 3 dB installation loss and up to 12 dB more near zenith. Numeric values are known net gains in dBi, including 0. Local listening, TX and the equal-station map keep the local setting.");
+        "LEO broadcast estimate and Other check. Same follows the local antenna. Auto means 0 dBi. Gains through 5 dBi use a vertical with 3 dB installation loss plus up to 12 dB more near zenith. Higher gains are directional. Local listening, TX and the equal-station map keep the local setting.");
     setting(Kind::choice,F::satellite_speed,{953,217,247,28},"Sim speed",
         "Target speed of the satellite clock. Listening advances only as fast as the receiver can process the audio.");
     setting(Kind::choice,F::satellite_ptt,{953,264,247,28},"PTT",

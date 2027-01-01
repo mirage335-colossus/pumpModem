@@ -91,6 +91,39 @@ void check_so50_path() {
             std::abs(full.samples.front().uplink_cn0_db_hz-budget.uplink_cn0_db_hz-3.-
                      20.*std::log10(std::abs(a.uplink)))<1.e-8,
             "SO-50 physical path double charged polarization, path or projection loss");
+    // Compare a 5 dBi vertical with a 6 dBi tracking antenna separately
+    // on each leg. The field already includes cos(elevation) in amplitude.
+    const auto mixed=[&](double tx,double rx) {
+        auto settings=s;
+        settings.gain_db=tx;
+        settings.peer_gain_db=rx;
+        settings.automatic_tx_antenna=uses_vertical_antenna(tx);
+        settings.automatic_rx_antenna=uses_vertical_antenna(rx);
+        return so50_path(t.orbit,*found,station,peer,settings,t.start,t.duration,reference,{34,12.});
+    };
+    const auto both=mixed(5.,5.),tracked_tx=mixed(6.,5.),tracked_rx=mixed(5.,6.);
+    const auto gain_step=[](double el) {
+        return 4.-20.*std::log10(std::cos(el*std::numbers::pi/180.));
+    };
+    unsigned comparisons=0;
+    for(std::size_t i=0;i<both.samples.size();++i) {
+        const auto& base=both.samples[i];
+        if(std::abs(base.downlink_amplitude)<.01)continue;
+        const auto& tx=tracked_tx.samples[i];
+        const auto& rx=tracked_rx.samples[i];
+        const auto when=t.start+i*both.interval;
+        require(tx.downlink_amplitude==base.downlink_amplitude&&
+                rx.uplink_cn0_db_hz==base.uplink_cn0_db_hz&&
+                std::abs(tx.uplink_cn0_db_hz-base.uplink_cn0_db_hz-
+                         gain_step(t.orbit.at(when,station)->elevation_deg))<1.e-7&&
+                std::abs(20.*std::log10(rx.downlink_amplitude/base.downlink_amplitude)-
+                         gain_step(t.orbit.at(when,peer)->elevation_deg))<1.e-7,
+                "SO-50 mixed antennas applied loss on the wrong leg or counted the projection twice");
+        ++comparisons;
+    }
+    const auto pointed=body.fields(station,up,peer,zenith,0.,0.,true,false);
+    require(comparisons>50&&a.uplink==pointed.uplink&&std::abs(pointed.downlink)>1.e-6,
+            "missing captured mixed antenna comparison or a tracking antenna inherited the zenith null");
     s.indoor_loss_db=10.;
     const auto indoors=path({34,12.});
     unsigned open=0;

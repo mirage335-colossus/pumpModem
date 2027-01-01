@@ -473,12 +473,13 @@ including observation scans. The sideband dial includes the audio carrier
 offset. IC-7100 control uses
 the paired IC-7100 USB codec, left input and stereo playback. Tunnel
 sets the radio mode, dial and oscillator profile. **Gain (dBi)** shares
-the station setting with Matrix and Legacy. Tunnel defaults to **Auto**
-for both ground stations. The [vertical antenna model](matrix-satellite.md#antenna-gain-and-station-loss)
-allows 3 dB for installation at each end and up to 12 dB more per end
-near zenith. It uses each site's own elevation. Enter a numeric net
-gain including feed loss to replace those allowances in the forecast.
-Numeric **0 dBi** gives a flat reference. Gain leaves TX power unchanged.
+the station setting with Matrix and Legacy. Tunnel uses the same gain
+for both ground stations in its forecast. **Auto** means **0 dBi**.
+For every value through **5 dBi**, including zero and negative gains,
+the [installed vertical model](matrix-satellite.md#antenna-gain-and-station-loss)
+keeps the declared gain and subtracts 3 dB for installation and up to
+12 dB more near zenith at each site. Above 5 dBi the forecast uses
+net directional gain toward the spacecraft. Gain leaves TX power unchanged.
 
 **FM-D drive.** Audio level sets deviation. On Auto, ordinary packets,
 active probes, noise and scheduled fields all use the paired IC-7100
@@ -544,13 +545,13 @@ See the [paired drive checks](matrix-satellite.md#transmitting-under-direct-cont
    standard packet attempt, so use scheduled fields for small high-sensitivity
    SONATE-2 text. Live scheduling requires at least 24 dB-Hz modeled USB-D
    C/N₀ for Sensitive or 32 dB-Hz for a pair, after the requested reserve. The scheduled preview shows
-   this comparison. With numeric 0 dBi and 145 dB outdoor loss, the
+   this comparison. With 0 dBi and 145 dB outdoor loss, the
    **scalar reference** of about 46 dB-Hz before the 6 dB reserve leaves
    **40 dB-Hz after margin**, about **16 dB** above the Sensitive threshold
    or **8 dB** above the paired one. Selecting 10 dB of indoor loss
    leaves about 30 dB-Hz, so only Sensitive meets this reference.
    The [pass forecast](#prediction-confidence) can admit fewer positions
-   once it checks the two actual paths. The
+   once it checks both paths, including each vertical's elevation loss. The
    [antenna and propagation model](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
    does not establish the actual loss at a given site or predict whether the
    satellite will repeat a particular uplink.
@@ -777,21 +778,27 @@ The sender cannot know a remote station’s actual search capacity.
 
 In the preview and outlook, **Self return** identifies the local check.
 **Self → Other** identifies the check at the selected receiver.
-**Auto vertical** or **net gain** identifies the antenna assumption.
-Compare usable and required exchanges or positions as well as the
-uplink and downlink margins. For each exchange,
-the forecast uses the planned watts, frequency, slant range, station
+Check the antenna label, for example **Auto vertical**, **5 dBi vertical**
+or **6 dBi directional**. **RF min** shows the minimum uplink and
+downlink margins alongside the usable and required records, exchanges
+or positions. For each exchange the forecast uses the planned watts,
+frequency, slant range, station
 radius and [antenna model](matrix-satellite.md#antenna-gain-and-station-loss)
 on the appropriate leg. A usable exchange needs a modeled packet input
 at the spacecraft of at least −113 dBm and a downlink that clears its
-profile threshold after indoor loss, noise and reserve. Raising uplink
-power cannot strengthen a regenerated reply.
+profile threshold after indoor loss, noise and reserve. The geometric
+loss on each leg includes 3 dB for polarization and up to 6 dB for
+low elevation in addition to the station loss. The requested **Margin**
+is extra downlink headroom. These allowances describe a scenario
+with limited field calibration. Raising uplink power cannot strengthen
+a regenerated reply.
 
 For a scheduled SONATE-2 page, count the distinct positions on usable
 replies. For ordinary trains, the planner checks whether the surviving
 exchanges can recover each protected record, including initialization
-and repair. A few weak exchanges need not cost an entire page. A good
-average alone cannot establish a fit. The [usable reply fraction](#sonate-field-profile-and-reply-planning),
+and repair. A few weak exchanges need not cost an entire page.
+When the planner cannot check a full record, as on a resumed transfer,
+each remaining exchange must qualify. The [usable reply fraction](#sonate-field-profile-and-reply-planning),
 interruption checks and virtual practice scenarios address additional
 risks. None establishes actual packet capture or delivery.
 
@@ -809,9 +816,10 @@ fit when Auto cannot. It needs a stronger signal. Repeating the
 with an explicit 12 dBi net gain at each ground station preserves the
 original sample. Auto rate had no complete window on either band.
 Of the first FM-D offers, 43 of 69 on VHF and 7 of 11 on UHF stayed
-within the later orbit’s limits for the whole train. With 0 dBi net
-gain, the new downlink check excludes all 11 UHF opportunities before
-the orbit comparison. The 12 dBi case isolates orbit errors. It does
+within the later orbit’s limits for the whole train. Even the flat
+0 dBi test reference excluded all 11 UHF opportunities before the
+orbit comparison. The GUI includes vertical losses at 0 dBi. The
+12 dBi case isolates orbit errors. It does
 not describe a typical vertical or verify activation, capture or delivery.
 
 **SONATE-2 without updates.** Count from the epoch of the elements.
@@ -1904,7 +1912,16 @@ noise before the USB filter. The 1×–3× profiles use equivalent post-FM
 audio with an illustrative transition near 40 dB-Hz. HF Best applies
 0.1 Hz / 0.5 ms spread, while None removes those rays. Both models allow
 controlled fading and interruptions. ISS uses an assumed 1 W, a 90 s fade
-and a 4% outage every 180 s. The SONATE-2 manual loss grid and fixed
+and a 4% outage every 180 s.
+
+Predicted ISS simulation checks each uplink at the planned watts. Below
+−113 dBm at the modeled spacecraft there is no regenerated reply. The
+downlink uses the exchange's loss at the center of **Other**, or **Self**
+when Other is clear. The station uncertainty disks and planning reserve
+do not attenuate the generated waveform. The standard receiver still
+has to decode the result.
+
+The SONATE-2 manual loss grid and fixed
 durations assume successful ingress, 0.5 W and a one-second interruption
 every two minutes. The grid uses predicted geometry for time available
 only. Earlier results with a 36 s fade and a 6% outage every 157 s describe
@@ -1938,7 +1955,12 @@ but cannot raise the power of a regenerated reply.
 
 The simulator checks for overlap with a greeting or other traffic, and
 models the chance that the complete uplink survives. It accounts for
-the ground vertical's overhead null and changing polarization on both legs.
+changing polarization on both legs. Each ground vertical through 5 dBi
+has a signed projection with a full overhead null and one 3 dB installation
+allowance. Higher gain models a directional antenna tracking the ray in
+the elevation plane. A shadow can lower power without changing the
+declared antenna type. The [historical survey](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
+keeps its original net vertical gains for reproducibility.
 Only surviving returns enter the regular receiver. The final status gives
 the causes of lost exchanges and the range of modeled midpoint C/N₀ for
 actual replies. These estimates do not change live transmit permissions,

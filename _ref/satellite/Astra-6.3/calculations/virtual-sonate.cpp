@@ -28,6 +28,7 @@ double correction(const satellite::Position& p) {
 Pass evaluate(const Track& track,int seed,int tecu) {
     Pass pass;
     tunnel::SonateScenario sc;
+    sc.net_vertical_reference=true; // Gain below corrects low-angle loss for the original net vertical.
     sc.seed=seed;
     sc.vertical_tecu=tecu;
     sc.greeting_seconds=sc.busy_fraction=0;

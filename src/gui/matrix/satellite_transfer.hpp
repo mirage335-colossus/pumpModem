@@ -70,8 +70,8 @@ FmPathSamples so131_path(const satellite::Orbit&,const satellite::Mode&,
     double start,double duration,double reference_cn0,So131Conditions);
 struct SatelliteTransfer {
     std::size_t index;
-    // Power is the planned opening setting. C/N0 and the waveform
-    // reflect the weakest sampled two-leg path over the reservation.
+    // Power is the opening setting. On an integrated reservation C/N0
+    // refers to the limiting word. The relay snapshot is instantaneous.
     SatelliteLink link;
     matrix::UtcTime opening;
     double start_utc, end_utc;
@@ -93,8 +93,8 @@ struct SatelliteTransfer {
     // Average receive-energy loss from the AO-7 keyed edge envelope. The
     // simulator restores this before applying the sample-domain ramp.
     double edge_ramp_loss_db=0;
-    // Independent minima across the reserved interval (including launch
-    // slack). These are forecasts. No incoming message or report is used.
+    // For scheduled MFSK, minimum usable word margin across interleaved
+    // DATA and launch times. Carrier and demand remain pointwise minima.
     double min_margin_db=0;
     double min_carrier_eirp_watts=0;
     double min_demand_fraction=0;
@@ -109,6 +109,8 @@ struct SatelliteTransfer {
     // Local TX preview only. The receiver must discover each group blind.
     std::size_t payload_words=0;
     double pass_target_seconds=0; // Desired total DATA time, independent of closing silence.
+    // Present when interleaved word energy governs the RF decision.
+    std::optional<double> weakest_sample_margin_db{};
     double grid_seconds() const {
         return std::chrono::duration<double>(link.plan.profile.utc_opening_period()).count();
     }

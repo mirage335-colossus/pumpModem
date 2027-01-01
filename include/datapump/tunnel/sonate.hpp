@@ -22,6 +22,11 @@ struct SonateScenario {
     double spin_deg_s=0, spacecraft_loss_db=2, vertical_tecu=5;
     double tx_watts=50, tx_gain_dbi=0, uplink_midpoint_dbm=-113;
     double greeting_seconds=1, busy_fraction=.04, busy_period_seconds=173;
+    // Obstructions reduce power without changing the declared antenna.
+    double tx_obstruction_db=0;
+    // Reproduce studies with fixed verticals and feed loss already
+    // included in the net broadside gains. Never enabled by the GUI.
+    bool net_vertical_reference=false;
 };
 struct SonateGeometry {
     double start_utc=0, up_seconds=0, down_seconds=0, delay_seconds=0;
@@ -39,11 +44,12 @@ SonateGeometry sonate_geometry(const satellite::Orbit&,const satellite::Adjustme
 SonateStatus sonate_capture(const SonateGeometry&,const SonateScenario&,double& uplink_dbm);
 
 // Signed downlink field ratio for one listener at one sample time. It includes
-// the spacecraft antenna peak gain, attitude/polarization and path loss, so
+// the spacecraft antenna peak gain, attitude/polarization, ground pattern
+// and installation loss. The declared gain selects the ground pattern, so
 // received C/N0 is output dBm + 20*log10(abs(field)) + receive gain - indoor
 // loss - noise density. Keep the sign for coherent carrier phase.
 double sonate_downlink_field(satellite::Site destination,const satellite::Position& look,
-    double utc,const SonateScenario&);
+    double utc,const SonateScenario&,double rx_gain_dbi);
 
 struct SonateExchange {
     SonateStatus status=SonateStatus::inactive;
@@ -51,7 +57,7 @@ struct SonateExchange {
     double uplink_dbm=0, eirp_dbm=0, cn0_db_hz=0;
     DownlinkConfig channel;
 };
-// The base config supplies net receive gain, indoor loss, noise, spread and
+// The base config supplies declared receive gain, indoor loss, noise, spread and
 // receiver settings. Geometry replaces its scalar path loss and generic fade.
 // Evaluate only local simulation data. The result cannot key a radio.
 SonateExchange sonate_exchange(const SonateGeometry&,const SonateScenario&,const DownlinkConfig&);

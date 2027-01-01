@@ -160,6 +160,36 @@ bool receding_passband(SatellitePaths& paths,const datapump::satellite::Orbit& o
     }
     return false;
 }
+
+bool independent_antennas(SatellitePaths& paths,const datapump::satellite::Orbit& orbit,
+                          Radio tx,Radio rx,double start) {
+    // Unequal elevations expose swapped antennas and applying one pattern
+    // twice. Keep propagation, spacecraft rotation and each site's shadow.
+    for(int i=0;i<=74;++i) {
+        const double t=start+i*10.;
+        const auto base=paths.path(tx,rx,t);
+        if(!base||base->gain<1.e-6)continue;
+        const auto up=orbit.at(t,{tx.latitude,tx.longitude,tx.altitude_m});
+        const auto down=orbit.at(t+.5*base->delay_s,{rx.latitude,rx.longitude,rx.altitude_m});
+        if(!up||!down||std::abs(up->elevation_deg-down->elevation_deg)<10.)continue;
+        // Removing a vertical restores one 3 dB installation allowance
+        // and its single field projection. A gain change alone is scalar.
+        const auto restored=[](double elevation) {
+            return 3.-20.*std::log10(std::cos(elevation*std::numbers::pi/180.));
+        };
+        const auto relative=[&](double sender,double listener,double extra) {
+            tx.antenna_gain_dbi=sender;
+            rx.antenna_gain_dbi=listener;
+            const auto path=paths.path(tx,rx,t);
+            return path&&path->carrier_hz==base->carrier_hz&&path->phase_rad==base->phase_rad&&
+                std::abs(20.*std::log10(path->gain/base->gain)-sender-listener-extra)<1.e-4;
+        };
+        const auto a=restored(up->elevation_deg),b=restored(down->elevation_deg);
+        return relative(-3.,5.,0.)&&relative(5.,-3.,0.)&&relative(6.,5.,a)&&
+               relative(5.,6.,b)&&relative(12.,6.,a+b);
+    }
+    return false;
+}
 }
 
 int main() {
@@ -280,6 +310,10 @@ int main() {
     if(rs44_record==records.end())return 11;
     const datapump::satellite::Orbit rs44_orbit(rs44_record->second);
     rx.norad=44909;
+    if(!independent_antennas(reference,rs44_orbit,tx,rx,start)) {
+        std::cerr<<"RS-44 station gains or antenna projections were shared or counted twice\n";
+        return 26;
+    }
     if(!receding_passband(reference,rs44_orbit,tx,rx,start)) {
         std::cerr<<"RS-44 Doppler-corrected sideband or IF aperture was not respected\n";
         return 22;
@@ -316,6 +350,18 @@ int main() {
         if(!(error<.0001*power)) {
             std::cerr<<"the independent FT4 caller did not use the same translator\n";
             return 21;
+        }
+        // The synthetic caller has no access to this listener's antenna.
+        // Moving from 0 to +5 dBi keeps the same vertical on just the RX leg.
+        auto better=rx;
+        better.antenna_gain_dbi=5.;
+        Samples amplified{};
+        if(!paths.listen(better,t,amplified,1))return 24;
+        double boosted=0.;
+        for(auto sample:amplified)boosted+=sample*sample;
+        if(!(std::abs(10.*std::log10(boosted/power)-5.)<1.e-4)) {
+            std::cerr<<"FT4 caller received the listener antenna gain more or less than once\n";
+            return 25;
         }
         Radio away=rx;
         away.rx_hz+=50000;

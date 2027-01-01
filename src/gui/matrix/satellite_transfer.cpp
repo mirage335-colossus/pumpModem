@@ -1,4 +1,5 @@
 #include "satellite_transfer.hpp"
+#include "satellite_energy.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/matrix/fm.hpp"
 #include "datapump/satellite/simulation.hpp"
@@ -152,6 +153,22 @@ bool live_illumination_covers(const Orbit& orbit,const Mode& mode,double first,d
 int area_steps(double duration) {
     return int(std::clamp(std::ceil(duration/5.),16.,2048.));
 }
+bool uses_word_energy(const Mode& mode,const SatelliteLink& link,unsigned lead) {
+    const auto& p=link.plan.profile;
+    return !mode.geostationary()&&!link.shared_cn0_db_hz&&p.coded_mfsk&&
+           !p.hopping&&!p.fhss.enabled()&&!lead&&p.tone_count()&&p.tone_samples()&&
+           p.block_samples()==p.tone_count()*p.tone_samples();
+}
+bool valid_reservation(const Mode& mode,const SatelliteTransfer& t) {
+    const bool integrated=uses_word_energy(mode,t.link,t.repeats);
+    if(integrated!=t.weakest_sample_margin_db.has_value())return false;
+    if(!integrated)return true;
+    const auto& p=t.link.plan.profile;
+    const double duration=double(t.payload_words)*p.block_samples()/p.iq_rate_hz();
+    return t.payload_words&&t.payload_words<=matrix::private_train_limit&&
+        std::abs(t.end_utc-t.start_utc-duration)<1.e-5&&
+        t.latest_end_utc>=t.end_utc&&t.latest_end_utc-t.start_utc<=7200.;
+}
 std::optional<Legs> legs(const Orbit& orbit,Site station,Site peer,double t,Adjustment a,
                          unsigned reception_radius_miles=0) {
     const auto up=adjusted_position(orbit,t,station,a),down=adjusted_position(orbit,t,peer,a);
@@ -204,6 +221,8 @@ FmPathSamples vertical_path(const Orbit& orbit,const Mode& mode,Site station,Sit
         double power_ratio,double timer_remaining,double capture_db_hz) {
     // The signed vector fields below already project each ground vertical.
     // Keep the installation allowance once, without a second zenith null.
+    const bool tx_vertical=uses_vertical_antenna(settings.gain_db);
+    const bool rx_vertical=uses_vertical_antenna(settings.peer_gain_db.value_or(settings.gain_db));
     if(settings.automatic_rx_antenna)
         settings.peer_gain_db=settings.peer_gain_db.value_or(settings.gain_db)-installation_allowance_db;
     else if(!settings.peer_gain_db)settings.peer_gain_db=settings.gain_db;
@@ -231,7 +250,7 @@ FmPathSamples vertical_path(const Orbit& orbit,const Mode& mode,Site station,Sit
         const auto budget=satellite_budget(mode,actual->up,actual->down,settings);
         if(!budget.fm_repeater)continue;
         const auto fields=body.fields(station,actual->up,peer,actual->down,initial_turns+
-            (turn_seconds>0.?dt/turn_seconds:0.),vertical_tecu);
+            (turn_seconds>0.?dt/turn_seconds:0.),vertical_tecu,tx_vertical,rx_vertical);
         // Replace each lumped polarization allowance once. A weak uplink
         // degrades the discriminator or closes squelch. It cannot change
         // the repeater's transmitted watts once captured.
@@ -438,8 +457,8 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,ForecastWind
     const double first=std::max(utc,pass.start_utc+.25),last=pass.end_utc-.25;
     if(last<=first)return {};
     const double peak=std::clamp(pass.peak_utc,first,last);
-    // Aim around culmination. Re-evaluate the weakest part of the WHOLE
-    // train after each rate change, including any shorter retry.
+    // Aim around culmination. Re-evaluate every DATA word of the train
+    // after each rate change, including any shorter retry.
     // The short fixed search deliberately makes no global optimum claim.
     const auto reference=fixed_opening?seconds(*fixed_opening):immediate?first:peak;
     auto p=planning_legs(orbit,mode,station,peer,reference,op.correction,op.reception_radius_miles,op.fraction);
@@ -458,6 +477,8 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,ForecastWind
     for(int iteration=0;iteration<12;++iteration) {
         auto link=satellite_link(mode,p->up,p->down,budget,op.offset);
         if(credit&&std::isfinite(link.cn0_db_hz))link=detail::sensitivity_quote(std::move(link),credit);
+        const bool point_fit=link.plan.fits;
+        if(!mode.geostationary())detail::prepare_calendar(link);
         link.plan.search.quiet_slots=quiet;
         if(!link.plan.fits) {
             // A stronger instantaneous link can select a longer UTC train.
@@ -476,6 +497,10 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,ForecastWind
         const auto& profile=link.plan.profile;
         const unsigned lead=profile.wide_eme_capture&&profile.eme_rolling_waveform()?
             repeats.value_or(link.plan.recommended_lead_in_repeats):0u;
+        // The explicit Shared C/N₀ field is a separately promised physical
+        // floor. Only ordinary contiguous FSK calendars use this estimator.
+        const bool integrate=uses_word_energy(mode,link,lead);
+        if(!point_fit&&!integrate)return {};
         double duration=satellite_airtime(profile,words,lead,quiet);
         double desired=immediate||pass.continuous?first:peak-(duration+slack)*.5;
         if(settings.minimum_word_seconds>0.) {
@@ -533,6 +558,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,ForecastWind
         const double required=edge_loss_db+link.shared_cn0_db_hz.value_or(
             link.plan.cn0_db_hz-link.plan.margin_db+settings.margin_db);
         const int steps=area_steps(duration+slack);
+        detail::PassEnergy energy;
         for(int i=0;i<=steps;++i) {
             const auto when=begin+(duration+slack)*i/steps;
             const auto sample=planning_legs(orbit,mode,station,peer,when,op.correction,op.reception_radius_miles,op.fraction);
@@ -542,6 +568,10 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,ForecastWind
             const auto legs_budget=satellite_budget(mode,sample->up,sample->down,current,op.offset);
             const auto power=legs_budget.with_rx_improvement(credit);
             if(!std::isfinite(power))return {};
+            if(integrate) {
+                energy.add(power);
+                if(power<min_cn0)link.relay=legs_budget;
+            }
             min_cn0=std::min(min_cn0,power);
             const double room=legs_budget.downlink_headroom_db(required)+credit;
             downlink_headroom=std::min(downlink_headroom,room);
@@ -550,13 +580,34 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,ForecastWind
             min_demand=std::min(min_demand,legs_budget.demand_eirp_dbw);
             if(power<lowest) {p=sample;lowest=power;budget=current;evaluated=when;}
         }
-        // Preserve the actual weakest physical quote even if it stays in
-        // the same rounded planner bin. A long word can span much of a dB.
-        if(lowest+1e-8<link.cn0_db_hz)continue;
-        // Express the same conservative C/N0 at the opening PEP for
-        // display and playback. Preserve the weakest physical relay budget.
+        double available=min_cn0;
+        const auto instant_margin=min_cn0-(link.plan.cn0_db_hz-link.plan.margin_db)-edge_loss_db;
+        if(integrate) {
+            available=energy.level(link.plan,words,slack);
+            if(!(std::isfinite(available)&&available+1.e-8>=required)) {
+                // A dynamically selected waveform may have a slower fit.
+                // A fixed public calendar cannot change in this loop.
+                if(!settings.minimum_word_seconds&&lowest+1.e-8<link.cn0_db_hz)continue;
+                return {};
+            }
+            // The no-gap comparison in Pass and radio needs the same
+            // launches, with all placements credited on the same path.
+            if(link.plan.uninterrupted_margin_db) {
+                auto clear=link.plan;
+                clear.modeled_outage_fraction=0.;
+                *link.plan.uninterrupted_margin_db+=energy.level(clear,words,slack)-link.plan.cn0_db_hz;
+            }
+            const auto correction=available-link.plan.cn0_db_hz;
+            link.plan.cn0_db_hz=link.cn0_db_hz=available;
+            link.plan.received_dbm+=correction;
+            link.plan.block_en0_db+=correction;
+            link.plan.margin_db+=correction;
+            link.path_loss_db=link.inputs.transmit_dbm-link.inputs.noise_dbm_hz-available;
+        } else if(lowest+1e-8<link.cn0_db_hz)continue;
+        // Express the same link at opening PEP for display and playback.
         if(!(opening_watts>0))return {};
         const double change=10.*std::log10(opening_watts/link.effective_watts);
+        if(integrate)link.plan.tx_joules_per_bit*=opening_watts/link.effective_watts;
         link.effective_watts=opening_watts;
         link.inputs.transmit_dbm+=change;
         link.path_loss_db+=change;
@@ -568,7 +619,8 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,ForecastWind
         result.coverage_fraction=op.fraction;
         result.payload_words=words;
         result.schedule=schedule;
-        result.min_margin_db=result.link.plan.margin_db+min_cn0-result.link.plan.cn0_db_hz;
+        result.min_margin_db=result.link.plan.margin_db+available-result.link.plan.cn0_db_hz;
+        if(integrate)result.weakest_sample_margin_db=instant_margin;
         result.downlink_headroom_db=downlink_headroom;
         if(edge_loss_db>0.) {
             result.link.plan.block_en0_db-=edge_loss_db;
@@ -583,7 +635,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,ForecastWind
         }
         result.edge_ramp_loss_db=edge_loss_db;
         result.required_carrier_eirp_watts=std::pow(10.,required_carrier/10.);
-        result.drive_headroom_db=min_cn0-required;
+        result.drive_headroom_db=available-required;
         result.min_carrier_eirp_watts=std::pow(10.,min_carrier/10.);
         if(!mode.geostationary()&&!mode.matrix_fm())
             result.min_demand_fraction=std::pow(10.,min_demand/10.)/transponder(mode).shared_eirp_watts();
@@ -620,7 +672,6 @@ std::optional<SatelliteTransfer> fixed_relay_openings(const Orbit& orbit,Forecas
     // An exactly aligned time converted from double may round upward by
     // a fraction of a microsecond when converted back to nanoseconds.
     if(seconds(start-step)>=first)start-=step;
-    const double required=settings.shared_cn0_db_hz.value_or(plan.cn0_db_hz-plan.margin_db+settings.margin_db);
     settings.health={};
 
     const auto level=[&](double t) {
@@ -631,14 +682,15 @@ std::optional<SatelliteTransfer> fixed_relay_openings(const Orbit& orbit,Forecas
     };
     struct Choice {matrix::UtcTime at;double level;};
     std::vector<Choice> choices;
-    // A geographic endpoint bound cannot prune a moving contour. Check
-    // the two ends on the actual public grid before full-window validation.
+    // Endpoints rank candidates, but a low endpoint cannot rule out a
+    // usable interleaved word. An explicit shared floor still applies.
     for(auto at=start;seconds(at)+span<=last;at+=step) {
         const double begin=seconds(at);
         const double left=level(begin);
-        if(left+1.e-8<required)continue;
+        if(!std::isfinite(left))continue;
         const double worst=std::min(left,level(begin+span));
-        if(worst+1.e-8>=required)choices.push_back({at,worst});
+        if(std::isfinite(worst)&&(!settings.shared_cn0_db_hz||worst+1.e-8>=*settings.shared_cn0_db_hz))
+            choices.push_back({at,worst});
     }
     std::ranges::sort(choices,[](const auto& a,const auto& b) {
         return a.level==b.level?a.at<b.at:a.level>b.level;
@@ -867,15 +919,21 @@ std::optional<double> receiver_margin(const Orbit& orbit,const SatelliteTransfer
        !(std::isfinite(begin)&&begin>=transfer.start_utc&&begin<=transfer.latest_end_utc&&
          std::isfinite(transfer.latest_end_utc)&&std::isfinite(settings.margin_db)))return {};
     const auto& mode=catalog()[transfer.index];
-    if(orbit.norad()!=mode.norad||mode.geostationary()||!transfer.link.inputs.carrier_hz)return {};
+    if(orbit.norad()!=mode.norad||mode.geostationary()||!transfer.link.inputs.carrier_hz||
+       !valid_reservation(mode,transfer))return {};
     const auto& plan=transfer.link.plan;
     const auto threshold=plan.cn0_db_hz-plan.margin_db; // Includes any keyed edge loss.
     const auto offset=*transfer.link.inputs.carrier_hz-mode.uplink_hz;
     settings.courtesy=transfer.link.courtesy;
     settings.minimum_word_seconds=transfer.link.inputs.interruption.minimum_word_seconds;
     if(transfer.schedule==SatelliteSchedule::conditional)settings.relay_model={};
+    // Reuse the original sample grid. A late preflight can discard no
+    // part of a DATA word and cannot acquire energy from setup time.
+    const bool integrate=transfer.weakest_sample_margin_db.has_value();
+    if(integrate)begin=transfer.start_utc;
     const double duration=transfer.latest_end_utc-begin;
     const int steps=area_steps(duration);
+    detail::PassEnergy energy;
     double margin=std::numeric_limits<double>::infinity();
     for(int i=0;i<=steps;++i) {
         const auto t=begin+duration*i/steps;
@@ -885,11 +943,14 @@ std::optional<double> receiver_margin(const Orbit& orbit,const SatelliteTransfer
             planning_health(orbit,mode,t,settings):SpacecraftState{};
         const double level=satellite_budget(mode,sample->up,sample->down,settings,offset,
                                             sample->rx_upper_elevation_deg).cn0_db_hz;
-        if(!std::isfinite(level)||!(level-threshold+1.e-8>=settings.margin_db)||
+        if(!std::isfinite(level)||
            (settings.shared_cn0_db_hz&&
             !(level+1.e-8>=*settings.shared_cn0_db_hz+transfer.edge_ramp_loss_db)))return {};
+        if(integrate)energy.add(level);
         margin=std::min(margin,level-threshold);
     }
+    if(integrate)margin=energy.level(plan,transfer.payload_words,transfer.latest_end_utc-transfer.end_utc)-threshold;
+    if(!(margin+1.e-8>=settings.margin_db))return {};
     return margin;
 }
 }
@@ -979,7 +1040,7 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
        !std::isfinite(utc)||!std::isfinite(transfer.start_utc)||!std::isfinite(transfer.latest_end_utc)||
        utc<transfer.start_utc||utc>transfer.latest_end_utc)return false;
     const auto& mode=catalog()[transfer.index];
-    if(transfer.broadcast==mode.geostationary()||
+    if(!valid_reservation(mode,transfer)||transfer.broadcast==mode.geostationary()||
        std::ranges::find(coverage_goals,transfer.coverage_fraction)==coverage_goals.end()||
        (mode.norad==27607&&transfer.latest_end_utc-transfer.start_utc>so50_timer_seconds)||
        transfer.link.inputs.reserve_db!=budget.margin_db||
@@ -1026,16 +1087,28 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
     budget.courtesy=transfer.link.courtesy;
     budget.health={};
     budget.relay_model={};
-    const double remaining=transfer.latest_end_utc-utc;
+    const bool integrate=transfer.weakest_sample_margin_db.has_value();
+    const auto slack=transfer.latest_end_utc-transfer.end_utc;
+    if(integrate&&!(utc<=transfer.start_utc+slack+1.e-6))return false;
+    const auto first=integrate?transfer.start_utc:utc;
+    const double remaining=transfer.latest_end_utc-first;
     const int steps=area_steps(remaining);
+    detail::PassEnergy energy;
     for(int n=0;n<=steps;++n) {
-        const double at=utc+remaining*n/steps;
+        const double at=first+remaining*n/steps;
         const auto sample=planning_legs(orbit,mode,station,peer,at,adjustment,miles,transfer.coverage_fraction);
         if(!sample||std::min(sample->up.elevation_deg,sample->down.elevation_deg)<5.)return false;
         if(mode.matrix_fm())
             budget.health=matrix_spacecraft_state(orbit,mode,at,budget.scenario,RelayView::powered);
         const double cn0=satellite_budget(mode,sample->up,sample->down,budget,offset).cn0_db_hz;
-        if(!std::isfinite(cn0)||cn0+1e-8<transfer.link.plan.cn0_db_hz)return false;
+        if(!std::isfinite(cn0))return false;
+        if(integrate)energy.add(cn0);
+        else if(cn0+1e-8<transfer.link.plan.cn0_db_hz)return false;
+    }
+    if(integrate) {
+        const auto& plan=transfer.link.plan;
+        const auto level=energy.level(plan,transfer.payload_words,slack);
+        if(!(level+1.e-8>=plan.cn0_db_hz-plan.margin_db+budget.margin_db))return false;
     }
     return !transfer.receiver_margin_db||
         receiver_margin(orbit,transfer,station,peer,adjustment,miles,budget,utc).has_value();

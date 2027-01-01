@@ -4,6 +4,7 @@
 #include "datapump/virtual_radio/replay.hpp"
 
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/station_loss.hpp"
 #include "datapump/tunnel/bell202.hpp"
 #include "datapump/tunnel/sonate.hpp"
 #include "datapump/tunnel/sonate_page.hpp"
@@ -56,14 +57,15 @@ struct Tone {
 };
 
 // ISS packet receiver sensitivity and antenna patterns are not measured.
-// Use the shared low-elevation loss plus vertical pattern, and the synthetic
-// ISS attenuation/outage schedule from Tunnel's channel model.
-double iss_loss(double hz,const satellite::Position& look,double utc) {
-    const double vertical=std::max(0.,std::cos(look.elevation_deg*tau/360));
+// Keep the full vertical null in this physical scenario. The selected RX
+// loss is a floor on the combined path, including the installed antenna.
+double iss_loss(double hz,const satellite::Position& look,double utc,double gain_dbi) {
+    const bool vertical=satellite::uses_vertical_antenna(gain_dbi);
+    const double field=vertical?std::cos(look.elevation_deg*tau/360):1.;
     const double fade=.25+.75*(.5+.5*std::cos(tau*std::fmod(utc,90.)/90.));
-    if(std::fmod(utc,180.)<7.2||vertical<=0)return 300.;
+    if(std::fmod(utc,180.)<7.2||field<=0)return 300.;
     return satellite::path_loss_db(hz,look.range_km,look.elevation_deg)
-           -10*std::log10(fade*vertical*vertical);
+           -10*std::log10(fade*field*field)+(vertical?satellite::installation_allowance_db:0.);
 }
 }
 
@@ -145,7 +147,7 @@ bool PacketRelay::collect(const Input& in,double utc) {
     shadow=std::max(shadow,installed_site_loss_db(site(tx),*look));
     if(norad==25544) {
         const double dbm=30+10*std::log10(tx.power_w)+tx.antenna_gain_dbi-
-            shadow-iss_loss(frequency,*look,utc);
+            shadow-iss_loss(frequency,*look,utc,tx.antenna_gain_dbi);
         if(!measured_uplink||dbm<uplink_dbm)uplink_dbm=dbm;
         measured_uplink=true;
         if(dbm<-113.) {
@@ -194,7 +196,8 @@ bool PacketRelay::captured(double end) {
     if(norad==25544)return true;
     tunnel::SonateScenario scenario;
     scenario.tx_watts=tx.power_w;
-    scenario.tx_gain_dbi=tx.antenna_gain_dbi-shadow;
+    scenario.tx_gain_dbi=tx.antenna_gain_dbi;
+    scenario.tx_obstruction_db=shadow;
     double dbm=0;
     const auto status=tunnel::sonate_capture(g,scenario,dbm);
     measured_uplink=true;uplink_dbm=dbm;
@@ -288,8 +291,8 @@ std::optional<PacketRelay::Ray> PacketRelay::downlink(const Radio& rx,double utc
     const double delta=frequency*(1.-look->range_rate_km_s/c)-rx.rx_hz;
     if(std::abs(delta)>std::min(19000.,double(rx.bandwidth_hz)+4000.))return {};
     const bool sonate=norad==59112;
-    const double path=sonate?tunnel::sonate_downlink_field(site(rx),*look,utc+.5*interval,{}):
-        std::pow(10.,-std::max(rx.downlink_loss_db,iss_loss(frequency,*look,utc))/20.);
+    const double path=sonate?tunnel::sonate_downlink_field(site(rx),*look,utc+.5*interval,{},rx.antenna_gain_dbi):
+        std::pow(10.,-std::max(rx.downlink_loss_db,iss_loss(frequency,*look,utc,rx.antenna_gain_dbi))/20.);
     const double power=sonate?tunnel::sonate_output_dbm:30.;
     // Real white audio of rms sigma corresponds to complex RF density
     // 4*sigma^2/Fs. Never increase the carrier to fight a noisy recording.

@@ -23,6 +23,7 @@
 #include "datapump/satellite/geoid.hpp"
 #include "../satellite_locations.hpp"
 #include "datapump/satellite/station_time.hpp"
+#include "datapump/satellite/station_loss.hpp"
 #include "datapump/satellite/terrain.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/orbit_error.hpp"
@@ -169,8 +170,9 @@ void show_station_budget(std::ostream& out,const Mode& mode,const SatelliteSetti
                          const RelayBudget& legs) {
     if(mode.geostationary())return;
     if(budget.automatic_tx_antenna||budget.automatic_rx_antenna)
-        out<<"Auto vertical · "<<(budget.automatic_tx_antenna?
-            (budget.automatic_rx_antenna?"TX + RX":"TX"):"RX")<<'\n';
+        out<<"Vertical · "<<(budget.automatic_tx_antenna?
+            (budget.automatic_rx_antenna?"TX + RX":"TX"):"RX")
+           <<" · includes "<<number(installation_allowance_db,1)<<" dB installation per vertical\n";
     out<<"Station loss · TX "<<number(legs.uplink_station_loss_db,1)<<" dB · RX "
        <<number(legs.downlink_station_loss_db,1)<<" dB · included in totals\n";
     if(!mode.matrix_fm()&&std::isfinite(legs.demand_eirp_dbw)) {
@@ -2695,8 +2697,8 @@ SatelliteSettings SatellitePanel::settings() const {
             parse(pass_use,pass_word_floors.back(),"seconds per word"),
         !geo_only()&&pass_use=="auto"&&field(F::satellite_relay_gaps).selected!="off",
         power->scale,avoid_fragile()};
-    budget.automatic_tx_antenna=!geo_only()&&tx_gain=="auto";
-    budget.automatic_rx_antenna=!geo_only()&&(rx_gain=="same"?tx_gain=="auto":rx_gain=="auto");
+    budget.automatic_tx_antenna=!geo_only()&&uses_vertical_antenna(budget.gain_db);
+    budget.automatic_rx_antenna=!geo_only()&&uses_vertical_antenna(budget.peer_gain_db.value_or(budget.gain_db));
     // A live virtual relay has its own small translation error. Suppress
     // only the automatic RS-44 correction for the measured physical pass.
     if(virtual_source_&&field(F::matrix_source).selected!="simulation") {
@@ -3747,9 +3749,14 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 } else s<<"Broadcast · Self return fallback · no area estimate\n";
             }
             s<<"Planned RF "<<drive_text(t.link.effective_watts)<<" · min RX margin "
-             <<number(t.min_margin_db,1)<<" dB\n"
-             <<"Extra RX loss after reserve "<<number(std::max(0.,t.downlink_headroom_db),1)
-             <<" dB est.\n";
+             <<number(t.min_margin_db,1)<<" dB\n";
+            if(t.weakest_sample_margin_db)
+                s<<"Word energy · lowest margin across words and UTC starts\n"
+                 <<"Weakest sample "<<number(*t.weakest_sample_margin_db,1)<<" dB · diagnostic only\n";
+            if(std::isfinite(t.downlink_headroom_db))
+                s<<"Extra RX loss after reserve "<<number(t.downlink_headroom_db,1)
+                 <<" dB est. · instantaneous minimum\n";
+            else s<<"Instantaneous reserve limited by uplink\n";
             if(t.receiver_margin_db)
                 s<<"Other · min margin "<<number(*t.receiver_margin_db,1)<<" dB est. · same TX window\n";
             s<<"Weakest modeled path in reservation\n";
@@ -4215,7 +4222,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     s<<"FM category · one channel · verify access and permission\n";
                     if(m.norad==101101)
                         s<<"SO-131 · experimental direct FSK · Mode 1 phase transfer unverified\n"
-                         <<"Flat reference only · vertical nulls possible near zenith\n";
+                         <<"Spacecraft attitude can cause additional fades\n";
                 } else {
                     auto affected=scheduled&&(planned||simulate)?scheduled->affected:automatic_courtesy()?
                         exposure(unknown_rf?std::nullopt:active_,x,station,predictions_.radius_miles,utc):
@@ -4293,9 +4300,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 } else if(power_unavailable)
                     s<<(m.geostationary()?"QO-100 TX unsupported by the IC-7100.\n":"No drive available for this uplink or elevation.\n");
                 const auto noise=noise_budget(m,p.elevation_deg,p.altitude_km,budget.noise,budget.relay_model.noise_delta_db);
-                if(!m.geostationary()&&budget.peer_gain_db&&!budget.automatic_rx_antenna)
+                if(!m.geostationary()&&budget.peer_gain_db)
                     s<<"Peer RX gain "<<number(*budget.peer_gain_db,1)<<" dBi · local TX "
-                     <<(budget.automatic_tx_antenna?"Auto":number(budget.gain_db,1)+" dBi")<<"\n";
+                     <<(field(F::satellite_gain).selected=="auto"?"Auto":number(budget.gain_db,1)+" dBi")<<"\n";
                 s<<"Est. Tsys · local "<<number(noise.ground_system_kelvin)<<" K · satellite "
                  <<number(m.matrix_fm()?noise_detail::spacecraft_kelvin(m,p.altitude_km):noise.spacecraft_system_kelvin)<<" K\n";
                 if(scheduled||(budget.health.relay&&budget.watts>0&&rx&&p.elevation_deg>0&&rx->elevation_deg>0)) {
@@ -4322,7 +4329,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     if(quote.plan.fits&&!plan.receive_only)
                         placement=satellite_placement(m,x,budget,profile);
                     const auto& legs=quote.relay;
+                    const bool integrated=scheduled&&scheduled->weakest_sample_margin_db;
                     if(!scheduled)show_station_budget(s,m,budget,legs);
+                    if(integrated)s<<"Leg estimates at weakest sample\n";
                     if(m.matrix_fm()) {
                         if(legs.fm_repeater) {
                             s<<(scheduled?"Opening · ":"")<<"Uplink "<<drive_text(quote.effective_watts)<<" · capture margin "
@@ -4330,7 +4339,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                              <<"On capture · "<<drive_text(legs.fm_downlink_eirp_watts)
                              <<(m.norad==27607?" reference EIRP · ":" EIRP assumed · ")
                              <<number(legs.downlink_loss_db,1)<<" dB downlink loss\n"
-                             <<"RX allowance "<<number(legs.fm_loss_db,1)<<" dB · useful "
+                             <<"RX allowance "<<number(legs.fm_loss_db,1)<<" dB"
+                             <<(integrated?"\nLimiting word ":" · useful ")
                              <<number(quote.cn0_db_hz,1)<<" dB-Hz est.\n";
                         } else s<<"No modeled FM relay path at this instant.\n";
                     } else {
@@ -4362,7 +4372,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                          <<number(legs.ground_input_dbm,1)<<" dBm\n"
                          <<(scheduled?"Equivalent loss at opening drive ":"Net RF loss ")
                          <<number(30+10*std::log10(quote.mean_watts())-legs.ground_input_dbm,1)<<" dB\n"
-                         <<"Combined "<<number(quote.cn0_db_hz,1)<<" dB-Hz\n";
+                         <<(integrated?"Limiting word ":"Combined ")<<number(quote.cn0_db_hz,1)<<" dB-Hz\n";
                         if(relay.shared_watts>0)s<<"* Design or reported total · shared limiting\n";
                         s<<"Available "<<compact(legs.available_eirp_watts)<<" W EIRP · other "
                          <<compact(legs.other_eirp_watts)<<" W\nForwarded passband noise "
@@ -4535,7 +4545,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                          <<drive_text(c.output_watts*1.5*std::pow(10.,-.1*c.loss_db))<<" peak EIRP · "
                          <<number(c.turn_seconds)<<" s rotation\n";
                     }
-                    s<<"Simulated whip rotation · vertical antennas\n"
+                    s<<"Simulated whip rotation · TX "
+                     <<(budget.automatic_tx_antenna?"vertical":"directional")<<" · RX "
+                     <<(budget.automatic_rx_antenna?"vertical":"directional")<<"\n"
                      <<"Relay loss "<<number(missing*path.interval,1)<<" s · longest gap "
                      <<number(longest*path.interval,1)<<" s · RX fades additional\n";
                 }

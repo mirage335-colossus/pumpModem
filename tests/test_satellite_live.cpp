@@ -574,7 +574,7 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
     const auto target="mode-"+std::to_string(index);
     if(mode.matrix_fm())controller.select(F::satellite_list,target);
     controller.select(F::satellite_target,target);
-    controller.select(F::satellite_gain,mode.matrix_fm()?"13":"0");
+    controller.select(F::satellite_gain,mode.matrix_fm()?"13":"6");
     controller.select(F::satellite_margin,"8");
     controller.edit(F::matrix_message_text,"e");
     const auto report=[&] {
@@ -919,18 +919,28 @@ void scheduled_live_panel() {
     panel.select(F::satellite_target,"mode-0");
     panel.select(F::satellite_operation,"track");
     isolate_rs44(panel,get(F::satellite_list));
-    // Book with the actual uncalibrated GUI defaults before switching to
-    // the characterized 0 dBi station used for the timing checks below.
+    // Auto and explicit 0 dBi must book the same vertical station.
     panel.poll(armed_at,true,true,false);
     check(get(F::satellite_gain).selected=="auto"&&get(F::satellite_peer_gain).selected=="same"&&
           get(F::satellite_power).selected=="auto"&&get(F::satellite_margin).selected=="13",
           "unexpected RS-44 live station defaults");
     if(!panel.queue_live(armed_at,1,{},true)||!panel.live_transfer()||keyed())
         throw std::runtime_error("missing default RS-44 reservation "+panel.notice());
-    const auto& installed=*panel.live_transfer();
+    const auto installed=*panel.live_transfer();
     check(installed.broadcast&&installed.power.automatic()&&installed.min_margin_db>=13.&&
           installed.link.relay.uplink_station_loss_db>=3.&&installed.link.relay.downlink_station_loss_db>=3.&&
           !tx_radio->key_entered,"live booking omitted Auto station losses or consumed the reserve");
+    panel.finish_transfer();
+    check(panel.select(F::satellite_gain,"0")&&panel.queue_live(armed_at,1,{},true)&&panel.live_transfer(),
+          "numeric zero lost an automatic vertical reservation");
+    const auto& same=*panel.live_transfer();
+    check(same.opening==installed.opening&&same.end_utc==installed.end_utc&&
+          same.latest_end_utc==installed.latest_end_utc&&same.coverage_fraction==installed.coverage_fraction&&
+          same.min_margin_db==installed.min_margin_db&&same.link.cn0_db_hz==installed.link.cn0_db_hz&&
+          same.link.relay.uplink_station_loss_db==installed.link.relay.uplink_station_loss_db&&
+          same.link.relay.downlink_station_loss_db==installed.link.relay.downlink_station_loss_db&&
+          same.power==installed.power&&!keyed()&&!tx_radio->key_entered,
+          "numeric zero changed the vertical pass, margin or station losses");
     panel.finish_transfer();
     const auto no_link=[&] {
         if(panel.queue_live(armed_at,1,{},true)||panel.pending()||keyed()||tx_radio->key_entered||
@@ -942,8 +952,8 @@ void scheduled_live_panel() {
     check(panel.select(F::satellite_power,"auto")&&panel.select(F::satellite_indoor_loss,"70"),
           "missing weak downlink setting");
     no_link();
-    check(panel.select(F::satellite_indoor_loss,"0")&&panel.select(F::satellite_gain,"0"),
-          "missing net-gain live timing reference");
+    check(panel.select(F::satellite_indoor_loss,"0")&&panel.select(F::satellite_gain,"6"),
+          "missing directional live timing reference");
     panel.select(F::satellite_margin,"8");
     check(panel.select(F::satellite_courtesy,"auto"),"Scheduled meter fixture could not select automatic courtesy");
     panel.poll(armed_at,true,true,false);
@@ -1071,6 +1081,8 @@ void scheduled_live_panel() {
     check(get(F::satellite_status).text.find("50 mi radius")!=std::string::npos&&
           get(F::satellite_status).text.find("Broadcast · 50% area reference")!=std::string::npos&&
           get(F::satellite_status).text.find("Other · min margin")!=std::string::npos&&
+          get(F::satellite_status).text.find("Word energy · lowest margin")!=std::string::npos&&
+          get(F::satellite_status).text.find("Weakest sample ")!=std::string::npos&&
           get(F::satellite_status).text.find("Extra RX loss after reserve")!=std::string::npos&&
           get(F::satellite_status).text.find("Required carrier up to")!=std::string::npos&&
           get(F::satellite_status).text.find("TX loss room")!=std::string::npos&&

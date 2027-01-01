@@ -65,8 +65,9 @@ struct SatelliteSettings {
     bool fill_pass=false; // Set only for a finite scheduled LEO transfer.
     double auto_scale=1;
     bool avoid_fragile=false;
-    // The GUI selects Auto for an uncalibrated LEO station. Numerical
-    // gains in direct link studies describe an already characterized path.
+    // Resolved installation and vertical pattern on each leg. The GUI
+    // classifies nominal gains, including Auto (0 dBi), before budgeting.
+    // Explicit low-level studies can also supply already corrected gains.
     bool automatic_tx_antenna=false,automatic_rx_antenna=false;
 };
 
@@ -75,7 +76,7 @@ struct SatelliteLink {
     matrix::LinkPlan plan;
     double cn0_db_hz=0;    // Unrounded two-hop C/N0. No path is minus infinity.
     double ten_seconds=0;  // One raw ten-bit word through the end of DATA. Zero if no fit.
-    double path_loss_db=0; // Equivalent Matrix loss, rounded up to the next dB.
+    double path_loss_db=0; // Point quotes round up in dB. Word energy uses the unrounded loss.
     double effective_watts=0;
     satellite::RelayBudget relay;
     matrix::AveragePower courtesy=matrix::AveragePower::full;
@@ -185,6 +186,8 @@ double satellite_airtime(const matrix::Profile&,std::size_t payload_words,unsign
                          unsigned quiet_slots=matrix::satellite_quiet_slots,std::uint64_t first_ordinal=0);
 
 namespace detail {
+// Fixed calendar proposal only. Requires a complete word energy check.
+void prepare_calendar(SatelliteLink&);
 // Forecast-only counterfactual. The caller must not use this quote as a
 // physical transfer. Changing this ratio does not command more transmit power.
 SatelliteLink sensitivity_quote(SatelliteLink,double rx_improvement_db);

@@ -463,8 +463,14 @@ expected beat frequency is insufficient.
   on each leg and the generic fade with a signed field projection.
   Each uses the two actual ground sites, SGP4 slant ranges, azimuths,
   elevations, nominal atmospheric and low-angle losses, system noise and
-  any selected receiver building loss. Treat station gain as net broadside
-  gain of an upright omnidirectional antenna. Model the two spacecraft
+  any selected receiver building loss. On each ground leg the
+  [Matrix LEO gain setting](matrix-satellite.md#antenna-gain-and-station-loss)
+  through 5 dBi, including Auto at 0 dBi and negative values, specifies
+  broadside gain for a vertical. Apply the 3 dB installation loss once.
+  The signed field supplies the full pattern, which can have a deeper
+  null than the planner's 12 dB cap. Above 5 dBi use the net gain of an
+  antenna tracking the ray with polarization in the elevation plane.
+  Retain the spacecraft projection in both cases. Model the two spacecraft
   whips on a common rotating body, with the bottom whip canted 45°.
   Each has assumed directivity 1.5 and 1 dB feed and efficiency loss.
   A fixed rotation axis is a tractable approximation to changing aspect.

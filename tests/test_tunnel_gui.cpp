@@ -545,10 +545,25 @@ void offline_transmit_schedule() {
           panel.field(F::tunnel_rate).text.find(" · 50/54 positions")!=std::string::npos,
           "An optimistic manual loss bypassed the geometric downlink constraint");
     panel.select(F::tunnel_gain,"0");
+    check(!panel.enabled(C::tunnel_transmit)&&panel.field(F::tunnel_gain).selected=="0"&&
+          panel.field(F::tunnel_rate).text.find("0 dBi vertical · RF min ↑ ")!=std::string::npos&&
+          panel.field(F::tunnel_rate).text.find(" · 50/54 positions")!=std::string::npos&&
+          panel.field(F::tunnel_rate).text.find("33.0 dB-Hz after margin")!=std::string::npos,
+          "Declaring 0 dBi bypassed the Auto vertical's blocked downlink");
+    panel.select(F::tunnel_gain,"-3");
+    check(!panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.find("-3 dBi vertical · RF min ↑ ")!=std::string::npos,
+          "Negative antenna gain lost the vertical pattern");
+    panel.select(F::tunnel_gain,"5");
     check(panel.enabled(C::tunnel_transmit)&&panel.field(F::tunnel_indoor).selected=="10"&&
-          panel.field(F::tunnel_rate).text.find("33.0 dB-Hz after margin")!=std::string::npos&&
+          panel.field(F::tunnel_rate).text.find("5 dBi vertical · RF min ↑ ")!=std::string::npos&&
+          panel.field(F::tunnel_rate).text.find("38.0 dB-Hz after margin")!=std::string::npos&&
           panel.field(F::tunnel_rate).text.find("Auto → Sensitive")!=std::string::npos,
           "The in-pass downlink did not override an optimistic paired-profile reference");
+    panel.select(F::tunnel_gain,"6");
+    check(panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.find("6 dBi directional · RF min ↑ ")!=std::string::npos,
+          "The first directional antenna choice retained the vertical pattern");
     panel.select(F::tunnel_gain,"auto");
     panel.select(F::tunnel_indoor,"0");
     panel.select(F::tunnel_downlink_loss,"145");
@@ -573,7 +588,7 @@ void offline_transmit_schedule() {
     panel.select(F::tunnel_gain,"0");
     panel.select(F::tunnel_margin,"10");
     check(panel.enabled(C::tunnel_transmit)&&panel.field(F::tunnel_downlink_loss).selected=="155"&&
-          panel.field(F::tunnel_rate).text.find("net gain · RF min ↑ ")!=std::string::npos&&
+          panel.field(F::tunnel_rate).text.find("0 dBi vertical · RF min ↑ ")!=std::string::npos&&
           panel.field(F::tunnel_rate).text.find("Auto → Sensitive")!=std::string::npos&&
           panel.field(F::tunnel_rate).text.find("26.0 dB-Hz after margin (24.0 dB-Hz required")!=std::string::npos,
           "Changing the reserve did not independently update the scheduled budget");
@@ -905,7 +920,8 @@ void remote_link_veto(const tunnel::Mission& mission,const tunnel::Relay& relay,
     using namespace tunnel_ui;
     Settings s;
     s.site=mission.station();s.target=relay.id;s.callsign="AB3PI";
-    s.live=s.sonate_auto=s.wide_if=s.if_capacity=s.automatic_antenna=true;
+    s.live=s.sonate_auto=s.wide_if=s.if_capacity=true;
+    s.select_gain(std::nullopt);
     s.downlink.loss_db=110;
     const bool sonate=relay.id=="sonate-2";
     if(sonate) {
@@ -943,7 +959,8 @@ void broadcast_link(const tunnel::Mission& mission,const tunnel::Relay& relay,do
     using namespace tunnel_ui;
     Settings s;
     s.site=mission.station();s.target=relay.id;s.callsign="AB3PI";
-    s.live=s.sonate_auto=s.wide_if=s.if_capacity=s.automatic_antenna=true;
+    s.live=s.sonate_auto=s.wide_if=s.if_capacity=true;
+    s.select_gain(std::nullopt);
     // An optimistic scalar floor makes geometric losses visible on both legs.
     s.downlink.loss_db=110;
     const auto plan=[&] {
@@ -973,28 +990,57 @@ void broadcast_link(const tunnel::Mission& mission,const tunnel::Relay& relay,do
               std::abs(installed.downlink_margin_db-high.downlink_margin_db-frequency)<1.e-6,
               "VHF and UHF shared the wrong path loss or radio power limit");
     }
-    s.automatic_antenna=false;
-    const auto zero=measure();
+    const auto curve=[&] {return exchange_margins(s,mission,relay,self,true);};
+    const auto automatic=curve();
+    s.select_gain(0.);
+    const auto declared=plan();
+    check(same_broadcast(both,declared)&&declared.rf&&declared.rf->fits()&&
+          declared.rf->viable==both.rf->viable&&declared.rf->required==both.rf->required&&
+          declared.rf->uplink_margin_db==both.rf->uplink_margin_db&&
+          declared.rf->downlink_margin_db==both.rf->downlink_margin_db,
+          "Declaring 0 dBi changed the Auto broadcast or its link budget");
+
+    // Keep a flat scientific reference independent of the GUI's 0 dBi choice.
+    s.antenna=Antenna::reference;
+    const auto flat=curve();
+    const auto reference=measure();
+    check(!flat.empty()&&flat.size()==automatic.size(),"Missing active pass geometry");
     // Both worst margins occur near the guarded 5° horizon. The vertical
     // projection adds a small positive loss to one 3 dB installation term.
     const auto vertical=[](double delta) {return delta>3.&&delta<3.2;};
-    check(vertical(zero.uplink_margin_db-installed.uplink_margin_db)&&
-          vertical(zero.downlink_margin_db-installed.downlink_margin_db),
+    check(vertical(reference.uplink_margin_db-installed.uplink_margin_db)&&
+          vertical(reference.downlink_margin_db-installed.downlink_margin_db),
           "The installed vertical loss was omitted or duplicated on a Tunnel leg");
-    s.downlink.antenna_gain_db=6;
-    s.downlink.margin_db+=3;
+    const double original_margin=s.downlink.margin_db;
+    for(double reserve:{0.,13.})for(double gain:{-3.,0.,5.,6.}) {
+        s.downlink.margin_db=reserve;
+        s.select_gain(gain);
+        const auto declared_curve=curve();
+        const auto& baseline=gain<=5.?automatic:flat;
+        check(declared_curve.size()==baseline.size()&&s.downlink.margin_db==reserve,
+              "Declaring antenna gain changed the operator reserve or the number of exchanges");
+        for(std::size_t i=0;i<baseline.size();++i) {
+            if(!baseline[i].reply_loss_db)continue; // Paired SONATE-2 quiet key.
+            check(std::abs(declared_curve[i].up-baseline[i].up-gain)<1.e-6&&
+                  std::abs(declared_curve[i].down-baseline[i].down-gain+reserve-original_margin)<1.e-6&&
+                  declared_curve[i].reply_loss_db==baseline[i].reply_loss_db,
+                  "Antenna gain selected the wrong pattern or spent the independent receive reserve");
+        }
+    }
+    s.select_gain(6.);
+    s.downlink.margin_db=original_margin+3;
     const auto calibrated=measure();
-    check(std::abs(calibrated.uplink_margin_db-zero.uplink_margin_db-6.)<1.e-6&&
-          std::abs(calibrated.downlink_margin_db-zero.downlink_margin_db-3.)<1.e-6,
-          "Manual net gain or the receive reserve was charged incorrectly");
+    check(std::abs(calibrated.uplink_margin_db-reference.uplink_margin_db-6.)<1.e-6&&
+          std::abs(calibrated.downlink_margin_db-reference.downlink_margin_db-3.)<1.e-6,
+          "Directional gain or the receive reserve was charged incorrectly");
     s.downlink.indoor_loss_db=10;
     const auto indoor=measure();
     check(std::abs(indoor.downlink_margin_db-calibrated.downlink_margin_db+10.)<1.e-6&&
           indoor.uplink_margin_db==calibrated.uplink_margin_db,
           "Manual indoor loss did not reach the predicted downlink exactly once");
 
-    s.downlink.indoor_loss_db=0;s.downlink.margin_db-=3;
-    s.downlink.antenna_gain_db=0;s.automatic_antenna=true;
+    s.downlink.indoor_loss_db=0;s.downlink.margin_db=original_margin;
+    s.select_gain(std::nullopt);
     const auto approved=offer_pass(mission,s,epoch,5,false);
     check(approved&&approved->plan.rf&&approved->plan.rf->fits(),
           "Missing approved broadcast for the station preflight test");
@@ -1026,8 +1072,7 @@ void broadcast_handoff(const tunnel::Mission& mission,const tunnel::Relay& relay
     s.live=s.sonate_auto=s.wide_if=s.if_capacity=true;
     s.downlink.loss_db=135;
     // Keep the fixed 1× and 5× cases sensitive to timing and handoff constraints.
-    s.automatic_antenna=false;
-    s.downlink.antenna_gain_db=12;
+    s.select_gain(12.);
     const auto plan=[&](std::span<const satellite::Pass> windows) {
         return schedule(s,relay,windows,epoch+preparation_seconds(s,relay),2,false,nullptr,false,&mission);
     };
@@ -1084,7 +1129,8 @@ void broadcast_advisory(const tunnel::Mission& mission,const tunnel::Relay& rela
     check(passes.size()>=2,"Missing consecutive local broadcast passes");
     Settings s;
     s.site=mission.station();s.target=relay.id;
-    s.live=s.sonate_auto=s.wide_if=s.if_capacity=s.automatic_antenna=true;
+    s.live=s.sonate_auto=s.wide_if=s.if_capacity=true;
+    s.select_gain(std::nullopt);
     s.downlink.loss_db=135;
     const auto plan=[&](std::span<const satellite::Pass> windows) {
         return schedule(s,relay,windows,epoch+preparation_seconds(s,relay),5,false,nullptr,false,&mission);
@@ -1265,8 +1311,7 @@ void pass_planning() {
         Settings geo;
         geo.auto_relays={"iss-vhf","iss-uhf","sonate-2"};
         geo.site=mission.station();geo.divider=1;geo.target=id;
-        geo.automatic_antenna=false;
-        geo.downlink.antenna_gain_db=12; // Reserve enough S/N for the 1× geometry test.
+        geo.select_gain(12.); // Reserve enough S/N for the 1× geometry test.
         auto plan_for=[&]{return schedule(geo,*tunnel::relay(id),initial.passes,epoch,5,false,nullptr,false,&mission);};
         const auto local=plan_for();
         check(!geo.simulation_seconds&&local.predicted_geometry&&local.window.repetitions&&
@@ -1462,7 +1507,7 @@ void map_and_row(Application& app) {
           "Restoring Auto lost the shared vertical model or changed Legacy's numeric baseline");
     app.select(F::transceiver_gain,"0");
     check(app.field(F::tunnel_gain).selected=="0"&&app.field(F::satellite_gain).selected=="0",
-          "An explicit zero net gain was conflated with Auto");
+          "An explicit 0 dBi selection was replaced with Auto");
     app.select(F::tunnel_divider,"1");
     check(app.field(F::transceiver_mode).selected=="FM-D","Rate changed without updating shared mode");
     app.select(F::tunnel_divider,"auto");

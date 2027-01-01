@@ -301,12 +301,42 @@ void sonate_physical_exchange() {
           std::abs(obstructed.cn0_db_hz-first.cn0_db_hz+12)<1e-8&&
           obstructed.eirp_dbm==first.eirp_dbm,
           "Ground indoor attenuation did not affect only the return link");
+    const auto pattern=[](double elevation) {
+        return -20.*std::log10(std::cos(elevation*std::numbers::pi/180.));
+    };
     auto gain=link;
+    gain.antenna_gain_db=5;
+    const auto vertical=sonate_exchange(geometry,scenario,gain);
     gain.antenna_gain_db=6;
     const auto directional=sonate_exchange(geometry,scenario,gain);
-    check(directional.status==SonateStatus::repeated&&
-          std::abs(directional.cn0_db_hz-first.cn0_db_hz-6)<1e-8,
-          "Ground receive gain did not apply to the return link");
+    check(directional.status==SonateStatus::repeated&&directional.uplink_dbm==first.uplink_dbm&&
+          directional.eirp_dbm==first.eirp_dbm&&std::abs(vertical.cn0_db_hz-first.cn0_db_hz-5)<1e-8&&
+          std::abs(directional.cn0_db_hz-vertical.cn0_db_hz-4-pattern(geometry.down[1].elevation_deg))<1e-8,
+          "SONATE RX did not replace exactly one installed vertical with a tracked antenna");
+    // Hold the uplink elevation fixed to compare the weakest of all three
+    // samples across antennas. A shadow does not reclassify the beam.
+    auto fixed=geometry;
+    fixed.up.fill(geometry.up[1]);
+    auto tx=scenario;
+    tx.tx_gain_dbi=5;
+    const auto tx_vertical=sonate_exchange(fixed,tx,link);
+    tx.tx_gain_dbi=6;
+    const auto tx_beam=sonate_exchange(fixed,tx,link);
+    tx.tx_obstruction_db=7;
+    double level=0.;
+    (void)sonate_capture(fixed,tx,level);
+    check(tx_beam.cn0_db_hz==first.cn0_db_hz&&tx_vertical.cn0_db_hz==first.cn0_db_hz&&
+          std::abs(tx_beam.uplink_dbm-tx_vertical.uplink_dbm-4-pattern(fixed.up[1].elevation_deg))<1e-8&&
+          std::abs(level-tx_beam.uplink_dbm+7)<1e-8,
+          "SONATE capture mixed antenna type, obstruction or regenerated reply power");
+    auto study=scenario;
+    study.net_vertical_reference=true;
+    const auto reference=sonate_exchange(geometry,study,link);
+    const auto corrected=sonate_exchange(geometry,study,gain);
+    check(std::abs(reference.cn0_db_hz-first.cn0_db_hz-3)<1.e-8&&
+          std::abs(reference.uplink_dbm-first.uplink_dbm-3)<1.e-8&&
+          std::abs(corrected.cn0_db_hz-reference.cn0_db_hz-6)<1.e-8,
+          "SONATE net vertical study changed its fixed antenna or counted feed loss twice");
 
     // Isolate the receiving ground vertical's elevation pattern while
     // retaining the propagated orbit and range. Search a small bounded seed

@@ -72,7 +72,7 @@ void approved_offer_is_concrete_and_frozen() {
     const auto epoch=mission.orbit(sonate->norad)->epoch_utc();
     Settings settings;
     settings.live=true;
-    settings.automatic_antenna=false; // Scalar reference with an explicit 0 dB net gain.
+    settings.select_gain(0.); // Declared vertical for live offers, 0 dBi in the scalar reference.
     settings.site=cedar;
     settings.callsign="AB3PI";
     settings.target="auto";
@@ -105,6 +105,15 @@ void approved_offer_is_concrete_and_frozen() {
           automatic->plan.rf&&automatic->plan.rf->fits()&&
           automatic->receiver==mission.receiver(),
           "live Auto returned an incomplete or unbound approved pass");
+    auto automatic_antenna=settings;
+    automatic_antenna.select_gain(std::nullopt);
+    const auto matched=offer_pass(mission,automatic_antenna,epoch,5,false);
+    check(matched&&matched->relay_id==automatic->relay_id&&
+          matched->plan.window.open==automatic->plan.window.open&&matched->end()==automatic->end()&&
+          matched->plan.sonate_profile==automatic->plan.sonate_profile&&matched->plan.rf&&
+          matched->plan.rf->uplink_margin_db==automatic->plan.rf->uplink_margin_db&&
+          matched->plan.rf->downlink_margin_db==automatic->plan.rf->downlink_margin_db,
+          "Declared 0 dBi and Auto produced different approved SONATE-2 links");
     const auto parent=mission.orbit(selected->norad);
     check(parent&&parent->gp()==automatic->orbit.gp(),
           "approved pass did not retain its selected orbit");
@@ -341,7 +350,7 @@ void automatic_profile() {
     check(relay,"missing SONATE-2 relay");
     Settings s;
     s.live=true;
-    s.automatic_antenna=false;
+    s.antenna=Antenna::reference; // No orbit in this scalar threshold fixture.
     s.sonate_auto=true;
     const std::vector<Pass> full{{1001,1600,1300,35}};
     const auto plan=[&](const Outgoing* prior=nullptr) {

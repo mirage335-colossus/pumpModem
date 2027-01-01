@@ -1,0 +1,20 @@
+44909 duration 491.52000 looks 160 copies 6 interruption 10.00000 outage 0.03125 required 13.65073 clear 13.44458 penalty 0.20614
+flat h 998.55501 km 1700.00000 W 30.00000 gain 122.98970 in_dBm -98.57052 out_mW 276.64169 rx_dBm -128.42014 up 70.80467 down 40.68493 combined 40.68071 compression 0.00000 delta_double_rating 0.00000 delta_gain3 2.99580
+equal h 998.55501 km 1700.00000 W 30.00000 gain 122.98970 in_dBm -102.81991 out_mW 103.98696 rx_dBm -136.91892 up 66.55528 down 32.18616 combined 32.18457 compression 0.00000 delta_double_rating 0.00000 delta_gain3 2.99842
+altitude h 1392.97774 km 2276.83646 W 30.00000 gain 122.98970 in_dBm -105.35757 out_mW 57.97130 rx_dBm -141.99423 up 64.03659 down 27.11084 combined 27.10996 compression 0.00000 delta_double_rating 0.00000 delta_gain3 2.99912
+DATA 1798767108.09600 rx_lat 40.42000 W 40.38409 in_dBm -105.66256 out_mW 54.03978 rx_dBm -144.33524 combined 24.76917 margin 11.11844 word_usable 24.45652 word_margin 10.80580 min_el 14.65558 clear_usable 24.53844 clear_margin 11.09386 gap_debit 0.28806
+DATA 1798767108.09600 rx_lat 41.74309 W 40.38409 in_dBm -105.66256 out_mW 54.03978 rx_dBm -146.40410 combined 22.70056 margin 9.04984 word_usable 21.45038 word_margin 7.79965 min_el 2.84617 clear_usable 21.67413 clear_margin 8.22954 gap_debit 0.42989
+BOOKED 1798767106.04800 rx_lat 30.51290 min_el 32.42527 min 15.88904 word_usable 24.89179 margin 11.24106 SNR_2500 -9.08761 threshold_2500 -20.32867
+BOOKED 1798767106.04800 rx_lat 40.42000 min_el 13.68664 min 21.64830 word_usable 24.45590 margin 10.80518 SNR_2500 -9.52350 threshold_2500 -20.32867
+BOOKED 1798767106.04800 rx_lat 41.74309 min_el 2.31636
+43803 duration 61.44000 looks 20 copies 6 interruption 0.00000 outage 0.00000 required 22.63244 clear 22.63244 penalty 0.00000
+flat h 998.55501 km 1700.00000 W 30.00000 gain 115.98970 in_dBm -108.05753 out_mW 6.21179 rx_dBm -135.40361 up 62.51858 down 32.36844 combined 32.36425 compression 0.00000 delta_double_rating 0.00000 delta_gain3 2.99583
+equal h 998.55501 km 1700.00000 W 30.00000 gain 115.98970 in_dBm -112.30692 out_mW 2.33495 rx_dBm -143.90239 up 58.26919 down 23.86967 combined 23.86809 compression 0.00000 delta_double_rating 0.00000 delta_gain3 2.99843
+altitude h 451.15024 km 826.91862 W 20.30000 gain 115.98970 in_dBm -107.74345 out_mW 6.67768 rx_dBm -133.07919 up 62.69415 down 34.69286 combined 34.68599 compression 0.00000 delta_double_rating 0.00000 delta_gain3 2.99317
+DATA 1798429681.66400 rx_lat 32.74884 W 35.00000 in_dBm -104.91860 out_mW 12.79705 rx_dBm -136.04611 combined 31.72412 margin 9.09168 word_usable 31.60204 word_margin 8.96960 min_el 10.80385 clear_usable 31.60204 clear_margin 8.96960 gap_debit 0.00000
+DATA 1798429556.73600 rx_lat 32.74884 W 35.00000 in_dBm -108.60665 out_mW 5.47401 rx_dBm -144.08641 combined 23.68497 margin 1.05252 word_usable 21.96805 word_margin -0.66439 min_el 3.07808 clear_usable 21.96805 clear_margin -0.66439 gap_debit 0.00000
+39444 duration 286.72000 looks 80 copies 7 interruption 1.00000 outage 0.01339 required 17.45974 clear 17.32830 penalty 0.13144
+flat h 998.55501 km 1700.00000 W 30.00000 gain 113.77121 in_dBm -108.05813 out_mW 3.72656 rx_dBm -137.62836 up 62.51801 down 30.14501 combined 30.14250 compression 0.00000 delta_double_rating 0.00000 delta_gain3 2.99750
+equal h 998.55501 km 1700.00000 W 30.00000 gain 113.77121 in_dBm -112.30752 out_mW 1.40078 rx_dBm -146.12713 up 58.26863 down 21.64624 combined 21.64529 compression 0.00000 delta_double_rating 0.00000 delta_gain3 2.99906
+altitude h 539.55279 km 975.45051 W 20.30000 gain 113.77121 in_dBm -109.17890 out_mW 2.87893 rx_dBm -138.17364 up 61.28680 down 29.59973 combined 29.59679 compression 0.00000 delta_double_rating 0.00000 delta_gain3 2.99707
+DATA 1798715527.16800 rx_lat 32.82180 W 22.76709 in_dBm -108.52960 out_mW 3.34319 rx_dBm -137.43038 combined 30.33986 margin 12.88013 word_usable 29.25547 word_margin 11.79573 min_el 15.13200 clear_usable 29.35338 clear_margin 12.02508 gap_debit 0.22935

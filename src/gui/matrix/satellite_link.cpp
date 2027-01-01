@@ -172,7 +172,7 @@ matrix::LinkInputs satellite_inputs(double carrier,double reserve,bool fm_compac
     apply_satellite_rf_reference(in);
     return in;
 }
-void quote_plan(SatelliteLink& quote) {
+void quote_plan(SatelliteLink& quote,bool awaiting_word_energy=false) {
     if(!quote.plan.profile.satellite_channel)throw std::invalid_argument("Missing Matrix satellite channel.");
     const auto channel=*quote.plan.profile.satellite_channel;
     const auto& in=quote.inputs;
@@ -198,7 +198,7 @@ void quote_plan(SatelliteLink& quote) {
             plan.margin_db+=correction;
             if(plan.uninterrupted_margin_db)*plan.uninterrupted_margin_db+=correction;
             plan.tx_joules_per_bit*=quote.effective_watts; // reference transmitter is 1 W
-            if(!(plan.margin_db>=in.reserve_db)) {
+            if(!awaiting_word_energy&&!(plan.margin_db>=in.reserve_db)) {
                 plan.fits=false;
                 plan.margin_shortfall_db=in.reserve_db-plan.margin_db;
                 plan.limit="Pass duration profile falls below the requested reserve.";
@@ -231,6 +231,13 @@ void quote_plan(SatelliteLink& quote) {
     const auto repeats=p.wide_eme_capture&&p.eme_rolling_waveform()?quote.plan.recommended_lead_in_repeats:0;
     quote.ten_seconds=satellite_airtime(p,1,repeats);
 }
+}
+void detail::prepare_calendar(SatelliteLink& link) {
+    // A point quote alone cannot exclude an entire fixed DATA window.
+    // Defer only that comparison. All profile and passband checks remain.
+    if(!link.plan.fits&&link.inputs.interruption.minimum_word_seconds>0.&&
+       !link.shared_cn0_db_hz&&std::isfinite(link.cn0_db_hz)&&link.inputs.carrier_hz)
+        quote_plan(link,true);
 }
 matrix::LinkPlan satellite_profile_plan(const matrix::LinkInputs& in,const matrix::Profile& base,
                                         std::optional<matrix::Waveform> waveform) {

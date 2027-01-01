@@ -3,6 +3,7 @@
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/health.hpp"
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/station_loss.hpp"
 #include "datapump/satellite/storage.hpp"
 #include "datapump/satellite/traffic.hpp"
 #include "datapump/satellite/transponder.hpp"
@@ -125,12 +126,25 @@ double installed_site_loss_db(Site site,const Position& p) {
 
 namespace {
 double antenna_field(const satellite::Mode& m,const Site& tx,const Position& up,
-                     const Site& rx,const Position& down,double utc) {
+                     const Site& rx,const Position& down,double utc,
+                     const Radio* sender,const Radio& listener) {
     const auto seed=mix(static_cast<std::uint64_t>(static_cast<unsigned>(m.norad))^0x5654524144494fULL);
     satellite::VerticalAttitude attitude(seed,m.uplink_hz,m.downlink_hz,0.,0.);
-    const auto fields=attitude.fields(tx,up,rx,down,m.norad==44909?utc/83.:0.,5.);
+    // GEO and the independent synthetic caller retain their original
+    // antenna fields. A LEO station declares its gain only on its own leg.
+    // The vector projection already includes the vertical's elevation null.
+    struct Antenna {bool vertical=true;double gain_db=0.;};
+    const auto antenna=[&](const Radio* station) {
+        if(!station||m.geostationary())return Antenna{};
+        const auto gain=station->antenna_gain_dbi;
+        const bool vertical=satellite::uses_vertical_antenna(gain);
+        return Antenna{vertical,gain-(vertical?satellite::installation_allowance_db:0.)};
+    };
+    const auto uplink=antenna(sender),downlink=antenna(&listener);
+    const auto fields=attitude.fields(tx,up,rx,down,m.norad==44909?utc/83.:0.,5.,
+                                      uplink.vertical,downlink.vertical);
     const double shadows=installed_site_loss_db(tx,up)+installed_site_loss_db(rx,down);
-    return fields.uplink*fields.downlink*std::pow(10.,-shadows/20.);
+    return fields.uplink*fields.downlink*std::pow(10.,(uplink.gain_db+downlink.gain_db-shadows)/20.);
 }
 
 // Traffic renders real 8 kHz USB. Interpolate only the positive sideband
@@ -376,7 +390,7 @@ std::optional<SatelliteLink> SatellitePaths::path(const Radio& tx,const Radio& r
         satellite::free_space_loss_db(m.uplink_hz,1000.);
     const double downlink_loss=satellite::path_loss_db(m.downlink_hz,down->range_km,down->elevation_deg)-
         satellite::free_space_loss_db(m.downlink_hz,1000.);
-    const double signed_field=antenna_field(m,tx_site,*up,rx_site,*down,utc);
+    const double signed_field=antenna_field(m,tx_site,*up,rx_site,*down,utc,&tx,rx);
     double gain=std::sqrt(tx.power_w/10.)*std::abs(signed_field)*
         std::pow(10.,-(uplink_loss+downlink_loss-state.fade_db)/20.);
     if(!std::isfinite(gain))return {};
@@ -437,7 +451,7 @@ bool SatellitePaths::listen(const Radio& rx,double utc,Samples& out,std::uint32_
     state->traffic.render(frame,audio);
     state->next=first+static_cast<std::int64_t>(audio.size());
     // Match Traffic's 0.06 RMS over 4 kHz to the generated 48 kHz floor.
-    const double gain=.00045/(.06*std::sqrt(6.))*antenna_field(m,caller.site,*up,site,*down,utc);
+    const double gain=.00045/(.06*std::sqrt(6.))*antenna_field(m,caller.site,*up,site,*down,utc,nullptr,rx);
     return state->mix(audio,dial-rx.rx_hz+(rx.rx_mode==Mode::if12?12000.:0.),gain,out);
 }
 

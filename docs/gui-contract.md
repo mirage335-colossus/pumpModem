@@ -381,15 +381,18 @@ Outside satellite operation, Developer mode exposes the editable
 **FHSS Lower** and **FHSS Upper** [Matrix hop offsets](matrix-modem.md#matrix-rf-hopping).
 When a satellite owner supplies tuning, suspend hopping and show
 **Gain (dBi)** beside the oscillator selectors. Legacy, Matrix and Tunnel
-share the selected value. **Auto** is the default. It uses the
-[vertical station model](matrix-satellite.md#antenna-gain-and-station-loss)
-for Matrix LEO and Tunnel pass forecasts. Legacy displays numeric
-0 dBi for this selection and keeps Auto available when returning to
-Matrix or Tunnel. QO-100 **Same** also uses 0 dBi for Auto.
-Preserve explicit whole dBi from **−12** through
-**+40** as net gains including feedline loss. Keep numeric zero distinct
-from Auto when changing owners. Lock the field during an armed Matrix
-send. Ordinary fixed-dial operation has no satellite gain control.
+share the selected value. **Auto** is the default. Preserve explicit
+whole dBi from **−12** through **+40** when changing owners. Legacy
+displays numeric 0 dBi for Auto and restores Auto on returning to
+Matrix or Tunnel. QO-100 **Same** also uses 0 dBi for Auto. Lock the
+field during an armed Matrix send. Ordinary fixed-dial operation has
+no satellite gain control.
+
+Matrix LEO and Tunnel classify the declared gain on each ground leg.
+**Auto** resolves to **0 dBi**. Every value through **5 dBi**, including
+zero and negative values, keeps its gain and uses the
+[installed vertical model](matrix-satellite.md#antenna-gain-and-station-loss).
+Higher values describe net directional gain toward the spacecraft.
 Matrix **Peer RX gain → Same** follows the shared selection. An explicit
 receiver model or gain overrides only the receiving leg. Apply the same
 planning choices on virtual radios. None of these controls detects the
