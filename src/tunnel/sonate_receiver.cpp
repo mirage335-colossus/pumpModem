@@ -46,17 +46,19 @@ struct ClockFit {
         return {first.delay+slope*(utc-epoch),first.hz,first.support};
     }
 };
-static ClockFit estimate_clock(const Train& first,const std::array<double,slots>& utc) {
+static ClockFit estimate_clock(const Train& first,const std::array<double,slots>& utc,
+                               bool consensus=false) {
     constexpr double max_slope=.002;
-    struct Marker {double utc,delay,hz;};
+    struct Marker {double utc,delay,hz;bool anchor;};
     std::vector<Marker> anchors;
     for(unsigned j=0;j<slots;++j) {
         // Only active keys have an initial decision. Its marker is shared
         // by all lanes and need not have delivered a strong data byte.
         const auto& d=first[j];
-        if(d.slot==j&&d.paired&&d.marker_ok()&&d.pilot_score>=50&&
+        const bool anchor=d.marker_ok()&&d.pilot_score>=50;
+        if(d.slot==j&&d.paired&&(anchor||(consensus&&d.pilot_ratio>=1.&&d.pilot_score>=32))&&
            std::abs(d.hz)<=98&&std::abs(d.delay)<=5)
-            anchors.push_back({utc[j],d.delay,d.hz});
+            anchors.push_back({utc[j],d.delay,d.hz,anchor});
     }
     if(anchors.size()<5)return {};
     std::ranges::sort(anchors,{},&Marker::utc);
@@ -66,11 +68,18 @@ static ClockFit estimate_clock(const Train& first,const std::array<double,slots>
         if(dt<32.)continue;
         const double slope=(b.delay-a.delay)/dt;
         if(std::abs(slope)>max_slope)continue;
+        // Weaker peaks may propose timing only when the primary clock
+        // failed. Require sub-ms agreement, a common tone and an original
+        // anchor. Never admit data using these relaxed marker scores.
+        if(consensus&&std::abs(b.hz-a.hz)>1.)continue;
         group.clear();
-        for(const auto& c:anchors)
-            if(std::abs(c.delay-a.delay-slope*(c.utc-a.utc))<=clock_radius)
+        for(const auto& c:anchors) {
+            if(consensus&&std::abs(c.hz-.5*(a.hz+b.hz))>1.)continue;
+            if(std::abs(c.delay-a.delay-slope*(c.utc-a.utc))<=(consensus?.00075:clock_radius))
                 group.push_back(c);
-        if(group.size()>best.size())best=group;
+        }
+        if(group.size()>best.size()&&(!consensus||std::ranges::any_of(group,&Marker::anchor)))
+            best=group;
     }
     if(best.size()<5)return {};
     const double epoch=best.front().utc,n=double(best.size());
@@ -89,7 +98,7 @@ static ClockFit estimate_clock(const Train& first,const std::array<double,slots>
 // on-time and control windows. A partial window cannot serve as a control.
 using Scores=std::array<Decision,4>;
 static Scores score(Window w,unsigned pilot,const Fit& fit,unsigned lanes,double radius,
-                    bool full_window=false,bool clock=false) {
+                    bool full_window=false,bool clock=false,bool marker_only=false) {
     Scores result{};
     for(auto& d:result)d.slot=pilot;
     const auto [x,origin]=w;
@@ -120,6 +129,18 @@ static Scores score(Window w,unsigned pilot,const Fit& fit,unsigned lanes,double
             competitor=std::max(competitor,other);
         }
         if(!(pilot_peak.vote>0))return result;
+        if(marker_only) {
+            // Experimental payloads cannot use a standard byte hypothesis
+            // to infer NRZI orientation or timing.
+            auto& d=result[0];
+            d.paired=true;
+            d.pilot_score=pilot_peak.vote;
+            d.pilot_ratio=pilot_peak.vote/std::max(1.e-12f,competitor);
+            d.delay=origin+(lo+pilot_peak.start)/double(sample_rate);
+            d.hz=pilot_peak.hz;
+            d.polarity=int(pilot_peak.polarity);
+            return result;
+        }
         const auto aligned=window.subspan(pilot_peak.start,extent);
         if(lanes==4)bank.search_rapid(aligned,ranks,pilot_peak.hz,1);
         else {
@@ -305,7 +326,7 @@ struct PageReceiver::Impl {
     PageReceiver::CaptureNotice capture_notice;
     Profile profile;
     IfTrials trials=IfTrials::automatic;
-    std::optional<std::array<std::uint8_t,4>> regenerated;
+    IfComparison::Scorer regenerated;
     PassSummary pass,last_pass;
     PageReceiver::Trace trace;
     void report(Slot slot,std::string_view stage,unsigned lane,const Decision& d) const {
@@ -468,6 +489,16 @@ struct PageReceiver::Impl {
             std::array<double,slots> utc{};
             for(unsigned j=0;j<slots;++j)utc[j]=saved[j].slot.utc;
             drift=common::estimate_clock(initial,utc);
+            if(!drift.first.support&&profile==Profile::rapid&&
+               std::ranges::any_of(saved,[](const auto& w){return !w.history_input.empty();})) {
+                drift=common::estimate_clock(initial,utc,true);
+                if(drift.first.support) {
+                    Decision marker{};
+                    marker.delay=drift.first.delay;marker.hz=drift.first.hz;
+                    marker.pilot_score=drift.first.support;
+                    report(slot_at(current.end),"clock-consensus",0,marker);
+                }
+            }
         }
         if(!fit.support&&!drift.first.support)return {};
         // A compact timing cluster supports a second, narrower trial. Keep
@@ -477,7 +508,7 @@ struct PageReceiver::Impl {
             if(d.strong()&&std::abs(d.delay-fit.delay)<=.012&&std::abs(d.hz-fit.hz)<=.75)++tight;
         struct Trial { Pair on{},control{}; };
         enum Search { wide,narrow,clock_fit,search_count };
-        const std::array<bool,search_count> enabled{fit.support>0,tight>=5,drift.first.support>0};
+        const std::array<bool,search_count> enabled{!regenerated&&fit.support>0,!regenerated&&tight>=5,drift.first.support>0};
         constexpr std::array<const char*,search_count> controls{
             "control-34ms","control-12ms","control-clock"};
         constexpr std::array<const char*,search_count> fitted{
@@ -496,7 +527,7 @@ struct PageReceiver::Impl {
                     if(enabled[wide])save(wide)=common::score(input,j,fit,lanes,.034,control);
                     if(enabled[narrow])save(narrow)=common::score(input,j,fit,lanes,.012,control);
                     if(enabled[clock_fit])save(clock_fit)=common::score(
-                        input,j,drift.at(w.slot.utc),lanes,common::clock_radius,control,true);
+                        input,j,drift.at(w.slot.utc),lanes,common::clock_radius,control,true,bool(regenerated));
                 };
                 if(active)score(window,false);
                 // Quiet keys use exactly the expected window. For active
@@ -636,7 +667,7 @@ struct PageReceiver::Impl {
             float peak=0;
             for(auto z:data)peak=std::max({peak,std::abs(z.real()),std::abs(z.imag())});
             if(peak>1.f)for(auto& z:data)z/=peak;
-            const auto banks=regenerated?match_rapid_if(data,j,float(marker.hz),*regenerated):
+            const auto banks=regenerated?regenerated(data,j,float(marker.hz),marker.polarity!=0):
                                          match_rapid_if(data,j,float(marker.hz));
             for(unsigned k=0;k<3;++k)for(unsigned l=0;l<4;++l) {
                 const auto& rank=k==0?banks.character[l]:k==1?banks.half[l]:banks.lane[l];
@@ -953,6 +984,9 @@ struct PageReceiver::Impl {
         const auto best=std::size_t(std::ranges::max_element(candidates,{},[&](const Pair& p){
             // A competing IF view with a rejected marker must not hide
             // a valid field or supply a different byte on any lane.
+            // A comparison waveform has no standard data lanes. Pick
+            // its RF view using only the shared, measured marker.
+            if(regenerated)return std::pair{p[0].paired&&p[0].marker_ok(),p[0].pilot_score};
             bool supported=false; double total=0.;
             for(unsigned lane=0;lane<lanes;++lane){supported|=p[lane].weak();total+=p[lane].vote;}
             return std::pair{lanes>1&&supported,total};
@@ -1001,8 +1035,14 @@ std::unique_ptr<PageReceiver> IfComparison::make(IfTrials trial) {
     return receiver;
 }
 std::unique_ptr<PageReceiver> IfComparison::regenerated(std::array<std::uint8_t,4> transitions) {
+    return compare([transitions](auto data,unsigned j,float hz,bool) {
+        return match_rapid_if(data,j,hz,transitions);
+    });
+}
+std::unique_ptr<PageReceiver> IfComparison::compare(Scorer scorer) {
+    if(!scorer)throw std::invalid_argument("Missing experimental IF scorer");
     auto receiver=make(IfTrials::matched);
-    receiver->impl_->regenerated=transitions;
+    receiver->impl_->regenerated=std::move(scorer);
     return receiver;
 }
 PageReceiver::~PageReceiver()=default;

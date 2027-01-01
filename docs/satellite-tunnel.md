@@ -1757,6 +1757,12 @@ The scheduled Rapid path uses the same two data characters, marker and
 calendar for transmission, reception and replay. No independent selector
 or extra on-air format is required.
 
+In [whole-word synthesis tests](validation.md#inverse-synthesis-of-printable-fsk-words),
+printable sequences placed measurable energy at prescribed frequencies.
+The pure tone receiver lost weak pages. Matching the remaining RF waveform
+recovered those pages, with no demonstrated advantage over Rapid. These
+experimental words are confined to native tests.
+
 The joint IF trial matches the first harmonic **in the unknown starting
 Bell phase**. A [cached template](../src/tunnel/sonate_signal.cpp) integrates
 the character at 48 ksample/s with a nominal 1,500 Hz deviation. At
@@ -1865,6 +1871,20 @@ are available. This screens the additional fitted hypotheses. It leaves
 the original evidence branch available and cannot retroactively withdraw
 a verified message. Quiet keys never train the lock or add page evidence.
 A low control count gives little information about false detections.
+
+**Rapid IF timing recovery.** The receiver first seeks five anchors with
+marker scores of at least 50 and ratios of at least 1.20. When this clock
+fit fails and raw Rapid IF is available, it also tests whether weaker
+peaks agree on a much tighter timing track. The proposal needs five
+peaks scoring at least 32, each at least as strong as its competing
+marker, and at least one original anchor. Two defining peaks must span
+at least 32 seconds and differ by at most 1 Hz. Other peaks must lie
+within 1 Hz of their midpoint frequency and 0.75 ms of their timing
+line. Drift remains bounded to 2 ms/s. The receiver refits the selected
+times and uses their median tone. This is a proposal for the existing
+±5 ms rescan, with the usual marker, background and page checks.
+The weaker observations never count directly as data. See the
+[weak-pass controls](validation.md#rapid-if-clock-recovery).
 
 The [field recordings and maintenance checks](../_ref/satellites/SONATE-2/README.md)
 preserve three 29 December IC-7100 passes and selected remote IF. In live

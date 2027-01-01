@@ -563,6 +563,12 @@ run these bounded native diagnostics separately. They use only local samples.
 build/dev/test_tunnel_regenerated --screen
 build/dev/test_tunnel_regenerated --pages
 build/dev/test_tunnel_regenerated --edge
+build/dev/test_tunnel_regenerated --inverse
+build/dev/test_tunnel_regenerated --inverse-pages
+build/dev/test_tunnel_regenerated --inverse-offsets
+build/dev/test_tunnel_regenerated --inverse-templates
+build/dev/test_tunnel_regenerated --inverse-edge
+build/dev/test_tunnel_regenerated --clock
 ```
 
 `--screen` ranks 7,744 transition maps on four lane contrasts, then measures
@@ -573,6 +579,22 @@ gives characters for sign transitions 00, 01, 10, 11. The three correct
 counts cover character, half-lane and whole-lane rankings on admitted
 replies. Only `verified` counts an actual page. These diagnostics leave
 the GUI and its transmitter configuration untouched.
+
+For [whole-word synthesis](validation.md#inverse-synthesis-of-printable-fsk-words),
+`--inverse` bounds single-line power, screens seven grids with two objectives
+and exercises all byte joins on the 1,700 Hz grid. `--inverse-pages` uses
+blind acquisition with the original Rapid matcher and two experimental
+16-tone alphabets. The latter report upper, lower and summed line powers.
+`--inverse-offsets` repeats the two tone receivers with five residual
+carrier hypotheses shared across both nibbles and both sidebands.
+`--inverse-templates` scores the same new words using whole-symbol, split-symbol
+and coherent byte templates. `--inverse-edge` compares the 1,700 Hz word
+design with the standard map on three longer weak passes. The three
+`banks` digits report separate verification results in each scorer's order.
+`--clock` compares the isolated standard matcher with the integrated Rapid
+receiver on weak IF and includes a noise-only pass. The printed pilot
+count concerns only the final matched trial. An earlier verified page can
+skip that trial entirely.
 
 The [SONATE-2 field fixture](../_ref/satellites/SONATE-2/README.md#replay-from-the-repository)
 replays the IC-7100 FM-D audio and verifies the two-pass continuation.

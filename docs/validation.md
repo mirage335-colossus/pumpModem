@@ -1379,7 +1379,8 @@ and 30 dB-Hz. At 30 dB-Hz each admitted 14 pilots, giving 56 positions.
 None verified at 29 or 26 dB-Hz. At 29, four maps admitted 11 pilots
 and three admitted none. The noise-only control admitted none.
 
-Extending to 26 replies at 29 dB-Hz gave these admitted pilot counts.
+Before the [timing recovery change](#rapid-if-clock-recovery), extending
+to 26 replies at 29 dB-Hz gave these admitted pilot counts.
 Every nonzero entry verified exactly one page. The first column reuses
 the shorter run's first 18 replies. Only the next two draws are fresh.
 
@@ -1398,6 +1399,187 @@ different data and measured relay filtering. Deployment would require
 an unambiguous pilot and a full automatic receiver comparison including
 that pilot's cost and false detections. Keep the transmitted alphabet
 and compatibility with archived recordings.
+
+#### Inverse synthesis of printable FSK words
+
+The [native experiment](../tests/test_tunnel_regenerated.cpp) works backward
+from a desired RF line. It retains the ten-character pilot and maps each
+protected byte to two 16-way symbols, high nibble first. The eight words
+use 11, 11, 10, 11, 11, 11, 10 and 11 characters, leaving the 96-character
+duration, four bytes, positions and page protection unchanged. There is
+no per-character sign or whitening constraint in the data. The transmitted
+words would be incompatible with standard Rapid despite the shared pilot.
+They exist only in this experiment.
+
+**Theoretical bound.** [AX.25 §§3.6–3.8](https://files.tapr.org/tech_docs/AX25/AX25.2.2.pdf)
+requires zero insertion after five consecutive ones. Of the 95 printable
+ASCII values, 89 avoid that run. Each ends in a zero in transmission order,
+so no run crosses between words. The [trellis](../tests/tunnel_inverse_trellis.hpp)
+allows odd-parity characters to change the NRZI state within a word.
+Mark contributes one complete Bell cycle per bit. Space contributes
+11/6 cycles. At a boundary the analytic sum B defined [below](#coherent-if-data-and-pilot-templates)
+depends only on the number of Space bits modulo six. The RF phase for
+each bit therefore needs just six Bell phases and two tone states, up to
+a common complex rotation. This identity assumes continuous nominal
+1,200/2,200 Hz tones, 40 samples per bit, sine drive and the sampled FM
+integrator. Relay filtering, clock errors and discontiguous phase can
+invalidate it. [Mission information](https://www.informatik.uni-wuerzburg.de/index.php?id=260207)
+specifies the AFSK service without qualifying those assumptions.
+
+For a fixed direction, [dynamic programming](../tests/tunnel_inverse_design.hpp)
+maximizes the sum of projected bit coefficients over entire words.
+With 64 directions the optimal complex line falls within π/64 of a
+tested direction. The best real projection squared divided by
+`cos²(π/64)` bounds the optimal power from above. The best actual power
+among the returned words bounds it from below. The gap is at most
+0.0105 dB apart from floating-point rounding. Exhaustive two-character
+checks cover open and closed endpoints and both polarities. A closed
+word returns Mark entry to Mark at its original Bell phase, and forbids
+a trailing space. For Space entry the tones complement and the phase
+advance depends only on length. The free bound drops both restrictions.
+
+For length L and nibble k the Mark target in Hz is
+`center + (k − 7.5) × spacing × 150/L`. Space entry reflects it through
+1,700 Hz. A half-cycle change of initial audio phase instead swaps the
+positive and negative RF sides. Each row averages over 16 values, both
+lengths equally, both entering states and 12 uniformly spaced phases at
+1,500 Hz deviation. The transmitter is allowed to know the exact case
+and choose a different word each time. These are conditional bounds on
+**one specified signed line** at one-bin spacing.
+
+| Center | Closed attainable | Closed upper | Free upper | Largest individual free upper |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,200 Hz | 5.183% | 5.192% | 5.580% | 12.356% |
+| 1,700 Hz | 3.252% | 3.257% | 3.422% | 4.085% |
+
+For a reproducible single-phase reference, the preliminary cosine-drive
+calculation maps to sine phase `0.337 + π/2` with Mark entry and 1,500 Hz
+deviation. The same compiled solver reproduces its 10-character witnesses
+and tightens the upper estimates by using the real directional support.
+The 450 Hz point is a theoretical reference outside the receive filter.
+In `datapump::tunnel::inverse_test`, evaluate
+`bound(Projection(10,true,f,.337+turn/4),10,64,close)` at the listed Hz.
+
+| f | 450 | 675 | 900 | 1125 | 1200 | 1425 | 1650 | 1875 | 2100 | 2325 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Closed witness (%) | 1.742 | 1.558 | .726 | 8.844 | 8.551 | 4.920 | 3.452 | 2.558 | 2.474 | 3.726 |
+| Closed upper (%) | 1.746 | 1.561 | .728 | 8.859 | 8.567 | 4.931 | 3.459 | 2.562 | 2.479 | 3.735 |
+| Free upper (%) | 1.869 | 1.721 | .876 | 9.285 | 8.963 | 4.931 | 3.712 | 2.810 | 2.813 | 3.735 |
+
+**Fixed words under uncertainty.** The design instead has to use one
+word per length and value. Twelve starting directions and up to seven
+successive support solves maximize a local approximation to mean power
+over both states and 12 phases. Pairing phases π apart optimizes both
+sides. The alternative objective keeps only the stronger side in each
+phase pair. Neither heuristic certifies a global optimum.
+
+The [RF measurements](../tests/tunnel_inverse_receiver.hpp) use fresh
+repeated AX.25 frames with verified addresses, stuffing, FCS and flags.
+Each design sees 12 fractional initial phases, cycling deviations of
+1,250, 1,650 and 1,875 Hz, 16 byte patterns per phase and both source
+headers. All eight words contribute, giving 3,072 correlated observations.
+The 48 kHz projections at the exact symbol boundaries measure the squared
+coherent mean of unit-envelope RF at the requested frequency. They
+include any common energy. The strongest wrong candidate among all 15
+others competes with the target in every observation. The stronger of
+the two sides is an optimistic per-symbol measurement. A receiver
+cannot choose it using the transmitted symbol.
+
+| Center / spacing in bins | Upper | Lower | Stronger | Paired | Paired P10 | Correct paired symbols |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,200 / 1 | 4.60% | 4.59% | 4.91% | 9.19% | 3.99% | 3,008 |
+| 1,200 / 2 | 3.32% | 3.31% | 3.51% | 6.63% | 1.20% | 2,442 |
+| 1,450 / 1 | 2.99% | 2.98% | 3.13% | 5.96% | 3.51% | 3,072 |
+| 1,700 / 1 | 3.00% | 2.99% | 3.18% | 6.00% | 4.26% | 3,072 |
+| 1,700 / 2 | 2.94% | 2.95% | 3.10% | 5.89% | 4.06% | 3,072 |
+| 1,700 / 5 | 3.40% | 3.39% | 3.57% | 6.79% | 3.82% | 3,024 |
+| 1,700 / 9 | 2.78% | 2.79% | 2.97% | 5.57% | 0.26% | 2,214 |
+
+At 1,200 / 1, explicitly favoring the stronger side raised its mean to
+5.08% and reduced paired accuracy to 3,004. At 1,700 / 1 it raised the
+stronger side to 3.21% with perfect accuracy in this screen. The same
+line measurements on **standard** Rapid data gave paired powers of
+0.90% and 0.19% respectively. Standard Rapid does not encode those
+tones. That control measures incidental energy, not a decoding gain.
+These absolute line fractions also differ from the earlier three-bin
+pairwise difference metric. Ten-bin spacing at 1,700 Hz was rejected
+because a short-word target reaches 2,825 Hz. Both entering states must
+fit the 500–2,800 Hz receiver. The one-bin 1,700 Hz design also passed
+all 256 byte joins at both lane lengths and both polarities in clean RF.
+
+**Blind page comparison.** The [scheduled receiver](../src/tunnel/sonate_receiver.cpp)
+estimates the RF view, timing, tone and NRZI orientation from the pilot.
+The isolated line trial receives the public grid and aligned IF. It ranks
+256 bytes from upper, lower and summed powers separately. A second
+[comparison](../tests/tunnel_inverse_matched.hpp) instead correlates the
+complete word waveforms with the shared carrier projected out. It assumes
+nominal Bell frequencies within a word, 1,500 Hz deviation, both entering
+states, 12 phases and five RF offsets from −8 to +8 Hz. It reuses the
+same correlations for split words, whole words and coherent bytes.
+The last carries RF phase, audio phase, NRZI and residual rotation across
+the two words. No transmitted byte, actual phase or frequency enters
+the receiver. Each ordering has a separate integrity check. Displaced
+samples also undergo ranked page checks.
+
+On the same sealed page and 18-reply noise draw 9317 above, the table
+gives correct byte winners in the paired-line and coherent byte trials.
+An asterisk denotes a verified page in that ranking.
+
+| C/N₀ (dB-Hz) | Candidates | Standard Rapid | 1,200 lines | 1,700 lines | 1,200 templates | 1,700 templates |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 60 | 72 | 72* | 68* | 72* | 72* | 72* |
+| 38 | 72 | 72* | 51 | 71* | 72* | 72* |
+| 34 | 72 | 72* | 38 | 53 | 72* | 72* |
+| 32 | 72 | 72* | 32 | 37 | 72* | 72* |
+| 30 | 56 | 56* | 17 | 17 | 56* | 56* |
+
+**Residual frequency control.** The pilot's fitted Bell offset shifts the
+two sidebands in opposite directions. A residual RF carrier error shifts
+both together. The `--inverse-offsets` comparison additionally tested
+−8, −4, 0, +4 and +8 Hz, the same grid as the waveform trials. Each byte
+hypothesis used one common offset for both words and both sides. Across
+the five rows above, paired correct counts became 68, 51, 39, 32 and 16
+at 1,200 Hz and 72, 71, 51, 34 and 11 at 1,700 Hz. No additional page
+verified. A separate +8 Hz injection recovered the known offset and byte
+for both entering states. This particular carrier search does not explain
+the gap. It can introduce competing noise peaks.
+
+At 26 dB-Hz and on noise alone no trial admitted a pilot. With 26 replies
+at 29 dB-Hz, draws 9419 and 9539 each yielded 72 choices. Paired 1,700 Hz
+lines got 13 and 10 right and neither page verified. Full byte templates
+got 72 and 63 right, versus 71 and 63 for standard Rapid. Both full
+receivers verified both pages. None of these isolated trials admitted
+pilots on draw 9689. No displaced page verified.
+
+Narrow lines are measurable but discard most usable
+energy. The full waveform remains useful. These results support keeping
+the present Rapid transmitter and the single integrated Wide IF receiver.
+Another format would need an identifiable pilot, evidence on other
+messages and actual relay responses, and a demonstrated complete-receiver
+advantage. The measurements do not bound arbitrary grids, variable-length
+stuffed words or other relay models.
+
+#### Rapid IF clock recovery
+
+On the 26-reply 29 dB-Hz draw 9419, the original isolated standard
+matcher admitted no pilots. A [tighter timing proposal](satellite-tunnel.md#tone-duration-and-interruption-tolerance)
+found seven consistent peaks when the primary fit had no support.
+After ordinary rescoring, 18 pilots passed the marker and delayed
+controls. The whole-lane trial recovered 71 of 72 bytes and verified
+the message. In an otherwise identical build with this fallback disabled,
+the isolated trial again admitted zero. The integrated Rapid receiver
+already verified that draw through another path. This is a branch
+recovery result. It establishes no gain in overall sensitivity.
+
+On four 29 dB-Hz draws (9419, 9317, 9539 and 9689) the integrated
+receiver verified all four. The isolated standard matcher missed 9689.
+At 28 dB-Hz the integrated receiver verified 9419 and 9689 and missed
+9833, with or without the fallback. In the missed case only 52 matched
+positions were available. No noise-only page verified. The GUI replay
+test still verified exactly once on Alamogordo and Fort Worth IF, the
+carrier-notch case and both +14 dB Alamogordo noise draws. Shifting the
+Alamogordo capture by 1.10 seconds yielded no verified page in any
+profile. These replays contain the original Rapid waveform only.
 
 #### Coherent IF data and pilot templates
 

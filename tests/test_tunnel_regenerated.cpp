@@ -1,6 +1,8 @@
 // The satellite regenerates AX.25. Only the printable information bytes
 // carry over, so compare fresh Bell 202 transmissions, never uplink PCM.
 #include "tunnel_regenerated_field.hpp"
+#include "tunnel_inverse_design.hpp"
+#include "tunnel_inverse_matched.hpp"
 #include "tunnel_regenerated_screen.hpp"
 
 #include "datapump/tunnel/simulation.hpp"
@@ -16,6 +18,7 @@ namespace {
 using namespace datapump;
 using namespace datapump::tunnel;
 namespace sn=datapump::tunnel::sonate;
+namespace inv=datapump::tunnel::inverse_test;
 namespace study=datapump::tunnel::regenerated_test;
 using study::Map;
 using study::Metrics;
@@ -53,6 +56,176 @@ std::vector<Complex> rf(const study::Frame& frame,double deviation) {
     for(float x:frame.audio)
         out.push_back(datapump::tunnel::detail::fm_sample(phase,x,deviation));
     return out;
+}
+
+// Exhaustive two-character cross-check of both endpoint constraints.
+// The complete 10/11-character search uses the same additive recurrence.
+void check_inverse() {
+    require(inv::edges()[0].size()==89,"wrong no-stuffing alphabet");
+    bool rejected=false;
+    try { (void)inv::design({1700.,10.},inv::Objective::paired); }
+    catch(const std::invalid_argument&) { rejected=true; }
+    require(rejected,"out-of-band complemented grid accepted");
+    for(bool close:{false,true})for(bool mark:{true,false}) {
+        inv::Projection p(2,mark,1361.,.337);
+        inv::Scores scores{};
+        const auto direction=std::polar(1.,.419);
+        p.add(scores,2,direction);
+        const auto path=inv::solve(scores,2,close);
+        double exact=-1;
+        for(const auto& a:inv::edges()[0])for(const auto& b:inv::edges()[a.next]) {
+            if(close&&(b.next!=0||b.letter==' '))continue;
+            double v=0;
+            for(unsigned k=0;k<8;++k)v+=scores[k][a.bits[k]]+scores[k+8][b.bits[k]];
+            exact=std::max(exact,v);
+        }
+        require(std::abs(path.support-exact)<1.e-12&&
+                std::abs((direction*p.evaluate(path)).real()-exact)<1.e-12,
+                "trellis failed exhaustive support check");
+        const auto bracket=inv::bound(p,2,64,close);
+        require(bracket.upper>=bracket.achieved-1.e-12&&
+                bracket.upper<=1.00242*bracket.achieved,"invalid support bracket");
+    }
+}
+
+void ceilings(inv::Grid grid) {
+    // A different word is allowed for each known launch phase, state,
+    // length and tone. This is an optimistic bound for fixed codebooks.
+    struct Row { double closed{},upper{},open{},peak{}; };
+    std::array<Row,32> rows{};
+    datapump::tunnel::detail::search_tasks<8>(32,[&](unsigned worker,unsigned stride) {
+        for(unsigned j=worker;j<32;j+=stride) {
+            const auto length=10+j/16;
+            auto& r=rows[j];
+            for(bool mark:{false,true})for(unsigned k=0;k<12;++k) {
+                inv::Projection p(length,mark,inv::frequency(grid,length,j%16,mark),tau*k/12.);
+                const auto a=inv::bound(p,length,64,true),b=inv::bound(p,length,64,false);
+                require(a.achieved<=a.upper+1.e-12&&a.upper<=a.achieved*1.00242&&
+                        a.upper<=b.upper+1.e-12,"inconsistent line-power ceiling");
+                r.closed+=a.achieved/24.;r.upper+=a.upper/24.;r.open+=b.upper/24.;
+                r.peak=std::max(r.peak,b.upper);
+            }
+        }
+    });
+    Row mean;
+    for(const auto& r:rows) {
+        mean.closed+=r.closed/32.;mean.upper+=r.upper/32.;mean.open+=r.open/32.;
+        mean.peak=std::max(mean.peak,r.peak);
+    }
+    std::cout<<"bound "<<grid.center<<'/'<<grid.spacing<<" closed "<<mean.closed
+             <<" upper "<<mean.upper<<" free "<<mean.open<<" max-free "<<mean.peak<<std::endl;
+}
+
+// Launch whole regenerated frames, including the actual pilot and FCS.
+// This is a concentration and interference measurement at the true symbol
+// boundaries. Only the separate page experiment has to acquire those.
+void matrix(const inv::Book& book,unsigned repeats,bool standard_field=false) {
+    unsigned count=0;
+    std::array<unsigned,3> correct{};
+    double upper=0,lower=0,better=0;
+    std::vector<double> paired;
+    std::array<std::array<unsigned,16>,4> coverage{};
+    for(unsigned run=0;run<repeats;++run)for(unsigned base=0;base<16;++base) {
+        Values data{};
+        for(unsigned i=0;i<4;++i)data[i]=((base+3*i+run)%16)*16+(base*7+i+run)%16;
+        const unsigned pilot=(base*13+run*5)%sn::slots;
+        const auto bytes=standard_field?sn::rapid_field(pilot,data):inv::field(book,pilot,data);
+        for(const auto* call:calls) {
+            const auto phase=tau*(run+.237)/repeats;
+            const auto dev=std::array{1250.,1650.,1875.}[run%3];
+            const auto frame=study::regenerate(bytes,call,"DP0SNX",phase);
+            const auto z=rf(frame,dev);
+            const auto tones=transmit_tones(call,"DP0SNX",bytes,{true,18,4,phase});
+            unsigned offset=unsigned(frame.data_sample);
+            unsigned spaces=unsigned(std::count(tones.begin(),tones.begin()+offset/inv::samples_per_bit,1));
+            for(unsigned j=0;j<8;++j) {
+                const unsigned length=inv::lengths[j],n=length*samples_per_character;
+                const unsigned nibble=(data[j/2]>>(j%2?0:4))&15u;
+                const bool mark=frame.initial_mark;
+                ++coverage[2*(length-10)+unsigned(mark)][nibble];
+                const auto power=inv::lines(std::span(z).subspan(offset,n),sample_rate,0,mark,book.grid);
+                const double a=power.upper[nibble],b=power.lower[nibble];
+                if(!standard_field&&run==0) {
+                    const auto& word=book.word(length,nibble);
+                    const double f=inv::frequency(book.grid,length,nibble,mark);
+                    const double start=phase-tau*(spaces%6)/6.;
+                    const auto v=inv::project(word,mark,f,dev,start);
+                    const auto w=inv::project(word,mark,-f,dev,start);
+                    require(std::abs(a-std::norm(v))<.00004&&std::abs(b-std::norm(w))<.00004,
+                            "inverse projection disagrees with AX.25 / Bell 202 / RF generation");
+                    require(tones[(offset+n)/inv::samples_per_bit-1]==unsigned(!mark),
+                            "inverse symbol changed NRZI state");
+                }
+                spaces+=unsigned(std::count(tones.begin()+offset/inv::samples_per_bit,
+                                            tones.begin()+(offset+n)/inv::samples_per_bit,1));
+                double other_a=0,other_b=0,other_sum=0;
+                for(unsigned k=0;k<16;++k)if(k!=nibble) {
+                    other_a=std::max(other_a,double(power.upper[k]));
+                    other_b=std::max(other_b,double(power.lower[k]));
+                    other_sum=std::max(other_sum,double(power.upper[k]+power.lower[k]));
+                }
+                correct[0]+=a>other_a;
+                correct[1]+=b>other_b;
+                correct[2]+=a+b>other_sum;
+                upper+=a;lower+=b;better+=std::max(a,b);
+                paired.push_back(a+b);
+                ++count;
+                offset+=n;
+            }
+        }
+    }
+    for(const auto& row:coverage)require(std::ranges::min(row)>0,"missing inverse symbol");
+    std::ranges::sort(paired);
+    std::cout<<(standard_field?"control ":book.goal==inv::Objective::paired?"paired ":"dominant ")
+             <<book.grid.center<<'/'<<book.grid.spacing<<" upper "<<upper/count<<" lower "<<lower/count
+             <<" better "<<better/count<<" both "<<(upper+lower)/count<<" p10 "<<paired[count/10]
+             <<" correct "<<correct[0]<<' '<<correct[1]<<' '<<correct[2]<<'/'<<count<<std::endl;
+    if(!standard_field&&book.grid.center==1700&&book.grid.spacing==1&&book.goal==inv::Objective::paired)
+        require(correct[2]*100>=count*99,"inverse RF grid confused healthy symbols");
+}
+
+// The two lanes in each length class take complementary halves of
+// the byte alphabet. Exercise all 256 joins in both entering states.
+void joined_words(const inv::Book& book,unsigned batches) {
+    const inv::Templates waves(book);
+    for(unsigned i=0;i<batches;++i)for(const auto* call:calls) {
+        Values data{i,i,i+128,i+128};
+        const auto frame=study::regenerate(inv::field(book,23,data),call,"DP0SNX",.337);
+        const auto z=rf(frame,1650.);
+        std::array<Complex,sn::extent> input{};
+        for(unsigned n=0;n<input.size();++n)input[n]=z[frame.data_sample+4*n-4*sn::training];
+        const auto rank=inv::detect(input,0,frame.initial_mark,book.grid);
+        for(unsigned j=0;j<4;++j)
+            require(rank.lane[j].best()==data[j],"joined inverse tones changed byte");
+        if(i==0) {
+            auto shifted=input;
+            for(unsigned n=0;n<shifted.size();++n)
+                shifted[n]*=std::polar(1.f,float(tau*8*n/sn::sample_rate));
+            const auto swept=inv::detect(shifted,0,frame.initial_mark,book.grid,true);
+            for(unsigned j=0;j<4;++j) {
+                const auto& lane=swept.lane[j];
+                require(lane.best()==data[j]&&lane.hits[data[j]].hz==8,
+                        "shared RF offset lost a joined byte");
+            }
+            const auto matched=waves.detect(input);
+            for(unsigned j=0;j<4;++j)
+                require(matched.lane[j].best()==data[j]&&matched.character[j].best()==data[j]&&
+                        matched.half[j].best()==data[j],"joined inverse waveform changed byte");
+        }
+    }
+}
+
+void inverse_screen() {
+    check_inverse();
+    for(double center:{1200.,1700.})ceilings({center,1.});
+    for(auto grid:{inv::Grid{1200.,1.},inv::Grid{1200.,2.},inv::Grid{1450.,1.},
+                   inv::Grid{1700.,1.},inv::Grid{1700.,2.},inv::Grid{1700.,5.},inv::Grid{1700.,9.}}) {
+        const auto book=inv::design(grid,inv::Objective::paired);
+        if(grid.spacing==1&&grid.center!=1450.)matrix(book,12,true);
+        if(grid.spacing==1&&grid.center==1700.)joined_words(book,128);
+        matrix(book,12);
+        matrix(inv::design(grid,inv::Objective::dominant),12);
+    }
 }
 
 void print(std::string_view stage,const Map& map,const Metrics& m) {
@@ -185,15 +358,34 @@ Bytes page() {
     return sn::encode(decoded->record);
 }
 
-void trial(const Map& map,int cn0,unsigned seed,unsigned replies) {
+struct Outcome { unsigned verified=0,consensus=0,admitted=0; };
+Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
+              const inv::Book* book=nullptr,bool automatic=false,const inv::Templates* waves=nullptr,
+              bool sweep=false) {
     const auto code=page();
-    auto rx=sn::IfComparison::regenerated(map);
-    unsigned admitted=0,verified=0,off=0;
-    std::array<unsigned,3> correct{},total{};
+    auto rx=automatic?sn::IfComparison::make(sn::IfTrials::automatic):
+        waves?sn::IfComparison::compare([waves](auto data,unsigned,float,bool) {
+            return waves->detect(data);
+        }):book?sn::IfComparison::compare([grid=book->grid,sweep](auto data,unsigned,float hz,bool mark) {
+            return inv::detect(data,hz,mark,grid,sweep);
+        }):sn::IfComparison::regenerated(map);
+    unsigned admitted=0,verified=0,off=0,consensus=0;
+    std::array<unsigned,3> correct{},total{},decoded{};
+    std::array<std::array<sn::Decision,sn::coordinates>,3> displaced{};
     rx->trace([&](sn::Slot slot,std::string_view stage,unsigned lane,const sn::Decision& d) {
+        if(stage=="clock-consensus")consensus=unsigned(d.pilot_score);
         if(stage=="match-pilot")++admitted;
         if(stage=="off-lane")++off;
         constexpr std::array label{"match-character","match-half","match-lane"};
+        constexpr std::array success{"verified-character","verified-half","verified-lane"};
+        constexpr std::array control{"off-character","off-half","off-lane"};
+        for(unsigned j=0;j<3;++j) {
+            if(stage==success[j])++decoded[j];
+            if(stage==control[j]) {
+                auto& pick=displaced[j][sn::field_plan(slot,sn::Profile::rapid).positions.at(lane)];
+                if(d.separation>pick.separation)pick=d;
+            }
+        }
         for(unsigned j=0;j<3;++j)if(stage==label[j]) {
             ++total[j];
             correct[j]+=d.value==code[sn::field_plan(slot,sn::Profile::rapid).positions.at(lane)];
@@ -227,7 +419,8 @@ void trial(const Map& map,int cn0,unsigned seed,unsigned replies) {
         auto audio=simulate_downlink(std::vector<float>(3*sample_rate),config).samples;
         audio.resize(3*sample_rate);
         if(cn0>0) {
-            const auto frame=study::regenerate(field(map,slot.pilot,values),calls[index%2],
+            const auto bytes=book?inv::field(*book,slot.pilot,values):field(map,slot.pilot,values);
+            const auto frame=study::regenerate(bytes,calls[index%2],
                                                 "DP0SNX",std::fmod(.137+2.39*index,tau));
             config.outage_fraction=0;
             config.add_noise=false;
@@ -244,23 +437,94 @@ void trial(const Map& map,int cn0,unsigned seed,unsigned replies) {
                                i==0,sn::Input::if12));
     }
     accept(rx->finish_pass());
-    std::cout<<"page "<<std::string(map.begin(),map.end())<<" cn0 "<<cn0<<" seed "<<seed
+    for(const auto& bank:displaced) {
+        std::vector<unsigned> order;
+        for(unsigned j=0;j<bank.size();++j)if(bank[j].separation>0)order.push_back(j);
+        std::stable_sort(order.begin(),order.end(),[&](unsigned a,unsigned b) {
+            return bank[a].separation>bank[b].separation;
+        });
+        sn::Observations obs;
+        for(auto pos:order) {
+            obs.at[pos]=bank[pos].value;
+            if(obs.count()>=sn::source_count&&obs.count()%2==0)
+                require(!obs.verify(),"displaced ranked samples verified a message");
+        }
+    }
+    std::cout<<"page ";
+    if(waves)std::cout<<"templates ";
+    if(sweep)std::cout<<"offsets ";
+    if(book)std::cout<<book->grid.center<<"/"<<book->grid.spacing
+                     <<(book->goal==inv::Objective::paired?" paired":" dominant");
+    else std::cout<<(automatic?"integrated-Rapid":std::string(map.begin(),map.end()));
+    std::cout<<" cn0 "<<cn0<<" seed "<<seed<<" consensus "<<consensus
              <<" pilots "<<admitted<<'/'<<replies<<" displaced "<<off<<" correct";
     for(unsigned k=0;k<3;++k)std::cout<<' '<<correct[k]<<'/'<<total[k];
-    std::cout<<" verified "<<verified<<std::endl;
+    std::cout<<" banks "<<decoded[0]<<decoded[1]<<decoded[2]<<" verified "<<verified<<std::endl;
     require(verified<=1,"duplicate delivery");
-    if(cn0==0)require(!verified&&!admitted,"noise-only admission");
-    if(cn0==60)require(verified&&off>=sn::source_count,"clean page failed control or verification");
+    if(cn0==0)require(!verified&&!admitted&&!consensus,"noise-only admission");
+    if(cn0==60&&!automatic)
+        require(verified&&off>=sn::source_count,"clean page failed control or verification");
+    return {verified,consensus,admitted};
+}
+
+enum class Compare { fixed,offsets,templates };
+void inverse_pages(Compare mode) {
+    const bool full=mode==Compare::templates;
+    const bool sweep=mode==Compare::offsets;
+    const auto strong=inv::design({1200.,1.},inv::Objective::paired);
+    const auto spread=inv::design({1700.,1.},inv::Objective::paired);
+    std::optional<inv::Templates> a,b;
+    if(full) {a.emplace(strong);b.emplace(spread);}
+    for(int cn0:{60,38,34,32,30,26,0}) {
+        if(mode==Compare::fixed)trial(standard,cn0,9317,18);
+        trial(standard,cn0,9317,18,&strong,false,full?&*a:nullptr,sweep);
+        trial(standard,cn0,9317,18,&spread,false,full?&*b:nullptr,sweep);
+    }
+}
+
+// Pair noise realizations with the same 26-reply edge case as the
+// original map study. Keep admission separate from subsequent scoring.
+void inverse_edge() {
+    const auto book=inv::design({1700.,1.},inv::Objective::paired);
+    const inv::Templates waves(book);
+    for(unsigned seed:{9419,9539,9689}) {
+        trial(standard,29,seed,26);
+        trial(standard,29,seed,26,&book);
+        trial(standard,29,seed,26,&book,false,&waves);
+    }
+}
+
+void clock_trials() {
+    for(unsigned seed:{9419,9317,9539,9689}) {
+        trial(standard,29,seed,26);
+        trial(standard,29,seed,26,nullptr,true);
+    }
+    for(unsigned seed:{9419,9689,9833})trial(standard,28,seed,26,nullptr,true);
+    trial(standard,0,9419,26,nullptr,true);
 }
 } // namespace
 
 int main(int argc,char** argv) try {
     if(argc==1) {
+        check_inverse();
+        const auto book=inv::design({1700.,1.},inv::Objective::paired);
+        matrix(book,1);
+        joined_words(book,1);
+        trial(standard,60,9317,18,&book);
+        const auto weak=trial(standard,29,9419,26);
+        require(weak.consensus>=5&&weak.admitted>=14&&weak.verified==1,
+                "Rapid IF marker consensus failed to recover the weak page");
         exact();
         census(false);
         trial(four,60,9121,16);
         trial(four,0,9121,16);
-    } else if(argc==2&&std::string_view(argv[1])=="--screen")census(true);
+    } else if(argc==2&&std::string_view(argv[1])=="--inverse")inverse_screen();
+    else if(argc==2&&std::string_view(argv[1])=="--inverse-pages")inverse_pages(Compare::fixed);
+    else if(argc==2&&std::string_view(argv[1])=="--inverse-templates")inverse_pages(Compare::templates);
+    else if(argc==2&&std::string_view(argv[1])=="--inverse-offsets")inverse_pages(Compare::offsets);
+    else if(argc==2&&std::string_view(argv[1])=="--inverse-edge")inverse_edge();
+    else if(argc==2&&std::string_view(argv[1])=="--clock")clock_trials();
+    else if(argc==2&&std::string_view(argv[1])=="--screen")census(true);
     else if(argc==2&&std::string_view(argv[1])=="--pages") {
         for(int cn0:{60,32,31,30,29,26})for(auto map:finalists)trial(map,cn0,9317,18);
     } else if(argc==2&&std::string_view(argv[1])=="--edge") {
@@ -268,7 +532,7 @@ int main(int argc,char** argv) try {
         // longer pass, then change only the noise in two untouched draws.
         for(unsigned seed:{9317,9419,9539})
             for(auto map:{standard,two,four,band,asym})trial(map,29,seed,26);
-    } else throw std::runtime_error("usage: test_tunnel_regenerated [--screen|--pages|--edge]");
+    } else throw std::runtime_error("usage: test_tunnel_regenerated [--screen|--pages|--edge|--inverse|--inverse-pages|--inverse-templates|--inverse-offsets|--inverse-edge|--clock]");
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';

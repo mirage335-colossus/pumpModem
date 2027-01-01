@@ -1,5 +1,7 @@
 #pragma once
 #include "datapump/tunnel/sonate_signal.hpp"
+#include "sonate_matched.hpp"
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -15,6 +17,8 @@ struct IfComparison {
     static std::unique_ptr<PageReceiver> make(IfTrials);
     // Offline regeneration studies keep the original pilot and calendar.
     // Only the direct matched trial may use the experimental data letters.
+    using Scorer=std::function<MatchedRanks(std::span<const std::complex<float>>,unsigned,float,bool)>;
+    static std::unique_ptr<PageReceiver> compare(Scorer scorer);
     static std::unique_ptr<PageReceiver> regenerated(std::array<std::uint8_t,4> transitions);
 };
 
