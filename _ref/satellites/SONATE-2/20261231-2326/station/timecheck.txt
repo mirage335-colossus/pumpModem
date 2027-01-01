@@ -1,0 +1,16 @@
+               Local time: Thu 2026-12-31 17:16:57 CST
+           Universal time: Thu 2026-12-31 23:16:57 UTC
+                 RTC time: Thu 2026-12-31 23:16:57
+                Time zone: America/Chicago (CST, -0600)
+System clock synchronized: yes
+              NTP service: active
+          RTC in local TZ: no
+ServerName=0.debian.pool.ntp.org
+ServerAddress=74.50.48.56
+NTPMessage={ Leap=0, Version=4, Mode=4, Stratum=2, Precision=-24, RootDelay=20.568ms, RootDispersion=23.666ms, Reference=CC093677, OriginateTimestamp=Thu 2026-12-31 17:11:50 CST, ReceiveTimestamp=Thu 2026-12-31 17:11:50 CST, TransmitTimestamp=Thu 2026-12-31 17:11:50 CST, DestinationTimestamp=Thu 2026-12-31 17:11:50 CST, Ignored=yes, PacketCount=1864, Jitter=97.122ms }
+Thu Dec 31 23:16:57 2026 UTC
+time.cloudflare.com 162.159.200.123 stratum 3 server-minus-system ms 37.664 RTT ms 40.663
+time.google.com 216.239.35.8 stratum 1 server-minus-system ms 40.805 RTT ms 33.72
+time.windows.com 168.61.215.74 stratum 4 server-minus-system ms 36.796 RTT ms 72.071
+time.nist.gov TimeoutError('timed out')
+time.apple.com TimeoutError('timed out')

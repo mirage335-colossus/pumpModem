@@ -1,0 +1,7 @@
+Fri Jan  1 00:46:41 UTC 2027
+    PID    PPID                  STARTED STAT COMMAND
+2367291     968 Thu Dec 31 17:14:08 2026 Ssl  datapump-gui
+_NET_ACTIVE_WINDOW(WINDOW): window id # 0x1600004
+GUI stdout and stderr destinations
+socket:[123691457]
+socket:[123691457]

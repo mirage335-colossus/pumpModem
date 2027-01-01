@@ -1,0 +1,10 @@
+[1/9] Checking Fast modem DSP isolation
+-- Fast modem DSP dependency boundary passed
+[2/9] Checking Legacy modem isolation
+[3/9] Refreshing virtual report source revision
+[4/9] Checking the shared GUI/native adapter boundary
+[5/9] Checking native offline source boundary
+[6/9] Checking offline satellite and serial control boundary
+[7/9] Building CXX object CMakeFiles/datapump_gui_application.dir/src/virtual_radio/diagnostics.cpp.o
+[8/9] Linking CXX static library libdatapump_gui_application.a
+[9/9] Linking CXX executable datapump-gui

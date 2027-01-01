@@ -1,0 +1,8 @@
+1798758893121 NY NY-SNif endpoint ws://w2ndg.mynetgear.com:8073/ws/ nominal_dial_hz 145813000 USB_Hz 90 23000 requested_audio_rate 48000 capture_end_utc 2026-12-31T23:29:20.000Z
+1798758893455 NY NY-SNif clients 3
+1798758893594 NY NY-SNif config {"ui_theme":"default","max_clients":4,"fft_compression":"adpcm","fft_size":4096,"allow_chat":true,"tuning_precision":2,"allow_center_freq_changes":false,"callsign_url":"https://www.qrzcq.com/call/{}","vessel_url":"https://www.vesselfinder.com/vessels/details/{}","allow_audio_recording":true,"flight_url":"https://flightaware.com/live/flight/{}","receiver_gps":{"lat":41.74308783474001,"lon":-74.02872667382042},"waterfall_scheme":"TeejeezWaterfall","waterfall_auto_min_range":50,"modes_url":"https://flightaware.com/live/modes/{}/redirect","audio_compression":"adpcm","waterfall_auto_levels":{"min":3,"max":10},"waterfall_colors":[0,255,65535,65280,16776960,16711680,16711935,16777215]}
+1798758893594 NY NY-SNif config {"waterfall_auto_level_default_mode":false,"squelch_auto_margin":10,"waterfall_levels":{"min":-88,"max":-20}}
+1798758896685 NY NY-SNif config {"start_freq":137100000,"center_freq":137000000,"profile_id":"9a18029c-5b5c-43e2-a84c-85ee1228bf81","start_mod":"wfm","sdr_id":"rtlsdr","samp_rate":2048000,"tuning_step":1,"start_offset_freq":100000}
+1798758896883 NY NY-SNif vhf-profiles [{"id":"rtlsdr|2m","name":"RTL-SDR USB Stick 2m"},{"id":"rtlsdr|58697624-2408-4964-ad58-0da7677dd0ab","name":"RTL-SDR USB Stick 2M SSB - CW"},{"id":"rtlsdr|07e4ee8d-08b0-49e7-b49a-a478fcf944e9","name":"RTL-SDR USB Stick 12m"}]
+1798758896948 NY NY-SNif other-listeners-on-profile
+1798758896950 NY NY-SNif closed 1006 bytes 0

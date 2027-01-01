@@ -729,14 +729,40 @@ passed 31 of 31 and the shared contract group passed 28 of 28. The
 satellite panel application, virtual satellite and virtual scene
 checks also passed on the rebuilt code. No physical radio was used.
 
+### SONATE-2 Balanced field recording, 31 December 2026 at 23:26 UTC
+
+The [evening record](../_ref/satellites/SONATE-2/20261231-2326/README.md)
+captures a supervised IC-7100 send using `03d9b189ea84`. Playback completed
+for 62 fields with 32 planned quiet keys and two missed deadlines.
+The recorded FM-D intervals covered the expected reply window for all
+62 played fields. The 63 discontinuities did not cut those intervals.
+The [live journal and pre-close export](../_ref/satellites/SONATE-2/20261231-2326/preclose/README.md)
+preserve 44 initial strong positions and six more after the timing fits.
+The [ordinary GUI replays](../_ref/satellites/SONATE-2/20261231-2326/replay/README.md)
+on Auto and Balanced both reproduced the 50 strong Balanced positions
+with no verified message. No transmitted text or event decisions were
+provided to the replay receiver.
+
+None of the six individual web recordings verified a page. The separate
+[native comparison](../_ref/satellites/SONATE-2/20261231-2326/diagnosis/README.md)
+found 54 distinct strong positions including four additions from Alamogordo.
+The message required 56 correct positions. Hard and ranked trials both
+failed, including with a 180 ms shift to remove the assumed web latency.
+The 1.10 s off-time Alamogordo control had zero strong positions. Apparent
+web timing drift remains a limitation. One gateway-confirmed reply was
+strong at Alamogordo and missed locally. The other five matched ten local
+byte choices. This establishes reception of some individual replies.
+It does not establish complete message delivery, total spacecraft reply
+count or a duty timer.
+
 ### SONATE-2 scheduled fields and missing replies, 31 December 2026 UTC
 
-The [Cedar Park record](../_ref/satellites/SONATE-2/20261231-1048/README.md)
+The [10:48 UTC Cedar Park record](../_ref/satellites/SONATE-2/20261231-1048/README.md)
 contains the IC-7100's decisions and four original web streams. No local
 raw audio survived that pass. The [native regression](../tests/test_tunnel_sonate_recording.cpp)
 replays the earlier 29 December PCM through the application receiver. Its
 31 strong positions and 25 prior observations verified the continuation
-at field 81. The 31 December local decisions left 53 strong positions at
+at field 81. The 31 December morning decisions left 53 strong positions at
 pass end and no message. Lowering the vote gate by 3 or 6 dB on the saved
 winners admits 66 or 83 positions respectively, without another correct
 byte. The two IF-to-FM streams at the 3 dB lower gate produced 95 accepted
@@ -951,8 +977,9 @@ in this run. Without the additional view both branches had zero strong
 positions and zero deliveries. This checks replay of a supplied tuning
 estimate. It does not measure how reliably a live receiver finds that offset.
 
-Replay starts without earlier pass history. No original 31 December station
-PCM exists to rerun against these changes.
+Replay starts without earlier pass history. No original station PCM survives
+from 31 December at 10:48 UTC. The [later Balanced recording](../_ref/satellites/SONATE-2/20261231-2326/README.md)
+is a separate field trial.
 
 **Field layout choice.** The [length trials](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md)
 record 3/5 successful observations at 96 characters, 1/3 at 128 and 0/2 at

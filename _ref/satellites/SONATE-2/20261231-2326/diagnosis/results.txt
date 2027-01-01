@@ -1,0 +1,4 @@
+../station/pass-1798759602810273-0/capture.f32le strong=50 verified=0 controls=62 control_hits=0 rejected=0
+probe/NM-SNif-S-02.f32 strong=37 verified=0 controls=192 control_hits=0 rejected=0
+probe/FW-SNif-1.f32 strong=6 verified=0 controls=0 control_hits=0 rejected=0
+../sdr/FW-SNif-1.s16 strong=5 verified=0 controls=0 control_hits=0 rejected=0

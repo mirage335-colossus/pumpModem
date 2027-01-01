@@ -16,7 +16,7 @@ The independent branch never verified. The message retained its original
 
 These were supervised IC-7100 tests via DP0SNX on 145.825 MHz. The first
 three directories name the approximate peak on 29 December 2026 UTC. The
-31 December directory uses the first scheduled minute of that pass.
+two 31 December directories use the first scheduled minute of each pass.
 
 | Pass and detailed record | Live evidence | Interpretation |
 |---|---|---|
@@ -24,8 +24,9 @@ three directories name the approximate peak on 29 December 2026 UTC. The
 | [11:47, interleaved lengths](../../satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md) | 59 exchanges, 11 lengths. Offline combining found 25 correct protected bytes, 22 locally and 16 at multiple sites. | Three of five 96-byte attempts succeeded at two sites. No complete page. The control shifted in time also admitted one wrong byte. |
 | [22:55, scheduled 96-byte fields](../../satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/field.md) | 96 exchanges at four-second intervals. The IC-7100 recovered 31 strong repair bytes. [Gateway packet 64849](20261229-2255/relays.jsonl) independently confirmed one 96-character relay. | The combined page verified with two positions to spare by the end. Remote outages missed all 31 strong local receptions. Gateway sightings cannot count all repeats. |
 | [31 Dec, 10:48 pass start, scheduled 96-byte fields](20261231-1048/README.md) | The normal GUI retained 53 strong local positions. All 53 matched the subsequently verified offline page. The final displayed zero covered only the current segment. Four web captures contained 26 additional strong positions after combining sources. | All 26 additional choices were wrong. Continuous replays and automatic merging did not verify a page. An isolated weak local choice at one missing coordinate did verify unsigned `ab3pi`, but a shifted-audio control and a missed uplink slot also completed it. This cannot establish the last coordinate came from a spacecraft reply. The 56 s gap does not establish a duty limit. |
+| [31 Dec, 23:26 pass start, Balanced](20261231-2326/README.md) | Of 62 played fields, 25 yielded two strong positions locally. The GUI and its recording replay both reported 50 strong positions and no verified message. | Alamogordo added four positions. The 54 distinct strong choices across sites fell short of the 56 correct positions needed. Trying weaker choices also failed. |
 
-The full 31 December [station archive](20261231-1048/README.md) preserves
+The 31 December [10:48 station archive](20261231-1048/README.md) preserves
 the local GUI evidence, four raw web-radio recordings and their timing maps,
 public gateway snapshot, orbit data, recordings inventory, and replay details.
 The [combined analysis](20261231-1048/combine/README.md) includes all
@@ -36,11 +37,20 @@ pass files. Its hash appears in the [SONATE-2 manifest](SHA256SUMS).
 The [recording hashes](20261231-1048/recordings.sha256) include the seven
 listening copies that the replay can regenerate.
 
+The [23:26 archive](20261231-2326/README.md) includes the IC-7100 audio,
+six overlapping web streams, the [pre-close export](20261231-2326/preclose/README.md),
+[GUI replay results](20261231-2326/replay/README.md) and
+[per-slot comparison](20261231-2326/diagnosis/by-slot.tsv). The evening
+experiment used two byte decisions per active field. Keep its counts
+separate from the morning's single-byte results.
+
 ## Lessons for changes to the receiver
 
-* **Keep one slow analog decision per field.** The relay regenerates
+* **Preserve the field geometry for each profile.** The relay regenerates
   1,200-baud AFSK. The experimental receiver integrates 639.17 ms
-  coherently for one protected byte, about 12.5 bit/s during the field.
+  coherently for one protected byte in Sensitive, about 12.5 bit/s
+  during the field. Balanced uses a shared marker and two 43-character
+  lanes in the same interval.
   The [public calendar](../../satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/schedule.tsv) fixes time, extent
   and coordinate. Blindly score all 256 values or leave an erasure.
   Never use received addresses, flags, lengths, nested data or gateway
@@ -61,7 +71,7 @@ listening copies that the replay can regenerate.
   Absolute RF sensitivity remains unmeasured. Keep a separate empty
   decoder and distinguish streaming completion from retrospective fits.
 * **Measure local time and tone again on each setup.** Local strong
-  replies in the evening started about 1.502 s after the scheduled
+  replies on 29 December at 22:55 started about 1.502 s after the scheduled
   boundary. The common −14 Hz correction applies to demodulated audio.
   Keep the wider acquisition search and reopen it after misses. A tight
   arrival cluster alone cannot establish physical delay spread. The
@@ -69,16 +79,21 @@ listening copies that the replay can regenerate.
   USB-D simulations and records their controls and failures.
 * **Keep local reception independent.** Fit the sample clock separately
   for each remote stream, including reconnects. Group overlapping IF
-  and FM projections by site. Web-only combining failed in the evening
+  and FM projections by site. Web-only combining failed on 29 December at 22:55
   and introduced false strong choices into the mixed branch. Keep outage
   intervals distinct from observed windows with no matching reply.
-* **A strong choice is not a verified coordinate.** In the 31 December
-  pass, each of 53 strong local choices matched the later verified page, but
+* **Verify strong choices independently.** In the 31 December
+  10:48 pass, each of 53 strong local choices matched the later verified page, but
   26 additional strong web choices were all wrong. The application verifier
   did recover the unsigned page from the local choices plus one actual weak
   observation. A delayed control and the slot with a missed uplink also
   yielded accepted pages. Preserve candidate provenance and controls before
   attributing a byte to a real spacecraft transmission.
+* **Measure the whole pass.** At 23:26 the IC-7100 got 21 strong pairs
+  in 23 transmissions during the best stretch, yet only 25 in 62 overall.
+  [Independent packet matches](20261231-2326/diagnosis/field-checks.tsv)
+  confirm a relay that the local receiver missed. Count distinct positions,
+  preserve quiet and missed keys separately, and keep the per-site clocks.
 
 ## Planning and station checks
 
@@ -114,9 +129,12 @@ and the final radio release independently.
 
 ## Recording inventory
 
-For 31 December, see the [four original web-radio streams](20261231-1048/remote/README.md)
+For 31 December at 10:48, see the [four original web-radio streams](20261231-1048/remote/README.md)
 and [local receiver decisions](20261231-1048/station/preclose/README.md).
-No local PCM was saved on that pass.
+No local PCM was saved on that pass. At 23:26 the GUI recorded
+[FM-D audio with UTC and gap markers](20261231-2326/station/pass-1798759602810273-0/capture.tsv)
+and a short passive IF tail. The [web inventory](20261231-2326/sdr/README.md)
+separates three full-length views from three partial ones.
 
 All three 29 December local streams are original mono 48 ksample/s little-endian
 IEEE float32 receiver output. Preserve the gaps. Concatenated samples
@@ -163,8 +181,11 @@ alone do not form a continuous UTC timeline.
 
 ## Replay from the repository
 
-The [31 December replay](20261231-1048/README.md#offline-replay) can
+The [31 December 10:48 replay](20261231-1048/README.md#offline-replay) can
 regenerate the listening copies and check the scheduled and shifted audio.
+For 23:26 use [Replay pass](20261231-2326/README.md#open-a-recorded-pass)
+directly on the local capture. Only the two largest Fort Worth streams
+need [reassembly](20261231-2326/README.md#verify-and-reassemble).
 For the earlier passes, the native recording test uses the 29 December inputs.
 
 From the repository root, verify the [SHA-256 manifest](SHA256SUMS)
@@ -175,6 +196,7 @@ for the recording test. The last command measures a noisy replay.
 A=_ref/satellites/SONATE-2
 (cd "$A" && sha256sum -c SHA256SUMS)
 (cd "$A/20261231-1048" && sha256sum -c SHA256SUMS)
+(cd "$A/20261231-2326" && sha256sum -c SHA256SUMS)
 ./build.sh test tunnel
 python3 "$A/20261231-1048/reproduce.py" decisions
 build/dev/test_tunnel_sonate_recording

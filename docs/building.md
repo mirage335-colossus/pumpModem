@@ -593,11 +593,16 @@ uses the Simulation file chooser and verifies read-only delivery of a page
 from a generated 48 kHz FM recording. The normal GUI entry point is
 [Replay pass…](satellite-tunnel.md#replay-a-recorded-sonate-2-pass).
 
-The `tunnel_sonate_recording` test uses 29 December station PCM and 31 December
-station decisions and web replay logs. The latter pass has no local PCM.
-Use the [archive replay](../_ref/satellites/SONATE-2/20261231-1048/README.md#offline-replay)
-to process the four original web streams again. These checks do not qualify
-the new profiles on real RF. Live recording captures are created under the normal
+The `tunnel_sonate_recording` test uses 29 December station PCM and
+31 December 10:48 UTC station decisions and web replay logs. That morning
+pass has no local PCM. Use the [morning archive replay](../_ref/satellites/SONATE-2/20261231-1048/README.md#offline-replay)
+to process its four original web streams again. The separate
+[23:26 UTC GUI replay](../_ref/satellites/SONATE-2/20261231-2326/README.md#open-a-recorded-pass)
+uses the original IC-7100 audio and index. Expect 50 strong Balanced
+positions, 63 gaps and zero verified pages at the recorded revision.
+[Check the archived streams](../_ref/satellites/SONATE-2/20261231-2326/README.md#verify-and-reassemble)
+before comparing the evening web recordings. A single pass cannot qualify
+all profiles on real RF. Live recording captures are created under the normal
 application data directory in `tunnel-passes/`; treat raw audio and event logs
 as potentially sensitive and remove them after their current analysis purpose
 ends. Check the GUI's final recording status for missing blocks/events or write

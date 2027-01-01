@@ -1,0 +1,4 @@
+local.tsv strong=50 shared=0 equal=0 cumulative_strong=50 cumulative_candidates=57 hard_verified=0 ranked_verified=0
+NM-SNif-S-02.tsv strong=37 shared=33 equal=33 cumulative_strong=54 cumulative_candidates=65 hard_verified=0 ranked_verified=0
+FW-SNif-1.tsv strong=6 shared=6 equal=6 cumulative_strong=54 cumulative_candidates=67 hard_verified=0 ranked_verified=0
+FW-native.tsv strong=5 shared=5 equal=5 cumulative_strong=54 cumulative_candidates=68 hard_verified=0 ranked_verified=0

@@ -1,0 +1,14 @@
+mode	fm
+source	../sdr/UT-SNfm-1.adpcm
+cursor_map	../sdr/UT-SNfm-1.packets.tsv
+source_samples	10808070
+source_nominal_hz	12000
+source_clock_hz	12000.000000000
+source_origin_utc	1798758954.221500158
+output_epoch_utc	1798759606.000000000
+output_rate_hz	12000
+output_samples	2976000
+arrival_latency_subtracted_s	0.180000000
+median_commanded_dial_hz	145823706.000000000
+wide_mix_hz	0.000000000
+padded_output_samples	0

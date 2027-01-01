@@ -205,8 +205,11 @@ interval. The status counts restored and unavailable views. Missing audio
 is never padded. Earlier seven-column indexes have nominal tuning only.
 Nine-column indexes have no additional IF views. Replay cannot borrow
 positions from an earlier pass. These limits can affect recovery.
-The four archived December 31
-web streams use the [separate archive reader](../_ref/satellites/SONATE-2/20261231-1048/README.md#offline-replay).
+The four web recordings from 31 December at 10:48 UTC use a
+[separate archive reader](../_ref/satellites/SONATE-2/20261231-1048/README.md#offline-replay).
+The [23:26 UTC IC-7100 recording](../_ref/satellites/SONATE-2/20261231-2326/README.md#open-a-recorded-pass)
+opens directly in Replay pass. Its [six web streams](../_ref/satellites/SONATE-2/20261231-2326/replay/README.md)
+required conversion and independent timing estimates.
 
 ## Automatic target schedule
 
@@ -1565,7 +1568,7 @@ A low control count gives little information about false detections.
 The [field recordings and maintenance checks](../_ref/satellites/SONATE-2/README.md)
 preserve three 29 December IC-7100 passes and selected remote IF. In live
 testing the later 29 December pass verified only with 25 earlier observations.
-The added [31 December 2026 Cedar Park record](../_ref/satellites/SONATE-2/20261231-1048/README.md)
+The [31 December 2026 10:48 UTC Cedar Park record](../_ref/satellites/SONATE-2/20261231-1048/README.md)
 includes four web-radio recordings, cursor and Doppler maps, decoded receiver
 outputs, the 53-position local GUI export, gateway records and replay sources.
 Its later offline verification found all 53 local strong choices correct,
@@ -1582,6 +1585,20 @@ one-minute timeout documented. The observed 56-second middle gap does not
 establish a duty limit or its cause. See the
 [position-by-position analysis](../_ref/satellites/SONATE-2/20261231-1048/combine/README.md)
 and [raw IF energy check](../_ref/satellites/SONATE-2/20261231-1048/combine/energy/README.md).
+
+The [23:26 UTC Balanced pass](../_ref/satellites/SONATE-2/20261231-2326/README.md)
+shows why a good interval near peak can overstate the usable reply fraction.
+The local receiver found 21 strong pairs in 23 transmissions during its best
+stretch, but 25 in 62 overall. The selected 50% planning estimate would
+correspond to 31. Log missed transmit deadlines separately from missing
+replies and compare all played keys against the actual receive windows.
+The [site comparison](../_ref/satellites/SONATE-2/20261231-2326/diagnosis/README.md)
+found four new strong positions at Alamogordo. The other 33 agreed with
+local choices. The aggregate stopped at 54 strong positions for a page
+requiring 56 correct ones. Ranked trials also failed. This pass supports
+planning for bursts of losses, without establishing a new universal margin
+or the cause of every missed reply.
+
 The [few-byte trials](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/lengths/README.md#few-byte-sensitivity)
 measure the slow analog symbol decision before page verification.
 Their +15 to +17 dB-Hz post-FM results assume resolved common tone error

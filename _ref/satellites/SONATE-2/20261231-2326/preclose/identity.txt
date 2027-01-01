@@ -1,0 +1,29 @@
+Fri Jan  1 00:45:57 UTC 2027
+WM_NAME(STRING) = "Data Pump"
+_NET_WM_PID(CARDINAL) = 2367291
+WM_CLASS(STRING) = "FLTK", "FLTK"
+_NET_WM_STATE(ATOM) = 
+
+xwininfo: Window id: 0x2600005 "Data Pump"
+
+  Absolute upper-left X:  338
+  Absolute upper-left Y:  79
+  Relative upper-left X:  0
+  Relative upper-left Y:  0
+  Width: 1244
+  Height: 956
+  Depth: 24
+  Visual: 0x40
+  Visual Class: TrueColor
+  Border width: 0
+  Class: InputOutput
+  Colormap: 0x3f (installed)
+  Bit Gravity State: ForgetGravity
+  Window Gravity State: NorthWestGravity
+  Backing Store State: NotUseful
+  Save Under State: no
+  Map State: IsViewable
+  Override Redirect State: no
+  Corners:  +338+79  -338+79  -338-45  +338-45
+build/dev/datapump-gui
+d4066e870a19856ddefab213b03a7279c58d3bc91f6b63d7df03ff059ede9619  /proc/2367291/exe

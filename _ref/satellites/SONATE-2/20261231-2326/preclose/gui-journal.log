@@ -1,0 +1,1 @@
+2026-12-31T18:03:53.227562-06:00 aidev datapump-gui[2367291]: ALSA lib pcm.c:8775:(snd_pcm_recover) cannot recovery from overrun, prepare failed: Input/output error

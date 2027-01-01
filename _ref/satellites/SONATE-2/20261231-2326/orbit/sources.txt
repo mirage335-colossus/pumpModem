@@ -1,0 +1,5 @@
+CelesTrak https://celestrak.org/NORAD/elements/gp.php?CATNR=59112&FORMAT=KVN
+AMSAT https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.kvn
+Data Pump selected the newer CelesTrak SONATE-2 orbit with epoch 2026-12-31T10:43:35.342112Z.
+Computed with Data Pump native observer at 30.503322, -97.801092, height 0 m. Mission::reload, predict_passes and GUI offer_pass, live Auto, 5-mile radius, USB / IF, default 6 dB and 50% reply rate.
+tunnel.txt tests planning byte classes, independent of the actual operator draft and choice to arm.

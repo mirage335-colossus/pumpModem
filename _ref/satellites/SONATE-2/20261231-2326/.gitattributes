@@ -1,0 +1,19 @@
+# Byte-exact captures, journals and downloaded prediction records.
+* -text
+*.md text eol=lf
+SHA256SUMS text eol=lf
+*.f32le binary
+*.s16 binary
+*.adpcm binary
+*.wav binary
+*.png binary
+*.fft binary
+*.part[0-9][0-9] binary
+# Keep the original HTTP status lines and native planner spacing.
+orbit/*.headers whitespace=cr-at-eol,-blank-at-eof,-blank-at-eol
+orbit/tunnel.txt whitespace=-blank-at-eol
+*.log whitespace=-blank-at-eol,-blank-at-eof
+*.tsv whitespace=-blank-at-eol
+*.monitor whitespace=-blank-at-eol,-blank-at-eof
+orbit/pass.txt whitespace=-blank-at-eol
+preclose/identity.txt whitespace=-blank-at-eol

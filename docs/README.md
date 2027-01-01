@@ -23,8 +23,9 @@ settings, Auto selection, airtime, channel limits and worked radio examples.
 digital relays, the raw audio receiver, local simulation, operator-approved
 simplex tests and [shared offline orbit maintenance](satellite-tunnel.md#offline-prediction-maintenance).
 The [SONATE-2 recordings and maintenance notes](../_ref/satellites/SONATE-2/README.md)
-connect four live passes to native receiver replays, including the
-[31 December web recordings and GUI decisions](../_ref/satellites/SONATE-2/20261231-1048/README.md).
+connect five live passes to native receiver replays. The 31 December archives
+preserve the [10:48 UTC web recordings and GUI decisions](../_ref/satellites/SONATE-2/20261231-1048/README.md)
+and the [23:26 UTC IC-7100 audio, six web streams and Balanced reception analysis](../_ref/satellites/SONATE-2/20261231-2326/README.md).
 The [ISS VHF and UHF](../_ref/satellite/Astra-6.3/iss-aging.md) and
 [SONATE-2](../_ref/satellite/Astra-6.3/sonate-aging.md) studies check
 aging publications against later orbits with no intervening updates.
