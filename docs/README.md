@@ -28,9 +28,12 @@ misses the selected receiver.
 digital relays, the raw audio receiver, local simulation, operator-approved
 simplex tests and [shared offline orbit maintenance](satellite-tunnel.md#offline-prediction-maintenance).
 The [SONATE-2 recordings and maintenance notes](../_ref/satellites/SONATE-2/README.md)
-connect five live passes to native receiver replays. The 31 December archives
+connect six live passes to native receiver replays. The 31 December archives
 preserve the [10:48 UTC web recordings and GUI decisions](../_ref/satellites/SONATE-2/20261231-1048/README.md)
 and the [23:26 UTC IC-7100 audio, six web streams and Balanced reception analysis](../_ref/satellites/SONATE-2/20261231-2326/README.md).
+The [1 January Round Rock Rapid archive](../_ref/satellites/SONATE-2/20270101-1105/README.md)
+links the GUI settings, IC-7100 and web recordings, all 96 scheduled slots
+and the verified Alamogordo FM-D replay.
 The [1 January RS-44 Cedar Park pass](../_ref/satellites/RS-44/20270101-0125/README.md)
 preserves the 15 web-radio recordings, Matrix tone and SNR measurements,
 scheduled IC-7100 transmit observations, GUI replay evidence and reception

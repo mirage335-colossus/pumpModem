@@ -1226,10 +1226,11 @@ clean case assumed no noise or spread. No hardware was keyed by the tests.
 
 Build provenance for the Round Rock experiment uses base
 `45803a8725c2f86e601d17b3838a8faba6c6d829`. The SHA-256 of the sorted
-changed-file digest list is
+[changed-file digest list](../_ref/satellites/SONATE-2/20270101-1105/station/changed-sources.sha256) is
 `2b905831bade0ceaf874afdfb5dd308503e79f471c8405937fed8cbda98d563b`.
-Reproduce the list at this change with
-`git diff --name-only 45803a87 HEAD -- CMakeLists.txt include src tests | LC_ALL=C sort | xargs sha256sum`.
+The list covers the changes from `45803a87` through `49b9ca42` under
+`CMakeLists.txt`, `include`, `src` and `tests`. All 20 digests were verified
+against Git blobs at `49b9ca42`.
 The running GUI's executable SHA-256 was
 `6435ca213c1872b77744b3dfd958aac04ea1c151f1bd3cb8826c53f34db1a313`.
 The rebuilt GUI with wider Satellite labels and revised help was
@@ -1247,6 +1248,16 @@ covered local receive windows. In the normal GUI, Alamogordo alone yielded
 gave 97 strong Rapid positions and one verified message. The full-window
 projection gave 98. Fort Worth added eight positions in an independent
 offline combination. All 39 shared values agreed.
+
+The [slot audit](../_ref/satellites/SONATE-2/20270101-1105/README.md#evidence-by-scheduled-time)
+found 31 played fields with strong web evidence after fitting. Of these,
+22 had all four lanes. The resulting 108 observed lanes included two
+repeated positions, leaving 106 distinct. A fresh native decode of the
+saved candidates reproduced the entire position table. After verification,
+encoding the corresponding fields matched all 13 gateway payloads, including
+two whose analog observations were incomplete. No gateway bytes entered
+the receiver. These counts measure coverage of the archived receivers.
+The spacecraft's total reply count remains unknown.
 
 The [paced FM-D monitor](../_ref/satellites/SONATE-2/20270101-1105/replay/manual-fm-1x.log)
 delivered at 266.56 s of audio using ranked candidates with 52 strong

@@ -235,6 +235,17 @@ independently tuned radio supplying demodulated FM audio, select **Manual**,
 Tune the downlink and follow Doppler at the radio. Network arrival time
 can differ from the original sample time. Avoid assuming a fixed web delay.
 
+For a supervised pass, check **Record pass** and **Decode echoes** on the
+operating instance before arming. Confirm the byte counters advance at
+each independent receiver and keep its sample timing and tuning history.
+The [Round Rock timeline](../_ref/satellites/SONATE-2/20270101-1105/README.md#evidence-by-scheduled-time)
+shows why local silence alone is inconclusive. All 13 reported relays
+fell inside local listening windows with zero strong local lanes. Two
+remote sites together showed strong lanes at 31 of the 64 played fields.
+Exclude planned quiet slots when comparing replies. Count each protected
+position once across repeats and stations, and check page verification
+before treating a candidate as correct.
+
 ## Automatic target schedule
 
 **Pass use → Auto** sets a minimum scheduled span of **50% of the local

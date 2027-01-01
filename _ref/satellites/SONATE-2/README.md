@@ -23,6 +23,12 @@ shows 98 strong positions for Alamogordo with the full-window clock and
 eight additional positions from Fort Worth. Preserve the [timing controls](20270101-1105/replay/README.md)
 when comparing radio input modes. A fixed web latency can change the outcome.
 
+The [96-slot timeline](20270101-1105/field-timeline.tsv) connects playback,
+local decisions, web observations and gateway reports. The [field audit](20270101-1105/README.md#evidence-by-scheduled-time)
+found strong lanes in 31 of 64 played fields, including all 13 reported
+relays. The archive retains [six original streams from four receivers](20270101-1105/web/README.md)
+and the [station GUI record](20270101-1105/preclose/README.md).
+
 ## What happened at Cedar Park
 
 These were supervised IC-7100 tests via DP0SNX on 145.825 MHz. The first
@@ -61,7 +67,8 @@ separate from the morning's single-byte results.
   1,200-baud AFSK. The experimental receiver integrates 639.17 ms
   coherently for one protected byte in Sensitive, about 12.5 bit/s
   during the field. Balanced uses a shared marker and two 43-character
-  lanes in the same interval.
+  lanes in the same interval. Rapid splits that body into four lanes
+  of 22, 21, 22 and 21 characters with its own shared marker.
   The [public calendar](../../satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/schedule.tsv) fixes time, extent
   and coordinate. Blindly score all 256 values or leave an erasure.
   Never use received addresses, flags, lengths, nested data or gateway
@@ -140,6 +147,13 @@ and the final radio release independently.
 
 ## Recording inventory
 
+For 1 January, the [Round Rock station](20270101-1105/station/pass-1798801510807815-0/capture.tsv)
+recorded 212.93 seconds of FM-D across 64 listening intervals. Preserve
+the [separate passive IF tail](20270101-1105/station/pass-1798801897954974-1/capture.tsv).
+The [four web receivers](20270101-1105/web/README.md) supplied six
+nonempty recordings totaling 170,385,906 original audio bytes. Use the
+first Alamogordo RTL-2 segment and the Hyde Park retry for the pass.
+
 For 31 December at 10:48, see the [four original web-radio streams](20261231-1048/remote/README.md)
 and [local receiver decisions](20261231-1048/station/preclose/README.md).
 No local PCM was saved on that pass. At 23:26 the GUI recorded
@@ -192,6 +206,12 @@ alone do not form a continuous UTC timeline.
 
 ## Replay from the repository
 
+For 1 January, open the station's `capture.tsv` directly in Replay pass.
+The [Alamogordo instructions](20270101-1105/replay/README.md#reproduce-the-inputs)
+regenerate all four GUI input pairs with known digests. Check the
+[original web streams](20270101-1105/web/README.md#integrity) before
+conversion. Only the Fort Worth PCM requires reassembly on that date.
+
 The [31 December 10:48 replay](20261231-1048/README.md#offline-replay) can
 regenerate the listening copies and check the scheduled and shifted audio.
 For 23:26 use [Replay pass](20261231-2326/README.md#open-a-recorded-pass)
@@ -208,6 +228,8 @@ A=_ref/satellites/SONATE-2
 (cd "$A" && sha256sum -c SHA256SUMS)
 (cd "$A/20261231-1048" && sha256sum -c SHA256SUMS)
 (cd "$A/20261231-2326" && sha256sum -c SHA256SUMS)
+(cd "$A/20270101-1105" && sha256sum -c SHA256SUMS)
+(cd "$A/20270101-1105/web" && sha256sum -c SHA256SUMS)
 ./build.sh test tunnel
 python3 "$A/20261231-1048/reproduce.py" decisions
 build/dev/test_tunnel_sonate_recording

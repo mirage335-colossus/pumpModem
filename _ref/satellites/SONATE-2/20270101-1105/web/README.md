@@ -22,6 +22,49 @@ the pass, then disconnected. A second segment ended before the requested
 Hyde Park reconnected after HTTP 530 errors before the predicted 11:07:36
 rise. Keep separate segments on their own clocks.
 
+The pre-pass check at 11:01:28 UTC found all four byte cursors advancing.
+Sherwood and Springville were serving other listeners on 131 MHz and
+438.8 MHz respectively at 10:57 UTC. Neither receiver was switched.
+Having a listed 2 m profile or an open socket alone did not establish
+audio availability.
+
+## Receiver geometry and tuning
+
+These predictions use the [one-second orbit tables](../orbit/README.md).
+Times are UTC on 1 January. The interval lists the first and last table
+samples at or above 10°. The key count uses the predicted elevation at
+the start of each of the 64 [played fields](../field-timeline.tsv).
+The last two columns use packet arrivals in the half-open interval
+11:05:14–11:11:38, independent of the elevation cutoff.
+
+| Receiver | Predicted peak | ≥10° interval | Keys ≥10° | Packets | Commanded dial range (Hz) |
+| --- | --- | --- | ---: | ---: | --- |
+| Fort Worth | 43.70° at 11:08:58 | 11:06:26–11:11:31 | 52 | 6144 | 145809597–145816532 |
+| Alamogordo | 32.11° at 11:09:20 | 11:06:56–11:11:45 | 46 | 8516 | 145809786–145816491 |
+| Muenster | 42.70° at 11:09:10 | 11:06:39–11:11:43 | 49 | 8456 | 145809626–145816535 |
+| Hyde Park | 22.24° at 11:11:50 | 11:09:41–11:14:00 | 19 | 7202 | 145813424–145816478 |
+
+The reported server center frequency and sample rate were 146.500 MHz
+and 2.048 MS/s at Fort Worth, 145.750 MHz and 3.200 MS/s at Alamogordo
+RTL-2, 145.000 MHz and 2.048 MS/s at Muenster, and 146.000 MHz and
+6.000 MS/s at Hyde Park. The client audio output rate was 48 kHz.
+
+Hyde Park peaked 12 seconds after the schedule ended. Muenster had
+more predicted high-elevation coverage than Alamogordo, yet yielded no
+strong Rapid positions. Keep sites with different listening conditions.
+Elevation alone would have ranked the successful recording below two
+others.
+
+All clients requested squelch −150. They looked up the nearest whole
+second to current UTC plus 0.42 s. The requested dial in Hz was
+`round(145813000 × (1 − range_rate_km_s / 299792.458))`. Fort Worth and
+Alamogordo used precomputed `.pred` rows and a 20 Hz retune threshold
+with a 250 ms timer. Muenster and Hyde Park used the orbit rows directly
+with a 12 Hz threshold and a 200 ms timer. Their client differed from
+the [archived client](../../20261231-1048/remote/receive.cjs) only in the
+Utah WebSocket URL scheme (`wss`). Actual packet maps preserve the last
+commanded dial. The SDR's exact retune time was unavailable.
+
 ## Replay and timing
 
 Clients requested 48 kHz mono wide USB with a 90–23000 Hz filter. Each site's
@@ -41,7 +84,8 @@ and 526 ms at Hyde Park. These intervals alone cannot establish sample loss
 or the satellite's reply times.
 
 The `.pred` and `.orbit.tsv` files are the per-site forecast inputs.
-The `.smeter.tsv` files contain server readings without cross-site calibration.
+The three `.smeter.tsv` files contain 7,645 server readings without
+cross-site calibration. There were no waterfall samples.
 Client `.log` and `.monitor` excerpts retain capture, permission, tuning and
 reconnect events with unrelated server settings and profile lists omitted.
 
