@@ -53,6 +53,12 @@ not determine the spacecraft reply rate or prove a duty timer.
 
 ## Analog evidence
 
+This section and the timeline below describe the original FM projections.
+The [later comparison using the original IF samples](receiver/README.md)
+also verified the page from Fort Worth alone and recovered evidence
+in the first 20 played fields. It changes the interpretation of the
+early silence. The original counts and gaps remain the baseline.
+
 [Four web receivers](web/README.md) independently tracked Doppler. Each
 primary projection covers 384 seconds. Web timestamps refer to arriving
 packets, with unknown buffering and oscillator errors. The successful

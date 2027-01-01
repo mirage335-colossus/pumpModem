@@ -1268,6 +1268,28 @@ distinguishes the original web-radio IF, external FM demodulation, the
 receiver's native analog processing and the untested tracked hardware path.
 One successful recording cannot establish a universal link threshold.
 
+### SONATE-2 offline IF comparison, 1 January 2027 recording
+
+The [paired study](../_ref/satellites/SONATE-2/20270101-1105/receiver/README.md)
+reproduced the original FM-D success and nominal IF failure. The latter
+remains a receiver concern. At a corrected center, the production USB
+path selected 18 correct and two incorrect strong bytes and failed.
+Removing time-varying carrier phase in an offline reconstruction of that
+filter response yielded 100 correct strong bytes and a verified page.
+With a two-sided carrier reference, the [unmodified GUI replay handler](../_ref/satellites/SONATE-2/20270101-1105/receiver/gui-replay.txt)
+verified the original unsigned text separately from Alamogordo and
+Fort Worth. All new front ends ran outside the application.
+
+With the production Rapid receiver and the same six noise draws at +9 dB
+added power relative to whole-recording mean square, the reference
+projection verified five pages and the centered discriminator verified
+none. A separate [matched waveform experiment](../_ref/satellites/SONATE-2/20270101-1105/receiver/matched.md)
+improved even the FM result with shared IF pilot acquisition and changed
+ranking. Both IF strategies still beat centered FM on three fresh +12 dB
+draws. These comparisons include incorrect choices and negative controls.
+They do not qualify a live algorithm, a link margin, the Matrix air
+interface or an FM replacement for Satellite Tunnel.
+
 ### SONATE-2 scheduled fields and missing replies, 31 December 2026 UTC
 
 The [10:48 UTC Cedar Park record](../_ref/satellites/SONATE-2/20261231-1048/README.md)

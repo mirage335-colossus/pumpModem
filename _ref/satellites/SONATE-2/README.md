@@ -23,6 +23,12 @@ shows 98 strong positions for Alamogordo with the full-window clock and
 eight additional positions from Fort Worth. Preserve the [timing controls](20270101-1105/replay/README.md)
 when comparing radio input modes. A fixed web latency can change the outcome.
 
+The [subsequent IF study](20270101-1105/receiver/README.md) preserves
+that failure and compares corrected tuning, carrier phase, one or both
+sidebands, FM audio and direct waveform matching. With offline carrier
+referencing, even Fort Worth alone supplied a verified page. The
+application's IF implementation remains unchanged.
+
 The [96-slot timeline](20270101-1105/field-timeline.tsv) connects playback,
 local decisions, web observations and gateway reports. The [field audit](20270101-1105/README.md#evidence-by-scheduled-time)
 found strong lanes in 31 of 64 played fields, including all 13 reported

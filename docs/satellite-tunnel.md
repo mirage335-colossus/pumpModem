@@ -235,6 +235,16 @@ independently tuned radio supplying demodulated FM audio, select **Manual**,
 Tune the downlink and follow Doppler at the radio. Network arrival time
 can differ from the original sample time. Avoid assuming a fixed web delay.
 
+**Nominal IF reception remains a concern.** On that recording the reply
+carrier was about 1.07 kHz above the expected IF. Correcting the center
+alone recovered 20 strong Rapid positions and no page. In the
+[offline receiver comparison](../_ref/satellites/SONATE-2/20270101-1105/receiver/README.md),
+using the observed carrier phase with the IF recovered the page at
+Alamogordo and independently at Fort Worth. The existing GUI replay
+handler verified both externally projected files. These are experimental
+projections. The operating IF receiver is unchanged. Do not transfer
+that offset to another radio or infer an RF sensitivity margin from it.
+
 For a supervised pass, check **Record pass** and **Decode echoes** on the
 operating instance before arming. Confirm the byte counters advance at
 each independent receiver and keep its sample timing and tuning history.

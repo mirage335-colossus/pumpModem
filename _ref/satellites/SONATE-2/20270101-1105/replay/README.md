@@ -5,6 +5,12 @@ was its [wide USB recording](../web/nm/SONATEdeck-rtl2-01.adpcm), with
 [packet arrivals and commanded dial](../web/nm/SONATEdeck-rtl2-01.tsv).
 The site already followed Doppler. No second frequency sweep was applied.
 
+The FM-demodulated audio verified while the nominal IF input failed.
+This remains a concern for the operating IF path. The [follow-up study](../receiver/README.md)
+uses these same samples to separate tuning, carrier phase, sideband
+selection and page ranking. It includes independent Fort Worth reception.
+The original GUI results below predate those offline projections.
+
 ## Normal application
 
 A separate, unmodified Linux FLTK `build/dev/datapump-gui` ran under Xvfb
@@ -22,10 +28,16 @@ defers inbox delivery until it validates the whole index and sample file.
 
 | Input to Auto | Sensitive / Balanced / Rapid strong | Message |
 | --- | --- | --- |
-| [Original nominal IF, pre-pass clock](gui-if-result.png) | 12 / 1 / 8 | None |
+| [Original nominal IF, pre-pass clock](gui-if-result.png) | 12 / 1 / 0 | None |
 | [Original nominal IF, full-window clock](gui-if-full.png) | 14 / 1 / 0 | None |
 | [FM-D, pre-pass clock, signed 16-bit precision](gui-prepass-fm.png) | 28 / 0 / 97 | `ab3pi`, one verified Rapid |
 | [FM-D, full-window clock](gui-fm-result.png) | 26 / 0 / 98 | `ab3pi`, one verified Rapid |
+
+**Correction after the IF study.** The first version of the table
+transcribed the pre-pass Rapid count as eight. The original screenshot
+shows zero. A fresh [native Auto replay of the hashed pre-pass IF pair](auto-prepass-if.txt)
+also reports 12 / 1 / 0, no gaps and no delivery. The original recordings
+and screenshots are unchanged.
 
 Both [the beginning of the IF result](gui-if-start.png) and the final
 counts are retained because the status scrolls. It reports zero index

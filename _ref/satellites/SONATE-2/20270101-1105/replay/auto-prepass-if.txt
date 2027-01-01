@@ -1,0 +1,1 @@
+Pass replay complete · 0 gaps · nominal USB/IF only · no live tracking · alternate IF views not replayed · Sensitive 12 strong / 0 verified · Balanced 1 strong / 0 verified · Rapid 0 strong / 0 verified

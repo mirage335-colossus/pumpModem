@@ -1,0 +1,12 @@
+FW
+unit reference offset 150 Hz
+delivery 1798801510 authenticated=0 hex=6162337069
+Pass replay complete · 0 gaps · Sensitive 62 strong / 0 verified · Balanced 2 strong / 0 verified · Rapid 101 strong / 1 verified
+75319f8e300a5ac4b409feab70315696db892bcf46e64f54481b8958378472ab  proof-FW/capture.f32le
+0f0487fd485c4a792b63009e337205401e30fb287fe4091d5d461a66ebfa8c69  proof-FW/capture.tsv
+NM
+unit reference offset 1070 Hz
+delivery 1798801510 authenticated=0 hex=6162337069
+Pass replay complete · 0 gaps · Sensitive 60 strong / 0 verified · Balanced 2 strong / 0 verified · Rapid 118 strong / 1 verified
+509b6eee15385ee3cb01298a9976672adff4651d8a4154636c884534a65bf395  proof-NM/capture.f32le
+0f0487fd485c4a792b63009e337205401e30fb287fe4091d5d461a66ebfa8c69  proof-NM/capture.tsv
