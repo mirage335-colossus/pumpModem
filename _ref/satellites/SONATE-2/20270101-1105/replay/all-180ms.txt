@@ -1,0 +1,6 @@
+full/FW.f32.votes own=47 distinct-cumulative=47
+full/NM.f32.votes own=2 distinct-cumulative=47
+full/NTX.f32.votes own=0 distinct-cumulative=47
+full/UT.f32.votes own=0 distinct-cumulative=47
+ranked=0 verified=0
+ranked=1 verified=0

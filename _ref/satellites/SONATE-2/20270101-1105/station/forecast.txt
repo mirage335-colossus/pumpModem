@@ -1,0 +1,15 @@
+Rapid K=54 frac=50 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=89 e14=69 e23=57 risk=0 RF min ↑ +10.6 ↓ -2.3 dB · 150/54 positions
+Rapid K=56 frac=50 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=89 e14=69 e23=57 risk=0 RF min ↑ +10.6 ↓ -2.3 dB · 150/56 positions
+Rapid K=58 frac=50 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=89 e14=69 e23=57 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/58 positions
+Rapid K=60 frac=50 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=89 e14=69 e23=57 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/60 positions
+Rapid K=72 frac=50 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=89 e14=69 e23=57 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/72 positions
+Rapid K=54 frac=40 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=71 e14=55 e23=47 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/54 positions
+Rapid K=56 frac=40 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=71 e14=55 e23=47 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/56 positions
+Rapid K=58 frac=40 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=71 e14=55 e23=47 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/58 positions
+Rapid K=60 frac=40 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=71 e14=55 e23=47 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/60 positions
+Rapid K=72 frac=40 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=71 e14=55 e23=47 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/72 positions
+Rapid K=54 frac=25 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=48 e14=36 e23=32 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/54 positions
+Rapid K=56 frac=25 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=48 e14=36 e23=32 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/56 positions
+Rapid K=58 frac=25 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=48 e14=36 e23=32 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/58 positions
+Rapid K=60 frac=25 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=48 e14=36 e23=32 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/60 positions
+Rapid K=72 frac=25 2027-01-01 05:05:14 CST (UTC-06:00) to 2027-01-01 05:11:38 CST (UTC-06:00) el=52.0855 slots=96 active=64 E=48 e14=36 e23=32 risk=1 RF min ↑ +10.6 ↓ -2.3 dB · 150/72 positions

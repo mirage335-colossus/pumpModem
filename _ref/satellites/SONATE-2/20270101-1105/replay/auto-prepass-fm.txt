@@ -1,0 +1,2 @@
+Message UTC=1798801510 authenticated=0 bytes=97,98,51,112,105,
+Pass replay complete · 0 gaps · Sensitive 28 strong / 0 verified · Balanced 0 strong / 0 verified · Rapid 97 strong / 1 verified

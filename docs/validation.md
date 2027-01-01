@@ -1237,6 +1237,26 @@ The rebuilt GUI with wider Satellite labels and revised help was
 Both use the same Rapid modem and planning logic. The running process
 was left in place to preserve the operator's station settings.
 
+### Round Rock Rapid field reception, 1 January 2027 UTC
+
+The [field record](../_ref/satellites/SONATE-2/20270101-1105/README.md)
+shows 64 played fields and 32 planned quiet keys. The IC-7100 heard no
+strong Rapid positions. Thirteen gateway reports confirm relays during
+covered local receive windows. In the normal GUI, Alamogordo alone yielded
+`ab3pi` from FM audio. The [pre-pass timing test](../_ref/satellites/SONATE-2/20270101-1105/replay/gui-prepass-fm.png)
+gave 97 strong Rapid positions and one verified message. The full-window
+projection gave 98. Fort Worth added eight positions in an independent
+offline combination. All 39 shared values agreed.
+
+The [paced FM-D monitor](../_ref/satellites/SONATE-2/20270101-1105/replay/manual-fm-1x.log)
+delivered at 266.56 s of audio using ranked candidates with 52 strong
+positions. It consumed the full 384 s at 1×. The nominal IF replay failed
+to verify. A separate paced Manual IF trial hit its four-second audio queue limit
+while other replays were running. The [input comparison](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md)
+distinguishes the original web-radio IF, external FM demodulation, the
+receiver's native analog processing and the untested tracked hardware path.
+One successful recording cannot establish a universal link threshold.
+
 ### SONATE-2 scheduled fields and missing replies, 31 December 2026 UTC
 
 The [10:48 UTC Cedar Park record](../_ref/satellites/SONATE-2/20261231-1048/README.md)

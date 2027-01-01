@@ -1,0 +1,9 @@
+nm-zero/NM.f32.votes own=98 distinct-cumulative=98
+ranked=0 verified=1 text_length=5 utc=1798801510 authenticated=0 bytes=97,98,51,112,105,
+ranked=1 verified=1 text_length=5 utc=1798801510 authenticated=0 bytes=97,98,51,112,105,
+nm-zero/NM.f32.votes own=98 distinct-cumulative=98
+full/FW.f32.votes own=47 distinct-cumulative=106
+full/NTX.f32.votes own=0 distinct-cumulative=106
+full/UT.f32.votes own=0 distinct-cumulative=106
+ranked=0 verified=1 text_length=5 utc=1798801510 authenticated=0 bytes=97,98,51,112,105,
+ranked=1 verified=1 text_length=5 utc=1798801510 authenticated=0 bytes=97,98,51,112,105,

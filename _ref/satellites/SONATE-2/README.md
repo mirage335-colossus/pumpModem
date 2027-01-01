@@ -12,6 +12,17 @@ The independent branch never verified. The message retained its original
 [Validation](../../../docs/validation.md#satellite-tunnel-short-replies-29-december-2026-utc) ·
 [Native recording test](../../../tests/test_tunnel_sonate_recording.cpp)
 
+## Round Rock, 1 January 2027
+
+The [11:05 UTC Rapid pass](20270101-1105/README.md) delivered `ab3pi`
+from Alamogordo alone in the normal GUI's [FM-D replay](20270101-1105/replay/gui-fm-result.png).
+The receiver also verified it during [paced Manual reception](20270101-1105/replay/manual-fm-1x.log).
+The equivalent [nominal IF replay](20270101-1105/replay/gui-if-result.png)
+and live Round Rock echo receiver did not verify. The [position table](20270101-1105/replay/positions.tsv)
+shows 98 strong positions for Alamogordo with the full-window clock and
+eight additional positions from Fort Worth. Preserve the [timing controls](20270101-1105/replay/README.md)
+when comparing radio input modes. A fixed web latency can change the outcome.
+
 ## What happened at Cedar Park
 
 These were supervised IC-7100 tests via DP0SNX on 145.825 MHz. The first

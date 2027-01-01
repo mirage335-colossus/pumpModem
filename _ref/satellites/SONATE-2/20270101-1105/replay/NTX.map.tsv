@@ -1,0 +1,14 @@
+mode	if
+source	../web/extra/NTX-SNif-1.adpcm
+cursor_map	../web/extra/NTX-SNif-1.packets.tsv
+source_samples	47201900
+source_nominal_hz	48000
+source_clock_hz	48000.000000000
+source_origin_utc	1798801056.577083349
+output_epoch_utc	1798801514.000000000
+output_rate_hz	12000
+output_samples	4608000
+arrival_latency_subtracted_s	0.180000000
+median_commanded_dial_hz	145815460.000000000
+wide_mix_hz	12000.202451085
+padded_output_samples	0

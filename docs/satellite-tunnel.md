@@ -227,6 +227,14 @@ The [23:26 UTC IC-7100 recording](../_ref/satellites/SONATE-2/20261231-2326/READ
 opens directly in Replay pass. Its [six web streams](../_ref/satellites/SONATE-2/20261231-2326/replay/README.md)
 required conversion and independent timing estimates.
 
+The [1 January Round Rock pass](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md)
+verified a Rapid message in the normal GUI from Alamogordo FM-D audio alone.
+The same receiver's nominal 12 kHz IF recording did not verify. For an
+independently tuned radio supplying demodulated FM audio, select **Manual**,
+**Rate divider → Auto**, **SONATE-2 FM-D** and the matching channel and key.
+Tune the downlink and follow Doppler at the radio. Network arrival time
+can differ from the original sample time. Avoid assuming a fixed web delay.
+
 ## Automatic target schedule
 
 **Pass use → Auto** sets a minimum scheduled span of **50% of the local

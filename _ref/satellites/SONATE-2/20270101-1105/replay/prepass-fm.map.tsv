@@ -1,0 +1,14 @@
+mode	if
+source	../web/nm/SONATEdeck-rtl2-01.adpcm
+cursor_map	30 seconds before opening, from ../web/nm/SONATEdeck-rtl2-01.tsv
+source_samples	42110900
+source_nominal_hz	48000
+source_clock_hz	48000.000000000
+source_origin_utc	1798801092.819916487
+output_epoch_utc	1798801514.000000000
+output_rate_hz	12000
+output_samples	4608000
+arrival_latency_subtracted_s	0.000000000
+median_commanded_dial_hz	145816491.000000000
+wide_mix_hz	12000.287299486
+padded_output_samples	0

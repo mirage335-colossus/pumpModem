@@ -1,0 +1,14 @@
+mode	if
+source	../web/fw/SONATEdeck-01.s16
+cursor_map	../web/fw/SONATEdeck-01.tsv
+source_samples	51338900
+source_nominal_hz	48000
+source_clock_hz	48000.000000000
+source_origin_utc	1798800970.353083372
+output_epoch_utc	1798801514.000000000
+output_rate_hz	12000
+output_samples	4608000
+arrival_latency_subtracted_s	0.180000000
+median_commanded_dial_hz	145814690.000000000
+wide_mix_hz	12000.139082249
+padded_output_samples	0
