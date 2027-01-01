@@ -670,7 +670,8 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     SONATE_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/sonate-aging.tle")
   target_compile_definitions(test_tunnel_sonate_recording PRIVATE
     SONATE_RECORDING="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20261229-2255"
-    SONATE_DECEMBER31="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20261231-1048")
+    SONATE_DECEMBER31="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20261231-1048"
+    SONATE_EVENING="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20261231-2326/station/pass-1798759602810273-0")
   foreach(component recovery recovery_radio recovery_tracker recovery_simulation recovery_search recovery_link recovery_replay
           recovery_beacon recovery_relay recovery_recurrence recovery_initial recovery_refresh recovery_association recovery_maintenance recovery_discovery recovery_map recovery_store recovery_multisite recovery_cold recovery_cold_channel)
     add_executable(test_gui_${component} tests/test_gui_${component}.cpp)

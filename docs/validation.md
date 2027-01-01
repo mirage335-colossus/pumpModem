@@ -1148,6 +1148,95 @@ byte choices. This establishes reception of some individual replies.
 It does not establish complete message delivery, total spacecraft reply
 count or a duty timer.
 
+### SONATE-2 Rapid fields and reply forecasts
+
+The [31 December evening recording](../_ref/satellites/SONATE-2/20261231-2326/README.md)
+motivated a four-byte profile. The station heard strong pairs from 25 of
+62 played fields, clustered as 1/29, 21/23 and 3/10. A 56-position page
+needs at least 28 complete, disjoint Balanced pairs. The online loss
+pattern alone cannot locate a failure on the uplink, spacecraft or
+downlink. In particular, one return independently observed at Alamogordo
+and a gateway was missed locally. The two skipped UTC keys were recorded
+separately from the 32 deliberate quiet keys. These observations do not
+establish a spacecraft duty timer.
+
+The [native recording regression](../tests/test_tunnel_sonate_recording.cpp)
+uses the ordinary GUI replay entry point on the original IC-7100 sample
+map and PCM. With all three profiles enabled, that capture gave 50 strong
+Balanced positions, 18 Sensitive and 5 Rapid candidates, and zero verified
+pages. The profiles have incompatible coordinate assignments. Combining
+their counts would manufacture evidence. The original separate multi-site
+comparison topped out at 54 Balanced positions.
+
+[Rapid's field detector](../src/tunnel/sonate_signal.cpp) fits a single
+marker, carrier and start time for all four lanes. Early tests admitted
+a strong pair from a Rapid field. Cross-profile marker competition now
+guards against that failure. The acquisition sweep includes the unshifted
+carrier, with the original vote, separation and marker gates retained.
+The [live receiver checks](../tests/test_tunnel_sonate_live.cpp) cover
+four independent choices on one fit and wrong pilot rejection. An
+occasional mismatched strong byte is still possible. The page integrity
+and completion checks remain necessary.
+
+The [pass replay test](../tests/test_tunnel_pass_replay.cpp) presents
+generated FM-D PCM, with the events file removed, to a fresh Auto listener.
+Fourteen intact non-overlapping Rapid fields supplied 56 strong positions
+and one verified 54-position unsigned message. Thirteen supplied 52
+positions with no delivery. The Balanced-only listener did not deliver
+the Rapid page. A short page remains unsigned with saving disabled.
+
+The [noisy page test](../tests/test_tunnel_sonate_page.cpp) uses independent
+seeded noise, no spread and a fixed 0.2 s reply delay. At the provisional
+38 dB-Hz USB-D reference, 32 of 64 Rapid replies gave 108 correct initial
+strong choices out of 108 and 100 distinct positions after refinement.
+The [evening mask](../_ref/satellites/SONATE-2/20261231-2326/diagnosis/by-slot.tsv)
+selects only the 25 one-based keys where the actual station eventually
+had a strong pair. The synthetic FM-D version generates independent new
+Rapid packets at 44 dB-Hz for those instants and receiver noise elsewhere.
+The 56-position class gave 92 correct initial choices out of 92 and 96
+distinct positions after refinement. Both generated Rapid pages verified
+once. Counts describe one run. Page sealing randomizes the transmitted
+values even with a fixed noise seed. These fixtures test conditional
+recovery. They cannot show that the changed packets would
+reach the spacecraft or that their shorter lanes would survive the real RF
+channel.
+
+For a worked forecast at the Round Rock library garage (30.510399° N,
+97.677470° W, model height 0 m), the 31 December 10:43:35 UTC element
+set for 59112 placed the 1 January peak at 11:08:24 UTC, 52.1°.
+With Auto vertical gain, live 50 W request, 145 dB reference loss, 6 dB
+margin, 0 dB indoor loss and 50% usable replies, the native planner
+offered Rapid from 11:05:14 to 11:11:38 UTC. Its 96 keys hold 64 active
+fields and 32 quiet opportunities. Applying per-key RF screening and
+duplicate correction gave 89 expected distinct positions, 69 with the
+worst 14-key interruption and 57 with the worst 23-key interruption.
+The 54- and 56-position offers cleared that screen. The 58-, 60- and
+72-position offers carried a warning. At 40% the estimates fell to
+71, 55 and 47. These are scenarios, with no measured delivery probability
+or allowance for a particular garage obstruction. See
+[the planning rule](satellite-tunnel.md#sonate-field-profile-and-reply-planning).
+
+The 1 January 2027 Linux FLTK Release build passed the eight
+[focused native checks](building.md#testing-stages) for short pages,
+SONATE page, scheduling, live reception, recordings, pass replay, radio
+and GUI. The strengthened recording and live tests also passed on direct
+rerun. The explicit Rapid session completed 64 active and 32 quiet keys,
+delivering once from simulated audio with 150 distinct positions. That
+clean case assumed no noise or spread. No hardware was keyed by the tests.
+
+Build provenance for the Round Rock experiment uses base
+`45803a8725c2f86e601d17b3838a8faba6c6d829`. The SHA-256 of the sorted
+changed-file digest list is
+`2b905831bade0ceaf874afdfb5dd308503e79f471c8405937fed8cbda98d563b`.
+Reproduce the list at this change with
+`git diff --name-only 45803a87 HEAD -- CMakeLists.txt include src tests | LC_ALL=C sort | xargs sha256sum`.
+The running GUI's executable SHA-256 was
+`6435ca213c1872b77744b3dfd958aac04ea1c151f1bd3cb8826c53f34db1a313`.
+The rebuilt GUI with wider Satellite labels and revised help was
+`4d7d2b0f7f47ec068f7b7676a9ba4f1f13fa877dd666188731da47b326c51d71`.
+Both use the same Rapid modem and planning logic. The running process
+was left in place to preserve the operator's station settings.
+
 ### SONATE-2 scheduled fields and missing replies, 31 December 2026 UTC
 
 The [10:48 UTC Cedar Park record](../_ref/satellites/SONATE-2/20261231-1048/README.md)

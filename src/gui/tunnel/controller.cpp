@@ -382,11 +382,12 @@ struct Controller::Impl {
         use.insert(use.begin()+1,{{"double","2 sweeps"},{"triple","3 sweeps"}});
         use.insert(use.begin(),{{"auto","Auto · ≥50% of pass"},{"page","Page · one pass"}});
         choices(f(F::tunnel_sonate_profile),"auto",{
-            {"auto","Auto · prefer Balanced"},
+            {"auto","Auto · best supported rate"},
             {"sensitive","Sensitive · 8 bit"},
             {"balanced","Balanced · 16 bit"},
             {"extended","Extended quiet · 16 bit"},
-            {"alternating","Alternating · 16 bit"}});
+            {"alternating","Alternating · 16 bit"},
+            {"rapid","Rapid · 32 bit"}});
         choices(f(F::tunnel_reply_yield),"50",numbers({10,25,30,35,40,45,50,60,75,100},"%"));
         f(F::tunnel_multipass).checked=false;
         f(F::tunnel_record_pass).checked=false;
@@ -445,6 +446,7 @@ struct Controller::Impl {
         s.sonate_profile=sonate_profile=="balanced"?tunnel::sonate::Profile::balanced:
             sonate_profile=="extended"?tunnel::sonate::Profile::extended:
             sonate_profile=="alternating"?tunnel::sonate::Profile::alternating:
+            sonate_profile=="rapid"?tunnel::sonate::Profile::rapid:
             tunnel::sonate::Profile::sensitive;
         return s;
     }
@@ -722,12 +724,15 @@ struct Controller::Impl {
                     const auto count=plan.repetitions?tx.exchanges():0;
                     line<<(s.sonate_auto?"Auto → ":"")<<tunnel::sonate::profile_name(tx.sonate_profile)
                         <<" · "<<tx.sonate_required<<" correct positions needed";
+                    const auto per_reply=tunnel::sonate::bytes_per_field(tx.sonate_profile);
+                    const auto clean_needed=(tx.sonate_required+per_reply-1)/per_reply;
+                    line<<" · ≥"<<clean_needed<<" clean, nonoverlapping replies";
                     if(s.sonate_auto&&resume)line<<" · pending profile retained";
                     const bool show_reply_yield=s.live&&!s.virtual_station&&
                         s.sweep_policy==SweepPolicy::automatic;
                     if(show_reply_yield) {
-                        line<<" · "<<tx.expected_positions<<" expected positions at "
-                            <<s.usable_reply_percent<<"% assumed usable return replies";
+                        line<<" · "<<tx.expected_positions<<" expected distinct positions at "
+                            <<s.usable_reply_percent<<"% usable replies";
                         if(tx.reply_risk)line<<" · low usable replies";
                         line<<" · 14 / 23 lost slots leave "
                             <<tx.expected_after_14<<" / "<<tx.expected_after_23<<" expected";
@@ -750,7 +755,7 @@ struct Controller::Impl {
                 if(tx_offer)line<<prediction_label(fc,now,tx_offer)<<" · ";
                 if(tx.rf&&tx.rf->fits())line<<path_label(s,tx)<<" · ";
                 if(tx.sonate_required)line<<"scheduled analog · 96-character fields · "
-                    <<(tunnel::sonate::bytes_per_field(tx.sonate_profile)==1?12.5:25.)
+                    <<(12.5*tunnel::sonate::bytes_per_field(tx.sonate_profile))
                     <<" bit/s during active fields";
                 else {
                     if(!tx_offer)line<<target->name<<" · ";

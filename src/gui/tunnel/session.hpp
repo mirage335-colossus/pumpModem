@@ -63,7 +63,7 @@ struct Settings {
     bool probes=false,prior_quiet=false,wide_if=false,if_inverted=false;
     bool sonate_fm=false; // Explicit demodulated monitor instead of USB/IF.
     tunnel::sonate::Profile sonate_profile{};
-    bool sonate_auto=false; // GUI resolves TX once, passive RX listens to both formats.
+    bool sonate_auto=false; // GUI resolves TX once, passive RX listens to all Auto formats.
     unsigned usable_reply_percent=50;
     bool multipass=false,record_pass=false;
     tunnel::DownlinkConfig downlink;

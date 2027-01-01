@@ -93,10 +93,11 @@ Slot slot_after(double utc) {return calendar(utc,true);}
 
 FieldPlan field_plan(Slot slot, Profile profile) {
     if(profile==Profile::sensitive)return {true,1,{slot.position,0}};
-    // Advance the pair number on active keys only. Re-entering a pass,
-    // skipping a key or starting late cannot change either coordinate.
+    // Advance on active keys only. Re-entering a pass, skipping a key
+    // or starting late cannot change any coordinate.
     std::int64_t cycle=0, active=0;
     switch(profile) {
+    case Profile::rapid:
     case Profile::balanced: cycle=3;active=2;break;
     case Profile::extended: cycle=6;active=4;break;
     case Profile::alternating: cycle=2;active=1;break;
@@ -109,8 +110,11 @@ FieldPlan field_plan(Slot slot, Profile profile) {
     const auto period=cycle*pairs;
     const auto n=(slot.index%period+period)%period;
     if(n%cycle>=active)return {};
-    const auto pos=unsigned(2*((n/cycle*active+n%cycle)%pairs));
-    return {true,2,{pos,pos+1}};
+    FieldPlan plan{true,bytes_per_field(profile)};
+    const auto pos=unsigned(plan.count*(n/cycle*active+n%cycle)%coordinates);
+    for(unsigned lane=0;lane<plan.count;++lane)
+        plan.positions[lane]=(pos+lane)%coordinates;
+    return plan;
 }
 
 unsigned required_positions(std::size_t planned_bytes) {

@@ -355,6 +355,15 @@ void station_callsign() {
         throw std::runtime_error("Tunnel did not discover Legacy identities on direct startup");
     };
     wait_for([&]{return !app.field(F::legacy_key_list).records.empty();});
+    check(app.page()==P::tunnel_satellite&&!app.field(F::developer_mode).checked&&
+          !app.field(F::tunnel_monitor_echo).checked,"Satellite startup enabled echo decoding");
+    app.toggle(F::tunnel_monitor_echo,true);
+    app.tick();
+    check(app.field(F::tunnel_monitor_echo).checked,
+          "The ordinary Satellite page lost the operator's echo opt-in on poll");
+    app.toggle(F::tunnel_test_to_fail,true);
+    check(!app.field(F::tunnel_test_to_fail).checked,"Ordinary Satellite exposed a developer-only test");
+    app.toggle(F::tunnel_monitor_echo,false);
     check(app.field(F::tunnel_callsign).text.empty(),"Remote public key populated the packet source");
     legacy::auth::Keyring owner(keys);
     owner.generate("K2OWN");
@@ -518,9 +527,11 @@ void offline_transmit_schedule() {
               return option.label.find("typical expectation")!=std::string::npos;
           })==1&&std::ranges::any_of(loss.options,[](const auto& option) {
               return option.id=="145"&&option.label=="145 dB (typical expectation)";
-          })&&ready.find("Auto → Balanced")!=std::string::npos&&
+          })&&ready.find("Auto → Rapid")!=std::string::npos&&
+          ready.find("≥14 clean, nonoverlapping replies")!=std::string::npos&&
+          ready.find("expected distinct positions at 50%")!=std::string::npos&&
           panel.field(F::tunnel_margin).selected=="6"&&
-          ready.find("40.0 dB-Hz after margin (32.0 dB-Hz required for live TX)")!=std::string::npos,
+          ready.find("40.0 dB-Hz after margin (38.0 dB-Hz required for live TX)")!=std::string::npos,
           "Typical downlink, Auto vertical forecast or scheduled SONATE-2 budget missing · "+ready);
     panel.select(F::tunnel_power,"0.000001");
     check(!panel.enabled(C::tunnel_transmit)&&
@@ -1865,7 +1876,7 @@ void run(bool all) {
               "Physical Auto reply-yield assumption was unavailable");
         panel.select(F::tunnel_reply_yield,"10");
         check(panel.field(F::tunnel_reply_yield).selected=="10"&&
-              panel.field(F::tunnel_rate).text.find("10% assumed usable return replies")!=std::string::npos&&
+              panel.field(F::tunnel_rate).text.find("expected distinct positions at 10% usable replies")!=std::string::npos&&
               panel.field(F::tunnel_rate).text.find(" expected")!=std::string::npos,
               "Physical Auto preview did not state the assumed usable-reply fraction and expected count");
         panel.select(F::tunnel_reply_yield,"50");
@@ -1992,7 +2003,7 @@ void run(bool all) {
           !app.field(F::tunnel_multipass).checked&&!app.field(F::tunnel_record_pass).checked&&
           app.field(F::tunnel_sonate_profile).visible,
           "SONATE defaults must select Auto and require recording or continuation opt-in");
-    check(app.field(F::tunnel_sonate_profile).options.size()==5&&
+    check(app.field(F::tunnel_sonate_profile).options.size()==6&&
           app.field(F::tunnel_reply_yield).options.size()==10&&
           std::ranges::any_of(app.field(F::tunnel_reply_yield).options,[](const auto& option){return option.id=="10";})&&
           std::ranges::any_of(app.field(F::tunnel_reply_yield).options,[](const auto& option){return option.id=="25";}),
@@ -2028,6 +2039,9 @@ void run(bool all) {
           !app.field(F::tunnel_record_pass).enabled&&
           app.field(F::tunnel_record_pass).disabled_text=="Live audio recording only",
           "SONATE options were unavailable for the explicit spacecraft");
+    app.select(F::tunnel_sonate_profile,"rapid");
+    check(app.field(F::tunnel_sonate_profile).selected=="rapid",
+          "Rapid was not selectable on the ordinary Satellite page");
     app.select(F::tunnel_sonate_profile,"balanced");
     app.toggle(F::tunnel_multipass,true);
     check(app.field(F::tunnel_sonate_profile).selected=="balanced"&&

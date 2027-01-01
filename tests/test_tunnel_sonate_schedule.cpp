@@ -356,11 +356,29 @@ void automatic_profile() {
     const auto plan=[&](const Outgoing* prior=nullptr) {
         return schedule(s,*relay,full,1000,5,false,prior);
     };
+    const auto rapid=plan();
+    // 256 transmitted bytes contain 106 second visits. With 32 of 64
+    // replies, the expected overlap is 106 * 32 * 31 / (64 * 63).
+    check(!rapid.rf&&rapid.sonate_profile==Profile::rapid&&rapid.train.minimum_stripes==15&&
+          rapid.exchanges()==96&&rapid.active_fields==64&&rapid.available_positions==150&&
+          rapid.fresh_positions==150&&rapid.expected_positions==101&&!rapid.reply_risk&&
+          rapid.expected_after_23>=58&&rapid.expected_after_23<rapid.expected_after_14&&
+          rapid.expected_after_14<101&&rapid.interruption_positions==64,
+          "Rapid Auto counted repeat visits as fresh coordinates or lost the interruption reserve");
+    s.usable_reply_percent=40;
+    const auto field_case=plan();
+    check(field_case.sonate_profile==Profile::rapid&&field_case.expected_positions==84&&
+          field_case.window.open==rapid.window.open&&field_case.active_fields==64,
+          "Rapid forecast did not round whole replies before subtracting repeated positions");
+    s.usable_reply_percent=100;
+    check(plan().expected_positions==150,"a perfect pass exceeded its distinct page dimension");
+    s.usable_reply_percent=50;
+    s.downlink.loss_db=147; // 37.99 dB-Hz, just under the Rapid reference.
     const auto balanced=plan();
     check(!balanced.rf&&s.downlink.margin_db==6&&s.usable_reply_percent==50&&
           balanced.sonate_profile==Profile::balanced&&balanced.train.minimum_stripes==29&&
           balanced.active_fields==64&&balanced.expected_positions==64&&balanced.reply_risk,
-          "default Auto failed to use the paired field calendar and its separate reply forecast");
+          "Auto did not preserve the paired calendar just below the Rapid reference");
     s.usable_reply_percent=10;
     const auto fewer=plan();
     check(fewer.sonate_profile==Profile::balanced&&fewer.expected_positions==12&&
@@ -387,6 +405,14 @@ void automatic_profile() {
     old.sonate_profile=Profile::balanced;
     check(plan(&old).sonate_profile==Profile::balanced,
           "Auto lost the paired continuation despite a sufficient current budget");
+    old.sonate_profile=Profile::rapid;
+    check(plan(&old).sonate_profile==Profile::rapid&&plan(&old).fresh_positions==149,
+          "Rapid continuation counted a repeat visit to an attempted coordinate");
+    s.downlink.loss_db=147;
+    declined=false;
+    try {(void)plan(&old);}
+    catch(const Error& e) {declined=std::string_view(e.what()).find("38.0 dB-Hz required")!=std::string_view::npos;}
+    check(declined,"Auto switched a pending Rapid page to a slower calendar");
     s.downlink.loss_db=161; // 23.99 dB-Hz. Never round up for admission.
     declined=false;
     try {(void)plan();}
@@ -406,8 +432,8 @@ void automatic_profile() {
     check(partial.partial&&partial.sonate_profile==Profile::sensitive&&partial.active_fields==1,
           "Auto offered a quiet-only paired interval instead of the eligible one-byte key");
     const auto complete=schedule_sonate(s,*relay,passes,10,5,nullptr,nullptr,passes);
-    check(!complete.partial&&complete.window.open>=1001&&complete.sonate_profile==Profile::balanced,
-          "an earlier fallback fragment displaced a complete paired page");
+    check(!complete.partial&&complete.window.open>=1001&&complete.sonate_profile==Profile::rapid,
+          "an earlier fallback fragment displaced a complete Rapid page");
     s.multipass=false;s.sweep_policy=SweepPolicy::pass_budget;s.pass_percent=25;
     const auto percent=plan();
     check(percent.sonate_profile==Profile::balanced&&percent.exchanges()==37&&
@@ -430,7 +456,7 @@ void automatic_local_span() {
         return schedule(s,*relay,one,ready,2,false,resume);
     };
     const auto fit=plan(1298);
-    check(fit.window.repetitions&&fit.sonate_profile==Profile::balanced&&
+    check(fit.window.repetitions&&fit.sonate_profile==Profile::rapid&&
           fit.minimum_span_seconds==300.5&&fit.exchanges()==76&&
           fit.window.open==1298&&fit.window.close==1602&&
           fit.active_fields<fit.exchanges()&&fit.available_positions>=54,

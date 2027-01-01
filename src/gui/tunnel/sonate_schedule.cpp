@@ -17,17 +17,19 @@ constexpr double eps=1e-6;
 // traffic phase and trajectory. A separate draw per field would smooth
 // out long fades. This is a screening rule, not a delivery probability.
 constexpr unsigned poses=8, trajectories=3;
-using Totals=std::array<unsigned,poses*trajectories>;
+using Totals=std::array<std::bitset<sonate::coordinates>,poses*trajectories>;
 struct Practice {
-    std::vector<Totals> prefix;
+    std::vector<Totals> received;
     unsigned positions(unsigned start,unsigned count) const {
-        if(prefix.empty())return 0;
+        if(received.empty())return 0;
         unsigned result=std::numeric_limits<unsigned>::max();
         for(unsigned t=0;t<trajectories;++t) {
             std::array<unsigned,poses> useful;
             for(unsigned j=0;j<poses;++j) {
                 const auto i=t*poses+j;
-                useful[j]=prefix[start+count][i]-prefix[start][i];
+                std::bitset<sonate::coordinates> distinct;
+                for(unsigned k=start;k<start+count;++k)distinct|=received[k][i];
+                useful[j]=unsigned(distinct.count());
             }
             // Require a strict majority for each orbit, including both
             // extremes. Never pool spare positions across different paths.
@@ -74,11 +76,10 @@ Practice practice_screen(const Settings& s,const Mission& mission,const Relay& r
     const auto geometry=[&](double utc,satellite::Adjustment adjustment) {
         return sonate_geometry(*orbit,adjustment,s.site,destination,utc,up,down,delay);
     };
-    result.prefix.resize(slots+1);
+    result.received.resize(slots);
     for(unsigned k=0;k<slots;++k) {
         const double utc=first+k*sonate::spacing;
-        auto& totals=result.prefix[k+1];
-        totals=result.prefix[k];
+        auto& received=result.received[k];
         const auto field_plan=sonate::field_plan(sonate::slot_at(utc),profile);
         if(!field_plan.active)continue;
         const auto nominal=geometry(utc,phase);
@@ -117,7 +118,8 @@ Practice practice_screen(const Settings& s,const Mission& mission,const Relay& r
                         virtual_radio::installed_site_loss_db(destination,p)-floor;
                     if(!(cn0>=required_cn0)){audible=false;break;}
                 }
-                if(audible)totals[t*poses+j]+=field_plan.count;
+                if(audible)for(unsigned lane=0;lane<field_plan.count;++lane)
+                    received[t*poses+j].set(field_plan.positions[lane]);
             }
         }
     }
@@ -139,6 +141,8 @@ bool better(const Candidate& a,const Candidate& b) {
     if(a.plan.reply_risk!=b.plan.reply_risk)return !a.plan.reply_risk;
     if(a.continuation&&a.fresh!=b.fresh)return a.fresh>b.fresh;
     if(a.plan.exchanges()!=b.plan.exchanges())return a.plan.exchanges()>b.plan.exchanges();
+    if(a.plan.reply_risk&&a.plan.expected_after_23!=b.plan.expected_after_23)
+        return a.plan.expected_after_23>b.plan.expected_after_23;
     if(std::abs(a.edge_slack-b.edge_slack)>eps)return a.edge_slack>b.edge_slack;
     return a.peak_distance<b.peak_distance;
 }
@@ -154,33 +158,79 @@ struct Availability {
 };
 Availability availability(const Outgoing* resume,double first,unsigned count,sonate::Profile profile) {
     Availability result;
+    std::bitset<sonate::coordinates> seen;
     for(unsigned i=0;i<count;++i) {
         const auto plan=sonate::field_plan(sonate::slot_at(first+i*sonate::spacing),profile);
         if(!plan.active)continue;
         ++result.fields;
-        result.positions+=plan.count;
-        for(unsigned p=0;p<plan.count;++p)
-            if(!resume||!resume->attempted.test(plan.positions[p]))++result.fresh;
+        for(unsigned p=0;p<plan.count;++p)seen.set(plan.positions[p]);
     }
+    result.positions=unsigned(seen.count());
+    result.fresh=resume?unsigned((seen&~resume->attempted).count()):result.positions;
     return result;
 }
 
-unsigned interrupted_active_fields(double first,unsigned count,sonate::Profile profile,unsigned length) {
-    // The two spans are the observed 14 and 23 consecutive missing-decision
-    // slot intervals. Treat them as full reply outages only for a transparent
-    // deterministic stress bound. This assigns no probability or cause.
-    unsigned worst=0;
-    const unsigned gap=std::min(count,length);
-    unsigned active=0;
-    for(unsigned i=0;i<gap;++i)
-        active+=sonate::field_plan(sonate::slot_at(first+i*sonate::spacing),profile).active;
-    worst=std::max(worst,active);
-    for(unsigned begin=1;begin+gap<=count;++begin) {
-        active-=sonate::field_plan(sonate::slot_at(first+(begin-1)*sonate::spacing),profile).active;
-        active+=sonate::field_plan(sonate::slot_at(first+(begin+gap-1)*sonate::spacing),profile).active;
-        worst=std::max(worst,active);
+// At most two visits to a coordinate in a 96-key window, even at four
+// bytes per active field. Draw a whole number of successful replies
+// uniformly without replacement. Subtract the expected overlap of visits
+// whose fields both survive. This is a scenario, not an RF probability.
+struct ReplyPool {
+    std::array<unsigned char,sonate::coordinates> visits{};
+    unsigned fields=0,lanes=0,repeats=0;
+    void include(const sonate::FieldPlan& f) {
+        if(!f.active)return;
+        ++fields;lanes+=f.count;
+        for(unsigned l=0;l<f.count;++l) {
+            auto& v=visits[f.positions[l]];
+            if(++v>2)throw Error("SONATE-2 calendar exceeded its repeat bound.");
+            repeats+=v==2;
+        }
     }
-    return worst;
+    void exclude(const sonate::FieldPlan& f) {
+        if(!f.active)return;
+        --fields;lanes-=f.count;
+        for(unsigned l=0;l<f.count;++l)repeats-=visits[f.positions[l]]--==2;
+    }
+    unsigned expected(unsigned percent) const {
+        const unsigned replies=fields*percent/100;
+        if(!replies)return 0;
+        const auto raw=lanes/fields*replies;
+        if(!repeats||replies<2)return raw;
+        const unsigned denominator=fields*(fields-1);
+        return raw-(repeats*replies*(replies-1)+denominator-1)/denominator;
+    }
+};
+
+void forecast_replies(Schedule& plan,unsigned percent,std::span<const ExchangeMargins> margins) {
+    std::array<sonate::FieldPlan,sonate::max_pass_slots> keys{};
+    const auto count=unsigned(plan.exchanges());
+    ReplyPool all;
+    for(unsigned k=0;k<count;++k) {
+        if(!margins.empty()&&!margins[k].usable())continue;
+        keys[k]=sonate::field_plan(sonate::slot_at(plan.exchange_start(k)),plan.sonate_profile);
+        all.include(keys[k]);
+    }
+    plan.expected_positions=all.expected(percent);
+    // Slide each historical outage over every phase, including quiet keys,
+    // RF misses and calendar wrap. Do not treat repeated bytes as fresh.
+    const auto stress=[&](unsigned length) {
+        const auto gap=std::min(count,length);
+        auto pool=all;
+        for(unsigned k=0;k<gap;++k)pool.exclude(keys[k]);
+        unsigned worst=pool.expected(percent),lost=all.lanes-pool.lanes;
+        for(unsigned k=gap;k<count;++k) {
+            pool.exclude(keys[k]);
+            pool.include(keys[k-gap]);
+            worst=std::min(worst,pool.expected(percent));
+            lost=std::max(lost,all.lanes-pool.lanes);
+        }
+        if(length==23)plan.interruption_positions=lost;
+        return worst;
+    };
+    plan.expected_after_14=stress(14);
+    plan.expected_after_23=stress(23);
+    plan.reply_risk=plan.expected_positions<plan.sonate_required+practice_repair_reserve||
+                    plan.expected_after_23<plan.sonate_required;
 }
 
 bool physical_auto(const Settings& s) {
@@ -299,24 +349,8 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
         if(physical_auto(settings)) {
             if(settings.usable_reply_percent<1||settings.usable_reply_percent>100)
                 throw Error("Expected usable SONATE-2 reply percent must be between 1 and 100.");
-            // This integer expected count is a planning scenario, independent
-            // of the C/N0 calculation. A trial is one spacecraft field and
-            // yields the profile's fixed number of positions if usable.
-            const auto expected=[&](unsigned lost) {
-                return (available.fields-lost)*settings.usable_reply_percent/100*sonate::bytes_per_field(profile);
-            };
-            const auto lost14=interrupted_active_fields(key,count,profile,14);
-            const auto lost23=interrupted_active_fields(key,count,profile,23);
-            c.plan.expected_positions=expected(0);
-            c.plan.interruption_positions=lost23*sonate::bytes_per_field(profile);
-            c.plan.expected_after_14=expected(lost14);
-            c.plan.expected_after_23=expected(lost23);
-            // Keep a four-position repair reserve for the full-pass scenario.
-            // Separately stress one contiguous observed-length outage. These
-            // criteria select/relabel Auto offers only. They never authorize
-            // receiving changes to an approved transmission schedule.
-            c.plan.reply_risk=c.plan.expected_positions<required+practice_repair_reserve||
-                c.plan.expected_after_23<required;
+            forecast_replies(c.plan,settings.usable_reply_percent,predictions?
+                std::span(margins).subspan(index-first_i,count):std::span<const ExchangeMargins>{});
         } else {
             c.plan.expected_positions=available.positions;
         }
@@ -354,14 +388,16 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
     auto profile=pending?resume->sonate_profile:settings.sonate_profile;
     const bool choose_profile=settings.sonate_auto&&!pending;
     const auto screen=screen_broadcast(settings,predictions)?predictions:nullptr;
+    const bool try_rapid=choose_profile&&physical_auto(settings)&&
+        link_budget(budget(settings,relay)).planning_cn0_db_hz>=sonate::planning_threshold(Profile::rapid);
     if(screen) {
         // Start with the faster calendar. Its sampled RF and coding budget
         // can fall back locally, before checking any requested remote site.
-        if(choose_profile)profile=Profile::balanced;
+        if(choose_profile)profile=try_rapid?Profile::rapid:Profile::balanced;
     } else if(settings.live||choose_profile) {
         const auto link=link_budget(budget(settings,relay));
         if(choose_profile)
-            profile=link.planning_cn0_db_hz>=sonate::planning_threshold(Profile::balanced)?
+            profile=try_rapid?Profile::rapid:link.planning_cn0_db_hz>=sonate::planning_threshold(Profile::balanced)?
                 Profile::balanced:Profile::sensitive;
         // USB-D planning reference only. Simulations can exercise weaker
         // links, and the FM discriminator has its own acquisition limits.
@@ -387,13 +423,19 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
             return best_in_pass(settings,relay,pass,ready,required,resume,p,unmasked,practice,screen,empty,minimum);
         };
         auto candidate=attempt(profile);
-        // Try the lower-threshold calendar on this same pass before
-        // looking ahead. A virtual pose screen can reject Balanced even
-        // when the nominal link budget admits it.
-        if(choose_profile&&profile==Profile::balanced&&(!candidate||candidate->plan.partial)) {
-            auto backup=attempt(Profile::sensitive);
-            if(backup&&(!candidate||!backup->plan.partial||better(*backup,*candidate)))
-                candidate=std::move(backup);
+        // A higher rate may clear the scalar reference yet have too few
+        // usable RF opportunities. Rank actual local windows before any
+        // receiver-site veto. Never change a pending page's profile.
+        if(choose_profile&&profile!=Profile::sensitive) {
+            for(const auto p:{Profile::balanced,Profile::sensitive}) {
+                if(p==profile)continue;
+                if(candidate&&!candidate->plan.partial&&(!try_rapid||!candidate->plan.reply_risk))break;
+                auto backup=attempt(p);
+                if(!backup)continue;
+                if(!candidate||(candidate->plan.partial!=backup->plan.partial?
+                        !backup->plan.partial:better(*backup,*candidate)))
+                    candidate=std::move(backup);
+            }
         }
         return candidate;
     };

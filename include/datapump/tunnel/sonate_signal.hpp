@@ -24,6 +24,9 @@ Bytes field(unsigned slot, unsigned value);
 // The paired marker occupies the seven chips after the three-character
 // prefix. Each of the two protected bytes then uses 43 characters.
 Bytes paired_field(unsigned slot, unsigned first, unsigned second);
+// Experimental four-lane field, carrying four independently selected bytes
+// in the same fixed 96-character envelope.
+Bytes rapid_field(unsigned slot, const std::array<unsigned,4>& values);
 
 struct Hit {
     float vote = 0;
@@ -58,6 +61,11 @@ public:
                      unsigned stride = 2, Hit* shared_timing = nullptr,
                      float* strongest_competitor = nullptr,
                      bool pilot_only = false) const;
+    void search_rapid(std::span<const float> samples,
+                      std::array<Ranked,4>& out, float hz,
+                      unsigned stride = 2, Hit* shared_timing = nullptr,
+                      float* strongest_competitor = nullptr,
+                      bool pilot_only = false) const;
 
 private:
     struct Impl;
@@ -95,6 +103,10 @@ public:
                     double half = .16, double nominal = -14.,
                     bool track = true, double score_scale = 1.);
     std::array<Decision, 2> decide_pair(unsigned slot, std::span<const float> x,
+                    double relative_start, double center = 1.59,
+                    double half = .26, double nominal = -14.,
+                    bool track = true, double score_scale = 1.);
+    std::array<Decision,4> decide_rapid(unsigned slot, std::span<const float> x,
                     double relative_start, double center = 1.59,
                     double half = .26, double nominal = -14.,
                     bool track = true, double score_scale = 1.);

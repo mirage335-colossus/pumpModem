@@ -562,9 +562,12 @@ tests cover the integrated sample receiver, the five fixed page sizes and
 bounded UTC pass planning. `tunnel_short_page` keeps the historical sensitivity
 and USB projection measurements on adapters to the production detector. To run
 the relevant SONATE-2 native checks together, use
-`ctest --test-dir build/dev --output-on-failure -R '^tunnel_(sonate_live|sonate_page|sonate_schedule|sonate_recording|short_page|gui)$'`.
-The page test includes a noisy 96-slot USB-D pass at the paired planning
-reference. Run `DATAPUMP_TEST_SONATE_NOISY=1 build/dev/test_tunnel_sonate_page`
+`ctest --test-dir build/dev --output-on-failure -R '^tunnel_(sonate_live|sonate_page|sonate_schedule|sonate_recording|short_page|gui|pass_replay|radio)$'`.
+The page test covers noisy USB-D at the Balanced and Rapid planning
+references and generated Rapid FM audio with the 25 unevenly spaced
+reply opportunities from 31 December. The pass replay test feeds recorded
+PCM to the GUI receiver with 14 and 13 complete Rapid replies. No decision
+log or radio is required. Run `DATAPUMP_TEST_SONATE_NOISY=1 build/dev/test_tunnel_sonate_page`
 directly for the longer reference, lower-signal and half-reply comparisons.
 The page, schedule and field-recording tests also cover the explicit paired
 profiles and absolute active/quiet calendar. The normal `tunnel` group builds
@@ -596,9 +599,9 @@ from a generated 48 kHz FM recording. The normal GUI entry point is
 The `tunnel_sonate_recording` test uses 29 December station PCM and
 31 December 10:48 UTC station decisions and web replay logs. That morning
 pass has no local PCM. Use the [morning archive replay](../_ref/satellites/SONATE-2/20261231-1048/README.md#offline-replay)
-to process its four original web streams again. The separate
+to process its four original web streams again. The same test also runs the
 [23:26 UTC GUI replay](../_ref/satellites/SONATE-2/20261231-2326/README.md#open-a-recorded-pass)
-uses the original IC-7100 audio and index. Expect 50 strong Balanced
+with the original IC-7100 audio and index. Expect 50 strong Balanced
 positions, 63 gaps and zero verified pages at the recorded revision.
 [Check the archived streams](../_ref/satellites/SONATE-2/20261231-2326/README.md#verify-and-reassemble)
 before comparing the evening web recordings. A single pass cannot qualify

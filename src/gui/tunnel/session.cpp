@@ -184,7 +184,7 @@ std::string sonate_budget_label(const tunnel::LinkBudget& link,tunnel::sonate::P
     text<<std::fixed<<std::setprecision(digits)<<"modeled C/N₀ "<<link.planning_cn0_db_hz
         <<" dB-Hz after margin ("<<std::setprecision(1)<<threshold<<" dB-Hz required for live TX)";
     if(profile!=tunnel::sonate::Profile::sensitive)
-        text<<" · Experimental USB-D estimate only · paired acquisition may need more signal";
+        text<<" · Experimental USB-D estimate only · multi-byte acquisition may need more signal";
     return text.str();
 }
 const tunnel::Relay* choose(const tunnel::Mission& mission,const Settings& s,double utc,
@@ -706,7 +706,7 @@ public:
         if(!s.record_pass||!s.live||writer||!outcome.empty())return;
         try {
             writer=std::make_shared<PassRecording>();
-            event("start",utc,"profile",rx.size()==2?"Auto":sonate::profile_name(rx.at(0).profile()),"echo",s.echo,
+            event("start",utc,"profile",rx.size()>1?"Auto":sonate::profile_name(rx.at(0).profile()),"echo",s.echo,
                   "usable_percent",s.usable_reply_percent,"station",
                   s.manual?"manual":s.virtual_station?"virtual":"IC-7100");
             attach_trace(rx);
@@ -999,7 +999,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         // Auto is only a planning preference. Freeze the concrete, approved
         // calendar for playback, echo reception, late keys and continuation.
         if(s.sonate_auto) {
-            if(selected.sonate_profile!=sonate::Profile::sensitive&&selected.sonate_profile!=sonate::Profile::balanced)
+            if(selected.sonate_profile!=sonate::Profile::sensitive&&selected.sonate_profile!=sonate::Profile::balanced&&
+               selected.sonate_profile!=sonate::Profile::rapid)
                 throw Error("Invalid automatic SONATE-2 profile. Review and re-arm.");
             job.settings.sonate_profile=selected.sonate_profile;
         } else if(selected.sonate_profile!=s.sonate_profile)
@@ -1020,7 +1021,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         .drive_percent=int(std::round(100*s.volume))});
     bool ssb=false,listen_page=false,edge_mode=false;
     const bool auto_receive=s.sonate_auto&&s.live;
-    const unsigned echo_branch=auto_receive&&sending&&s.sonate_profile==sonate::Profile::balanced?1:0;
+    const unsigned echo_branch=!auto_receive||!sending?0:
+        s.sonate_profile==sonate::Profile::rapid?2:s.sonate_profile==sonate::Profile::balanced?1:0;
     const auto capture_notice=[station,norad=unsigned(relay->norad),
             profile=auto_receive&&!sending?sonate::Profile::sensitive:s.sonate_profile](
             sonate::Slot slot,sonate::PageReceiver::CaptureLoss loss,unsigned samples) {
@@ -1039,7 +1041,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         if(events.transmit_samples)events.transmit_samples(pcm,ssb);
     };
     Memory::Listeners listeners{};
-    // Keep both passive histories when the same station briefly becomes
+    // Keep all passive histories when the same station briefly becomes
     // the transmitter. Its own echo uses only the approved profile.
     const auto new_receiver=[&] {
         auto rx=std::make_unique<sonate::ProfileReceiver>(
@@ -1127,7 +1129,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             const auto after=std::isfinite(profiles_s)?
                 std::uint64_t(std::llround(radio->queued_seconds()*radio_sample_rate)):0;
             for(unsigned lane=0;lane<field.count;++lane) {
-                const auto& d=lane?result->second:result->decision;
+                const auto& d=lane==0?result->decision:lane==1?result->second:
+                              lane==2?result->third:result->fourth;
                 if(d.strong())++reviewed_strong;
                 virtual_radio::record(station,{.modem=Modem::tunnel,
                     .outcome=d.strong()?Outcome::strong:d.weak()?Outcome::weak:Outcome::erasure,
@@ -1142,7 +1145,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                     .profiles_s=lane?virtual_radio::unmeasured:profiles_s,.after_profiles_samples=after});
             }
         }
-        if(s.live&&((!result->quiet&&(result->decision.strong()||result->second.strong()))||result->message)) {
+        if(s.live&&((!result->quiet&&(result->decision.strong()||result->second.strong()||
+                                     result->third.strong()||result->fourth.strong()))||result->message)) {
             last_activity=now();
             state.watch[relay->norad].received(ProbeMonoClock::now(),result->message.has_value());
         }
@@ -1784,8 +1788,10 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         const auto slot=scheduled?sonate::slot_at(key):sonate::Slot{};
         const auto fp=scheduled?sonate::field_plan(slot,selected.sonate_profile):sonate::FieldPlan{};
         if(scheduled&&s.live) {
-            recording.event(fp.active?"scheduled":"quiet",key,slot.pilot,
-                fp.count?fp.positions[0]:0,fp.count>1?fp.positions[1]:0);
+            if(fp.count==4)recording.event("scheduled",key,slot.pilot,fp.positions[0],
+                                           fp.positions[1],fp.positions[2],fp.positions[3]);
+            else recording.event(fp.active?"scheduled":"quiet",key,slot.pilot,
+                                 fp.count?fp.positions[0]:0,fp.count>1?fp.positions[1]:0);
         }
         if(scheduled&&!fp.active) {
             ++quiet;
@@ -1824,10 +1830,13 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             }
             if(stop.stop_requested())break;
         }
-        const auto payload=scheduled?(fp.count>1?
-            sonate::paired_field(slot.pilot,code.at(fp.positions[0]),code.at(fp.positions[1])):
-            sonate::field(slot.pilot,code.at(fp.positions[0]))):
-                           noise?noise_payload(divider):tx.payload();
+        const auto payload=[&] {
+            if(!scheduled)return noise?noise_payload(divider):tx.payload();
+            const auto byte=[&](unsigned lane){return code.at(fp.positions[lane]);};
+            if(fp.count==4)return sonate::rapid_field(slot.pilot,{byte(0),byte(1),byte(2),byte(3)});
+            if(fp.count==2)return sonate::paired_field(slot.pilot,byte(0),byte(1));
+            return sonate::field(slot.pilot,byte(0));
+        }();
         auto up=transmit(call,relay->digipeater_path,payload);
         // Simulation uses packet duration at nominal deviation. The
         // radio-specific relationship between drive and deviation is unknown.
@@ -1883,8 +1892,10 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                         ++tx.next;
                         tx.last_key=key;
                         for(unsigned n=0;n<fp.count;++n)tx.attempted.set(fp.positions[n]);
-                        recording.event("played",now(),key,fp.count?fp.positions[0]:0,
-                            fp.count>1?fp.positions[1]:0,dial.tx_hz);
+                        if(fp.count==4)recording.event("played",now(),key,fp.positions[0],
+                            fp.positions[1],dial.tx_hz,fp.positions[2],fp.positions[3]);
+                        else recording.event("played",now(),key,fp.count?fp.positions[0]:0,
+                                             fp.count>1?fp.positions[1]:0,dial.tx_hz);
                         played();
                     });
             } catch(const MissedSlot&) {

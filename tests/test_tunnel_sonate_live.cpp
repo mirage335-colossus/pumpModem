@@ -454,6 +454,58 @@ void paired_field_native_decode() {
           "noise-only control produced a strong paired byte");
 }
 
+void rapid_field_native_decode() {
+    const auto slot=indexed(23);
+    const std::array<unsigned,4> values{0xa6,0x39,0x00,0xff};
+    const auto chars=sonate::rapid_field(slot.pilot,values);
+    check(chars.size()==sonate::field_size,
+          "Rapid changed the fixed 96-character field length");
+    check(std::ranges::all_of(chars,[](auto c){return c=='{'||c=='<'||c=='D';}),
+          "Rapid left the AX.25 binary alphabet");
+    const auto audio=pair_discriminator(chars);
+    sonate::Detector detector;
+    const auto decoded=detector.decide_rapid(slot.pilot,audio,0.,1.59,.26,0.,false);
+    for(unsigned lane=0;lane<values.size();++lane)
+        check(decoded[lane].value==values[lane]&&decoded[lane].strong()&&
+              decoded[lane].paired&&decoded[lane].pilot_ratio>=1.35,
+              "Rapid detector did not recover all four bytes from one shared timing fit");
+    for(unsigned lane=1;lane<values.size();++lane)
+        check(std::abs(decoded[0].delay-decoded[lane].delay)<1e-12&&
+              std::abs(decoded[0].hz-decoded[lane].hz)<1e-12,
+              "Rapid lanes did not share a timing and tone estimate");
+
+    // Erase only the second lane. The other three independently normalized
+    // lanes must stay strong even when a whole lane is absent.
+    auto damaged=audio;
+    const auto start=std::size_t(1.5*sonate::sample_rate)+(10+22)*sonate::width;
+    check(start+21*sonate::width<=damaged.size(),"Rapid erasure exceeds native PCM");
+    std::fill(damaged.begin()+start,damaged.begin()+start+21*80,0.f);
+    sonate::Detector lane_control;
+    const auto partial=lane_control.decide_rapid(slot.pilot,damaged,0.,1.59,.26,0.,false);
+    check(partial[0].strong()&&partial[0].value==values[0]&&
+          !partial[1].strong()&&partial[2].strong()&&partial[2].value==values[2]&&
+          partial[3].strong()&&partial[3].value==values[3],
+          "Erasing one Rapid lane changed another lane's decision");
+
+    sonate::Detector wrong_pilot;
+    const auto wrong=wrong_pilot.decide_rapid((slot.pilot+1)%sonate::slots,
+        audio,0.,1.59,.26,0.,false);
+    check(std::ranges::none_of(wrong,[](const auto& d){return d.strong()||d.weak();}),
+          "Adjacent pilot produced Rapid page evidence");
+
+    const auto legacy=sonate::field(slot.pilot,values[0]);
+    const auto legacy_audio=pair_discriminator(legacy);
+    sonate::Detector cross_control;
+    const auto cross=cross_control.decide_rapid(slot.pilot,legacy_audio,
+        0.,1.59,.26,0.,false);
+    check(std::ranges::none_of(cross,[](const auto& d){return d.strong()||d.weak();}),
+          "Legacy single-byte waveform produced Rapid evidence");
+    sonate::Detector pair_control;
+    const auto pair=pair_control.decide_pair(slot.pilot,audio,0.,1.59,.26,0.,false);
+    check(!pair[0].strong()&&!pair[1].strong(),
+          "Rapid waveform produced strong two-lane evidence");
+}
+
 template<class Projection>
 std::optional<sonate::Reception> feed_usb(sonate::PageReceiver& receiver,
         const sonate::Slot& slot,std::span<const float> audio,Projection&& projection) {
@@ -663,11 +715,13 @@ void packet_edge_service_and_mode_guards() {
           "unregistered relay received a packet edge allowance");
 }
 
-void complete_simulation_path(std::optional<double> rf={},unsigned seed=731,unsigned blocked=0) {
+void complete_simulation_path(std::optional<double> rf={},unsigned seed=731,unsigned blocked=0,
+                              sonate::Profile profile=sonate::Profile::sensitive) {
     ui::Settings settings;
     settings.target = "sonate-2";
     settings.callsign = "AB3PI";
     settings.simulation_seconds = 400;
+    settings.sonate_profile = profile;
     settings.sweep_policy = ui::SweepPolicy::automatic;
     settings.downlink.spread = Spread::none;
     settings.downlink.add_noise = false;
@@ -713,10 +767,12 @@ int main(int argc,char** argv) try {
     calendar_guards();
     displaced_interferer();
     paired_field_native_decode();
+    rapid_field_native_decode();
     alternate_projection();
     stale_catalog_listen_edges();
     packet_edge_service_and_mode_guards();
     complete_simulation_path();
+    complete_simulation_path({},731,0,sonate::Profile::rapid);
     std::cout << "SONATE-2 live receiver and simulation checks passed\n";
     return 0;
 } catch (const std::exception& e) {

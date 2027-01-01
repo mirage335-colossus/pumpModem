@@ -109,7 +109,7 @@ bool prediction_page(ui::Page page) {
            page==ui::Page::predictions_tunnel;
 }
 bool tunnel_live_field(ui::Field field) {
-    return field==ui::Field::tunnel_test_to_fail||field==ui::Field::tunnel_monitor_echo;
+    return field==ui::Field::tunnel_test_to_fail;
 }
 bool recovery_visible(const ui::Control& c,ui::Command tab,bool discovery) {
     using F=ui::Field;
@@ -1052,7 +1052,7 @@ bool Application::tick() {
             if(!impl_->draining())impl_->next=now+std::chrono::milliseconds(40);
         }
         if((!impl_->tunnel_controller.running()||impl_->tunnel_controller.passive())&&
-           (!impl_->developer_mode.checked||page()!=ui::Page::tunnel_live)&&
+           page()!=ui::Page::tunnel_live&&page()!=ui::Page::tunnel_satellite&&
            impl_->tunnel_controller.field(ui::Field::tunnel_monitor_echo).checked)
             impl_->tunnel_controller.toggle(ui::Field::tunnel_monitor_echo,false);
         // Let the former modem owners finish their cancellation through the
@@ -1526,6 +1526,8 @@ void Application::toggle(ui::Field field,bool value) {
     } else if(matrix_ui::owns(field)) {
         if(impl_->matrix_selected())impl_->matrix_controller.toggle(field,value);
     } else if(tunnel_ui::owns(field)) {
+        if(field==ui::Field::tunnel_monitor_echo&&value&&page()!=ui::Page::tunnel_satellite&&
+           !(impl_->developer_mode.checked&&page()==ui::Page::tunnel_live))return;
         if(impl_->tunnel_selected()&&(!tunnel_live_field(field)||
            (impl_->developer_mode.checked&&page()==ui::Page::tunnel_live)))
             impl_->tunnel_controller.toggle(field,value);
@@ -2614,8 +2616,9 @@ void Application::select_page(ui::Page page) {
     if(page_visible(page)) {
         if(impl_->legacy_selected()&&Impl::legacy_live(impl_->page)&&page!=impl_->page)
             impl_->legacy_controller.end_history_drag();
-        const bool leaving_tunnel_live=impl_->tunnel_selected()&&impl_->page==ui::Page::tunnel_live&&
-            page!=ui::Page::tunnel_live;
+        const bool leaving_tunnel_monitor_page=impl_->tunnel_selected()&&
+            (impl_->page==ui::Page::tunnel_live||impl_->page==ui::Page::tunnel_satellite)&&
+            page!=impl_->page;
         if(impl_->page!=page) {
             impl_->gesture={};
             impl_->share_positions();
@@ -2628,7 +2631,8 @@ void Application::select_page(ui::Page page) {
         if(impl_->page!=page&&impl_->overlay&&impl_->overlay->policy.dismiss_on_page_change)dismiss_overlay();
         impl_->page=page;
         if(impl_->tunnel_selected()&&(!impl_->tunnel_controller.running()||impl_->tunnel_controller.passive())) {
-            if(leaving_tunnel_live)impl_->tunnel_controller.toggle(ui::Field::tunnel_monitor_echo,false);
+            if(leaving_tunnel_monitor_page)
+                impl_->tunnel_controller.toggle(ui::Field::tunnel_monitor_echo,false);
         }
         impl_->station.view(impl_->fast_mode.selected,page,
                             !impl_->tunnel_selected()&&impl_->started_session&&!launch.smoke);

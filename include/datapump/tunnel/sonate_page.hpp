@@ -16,19 +16,24 @@ inline constexpr double planning_cn0=24.; // USB-D engineering reference before 
 // A local, explicit calendar shared by both stations. Never infer it from
 // received data. Splitting the energy alone predicts a 3 dB cost, but the
 // extra acquisition cost matters. See the noisy USB page in validation.
-enum class Profile { sensitive, balanced, extended, alternating };
+enum class Profile { sensitive, balanced, extended, alternating, rapid };
 constexpr const char* profile_name(Profile p) {
     switch(p) {
     case Profile::sensitive:return "Sensitive";
     case Profile::balanced:return "Balanced";
     case Profile::extended:return "Extended quiet";
     case Profile::alternating:return "Alternating";
+    case Profile::rapid:return "Rapid";
     }
     return "Unknown";
 }
-constexpr unsigned bytes_per_field(Profile p) {return p==Profile::sensitive?1u:2u;}
+constexpr unsigned bytes_per_field(Profile p) {
+    return p==Profile::sensitive?1u:p==Profile::rapid?4u:2u;
+}
 constexpr double planning_threshold(Profile p) {
-    return p==Profile::sensitive?planning_cn0:32.;
+    // Rapid's shorter lanes have less distance as well as less energy.
+    // A provisional extra 6 dB over Balanced, subject to the RF screen.
+    return p==Profile::sensitive?planning_cn0:p==Profile::rapid?38.:32.;
 }
 static_assert(source_count==page_minimum_observation_bytes);
 struct Slot {
@@ -41,7 +46,7 @@ Slot slot_after(double utc); // first scheduled key at or after the timestamp
 struct FieldPlan {
     bool active{};
     unsigned count{};
-    std::array<unsigned,2> positions{};
+    std::array<unsigned,4> positions{};
 };
 FieldPlan field_plan(Slot,Profile);
 

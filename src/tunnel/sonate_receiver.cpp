@@ -35,8 +35,8 @@ Fit estimate(const Train& first) {
 
 // Reuse precisely the same timing grid, waveform and phase hypotheses for
 // on-time and control windows. A partial window cannot serve as a control.
-using Scores=std::array<Decision,2>;
-static Scores score(Window w,unsigned pilot,const Fit& fit,bool paired,double radius,
+using Scores=std::array<Decision,4>;
+static Scores score(Window w,unsigned pilot,const Fit& fit,unsigned lanes,double radius,
                     bool full_window=false) {
     Scores result{};
     for(auto& d:result)d.slot=pilot;
@@ -48,24 +48,30 @@ static Scores score(Window w,unsigned pilot,const Fit& fit,bool paired,double ra
     if(hi<lo||(full_window&&(lo!=start||hi!=end)))return result;
     const auto before=std::chrono::steady_clock::now();
     Bank bank(pilot);
-    std::array<Ranked,2> ranks{};
+    std::array<Ranked,4> ranks{};
     const auto window=x.subspan(lo,hi-lo+extent);
     Hit pilot_peak;
     float competitor=0;
-    if(paired) {
-        bank.search_pair(window,ranks,float(fit.hz),1,&pilot_peak,&competitor,true);
+    if(lanes==4) {
+        bank.search_rapid(window,ranks,float(fit.hz),1,&pilot_peak,&competitor,true);
         if(!(pilot_peak.vote>0))return result;
-        bank.search_pair(window.subspan(pilot_peak.start,extent),ranks,float(fit.hz),1);
+        bank.search_rapid(window.subspan(pilot_peak.start,extent),ranks,float(fit.hz),1);
+    } else if(lanes==2) {
+        std::array<Ranked,2> pair{};
+        bank.search_pair(window,pair,float(fit.hz),1,&pilot_peak,&competitor,true);
+        if(!(pilot_peak.vote>0))return result;
+        bank.search_pair(window.subspan(pilot_peak.start,extent),pair,float(fit.hz),1);
+        ranks[0]=std::move(pair[0]);ranks[1]=std::move(pair[1]);
     } else bank.search(window,ranks[0],float(fit.hz),1);
-    for(unsigned lane=0;lane<(paired?2u:1u);++lane) {
+    for(unsigned lane=0;lane<lanes;++lane) {
         auto& d=result[lane];
         const auto& r=ranks[lane];
         const auto v=r.best();
         const auto hit=r.hits[v];
         if(hit.vote<=0)continue;
         d.value=v;d.vote=hit.vote;d.ratio=r.ratio();d.hz=hit.hz;
-        d.paired=paired;
-        if(paired) {
+        d.paired=lanes>1;
+        if(lanes>1) {
             d.pilot_score=pilot_peak.vote;
             d.pilot_ratio=pilot_peak.vote/std::max(1.e-12f,competitor);
         }
@@ -81,7 +87,7 @@ Train rescore(const Windows& windows,const Train& first) {
         [](const auto& w){return w.audio.size()>=extent;}):0;
     detail::search_tasks<16>(count,[&](unsigned lane,unsigned stride) {
         for(unsigned i=lane;i<slots;i+=stride)
-            out[i]=score(windows[i],i,fit,false,.034)[0];
+            out[i]=score(windows[i],i,fit,1,.034)[0];
     });
     return out;
 }
@@ -151,7 +157,7 @@ struct Stored {
     bool interrupted=false;
     bool alternate_ready=false;
 };
-using Pair=std::array<Decision,2>;
+using Pair=std::array<Decision,4>;
 
 std::vector<float> fm_audio(std::span<const float> samples) {
     std::vector<float> pcm(samples.size()/4);
@@ -318,8 +324,8 @@ struct PageReceiver::Impl {
                 const bool active=field_plan(w.slot,profile).active;
                 const common::Window window{w.samples,w.origin};
                 if(active) {
-                    trial.wide=common::score(window,j,fit,lanes==2,.034);
-                    if(tight>=5)trial.narrow=common::score(window,j,fit,lanes==2,.012);
+                    trial.wide=common::score(window,j,fit,lanes,.034);
+                    if(tight>=5)trial.narrow=common::score(window,j,fit,lanes,.012);
                 }
                 // Quiet keys use exactly the expected window. For active
                 // keys the retained interval starts 1.32 s later.
@@ -336,14 +342,14 @@ struct PageReceiver::Impl {
                     } else pcm=fm_audio(w.background);
                     reference={pcm,w.background_origin-late_shift};
                 }
-                trial.control=common::score(reference,j,fit,lanes==2,.034,true);
-                if(tight>=5)trial.narrow_control=common::score(reference,j,fit,lanes==2,.012,true);
+                trial.control=common::score(reference,j,fit,lanes,.034,true);
+                if(tight>=5)trial.narrow_control=common::score(reference,j,fit,lanes,.012,true);
             }
         });
         Reception result{};
         result.slot=slot_at(current.end);
         result.refined=true;
-        result.paired=lanes==2;
+        result.paired=lanes>1;
         for(bool narrow:{false,true}) {
             if(narrow&&tight<5)break;
             std::vector<double> floor;
@@ -435,7 +441,8 @@ struct PageReceiver::Impl {
         }
         Reception result{};
         result.slot=slot;result.decision=values[0];result.second=values[1];
-        result.paired=lanes==2;result.quiet=!field.active;
+        result.third=values[2];result.fourth=values[3];
+        result.paired=lanes>1;result.quiet=!field.active;
         result.strong=current.evidence.strong();
         if(previous_result) {
             result.message=std::move(previous_result->message);
@@ -471,8 +478,12 @@ struct PageReceiver::Impl {
         const double scale=input==Input::usb?usb_scale:1.;
         const auto decide=[&](Detector& engine,std::span<const float> audio) {
             // Known quiet intervals must never steer future locks.
-            if(lanes==2)return engine.decide_pair(slot.pilot,audio,out.origin,1.59,.26,-14.,field.active,scale);
-            return Pair{engine.decide(slot.pilot,audio,out.origin,1.59,.26,-14.,true,scale),{}};
+            if(lanes==4)return engine.decide_rapid(slot.pilot,audio,out.origin,1.59,.26,-14.,field.active,scale);
+            if(lanes==2) {
+                const auto pair=engine.decide_pair(slot.pilot,audio,out.origin,1.59,.26,-14.,field.active,scale);
+                return Pair{pair[0],pair[1],{},{}};
+            }
+            return Pair{engine.decide(slot.pilot,audio,out.origin,1.59,.26,-14.,true,scale),{},{},{}};
         };
         std::vector<Pair> candidates{decide(detector,out.samples)};
         std::vector<std::vector<float>> projections;
@@ -499,8 +510,10 @@ struct PageReceiver::Impl {
         // A competing view cannot supply an extra equation for that field.
         const auto best=std::size_t(std::ranges::max_element(candidates,{},[&](const Pair& p){
             // A competing IF view with a rejected marker must not hide
-            // a valid pair or supply a different byte on either lane.
-            return std::pair{lanes==2&&(p[0].weak()||p[1].weak()),p[0].vote+p[1].vote};
+            // a valid field or supply a different byte on any lane.
+            bool supported=false; double total=0.;
+            for(unsigned lane=0;lane<lanes;++lane){supported|=p[lane].weak();total+=p[lane].vote;}
+            return std::pair{lanes>1&&supported,total};
         })-candidates.begin());
         auto decisions=candidates[best];
         out.view=best==0?Stored::View::measured:best==1&&has_nominal?
@@ -516,9 +529,11 @@ struct PageReceiver::Impl {
             if(conflict>0.)d.ratio=std::min(d.ratio,d.vote/conflict);
         }
         if(field.active) {
-            const bool second=decisions[1].strong()!=decisions[0].strong()?
-                decisions[1].strong():decisions[1].merit()>decisions[0].merit();
-            initial[slot.pilot]=decisions[second?1:0];
+            unsigned anchor=0;
+            for(unsigned lane=1;lane<lanes;++lane)
+                if(decisions[lane].strong()!=decisions[anchor].strong()?
+                   decisions[lane].strong():decisions[lane].merit()>decisions[anchor].merit())anchor=lane;
+            initial[slot.pilot]=decisions[anchor];
             ++buffered;
         }
         gap();
@@ -564,10 +579,17 @@ Reception PageReceiver::observe(double key,const Decision& d) {
     if(impl_->profile!=Profile::sensitive)throw std::invalid_argument("Expected a paired field");
     const auto slot=slot_at(key);
     if(key!=slot.utc||key<=impl_->last_key)throw std::invalid_argument("Out of order scheduled decision");
-    return impl_->accept(slot,{d,{}},impl_->new_slot(key));
+    return impl_->accept(slot,{d,{},{},{}},impl_->new_slot(key));
 }
 Reception PageReceiver::observe_pair(double key,const std::array<Decision,2>& d) {
-    if(impl_->profile==Profile::sensitive)throw std::invalid_argument("Expected a single field");
+    if(impl_->profile==Profile::sensitive||impl_->profile==Profile::rapid)
+        throw std::invalid_argument("Expected a two-lane field");
+    const auto slot=slot_at(key);
+    if(key!=slot.utc||key<=impl_->last_key)throw std::invalid_argument("Out of order scheduled decision");
+    return impl_->accept(slot,{d[0],d[1],{},{}},impl_->new_slot(key));
+}
+Reception PageReceiver::observe_rapid(double key,const std::array<Decision,4>& d) {
+    if(impl_->profile!=Profile::rapid)throw std::invalid_argument("Expected a rapid field");
     const auto slot=slot_at(key);
     if(key!=slot.utc||key<=impl_->last_key)throw std::invalid_argument("Out of order scheduled decision");
     return impl_->accept(slot,d,impl_->new_slot(key));
@@ -618,12 +640,15 @@ ProfileReceiver::ProfileReceiver(Keys keys,std::string channel,bool review,Profi
     if(automatic)
         receivers_[1].emplace(keys,channel,Observations{},review,
                               PageReceiver::CaptureNotice{},Profile::balanced);
+    if(automatic)
+        receivers_[2].emplace(keys,channel,Observations{},review,
+                              PageReceiver::CaptureNotice{},Profile::rapid);
     receivers_[0].emplace(std::move(keys),std::move(channel),Observations{},review,
                           PageReceiver::CaptureNotice{},automatic?Profile::sensitive:profile);
 }
 void ProfileReceiver::report_losses_on(unsigned index,PageReceiver::CaptureNotice notice) {
     at(index).on_capture_loss(std::move(notice));
-    if(size()==2)at(1-index).on_capture_loss({});
+    for(unsigned i=0;i<size();++i)if(i!=index)at(i).on_capture_loss({});
 }
 
 PageReceiver& ProfileReceiver::at(unsigned i) {
@@ -635,7 +660,7 @@ const PageReceiver& ProfileReceiver::at(unsigned i) const {
     return *receivers_[i];
 }
 bool ProfileReceiver::matches(Profile profile,bool automatic) const {
-    return automatic?size()==2:size()==1&&at(0).profile()==profile;
+    return automatic?size()==3:size()==1&&at(0).profile()==profile;
 }
 ProfileReceiver::Results ProfileReceiver::consume(double utc,std::span<const float> block,bool gap,
                                                 Input input,const PageReceiver::AlternateProjection& alternate) {
@@ -671,6 +696,8 @@ void ProfileReceiver::rebase(double utc) {
     for(unsigned i=0;i<size();++i)at(i).rebase(utc);
 }
 unsigned ProfileReceiver::strong() const {
-    return size()==1?at(0).strong():std::max(at(0).strong(),at(1).strong());
+    unsigned best=0;
+    for(unsigned i=0;i<size();++i)best=std::max(best,at(i).strong());
+    return best;
 }
 } // namespace datapump::tunnel::sonate

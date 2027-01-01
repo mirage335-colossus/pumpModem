@@ -96,6 +96,40 @@ void explicit_field_profiles() {
           !field_plan(slot_at(first+spacing),Profile::extended).active&&
           !field_plan(slot_at(first),Profile::alternating).active,
           "profile did not reserve its public quiet slot");
+
+    // Rapid advances four protected coordinates on the same two-active,
+    // one-quiet calendar. Its 256 lane observations wrap over the fixed
+    // 150-coordinate page, so the pass must count unique positions only.
+    std::array<bool,coordinates> rapid_seen{};
+    unsigned rapid_fields=0,rapid_observations=0;
+    for(unsigned i=0;i<slots;++i) {
+        const auto slot=slot_at(first+i*spacing);
+        const auto plan=field_plan(slot,Profile::rapid);
+        check(plan.active==(i%3!=2),"Rapid changed Balanced's quiet-slot phase");
+        if(!plan.active) {
+            check(plan.count==0,"Rapid quiet key exposed positions");
+            continue;
+        }
+        const auto ordinal=2*(slot.index/3)+slot.index%3;
+        const auto start=unsigned((4*ordinal)%coordinates);
+        check(plan.count==4,"Rapid did not map four protected lanes");
+        for(unsigned lane=0;lane<4;++lane) {
+            const auto expected=(start+lane)%coordinates;
+            check(plan.positions[lane]==expected,
+                  "Rapid lost its absolute four-position calendar");
+            rapid_seen[expected]=true;
+            ++rapid_observations;
+        }
+        ++rapid_fields;
+    }
+    check(rapid_fields==64&&rapid_observations==256&&
+          std::ranges::count(rapid_seen,true)==coordinates,
+          "Rapid did not cover each fixed position while suppressing wrap duplicates");
+    const auto rapid_wrap=field_plan(slot_at(first+slots*spacing),Profile::rapid);
+    const auto rapid_initial=field_plan(initial,Profile::rapid);
+    check(rapid_wrap.active==rapid_initial.active&&rapid_wrap.count==rapid_initial.count&&
+          (!rapid_wrap.active||rapid_wrap.positions!=rapid_initial.positions),
+          "Rapid reused pilot history instead of advancing its absolute page coordinate");
 }
 
 Decision decision_for(Slot slot,unsigned value,double vote=100.) {
@@ -156,6 +190,57 @@ void paired_profile_page() {
     }
     check(partial_active==27&&!false_page,
           "27 single lanes were counted as 54 protected coordinates");
+}
+
+void rapid_profile_page() {
+    constexpr double origin=1798714094.;
+    const Bytes text{'a','b','3','p','i'};
+    const auto code=encode(seal_page({},"0",text,std::int64_t(origin)),54);
+    PageReceiver receiver({},"0",{},false,{},Profile::rapid);
+    std::optional<Message> message;
+    unsigned active=0,quiet=0;
+    for(unsigned i=0;i<slots;++i) {
+        const auto slot=slot_at(origin+i*spacing);
+        const auto plan=field_plan(slot,Profile::rapid);
+        std::array<Decision,4> values{};
+        for(unsigned lane=0;lane<values.size();++lane)
+            values[lane]=decision_for(slot,plan.active?code[plan.positions[lane]]:0,
+                                      plan.active?100.:0.);
+        const auto result=receiver.observe_rapid(slot.utc,values);
+        check(result.paired,"Rapid receive profile emitted a single-byte result");
+        if(!plan.active) {
+            ++quiet;
+            check(result.quiet&&!result.decision.strong()&&!result.second.strong()&&
+                  !result.third.strong()&&!result.fourth.strong()&&!result.message,
+                  "Rapid quiet key was treated as decoded information");
+        } else {
+            ++active;
+            if(result.message)message=result.message;
+        }
+        if(message)break;
+    }
+    check(active==14&&quiet==6&&message&&message->bytes==text&&
+          message->utc==std::int64_t(origin)&&!message->authenticated&&
+          !message->save_allowed(),
+          "14 four-byte Rapid fields did not recover the fixed unsigned page");
+
+    PageReceiver partial({},"0",{},false,{},Profile::rapid);
+    std::optional<Message> false_page;
+    unsigned partial_active=0;
+    for(unsigned i=0;i<slots;++i) {
+        const auto slot=slot_at(origin+i*spacing);
+        const auto plan=field_plan(slot,Profile::rapid);
+        if(plan.active&&partial_active==13)break;
+        if(plan.active)++partial_active;
+        std::array<Decision,4> values{};
+        for(unsigned lane=0;lane<values.size();++lane)
+            values[lane]=decision_for(slot,plan.active?code[plan.positions[lane]]:0,
+                                      plan.active&&lane<3?100.:0.);
+        const auto result=partial.observe_rapid(slot.utc,values);
+        if(result.message)false_page=result.message;
+    }
+    check(partial_active==13&&!false_page&&partial.strong()<=52,
+          "13 complete Rapid fields were counted as 56 protected coordinates");
 }
 
 // The radio path receives PCM and a public UTC only. Put a deliberate
@@ -261,10 +346,12 @@ void cross_profile_page(Profile source) {
     // Identical RX setup for both sources. Only the branch with a verified
     // page can report delivery, even after 54+ wrong-format strong scores.
     ProfileReceiver rx({},"0",false,Profile::sensitive,true);
-    const unsigned match=source==Profile::sensitive?0:1;
+    const unsigned match=source==Profile::sensitive?0:source==Profile::balanced?1:2;
     unsigned fields=0,deliveries=0;
     const auto accept=[&](const ProfileReceiver::Results& r) {
-        check(!r[1-match]||!r[1-match]->message,"verified page from mismatched profile");
+        for(unsigned branch=0;branch<r.size();++branch)
+            if(branch!=match)check(!r[branch]||!r[branch]->message,
+                                   "verified page from mismatched profile");
         if(r[match]&&r[match]->message) {
             const auto& message=*r[match]->message;
             check(message.bytes==text&&message.utc==std::int64_t(first)&&
@@ -285,14 +372,17 @@ void cross_profile_page(Profile source) {
         if(!plan.active)continue;
         channel.seed=731+k;
         const auto chars=source==Profile::sensitive?field(slot.pilot,code[slot.position]):
+            source==Profile::rapid?rapid_field(slot.pilot,{code[plan.positions[0]],
+                code[plan.positions[1]],code[plan.positions[2]],code[plan.positions[3]]}):
             paired_field(slot.pilot,code[plan.positions[0]],code[plan.positions[1]]);
         auto pcm=simulate_downlink(transmit("AB3PI","DP0SNX",chars,{true,18,4}),channel).samples;
         pcm.resize(76800);
         for(std::size_t pos=0;pos<pcm.size();pos+=960) {
             const auto r=rx.consume(slot.utc+1.+pos/48000.,std::span(pcm).subspan(pos,960),
                                     pos==0,Input::fm);
-            if(r[0]||r[1]) {
-                check(r[0]&&r[1]&&r[0]->slot.utc==slot.utc&&r[1]->slot.utc==slot.utc,
+            if(r[0]||r[1]||r[2]) {
+                check(r[0]&&r[1]&&r[2]&&r[0]->slot.utc==slot.utc&&r[1]->slot.utc==slot.utc&&
+                      r[2]->slot.utc==slot.utc,
                       "Auto profile trials did not see the same capture");
                 ++fields;
                 accept(r);
@@ -300,11 +390,14 @@ void cross_profile_page(Profile source) {
         }
     }
     auto end=rx.finish_pass();
-    check(!end[1-match],"mismatched profile completed on a fitted trial");
+    for(unsigned branch=0;branch<end.size();++branch)
+        if(branch!=match)check(!end[branch],"mismatched profile completed on a fitted trial");
     accept(end);
-    check(fields==(match?64u:96u)&&deliveries==1,"Auto lost or duplicated a verified page");
-    std::cout<<(match?"Sensitive on 64 Balanced":"Balanced on 96 Sensitive")
-             <<" fields: "<<rx.at(1-match).last_pass_strong()
+    check(fields==(source==Profile::sensitive?96u:64u)&&deliveries==1,
+          "Auto lost or duplicated a verified page");
+    std::cout<<(source==Profile::sensitive?"Sensitive on Auto branches":
+               source==Profile::balanced?"Balanced on Auto branches":"Rapid on Auto branches")
+             <<" fields: "<<rx.at((match+1)%rx.size()).last_pass_strong()
              <<" strong candidate positions, no verified message\n";
 }
 
@@ -314,9 +407,10 @@ void isolated_profiles() {
     unsigned lost=0;
     ProfileReceiver rx({},"0",true,Profile::balanced,true);
     rx.report_losses_on(0,[&](Slot,PageReceiver::CaptureLoss,unsigned){++lost;});
-    check(rx.size()==2&&rx.matches(Profile::sensitive,true)&&!rx.matches(Profile::balanced,false)&&
+    check(rx.size()==3&&rx.matches(Profile::sensitive,true)&&!rx.matches(Profile::balanced,false)&&
           rx.at(0).profile()==Profile::sensitive&&rx.at(1).profile()==Profile::balanced,
           "automatic receiver followed an outgoing profile choice");
+    check(rx.at(2).profile()==Profile::rapid,"Auto omitted the Rapid receive branch");
     ProfileReceiver only({},"0",false,Profile::extended,false);
     check(only.size()==1&&only.matches(Profile::extended,false)&&
           !only.matches(Profile::sensitive,false)&&!only.matches(Profile::extended,true)&&
@@ -394,10 +488,19 @@ void noisy_acquisition() {
 // One bounded 96-key USB-D pass at the planner reference, plus optional
 // historical and missing-reply comparisons. The receiver sees only PCM,
 // absolute sample times and the locally selected profile.
-bool noisy_page(Profile profile,double cn0,bool half_replies) {
-    constexpr double first=1798714094.;
-    const Bytes text{'a','b','3','p','i'};
-    const auto code=encode(seal_page({},"0",text,std::int64_t(first)),54);
+bool noisy_page(Profile profile,double cn0,bool half_replies,bool evening=false) {
+    // Replay the *locations* of the 25 strong reply pairs, never the
+    // transmitted values, from 20261231-2326/diagnosis/by-slot.tsv.
+    // New PCM and independent receiver noise cannot establish that the
+    // satellite would have accepted these different AX.25 packets.
+    constexpr std::array<unsigned,25> strong_keys{
+        39,47,48,50,51,53,54,56,57,59,60,63,65,66,69,71,72,74,75,77,78,80,87,89,90};
+    const double first=evening?1798759606.:1798714094.;
+    Bytes text{'a','b','3','p','i'};
+    // Use the same page class as the evening attempt. A trailing space
+    // moves this synthetic example from the 54- to the 56-position class.
+    if(evening)text.push_back(' ');
+    const auto code=encode(seal_page({},"0",text,std::int64_t(first)),evening?56:54);
     PageReceiver rx({},"0",{},false,{},profile);
     unsigned sent=0,delivered=0,strong=0,right=0;
     const auto accept=[&](const Reception& r) {
@@ -411,16 +514,19 @@ bool noisy_page(Profile profile,double cn0,bool half_replies) {
         const auto slot=slot_at(first+i*spacing);
         const auto plan=field_plan(slot,profile);
         const auto a=code[plan.positions[0]],b=code[plan.positions[1]];
-        const auto chars=profile==Profile::sensitive?field(slot.pilot,a):paired_field(slot.pilot,a,b);
+        const auto chars=profile==Profile::sensitive?field(slot.pilot,a):
+            profile==Profile::rapid?rapid_field(slot.pilot,{a,b,code[plan.positions[2]],code[plan.positions[3]]}):
+            paired_field(slot.pilot,a,b);
         DownlinkConfig channel;
-        channel.front_end=FrontEnd::usb;
+        channel.front_end=evening?FrontEnd::fm:FrontEnd::usb;
         channel.add_noise=true;
         channel.seed=731+i;
         channel.spread=Spread::none;
         channel.reply_delay_seconds=.2;
         channel.relay_power_dbm=sonate_output_dbm;
         channel.loss_db=channel.relay_power_dbm-channel.noise_density_dbm_hz-cn0;
-        if(!plan.active||(half_replies&&slot.index%3!=0)) {
+        if(!plan.active||(half_replies&&slot.index%3!=0)||
+           (evening&&!std::ranges::binary_search(strong_keys,i+1))) {
             // Zero the RF envelope before receiver noise and filtering.
             channel.reply_field={0.,0.,0.};
             channel.reply_field_seconds=2.;
@@ -429,12 +535,12 @@ bool noisy_page(Profile profile,double cn0,bool half_replies) {
         pcm.resize(76800);
         for(std::size_t pos=0;pos<pcm.size();pos+=960) {
             const auto r=rx.consume(slot.utc+1.+pos/48000.,std::span(pcm).subspan(pos,960),
-                                    pos==0,Input::usb);
+                                    pos==0,evening?Input::fm:Input::usb);
             if(!r)continue;
             accept(*r);
             if(r->quiet)continue;
             for(unsigned lane=0;lane<plan.count;++lane) {
-                const auto& d=lane?r->second:r->decision;
+                const auto& d=lane==0?r->decision:lane==1?r->second:lane==2?r->third:r->fourth;
                 if(!d.strong())continue;
                 ++strong;
                 right+=d.value==code[plan.positions[lane]];
@@ -443,7 +549,8 @@ bool noisy_page(Profile profile,double cn0,bool half_replies) {
     }
     if(const auto last=rx.finish_pass())accept(*last);
     check(delivered<=1,"noisy page redelivered by an alternate fit");
-    std::cout<<"USB "<<cn0<<" dB-Hz, "<<sent<<" replies, raw "<<right<<"/"<<strong
+    if(evening)check(sent==strong_keys.size(),"field test erasure mask lost a recorded key");
+    std::cout<<profile_name(profile)<<(evening?" FM ":" USB ")<<cn0<<" dB-Hz, "<<sent<<" replies, raw "<<right<<"/"<<strong
              <<" correct strong, end "<<rx.last_pass_strong()<<", verified "<<delivered<<'\n';
     return delivered==1;
 }
@@ -535,11 +642,16 @@ int main() try {
     calendar();
     explicit_field_profiles();
     paired_profile_page();
+    rapid_profile_page();
     paired_audio_page();
     paired_usb_views();
     noisy_acquisition();
     check(noisy_page(Profile::balanced,planning_threshold(Profile::balanced),false),
           "Balanced failed the complete USB-D page at the live planning reference");
+    check(noisy_page(Profile::rapid,planning_threshold(Profile::rapid),true),
+          "Rapid failed the half-reply USB-D page at the provisional planning reference");
+    check(noisy_page(Profile::rapid,44.,false,true),
+          "Rapid failed the noisy FM-D page under the evening reply pattern");
     if(std::getenv("DATAPUMP_TEST_SONATE_NOISY")) {
         noisy_page(Profile::sensitive,planning_cn0,false);
         for(double cn0:{27.,30.,33.})noisy_page(Profile::balanced,cn0,false);
@@ -550,6 +662,7 @@ int main() try {
     isolated_profiles();
     cross_profile_page(Profile::balanced);
     cross_profile_page(Profile::sensitive);
+    cross_profile_page(Profile::rapid);
     map_and_shapes();
     errors_and_mixing();
     std::cout << "SONATE-2 fixed page and calendar checks passed\n";

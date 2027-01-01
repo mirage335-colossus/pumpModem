@@ -157,7 +157,7 @@ std::string replay_pass(const fs::path& index,const Settings& s,const Events& ev
     tunnel::SidebandTracker tracker;
     std::vector<float> pcm(rate);
     std::vector<tunnel::Message> messages;
-    std::array<unsigned,2> verified{};
+    std::array<unsigned,std::tuple_size_v<sn::ProfileReceiver::Results>> verified{};
     // Defer all delivery until the final row and the exact audio length
     // agree. Running the detector on partial input never publishes a page.
     const auto collect=[&](sn::ProfileReceiver::Results results) {

@@ -1,6 +1,7 @@
 // Offline replay of the 2026-12-29 continuation. The station clock assigns
 // positions. No TX events, received lengths or reference bytes feed acquisition.
 #include "tunnel_scheduled96.hpp"
+#include "gui/tunnel/pass_replay.hpp"
 #include <bit>
 #include <bitset>
 #include <algorithm>
@@ -384,6 +385,22 @@ void december31(const fs::path& dir) {
              <<" synthetic_rollover=96+1 quiet_profiles=3"
              <<" IF_3dB_scheduled=95 shifted=99\n";
 }
+// The evening recording contains 25 strong Balanced pairs for a K=56
+// page. Feed the GUI only the radio samples and their capture map. Other
+// profile trials may see candidates, but cannot complete this page.
+void evening_recording(const fs::path& directory) {
+    namespace ui=datapump::gui::tunnel_ui;
+    ui::Settings settings;
+    settings.sonate_auto=true;
+    ui::Events events;
+    unsigned delivered=0;
+    events.received=[&](auto){++delivered;};
+    const auto result=ui::replay_pass(directory/"capture.tsv",settings,events,{});
+    std::cout<<"31-Dec evening "<<result<<'\n';
+    require(!delivered&&result.find("Balanced 50 strong / 0 verified")!=result.npos&&
+            result.find("Sensitive ")!=result.npos&&result.find("Rapid ")!=result.npos,
+            "Evening replay lost the 25 Balanced pairs or delivered a spurious message");
+}
 } // namespace
 
 int main(int argc,char** argv)try {
@@ -391,7 +408,10 @@ int main(int argc,char** argv)try {
     const double rise=argc==4?std::stod(argv[2]):0.;
     require(std::isfinite(rise)&&rise>=0&&rise<=60,"invalid noise rise");
     replay(argc>1?argv[1]:SONATE_RECORDING,rise,argc==4?std::stoul(argv[3]):0);
-    if(argc==1)december31(SONATE_DECEMBER31);
+    if(argc==1) {
+        december31(SONATE_DECEMBER31);
+        evening_recording(SONATE_EVENING);
+    }
     return 0;
 }catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';

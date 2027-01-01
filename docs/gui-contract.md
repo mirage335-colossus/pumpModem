@@ -129,9 +129,15 @@ pass that misses the selected site or area. The receiver location cannot
 change the opening, waveform or duration within a pass. Approval binds
 the chosen window. Local listening is independent of Other.
 
-Live echo monitoring and display
-of the latest simulated reception have separate switches, both initially
-off. **Packet callsign** is required to send, including noise and probes.
+**Decode echoes** on Satellite works with Developer mode off. An idle
+poll preserves the operator's choice on this page. Leaving the page while
+idle or monitoring passively, or changing the source, clears it. **Record
+pass** and **Show simulated RX** are separate switches. All three start off.
+Passive SONATE Auto tests Sensitive, Balanced and Rapid independently.
+Echo decoding uses the approved transmit profile. Only verified pages
+enter the inbox. See [field planning](satellite-tunnel.md#sonate-field-profile-and-reply-planning).
+
+**Packet callsign** is required to send, including noise and probes.
 It sets only the outer packet address. Tunnel can use the local Web of
 Trust identity even on direct startup. A public key alone cannot supply a
 packet address. Editing or clearing the packet address overrides inference

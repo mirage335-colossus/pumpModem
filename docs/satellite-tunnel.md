@@ -95,54 +95,69 @@ Doppler-adjusted FM-D return dial. Echo decoding remains opt-in.
 
 ### SONATE field profile and reply planning
 
-The GUI defaults to **SONATE profile → Auto · prefer Balanced**. For a new
-scheduled page, Auto tries **Balanced · 16 bit** with a 32 dB-Hz downlink
-requirement after margin. It can fall back to **Sensitive · 8 bit**
-at 24 dB-Hz when the paired calendar fails the local pass check.
-The [two-leg forecast](#prediction-confidence) must leave enough usable
-positions for the planned transfer. Fixed-duration simulations can exercise
-weaker links. Review the resolved profile in the offer before pressing
-**Transmit**. The armed schedule and its echoes use that one profile.
+For a new short unsigned page on a live radio, leave **SONATE profile**
+and **Pass use** on **Auto**. The first choice on a strong link is
+**Rapid · 32 bit**. It sends four protected bytes per active field with
+the same 96-character AX.25 information field and four-second spacing as
+Balanced. A page requiring 56 positions needs at least 14 completely
+usable, non-overlapping Rapid replies. It needs at least 28 with Balanced.
+Shorter lanes give each byte less signal energy. A weak link or interference
+can erase some or all of a reply.
 
-With Auto selected, a passive listener runs Sensitive and Balanced from
-the same samples. Each has its own detections, position history, pass
-refinement and verifier. The counts never add together. Only a verified
-page identifies a successful decode. A manually selected profile listens
-on that calendar alone. Select **Extended quiet** or **Alternating** explicitly
-at both ends for those experiments.
+| Profile | Bytes per active field | Repeating UTC pattern | Active fields in 96 keys | Distinct positions possible | Planning C/N₀ after margin |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Rapid | 4 | 2 active, 1 quiet | 64 | 150 | 38 dB-Hz |
+| Balanced | 2 | 2 active, 1 quiet | 64 | 128 | 32 dB-Hz |
+| Sensitive | 1 | All active | 96 | 96 | 24 dB-Hz |
+| Extended quiet | 2 | 4 active, 2 quiet | 64 | 128 | 32 dB-Hz |
+| Alternating | 2 | 1 active, 1 quiet | 48 | 96 | 32 dB-Hz |
 
-Sensitive carries one protected byte. **Balanced · 16 bit**, **Extended quiet
-· 16 bit**, and **Alternating · 16 bit** put two protected bytes in each active
-96-character AX.25 information field. They use 43 characters per byte lane;
-the absolute UTC calendar maps the first paired byte to one of 150 global page
-positions. Balanced uses two active fields followed by one quiet field;
-Extended quiet uses four active followed by two quiet; Alternating uses one
-active followed by one quiet. These quiet fields are intentional receiver
-opportunities, not extra data or a request to transmit a response. The first
-paired attempt at a given absolute key always targets the same positions,
-including after a late start, missed key, or pass interruption. Across a full
-96-key calendar, Balanced and Extended quiet each provide 64 active fields,
-32 quiet fields and 128 positions; Alternating provides 48 active fields, 48
-quiet fields and 96 positions. This is calendar capacity, not an expected
-count of usable spacecraft replies.
+Auto checks the downlink reference and the
+[two-leg forecast](#prediction-confidence) at Self. It considers slower
+profiles on the same pass if the faster offer is incomplete or Rapid's reply
+forecast is at risk. Other can veto the selected local window. The virtual
+station and fixed simulations still start with Balanced or Sensitive in Auto.
+Select Rapid explicitly to exercise it there. The three C/N₀ values are
+USB-D engineering references. The Rapid value is provisional. The
+[analog tests](validation.md#sonate-2-rapid-fields-and-reply-forecasts)
+do not establish an FM sensitivity threshold or how often the relay will
+accept these uplinks. Review the actual offer before pressing **Transmit**.
 
-Pairing divides field energy between two bytes. The 3 dB energy difference
-alone understated acquisition losses in the [noisy scheduled-page checks](validation.md#sonate-2-scheduled-fields-and-missing-replies-31-december-2026-utc).
-The planner uses **32 dB-Hz** for paired USB-D and **24 dB-Hz** for Sensitive
-after subtracting the selected margin. These are engineering references.
-Neither predicts FM discriminator performance or qualifies a particular radio.
-The **Usable replies** percentage is a further independent
-physical-Auto planning assumption. The default is **50% usable**. For 64
-Balanced uplinks, 50%, 25% and 10% mean 32, 16 and 6 complete usable replies
-respectively, or 64, 32 and 12 positions. Fractions of a reply round down.
-This percentage leaves the margin in dB unchanged. Auto estimates complete-page positions from that fraction,
-keeps a four-position repair reserve, and separately checks deterministic
-outages spanning the historical 14- and 23-slot gaps. Those gap lengths assign
-no cause or probability. The forecast reports a low-reply-yield risk when its
-criteria are not met and can still offer the best feasible complete page.
-Changing the percentage changes the offer ranking/risk label, not the already
-approved key schedule. These experimental profiles and planning assumptions
-are not a measured sensitivity improvement.
+Each Rapid field uses a three-character prefix, a seven-character marker
+and four independent lanes of 22, 21, 22 and 21 characters. The paired
+profiles use two 43-character lanes. A field's UTC fixes its positions
+even when the listener starts late. Rapid starts at four times the absolute
+active-field ordinal modulo 150 and advances through four consecutive
+positions, wrapping as needed. Its 256 lane visits in a full pass include
+106 repeat visits. A repeat can repair a missed position. It cannot supply
+two independent positions. Quiet keys keep the radio listening.
+
+Passive Auto and **Replay pass** independently test Sensitive, Balanced
+and Rapid on the same samples. Each has its own timing, evidence and page
+verifier. Never add the three counts. An isolated strong candidate can
+occur on a mismatched profile. Only a verified page identifies a message.
+The armed transmitter's echo receiver follows its resolved profile.
+To use Extended quiet or Alternating, select the same profile at both ends.
+A receiver built before Rapid support needs updating to decode Rapid.
+
+**Usable replies** is separate from the 6 dB default margin. Live Auto
+first removes quiet keys and RF failures. For example, if all 64 Balanced
+uplinks are viable, selecting 50% (default), 25% or 10% leaves 32, 16 or 6
+whole replies, worth 64, 32 or 12 positions. Partial replies can do worse.
+For `G` viable fields, `r = floor(G × fraction)` and `L` twice-visited
+positions, the estimate rounds down
+`bytes per field × r − L × r × (r − 1) / (G × (G − 1))`.
+Overlap is zero for fewer than two replies. This assumes uniform selection
+without replacement. Real fades can be strongly correlated.
+
+Auto also removes a contiguous gap of 14 or 23 UTC keys at every possible
+start and recalculates the worst estimate, including repeats and quiet keys.
+A low-yield warning means the ordinary scenario lacks four spare positions
+or the 23-key scenario cannot fill the page. The best feasible complete
+page may still be offered. These scenarios describe
+[observed gaps](validation.md#sonate-2-scheduled-fields-and-missing-replies-31-december-2026-utc)
+without assigning a cause or probability. Neither the fraction nor a received
+reply changes an approved schedule.
 
 The concrete profile is locked with a pending page, even in Auto. If a later
 link falls below its reserve, the continuation cannot transmit. To change
@@ -238,7 +253,7 @@ percentage or sweep choices keep their own rules. In particular, choosing
 **50%** explicitly sets a budget, whereas **Auto** sets a minimum.
 
 The span covers complete uplink and reply exchanges, including the scheduled
-quiet keys of a paired SONATE-2 profile. The radio listens between uplinks.
+quiet keys of a SONATE-2 profile. The radio listens between uplinks.
 Auto adds actual sweeps or page frames when needed. For example, on a
 600-second local pass the minimum is 300 seconds, even if Other has only
 400 seconds of simultaneous visibility. A standard 5× page needs seven
@@ -529,7 +544,8 @@ See the [paired drive checks](matrix-satellite.md#transmitting-under-direct-cont
    For SONATE-2, **Pass use → Auto**, **Page · one pass** and a percentage
    schedule use fixed 96-character analog fields for unsigned text up to
    16 packed source bytes. **Sensitive** carries one byte at 12.5 bit/s.
-   The three paired profiles carry two bytes per active field at 25 bit/s. Each opportunity uses a shared four-second UTC grid, with
+   Paired profiles carry two bytes at 25 bit/s and Rapid carries four at
+   50 bit/s during active fields. Each opportunity uses a four-second UTC grid with
    profile-defined quiet opportunities. Missing positions stay erasures, and a
    received packet header or declared length never changes a page class or
    block boundary. Page requires a complete window. Auto also requires
@@ -544,11 +560,13 @@ See the [paired drive checks](matrix-satellite.md#transmitting-under-direct-cont
    packet path. The field record includes a shortened
    standard packet attempt, so use scheduled fields for small high-sensitivity
    SONATE-2 text. Live scheduling requires at least 24 dB-Hz modeled USB-D
-   C/N₀ for Sensitive or 32 dB-Hz for a pair, after the requested reserve. The scheduled preview shows
+   C/N₀ for Sensitive, 32 dB-Hz for a pair or 38 dB-Hz for Rapid after
+   the requested reserve. The scheduled preview shows
    this comparison. With 0 dBi and 145 dB outdoor loss, the
    **scalar reference** of about 46 dB-Hz before the 6 dB reserve leaves
-   **40 dB-Hz after margin**, about **16 dB** above the Sensitive threshold
-   or **8 dB** above the paired one. Selecting 10 dB of indoor loss
+   **40 dB-Hz after margin**, about **16 dB** above the Sensitive threshold,
+   **8 dB** above the paired threshold and **2 dB** above Rapid.
+   Selecting 10 dB of indoor loss
    leaves about 30 dB-Hz, so only Sensitive meets this reference.
    The [pass forecast](#prediction-confidence) can admit fewer positions
    once it checks both paths, including each vertical's elevation loss. The
@@ -597,15 +615,16 @@ See the [paired drive checks](matrix-satellite.md#transmitting-under-direct-cont
    subject to the radio’s band limit. Neither the RF percentage nor audio
    volume measures radiated power. Review the displayed UTC window. **Transmit** or
    **Transmit noise** authorizes that send. **Cancel** disarms it.
-5. **Decode live echoes** on **Live / Test** is off by default, including
-   when opening the tab. Enable it explicitly for a loopback test. Each exchange
+5. Enable **Decode echoes** directly on **Satellite** to evaluate your own
+   return. It starts off and is independent of **Record pass**. The same
+   opt-in is available as **Decode live echoes** on **Live / Test**. Each exchange
    releases PTT and listens on the downlink. A locally completed playback
    gives no delivery assurance. An ordinary live send blanks decoding during
    its expected reply intervals, including the final one. FEC can complete
    before the final stripe. Other traffic overlapping those intervals can
    also be missed. There is no sent-message matching cache, automatic reply,
    delivery-driven retry or network service. The scheduled SONATE-2 analog
-   receiver processes the return only with **Decode live echoes** enabled. Verified page content
+   receiver processes the return only with echo decoding enabled. Verified page content
    cannot request another pass or a transmission.
 
 Use only traffic and power authorized for the operator, service and relay.
@@ -1570,10 +1589,9 @@ field experiments remain research inputs, not active scheduler profiles.
 
 The [scheduled 96-byte trial](../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/scheduled96/README.md)
 documents the original one-byte format. The production [page receiver](../src/tunnel/sonate_receiver.cpp)
-keeps that behavior as **Sensitive · 8 bit** and supports the paired
-profiles described above. Their common public calendar supplies a pilot and
-page coordinate for each four-second UTC opportunity; quiet opportunities
-carry no field. USB-D projection and post-FM audio use the same bounded native
+keeps that behavior as **Sensitive · 8 bit** and supports paired and
+Rapid profiles. The shared calendar assigns a pilot and up to four
+coordinates to each four-second UTC opportunity. Quiet keys carry no field. USB-D projection and post-FM audio use the same bounded native
 detector. The receiver keeps
 position-indexed observations across passes, tries a new pass independently,
 then tries bounded combinations with prior passes. Each candidate still passes
@@ -1586,20 +1604,21 @@ reduces confidence; an active key still contributes at most its profile's
 scheduled coordinates. Verification of an unsigned page still grants no
 sender authentication or export rights.
 
-An active pair uses a ten-character prefix with a dedicated seven-chip
-marker, one timing and tone estimate and two independent 256-choice byte
-searches. Neither lane may contribute even weak evidence unless the marker
-score reaches 1.20 times the strongest competing marker over the search.
-The competitors are the two adjacent paired pilots (including wraparound)
-and the same-slot Sensitive pilot. Each lane is normalized by its own observed
-energy. A damaged lane can remain an erasure while its neighbor contributes
-a byte. The minimum page needs 54 correct distinct positions, equivalent to
-27 complete pairs. The pass counter includes strong candidate positions
-across the 96-pilot buffer rollover and counts a repeated coordinate once.
-Only the verifier establishes a message. A mismatched Sensitive receiver
-can display many strong candidates on a paired transmission without
-recovering a page. In Auto, inspect the profile of the verified result
-instead of using the largest candidate count to infer the waveform.
+Paired and Rapid fields use one timing and carrier estimate followed by
+two or four independent 256-choice searches. A ten-character prefix
+includes a seven-chip marker. For even a weak byte to count, the marker
+score must reach 1.20 times the strongest competing marker. Both searches
+check the two adjacent paired pilots (including wraparound), the competing
+same-key format and the same-key Sensitive pilot. Rapid also checks its
+own neighboring pilots. Each lane uses its own measured energy, so one
+damaged lane can stay erased while another contributes a byte. The smallest
+page needs 54 correct distinct positions. That takes at least 27 complete
+pairs or 14 four-byte replies when their positions do not overlap.
+
+The pass counter spans the 96-pilot buffer rollover and counts each
+coordinate once. A mismatched Sensitive receiver can show many strong
+candidates on a paired or Rapid transmission. In Auto, use the profile
+of the verified message to identify a successful decode.
 
 During passive 12 kHz IF tracking the receiver checks the predicted
 offset now and at the end of the current or upcoming acquisition interval.

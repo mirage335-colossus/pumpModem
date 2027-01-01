@@ -48,7 +48,7 @@ Control readout(Field field,Page page,const char* label) {
 const Screen& definitions() {
     static const Screen data=[] {
         Screen out;
-        constexpr auto rate_help="Auto listens for both 100× and 50× for existing relays. SONATE-2 Auto schedules eligible unsigned text in 96-character analog fields. Sensitive runs at 12.5 bit/s; paired profiles run at 25 bit/s during active fields and include quiet slots. Explicit dividers retain their selected mode. Auto and 5× or slower use historical sideband search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
+        constexpr auto rate_help="Auto listens for both 100× and 50× for existing relays. SONATE-2 Auto schedules eligible unsigned text in 96-character analog fields. Active fields carry 12.5 bit/s for Sensitive, 25 bit/s for paired profiles and 50 bit/s for Rapid. Paired profiles and Rapid include quiet slots. Explicit dividers retain their selected mode. Auto and 5× or slower use historical sideband search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
         constexpr auto packet_help="Defaults to the local Legacy station identity when available. Edit the AX.25 source separately from the message. Optional SSID from -0 to -15.";
         constexpr auto target_help="Auto schedules the next usable pass among enabled relays. A specific target overrides the Auto schedule list. Passive tracking can listen to all supported relays in Auto.";
         constexpr auto send_help="Check the displayed times, relay and activation. The forecast uses the declared station settings. Orbit error, fading or a busy relay can prevent reception. Transmit arms one pass. Cancel disarms. Transmission complete means local playback finished. Only an operator reply can confirm receipt.";
@@ -113,15 +113,15 @@ const Screen& definitions() {
         field(Kind::choice,Field::tunnel_spread,regular_page,{710,152,216,28},"Sim. spread");
         field(Kind::toggle,Field::tunnel_simulated_rx,regular_page,{934,152,258,28},"Show simulated RX",
               "Show or hide decoded simulation results in the inbox, including the latest successful simulation. A failed decode creates no message.");
-        field(Kind::choice,Field::tunnel_sonate_profile,regular_page,{0,204,190,28},"SONATE profile",
-              "Auto prefers experimental Balanced (32 dB-Hz after margin) and falls back to Sensitive (24 dB-Hz). Passive Auto receives both independently. Balanced sends two protected bytes per 96-character field, then leaves every third slot quiet. Sensitive sends one per slot. For Extended quiet or Alternating, select the same profile at both ends.");
-        field(Kind::choice,Field::tunnel_reply_yield,regular_page,{198,204,124,28},"Usable replies",
+        field(Kind::choice,Field::tunnel_sonate_profile,regular_page,{0,204,256,28},"SONATE profile",
+              "Physical Auto tries Rapid (4 bytes at 38 dB-Hz), Balanced (2 bytes at 32 dB-Hz), then Sensitive (1 byte at 24 dB-Hz), using link reserve and expected distinct positions. Virtual Auto keeps its established choice. Rapid and Balanced use two active fields then one quiet field. Thresholds are after margin. Passive Auto independently receives all three formats. A manually pinned profile must match at both ends. All fields remain 96 characters.");
+        field(Kind::choice,Field::tunnel_reply_yield,regular_page,{264,204,132,28},"Usable replies",
               "Your assumed fraction of scheduled satellite replies that are usable at the ground station. Auto uses it to screen uplink opportunities, independently of downlink margin. Correlated reply gaps are shown separately.");
-        field(Kind::toggle,Field::tunnel_multipass,regular_page,{831,188,111,24},"Next pass",
+        field(Kind::toggle,Field::tunnel_multipass,regular_page,{751,188,120,24},"Next pass",
               "Allow the same sealed page to continue on a later pass. Each pass needs a fresh operator approval.");
-        field(Kind::toggle,Field::tunnel_record_pass,regular_page,{950,188,111,24},"Record pass",
+        field(Kind::toggle,Field::tunnel_record_pass,regular_page,{879,188,139,24},"Record pass",
               "Opt in to a bounded, UTC-indexed receive recording for this SONATE pass. Status and saved path are reported after the pass.");
-        field(Kind::toggle,Field::tunnel_monitor_echo,regular_page,{1069,188,123,24},"Decode echoes",
+        field(Kind::toggle,Field::tunnel_monitor_echo,regular_page,{1026,188,166,24},"Decode echoes",
               "Keep the receiver active through the expected return window while sending. This is opt-in and never schedules a reply.");
         clock_status(regular_page,{710,152,482,36});
 
@@ -193,7 +193,7 @@ const Screen& definitions() {
         live_field(Kind::toggle,Field::tunnel_test_to_fail,{430,24,156,28},"Test to fail",
                    "Repeat the selected tests until Stop tests. Only failed trials are logged.");
         live_field(Kind::toggle,Field::tunnel_monitor_echo,{594,24,198,28},"Decode live echoes",
-                   "Developer testing keeps receive enabled through the final delayed simplex echo. Ordinary TX blanks its local echo window. Reception never triggers a transmission.");
+                   "Opt in to decoding delayed simplex returns during an ordinary scheduled pass or Developer test. Receive decoding never schedules a transmission.");
         live_field(Kind::text,Field::tunnel_callsign,{800,24,194,28},"Packet callsign",packet_help);
         live_field(Kind::toggle,Field::tunnel_simulated_rx,{594,24,198,28},"Show simulated RX");
         live_action(Command::tunnel_listen,{1002,24,190,28},"Restart RX");

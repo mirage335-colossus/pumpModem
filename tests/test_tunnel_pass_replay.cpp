@@ -59,6 +59,86 @@ void generated_page(const fs::path& dir) {
     check(rejected&&deliveries==1,"A malformed trailing index row leaked an earlier candidate");
 }
 
+void generated_rapid_page(const fs::path& dir) {
+    // Exercise the normal replay entry point with complete PCM for every
+    // public UTC window. The first 14 whole replies carry 56 distinct
+    // coordinates. Later active windows are recorded as receiver silence.
+    constexpr double first=1798714094.;
+    const Bytes text{'a','b','3','p','i'};
+    const auto code=tunnel::sonate::encode(
+        tunnel::seal_page({},"0",text,std::int64_t(first)),54);
+    tunnel::DownlinkConfig cfg;
+    cfg.front_end=tunnel::FrontEnd::fm;
+    cfg.spread=tunnel::Spread::none;
+    cfg.reply_delay_seconds=.2;
+    cfg.add_noise=false;
+    const auto write=[&](const fs::path& path,unsigned wanted) {
+        PassRecording recording(path);
+        unsigned replies=0, active=0, quiet=0;
+        constexpr unsigned key_count=24;
+        for(unsigned key=0;key<key_count;++key) {
+            const auto slot=tunnel::sonate::slot_at(first+key*tunnel::sonate::spacing);
+            const auto field=tunnel::sonate::field_plan(slot,tunnel::sonate::Profile::rapid);
+            if(!field.active)++quiet;
+            std::vector<float> pcm(76800);
+            if(field.active) {
+                if(replies<wanted) {
+                    std::array<unsigned,4> values{};
+                    for(unsigned lane=0;lane<values.size();++lane)
+                        values[lane]=code[field.positions[lane]];
+                    const auto chars=tunnel::sonate::rapid_field(slot.pilot,values);
+                    check(chars.size()==96,"Rapid field changed AX.25 information-field length");
+                    const auto frame=tunnel::transmit("AB3PI","DP0SNX",chars,{true,18,4});
+                    pcm=tunnel::simulate_downlink(frame,cfg).samples;
+                    pcm.resize(76800);
+                    ++replies;
+                }
+                ++active;
+            }
+            recording.audio(slot.utc+1.,145825000.,"FM-D",true,std::span(pcm).first(38400));
+            recording.audio(slot.utc+1.8,145825000.,"FM-D",false,std::span(pcm).subspan(38400));
+        }
+        const auto saved=recording.finish();
+        check(saved.find("saved")!=saved.npos&&saved.find("missing")==saved.npos&&
+              replies==wanted&&active>replies&&quiet>0,
+              "Rapid pass fixture did not retain reply, erasure and quiet windows");
+        fs::remove(path/"events.log");
+    };
+    write(dir,14);
+
+    Settings automatic;
+    automatic.sonate_auto=true;
+    Events events;
+    unsigned deliveries=0;
+    events.received=[&](tunnel::Message message) {
+        ++deliveries;
+        check(message.bytes==text&&message.utc==std::int64_t(first)&&!message.file&&
+              !message.authenticated&&!message.save_allowed(),
+              "Rapid replay altered the page or conferred a privilege");
+    };
+    const auto result=replay_pass(dir/"capture.tsv",automatic,events,{});
+    check(deliveries==1&&result.find("Sensitive ")!=result.npos&&
+          result.find("Balanced ")!=result.npos&&
+          result.find("Rapid 56 strong / 1 verified")!=result.npos,
+          "Auto replay failed to verify a 14-reply Rapid page across its three branches");
+
+    Settings balanced;
+    balanced.sonate_auto=false;
+    balanced.sonate_profile=tunnel::sonate::Profile::balanced;
+    unsigned mismatched_deliveries=0;
+    Events mismatch;
+    mismatch.received=[&](auto){++mismatched_deliveries;};
+    const auto wrong=replay_pass(dir/"capture.tsv",balanced,mismatch,{});
+    check(mismatched_deliveries==0&&wrong.find("Balanced ")!=wrong.npos&&
+          wrong.find(" / 1 verified")==wrong.npos,
+          "The Balanced-only receiver verified Rapid-only field content");
+
+    write(dir/"shortfall",13);
+    const auto shortfall=replay_pass(dir/"shortfall"/"capture.tsv",automatic,events,{});
+    check(deliveries==1&&shortfall.find("Rapid 52 strong / 0 verified")!=shortfall.npos,
+          "A 13-reply Rapid shortfall delivered or exceeded its 52 distinct positions");
+}
+
 void replay_corrections(const fs::path& dir) {
     // A variable residual across two consecutive USB blocks followed by
     // a gap, an untracked interval, and both real-IF orientations.
@@ -284,6 +364,7 @@ int main() try {
     displaced_views(tmp.root/"alternate");
     displaced_page(tmp.root);
     generated_page(tmp.root/"recorded");
+    generated_rapid_page(tmp.root/"rapid");
     std::cout<<"Receive-only SONATE pass replay passed\n";
     return 0;
 } catch(const std::exception& e) {
