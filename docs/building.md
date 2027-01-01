@@ -902,7 +902,11 @@ additional developer grid and equal-airtime comparison.
 
 #### Reproduce the Doppler-tracked Wide IF pass
 
-Use the same Tunnel test binaries and fresh capture directories as below.
+Use a Linux development build with the native GUI and the
+[Tunnel test binaries](#satellite-tunnel). From the repository root,
+check the [station and web archive](../_ref/satellites/SONATE-2/20270101-1105/README.md)
+before preparing fresh capture directories. These commands exercise
+the source changes recorded in `928dc146c852`.
 `tracked` restores each web radio's predicted dial motion and models a
 separate receive dial at the predicted Rapid reply midpoint. The radio
 filter runs before the archived Round Rock PTT gaps are applied. The
@@ -914,6 +918,8 @@ The optional last argument exports a new GUI capture pair.
 separate this model from the original station recording.
 
 ```sh
+archive=_ref/satellites/SONATE-2/20270101-1105
+(cd "$archive" && sha256sum --quiet -c SHA256SUMS) || exit 1
 t=build/dev/test_tunnel_sonate_if_recording
 build/dev/test_tunnel_sonate_archive_tx
 mkdir -p local-evidence
@@ -936,8 +942,20 @@ DATAPUMP_TEST_GUI_TUNNEL=1 DATAPUMP_TEST_GUI_TUNNEL_DECK=1 \
 In `datapump-gui`, select **Satellite Tunnel → Source → Simulation**.
 Use Channel 0, AMATEUR zeros and Auto. Open `plus/capture.tsv` via
 **Replay pass**, clear the test inbox, then open `minus/capture.tsv`.
-The receive status identifies the verified profile. The separate TX
-preview describes the current draft.
+Both should show 63 gaps and one verified Rapid `ab3pi` at 11:05:10
+UTC. See the [desktop screenshots](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#later-desktop-replays-of-wide-if)
+for the source-specific counts. The separate TX preview describes
+the current draft. The negative control must deliver no page on any
+profile. A nonzero candidate count on its own is not a delivery.
+
+`tracked-service` times Rapid DSP against a 1× input timeline using
+nominal listening intervals. It does not include the GUI or radio I/O.
+The virtual echo test selects 60× and checks both stations' recordings.
+The deck test selects Rapid explicitly and uses 2× after the skip.
+For the physical Auto schedule comparison use the archive test at the
+start of the recipe. None of these tests requires a connected radio.
+Discard the generated capture pairs and temporary station data after
+checking the results. Keep the original archive intact.
 
 #### Reproduce the fixed Wide IF pass
 

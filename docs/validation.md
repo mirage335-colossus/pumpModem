@@ -2041,12 +2041,26 @@ two-station and archived-recording commands.
 
 #### Doppler-tracked Wide IF on the Round Rock pass
 
-The controlled SONATE-2 receiver now follows orbital Doppler independently
-on each leg. The [fixed-dial trials](#fixed-wide-if-on-the-round-rock-pass)
-at `1700e7a7` showed that a whole page can survive clipping even when
-some replies are out of band. The current receiver reserves the field
-search for residual error. An observed echo never adjusts the next VFO
-setting. There is no separate history search or retry per offset.
+At `928dc146c852` the controlled SONATE-2 receiver follows orbital
+Doppler independently on each leg. The [fixed-dial trials](#fixed-wide-if-on-the-round-rock-pass)
+at `1700e7a7b0a4` showed that a whole page can survive clipping even
+when some replies are out of band. A fixed dial spends part of the
+available bandwidth on predictable motion. For example, +3.5 kHz of
+Doppler and +4 kHz of additional error put the center at 19.5 kHz
+in normal 12 kHz IF on a nominal dial, outside the 6–18 kHz search.
+With the RX dial at 145.828500 MHz the same signal falls at 16 kHz.
+This example illustrates the frequency accounting, not a measured
+spacecraft bias.
+
+The [session](../src/gui/tunnel/session.cpp) applies geometric Doppler
+before the [field search](../src/tunnel/sonate_projection.cpp).
+The [planner](../src/gui/tunnel/coverage.cpp) checks residual uncertainty
+without charging predicted motion a second time. Its scheduled Wide IF
+allowance is ±4 kHz with headroom and ±200 Hz while busy. The field
+detector can look for a center out to ±6 kHz, even when only one
+sideband remains usable. An observed echo never adjusts the next VFO
+setting. Each selected profile shares its own field history across
+offsets. There is no extra history search or retry per frequency.
 
 **Dial check.** The [native archive test](../tests/test_tunnel_sonate_archive_tx.cpp)
 still reproduces 64 played and 32 quiet keys, the 13 gateway fields and
@@ -2056,8 +2070,8 @@ frequencies span 7,041.69 Hz. The 64 first post-PTT rows in the
 [station index](../_ref/satellites/SONATE-2/20270101-1105/station/pass-1798801510807815-0/capture.tsv)
 go from 145,828,524 to 145,821,482 Hz. The largest difference between
 predicted and recorded dial commands is one step (1 Hz). Comparing
-unrounded predictions at the estimated
-site to integer dial values originally failed a 1 Hz cutoff at 1.05117 Hz.
+unrounded predictions at the estimated site to integer dial values
+originally failed a 1 Hz cutoff at 1.05117 Hz.
 The test checks rounded commands and separately bounds the raw difference
 by the largest TX prediction discrepancy plus 0.5 Hz. This is a check
 of the historical FM-D dial log. It cannot establish the signal on a
@@ -2069,10 +2083,11 @@ an independently calculated 145.825 MHz downlink Doppler correction
 at each active key + 2 s, an approximation of the Rapid reply midpoint.
 It holds through quiet keys. The receive dial ranges were 145,821,820 to
 145,828,487 Hz at Alamogordo and 145,821,594 to 145,828,523 Hz at Fort
-Worth. Translation and modeled IF filtering precede the [actual 10,874
-station intervals](../tests/tunnel_recorded_windows.hpp). All changes of
-dial are inside PTT gaps. The replay input contains 10,220,640 samples
-and 63 gaps. It provides no measured carrier, decisions or message hints.
+Worth. Translation and modeled IF filtering precede selection of the
+[10,874 station blocks](../tests/tunnel_recorded_windows.hpp) in 64
+listening intervals. All changes of dial are inside PTT gaps. The replay
+input contains 10,220,640 samples and 63 gaps. It provides no measured
+carrier, decisions or message hints.
 Each row below verified exactly one unsigned Rapid `ab3pi` at 11:05:10
 UTC in a fresh Auto replay.
 
@@ -2083,37 +2098,49 @@ UTC in a fresh Auto replay.
 | Alamogordo | +4,000 / −4,000 | +9 | 56 / 97 |
 | Alamogordo | +4,422 / −6,578 | none | 106 / 115 |
 
-The final pair puts the productive carrier near ±5.5 kHz **after** the
-original line displacement of about +1.078 kHz. That displacement cannot
-be attributed to the spacecraft alone. Noise power uses the entire original
-recording as reference, seed 8473. The GUI application test also opened
+The [productive Alamogordo lines](../_ref/satellites/SONATE-2/20270101-1105/receiver/spectrum.md)
+had a median displacement of +1,077.8 Hz. Adding ±4 kHz therefore tests
+roughly +5.08 and −2.92 kHz residuals. The final pair instead targets
+approximately +5.5 and −5.5 kHz. The exact residual varies during a held
+reply. The original displacement cannot be attributed to the spacecraft
+alone. The noise generator uses seed 8473 and the original 384 s RMS,
+before filtering or PTT cuts. It adds noise after filtering.
+The GUI application test opened
 the +4,000 Hz, +9 dB capture, verified once and preserved the restrictions
 on received content. The normal FLTK `datapump-gui` also opened both
 ±4 kHz noisy captures through **Replay pass** on an isolated display.
 With the inbox cleared between runs, it showed 63 gaps, the same 56 and
 97 Rapid strong positions, one verified page and the original text and
-UTC on each run. The separate TX draft preview describes a simulation.
+UTC on each run. See the [desktop evidence and input mapping](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#later-desktop-replays-of-wide-if).
+The separate TX draft preview describes a simulation.
 The out-of-band control (+9,500 Hz with the same +9 dB noise) produced
-zero Rapid strong positions and no delivery in
-any profile. Sensitive counted 47 candidates without verification.
+zero Rapid strong positions and no delivery in any profile. Sensitive
+counted 47 strong positions and Balanced one without verification.
 These are perturbations of one recorded pass, with
 the original web-radio filtering and a modeled second filter. They cannot
 calibrate hardware sensitivity or guarantee delivery at every offset.
 
-**Live code and timing.** The two-application Round Rock virtual test
-used the archived orbit and the ordinary GUI Transmit action. The host
+**Live code and timing.** The [two-application Round Rock virtual test](../tests/test_virtual_gui.cpp)
+used the archived orbit, the ordinary GUI Transmit action and a 2×
+virtual clock after skipping to the pass. The host
 armed 11:05:14–11:11:38 UTC and completed playback. The guest displayed
 `ab3pi`. This test explicitly chose Rapid because the virtual planner
 defaults to Balanced. The archive test separately checks Auto with the
 IC-7100 configuration. No real device was opened.
 
-In a separate 60× virtual session the host and guest
-both delivered live. Fresh Auto replays each verified once, with 113 and
-78 strong Rapid positions respectively. The test checks all 64 planned
-RX centers against orbital predictions, their first post-PTT samples,
-dial holds through replies and explicit gaps on steps at both stations.
-A separate queued-audio test protects late controls during routine steps.
-Regenerated fields in both IF orientations handled sign changes at 3,750,
+In a separate [virtual session](../tests/test_virtual_tunnel.cpp)
+with 60× selected, the host and guest both delivered live. The host
+played 64 fields with 32 quiet slots. It reported zero strong off-time
+or quiet controls out of 124. Fresh Auto replays each verified once,
+with 113 strong Rapid positions and 67 gaps at the host, 78 and 7 at
+the guest. Those recordings include real changes of the virtual dial.
+The test compares each prepared center to its own station's prediction
+at key + 2 s within 10 Hz and checks the first post-PTT samples, the
+dial hold through each reply and explicit gaps at steps. A [queued-audio
+test](../tests/test_virtual_audio.cpp) protects late controls during
+routine steps. Virtual clock settings do not measure receiver throughput.
+[Regenerated fields](../tests/test_tunnel_packet_carrier.cpp)
+in both IF orientations handled sign changes at 3,750,
 4,200 and 5,500 Hz magnitude without training the orbit.
 
 On the Ryzen 5 PRO 5650U, `tracked-service` used the nominal 213.12 s

@@ -6,8 +6,10 @@
 predicted carrier or decoding any data. The [nominal GUI mixer](../../../../../src/gui/tunnel/packet_carrier.cpp)
 would put that line at 1,601–1,644 Hz. Its [USB projection](../../../../../src/tunnel/sonate_projection.cpp)
 looks for a carrier at 350–750 Hz and also tries 550 Hz. Both miss this line.
-That explains a concrete acquisition mismatch. How much this matters to
-page reception has to be tested by decoding.
+That explains a concrete acquisition mismatch in the original GUI.
+The [later raw-IF receiver](../../../../../docs/satellite-tunnel.md#replay-a-recorded-sonate-2-pass)
+acquires directly from the recorded band. The [desktop replays](../replay/README.md#later-desktop-replays-of-wide-if)
+show the page outcomes. The spectrum by itself cannot establish a decode.
 
 This is a measurement of a web receiver's output. It does not identify
 the spacecraft frequency error, the SDR oscillator error, or the delay

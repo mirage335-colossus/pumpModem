@@ -5,11 +5,14 @@ was its [wide USB recording](../web/nm/SONATEdeck-rtl2-01.adpcm), with
 [packet arrivals and commanded dial](../web/nm/SONATEdeck-rtl2-01.tsv).
 The site already followed Doppler. No second frequency sweep was applied.
 
-The FM-demodulated audio verified while the nominal IF input failed.
-This remains a concern for the operating IF path. The [follow-up study](../receiver/README.md)
+The original GUI verified FM-demodulated audio but missed the nominal IF.
+The [follow-up study](../receiver/README.md)
 uses these same samples to separate tuning, carrier phase, sideband
 selection and page ranking. It includes independent Fort Worth reception.
-The original GUI results below predate those offline projections.
+The [later desktop replays](#later-desktop-replays-of-wide-if) verified both
+sites directly from recorded IF after the scheduled receiver changed.
+The original results below predate those changes. They remain relevant
+to narrow or poorly centered inputs and to the unmeasured IC-7100 path.
 
 ## Normal application
 
@@ -41,9 +44,9 @@ and screenshots are unchanged.
 
 Both [the beginning of the IF result](gui-if-start.png) and the final
 counts are retained because the status scrolls. It reports zero index
-gaps and nominal IF only. The raw IF path projects a 12 kHz intermediate
-frequency to USB inside the GUI. It lacks the residual Doppler corrections
-and alternate views that a tracked IC-7100 may record. The FM-D test
+gaps and nominal IF only. That build projected the 12 kHz IF to USB
+inside the GUI. This file lacked the residual Doppler corrections and
+alternate views that a tracked IC-7100 may record. The FM-D test
 represents a receiver delivering demodulated audio. The FM discriminator
 was external to Data Pump. The GUI itself did the scheduled low-rate FSK
 detection, ranking, error correction, integrity check and message display.
@@ -223,3 +226,74 @@ The better choices won without consulting the reference. All 118 strong
 Fort Worth attempts matched. Repeat fits are dependent measurements.
 The normal GUI processes one recording at a time. Cross-site merging was
 a separate offline check.
+
+## Later desktop replays of Wide IF
+
+**Alamogordo and Fort Worth each verified the original message from
+their own Wide IF samples.** These are later runs of FLTK `datapump-gui`
+on an isolated display. Each linked screenshot records the end of a
+separate **Replay pass** with Auto, channel 0 and AMATEUR zeros. Each
+shows one verified Rapid page, unsigned `ab3pi` at 11:05:10 UTC. Read
+the **Pass replay complete** line and **Received messages** row together.
+The wall clock, moving Doppler display and Balanced TX draft preview
+belong to the running application. They do not describe the recorded
+pass, the injected offset or the verified profile.
+
+| GUI evidence | Input to the native fixture | Gaps | Strong Rapid positions |
+|---|---|---:|---:|
+| [Alamogordo, full](gui-if-nm-original.png) | `fixed nm raw full 0 -inf 7501` | 0 | 118 |
+| [Fort Worth, full](gui-if-fw-original.png) | `fixed fw raw full 0 -inf 7501` | 0 | 104 |
+| [Alamogordo, static shift](gui-if-nm-fixed-shift.png) | `fixed nm shift station 4422 9 8473` | 63 | 56 |
+| [Alamogordo, motion on a fixed dial](gui-if-nm-fixed-motion.png) | `fixed nm orbit station 5500 -inf 8473` | 63 | 60 |
+| [Alamogordo, tracked, +4 kHz](gui-if-nm-tracked-plus4.png) | `tracked nm 4000 9 8473` | 63 | 56 |
+| [Alamogordo, tracked, −4 kHz](gui-if-nm-tracked-minus4.png) | `tracked nm -4000 9 8473` | 63 | 97 |
+
+The first four screenshots come from the work recorded in
+[`1700e7a7b0a4`](../../../../../docs/validation.md#fixed-wide-if-on-the-round-rock-pass).
+The final two come from the downlink tracking changes recorded in
+[`928dc146c852`](../../../../../docs/validation.md#doppler-tracked-wide-if-on-the-round-rock-pass).
+These revisions identify the source changes. The screenshots were
+captured during development, before the respective commits. The earlier
+executable hash under [Normal application](#normal-application) does
+not apply to these runs.
+
+### Which samples reached the GUI
+
+* The [native reader](../../../../../tests/tunnel_sonate_recording_input.hpp)
+  decodes the first [NM ADPCM segment](../web/nm/SONATEdeck-rtl2-01.adpcm)
+  or joins the three [FW signed PCM parts](../web/README.md). It uses
+  the 48 kHz source origins in [NM.map.tsv](NM.map.tsv) and
+  [FW.map.tsv](FW.map.tsv), including the FW 180 ms arrival adjustment
+  already in that origin. It takes 18,432,000 samples starting at the
+  nearest sample to UTC 1798801514. The earlier 12 kHz **sample rate**
+  of the external FM projections is distinct from the **IF center**
+  of 12 kHz in this 48 kHz audio.
+* Both web radios had tracked Doppler. The two `raw full` rows keep
+  that receiver motion as recorded, with no synthetic shift, extra
+  filter or station cuts. The word `fixed` in those commands selects the
+  fixture interface. It does not mean the web receiver held one dial.
+* For the four impaired rows, the [native transform](../../../../../tests/tunnel_fixed_if_input.hpp)
+  shifts the entire signal, including interference. The static trial
+  adds one constant offset. The motion trial restores predicted web
+  dial motion and leaves it in band or lets it clip. The tracked trials
+  restore that motion, then mix against the simulated receive dial for
+  each reply. They retain the original site's residual error. The
+  fixture applies the modeled IF filter before adding any test noise
+  and cutting the [Round Rock listening windows](../../../../../tests/tunnel_recorded_windows.hpp).
+  It uses no local FM-D audio. A value of 9 means added Gaussian noise
+  power 9 dB above the original full recording's mean power. `-inf`
+  means no added noise. The last number is the seed.
+* Only the exported `capture.tsv` and `capture.f32le` go to the GUI.
+  The seven columns describe sequence, UTC, dial, mode, discontinuity,
+  sample offset and length. They contain no estimated carrier, expected
+  text, prior positions or gateway decisions. The two results with 56
+  strong positions used different inputs. Equal counts alone cannot
+  distinguish them.
+
+Use the [tracked](../../../../../docs/building.md#reproduce-the-doppler-tracked-wide-if-pass)
+and [fixed](../../../../../docs/building.md#reproduce-the-fixed-wide-if-pass)
+recipes to regenerate the pairs in scratch space. The [archive manifest](../SHA256SUMS)
+covers the screenshots and original sources. The screenshots preserve
+the user-visible inbox, UTC and verification result for each comparison.
+The derived audio pairs are regenerable. Neither the simulated filter
+nor a verified page establishes the analog passband of the local radio.

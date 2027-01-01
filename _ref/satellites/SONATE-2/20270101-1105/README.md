@@ -6,6 +6,15 @@ It needed neither station audio nor an earlier page. The verification checks
 message integrity and does not authenticate the sender. The separate [combined
 result](replay/positions.tsv) recovered the same text.
 
+The [original GUI comparison](replay/README.md#normal-application)
+verified externally demodulated FM audio and missed the nominal IF.
+The [later desktop checks](replay/README.md#later-desktop-replays-of-wide-if)
+verified Wide IF directly from both Alamogordo and Fort Worth, separately.
+The [archived schedule and dial checks](../../../../docs/validation.md#doppler-tracked-wide-if-on-the-round-rock-pass)
+compare the predicted receive and transmit frequencies to the station
+records. Neither the later decoder nor a remote signal changes the
+live station result.
+
 ## Station and pass
 
 The operator was at the Round Rock Public Library parking garage, Texas.
@@ -119,8 +128,11 @@ after decoding regenerated the entire 96-character field from the verified
 page. **All 13 matched** the original gateway information fields exactly.
 The missing lanes remain unobserved in the analog counts.
 
-The first 20 played fields, from 11:05:14 through 11:07:06 UTC, had no
-strong web lane or matching gateway report. The longest such gap between
+In this original FM analysis the first 20 played fields, from 11:05:14
+through 11:07:06 UTC, had no strong web lane or matching gateway report.
+The [later IF analysis](receiver/README.md#what-happened-during-the-apparent-silences)
+found at least three correct strong lanes on eight of those keys. The
+longest gap in the original timeline between
 positive observations spanned five played fields from 11:08:26 through
 11:08:50, just after the predicted station peak. The other two keys
 in that interval were quiet by design. No receiver here measures every

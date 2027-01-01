@@ -3,9 +3,18 @@
 **The original IF contains a recoverable page.** On the Round Rock pass,
 1 January 2027 at 11:05 UTC, the normal GUI [verified `ab3pi` from
 externally FM-demodulated Alamogordo audio](../replay/README.md). Its
-nominal IF input failed on the same recording. That discrepancy remains
-a concern in the operating receiver. **No application, radio setting or
+nominal IF input failed on the same recording. That discrepancy motivated
+this investigation. **No application, radio setting or
 operating demodulator changed in this study.**
+
+**Subsequent application changes.** The [later GUI evidence](../replay/README.md#later-desktop-replays-of-wide-if)
+shows direct recovery from both original IF recordings. The
+[unified receiver](../../../../../docs/satellite-tunnel.md#unified-rapid-if-search)
+uses the received carrier without an FM discriminator. The
+[downlink tracking tests](../../../../../docs/validation.md#doppler-tracked-wide-if-on-the-round-rock-pass)
+add modeled oscillator error and real half-duplex gaps. The physical
+radio's IF response and the cause of the local FM-D failure remain open.
+The comparisons below retain their original decoder and input conditions.
 
 Tracking the phase of a narrow carrier in the recorded IF made a much
 larger difference here than simply widening the passband. With this

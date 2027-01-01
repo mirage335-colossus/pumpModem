@@ -143,7 +143,11 @@ For example, with +3.5 kHz predicted Doppler the radio tunes to
 145.828500 MHz. A further +4 kHz error now puts the carrier at 16 kHz
 in normal IF. Spacecraft and ground oscillator errors, prediction error
 and motion during a dial hold share this residual range. Sidebands can
-be lost before the center reaches the limit.
+be lost before the center reaches the limit. The [planner](#receiving-a-displaced-signal)
+allows ±4 kHz of uncertainty with Wide IF headroom and ±200 Hz when
+busy. The 240 and 500 Hz [dial-step thresholds](#passive-wide-if-doppler-steps)
+apply to predicted motion. They do not narrow the field search to those
+values. Leave a measured echo offset out of the next uplink correction.
 [Icom's FM selectivity specification](https://www.icomjapan.com/lineup/products/131/?open=1)
 and the [manual's IF output description](https://icomuk.co.uk/files/icom/pdf/productmanual/ic-7100_eng_paper_0.pdf#page=30)
 do not establish the usable USB transfer function at every offset.
@@ -307,9 +311,12 @@ The [23:26 UTC IC-7100 recording](../_ref/satellites/SONATE-2/20261231-2326/READ
 opens directly in Replay pass. Its [six web streams](../_ref/satellites/SONATE-2/20261231-2326/replay/README.md)
 required conversion and independent timing estimates.
 
-The [1 January Round Rock pass](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md)
-verified a Rapid message in the normal GUI from Alamogordo FM-D audio alone.
-The nominal 12 kHz IF replay failed in that build. For an
+In the [1 January Round Rock comparison](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#normal-application)
+the original GUI verified a Rapid message from Alamogordo FM-D audio
+alone. The nominal 12 kHz IF replay failed in that build. The
+[later GUI replays](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#later-desktop-replays-of-wide-if)
+verified the page directly from the original IF at both Alamogordo
+and Fort Worth independently. For an
 independently tuned radio supplying demodulated FM audio, select **Manual**,
 **Rate divider → Auto**, **SONATE-2 FM-D** and the matching channel and key.
 Tune the downlink and follow Doppler at the radio. Network arrival time
@@ -2091,8 +2098,9 @@ source-specific conflicts visible. Preserve a local-only branch when combining
 sites and count remote outages separately from failed detections.
 The [mission team reports](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/)
 half-duplex operation and a greeting every two minutes while active, with no
-one-minute timeout documented. The observed 56-second middle gap does not
-establish a duty limit or its cause. See the
+one-minute timeout documented. Fourteen intervening scheduled keys
+occupied 56 seconds. The [listening report and strong-decision times](satellite-tunnel-reception.md#timing-gaps-and-local-setup)
+measure different intervals. None establishes a duty limit. See the
 [position-by-position analysis](../_ref/satellites/SONATE-2/20261231-1048/combine/README.md)
 and [raw IF energy check](../_ref/satellites/SONATE-2/20261231-1048/combine/energy/README.md).
 

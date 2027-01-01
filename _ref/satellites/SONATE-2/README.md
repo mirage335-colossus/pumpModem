@@ -26,8 +26,19 @@ when comparing radio input modes. A fixed web latency can change the outcome.
 The [subsequent IF study](20270101-1105/receiver/README.md) preserves
 that failure and compares corrected tuning, carrier phase, one or both
 sidebands, FM audio and direct waveform matching. With offline carrier
-referencing, even Fort Worth alone supplied a verified page. The
-application's IF implementation remains unchanged.
+referencing, even Fort Worth alone supplied a verified page. That
+offline study left the application unchanged.
+
+**Later receiver result.** The [desktop Wide IF replays](20270101-1105/replay/README.md#later-desktop-replays-of-wide-if)
+verified the page from each original web IF independently, with 118
+strong Rapid positions at Alamogordo and 104 at Fort Worth. The
+[controlled receiver](../../../docs/satellite-tunnel.md#wide-if-echoes-on-a-scheduled-sonate-2-send)
+tracks predicted downlink Doppler and searches the remaining frequency
+error in the captured IF. The [tracked comparison](../../../docs/validation.md#doppler-tracked-wide-if-on-the-round-rock-pass)
+tests that separation with added error, noise and the actual local
+listening intervals. Round Rock recorded FM-D during transmission and
+only a short passive IF tail afterward. No replay reconstructs the
+missing local Wide IF signal.
 
 The [96-slot timeline](20270101-1105/field-timeline.tsv) connects playback,
 local decisions, web observations and gateway reports. The [field audit](20270101-1105/README.md#evidence-by-scheduled-time)

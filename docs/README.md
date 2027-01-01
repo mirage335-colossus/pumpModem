@@ -38,10 +38,13 @@ preserve the [10:48 UTC web recordings and GUI decisions](../_ref/satellites/SON
 and the [23:26 UTC IC-7100 audio, six web streams and Balanced reception analysis](../_ref/satellites/SONATE-2/20261231-2326/README.md).
 The [1 January Round Rock Rapid archive](../_ref/satellites/SONATE-2/20270101-1105/README.md)
 links the GUI settings, IC-7100 and web recordings, all 96 scheduled slots
-and the verified Alamogordo FM-D replay. The current raw-IF receive route and
-its full-pass replay checks are documented in the
-[SONATE-2 receiver notes](satellite-tunnel.md#replay-a-recorded-sonate-2-pass)
-and [build guide](building.md#satellite-tunnel).
+and the original FM-D success and IF failure. See the
+[later Wide IF desktop results](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#later-desktop-replays-of-wide-if)
+for independent decodes from Alamogordo and Fort Worth. The
+[operating guide](satellite-tunnel.md#wide-if-echoes-on-a-scheduled-sonate-2-send),
+[Doppler and residual error tests](validation.md#doppler-tracked-wide-if-on-the-round-rock-pass)
+and [replay recipes](building.md#reproduce-the-doppler-tracked-wide-if-pass)
+explain the receive dial, modeled impairments and remaining hardware limits.
 The [1 January RS-44 Cedar Park pass](../_ref/satellites/RS-44/20270101-0125/README.md)
 preserves the 15 web-radio recordings, Matrix tone and SNR measurements,
 scheduled IC-7100 transmit observations, GUI replay evidence and reception
