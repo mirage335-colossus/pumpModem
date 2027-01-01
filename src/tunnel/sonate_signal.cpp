@@ -2,6 +2,7 @@
 
 #include "datapump/tunnel/symbols.hpp"
 #include "search_tasks.hpp"
+#include "sonate_history.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -168,6 +169,22 @@ float Ranked::ratio() const {
     return hits[v].vote / std::max(1.e-15f, other);
 }
 
+float Ranked::separation() const {
+    float first=0,second=0,sum=0;
+    for(const auto& h:hits) {
+        sum+=h.vote;
+        if(h.vote>first) {second=first;first=h.vote;}
+        else second=std::max(second,h.vote);
+    }
+    // Center first so a nearly flat bank cannot lose the variance through
+    // cancellation. Equal leaders and silent lanes carry no separation.
+    if(first==second)return 0;
+    const float mean=sum/choices;
+    float variance=0;
+    for(const auto& h:hits)variance+=(h.vote-mean)*(h.vote-mean);
+    return variance>0?(first-second)/std::sqrt(variance/choices):0;
+}
+
 struct Bank::Impl {
     // Correlate both marker families (current and adjacent pilots)
     // and the single-byte marker in one pass. Pad to two float4 groups.
@@ -186,6 +203,7 @@ struct Bank::Impl {
         Row sum, diff;
         std::array<Complex, training> pilot{};
         std::array<Markers,training> markers{};
+        std::array<Complex,training> balanced{},rapid{};
         std::array<Complex, body> rotation{};
         std::array<Complex, body> pair_rotation{};
         std::array<Complex, body> rapid_rotation{};
@@ -202,6 +220,19 @@ struct Bank::Impl {
     mutable std::vector<Complex> audio;
     mutable std::vector<double> power;
     mutable std::vector<Pair> letters;
+    // The two complex inputs keep independent phase, power and character
+    // histories. FP32 is sufficient for these bounded, energy-normalized
+    // windows. The original real-input workspace retains its arithmetic.
+    mutable std::array<std::vector<Complex>,2> sideband_audio;
+    mutable std::array<std::vector<float>,2> sideband_power;
+    mutable std::array<std::vector<Pair>,2> sideband_letters;
+
+    template<class Power>
+    struct LaneWork {
+        std::vector<Complex>& audio;
+        std::vector<Power>& power;
+        std::vector<Pair>& letters;
+    };
 
     explicit Impl(unsigned slot) : slot(slot) {
         const auto alphabet = binary_alphabet();
@@ -274,7 +305,11 @@ struct Bank::Impl {
             make_pilot(rapid_zero,3);
             make_pilot(rapid_field((slot+slots-1)%slots,{0,0,0,0}),4);
             make_pilot(rapid_field((slot+1)%slots,{0,0,0,0}),5);
-            for(unsigned k=0;k<training;++k)b.markers[k].set(6,b.pilot[k]);
+            for(unsigned k=0;k<training;++k) {
+                b.markers[k].set(6,b.pilot[k]);
+                b.balanced[k]=b.markers[k].at(0);
+                b.rapid[k]=b.markers[k].at(3);
+            }
             const auto a = character_baseband(alphabet[0], state);
             const auto d = character_baseband(alphabet[1], state);
             if(std::abs(advance(a) + advance(d)) > .0001)
@@ -357,88 +392,199 @@ struct Bank::Impl {
         }
     }
 
-    template<std::size_t N>
-    void search_lanes(std::span<const float> samples,std::array<Ranked,N>& out,float hz,
-                      unsigned stride,Hit* shared_timing,float* strongest_competitor,
-                      bool pilot_only) const {
+    template<std::size_t N,class Power,std::size_t Channels>
+    void search_prepared(const std::array<LaneWork<Power>,Channels>& work,
+                         std::array<Ranked,N>& out,float hz,unsigned stride,
+                         Hit* shared_timing,float* strongest_competitor,
+                         bool pilot_only,float score_scale,Hit* rapid_peak=nullptr) const {
         static_assert(N==2||N==4);
+        static_assert(Channels==1||Channels==2);
         constexpr unsigned marker=N==2?0:3;
-        if(samples.size()<extent||samples.size()>maximum_window||!stride||width%stride||
-           !std::isfinite(hz)||std::abs(hz)>100)
-            throw std::invalid_argument("SONATE multi-byte search window");
-        audio.resize(samples.size());
-        power.resize(audio.size()+1);
-        letters.resize(audio.size());
-        for(std::size_t i=0;i<audio.size();++i) {
-            if(!std::isfinite(samples[i])||std::abs(samples[i])>1.e6f)
-                throw std::invalid_argument("invalid SONATE audio sample");
-            audio[i]=samples[i]*std::polar(1.f,float(-tau*hz*i/sample_rate));
-            power[i+1]=power[i]+std::norm(audio[i]);
-        }
-        const unsigned starts=unsigned(audio.size())-extent+1;
+        const unsigned starts=unsigned(work[0].audio.size())-extent+1;
         const auto& map=N==2?pair_indices:rapid_indices;
         float best_competitor=0;
         for(unsigned state=0;state<2;++state) {
             const auto& b=basis[state];
             const auto& rotations=N==2?b.pair_rotation:b.rapid_rotation;
-            if(!pilot_only) {
-                for(unsigned at=training;at+width<=audio.size();at+=stride) {
+            if(!pilot_only)for(const auto& channel:work) {
+                // Aligned scoring consumes only 86 character positions.
+                // Avoid computing the other 79 phase residues per character.
+                const auto phases=std::min(starts,width);
+                for(unsigned residue=0;residue<phases;residue+=stride)
+                for(unsigned at=training+residue;at+width<=channel.audio.size();at+=width) {
                     Complex sum{},diff{};
                     for(unsigned k=0;k<width;++k) {
-                        sum+=audio[at+k]*b.sum[k];
-                        diff+=audio[at+k]*b.diff[k];
+                        sum+=channel.audio[at+k]*b.sum[k];
+                        diff+=channel.audio[at+k]*b.diff[k];
                     }
-                    letters[at]={sum,diff};
+                    channel.letters[at]={sum,diff};
                 }
             }
             for(unsigned i=0;i<starts;i+=stride) {
-                const double pilot_power=power[i+training]-power[i];
-                if(pilot_only&&pilot_power<1.e-14)continue;
-                Markers sums;
-                for(unsigned k=0;k<training;++k)sums.accumulate(audio[i+k],b.markers[k]);
-                const auto expected=sums.at(marker);
-                if(shared_timing&&pilot_power>=1.e-14) {
-                    const auto score=float(2.*std::norm(expected)/pilot_power);
-                    if(score>shared_timing->vote)*shared_timing={score,i,state,hz};
-                    if(strongest_competitor) {
-                        for(unsigned j=0;j<7;++j) {
-                            if(j==marker)continue;
-                            // Balanced keeps its existing adjacent markers
-                            // and competes against the current Rapid marker.
-                            if constexpr(N==2)if(j==4||j==5)continue;
-                            best_competitor=std::max(best_competitor,
-                                float(2.*std::norm(sums.at(j))/pilot_power));
+                std::array<Markers,Channels> sums{};
+                std::array<Power,Channels> pilot_power{};
+                bool nonempty=false;
+                for(unsigned c=0;c<Channels;++c) {
+                    const auto& channel=work[c];
+                    pilot_power[c]=channel.power[i+training]-channel.power[i];
+                    nonempty|=pilot_power[c]>=1.e-14;
+                }
+                if(pilot_only&&!nonempty)continue;
+                for(unsigned c=0;c<Channels;++c) {
+                    const auto& channel=work[c];
+                    // Coarse acquisition needs only the requested marker(s).
+                    // Fine acquisition still compares every competing family.
+                    if(!strongest_competitor) {
+                        const auto& target=N==2?b.balanced:b.rapid;
+                        float re=0,im=0,rr=0,ri=0;
+                        for(unsigned k=0;k<training;++k) {
+                            const auto x=channel.audio[i+k];
+                            const auto v=target[k];
+                            re+=x.real()*v.real()-x.imag()*v.imag();
+                            im+=x.real()*v.imag()+x.imag()*v.real();
+                            if(rapid_peak) {
+                                const auto r=b.rapid[k];
+                                rr+=x.real()*r.real()-x.imag()*r.imag();
+                                ri+=x.real()*r.imag()+x.imag()*r.real();
+                            }
                         }
+                        sums[c].set(marker,{re,im});
+                        if(rapid_peak)sums[c].set(3,{rr,ri});
+                    } else {
+                        // All seven markers start with the same three
+                        // characters. Broadcast that common prefix once.
+                        constexpr unsigned prefix=3*width-skip;
+                        float re=0,im=0;
+                        for(unsigned k=0;k<prefix;++k) {
+                            const auto x=channel.audio[i+k],v=b.pilot[k];
+                            re+=x.real()*v.real()-x.imag()*v.imag();
+                            im+=x.real()*v.imag()+x.imag()*v.real();
+                        }
+                        sums[c].re.fill(re);sums[c].im.fill(im);
+                        for(unsigned k=prefix;k<training;++k)
+                            sums[c].accumulate(channel.audio[i+k],b.markers[k]);
+                    }
+                }
+                const auto marker_score=[&](unsigned j) {
+                    float value=0;
+                    for(unsigned c=0;c<Channels;++c)if(pilot_power[c]>=1.e-14)
+                        value+=float(double(score_scale)*std::norm(sums[c].at(j))/pilot_power[c]);
+                    return value;
+                };
+                if(shared_timing&&nonempty) {
+                    const auto score=marker_score(marker);
+                    if(score>shared_timing->vote)*shared_timing={score,i,state,hz};
+                    if(rapid_peak) {
+                        const auto rapid=marker_score(3);
+                        if(rapid>rapid_peak->vote)*rapid_peak={rapid,i,state,hz};
+                    }
+                    if(strongest_competitor)for(unsigned j=0;j<7;++j) {
+                        if(j==marker)continue;
+                        // Balanced keeps its existing adjacent markers
+                        // and competes against the current Rapid marker.
+                        if constexpr(N==2)if(j==4||j==5)continue;
+                        best_competitor=std::max(best_competitor,marker_score(j));
                     }
                 }
                 if(pilot_only)continue;
-                std::array<Table,N> z{};
-                z[0][0]=expected;
-                for(unsigned j=0;j<body;++j) {
-                    const auto [m,n,lane,a,d]=map[j];
-                    const auto& l=letters[i+training+width*j];
-                    z[lane][m]+=l.sum*rotations[j]*a;
-                    z[lane][n]+=l.diff*rotations[j]*d;
+                // Never add maxima taken at different starts or NRZI
+                // states. Each candidate first sums the two simultaneous
+                // independently phased channel powers, then competes.
+                std::array<std::array<float,choices>,N> scores{};
+                for(unsigned c=0;c<Channels;++c) {
+                    const auto& channel=work[c];
+                    std::array<Table,N> z{};
+                    z[0][0]=sums[c].at(marker);
+                    for(unsigned j=0;j<body;++j) {
+                        const auto [m,n,lane,a,d]=map[j];
+                        const auto& l=channel.letters[i+training+width*j];
+                        z[lane][m]+=l.sum*rotations[j]*a;
+                        z[lane][n]+=l.diff*rotations[j]*d;
+                    }
+                    unsigned begin=i,end=i+training;
+                    for(unsigned lane=0;lane<N;++lane) {
+                        end+=width*(N==2?pair_body:rapid_lengths[lane]);
+                        const auto p=channel.power[end]-channel.power[begin];
+                        begin=end;
+                        if(p<1.e-14)continue;
+                        hadamard(z[lane]);
+                        const auto scale=float(double(score_scale)/p);
+                        for(unsigned v=0;v<choices;++v)
+                            scores[lane][v]+=std::norm(z[lane][v])*scale;
+                    }
                 }
-                // The first lane includes the pilot. Subsequent lanes
-                // discard the phase at each boundary and normalize locally.
-                unsigned begin=i,end=i+training;
                 for(unsigned lane=0;lane<N;++lane) {
-                    end+=width*(N==2?pair_body:rapid_lengths[lane]);
-                    const double p=power[end]-power[begin];
-                    begin=end;
-                    if(p<1.e-14)continue;
-                    hadamard(z[lane]);
-                    const auto scale=float(2./p);
                     for(unsigned v=0;v<choices;++v) {
-                        const auto vote=std::norm(z[lane][v])*scale;
                         auto& hit=out[lane].hits[v];
+                        const auto vote=scores[lane][v];
                         if(vote>hit.vote)hit={vote,i,state,hz};
                     }
                 }
             }
         }
         if(strongest_competitor)*strongest_competitor=best_competitor;
+    }
+
+    template<std::size_t N>
+    void search_lanes(std::span<const float> samples,std::array<Ranked,N>& out,float hz,
+                      unsigned stride,Hit* shared_timing,float* strongest_competitor,
+                      bool pilot_only,Hit* rapid_peak=nullptr) const {
+        if(samples.size()<extent||samples.size()>maximum_window||!stride||width%stride||
+           !std::isfinite(hz)||std::abs(hz)>100)
+            throw std::invalid_argument("SONATE multi-byte search window");
+        audio.resize(samples.size());
+        power.resize(audio.size()+1);
+        // Even the last pilot ends a full body before the window ends.
+        // Validate the tail too, but skip the unused oscillator work.
+        const auto used=pilot_only?samples.size()-extent+training:samples.size();
+        if(!pilot_only)letters.resize(audio.size());
+        for(std::size_t i=0;i<audio.size();++i) {
+            if(!std::isfinite(samples[i])||std::abs(samples[i])>1.e6f)
+                throw std::invalid_argument("invalid SONATE audio sample");
+            if(i>=used)continue;
+            audio[i]=samples[i]*std::polar(1.f,float(-tau*hz*i/sample_rate));
+            power[i+1]=power[i]+std::norm(audio[i]);
+        }
+        const std::array work{LaneWork<double>{audio,power,letters}};
+        search_prepared(work,out,hz,stride,shared_timing,strongest_competitor,pilot_only,2.f,rapid_peak);
+    }
+
+    void search_sidebands(std::span<const Complex> upper,std::span<const Complex> lower,
+                          std::array<Ranked,4>& out,float hz,unsigned stride,
+                          Hit* shared_timing,float* strongest_competitor,
+                          bool pilot_only) const {
+        if(upper.size()!=lower.size()||upper.size()<extent||upper.size()>maximum_window||
+           !stride||width%stride||!std::isfinite(hz)||std::abs(hz)>100)
+            throw std::invalid_argument("SONATE sideband search window");
+        const std::array inputs{upper,lower};
+        const auto used=pilot_only?upper.size()-extent+training:upper.size();
+        for(unsigned c=0;c<inputs.size();++c) {
+            sideband_audio[c].resize(upper.size());
+            sideband_power[c].resize(upper.size()+1);
+            sideband_power[c][0]=0;
+            if(!pilot_only)sideband_letters[c].resize(upper.size());
+        }
+        for(std::size_t i=0;i<upper.size();++i) {
+            const auto rotation=i<used?std::polar(1.f,float(-tau*hz*i/sample_rate)):Complex{};
+            for(unsigned c=0;c<inputs.size();++c) {
+                const auto v=inputs[c][i];
+                if(!std::isfinite(v.real())||!std::isfinite(v.imag())||std::norm(v)>1.e12f)
+                    throw std::invalid_argument("invalid SONATE sideband sample");
+                if(i>=used)continue;
+                auto& p=sideband_power[c];
+                auto& x=sideband_audio[c][i];
+                x=v*rotation;
+                p[i+1]=p[i]+std::norm(x);
+            }
+        }
+        const std::array work{
+            LaneWork<float>{sideband_audio[0],sideband_power[0],sideband_letters[0]},
+            LaneWork<float>{sideband_audio[1],sideband_power[1],sideband_letters[1]}};
+        // Analytic complex noise occupies about 2300 Hz on each side.
+        // Averaging bandwidth-corrected powers keeps the total noise vote
+        // near the real full-band baseline. A missing side contributes zero.
+        search_prepared(work,out,hz,stride,shared_timing,strongest_competitor,pilot_only,
+                        2300.f/(2.f*6000.f));
     }
 };
 
@@ -470,6 +616,17 @@ void Bank::search_rapid(std::span<const float> samples,std::array<Ranked,4>& out
     if(shared_timing)*shared_timing={};
     if(strongest_competitor)*strongest_competitor=0;
     impl_->search_lanes(samples,out,hz,stride,shared_timing,strongest_competitor,pilot_only);
+}
+void Bank::search_sidebands(std::span<const std::complex<float>> upper,
+                           std::span<const std::complex<float>> lower,
+                           std::array<Ranked,4>& out,float hz,unsigned stride,
+                           Hit* shared_timing,float* strongest_competitor,
+                           bool pilot_only) const {
+    if(!impl_)throw std::logic_error("moved SONATE bank");
+    if(shared_timing)*shared_timing={};
+    if(strongest_competitor)*strongest_competitor=0;
+    impl_->search_sidebands(upper,lower,out,hz,stride,shared_timing,
+                           strongest_competitor,pilot_only);
 }
 bool Decision::strong() const {
     return vote > 65 && ratio > 1.055 && marker_ok();
@@ -504,7 +661,7 @@ struct Detector::Impl {
 
     template<std::size_t N>
     std::array<Decision,N> decide_lanes(unsigned i, std::span<const float> x,
-        double relative_start, double center, double half, double nominal, bool track, double score_scale);
+        double relative_start, double center, double half, double nominal, bool track, double score_scale,PilotReuse* reuse);
 
     void observe(const Decision& anchor,bool locked,bool enabled) {
         if(!enabled)return;
@@ -652,7 +809,7 @@ Decision Detector::decide(unsigned i, std::span<const float> x, double relative_
 template<std::size_t N>
 std::array<Decision,N> Detector::Impl::decide_lanes(
         unsigned i,std::span<const float> x,double relative_start,double center,
-        double half,double nominal,bool track,double score_scale) {
+        double half,double nominal,bool track,double score_scale,PilotReuse* reuse) {
     using namespace std::chrono;
     const auto started = steady_clock::now();
     if (!(score_scale > 0 && score_scale <= 1.) || i >= slots ||
@@ -708,8 +865,8 @@ std::array<Decision,N> Detector::Impl::decide_lanes(
     // Use the same pilot acquisition, frequency grid and tracking for
     // every multi-byte profile. A worker reuses its bank across tones.
     static_assert(N==2||N==4);
-    const auto pilot=[&](std::span<const float> offsets,unsigned stride) {
-        std::array<Hit,14> pilots{};
+    const auto pilot=[&](std::span<const float> offsets,unsigned stride,bool coarse=false) {
+        std::array<Hit,14> pilots{},rapid{};
         std::array<float,14> competitors{};
         if(offsets.size()>pilots.size())throw std::logic_error("SONATE pilot sweep overflow");
         detail::search_tasks<7>(unsigned(offsets.size()),[&](unsigned start,unsigned workers) {
@@ -717,11 +874,19 @@ std::array<Decision,N> Detector::Impl::decide_lanes(
             std::array<Ranked,N> scratch{};
             for(unsigned j=start;j<offsets.size();j+=workers) {
                 if constexpr(N==2)
-                    bank.search_pair(window,scratch,offsets[j],stride,&pilots[j],&competitors[j],true);
+                    bank.impl_->search_lanes(window,scratch,offsets[j],stride,&pilots[j],
+                        coarse?nullptr:&competitors[j],true,coarse&&reuse?&rapid[j]:nullptr);
                 else
-                    bank.search_rapid(window,scratch,offsets[j],stride,&pilots[j],&competitors[j],true);
+                    bank.search_rapid(window,scratch,offsets[j],stride,&pilots[j],
+                                      coarse?nullptr:&competitors[j],true);
             }
         });
+        if(N==2&&coarse&&reuse) {
+            reuse->samples.assign(window.begin(),window.end());
+            reuse->pilot=i;
+            reuse->nominal=nominal;
+            reuse->rapid_hz=std::ranges::max_element(rapid,{},&Hit::vote)->hz;
+        }
         const auto peak=*std::ranges::max_element(pilots,{},&Hit::vote);
         return std::pair{peak,*std::ranges::max_element(competitors)};
     };
@@ -730,7 +895,9 @@ std::array<Decision,N> Detector::Impl::decide_lanes(
     if(!locked) {
         std::array<float,14> coarse{}; // Include the unshifted carrier at index 13.
         for(int delta=-6;delta<=6;++delta)coarse[delta+6]=float(nominal+delta);
-        best=pilot(coarse,4).first.hz;
+        if(N==4&&reuse&&reuse->pilot==i&&reuse->nominal==nominal&&
+           std::ranges::equal(window,reuse->samples))best=reuse->rapid_hz;
+        else best=pilot(coarse,4,true).first.hz;
     }
     const auto [peak,competitor]=pilot(std::array{best-.5f,best,best+.5f},2);
     if(peak.vote>0) {
@@ -748,6 +915,7 @@ std::array<Decision,N> Detector::Impl::decide_lanes(
             const auto& hit=rank.hits[d.value];
             d.vote=hit.vote*score_scale;
             d.ratio=rank.ratio();
+            d.separation=rank.separation();
             d.delay=relative_start+double(lo+peak.start)/sample_rate;
             d.hz=peak.hz;
             d.polarity=int(hit.polarity);
@@ -765,16 +933,16 @@ std::array<Decision,N> Detector::Impl::decide_lanes(
 
 std::array<Decision,2> Detector::decide_pair(
         unsigned i,std::span<const float> x,double relative_start,double center,
-        double half,double nominal,bool track,double score_scale) {
+        double half,double nominal,bool track,double score_scale,PilotReuse* reuse) {
     if(!impl_)throw std::logic_error("moved SONATE detector");
-    return impl_->decide_lanes<2>(i,x,relative_start,center,half,nominal,track,score_scale);
+    return impl_->decide_lanes<2>(i,x,relative_start,center,half,nominal,track,score_scale,reuse);
 }
 
 std::array<Decision,4> Detector::decide_rapid(
         unsigned i,std::span<const float> x,double relative_start,double center,
-        double half,double nominal,bool track,double score_scale) {
+        double half,double nominal,bool track,double score_scale,PilotReuse* reuse) {
     if(!impl_)throw std::logic_error("moved SONATE detector");
-    return impl_->decide_lanes<4>(i,x,relative_start,center,half,nominal,track,score_scale);
+    return impl_->decide_lanes<4>(i,x,relative_start,center,half,nominal,track,score_scale,reuse);
 }
 
 } // namespace datapump::tunnel::sonate

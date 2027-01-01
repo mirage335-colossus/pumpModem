@@ -23,7 +23,7 @@ if(NOT TARGET datapump_gui_application)
     src/tunnel/security.cpp src/tunnel/transmit.cpp src/tunnel/symbols.cpp
     src/tunnel/receiver.cpp src/tunnel/sideband.cpp src/tunnel/tracking.cpp src/tunnel/stream.cpp src/tunnel/mission.cpp src/tunnel/simulation.cpp
     src/tunnel/sonate.cpp src/tunnel/sonate_signal.cpp src/tunnel/sonate_page.cpp
-    src/tunnel/sonate_projection.cpp src/tunnel/sonate_receiver.cpp)
+    src/tunnel/sonate_projection.cpp src/tunnel/sonate_matched.cpp src/tunnel/sonate_receiver.cpp)
   target_include_directories(datapump_tunnel PUBLIC include)
   target_link_libraries(datapump_tunnel PRIVATE datapump_fast datapump_satellite datapump_fft datapump OpenSSL::Crypto)
   add_library(datapump_gui_application STATIC EXCLUDE_FROM_ALL

@@ -516,6 +516,42 @@ void if12_projection_offset_bounds_and_chunk_continuity() {
           "projection rejected the inclusive positive IF bound");
 }
 
+void if12_projector_preserves_bell_202_tones() {
+    constexpr double amplitude = .5;
+    // These frequencies map to the USB carrier, both Bell-202 tone offsets,
+    // and the previously notched intermediate offset after nominal mixing.
+    for(const double input_hz : {12000., 13200., 13275., 14200.}) {
+        std::vector<float> capture(rate);
+        for(std::size_t n = 0; n < capture.size(); ++n)
+            capture[n] = static_cast<float>(amplitude *
+                std::cos(2 * std::numbers::pi * input_hz * n / rate));
+
+        IfAudioProjector projector;
+        const auto output = projector.process(capture, true);
+        check(output.size() == capture.size(), "IF tone projection changed its sample count");
+        double power = 0;
+        for(std::size_t n = 512; n < output.size(); ++n)
+            power += static_cast<double>(output[n]) * output[n];
+        const double rms = std::sqrt(power / (output.size() - 512));
+        check(std::abs(rms - amplitude / std::sqrt(2.)) < .008,
+              "IF projection attenuated the carrier or a Bell-202 tone");
+    }
+
+    // Inverted IF must still put the carrier at the same positive USB-D tone.
+    std::vector<float> inverted(rate);
+    for(std::size_t n = 0; n < inverted.size(); ++n)
+        inverted[n] = static_cast<float>(amplitude *
+            std::cos(2 * std::numbers::pi * 12000. * n / rate));
+    IfAudioProjector projector;
+    const auto output = projector.process(inverted, true, true);
+    double power = 0;
+    for(std::size_t n = 512; n < output.size(); ++n)
+        power += static_cast<double>(output[n]) * output[n];
+    const double rms = std::sqrt(power / (output.size() - 512));
+    check(std::abs(rms - amplitude / std::sqrt(2.)) < .008,
+          "inverted IF projection changed the retained carrier gain");
+}
+
 void if12_projected_sensitive_payload_decode() {
     for(const unsigned divider:{5u,10u}) {
         const auto bytes=std::vector<std::uint8_t>(tunnel::stripe_bytes(divider,true),0);
@@ -570,6 +606,7 @@ int main() try {
     stale_usb_tile_uses_local_carrier_prior();
     if12_projects_to_usb_audio();
     if12_projection_offset_bounds_and_chunk_continuity();
+    if12_projector_preserves_bell_202_tones();
     if12_projected_sensitive_payload_decode();
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';

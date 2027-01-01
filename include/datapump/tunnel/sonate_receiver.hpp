@@ -1,5 +1,6 @@
 #pragma once
 #include "datapump/tunnel/sonate_page.hpp"
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <functional>
@@ -29,7 +30,7 @@ struct Fit {double delay{},hz{}; unsigned support{};};
 Fit estimate(const Train&);
 Train rescore(const Windows&,const Train&);
 }
-enum class Input { fm, usb };
+enum class Input { fm, usb, if12, if12_inverted };
 // Physical block UTCs are clock estimates. Explicit discontinuities always
 // interrupt reception, even when consecutive timestamps agree.
 inline constexpr double capture_gap_seconds=.05;
@@ -58,7 +59,12 @@ struct Reception {
 struct PassSummary {
     std::bitset<coordinates> positions;
     unsigned fields=0, quiet=0, controls=0, control_hits=0, rejected=0;
-    unsigned strong() const {return unsigned(positions.count());}
+    // Never form a union of two competing trials for a coverage claim.
+    std::array<std::bitset<coordinates>,2> history_positions;
+    unsigned strong() const {
+        return unsigned(std::max({positions.count(),history_positions[0].count(),
+                                  history_positions[1].count()}));
+    }
 };
 
 // Serial owner of 48 kHz capture blocks. UTC denotes the first sample.
@@ -95,6 +101,11 @@ public:
     Reception observe_pair(double key_utc,const std::array<Decision,2>&);
     Reception observe_rapid(double key_utc,const std::array<Decision,4>&);
 private:
+    friend class ProfileReceiver;
+    friend struct IfComparison;
+    struct ProjectionCache;
+    std::optional<Reception> consume_block(double,std::span<const float>,bool,Input,
+                                            const AlternateProjection&,ProjectionCache&);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

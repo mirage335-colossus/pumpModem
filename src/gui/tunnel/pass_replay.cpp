@@ -49,7 +49,7 @@ Number number(std::string_view s) {
     return value;
 }
 
-enum class Mode { fm, usb, normal_if, inverted_if };
+using Mode=sn::Input;
 struct Block {
     std::uint64_t seq;
     double utc,dial;
@@ -72,8 +72,8 @@ Block parse(std::string_view line,std::uint64_t expected,unsigned columns) {
     Mode mode;
     if(fields[3]=="FM-D")mode=Mode::fm;
     else if(fields[3]=="USB-D")mode=Mode::usb;
-    else if(fields[3]=="IF")mode=Mode::normal_if;
-    else if(fields[3]=="IF-inverted")mode=Mode::inverted_if;
+    else if(fields[3]=="IF")mode=Mode::if12;
+    else if(fields[3]=="IF-inverted")mode=Mode::if12_inverted;
     else throw Error("Unknown audio mode in the pass recording.");
     if(fields[4]!="0"&&fields[4]!="1")throw Error("Invalid pass discontinuity flag.");
     Block b{number<std::uint64_t>(fields[0]),number<double>(fields[1]),number<double>(fields[2]),
@@ -100,7 +100,7 @@ Block parse(std::string_view line,std::uint64_t expected,unsigned columns) {
         // requested interval must end on the block carrying its projection.
         const double end=b.utc+double(b.count)/rate;
         const double view_end=view.utc+double(view.count)/rate;
-        if(!b.correction||(mode!=Mode::normal_if&&mode!=Mode::inverted_if)||
+        if(!b.correction||(mode!=Mode::if12&&mode!=Mode::if12_inverted)||
            !std::isfinite(view.utc)||view.utc<0||!view.count||view.count>84'000||
            !(std::abs(view.offset)<=4000.&&std::abs(view.first)<=500.&&std::abs(view.last)<=500.)||
            view.utc<end-2.-sn::capture_gap_seconds||view_end<b.utc-sn::capture_gap_seconds||
@@ -173,14 +173,14 @@ std::string replay_pass(const fs::path& index,const Settings& s,const Events& ev
     unsigned restored_views=0,unavailable_views=0;
     std::uint64_t offset=0;
     std::uintmax_t consumed=map.gcount();
-    bool nominal=false,tracked=false,has_if=false;
+    bool nominal_usb=false,tracked=false,has_if=false;
     while(consumed<index_size) {
         if(stop.stop_requested())return std::string(cancelled);
         if(++rows>max_rows||!map.getline(line.data(),line.size())||map.eof())
             throw Error("Invalid, oversized or incomplete pass recording index.");
         consumed+=map.gcount();
         const auto b=parse({line.data(),std::size_t(map.gcount()-1)},offset,columns);
-        const bool wide=b.mode==Mode::normal_if||b.mode==Mode::inverted_if;
+        const bool wide=b.mode==Mode::if12||b.mode==Mode::if12_inverted;
         bool gap=b.gap;
         if(previous) {
             // Event records share this sequence. Missing sequence numbers
@@ -194,14 +194,15 @@ std::string replay_pass(const fs::path& index,const Settings& s,const Events& ev
                  (wide&&b.dial!=previous->dial)||std::abs(b.dial-previous->dial)>=1000.;
             if(gap)++gaps;
         }
-        auto samples=std::span(pcm).first(b.count);
-        read_pcm(audio,samples);
+        const auto captured=std::span(pcm).first(b.count);
+        read_pcm(audio,captured);
+        auto samples=captured;
         if(gap) {tracker.reset();search.reset();}
         std::vector<float> projected;
         if(wide) {
             has_if=true;
             if(columns==14)search.capture(b.utc,b.dial,samples,{});
-            projected=projector.process(samples,gap,b.mode==Mode::inverted_if);
+            projected=projector.process(samples,gap,b.mode==Mode::if12_inverted);
             if(projected.size()!=samples.size())throw Error("Invalid recorded IF input.");
             samples=projected;
         }
@@ -210,18 +211,20 @@ std::string replay_pass(const fs::path& index,const Settings& s,const Events& ev
         if(b.correction) {
             tracker.correct(samples,b.correction->first,b.correction->second);
             tracked=true;
-        } else nominal|=b.mode!=Mode::fm;
+        } else nominal_usb|=b.mode==Mode::usb;
         if(events.samples)events.samples(samples,b.mode!=Mode::fm);
         // Only the native receiver can request a window. Never pass it a
         // recorded decision or fill missing IF history with nominal audio.
         bool restored=false;
         sn::PageReceiver::AlternateProjection alternate;
         if(b.view)alternate=[&](double utc,std::size_t count) {
-            auto view=search.reproject(utc,count,b.mode==Mode::inverted_if,*b.view);
+            auto view=search.reproject(utc,count,b.mode==Mode::if12_inverted,*b.view);
             restored|=!view.empty();
             return view;
         };
-        collect(rx.consume(b.utc,samples,gap,b.mode==Mode::fm?sn::Input::fm:sn::Input::usb,alternate));
+        // IF tracking uses the recorded samples directly. Applying the USB
+        // display's recorded ramp to that carrier would correct it twice.
+        collect(rx.consume(b.utc,wide?captured:samples,gap,b.mode,alternate));
         if(b.view) {
             if(restored)++restored_views;
             else ++unavailable_views;
@@ -244,8 +247,9 @@ std::string replay_pass(const fs::path& index,const Settings& s,const Events& ev
 
     std::ostringstream summary;
     summary<<"Pass replay complete · "<<gaps<<" gaps";
-    if(tracked)summary<<" · recorded Doppler";
-    if(nominal)summary<<(tracked?" · some uncorrected USB/IF":" · nominal USB/IF only · no live tracking");
+    if(has_if)summary<<" · IF carrier tracking";
+    if(tracked)summary<<" · recorded Doppler on USB audio";
+    if(nominal_usb)summary<<(tracked?" · some nominal USB-D":" · nominal USB-D");
     if(has_if&&columns==14)summary<<" · alternate IF views "<<restored_views<<" restored / "
                                    <<unavailable_views<<" unavailable";
     else if(has_if)summary<<" · alternate IF views not replayed";

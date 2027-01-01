@@ -655,7 +655,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_gui_legacy_rig PRIVATE datapump_gui_application datapump_satellite datapump_legacy datapump)
   add_test(NAME gui_legacy_rig COMMAND test_gui_legacy_rig)
   set_tests_properties(gui_legacy_rig PROPERTIES LABELS "gui" TIMEOUT 45)
-  foreach(component transmit security stream short_page simulation sonate sonate_page sonate_schedule sonate_live sonate_recording pass_replay offline radio receiver tracking sideband mission maintenance observation packet_carrier plots gui sensitivity pass probe probe_sweep endurance evolution sparse time_scan)
+  foreach(component transmit security stream short_page simulation sonate sonate_page sonate_schedule sonate_live sonate_recording sonate_if_recording pass_replay offline radio receiver tracking sideband mission maintenance observation packet_carrier plots gui sensitivity pass probe probe_sweep endurance evolution sparse time_scan)
     add_executable(test_tunnel_${component} tests/test_tunnel_${component}.cpp)
     target_include_directories(test_tunnel_${component} PRIVATE src)
     target_link_libraries(test_tunnel_${component} PRIVATE datapump_gui_application datapump_tunnel
@@ -668,6 +668,9 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     TUNNEL_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/forecast-aging.tle"
     SONATE_WINTER="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/sonate-winter.tle"
     SONATE_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/sonate-aging.tle")
+  target_compile_definitions(test_tunnel_sonate_if_recording PRIVATE
+    SONATE_IF_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20270101-1105")
+  set_tests_properties(tunnel_sonate_if_recording PROPERTIES TIMEOUT 480 RUN_SERIAL TRUE)
   target_compile_definitions(test_tunnel_sonate_recording PRIVATE
     SONATE_RECORDING="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20261229-2255"
     SONATE_DECEMBER31="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20261231-1048"

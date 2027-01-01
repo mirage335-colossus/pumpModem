@@ -41,23 +41,26 @@ const std::array<double, hilbert_size>& hilbert_taps() {
 const std::array<std::complex<double>, projection_tap_count>& projection_taps() {
     static const auto taps = [] {
         std::array<std::complex<double>, projection_tap_count> result{};
-        constexpr double low_hz = 200., high_hz = 3450.;
-        constexpr double center_hz = (low_hz + high_hz) * .5;
+        // After mixing, the 550 Hz audio carrier and both Bell-202 tones
+        // occupy the positive 200..3450 Hz band. Form that one-sided band
+        // by shifting a low-pass prototype. A real band-pass prototype
+        // shifted as-is would create another lobe on the opposite side,
+        // including a notch at the first FSK tone.
+        constexpr double cutoff_hz = 1625.;
+        constexpr double center_hz = 1825.;
         double sum = 0.;
         for(std::size_t k = 0; k < result.size(); ++k) {
             const double lag = static_cast<double>(k) - (result.size() - 1) / 2.;
-            const auto low = std::abs(lag) < 1e-12 ? 2. * low_hz / rate :
-                std::sin(2. * std::numbers::pi * low_hz * lag / rate) / (std::numbers::pi * lag);
-            const auto high = std::abs(lag) < 1e-12 ? 2. * high_hz / rate :
-                std::sin(2. * std::numbers::pi * high_hz * lag / rate) / (std::numbers::pi * lag);
-            const double ideal = high - low;
+            const double ideal = std::abs(lag) < 1e-12 ? 2. * cutoff_hz / rate :
+                std::sin(2. * std::numbers::pi * cutoff_hz * lag / rate) /
+                    (std::numbers::pi * lag);
             const double window = .42 - .5 * std::cos(2. * std::numbers::pi * k /
                     (result.size() - 1)) + .08 * std::cos(4. * std::numbers::pi * k /
                     (result.size() - 1));
-            const double magnitude = ideal * window;
+            const double value = ideal * window;
             const double angle = 2. * std::numbers::pi * center_hz * lag / rate;
-            result[k] = {magnitude * std::cos(angle), magnitude * std::sin(angle)};
-            sum += magnitude;
+            result[k] = {value * std::cos(angle), value * std::sin(angle)};
+            sum += value;
         }
         for(auto& tap : result)tap /= sum;
         return result;

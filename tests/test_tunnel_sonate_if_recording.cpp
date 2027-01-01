@@ -1,0 +1,406 @@
+// Full-pass operating-path regression for original 48 kHz SONATE-2 IF.
+// The replay decoder sees only PCM, UTC and IF mode. No side tables, prior
+// bytes, FM demodulation or transmitted payload enter receiver processing.
+#include "gui/tunnel/pass_replay.hpp"
+#include "tunnel_sonate_recording_input.hpp"
+#include "datapump/tunnel/sonate_receiver.hpp"
+#include "datapump/tunnel/sonate_projection.hpp"
+#include "tunnel/sonate_history.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <span>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+namespace fs=std::filesystem;
+using namespace datapump;
+using namespace datapump::gui::tunnel_ui;
+using namespace sonate_capture;
+namespace sn=tunnel::sonate;
+constexpr std::size_t block_samples=960;
+constexpr std::int64_t message_utc=1798801510;
+constexpr double clean=-std::numeric_limits<double>::infinity();
+
+void require(bool ok,std::string_view reason) {
+    if(!ok)throw std::runtime_error(std::string(reason));
+}
+
+struct TemporaryDirectory {
+    fs::path path=fs::temp_directory_path()/(
+        "datapump-sonate-if-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    TemporaryDirectory(){require(fs::create_directory(path),"cannot create IF replay test directory");}
+    ~TemporaryDirectory(){std::error_code error;fs::remove_all(path,error);}
+};
+
+void save_pair(const fs::path& directory,std::span<const std::int16_t> input,
+               double dial,double noise_db,unsigned seed,bool cut,double sample_time_shift) {
+    require(input.size()==pass_samples,"wrong full-pass PCM sample count");
+    auto pcm=prepare(input,noise_db,seed,cut);
+    little_endian(std::span(pcm));
+    std::ofstream raw(directory/"capture.f32le",std::ios::binary);
+    std::ofstream map(directory/"capture.tsv");
+    require(raw&&map,"cannot create the temporary IF capture pair");
+    map<<"seq\tutc\tdial_hz\tmode\tdiscontinuity\tsample_offset\tsamples\n"<<std::setprecision(17);
+    for(std::size_t offset=0,sequence=0;offset<pcm.size();offset+=block_samples,++sequence) {
+        const auto utc=opening+sample_time_shift+double(offset)/rate;
+        map<<sequence<<'\t'<<utc<<'\t'<<dial<<"\tIF\t"<<(offset==0)<<'\t'<<offset
+           <<'\t'<<block_samples<<'\n';
+        raw.write(reinterpret_cast<const char*>(pcm.data()+offset),
+                  std::streamsize(block_samples*sizeof(float)));
+    }
+    raw.close();map.close();
+    require(bool(raw)&&bool(map),"short temporary IF pair write");
+}
+
+unsigned run_replay(const fs::path& directory,bool expect_page) {
+    Settings settings;
+    settings.sonate_auto=true;
+    Events events;
+    unsigned deliveries=0;
+    events.received=[&](tunnel::Message message) {
+        ++deliveries;
+        require(message.bytes==Bytes{'a','b','3','p','i'},
+                "recorded IF delivered unexpected page contents");
+        require(message.utc==message_utc&&!message.file&&!message.authenticated&&
+                !message.save_allowed(),"recorded IF changed message time or trust attributes");
+    };
+    events.playback_complete=[] {throw std::runtime_error("receive replay attempted TX completion");};
+    const auto result=replay_pass(directory/"capture.tsv",settings,events,{});
+    std::cout<<result<<std::endl;
+    if(expect_page)
+        require(deliveries==1&&result.find("Rapid ")!=result.npos&&
+                result.find("Rapid ")+6<result.size()&&
+                result.find("1 verified",result.find("Rapid "))!=result.npos,
+                "Auto replay did not verify exactly one unsigned Rapid message");
+    else
+        require(deliveries==0,"negative IF control delivered a page");
+    return deliveries;
+}
+
+void case_replay(std::string_view mode,std::string_view site,bool expect_page,unsigned seed=7112) {
+    std::cout<<mode;
+    if(mode=="nm14")std::cout<<" seed "<<seed;
+    std::cout<<": "<<std::flush;
+    TemporaryDirectory output;
+    auto pcm=input_pcm(site);
+    const double noise_db=mode=="nm9"?9.:mode=="nm14"?14.:clean;
+    const double shift=mode=="nm-late"?-1.10:0.;
+    save_pair(output.path,pcm,site=="nm"?145815200.:145814690.,noise_db,
+              mode=="nm9"?7101:seed,mode=="nm-cut",shift);
+    (void)run_replay(output.path,expect_page);
+}
+
+// Bounded cost diagnostic. Do not treat short, cold measurements or
+// nominally independent stages as a whole-pass throughput guarantee.
+void cost(bool noisy) {
+    const auto pcm=prepare(input_pcm("nm"),noisy?14.:clean,7112,false);
+    constexpr unsigned first=30,last=42; // eight active Rapid keys, no complete page
+    const auto window=[&](unsigned k){return std::span(pcm).subspan((4*k+1)*rate,3*rate);};
+    const auto measure=[](const char* name,auto&& run) {
+        const auto wall=std::chrono::steady_clock::now();
+        const auto cpu=std::clock();
+        run();
+        const auto seconds=double(std::clock()-cpu)/CLOCKS_PER_SEC;
+        std::cout<<name<<" cpu-s "<<seconds<<" wall-s "
+                 <<std::chrono::duration<double>(std::chrono::steady_clock::now()-wall).count()<<'\n';
+    };
+    measure("project_if",[&] {
+        for(unsigned k=first;k<last;++k) {
+            const auto n=std::size_t(std::llround((sn::end_audio-sn::begin_audio)*rate));
+            require(!sn::project_if(window(k).first(n),false,sn::begin_audio).pcm.empty(),
+                    "missing IF projection");
+        }
+    });
+    const auto feed=[&](auto& receiver) {
+        for(unsigned k=first;k<last;++k) {
+            const auto samples=window(k);
+            for(unsigned i=0;i<samples.size();i+=block_samples)
+                (void)receiver.consume(opening+4.*k+1.+double(i)/rate,
+                    samples.subspan(i,block_samples),i==0,sn::Input::if12);
+        }
+        (void)receiver.finish_pass();
+    };
+    measure("carrier-only Rapid",[&] {feed(*sn::IfComparison::make(sn::IfTrials::reference));});
+    constexpr std::array profiles{sn::Profile::sensitive,sn::Profile::balanced,sn::Profile::rapid};
+    constexpr std::array names{"Sensitive","Balanced","Rapid"};
+    std::array<unsigned,3> strong{};
+    const auto coverage=[](const sn::PageReceiver& rx) {
+        const auto& pass=rx.last_pass();
+        require(pass.fields+pass.quiet==last-first,"incomplete timing slice");
+        return pass.strong();
+    };
+    for(unsigned i=0;i<profiles.size();++i)measure(names[i],[&] {
+        sn::PageReceiver rx({},"0",{},false,{},profiles[i]);
+        feed(rx);
+        strong[i]=coverage(rx);
+    });
+    measure("Auto",[&] {
+        sn::ProfileReceiver rx({},"0",false,sn::Profile::rapid,true);
+        feed(rx);
+        for(unsigned i=0;i<profiles.size();++i)
+            require(coverage(rx.at(i))==strong[i],"Auto changed single-profile coverage");
+    });
+}
+
+// Two chronological stretches of the same pass. Each contains only 12
+// active fields, hence at most 48 of the minimum 54 page coordinates.
+// Force the fitted matcher to establish its continuation independently of
+// any successful ordinary receiver on the same PCM.
+void matched_continuation() {
+    const auto pcm=prepare(input_pcm("nm"),clean,7201,false);
+    const auto rx=sn::IfComparison::make(sn::IfTrials::matched);
+    // Move by a multiple of both the 96-pilot and 225-key coordinate
+    // periods. The same two halves would verify if stale evidence leaked.
+    constexpr double later=7*7200*sn::spacing;
+    struct Segment {unsigned first; double shift; bool delivers;};
+    for(auto [first,shift,delivers]:std::array<Segment,4>{{
+            {18,0,false},{36,later,false},{18,0,false},{36,0,true}}}) {
+        unsigned active=0;
+        for(unsigned k=first;k<first+18;++k) {
+            const auto slot=sn::slot_at(opening+shift+4.*k);
+            active+=sn::field_plan(slot,sn::Profile::rapid).active;
+            for(unsigned i=0;i<3*rate;i+=block_samples) {
+                const auto offset=(4*k+1)*rate+i;
+                const auto result=rx->consume(slot.utc+1.+double(i)/rate,
+                    std::span(pcm).subspan(offset,block_samples),i==0,sn::Input::if12);
+                require(!result||!result->message,"matched continuation delivered before fitting");
+            }
+        }
+        require(active==12,"unexpected split-window geometry");
+        const auto hit=rx->finish_pass();
+        if(!delivers)require(!hit||!hit->message,"matched half-pass used stale evidence");
+        else {
+            require(hit&&hit->continuation&&hit->refined&&hit->ranked&&hit->message,
+                    "two partial matched histories failed to verify together");
+            const auto& m=*hit->message;
+            require(m.bytes==Bytes{'a','b','3','p','i'}&&m.utc==message_utc&&
+                    !m.file&&!m.authenticated&&!m.save_allowed(),"invalid matched continuation");
+        }
+    }
+}
+
+// Each trial acquires its own center and timing from identical samples.
+// Compare positives only after the ordinary decoder has emitted a message.
+// A negative control must deliver nothing on any path.
+void compare(std::string_view mode,double db,unsigned seed,bool match) {
+    const bool noise=mode=="noise",late=mode=="late";
+    const bool masked=mode=="intermittent",whole=mode=="whole";
+    const bool cut=mode=="cut"||late||mode=="half"||mode=="quarter"||masked;
+    require(cut||noise||whole||mode=="nm"||mode=="fw","unknown paired IF impairment");
+    require((std::isfinite(db)&&db>=-50&&db<=30)||(!noise&&db==clean),"invalid noise level");
+    const auto gain=masked?1.:mode=="half"?.5:mode=="quarter"?.25:0.;
+    auto pcm=prepare(input_pcm(mode=="fw"?"fw":"nm"),db,seed,cut,noise,gain,masked);
+    if(whole) {
+        require(db==clean,"whole recording fade expects -inf added noise");
+        for(std::size_t i=0;i<pcm.size();++i)pcm[i]*=float(sonate_capture::detail::carrier_envelope(i));
+    }
+    const auto reference=sn::IfComparison::make(match?sn::IfTrials::matched:sn::IfTrials::reference);
+    const auto history=sn::IfComparison::make(sn::IfTrials::history);
+    const auto joint=sn::IfComparison::make(sn::IfTrials::coherent);
+    struct Counts {
+        unsigned strong=0,quiet=0,delivered=0,first=0;
+        sn::Evidence broad,fitted;
+    };
+    Counts a,b,c;
+    const auto trace=[](Counts& c) {
+        return [&c](sn::Slot slot,std::string_view stage,unsigned lane,const sn::Decision& d) {
+            const auto field=sn::field_plan(slot,sn::Profile::rapid);
+            if(!field.active||lane>=field.count)return;
+            if(stage=="scheduled")c.broad.add(field.positions[lane],d);
+            if(stage=="fit-history"||stage=="fit-coherent")c.fitted.add(field.positions[lane],d);
+        };
+    };
+    std::array<std::array<sn::Decision,sn::coordinates>,3> picks{};
+    decltype(picks) off{};
+    std::array<std::vector<float>,3> gaps,control;
+    std::array<unsigned,3> verified{};
+    unsigned pilots=0;
+    if(match)reference->trace([&](sn::Slot slot,std::string_view stage,unsigned lane,const sn::Decision& d) {
+        if(stage=="match-pilot")++pilots;
+        constexpr std::array labels{"match-character","match-half","match-lane"};
+        constexpr std::array background{"off-character","off-half","off-lane"};
+        constexpr std::array passes{"verified-character","verified-half","verified-lane"};
+        const auto field=sn::field_plan(slot,sn::Profile::rapid);
+        for(unsigned j=0;j<labels.size();++j) {
+            if(stage==passes[j])++verified[j];
+            const bool displaced=stage==background[j];
+            if((stage!=labels[j]&&!displaced)||lane>=field.count)continue;
+            (displaced?control:gaps)[j].push_back(d.separation);
+            auto& pick=(displaced?off:picks)[j][field.positions[lane]];
+            if(d.separation>pick.separation)pick=d;
+        }
+    });
+    else reference->trace(trace(a));
+    history->trace(trace(b));
+    joint->trace(trace(c));
+    const auto result=[&](Counts& counts,unsigned k,const sn::Reception& r) {
+        counts.strong=std::max(counts.strong,r.strong);
+        if(r.quiet&&(r.decision.strong()||r.second.strong()||r.third.strong()||r.fourth.strong()))
+            ++counts.quiet;
+        if(!r.message)return;
+        const auto& m=*r.message;
+        require(!noise&&!late&&m.bytes==Bytes{'a','b','3','p','i'}&&m.utc==message_utc&&
+            !m.file&&!m.authenticated&&!m.save_allowed(),"unexpected paired delivery");
+        require(!counts.delivered++,"duplicate paired delivery");
+        counts.first=k;
+    };
+    const auto samples=std::span(pcm);
+    for(unsigned k=0;k<sn::slots;++k) {
+        const auto slot=sn::slot_at(opening+4.*k);
+        const auto offset=std::size_t((4*k+1)*rate)+(late?52800:0);
+        // Do not extend the shifted control by padding a partial tail.
+        for(unsigned start=0;start+block_samples<=3*rate&&offset+start+block_samples<=pcm.size();
+            start+=block_samples) {
+            const auto feed=[&](sn::PageReceiver& rx,Counts& c) {
+                if(auto r=rx.consume(slot.utc+1.+double(start)/rate,
+                    samples.subspan(offset+start,block_samples),start==0,sn::Input::if12))
+                    result(c,k+1,*r);
+            };
+            feed(*reference,a);
+            if(!match){feed(*history,b);feed(*joint,c);}
+        }
+    }
+    const auto began=std::chrono::steady_clock::now();
+    if(auto hit=reference->finish_pass())result(a,sn::slots,*hit);
+    const auto finish=std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count();
+    if(auto hit=history->finish_pass())result(b,sn::slots,*hit);
+    if(auto hit=joint->finish_pass())result(c,sn::slots,*hit);
+    // Ground truth for post-decode error accounting only.
+    std::array<unsigned,sn::coordinates> truth{};
+    std::ifstream table(fs::path(SONATE_IF_ARCHIVE)/"replay/positions.tsv");
+    std::string row;
+    require(bool(std::getline(table,row))&&row.find("verified_word")!=row.npos,"missing audit header");
+    for(unsigned i=0;i<truth.size();++i) {
+        require(bool(std::getline(table,row)),"missing audit row");
+        std::istringstream fields(row);
+        unsigned pos;
+        std::string skip;
+        require(bool(fields>>pos>>skip>>skip>>skip>>skip>>skip>>truth[i])&&pos==i&&truth[i]<256,
+                "invalid position audit");
+    }
+    if(match) {
+        constexpr std::array names{"character","half","lane"};
+        require(bool(a.delivered)==(verified[0]+verified[1]+verified[2]!=0),"matched verification mismatch");
+        if((mode=="nm"||mode=="fw")&&db==clean)
+            require(verified==std::array<unsigned,3>{1,1,1},
+                    "an independent matched IF trial failed on original audio");
+        for(unsigned j=0;j<3;++j) {
+            const auto& bank=picks[j];
+            if((mode=="nm"||mode=="fw")&&db==clean)
+                require(control[j].size()>=sn::source_count,
+                        "original-audio pass omitted the displaced waveform challenge");
+            const auto quantile=[](std::vector<float>& samples,unsigned percentile) {
+                if(samples.empty())return 0.f;
+                std::ranges::sort(samples);
+                return samples[(samples.size()-1)*percentile/100];
+            };
+            // Even if we donate the on-time pilot and omit the usual
+            // marker rejection, no displaced ranked page may verify.
+            std::vector<unsigned> null_order;
+            for(unsigned pos=0;pos<off[j].size();++pos)
+                if(off[j][pos].separation>0)null_order.push_back(pos);
+            if((mode=="nm"||mode=="fw")&&db==clean)
+                require(null_order.size()>=sn::source_count,"too few distinct displaced positions");
+            std::stable_sort(null_order.begin(),null_order.end(),[&](unsigned x,unsigned y) {
+                return off[j][x].separation>off[j][y].separation;
+            });
+            const auto reject_displaced=[&] {
+                sn::Observations background;
+                for(unsigned pos:null_order) {
+                    background.at[pos]=off[j][pos].value;
+                    if(background.count()>=sn::source_count&&background.count()%2==0)
+                        require(!background.verify(),"displaced matched control verified");
+                }
+            };
+            reject_displaced();
+            std::vector<unsigned> order;
+            for(unsigned pos=0;pos<bank.size();++pos)if(bank[pos].separation>0)order.push_back(pos);
+            std::stable_sort(order.begin(),order.end(),[&](unsigned x,unsigned y) {
+                return bank[x].separation>bank[y].separation;
+            });
+            unsigned wrong=0,head=0;
+            for(unsigned i=0;i<order.size();++i)if(bank[order[i]].value!=truth[order[i]]) {
+                ++wrong;
+                if(i<sn::source_count)++head;
+            }
+            std::cout<<mode<<' '<<db<<' '<<seed<<' '<<names[j]<<" pilots "<<pilots<<" choices "
+                     <<order.size()<<" wrong "<<wrong<<" wrong-in-first-54 "<<head
+                     <<" verified "<<verified[j]
+                     <<" median "<<quantile(gaps[j],50)
+                     <<" off-count "<<control[j].size()<<" off-median "<<quantile(control[j],50)
+                     <<" off-p90 "<<quantile(control[j],90)<<" finish-s "<<finish<<'\n';
+        }
+        return;
+    }
+    const auto errors=[&](const sn::Evidence& evidence) {
+        unsigned n=0;
+        for(unsigned i=0;i<sn::coordinates;++i) {
+            const auto& d=evidence.decisions[i];
+            if(d.strong()&&d.value!=truth[i])++n;
+        }
+        return n;
+    };
+    const auto print=[&](std::string_view name,const Counts& counts) {
+        std::cout<<mode<<' '<<db<<' '<<seed<<' '<<name<<" strong "<<counts.strong
+                 <<" broad "<<counts.broad.strong()<<" wrong "<<errors(counts.broad);
+        if(name!="reference")std::cout<<" fit "<<counts.fitted.strong()<<" fit-wrong "<<errors(counts.fitted);
+        std::cout<<" quiet "<<counts.quiet<<" verified "<<counts.delivered<<" first "<<counts.first<<'\n';
+    };
+    print("reference",a);print("history",b);print("coherent",c);
+}
+}
+
+int main(int argc,char** argv)try {
+    if(argc==1) {
+        case_replay("nm","nm",true);
+        case_replay("fw","fw",true);
+        case_replay("nm-cut","nm",true);
+        case_replay("nm14","nm",true);
+        // On the held-out draw none of the three ordinary Rapid trials
+        // verified independently. Exercise the default waveform retry.
+        case_replay("nm14","nm",true,7501);
+        // The undamaged Auto replays deliver before refinement. Also
+        // exercise the real template fallback and its off-time controls.
+        compare("nm",clean,7201,true);
+        matched_continuation();
+        return 0;
+    }
+    if(argc==5&&(std::string_view(argv[1])=="compare"||std::string_view(argv[1])=="match")) {
+        compare(argv[2],std::stod(argv[3]),std::stoul(argv[4]),std::string_view(argv[1])=="match");
+        return 0;
+    }
+    if(argc==3&&std::string_view(argv[1])=="nm14") {
+        case_replay("nm14","nm",true,std::stoul(argv[2]));
+        return 0;
+    }
+    require(argc==2,"usage: test_tunnel_sonate_if_recording [nm|fw|nm-cut|nm9|nm14 [SEED]|nm-late|split|cost|cost-weak] "
+            "or compare|match nm|fw|half|quarter|intermittent|whole|cut|noise|late DB SEED");
+    const std::string_view mode=argv[1];
+    if(mode=="nm")case_replay(mode,"nm",true);
+    else if(mode=="nm-cut")case_replay(mode,"nm",true);
+    else if(mode=="fw")case_replay(mode,"fw",true);
+    else if(mode=="nm9"||mode=="nm14")case_replay(mode,"nm",true);
+    else if(mode=="nm-late")case_replay(mode,"nm",false);
+    else if(mode=="split")matched_continuation();
+    else if(mode=="cost"||mode=="cost-weak")cost(mode=="cost-weak");
+    else throw std::runtime_error("unknown IF recording test mode");
+    return 0;
+}catch(const std::exception& error) {
+    std::cerr<<error.what()<<'\n';
+    return 1;
+}

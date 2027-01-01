@@ -1,0 +1,44 @@
+#pragma once
+#include "datapump/tunnel/sonate_signal.hpp"
+#include <optional>
+#include <vector>
+
+namespace datapump::tunnel::sonate {
+
+// Internal recording diagnostics only. The public constructor always runs
+// the integrated receiver. An isolated trial cannot become an app setting.
+class PageReceiver;
+enum class IfTrials { automatic, reference, history, coherent, matched };
+struct IfComparison {
+    static std::unique_ptr<PageReceiver> make(IfTrials);
+};
+
+// One field and one RF view only. A Balanced pilot sweep also evaluates
+// the Rapid marker, never the other profile's byte or lock decisions.
+class PilotReuse {
+    friend class Detector;
+    std::vector<float> samples;
+    double nominal=0;
+    unsigned pilot=slots;
+    float rapid_hz=0;
+};
+
+// Independent Rapid trials. They may share the RF scan on the same samples
+// but never use another trial's pilot, timing, score or data decision.
+enum class HistoryMode { power, coherent };
+struct Fold { double hz; float score; };
+struct HistoryField {
+    std::array<Decision,4> lanes{};
+    double center_hz=0;
+    Fold fold{};
+};
+struct HistoryFit { double center_hz,delay,tone; };
+// Both sidebands and carrier, before any local phase decision. Index zero
+// retains the same public time as the first 48 kHz input sample.
+std::vector<std::complex<float>> complex_if(std::span<const float> input,bool inverted,
+                                            double center_hz);
+HistoryField search_history(std::span<const float> input,bool inverted,double origin,
+                            unsigned pilot,HistoryMode mode,std::optional<HistoryFit> fit={},
+                            std::optional<Fold> scan={});
+
+} // namespace datapump::tunnel::sonate

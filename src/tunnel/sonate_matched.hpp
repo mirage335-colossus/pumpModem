@@ -1,0 +1,30 @@
+#pragma once
+
+#include "datapump/tunnel/sonate_signal.hpp"
+
+#include <array>
+#include <complex>
+#include <span>
+
+namespace datapump::tunnel::sonate {
+
+// Independent candidate-conditioned Rapid correlations on complex 12 kHz IF.
+// Input starts after the ten-sample decimator trim and therefore retains the
+// complete 790-sample training interval before the byte lanes. It has exactly
+// `extent` samples and contains no leading pad.
+struct MatchedRanks {
+    // Sum of per-character squared correlations. Each character has an
+    // independent unknown outer phase.
+    std::array<Ranked,4> character{};
+    // Two coherent segments, each scored without requiring a phase match
+    // across the midpoint. The candidate phase model remains continuous.
+    std::array<Ranked,4> half{};
+    // One coherent correlation per whole candidate lane, after carrying the
+    // candidate-specific RF end phase between characters.
+    std::array<Ranked,4> lane{};
+};
+
+MatchedRanks match_rapid_if(std::span<const std::complex<float>> baseband,
+                            unsigned pilot,float tone_hz);
+
+} // namespace datapump::tunnel::sonate

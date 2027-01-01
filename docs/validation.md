@@ -1290,6 +1290,334 @@ draws. These comparisons include incorrect choices and negative controls.
 They do not qualify a live algorithm, a link margin, the Matrix air
 interface or an FM replacement for Satellite Tunnel.
 
+### Scheduled SONATE-2 IF reception, 1 January 2027
+
+The [operating replay test](../tests/test_tunnel_sonate_if_recording.cpp)
+reads the original web-radio captures, restores the station-specific
+full-window arrival times and supplies separate 384 s captures to GUI
+Replay pass. Each starts with empty Auto branches on channel 0. The
+receiver sees no gateway data, list of productive keys, preset carrier
+correction, external demodulation or recovered bytes. The expected page
+is checked only after delivery.
+
+Auto verified the same unsigned text `ab3pi` at UTC 1798801510 once
+from each station. Rapid reported **118 strong positions at Alamogordo
+and 104 at Fort Worth**. With the Alamogordo carrier band removed, Rapid
+reported 87 and still verified once. With the carrier intact and +14 dB
+added noise (seed 7112), it verified once with only **49 strong positions**.
+An additional noise draw at the same level (seed 7501) delivered once
+with 50 strong positions. Weaker candidates can supply the remaining
+page equations. Each count is the largest coverage
+of a single trial, which can be different from the trial delivering the
+message. The earlier carrier-only build reported 101 at Fort Worth.
+The tapered-reference receiver reported 119 and 103 on the two originals.
+Sensitive and Balanced delivered nothing. The separate
+[GUI control check](../tests/test_tunnel_gui.cpp) used the earlier
+pre-pass time mapping for Alamogordo. The replay action reported 117
+strong Rapid positions and one verified, read-only inbox row. It also
+checked cancellation, preservation of the draft, the unsigned message
+restrictions and clearing the inbox.
+
+Only page verification establishes reception. These recordings cover
+a single over-the-air transmission and two web radios. They establish
+neither absolute RF sensitivity nor a physical IC-7100 decode. The
+[earlier FM versus IF discrepancy](#sonate-2-offline-if-comparison-1-january-2027-recording)
+remains relevant for older builds, narrow inputs and other passes. The
+operating raw-IF decoder does not demodulate FM.
+
+#### Independent Rapid acquisition before the carrier-reference change
+
+The next two diagnostic tables used a tapered ±175 Hz reference in
+the main IF projection. The [current reference comparison](#effect-of-the-carrier-reference)
+isolates the change to a centered 43-sample mean. The power and joint
+sideband trials remain separate.
+
+The [paired recording diagnostic](building.md#satellite-tunnel) uses
+identical 48 kHz samples, timestamps, public calendar, empty page state
+and native verifier for three independent Rapid trials. Each delivery
+must match the exact unsigned message. Only after the receivers finish
+does the test read the [verified word](../_ref/satellites/SONATE-2/20270101-1105/replay/positions.tsv).
+These **strong / wrong** counts use one selected strong observation per
+coordinate before final fitting. The GUI pass counters also include
+rescoring. Neither quantity counts spacecraft replies. A successful
+decode can use weaker candidates and error repair.
+
+Carrier uses the measured carrier phase. Power adds upper and lower
+correlation powers at identical hypotheses. Joint uses carrier and
+sideband phase to form a single waveform before the detector. Numbers
+in the last column are one-based key indices. End means a pass-end
+retry. The inputs are Alamogordo unless otherwise marked.
+
+| Input | Carrier | Power | Joint | Verified page |
+| --- | ---: | ---: | ---: | --- |
+| Original | 117 / 3 | 72 / 22 | 87 / 24 | Carrier 40, joint 91 |
+| Fort Worth | 86 / 0 | 22 / 4 | 95 / 13 | Carrier and joint 71 |
+| Added +9 dB, seed 7101 | 73 / 3 | 4 / 1 | 63 / 32 | Carrier 77 |
+| Added +12 dB, seed 7111 | 48 / 0 | 0 / 0 | 37 / 20 | Carrier at end |
+| Added +13 dB, seed 7112 | 21 / 3 | 0 / 0 | 30 / 11 | Carrier at end |
+| Added +14 dB, seed 7112 | 20 / 3 | 0 / 0 | 24 / 11 | None |
+| Added +13 dB, seed 7302 | 27 / 5 | 0 / 0 | 23 / 12 | Carrier at end |
+| Added +14 dB, seed 7302 | 18 / 3 | 0 / 0 | 13 / 8 | Carrier at end |
+| Half carrier, added 0 dB, seed 7201 | 103 / 1 | 51 / 20 | 76 / 23 | Carrier 62 |
+| Quarter carrier | 77 / 2 | 72 / 20 | 87 / 26 | Carrier 79, joint 91, power at end |
+| Quarter carrier, added 0 dB, seed 7201 | 68 / 1 | 51 / 20 | 73 / 25 | Carrier 80 |
+| Carrier alternating every 80 ms | 49 / 14 | 74 / 21 | 81 / 22 | Joint 95, power at end |
+| Whole input alternating every 80 ms | 34 / 14 | 40 / 34 | 53 / 49 | None |
+| Carrier band suppressed | 2 / 2 | 72 / 20 | 87 / 37 | Power at end |
+| Suppressed, added 0 dB, seed 7201 | 3 / 3 | 51 / 20 | 69 / 34 | None |
+| Suppressed, sampled 1.10 s late | 1 / 1 | 0 / 0 | 0 / 0 | None |
+| Noise alone, 0 dB, seed 7201 | 0 / 0 | 0 / 0 | 0 / 0 | None |
+
+Individual controls can have strong votes. The joint trial had one such
+quiet key at Fort Worth and one in the displaced recording. The carrier
+trial had one during intermittent suppression. No quiet key supplied a
+page equation. Preserving the carrier separately matters in broadband
+noise. The power trial alone recovered the notched recording. The joint
+trial recovered the intermittent example before fitting, one key before
+the power trial, but has no exclusive page win in this table.
+
+Added Gaussian power is relative to the original full recording's
+mean square. The [test-only impairment](../tests/tunnel_sonate_recording_input.hpp)
+applies a centered 1,801-tap Blackman band-stop FIR at 13,070 Hz before
+adding noise. This frequency belongs only to the experiment. None of
+the searches receives it. A tone check gave −94.16 dB at center, −35.54 dB at
+−200 Hz and −0.15 dB at +350 Hz, with about 0 dB at ±500 Hz. The
+900-sample delay is removed. Impulses across the FFT block boundary
+matched direct convolution within 8.94 × 10⁻⁸. The filter also removes
+nearby modulation, interference and noise. It models one spectral loss,
+not an isolated change in satellite output power.
+
+On the suppressed input the sideband trial's own timing fit selected
+61 strong positions including six wrong ones and verified the page.
+The broad search alone failed. Allowing arbitrary spectral pairs including
+carrier self-products gave 67 strong with 23 wrong, then 55 with eight
+wrong after fitting, without a delivery. Restricting paired offsets to
+500–2,800 Hz and keeping the ±10 ms phase history gave the success above.
+The same test failed with ±3, ±5 and ±20 ms histories. These are
+development comparisons on this pass. The same search missed the original
+Alamogordo page even with the carrier present. Preserve the independent
+carrier trial. Neither the notch result nor the individual noise draws
+establish general sensitivity ordering or a false-alarm rate.
+
+#### Direct waveform history and displaced controls before the reference change
+
+The [direct matcher](../src/tunnel/sonate_matched.cpp) tests the same
+candidate-specific outer phase trajectory over three coherent spans.
+The [diagnostic](../tests/test_tunnel_sonate_if_recording.cpp) withholds
+the earlier delivery attempts so all three rankings reach verification.
+These are **tentative** choices, including low-confidence observations.
+Each entry shows **wrong out of all distinct choices / wrong among the
+first 54** before repair. All trials in a row share the fitted carrier
+pilot times, but use separate byte decisions and rankings. Seed 7112
+was already used in the offline study. Seeds 7301 and 7302 supplied new
+noise draws on the same pass after selecting the three history lengths.
+
+| Input | Pilots | Choices | 6.67 ms | Two blocks | Whole lane | Verified |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Alamogordo | 43 | 116 | 2 / 0 | 15 / 0 | 21 / 0 | All three |
+| Fort Worth | 32 | 112 | 12 / 0 | 14 / 0 | 21 / 0 | All three |
+| +13 dB, 7112 | 22 | 86 | 12 / 0 | 23 / 2 | 31 / 7 | Character |
+| +13 dB, 7301 | 23 | 86 | 15 / 0 | 26 / 3 | 29 / 4 | Character |
+| +13 dB, 7302 | 22 | 88 | 19 / 0 | 25 / 1 | 31 / 8 | Character |
+| +14 dB, 7112 | 21 | 84 | 27 / 5 | 36 / 9 | 43 / 16 | None |
+| +14 dB, 7301 | 21 | 82 | 21 / 1 | 30 / 9 | 34 / 12 | None |
+| +14 dB, 7302 | 22 | 88 | 21 / 1 | 24 / 4 | 34 / 12 | Character |
+
+The carrier branch acquired no qualifying set for the fully notched,
+displaced or pure-noise cases. With alternating carrier it admitted
+ten pilots and scored 40 distinct coordinates, short of 54. The three
+rankings had 13, 16 and 17 wrong choices. None verified.
+The direct comparison also tests missing data
+**after** acquisition. It gives audio 1.32 seconds later each successful
+timing, tone, center and all phase and byte hypotheses. No displaced
+bank verified at any even prefix from 54 onward. For the +14 dB 7112
+trial, median separation on the 84 data lanes was 1.32, 1.01 and
+0.71 standard deviations respectively. The corresponding 90th
+percentiles on 84 displaced lanes were 0.86, 1.38 and 1.36. The
+longer searches can give convincing incorrect rankings even when no
+data is present. No separation is a calibrated likelihood.
+
+The character trial recovered the +14 dB 7302 page with a wrong choice
+in its first 54. The ordinary carrier trial also verified that draw.
+Ordering character choices a second time by winner-to-runner-up ratio
+added no delivery on the two +14 dB failures or either 7302 case.
+The extra ordering was removed. These outcomes do not demonstrate an
+exclusive improvement in received pages from waveform matching.
+
+The [synthetic phase check](../tests/test_tunnel_sonate_live.cpp) gives
+a reason to keep the two longer spans in the shared matcher. It compares
+a continuous unit-amplitude complex waveform with the same signal after
+one π jump at character 11 in each lane. The noise sweep uses independent
+Gaussian I and Q components with standard deviation 0.3, 2, 4 or 6 and
+seeds 17, 29 and 43, starting in mark. At 6, the character, two-block
+and whole-lane searches selected **2, 8 and 10** correct bytes out of
+12 with steady phase, and **4, 11 and 1** with the jump. The clean check
+also exercises the other initial NRZI state. These small paired trials
+isolate response to phase changes with known alignment. They do not
+measure acquisition, page success, or the distribution of actual fades.
+
+A longer coherent interval did not improve the recorded noise cases. The
+[offline study](../_ref/satellites/SONATE-2/20270101-1105/receiver/matched.md)
+recovered +14 dB seed 7112 using a previously measured fixed center,
+different filter and acquisition, and a broader prefix search. Its
+successful 60-position prefix is also in the normal receiver's search.
+The five residual frequency
+hypotheses model linear phase, with no arbitrary change of rate within
+a lane. These observations leave maximum attainable sensitivity open.
+
+#### Effect of the carrier reference
+
+The +14 dB, seed 7112 discrepancy motivated a paired native comparison.
+Each row starts with the same Alamogordo samples and noise draw. The
+[diagnostic](../tests/test_tunnel_sonate_if_recording.cpp) isolated the
+character ordering, using all 256 byte alternatives in each lane. For
+these development comparisons, temporary link-time substitutions changed
+only the named phase-reference or complex-filter operation. The fixed
+13,070 Hz center and 97-tap Hamming filter at 3 kHz came from the
+[archived experiment](../_ref/satellites/SONATE-2/20270101-1105/receiver/matched.hpp).
+The operating receiver uses measured centers and its own FFT filter.
+
+| Acquisition and scoring | Pilots | Positions | Wrong in first 54 | Verified |
+| --- | ---: | ---: | ---: | --- |
+| Original tapered reference, measured centers | 21 | 84 | 5 | No |
+| Same acquisition, fixed center for byte scoring | 21 | 84 | 4 | No |
+| Same acquisition, Hamming filter for byte scoring | 21 | 84 | 4 | No |
+| Same acquisition, both substitutions for byte scoring | 21 | 84 | 4 | No |
+| Reacquire at fixed center, tapered reference | 19 | 72 | 5 | No |
+| Reacquire at measured centers, 43-sample reference | 23 | 92 | 0 | Yes |
+| Same 43-sample reference with Hamming filtering | 23 | 92 | 0 | Yes |
+| Fixed center, Hamming filter and 43-sample reference | 21 | 84 | 1 | Yes |
+
+The new reference helped during acquisition. Changing the center or
+filter only when scoring bytes did not recover the page. Repeating
+the measured-center trial with the nominal fallback retained gave the
+same result. These trials do not establish which physical impairment
+caused the difference. A rectangular average has sidelobes, so the
+displaced, interference and carrier-fade checks remain relevant.
+
+The default receiver uses the rolling mean on complex IF,
+keeps the independent nominal fallback and applies the same phase
+operation on delayed controls. These are the independent direct
+rankings after the change. Seed 7501 was reserved until the reference
+choice was fixed. Entries again show wrong choices overall and within
+the first 54. Each test also checked the displaced audio.
+
+| +14 dB seed | Pilots | Positions | Character | Two blocks | Whole lane | Verified |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 7112 | 23 | 92 | 26 / 0 | 36 / 4 | 41 / 9 | Character |
+| 7301 | 20 | 80 | 15 / 1 | 24 / 6 | 30 / 7 | Character |
+| 7302 | 23 | 90 | 26 / 0 | 30 / 6 | 38 / 14 | Character |
+| 7501 | 20 | 80 | 14 / 0 | 20 / 3 | 27 / 10 | Character |
+
+No displaced ordering verified. The carrier alone also verified seed
+7112 at the end with 49 strong positions, after 16 in the broad search
+(two incorrect). The isolated direct result therefore does not imply
+that Auto needed the direct retry to deliver this example. Carrier-only
+acquisition also verified seeds 7301 and 7302 at the end.
+
+**Seed 7501 distinguished the receivers.** None of the three ordinary
+Rapid trials verified separately. In the broad search the carrier trial
+had 17 strong positions with two wrong, the power trial had zero and
+the joint trial had 20 with 11 wrong. The character matcher verified
+with all of its first 54 choices correct. Full Auto replay verified
+exactly once. The [native regression](../tests/test_tunnel_sonate_if_recording.cpp)
+keeps that draw as well as 7112. It supplied an independent noise
+realization only, not another space pass or station.
+
+With one quarter of the carrier amplitude all three ordinary trials
+still verified. With intermittent carrier suppression the power and
+joint trials verified while the main carrier trial failed. None delivered
+on noise alone or with the notched recording 1.10 s late. The noise
+control produced one incorrect strong carrier observation, another
+reason to require complete page integrity.
+
+#### Pass boundaries and real-time service
+
+The [split replay](building.md#satellite-tunnel) supplies two 18-key
+stretches of Alamogordo, starting at zero-based keys 18 and 36. Each
+contains 12 active fields and at most 48 distinct positions. With the
+earlier page attempts withheld, the same integration length across both
+segments verified the original message. Shifting the second stretch
+forward 56 hours preserves its pilots and coordinates but expires the
+first. Rewinding and replaying the first alone also gave no delivery.
+The native synthetic test also verified a sideband continuation in the
+ordinary integrated receiver. Two carrier-notched segments each supplied
+28 disjoint scheduled coordinates. Neither could verify alone.
+
+The [1× recording monitor](../tools/sonate_recording_monitor.cpp)
+substitutes timestamped audio for hardware in the native Manual RX
+session on a Ryzen 5 PRO 5650U. The clean pre-pass Alamogordo capture
+verified once, at 162.56 s of audio and 162.76 s wall time. It consumed
+all 18,431,999 samples in 384.07 s with zero clipping. The high-water
+mark including the callback was 42,240 samples (0.88 s) against a
+four-second limit. Peak RSS was 74,928 KiB. This run preceded the
+cross-pass changes and shared coarse sweep. The pre-pass time mapping
+differs from the full-window replay above.
+
+With the optimized search and the earlier tapered carrier reference,
+the +14 dB, seed 7112 run supplied audio through the 96-key boundary
+and the following eight seconds.
+It consumed all **18,816,000** samples in 392.07 s with zero clipping.
+The overall and post-boundary high-water marks were both **74,880
+samples (1.56 s)**. Peak RSS was 123,536 KiB. Process CPU time was
+334.43 s user plus 19.45 s system. Rapid rose from 24 to 44 strong
+positions at rollover. No page verified. This is evidence of bounded
+backlog in one difficult case, not a successful weak-signal decode.
+
+**The current 43-sample receiver verified the same noisy input at 1×.**
+The native Manual Auto session consumed all 18,816,000 samples in
+392.13 s with zero clipping. It delivered `ab3pi` exactly once, unsigned,
+at the original message UTC, with 49 strong Rapid positions. The first
+key after rollover triggered the retry. Delivery occurred after 386.56 s
+of audio at 388.01 s of wall time. The overall queue high-water mark
+was 120,000 samples (2.50 s) and the high-water mark during continuation
+was 69,120 (1.44 s). Both include the callback. Peak RSS was 96,908 KiB.
+Other replay tests ran concurrently during parts of this run. It is a
+service check under mixed load. Its timing cannot isolate the cost of
+the new phase reference or predict a physical sound card's latency.
+
+The focused CTest run passed `tunnel_sonate_live`, `tunnel_sonate_if_recording`,
+`tunnel_pass_replay`, `tunnel_packet_carrier` and `tunnel_gui`. The recording
+test passed again after adding the full Auto replay of seed 7501. The
+[GUI control check](building.md#satellite-tunnel) also passed on the
+prepared pre-pass IF. All these checks used local samples and no RF
+transmission.
+
+The [cost probes](building.md#satellite-tunnel) cover the same 12
+four-second opportunities in both conditions, starting empty and
+finishing the partial segment. The computer had six physical cores,
+12 logical CPUs and 14 GiB usable RAM. These costs are single observations
+on the native Release CPU build. No GPU was used.
+
+| Operation | Original input, CPU s | +14 dB seed 7112, CPU s |
+| --- | ---: | ---: |
+| Main-window carrier projection alone | 0.027 | 0.030 |
+| Rapid with carrier acquisition alone | 2.40 | 2.13 |
+| Sensitive | 2.45 | 1.85 |
+| Balanced | 2.13 | 1.95 |
+| Rapid including alternate IF searches | 4.51 | 2.77 |
+| Auto including all three profiles | 9.26 | 6.46 |
+
+Auto took 2.67 and 2.07 s wall time. The same diagnostic linked to the
+development library before the pilot and alignment optimizations
+(`dbd9c5998757` SHA-256 prefix) took 18.60 and 18.22 CPU s, or 4.62 and
+4.60 s wall. With the search optimizations and the tapered reference
+(`54c97fcb70c4`) it took 8.28 and 7.96 CPU s, or 2.43 and 2.59 s wall.
+The final 43-sample reference measurements above use `65c11609ad5a`.
+The comparisons include changes in acquired markers and follow-on work.
+Each run checked that Auto retained the standalone strong count per
+profile. The rows overlap in work and were timed in separate runs.
+Do not add them as a prediction of Auto cost or attribute total savings
+to any one optimization.
+
+The measured main carrier projection costs much less than the subsequent
+searches. Its measurement excludes sideband alignment and the late
+controls. Independent Rapid searches cost additional CPU, but preserve
+different recoveries. There is no second copy of the full single-byte
+Sensitive search for those trials. These slices do not measure an
+independent Matrix Modem receiver, a worst case or a sustainable input
+rate. The paced measurements include other GUI session work.
+
 ### SONATE-2 scheduled fields and missing replies, 31 December 2026 UTC
 
 The [10:48 UTC Cedar Park record](../_ref/satellites/SONATE-2/20261231-1048/README.md)

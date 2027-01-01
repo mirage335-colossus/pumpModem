@@ -596,6 +596,136 @@ uses the Simulation file chooser and verifies read-only delivery of a page
 from a generated 48 kHz FM recording. The normal GUI entry point is
 [Replay pass…](satellite-tunnel.md#replay-a-recorded-sonate-2-pass).
 
+The `tunnel_sonate_if_recording` test writes temporary `capture.f32le` and
+`capture.tsv` pairs from the committed 1 January web-radio captures, then
+replays them through the GUI's normal `replay_pass` entry point and native
+scheduled receiver. The default run checks both stations and repeats
+Alamogordo with its carrier band suppressed and separately with +14 dB
+added noise (seeds 7112 and 7501). Each trial supplies all 384
+seconds. The input has no stored decisions, page bytes or externally
+demodulated waveform. No radio or transmit path is involved. After building
+the `tunnel` group, use these commands to run individual cases.
+
+```sh
+build/dev/test_tunnel_sonate_if_recording nm
+build/dev/test_tunnel_sonate_if_recording fw
+build/dev/test_tunnel_sonate_if_recording nm-cut
+build/dev/test_tunnel_sonate_if_recording nm9
+build/dev/test_tunnel_sonate_if_recording nm14
+build/dev/test_tunnel_sonate_if_recording nm14 7501
+build/dev/test_tunnel_sonate_if_recording nm-late
+build/dev/test_tunnel_sonate_if_recording split
+build/dev/test_tunnel_sonate_if_recording cost
+build/dev/test_tunnel_sonate_if_recording cost-weak
+```
+
+`nm9` adds one deterministic Gaussian perturbation at +9 dB relative
+to whole-recording mean square. `nm14` uses +14 dB and accepts an
+optional seed after the mode. Both require exactly one correct delivery.
+These are replay conditions only.
+`nm-late` shifts the capture time by 1.10 seconds as a negative control and
+expects no page.
+The default test also runs the direct waveform comparison on Alamogordo
+and the `split` continuation check. The latter replays two disjoint
+18-key stretches with 12 active fields each and checks expiry and clock
+rewind using the same timed samples. Each stretch alone has fewer than
+the required 54 positions.
+
+Use `cost` and `cost-weak` separately on an otherwise idle machine.
+They time main-window IF projection, carrier-only Rapid, each native
+profile, and Auto on zero-based Alamogordo keys 30–41, including the
+receivers' segment-end work. Each key supplies the three seconds starting
+one second after the key in 960-sample blocks. Auto must match the
+individual profiles' final strong counts. The weak variant adds +14 dB
+noise, seed 7112. Input preparation is outside the timers. Process CPU
+time includes workers. These bounded diagnostics do not time the GUI or
+determine sustained capacity.
+
+
+For a paired diagnostic, supply `compare SITE ADDED_DB SEED`. Each run
+uses separate native Rapid receivers for carrier, sideband power and
+coherently combined acquisition. `-inf` disables added noise. `cut` applies the
+same test-only notch as `nm-cut` before adding noise. `late` shifts
+that notched waveform 1.10 seconds relative to both calendars. `noise`
+replaces the signal entirely. The last two cases reject any delivery.
+`half` and `quarter` restore 50% and 25% of the removed band's
+**amplitude**. `intermittent` restores that band on alternating 80 ms
+intervals with 10 ms raised-cosine transitions. `whole` applies this
+envelope to the entire recording, including its noise. It models a
+recording dropout and requires `-inf`. Positive diagnostics check every
+delivered message while allowing acquisition failures. Only after all
+receivers finish does the test open the archived position table to count
+wrong choices. The fit columns describe the sideband and coherent trials.
+
+```sh
+t=build/dev/test_tunnel_sonate_if_recording
+"$t" compare nm -inf 7201
+"$t" compare fw -inf 7201
+"$t" compare cut -inf 7101
+"$t" compare cut 0 7201
+"$t" compare half 0 7201
+"$t" compare quarter -inf 7201
+"$t" compare quarter 0 7201
+"$t" compare intermittent -inf 7201
+"$t" compare whole -inf 7201
+"$t" compare nm 9 7101
+"$t" compare nm 12 7111
+"$t" compare nm 13 7112
+"$t" compare nm 14 7112
+"$t" compare nm 13 7302
+"$t" compare nm 14 7302
+"$t" compare nm 14 7301
+"$t" compare nm 14 7501
+"$t" compare late -inf 7201
+"$t" compare noise 0 7201
+```
+
+Use `match` in place of `compare` to isolate the three direct waveform
+orderings. This mode keeps the normal carrier acquisition and clock fit
+but withholds earlier page attempts. It exercises each ordering even
+when another verifies. It also scores the displaced audio at the same
+fitted time plus 1.32 s using the same center, tone and template grids,
+without requiring a pilot on the displaced recording. Any verified
+off-time prefix fails the check. The extra control comparisons are
+diagnostic work and are included in the reported finish time.
+
+```sh
+for trial in 'nm -inf 7201' 'fw -inf 7201' 'nm 13 7112' 'nm 14 7112' \
+             'nm 13 7301' 'nm 14 7301' 'nm 13 7302' 'nm 14 7302' \
+             'nm 14 7501' 'cut -inf 7101' 'intermittent -inf 7201' \
+             'noise 0 7201' 'late -inf 7201'
+do
+    "$t" match $trial || exit 1
+done
+```
+
+For real-time validation use the [recording monitor build and preparation](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#reproduce-the-inputs).
+To exercise the application controls and inbox on the prepared IF, run
+`build/dev/test_tunnel_gui --sonate-if "$scratch/prepass-IF/capture.tsv"`.
+It checks the file chooser, cancellation, delivery, restricted read-only
+row, draft preservation and clearing through the native GUI controller.
+For an isolated queue measurement, stop other intensive checks and run
+`timeout 415 "$scratch/monitor" pre-if "$scratch/prepass-IF/capture.f32le" --expect 1798801510 0 6162337069`.
+It checks full sample consumption, a single matching unsigned delivery and
+queue occupancy below four seconds. See [measured outcomes](validation.md#scheduled-sonate-2-if-reception-1-january-2027)
+and the [receiver guide](satellite-tunnel.md#replay-a-recorded-sonate-2-pass).
+
+For the harder queue check, include another eight seconds from the
+same recording. Manual monitoring then crosses the 96-key boundary
+while samples continue to arrive. This exercises the buffered retry
+without treating shutdown as reception. The preparation uses the same
+noise generator, +14 dB and seed 7112, and applies a uniform gain of
+1/16 to simulate an unclipped audio input. The current receiver should
+deliver the original unsigned message once during the rollover retry.
+The pre-change tapered-reference build required `--expect-none` for
+this same input.
+
+```sh
+nm=_ref/satellites/SONATE-2/20270101-1105/web/nm/SONATEdeck-rtl2-01.adpcm
+"$scratch/monitor" prepare weak-if "$nm" "$scratch/weak"
+timeout 420 "$scratch/monitor" weak-if "$scratch/weak/capture.f32le" --expect 1798801510 0 6162337069
+```
+
 The `tunnel_sonate_recording` test uses 29 December station PCM and
 31 December 10:48 UTC station decisions and web replay logs. That morning
 pass has no local PCM. Use the [morning archive replay](../_ref/satellites/SONATE-2/20261231-1048/README.md#offline-replay)

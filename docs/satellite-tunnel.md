@@ -207,8 +207,10 @@ service/session.
 Choose **Source → Simulation**, set the original channel and key, and
 choose **Replay pass…**. Open the completed `capture.tsv` with
 `capture.f32le` beside it. Replay reads only these two files. It uses a
-fresh native receiver, honors the recorded UTC, gaps and IF orientation,
-and applies the saved USB/IF correction through the same continuous tracker.
+fresh native receiver and honors the recorded UTC, gaps and IF orientation.
+The continuous tracker applies any saved corrections to USB audio and
+the IF display. The scheduled IF detector tracks the original samples
+directly so it never corrects the carrier twice.
 It never keys the radio, arms a pass, changes the draft or contributes
 to live receiver history. **Cancel** stops the replay.
 
@@ -218,7 +220,8 @@ after the complete index and audio lengths agree. The events journal,
 transmitted text and earlier live decisions play no part in decoding.
 The receiver can reconstruct a saved off-center IF view from the same raw
 interval. The status counts restored and unavailable views. Missing audio
-is never padded. Earlier seven-column indexes have nominal tuning only.
+is never padded. Earlier seven-column indexes have no recorded tuning
+correction. The raw IF detector can still acquire its own center.
 Nine-column indexes have no additional IF views. Replay cannot borrow
 positions from an earlier pass. These limits can affect recovery.
 The four web recordings from 31 December at 10:48 UTC use a
@@ -229,21 +232,62 @@ required conversion and independent timing estimates.
 
 The [1 January Round Rock pass](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md)
 verified a Rapid message in the normal GUI from Alamogordo FM-D audio alone.
-The same receiver's nominal 12 kHz IF recording did not verify. For an
+The nominal 12 kHz IF replay failed in that build. For an
 independently tuned radio supplying demodulated FM audio, select **Manual**,
 **Rate divider → Auto**, **SONATE-2 FM-D** and the matching channel and key.
 Tune the downlink and follow Doppler at the radio. Network arrival time
 can differ from the original sample time. Avoid assuming a fixed web delay.
 
-**Nominal IF reception remains a concern.** On that recording the reply
+**The original IF failure exposed a carrier-tracking problem.** The reply
 carrier was about 1.07 kHz above the expected IF. Correcting the center
 alone recovered 20 strong Rapid positions and no page. In the
 [offline receiver comparison](../_ref/satellites/SONATE-2/20270101-1105/receiver/README.md),
 using the observed carrier phase with the IF recovered the page at
-Alamogordo and independently at Fort Worth. The existing GUI replay
-handler verified both externally projected files. These are experimental
-projections. The operating IF receiver is unchanged. Do not transfer
+Alamogordo and independently at Fort Worth. The GUI replay
+handler at the time verified both externally projected files. Do not transfer
 that offset to another radio or infer an RF sensitivity margin from it.
+
+The scheduled SONATE receiver now has a native raw-IF input path. Live Manual
+and tracked reception pass captured 48 kHz IF samples to the scheduled field
+detector. The GUI spectrum/audio display and ordinary stripe listeners
+continue to use the existing USB audio projection. Replay pass applies the
+same distinction from each row's recorded IF mode. The field detector can use
+both sides of the measured IF carrier to form a real audio waveform for the
+existing FSK detector. It translates the two-sided band to 12 ksample/s
+complex baseband. At each sample a centered mean of 43 complex samples
+(21 on either side, 3.58 ms total) estimates the local carrier. A running
+sum in double precision limits cancellation drift in fades. The receiver
+takes the quadrature component relative to this mean. The reference stays
+inside the capture, with zero extension at its edges. Both the measured
+and nominal IF views and their delayed controls use this same operation.
+Normal and inverted IF select the corresponding quadrature orientation.
+The detector receives no page bytes, future key or offline decisions.
+The [operating tests](validation.md#scheduled-sonate-2-if-reception-1-january-2027)
+now verify the page directly from each site's raw IF.
+
+The raw-IF path does not add an FM discriminator. FM-D continues through its
+existing audio path. The USB-D scheduled path now uses a measured audio
+carrier in the 350–750 Hz range as a local phase reference, with a one-sided
+real-audio projection limited to 200–3,450 Hz. A peak in 200–1,200 Hz
+more than 20 dB above that reference can indicate leakage from a displaced
+carrier and disables this view for the field. Every scheduled USB field also
+retains an independent fixed 550 Hz projection using only the 500–2,800 Hz
+upper sideband. It can recover a nominal-carrier field when the measured
+center is displaced. The legacy recentered alternate view still extracts the
+upper sideband around its own measured center. An off-time control uses the
+same selected center and projection method as its corresponding on-time
+field. Raw IF acquisition is bounded to the SONATE field and ±4 kHz about
+12 kHz. Neither input can recover a carrier outside recorded bandwidth,
+bridge capture gaps, or establish RF sensitivity from replay.
+Scheduled fits remain subject to existing pilot, on-time/control and complete
+page checks. For paired fields, an affine delay fit is considered only with
+at least five accepted public pilot markers spanning at least 32 seconds and
+a slope within ±2,000 ppm. Its per-key search is bounded to ±5 ms and has
+corresponding off-time controls. Original ±34 ms and qualified ±12 ms trials
+remain available. The fit cannot promote a marker that fails the existing
+marker/pilot gate. Candidate ordering may use measured lane separation after
+the established vote ranking, without changing waveform hypotheses or the
+page-integrity verifier.
 
 For a supervised pass, check **Record pass** and **Decode echoes** on the
 operating instance before arming. Confirm the byte counters advance at
@@ -900,9 +944,10 @@ manual and automatic rate selections, including partial sends.
   The modeled relay allowance is ±1,500 Hz independently of receiver
   capacity. A wide receiver cannot repair a missed uplink.
 * The FM receive scenario uses ±1,500 Hz. Ordinary sideband stripes
-  use ±450 Hz. Scheduled USB-D fields search ±200 Hz. A controlled
-  12 kHz IF receiver with processing headroom can also try a displaced
-  carrier from the same capture. See [search limits](#receiving-a-displaced-signal).
+  use ±450 Hz. Scheduled USB-D fields search ±200 Hz. A 12 kHz IF
+  capture has independent scheduled acquisition out to ±4 kHz.
+  Processing headroom can also permit a recentered USB view from that
+  capture. See [search limits](#receiving-a-displaced-signal).
   The preview gives modeled TX and RX error alongside the corresponding
   allowances. The receiver scenario uses the selected local profile and
   oscillator declaration, including for the separate **Other** check.
@@ -1031,17 +1076,18 @@ original settings on release. Verify the actual radio's spectrum and levels
 before relying on it. See the [IC-7100 manual](https://www.icomamerica.com/api/download.php?fl=JTJGdXBsb2FkcyUyRnN1cHBvcnQlMkZtYW51YWwlMkZJQy03MTAwX0VOR19GTV81LnBkZg%3D%3D&post_id=2288#page=36).
 The IC-7100 can display FM while delivering the raw 12 kHz IF over USB.
 This receive-only setup uses the IF output with data mode off. The packet
-carrier search covers ±4 kHz simultaneously. The ordinary filtered
-projection feeds the narrower upper-sideband payload search.
+carrier search covers ±4 kHz simultaneously. For scheduled SONATE-2, raw
+samples also feed the native field receiver described above. The ordinary
+filtered projection still feeds the GUI audio view and other listeners.
 
-For scheduled SONATE-2 reception the [IF search](../src/gui/tunnel/field_search.hpp)
-retains at most two seconds of the actual mono IF. A modulation-qualified
-carrier more than 150 Hz from prediction and within ±4 kHz of both
-prediction and dial can trigger one additional projection of that same
-field. The receiver recenters the measured carrier at 550 Hz and removes
-predicted motion. The usual and displaced views compete for **one** byte.
-Conflicting answers reduce confidence. A retune or gap drops the raw
-history. No signal outside the captured spectrum can be reconstructed.
+The historical [IF search](../src/gui/tunnel/field_search.hpp) can retain at
+most two seconds of actual mono IF to request an additional view when there is
+headroom. The scheduled field detector now independently analyzes its bounded
+field from raw IF and uses the measured carrier as phase reference. A requested
+alternate view remains separately recorded/replayed and may contribute to the
+same field under existing conflict checks. The direct raw-IF projection
+works independently. Retunes and capture gaps still interrupt history.
+This scheduled-receiver change leaves ordinary ISS stripe reception intact.
 
 After an uncorrected publication passes its maintenance reference, an
 idle controlled receiver can also follow predicted Doppler just before
@@ -1620,18 +1666,144 @@ The [scheduled 96-byte trial](../_ref/satellite/Astra-6.3/measurements/ao73-sona
 documents the original one-byte format. The production [page receiver](../src/tunnel/sonate_receiver.cpp)
 keeps that behavior as **Sensitive · 8 bit** and supports paired and
 Rapid profiles. The shared calendar assigns a pilot and up to four
-coordinates to each four-second UTC opportunity. Quiet keys carry no field. USB-D projection and post-FM audio use the same bounded native
-detector. The receiver keeps
-position-indexed observations across passes, tries a new pass independently,
+coordinates to each four-second UTC opportunity. Quiet keys carry no field.
+USB-D projection and post-FM audio use the same bounded native detector.
+The receiver keeps observations by position across passes, tries a fresh pass independently,
 then tries bounded combinations with prior passes. Each candidate still passes
 the existing protected page verifier. The live decision uses current samples.
 At the end of a segment the receiver can rescore the stored analog windows
-against a common timing and frequency fit. If a stronger nearby USB-D line
-pulls the carrier estimate more than 2 Hz away from the expected 550 Hz,
-the receiver also checks the nominal projection independently. Disagreement
-reduces confidence; an active key still contributes at most its profile's
+against a common timing and frequency fit. The receiver checks the nominal
+550 Hz USB-D projection independently even when the measured line is centered.
+Disagreement reduces confidence. An active key contributes at most its profile's
 scheduled coordinates. Verification of an unsigned page still grants no
 sender authentication or export rights.
+
+**One receiver serves live monitoring and replay.** Auto covers all three
+public waveforms. Choosing a waveform pins the transmitted format and its
+receive calendar. It does not select an IF algorithm. Every Rapid raw-IF
+receiver uses the combination below. The isolated comparisons are confined
+to the recording tests.
+
+[ProfileReceiver](../src/tunnel/sonate_receiver.cpp) projects an identical
+physical window just once. In Auto, a cold Balanced sweep also evaluates
+the Rapid marker over its 14 frequency hypotheses, including the unshifted
+carrier. Rapid may reuse that coarse peak only for the same pilot, nominal
+frequency and exact samples in the same input view. Both profiles refine
+timing and frequency independently, including the full competitor check.
+A locked profile follows its own history. Sensitive still searches the
+whole single-byte field, once per input view. The Rapid sideband trials
+use their own pilot and lane decisions. They share a phase-accumulation
+primitive with Matrix FSK and do not launch separate Matrix receivers.
+
+The [marker bank](../src/tunnel/sonate_signal.cpp) sums the common
+three-character prefix once per start, state and stream during competition.
+During pilot search it skips rotations beyond the last possible marker.
+Once aligned it computes only the character phases actually scored. No
+frequency, timing, polarity or byte choices are taken out of the search.
+
+**Rapid over raw IF also looks for paired sidebands.** The
+[sideband acquisition](../src/tunnel/sonate_projection.cpp) looks for
+matching upper and lower spectral components on both sides of each
+possible center. It pairs only frequencies 500–2,800 Hz from that center,
+including half-bin centers, so a carrier cannot pair with itself.
+Each 8,192-sample Hann window contributes the squared magnitude of
+its complex sum. A line at one frequency is capped at 12 times mean
+band power before pairing. Phase can change between these looks.
+
+The selected pair of bands stays complex and separate at 12 ksample/s.
+Conjugating the lower band makes the audio phases agree and gives the
+two bands opposite residual RF rotation. The same bounded phasor sum
+used by [Matrix FSK](../src/fsk_history.hpp) tracks their relative phase
+over ±10 ms. Each side rotates by half the correction in opposite directions.
+The search holds that angle in a fade. There is still a possible sign
+ambiguity after a long interruption.
+
+The [native SONATE bank](../src/tunnel/sonate_signal.cpp) integrates
+the ten-character pilot and the coded character history of each lane.
+It adds separately normalized correlation **powers at matching hypotheses**
+before choosing a start, NRZI state, audio offset or byte. It never adds
+independent winners. Acquisition sweeps −18, −14, −10 and 0 Hz, then
+±3 Hz in half-Hz steps near the best start. It requires a pilot score of
+50 and the ordinary competitor gate. End-of-segment rescoring fits only
+this trial's own active pilots and checks quiet keys and delayed controls.
+It uses the same ±5 ms clock window and score floor of 32 as the other
+clock trial. Each field keeps at most one extra 48 kHz input window
+through the current 96-key segment. No upcoming key is required to
+start the search.
+
+**A third trial combines the phases before decoding.** It reuses the
+sideband scan, favoring the guard-checked carrier line for a weak fold
+(peak below six times mean) or agreement within 100 Hz. At the chosen
+center the same samples supply the upper band, the conjugated lower band
+and a narrow ±175 Hz carrier. The cross product of the two bands and the
+negative square of the carrier point along the same doubled phase for
+first-order phase modulation. Complex sums over ±10 ms give each source
+weight in proportion to its local coherent amplitude. Where the sum is
+below 8% of the accumulated magnitudes, the phase tracker holds its axis.
+Otherwise it chooses the nearer of the two half angles. The two rotated
+bands then combine into **one** real waveform. The Rapid bank scores that
+waveform once, with a 4,600/6,000 bandwidth scale. This trial acquires
+its own marker and clock. The sideband and joint trials share one retained
+raw window per key. Neither uses the other's decisions or a later field
+for its initial search.
+
+The receiver verifies all three Rapid trials separately and shares the
+delivery owner. It reports the largest distinct-position count without
+pooling the alternatives. The [recording comparisons](validation.md#scheduled-sonate-2-if-reception-1-january-2027)
+illustrate why this matters. An intact narrow carrier helps in broad
+noise. Paired sidebands may still support acquisition when the center
+is missing. The combined estimate can bridge some intermittent fades.
+
+**If the Rapid segment still has no verified page**, the receiver has
+one more use for the buffered raw IF. It goes back to the complex signal
+before any phase decision. This [waveform search](../src/tunnel/sonate_matched.cpp)
+prefers the carrier clock fit. If that fit covers fewer than 54 positions,
+a sideband fit can replace it only when it covers more. The search uses
+one fit's measured IF center, start and Bell 202 offset for each key. It requires a full raw field and a fitted
+marker score of at least 32, 1.20 times the competitor. The score must
+also beat its paired late marker when available and the 90th percentile
+of at least five measured quiet or late markers. A partial segment can supply
+rankings for a later pass. At least 54 distinct coordinates are needed
+for a page check. Alternate USB audio cannot supply raw IF samples.
+
+The first 790 samples at 12 kHz are retained training. For each of the
+four remaining lanes the matcher considers both NRZI states and 16
+starting audio phases. It integrates native Bell 202 characters at
+48 kHz to model a 1,500 Hz peak deviation, then compares the resulting
+complex waveforms at 12 kHz. This is a trial deviation, not a measurement
+of the satellite. No discriminator or decoded packet supplies symbols.
+All 256 byte hypotheses reuse the same character correlations. Each
+candidate's sequence determines which signed templates to use and how
+their RF end phases carry forward.
+
+| Separate ordering | Where RF phase can change | Coherent interval |
+| --- | --- | --- |
+| Character power | Every character | 6.67 ms |
+| Two blocks | Once after character 11 | 73.33 ms then 66.67 or 73.33 ms |
+| Entire lane | At the lane boundary | 140 or 146.67 ms |
+
+The two longer trials use the same five residual RF rates, −8 through
++8 Hz in 4 Hz steps. The correction changes at character boundaries,
+leaving at most 0.0534 cycles of unmodeled within-character rotation
+at the grid endpoints. They share the accumulated complex sums. Taking
+the squared magnitude separately on either side of the midpoint permits
+one phase jump. RF phase never needs to persist across spacecraft replies.
+
+Each ordering selects one value per coordinate using the winner's gap
+over its runner-up divided by the standard deviation across all 256
+scores. The three sets go separately to the existing bounded ranked
+page verifier. No matched power is converted into a strong position,
+added to another trial or fed back into tracking. The shared assembler
+suppresses duplicate deliveries. Each trial checks fresh evidence first
+and can continue from up to three earlier segments within 48 hours. Each
+saved set stays with its own receiver strategy and, for waveform matching,
+its own integration length. Rewinding the receive clock clears later evidence.
+Only compact position decisions survive rollover. The raw IF is released.
+
+For scheduled reception and replay the
+retry runs at pass end. Continuous manual reception revisits the segment
+when the next field crosses the 96-key boundary or a gap ends the segment.
+Stopping capture early need not trigger this retry.
 
 Paired and Rapid fields use one timing and carrier estimate followed by
 two or four independent 256-choice searches. A ten-character prefix

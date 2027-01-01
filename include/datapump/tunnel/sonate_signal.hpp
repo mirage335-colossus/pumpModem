@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <complex>
 #include <memory>
 #include <ostream>
 #include <span>
@@ -38,6 +39,8 @@ struct Ranked {
     std::array<Hit, choices> hits{};
     unsigned best() const;
     float ratio() const;
+    // Distance to the runner-up in standard deviations of this lane's bank.
+    float separation() const;
 };
 
 class Bank {
@@ -66,8 +69,21 @@ public:
                       unsigned stride = 2, Hit* shared_timing = nullptr,
                       float* strongest_competitor = nullptr,
                       bool pilot_only = false) const;
+    // Complex upper and conjugated lower modulation sidebands at 12 kHz.
+    // Both use the same timing, Bell 202 offset, NRZI state and byte trial.
+    // The caller removes the outer RF center/drift before this search.
+    // Unknown sideband phases remain independent. Sum their correlation
+    // powers with 2300/(2*6000) per-side bandwidth normalization, retaining
+    // approximately the real full-band noise scale used by the pilot gates.
+    void search_sidebands(std::span<const std::complex<float>> upper,
+                          std::span<const std::complex<float>> lower,
+                          std::array<Ranked,4>& out, float hz,
+                          unsigned stride = 2, Hit* shared_timing = nullptr,
+                          float* strongest_competitor = nullptr,
+                          bool pilot_only = false) const;
 
 private:
+    friend class Detector;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
@@ -79,6 +95,7 @@ struct Decision {
     bool paired = false;
     double pilot_ratio = 0;
     double pilot_score = 0;
+    float separation = 0;
     bool marker_ok() const {return !paired||pilot_ratio>=1.20;}
     bool strong() const;
     bool weak() const;
@@ -87,6 +104,7 @@ struct Decision {
     void print(std::ostream&) const;
 };
 
+class PilotReuse;
 class Detector {
 public:
     Detector();
@@ -105,11 +123,11 @@ public:
     std::array<Decision, 2> decide_pair(unsigned slot, std::span<const float> x,
                     double relative_start, double center = 1.59,
                     double half = .26, double nominal = -14.,
-                    bool track = true, double score_scale = 1.);
+                    bool track = true, double score_scale = 1., PilotReuse* reuse = nullptr);
     std::array<Decision,4> decide_rapid(unsigned slot, std::span<const float> x,
                     double relative_start, double center = 1.59,
                     double half = .26, double nominal = -14.,
-                    bool track = true, double score_scale = 1.);
+                    bool track = true, double score_scale = 1., PilotReuse* reuse = nullptr);
     void reset();
 
 private:

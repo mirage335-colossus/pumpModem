@@ -216,14 +216,21 @@ void displaced_views(const fs::path& dir) {
 }
 
 void displaced_page(const fs::path& root) {
-    // Feed the same native real-IF waveform to both writers. The alternate
+    // Feed the same native real-IF waveform to both receivers. The alternate
     // view uses a fixed displaced tuning, deliberately 1.5 Hz off the
     // simulator carrier. All filtering, timing and decisions occur in replay.
-    PassRecording mapped(root/"mapped"),nominal(root/"nominal");
+    PassRecording mapped(root/"mapped"),untracked(root/"untracked"),missing(root/"erasure");
     tunnel::DownlinkConfig cfg;
     cfg.front_end=tunnel::FrontEnd::if12;
     cfg.rf_offset_hz=-3748.5;
+    unsigned reply=0;
     generate_balanced_replies(cfg,[&](double utc,std::span<const float> pcm) {
+        // Multiplication by (-1)^n mirrors real IF about Fs/4, 12 kHz.
+        // Alternate orientation between fields, always separated by a gap.
+        const bool inverted=reply%2;
+        std::vector<float> raw(pcm.begin(),pcm.end());
+        if(inverted)for(std::size_t i=1;i<raw.size();i+=2)raw[i]=-raw[i];
+        const auto mode=inverted?"IF-inverted":"IF";
         for(std::size_t at=0;at<pcm.size();at+=9600) {
             const auto block=pcm.subspan(at,9600);
             const auto start=utc+at/48000.;
@@ -231,10 +238,13 @@ void displaced_page(const fs::path& root) {
             if(at+block.size()==pcm.size())
                 view=FieldSearch::Projection{utc,74880,-3750.,0.,0.};
             mapped.audio(start,145825000.,"IF",at==0,block,std::pair{0.,0.},view);
-            nominal.audio(start,145825000.,"IF",at==0,block,std::pair{0.,0.});
+            const auto capture=std::span(raw).subspan(at,block.size());
+            untracked.audio(start,145825000.,mode,at==0,capture);
+            if(reply!=12)missing.audio(start,145825000.,mode,at==0,capture);
         }
+        ++reply;
     });
-    for(auto* recording:{&mapped,&nominal}) {
+    for(auto* recording:{&mapped,&untracked,&missing}) {
         const auto saved=recording->finish();
         check(saved.find("saved")!=saved.npos&&saved.find("missing")==saved.npos,
               "Displaced IF page recording incomplete");
@@ -256,11 +266,18 @@ void displaced_page(const fs::path& root) {
     check(deliveries==1&&result.find("alternate IF views 27 restored / 0 unavailable")!=result.npos&&
           result.find("Balanced 54 strong / 1 verified")!=result.npos,
           "Displaced IF replay failed to recover the minimum page");
-    const auto control=replay_pass(nominal.directory()/"capture.tsv",s,events,{});
-    std::cout<<"Nominal IF: "<<control<<'\n';
-    check(deliveries==1&&control.find("alternate IF views 0 restored / 0 unavailable")!=control.npos&&
-          control.find(" / 1 verified")==control.npos,
-          "The nominal projection alone delivered the displaced IF page");
+    const auto acquired=replay_pass(untracked.directory()/"capture.tsv",s,events,{});
+    std::cout<<"Untracked IF: "<<acquired<<'\n';
+    check(deliveries==2&&acquired.find("alternate IF views 0 restored / 0 unavailable")!=acquired.npos&&
+          acquired.find("IF carrier tracking")!=acquired.npos&&
+          acquired.find("recorded Doppler")==acquired.npos&&
+          acquired.find("Balanced 54 strong / 1 verified")!=acquired.npos,
+          "Raw IF did not acquire the displaced page independently of tracking metadata");
+    s.sonate_auto=false;
+    s.sonate_profile=tunnel::sonate::Profile::balanced;
+    const auto control=replay_pass(missing.directory()/"capture.tsv",s,events,{});
+    check(deliveries==2&&control.find("Balanced 52 strong / 0 verified")!=control.npos,
+          "A missing IF reply did not leave two distinct erasures");
 }
 
 void integrity_and_gaps(const fs::path& dir) {
@@ -283,7 +300,8 @@ void integrity_and_gaps(const fs::path& dir) {
     Events events;
     events.received=[](auto){throw std::runtime_error("Silence yielded a replayed message");};
     auto result=replay_pass(index,s,events,{});
-    check(result.find("7 gaps")!=result.npos&&result.find("nominal USB/IF only")!=result.npos&&
+    check(result.find("7 gaps")!=result.npos&&result.find("IF carrier tracking")!=result.npos&&
+          result.find("nominal USB-D")!=result.npos&&
           result.find("Sensitive 0 strong / 0 verified")!=result.npos&&result.find("Balanced")==result.npos,
           "Wrong nominal projection, retune, gap or pinned receiver summary");
     std::stop_source stop;

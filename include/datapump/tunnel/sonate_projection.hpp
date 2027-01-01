@@ -1,23 +1,35 @@
 #pragma once
 
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace datapump::tunnel::sonate {
 
-// Wide USB audio captured at 48 ksample/s, projected around its measured
-// carrier to 12 ksample/s post-FM-like audio for the scheduled byte detector.
+// A 48 ksample/s field projected to 12 ksample/s for the byte detector.
 // Projection keeps the first samples' public time origin. A caller must split
 // at capture gaps and retain the matching UTC origin itself.
 struct Projection {
     std::vector<float> pcm;
     double carrier_hz = 0;
-    // Independent nominal projection when the strongest line is displaced.
+    // Optional independent nominal projection of the very same capture.
     std::vector<float> nominal;
 };
 
 // Accept a single continuous, finite 48 ksample/s block of 0.64 to 1.75 s.
 // This bounded size covers acquisition uncertainty around one 96-byte reply.
-Projection project_usb(std::span<const float> input,bool include_nominal=false);
+// Fixed translation also serves the independent nominal and alternate
+// views. Supply the selected center to use identical geometry on controls.
+enum class UsbProjection { fixed, carrier_referenced };
+Projection project_usb(std::span<const float> input,bool include_nominal=false,
+                       UsbProjection method=UsbProjection::fixed,
+                       std::optional<double> center_hz={});
+
+// A single already captured field. The measured carrier is an audio
+// frequency in the original real 48 kHz stream, including for inverted IF.
+// An explicit center reuses that geometry for the corresponding control.
+// Both paths preserve the origin of the first input sample.
+Projection project_if(std::span<const float> input,bool inverted,double origin,
+                      std::optional<double> center_hz={});
 
 } // namespace datapump::tunnel::sonate

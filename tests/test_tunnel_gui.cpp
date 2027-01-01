@@ -1791,11 +1791,11 @@ void sky_pointer_continuity() {
           "Resizing or compact-map painting changed the planetarium toolbar's displayed pitch");
     panel.show(false);
 }
-void pass_recording_replay() {
+void pass_recording_replay(const std::filesystem::path& rapid_if={}) {
     Temp temp;
     const auto directory=temp.dir/"session";
-    write_balanced_pass(directory);
-    const auto index=(directory/"capture.tsv").string();
+    if(rapid_if.empty())write_balanced_pass(directory);
+    const auto index=(rapid_if.empty()?directory/"capture.tsv":rapid_if).string();
     Application app({.simulation_only=true});
     app.start();app.select(F::fast_mode,"tunnel");app.tick();
     const auto& controls=ui::console_screen();
@@ -1820,9 +1820,18 @@ void pass_recording_replay() {
     app.activate(C::tunnel_cancel);wait(app);
     check(rows.empty()&&status.find("Pass replay cancelled")!=status.npos,"Cancelled replay delivered content · "+status);
     app.complete_service({request(app,C::tunnel_replay_pass),false,index});
-    wait(app);
-    check(status.find("Pass replay complete")!=status.npos&&status.find("26 gaps")!=status.npos&&
-          status.find("Balanced 54 strong / 1 verified")!=status.npos,"Replay did not use Auto reception · "+status);
+    wait(app,!rapid_if.empty());
+    check(status.find("Pass replay complete")!=status.npos,"Replay did not complete · "+status);
+    if(rapid_if.empty()) {
+        check(status.find("26 gaps")!=status.npos&&
+              status.find("Balanced 54 strong / 1 verified")!=status.npos,
+              "Replay did not use Auto reception · "+status);
+    } else {
+        const auto rapid=status.find("Rapid ");
+        check(rapid!=status.npos&&status.find("Pass replay complete · 0 gaps")!=status.npos&&
+              status.find("1 verified",rapid)!=status.npos,"Archived Rapid IF replay failed · "+status);
+        std::cout<<status<<'\n';
+    }
     check(!app.field(F::tunnel_simulated_rx).checked&&rows.size()==1&&!rows.front().activatable&&
           rows.front().cells.at(0).text.starts_with("REPLAY · unsigned")&&rows.front().cells.at(1).text=="ab3pi",
           "Verified replay did not produce a distinct, read-only row");
@@ -2331,6 +2340,11 @@ void run(bool all) {
 }
 }
 int main(int argc,char** argv) {
-    try {run(argc==2&&std::string_view(argv[1])=="--all");}
+    try {
+        if(argc==3&&std::string_view(argv[1])=="--sonate-if") {
+            DataHome isolated;
+            pass_recording_replay(argv[2]);
+        } else run(argc==2&&std::string_view(argv[1])=="--all");
+    }
     catch(const std::exception& e){std::cerr<<"Tunnel GUI · "<<e.what()<<'\n';return 1;}
 }

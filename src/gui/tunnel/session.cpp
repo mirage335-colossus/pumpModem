@@ -682,6 +682,11 @@ Memory::Listeners Memory::listen_live(const Settings& s,const tunnel::Relay& rel
 }
 
 namespace {
+sonate::Input page_input(bool ssb,bool wide,bool inverted) {
+    if(wide)return inverted?sonate::Input::if12_inverted:sonate::Input::if12;
+    return ssb?sonate::Input::usb:sonate::Input::fm;
+}
+
 std::string candidate_counts(const sonate::ProfileReceiver& profiles,bool last=false) {
     std::string out;
     for(unsigned i=0;i<profiles.size();++i) {
@@ -801,7 +806,8 @@ void listen_manual(const Settings& s,Memory& local,Memory& shared,
     Radio radio(std::move(hw));
     IfAudioProjector projector;
     if(events.tuning)events.tuning(wide?"IF 12 kHz":ssb?"USB-D":"FM-D",s.shift_hz,s.input_device);
-    if(events.status)events.status(wide?"Manual RX · free-running 12 kHz IF · tune the relay to IF center.":
+    if(events.status)events.status(wide&&scheduled?"Manual RX · 12 kHz IF · SONATE-2 carrier tracking · tune near IF center.":
+        wide?"Manual RX · free-running 12 kHz IF · tune the relay to IF center.":
         ssb?"Manual RX · free-running USB-D · tune the relay carrier to 550 Hz audio.":
             "Manual RX · free-running FM-D · tune the relay manually.");
     while(!stop.stop_requested()) {
@@ -822,13 +828,20 @@ void listen_manual(const Settings& s,Memory& local,Memory& shared,
             block.rx_hz=double(s.shift_hz);
             recording.audio(block,wide?(s.if_inverted?"IF-inverted":"IF"):ssb?"USB-D":"FM-D");
         }
-        if(wide)block.pcm=projector.process(block.pcm,block.discontinuity,s.if_inverted);
-        if(block.pcm.empty())continue;
-        if(events.samples)events.samples(block.pcm,ssb);
+        // The display and stripe receivers use USB audio. The scheduled
+        // detector must still see the original carrier and both IF sides.
+        std::vector<float> projected;
+        std::span<const float> audio=block.pcm;
+        if(wide) {
+            projected=projector.process(block.pcm,block.discontinuity,s.if_inverted);
+            audio=projected;
+        }
+        if(audio.empty())continue;
+        if(events.samples)events.samples(audio,ssb);
         if(scheduled) {
             auto r=local.sonate_rx->consume(block.start_utc,block.pcm,block.discontinuity,
-                                            ssb?sonate::Input::usb:sonate::Input::fm);
-            if((r[0]||r[1])&&events.status)
+                                            page_input(ssb,wide,s.if_inverted));
+            if((r[0]||r[1]||r[2])&&events.status)
                 events.status("Manual SONATE-2 · "+candidate_counts(*local.sonate_rx)+recording.status());
             for(unsigned i=0;i<local.sonate_rx->size();++i)if(r[i]&&r[i]->message) {
                 const auto profile=sonate::profile_name(local.sonate_rx->at(i).profile());
@@ -838,7 +851,7 @@ void listen_manual(const Settings& s,Memory& local,Memory& shared,
             }
             if(!ssb)continue;
         }
-        Receiver::consume_group(listeners,block.pcm);
+        Receiver::consume_group(listeners,audio);
         for(auto* rx:listeners)if(rx)for(auto& message:rx->take_messages())
             if(events.received)events.received(std::move(message));
     }
@@ -1218,21 +1231,23 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         if(!interrupted&&!stop.stop_requested())drain(before);
     };
     auto stripes_seen=[&] {return progress().first;};
-    auto receive=[&](std::span<const float> pcm,bool decode,double utc=0.) {
+    auto receive=[&](std::span<const float> pcm,bool decode,double utc=0.,
+                     std::span<const float> raw_if={}) {
         if(events.samples)events.samples(pcm,ssb);
         if(!decode)return;
         clear_requested();
         const auto before=progress();
         if(listen_page) {
-            const auto input=ssb?sonate::Input::usb:sonate::Input::fm;
+            const auto input=page_input(ssb,!raw_if.empty(),s.if_inverted);
+            const auto page_pcm=raw_if.empty()?pcm:raw_if;
             const auto started=ProbeMonoClock::now();
             const auto elapsed=[&]{return std::chrono::duration<double>(ProbeMonoClock::now()-started).count();};
             if(sending) {
                 auto& branch=state.sonate_rx->at(echo_branch);
-                auto result=branch.consume(utc,pcm,false,input,alternate);
+                auto result=branch.consume(utc,page_pcm,false,input,alternate);
                 page_result(std::move(result),branch.profile(),false,elapsed());
             } else {
-                auto results=state.sonate_rx->consume(utc,pcm,false,input,alternate);
+                auto results=state.sonate_rx->consume(utc,page_pcm,false,input,alternate);
                 // One duration for the whole scheduled call, including
                 // all projections, detectors, quiet controls and verification.
                 double duration=elapsed();
@@ -1379,7 +1394,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         // that supplied the last samples. Never record the detector output
         // as an input to replay.
         try {
-            if(!input.empty())receive(input,decode,block.start_utc);
+            if(!input.empty())receive(input,decode,block.start_utc,
+                wide?std::span<const float>(block.pcm):std::span<const float>{});
         } catch(...) {
             if(listen_page&&wide)recording.audio(block,mode,ramp,view);
             throw;
@@ -1664,7 +1680,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                     " · listening at pass edge":" · listening on nominal downlink")+
                     (ssb?(s.wide_if?" · 12 kHz IF + USB search":" · USB-D historical search"):" · FM-D")+
                     (listen_page&&ssb&&s.wide_if?(station||state.if_capacity.load()?
-                     " · IF recentering available":" · nominal search · checking processing headroom"):"")+
+                     " · IF carrier tracking + alternate view available":
+                     " · IF carrier tracking · checking headroom for alternate view"):"")+
                     (listen_page?" · scheduled 96 · "+candidate_counts(*state.sonate_rx,!in_pass)+
                         (verified_profile.empty()?"":" · last verified "+verified_profile)+recording.status():"")+
                     (s.divider||(listen_page&&!ssb)?"":" · RX 100× + 50×")+" · "+std::to_string(stripes_seen())+" stripes"+
