@@ -4,10 +4,13 @@
 #include "tunnel_inverse_design.hpp"
 #include "tunnel_inverse_comb.hpp"
 #include "tunnel_inverse_periodic.hpp"
+#include "tunnel_energy_reference.hpp"
 #include "tunnel_inverse_concentration.hpp"
 #include "tunnel_regenerated_screen.hpp"
 
 #include "datapump/tunnel/simulation.hpp"
+#include "gui/tunnel/pass_recording.hpp"
+#include "gui/tunnel/pass_replay.hpp"
 #include "datapump/tunnel/sonate_receiver.hpp"
 #include "tunnel/rf_exciter.hpp"
 #include "tunnel/sonate_history.hpp"
@@ -179,7 +182,8 @@ void matrix(const inv::Book& book,unsigned repeats,bool standard_field=false) {
     }
     for(const auto& row:coverage)require(std::ranges::min(row)>0,"missing inverse symbol");
     std::ranges::sort(paired);
-    std::cout<<(standard_field?"control ":book.goal==inv::Objective::paired?"paired ":"dominant ")
+    std::cout<<(standard_field?"control ":book.goal==inv::Objective::distance?"distance ":
+                book.goal==inv::Objective::paired?"paired ":"dominant ")
              <<book.grid.center<<'/'<<book.grid.spacing<<" upper "<<upper/count<<" lower "<<lower/count
              <<" better "<<better/count<<" both "<<(upper+lower)/count<<" p10 "<<paired[count/10]
              <<" correct "<<correct[0]<<' '<<correct[1]<<' '<<correct[2]<<'/'<<count<<std::endl;
@@ -374,6 +378,7 @@ Bytes page(const Fixture& fixture) {
 struct Outcome {
     unsigned verified=0,consensus=0,admitted=0;
     std::array<unsigned,3> banks{};
+    unsigned long_pilots{},long_verified{};
 };
 struct Alternative {
     const inv::Book* book{};
@@ -388,17 +393,38 @@ Alternative tones(const inv::Book& book,bool sweep=false) {
 }
 
 Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
-              Alternative alternative={},bool automatic=false,const Fixture& fixture=original) {
+              Alternative alternative={},bool automatic=false,const Fixture& fixture=original,
+              bool extended=false,gui::tunnel_ui::PassRecording* capture=nullptr) {
     const auto code=page(fixture);
     const auto* book=alternative.book;
-    auto rx=automatic?sn::IfComparison::make(sn::IfTrials::automatic):
+    require(!(automatic&&extended),"incompatible receiver comparison");
+    auto rx=extended?sn::IfComparison::compare(book?alternative.rank:
+        sn::IfComparison::Scorer([](auto x,unsigned j,float hz,bool) {
+            return sn::match_rapid_if_fine(x,j,hz);
+        }),sn::IfTrials::extended):automatic?sn::IfComparison::make(sn::IfTrials::automatic):
         book?sn::IfComparison::compare(alternative.rank):sn::IfComparison::regenerated(map);
-    unsigned admitted=0,verified=0,off=0,consensus=0;
+    unsigned admitted=0,verified=0,off=0,consensus=0,bits=0;
+    unsigned long_pilots=0,long_verified=0;
+    bool invalid_trace=false;
+    std::array<unsigned,3> long_correct{},long_total{},long_banks{};
     std::array<unsigned,3> correct{},total{},decoded{};
     std::array<std::array<sn::Decision,sn::coordinates>,3> displaced{};
     rx->trace([&](sn::Slot slot,std::string_view stage,unsigned lane,const sn::Decision& d) {
         if(stage=="clock-consensus")consensus=unsigned(d.pilot_score);
         if(stage=="match-pilot")++admitted;
+        if(stage=="long-pilot")++long_pilots;
+        constexpr std::array long_label{"long-character","long-half","long-lane"};
+        constexpr std::array long_success{"verified-long-character","verified-long-half","verified-long-lane"};
+        for(unsigned j=0;j<3;++j) {
+            if(stage==long_success[j]){++long_verified;++long_banks[j];}
+            if(stage==long_label[j]) {
+                // Observers are isolated from the receiver. Defer any
+                // failure until after finish_pass so it cannot be swallowed.
+                if(lane>=4||d.strong()||d.weak()||d.vote!=0) {invalid_trace=true;return;}
+                ++long_total[j];
+                long_correct[j]+=d.value==code[sn::field_plan(slot,sn::Profile::rapid).positions.at(lane)];
+            }
+        }
         if(stage=="off-lane")++off;
         constexpr std::array label{"match-character","match-half","match-lane"};
         constexpr std::array success{"verified-character","verified-half","verified-lane"};
@@ -446,6 +472,8 @@ Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
             const auto bytes=book?inv::field(*book,slot.pilot,values):field(map,slot.pilot,values);
             const auto frame=study::regenerate(bytes,calls[index%2],
                                                 "DP0SNX",std::fmod(.137+2.39*index,tau));
+            require(frame.audio.size()%inv::samples_per_bit==0,"fractional Bell 202 bit");
+            bits+=unsigned(frame.audio.size()/inv::samples_per_bit);
             config.outage_fraction=0;
             config.add_noise=false;
             config.deviation_hz=std::array{1250.,1650.,1875.}[index%3];
@@ -456,11 +484,24 @@ Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
             require(reply.size()<audio.size(),"truncated test reply");
             for(unsigned i=0;i<reply.size();++i)audio[i]+=reply[i];
         }
+        if(capture) {
+            // The simulator uses unit RF power before noise. Apply one
+            // fixed ADC gain to signal and noise together for both paths.
+            for(auto& x:audio)x*=1.f/32;
+            require(std::ranges::all_of(audio,[](float x){return std::abs(x)<=1.f;}),
+                    "weak IF recording would clip");
+            for(unsigned second=0;second<3;++second)
+                capture->audio(slot.utc+1.+second,145815200.,"IF",second==0,
+                               std::span(audio).subspan(second*sample_rate,sample_rate));
+        }
         for(unsigned i=0;i<audio.size();i+=960)
             accept(rx->consume(slot.utc+1.+double(i)/sample_rate,std::span(audio).subspan(i,960),
                                i==0,sn::Input::if12));
     }
     accept(rx->finish_pass());
+    require(!invalid_trace,"tentative IF vote promoted or invalid lane");
+    if(long_verified)for(auto n:long_total)
+        require(n==4*long_pilots,"missing extended IF data lanes");
     for(const auto& bank:displaced) {
         std::vector<unsigned> order;
         for(unsigned j=0;j<bank.size();++j)if(bank[j].separation>0)order.push_back(j);
@@ -479,19 +520,26 @@ Outcome trial(const Map& map,int cn0,unsigned seed,unsigned replies,
     if(book) {
         std::cout<<alternative.name<<' ';
         if(book->goal==inv::Objective::periodic)std::cout<<"periodic";
+        else if(book->goal==inv::Objective::distance)std::cout<<"distance";
         else std::cout<<book->grid.center<<"/"<<book->grid.spacing
                       <<(book->goal==inv::Objective::paired?" paired":" dominant");
     }
-    else std::cout<<(automatic?"integrated-Rapid":std::string(map.begin(),map.end()));
+    else std::cout<<(automatic?"integrated-Rapid":extended?"extended-Rapid":std::string(map.begin(),map.end()));
     std::cout<<" cn0 "<<cn0<<" seed "<<seed<<" consensus "<<consensus
              <<" pilots "<<admitted<<'/'<<replies<<" displaced "<<off<<" correct";
     for(unsigned k=0;k<3;++k)std::cout<<' '<<correct[k]<<'/'<<total[k];
-    std::cout<<" banks "<<decoded[0]<<decoded[1]<<decoded[2]<<" verified "<<verified<<std::endl;
+    std::cout<<" banks "<<decoded[0]<<decoded[1]<<decoded[2];
+    if(extended||automatic) {
+        std::cout<<" long-pilots "<<long_pilots<<" correct";
+        for(unsigned k=0;k<3;++k)std::cout<<' '<<long_correct[k]<<'/'<<long_total[k];
+        std::cout<<" banks "<<long_banks[0]<<long_banks[1]<<long_banks[2];
+    }
+    std::cout<<" bits "<<bits<<" verified "<<verified<<std::endl;
     require(verified<=1,"duplicate delivery");
-    if(cn0==0)require(!verified&&!admitted&&!consensus,"noise-only admission");
+    if(cn0==0)require(!verified&&!admitted&&!consensus&&!long_pilots,"noise-only admission");
     if(cn0==60&&!automatic)
         require(verified&&off>=sn::source_count,"clean page failed control or verification");
-    return {verified,consensus,admitted,decoded};
+    return {verified,consensus,admitted,decoded,long_pilots,long_verified};
 }
 
 // These comparisons share the native IF alignment, verification and delayed
@@ -683,6 +731,63 @@ void inverse_edge() {
     }
 }
 
+// Exercise the actual Auto replay entry point with the same weak IF that
+// needs the extended search in the isolated native Rapid receiver.
+void gui_retry() {
+    namespace ui=gui::tunnel_ui;
+    namespace fs=std::filesystem;
+    struct Temporary {
+        fs::path root=fs::temp_directory_path()/("rapid-retry-"+
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        Temporary(){require(fs::create_directory(root),"cannot create IF retry directory");}
+        ~Temporary(){std::error_code error;fs::remove_all(root,error);}
+    } tmp;
+    ui::PassRecording capture(tmp.root/"recording");
+    const auto rescued=trial(standard,28,9833,26,{},true,original,false,&capture);
+    require(rescued.verified==1&&rescued.long_verified==1&&rescued.long_pilots>=14,
+            "extended IF pilot search failed to recover a weak page");
+    const auto status=capture.finish();
+    require(status.find("saved")!=status.npos&&status.find("missing")==status.npos,
+            "incomplete weak IF pass recording");
+    ui::Settings settings;
+    settings.sonate_auto=true;
+    ui::Events events;
+    unsigned deliveries=0;
+    events.received=[&](Message msg) {
+        require(msg.bytes==original.message&&!msg.file&&!msg.authenticated&&!msg.save_allowed(),
+                "Auto replay altered the weak IF page or its trust");
+        ++deliveries;
+    };
+    events.playback_complete=[] {throw std::runtime_error("receive-only replay attempted TX");};
+    const auto summary=ui::replay_pass(capture.directory()/"capture.tsv",settings,events,{});
+    std::cout<<summary<<std::endl;
+    auto rapid=summary.find("Rapid ");
+    require(deliveries==1&&rapid!=summary.npos&&summary.find("1 verified",rapid)!=summary.npos,
+            "Auto replay did not deliver a single verified Rapid page");
+}
+
+void energy_pages() {
+    const auto paired=inv::design({1700.,1.},inv::Objective::paired);
+    const auto shaped=inv::distance_book();
+    const inv::Templates a(paired),b(shaped);
+    joined_words(shaped,2);
+    matrix(shaped,1);
+    for(auto [level,seed]:std::array{std::pair{28,9833},std::pair{27,9419},std::pair{27,9539}}) {
+        // Fresh AX.25 framing may change the FCS stuffing count. Report
+        // the complete bit budget separately from the equal data windows.
+        trial(standard,level,seed,26,{},false,original,true);
+        trial(standard,level,seed,26,whole(paired,a,"templates"),false,original,true);
+        trial(standard,level,seed,26,whole(shaped,b,"templates"),false,original,true);
+    }
+    trial(standard,0,9539,26,{},false,original,true);
+}
+void sensitivity_trials() {
+    for(unsigned seed:{9419,9539,9833,9689,11213,12347,12373,12401,12413})
+        trial(standard,27,seed,26,{},true);
+    for(unsigned seed:{12347,12373})trial(standard,26,seed,26,{},true);
+    for(unsigned seed:{12401,12413})trial(standard,27,seed,26,{},true,holdback);
+    trial(standard,0,12413,26,{},true);
+}
 void clock_trials() {
     for(unsigned seed:{9419,9317,9539,9689}) {
         trial(standard,29,seed,26);
@@ -712,6 +817,7 @@ int main(int argc,char** argv) try {
         const auto weak=trial(standard,29,9419,26);
         require(weak.consensus>=5&&weak.admitted>=14&&weak.verified==1,
                 "Rapid IF marker consensus failed to recover the weak page");
+        gui_retry();
         exact();
         census(false);
         trial(four,60,9121,16);
@@ -727,6 +833,11 @@ int main(int argc,char** argv) try {
     else if(argc==2&&std::string_view(argv[1])=="--comb-pages")comb_pages(false);
     else if(argc==2&&std::string_view(argv[1])=="--comb-edge")comb_pages(true);
     else if(argc==2&&std::string_view(argv[1])=="--comb-cost")comb_cost();
+    else if(argc==2&&std::string_view(argv[1])=="--gui-retry")gui_retry();
+    else if(argc==2&&std::string_view(argv[1])=="--energy-reference")inv::energy_reference();
+    else if(argc==2&&std::string_view(argv[1])=="--filtered-reference")inv::filtered_reference();
+    else if(argc==2&&std::string_view(argv[1])=="--energy-pages")energy_pages();
+    else if(argc==2&&std::string_view(argv[1])=="--sensitivity")sensitivity_trials();
     else if(argc==2&&std::string_view(argv[1])=="--clock")clock_trials();
     else if(argc==2&&std::string_view(argv[1])=="--screen")census(true);
     else if(argc==2&&std::string_view(argv[1])=="--pages") {
@@ -736,7 +847,7 @@ int main(int argc,char** argv) try {
         // longer pass, then change only the noise in two untouched draws.
         for(unsigned seed:{9317,9419,9539})
             for(auto map:{standard,two,four,band,asym})trial(map,29,seed,26);
-    } else throw std::runtime_error("usage: test_tunnel_regenerated [--screen|--pages|--edge|--inverse|--inverse-pages|--inverse-templates|--inverse-offsets|--inverse-edge|--comb|--comb-wide|--comb-sides|--comb-pages|--comb-edge|--comb-cost|--clock]");
+    } else throw std::runtime_error("usage: test_tunnel_regenerated [--screen|--pages|--edge|--inverse|--inverse-pages|--inverse-templates|--inverse-offsets|--inverse-edge|--comb|--comb-wide|--comb-sides|--comb-pages|--comb-edge|--comb-cost|--clock|--gui-retry|--energy-reference|--filtered-reference|--energy-pages|--sensitivity]");
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';

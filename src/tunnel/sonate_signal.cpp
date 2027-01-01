@@ -741,7 +741,7 @@ struct Detector::Impl {
         }
     }
 
-    template<std::size_t N>
+    template<std::size_t N,bool marker_only=false>
     std::array<Decision,N> decide_lanes(unsigned i, std::span<const float> x,
         double relative_start, double center, double half, double nominal, bool track, double score_scale,PilotReuse* reuse);
 
@@ -888,7 +888,7 @@ Decision Detector::decide(unsigned i, std::span<const float> x, double relative_
     return r;
 }
 
-template<std::size_t N>
+template<std::size_t N,bool marker_only>
 std::array<Decision,N> Detector::Impl::decide_lanes(
         unsigned i,std::span<const float> x,double relative_start,double center,
         double half,double nominal,bool track,double score_scale,PilotReuse* reuse) {
@@ -951,7 +951,7 @@ std::array<Decision,N> Detector::Impl::decide_lanes(
         std::array<Hit,14> pilots{},rapid{};
         std::array<float,14> competitors{};
         if(offsets.size()>pilots.size())throw std::logic_error("SONATE pilot sweep overflow");
-        detail::search_tasks<7>(unsigned(offsets.size()),[&](unsigned start,unsigned workers) {
+        detail::search_tasks<marker_only?1:7>(unsigned(offsets.size()),[&](unsigned start,unsigned workers) {
             Bank bank(i);
             std::array<Ranked,N> scratch{};
             for(unsigned j=start;j<offsets.size();j+=workers) {
@@ -985,6 +985,16 @@ std::array<Decision,N> Detector::Impl::decide_lanes(
     if(peak.vote>0) {
         if(std::size_t(peak.start)+extent>window.size())
             throw std::logic_error("SONATE pilot peak exceeded its search interval");
+        if constexpr(marker_only) {
+            auto& d=result[0];
+            d.paired=true;
+            d.delay=relative_start+double(lo+peak.start)/sample_rate;
+            d.hz=peak.hz;
+            d.pilot_ratio=peak.vote/std::max(1.e-12f,competitor);
+            d.pilot_score=peak.vote;
+            d.polarity=int(peak.polarity);
+            return result;
+        }
         const auto aligned=window.subspan(peak.start,extent);
         std::array<Ranked,N> ranked{};
         Bank bank(i);
@@ -1018,6 +1028,11 @@ std::array<Decision,2> Detector::decide_pair(
         double half,double nominal,bool track,double score_scale,PilotReuse* reuse) {
     if(!impl_)throw std::logic_error("moved SONATE detector");
     return impl_->decide_lanes<2>(i,x,relative_start,center,half,nominal,track,score_scale,reuse);
+}
+
+Decision Detector::rapid_marker(unsigned i,std::span<const float> x,double relative_start) {
+    if(!impl_)throw std::logic_error("moved SONATE detector");
+    return impl_->decide_lanes<4,true>(i,x,relative_start,1.59,.26,-14.,false,1.,nullptr)[0];
 }
 
 std::array<Decision,4> Detector::decide_rapid(

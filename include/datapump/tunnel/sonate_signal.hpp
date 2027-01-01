@@ -132,6 +132,9 @@ public:
                     double relative_start, double center = 1.59,
                     double half = .26, double nominal = -14.,
                     bool track = true, double score_scale = 1., PilotReuse* reuse = nullptr);
+    // Cold pilot only, with one worker per field supplied by the caller.
+    // No data decisions or tracking state enter this clock observation.
+    Decision rapid_marker(unsigned slot,std::span<const float> x,double relative_start);
     void reset();
 
 private:

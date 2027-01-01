@@ -858,13 +858,15 @@ void direct_if_waveform_match() {
     constexpr unsigned pilot=42;
     constexpr float tone=.75f;
     const std::array<unsigned,4> values{0x17,0x82,0xc9,0x4e};
-    const auto characters=sonate::rapid_field(pilot,values);
 
     // Synthesize the native 48 kHz Bell-202 characters, integrate the real
     // audio into outer FM at 1,500 Hz deviation, then retain the exact public
     // Rapid field extent after its ten-sample alignment skip. This exercises
     // the candidate-specific complex matcher without an RF front end.
-    const auto capture=[&](bool mark,bool phase_jumps) {
+    const auto capture=[&](bool mark,bool phase_jumps,unsigned first_mask=0) {
+        auto bytes=values;
+        bytes[0]^=first_mask;
+        const auto characters=sonate::rapid_field(pilot,bytes);
         std::vector<Complex> out(sonate::extent);
         Complex audio_phase=std::polar(1.f,.73f);
         double rf_phase=.31;
@@ -903,6 +905,37 @@ void direct_if_waveform_match() {
                   matched.half[lane].best()==values[lane]&&
                   matched.character[lane].best()==values[lane],
                   "Direct complex IF matching lost a known Rapid lane");
+        }
+
+        // Halfway between coarse RF bins, all four lanes carry one
+        // residual. A second valid byte, 8 Hz away and 25% stronger,
+        // interferes only in lane zero. The three untouched lanes should
+        // identify the common carrier without providing data for lane zero.
+        const auto other=capture(mark,false,0xffu);
+        for(float offset:{-2.f,2.f}) {
+            const auto rotation=[](float hz,unsigned i) {
+                return std::polar(1.f,float(2.*std::numbers::pi*hz*i/sonate::sample_rate));
+            };
+            auto shifted=continuous;
+            for(unsigned i=0;i<shifted.size();++i)shifted[i]*=rotation(offset,i);
+            const auto coarse=sonate::match_rapid_if(shifted,pilot,tone);
+            const auto fine=sonate::match_rapid_if_fine(shifted,pilot,tone);
+            for(unsigned lane=0;lane<values.size();++lane) {
+                const auto v=values[lane];
+                check(fine.lane[lane].best()==v&&
+                      fine.lane[lane].hits[v].vote>1.2f*coarse.lane[lane].hits[v].vote,
+                      "Fine Rapid IF fit lost coherent power at a grid midpoint");
+            }
+            constexpr unsigned end=sonate::training+22*sonate::width;
+            for(unsigned i=sonate::training;i<end;++i)
+                shifted[i]+=1.25f*other[i]*rotation(-3*offset,i);
+            check(sonate::match_rapid_if(shifted,pilot,tone).lane[0].best()==(values[0]^0xffu)&&
+                  sonate::match_rapid_if_fine(shifted,pilot,tone).lane[0].best()==values[0],
+                  "Shared Rapid RF fit did not reject a stronger local byte on a second carrier");
+            std::fill(shifted.begin()+sonate::training,shifted.begin()+end,Complex{});
+            const auto muted=sonate::match_rapid_if_fine(shifted,pilot,tone);
+            check(std::ranges::all_of(muted.lane[0].hits,[](auto hit){return hit.vote==0;}),
+                  "Other Rapid lanes created evidence in a muted lane");
         }
 
         // Conjugating a symmetric capture swaps launch phases by pi and

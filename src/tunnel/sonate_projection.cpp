@@ -117,15 +117,10 @@ std::vector<Complex> translate(std::span<const Complex> bins,std::size_t line,
     return side;
 }
 
-std::vector<float> referenced(std::span<const Complex> bins,std::size_t line,
-                              std::size_t count,bool inverted,bool usb) {
-    // USB audio has only one RF side. Keep its narrow spectral reference.
-    // With both IF sides use a centered 43-sample carrier sum directly on
-    // the translated waveform. The same phase applies to the whole pair.
-    std::vector<Complex> carrier(usb?bins.size()/4:0);
-    const auto side=translate(bins,line,count,usb,carrier);
-    if(usb)fft::fft_prefix(carrier,true,projection_plan(),count);
-    constexpr std::size_t radius=21;
+std::vector<float> quadrature(std::span<const Complex> side,bool inverted,
+                              std::span<const Complex> carrier,std::size_t radius) {
+    const auto count=side.size();
+    const bool usb=!carrier.empty();
     std::complex<double> sum{};
     if(!usb)for(std::size_t i=0;i<std::min(count,radius);++i)sum+=side[i];
     std::vector<float> pcm(count);
@@ -145,6 +140,16 @@ std::vector<float> referenced(std::span<const Complex> bins,std::size_t line,
     }
     return pcm;
 }
+std::vector<float> referenced(std::span<const Complex> bins,std::size_t line,
+                              std::size_t count,bool inverted,bool usb) {
+    // USB audio has only one RF side. Keep its narrow spectral reference.
+    // With both IF sides use a centered 43-sample carrier sum directly on
+    // the translated waveform. The same phase applies to the whole pair.
+    std::vector<Complex> carrier(usb?bins.size()/4:0);
+    const auto side=translate(bins,line,count,usb,carrier);
+    if(usb)fft::fft_prefix(carrier,true,projection_plan(),count);
+    return quadrature(side,inverted,carrier,21);
+}
 } // namespace
 
 std::vector<Complex> complex_if(std::span<const float> input,bool inverted,double center_hz) {
@@ -156,6 +161,12 @@ std::vector<Complex> complex_if(std::span<const float> input,bool inverted,doubl
     auto baseband=translate(bins,line,input.size()/4,false,{});
     if(inverted)for(auto& z:baseband)z=std::conj(z);
     return baseband;
+}
+
+std::vector<float> long_reference(std::span<const float> input,bool inverted,double center_hz) {
+    // A 481-sample centered reference integrates about 40 ms of carrier.
+    // Use it for pilot acquisition only. Complex IF includes inversion.
+    return quadrature(complex_if(input,inverted,center_hz),false,{},240);
 }
 
 Projection project_if(std::span<const float> input,bool inverted,double origin,

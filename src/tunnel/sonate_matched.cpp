@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -16,6 +17,7 @@ constexpr unsigned phases = 16;
 constexpr unsigned characters = 22;
 constexpr std::array<unsigned,5> boundary{10,32,53,75,96};
 constexpr std::array<float,5> residual_hz{-8.0f,-4.0f,0.0f,4.0f,8.0f};
+constexpr std::array<float,17> fine_hz{-8,-7,-6,-5,-4,-3,-2,-1,0,1,2,3,4,5,6,7,8};
 constexpr int deviation_hz = 1500;
 static_assert(width==80&&skip==10&&training==790&&extent==7670);
 
@@ -113,16 +115,60 @@ ByteCodes make_codes(unsigned pilot) {
     return codes;
 }
 
-using Grid=std::array<Complex,residual_hz.size()>;
-struct Fragment {
-    Grid correlation{};
-    Complex end{1.f,0.f};
-    float power{};
-};
+// A symmetric Rapid character preserves the NRZI tone. The residual RF
+// error also belongs to the reply. For each such joint hypothesis, retain
+// the maximum over all launch phases separately for each lane and byte.
+using Powers=std::array<float,fine_hz.size()>;
+using LanePowers=std::array<Powers,choices>;
+using FieldPowers=std::array<LanePowers,4>;
+using StatePowers=std::array<FieldPowers,2>;
 
+void profile_carrier(MatchedRanks& out,const StatePowers& states) {
+    // With independent unknown complex gains the contribution of a lane
+    // is |correlation|² / length. The common samples per letter cancel.
+    std::array<std::array<Powers,4>,2> maxima{};
+    for(unsigned s=0;s<states.size();++s)for(unsigned lane=0;lane<4;++lane) {
+        auto& best=maxima[s][lane];
+        for(const auto& scores:states[s][lane])
+            for(unsigned g=0;g<best.size();++g)
+                best[g]=std::max(best[g],scores[g]);
+        for(auto& power:best)power/=float(boundary[lane+1]-boundary[lane]);
+    }
+    for(unsigned lane=0;lane<4;++lane) {
+        std::array<Powers,2> peers{};
+        float maximum=0;
+        for(unsigned s=0;s<states.size();++s) {
+            for(unsigned other=0;other<4;++other)if(other!=lane)
+                for(unsigned g=0;g<fine_hz.size();++g)
+                    peers[s][g]+=maxima[s][other][g];
+            maximum=std::max(maximum,*std::max_element(peers[s].begin(),peers[s].end()));
+        }
+        // Subtract the best possible support from the other lanes. This
+        // constant does not change ordering and leaves a silent lane at zero.
+        for(unsigned s=0;s<states.size();++s) {
+            Powers penalty{};
+            for(unsigned g=0;g<penalty.size();++g)
+                penalty[g]=(maximum-peers[s][g])*float(boundary[lane+1]-boundary[lane]);
+            for(unsigned v=0;v<choices;++v) {
+                auto& vote=out.lane[lane].hits[v].vote;
+                for(unsigned g=0;g<penalty.size();++g)
+                    vote=std::max(vote,states[s][lane][v][g]-penalty[g]);
+            }
+        }
+    }
+}
+
+template<std::size_t N>
 void score_lane(MatchedRanks& out,unsigned lane,const LaneCodes& codes,
                 std::span<const LetterMatch> matches,
-                const std::array<Grid,characters>& rotation,unsigned mirrors) {
+                const std::array<std::array<Complex,N>,characters>& rotation,
+                unsigned mirrors,FieldPowers* profile) {
+    using Grid=std::array<Complex,N>;
+    struct Fragment {
+        Grid correlation{};
+        Complex end{1.f,0.f};
+        float power{};
+    };
     // Share the work within a fragment across all 256 byte hypotheses.
     // Only the RF carry is local. The Bell fit and residual rotation use
     // absolute character positions, including at nonzero fitted offsets.
@@ -139,7 +185,7 @@ void score_lane(MatchedRanks& out,unsigned lane,const LaneCodes& codes,
                 const auto& letter=matches[c];
                 p.power+=letter.power[t];
                 const auto z=letter.correlation[t]*p.end;
-                for(unsigned grid=0;grid<residual_hz.size();++grid)
+                for(unsigned grid=0;grid<N;++grid)
                     p.correlation[grid]+=z*rotation[c][grid];
                 p.end*=letter.end[t];
                 sign^=bit;
@@ -155,17 +201,17 @@ void score_lane(MatchedRanks& out,unsigned lane,const LaneCodes& codes,
             for(unsigned g=1;g<groups;++g) {
                 const auto& p=fragments[g][code[g]^mirror];
                 total.power+=p.power;
-                for(unsigned grid=0;grid<residual_hz.size();++grid)
+                for(unsigned grid=0;grid<N;++grid)
                     total.correlation[grid]+=total.end*p.correlation[grid];
                 total.end*=p.end;
                 if(cuts[g+1]==11)first_half=total.correlation;
             }
             auto& independent=out.character[lane].hits[value].vote;
             independent=std::max(independent,total.power);
-            auto& whole=out.lane[lane].hits[value].vote;
             auto& halves=out.half[lane].hits[value].vote;
-            for(unsigned grid=0;grid<residual_hz.size();++grid) {
+            for(unsigned grid=0;grid<N;++grid) {
                 const auto z=total.correlation[grid];
+                auto& whole=profile?(*profile)[lane][value][grid]:out.lane[lane].hits[value].vote;
                 whole=std::max(whole,std::norm(z));
                 halves=std::max(halves,std::norm(first_half[grid])+std::norm(z-first_half[grid]));
             }
@@ -173,17 +219,9 @@ void score_lane(MatchedRanks& out,unsigned lane,const LaneCodes& codes,
     }
 }
 
-} // namespace
-
-MatchedRanks match_rapid_if(std::span<const Complex> baseband,
-                            unsigned pilot,float tone_hz) {
-    const auto alphabet=datapump::tunnel::binary_alphabet();
-    return match_rapid_if(baseband,pilot,tone_hz,{alphabet[0],alphabet[1],alphabet[1],alphabet[0]});
-}
-
-MatchedRanks match_rapid_if(std::span<const Complex> baseband,
-                            unsigned pilot,float tone_hz,
-                            const std::array<std::uint8_t,4>& map) {
+template<bool fine>
+MatchedRanks match(std::span<const Complex> baseband,unsigned pilot,float tone_hz,
+                   const std::array<std::uint8_t,4>& map) {
     if(baseband.size()!=extent||pilot>=slots||!std::isfinite(tone_hz)||
        std::abs(tone_hz)>100.0f||
        std::ranges::any_of(baseband,[](Complex x) {
@@ -199,16 +237,23 @@ MatchedRanks match_rapid_if(std::span<const Complex> baseband,
     for(unsigned n=0;n<oscillator.size();++n)
         oscillator[n]=std::polar(1.0f,tone_step*float(n));
 
-    // Coarse residual correction stays at character boundaries. At 8 Hz
+    // Residual correction stays at character boundaries. At 8 Hz
     // the ignored within-character movement is at most 0.053 cycles.
-    std::array<Grid,characters> residual_rotation{};
-    for(unsigned grid=0;grid<residual_hz.size();++grid)
+    constexpr auto offsets=[] {
+        if constexpr(fine)return fine_hz;
+        else return residual_hz;
+    }();
+    std::array<std::array<Complex,offsets.size()>,characters> residual_rotation{};
+    for(unsigned grid=0;grid<offsets.size();++grid)
         for(unsigned c=0;c<characters;++c) {
             const float elapsed=float(c*width)/sample_rate;
             residual_rotation[c][grid]=std::polar(
-                1.0f,-float(tau)*residual_hz[grid]*elapsed);
+                1.0f,-float(tau)*offsets[grid]*elapsed);
         }
 
+    // 136 KiB of transient powers only in the fine retry.
+    std::unique_ptr<StatePowers> states;
+    if constexpr(fine)states=std::make_unique<StatePowers>();
     for(unsigned state=0;state<2;++state) {
         const auto letter=[&](unsigned i){return character_baseband(map[i],state!=0);};
         const Letters positive{letter(0),letter(1)};
@@ -249,11 +294,31 @@ MatchedRanks match_rapid_if(std::span<const Complex> baseband,
                     matches[c]=correlate_character(samples,templates[c]);
                 }
                 score_lane(out,lane,codes[lane],std::span(matches).first(count),
-                           residual_rotation,mirrors);
+                           residual_rotation,mirrors,fine?&(*states)[state]:nullptr);
             }
         }
     }
+    if constexpr(fine)profile_carrier(out,*states);
     return out;
+}
+
+std::array<std::uint8_t,4> rapid_map() {
+    const auto alphabet=datapump::tunnel::binary_alphabet();
+    return {alphabet[0],alphabet[1],alphabet[1],alphabet[0]};
+}
+} // namespace
+
+MatchedRanks match_rapid_if(std::span<const Complex> baseband,unsigned pilot,float tone_hz) {
+    return match<false>(baseband,pilot,tone_hz,rapid_map());
+}
+
+MatchedRanks match_rapid_if(std::span<const Complex> baseband,unsigned pilot,float tone_hz,
+                            const std::array<std::uint8_t,4>& map) {
+    return match<false>(baseband,pilot,tone_hz,map);
+}
+
+MatchedRanks match_rapid_if_fine(std::span<const Complex> baseband,unsigned pilot,float tone_hz) {
+    return match<true>(baseband,pilot,tone_hz,rapid_map());
 }
 
 } // namespace datapump::tunnel::sonate

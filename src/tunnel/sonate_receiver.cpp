@@ -343,7 +343,8 @@ struct PageReceiver::Impl {
     std::array<std::deque<Segment>,2> earlier;
     using DirectPicks=std::array<Decision,coordinates>;
     struct MatchedSegment {double end;std::array<DirectPicks,3> picks;};
-    std::deque<MatchedSegment> matched_history;
+    // Different clock estimates and likelihood models never share a page.
+    std::array<std::deque<MatchedSegment>,2> ranked_history;
     std::array<HistoryTrial,2> history{};
     bool enabled(unsigned i) const {
         return trials==IfTrials::automatic||trials==(i?IfTrials::coherent:IfTrials::history);
@@ -611,13 +612,67 @@ struct PageReceiver::Impl {
         if(buffered<5||current.end==last_fit)return {};
         last_fit=current.end;
         Timings timing{};
+        if(trials==IfTrials::extended)return refine_matched(long_pilots(),true);
         if(auto result=refine_reference(timing))return result;
         if(profile!=Profile::rapid||trials==IfTrials::reference)return {};
         for(unsigned i=0;i<history.size();++i)if(enabled(i))
             if(auto result=refine_history(i,timing))return result;
-        if(!verified_segment&&(trials==IfTrials::automatic||trials==IfTrials::matched))
-            return refine_matched(timing);
+        if(verified_segment)return {};
+        if(trials==IfTrials::matched)return refine_matched(timing,false);
+        if(trials==IfTrials::automatic) {
+            if(auto result=refine_matched(timing,false))return result;
+            if(std::ranges::any_of(saved,[](const auto& w){return !w.history_input.empty()&&!w.usb_scale;}))
+                return refine_matched(long_pilots(),true);
+        }
         return {};
+    }
+
+    // Refit the pass from the carrier averaged across several characters.
+    // The cold search is pilot-only. Neither data winners nor quiet fields
+    // may steer its clock. If it fails, retry the original marker clock.
+    Timings long_pilots() const {
+        std::array<double,slots> utc{};
+        common::Train markers{};
+        std::vector<std::vector<float>> projections(slots);
+        Timings timing{};
+        detail::search_tasks<8>(buffered,[&](unsigned lane,unsigned stride) {
+            Detector detector;
+            for(unsigned j=lane;j<slots;j+=stride) {
+                const auto& w=saved[j];
+                utc[j]=w.slot.utc;
+                if(w.history_input.empty()||w.usb_scale||!w.carrier_hz)continue;
+                auto& t=timing[j];
+                t.center=w.carrier_hz;
+                auto& pcm=projections[j];
+                pcm=long_reference(w.history_input,w.input==Input::if12_inverted,t.center);
+                if(field_plan(w.slot,profile).active)
+                    markers[j]=detector.rapid_marker(j,pcm,w.origin);
+            }
+        });
+        auto fit=common::estimate_clock(markers,utc);
+        if(!fit.first.support)fit=common::estimate_clock(markers,utc,true);
+        if(!fit.first.support)fit=common::estimate_clock(initial,utc);
+        if(!fit.first.support)fit=common::estimate_clock(initial,utc,true);
+        if(!fit.first.support)return {};
+        detail::search_tasks<8>(buffered,[&](unsigned lane,unsigned stride) {
+            for(unsigned j=lane;j<slots;j+=stride) {
+                auto& t=timing[j];
+                if(!t.center)continue;
+                const auto& w=saved[j];
+                const auto score=[&](std::span<const float> x,double origin,bool control) {
+                    return common::score({x,origin},j,fit.at(w.slot.utc),4,
+                                         common::clock_radius,control,true,true)[0];
+                };
+                if(field_plan(w.slot,profile).active) {
+                    t.on=score(projections[j],w.origin,false);
+                    if(w.background.size()>=30720) {
+                        const auto bg=long_reference(w.background,w.input==Input::if12_inverted,t.center);
+                        t.off=score(bg,w.background_origin-late_shift,true);
+                    }
+                } else t.off=score(projections[j],w.origin,true);
+            }
+        });
+        return timing;
     }
 
     struct Admitted {
@@ -648,10 +703,12 @@ struct PageReceiver::Impl {
 
     // Revisit original complex IF only after ordinary acquisition. The
     // chosen pilot train supplies time, tone and center, never data bytes.
-    std::optional<Reception> refine_matched(const Timings& timing) {
+    std::optional<Reception> refine_matched(const Timings& timing,bool extended) {
+        auto& matched_history=ranked_history[extended];
+        const bool isolated=trials==IfTrials::matched||trials==IfTrials::extended;
         const auto eligible=admit(timing).keys;
         if(eligible.empty())return {};
-        for(auto j:eligible)report(saved[j].slot,"match-pilot",0,timing[j].on);
+        for(auto j:eligible)report(saved[j].slot,extended?"long-pilot":"match-pilot",0,timing[j].on);
         // Store only the three tentative winners per lane. All banks see
         // the entire 256-choice alphabet. They never share a page equation.
         using Winners=std::array<Pair,3>;
@@ -668,7 +725,8 @@ struct PageReceiver::Impl {
             for(auto z:data)peak=std::max({peak,std::abs(z.real()),std::abs(z.imag())});
             if(peak>1.f)for(auto& z:data)z/=peak;
             const auto banks=regenerated?regenerated(data,j,float(marker.hz),marker.polarity!=0):
-                                         match_rapid_if(data,j,float(marker.hz));
+                extended?match_rapid_if_fine(data,j,float(marker.hz)):
+                         match_rapid_if(data,j,float(marker.hz));
             for(unsigned k=0;k<3;++k)for(unsigned l=0;l<4;++l) {
                 const auto& rank=k==0?banks.character[l]:k==1?banks.half[l]:banks.lane[l];
                 auto& d=out[k][l];
@@ -685,7 +743,7 @@ struct PageReceiver::Impl {
         // The isolated comparison also challenges each bank with the
         // identically aligned off-time waveform, even without a valid pilot.
         // Its ordering and page test cannot feed back into reception.
-        std::vector<Winners> off(trials==IfTrials::matched?slots:0);
+        std::vector<Winners> off(isolated?slots:0);
         detail::search_tasks<8>(unsigned(eligible.size()),[&](unsigned worker,unsigned stride) {
             for(unsigned i=worker;i<eligible.size();i+=stride) {
                 const auto j=eligible[i];
@@ -698,8 +756,10 @@ struct PageReceiver::Impl {
         Reception result{};
         result.slot=slot_at(current.end);
         result.refined=result.paired=true;
-        constexpr std::array stages{"match-character","match-half","match-lane"};
-        constexpr std::array verified{"verified-character","verified-half","verified-lane"};
+        const auto stages=extended?std::array{"long-character","long-half","long-lane"}:
+                                   std::array{"match-character","match-half","match-lane"};
+        const auto verified=extended?std::array{"verified-long-character","verified-long-half","verified-long-lane"}:
+                                     std::array{"verified-character","verified-half","verified-lane"};
         constexpr std::array background{"off-character","off-half","off-lane"};
         MatchedSegment fresh{current.end,{}};
         for(unsigned k=0;k<3;++k) {
@@ -742,7 +802,7 @@ struct PageReceiver::Impl {
         };
         for(unsigned k=0;k<3;++k) {
             attempt(k,fresh.picks[k],false);
-            if(result.message&&trials!=IfTrials::matched)break;
+            if(result.message&&!isolated)break;
         }
         for(unsigned k=0;k<3&&!matched_history.empty()&&!result.message;++k) {
             auto aggregate=fresh.picks[k];
@@ -854,7 +914,7 @@ struct PageReceiver::Impl {
         };
         std::erase_if(previous,expired);
         for(auto& prior:earlier)std::erase_if(prior,expired);
-        std::erase_if(matched_history,expired);
+        for(auto& prior:ranked_history)std::erase_if(prior,expired);
         return completed;
     }
     Reception accept(Slot slot,const Pair& values,std::optional<Reception> previous_result) {
@@ -890,7 +950,7 @@ struct PageReceiver::Impl {
             result.ranked=previous_result->ranked;
             result.review=previous_result->review;
             result.refined=true;
-        } else if(any&&trials!=IfTrials::matched)search(result,current.evidence,previous);
+        } else if(any&&trials!=IfTrials::matched&&trials!=IfTrials::extended)search(result,current.evidence,previous);
         if(review_positions&&!previous_result)result.review.candidates=unsigned(std::ranges::count_if(
             current.evidence.decisions,[](const Decision& d){return d.weak();}));
         return result;
@@ -1039,9 +1099,11 @@ std::unique_ptr<PageReceiver> IfComparison::regenerated(std::array<std::uint8_t,
         return match_rapid_if(data,j,hz,transitions);
     });
 }
-std::unique_ptr<PageReceiver> IfComparison::compare(Scorer scorer) {
+std::unique_ptr<PageReceiver> IfComparison::compare(Scorer scorer,IfTrials trial) {
     if(!scorer)throw std::invalid_argument("Missing experimental IF scorer");
-    auto receiver=make(IfTrials::matched);
+    if(trial!=IfTrials::matched&&trial!=IfTrials::extended)
+        throw std::invalid_argument("Experimental IF scorer requires an isolated waveform trial");
+    auto receiver=make(trial);
     receiver->impl_->regenerated=std::move(scorer);
     return receiver;
 }
@@ -1058,7 +1120,7 @@ void PageReceiver::rebase(double utc) {
         impl_->archive();
         impl_->previous.clear();
         for(auto& prior:impl_->earlier)prior.clear();
-        impl_->matched_history.clear();
+        for(auto& prior:impl_->ranked_history)prior.clear();
         impl_->pass={};impl_->last_pass={};
         impl_->last_key=-1;
     }

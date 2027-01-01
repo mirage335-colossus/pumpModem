@@ -161,9 +161,9 @@ void cost(bool noisy) {
 // active fields, hence at most 48 of the minimum 54 page coordinates.
 // Force the fitted matcher to establish its continuation independently of
 // any successful ordinary receiver on the same PCM.
-void matched_continuation() {
+void matched_continuation(sn::IfTrials trial=sn::IfTrials::matched) {
     const auto pcm=prepare(input_pcm("nm"),clean,7201,false);
-    const auto rx=sn::IfComparison::make(sn::IfTrials::matched);
+    const auto rx=sn::IfComparison::make(trial);
     // Move by a multiple of both the 96-pilot and 225-key coordinate
     // periods. The same two halves would verify if stale evidence leaked.
     constexpr double later=7*7200*sn::spacing;
@@ -197,7 +197,10 @@ void matched_continuation() {
 // Each trial acquires its own center and timing from identical samples.
 // Compare positives only after the ordinary decoder has emitted a message.
 // A negative control must deliver nothing on any path.
-void compare(std::string_view mode,double db,unsigned seed,bool match) {
+void compare(std::string_view mode,double db,unsigned seed,sn::IfTrials trial) {
+    const bool extended=trial==sn::IfTrials::extended;
+    const bool match=extended||trial==sn::IfTrials::matched;
+    const bool integrated=trial==sn::IfTrials::automatic;
     const bool noise=mode=="noise",late=mode=="late";
     const bool masked=mode=="intermittent",whole=mode=="whole";
     const bool cut=mode=="cut"||late||mode=="half"||mode=="quarter"||masked;
@@ -209,7 +212,7 @@ void compare(std::string_view mode,double db,unsigned seed,bool match) {
         require(db==clean,"whole recording fade expects -inf added noise");
         for(std::size_t i=0;i<pcm.size();++i)pcm[i]*=float(sonate_capture::detail::carrier_envelope(i));
     }
-    const auto reference=sn::IfComparison::make(match?sn::IfTrials::matched:sn::IfTrials::reference);
+    const auto reference=sn::IfComparison::make(trial);
     const auto history=sn::IfComparison::make(sn::IfTrials::history);
     const auto joint=sn::IfComparison::make(sn::IfTrials::coherent);
     struct Counts {
@@ -229,12 +232,20 @@ void compare(std::string_view mode,double db,unsigned seed,bool match) {
     decltype(picks) off{};
     std::array<std::vector<float>,3> gaps,control;
     std::array<unsigned,3> verified{};
-    unsigned pilots=0;
-    if(match)reference->trace([&](sn::Slot slot,std::string_view stage,unsigned lane,const sn::Decision& d) {
+    unsigned pilots=0,long_pilots=0;
+    std::string verified_stage;
+    if(integrated)reference->trace([&](sn::Slot,std::string_view stage,unsigned,const sn::Decision&) {
         if(stage=="match-pilot")++pilots;
-        constexpr std::array labels{"match-character","match-half","match-lane"};
+        if(stage=="long-pilot")++long_pilots;
+        if(stage.starts_with("verified-"))verified_stage=stage;
+    });
+    else if(match)reference->trace([&](sn::Slot slot,std::string_view stage,unsigned lane,const sn::Decision& d) {
+        if(stage==(extended?"long-pilot":"match-pilot"))++pilots;
+        const auto labels=extended?std::array{"long-character","long-half","long-lane"}:
+                                   std::array{"match-character","match-half","match-lane"};
         constexpr std::array background{"off-character","off-half","off-lane"};
-        constexpr std::array passes{"verified-character","verified-half","verified-lane"};
+        const auto passes=extended?std::array{"verified-long-character","verified-long-half","verified-long-lane"}:
+                                   std::array{"verified-character","verified-half","verified-lane"};
         const auto field=sn::field_plan(slot,sn::Profile::rapid);
         for(unsigned j=0;j<labels.size();++j) {
             if(stage==passes[j])++verified[j];
@@ -272,12 +283,18 @@ void compare(std::string_view mode,double db,unsigned seed,bool match) {
                     result(c,k+1,*r);
             };
             feed(*reference,a);
-            if(!match){feed(*history,b);feed(*joint,c);}
+            if(!match&&!integrated){feed(*history,b);feed(*joint,c);}
         }
     }
     const auto began=std::chrono::steady_clock::now();
     if(auto hit=reference->finish_pass())result(a,sn::slots,*hit);
     const auto finish=std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count();
+    if(integrated) {
+        std::cout<<mode<<' '<<db<<' '<<seed<<" Rapid pilots "<<pilots<<" long-pilots "<<long_pilots
+                 <<" verified "<<a.delivered<<" first "<<a.first<<" finish-s "<<finish<<' '
+                 <<verified_stage<<'\n';
+        return;
+    }
     if(auto hit=history->finish_pass())result(b,sn::slots,*hit);
     if(auto hit=joint->finish_pass())result(c,sn::slots,*hit);
     // Ground truth for post-decode error accounting only.
@@ -338,7 +355,7 @@ void compare(std::string_view mode,double db,unsigned seed,bool match) {
                 ++wrong;
                 if(i<sn::source_count)++head;
             }
-            std::cout<<mode<<' '<<db<<' '<<seed<<' '<<names[j]<<" pilots "<<pilots<<" choices "
+            std::cout<<mode<<' '<<db<<' '<<seed<<(extended?" extended ":" ")<<names[j]<<" pilots "<<pilots<<" choices "
                      <<order.size()<<" wrong "<<wrong<<" wrong-in-first-54 "<<head
                      <<" verified "<<verified[j]
                      <<" median "<<quantile(gaps[j],50)
@@ -376,12 +393,20 @@ int main(int argc,char** argv)try {
         case_replay("nm14","nm",true,7501);
         // The undamaged Auto replays deliver before refinement. Also
         // exercise the real template fallback and its off-time controls.
-        compare("nm",clean,7201,true);
+        compare("nm",clean,7201,sn::IfTrials::matched);
         matched_continuation();
+        compare("nm",clean,7201,sn::IfTrials::extended);
+        matched_continuation(sn::IfTrials::extended);
         return 0;
     }
-    if(argc==5&&(std::string_view(argv[1])=="compare"||std::string_view(argv[1])=="match")) {
-        compare(argv[2],std::stod(argv[3]),std::stoul(argv[4]),std::string_view(argv[1])=="match");
+    if(argc==5) {
+        const std::string_view command=argv[1];
+        require(command=="compare"||command=="match"||command=="extended"||command=="integrated",
+                "unknown IF receiver comparison");
+        const auto trial=command=="compare"?sn::IfTrials::reference:
+                         command=="match"?sn::IfTrials::matched:
+                         command=="extended"?sn::IfTrials::extended:sn::IfTrials::automatic;
+        compare(argv[2],std::stod(argv[3]),std::stoul(argv[4]),trial);
         return 0;
     }
     if(argc==3&&std::string_view(argv[1])=="nm14") {
@@ -389,7 +414,7 @@ int main(int argc,char** argv)try {
         return 0;
     }
     require(argc==2,"usage: test_tunnel_sonate_if_recording [nm|fw|nm-cut|nm9|nm14 [SEED]|nm-late|split|cost|cost-weak] "
-            "or compare|match nm|fw|half|quarter|intermittent|whole|cut|noise|late DB SEED");
+            "or compare|match|extended|integrated nm|fw|half|quarter|intermittent|whole|cut|noise|late DB SEED");
     const std::string_view mode=argv[1];
     if(mode=="nm")case_replay(mode,"nm",true);
     else if(mode=="nm-cut")case_replay(mode,"nm",true);

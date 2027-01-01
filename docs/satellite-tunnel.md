@@ -1789,8 +1789,8 @@ illustrate why this matters. An intact narrow carrier helps in broad
 noise. Paired sidebands may still support acquisition when the center
 is missing. The combined estimate can bridge some intermittent fades.
 
-**If the Rapid segment still has no verified page**, the receiver has
-one more use for the buffered raw IF. It goes back to the complex signal
+**If the Rapid segment still has no verified page**, the receiver
+revisits the buffered raw IF. It goes back to the complex signal
 before any phase decision. This [waveform search](../src/tunnel/sonate_matched.cpp)
 prefers the carrier clock fit. If that fit covers fewer than 54 positions,
 a sideband fit can replace it only when it covers more. The search uses
@@ -1830,12 +1830,45 @@ between keys. See the [parity and recording checks](validation.md#rapid-if-fragm
 | Two blocks | Once after character 11 | 73.33 ms then 66.67 or 73.33 ms |
 | Entire lane | At the lane boundary | 140 or 146.67 ms |
 
-The two longer trials use the same five residual RF rates, −8 through
+In the first waveform search the two longer trials use five residual RF rates, −8 through
 +8 Hz in 4 Hz steps. The correction changes at character boundaries,
 leaving at most 0.0534 cycles of unmodeled within-character rotation
 at the grid endpoints. They share the accumulated complex sums. Taking
 the squared magnitude separately on either side of the midpoint permits
 one phase jump. RF phase never needs to persist across spacecraft replies.
+
+**A final Wide IF retry** runs automatically when the earlier searches
+have not verified a page. It reuses the selected IF center and the raw
+samples. Fields whose selected view was alternate USB cannot enter.
+The [pilot projection](../src/tunnel/sonate_projection.cpp) averages
+481 centered complex samples at 12 kHz, about 40 ms, for a less noisy
+carrier phase. This can lose a wandering or suppressed carrier, so the
+usual 43-sample view still gets its full independent attempt first.
+The long projection supplies pilot timing only. Its cold search on active
+keys does not score bytes or steer live locks. It fits delay against UTC
+from at least five markers over at least 32 seconds, trying the tight
+consensus proposal if needed. When neither fit exists it can retry the
+original marker clock. The same ±5 ms timing search, tone sweep and
+marker competition apply to the delayed and quiet control windows.
+The admission thresholds above remain in force.
+
+For each admitted window the receiver returns to the original complex
+IF. The half and whole correlations now cover −8 through +8 Hz in 1 Hz
+steps. Rapid's two data characters both preserve the entering NRZI tone.
+Within one reply the whole-lane search can therefore test one tone state
+and one residual RF rate across all four lanes. For each combination it
+maximizes each candidate over its own Bell launch phases. A candidate
+gets support from the best byte in each other lane at that same state
+and rate, with power divided by lane length. Subtracting the maximum
+possible peer support preserves ordering and leaves zero evidence in
+a silent lane. The RF phase remains free per lane. The character and
+two-block orderings retain independent lane fits.
+
+The additional 2 × 4 × 256 × 17 FP32 powers occupy 136 KiB per active
+scorer, released after that field. A pass retains at most 96 temporary
+long projections during the clock fit. They are released before direct
+scoring. No new mode selection, transmitted characters or FM demodulator
+are involved. See [equal-energy checks and limits](validation.md#rapid-wide-if-sensitivity-and-payload-energy).
 
 Each ordering selects one value per coordinate using the winner's gap
 over its runner-up divided by the standard deviation across all 256
@@ -1845,7 +1878,7 @@ added to another trial or fed back into tracking. The shared assembler
 suppresses duplicate deliveries. Each trial checks fresh evidence first
 and can continue from up to three earlier segments within 48 hours. Each
 saved set stays with its own receiver strategy and, for waveform matching,
-its own integration length. Rewinding the receive clock clears later evidence.
+its own clock strategy and integration length. Rewinding the receive clock clears later evidence.
 Only compact position decisions survive rollover. The raw IF is released.
 
 For scheduled reception and replay the

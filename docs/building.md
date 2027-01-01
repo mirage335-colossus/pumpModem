@@ -575,6 +575,11 @@ build/dev/test_tunnel_regenerated --comb-sides
 build/dev/test_tunnel_regenerated --comb-wide
 build/dev/test_tunnel_regenerated --comb-cost
 build/dev/test_tunnel_regenerated --clock
+build/dev/test_tunnel_regenerated --gui-retry
+build/dev/test_tunnel_regenerated --sensitivity
+build/dev/test_tunnel_regenerated --energy-reference
+build/dev/test_tunnel_regenerated --filtered-reference
+build/dev/test_tunnel_regenerated --energy-pages
 ```
 
 `--screen` ranks 7,744 transition maps on four lane contrasts, then measures
@@ -599,8 +604,21 @@ design with the standard map on three longer weak passes. The three
 `banks` digits report separate verification results in each scorer's order.
 `--clock` compares the isolated standard matcher with the integrated Rapid
 receiver on weak IF and includes a noise-only pass. The printed pilot
-count concerns only the final matched trial. An earlier verified page can
-skip that trial entirely.
+counts distinguish the initial matched trial and the long-reference retry.
+An earlier verified page can skip either trial.
+
+For [Rapid sensitivity and payload energy](validation.md#rapid-wide-if-sensitivity-and-payload-energy),
+`--gui-retry` records the 28 dB-Hz draw 9833 and reopens the weak IF in
+the GUI's Auto replay path. The ordinary test includes this case.
+`--sensitivity` exercises complete Rapid reception at 26 and 27 dB-Hz,
+two protected messages and a noise-only control. `--energy-reference`
+compares four payloads with known timing in white complex noise.
+`--filtered-reference` passes Rapid through the native RF and IF filters
+and compares zero carrier error with ±2 Hz. The known-parameter references
+are confined to these synchronized byte tests. `--energy-pages` compares
+the extended waveform trial on three payloads from scheduled, noisy
+replies with blind acquisition. It prints total serialized frame bits,
+including flags, FCS and stuffing, and tests displaced rankings separately.
 
 For the [coherent line comparison](validation.md#coherent-groups-of-fsk-lines),
 `--comb` measures RF energy, distinct bins and clean byte joins on the
@@ -689,8 +707,8 @@ optional seed after the mode. Both require exactly one correct delivery.
 These are replay conditions only.
 `nm-late` shifts the capture time by 1.10 seconds as a negative control and
 expects no page.
-The default test also runs the direct waveform comparison on Alamogordo
-and the `split` continuation check. The latter replays two disjoint
+The default test also runs both direct waveform comparisons on Alamogordo
+and checks continuation separately for each. The `split` check replays two disjoint
 18-key stretches with 12 active fields each and checks expiry and clock
 rewind using the same timed samples. Each stretch alone has fewer than
 the required 54 positions.
@@ -752,6 +770,13 @@ fitted time plus 1.32 s using the same center, tone and template grids,
 without requiring a pilot on the displaced recording. Any verified
 off-time prefix fails the check. The extra control comparisons are
 diagnostic work and are included in the reported finish time.
+
+Use `extended` in place of `match` for the 481-sample pilot reference
+and fine RF grid. Use `integrated` for the normal Rapid receiver in
+its operating order, including earlier delivery and conditional retries.
+For example, `"$t" integrated nm 15 7501` reports the acquisition counts
+and actual delivery on a difficult noise draw. This exercises one Rapid
+receiver. The GUI Auto replay above runs all enabled profiles.
 
 ```sh
 for trial in 'nm -inf 7201' 'fw -inf 7201' 'nm 13 7112' 'nm 14 7112' \

@@ -1736,6 +1736,181 @@ also passed. A displaced full replay delivered no message. These checks
 cover the existing waveform only. They establish neither a new live
 decode nor a change in RF sensitivity.
 
+#### Rapid Wide IF sensitivity and payload energy
+
+The [operating receiver](satellite-tunnel.md#tone-duration-and-interruption-tolerance)
+keeps the existing Rapid waveform and all its earlier verification
+attempts. At the end of an unverified raw IF segment it can try a longer
+carrier reference for pilot timing and finer carrier fitting on the
+original complex data. The [native checks](building.md#testing-stages)
+separate page recovery, synchronized byte decisions and spectral design.
+These are bounded paired comparisons on a Ryzen 5 PRO 5650U with GCC 14.2
+Release, CPU only. The integrated baseline is `a026517e`.
+
+**Complete regenerated pages.** The fixed five-byte message `ab3pi`
+uses 54 source coordinates. Each trial sends 26 complete regenerated
+AX.25 replies using the two alternating headers, changing Bell launch,
+1,250/1,650/1,875 Hz deviations, +1,070 Hz plus 2 Hz per reply and
+−2 Hz/s within a reply. The simulator adds independent noise over each
+three-second IF window, including the late control. The receiver has
+the public calendar and raw samples. No marker times, channel parameters,
+sent bytes or erased positions are supplied to the receiver.
+
+| C/N₀ in dB-Hz | Noise draws | Baseline verified | With retry | Still missed |
+| --- | --- | ---: | ---: | --- |
+| 28 | 9833, the known shortfall | 0/1 | 1/1 | none |
+| 27 | 9419, 9539, 9833, 9689, 11213 | 0/5 | 4/5 | 9833 |
+| 27 | 12347, 12373, 12401, 12413, held out from design | 1/4 | 3/4 | 12401 |
+| 26 | 12347, 12373 | 0/2 | 1/2 | 12373 |
+
+At 28 on 9833, the first waveform search admitted 13 replies and
+had 52 positions. The long reference admitted 21 replies, giving 84
+positions. The first of the three separate rankings verified. The other
+two 28 dB-Hz draws (9419 and 9689) and all four previous 29 dB-Hz
+draws still verified before the new retry. At 27
+on 9539 it took the two-block ranking. At 26 on 12347 it took the
+whole-lane ranking. The early 27 dB-Hz prototype with the longer
+reference and original matcher already recovered four of the first
+five. This points to improved acquisition as the main demonstrated page
+gain. At 27, literal `cq` (58-coordinate class) failed on 12401 and
+verified on 12413. The noise-only control admitted no replies. Each
+successful pass delivered one unsigned, restricted message. These
+counts reuse noise across levels. They do not establish a population
+threshold or a fixed link margin improvement.
+
+The [GUI replay regression](../tests/test_tunnel_regenerated.cpp) writes
+the same 28/9833 samples to a temporary IF recording and calls the
+ordinary Auto `replay_pass` entry point. An initial fixture used raw
+unit-power simulator output with additive noise beyond the display
+projector's input range. Applying a fixed 1/32 gain to the entire
+signal plus noise on both paths keeps the recording within ±1 without
+clipping or changing C/N₀. The projector's input checks are unchanged.
+Auto reported 25 gaps between the 26 separate captures, 27 strong
+Rapid positions and one verified Rapid message. Sensitive and Balanced
+delivered none. The 84 tentative positions did not become strong votes.
+
+**Energy accounting.** At unit-envelope power the transmitted energy
+in a fixed lane is proportional to its duration. At 27 dB-Hz the
+1,200 baud serial bit sees −3.79 dB Eᵦ/N₀. For an eight-bit protected
+coordinate the same quantity is 27 + 10 log₁₀(T/8), or 9.43–9.63 dB
+for T = 21/150 or 22/150 seconds. Charging the entire 29,798-bit Rapid
+transmission to the 40 original text bits gives 24.83 seconds of
+downlink airtime and 24.93 dB per text bit at that same C/N₀. That
+last convention includes framing, pilots and redundant positions.
+It excludes silent intervals and the uplink. The five-character message
+is a dictionary case. These figures cannot be generalized to arbitrary
+messages or interpreted as measured satellite power.
+
+**Known-timing checks.** The
+[reference](../tests/tunnel_energy_reference.hpp) regenerates all 256
+candidate lanes for the true entering NRZI tone, Bell phase and deviation.
+It maximizes over a single unknown RF phase per lane. Only the diagnostic
+receives those parameters. Six full frames cover two headers and three
+deviations. Four noise draws and four lanes per frame give 96 byte
+choices at each level. All alternatives use the same message and noise
+streams. In 12 kHz complex white noise the total variance is
+`12000 / 10^(C/N₀/10)`, half on each axis. There is no IF taper,
+offset or acquisition in this first comparison.
+
+| Correct whole-lane bytes out of 96 | 20 | 22 | 24 | 26 | 28 dB-Hz |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rapid, independent detailed search | 42 | 72 | 90 | 95 | 96 |
+| Rapid, fine shared RF and NRZI search | 43 | 74 | 90 | 95 | 96 |
+| Rapid, known entry and deviation | 58 | 81 | 93 | 96 | 96 |
+| Paired 1,700 Hz words, detailed / known | 17 / 47 | 36 / 75 | 70 / 87 | 91 / 94 | 96 / 96 |
+| Repeated cells, detailed / known | 19 / 42 | 38 / 57 | 61 / 74 | 83 / 90 | 93 / 94 |
+| Distance-selected words, detailed / known | 15 / 41 | 37 / 62 | 69 / 88 | 91 / 95 | 96 / 96 |
+
+For the second comparison the 48 kHz simulator filters the entire frame
+and noise. All three Rapid scorers receive the same tapered 12 kHz
+complex IF. The fixed reply delay and 127-sample FIR delay put the
+known start on a decimated sample. All 72 clean cases peaked above
+both neighboring alignments and were correct. The true-parameter
+template's mean squared normalized overlap with those filtered signals
+was 0.99224. This measures shape agreement after normalization. It
+does not measure the fraction of all transmitted power recovered.
+The reference removes the true residual and uses unfiltered templates
+without noise whitening. It is a favorable comparison, not an
+optimality bound.
+
+| Residual RF | 22 dB-Hz | 24 dB-Hz | 26 dB-Hz | 28 dB-Hz |
+| --- | ---: | ---: | ---: | ---: |
+| 0 Hz | 63 / 60 / 75 | 86 / 87 / 91 | 96 / 96 / 96 | 96 / 96 / 96 |
+| −2 Hz | 59 / 66 / 75 | 84 / 89 / 94 | 95 / 96 / 96 | 96 / 96 / 96 |
+| +2 Hz | 60 / 69 / 81 | 81 / 88 / 94 | 94 / 95 / 95 | 96 / 96 / 96 |
+
+Each cell gives independent / fine / known correct out of 96. The
+midpoints show why 1 Hz spacing can help. The zero-offset reversal at
+22 supports preserving the established matcher. A separate
+[direct IF test](../tests/test_tunnel_sonate_live.cpp) inserts a 25%
+stronger competing byte 8 Hz away in just one lane. The shared fit
+recovers the correct byte for both entering tones and both offset signs.
+With the lane muted the other three lanes contribute no byte vote.
+
+**Payload design.** The [distance experiment](../tests/tunnel_inverse_distance.hpp)
+uses the same 10/11-character printable, unstuffed and closed words as
+the trellis search. Twelve relative phase directions per nibble generate
+candidates for the two signed line targets. Starting with the strongest
+mean projection, choose the next word by its distance from the closest
+selected competitor. The equal-energy phase-invariant criterion is
+`d²/E = 2 − 2 |⟨x,y⟩| / E`. The audit checks all 120 word pairs per
+length under independent NRZI entries and six Bell launch phases per
+side, with common deviation 1,250, 1,500 or 1,875 Hz. Precomputed 40-sample
+bit inner products retain the full RF phase at each bit boundary.
+This finite design search is heuristic. For related work on the power
+and bandwidth constraints of satellite links see Abrishamkar and Biglieri,
+[Trellis-coded CPM for satellite-based mobile communications](https://ntrs.nasa.gov/citations/19880016334).
+Their simulated coding and detection results do not establish performance
+on this relay.
+
+For 10/11 characters the worst normalized distance increased from
+0.035/0.231 for paired 1,700 Hz words to 0.405/0.378. Mean power in the
+assigned signed line **fell** from 2.89/2.90% to 2.64/2.70%. The separate
+known-entry, joined-byte diagnostic found a mean nearest-rival distance
+of 0.472 for Rapid, 0.286 for paired, 0.146 for repeated cells and 0.316
+for distance-selected words. Larger separation on isolated words does
+not ensure better byte decisions.
+
+Using the long pilot search without supplied timing, the three
+regenerated messages at 28/9833, 27/9419 and 27/9539 verified 3/3 for
+Rapid, 3/3 for paired words and 2/3 for distance-selected words. On the
+last draw the whole-lane counts were 59, 57 and 55 correct of 60.
+All displaced page challenges failed to verify. Bit counts were 29,798,
+29,800 and 29,802 respectively. The data lanes have equal power and
+duration. Stuffing elsewhere changes total energy by under 0.001 dB.
+The alternate books use their own 12-phase, five-rate full templates
+and Rapid uses its fine model, so this page test compares implementable
+receivers. The known-parameter rows above more directly isolate the
+waveform. Keep Rapid on air. Reconsider shaping when a candidate beats
+it in complete verified reception with comparable downlink energy.
+
+**Recorded limits.** Auto replay verified exactly one Rapid message on
+the archived Alamogordo and Fort Worth recordings, the Alamogordo carrier
+notch and both +14 dB draws (7112 and 7501). In isolation the extended
+search on unmodified Alamogordo admitted 41 replies, yielding 106
+distinct positions. Character, two-block and whole rankings had 4, 16
+and 34 errors respectively, none in each ranking's first 54 positions.
+All three verified independently. The initial matcher had 2, 15 and
+20 errors across 116 positions. This difference supports keeping
+the initial matcher first. Both isolated searches passed the split
+continuation and expiry checks. The extended branch admitted zero
+pilots on noise alone and on the displaced notched signal. Shifting the
+original recording by 1.10 seconds in Auto replay produced no delivery
+on any profile. The
+isolated extended finish took 5.29 s in one run, including control
+scoring. This is a bounded cost observation on a busy machine.
+
+On the archived Alamogordo IF with Gaussian noise
+added relative to the whole recording RMS, the integrated Rapid receiver
+verified at +14.5 dB on 7501 via the original character ranking and
+missed 7112 and 8087. At +15 dB all three missed. At +16 dB both 7501
+and 7112 missed, and at +17 dB 7501 missed. Trying the fine matcher on
+the first clock alone did not recover +15/7112 or +16/7501. Taking the
+union of independently admitted timings also failed on +15 and +16
+with 7501, even with 22 replies in the latter case. Neither variant
+was retained. These are perturbations of one recording with unknown
+RF C/N₀. No additional live or recorded sensitivity margin is claimed.
+
 #### Rapid IF clock recovery
 
 On the 26-reply 29 dB-Hz draw 9419, the original isolated standard

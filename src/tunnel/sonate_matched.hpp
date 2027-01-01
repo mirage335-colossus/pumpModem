@@ -28,6 +28,12 @@ struct MatchedRanks {
 MatchedRanks match_rapid_if(std::span<const std::complex<float>> baseband,
                             unsigned pilot,float tone_hz);
 
+// Fallback for standard Rapid only. The coherent lane ranking shares the
+// entering NRZI state and 1 Hz residual RF search across the four lanes.
+// Unknown Bell launch and outer RF phase still belong to each lane.
+MatchedRanks match_rapid_if_fine(std::span<const std::complex<float>> baseband,
+                                unsigned pilot,float tone_hz);
+
 // Internal waveform comparison only. The four data characters are indexed
 // by (previous sign, next sign), in order 00, 01, 10, 11. The pilot and all
 // byte, phase, NRZI and residual frequency hypotheses remain unchanged.

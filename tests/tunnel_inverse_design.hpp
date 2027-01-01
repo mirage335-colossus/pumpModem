@@ -102,7 +102,7 @@ inline Bounds bound(const Projection& p,unsigned length,unsigned directions,bool
     return {line,ceiling*ceiling};
 }
 
-enum class Objective { paired, dominant, periodic };
+enum class Objective { paired, dominant, periodic, distance };
 struct Book {
     Grid grid;
     Objective goal;
