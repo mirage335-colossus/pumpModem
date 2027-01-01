@@ -1346,9 +1346,12 @@ in place of the single recorded 160-look calendar.
 See [the evidence and limits](validation.md#rs-44-receive-and-transmit-evidence-1-january-2027-utc).
 
 For the [original fixed USB recording](../_ref/satellites/RS-44/20270101-wideif/source/README.md),
-build both temporary sources below. Use the full real path in **Satellite
+build the temporary sources below. Use the full real path in **Satellite
 Matrix → Replay pass**. Select `raw/capture.tsv` for the unchanged Loveland
 audio. The second source applies the GUI's held dial to a modeled filter.
+The measured cases use the 29 December FM FIL1 response, with an incoming
+RF displacement applied before filtering. No displacement is fed back to
+the tuning model.
 The [private desktop procedure](../_ref/satellites/RS-44/20270101-wideif/desktop/README.md)
 uses the normal executable. The Linux TX regression uses the production
 GUI controller with a private clock and memory-only radio and PCM providers.
@@ -1362,11 +1365,23 @@ w=local-evidence/wide-source
 pass=_ref/satellites/RS-44/20270101-0125/pass
 mkdir -p "$w"
 c++ -std=c++20 -O3 -Itests -Iinclude -Isrc \
-    _ref/satellites/RS-44/20270101-wideif/source/build_raw.cpp -o "$w/build_raw"
+    _ref/satellites/RS-44/20270101-wideif/source/build_raw.cpp src/search_fft.cpp -o "$w/build_raw"
 "$w/build_raw" "$pass" "$w/raw"
 "$w/build_raw" --held-if "$pass" "$w/held"
 build/dev/test_matrix_gui_replay --recorded "$w/raw/capture.tsv"
 build/dev/test_matrix_capture_replay --rs44 "$w/held" 0 0 0 word
+curve=_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/if/IF-response.csv
+for shift in -2500 0 2500; do
+    case "$shift" in
+        -2500) out=measured-minus2500 ;;
+        0) out=measured ;;
+        2500) out=measured-plus2500 ;;
+    esac
+    "$w/build_raw" --measured-if "$curve" "$shift" "$pass" "$w/$out"
+    build/dev/test_matrix_capture_replay --rs44 "$w/$out" 0 0 0 word
+done
+build/dev/test_matrix_gui_replay --recorded "$w/measured/capture.tsv"
+build/dev/test_matrix_gui_replay --recorded "$w/measured-minus2500/capture.tsv"
 capture="$pass/calibrated/data/datapump/matrix-passes/pass-1798767015372717-0"
 for shift in -3000 0 3000; do
     build/dev/test_matrix_capture_replay --rs44 "$capture" "$shift" 0 0.065 word

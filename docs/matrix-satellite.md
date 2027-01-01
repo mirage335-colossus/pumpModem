@@ -2858,6 +2858,13 @@ attenuated signal. The sequential readings include propagation and
 source variations. They do not establish a calibrated filter response,
 an equal loss of signal-to-noise ratio, or VHF/UHF performance.
 
+The [29 December background measurements](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/if/README.md)
+give a narrower contiguous **10.98 kHz at −3 dB** relative to center
+and **17.00 kHz at −6 dB** in FM FIL1. The loss near +6.8 kHz was
+about 5 dB. These measurements used repeated sweeps at both 5 MHz and
+10 MHz. Use the newer curve to estimate attenuation across the window.
+The placement limits below allow attenuated signals near the edges.
+
 The receiver examines ±7.5 kHz around its **digital** search center.
 For controlled low-orbit Matrix reception in **Track**, Data Pump holds
 the radio dial as long as the complete search, outer tones and a 500 Hz

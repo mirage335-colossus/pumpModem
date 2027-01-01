@@ -39,6 +39,13 @@ for only ±1,092.53 Hz of center uncertainty. The [320 Hz case](source/geometry-
 fits in retrospect. Using the observed offset to narrow the live search
 would risk missing another receiver or another pass.
 
+The signed IF relation is `IF = 12000 + RF − physical dial` in Hz.
+The first version of the separate geometry audit omitted the 12 kHz term
+when printing both physical dial bounds. The
+[corrected limits](source/README.md#fixed-hardware-dial-geometry)
+include it. The required bandwidth,
+available travel and production GUI placement are unchanged.
+
 Track therefore holds a receive-only VFO while the whole guarded search fits.
 It follows the orbit digitally, independent of VFO movement. The continuous
 model and the timestamped acknowledged dial feed one mixer and one coarse
@@ -85,6 +92,52 @@ front-end model. The archived GUI PCM has different timing, gain and radio
 history. A score difference between those captures cannot be attributed to
 a single change. The web recording's absolute transport delay is unknown.
 
+### Measured IF response
+
+The first modeled radio above uses a flat 3.5–18.8 kHz window with finite
+filter transitions. The [29 December measurements](../../../interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/if/README.md)
+found a contiguous 10.98 kHz within 3 dB of center in FM FIL1. The loss
+near 18.8 kHz was about 5 dB. A second comparison applies the measured
+relative amplitude across the IF to the same original recording.
+The orbit model, sample clock, VFO placements and receiver stay fixed.
+The incoming spectrum moves by −2500, 0 or +2500 Hz **before** IF
+filtering. The displaced cases leave 500 Hz of the nominal search for
+the recording's own residual error. They move the interferers too.
+
+| Added RF shift before the filter | Single-calendar DATA score | Result |
+|---|---:|---|
+| −2500 Hz | 9.138215 | 1004 at 878304252 |
+| 0 Hz | 11.635746 | 1004 at 878304252 |
+| +2500 Hz | 10.144729 | 1004 at 878304252 |
+
+All three exceeded the same 8.850935 cutoff. The weakest result cleared
+it by 0.287 score units. This is a small difference in the decision
+statistic. It is not 0.287 dB of fade margin. The first mixer receives
+no shift in these [rows](replay.tsv). The displacement is part of the
+input named `measured-minus2500` or `measured-plus2500`. The timing and
+VFO indexes are byte-identical to the flat-window comparison.
+
+The five-calendar GUI controller repeated the unshifted case and the
+lowest-scoring case (−2500 Hz). Both returned `ab3pi` at 878304252
+with the expected possibly-partial status and no device access. The
+unshifted case took 256.318 s wall and 1042.967 s process CPU. The
+−2500 Hz case took 230.651 s wall and 1006.510 s process CPU. The runs
+overlapped. These were controller checks with the production receiver,
+separate from the three [desktop observations](desktop/README.md).
+
+The measured response shapes the captured signal and its background
+together. It cannot determine the SNR penalty from noise introduced
+later in the IC-7100, or the actual UHF response. The original measured
+curve came from 5 and 10 MHz. The stronger signal at some IF frequencies
+does not by itself improve the link budget.
+
+The [filter checks](source/README.md#realized-response-check) used 126
+synthetic tones across the three added shifts and three dial placements.
+At those positions the modeled magnitude differed from the measured
+table by at most 0.005511 dB. The implemented FFT convolution and mixer
+agreed with the FIR transfer calculation to within 0.000133 dB. These
+numbers check the numerical implementation of the assumed response.
+
 ### Displacement and additional noise
 
 These tests use the calibrated GUI PCM. A positive change to the first mixer
@@ -130,6 +183,15 @@ two-worker CPU test settings. The desktop used its ordinary CPU allocation.
 The two displacements had similar costs and used one pipeline each. These
 data do not estimate the maximum sustainable input rate or offer a guarantee
 against live backlog. A replay can block its input provider.
+
+The separate `test_matrix_gui_replay --recorded` controller check recovered
+the same address and text from the five-calendar fixed USB recording in
+157.33 s wall time and from the single-calendar calibrated recording in
+44.98 s. Both cases reported pass-end closure without scored completion.
+This test uses the normal application receiver allocation. It checks the
+public file service, the displayed result and absence of device discovery.
+The original single-calendar limit remains 120 s. The full five-calendar
+fixture allows up to its 870 s duration.
 
 [All native rows](replay.tsv) include elapsed and CPU seconds, input gaps,
 peak unpaced backlog in IQ samples, calendar count, receiver decision and

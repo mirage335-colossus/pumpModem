@@ -17,6 +17,7 @@ Run from the repository root after restoring the original archive files.
 mkdir -p local-evidence/wide-source
 c++ -std=c++20 -O3 -Wall -Wextra -Wpedantic -Itests -Iinclude -Isrc \
   _ref/satellites/RS-44/20270101-wideif/source/build_raw.cpp \
+  src/search_fft.cpp \
   -o local-evidence/wide-source/build_raw
 local-evidence/wide-source/build_raw \
   _ref/satellites/RS-44/20270101-0125/pass \
@@ -85,8 +86,8 @@ at most ±1092.526935 Hz center uncertainty. The full ±3000 Hz search requires
 19114.946131 Hz of captured spectrum, exceeding the assumed 15300 Hz interval.
 Its fixed-dial bounds have no overlap.
 
-Using ±320 Hz yields a feasible fixed-dial interval of 435618375.967968 to
-435619921.021837 Hz. This is a retrospective geometry calculation using the
+Using ±320 Hz yields a feasible fixed-dial interval of 435630375.967968 to
+435631921.021837 Hz. This is a retrospective geometry calculation using the
 measured residual magnitude. It supplies no general satellite error bound.
 The raw web recording demonstrates a wider analog capture than these assumed
 IC-7100 shoulders. Software recovery from it cannot alone qualify a stationary
@@ -95,6 +96,15 @@ IC-7100 dial through the whole word with the full ±3000 Hz uncertainty.
 `raw-provenance.txt`, `geometry-3000.txt`, `geometry-320.txt` and
 `source-sha256.txt` retain the reproduced values and input/output identities.
 This source preparation and format validation make no DATA recovery claim.
+
+The physical-dial calculation includes the 12000 Hz IF center. An earlier
+version omitted this constant from both dial bounds. The interval width and
+feasibility result were unchanged, but its absolute dial values were 12 kHz
+too low. The corrected ±320 Hz lower dial places the guarded IF extrema at
+5045.053869 and 18800 Hz. Its upper dial places them at 3500 and
+17254.946131 Hz. Both fit the assumed interval. At ±3000 Hz, satisfying the
+upper limit puts the lower edge at −314.946131 Hz. Satisfying the lower limit
+puts the upper edge at 22614.946131 Hz. This verifies the lack of a common dial.
 
 ## Comparison using the held IC-7100 dial model
 
@@ -125,3 +135,88 @@ placements. The timing of each step depends on when listening began and on
 the uncertainty. The [dated output](held-provenance.txt) records the actual
 placement calls. The ordinary converter removes the modeled Doppler and
 dial changes. It still has to find the unknown residual carrier.
+
+## Comparison using the measured relative IF response
+
+The later [29 December IF measurements](../../../../interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/if/README.md)
+provide a measured magnitude profile from five randomized sweeps at each of
+5 and 10 MHz. `--measured-if` uses the 2041 `combined_dB` values on the
+−10200 to +10200 Hz offset grid. It linearly interpolates dB and converts the
+result to voltage gain with `10^(dB/20)`. The response is relative to the
+measured center, with a peak about 1.6 dB above it. It is not renormalized.
+
+```sh
+response=_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/if/IF-response.csv
+original=_ref/satellites/RS-44/20270101-0125/pass
+local-evidence/wide-source/build_raw --measured-if "$response" 0 \
+  "$original" local-evidence/wide-source/measured
+local-evidence/wide-source/build_raw --measured-if "$response" -2500 \
+  "$original" local-evidence/wide-source/measured-minus2500
+local-evidence/wide-source/build_raw --measured-if "$response" 2500 \
+  "$original" local-evidence/wide-source/measured-plus2500
+```
+
+Omitting the optional RF shift selects zero. All three captures have exactly
+the same timing metadata, trajectory, three physical dial placements, IF
+search band, public calendars and sample count as the held comparison. The
+RF shift changes the incoming signal and all recorded noise and interference
+before evaluating the gain at their shifted physical IF frequencies. The
+receiver is given its original predicted tuning metadata.
+
+For an original positive USB frequency `f`, the modeled physical IF frequency
+is `f + 435622000 + 12000 − held_dial + RF_shift`. The ideal analytic transfer
+is twice the measured voltage magnitude at that IF offset. Frequencies
+outside the original requested 90–23000 Hz web band, or outside the measured
+IF response support, have zero ideal gain. The output is the real part after
+phase-continuous frequency translation.
+
+The model implements this transfer with a centered, 4097-tap Hann-windowed
+complex FIR. A 32768-point native inverse FFT designs its taps. Native FP32
+16384-point FFT convolution produces 12288 valid samples at a time, using
+the original recording's real samples as context on both sides. It introduces
+no group-delay change to the capture timestamps. Finite FIR transitions
+approximate the ideal band edges. Each fixture's `realized-response.csv`
+records its actual tap response at 18 representative IF offsets for every
+placement, marking offsets absent from the original web band.
+
+The unshifted predicted center covers 8000.274642–14199.881910 Hz. A −2500 Hz
+shift puts it at 5500.274642–11699.881910 Hz. A +2500 Hz shift puts it at
+10500.274642–16699.881910 Hz. These are predicted centers with the deliberate
+added error. The original recording's own residual is retained. Applying the
+1000 Hz grid half-span gives shifted nominal tone envelopes of
+4500.274642–12699.881910 and 9500.274642–17699.881910 Hz respectively.
+
+### Realized-response check
+
+```sh
+local-evidence/wide-source/build_raw --check-measured-if \
+  "$response" "$original" local-evidence/wide-source/response-sanity.csv
+```
+
+This check sends public synthetic tones through the same FFT convolution,
+FIR, frequency translation and real output method as the recording branch.
+It checks the three placements and all three shifts at every representative
+offset available in the web band. The 126 tone checks passed. The largest
+absolute difference between the CSV target and the realized FIR magnitude
+was 0.005511 dB. The largest difference between the actual FP32 convolution
+output and the tap response was 0.000133 dB. The latter check rejects a
+disagreement over 0.01 dB. The synthetic input has no payload or address.
+
+All three manifests and capture maps match the held comparison byte for byte.
+The capture reader accepted each five-calendar, 41759999-sample output with
+one end marker. `measured-provenance.txt`, the two shifted provenance files,
+`response-sanity.csv` and `measured-response-{minus2500,zero,plus2500}.csv`
+preserve the numerical checks and realized responses. Source hashes include
+the measured CSV and all generated capture members.
+
+### Applicability
+
+The magnitude data describe this radio's HF FM FIL1 USB IF path. Their use at
+435 MHz is a conditional front-end model. No measured UHF response, phase,
+group delay, AGC behavior, retune transient or local receiver noise is supplied.
+The model assumes instantaneous successful placement changes and zero filter
+phase. It colors the remote recording's existing noise and interference along
+with the signal. It adds no IC-7100 noise floor and cannot establish an absolute
+receiver sensitivity or convert passband attenuation directly into an equal
+SNR penalty. It cannot restore RF content absent from the original web audio.
+Receiver DATA outcomes are recorded separately from this front-end check.

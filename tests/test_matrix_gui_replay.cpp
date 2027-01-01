@@ -195,15 +195,17 @@ void cancellation_contract() {
     controller.close();
 }
 void recorded_rs44_contract(const std::filesystem::path& capture) {
+    const auto calendars=mu::saved_public_pass(capture.parent_path()).calendars.size();
+    require(calendars==1||calendars==5,"Expected the recorded or full Auto RS-44 calendar set");
     unsigned acquisitions=0,discoveries=0;
     mu::Controller controller([&]{++acquisitions;return false;},[]{return std::optional{Crypto::amateur()};},
         false,{}, {},hardware(discoveries));
     controller.toggle(F::matrix_gpu,false);
     prepare(controller);const auto selected=request(controller);
     controller.complete_service({selected.id,false,capture.string(),{},true});
-    // An unpaced five-calendar field replay can take several minutes.
-    // Bound this opt-in check by the recording's real-time duration.
-    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(870);
+    // Preserve the original single-calendar bound. Allow the full Auto
+    // bank up to the duration of the 870 s fixed-dial recording.
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(calendars==5?870:120);
     while(std::chrono::steady_clock::now()<deadline) {
         controller.poll();
         const auto& status=controller.field(F::matrix_status).text;

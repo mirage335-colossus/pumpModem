@@ -310,6 +310,16 @@ for thresholds, elapsed time, CPU work and peak backlog. These are
 finite software replays. The field radio's UHF IF response, live service
 under contention and a general sensitivity curve remain unqualified.
 
+An [additional comparison](../_ref/satellites/RS-44/20270101-wideif/README.md#measured-if-response)
+applied the measured 29 December FM FIL1 response to the incoming audio.
+At −2500, 0 and +2500 Hz of added displacement before filtering, all
+three 160-look replays recovered word 1004 at the intended address.
+The respective scores were 9.1382, 11.6357 and 10.1447 against 8.8509.
+The five-calendar GUI controller repeated the 0 and −2500 Hz cases and
+displayed `ab3pi` at 878304252 with pass-end closure in both.
+The measured HF response filters both the signal and the recorded noise.
+Those score differences cannot be read as dB of link margin.
+
 The Linux Release checks passed for `satellite_rs44_archive`,
 `satellite_live`, `satellite_live_fm`, `satellite_panel`, `satellite_monitor`,
 `matrix_satellite_if`, `matrix_capture_replay` and `matrix_gui_replay`.

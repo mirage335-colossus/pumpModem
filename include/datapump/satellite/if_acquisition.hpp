@@ -30,7 +30,8 @@ struct IfAcquisition {
                model_minus_dial_hz>=minimum_offset(b)&&model_minus_dial_hz<=maximum_offset(b);
     }
 
-    // Cedar Park's FM FIL1 sweep reached about -3 dB at +6.8 kHz.
+    // The later Cedar Park FM FIL1 sweeps show about 5 dB of loss
+    // at +6.8 kHz. This is an operating edge, not a flat passband.
     // Raising the physical dial lowers the desired signal within the
     // 12 kHz IF. Retain 500 Hz of room above the occupied data grid.
     double dial_bias_hz() const {

@@ -1,0 +1,21 @@
+placement_utc=1798766980 dial_hz=435637061 center_hz=14199.881910026073
+modeled_rf_reference_shift_hz=0 actual_if_center_hz=14199.881910026073
+placement_utc=1798767162.3000002 dial_hz=435630861 center_hz=14199.790432810783
+modeled_rf_reference_shift_hz=0 actual_if_center_hz=14199.790432810783
+placement_utc=1798767370.8000002 dial_hz=435624661 center_hz=14199.537301182747
+modeled_rf_reference_shift_hz=0 actual_if_center_hz=14199.537301182747
+receipt_origin_p01=1798766474.8585835
+receipt_origin_p99_minus_p01_s=0.093999862670898438
+packet_rows=27403
+source_samples=79928900
+first_source_frame=24246788
+last_source_frame_exclusive=66006787
+first_sample_utc=1798766980
+last_sample_exclusive_utc=1798767849.9999793
+output_samples=41759999
+minimum_predicted_if_hz=8000.2746424674988
+maximum_predicted_if_hz=14199.881910026073
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
