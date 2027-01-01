@@ -4,6 +4,7 @@
 
 #include <array>
 #include <complex>
+#include <cstdint>
 #include <span>
 
 namespace datapump::tunnel::sonate {
@@ -26,5 +27,12 @@ struct MatchedRanks {
 
 MatchedRanks match_rapid_if(std::span<const std::complex<float>> baseband,
                             unsigned pilot,float tone_hz);
+
+// Internal waveform comparison only. The four data characters are indexed
+// by (previous sign, next sign), in order 00, 01, 10, 11. The pilot and all
+// byte, phase, NRZI and residual frequency hypotheses remain unchanged.
+MatchedRanks match_rapid_if(std::span<const std::complex<float>> baseband,
+                            unsigned pilot,float tone_hz,
+                            const std::array<std::uint8_t,4>& map);
 
 } // namespace datapump::tunnel::sonate

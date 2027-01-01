@@ -1747,6 +1747,28 @@ its own marker and clock. The sideband and joint trials share one retained
 raw window per key. Neither uses the other's decisions or a later field
 for its initial search.
 
+**What survives regeneration.** [SONATE-2's packet service](https://www.informatik.uni-wuerzburg.de/index.php?id=260207)
+regenerates 1,200-baud AFSK. The station can choose the printable data
+characters. A new Bell 202 oscillator and FM exciter determine the downlink.
+A half-cycle change in that oscillator's initial phase reverses the audio
+polarity and swaps the RF sidebands. A fixed preference for one RF side
+can therefore discard the stronger copy. Keep both sides in Wide IF.
+The scheduled Rapid path uses the same two data characters, marker and
+calendar for transmission, reception and replay. No independent selector
+or extra on-air format is required.
+
+The joint IF trial matches the first harmonic **in the unknown starting
+Bell phase**. A [cached template](../src/tunnel/sonate_signal.cpp) integrates
+the character at 48 ksample/s with a nominal 1,500 Hz deviation. At
+12 ksample/s it projects each letter onto 500–2,800 Hz and normalizes its
+energy. The sign still reverses on a half-cycle transition, so the same
+four 256-choice Walsh transforms cover the four Rapid lanes. Acquisition,
+fine timing and displaced controls use the same model. The separate
+sideband-power and ordinary audio searches retain their Bell references.
+There is no new FM demodulator, duplicated historical search or change to
+the Matrix Modem exciter. The [regeneration study](validation.md#rapid-regeneration-and-sideband-concentration)
+reports where the new model helped and where it cost time.
+
 The receiver verifies all three Rapid trials separately and shares the
 delivery owner. It reports the largest distinct-position count without
 pooling the alternatives. The [recording comparisons](validation.md#scheduled-sonate-2-if-reception-1-january-2027)

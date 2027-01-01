@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 
 namespace datapump::tunnel::sonate {
@@ -28,26 +29,38 @@ struct LetterMatch {
     std::array<float,4> power{};
 };
 
+using Bell=std::array<Complex,320>;
+using Letters=std::array<Bell,2>; // same sign, flipped sign
+
 // Generate one Bell-phase template position shared by all four lanes.
-LetterTemplate make_template(const std::array<Complex,320>& zero,
-                             const std::array<Complex,320>& one,
-                             const std::array<Complex,320>& oscillator,
+LetterTemplate make_template(const Letters& positive,const std::optional<Letters>& negative,
+                             const Bell& oscillator,
                              Complex initial) {
     LetterTemplate out;
-    float theta[2]{};
     const float deviation_step = float(tau * deviation_hz / 48000.0);
-    for(unsigned n=0;n<320;++n) {
-        if((n&3u)==0) {
-            out.waveform[0][n/4]=std::polar(1.0f,-theta[0]);
-            out.waveform[1][n/4]=std::polar(1.0f,-theta[1]);
-            out.waveform[2][n/4]=std::conj(out.waveform[0][n/4]);
-            out.waveform[3][n/4]=std::conj(out.waveform[1][n/4]);
+    const auto integrate=[&](const Letters& letters,Complex phase,unsigned offset) {
+        float theta[2]{};
+        for(unsigned n=0;n<320;++n) {
+            if((n&3u)==0) {
+                out.waveform[offset][n/4]=std::polar(1.0f,-theta[0]);
+                out.waveform[offset+1][n/4]=std::polar(1.0f,-theta[1]);
+            }
+            theta[0] += deviation_step*(phase*letters[0][n]*oscillator[n]).real();
+            theta[1] += deviation_step*(phase*letters[1][n]*oscillator[n]).real();
         }
-        theta[0] += deviation_step*(initial*zero[n]*oscillator[n]).real();
-        theta[1] += deviation_step*(initial*one[n]*oscillator[n]).real();
+        out.end[offset]=std::polar(1.0f,-theta[0]);
+        out.end[offset+1]=std::polar(1.0f,-theta[1]);
+    };
+    integrate(positive,initial,0);
+    // On entering with sign 1 the Bell phase is inverted. Only a symmetric
+    // map permits conjugating the positive-sign RF samples and their carries.
+    if(negative)integrate(*negative,-initial,2);
+    else for(unsigned t=0;t<2;++t) {
+        for(unsigned i=0;i<width;++i) {
+            out.waveform[t+2][i]=std::conj(out.waveform[t][i]);
+        }
+        out.end[t+2]=std::conj(out.end[t]);
     }
-    out.end={std::polar(1.0f,-theta[0]),std::polar(1.0f,-theta[1]),
-             std::polar(1.0f,theta[0]),std::polar(1.0f,theta[1])};
     return out;
 }
 
@@ -88,6 +101,13 @@ ByteCodes make_codes(unsigned pilot) {
 
 MatchedRanks match_rapid_if(std::span<const Complex> baseband,
                             unsigned pilot,float tone_hz) {
+    const auto alphabet=datapump::tunnel::binary_alphabet();
+    return match_rapid_if(baseband,pilot,tone_hz,{alphabet[0],alphabet[1],alphabet[1],alphabet[0]});
+}
+
+MatchedRanks match_rapid_if(std::span<const Complex> baseband,
+                            unsigned pilot,float tone_hz,
+                            const std::array<std::uint8_t,4>& map) {
     if(baseband.size()!=extent||pilot>=slots||!std::isfinite(tone_hz)||
        std::abs(tone_hz)>100.0f||
        std::ranges::any_of(baseband,[](Complex x) {
@@ -98,7 +118,6 @@ MatchedRanks match_rapid_if(std::span<const Complex> baseband,
 
     MatchedRanks out;
     const auto codes=make_codes(pilot);
-    const auto alphabet=datapump::tunnel::binary_alphabet();
     std::array<Complex,320> oscillator{};
     const float tone_step=float(tau*tone_hz/48000.0);
     for(unsigned n=0;n<oscillator.size();++n)
@@ -113,20 +132,27 @@ MatchedRanks match_rapid_if(std::span<const Complex> baseband,
         }
 
     for(unsigned state=0;state<2;++state) {
-        const auto zero=datapump::tunnel::character_baseband(alphabet[0],state!=0);
-        const auto one=datapump::tunnel::character_baseband(alphabet[1],state!=0);
+        const auto letter=[&](unsigned i){return character_baseband(map[i],state!=0);};
+        const Letters positive{letter(0),letter(1)};
+        std::optional<Letters> negative;
+        // The byte codes index (previous sign, flip), so the negative
+        // same-sign character is 11, followed by the 10 transition.
+        if(map[3]!=map[0]||map[2]!=map[1])negative.emplace(Letters{letter(3),letter(2)});
         auto advance=[](const auto& y) {
             return y.back()*y.back()*std::conj(y[y.size()-2]);
         };
-        if(std::abs(advance(zero)+advance(one))>1.0e-4f)
-            throw std::logic_error("SONATE Bell 202 templates have incompatible endpoints");
-        const Complex step=advance(zero)*std::polar(1.0f,tone_step*320.0f);
+        const auto common=advance(positive[0]);
+        if(std::abs(common+advance(positive[1]))>1.0e-4f||
+           (negative&&(std::abs(common-advance((*negative)[0]))>1.0e-4f||
+                       std::abs(common+advance((*negative)[1]))>1.0e-4f)))
+            throw std::invalid_argument("SONATE Bell 202 templates have incompatible endpoints");
+        const Complex step=common*std::polar(1.0f,tone_step*320.0f);
 
         for(unsigned phase=0;phase<phases;++phase) {
             std::array<LetterTemplate,characters> templates{};
             Complex initial=std::polar(1.0f,float(tau*phase/phases));
             for(unsigned c=0;c<characters;++c) {
-                templates[c]=make_template(zero,one,oscillator,initial);
+                templates[c]=make_template(positive,negative,oscillator,initial);
                 // The fitted Bell phase family restarts at each independent lane.
                 initial*=step;
             }

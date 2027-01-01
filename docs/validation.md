@@ -1290,6 +1290,182 @@ draws. These comparisons include incorrect choices and negative controls.
 They do not qualify a live algorithm, a link margin, the Matrix air
 interface or an FM replacement for Satellite Tunnel.
 
+### Rapid regeneration and sideband concentration
+
+The [native comparison](../tests/test_tunnel_regenerated.cpp) asks what
+can be changed **in the APRS data** when the relay generates its own
+Bell 202 audio. It concerns the scheduled SONATE-2 Rapid format. It
+does not change the ISS packet formats or qualify a different RF service.
+The [Alamogordo spectrum](../_ref/satellites/SONATE-2/20270101-1105/receiver/spectrum.md)
+and [two-sided comparison](../_ref/satellites/SONATE-2/20270101-1105/receiver/matched.md)
+motivate retaining both sides. Recorded packets cannot demonstrate the
+benefit of a payload that was never sent.
+
+#### Printable transition maps
+
+Keep the ten pilot characters, four lanes of 22, 21, 22 and 21 data
+characters, whitening, rate and page coding fixed. Each sign transition
+00, 01, 10, 11 selects one character. Of 44 printable, stuffing-free
+characters preserving NRZI state, 30 belong to compatible opposite-phase
+groups. With incoming Mark, the same-sign and changing-sign letters must
+have respectively 2 and 5, 5 and 2, 3 and 6, or 6 and 3 Space bits.
+Incoming Space complements both counts and preserves the half-cycle
+difference. Each pairing has 4 × 11 × 11 × 4 assignments, giving **7,744**
+maps including 176 two-letter assignments. This is exhaustive only for
+that phase rule and one character per transition.
+
+The [screen](../tests/tunnel_regenerated_screen.hpp) integrates continuous
+complex FM at 48 ksample/s. It compares two lane waveforms after aligning
+their arbitrary RF phases. For unit-power sequences of length N, the
+total difference energy divided by 2N is
+`1 − |sum(x conj(y))| / N`. A shared carrier earns no credit by itself.
+An 8,192-point FFT divides that energy between the two 500–2,800 Hz
+bands and other frequencies. The peak takes three contiguous in-band
+bins (17.58 Hz total). The stronger side and peak frequency may change
+with **each pair**, so these are optimistic design scores. No fixed SSB
+tuner knows those choices. Reversing the initial Bell polarity conjugated
+the modeled RF for every finalist, interchanging the two spectra.
+
+Training used four contrasts at pilots 3, 61, 88 and 29, both entering
+states, four starting phases and 1,100/1,500/2,000 Hz deviations. The
+holdout used 192 new single-byte contrasts, each with two different
+source headers, fractional starting phases and a balanced allocation of
+1,250/1,650/1,875 Hz deviations. Actual [repeated frames](../tests/tunnel_regenerated_field.hpp)
+include AX.25 flags, the repeated path bit, fresh FCS and the stuffed zero
+after the first bit of the first `{` following PID F0. The entire frame
+passes through the [simulator's RF exciter](../src/tunnel/rf_exciter.hpp)
+before cutting the differing lane. Table entries are mean fractions of
+unit carrier energy. P10 is the sorted distance at index floor(0.1 N).
+
+| Map, in transition order | Selection | Peak | Stronger band | Weaker band | Distance | P10 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `<{{<` | On air | .02076 | .19141 | .18640 | .43169 | .27870 |
+| `3BB3` | Two-letter peak | .02213 | .19362 | .18936 | .43217 | .27973 |
+| `'jV3` | Peak | .02166 | .18915 | .18349 | .42568 | .28100 |
+| `!ff!` | Stronger band | .02291 | .19370 | .18910 | .43130 | .27647 |
+| `'et<` | Absolute imbalance | .01986 | .17165 | .16251 | .38211 | .24526 |
+| `<{t3` | Mean distance | .01940 | .19123 | .18615 | .43138 | .28442 |
+| `3e.3` | Lower-tail distance | .02035 | .17777 | .17238 | .39725 | .25119 |
+
+On holdout, `!ff!` gained **0.43 dB** in the best three bins and only
+**0.052 dB** in the stronger band. Maximizing imbalance nearly doubled
+the mean absolute difference (.00501 to .00914) but lost 11.5% of the
+full separation. A preliminary screen rounding the band edges outward
+chose ASCII 96/39/39/96 for the stronger band. Requiring bin centers
+inside the stated passband changed that close ranking.
+
+#### Blind timing and verified pages
+
+The [page experiments](building.md#satellite-tunnel) supply an explicit
+candidate map only to the isolated [direct IF matcher](../src/tunnel/sonate_matched.cpp).
+It integrates four sign-dependent character responses with their actual
+RF end phases. Symmetric pairs use the conjugate shortcut. All 256 bytes,
+16 starting phases, both NRZI states and the same five residual offsets
+remain. No code byte, phase, true start or RF center enters acquisition.
+The scheduled receiver selects its own pilots and checks delayed controls.
+Character, half-lane and whole-lane rankings are verified separately.
+For fairness every map uses cold pilot acquisition. An initial comparison
+allowed ordinary byte decisions to steer later locks even for mismatched
+maps. Its results were discarded. Live tracking remains enabled.
+
+These simulated replies use one fixed sealed amateur page, 12 kHz IF,
+48 ksample/s real PCM, 260 ms reply offset within the capture, two source
+headers, varying phase, the three holdout deviations, a carrier moving
+from +1,070 Hz by +2 Hz per reply and −2 Hz/s within replies. Noise is
+present through the whole control interval. No fading or blocked uplink
+is included. The fixture assumes the repeater accepted each packet.
+At 18 replies (seed 9317), **all seven** verified once at 60, 32, 31
+and 30 dB-Hz. At 30 dB-Hz each admitted 14 pilots, giving 56 positions.
+None verified at 29 or 26 dB-Hz. At 29, four maps admitted 11 pilots
+and three admitted none. The noise-only control admitted none.
+
+Extending to 26 replies at 29 dB-Hz gave these admitted pilot counts.
+Every nonzero entry verified exactly one page. The first column reuses
+the shorter run's first 18 replies. Only the next two draws are fresh.
+
+| Map | Seed 9317 | Seed 9419 | Seed 9539 |
+| --- | ---: | ---: | ---: |
+| `<{{<` | 19 | 0 | 18 |
+| `3BB3` | 19 | 18 | 18 |
+| `'jV3` | 19 | 18 | 16 |
+| `!ff!` | 20 | 18 | 16 |
+| `'et<` | 19 | 0 | 17 |
+
+One extra success depended on acquisition. The tests have too few
+independent pages and channels to infer a sensitivity threshold.
+In particular `!ff!` merits reconsideration with independent paths,
+different data and measured relay filtering. Deployment would require
+an unambiguous pilot and a full automatic receiver comparison including
+that pilot's cost and false detections. Keep the transmitted alphabet
+and compatibility with archived recordings.
+
+#### Coherent IF data and pilot templates
+
+The operating change applies to Rapid's coherent Wide IF projection.
+For nominal analytic Bell samples a, initialize B to
+`1 / (exp(i 2π 2200 / 48000) − 1)` and add each a **after** observing B.
+Mark spans one cycle and the Space sum telescopes. At a bit boundary
+B is the initial B times the accumulated Bell phasor. The first harmonic
+in the unknown starting phase is proportional to
+`i J₁(β |B|) B / |B|` with β = 2π × 1500 / 48000, by the
+[Jacobi–Anger expansion](https://dlmf.nist.gov/10.12). It changes sign
+under a half-cycle shift. This preserves the existing Walsh decomposition.
+The [bank](../src/tunnel/sonate_signal.cpp) caches both entering states
+for three characters. Eight FP32 series terms suffice at β |B| below
+1.83. The 80-sample band projection zero-extends each letter and crops
+back to its own support, an approximation at adjacent-letter boundaries.
+It then normalizes each letter to unit mean square. Oscillator offset,
+sampling error and nonideal filtering also limit the model.
+
+The comparison below isolates this branch on the original captures and
+the existing replay impairments. Entries are correct strong broad choices
+out of all strong broad choices, followed by the first one-based key at
+which a page verified. The three +14 dB draws never verified through
+this branch alone. The other IF branches remain independent.
+
+| Input | Bell reference | Band-projected harmonic |
+| --- | --- | --- |
+| Alamogordo | 63/87, key 91 | 63/88, key 95 |
+| Fort Worth | 82/95, key 71 | 85/100, key 74 |
+| Quarter carrier | 61/87, key 91 | 62/86, key 91 |
+| Carrier alternating every 80 ms | 59/81, key 95 | 59/85, key 91 |
+| Carrier band removed | 50/87, no page | 52/82, no page |
+| +14 dB, seeds 7112 / 7501 / 7529 | 13/24, 9/20, 13/28 | 13/22, 9/18, 12/30 |
+
+Unit normalization **before** filtering lost a correct broad choice on
+each of the weak draws. Picking between templates using only a second
+aligned pilot score delayed Fort Worth to key 82 and the intermittent
+case to key 95. The fixed projected template uses one search, improves
+the intermittent delivery by four keys and preserves all four deliveries.
+It delays the isolated clean deliveries by three or four keys. The
+carrier trial already delivered those at keys 38 and 71. Seed 7112
+gave one strong quiet-key vote with the projected template. A quiet
+key still contributes no page data. These comparisons do not establish
+a universal dB gain or false-alarm probability.
+
+On the notched recording the joint trial lost seven wrong strong choices
+and gained two correct ones in the broad search. The independent power
+trial again verified at the end of the pass. On noise alone (seed 7201)
+the carrier branch had one wrong strong choice and the joint branch
+had one strong quiet-key vote. No branch verified. Auto also delivered
+nothing with the original samples displaced by 1.10 seconds.
+
+All ten focused CTest checks passed on the local Release build, including
+the recorded IF, recorded FM-D, live, regenerated, page, transmit, simulation,
+GUI, pass replay and packet carrier tests. The normal Auto replay verified
+all five cases [below](#scheduled-sonate-2-if-reception-1-january-2027).
+The isolated [12-key cost checks](building.md#satellite-tunnel) compared
+the same executable inputs with the signal and projection sources from
+`d823fcd1` and with the cached templates. On the Ryzen 5 PRO 5650U
+(12 logical CPUs, 14.95 GiB visible RAM, GCC 14 Release, native CPU),
+Auto used 7.60 then 7.24 process CPU seconds on the original 48 seconds
+of key time. On the +14 dB draw 7112, the measurements ran in reverse
+order and used 5.71 seconds with the cache and 6.30 without. Corresponding
+wall times were 2.14 and 2.05 seconds on the original, 1.83 and 2.06 on
+the weak input. These single matched runs cover all three profiles and
+their end-of-segment work. They do not isolate the cache from the changed
+template or establish sustained capacity.
+
 ### Scheduled SONATE-2 IF reception, 1 January 2027
 
 The [operating replay test](../tests/test_tunnel_sonate_if_recording.cpp)
@@ -1303,7 +1479,8 @@ is checked only after delivery.
 Auto verified the same unsigned text `ab3pi` at UTC 1798801510 once
 from each station. Rapid reported **118 strong positions at Alamogordo
 and 104 at Fort Worth**. With the Alamogordo carrier band removed, Rapid
-reported 87 and still verified once. With the carrier intact and +14 dB
+reported 82 and still verified once. The preceding Bell reference gave
+87 on this notched input. With the carrier intact and +14 dB
 added noise (seed 7112), it verified once with only **49 strong positions**.
 An additional noise draw at the same level (seed 7501) delivered once
 with 50 strong positions. Weaker candidates can supply the remaining

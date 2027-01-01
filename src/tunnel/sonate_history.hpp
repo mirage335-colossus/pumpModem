@@ -5,12 +5,17 @@
 
 namespace datapump::tunnel::sonate {
 
+inline constexpr double lower_sideband_hz=500,upper_sideband_hz=2800;
+
 // Internal recording diagnostics only. The public constructor always runs
 // the integrated receiver. An isolated trial cannot become an app setting.
 class PageReceiver;
 enum class IfTrials { automatic, reference, history, coherent, matched };
 struct IfComparison {
     static std::unique_ptr<PageReceiver> make(IfTrials);
+    // Offline regeneration studies keep the original pilot and calendar.
+    // Only the direct matched trial may use the experimental data letters.
+    static std::unique_ptr<PageReceiver> regenerated(std::array<std::uint8_t,4> transitions);
 };
 
 // One field and one RF view only. A Balanced pilot sweep also evaluates

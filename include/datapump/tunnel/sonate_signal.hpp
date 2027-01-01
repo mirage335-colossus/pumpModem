@@ -45,7 +45,11 @@ struct Ranked {
 
 class Bank {
 public:
+    // Coherently recombined IF retains the first harmonic of the
+    // regenerated RF phase. Audio and separate-sideband banks use Bell 202.
+    enum class Waveform { bell, coherent_if };
     explicit Bank(unsigned slot);
+    Bank(unsigned slot,Waveform);
     ~Bank();
     Bank(Bank&&) noexcept;
     Bank& operator=(Bank&&) noexcept;

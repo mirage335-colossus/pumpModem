@@ -7,6 +7,7 @@
 #include "datapump/tunnel/transmit.hpp"
 #include "datapump/tunnel/symbols.hpp"
 #include "page_code.hpp"
+#include "rf_exciter.hpp"
 #include "../channel_random_process.hpp"
 
 #include <algorithm>
@@ -213,10 +214,8 @@ ChannelOutput simulate_rf_front_end(std::span<const float> input,const DownlinkC
             report.cancelled=true;finish();return result;
         }
         const double t=double(n)/sample_rate;
-        const double inst=config.deviation_hz*input[n]/.7+
-                          config.rf_offset_hz+config.rf_drift_hz_s*t;
-        transmitted[n]=std::polar(1.f,static_cast<float>(phase));
-        phase=std::remainder(phase+2*std::numbers::pi*inst/sample_rate,2*std::numbers::pi);
+        transmitted[n]=detail::fm_sample(phase,input[n],config.deviation_hz,
+                                         config.rf_offset_hz,config.rf_drift_hz_s*t);
     }
 
     const auto channel_tail=config.spread==Spread::hf_best?hf_delay_samples:0;

@@ -27,6 +27,88 @@ static_assert(body == 2 * pair_body);
 constexpr std::array<unsigned,4> rapid_lengths{22,21,22,21};
 constexpr std::size_t maximum_window = extent + 2 * sample_rate;
 
+struct Letter {
+    Row samples{};
+    Complex advance{};
+};
+
+// One Mark bit is a full cycle. The complex sums of Space samples
+// telescope, so the centered integral B at any bit boundary is the
+// incoming Bell phasor times 1/(exp(i*space_step)-1). Thus the first
+// harmonic in unknown starting Bell phase rotates by exactly the Bell
+// advance. It preserves the differential signs and the single Walsh bank.
+Letter make_letter(std::uint8_t symbol,bool mark,bool coherent) {
+    const auto bell=character_baseband(symbol,mark);
+    static_assert(samples_per_character==4*width);
+    Letter result;
+    result.advance=bell.back()*bell.back()*std::conj(bell[bell.size()-2]);
+    if(!coherent) {
+        for(unsigned k=0;k<width;++k)result.samples[k]=bell[4*k];
+        return result;
+    }
+
+    constexpr float beta=float(tau*1500/tunnel::sample_rate);
+    Complex b=1.f/(std::polar(1.f,float(tau*2200/tunnel::sample_rate))-1.f);
+    Row harmonic;
+    for(unsigned n=0;n<bell.size();++n) {
+        if(n%4==0) {
+            // i J1(beta |B|) B/|B|. The eight-term power series avoids
+            // a division at zero and a special-function library dependency.
+            // beta |B| < 1.83 for these nominal 1200/2200 Hz characters.
+            const float x=-.25f*beta*beta*std::norm(b);
+            float term=.5f*beta,weight=term;
+            for(unsigned k=1;k<8;++k) {
+                term*=x/float(k*(k+1));
+                weight+=term;
+            }
+            harmonic[n/4]=Complex(-b.imag(),b.real())*weight;
+        }
+        b+=bell[n];
+    }
+    // Restrict the template to the same positive-frequency band as the
+    // upper and conjugated lower IF. Project a single zero-extended letter
+    // and retain its own 80 samples, without guessing adjacent data. This
+    // removes the slow phase term in long Mark runs before normalization.
+    static const auto kernel=[] {
+        std::array<Complex,2*width-1> taps;
+        constexpr double band=(upper_sideband_hz-lower_sideband_hz)/sample_rate;
+        constexpr double center=(upper_sideband_hz+lower_sideband_hz)/(2*sample_rate);
+        for(int j=1-int(width);j<int(width);++j) {
+            const auto x=std::numbers::pi*j;
+            const auto mag=j?std::sin(band*x)/x:band;
+            taps[j+int(width)-1]=float(mag)*std::polar(1.f,float(tau*center*j));
+        }
+        return taps;
+    }();
+    float energy=0;
+    for(unsigned n=0;n<width;++n) {
+        for(unsigned k=0;k<width;++k)
+            result.samples[n]+=kernel[width-1+n-k]*harmonic[k];
+        energy+=std::norm(result.samples[n]);
+    }
+    // Use equal energy for every character so a high-amplitude character
+    // cannot inflate a byte's score simply by occurring more often.
+    const float scale=std::sqrt(width/energy);
+    for(auto& v:result.samples)v*=scale;
+    return result;
+}
+
+const Letter& letter(std::uint8_t symbol,bool mark,Bank::Waveform waveform) {
+    static const auto alphabet=binary_alphabet();
+    static const auto cache=[] {
+        std::array<std::array<std::array<Letter,3>,2>,2> table;
+        for(unsigned rf=0;rf<2;++rf)for(unsigned state=0;state<2;++state)
+            for(unsigned c=0;c<3;++c)
+                table[rf][state][c]=make_letter(c==2?'D':alphabet[c],state,rf);
+        return table;
+    }();
+    const auto& row=cache[waveform==Bank::Waveform::coherent_if][mark];
+    if(symbol==alphabet[0])return row[0];
+    if(symbol==alphabet[1])return row[1];
+    if(symbol=='D')return row[2];
+    throw std::logic_error("Unknown SONATE template character");
+}
+
 // Dedicated balanced seven-chip pair markers. The fixed permutation gives
 // each slot a marker at Hamming distance >=4 from its legacy marker, >=3
 // from legacy markers in the adjacent two slots, and >=3 from adjacent pair
@@ -234,14 +316,12 @@ struct Bank::Impl {
         std::vector<Pair>& letters;
     };
 
-    explicit Impl(unsigned slot) : slot(slot) {
+    Impl(unsigned slot,Waveform waveform) : slot(slot) {
+        if(slot>=slots)throw std::out_of_range("SONATE calendar slot");
         const auto alphabet = binary_alphabet();
         const auto zero = field(slot, 0);
         unsigned prev = 0, mask = 1;
         float sign = 1;
-        auto advance = [](const auto& a) {
-            return a.back() * a.back() * std::conj(a[a.size() - 2]);
-        };
         for(unsigned j = 0; j < body; ++j) {
             const float after = zero[j + 10] == alphabet[1] ? -sign : sign;
             indices[j] = {prev, mask, sign, after};
@@ -283,20 +363,23 @@ struct Bank::Impl {
         }
         for(unsigned state = 0; state < 2; ++state) {
             auto& b = basis[state];
+            const auto lookup=[&](std::uint8_t c)->const Letter& {
+                return letter(c,state,waveform);
+            };
             Complex phase = 1;
             for(unsigned i = 0; i < 10; ++i) {
-                const auto a = character_baseband(zero[i], state);
+                const auto& a = lookup(zero[i]);
                 for(unsigned k = i ? 0 : skip; k < width; ++k)
-                    b.pilot[i * width + k - skip] = std::conj(phase * a[k * 4]);
-                phase *= advance(a);
+                    b.pilot[i * width + k - skip] = std::conj(phase * a.samples[k]);
+                phase *= a.advance;
             }
             auto make_pilot = [&](const Bytes& chars, unsigned marker) {
                 Complex p = 1;
                 for (unsigned i = 0; i < 10; ++i) {
-                    const auto c = character_baseband(chars[i], state);
+                    const auto& c = lookup(chars[i]);
                     for (unsigned k = i ? 0 : skip; k < width; ++k)
-                        b.markers[i * width + k - skip].set(marker,std::conj(p * c[k * 4]));
-                    p *= advance(c);
+                        b.markers[i * width + k - skip].set(marker,std::conj(p * c.samples[k]));
+                    p *= c.advance;
                 }
             };
             make_pilot(paired_zero,0);
@@ -310,33 +393,33 @@ struct Bank::Impl {
                 b.balanced[k]=b.markers[k].at(0);
                 b.rapid[k]=b.markers[k].at(3);
             }
-            const auto a = character_baseband(alphabet[0], state);
-            const auto d = character_baseband(alphabet[1], state);
-            if(std::abs(advance(a) + advance(d)) > .0001)
+            const auto& a = lookup(alphabet[0]);
+            const auto& d = lookup(alphabet[1]);
+            if(std::abs(a.advance + d.advance) > .0001)
                 throw std::logic_error("SONATE character endpoints");
             for(unsigned k = 0; k < width; ++k) {
-                b.sum[k] = .5f * std::conj(a[k * 4] + d[k * 4]);
-                b.diff[k] = .5f * std::conj(a[k * 4] - d[k * 4]);
+                b.sum[k] = .5f * std::conj(a.samples[k] + d.samples[k]);
+                b.diff[k] = .5f * std::conj(a.samples[k] - d.samples[k]);
             }
             for(unsigned j = 0; j < b.rotation.size(); ++j) {
                 b.rotation[j] = std::conj(phase);
-                phase *= advance(a);
+                phase *= a.advance;
             }
             phase = 1;
             for (unsigned i = 0; i < 10; ++i)
-                phase *= advance(character_baseband(paired_zero[i], state));
+                phase *= lookup(paired_zero[i]).advance;
             for(unsigned j = 0; j < b.pair_rotation.size(); ++j) {
                 if (j == pair_body) phase = 1.f;
                 b.pair_rotation[j] = std::conj(phase);
-                phase *= advance(a);
+                phase *= a.advance;
             }
             phase=1;
-            for(unsigned i=0;i<10;++i)phase*=advance(character_baseband(rapid_zero[i],state));
+            for(unsigned i=0;i<10;++i)phase*=lookup(rapid_zero[i]).advance;
             unsigned lane=0, start=0;
             for(unsigned j=0;j<b.rapid_rotation.size();++j) {
                 if(j==start+rapid_lengths[lane]) {start=j;++lane;phase=1;}
                 b.rapid_rotation[j]=std::conj(phase);
-                phase*=advance(a);
+                phase*=a.advance;
             }
         }
         audio.reserve(maximum_window);
@@ -588,9 +671,8 @@ struct Bank::Impl {
     }
 };
 
-Bank::Bank(unsigned slot) : impl_(std::make_unique<Impl>(slot)) {
-    if(slot >= slots) throw std::out_of_range("SONATE calendar slot");
-}
+Bank::Bank(unsigned slot) : Bank(slot,Waveform::bell) {}
+Bank::Bank(unsigned slot,Waveform waveform) : impl_(std::make_unique<Impl>(slot,waveform)) {}
 Bank::~Bank() = default;
 Bank::Bank(Bank&&) noexcept = default;
 Bank& Bank::operator=(Bank&&) noexcept = default;

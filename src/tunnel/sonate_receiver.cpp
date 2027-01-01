@@ -305,6 +305,7 @@ struct PageReceiver::Impl {
     PageReceiver::CaptureNotice capture_notice;
     Profile profile;
     IfTrials trials=IfTrials::automatic;
+    std::optional<std::array<std::uint8_t,4>> regenerated;
     PassSummary pass,last_pass;
     PageReceiver::Trace trace;
     void report(Slot slot,std::string_view stage,unsigned lane,const Decision& d) const {
@@ -635,7 +636,8 @@ struct PageReceiver::Impl {
             float peak=0;
             for(auto z:data)peak=std::max({peak,std::abs(z.real()),std::abs(z.imag())});
             if(peak>1.f)for(auto& z:data)z/=peak;
-            const auto banks=match_rapid_if(data,j,float(marker.hz));
+            const auto banks=regenerated?match_rapid_if(data,j,float(marker.hz),*regenerated):
+                                         match_rapid_if(data,j,float(marker.hz));
             for(unsigned k=0;k<3;++k)for(unsigned l=0;l<4;++l) {
                 const auto& rank=k==0?banks.character[l]:k==1?banks.half[l]:banks.lane[l];
                 auto& d=out[k][l];
@@ -912,7 +914,11 @@ struct PageReceiver::Impl {
         const auto decide=[&](Detector& engine,std::span<const float> audio,double scale,unsigned view) {
             auto* reuse=cache.shared?&cache.pilots[view]:nullptr;
             // Known quiet intervals must never steer future locks.
-            if(lanes==4)return engine.decide_rapid(slot.pilot,audio,out.origin,1.59,.26,-14.,field.active,scale,reuse);
+            // A candidate alphabet is unknown to the ordinary byte bank.
+            // Give every offline map the same cold pilot search. A byte
+            // from a mismatched alphabet must never steer its next lock.
+            if(lanes==4)return engine.decide_rapid(slot.pilot,audio,out.origin,1.59,.26,-14.,
+                                                   field.active&&!regenerated,scale,reuse);
             if(lanes==2) {
                 const auto pair=engine.decide_pair(slot.pilot,audio,out.origin,1.59,.26,-14.,field.active,scale,reuse);
                 return Pair{pair[0],pair[1],{},{}};
@@ -992,6 +998,11 @@ std::unique_ptr<PageReceiver> IfComparison::make(IfTrials trial) {
     auto receiver=std::make_unique<PageReceiver>(Keys{},"0",Observations{},false,
                                                  PageReceiver::CaptureNotice{},Profile::rapid);
     receiver->impl_->trials=trial;
+    return receiver;
+}
+std::unique_ptr<PageReceiver> IfComparison::regenerated(std::array<std::uint8_t,4> transitions) {
+    auto receiver=make(IfTrials::matched);
+    receiver->impl_->regenerated=transitions;
     return receiver;
 }
 PageReceiver::~PageReceiver()=default;

@@ -553,6 +553,27 @@ For SONATE-2, `build/dev/test_tunnel_sonate --survey` reports coverage by
 elevation and complete-page feasibility. The [study](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
 gives individual USB-D waveform replay commands and their distinct limits.
 
+After building the Tunnel tests, `ctest --test-dir build/dev -R '^tunnel_regenerated$' --output-on-failure`
+checks actual repeated-frame encoding, both NRZI polarities, IF acquisition,
+candidate scoring and clean and noise-only page outcomes. For the
+[regenerated Rapid comparison](validation.md#rapid-regeneration-and-sideband-concentration)
+run these bounded native diagnostics separately. They use only local samples.
+
+```sh
+build/dev/test_tunnel_regenerated --screen
+build/dev/test_tunnel_regenerated --pages
+build/dev/test_tunnel_regenerated --edge
+```
+
+`--screen` ranks 7,744 transition maps on four lane contrasts, then measures
+seven maps on fresh complete frames. `--pages` compares the same seven on
+18 scheduled replies at six signal levels. `--edge` extends the 29 dB-Hz
+case to 26 replies for five maps and three noise draws. A printed map
+gives characters for sign transitions 00, 01, 10, 11. The three correct
+counts cover character, half-lane and whole-lane rankings on admitted
+replies. Only `verified` counts an actual page. These diagnostics leave
+the GUI and its transmitter configuration untouched.
+
 The [SONATE-2 field fixture](../_ref/satellites/SONATE-2/README.md#replay-from-the-repository)
 replays the IC-7100 FM-D audio and verifies the two-pass continuation.
 To rerun only this check after building the group, use

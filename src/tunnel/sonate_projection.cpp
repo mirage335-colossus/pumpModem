@@ -22,8 +22,6 @@ constexpr std::size_t minimum_input = 30720; // 640 ms
 constexpr std::size_t maximum_input = 84000; // 1.75 s
 constexpr double lower_carrier_hz = 350;
 constexpr double upper_carrier_hz = 750;
-constexpr double lower_sideband_hz = 500;
-constexpr double upper_sideband_hz = 2800;
 constexpr double if_hz=12000., capture_range=4000.;
 constexpr std::size_t scan_size=16384, scan_samples=12288;
 const fft::FloatPlan& projection_plan() {
@@ -419,10 +417,11 @@ HistoryField search_history(std::span<const float> input,bool inverted,double or
                                      tone,stride,peak,competitor,peak!=nullptr);
     };
     // Reacquire timing and AFSK tone on these two streams alone.
+    const auto waveform=coherent?Bank::Waveform::coherent_if:Bank::Waveform::bell;
     constexpr std::array<float,4> coarse{-18,-14,-10,0};
     std::array<Hit,coarse.size()> peaks{};
     if(!fit)detail::search_tasks<4>(coarse.size(),[&](unsigned start,unsigned step) {
-        Bank bank(pilot);
+        Bank bank(pilot,waveform);
         std::array<Ranked,4> scratch{};
         for(unsigned j=start;j<coarse.size();j+=step)
             search(bank,scratch,0,upper.size(),coarse[j],4,&peaks[j],nullptr);
@@ -431,7 +430,7 @@ HistoryField search_history(std::span<const float> input,bool inverted,double or
     if(!fit&&!best.vote)return field;
     const auto a=best.start>6?best.start-6:0;
     const auto size=fit?upper.size():std::min(upper.size()-a,std::size_t(best.start-a+6+extent));
-    Bank bank(pilot);
+    Bank bank(pilot,waveform);
     std::array<Ranked,4> ranks{};
     Hit peak;
     float competitor=0;
