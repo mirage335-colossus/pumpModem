@@ -2,6 +2,7 @@
 #include "datapump/matrix/fm.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/station_loss.hpp"
 #include "datapump/satellite/so50.hpp"
 #include "datapump/satellite/so131.hpp"
 #include "datapump/satellite/orbit_error.hpp"
@@ -81,8 +82,13 @@ double fm_projection_loss(const satellite::Mode& mode,const SatelliteSettings& s
     return matrix::fm::sideband_loss_db;
 }
 satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::Position& up,
-                                  const satellite::Position& down,SatelliteSettings settings,double watts) {
+                                  const satellite::Position& down,SatelliteSettings settings,double watts,
+                                  double rx_upper_elevation_deg=-90.) {
     if(!(watts>0&&std::isfinite(watts)))return {};
+    const auto tx_loss=settings.automatic_tx_antenna&&!mode.geostationary()?
+        satellite::installed_loss_db(up.elevation_deg):0.;
+    const auto rx_loss=settings.automatic_rx_antenna&&!mode.geostationary()?
+        satellite::installed_loss_db(std::max(down.elevation_deg,rx_upper_elevation_deg)):0.;
     if(mode.matrix_fm()) {
         // Published descriptions give the nominal pair and operating mode,
         // not measured relay output EIRP. These independent reference levels
@@ -108,11 +114,13 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
         result.fm_loss_db=fm_loss_db;
         result.fm_downlink_eirp_watts=eirp_watts;
         result.noise=profile;
+        result.uplink_station_loss_db=tx_loss;
+        result.downlink_station_loss_db=rx_loss;
         result.uplink_loss_db=satellite::path_loss_db(mode.uplink_hz,up.range_km,up.elevation_deg)+
-            satellite::noise_detail::atmospheric_loss_db(mode.uplink_hz,up.elevation_deg);
+            satellite::noise_detail::atmospheric_loss_db(mode.uplink_hz,up.elevation_deg)+tx_loss;
         result.downlink_loss_db=satellite::path_loss_db(mode.downlink_hz,down.range_km,down.elevation_deg)+
             satellite::noise_detail::atmospheric_loss_db(mode.downlink_hz,down.elevation_deg)+
-            settings.indoor_loss_db-settings.health.fade_db;
+            settings.indoor_loss_db-settings.health.fade_db+rx_loss;
         const double rx_gain=settings.peer_gain_db.value_or(settings.gain_db);
         const double eirp_dbw=10.*std::log10(watts)+settings.gain_db;
         const double spacecraft_dbm=eirp_dbw-result.uplink_loss_db+30.;
@@ -147,7 +155,8 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
     const double indoor=mode.geostationary()?0.:settings.indoor_loss_db;
     if(!(indoor>=0&&indoor<=70))return {};
     const double rx=chain?chain->rx_gain_db:settings.peer_gain_db.value_or(settings.gain_db)-indoor;
-    const satellite::RelaySignal signal{10*std::log10(watts)+tx,satellite::transponder(mode)};
+    const satellite::RelaySignal signal{10*std::log10(watts)+tx,satellite::transponder(mode),
+                                        0.,tx_loss,rx_loss};
     return satellite::relay_budget(mode,up,down,signal,rx,settings.noise,settings.health,settings.relay_model);
 }
 matrix::LinkInputs satellite_inputs(double carrier,double reserve,bool fm_compact) {
@@ -707,9 +716,11 @@ matrix::AveragePower target_courtesy(const satellite::Mode& mode,const Satellite
 }
 }
 satellite::RelayBudget satellite_budget(const satellite::Mode& mode,const satellite::Position& up,
-                    const satellite::Position& down,SatelliteSettings settings,double offset) {
+                    const satellite::Position& down,SatelliteSettings settings,double offset,
+                    double rx_upper_elevation_deg) {
     settings.courtesy=target_courtesy(mode,settings);
-    return path_budget(mode,up,down,settings,satellite_drive_watts(mode,up,settings,offset));
+    return path_budget(mode,up,down,settings,satellite_drive_watts(mode,up,settings,offset),
+                       rx_upper_elevation_deg);
 }
 double satellite_cn0(const satellite::Mode& mode,const satellite::Position& up,
                      const satellite::Position& down,SatelliteSettings settings,double rx_improvement_db) {
@@ -768,11 +779,40 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
     quote_plan(result);
     return result;
 }
+namespace {
+// Map and broadcast use the same enclosing sphere for zero-height WGS-84
+// sites. Do not infer a fixed listener's Doppler from this virtual path.
+struct ReferenceFootprint {
+    static constexpr double radius=6400.,rad=std::numbers::pi/180.;
+    double altitude;
+    double angle(double elevation_deg) const {
+        const double e=elevation_deg*rad;
+        return std::acos(radius*std::cos(e)/(radius+altitude))-e;
+    }
+    satellite::Position path(double theta) const {
+        const double vertical=(radius+altitude)*std::cos(theta)-radius;
+        const double horizontal=(radius+altitude)*std::sin(theta);
+        satellite::Position p{};
+        p.altitude_km=altitude;
+        p.elevation_deg=std::atan2(vertical,horizontal)/rad;
+        p.range_km=std::hypot(vertical,horizontal);
+        return p;
+    }
+};
+}
+std::optional<satellite::Position> broadcast_downlink(double altitude_km,double fraction) {
+    if(!(altitude_km>0&&altitude_km<=100000.&&fraction>0&&fraction<=1.))return {};
+    const ReferenceFootprint footprint{altitude_km};
+    // Cap area is 2πR²(1−cos θ). Halving the angular radius would cover
+    // only about a quarter of the visible ground at LEO altitudes.
+    return footprint.path(std::acos(1.-fraction*(1.-std::cos(footprint.angle(5.)))));
+}
 double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
                               SatelliteSettings settings,double offset) {
     // Map rings compare equal stations. The separately chosen destination
-    // antenna affects pass scheduling, not this reference footprint.
+    // antenna is independent of this reference footprint.
     settings.peer_gain_db.reset();
+    settings.automatic_rx_antenna=settings.automatic_tx_antenna;
     settings.indoor_loss_db=0;
     if(mode.matrix_fm()) {
         if(offset!=0.||!satellite_in_bands(mode,settings.bands)||
@@ -781,30 +821,24 @@ double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
        !(std::abs(offset)<mode.bandwidth_hz*.5)||
        !(altitude_km>0&&altitude_km<=100000.)||!settings.health.relay)return 0;
 
-    // A reference pair on the same contour. The 6400 km enclosing
-    // sphere bounds slant range and elevation for zero-height WGS-84
-    // sites. Only the subpoint and altitude come from the actual orbit.
-    constexpr double radius=6400.,rad=std::numbers::pi/180.,floor=5.*rad;
-    const double orbital=radius+altitude_km;
-    const auto path=[&](double angle) {
-        const double vertical=orbital*std::cos(angle)-radius;
-        const double horizontal=orbital*std::sin(angle);
-        satellite::Position p{};
-        p.altitude_km=altitude_km;
-        p.elevation_deg=std::atan2(vertical,horizontal)/rad;
-        p.range_km=std::hypot(vertical,horizontal);
-        return p;
-    };
-    double outer=std::acos(radius*std::cos(floor)/orbital)-floor;
+    const ReferenceFootprint footprint{altitude_km};
+    double outer=footprint.angle(5.);
     const auto watts=[&](double angle) {
-        return satellite_drive_watts(mode,path(angle),settings,offset);
+        return satellite_drive_watts(mode,footprint.path(angle),settings,offset);
     };
-    const auto fits=[&](double angle,double drive,double upper) {
+    const bool vertical=settings.automatic_tx_antenna&&!mode.geostationary();
+    const auto fits=[&](double angle,double drive,double upper,double outer_bound=-1.) {
         if(!(drive>0))return false;
         auto budget=settings;
         budget.automatic_power=false;
         budget.watts=drive;
-        const auto p=path(angle);
+        const auto p=footprint.path(angle);
+        if(vertical&&outer_bound>=0.) {
+            // Optimistic bound only. The inner end has the shortest range
+            // but the OUTER end has the smallest vertical-pattern loss.
+            budget.automatic_tx_antenna=budget.automatic_rx_antenna=false;
+            budget.gain_db-=satellite::installed_loss_db(footprint.path(outer_bound).elevation_deg);
+        }
         try {
             auto link=satellite_link(mode,p,p,budget,offset);
             if(upper>drive&&!link.plan.fits&&std::isfinite(link.cn0_db_hz)) {
@@ -832,8 +866,10 @@ double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
     const auto search=[&](auto&& self,double low,double high,int steps)->double {
         const auto a=watts(low),b=watts(high);
         if(!steps)return fits(low,a,a)?low:0.;
-        if(!fits(low,std::min(a,b),std::max(a,b)))return 0.;
-        if(a==b) {
+        if(!fits(low,std::min(a,b),std::max(a,b),high))return 0.;
+        // A vertical can have a usable annulus with an unusable center.
+        // Bisect monotonically only for the calibrated flat-gain case.
+        if(a==b&&!vertical) {
             while(steps--) {
                 const double mid=(low+high)*.5;
                 if(fits(mid,a,a))low=mid;else high=mid;
@@ -846,8 +882,7 @@ double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
     };
     if(settings.watts==0&&!mode.matrix_fm()&&!mode.geostationary()) {
         for(const auto boundary:satellite::power_boundaries_deg) {
-            const double e=boundary*rad;
-            const double inner=std::acos(radius*std::cos(e)/orbital)-e;
+            const double inner=footprint.angle(boundary);
             if(const auto found=search(search,inner,outer,16);found>0)return found;
             outer=inner;
         }

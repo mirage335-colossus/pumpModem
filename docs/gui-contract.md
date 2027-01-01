@@ -122,6 +122,13 @@ Unapplied coordinates remain local to the editor. These choices use
 session memory. **Save predictions** keeps the applied Self station in
 the existing prediction files.
 
+For LEO broadcasts, **Other** filters the window chosen at **Self**.
+Both [Matrix](matrix-satellite.md#set-a-reception-area) and
+[Satellite Tunnel](satellite-tunnel.md#automatic-target-schedule) skip a
+pass that misses the selected site or area. The receiver location cannot
+change the opening, waveform or duration within a pass. Approval binds
+the chosen window. Local listening is independent of Other.
+
 Live echo monitoring and display
 of the latest simulated reception have separate switches, both initially
 off. **Packet callsign** is required to send, including noise and probes.
@@ -373,13 +380,19 @@ changes ownership. No received message can arm a send.
 Outside satellite operation, Developer mode exposes the editable
 **FHSS Lower** and **FHSS Upper** [Matrix hop offsets](matrix-modem.md#matrix-rf-hopping).
 When a satellite owner supplies tuning, suspend hopping and show
-**Gain (dBi)** beside the oscillator selectors. Legacy, Matrix and Tunnel share
-one net antenna gain toward the spacecraft, including feedline loss.
-It defaults to **0 dBi** and accepts whole dBi from **−12** through **+40**.
-Changing owners preserves this setting. Lock it during an armed Matrix
+**Gain (dBi)** beside the oscillator selectors. Legacy, Matrix and Tunnel
+share the selected value. **Auto** is the default. It uses the
+[vertical station model](matrix-satellite.md#antenna-gain-and-station-loss)
+for Matrix LEO and Tunnel pass forecasts. Legacy displays numeric
+0 dBi for this selection and keeps Auto available when returning to
+Matrix or Tunnel. QO-100 **Same** also uses 0 dBi for Auto.
+Preserve explicit whole dBi from **−12** through
+**+40** as net gains including feedline loss. Keep numeric zero distinct
+from Auto when changing owners. Lock the field during an armed Matrix
 send. Ordinary fixed-dial operation has no satellite gain control.
-Legacy and Matrix retain a gain estimate for link diagnostics. Tunnel
-uses it for the downlink estimate. None of these controls detects the
+Matrix **Peer RX gain → Same** follows the shared selection. An explicit
+receiver model or gain overrides only the receiving leg. Apply the same
+planning choices on virtual radios. None of these controls detects the
 attached antenna or enforces a transmit limit based on its gain. Operators
 choose a suitable fixed or automatic PEP limit for their station and path.
 QO-100 is not supported for IC-7100 transmission.

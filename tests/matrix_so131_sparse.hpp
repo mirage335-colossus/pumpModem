@@ -120,7 +120,7 @@ void check_so131_sparse() {
     const double epoch=orbit.epoch_utc();
     const auto subpoint=orbit.at(epoch,{}).value();
     const Site site{subpoint.latitude_deg,subpoint.longitude_deg,0.};
-    const auto passes=predict_common_passes(orbit,site,site,epoch-600.,1200.,{},5.);
+    const auto passes=predict_passes(orbit,site,epoch-600.,1200.,{},5.);
     require(passes.size()==1,"Missing weak SO-131 overhead pass");
     SatelliteOpportunity op{std::size_t(mode-catalog().begin()),passes.front(),0.,{}};
     SatelliteSettings budget;
@@ -142,7 +142,8 @@ void check_so131_sparse() {
                              {},SatelliteSchedule::conditional);
     };
     const auto stronger=coordinated();
-    require(stronger&&stronger->link.plan.profile.mfsk_sparse_utc&&
+    require(stronger&&stronger->broadcast&&stronger->coverage_fraction==0.&&
+            stronger->link.plan.profile.mfsk_sparse_utc&&
             stronger->end_utc-stronger->start_utc>=24.&&stronger->min_margin_db>=budget.margin_db&&
             live_path_fits(orbit,*stronger,{},site,site,0,budget,stronger->start_utc),
             "Coordinated SO-131 sensitivity missed a pass with sufficient reserve");
@@ -151,5 +152,18 @@ void check_so131_sparse() {
     budget.margin_db=13.;
     budget.indoor_loss_db+=2.;
     require(!coordinated(),"SO-131 sensitivity option ignored the configured indoor loss");
+
+    // On the same local pass, decreasing the loss must recover successively
+    // wider footprints before changing the public sensitivity calendar.
+    struct Case {double loss,fraction;};
+    for(auto [loss,fraction]:{Case{10.,.0625},Case{7.,.125},Case{4.,.25},Case{0.,.5}}) {
+        budget.indoor_loss_db=loss;
+        const auto wider=coordinated();
+        require(wider&&wider->coverage_fraction==fraction&&wider->receiver_margin_db&&
+                *wider->receiver_margin_db>=budget.margin_db&&wider->min_margin_db>=budget.margin_db&&
+                wider->link.plan.profile.mfsk_sparse_utc&&
+                live_path_fits(orbit,*wider,{},site,site,0,budget,wider->start_utc),
+                "SO-131 sensitivity missed the widest affordable area");
+    }
 }
 }

@@ -624,6 +624,17 @@ void model() {
           "nominal Matrix channel or frequency choice missing from idle display");
     panel.poll(utc+1,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"tuned before Matrix accepted the link");
+    // This near-zenith path is downlink limited. The two 15 dB allowances
+    // cost almost 30 dB through the linear relay, leaving the public
+    // calendar below reserve even though the IC-7100 is at full drive.
+    const auto installed=panel.cn0();
+    check(installed&&panel.effective_watts()==50.&&!panel.scale_windows().matrix&&
+          status.find("Matrix limit · Pass duration profile falls below the requested reserve")!=status.npos,
+          "an uncalibrated vertical claimed a fitted zenith profile "+status);
+    check(panel.select(F::satellite_gain,"0"),"missing calibrated search fixture");
+    panel.poll(utc+1,true,true,false);
+    check(panel.cn0()&&*panel.cn0()-*installed>29.&&*panel.cn0()-*installed<=30.+1.e-8&&
+          panel.effective_watts()==50.,"unexpected calibrated zenith budget "+status);
     const auto forecast=panel.scale_windows().matrix;
     check(forecast&&forecast->forecast&&forecast->center_hz==435636000.&&forecast->radius_hz>0&&
           forecast->low_hz<forecast->center_hz-forecast->radius_hz&&
@@ -732,7 +743,11 @@ void model() {
     panel.poll(utc+86400*31,true,false,false);
     check(!mode_row(rows,2).cells[2].text.starts_with("Needs converter"),
           "739 MHz receive IF was rejected by a stock tuning table "+status);
-    check(status.find("import a new Gpredict")!=std::string::npos,"missing stale warning");
+    // A selected GEO target can be outside the local footprint. In that
+    // case the panel reports the in-band prediction warning collectively.
+    check((status.find("over seven days old")!=status.npos||status.find("old or future elements")!=status.npos)&&
+          status.find("UTC and refresh satellite predictions")!=status.npos,
+          "missing stale warning or refresh guidance "+status);
     panel.select(F::satellite_operation,"scan");
     panel.poll(utc+86400*31,true,false,false);
     check(!panel.channel()&&status.find("Check converter LOs")==std::string::npos,
@@ -1032,6 +1047,40 @@ void receiver_controls() {
     const auto expected_tx=tx_line();
     check(status().find("RS-44 V/u RX Auto · -2600 Hz")!=status().npos,"missing independent receive estimate");
     const auto power=panel.effective_watts();
+    // At zenith each uncalibrated vertical has the full 12 dB pattern
+    // allowance plus 3 dB station loss. Explicit net dBi replaces only
+    // the selected leg. Neither budget correction changes the radio.
+    check(get(F::satellite_gain).selected=="auto"&&
+          std::ranges::any_of(get(F::satellite_peer_gain).options,[](const auto& option) {
+              return option.id=="auto"&&option.label=="Auto · vertical";
+          })&&panel.cn0()&&status().find("Auto vertical · TX + RX")!=status().npos&&
+          status().find(" · public reference")!=status().npos&&
+          status().find("Modeled demand ")!=status().npos&&
+          status().find("% of nominal output · before limiting")!=status().npos&&
+          status().find("Station loss · TX 15.0 dB · RX 15.0 dB")!=status().npos,
+          "default zenith station budget omitted automatic losses "+status());
+    const auto both=*panel.cn0();
+    const auto gain_case=[&](const char* station,const char* peer) {
+        check((get(F::satellite_gain).selected==station||panel.select(F::satellite_gain,station))&&
+              (get(F::satellite_peer_gain).selected==peer||panel.select(F::satellite_peer_gain,peer)),
+              "could not set the station and receiver gains");
+        panel.poll(utc,true,false,false);
+        check(panel.cn0()&&panel.effective_watts()==power&&tx_line()==expected_tx,
+              "a station loss changed the drive or dial "+status());
+        return *panel.cn0();
+    };
+    const auto tx_only=gain_case("auto","0");
+    check(tx_only>both&&status().find("Auto vertical · TX")!=status().npos&&
+          status().find("Station loss · TX 15.0 dB · RX 0.0 dB")!=status().npos,
+          "calibrated receiver still paid the Auto vertical loss "+status());
+    const auto rx_only=gain_case("0","auto");
+    check(rx_only>both&&status().find("Auto vertical · RX")!=status().npos&&
+          status().find("Station loss · TX 0.0 dB · RX 15.0 dB")!=status().npos,
+          "automatic receiver inherited the calibrated transmitter "+status());
+    const auto calibrated=gain_case("0","same");
+    check(calibrated>tx_only&&calibrated>rx_only&&status().find("Auto vertical")==status().npos&&
+          gain_case("0","0")==calibrated&&gain_case("auto","same")==both,
+          "numeric gain, same-as-station or automatic budget restoration failed");
     check(power==50.&&panel.select(F::satellite_power,"auto50"),"overhead VHF Auto is not 50 W");
     panel.poll(utc,true,false,false);
     check(panel.effective_watts()==25.&&panel.select(F::satellite_power,"40"),
@@ -1309,6 +1358,8 @@ void transient_map_coverage() {
             auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
             SatellitePanel panel(fields);
             get(F::matrix_source).selected="simulation";
+            // Match the fixed net-gain budget used to construct the ring above.
+            check(panel.select(F::satellite_gain,"0"),"missing calibrated map gain");
             panel.poll(utc,true,false,false);
             panel.select(F::satellite_speed,"1");
             auto image=[&] {
@@ -1424,30 +1475,52 @@ void row_diagnostics() {
               "missing raw Doppler comparison "+text);
     }
     const auto line=[&](std::size_t i){return mode_row(rows,i).cells[3].text;};
-    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 1.0s"),
+    check(line(0).ends_with("10b 9.0min")&&line(1).ends_with("10b 1.2min"),
+          "default vertical station forecasts lost their installation losses "+line(0)+" / "+line(1));
+    // Same nominal 0 dBi, now calibrated. The list must invalidate its
+    // Auto quotes before comparing the relay-gap and drive cases below.
+    check(panel.select(F::satellite_gain,"0"),"missing calibrated relay-gap fixture");
+    panel.poll(t,true,false,false);
+    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 1.5s"),
           "RS-44 fade allowance missing or leaked to JO-97 "+line(0)+" / "+line(1));
     check(panel.select(F::satellite_relay_gaps,"off"),"cannot compare uninterrupted service");
     panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 1.5s")&&line(1).ends_with("10b 1.0s"),
+    check(line(0).ends_with("10b 2.0s")&&line(1).ends_with("10b 1.5s"),
           "Auto failed to use the full radio range "+line(0)+" / "+line(1));
     // 4 W PEP at half drive preserves the 2 W VHF mean reference and
     // gives 1.925 W mean on the IC-7100's 3.85 W UHF step.
     check(panel.select(F::satellite_power,"4")&&panel.select(F::satellite_courtesy,"50"),
           "missing low mean drive fixture");
     panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 2.0s"),
-          "low station cap failed to select a slower complete train "+line(0)+" / "+line(1));
+    check(line(0).ends_with("10b -2 dB")&&line(1).ends_with("10b 53.2s"),
+          "low station cap lost the RS-44 deficit or slower JO-97 train "+line(0)+" / "+line(1));
     panel.select(F::satellite_health,"reference");panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 2.0s"),
+    check(line(0).ends_with("10b 1.9min")&&line(1).ends_with("10b 38.9s"),
           "wrong automatic duration or sensitivity shortfall "+line(0)+" / "+line(1));
     // The quarter-dB grid includes the blind layout search.
-    check(line(7).ends_with("10b -30.75 dB"),"wrong TO-108 continuous shortfall "+line(7));
+    check(line(7).ends_with("10b -17.25 dB"),"wrong TO-108 continuous shortfall "+line(7));
+    // More mean power lets the same local pass serve a wider reference
+    // area. The weaker signal there needs a longer public waveform.
+    const auto check_jo97=[&](double fraction,double duration) {
+        check(panel.queue_transfer(1)&&panel.pending()&&panel.pending()->index==1,
+              "missing JO-97 broadcast reservation "+line(1));
+        const auto& transfer=*panel.pending();
+        check(transfer.coverage_fraction==fraction&&
+              std::abs(transfer.end_utc-transfer.start_utc-duration)<1.e-5&&
+              transfer.min_margin_db>=transfer.link.inputs.reserve_db,
+              "JO-97 quote disagrees with reserved area, duration or margin "+line(1));
+        panel.finish_transfer();
+    };
+    check(panel.select(F::satellite_target,"mode-1"),"could not select JO-97");
+    check_jo97(.25,38.912);
     check(panel.select(F::satellite_courtesy,"100"),"could not restore full drive");
     panel.poll(t,true,false,false);
-    check(line(1).ends_with("10b 1.5s"),"a usable JO-97 train was discarded at 4 W "+line(1));
+    check(line(1).ends_with("10b 1.3min"),"a usable JO-97 train was discarded at 4 W "+line(1));
+    check_jo97(.5,75.776);
+    check(panel.select(F::satellite_target,"auto"),"could not restore automatic relay selection");
     panel.select(F::satellite_power,"40");
     panel.select(F::satellite_rig,"manual");panel.poll(t,true,false,false);
-    check(line(1).ends_with("10b 1.0s"),"stale automatic budget "+line(1));
+    check(line(1).ends_with("10b 1.5s"),"stale automatic budget "+line(1));
     panel.select(F::satellite_margin,"22");panel.poll(t,true,false,false);
     check(!line(0).ends_with("dB")&&!line(0).ends_with("fit"),
           "manual drive retained the former individual carrier clamp "+line(0));
@@ -1839,6 +1912,7 @@ void listening_forecast() {
     get(F::matrix_source).selected="simulation";
     panel.select(F::satellite_rig,"manual");
     panel.select(F::satellite_power,"40"); // Exercise the fixed 40 W forecast.
+    check(panel.select(F::satellite_gain,"0"),"missing calibrated forecast gain");
     panel.select(F::satellite_margin,"22");
     panel.select(F::satellite_relay_gaps,"off"); // Historical continuous waveform comparison.
     panel.select(F::satellite_health,"reference");
@@ -2390,7 +2464,10 @@ void geo_contact(bool minimum_power) {
     session.edit(F::matrix_message_text,"Hi");
     session.activate(C::matrix_run_operation);
     check(session.active()&&status.find("QO-100")!=std::string::npos&&
-          status.find("Waiting for shared pass")==std::string::npos,
+          status.find("Waiting for shared pass")==std::string::npos&&
+          status.find("Waiting for broadcast pass")==std::string::npos&&
+          status.find("Auto vertical")==std::string::npos&&status.find("Station loss")==std::string::npos&&
+          status.find("50% area reference")==std::string::npos,
           "QO-100 attended transmission did not start immediately "+status);
     const auto deadline=std::chrono::steady_clock::now()+20s;
     while(session.active()&&std::chrono::steady_clock::now()<deadline) {
@@ -2415,6 +2492,7 @@ void ao7_paired_schedule() {
     get(F::matrix_source).selected="live";
     panel.select(F::satellite_place,"Cedar Park TX");
     panel.select(F::satellite_orbit,"leo");
+    check(panel.select(F::satellite_gain,"0"),"missing calibrated AO-7 gain");
 
     const auto elements=builtin_elements().at(7530);
     const Orbit orbit(elements.line1,elements.line2);
@@ -2511,7 +2589,7 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     session.activate(C::matrix_run_operation);
     check(session.field(F::satellite_operation).selected=="track"&&
           session.enabled(C::matrix_cancel)&&!session.enabled(C::matrix_run_operation)&&
-          report().find("Waiting for shared pass")!=std::string::npos,"no wait "+report());
+          report().find("Waiting for broadcast pass")!=std::string::npos,"no wait "+report());
     check(plan.starts_with("Sim TX scheduled · RS-44")&&plan.find(" · in ")!=plan.npos&&
           plan.find("duration ")!=plan.npos&&plan.find("s · est. end ")!=plan.npos&&
           report().find("UL 145.969000 / DL 435.636000")!=plan.npos&&
@@ -2535,7 +2613,7 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     if(!automatic)session.select(F::satellite_operation,"listen");
     session.activate(C::matrix_run_operation);
     check(session.field(F::satellite_operation).selected=="track","Run did not track the simulated pass");
-    check(report().find("Waiting for shared pass")!=std::string::npos,"no second wait "+report());
+    check(report().find("Waiting for broadcast pass")!=std::string::npos,"no second wait "+report());
     if(reduced)check(report().find("TX courtesy 10%")!=std::string::npos&&
                      report().find("25 mi radius")!=std::string::npos,
                      "queued TX lost courtesy or reception area "+report());
@@ -2554,7 +2632,7 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     check(report().find("Recorded pass")!=std::string::npos&&report().find("failed")==std::string::npos&&
           report().find("cancelled")==std::string::npos,"native path failed "+report());
     check(session.field(F::matrix_console_status).text.find("Sim 3/3 words · closed")!=std::string::npos,
-          "common pass did not yield scored DATA and closure "+report());
+          "broadcast pass did not yield scored DATA and closure "+report());
     session.close();
 }
 
@@ -2672,7 +2750,7 @@ void panel_fm_schedule() {
         check(panel.select(F::satellite_place,"Cedar Park TX")&&
               panel.activate(C::satellite_set_site)&&panel.activate(C::satellite_apply_tx)&&
               panel.select(F::satellite_peer,"Cedar Park TX")&&
-              get(F::satellite_gain).selected=="0"&&get(F::satellite_margin).selected=="13"&&
+              panel.select(F::satellite_gain,"0")&&get(F::satellite_margin).selected=="13"&&
               panel.select(F::satellite_courtesy,"100"),"Could not configure live SO-50 fixture");
         panel.refresh_usb(true);
         const double utc=next_fm_peak(9)-60.;
@@ -2688,17 +2766,20 @@ void panel_fm_schedule() {
         const auto receive=panel.receive_plans();
         check(panel.queue_live(utc+.2,1,{},true),"Could not reserve live SO-50 activation");
         const auto* transfer=panel.live_transfer();
+        // Broad coverage needs SO-50's deep public word on this pass.
+        // It occupies twelve openings while retaining the 12.288 s grid.
         check(transfer&&transfer->link.plan.profile.fm_compact&&
               transfer->link.plan.profile.mfsk_sparse_utc&&
               transfer->link.plan.profile.utc_opening_period()==std::chrono::milliseconds(12288)&&
-              std::abs(transfer->link.plan.word_seconds-12.288)<.001&&
-              transfer->min_margin_db>=13.&&
+              std::abs(transfer->link.plan.word_seconds-147.456)<.001&&
+              transfer->broadcast&&transfer->coverage_fraction==.25&&
+              transfer->min_margin_db>=13.&&transfer->receiver_margin_db&&*transfer->receiver_margin_db>=13.&&
               transfer->latest_end_utc-transfer->end_utc>=so50_launch_slack_seconds-.001&&
               transfer->latest_end_utc-transfer->start_utc<=so50_timer_seconds&&
-              transfer->end_utc-transfer->start_utc>12.&&
+              std::abs(transfer->end_utc-transfer->start_utc-147.456)<.001&&
               get(F::satellite_tx_plan).text.find("74.4 Hz for 2 s")!=std::string::npos&&
               get(F::satellite_tx_plan).text.find("DATA after activation")!=std::string::npos&&
-              get(F::satellite_tx_plan).text.find("duration 12.3 s")!=std::string::npos,
+              get(F::satellite_tx_plan).text.find("duration 147.5 s")!=std::string::npos,
               "Live SO-50 plan missed the 13 dB calendar or its activation allowance: "+get(F::satellite_tx_plan).text);
         check(std::ranges::any_of(receive,[&](const matrix::LinkPlan& plan) {
                   const auto& sent=transfer->link.plan.profile;
@@ -3538,10 +3619,13 @@ void application() {
               app.field(F::satellite_power).selected=="auto","caller level changed spacecraft or local power");
     }
     check(control(F::transceiver_gain,P::console).kind==ui::Kind::choice&&
-          app.field(F::transceiver_gain).selected=="0","missing station antenna gain");
+          app.field(F::transceiver_gain).selected=="auto"&&
+          std::ranges::any_of(app.field(F::transceiver_gain).options,[](const auto& option) {
+              return option.id=="auto"&&option.label=="Auto";
+          }),"missing automatic station antenna gain");
     for(auto f:{F::satellite_power,F::satellite_margin,F::satellite_noise,F::satellite_courtesy})
         check(control(f).kind==ui::Kind::choice&&!app.field(f).options.empty(),"missing satellite dropdown");
-    check(app.field(F::satellite_gain).selected=="0"&&app.field(F::satellite_power).selected=="auto"&&
+    check(app.field(F::satellite_gain).selected=="auto"&&app.field(F::satellite_power).selected=="auto"&&
           app.field(F::satellite_margin).selected=="13"&&app.field(F::satellite_noise).selected=="typical",
           "wrong satellite link defaults");
     const auto& courtesy=app.field(F::satellite_courtesy);

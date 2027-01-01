@@ -63,8 +63,8 @@ inline OverlayDefinition legacy_satellite_map_overlay_definition() {
     view.controls.push_back(timeline);
     return view;
 }
-// Both modems use the same location browser. Each retains its own station,
-// recipient and scheduling policy. The map receives only local pixel coordinates.
+// Both modems share station choices. Each checks Other against its own
+// transmission schedule. The map receives only local pixel coordinates.
 inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
     using F=Field;
     using C=Command;
@@ -121,11 +121,16 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
         const auto lat=tunnel?(self?F::tunnel_latitude:F::tunnel_rx_latitude):(self?F::satellite_latitude:F::satellite_rx_latitude);
         const auto lon=tunnel?(self?F::tunnel_longitude:F::tunnel_rx_longitude):(self?F::satellite_longitude:F::satellite_rx_longitude);
         const char* label=self?"Uplink (Self)":"Downlink (Other)";
-        item(Kind::action,F::count,pick,label,8,y,136,"Click the map to place this station. Click this button again to cancel.");
-        item(Kind::choice,place,C::none,label,153,y,place_width,"Select a preset from the filtered city list.");
+        item(Kind::action,F::count,pick,label,8,y,136,
+            self?"Click the map to place this station. Click this button again to cancel.":
+                 "Click the map to check a receiver. Other can rule out a LEO pass without moving its broadcast. Click this button again to cancel.");
+        item(Kind::choice,place,C::none,label,153,y,place_width,
+            self?"Select a preset from the filtered city list.":
+                 "Optional receiver. Skip LEO passes that cannot cover Other at the planned time. Choosing a city does not retime a pass.");
         if(self||!tunnel)item(Kind::choice,tunnel?F::tunnel_radius:self?F::satellite_radius:F::satellite_rx_radius,
             C::none,self?"Uplink (Self) radius":"Reception radius",radius_x,y,110,
-            self?"Uncertainty in your location. Choose Exact site only for known coordinates.":"Schedule for reception across this area.");
+            self?"Uncertainty in your location. Choose Exact site only for known coordinates.":
+                 "Check the entire area around Other. An unsuitable LEO broadcast is skipped without changing its timing.");
         // Full-window maps keep precise coordinate entry available in ordinary
         // mode, alongside the map placement and preset controls.
         item(Kind::label,F::count,C::none,"Latitude °",latitude_label_x,y,70);
@@ -143,7 +148,7 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
         } else if(self)item(Kind::label,F::count,C::none,"Coordinates update as you edit",apply_x,y,275);
         if(!self) {
             if(tunnel)item(Kind::action,F::count,C::tunnel_clear_down,"Clear downlink",radius_x,y,110,
-                           "Restore local visibility planning.");
+                           "Clear the optional receiver check. Keep the broadcast schedule for each pass.");
             else item(Kind::label,F::satellite_rx_status,C::none,"",status_x,y,244);
         }
     }

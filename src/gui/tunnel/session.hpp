@@ -25,7 +25,7 @@ struct Settings {
     tunnel::Keys keys;
     std::shared_ptr<satellite::ObservationExchange> simulation_imports;
     tunnel::Site site;
-    // Optional second ground site. Scheduling uses common visibility when set.
+    // Check Other against a frozen local broadcast. Never optimize its timing for Other.
     std::optional<tunnel::Site> destination;
     unsigned radius_miles=5;
     unsigned destination_radius_miles=0;
@@ -63,6 +63,7 @@ struct Settings {
     unsigned usable_reply_percent=50;
     bool multipass=false,record_pass=false;
     tunnel::DownlinkConfig downlink;
+    bool automatic_antenna=false; // Numeric gain is already a net station estimate.
     unsigned pass_percent=0;
     SweepPolicy sweep_policy=SweepPolicy::automatic;
     // Zero selects orbit-predicted geometry; nonzero is an explicit fixture pass.
@@ -122,6 +123,12 @@ struct Outgoing {
     Bytes payload() const;
     bool pending() const {return sonate_required?(!records.empty()&&attempted.any()):next<total();}
 };
+// RF erasure projections and playback must use the same interleaving.
+struct RecordStep {
+    std::size_t record,cycle;
+    unsigned slot;
+};
+RecordStep record_step(std::size_t next,std::size_t records,std::size_t per_record);
 // The UI owns UTC consensus and system-clock writes. The serial DSP
 // worker lends only an idle interval and publishes numeric fixes. A reset
 // token also fences a decoder completing a pre-Clear capture.
@@ -184,11 +191,10 @@ struct Window {
     double open=0,close=0;
     std::size_t repetitions=0,page_exchanges=0;
 };
-// Auto uses the full common pass, before readiness, edge guards or
+// Auto uses the full local pass, before readiness, edge guards or
 // internal Doppler holes shorten the contiguous window available for TX.
 inline constexpr double auto_pass_fraction=.5;
-double minimum_auto_span(const Settings&,const satellite::Pass& window,
-                         std::span<const satellite::Pass> shared);
+double minimum_auto_span(const Settings&,const satellite::Pass& local);
 Window window(const satellite::Pass&,double now,unsigned percent,double train_seconds);
 Window complete_window(std::span<const satellite::Pass>,double now,unsigned percent,const Train&,
                        double minimum_span_seconds=0.);
@@ -203,11 +209,17 @@ bool exchange_fits(const Window&,double utc,double duration);
 const tunnel::Relay* choose(const tunnel::Mission&,const Settings&,double utc,
                             std::size_t bytes=0,bool file=false,bool noise=false);
 double masked_seconds(const satellite::Pass& visible,std::span<const satellite::Pass> baseline);
-// Predicted visibility independent of divider eligibility, for preview and suite accounting.
+// Self-only visibility independent of divider eligibility, for preview and suite accounting.
 std::vector<satellite::Pass> pass_geometry(const Settings&,const tunnel::Mission&,
     const tunnel::Relay&,double ready,double horizon_seconds=86400,double minimum_elevation_deg=10);
 tunnel::DownlinkConfig budget(const Settings&,const tunnel::Relay&);
 std::string sonate_budget_label(const tunnel::LinkBudget&,tunnel::sonate::Profile={});
+struct BroadcastBudget {
+    double uplink_margin_db=0,downlink_margin_db=0;
+    unsigned viable=0,required=0;
+    bool exchanges=false; // Individual keys for a partial train or diagnostic.
+    bool fits() const {return required&&viable>=required;}
+};
 struct Schedule {
     unsigned divider=0;
     Train train;
@@ -231,8 +243,11 @@ struct Schedule {
     // Screened virtual Auto pages only. A declined offer has no window.
     std::optional<unsigned> practice_positions;
     bool partial=false;
+    bool receiver_excluded=false; // No offer, but Other vetoed a locally feasible broadcast.
+    std::optional<BroadcastBudget> rf;
     std::size_t exchanges() const;
     double exchange_start(std::size_t index) const {return window.open+index*train.exchange;}
+    double end() const {return std::min(window.close,exchange_start(exchanges()));}
 };
 // Snapshot the actual proposal shown to the operator. Waiting for hardware
 // must never re-run Auto selection or silently move a send to another pass.
@@ -244,9 +259,7 @@ struct ApprovedPass {
     std::uint64_t receiver=0;
     satellite::Site site{};
     std::shared_ptr<virtual_radio::Endpoint> virtual_station{};
-    double end() const {
-        return std::min(plan.window.close,plan.window.open+plan.exchanges()*plan.train.exchange);
-    }
+    double end() const {return plan.end();}
 };
 struct Job {
     Settings settings;

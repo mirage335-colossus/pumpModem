@@ -8,10 +8,11 @@ an orbital-data service or launch Gpredict. Use locally supplied files or paste
 elements in **Satellite Predictions → Files**. The [research notes](../_ref/satellite/Astra-6.3/README.md)
 cover the signal model, sources, catalog and limitations.
 
-Plan for the destination to receive the **complete Matrix FSK message on
-an omnidirectional antenna**, with substantial reserve for indoor reception
-where feasible. Set the [receiving area and building loss](#set-a-reception-area)
-before assessing the path. The receiver can be entirely passive.
+For LEO, Matrix plans a **broadcast** from **Uplink (Self)**. Set
+[Downlink (Other)](#set-a-reception-area) to skip passes where a
+particular listener or area would miss the broadcast. The receiver location
+cannot move a transmission within a pass. Set realistic gain and building
+loss for the intended receivers. They can be entirely passive.
 [One-way operation](security.md#one-way-transfers) rules out automatic
 delivery reports and retries. For an attended field test, see
 [power decisions during a pass](#power-decisions-during-a-pass).
@@ -172,11 +173,13 @@ Check the return signal and follow the operator's power guidance.
 **SO-50 with vertical antennas.** In Simulation, choose **Spacecraft →
 Variable** for rotating whips, changing polarization and
 single-channel interruptions. **Stressed** uses half the transmitter power
-and slower rotation. Both treat station gain as broadside gain. The
-simulated gap readout covers lost capture and interrupted service. Deep
-downlink fades can also cost a page. **Reference** isolates the flat
-antenna comparison. An omnidirectional vertical can have a deep null
-straight overhead, even on a pass with excellent slant range. The map
+and slower rotation. Both simulation scenarios project the vertical
+antenna fields and polarization directly. Numeric gains set their
+broadside reference. **Auto** adds the installation allowance once.
+The simulated gap readout covers lost capture and interrupted service.
+Deep downlink fades can also cost a page. Use **Reference** with numeric
+station gains for the flat comparison. An omnidirectional vertical can
+have a deep null straight overhead even at excellent slant range. The map
 ring and live schedule use the reference budget and configured reserve.
 They cannot predict individual nulls or a busy channel.
 In the [50-bit page trials](validation.md#so-50-omnidirectional-page-coverage),
@@ -236,13 +239,33 @@ words do not add energy to the preceding word.
 The model requires about **42.67** and **39.35 dB-Hz** of total
 downlink C/N₀ for the 12.288 s and 147.456 s words respectively at
 **13 dB Margin**, with the default one-second gap. Both assume
-uplink capture. The scheduler tries complete trains closest to the
-25 s target first. If preferred placements fail, it checks the remaining
-eligible UTC starts for each fixed public waveform. It charges the weaker
-edge of the whole reservation including setup, checks both legs and the
-destination area, and retains the selected reserve. A weak pass may
-support only one word or none. **Shared C/N₀**, an explicit word minimum,
+uplink capture. Within each [broadcast area reference](#set-a-reception-area)
+the scheduler tries complete trains closest to the 25 s target first.
+If preferred placements fail, it checks the remaining eligible UTC
+starts for each public waveform. A longer word can win by meeting the
+reserve over a wider area. The scheduler checks any selected RX area
+over that same reservation including setup. A weak pass may support
+only one word or none. **Shared C/N₀**, an explicit word minimum,
 **Shortest**, and **Relay gaps → Off** keep their separate meanings.
+
+**Cedar Park to Sherwood, Arkansas.** In the [planning check](../tests/matrix_so50_placement.hpp)
+for the week starting 29 December 2026 UTC, Auto admitted a single word
+on **16 of 31 local passes**. All 16 used 147.456 s. A separate request
+for five words admitted nine brief 61.440 s pages. These forecasts use
+numeric **0 dBi** at both sites, Typical noise, 250 mW reference EIRP and 13 dB
+reserve. The [older forecasts](validation.md#so-50-automatic-sensitivity)
+counted **29 shared passes**. The original two schedules admitted no
+singles. With four schedules and openings chosen around the receiver,
+19 qualified, including 14 brief and five long singles. Fourteen brief
+five-word pages also qualified. These counts describe planning choices
+with different pass definitions. They give no measured decode rate.
+
+On [attempt A](../_ref/satellites/SO-50/20261229-1807/README.md#observed-radio-operation)
+the station sent 20.480 s at 18:13:46.112 UTC. The broadcast forecast
+for that pass starts 57.344 s earlier, at 18:12:48.768 UTC. Its 25% area
+reference has 15.47 dB minimum margin over 172.456 s including 25 s
+launch allowance. Sherwood sees 12.02° elevation at the opening but
+only 10.56 dB margin. Selecting Sherwood therefore skips the pass.
 
 **Keep listening after DATA.** Five scored quiet slots take 61.440 s
 on the 12.288 s grid or 737.280 s on the 147.456 s grid. PTT is off
@@ -372,7 +395,8 @@ The second leaves the dials, audio route, power and keying with you.
 keying in your hands. Simulation uses the selected model without
 controlling a radio. Satellite tuning disables Matrix FHSS, including
 when a Console borrows the Legacy tracker. Set **Gain (dBi)** on this
-same row for the local antenna. Legacy and Matrix share the setting.
+same row for the local antenna. Legacy, Matrix and Tunnel share the
+selection. See [antenna gain and station loss](#antenna-gain-and-station-loss).
 
 The lower right corner opens on **Pass and radio**. Under the pass details
 you can set **Peer indoor loss** for LEO or the reference and optional gain
@@ -427,9 +451,9 @@ message can already be scheduled while the satellite is below the horizon.
 
 If scheduling fails, check **Target**, enabled relays, the radio bands and
 CI-V dial coverage first. The panel distinguishes missing or stale
-predictions from a missing local pass. For a destination, the two sites
-also need overlapping visibility. A crossing alone cannot establish
-that the selected word length and repetitions fit.
+predictions from a missing local pass. A local pass can exist while the
+fixed broadcast misses **Other**. Check that the receiving area can hear
+the whole reservation, including launch time.
 
 For a physical scheduled transmission the app may release half-duplex
 reception and prepare playback up to ten seconds before the opening.
@@ -734,8 +758,8 @@ scheduling until you apply them or choose a destination. A GNSS-community
 position accepted on the Legacy GNSS page sets Self. The applied Self site
 and radius follow you between the satellite maps, including Screensaver.
 Matrix and [Satellite Tunnel](satellite-tunnel.md#station-and-map) also
-share Other and its marker for this session. Matrix plans for the selected
-reception area. Tunnel checks visibility at its center.
+share Other and its marker for this session. Both use it to filter LEO
+passes after choosing the broadcast window.
 
 Use **Filter locations** to narrow both dropdowns as you type. With **Quick picks** selected, a blank
 field shows ten shortcuts. Typing searches the [whole offline catalog](../_ref/satellite/Astra-6.3/place-catalog.md).
@@ -747,9 +771,11 @@ Choose a city in the appropriate dropdown to move just that endpoint.
 
 City coordinates and offline terrain heights are approximate. Refine them for your
 station. Right-click the full map to place your station directly.
-With **Default · no RX target**, Simulation puts the destination three
-degrees of latitude toward the equator, about 330 km away. Live uses
-the return path to your own station.
+With **Default · no RX target**, the simulated receiver sits three
+degrees of latitude toward the equator, about 330 km away. Live tracking
+estimates the return to your own station. The [LEO broadcast
+budget](#set-a-reception-area) starts with a wider area and can fall
+back to the local return.
 
 **Now** and **Sim** above the map show the current and completed simulation
 times at the station. The clock on the map follows the selected preview
@@ -818,24 +844,28 @@ predictions clears this history. The scrollbar does not replay audio.
   spacecraft and disagreement between recent local publications.
   A current direct-reference correction replaces this label
   with **Fit**, the absolute difference between raw and adjusted Doppler.
-  Both are evaluated at the common peak, or now if it has passed. Without
-  common visibility the comparison uses the next local peak or now.
+  The LEO comparison uses the local pass peak or the current time if
+  the peak has passed.
   Neither gives a confidence bound or includes the site's uncertainty.
-- **10b** tests one raw ten-bit word in the current or next common LEO
-  window or the current GEO window,
-  including automatic acquisition repeats and the gaps between bursts.
+- **10b** tests one raw ten-bit word on a local LEO pass or the current
+  GEO window, including automatic acquisition repeats and the gaps between
+  bursts. If **Other** rules out a LEO broadcast, the row can check a
+  later pass.
   The row uses the selected **Pass use**, relay gaps, power, margin and
   reception area. Live estimates reserve radio preparation and launch
   time just as the scheduler does. **Check orbit** means the predicted
   correction or orbit is unavailable for part of the reservation.
   **−3 dB** means the planner found a whole train with 3 dB better downlink
-  sensitivity at the selected reserve and unchanged uplink noise. It is a [modeled shortfall](../_ref/satellite/Astra-6.3/pass-deficit.md),
-  not an instruction to increase output. It may include the cost of needing
+  sensitivity at the selected reserve and unchanged uplink noise. This
+  [modeled shortfall](../_ref/satellite/Astra-6.3/pass-deficit.md) applies
+  to the broadcast budget. The hypothetical train gives no assurance of
+  coverage at **Other**. The shortfall may include the cost of needing
   a faster waveform to finish before the pass ends. **No fit** means the
   bounded check found no eligible train even with extra sensitivity.
-  Check the band, power, courtesy and common window. **No path**
-  means shared visibility is missing. **Off band** flags a center outside
-  the relay. **High** can refer to a different pass. A real draft usually
+  Check the band, power, courtesy and local window. **No path**
+  can also mean the fixed broadcast misses **Other**. **Off band** flags
+  a center outside the relay. **High** can refer to a different pass.
+  A real draft usually
   needs more than one word. During a pass the list refreshes this estimate
   roughly every ten seconds of station time.
 - Green map dots are centers of reported four-character Maidenhead grids
@@ -866,15 +896,16 @@ can make the closer spacing ineligible even with a small instantaneous
 Doppler residual.
 
 For the bundled RS-44 example at Unix second 1797778980, Cedar Park to
-a station 3° south, Typical noise, 0 dBi and 13 dB reserve, the historical
+a station 3° south, Typical noise, numeric 0 dBi and 13 dB reserve, the historical
 reference calculation used **3 W** of station output. This value is a test
 input outside today's fixed menu. In this scenario the
 uplink is strong and the modeled downlink sets the limit. Auto selects
 31.25 Bd at **62.5 Hz spacing**. A raw ten-bit word occupies
-**4.10 s** of RF time. The [pass test](../tests/test_satellite_transfer.cpp)
-starts the search 20 minutes earlier and uses **2.5 W** as a fixed
-test input, taking **6.14 s** on air. Both examples hold drive low to isolate
-the waveform choice. **Auto** TX power can request much more.
+**4.10 s** of RF time. The [broadcast pass test](../tests/test_satellite_transfer.cpp)
+starts the search 20 minutes earlier with **Relay gaps → Off** and
+**2.5 W** fixed input. Its word takes **76.80 s** on air. The earlier
+point-to-point planner used 6.14 s. Both test inputs hold drive low
+to isolate the waveform choice. **Auto** TX power can request much more.
 At a manually declared 1 W the instantaneous quote becomes
 6.25 Bd at 62.5 Hz and 15.36 s. With 1 W and 18 dB reserve the
 instantaneous fallback occupies 327.68 s. A whole-pass forecast must
@@ -959,10 +990,13 @@ updating an element set or moving a station cannot silently change them.
 They estimate geometry only. They confer no permission to transmit.
 In particular, FO-29's published SSB/CW guidance still applies.
 
-Set the intended reception area when possible. In a [geometric comparison](../_ref/satellite/Astra-6.3/contact-planning.md#shared-visibility-for-half-pass-data)
-at 1,500 km, 81% of the overlapping site-pass pairs had enough common
-visibility for the target. Only 52% could fit it centered on the sender's
-own pass. This comparison excludes RF conditions and launch overhead.
+The broadcast can miss a listener even when a differently timed
+transmission would reach it. In a [geometric comparison](../_ref/satellite/Astra-6.3/contact-planning.md#shared-visibility-for-half-pass-data)
+at 1,500 km, 81% of overlapping site-pass pairs had enough common
+visibility for the target somewhere in the pass. Only 52% could fit it
+centered on the sender's pass. The comparison excludes RF conditions
+and launch overhead. Setting **Other** can therefore skip a pass that
+would suit a transmission timed specifically for that listener.
 
 Each endpoint independently proposes word durations for 1, 2, 4, 8, 16,
 32, 64 and 128 words, rounding to the nearest public minimum and retaining
@@ -981,9 +1015,9 @@ two-leg link budget and enforces its selected reserve. An
 explicit Shared C/N₀ replaces the reference and also sets a hard path
 requirement. During scheduled TX, **min RX margin** in the footer comes
 from the reserved transfer, just as in **Pass and radio**. It includes
-the reserve. It is a forecast for the chosen destination, which defaults
-to a return to the sender when no destination is set. Live tracking
-outside TX can instead show the current path estimate.
+the reserve. For LEO it describes the [broadcast downlink](#set-a-reception-area).
+**Other** has its own margin when selected. Live tracking outside TX can
+show the current path estimate.
 
 The live receiver evaluates the public profiles against
 the same dated audio and follows a detected message through five scored
@@ -1002,13 +1036,15 @@ scores quiet. If that decision takes extra samples, the receiver replays
 the bounded, UTC-dated audio after the physical quiet boundary to check
 for a following message on a different profile.
 
-The sender tries whole-message durations nearest the target, including a
-shorter public choice if necessary. It checks UTC alignment, launch
-allowance, relay conditions, drive, courtesy and the full destination area
+At each [broadcast area](#set-a-reception-area) the sender tries
+whole-message durations nearest the target, including a shorter public
+choice if necessary. It checks UTC alignment, launch
+allowance, relay conditions, drive, courtesy and the broadcast budget
 over the proposed interval. If rounding a centered public waveform up
 to the next UTC opening loses the pass, the sender also tests the
-preceding opening against the same requirements. A long message can require more time or a
-smaller service area. If none fits, it leaves the message unsent. The
+preceding opening against the same requirements. Once it chooses the
+broadcast, an unsuitable RX location rules out that pass. If no pass
+fits, it leaves the message unsent. The
 target is neither a fixed fraction of an individual pass nor a promise
 that a distant station can acquire a partial word. Stations with different
 FEC channels still share the amplifier and can interfere.
@@ -1150,16 +1186,17 @@ use the earlier wire order and shorter interruption allowance.
 
 For TO-108 the fast Auto calendar fits 55 copies at 31.25 Bd
 into 56.32 s per ten-bit word. Five interleaved words take 281.6 s.
-The previous 57.344 s calendar used fewer, longer tones. In the
-[fixed-orbit test](../tests/test_satellite_interruptions.cpp), the new
-calendar admits a one-word page during a high common pass from Cedar Park
-to Fort Worth with 0 dBi antennas, a 35 W ceiling and 13 dB reserve.
-The 4 W control still fails the link budget. Both ends need matching
-calendars.
+The previous 57.344 s calendar used fewer, longer tones. In an earlier
+[fixed-orbit test](../tests/test_satellite_interruptions.cpp), the
+56.32 s calendar admitted a one-word page on a high Cedar Park to Fort
+Worth path with numeric 0 dBi gains, a 35 W ceiling and 13 dB reserve. The
+4 W control failed the link budget. The broadcast reference can give a
+different result from that point-to-point forecast. Both ends need
+matching calendars.
 
 **TO-108 field evidence.** On [29 December 2026 UTC](../_ref/satellite/Astra-6.3/measurements/to108-matrix-20261229/README.md),
 the actual pass forecast gave only 10.938 dB minimum modeled margin at
-35 W and 0 dBi. The 13 dB reserve rejected that transfer. The supervised
+35 W and numeric 0 dBi. The 13 dB reserve rejected that transfer. The supervised
 56.32 s attempt completed playback, with no confirmed relay at three
 receivers. No offset or reserve change follows from these measurements.
 
@@ -1191,19 +1228,20 @@ capacity depends on the host and available workspace.
 
 In the [Cedar Park regression](../tests/test_satellite_transfer.cpp),
 the old list showed **10b 1.3min** from an unrestricted link estimate
-even though neither Auto profile fit. The revised 59° pass forecast
-on 2026-12-28 opens for preparation at 22:09:14 CST.
-The model gives a one-word page 13.18 dB minimum margin at 35 W,
-including the 15 s launch allowance. This uses the **40 W** setting
-with the radio's UHF limit. The elevation-dependent **Auto** power
-setting still falls short. Neither original calendar meets 13 dB on
-that pass. This result assumes local visibility and a working relay.
-It does not establish reception at a remote site.
+even though neither original Auto profile fit. The 59° pass on
+2026-12-28 still admits a 98.304 s word at 22:09:14 CST with the
+**Self return fallback** and numeric 0 dBi gains. The **40 W** setting gives 35 W at the
+radio's UHF limit. The earlier local forecast gave 13.18 dB minimum
+margin including the 15 s launch allowance. The regression requires
+at least 13 dB and makes no claim about a remote site.
 
-The separate Cedar Park to Fort Worth Auto power test still declines
-the pass. The modeled sensitivity deficit drops from 1.75 dB on the
-56.320 s profile to 0.75 dB with the additional choice. The test checks
-both values because the power reduction near the end still matters.
+In a separate [Cedar Park to Fort Worth test](../tests/test_satellite_interruptions.cpp),
+Auto power and numeric 0 dBi gains admit a local 56.320 s word with the Self return fallback.
+Fort Worth fails the receiver check. With a 13.25 dB reserve even the
+local forecast falls short by 0.25 dB with **Pass use → Auto** or
+0.50 dB with a 45 s minimum. At the original 13 dB reserve, fixed 35 W
+and Auto 150% both admit the same 98.304 s word at the 6.25% area
+reference and pass the Fort Worth check.
 
 The native `test_satellite_transfer --short-page-replay` check uses
 an independently configured receiver searching all three profiles,
@@ -1235,12 +1273,13 @@ the mode is known, select just A or B. Keep uplink demand low.
 
 With this target, one attended live send reserves two complete, independently
 decodable transmissions of the same draft. Both must fit the illuminated
-shared pass. The first must leave room for the launch allowance, the usual
+local pass. The first must leave room for the launch allowance, the usual
 five scored quiet slots, the full interleaver and timing search tail
-and another 30 s for switching. The scheduler
-uses the destination's local pass peak as the split. Set its coordinates
-when known. Without a destination it assumes a colocated listener. A large
-position error can cause the receiver to change modes at the wrong time.
+and another 30 s for switching. The scheduler splits at **Self**'s
+culmination. If you set **Other**, it checks the two fixed trains against
+that receiver's path and local mode switch. A mismatch can rule out the
+pair for the whole pass. A large position error can cause the receiver
+to change modes at the wrong time.
 
 The receiving operator selects the same target and **Track Matrix**.
 Reception favors A before local culmination and B afterward. A message
@@ -1410,10 +1449,13 @@ live audio. **Sim FT4** changes distant callers separately. None of these
 choices increases a radio power setting.
 
 Try Reference spacecraft conditions and vary only gain first. In the
-RS-44 pass test above, −10 dB gives a **3.25 dB shortfall**, −6 dB takes
-**30.72 s**, 0 dB takes **6.14 s** and +10 dB takes **1.02 s** at
-the same 2.5 W test input. Reserving an additional word for silence
-used to give 3.5 dB, 92.16 s, 12.29 s and 2.05 s respectively. A shorter
+2.5 W RS-44 [broadcast test](../tests/test_satellite_transfer.cpp),
+−10 and −6 dB gain changes leave local shortfalls of 4.50 and 0.50 dB.
+At −5 dB the 6.25% reference fits but the selected receiver fails.
+At 0, +7 and +10 dB the admitted words take 76.80, 20.48 and 3.072 s.
+The earlier point-to-point test at −10, −6, 0 and +10 dB gave a
+3.25 dB shortfall, then 30.72, 6.14 and 1.02 s. Reserving an additional
+word for silence gave 3.5 dB, 92.16 s, 12.29 s and 2.05 s respectively. A shorter
 RF window can admit a faster waveform. These are examples of uncertainty.
 A received call does not determine which gain fits your own uplink.
 The [relay study](../_ref/satellite/Astra-6.3/relay-gain.md) explains
@@ -1508,11 +1550,12 @@ Do not use a simulated success as an assurance of emergency delivery.
 Use a short text such as “Hi”, then **Run simulation**. This selects **Track
 Matrix** and reserves the virtual radio. **LEO only** tries the current pass
 first, then later passes. **GEO only** tries the selected relay now.
-The planner looks for one continuous window with both
-stations at least 5° above the horizon, a supported waveform and room for
-the complete draft. It tries enabled modes or just the pinned one. An
-excellent local pass is not required. One tested setup uses Cedar Park,
-**Default · no RX target**, **RS-44**, **IC-7100 USB** in Simulation, 0 dBi and 13 dB
+The LEO planner checks the same broadcast geometry and optional RX
+area as live scheduling. Simulation then delivers the signal through
+the modeled path to one receiver. The planner tries enabled modes or
+just the pinned one. An excellent local pass is not required.
+One tested setup uses Cedar Park,
+**Default · no RX target**, **RS-44**, **IC-7100 USB** in Simulation, numeric 0 dBi and 13 dB
 reserve. It runs without opening a serial port. The separate high-gain
 simulation uses **Radio control → Manual**, **40 W**, **18 dB** gain and **8 dB**
 reserve. Neither example prescribes an on-air power setting.
@@ -1665,7 +1708,8 @@ dial translation only. Data Pump cannot verify the declaration or lock
 an LNB automatically. The preview never qualifies a live transmission.
 
 - Both QO gain controls default to **Same**, following **Gain (dBi)** on
-  the shared radio bar. If a path differs, set its total effective gain.
+  the shared radio bar. For QO-100 the bar's **Auto** means 0 dBi with
+  no LEO station loss. If a path differs, set its total effective gain.
   Each override replaces the bar value for that path. Do not add the
   antenna gain twice. **QO TX net dB** converts the radio's PEP to microwave
   EIRP. Include converter and amplifier gain, feeder loss and dish gain.
@@ -1696,6 +1740,41 @@ for the measurements behind the model and the limits of this example.
 
 ### Set a reception area
 
+For LEO, **Transmit**, **Schedule TX** and **Run simulation** choose the
+train first, then check the selected listener. Leave **Other** clear to
+broadcast without requiring any particular receiving site.
+
+Check the **Broadcast** line in **Pass and radio**. At each sample
+Matrix uses the predicted uplink from **Self** and a representative
+downlink. It tries the following references in order on each local pass.
+
+1. **50% area reference** models a receiver on the circle enclosing half
+   the ground area where the satellite is at least 5° above the horizon.
+2. **Reduced coverage** tries **25%**, **12.5%** and **6.25%** of that
+   same visible area. Matrix tries the available waveform calendars at
+   each area before considering a smaller one.
+3. **Self return fallback** uses the downlink geometry at the transmitting
+   station. The selected peer gain and indoor loss still apply. There
+   is no area estimate for this fallback.
+
+Each percentage describes an instantaneous engineering target. The
+circle moves with the satellite, so a 50% estimate cannot establish
+that half the receivers can hear the whole message. The area estimate
+is independent of both the **Auto · 50%** DATA duration target and the
+map's equal-station RF ring.
+
+**Other** filters the result. For example, if a broadcast runs from
+01:32 to 01:40 UTC and the listener loses the satellite at 01:39, the
+scheduler skips that pass even if an earlier opening could have reached
+the listener. A failed receiver check cannot trigger a smaller area or
+the Self fallback. If a correction expires during a pass, an approved
+transmission must stay within one valid prediction. A receiver veto
+also excludes the adjacent segment of that same pass. An eligible
+listener leaves the opening, waveform, power curve and duration
+unchanged. **High** and local listening still follow
+your station. [QO-100](#qo-100-narrowband) keeps its direct, attended
+check of the current path.
+
 1. In **Full Map and Coordinates**, choose **Downlink (Other)**, then left-click the center
    of the intended service area. The next left click resumes normal
    satellite selection. Right-click still sets your transmitting station.
@@ -1705,7 +1784,7 @@ for the measurements behind the model and the limits of this example.
    South and west are negative.
 3. Leave **RX point** for one location or choose an **RX radius** in
    miles. For example, select **Austin TX** and **RX radius 50 mi** to
-   plan for receivers across that circle. Check the target in **Pass and
+   check receivers across that circle. Check the target in **Pass and
    radio**. Select **Default · no RX target** to clear it.
 
 The target stays selected across Live and Simulation for this session.
@@ -1714,19 +1793,24 @@ queued transmission before moving the target. The receiver circle stays
 independent of **Uplink (Self) radius**, which describes uncertainty about your
 own location. Very small circles can be smaller than a map pixel.
 
-**Transmit**, **Schedule TX** and **Run simulation** use one common window.
-The transmitter and the whole selected area must have a predicted path at
-5° elevation or higher. The two-leg calculation tests the configured margin
-through the message, including acquisition, gaps between bursts and any live
-launch allowance. A good path to the center alone can leave the outer
-edge short. The **High** countdown still describes your local pass.
-Listening and the nominal satellite footprints stay independent of the target.
+Check **Other · min margin** in **Pass and radio** for the selected point
+or disk. The entire area must clear 5° and meet the modeled link
+requirement, including the selected reserve and any explicit **Shared
+C/N₀**. The check covers acquisition, gaps between bursts and any live
+launch allowance. The outer edge can fall short even when the center
+has a good path. With an Auto vertical receiver, the planner also
+checks the highest plausible elevation in the disk. This allows for a
+nearby receiver in a zenith null as well as a distant one near the horizon.
 
-For LEO, **Peer RX gain** describes the receiving station's net gain.
-**Same** follows **Gain (dBi)** on the radio bar. For example, a sender using
-a 6 dBi antenna can select **0 dBi** for a vertical at the destination.
+For LEO, **Peer RX gain → Same** follows **Gain (dBi)** on the radio
+bar, including its **Auto** setting. Select **Auto · vertical** to
+model a vertical at the receiver independently of the uplink antenna.
+For example, a sender using a 6 dBi antenna can choose that model for
+an unknown listener or enter a measured net gain for a known station.
+Numeric **0 dBi** gives a [flat reference](#antenna-gain-and-station-loss).
 For an area, use a value appropriate to its least favorable receivers.
-Changing this value affects the downlink estimate and scheduling. Local
+Gain and indoor loss apply to both the broadcast budget and the separate
+receiver check. These equipment assumptions can change the plan. Local
 listening, uplink drive and equal-station map rings retain your own gain.
 For a stress test, compare 0 and −18 dBi at the receiving end. The second
 value puts one observed shortfall into the downlink for comparison.
@@ -1741,10 +1825,6 @@ alone. A building can change the local noise too. Check that separately.
 The app cannot establish the attenuation inside a particular room.
 Even 40 dB may be optimistic behind foil or coated glass. See the
 [building entry examples](../_ref/satellite/Astra-6.3/one-way-link-margin.md#an-indoor-receiver).
-
-If a train fails near culmination, the planner also tries earlier and
-later openings for a distant point or an area. This bounded search can
-miss short opportunities.
 
 The [area calculation](../_ref/satellite/Astra-6.3/reception-area.md)
 assumes comparable receivers, the selected noise environment and local
@@ -1830,11 +1910,9 @@ If you prefer time to prepare, select **Track Matrix** and use **Schedule
 TX** beside the destination and radius above the map. This allows at
 least 30 seconds and looks for a window near
 the peak of a fitting pass. Both actions search the cached seven-day forecast
-for the earliest finishing fit among eligible enabled relays. For a selected
-[RX destination](#set-a-reception-area), the forecast uses your station
-for the uplink and the destination for the downlink. With no RX target it
-uses your station for both legs. The actual equipment and relay availability
-are unknown.
+for the earliest finishing fit among eligible enabled relays. A selected
+[RX destination](#set-a-reception-area) can exclude a local pass. The
+actual equipment and relay availability are unknown.
 The forecast checks the message plus a launch allowance of 15 seconds,
 at least 25 seconds for automatic SO-50 activation, or 60 seconds for
 manual PTT on the controlled radio. This includes time
@@ -2047,14 +2125,38 @@ all processes running as that UID. To revoke persistent access, have an
 administrator remove only the printed file, reload the rules and reconnect
 the idle radio. Remove the rule before reassigning the UID.
 
-For LEO, **Gain (dBi)**, **TX power** and **Margin** default to
-**0 dBi**, **Auto** and **13 dB**. The [two-leg budget](../_ref/satellite/Astra-6.3/transponder-budget.md)
-uses both slant ranges, actual nominal frequencies, a low-elevation allowance
-and a linear relay gain with a shared power limit. Gain is in dBi at each
-ground end. Passive listening simulation applies it to the local receiver
-only. Use net gain toward the spacecraft, including any feed loss.
-[QO-100](#qo-100-narrowband) follows the same gain unless you override
-the transmit or receive path in **Pass and radio**.
+### Antenna gain and station loss
+
+For LEO, **Gain (dBi)** and **TX power** both default to **Auto**.
+**Margin** starts at **13 dB**. Check **Auto vertical** in **Pass and
+radio** to see which legs use the model. **Station loss** shows the
+TX and RX penalties already included in the displayed budget.
+
+At each ground station **Auto** starts with 0 dBi broadside gain,
+subtracts 3 dB for installation uncertainty and allows up to 12 dB
+more for a vertical's overhead null. At elevation E the total loss
+in dB is `3 − 10 log₁₀(max(10^(-1.2), cos²(E)))`. This gives about 3 dB
+near the horizon, 9 dB at 60° and 15 dB overhead. Each leg uses its
+own elevation. A short slant range can coincide with a deep null.
+
+Enter a **numeric gain** when you know the net gain toward the
+spacecraft, including feed loss. A number replaces both station
+allowances on that leg. Numeric **0 dBi** reproduces the flat antenna
+assumption used in earlier examples. The [two-leg budget](../_ref/satellite/Astra-6.3/transponder-budget.md)
+still includes range, frequency, polarization and low-elevation loss.
+Count each loss once. Keep building loss and the requested reserve
+separate. The estimate changes the link forecast independently of
+the radio's power setting.
+
+On a linear relay, uplink loss can also reduce the power available on
+the downlink. An FM repeater needs uplink capture and sufficient
+downlink signal separately. The same planning assumptions apply on
+virtual radios. A virtual radio transmits and listens at **Self**.
+Selecting **Other** cannot move it. The simulated channel uses the modeled stations
+and spacecraft conditions. It can lose a scheduled word. The
+[RS-44 recordings](#rs-44-near-zenith-pass-at-cedar-park) illustrate
+the uncertainty in these assumptions. [QO-100](#qo-100-narrowband)
+retains its separate station budget.
 
 ### Choosing TX power
 
@@ -2113,8 +2215,8 @@ historical. A failed fit cannot promote the request to a higher target.
 assumes roughly **−3 dBi net gain** toward a LEO satellite and a vertical
 with a moderate zenith null. The station operator estimated that some
 test paths could be nearer −6 dBi. Neither figure is a measured upper
-bound. The **Gain (dBi)** field starts at 0 dBi for the link estimate.
-It does not protect the satellite. A finite ground plane can form a strong
+bound. **Gain (dBi) → Auto** estimates link loss. It does not protect
+the satellite. A finite ground plane can form a strong
 lobe just above the trees. Tilt, reflections, a collinear antenna or a
 directional array can weaken or move the overhead null. Near culmination
 a short path and a filled null can combine with the highest power setting.
@@ -2138,31 +2240,30 @@ PEP can demand much more average power than SSB voice at the same PEP.
 A high-gain station or a low pass can keep other signals attenuated for
 a substantial part of the contact. Review new relays individually.
 
-**A pass can fit at fixed power and miss at Auto.** In the
+**A pass can fit at fixed power and miss at Auto.** In the earlier
 [TO-108 page test](../tests/test_satellite_interruptions.cpp), the
-transmitter near Cedar Park and the receiver near Fort Worth both have
-0 dBi gain. The single 10-bit page plus 15 s of launch allowance crosses
-the 65°–60° ramp on descent. With a 13 dB reserve, Auto needs an estimated
-**1.75 dB of additional receive sensitivity** to fit. Fixed 35 W and
-Auto 150% give the same viable window because both reach the IC-7100
-ceiling on that segment. This is a simulated sensitivity deficit, distinct
-from a measured RF shortfall or a power recommendation for other passes.
+transmitter near Cedar Park and the receiver near Fort Worth both had
+numeric 0 dBi gain. The single 10-bit page plus 15 s of launch allowance crossed
+the 65°–60° ramp on descent. With a 13 dB reserve and a 45 s minimum
+per word, Auto power needed an estimated **1.75 dB of additional receive
+sensitivity** to fit. With **Pass use → Auto** the deficit was 0.75 dB.
+Fixed 35 W and Auto 150% then gave the same viable window because both
+reached the IC-7100 ceiling on that segment.
+This simulated deficit belongs to that point-to-point example. Recheck
+the broadcast budget for the current pass.
 
-**Choosing an opening.** With Auto power and a remote receiver or an RX
-area, the planner also looks for the strongest combined link. The
-best downlink can be minutes away from the highest common elevation.
-It checks the complete message again at the alternative opening,
-including radio steps, UTC alignment and launch slack.
-It keeps the faster train if it finishes no later. At equal airtime a
-stronger opening can improve reserve. **Transmit now** retains priority
-for the first usable UTC opening in a current pass.
+**Choosing an opening.** The planner checks radio steps, UTC alignment
+and launch slack on the [broadcast path](#set-a-reception-area).
+**Transmit now** gives priority to a usable UTC opening in a current
+pass. The listener's own peak can be minutes away and has no effect on
+the selected opening.
 
 Read **Planned RF**, **Min relay demand**, **min carrier** and **min RX
 margin** together. These are separate estimates over the reserved window.
 The opening RF setting can differ from later Auto settings. The weakest
 modeled demand and weakest received signal may occur at different times.
 **Extra RX loss after reserve** estimates how much further loss the
-destination alone could tolerate after the selected building loss,
+modeled broadcast receiver could tolerate after the selected building loss,
 margin and any shared level. It accounts for noise at both receivers.
 For example, 10 dB of entered building loss and 2 dB extra means the
 model could accommodate about 12 dB total under those same assumptions.
@@ -2175,8 +2276,9 @@ both legs. Treat this and extra RX loss as separate tests. Spending
 both allowances at once can leave too little margin.
 Check gain, audio drive, feed losses, RF output and tuning before attributing
 a weak result to the satellite. For an agreed **Shared C/N₀**, the plan
-must still supply that level at the destination with the selected indoor
-loss. If it cannot, select a more robust common profile or a better path.
+must still supply that level on the broadcast path and at any selected
+destination with the selected indoor loss. If it cannot, select a more
+robust common profile or a better path.
 
 **A failed fit is a forecast.** The planner can compare complete candidate
 windows in the current pass before the first emission. There is no need
@@ -2205,9 +2307,11 @@ nominally 500 mW in this model. At 70 cm the modeled first step is 350 mW.
 Actual RF power can differ greatly. Verify attenuation and power into a
 load. Avoid charging the same loss again in antenna gain.
 
-In **Pass and radio**, **Est. relay demand** estimates mean and peak
-demand before limiting, using nominal relay gain and the planned radio
-setting. It cannot measure the satellite's remaining headroom.
+In **Pass and radio**, **Est. relay demand** gives the public reference
+for mean and peak demand using nominal relay gain and the planned radio
+setting. For a linear LEO relay, **Modeled demand** includes the uplink
+station loss and shows the signal's share of nominal output before
+limiting. Neither measures the satellite's remaining headroom.
 
 Read **Sat RX** and **Sat S/N** for the signal
 reaching the satellite. The estimated gain translates that input into
@@ -2220,7 +2324,7 @@ the model reduces gain for everyone. Spare capacity does not increase
 a weak signal automatically. Excessive drive can interfere with other
 users. Most of the catalog lacks measured input-to-output curves.
 For example, the [RS-44 comparison](../_ref/satellite/Astra-6.3/automatic-demand.md)
-at about 2,135 km puts 50 W into 0 dBi at 5.85% nominal demand. With
+at about 2,135 km puts 50 W into numeric 0 dBi at 5.85% nominal demand. With
 13 dB more gain the same signal requests about 117% before limiting.
 
 **For live direct control**, including **Transmit noise**, choose
@@ -2289,9 +2393,9 @@ an automatic feedback loop.
    independent return, if available, with the downlink estimate for that
    receiver. Hearing another strong caller does not establish your uplink.
    A weak return alone cannot separate relay gain, loading, propagation
-   and receiver losses. In a Matrix plan, check **min RX margin** and
-   **Extra RX loss after reserve** with realistic peer gain and indoor
-   loss across the message.
+   and receiver losses. Check **Other · min margin** for the selected
+   listener separately from **min RX margin** and **Extra RX loss after
+   reserve** for the broadcast. Use realistic peer gain and indoor loss.
 4. **Protect other users.** Check a stable independent signal before,
    during and after a test. Reduce drive or stop if other signals fade
    with your transmission, the beacon weakens or the return distorts.
@@ -3272,11 +3376,16 @@ The [reconstructed link budget](../_ref/satellites/RS-44/20270101-link-budget/RE
 explains why the archived TX footer's +41.3 dB was misleading. It used
 the waveform reference. The scheduled Cedar Park return had 23.2 dB
 minimum modeled margin, including 13 dB reserve. Substituting the actual
-web receivers' geometry, the model exceeded the full-word tone estimates
-by 18.2 dB in Colorado and 26.6 dB in New York. The free-space terms
-checked out. Unmeasured TX efficiency, relay gain, antenna patterns and
-receiver noise prevent a unique correction. Treat a fit as conditional
-on the chosen destination and link assumptions.
+web receivers' geometry, the original flat-gain model exceeded the
+full-word tone estimates by **18.17 dB at Loveland, Colorado** and
+**26.57 dB at Highland, New York**. The free-space terms checked out.
+Unmeasured TX efficiency, relay gain, antenna patterns and receiver noise
+prevent a unique correction. Applying the [Auto vertical model](#antenna-gain-and-station-loss)
+at both ends [reduced the excess](../_ref/satellites/RS-44/20270101-link-budget/AUTO.md)
+to 1.01 dB at Loveland and 14.49 dB at Highland on this same word.
+The worst part of the original Loveland booking falls 5.00 dB short
+of the requested reserve under Auto. These two observations cannot
+establish a fixed loss for another station or spacecraft.
 
 The station was simplex and could not receive its own live downlink. In a
 calibrated, normal-speed replay of Colorado audio after the pass, the

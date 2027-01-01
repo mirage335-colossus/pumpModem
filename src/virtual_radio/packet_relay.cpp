@@ -89,8 +89,10 @@ double packet_interference_gain(const Radio& tx,const Radio& rx,double delay_sec
         };
         loss+=std::max(0.,field(scale*visible)-field(scale*km));
     }
+    // Indoor describes the listening station's additional reception loss.
+    // It cannot change the emitted field, even on a cochannel ground path.
     const double cn0=30.+10.*std::log10(tx.power_w)+tx.antenna_gain_dbi+rx.antenna_gain_dbi-
-        tx.indoor_loss_db-rx.indoor_loss_db-loss-tunnel::DownlinkConfig{}.noise_density_dbm_hz;
+        rx.indoor_loss_db-loss-tunnel::DownlinkConfig{}.noise_density_dbm_hz;
     // Use the relay's absolute RF scale. Never boost the source or fit
     // an interfering waveform to the wanted signal's sensitivity margin.
     return std::min(1.,std::pow(10.,cn0/20.)*2.*reference_noise_rms/(.7*std::sqrt(sample_rate)));
@@ -143,7 +145,7 @@ bool PacketRelay::collect(const Input& in,double utc) {
     shadow=std::max(shadow,installed_site_loss_db(site(tx),*look));
     if(norad==25544) {
         const double dbm=30+10*std::log10(tx.power_w)+tx.antenna_gain_dbi-
-            tx.indoor_loss_db-shadow-iss_loss(frequency,*look,utc);
+            shadow-iss_loss(frequency,*look,utc);
         if(!measured_uplink||dbm<uplink_dbm)uplink_dbm=dbm;
         measured_uplink=true;
         if(dbm<-113.) {
@@ -192,7 +194,7 @@ bool PacketRelay::captured(double end) {
     if(norad==25544)return true;
     tunnel::SonateScenario scenario;
     scenario.tx_watts=tx.power_w;
-    scenario.tx_gain_dbi=tx.antenna_gain_dbi-tx.indoor_loss_db-shadow;
+    scenario.tx_gain_dbi=tx.antenna_gain_dbi-shadow;
     double dbm=0;
     const auto status=tunnel::sonate_capture(g,scenario,dbm);
     measured_uplink=true;uplink_dbm=dbm;

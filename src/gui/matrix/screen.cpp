@@ -315,7 +315,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     button(C::satellite_full_map,{0,76,380,25},"Full Map and Coordinates",
         "Set either station by map, preset or coordinates and choose radii. Back or Escape returns here.");
     button(C::satellite_schedule,{380,76,165,25},"Schedule TX",
-        "In Live Track Matrix, reserve a LEO pass with at least 30 seconds to prepare. Stay on Satellite and supervise. Cancel disarms. For an attended GEO contact use Transmit now.");
+        "In Live Track Matrix, reserve a LEO broadcast with at least 30 seconds to prepare. Other can rule out a pass without moving its broadcast. Stay on Satellite and supervise. Cancel disarms. For an attended GEO contact use Transmit now.");
     auto clock=matrix_page(Kind::label,F::count,C::none,page,0,"Auto clock",satellite_clock_help);
     clock.purpose=ControlPurpose::presentation;clock.font_size=12;
     add(clock,{0,102,130,22});
@@ -338,7 +338,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     button(C::satellite_follow,{287,302,178,22},"Follow receiver",
         "Return to the current live or processed simulation time.");
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
-        "FT rates popularity from public activity (Dec 2026). N/A means no applicable FT path. R is the nominal FSK radius in km. The GEO map shows visibility above 5° even without an equipped station. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler sensitivity from element age, archived comparisons where supported and recent local disagreement. Fit compares raw and corrected predictions. 10b runs through the last DATA word, including any acquisition repeats. Five quiet slots follow off air. Negative dB estimates the downlink sensitivity shortfall.");
+        "FT rates popularity from public activity (Dec 2026). N/A means no applicable FT path. R is the optimistic outer FSK reach in km for equal stations. Reception can fail inside the ring, especially near zenith with vertical antennas. The GEO map shows visibility above 5° even without an equipped station. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler sensitivity from element age, archived comparisons where supported and recent local disagreement. Fit compares raw and corrected predictions. 10b runs through the last DATA word, including any acquisition repeats. Five quiet slots follow off air. Negative dB estimates the downlink sensitivity shortfall.");
     list.scrollable=true;list.list_row_height=34;list.hide_label=true;
     add(list,{545,76,408,248});
     setting(Kind::text,F::satellite_offset,{953,76,247,28},"Uplink Δ Hz",
@@ -359,7 +359,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     calibration.scrollable=true;calibration.hide_label=true;
     add(calibration,{814,567,386,116});
     setting(Kind::choice,F::satellite_peer_gain,{953,123,247,28},"Peer RX gain",
-        "Destination receive antenna gain in dBi for LEO Matrix link planning and pass scheduling. Same follows Antenna gain. Local listening, transmit power and equal-station map coverage retain the local antenna setting.");
+        "LEO broadcast estimate and Other check. Same follows the local antenna setting. Auto models a 0 dBi vertical with 3 dB installation loss and up to 12 dB more near zenith. Numeric values are known net gains in dBi, including 0. Local listening, TX and the equal-station map keep the local setting.");
     setting(Kind::choice,F::satellite_speed,{953,217,247,28},"Sim speed",
         "Target speed of the satellite clock. Listening advances only as fast as the receiver can process the audio.");
     setting(Kind::choice,F::satellite_ptt,{953,264,247,28},"PTT",
@@ -372,7 +372,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     button(C::satellite_listen,{1076,297,124,28},"Listen only",
         "Listen for FT4, FT8 and spectrum activity on a diagnostic downlink. Simulation uses generated audio. Stop returns to Map only.");
     auto plan=matrix_page(Kind::label,F::satellite_tx_plan,C::none,page,0,"",
-        "Planned message start and duration in station time. Simulation follows its own clock. See Pass and radio for channel details.");
+        "Planned start and duration in station time. Simulation follows its own clock. Pass and radio shows the LEO coverage estimate. The planner tries half of each 5° footprint, then smaller areas or a Self return. Other can skip the resulting pass but cannot choose a fallback.");
     plan.purpose=ControlPurpose::presentation;plan.font_size=12;
     add(plan,{0,326,953,22});
     shared(F::matrix_operation_status,C::none,{953,326,247,22});
@@ -440,14 +440,14 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_qo_reference,{814,655,160,28},"QO reference",
         "Model only assumes combined ±100 Hz and 0.5 Hz/s. Verified choices require measured end-to-end bounds including the LNB and upconverter. Monitor your own downlink in live operation. Unverified leaves the Matrix link unqualified.");
     setting(Kind::choice,F::satellite_qo_tx_gain,{974,655,113,28},"QO TX net dB",
-        "Same follows the radio bar. Override with measured total microwave EIRP gain relative to radio PEP, including converter, amplifier, feeder and antenna. Verify actual output before transmitting.");
+        "Same uses the radio bar gain or 0 dB for Auto. The LEO vertical model is off. Override with measured total microwave EIRP gain relative to radio PEP, including converter, amplifier, feeder and antenna. Verify actual output before transmitting.");
     setting(Kind::choice,F::satellite_qo_rx_gain,{1087,655,113,28},"QO RX dBi",
-        "Same follows the radio bar. Override with net receiving antenna gain in dBi after feeder losses for QO-100 planning and simulated reception.");
+        "Same uses the radio bar gain or 0 dBi for Auto. The LEO vertical model is off. Override with net receiving antenna gain in dBi after feeder losses for QO-100 planning and simulated reception.");
     setting(Kind::choice,F::satellite_shared_cn0,{814,655,104,28},"Shared C/N₀",
-        "Match C/N₀, Margin, Pass use and satellite at both stations. Auto uses public word durations for extended passes and the local link estimate for Shortest. The physical link must still support the selected profile.");
+        "Match C/N₀, Margin, Pass use and satellite at both stations. Auto uses public word durations for extended passes and the broadcast estimate for Shortest. The physical link must still support the selected profile.");
     controls.back().developer_only=true;
     setting(Kind::choice,F::satellite_indoor_loss,{918,655,92,28},"Indoor loss",
-        "Additional LEO downlink loss at the receiver, in dB. Choose a scenario for walls or other obstructions. Keep Margin for remaining uncertainty. Avoid counting the same loss in Peer RX gain. Local listening and map rings are unchanged.");
+        "Additional downlink loss in dB for the LEO broadcast estimate and any Other check. Allow for walls or obstructions. Keep Margin for remaining uncertainty. Avoid counting the same loss in Peer RX gain. Local listening and map rings are unchanged.");
     setting(Kind::choice,F::satellite_relay_gaps,{1010,655,85,28},"Relay gaps",
         "Match this choice at both stations. Auto uses the TO-108 cycle, a 10 s RS-44 design gap and a 1 s AO-73 design gap. Off removes the planning reserve while simulation retains physical effects. A selected gap retains the TO-108 cycle.");
     controls.back().developer_only=true;

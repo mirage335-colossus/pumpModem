@@ -877,7 +877,9 @@ struct Controller::Impl {
     std::optional<ConsoleSnapshot> before_satellite;
     struct SatelliteLink {
         datapump::matrix::SatelliteChannel channel;
-        double carrier, gain, watts, margin;
+        double carrier;
+        std::string gain; // Auto and a calibrated 0 dBi are distinct requests.
+        double watts, margin;
         satellite::TxPower power;
         bool usb_control;
         std::optional<double> loss;
@@ -4714,6 +4716,7 @@ void Controller::load_link_draft(const launch_command::MatrixLinkPatch& patch) {
 bool Controller::listening() const {return impl_->receiving();}
 bool Controller::transmitting() const {return impl_->transmit_worker||impl_->queued_transmit.has_value();}
 bool Controller::station_armed() const {return impl_->satellites.pending()||impl_->scheduled_tx.has_value()||transmitting();}
+std::optional<satellite::Site> Controller::radio_site() const {return impl_->satellites.radio_site();}
 std::optional<ScanStation> Controller::scan_station() const {return impl_->satellites.scan_station();}
 std::vector<PassTarget> Controller::virtual_pass_targets() const {
     return impl_->satellites.virtual_pass_targets();
@@ -5094,7 +5097,7 @@ void Controller::update_satellite(bool visible) {
         };
         const auto power=ui::satellite_power_selection(p.fields[index(Field::satellite_power)].selected);
         if(!power)throw std::invalid_argument("Check satellite TX power");
-        request=Impl::SatelliteLink{*tracked,*desired,choice(Field::satellite_gain),
+        request=Impl::SatelliteLink{*tracked,*desired,p.fields[index(Field::satellite_gain)].selected,
             p.satellites.effective_watts().value_or(power->watts),choice(Field::satellite_margin),
             *power,p.fields[index(Field::satellite_rig)].selected=="auto",p.satellites.path_loss(),
             p.fields[index(Field::satellite_noise)].selected,p.fields[index(Field::satellite_courtesy)].selected,

@@ -19,16 +19,15 @@ namespace {
 using F=ui::Field;
 using Radio=virtual_radio::Radio;
 
-void set_site(satellite::Site site,Radio& out,bool transmit) {
+// A virtual station's simplex radio stays at Self. A planned receiving
+// site belongs to the scheduler. A guest supplies its own radio location.
+void set_site(satellite::Site site,Radio& out) {
     if(!std::isfinite(site.latitude_deg)||!std::isfinite(site.longitude_deg)||
        !std::isfinite(site.altitude_m)||std::abs(site.latitude_deg)>90||std::abs(site.longitude_deg)>180)return;
-    if(transmit) {
-        out.tx_latitude=site.latitude_deg;out.tx_longitude=site.longitude_deg;
-        out.tx_altitude_m=site.altitude_m;out.tx_site_valid=1;
-    } else {
-        out.latitude=site.latitude_deg;out.longitude=site.longitude_deg;
-        out.altitude_m=site.altitude_m;out.site_valid=1;
-    }
+    out.tx_latitude=out.latitude=site.latitude_deg;
+    out.tx_longitude=out.longitude=site.longitude_deg;
+    out.tx_altitude_m=out.altitude_m=site.altitude_m;
+    out.tx_site_valid=out.site_valid=1;
 }
 std::optional<std::size_t> selected_matrix_mode(std::string_view id) {
     constexpr std::string_view prefix="mode-";
@@ -53,11 +52,7 @@ void fixed_power(std::string_view selection,Radio& out) {
        std::isfinite(p->watts)&&p->watts>0)out.power_w=p->watts;
 }
 void matrix_settings(const matrix_ui::Controller& matrix,Radio& out,bool satellite_active) {
-    const auto station=matrix.scan_station();
-    const auto destination=matrix.station_destination();
-    if(station)set_site(station->site,out,true);
-    if(destination.site)set_site(*destination.site,out,false);
-    else if(station)set_site(station->site,out,false);
+    if(const auto site=matrix.radio_site())set_site(*site,out);
     if(satellite_active) {
         // Ground dials include IF and Doppler corrections, and some relay
         // bands overlap. A future reservation may also differ from live RX.
@@ -84,12 +79,7 @@ void legacy_settings(const legacy_ui::Controller& legacy,Radio& out,bool satelli
     if(satellite_active)fixed_power(legacy.field(F::legacy_sat_power).selected,out);
 }
 void tunnel_settings(const tunnel_ui::Controller& tunnel,Radio& out) {
-    // The selected local station is both ends of this simplex radio. The
-    // tunnel destination is planning context and must not move its receiver.
-    if(const auto site=tunnel.radio_site()) {
-        set_site(*site,out,false);
-        set_site(*site,out,true);
-    }
+    if(const auto site=tunnel.radio_site())set_site(*site,out);
     if(const auto* relay=datapump::tunnel::relay(tunnel.field(F::tunnel_target).selected);relay&&relay->norad>0)
         out.norad=static_cast<std::uint32_t>(relay->norad);
     const auto parse_db=[](std::string_view value,double fallback) {

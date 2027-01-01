@@ -7,6 +7,10 @@ and shared fades. The evidence supports an additional receiver-dependent
 effect. It does not identify how much of the common deficit arose before
 the satellite, inside it or after it.
 
+The [Auto station comparison](AUTO.md) reuses these recordings and
+weights with the updated planner. The tables below retain the original
+flat 0 dBi assumption.
+
 ## What the operator saw
 
 In the [TX screenshot](../20270101-0125/pass/station/013148.png), the

@@ -65,6 +65,9 @@ struct SatelliteSettings {
     bool fill_pass=false; // Set only for a finite scheduled LEO transfer.
     double auto_scale=1;
     bool avoid_fragile=false;
+    // The GUI selects Auto for an uncalibrated LEO station. Numerical
+    // gains in direct link studies describe an already characterized path.
+    bool automatic_tx_antenna=false,automatic_rx_antenna=false;
 };
 
 struct SatelliteLink {
@@ -144,7 +147,8 @@ bool overlaps_ft_window(const satellite::Mode&,const SatellitePlacement&,double 
 SatellitePlacement satellite_placement(const satellite::Mode&,double offset,
                                       const SatelliteSettings&,const matrix::Profile&);
 satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::Position& up,
-                    const satellite::Position& down,SatelliteSettings,double offset=0);
+                    const satellite::Position& down,SatelliteSettings,double offset=0,
+                    double rx_upper_elevation_deg=-90.);
 // Matrix SSB dials, including the audio offset and any low-side converters.
 struct SatelliteDials {
     double rx_hz,tx_hz;
@@ -167,6 +171,9 @@ SatelliteLink satellite_link(const satellite::Mode&,const satellite::Position& u
 // Auto power is stepped, so even inside the ring some positions can fail.
 double satellite_coverage_rad(const satellite::Mode&,double altitude_km,
                               SatelliteSettings,double offset=0);
+// LEO downlink at a surface-area contour of the 5° visibility cap.
+// Only elevation, altitude and range are modeled.
+std::optional<satellite::Position> broadcast_downlink(double altitude_km,double fraction=.5);
 // Optional airtime comparison for the same instantaneous link and reserve.
 // Does not change Auto or promise that a whole train fits in the pass.
 std::optional<double> satellite_15hz_seconds(const SatelliteLink&);

@@ -1,4 +1,5 @@
 #include "datapump/satellite/passes.hpp"
+#include "datapump/satellite/pass_group.hpp"
 #include "datapump/satellite/region.hpp"
 #include "datapump/satellite/orbit_error.hpp"
 
@@ -120,6 +121,10 @@ void reception_region() {
     check(split.size()>=2&&split.front().end_utc<expiry&&split[1].start_utc==expiry,
           "regional forecast crossed correction expiry");
     check(split[1].end_utc<point.front().end_utc,"expired fit lost region constraint");
+    const auto clipped=predict_passes(o,site,now,86400,ending);
+    check(clipped.size()>=3&&pass_group_size(clipped)==2&&pass_group_size(split)==2&&
+          pass_group_size({})==0&&pass_group_size(std::span(clipped).subspan(2))==1,
+          "a correction handoff split one overflight or merged the next rise");
     check(predict_common_passes(o,site,site,now,7200,{},5,20000).empty(),
           "whole-globe reception admitted on LEO");
     check(predict_common_passes(o,site,{0,0,10001},now,7200,{},5,100).empty(),

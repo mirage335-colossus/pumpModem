@@ -11,6 +11,7 @@
 #include "datapump/tunnel/transmit.hpp"
 #include "../src/gui/spread_presets.hpp"
 #include "../src/gui/tunnel/coverage.hpp"
+#include "../src/virtual_radio/packet_relay.hpp"
 
 #include <random>
 #include <cmath>
@@ -34,7 +35,7 @@ struct RelayFixture {
     const datapump::tunnel::Relay* relay;
     datapump::satellite::Orbit orbit;
     datapump::satellite::Site site{30.5052,-97.8203,240};
-    double start=0,up_seconds=0,down_seconds=0;
+    double start=0,up_seconds=0,down_seconds=0,gain_dbi=0;
     explicit RelayFixture(std::string_view service="sonate-2")
         :relay(datapump::tunnel::relay(service)),
          orbit(datapump::satellite::builtin_elements().at(relay?relay->norad:0)) {}
@@ -108,6 +109,11 @@ RelayFixture aged_iss_exchange(RelayFixture fixture) {
     Settings s;
     s.live=true;s.site=fixture.site;s.target=fixture.relay->id;
     s.sweep_policy=SweepPolicy::page;s.divider=1;
+    // These low UHF arcs fail the link budget at 0 dBi. Give the
+    // planner and the virtual radios the same directional station gain
+    // so the stale Doppler solution can be exercised independently.
+    if(s.target=="iss-uhf")fixture.gain_dbi=12.;
+    s.downlink.antenna_gain_db=fixture.gain_dbi;
     mission.radius_miles(s.radius_miles);
     SatellitePaths paths(RelayTranslation{});
     const auto truth=paths.regenerative_orbit(25544).value();
@@ -118,6 +124,7 @@ RelayFixture aged_iss_exchange(RelayFixture fixture) {
         const auto& plan=offer->plan;
         const auto limit=coverage(s,mission,*fixture.relay,plan.divider,false,plan.window.open,offer->end());
         check(limit.fits()&&limit.phase_s>0.&&!plan.partial,"Incomplete aged ISS page");
+        check(plan.rf&&plan.rf->fits(),"Aged ISS offer bypassed the RF budget");
         for(std::size_t i=0;i<plan.exchanges();++i) {
             fixture.start=plan.exchange_start(i);
             const double utc=fixture.start+.5*fixture.up_seconds;
@@ -127,6 +134,12 @@ RelayFixture aged_iss_exchange(RelayFixture fixture) {
             const double error=std::abs(tx.uplink_hz*(1.-actual.range_rate_km_s/299792.458)-
                                         fixture.relay->uplink_hz);
             if(actual.elevation_deg<5.||error<=tunnel::packet_capture_hz)continue;
+            if(s.target=="iss-uhf") {
+                auto weak=s;
+                weak.downlink.antenna_gain_db=0.;
+                check(!broadcast_budget(weak,mission,*fixture.relay,plan,5).fits(),
+                      "Aged UHF page ignored the weak station's RF deficit");
+            }
             std::cout<<s.target<<" site "<<fixture.site.latitude_deg<<","<<fixture.site.longitude_deg
                      <<" aged exchange "<<i<<" of "<<plan.exchanges()
                      <<" at "<<std::fixed<<fixture.start<<" phase "<<limit.phase_s
@@ -141,6 +154,7 @@ RelayFixture aged_iss_exchange(RelayFixture fixture) {
 std::array<Input,3> relay_stations(const RelayFixture& fixture,double tx_power=50) {
     using namespace datapump;
     std::array<Input,3> stations{};
+    for(auto& station:stations)station.radio.antenna_gain_dbi=fixture.gain_dbi;
     stations[0].id=10;
     stations[0].radio.tunnel_norad=fixture.orbit.norad();
     stations[0].radio.site_valid=1;
@@ -409,6 +423,20 @@ void regenerative_tunnel_scene_requires_a_complete_real_uplink_and_tracks_receiv
           "zero-power uplink produced a regenerative return");
     check(!no_return([](auto& local,const auto&){local[0].radio.power_w=.001;}).generated,
           "weak uplink exceeded the configured receiver threshold");
+    check(no_return([](auto& local,const auto&){local[0].radio.indoor_loss_db=23.;}).generated,
+          "The sender's own indoor RX loss prevented a SONATE-2 relay");
+    {
+        auto tx=stations[0].radio,rx=stations[1].radio;
+        tx.power_w=1.e-6;
+        const auto field=[&]{return packet_interference_gain(tx,rx,1./299792.458);};
+        const double clear=field();
+        tx.indoor_loss_db=23.;
+        check(clear>0&&clear<1&&field()==clear,
+              "A local receiver setting changed the interfering transmitter");
+        rx.indoor_loss_db=20.;
+        check(std::abs(field()/clear-.1)<1.e-9,
+              "A 20 dB receiver loss did not attenuate the interfering field once");
+    }
     check(!no_return([](auto& local,const auto&){local[0].radio.tx_hz+=5000.;}).generated,
           "mistuned uplink reached the relay");
     {
@@ -479,6 +507,14 @@ void iss_packet_scene_keeps_aging_predictions_physical_on_both_bands() {
               received[0].energy>1e-5&&received[1].energy>1e-5,
               "Fresh public ISS pass failed to carry a real ARISS packet on VHF or UHF");
 
+        auto indoor=relay_stations(good,watts);
+        relay_dials(good,indoor);
+        indoor[0].radio.indoor_loss_db=23.;
+        Scene isolated(RelayTranslation{});
+        (void)relay_packet(isolated,indoor,good,good.start);
+        check(relay_output(isolated,indoor,after,40)[0].generated,
+              "The sender's own indoor RX loss prevented an ISS relay");
+
         const auto stale=aged_iss_exchange(good);
         auto old_dials=relay_stations(stale,watts);
         relay_dials(stale,old_dials);
@@ -488,6 +524,19 @@ void iss_packet_scene_keeps_aging_predictions_physical_on_both_bands() {
         const auto missed=relay_output(aged,old_dials,late,150);
         check(!missed[0].generated&&!missed[1].generated,
               "An aged ISS prediction bypassed physical uplink capture");
+
+        // Counterfactual only, after the public plan and its failure.
+        // Change just the uplink dial to exclude power or downlink loss
+        // as the cause of the missing return.
+        SatellitePaths paths(RelayTranslation{});
+        const auto truth=paths.regenerative_orbit(25544).value();
+        const auto actual=truth.at(stale.start+.5*stale.up_seconds,stale.site).value();
+        old_dials[0].radio.tx_hz=tunnel::doppler_tuning(*stale.relay,actual.range_rate_km_s).uplink_hz;
+        Scene retuned(RelayTranslation{});
+        (void)relay_packet(retuned,old_dials,stale,stale.start);
+        const auto returned=relay_output(retuned,old_dials,late,150);
+        check(returned[0].generated&&returned[1].generated,
+              "Correcting only the aged ISS uplink dial failed to restore the relay");
     }
 }
 

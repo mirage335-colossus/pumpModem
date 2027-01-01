@@ -1,6 +1,7 @@
 """Compare exported linear powers with the native link forecast. No audio processing."""
+import argparse
 import csv
-from math import log10, pi
+from math import cos, log10, pi, radians
 from pathlib import Path
 import shlex
 import subprocess
@@ -17,10 +18,12 @@ def db(x):
 def linear(x):
     return 10 ** (float(x) / 10)
 
-def path(f, r, el):
-    return 20*log10(4*pi*f*r/299792.458) + 3 + 6*max(0, 1-el/30)**2
+def path(f, r, el, installed):
+    # Independent per-leg loss check. All reported budgets come from link.cpp.
+    extra = 3 - db(max(linear(-12), cos(radians(el))**2)) if installed else 0
+    return 20*log10(4*pi*f*r/299792.458) + 3 + 6*max(0, 1-el/30)**2 + extra
 
-def forecast(study, src, build):
+def forecast(study, src, build, antenna):
     # Reuse the test target's native link libraries. Do not rebuild the GUI,
     # overwrite test objects, or run a command through the shell.
     cmd = subprocess.check_output(['ninja','-t','commands','test_satellite_link'],
@@ -36,25 +39,29 @@ def forecast(study, src, build):
                         study/'link.cpp', '-o', exe, *libraries], cwd=build, check=True)
         table = Path(temp)/'forecast.csv'
         with table.open('w') as f:
-            subprocess.run([exe, src/'2027-01-01-01_15-OMM.kvn'], stdout=f, check=True)
+            subprocess.run([exe, src/'2027-01-01-01_15-OMM.kvn', antenna], stdout=f, check=True)
         return {int(row['epoch']): {k:float(v) for k,v in row.items()} for row in read(table)}
 
 study = Path(__file__).resolve().parent
-if len(sys.argv)!=3:
-    raise SystemExit('Usage: compare.py BUILD_DIR OUTPUT_TRACK_CSV >comparison.csv')
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('build_dir', type=Path)
+parser.add_argument('output_track_csv', type=Path)
+parser.add_argument('--auto', choices=('flat', 'tx', 'rx', 'both'), default='flat',
+                    help='Apply the installed Auto antenna estimate on the selected leg(s). Default reproduces the archived flat reference.')
+args = parser.parse_args()
 src = study.parent/'20270101-0125/pass'
-model = forecast(study,src,Path(sys.argv[1]).resolve())
+model = forecast(study,src,args.build_dir.resolve(),args.auto)
 assert list(model) == list(range(1798767108,1798767600))
 geom = {int(r['epoch']):r for r in read(src/'results/geometry.csv')}
 for t,m in model.items():
     g = geom[t]
     assert m['PEP'] == float(g['Auto_PEP_W'])
-    assert abs(m['up_loss'] - path(145965000, m['CP_range_km'],m['CP_el_deg'])) < 1e-6
+    assert abs(m['up_loss'] - path(145965000, m['CP_range_km'],m['CP_el_deg'],args.auto in ('tx','both'))) < 1e-6
     for s in ('CP','LV','NY'):
         el, r = m[s+'_el_deg'],m[s+'_range_km']
         assert abs(el-float(g[s+('_elevation_deg' if s=='CP' else '_el_deg')])) <= .00005001
         assert abs(r-float(g[s+'_range_km'])) <= .00005001
-        assert abs(m[s+'_loss_dB'] - path(435640000,r,el)) < 1e-6
+        assert abs(m[s+'_loss_dB'] - path(435640000,r,el,args.auto in ('rx','both'))) < 1e-6
         up,down = m['up_CN0'],m[s+'_down_CN0']
         assert abs(m[s+'_combined_CN0'] + db(1/linear(up) + 1/linear(down))) < 1e-6
 peak = 1798767358
@@ -117,7 +124,7 @@ for bw in (20,48):
               file=sys.stderr)
 
 # Join both sites with the same UTC and the same transmit conditions.
-with Path(sys.argv[2]).open('w') as f:
+with args.output_track_csv.open('w') as f:
     out = csv.writer(f,lineterminator='\n')
     columns = ['CP_el_deg','PEP','up_loss','up_CN0','carrier_W','CP_combined_CN0']
     for s in ('LV','NY'):

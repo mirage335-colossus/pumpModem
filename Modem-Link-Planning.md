@@ -333,7 +333,11 @@ The power settings above are model inputs. They give no direct conversion to a v
 
 **The useful window is the part of the pass when both stations have a workable path.** For [urgent traffic](#distress-and-urgent-traffic), a short message to a prepared listener may fit even when a long conversation cannot. The estimates here describe possible links. The cited trials do not establish an on-air satellite contact with either modem.
 
+**LEO broadcast scheduling starts at Self.** [Matrix](docs/matrix-satellite.md#set-a-reception-area) first prices a downlink at the edge of half of the visible ground area and shows any smaller estimate it must use. [Satellite Tunnel Auto](docs/satellite-tunnel.md#automatic-target-schedule) instead uses half the local pass duration as its minimum span. Set **Other** to skip passes where the fixed broadcast misses the selected point or disk. Its location cannot recenter or shorten the transmission.
+
 #### Antennas and link margin
+
+For Matrix LEO and Satellite Tunnel pass planning, [**Gain (dBi) → Auto**](docs/matrix-satellite.md#antenna-gain-and-station-loss) assumes a vertical at each ground station with 3 dB installation loss and up to 12 dB more near zenith. Enter a numeric net gain to replace those allowances. **0 dBi** gives the flat reference. Matrix **Peer RX gain → Same** follows the uplink setting. The virtual radio uses the same planner. The [RS-44 recordings](_ref/satellites/RS-44/20270101-link-budget/README.md) show why even a large predicted margin needs checking at the receiving site.
 
 For Matrix FSK, plan for the complete message to reach the intended omnidirectional receiver. Allow for building entry loss **in addition to** the desired reserve if reception indoors matters. Work forward from actual station output through uplink loss, satellite receiver noise, conversion gain and shared output limiting, then downlink loss and receiver noise. A large ground power setting alone cannot establish the available downlink margin.
 

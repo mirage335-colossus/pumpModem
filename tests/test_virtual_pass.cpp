@@ -63,16 +63,35 @@ void matrix_relay_identity() {
           edited.latitude==29.25&&edited.tx_latitude==29.25&&edited.tx_longitude==local.longitude,
           "Virtual radio did not follow the edited Tunnel site");
     tunnel.show(false);
-    const auto relay=[&] {
-        return virtual_settings(legacy,matrix,fast,tunnel,"matrix",true,true).norad;
+    const auto matrix_radio=[&] {
+        return virtual_settings(legacy,matrix,fast,tunnel,"matrix",true,true);
+    };
+    const auto relay=[&] {return matrix_radio().norad;};
+    const auto at_self=[&](Site self) {
+        const auto radio=matrix_radio();
+        return radio.site_valid&&radio.tx_site_valid&&
+            radio.latitude==self.latitude_deg&&radio.longitude==self.longitude_deg&&
+            radio.altitude_m==self.altitude_m&&radio.tx_latitude==radio.latitude&&
+            radio.tx_longitude==radio.longitude&&radio.tx_altitude_m==radio.altitude_m;
     };
     matrix.selected(true);
     matrix.satellite_page(true);
     matrix.select(F::satellite_rig,"manual");
     matrix.select(F::satellite_operation,"listen");
+    const auto targets=matrix.virtual_pass_targets();
+    check(!targets.empty()&&!matrix.scan_station()&&at_self(targets.front().site),
+          "The unedited Matrix station did not use the local prediction site");
+    matrix.select(F::satellite_peer,"Sydney");
+    const auto other=matrix.station_destination();
+    check(other.site&&other.applied()&&!matrix.scan_station()&&at_self(targets.front().site),
+          "Planning for Other moved an unedited virtual Matrix station");
     matrix.edit(F::satellite_latitude,std::to_string(overhead->latitude_deg));
     matrix.edit(F::satellite_longitude,std::to_string(overhead->longitude_deg));
     matrix.activate(ui::Command::satellite_set_site);
+    const auto self=matrix.scan_station();
+    check(self&&self->applied()&&self->site!=*other.site&&at_self(self->site)&&
+          matrix.station_destination().site==other.site,
+          "Virtual Matrix radio did not follow the applied Self independently of Other");
     const auto modes=catalog();
     const auto ao73=std::ranges::find(modes,39444,&Mode::norad)-modes.begin();
     matrix.select(F::satellite_target,"mode-"+std::to_string(ao73));
@@ -142,6 +161,16 @@ int main() try {
     const auto active_start=next_enabled_pass_start(targets,*first+1,7*86400.);
     check(active_start&&*active_start>*first+1,
           "automatic selection during an active pass did not advance to another rise");
+    const double expiry=now+600.;
+    const Adjustment correction{100.,0.,expiry-Adjustment::lifetime};
+    const PassTarget handoff{44909,orbit,site,correction,5,true};
+    const auto pieces=predict_passes(orbit,site,expiry-60.,86400.,correction);
+    check(pieces.size()>=3&&pieces[0].start_utc<expiry-60.&&pieces[0].end_utc<expiry&&
+          pieces[1].start_utc==expiry&&pieces[1].end_utc<pieces[2].start_utc,
+          "Missing a mid-pass orbit correction handoff");
+    const auto next=next_enabled_pass_start(std::span(&handoff,1),expiry-60.,86400.);
+    check(next&&*next==pieces[2].start_utc,
+          "Skip to satellite treated a prediction change as a new rise");
     const auto geo_elements=builtin_elements().at(43700);
     const Orbit geo(geo_elements.line1,geo_elements.line2);
     const std::vector<PassTarget> continuous{{43700,geo,{0,26,0},{},5,true}};

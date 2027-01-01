@@ -52,7 +52,9 @@ Practice practice_screen(const Settings& s,const Mission& mission,const Relay& r
         drift=std::max(drift,1.+virtual_radio::sonate_drift_km_day2*days*days);
     }
     const auto phase=correction.value_or(satellite::Adjustment{});
-    const auto destination=s.destination.value_or(s.site);
+    // Screen the broadcast with local poses. A listener's location can
+    // reject the selected train below but cannot select its UTC keys.
+    const auto destination=s.site;
     const double watts=s.planned_radio_watts(relay.uplink_hz);
     const auto drive=Bell202::amplitude*s.volume;
     if(!(watts>0&&drive>virtual_radio::packet_min_amplitude&&drive<virtual_radio::packet_clip_amplitude))
@@ -100,7 +102,7 @@ Practice practice_screen(const Settings& s,const Mission& mission,const Relay& r
             const double required_cn0=sonate::planning_threshold(profile)+s.downlink.margin_db;
             SonateScenario scenario;
             scenario.tx_watts=watts;
-            scenario.tx_gain_dbi=gain-shadow;
+            scenario.tx_gain_dbi=s.downlink.antenna_gain_db-shadow;
             for(unsigned j=0;j<poses;++j) {
                 scenario.seed=0x53554e00u+j;
                 double level=0;
@@ -194,7 +196,7 @@ Train field_train(unsigned required,sonate::Profile profile) {
 std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& relay,
         const satellite::Pass& pass,double ready,unsigned required,const Outgoing* resume,
         sonate::Profile profile,std::span<const satellite::Pass> unmasked,const Mission* practice,
-        Schedule& declined,double minimum_span) {
+        const Mission* predictions,Schedule& declined,double minimum_span) {
     double open=pass.start_utc;
     double close=pass.end_utc;
     open=std::max(open,ready);
@@ -214,6 +216,19 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
     const auto maximum=std::min<std::int64_t>(sonate::max_pass_slots,
         std::min<std::int64_t>(budget_slots,end_i-first_i));
     if(maximum<=0||maximum*sonate::spacing+eps<minimum_span)return {};
+    std::vector<ExchangeMargins> margins;
+    if(predictions) {
+        Schedule grid;
+        grid.sonate_required=required;
+        grid.sonate_profile=profile;
+        grid.train=field_train(required,profile);
+        grid.window={grid_origin+first_i*sonate::spacing,close,1,std::size_t(end_i-first_i)};
+        margins=exchange_margins(settings,*predictions,relay,grid,false);
+        if(margins.size()!=grid.exchanges()) {
+            if(!declined.receiver_excluded)declined.rf=BroadcastBudget{};
+            return {};
+        }
+    }
     std::optional<Practice> screen;
     if(practice) {
         // A later window may begin on an active key even if the first
@@ -267,6 +282,18 @@ std::optional<Candidate> best_in_pass(const Settings& settings,const Relay& rela
         c.plan.available_positions=available.positions;
         c.plan.fresh_positions=available.fresh;
         c.plan.partial=available.positions<required;
+        if(c.plan.partial&&c.plan.single_pass)continue;
+        if(predictions) {
+            c.plan.rf=field_budget(c.plan,std::span(margins).subspan(index-first_i,count));
+            if(!c.plan.rf->fits()) {
+                if(!declined.receiver_excluded&&(!declined.rf||c.plan.rf->viable>=declined.rf->viable)) {
+                    declined.rf=c.plan.rf;
+                    declined.sonate_profile=profile;
+                    declined.train=c.plan.train;
+                }
+                continue;
+            }
+        }
         if(physical_auto(settings)) {
             if(settings.usable_reply_percent<1||settings.usable_reply_percent>100)
                 throw Error("Expected usable SONATE-2 reply percent must be between 1 and 100.");
@@ -324,7 +351,12 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
     // waveform or silently spend the operator's requested reserve.
     auto profile=pending?resume->sonate_profile:settings.sonate_profile;
     const bool choose_profile=settings.sonate_auto&&!pending;
-    if(settings.live||choose_profile) {
+    const auto screen=screen_broadcast(settings,predictions)?predictions:nullptr;
+    if(screen) {
+        // Start with the faster calendar. Its sampled RF and coding budget
+        // can fall back locally, before checking any requested remote site.
+        if(choose_profile)profile=Profile::balanced;
+    } else if(settings.live||choose_profile) {
         const auto link=link_budget(budget(settings,relay));
         if(choose_profile)
             profile=link.planning_cn0_db_hz>=sonate::planning_threshold(Profile::balanced)?
@@ -345,21 +377,12 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
          !settings.pass_percent&&!settings.multipass);
     // Page and ordinary Auto require a complete source in one pass.
     // An explicit continuation or percentage can select partial progress.
-    const auto shared=passes;
-    std::vector<satellite::Pass> usable;
-    if(settings.live&&predictions) {
-        usable=usable_windows(settings,*predictions,relay,100,true,passes);
-        passes=usable;
-    }
     std::optional<Candidate> partial,complete;
     const auto practice=settings.live&&settings.virtual_station&&!resume&&
         settings.sweep_policy==SweepPolicy::automatic&&!settings.pass_percent?predictions:nullptr;
-    for(const auto& pass:passes) {
-        if(!usable_pass(pass))continue;
-        const auto minimum=minimum_auto_span(settings,pass,shared);
-        if(!empty.minimum_span_seconds)empty.minimum_span_seconds=minimum;
+    const auto select=[&](const satellite::Pass& pass,double minimum) {
         const auto attempt=[&](Profile p) {
-            return best_in_pass(settings,relay,pass,ready,required,resume,p,unmasked,practice,empty,minimum);
+            return best_in_pass(settings,relay,pass,ready,required,resume,p,unmasked,practice,screen,empty,minimum);
         };
         auto candidate=attempt(profile);
         // Try the lower-threshold calendar on this same pass before
@@ -370,7 +393,31 @@ Schedule schedule_sonate(const Settings& settings,const Relay& relay,
             if(backup&&(!candidate||!backup->plan.partial||better(*backup,*candidate)))
                 candidate=std::move(backup);
         }
+        return candidate;
+    };
+    while(!passes.empty()) {
+        const auto local=take_local_pass(passes);
+        if(!usable_pass(local.extent))continue;
+        const auto minimum=minimum_auto_span(settings,local.extent);
+        if(!empty.minimum_span_seconds)empty.minimum_span_seconds=minimum;
+        std::optional<Candidate> candidate;
+        // Preserve the complete-first, risk-aware ranking across fragments
+        // before screening Other. No second profile, key or fragment on veto.
+        for(const auto& pass:broadcast_windows(settings,predictions,relay,100,true,local)) {
+            if(!usable_pass(pass))continue;
+            auto next=select(pass,minimum);
+            if(!next)continue;
+            if(next->plan.partial) {
+                if(!empty.single_pass&&(!candidate||(candidate->plan.partial&&better(*next,*candidate))))
+                    candidate=std::move(next);
+                continue;
+            }
+            if(!candidate||candidate->plan.partial||(!next->plan.reply_risk&&candidate->plan.reply_risk))
+                candidate=std::move(next);
+            if(!physical_auto(settings)||!candidate->plan.reply_risk)break;
+        }
         if(!candidate)continue;
+        if(!receiver_accepts(settings,predictions,relay,local,candidate->plan,empty,planned_bytes,resume))continue;
         if(!candidate->plan.partial) {
             if(!physical_auto(settings))return candidate->plan;
             if(!complete||(!candidate->plan.reply_risk&&complete->plan.reply_risk))

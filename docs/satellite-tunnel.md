@@ -96,10 +96,11 @@ Doppler-adjusted FM-D return dial. Echo decoding remains opt-in.
 ### SONATE field profile and reply planning
 
 The GUI defaults to **SONATE profile → Auto · prefer Balanced**. For a new
-scheduled page, Auto tries **Balanced · 16 bit** when the predicted downlink
-after margin reaches 32 dB-Hz. It can fall back to **Sensitive · 8 bit**
-on a weaker link or when the paired calendar fails the pass screen. Live
-operation needs at least 24 dB-Hz even for Sensitive. Simulation can exercise
+scheduled page, Auto tries **Balanced · 16 bit** with a 32 dB-Hz downlink
+requirement after margin. It can fall back to **Sensitive · 8 bit**
+at 24 dB-Hz when the paired calendar fails the local pass check.
+The [two-leg forecast](#prediction-confidence) must leave enough usable
+positions for the planned transfer. Fixed-duration simulations can exercise
 weaker links. Review the resolved profile in the offer before pressing
 **Transmit**. The armed schedule and its echoes use that one profile.
 
@@ -213,17 +214,25 @@ required conversion and independent timing estimates.
 
 ## Automatic target schedule
 
-**Pass use → Auto** sets a minimum scheduled span of **50% of the shared
-pass**. With both sites specified, the clock starts when both have visibility
-and ends when either loses it. With only Self specified, the planner uses
-local visibility. Live operation uses the 5° horizon. Predicted simulation
-uses its selected horizon. A fixed-duration simulation uses the duration
-you chose.
+**Pass use → Auto** sets a minimum scheduled span of **50% of the local
+pass** at **Uplink (Self)**. Live operation uses the 5° horizon.
+Predicted simulation uses its selected horizon. A fixed-duration
+simulation uses the duration you chose.
+
+Tunnel chooses a broadcast window from Self's pass. **Downlink (Other)**
+is an optional filter. The chosen receiver must have coverage throughout
+the planned exchanges. If that check fails, Tunnel skips the pass. It
+cannot move the opening, shorten the transmission, change the rate or
+switch profiles to suit that receiver. A later eligible pass can have
+its own timing and profile. Clearing Other removes this filter.
 
 The minimum is calculated before preparing the radio, removing edge guards
-or splitting a pass at a Doppler limit. One contiguous usable window must
-fit the plan. A late start or an optimistic downlink estimate cannot shorten
-the minimum. If a pass cannot fit, Auto checks later passes. The preview
+or splitting a pass at a Doppler limit. If a correction expires mid-pass,
+the adjacent prediction windows keep their own guards and count as one
+local pass. Tunnel chooses one plan across those windows. The entire
+plan must fit one usable window on one valid trajectory. A late start or
+an optimistic downlink estimate cannot shorten the minimum. If a pass
+cannot fit, Auto checks later passes. The preview
 shows the planned span and the minimum. **Page · one pass** and explicit
 percentage or sweep choices keep their own rules. In particular, choosing
 **50%** explicitly sets a budget, whereas **Auto** sets a minimum.
@@ -231,9 +240,10 @@ percentage or sweep choices keep their own rules. In particular, choosing
 The span covers complete uplink and reply exchanges, including the scheduled
 quiet keys of a paired SONATE-2 profile. The radio listens between uplinks.
 Auto adds actual sweeps or page frames when needed. For example, on a
-600-second pass the minimum is 300 seconds. A standard 5× page needs seven
+600-second local pass the minimum is 300 seconds, even if Other has only
+400 seconds of simultaneous visibility. A standard 5× page needs seven
 whole sweeps, or 56 exchanges, to cover it. A SONATE-2 page uses four-second
-UTC opportunities and retains its 96-slot limit. Thus a shared interval
+UTC opportunities and retains its 96-slot limit. Thus a local pass
 longer than 768 seconds cannot fit a SONATE-2 Auto page. The same minimum
 applies to each approved SONATE-2 Auto continuation. Resuming the sealed tail
 of a standard bulk transfer keeps its original repetition count. A noise
@@ -348,7 +358,9 @@ can lose the field.
 
 During a return, other stations transmitting on the same channel enter
 the receiver's RF sum. The [ground path](../src/virtual_radio/packet_relay.cpp)
-uses power, station gains, indoor losses and free-space attenuation.
+uses power, station gains, indoor loss at the receiver and free-space
+attenuation. **Indoor loss** affects reception of both the satellite
+return and direct interference. It leaves the uplink to the relay alone.
 For a deliberately strong interfering path the model assumes clear land,
 each site's nonnegative elevation plus two metres of antenna height,
 and an effective Earth radius of four thirds the geometric radius.
@@ -375,9 +387,11 @@ when interpreting a result.
 
 ### Virtual page planning
 
-For a new SONATE-2 page, **Pass use → Auto** on a virtual radio screens
-the entire proposed transmission. A high peak alone says little about
-the two legs over several minutes. The planner first keeps the usual
+Virtual radios use the same [two-leg pass forecast](#prediction-confidence)
+as physical stations. The host models the actual signal separately.
+For a new SONATE-2 page, **Pass use → Auto** on a virtual radio also
+screens the entire proposed transmission. A high peak alone says little about
+the two legs over several minutes. The planner keeps the usual signal,
 visibility, prediction and tuning checks, then uses the public practice
 model to compare candidate windows. A declined window can still appear
 on the map. Check the pass outlook for the estimated usable positions
@@ -395,7 +409,8 @@ and the number needed. When none qualify, Auto offers no send.
   middle of the uplink and return. It checks the held transmit dial,
   receiver search width, oscillator allowance, drive, power, vertical
   antenna, obstruction, indoor loss and received carrier density after
-  reserve. The assumed listener uses the local **Noise** setting.
+  reserve. This virtual Auto check models a listener at Self with the
+  local **Noise** setting. Other can filter the resulting window.
 * In **each** trajectory at least five of eight scenarios must retain
   the page dimension plus four positions. Each wrong coordinate costs
   twice as much redundancy as an erasure. A page needing 54 therefore
@@ -414,9 +429,10 @@ observations or diagnostic log. No result authorizes a later transmission.
 
 Select **Full Map and Coordinates** above the map. Choose **Uplink (Self)** or
 **Downlink (Other)**, then click the site on a geographic map or globe.
-Right-click there places your station directly. A downlink site
-requires simultaneous visibility there. **Clear downlink** restores local
-coverage planning. The footprint alone cannot establish relay availability.
+Right-click there places your station directly. Choose Other to skip
+[broadcasts](#automatic-target-schedule) that miss that site.
+**Clear downlink** removes the receiver check. The footprint alone
+cannot establish relay availability or reception of a complete message.
 
 The full map offers the same **2D map**, **3D globe**, **Planetarium**
 and directional zooms as the other satellite views. Drag the globe or sky
@@ -442,7 +458,7 @@ Applied station choices are shared across the satellite maps in this
 session. Changing Self or accepting a Legacy GNSS fix updates the local
 site and its uncertainty radius. Matrix and Tunnel also share Other.
 Clearing Other on either map clears the destination for both. Tunnel
-displays the Matrix reception radius and plans for its center. Legacy,
+includes the Matrix reception radius in the coverage check. Legacy,
 Recovery and Screensaver show the same destination on their satellite
 maps. To keep Self across restarts use **Satellite Predictions → Files →
 Save predictions**. Other stays in memory.
@@ -456,9 +472,13 @@ receive dial preview while idle, then follows the session's tuning,
 including observation scans. The sideband dial includes the audio carrier
 offset. IC-7100 control uses
 the paired IC-7100 USB codec, left input and stereo playback. Tunnel
-sets the radio mode, dial and oscillator profile. **Gain (dBi)** is shared
-with Legacy and Matrix and affects the estimated downlink, including
-negative gain. Antenna gain has no effect on the selected TX power.
+sets the radio mode, dial and oscillator profile. **Gain (dBi)** shares
+the station setting with Matrix and Legacy. Tunnel defaults to **Auto**
+for both ground stations. The [vertical antenna model](matrix-satellite.md#antenna-gain-and-station-loss)
+allows 3 dB for installation at each end and up to 12 dB more per end
+near zenith. It uses each site's own elevation. Enter a numeric net
+gain including feed loss to replace those allowances in the forecast.
+Numeric **0 dBi** gives a flat reference. Gain leaves TX power unchanged.
 
 **FM-D drive.** Audio level sets deviation. On Auto, ordinary packets,
 active probes, noise and scheduled fields all use the paired IC-7100
@@ -487,14 +507,15 @@ See the [paired drive checks](matrix-satellite.md#transmitting-under-direct-cont
    stations.
 
    **Downlink loss** defaults to **145 dB (typical expectation)**. This
-   estimates outdoor loss *from* the spacecraft over useful parts of a pass,
-   including propagation, antenna pattern and polarization effects. Adjust it
-   for your path. **Margin** defaults to **6 dB** for uncertainty in the
+   estimates outdoor loss *from* the spacecraft, including propagation,
+   antenna pattern and polarization effects. The planner uses the larger
+   of this estimate and the geometric downlink loss including the selected
+   antenna model. **Margin** defaults to **6 dB** for uncertainty in the
    receiving conditions. The 13 dB option remains available. The reserve
    affects planning only and does not change the minimum Auto duration.
    **Indoor loss** starts at **0 dB** and attenuates the modeled signal as
-   well. Count each loss only once. Receive gain starts at **0 dBi**.
-   Fixed-duration simulations use the selected loss. Predicted SONATE-2
+   well. Count each loss only once. Fixed-duration simulations use
+   the selected loss alone. Predicted SONATE-2
    simulations [calculate both paths](#sonate-2-coverage) and leave the
    selection intact. **HF Best** is the default simulated two-path spread.
    **None** removes it.
@@ -503,7 +524,7 @@ See the [paired drive checks](matrix-satellite.md#transmitting-under-direct-cont
    modeled downlink C/N₀ of at least 12 dB plus 10 log₁₀(nominal rate)
    plus the requested reserve. This engineering estimate gives 100× a
    nominal 3 dB advantage. It cannot predict which individual replies
-   will arrive. Simulation permits testing below reserve and flags it.
+   will arrive. Fixed-duration simulation permits testing below reserve.
    For SONATE-2, **Pass use → Auto**, **Page · one pass** and a percentage
    schedule use fixed 96-character analog fields for unsigned text up to
    16 packed source bytes. **Sensitive** carries one byte at 12.5 bit/s.
@@ -523,11 +544,13 @@ See the [paired drive checks](matrix-satellite.md#transmitting-under-direct-cont
    standard packet attempt, so use scheduled fields for small high-sensitivity
    SONATE-2 text. Live scheduling requires at least 24 dB-Hz modeled USB-D
    C/N₀ for Sensitive or 32 dB-Hz for a pair, after the requested reserve. The scheduled preview shows
-   this comparison. At the defaults, about 46 dB-Hz before the reserve leaves
+   this comparison. With numeric 0 dBi and 145 dB outdoor loss, the
+   **scalar reference** of about 46 dB-Hz before the 6 dB reserve leaves
    **40 dB-Hz after margin**, about **16 dB** above the Sensitive threshold
    or **8 dB** above the paired one. Selecting 10 dB of indoor loss
-   leaves about 30 dB-Hz, so Auto tries Sensitive. Live planning
-   checks this estimate separately from pass visibility. The
+   leaves about 30 dB-Hz, so only Sensitive meets this reference.
+   The [pass forecast](#prediction-confidence) can admit fewer positions
+   once it checks the two actual paths. The
    [antenna and propagation model](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
    does not establish the actual loss at a given site or predict whether the
    satellite will repeat a particular uplink.
@@ -747,10 +770,30 @@ same checked trajectory. An orbit change requires review of an armed plan.
 Check the **TX preview** for the specific draft and pass. A usable
 interval depends on geometry, signal reserve, carrier uncertainty and
 how much work fits before loss of contact. A local rise alone cannot
-establish a common window. **Other** adds the intended receiving site.
-Without it the planner estimates both legs at **Self**. The indicated
+establish a feasible broadcast. The planner first estimates both legs
+at **Self**, then checks the fixed window at **Other** when set. The indicated
 receiver is a planning assumption based on the chosen listening profile.
 The sender cannot know a remote station’s actual search capacity.
+
+In the preview and outlook, **Self return** identifies the local check.
+**Self → Other** identifies the check at the selected receiver.
+**Auto vertical** or **net gain** identifies the antenna assumption.
+Compare usable and required exchanges or positions as well as the
+uplink and downlink margins. For each exchange,
+the forecast uses the planned watts, frequency, slant range, station
+radius and [antenna model](matrix-satellite.md#antenna-gain-and-station-loss)
+on the appropriate leg. A usable exchange needs a modeled packet input
+at the spacecraft of at least −113 dBm and a downlink that clears its
+profile threshold after indoor loss, noise and reserve. Raising uplink
+power cannot strengthen a regenerated reply.
+
+For a scheduled SONATE-2 page, count the distinct positions on usable
+replies. For ordinary trains, the planner checks whether the surviving
+exchanges can recover each protected record, including initialization
+and repair. A few weak exchanges need not cost an entire page. A good
+average alone cannot establish a fit. The [usable reply fraction](#sonate-field-profile-and-reply-planning),
+interruption checks and virtual practice scenarios address additional
+risks. None establishes actual packet capture or delivery.
 
 **ISS without updates.** Both packet bands use the same orbit and
 timing allowance. The larger Doppler shift at 437.825 MHz can rule out
@@ -761,13 +804,15 @@ pass beyond the displayed allowance, so refresh the orbit when possible.
 For a short unsigned message, compare **Rate divider → 1×** and
 **Pass use → Page** at both stations if the path supports full-rate
 FM-D. Its wider frequency allowance and shorter train can sometimes
-fit when Auto cannot. It needs a stronger signal. In the
-[two-week replay](../_ref/satellite/Astra-6.3/iss-aging.md), Auto had
-no complete window on either band. Of the first FM-D offers, 43 of 69
-on VHF and 7 of 11 on UHF stayed within the later orbit’s limits for
-the whole train. The rest failed at least one check. These figures
-measure agreement between predictions. They cannot verify activation,
-relay capture or delivery.
+fit when Auto cannot. It needs a stronger signal. Repeating the
+[two-week orbit comparison](../_ref/satellite/Astra-6.3/iss-aging.md)
+with an explicit 12 dBi net gain at each ground station preserves the
+original sample. Auto rate had no complete window on either band.
+Of the first FM-D offers, 43 of 69 on VHF and 7 of 11 on UHF stayed
+within the later orbit’s limits for the whole train. With 0 dBi net
+gain, the new downlink check excludes all 11 UHF opportunities before
+the orbit comparison. The 12 dBi case isolates orbit errors. It does
+not describe a typical vertical or verify activation, capture or delivery.
 
 **SONATE-2 without updates.** Count from the epoch of the elements.
 A short page can sometimes fit around day ten. Check the preview for
@@ -784,10 +829,11 @@ agreement between predictions and cannot establish delivery.
 [The planner](../src/gui/tunnel/coverage.cpp) checks the following for
 manual and automatic rate selections, including partial sends.
 
-* Reserve a second for clock skew plus the predicted displacement and
-  larger site radius divided by 7.5 km/s at each edge. The displacement
+* At each station reserve a second for clock skew plus the sum of the
+  predicted displacement and that site's radius divided by 7.5 km/s
+  at each edge. The displacement
   keeps growing. A grazing pass can cost more than this along-track estimate.
-* Sample both sites at two-second intervals and the endpoints. Keep
+* Sample the local path at two-second intervals and the endpoints. Keep
   contiguous intervals above 5° after allowing for line-of-sight rotation
   and station location uncertainty at the declared height. A gap near
   culmination can split a pass in two. A sample grid is an engineering
@@ -803,12 +849,17 @@ manual and automatic rate selections, including partial sends.
   carrier from the same capture. See [search limits](#receiving-a-displaced-signal).
   The preview gives modeled TX and RX error alongside the corresponding
   allowances. The receiver scenario uses the selected local profile and
-  oscillator declaration, including when **Other** changes the geometry.
+  oscillator declaration, including for the separate **Other** check.
   It cannot measure a distant station's hardware, clock or processing load.
   A measurement or a wider search never establishes delivery.
 * Fit the required exchanges inside one contiguous window, preserving
-  the selected repair, margin and partial-send rules. The sender checks
-  the approved trajectory and the planned interval on preparation, then
+  the selected repair, margin and partial-send rules. For **Other**,
+  recheck the fixed exchange interval with the remote site's elevation,
+  radius, Doppler uncertainty and signal budget. Each station's edge guard
+  uses its own radius and horizon. A failed check rules out the whole local pass,
+  including any alternative window across a Doppler gap or a prediction
+  handoff. The sender checks the approved trajectory and the planned
+  interval on preparation, then
   checks the actual exchange again before keying. Changes cannot move or
   extend an approved window.
 
@@ -1668,7 +1719,7 @@ Auto takes an earlier 50× opportunity before waiting for a longer 100× pass.
 If neither fits, the preview reports the shortfall. Auto never drops to a
 faster profile. At manual rates through 5× the base preference is three
 complete sweeps, and at 10× and 25× it is two. Auto adds whole sweeps
-to meet the [shared-pass minimum](#automatic-target-schedule). It can reduce
+to meet the [local pass minimum](#automatic-target-schedule). It can reduce
 the base count only if the remaining sweeps still meet that minimum.
 
 SONATE-2 uses its
@@ -1715,15 +1766,16 @@ as possible. A fast radio waits in receive between scheduled exchanges.
 Slow turnaround cannot extend the approved closing time.
 
 The default **Predicted pass** searches the next 24 hours using local
-orbital elements and the selected sites. The simulation masks elevations
+orbital elements and Self's location. The simulation masks elevations
 below 10° to approximate vegetation or rooftops. **Clear horizon · 5°**
 uses the less obstructed interval. The preview shows peak elevation,
-remaining overlap and the time lost compared with a 5° horizon. This is a
+local visibility and the time lost compared with a 5° horizon. This is a
 simple engineering assumption. It cannot predict specific trees, obstacles
-or local RF conditions. A fixed duration replaces this geometry for
-controlled comparisons. Auto compares complete trains across relays to
-find the earliest usable simulated opportunity. In live operation a
-downlink site can only shorten a transmit window. IC-7100 Auto listening
+or local RF conditions. If Other is set, the fixed exchange interval must
+also clear that mask at the receiving area. A fixed-duration simulation
+replaces the orbital geometry and omits that check. Auto compares complete
+trains across relays to find the earliest usable simulated opportunity.
+IC-7100 Auto listening
 follows local visibility even if the destination is outside the footprint.
 Transmission still requires a valid prediction covering the exchange.
 
@@ -1744,7 +1796,7 @@ Simulation-only settings are hidden during live operation.
 **Pass use → Auto** uses bulk for attachments, signed messages, longer text and
 1×–3× traffic. It starts with one sweep at 1× or 25× and slower and two at
 2× through 10×. It adds complete sweeps until it covers at least half of
-the shared pass. Auto at 25× or slower declines a transfer without a
+the local pass. Auto at 25× or slower declines a transfer without a
 single-pass fit. For large transfers, choose a faster divider or explicitly
 use **Shortest** (one bulk sweep), **2 sweeps**, **3 sweeps** or a percentage
 of the pass. **Shortest**, **2 sweeps** and **3 sweeps** select bulk.
@@ -1815,6 +1867,8 @@ The generic developer suites exercise all eight dividers at ten downlink losses 
 An ordinary run reports received, failed and stopped trials separately
 from unavailable pass-use rows and skipped relays. Missing coverage or an
 unsupported-only run cannot establish a successful test.
+For a predicted pass the grid uses the local span and checks whether
+the selected receiving area can see the satellite throughout that span.
 
 The **Test SONATE-2** grid measures the existing packet modes. Use the
 scheduled simulation through **Simulation → SONATE-2 → Predicted pass** to
@@ -1871,9 +1925,10 @@ predicted passes use an orientation fixed in inertial space during the pass.
 The [operator](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/)
 specifies a 500 mW half-duplex digipeater, activated separately from the
 other payloads. All forecasts assume that it is active. Check its status
-independently. Simulation uses the selected sites, orbit, common visibility
-and ground antenna gain. It calculates the two paths separately and disables
-manual **Downlink loss**. **Auto** models 50 W into a ground vertical.
+independently. After the pass check, simulation uses the actual modeled
+receiver at the center of Other, or Self if Other is clear. It calculates
+the two paths separately with the selected ground antenna gain and disables
+manual **Downlink loss**. **TX power → Auto** models 50 W.
 Auto percentages scale that power. Fixed settings use the selected watts. **TX Volume** affects live audio
 only. Simulations assume nominal uplink AFSK deviation, since actual
 deviation depends on the transmitter and audio chain. Indoor loss
@@ -1889,7 +1944,8 @@ the causes of lost exchanges and the range of modeled midpoint C/N₀ for
 actual replies. These estimates do not change live transmit permissions,
 power, timing or retries.
 
-For a **50×** short page, look for at least **267.2 s** of common visibility.
+For a **50×** short page, look for at least **267.2 s** of simultaneous
+visibility covering the scheduled exchanges.
 In the [Cedar Park coverage study](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)
 this took roughly an **11° peak** over a clear 5° horizon or a **25° peak**
 above a 10° tree line. Those are rounded planning estimates for that orbit.

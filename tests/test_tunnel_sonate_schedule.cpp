@@ -1,4 +1,5 @@
 #include "gui/tunnel/session.hpp"
+#include "gui/tunnel/coverage.hpp"
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/station_time.hpp"
 
@@ -71,6 +72,7 @@ void approved_offer_is_concrete_and_frozen() {
     const auto epoch=mission.orbit(sonate->norad)->epoch_utc();
     Settings settings;
     settings.live=true;
+    settings.automatic_antenna=false; // Scalar reference with an explicit 0 dB net gain.
     settings.site=cedar;
     settings.callsign="AB3PI";
     settings.target="auto";
@@ -100,6 +102,7 @@ void approved_offer_is_concrete_and_frozen() {
     check(automatic->site==cedar,"approved pass lost its local timezone site");
     const auto* selected=tunnel::relay(automatic->relay_id);
     check(automatic->plan.window.repetitions&&automatic->end()>automatic->plan.window.open&&
+          automatic->plan.rf&&automatic->plan.rf->fits()&&
           automatic->receiver==mission.receiver(),
           "live Auto returned an incomplete or unbound approved pass");
     const auto parent=mission.orbit(selected->norad);
@@ -307,19 +310,45 @@ void paired_profile_calendar() {
           "balanced global calendar did not wrap predictably");
 }
 
+void field_link_thresholds() {
+    using namespace tunnel::sonate;
+    // Balanced alternates two paired fields and one quiet key. Exactly
+    // twenty-seven successful fields deliver the minimum 54 positions.
+    Schedule plan;
+    plan.sonate_profile=Profile::balanced;
+    plan.sonate_required=54;
+    plan.single_pass=true;
+    plan.train={96,1,4.,true,27};
+    plan.window={phase,phase+40*spacing,1,40};
+    std::vector<ExchangeMargins> margins(plan.exchanges(),{0.,0.,145.});
+    for(unsigned i=2;i<margins.size();i+=3)margins[i]={-100.,-100.,145.};
+    const auto exact=field_budget(plan,margins);
+    check(exact.fits()&&exact.required==54&&exact.viable==54&&
+          exact.uplink_margin_db==0&&exact.downlink_margin_db==0,
+          "Quiet keys affected the RF budget or an exactly usable paired field was dropped");
+    margins.front()={-.01,10.,135.};
+    const auto tx=field_budget(plan,margins);
+    margins.front()={10.,-.01,145.01};
+    const auto rx=field_budget(plan,margins);
+    check(!tx.fits()&&!rx.fits()&&tx.viable==52&&rx.viable==52&&
+          tx.uplink_margin_db<0&&rx.downlink_margin_db<0,
+          "A strong leg compensated for the other leg missing a complete field");
+}
+
 void automatic_profile() {
     using tunnel::sonate::Profile;
     const auto* relay=tunnel::relay("sonate-2");
     check(relay,"missing SONATE-2 relay");
     Settings s;
     s.live=true;
+    s.automatic_antenna=false;
     s.sonate_auto=true;
     const std::vector<Pass> full{{1001,1600,1300,35}};
     const auto plan=[&](const Outgoing* prior=nullptr) {
         return schedule(s,*relay,full,1000,5,false,prior);
     };
     const auto balanced=plan();
-    check(s.downlink.margin_db==6&&s.usable_reply_percent==50&&
+    check(!balanced.rf&&s.downlink.margin_db==6&&s.usable_reply_percent==50&&
           balanced.sonate_profile==Profile::balanced&&balanced.train.minimum_stripes==29&&
           balanced.active_fields==64&&balanced.expected_positions==64&&balanced.reply_risk,
           "default Auto failed to use the paired field calendar and its separate reply forecast");
@@ -356,7 +385,7 @@ void automatic_profile() {
     check(declined,"Auto admitted a live pass below both USB-D references");
     s.live=false;s.simulation_seconds=400;
     const auto weak=plan();
-    check(weak.window.repetitions&&weak.sonate_profile==Profile::sensitive,
+    check(weak.window.repetitions&&!weak.rf&&weak.sonate_profile==Profile::sensitive,
           "Auto prohibited a weak-link simulation at the live admission boundary");
 
     s.live=true;s.downlink.loss_db=145;s.multipass=true;
@@ -377,7 +406,7 @@ void automatic_profile() {
           "Auto profile selection exceeded the operator's pass-use percentage");
 }
 
-void automatic_shared_span() {
+void automatic_local_span() {
     using tunnel::sonate::Profile;
     const auto* relay=tunnel::relay("sonate-2");
     check(relay,"missing SONATE-2 relay");
@@ -385,7 +414,7 @@ void automatic_shared_span() {
     s.live=s.sonate_auto=true;
     s.downlink.loss_db=135;
     s.usable_reply_percent=100;
-    // The common interval is 601 s. The full 300.5 s minimum requires
+    // The local interval is 601 s. The full 300.5 s minimum requires
     // 76 four-second keys, even on a strong link with no assumed losses.
     const std::vector<Pass> one{{1001,1602,1300,35}};
     const auto plan=[&](double ready,const Outgoing* resume=nullptr) {
@@ -396,20 +425,20 @@ void automatic_shared_span() {
           fit.minimum_span_seconds==300.5&&fit.exchanges()==76&&
           fit.window.open==1298&&fit.window.close==1602&&
           fit.active_fields<fit.exchanges()&&fit.available_positions>=54,
-          "Auto failed to round the common visibility floor up to whole UTC keys");
+          "Auto failed to round the local visibility floor up to whole UTC keys");
     check(!plan(1298.01).window.repetitions,
-          "a late start recomputed half the shared duration from the remaining time");
+          "a late start recomputed half the local duration from the remaining time");
     const std::vector<Pass> two{one.front(),{2002,2402,2202,45}};
     const auto later=schedule(s,*relay,two,1302,2,false);
     check(later.window.repetitions&&later.window.open>=2002&&later.minimum_span_seconds==200,
-          "Auto failed to move an undersized late proposal to the next shared pass");
+          "Auto failed to move an undersized late proposal to the next local pass");
 
     Outgoing pending;
     pending.page=true;pending.sonate_required=54;pending.sonate_profile=Profile::balanced;
     pending.records.resize(1);pending.attempted.set(5);pending.last_key=1298;
     s.multipass=true;
     check(!plan(1001,&pending).window.repetitions,
-          "a pending page bypassed the shared duration floor after its previous key");
+          "a pending page bypassed the local duration floor after its previous key");
     s.multipass=false;
     s.sweep_policy=SweepPolicy::page;
     const auto page=plan(1302);
@@ -592,8 +621,9 @@ void checks() {
 int main() try {
     checks();
     paired_profile_calendar();
+    field_link_thresholds();
     automatic_profile();
-    automatic_shared_span();
+    automatic_local_span();
     approved_offer_is_concrete_and_frozen();
     local_schedule_time();
     wait_for_same_station_and_cancel();

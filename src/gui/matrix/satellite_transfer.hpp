@@ -25,8 +25,11 @@ struct SatelliteOpportunity {
     double launch_slack_seconds=0;
     // Prefer an immediate aligned opening within an already visible pass.
     bool prefer_current=false;
-    // Downlink service disk about peer. Independent of TX site uncertainty.
+    // Optional destination filter, independent of the local TX pass.
     unsigned reception_radius_miles=0;
+    // Explicit peer by default for callers supplying a receiver. The GUI
+    // disables this for the implicit return or default simulated listener.
+    bool check_receiver=true;
 };
 // Conditional planning assumes the selected relay is available. Its actual
 // operational state must be confirmed separately from visibility or budget.
@@ -120,6 +123,11 @@ struct SatelliteTransfer {
     // produce different drives later. Launch must retain both decisions.
     satellite::TxPower power{};
     bool usb_power=false;
+    // LEO timing and waveform belong to the broadcast. An applied RX
+    // point or disk has its own estimate for this exact reservation.
+    bool broadcast=false;
+    double coverage_fraction=0; // Zero on the local return fallback and GEO.
+    std::optional<double> receiver_margin_db{};
 };
 // Physical, local TX translation only. A fixed split gets the Doppler
 // trajectory in the audio. Otherwise track with the radio as usual and
@@ -141,19 +149,24 @@ double satellite_pass_watts(const satellite::Orbit&,SatelliteOpportunity,
 // Recheck the opening drive, waveform and remaining path at live launch.
 bool live_path_fits(const satellite::Orbit&,const SatelliteTransfer&,satellite::Adjustment,
     satellite::Site station,satellite::Site peer,unsigned reception_radius_miles,SatelliteSettings,double utc);
-// Planning uses only the forecast. Simulation adds an independently perturbed
+// A paired-mode caller must freeze both trains before checking either
+// receiver. This only fills the additional margin on a passing assessment.
+bool check_broadcast_receiver(const satellite::Orbit&,SatelliteOpportunity,
+    satellite::Site station,satellite::Site peer,SatelliteSettings,SatelliteTransfer&);
+// Planning uses only the forecast. Supply a local pass for LEO, never an
+// intersection with the optional destination. Simulation adds a perturbed
 // physical path. Conditional live planning carries no simulated path data.
 std::optional<SatelliteTransfer> plan_transfer(const satellite::Orbit&,SatelliteOpportunity,
     satellite::Site station,satellite::Site peer,SatelliteSettings,double utc,
     std::size_t payload_words,unsigned quiet,std::optional<unsigned> repeats={},
-    SatelliteSchedule schedule=SatelliteSchedule::simulated);
+    SatelliteSchedule schedule=SatelliteSchedule::simulated,bool* receiver_rejected=nullptr);
 struct SatellitePassAssessment {
     std::optional<SatelliteTransfer> transfer;
     // Positive extra downlink C/N0 which admitted a complete train on this
     // same window after recombining uplink noise. Absent when sensitivity
     // did not resolve the failure.
     std::optional<double> sensitivity_deficit_db;
-    enum Failure { none, no_path, off_band, unsupported_or_timing } failure=none;
+    enum Failure { none, no_path, off_band, unsupported_or_timing, receiver_unreachable } failure=none;
 };
 // Bounded diagnostic. Cache by pass, station and settings, not by UI frame.
 // Positive credits are used internally and never return a transmit plan.

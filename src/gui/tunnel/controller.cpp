@@ -75,6 +75,20 @@ double coordinate(const std::string& text,double limit) {
         throw Error("Check the station latitude and longitude.");
     return value;
 }
+// A rejected local offer has no remote quote, even when Other is set.
+std::string path_label(const Settings& s,const Schedule& plan) {
+    if(!plan.rf)return {};
+    const bool remote=plan.rf->fits()?s.destination.has_value():plan.receiver_excluded;
+    return std::string(remote?"Self → Other":"Self return")+
+        (s.automatic_antenna?" · Auto vertical · ":" · net gain · ")+broadcast_budget_label(plan);
+}
+void scalar_reference(std::ostream& line,const Settings& s,const tunnel::Relay& relay,const Schedule& plan) {
+    if(!plan.sonate_required||(!s.live&&!s.simulation_seconds))return;
+    const auto link=tunnel::link_budget(budget(s,relay));
+    line<<" · scalar reference "<<sonate_budget_label(link,plan.sonate_profile);
+    if(link.planning_cn0_db_hz<tunnel::sonate::planning_threshold(plan.sonate_profile))
+        line<<" · below profile reserve";
+}
 // The map can show passes that never enter the operating mask. Describe
 // their geometry separately, without feeding a horizon-only pass to TX.
 std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double now,
@@ -86,32 +100,46 @@ std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double
         if(!s.schedules(relay.id)||(resume&&!resume->relay_id.empty()&&resume->relay_id!=relay.id))continue;
         const auto horizon=mission.forecast(relay.id,now,0,86400);
         const auto operating=mission.forecast(relay.id,now,5,86400);
-        for(const auto& pass:horizon.passes) {
+        std::span<const satellite::Pass> horizon_pieces=horizon.passes;
+        while(!horizon_pieces.empty()) {
+            const auto pass=take_local_pass(horizon_pieces).extent;
             if(pass.end_utc<=now)continue;
             std::ostringstream line;
             line<<relay.name<<" · peak "<<satellite::station_time(s.site,pass.peak_utc)
                 <<" · "<<std::fixed<<std::setprecision(1)<<pass.peak_elevation_deg<<"° · ";
             const auto detail=line.view().size();
-            const auto window=std::ranges::find_if(operating.passes,[&](const auto& p) {
-                return p.end_utc>pass.start_utc&&p.start_utc<pass.end_utc&&p.end_utc>now;
+            // Retain the earlier part of an active pass in the Auto floor.
+            // The scheduler still checks each dated trajectory separately.
+            const auto first=std::ranges::find_if(operating.passes,[&](const auto& p) {
+                return p.end_utc>pass.start_utc&&p.start_utc<pass.end_utc;
             });
+            const auto after=std::find_if(first,operating.passes.end(),[&](const auto& p) {
+                return p.start_utc>=pass.end_utc;
+            });
+            const std::span<const satellite::Pass> windows{first,after};
+            const auto window=std::ranges::find_if(windows,[&](const auto& p){return p.end_utc>now;});
             if(pass.peak_elevation_deg<5)line<<"below 5° minimum";
-            else if(window==operating.passes.end())line<<"outside usable window";
+            else if(window==windows.end())line<<"outside usable window";
             else if(offer&&offer->relay_id==relay.id&&offer->plan.window.open>=pass.start_utc&&
-                    offer->plan.window.open<pass.end_utc)line<<"TX preview";
+                    offer->plan.window.open<pass.end_utc) {
+                line<<"TX preview";
+                if(offer->plan.rf)line<<" · "<<path_label(s,offer->plan);
+            }
             else if(offer&&window->start_utc>offer->plan.window.open)line<<"later pass";
             else try {
-                // Use the actual draft and both endpoints to explain a skipped
+                // Use the actual draft and optional receiver check to explain a skipped
                 // earlier pass. Never treat the diagnostic as an approval.
-                const auto plan=schedule(s,relay,{&*window,1},now+preparation_seconds(s,relay),
+                const auto plan=schedule(s,relay,windows,now+preparation_seconds(s,relay),
                                          size,file,resume,false,&mission);
                 if(!plan.window.repetitions) {
-                    if(plan.practice_positions)
+                    if(plan.rf&&!plan.rf->fits())line<<path_label(s,plan)<<" · pass skipped";
+                    else if(plan.receiver_excluded)
+                        line<<"Other outside broadcast coverage or RX allowance · pass skipped";
+                    else if(plan.practice_positions)
                         line<<"Virtual Auto · "<<*plan.practice_positions<<" usable positions estimated · "
                             <<plan.sonate_required+practice_repair_reserve<<" needed with repair reserve";
                     else if(!mission.displacement_km(relay.norad,window->start_utc,window->start_utc))
                         line<<"prediction unavailable";
-                    else if(s.destination)line<<"no usable window for both sites";
                     else {
                         const auto limit=coverage(s,mission,relay,plan.divider,plan.sonate_required!=0,
                                                   window->peak_utc,window->peak_utc);
@@ -124,8 +152,9 @@ std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double
                                 <<" Hz vs ±"<<limit.receiver_hz<<" Hz) · refresh Satellite Predictions";
                         else line<<"too little guarded visibility";
                     }
+                    scalar_reference(line,s,relay,plan);
                     if(plan.minimum_span_seconds>0.)
-                        line<<" · Auto needs ≥"<<std::ceil(plan.minimum_span_seconds)<<" s (50% of shared pass)";
+                        line<<" · Auto needs ≥"<<std::ceil(plan.minimum_span_seconds)<<" s (50% of local pass)";
                 } else if(plan.partial)line<<"partial · "<<plan.exchanges()<<" fields";
                 else if(!mission.displacement_km(relay.norad,plan.window.open,
                         std::min(plan.window.close,plan.window.open+plan.exchanges()*plan.train.exchange)))
@@ -135,7 +164,7 @@ std::string pass_outlook(const tunnel::Mission& mission,const Settings& s,double
             // Report the nearest operating pass, even when an earlier
             // below-mask pass is the first row on the map. Diagnostics
             // never substitute for an approved TX window.
-            if(!offer&&window!=operating.passes.end()&&(!first_peak||pass.peak_utc<*first_peak)) {
+            if(!offer&&window!=windows.end()&&(!first_peak||pass.peak_utc<*first_peak)) {
                 first_peak=pass.peak_utc;
                 blocked="Next "+std::string(relay.name)+" pass · "+line.str().substr(detail);
             }
@@ -336,7 +365,9 @@ struct Controller::Impl {
         choices(loss,std::to_string(tunnel::DownlinkConfig::typical_loss_db),
                 numbers({100,110,115,120,125,130,135,140,145,150,155,160,170,180,190,200}," dB"));
         for(auto& option:loss.options)if(option.id==loss.selected)option.label+=" (typical expectation)";
-        choices(f(F::tunnel_gain),"0",ui::satellite_gain_options());
+        auto gain=ui::satellite_gain_options();
+        gain.insert(gain.begin(),{"auto","Auto"});
+        choices(f(F::tunnel_gain),"auto",std::move(gain));
         choices(f(F::tunnel_margin),std::to_string(tunnel::DownlinkConfig::default_margin_db),
                 numbers({0,3,6,10,13,15,20,23,30}," dB"));
         choices(f(F::tunnel_indoor),"0",numbers({0,10,13,20,23}," dB"));
@@ -456,7 +487,10 @@ struct Controller::Impl {
         s.echo=s.live&&f(F::tunnel_monitor_echo).checked;
         s.volume=audio_controls::volume_gain(f(F::tunnel_volume).selected);
         auto& d=s.downlink;
-        d.loss_db=value(F::tunnel_downlink_loss);d.antenna_gain_db=std::stoi(f(F::tunnel_gain).selected);
+        d.loss_db=value(F::tunnel_downlink_loss);
+        const auto& gain=f(F::tunnel_gain).selected;
+        s.automatic_antenna=gain=="auto";
+        d.antenna_gain_db=s.automatic_antenna?0.:std::stoi(gain);
         d.margin_db=value(F::tunnel_margin);d.indoor_loss_db=value(F::tunnel_indoor);
         d.spread=s.live||f(F::tunnel_spread).selected=="hf"?tunnel::Spread::hf_best:tunnel::Spread::none;
         return s;
@@ -646,7 +680,8 @@ struct Controller::Impl {
             if(draw) {
                 draw_map(*view,s,now);
             }
-            map_label=s.destination?"Planning for both stations":"Planning for local coverage";
+            map_label=s.destination&&(s.live||!s.simulation_seconds)?
+                "Local pass · Other screens coverage":"Planning for local coverage";
             const auto fc=target?view->forecast(target->id,now,5,86400):tunnel::Forecast{};
             if(target) {
                 if(draw){scale=tuner(*target,fc);++tuner_revision;}
@@ -673,6 +708,8 @@ struct Controller::Impl {
                 const auto& plan=tx.window;
                 const auto seconds=tx.train.exchange*tx.exchanges();
                 std::ostringstream line;
+                if(tx.rf&&!tx.rf->fits())line<<path_label(s,tx)<<" · pass skipped · ";
+                else if(tx.receiver_excluded)line<<"Other outside broadcast coverage or RX allowance · pass skipped · ";
                 if(tx_offer)line<<"TX "<<target->name<<" · "
                     <<schedule_window_label(s.site,plan.open,tx_offer->end())<<" · ";
                 if(tx.sonate_required) {
@@ -706,6 +743,7 @@ struct Controller::Impl {
                     line<<" · ";
                 }
                 if(tx_offer)line<<prediction_label(fc,now,tx_offer)<<" · ";
+                if(tx.rf&&tx.rf->fits())line<<path_label(s,tx)<<" · ";
                 if(tx.sonate_required)line<<"scheduled analog · 96-character fields · "
                     <<(tunnel::sonate::bytes_per_field(tx.sonate_profile)==1?12.5:25.)
                     <<" bit/s during active fields";
@@ -722,7 +760,7 @@ struct Controller::Impl {
                 line<<" · "<<std::fixed<<std::setprecision(1)<<seconds<<" s";
                 if(tx.minimum_span_seconds>0.) {
                     line<<(plan.repetitions?" scheduled":" required by format")
-                        <<" · Auto minimum "<<tx.minimum_span_seconds<<" s (50% of shared pass)";
+                        <<" · Auto minimum "<<tx.minimum_span_seconds<<" s (50% of local pass)";
                     if(!plan.repetitions&&tx.sonate_required&&
                        tx.minimum_span_seconds>tunnel::sonate::max_pass_slots*tunnel::sonate::spacing)
                         line<<" · exceeds 96-slot calendar";
@@ -735,17 +773,12 @@ struct Controller::Impl {
                     line<<" · standard field · relay may shorten long packets";
                 if(tx.extra_repair)line<<(tx.sonate_required?" · extra repair for fades":" · Auto chose extra repair for fades");
                 if(tx.limited_repair)line<<" · limited interruption reserve";
-                if(tx.sonate_required&&(s.live||s.simulation_seconds)) {
-                    const auto link=tunnel::link_budget(budget(s,*target));
-                    line<<" · "<<sonate_budget_label(link,tx.sonate_profile);
-                    if(link.planning_cn0_db_hz<tunnel::sonate::planning_threshold(tx.sonate_profile))
-                        line<<" · below profile reserve";
-                }
+                scalar_reference(line,s,*target,tx);
                 if(s.live) {
                     if(!plan.repetitions)line<<(tx.sonate_required?" · no scheduled field window in 24 h":" · no schedulable window in 24 h");
                     else if(!tx_offer)line<<" · "<<schedule_time_label(s.site,plan.open);
                     if(plan.repetitions&&plan.close-plan.open+.001<seconds)line<<" · partial";
-                    const double planned_end=std::min(plan.close,plan.open+seconds);
+                    const double planned_end=tx.end();
                     const auto limit=coverage(s,*view,*target,tx.divider,tx.sonate_required!=0,
                                               plan.open,planned_end);
                     if(!tx_offer)line<<" · "<<prediction_label(fc,now,tx_offer);
@@ -1207,12 +1240,29 @@ struct Controller::Impl {
                         }
                         const auto mask=relay_settings.simulation_clear_horizon?5:10;
                         const auto geometry=pass_geometry(relay_settings,*pass_predictions,r,pass_anchor_utc,86400,mask);
-                        if(geometry.empty()) {
+                        // The suite uses a whole local pass as its fixture. A
+                        // destination can veto it, never shorten the fixture.
+                        std::span<const satellite::Pass> pieces=geometry;
+                        const satellite::Pass* selected=nullptr;
+                        while(!pieces.empty()) {
+                            const auto local=take_local_pass(pieces);
+                            // A one-trajectory fixture cannot bridge an expiry
+                            // or substitute just one side of a split parent.
+                            if(local.pieces.size()!=1)continue;
+                            const auto& pass=local.pieces.front();
+                            if(!simulated_receiver_covers(relay_settings,*pass_predictions,r,
+                                                          pass.start_utc,pass.end_utc))continue;
+                            selected=&pass;
+                            break;
+                        }
+                        if(!selected) {
                             ++skipped;
-                            append_log("Skipped "+std::string(r.id)+" · no predicted common pass in the current forecast.\n");
+                            append_log("Skipped "+std::string(r.id)+(geometry.empty()?
+                                " · no local pass in the current forecast.\n":
+                                " · no whole local pass meets the prediction and receiver checks.\n"));
                             continue;
                         }
-                        const auto& pass=geometry.front();
+                        const auto& pass=*selected;
                         const double duration=pass.end_utc-pass.start_utc;
                         const auto baseline=pass_geometry(relay_settings,*pass_predictions,r,
                             pass_anchor_utc,86400,5);

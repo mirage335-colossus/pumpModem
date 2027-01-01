@@ -203,7 +203,7 @@ const tunnel::Relay* choose(const tunnel::Mission& mission,const Settings& s,dou
             if(plan.window.repetitions)score=plan.window.open-utc+(plan.partial?forecast_seconds:0.);
         } else {
             // Passive tracking is local and independent of TX preferences.
-            // Live transmission uses offer_pass with both sites instead.
+            // Live transmission screens Other only after selecting a broadcast.
             const auto f=mission.forecast(r.id,utc,5,forecast_seconds);
             score=f.current?-f.current->peak_elevation_deg:f.next?f.next->start_utc-utc:1e20;
         }
@@ -223,14 +223,11 @@ double masked_seconds(const satellite::Pass& visible,std::span<const satellite::
 std::vector<satellite::Pass> pass_geometry(const Settings& s,const tunnel::Mission& mission,
         const tunnel::Relay& relay,double ready,double horizon,double minimum) {
     // Apply the same model handoff as Mission::forecast. A checked
-    // trajectory can expire before a later common-visibility opportunity.
+    // trajectory can expire before a later broadcast opportunity.
     const auto predict=[&](double at,double span) {
         auto orbit=mission.tracking_orbit(relay.norad,at);
         if(!orbit)return std::vector<satellite::Pass>{};
         const auto adjustment=mission.correction(relay.norad,at).value_or(satellite::Adjustment{});
-        if(s.destination)
-            return satellite::predict_common_passes(*orbit,s.site,*s.destination,at,span,
-                                                    adjustment,minimum,0);
         return satellite::predict_passes(*orbit,s.site,at,span,adjustment,minimum);
     };
     const auto checked=mission.tracking_orbit(relay.norad,ready);
@@ -298,15 +295,9 @@ Train train_for(const Settings& s,unsigned divider,std::size_t bytes,bool file) 
     return {stripes,sweeps,exchange_seconds(divider,.35,page),page,minimum};
 }
 
-double minimum_auto_span(const Settings& s,const satellite::Pass& window,
-                         std::span<const satellite::Pass> shared) {
+double minimum_auto_span(const Settings& s,const satellite::Pass& local) {
     if(s.sweep_policy!=SweepPolicy::automatic||s.pass_percent)return 0.;
-    for(const auto& pass:shared)
-        if(window.start_utc>=pass.start_utc&&window.end_utc<=pass.end_utc)
-            return auto_pass_fraction*(pass.end_utc-pass.start_utc);
-    // A scheduler window must always be contained in its parent. A missing
-    // parent must never turn off the minimum or authorize a smaller plan.
-    throw Error("Missing shared visibility for the automatic pass window.");
+    return auto_pass_fraction*(local.end_utc-local.start_utc);
 }
 
 Window complete_window(std::span<const satellite::Pass> passes,double now,unsigned percent,const Train& t,
@@ -398,24 +389,7 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
     std::vector<satellite::Pass> geometry, unmasked_geometry;
     satellite::Pass simulated{};
     const bool predicted=!s.live&&s.simulation_seconds==0;
-    if(s.live&&s.destination) {
-        // Keep the local approved forecast as an independent hard bound.
-        // The second station can only shorten the usable common window.
-        if(predictions) {
-            const double from=passes.empty()?ready:std::min(passes.front().start_utc,ready);
-            const auto common=pass_geometry(s,*predictions,relay,from,ready+forecast_seconds-from,5);
-            for(const auto& local:passes)for(const auto& remote:common) {
-                const double begin=std::max(local.start_utc,remote.start_utc);
-                const double end=std::min(local.end_utc,remote.end_utc);
-                if(end<=begin)continue;
-                auto overlap=remote;
-                overlap.start_utc=begin;overlap.end_utc=end;
-                overlap.peak_utc=std::clamp(remote.peak_utc,begin,end);
-                geometry.push_back(overlap);
-            }
-        }
-        passes=geometry;
-    } else if(!s.live&&s.simulation_seconds>0) {
+    if(!s.live&&s.simulation_seconds>0) {
         const double duration=s.simulation_seconds;
         simulated={0,duration,duration/2,90};
         passes=std::span(&simulated,1);ready=0;
@@ -440,12 +414,13 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
     }
     const auto fixed=resume?resume->divider:s.divider;
     if(resume&&s.divider&&s.divider!=fixed)throw Error("Divider changed. Discard the pending send first.");
+    const bool screen=screen_broadcast(s,predictions);
     const auto rates=fixed?std::span(&fixed,1):std::span<const unsigned>(auto_dividers);
     std::array<Schedule,2> candidates{};
     std::size_t count=0;
     for(const auto d:rates) {
         if(!available(relay,d))continue;
-        if(!s.divider&&s.live&&planning_margin_db(budget(s,relay),d)<0)continue;
+        if(!screen&&!s.divider&&s.live&&planning_margin_db(budget(s,relay),d)<0)continue;
         auto& candidate=candidates[count++];
         candidate.divider=d;
         if(resume)candidate.train={resume->total()-resume->next,1,exchange_seconds(d),false};
@@ -459,23 +434,18 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
         if(!reason.empty())throw Error(std::string(reason));
         throw Error("Auto below downlink reserve. Check loss, gain and margin.");
     }
-    const auto shared=passes;
-    std::vector<satellite::Pass> windows;
-    if(s.live&&predictions) {
-        // Both automatic bulk rates share the same physical sideband
-        // receiver. A fixed selection has exactly one profile.
-        windows=usable_windows(s,*predictions,relay,candidates[0].divider,false,passes);
-        passes=windows;
-    }
-    // Time first, sensitivity second. A later long pass must never
-    // displace an earlier opportunity to deliver a complete page.
-    for(const auto& pass:passes) {
+    auto empty=candidates[count-1];
+    const auto viable=[&](Schedule& plan) {
+        if(!screen)return true;
+        plan.rf=broadcast_budget(s,*predictions,relay,plan,bytes,false,resume);
+        if(plan.rf->fits())return true;
+        if(!empty.receiver_excluded)empty.rf=plan.rf;
+        return false;
+    };
+    const auto complete=[&](const satellite::Pass& pass,double minimum,bool& fits_time)->std::optional<Schedule> {
         std::optional<Schedule> page_fallback;
-        // A paused bulk transfer already has a sealed tail and a fixed
-        // repetition count. Noise is always one exchange.
-        const double minimum=resume||noise?0.:minimum_auto_span(s,pass,shared);
         for(std::size_t i=0;i<count;++i) {
-            auto& c=candidates[i];
+            auto c=candidates[i];
             c.predicted_geometry=predicted;
             c.predicted_overlap_seconds=pass.end_utc-pass.start_utc;
             c.predicted_pass_start_utc=pass.start_utc;
@@ -484,6 +454,8 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
             c.minimum_span_seconds=minimum;
             c.window=complete_window(std::span(&pass,1),ready,noise||resume?0:s.pass_percent,c.train,minimum);
             if(!c.window.repetitions)continue;
+            fits_time=true;
+            if(!viable(c))continue;
             // A live window starts at a 5-degree horizon. Reserve the outer
             // tenth at each end for possible local obstructions. Simulations
             // use their own horizon and explicit additional occlusion.
@@ -500,19 +472,40 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
         // If this is the only fitting rate, keep it schedulable. When both
         // rates fit but miss the worst-case screen, choose 50x for its
         // additional repair symbols. Both must meet the live link budget.
-        if(page_fallback)return *page_fallback;
-    }
-    // No complete fit. An explicitly selected bulk policy may still
-    // split work across approvals. Keep the shortest eligible train.
-    auto result=candidates[count-1];
-    if(!result.single_pass&&s.live)for(const auto& pass:passes) {
-        result.window=partial_window(pass,ready,s.pass_percent,result.train.exchange,result.exchanges());
-        if(result.window.repetitions) {
-            result.window.repetitions=std::max(1u,result.train.sweeps);
+        return page_fallback;
+    };
+    std::optional<Schedule> partial;
+    while(!passes.empty()) {
+        const auto local=take_local_pass(passes);
+        // Local Doppler holes can produce several fragments. Choose just one
+        // plan for this parent before Other is allowed to exclude the pass.
+        const auto windows=broadcast_windows(s,predictions,relay,candidates[0].divider,false,local);
+        const double minimum=resume||noise?0.:minimum_auto_span(s,local.extent);
+        if(!empty.minimum_span_seconds)empty.minimum_span_seconds=minimum;
+        std::optional<Schedule> selected;
+        bool fits_time=false;
+        for(const auto& pass:windows) {
+            selected=complete(pass,minimum,fits_time);
+            if(selected)break;
+        }
+        if(selected) {
+            if(receiver_accepts(s,predictions,relay,local,*selected,empty,bytes,resume))return *selected;
+            continue;
+        }
+        // Only explicit bulk policies may split work across approvals.
+        // A vetoed complete train must never turn into a shorter approval.
+        if(fits_time||empty.single_pass||!s.live||partial)continue;
+        auto tail=candidates[count-1];
+        for(const auto& pass:windows) {
+            tail.window=partial_window(pass,ready,s.pass_percent,tail.train.exchange,tail.exchanges());
+            if(!tail.window.repetitions)continue;
+            tail.window.repetitions=std::max(1u,tail.train.sweeps);
+            if(!viable(tail))continue;
+            if(receiver_accepts(s,predictions,relay,local,tail,empty,bytes,resume))partial=tail;
             break;
         }
     }
-    return result;
+    return partial.value_or(empty);
 }
 
 bool blocked_in_simulation(const Settings& s,const Schedule& plan,std::size_t index) {
@@ -645,14 +638,11 @@ std::size_t Outgoing::total() const {
     if(page&&page_exchanges)return page_exchanges;
     return records.size()*tunnel::stripes_per_record(divider,page)*repetitions;
 }
-Bytes Outgoing::payload() const {
-    if(sonate_required)throw Error("Scheduled fields require an absolute UTC position.");
-    if(!pending())throw Error("No pending Tunnel payload.");
+RecordStep record_step(std::size_t next,std::size_t records,std::size_t per) {
     // Four public slots allow neighboring source cells to alternate. Finish
     // every sweep of a group before recycling those slots for a larger file.
-    const auto per=tunnel::stripes_per_record(divider,page)*repetitions;
     const auto base=4*(next/(4*per));
-    const auto active=std::min<std::size_t>(4,records.size()-base);
+    const auto active=std::min<std::size_t>(4,records-base);
     const auto index=next-base*per;
     const auto cycle=index/active;
     // Deterministically dephase record slots at each stripe/repetition cycle.
@@ -665,7 +655,13 @@ Bytes Outgoing::payload() const {
     rotation=(rotation^(rotation>>27))*0x94d049bb133111ebULL;
     rotation^=rotation>>31;
     const unsigned slot=static_cast<unsigned>((index%active+rotation%active)%active);
-    return tunnel::Sender(records[base+slot],divider,repetitions,slot,page).payload_at(cycle);
+    return {base+slot,cycle,slot};
+}
+Bytes Outgoing::payload() const {
+    if(sonate_required)throw Error("Scheduled fields require an absolute UTC position.");
+    if(!pending())throw Error("No pending Tunnel payload.");
+    const auto at=record_step(next,records.size(),tunnel::stripes_per_record(divider,page)*repetitions);
+    return tunnel::Sender(records[at.record],divider,repetitions,at.slot,page).payload_at(at.cycle);
 }
 tunnel::Receiver& Memory::listen_to(const Settings& s,const tunnel::Relay& relay,unsigned d,bool page) {
     auto& rx=listeners[std::string(relay.id)+"/"+std::to_string(d)+(page?"/page":"/bulk")];
@@ -942,6 +938,11 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
                                  nullptr,noise,&mission);
         divider=selected.divider;
         if(!selected.window.repetitions) {
+            if(selected.rf&&!selected.rf->fits())
+                throw Error(std::string(selected.receiver_excluded?"Other":"Local")+
+                    " RF budget insufficient · "+broadcast_budget_label(selected));
+            if(selected.receiver_excluded)
+                throw Error("Other cannot cover the planned broadcast. Check the destination or clear Other.");
             if(s.live)throw Error("No usable fit in 24 h. Choose a faster divider or explicit multi-pass sweeps.");
             throw Error("No fit in the simulated pass. Choose a longer pass or a faster divider.");
         }
@@ -969,6 +970,29 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     if(s.live&&sending&&!coverage(s,mission,*relay,divider,selected.sonate_required!=0,
                                   plan.open,planned_end).fits())
         throw Error("Pass no longer fits the visibility or Doppler allowance. Review and re-arm.");
+    if(s.live&&sending) {
+        // Recheck this exact offer after station acquisition. If preparation
+        // missed UTC keys they cannot contribute to a one-pass RF budget.
+        auto remaining=selected;
+        if(remaining.sonate_required) {
+            const auto ready=now()+.95;
+            auto count=remaining.exchanges();
+            while(count&&remaining.window.open<ready) {
+                remaining.window.open+=remaining.train.exchange;
+                --count;
+            }
+            if(!count)throw Error("Approved pass expired. Review and re-arm.");
+            remaining.window.page_exchanges=count;
+        }
+        for(bool other:{false,true}) {
+            if(other&&!s.destination)break;
+            remaining.rf=broadcast_budget(s,mission,*relay,remaining,bytes,other,continuing?&state.tx:nullptr);
+            if(!remaining.rf->fits())
+                throw Error(std::string("Approved pass no longer meets the RF budget · ")+
+                    (other?"Other · ":"Self · ")+broadcast_budget_label(remaining)+". Review and re-arm.");
+        }
+        selected.rf=remaining.rf;
+    }
     auto channel=budget(s,*relay);
     const bool scheduled=selected.sonate_required!=0;
     if(scheduled) {
@@ -989,7 +1013,8 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
         .fields=scheduled?selected.active_fields:unsigned(selected.exchanges()),
         .elevation_deg=scheduled?selected.predicted_peak_deg:virtual_radio::unmeasured,
         .screened=selected.practice_positions.value_or(0),
-        .reserve_db=scheduled?link_budget(channel).planning_cn0_db_hz-sonate::planning_threshold(s.sonate_profile):virtual_radio::unmeasured,
+        .reserve_db=selected.rf?std::min(selected.rf->uplink_margin_db,selected.rf->downlink_margin_db):
+            virtual_radio::unmeasured,
         .planned_watts=s.planned_radio_watts(relay->uplink_hz),
         .age_days=planned_orbit?(plan.open-planned_orbit->epoch_utc())/86400.:virtual_radio::unmeasured,
         .drive_percent=int(std::round(100*s.volume))});
@@ -1736,14 +1761,22 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
     };
     std::array<std::size_t,6> sonate_skips{};
     const bool sonate_geometry=!s.live&&!noise&&selected.predicted_geometry&&relay->id=="sonate-2";
+    std::vector<ExchangeMargins> packet_path;
+    std::size_t weak_uplinks=0;
     double weakest=1e6,strongest=-1e6;
     SonateScenario scenario;
     if(sonate_geometry) {
         scenario.seed=s.downlink.seed;
         scenario.spin_deg_s=s.simulation_sonate_tumble?5.:0.;
-        scenario.tx_watts=satellite::power_watts(s.tx_power,relay->uplink_hz,0.,
-            satellite::PowerRamp::flat50);
+        scenario.tx_watts=s.planned_radio_watts(relay->uplink_hz);
         scenario.tx_gain_dbi=s.downlink.antenna_gain_db;
+    } else if(!s.live&&!noise&&selected.predicted_geometry) {
+        // Simulate the actual endpoints. The surrounding disk was a bound
+        // on the offer, not an extra fade or a second receiving station.
+        auto points=s;
+        points.radius_miles=points.destination_radius_miles=0;
+        packet_path=exchange_margins(points,mission,*relay,selected,s.destination.has_value());
+        if(packet_path.size()!=total)throw Error("Packet simulation geometry unavailable.");
     }
     while(!stop.stop_requested()&&sent<total) {
         if(station)checked_now();
@@ -1921,6 +1954,15 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             } else {
                 // Synthetic outage phases start at time zero.
                 reply.scenario_time_seconds=17.+sent*exchange+up.size()/48000.;
+                if(!packet_path.empty()) {
+                    const auto& path=packet_path.at(sent);
+                    repeated=path.up>=0;
+                    if(!repeated)++weak_uplinks;
+                    // Model the RF level, not the scheduler's reserve. The
+                    // native receiver still sees all selected impairments.
+                    reply.loss_db=path.reply_loss_db;
+                    if(!std::isfinite(reply.loss_db))repeated=false;
+                }
             }
             if(repeated) {
                 auto output=simulate_downlink(down,reply,stop);
@@ -1991,7 +2033,7 @@ static void run_session(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,c
             skips(SonateStatus::horizon)+" below horizon";
         if(weakest<=strongest)summary+=" · reply C/N₀ "+std::to_string(std::lround(weakest))+
             " to "+std::to_string(std::lround(strongest))+" dB-Hz";
-    }
+    } else if(!packet_path.empty())summary+=" · "+std::to_string(weak_uplinks)+" weak uplinks";
     if(scheduled&&s.live)summary+=recording.finish();
     events.status(std::move(summary));
 }

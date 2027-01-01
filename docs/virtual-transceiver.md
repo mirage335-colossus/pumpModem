@@ -121,7 +121,9 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   and elevation cutoff. Legacy supplies the tracker for Fast and for
   explicit Legacy tracking. Matrix and Tunnel use their own selections.
   A pass already in progress and a continuously visible spacecraft have
-  no new rise at the current instant. Choose the command again to advance
+  no new rise at the current instant. A correction expiring mid-pass
+  also leaves the rise unchanged. A rise alone does not qualify the link
+  for transmission. Choose the command again to advance
   to the following pass. With no eligible rise, the menu reports the
   problem and time continues normally.
   The jump skips intervening samples, clears channel and monitor history
@@ -436,6 +438,13 @@ noise power, and persistent interference can bias the estimate.
 
 For an analog satellite link, select the same catalogued spacecraft on
 both stations and use its uplink and downlink during a common pass.
+Each Matrix radio transmits and listens at its own **Self** site, including
+an unedited default or saved location. [Matrix](matrix-satellite.md#set-a-reception-area)
+and [Satellite Tunnel](satellite-tunnel.md#automatic-target-schedule) use
+their normal broadcast scheduling rules in virtual sessions. **Other**
+can exclude a pass but cannot move the broadcast or either radio.
+Set the guest's **Self** to the site you want to test.
+
 The model uses local orbital predictions, the two ranges and Doppler
 shifts, mode-specific translation or inversion, spacecraft health and
 frequency errors, and signed vertical-antenna fields. It adds fixed

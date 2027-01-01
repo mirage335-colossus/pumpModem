@@ -201,18 +201,20 @@ void scheduled_cycle() {
     const auto p=orbit.at(t,{});
     check(p.has_value(),"Missing overhead geometry");
     const Site site{p->latitude_deg,p->longitude_deg,0};
-    const auto windows=predict_common_passes(orbit,site,site,t-330,660);
-    check(!windows.empty(),"No common window for TO-108");
+    const auto windows=predict_passes(orbit,site,t-330,660);
+    check(!windows.empty(),"No local window for TO-108");
     const auto offset=matrix_channel(relay).offset_hz;
     const SatelliteOpportunity op{std::size_t(&relay-catalog().data()),windows.front(),offset,{},0};
     SatelliteSettings s{.1,16,8};
     s.shared_cn0_db_hz=45;
     s.orbit_scenario=OrbitScenario::exact;
     const auto transfer=plan_transfer(orbit,op,site,site,s,t-330,payloads.size(),matrix::satellite_quiet_slots,0);
-    check(transfer&&transfer->link.plan.fits,"No scheduled TO-108 transfer");
+    check(transfer&&transfer->link.plan.fits&&transfer->coverage_fraction==.0625&&
+          transfer->receiver_margin_db>=s.margin_db,"No scheduled TO-108 transfer");
     const auto live=plan_transfer(orbit,op,site,site,s,t-330,payloads.size(),matrix::satellite_quiet_slots,0,
                                   SatelliteSchedule::conditional);
-    check(live&&live_path_fits(orbit,*live,{},site,site,0,s,live->start_utc),
+    check(live&&live->opening==transfer->opening&&live->coverage_fraction==transfer->coverage_fraction&&
+          live_path_fits(orbit,*live,{},site,site,0,s,live->start_utc),
           "Matching live profile failed final path check");
     auto continuous=s;
     continuous.gap_seconds=0;
@@ -274,16 +276,16 @@ void to108_sparse_page(const matrix::LinkPlan& plan) {
 }
 
 void to108_public_pages() {
-    // High common pass of the fixed test orbit. DATA plus 15 s of launch slack
-    // cross from the 35 W plateau into the lower 25 W region.
+    // On this high local pass, the longer sparse page extends beyond
+    // both edges of the 35 W plateau, even before the 15 s launch slack.
     using namespace satellite;
     const auto& relay=mode(44881);
     const auto elements=builtin_elements().at(relay.norad);
     const Orbit orbit(elements.line1,elements.line2);
     const Site tx{30.52,-97.83,210},rx{32.75,-97.33,200};
     constexpr double peak=1798604640.;
-    const auto windows=predict_common_passes(orbit,tx,rx,peak-420,840);
-    check(!windows.empty(),"Missing TO-108 common pass");
+    const auto windows=predict_passes(orbit,tx,peak-420,840);
+    check(!windows.empty(),"Missing TO-108 local pass");
     const auto offset=matrix_channel(relay).offset_hz;
     SatelliteOpportunity op{std::size_t(&relay-catalog().data()),windows.front(),offset,{},5};
     op.launch_slack_seconds=15.;
@@ -294,25 +296,48 @@ void to108_public_pages() {
         return plan_transfer(orbit,op,tx,rx,s,op.window.start_utc,1,matrix::satellite_quiet_slots,0,
                              SatelliteSchedule::conditional);
     };
-    const auto auto_path=assess_transfer(orbit,op,tx,rx,settings,op.window.start_utc,1,
-        matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
-    check(!auto_path.transfer&&auto_path.sensitivity_deficit_db==.75,
-          "TO-108 missed the improved short page or skipped the required reserve");
-    auto original=settings;
-    original.minimum_word_seconds=45.;
-    const auto fast_path=assess_transfer(orbit,op,tx,rx,original,op.window.start_utc,1,
-        matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
-    check(!fast_path.transfer&&fast_path.sensitivity_deficit_db==1.75,
-          "TO-108 Auto omitted the end-of-window power reduction");
+    // The former common-window estimates were 0.75 and 1.75 dB short.
+    // Now both Auto schedules fit locally but fail the same receiver veto.
+    auto broadcast=op;
+    broadcast.check_receiver=false;
+    for(double floor:{0.,45.}) {
+        auto s=settings;
+        s.minimum_word_seconds=floor;
+        const auto local=plan_transfer(orbit,broadcast,tx,tx,s,op.window.start_utc,1,
+            matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
+        const auto checked=assess_transfer(orbit,op,tx,rx,s,op.window.start_utc,1,
+            matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
+        check(local&&local->broadcast&&local->coverage_fraction==0.&&!local->receiver_margin_db&&
+              local->min_margin_db>=s.margin_db&&std::abs(local->start_utc-1798604587.52)<.001&&
+              std::abs(local->end_utc-local->start_utc-56.32)<.001&&
+              live_path_fits(orbit,*local,{},tx,tx,0,s,local->start_utc)&&
+              !checked.transfer&&checked.failure==SatellitePassAssessment::receiver_unreachable&&
+              !checked.sensitivity_deficit_db,
+              "TO-108 receiver changed the local fallback or became a sensitivity deficit");
+        // A further quarter dB of reserve now defeats even the local
+        // fallback. Auto can still recover before the original calendars.
+        s.margin_db+=.25;
+        const auto near=assess_transfer(orbit,op,tx,rx,s,op.window.start_utc,1,
+            matrix::satellite_quiet_slots,0,SatelliteSchedule::conditional);
+        check(!near.transfer&&near.sensitivity_deficit_db==(floor?.5:.25),
+              "TO-108 lost the short page advantage at the reserve boundary");
+    }
+    const auto automatic=settings;
     settings.watts=35.;
     const auto live=schedule(settings);
-    check(live&&live->min_margin_db>=settings.margin_db&&live->link.effective_watts==35.&&
+    check(live&&live->coverage_fraction==.0625&&live->link.plan.profile.mfsk_sparse_utc&&
+          live->min_margin_db>=settings.margin_db&&live->receiver_margin_db>=settings.margin_db&&
+          live->link.effective_watts==35.&&std::abs(live->end_utc-live->start_utc-98.304)<.001&&
+          satellite_pass_watts(orbit,op,tx,automatic,live->start_utc)==25.2&&
+          satellite_pass_watts(orbit,op,tx,automatic,(live->start_utc+live->end_utc)/2)==35.&&
+          satellite_pass_watts(orbit,op,tx,automatic,live->latest_end_utc)==25.2&&
           live_path_fits(orbit,*live,{},tx,rx,0,settings,live->start_utc),
           "TO-108 failed to admit a viable omnidirectional page");
     settings.watts=0.;
     settings.auto_scale=1.5;
     const auto scaled=schedule(settings);
-    check(scaled&&scaled->opening==live->opening&&scaled->end_utc==live->end_utc&&
+    check(scaled&&scaled->coverage_fraction==live->coverage_fraction&&
+          scaled->opening==live->opening&&scaled->end_utc==live->end_utc&&
           scaled->min_margin_db==live->min_margin_db&&
           live_path_fits(orbit,*scaled,{},tx,rx,0,settings,scaled->start_utc),
           "TO-108 scaled Auto and fixed full power disagree after the USB limit");

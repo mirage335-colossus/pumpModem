@@ -2,6 +2,7 @@
 #include "legacy/controller.hpp"
 #include "matrix/controller.hpp"
 #include "tunnel/controller.hpp"
+#include "datapump/satellite/pass_group.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -21,7 +22,12 @@ std::optional<double> next_enabled_pass_start(std::span<const PassTarget> target
             const auto horizon=std::min(horizon_seconds,earliest-now_utc);
             const auto passes=predict_passes(target.orbit,target.site,now_utc,horizon,
                                              target.adjustment,target.minimum_elevation_deg);
-            for(const auto& pass:passes) {
+            std::span<const Pass> remaining=passes;
+            while(!remaining.empty()) {
+                // Expiry of a phase correction can divide one continuous
+                // overflight between two predictions without a new rise.
+                const auto& pass=remaining.front();
+                remaining=remaining.subspan(pass_group_size(remaining));
                 // The pass solver resolves crossings to 10 ms. An immediate
                 // repeat must not select the same rise a few ms later.
                 if(pass.continuous||!std::isfinite(pass.start_utc)||pass.start_utc<=now_utc+.01)

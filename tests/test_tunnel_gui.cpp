@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -512,14 +513,21 @@ void offline_transmit_schedule() {
           outlook.find("TX preview")!=std::string::npos&&outlook.find("ISS")==std::string::npos,
           "Auto transmit offer did not identify its concrete relay and approved UTC window");
     const auto& loss=panel.field(F::tunnel_downlink_loss);
-    check(loss.selected=="145"&&std::ranges::count_if(loss.options,[](const auto& option) {
+    check(panel.field(F::tunnel_gain).selected=="auto"&&ready.find("Auto vertical · RF min ↑ ")!=ready.npos&&
+          ready.find(" ↓ ")!=ready.npos&&loss.selected=="145"&&std::ranges::count_if(loss.options,[](const auto& option) {
               return option.label.find("typical expectation")!=std::string::npos;
           })==1&&std::ranges::any_of(loss.options,[](const auto& option) {
               return option.id=="145"&&option.label=="145 dB (typical expectation)";
           })&&ready.find("Auto → Balanced")!=std::string::npos&&
           panel.field(F::tunnel_margin).selected=="6"&&
           ready.find("40.0 dB-Hz after margin (32.0 dB-Hz required for live TX)")!=std::string::npos,
-          "Typical downlink default, label or scheduled SONATE-2 budget missing");
+          "Typical downlink, Auto vertical forecast or scheduled SONATE-2 budget missing · "+ready);
+    panel.select(F::tunnel_power,"0.000001");
+    check(!panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.find("RF min ↑ ")!=std::string::npos&&
+          panel.field(F::tunnel_outlook).text.find("pass skipped")!=std::string::npos,
+          "A 1 µW uplink was offered or its RF rejection was hidden · "+panel.field(F::tunnel_rate).text);
+    panel.select(F::tunnel_power,ui::satellite_auto_power_id);
     panel.select(F::tunnel_indoor,"10");
     check(panel.enabled(C::tunnel_transmit)&&
           panel.field(F::tunnel_rate).text.find("Auto → Sensitive")!=std::string::npos&&
@@ -529,12 +537,19 @@ void offline_transmit_schedule() {
     check(!panel.enabled(C::tunnel_transmit)&&
           panel.field(F::tunnel_rate).text.starts_with("TX · Next SONATE-2")&&
           panel.field(F::tunnel_rate).text.find("23.0 dB-Hz after margin")!=std::string::npos&&
-          panel.field(F::tunnel_outlook).text.find("23.0 dB-Hz after margin")!=std::string::npos,
+          panel.field(F::tunnel_outlook).text.find("23.0 dB-Hz after margin")!=std::string::npos&&
+          panel.field(F::tunnel_rate).text.find(" · 0/54 positions")!=std::string::npos,
           "Auto lost the separate indoor loss or failed to explain the excluded pass");
     panel.select(F::tunnel_downlink_loss,"135");
+    check(!panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.find(" · 50/54 positions")!=std::string::npos,
+          "An optimistic manual loss bypassed the geometric downlink constraint");
+    panel.select(F::tunnel_gain,"0");
     check(panel.enabled(C::tunnel_transmit)&&panel.field(F::tunnel_indoor).selected=="10"&&
-          panel.field(F::tunnel_rate).text.find("33.0 dB-Hz after margin")!=std::string::npos,
-          "Manual outdoor loss no longer overrides the typical estimate independently");
+          panel.field(F::tunnel_rate).text.find("33.0 dB-Hz after margin")!=std::string::npos&&
+          panel.field(F::tunnel_rate).text.find("Auto → Sensitive")!=std::string::npos,
+          "The in-pass downlink did not override an optimistic paired-profile reference");
+    panel.select(F::tunnel_gain,"auto");
     panel.select(F::tunnel_indoor,"0");
     panel.select(F::tunnel_downlink_loss,"145");
 
@@ -558,6 +573,7 @@ void offline_transmit_schedule() {
     panel.select(F::tunnel_gain,"0");
     panel.select(F::tunnel_margin,"10");
     check(panel.enabled(C::tunnel_transmit)&&panel.field(F::tunnel_downlink_loss).selected=="155"&&
+          panel.field(F::tunnel_rate).text.find("net gain · RF min ↑ ")!=std::string::npos&&
           panel.field(F::tunnel_rate).text.find("Auto → Sensitive")!=std::string::npos&&
           panel.field(F::tunnel_rate).text.find("26.0 dB-Hz after margin (24.0 dB-Hz required")!=std::string::npos,
           "Changing the reserve did not independently update the scheduled budget");
@@ -843,8 +859,270 @@ void automatic_pass_span() {
         check(slow.minimum_span_seconds==600&&slow.exchanges()==90&&
               slow.window.page_exchanges==90&&slow.train.exchange*89<600&&
               slow.train.exchange*90>=600&&slow.window.close<=1200,
-              "A slow page stopped at the first 80 exchanges below the shared-pass minimum");
+              "A slow page stopped at the first 80 exchanges below the local pass minimum");
     }
+}
+bool same_broadcast(const tunnel_ui::Schedule& a,const tunnel_ui::Schedule& b) {
+    return a.window.repetitions&&a.window.repetitions==b.window.repetitions&&
+        a.window.open==b.window.open&&a.window.close==b.window.close&&
+        a.window.page_exchanges==b.window.page_exchanges&&a.exchanges()==b.exchanges()&&
+        a.divider==b.divider&&a.train.exchange==b.train.exchange&&a.partial==b.partial&&
+        a.minimum_span_seconds==b.minimum_span_seconds&&
+        a.predicted_pass_start_utc==b.predicted_pass_start_utc&&
+        a.predicted_overlap_seconds==b.predicted_overlap_seconds&&
+        a.predicted_peak_deg==b.predicted_peak_deg&&a.edge_obstructed_seconds==b.edge_obstructed_seconds&&
+        a.sonate_profile==b.sonate_profile&&a.sonate_required==b.sonate_required&&
+        a.active_fields==b.active_fields&&a.available_positions==b.available_positions&&
+        a.fresh_positions==b.fresh_positions;
+}
+void expect_rf_rejection(const tunnel_ui::Settings& s,const tunnel_ui::ApprovedPass& approved,bool other) {
+    using namespace tunnel_ui;
+    // Force a stale approval into the actual worker. The fake station must
+    // never open a control or audio transport while rechecking the offer.
+    Job changed{s,Action::send,Bytes{'a','b','3','p','i',' ','1',' ','g','o'},false,approved};
+    check(planning_bytes(s,changed.data,false)==5,"Worker and forecast use different page classes");
+    changed.settings.approved=true;
+    Memory memory;
+    memory.if_capacity=true;
+    matrix_ui::SatelliteHardware offline;
+    offline.satellite_clock=[&]{return approved.plan.window.open-3.;};
+    offline.discover=[](auto,auto){return matrix_ui::Ic7100Usb{"fixture","fixture","fixture","1",{}};};
+    offline.playback=[](const auto&)->matrix_ui::Ic7100Playback {
+        throw std::runtime_error("Rejected RF offer opened playback");
+    };
+    std::string rejection;
+    try {
+        tunnel_ui::run(std::move(changed),memory,offline,{},{},[]()->std::unique_ptr<satellite::CivTransport> {
+            throw std::runtime_error("Rejected RF offer opened CI-V");
+        });
+    } catch(const Error& e) {rejection=e.what();}
+    check(rejection.starts_with("Approved pass no longer meets the RF budget")&&
+          rejection.find(other?"Other":"Self")!=std::string::npos,
+          "The worker failed to recheck an approved link before radio access · "+rejection);
+}
+void remote_link_veto(const tunnel::Mission& mission,const tunnel::Relay& relay,double epoch,
+                      const satellite::Pass& pass) {
+    using namespace tunnel_ui;
+    Settings s;
+    s.site=mission.station();s.target=relay.id;s.callsign="AB3PI";
+    s.live=s.sonate_auto=s.wide_if=s.if_capacity=s.automatic_antenna=true;
+    s.downlink.loss_db=110;
+    const bool sonate=relay.id=="sonate-2";
+    if(sonate) {
+        s.sweep_policy=SweepPolicy::pass_budget;s.pass_percent=75;
+        s.downlink.margin_db=15;
+    } else s.downlink.indoor_loss_db=23;
+    const auto plan=[&] {
+        return schedule(s,relay,{&pass,1},epoch+preparation_seconds(s,relay),5,false,nullptr,false,&mission);
+    };
+    const auto local=plan();
+    const auto approved=offer_pass(mission,s,epoch,5,false);
+    check(approved&&same_broadcast(local,approved->plan)&&!local.partial&&local.rf&&local.rf->fits(),
+          "Missing locally feasible broadcast for a receiver-only RF veto");
+    s.destination=sonate?satellite::Site{29.,-100.,0.}:satellite::Site{29.5,-99.,0.};
+    const auto remote=broadcast_budget(s,mission,relay,local,5,true);
+    check(receiver_covers(s,&mission,relay,{{&pass,1},pass},local)&&
+          remote.uplink_margin_db==local.rf->uplink_margin_db&&remote.uplink_margin_db>0&&
+          !remote.fits()&&remote.downlink_margin_db<0,
+          "The receiver veto fixture lost full horizon, Doppler or uplink coverage");
+    const auto veto=plan();
+    check(!veto.window.repetitions&&veto.receiver_excluded&&veto.rf&&
+          veto.rf->viable==remote.viable&&veto.rf->required==remote.required,
+          "A visible receiver failed to veto a broadcast with inadequate return coverage");
+    expect_rf_rejection(s,*approved,true);
+    if(sonate) {
+        s.sonate_auto=false;s.sonate_profile=tunnel::sonate::Profile::sensitive;
+        const auto alternate=plan();
+        check(local.sonate_profile==tunnel::sonate::Profile::balanced&&
+              alternate.window.repetitions&&!alternate.partial&&alternate.rf&&alternate.rf->fits(),
+              "Fixture no longer distinguishes a receiver veto from an automatic profile change");
+    }
+}
+void broadcast_link(const tunnel::Mission& mission,const tunnel::Relay& relay,double epoch,
+                    const satellite::Pass& pass) {
+    using namespace tunnel_ui;
+    Settings s;
+    s.site=mission.station();s.target=relay.id;s.callsign="AB3PI";
+    s.live=s.sonate_auto=s.wide_if=s.if_capacity=s.automatic_antenna=true;
+    // An optimistic scalar floor makes geometric losses visible on both legs.
+    s.downlink.loss_db=110;
+    const auto plan=[&] {
+        return schedule(s,relay,{&pass,1},epoch+preparation_seconds(s,relay),5,false,nullptr,false,&mission);
+    };
+    const auto self=plan();
+    check(self.window.repetitions&&self.rf&&self.rf->fits()&&self.rf->required>0,
+          "A usable Auto broadcast lost its in-pass RF budget");
+    s.destination=s.site;
+    s.destination_radius_miles=s.radius_miles;
+    const auto both=plan();
+    check(same_broadcast(self,both)&&both.rf&&both.rf->fits()&&
+          coverage(s,mission,relay,both.divider,both.sonate_required!=0,both.window.open,both.end()).fits(),
+          "A co-located listener changed the usable broadcast");
+    const auto measure=[&] {return broadcast_budget(s,mission,relay,self,5,true);};
+    const auto installed=measure();
+    if(relay.id=="iss-vhf") {
+        // Same orbit, times and record. UHF pays the frequency-dependent
+        // loss twice and the IC-7100's lower power ceiling only on TX.
+        const auto& uhf=*tunnel::relay("iss-uhf");
+        const auto high=broadcast_budget(s,mission,uhf,self,5,true);
+        const double frequency=20*std::log10(double(uhf.downlink_hz)/relay.downlink_hz);
+        const double power=10*std::log10(s.planned_radio_watts(relay.uplink_hz)/
+                                        s.planned_radio_watts(uhf.uplink_hz));
+        check(frequency>9.&&power>0.&&
+              std::abs(installed.uplink_margin_db-high.uplink_margin_db-frequency-power)<1.e-6&&
+              std::abs(installed.downlink_margin_db-high.downlink_margin_db-frequency)<1.e-6,
+              "VHF and UHF shared the wrong path loss or radio power limit");
+    }
+    s.automatic_antenna=false;
+    const auto zero=measure();
+    // Both worst margins occur near the guarded 5° horizon. The vertical
+    // projection adds a small positive loss to one 3 dB installation term.
+    const auto vertical=[](double delta) {return delta>3.&&delta<3.2;};
+    check(vertical(zero.uplink_margin_db-installed.uplink_margin_db)&&
+          vertical(zero.downlink_margin_db-installed.downlink_margin_db),
+          "The installed vertical loss was omitted or duplicated on a Tunnel leg");
+    s.downlink.antenna_gain_db=6;
+    s.downlink.margin_db+=3;
+    const auto calibrated=measure();
+    check(std::abs(calibrated.uplink_margin_db-zero.uplink_margin_db-6.)<1.e-6&&
+          std::abs(calibrated.downlink_margin_db-zero.downlink_margin_db-3.)<1.e-6,
+          "Manual net gain or the receive reserve was charged incorrectly");
+    s.downlink.indoor_loss_db=10;
+    const auto indoor=measure();
+    check(std::abs(indoor.downlink_margin_db-calibrated.downlink_margin_db+10.)<1.e-6&&
+          indoor.uplink_margin_db==calibrated.uplink_margin_db,
+          "Manual indoor loss did not reach the predicted downlink exactly once");
+
+    s.downlink.indoor_loss_db=0;s.downlink.margin_db-=3;
+    s.downlink.antenna_gain_db=0;s.automatic_antenna=true;
+    const auto approved=offer_pass(mission,s,epoch,5,false);
+    check(approved&&approved->plan.rf&&approved->plan.rf->fits(),
+          "Missing approved broadcast for the station preflight test");
+    s.tx_power={1.e-6};
+    const auto tx=plan();
+    check(!tx.window.repetitions&&!tx.receiver_excluded&&tx.rf&&!tx.rf->fits()&&
+          tx.rf->uplink_margin_db<0&&tx.rf->viable==0&&
+          !offer_pass(mission,s,epoch,5,false),
+          "Geometric overlap admitted a 1 µW uplink");
+    expect_rf_rejection(s,*approved,false);
+    s.tx_power={};
+    s.downlink.noise_density_dbm_hz=-133;
+    const auto rx=plan();
+    check(tunnel::link_budget(budget(s,relay)).planning_cn0_db_hz>42.&&
+          !rx.window.repetitions&&!rx.receiver_excluded&&rx.rf&&!rx.rf->fits()&&
+          rx.rf->downlink_margin_db<0&&rx.rf->viable==0&&
+          !offer_pass(mission,s,epoch,5,false),
+          "An optimistic scalar estimate overrode the in-pass downlink budget");
+    s.live=false;
+    const auto predicted=plan();
+    check(!predicted.window.repetitions&&predicted.rf&&!predicted.rf->fits(),
+          "Predicted simulation scheduled a broadcast rejected by the RF model");
+}
+void broadcast_handoff(const tunnel::Mission& mission,const tunnel::Relay& relay,double epoch,
+                       const satellite::Pass& pass) {
+    using namespace tunnel_ui;
+    Settings s;
+    s.site=mission.station();s.target=relay.id;
+    s.live=s.sonate_auto=s.wide_if=s.if_capacity=true;
+    s.downlink.loss_db=135;
+    // Keep the fixed 1× and 5× cases sensitive to timing and handoff constraints.
+    s.automatic_antenna=false;
+    s.downlink.antenna_gain_db=12;
+    const auto plan=[&](std::span<const satellite::Pass> windows) {
+        return schedule(s,relay,windows,epoch+preparation_seconds(s,relay),2,false,nullptr,false,&mission);
+    };
+    const bool sonate=relay.id=="sonate-2";
+    if(!sonate) {
+        // The five-mile Other disk remains clear past Self's local set.
+        // Charging its guard to Self as well would veto this broadcast.
+        s.radius_miles=0;
+        const auto self=plan({&pass,1});
+        s.destination=satellite::Site{29.5,-99.,0.};s.destination_radius_miles=5;
+        const auto model=mission.prediction_envelope(relay.norad,pass.start_utc,pass.end_utc);
+        check(model&&pass.end_utc-self.end()<1.+(model->displacement_km()+5.*1.609344)/7.5&&
+              same_broadcast(self,plan({&pass,1})),"Other's edge guard shortened Self's visibility");
+        s.destination.reset();s.destination_radius_miles=0;s.radius_miles=5;
+        s.divider=1;
+    }
+    // Emulate expiry of a correction during one continuous local pass.
+    // The earlier segment is too short for half of the parent duration.
+    const double duration=pass.end_utc-pass.start_utc;
+    const double cut=pass.start_utc+.4*duration;
+    std::array pieces{pass,pass};
+    pieces[0].end_utc=pieces[0].peak_utc=pieces[1].start_utc=cut;
+    const auto later=plan(pieces);
+    check(later.window.repetitions&&later.minimum_span_seconds==.5*duration&&
+          later.window.open>cut&&later.end()<pass.end_utc&&
+          later.exchanges()*later.train.exchange+1.e-6>=later.minimum_span_seconds,
+          "A prediction handoff reset the local minimum or let a train cross models");
+    // Adjacent floating-point timestamps also describe one pass. With
+    // equal halves, neither separately guarded piece can hold the train.
+    const double half=pass.start_utc+.5*duration;
+    pieces[0].end_utc=pieces[0].peak_utc=half;
+    pieces[1].start_utc=pieces[1].peak_utc=std::nextafter(half,pass.end_utc);
+    check(!plan(pieces).window.repetitions,"Auto joined two prediction pieces or shrank its minimum");
+
+    // Explicit Page fits in either piece. The remote listener sees only
+    // the second page, so it must veto the pass rather than select a sibling.
+    s.sweep_policy=SweepPolicy::page;
+    if(!sonate)s.divider=5;
+    const auto first=plan({&pieces[0],1});
+    const auto second=plan({&pieces[1],1});
+    check(same_broadcast(first,plan(pieces))&&second.window.repetitions&&
+          first.end()<half&&second.window.open>half,"Missing two independently eligible Page windows");
+    s.destination=sonate?satellite::Site{31.5,-101.,0.}:satellite::Site{17.5,-104.,0.};
+    const auto veto=plan(pieces);
+    check(!veto.window.repetitions&&veto.receiver_excluded&&
+          same_broadcast(second,plan({&pieces[1],1})),
+          "Receiver veto moved a broadcast across a prediction handoff in the same pass");
+}
+void broadcast_advisory(const tunnel::Mission& mission,const tunnel::Relay& relay,double epoch,
+                        std::span<const satellite::Pass> passes) {
+    using namespace tunnel_ui;
+    // Two consecutive Cedar Park opportunities from the built-in orbits. Auto
+    // must choose the same whole ISS exchanges or SONATE UTC keys with Other.
+    check(passes.size()>=2,"Missing consecutive local broadcast passes");
+    Settings s;
+    s.site=mission.station();s.target=relay.id;
+    s.live=s.sonate_auto=s.wide_if=s.if_capacity=s.automatic_antenna=true;
+    s.downlink.loss_db=135;
+    const auto plan=[&](std::span<const satellite::Pass> windows) {
+        return schedule(s,relay,windows,epoch+preparation_seconds(s,relay),5,false,nullptr,false,&mission);
+    };
+    const auto first=plan(passes.first(1));
+    const auto second=plan(passes.subspan(1,1));
+    check(first.window.repetitions&&second.window.repetitions&&!first.partial&&!second.partial&&
+          (first.sonate_required!=0)==(relay.id=="sonate-2")&&
+          first.minimum_span_seconds==.5*(passes[0].end_utc-passes[0].start_utc)&&
+          second.minimum_span_seconds==.5*(passes[1].end_utc-passes[1].start_utc),
+          "Missing complete Auto broadcasts with a local half-pass minimum");
+    const auto covers=[&](const Schedule& x) {
+        return coverage(s,mission,relay,x.divider,x.sonate_required!=0,x.window.open,x.end()).fits();
+    };
+    s.destination=satellite::Site{31.,-97.,0.};
+    check(covers(first)&&same_broadcast(first,plan(passes.first(1))),
+          "A reachable receiver changed the approved broadcast");
+    check(!schedule(s,relay,passes,epoch,5,false).window.repetitions,
+          "A live receiver was accepted without predictions");
+    // Here the peer sees the first pass's center but misses an edge. A
+    // shorter/recentered train would fit. The next broadcast fits unchanged.
+    s.destination=satellite::Site{29.5,-96.5,0.};
+    const auto mid=(first.window.open+first.end())*.5;
+    check(!covers(first)&&coverage(s,mission,relay,first.divider,first.sonate_required!=0,mid,mid).fits()&&
+          covers(second),"Fixture no longer distinguishes partial from complete coverage");
+    const auto veto=plan(passes.first(1));
+    check(!veto.window.repetitions&&veto.receiver_excluded,
+          "An unsuitable receiver reshaped the first broadcast instead of skipping it");
+    const auto offer=offer_pass(mission,s,epoch,5,false);
+    check(same_broadcast(second,plan(passes.first(2)))&&offer&&same_broadcast(second,offer->plan),
+          "Other changed the next eligible local broadcast or its GUI offer");
+
+    s.live=false;
+    s.destination.reset();
+    const auto simulated=plan({});
+    s.destination=satellite::Site{30.5,-97.8,0.};
+    check(simulated.predicted_geometry&&same_broadcast(simulated,plan({})),
+          "Other shifted the predicted simulation's Auto window");
 }
 void pass_planning() {
     using namespace tunnel_ui;
@@ -980,9 +1258,15 @@ void pass_planning() {
               !mission.reference_current(tunnel::relay(id)->norad,epoch+8*86400.,epoch+8*86400.+60),
               "Lost the dated maintenance reference");
         const auto norad=tunnel::relay(id)->norad;
+        broadcast_advisory(mission,*tunnel::relay(id),epoch,initial.passes);
+        broadcast_link(mission,*tunnel::relay(id),epoch,initial.passes.front());
+        remote_link_veto(mission,*tunnel::relay(id),epoch,initial.passes.front());
+        broadcast_handoff(mission,*tunnel::relay(id),epoch,initial.passes.front());
         Settings geo;
         geo.auto_relays={"iss-vhf","iss-uhf","sonate-2"};
         geo.site=mission.station();geo.divider=1;geo.target=id;
+        geo.automatic_antenna=false;
+        geo.downlink.antenna_gain_db=12; // Reserve enough S/N for the 1× geometry test.
         auto plan_for=[&]{return schedule(geo,*tunnel::relay(id),initial.passes,epoch,5,false,nullptr,false,&mission);};
         const auto local=plan_for();
         check(!geo.simulation_seconds&&local.predicted_geometry&&local.window.repetitions&&
@@ -990,25 +1274,17 @@ void pass_planning() {
             "Default pass did not use local geometry and a vegetation mask");
         geo.destination=satellite::Site{31.,-97.,0.};
         const auto both=plan_for();
-        check(both.window.repetitions&&both.edge_obstructed_seconds>0,"Nearby site lost all common coverage");
+        check(same_broadcast(local,both),"Nearby site moved a predicted fixed-divider broadcast");
         geo.live=true;
+        geo.destination.reset();
+        const auto self=plan_for();
+        geo.destination=satellite::Site{31.,-97.,0.};
         const auto live=plan_for();
-        check(live.window.repetitions&&std::ranges::any_of(initial.passes,[&](const auto& p) {
-            return live.window.open>=p.start_utc&&live.window.close<=p.end_utc;
-        }),"Remote site extended an authorized local pass");
-        // Reconstruct the shared horizon independently of the receiver's
-        // coverage guard or any holes in its safe Doppler interval.
-        const auto from=std::min(epoch,initial.passes.front().start_utc);
-        const auto common=pass_geometry(geo,mission,*tunnel::relay(id),from,epoch+86400.-from,5.);
-        check(std::ranges::any_of(initial.passes,[&](const auto& up) {
-            return std::ranges::any_of(common,[&](const auto& down) {
-                const double rise=std::max(up.start_utc,down.start_utc);
-                const double set=std::min(up.end_utc,down.end_utc);
-                return live.window.open>=rise&&live.window.close<=set&&
-                       std::abs(live.minimum_span_seconds-.5*(set-rise))<1e-6&&
-                       live.exchanges()*live.train.exchange+1e-6>=live.minimum_span_seconds;
-            });
-        }),"Auto used local or guard-trimmed visibility instead of the two-site overlap");
+        check(same_broadcast(self,live)&&std::ranges::any_of(initial.passes,[&](const auto& p) {
+            return live.window.open>=p.start_utc&&live.window.close<=p.end_utc&&
+                   std::abs(live.minimum_span_seconds-.5*(p.end_utc-p.start_utc))<1e-6&&
+                   live.exchanges()*live.train.exchange+1e-6>=live.minimum_span_seconds;
+        }),"Other changed a fixed divider's live window or reduced the local Auto minimum");
         geo.destination=satellite::Site{-30.5052,82.1797,0.};
         check(!plan_for().window.repetitions,"Opposite sides of Earth had a shared live pass");
         geo.target="auto";
@@ -1027,7 +1303,7 @@ void pass_planning() {
             auto alt=schedule(geo,candidate,{},epoch+3,5,false,nullptr,false,&mission);
             check(!alt.window.repetitions||(chosen.window.repetitions&&
                 ((!chosen.partial&&alt.partial)||(chosen.partial==alt.partial&&chosen.window.open<=alt.window.open))),
-                  "Auto missed an earlier usable common pass");
+                  "Auto missed an earlier usable local pass");
         }
         const double edge=initial.valid_until_utc;
         check(initial.probe_until_utc>edge+10. &&
@@ -1178,8 +1454,15 @@ void map_and_row(Application& app) {
           app.field(F::transceiver_shift).selected=="ic-7100"&&!app.field(F::transceiver_rf_shift).text.empty(),
           "Tunnel did not adopt the IC-7100 profile");
     app.select(F::transceiver_gain,"-3");
-    check(app.field(F::tunnel_gain).selected=="-3"&&app.field(F::satellite_gain).selected=="-3","Shared gain disconnected");
+    check(app.field(F::tunnel_gain).selected=="-3"&&app.field(F::satellite_gain).selected=="-3"&&
+          app.field(F::legacy_sat_gain).selected=="-3","Shared gain disconnected");
+    app.select(F::transceiver_gain,"auto");
+    check(app.field(F::transceiver_gain).selected=="auto"&&app.field(F::tunnel_gain).selected=="auto"&&
+          app.field(F::satellite_gain).selected=="auto"&&app.field(F::legacy_sat_gain).selected=="0",
+          "Restoring Auto lost the shared vertical model or changed Legacy's numeric baseline");
     app.select(F::transceiver_gain,"0");
+    check(app.field(F::tunnel_gain).selected=="0"&&app.field(F::satellite_gain).selected=="0",
+          "An explicit zero net gain was conflated with Auto");
     app.select(F::tunnel_divider,"1");
     check(app.field(F::transceiver_mode).selected=="FM-D","Rate changed without updating shared mode");
     app.select(F::tunnel_divider,"auto");
@@ -1612,6 +1895,7 @@ void run(bool all) {
         check(!panel.field(F::tunnel_probes).checked&&panel.field(F::tunnel_message).enabled&&
               panel.field(F::tunnel_message).text=="separate approval",
               "Probe consent leaked to a user job");
+        panel.select(F::tunnel_gain,"12"); // Allow the faster 1× FM-D link.
         panel.select(F::tunnel_divider,"1");
         check(panel.enabled(C::tunnel_transmit)&&panel.enabled(C::tunnel_transmit_noise),
               "Valid live draft still required another approval · "+panel.field(F::tunnel_rate).text);
@@ -1649,7 +1933,10 @@ void run(bool all) {
     app.toggle(F::tunnel_probes,true);
     check(!app.field(F::tunnel_probes).checked,"A direct toggle bypassed probe approval");
     check(app.field(F::tunnel_channel).text=="0"&&app.field(F::tunnel_power).selected==ui::satellite_auto_power_id&&
-          app.field(F::tunnel_divider).selected=="auto"&&app.field(F::tunnel_gain).selected=="0"&&
+          app.field(F::tunnel_divider).selected=="auto"&&app.field(F::tunnel_gain).selected=="auto"&&
+          std::ranges::any_of(app.field(F::transceiver_gain).options,[](const auto& option){
+              return option.id=="auto"&&option.label=="Auto";
+          })&&
           app.field(F::tunnel_downlink_loss).selected=="145"&&app.field(F::tunnel_indoor).selected=="0"&&
           app.field(F::tunnel_margin).selected=="6"&&app.field(F::tunnel_spread).selected=="hf"&&
           app.field(F::tunnel_sim_pass).selected=="0"&&!app.field(F::tunnel_simulated_rx).checked,
@@ -1882,8 +2169,8 @@ void run(bool all) {
     app.select(F::tunnel_pass_use,"auto");
     app.select(F::tunnel_divider,"5");
     check(app.field(F::tunnel_rate).text.find("7 sweeps")!=std::string::npos&&
-          app.field(F::tunnel_rate).text.find("50% of shared pass")!=std::string::npos,
-          "The GUI omitted the actual sweeps or shared duration minimum · "+app.field(F::tunnel_rate).text);
+          app.field(F::tunnel_rate).text.find("50% of local pass")!=std::string::npos,
+          "The GUI omitted the actual sweeps or local duration minimum · "+app.field(F::tunnel_rate).text);
     app.activate(C::tunnel_transmit);wait(app);
     const auto& inbox=app.field(F::tunnel_received).records;
     check(inbox.size()==1&&inbox.front().cells.at(1).text=="CQ TEST","Text round trip · "+app.field(F::tunnel_status).text);

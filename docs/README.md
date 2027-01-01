@@ -19,6 +19,11 @@ The [Matrix and Fast Modem link planning guide](../Modem-Link-Planning.md)
 is a standalone operator and AI reference. It covers Console and command-line
 settings, Auto selection, airtime, channel limits and worked radio examples.
 
+For LEO broadcasts, see [Matrix reception areas](matrix-satellite.md#set-a-reception-area)
+and [Satellite Tunnel scheduling](satellite-tunnel.md#automatic-target-schedule).
+Both pick a window using the uplink station and can skip a pass that
+misses the selected receiver.
+
 [Satellite Tunnel](satellite-tunnel.md) covers one-way group messaging through
 digital relays, the raw audio receiver, local simulation, operator-approved
 simplex tests and [shared offline orbit maintenance](satellite-tunnel.md#offline-prediction-maintenance).
@@ -29,7 +34,8 @@ and the [23:26 UTC IC-7100 audio, six web streams and Balanced reception analysi
 The [1 January RS-44 Cedar Park pass](../_ref/satellites/RS-44/20270101-0125/README.md)
 preserves the 15 web-radio recordings, Matrix tone and SNR measurements,
 scheduled IC-7100 transmit observations, GUI replay evidence and reception
-limits from a near-zenith pass.
+limits from a near-zenith pass. The [Auto link comparison](../_ref/satellites/RS-44/20270101-link-budget/AUTO.md)
+checks the original reservation and each web receiver's measured word.
 The [ISS VHF and UHF](../_ref/satellite/Astra-6.3/iss-aging.md) and
 [SONATE-2](../_ref/satellite/Astra-6.3/sonate-aging.md) studies check
 aging publications against later orbits with no intervening updates.

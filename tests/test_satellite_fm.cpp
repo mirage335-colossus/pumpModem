@@ -295,7 +295,7 @@ void pass_replay() {
         const auto position=orbit.at(now,{});
         check(position.has_value(),"Missing subpoint");
         const Site site{position->latitude_deg,position->longitude_deg,0};
-        const auto passes=predict_common_passes(orbit,site,site,now-420.,1500.);
+        const auto passes=predict_passes(orbit,site,now-420.,1500.);
         const auto pass=next_excellent_pass(passes,now-420.,25);
         check(pass.has_value(),"Missing overhead pass");
         SatelliteOpportunity op{static_cast<std::size_t>(found-catalog().begin()),*pass,0.,{}};
@@ -311,7 +311,9 @@ void pass_replay() {
         if(id==27607) {
             const auto omni=plan_transfer(orbit,op,site,site,settings,now,page.size(),
                 matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
-            check(omni&&omni->link.plan.profile.fm_half_khz()&&
+            check(omni&&omni->coverage_fraction==.125&&omni->payload_words==page.size()&&
+                  omni->link.plan.profile.fm_half_khz()&&omni->link.plan.profile.mfsk_sparse_utc&&
+                  std::abs(omni->end_utc-omni->start_utc-61.44)<1.e-5&&
                   omni->link.relay.fm_loss_db==matrix::fm::half_khz_loss_db&&
                   omni->link.plan.margin_db>=settings.margin_db,
                   "SO-50 overhead 0 dBi RX lost the full page or its requested reserve");
@@ -326,8 +328,17 @@ void pass_replay() {
         }
         const auto t=plan_transfer(orbit,op,site,site,settings,now,page.size(),
             matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
-        check(t&&t->link.effective_watts==50.&&t->link.plan.profile.mfsk_interleave_depth()>=page.size(),
-              "No five-word FM simulation plan at the station ceiling");
+        // The full page may span multiple interleaving groups. SO-50's
+        // additional RX gain buys a wider footprint on the same grid.
+        const auto depth=id==25544?5u:id==27607?1u:2u;
+        const double duration=id==25544?25.6:id==27607?61.44:102.4;
+        check(t&&t->broadcast&&t->coverage_fraction==(id==101101?.25:.5)&&
+              t->link.effective_watts==50.&&t->payload_words==page.size()&&
+              t->min_margin_db>=settings.margin_db&&t->receiver_margin_db&&
+              *t->receiver_margin_db>=settings.margin_db&&
+              t->link.plan.profile.mfsk_interleave_depth()==depth&&
+              std::abs(t->end_utc-t->start_utc-duration)<1.e-5,
+              "Lost the complete five-word broadcast, reserve or interleaving calendar");
         auto sim=flat_path();
         apply_transfer(sim,*t);
         check(sim.fm_relay&&t->link.plan.profile.fm_compact==found->matrix_fm_audio()&&

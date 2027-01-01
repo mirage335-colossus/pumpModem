@@ -58,6 +58,117 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## LEO broadcast scheduling, 1 January 2027 UTC
+
+[Matrix](matrix-satellite.md#set-a-reception-area) and
+[Satellite Tunnel](satellite-tunnel.md#automatic-target-schedule)
+select a complete local offer before checking the optional receiver.
+The RS-44 GUI test places Other along the ground track where the peak
+of mutual visibility moves by over 20 s. Both the point and a viable
+disk retain the original UTC opening, waveform, power, audio offsets,
+finish and launch allowance. The receiver gets its own minimum margin.
+AO-7 checks both fixed branches and the switch interval together.
+
+The Matrix area targets are engineering choices. At each sample the
+reference circle encloses 50%, 25%, 12.5% or 6.25% of the ground area
+within the satellite's 5° visibility contour. The final fallback prices
+the path back to Self. These moving circles do not measure the fraction
+of fixed receivers able to hear the whole message. Requiring the largest
+circle unconditionally lost the normal 0 dBi SO-50 page and marginal
+TO-108 opportunities in the initial checks. The narrower choices retain
+the full reserve. A failed Other check cannot activate a fallback.
+The independent SO-50 and SO-131 tests enumerate UTC openings and
+include a receiver that would fit a different, narrower schedule.
+
+In Tunnel's ISS and SONATE-2 tests the same destination can hear the
+middle of one local pass but misses part of its selected transmission.
+The scheduler skips that pass and returns the next unmodified local
+offer. Auto measures its 50% minimum in **time**, using the original
+Self pass before preparation, edge guards or Doppler exclusions.
+Adjacent pieces at orbit correction expiry count as one pass for this
+minimum and for rejection. A train cannot span the handoff. The split
+ISS and SONATE-2 tests include two individually viable pieces where
+the receiver could hear only the second. Neither scheduler retries it.
+The simulations keep the physical receiver and its impairments.
+These are offline scheduling and native receiver checks. The dated
+field results below retain their original schedules and RF conditions.
+
+### Auto station losses and pass admission
+
+The [archived RS-44 comparison](../_ref/satellites/RS-44/20270101-link-budget/AUTO.md)
+uses the same word, site geometry, drive and noise weights in four
+native budget runs. With 20 Hz apertures, replacing both flat 0 dBi
+stations with Auto changed the Loveland word estimate from 42.01 to
+24.85 dB-Hz against 23.84 observed. At Highland it changed from 34.79
+to 22.70 against 8.22. The original flat track and pooled table reproduced
+byte for byte. Loveland's peak minute is now 3.04 dB stronger than the
+forecast. This is the pass that motivated the change. Neither receiver
+provides an independent calibration of either leg.
+
+For the original fixed Loveland booking, the minimum including 15 s of
+launch allowance fell from 31.68 to 21.65 dB-Hz. The requirement including
+13 dB reserve was 26.65 dB-Hz, so the new forecast excludes that booking
+even though DATA was recovered. Highland drops below 5° before the end.
+The new GUI defaults apply a 3 dB installation allowance and up to 12 dB
+of vertical pattern loss at each Auto station. Numeric gains remain net
+estimates. The historical flat-gain references below retain their stated
+assumptions.
+
+`satellite_link` compares each transmitting LEO mode with independently
+adjusted gains, checks FM capture separately from the reply and exercises
+an overhead null with a usable surrounding region. QO-100 keeps its
+calibrated chain. In `satellite_transfer`, a separate RS-44 week at a
+13 dB reserve includes a failed local budget, an adequate local offer
+with an inadequate receiver, and a later 491.52 s offer at the 25% area
+reference. A 5 mi disk keeps its opening and a 25 mi disk excludes it.
+The smaller disk was checked at twelve bearings and 129 instants.
+
+The cold-start Matrix map initially lost its near-zenith preview. At the
+same 50 W the new Auto estimate was 18.4 dB-Hz, below reserve, compared
+with 48.4 at explicit 0 dBi. The regression checks denial and recovery
+and treats changing from Auto to numeric zero as a cache change. The
+shared tuner keeps the numeric Legacy menu when Legacy owns the radio.
+The FLTK transceiver check ran on a private X display.
+
+For Tunnel, the ISS and SONATE-2 fixtures isolate low uplink power and
+an insufficient return. Both also exercise an Other-only failure despite
+complete visibility, including a fresh check after approval. A Balanced
+test with 40 scheduled keys contains 27 active pairs. Its 54 distinct
+positions suffice, while 52 after one lost pair do not. In a separate
+case the locally selected profile supplies 66 of 58 required positions
+at Self and 48 at Other. Switching to Sensitive could have helped Other.
+Auto excludes that pass instead.
+
+The new RF test initially removed the stale UHF examples from both
+`tunnel_offline` and `virtual_scene`. At a numeric 0 dBi the 11 historical
+two-week ISS UHF offers still have 5.3–6.1 dB of uplink headroom but
+miss the downlink requirement by 7.0–7.8 dB. The tests retain this
+negative control and isolate orbit age with a modeled 12 dBi station.
+That recovers the [original orbit comparison](#prediction-lifespan-across-tunnel-packet-relays-31-december-2026-utc).
+In the virtual scene the stale VHF and UHF transmit errors were 1,604
+and 2,028 Hz. Correcting just the transmit dial restored capture.
+
+Across the integrated Auto runs, 21 distinct focused CTests passed after
+the fixture corrections. These covered Matrix orbit, budget, transfer,
+map, transceiver, panel and live controls, the Tunnel GUI, schedule and
+orbit archive, virtual station, scene, satellite and packet paths, and
+the GUI self-check. In the combined rerun the test runner terminated
+before reporting the host and guest result. The isolated
+`virtual_tunnel_gui` rerun passed in 199.18 s. The normal application
+controllers chose Balanced at the default station, the virtual guest
+displayed `ab3pi` and the host completed playback. This used the dated
+SONATE-2 scenario, 2× virtual time and null audio. The Matrix FM and
+interruption replays also passed during the earlier broadcast-placement
+checks. All 28 tests in `./build.sh test contract --jobs 3` passed.
+These are scoped development checks without physical RF.
+
+Linux Release build from the working tree based on `7f413c2e`, SHA-256
+
+| Executable | Digest |
+|---|---|
+| `build/dev/datapump-gui` | `904f5ccbcdf3074c7f50f215a258f0fc44d3ab6a83313d1876885e55c3a06feb` |
+| `build/dev/virtual-tests/gui/test_virtual_gui` | `c99f03679af5dbd1a0912fa707a6b8943967903da41bfb8e57e9f74a9367c312` |
+
 ## RS-44 receive and transmit evidence, 1 January 2027 UTC
 
 The [Cedar Park field report](../_ref/satellites/RS-44/20270101-0125/pass/RECORDING.md)
@@ -4217,26 +4328,31 @@ build/dev/test_satellite_transfer --so50-week _ref/satellites/SO-50/20261229-180
 ```
 
 For the [archived reference week](../_ref/satellites/SO-50/20261229-1807/sensitivity/README.md)
-starting 29 December 2026 UTC from Cedar Park to Sherwood, the baseline
-Auto planner admitted no one-word transfers at 13 dB. With the same
-50 W, 0 dBi sites, typical noise and 250 mW reference EIRP, **19 of 29**
-shared passes admit one word. Fourteen use 12.288 s and five use
-147.456 s. Fourteen also admit a five-word 61.44 s train. Each accepted
-reservation passes the launch path recheck. On the recorded pass the
-new planner places 147.456 s of DATA 28.672 s later than the original
-opening and predicts **13.2774 dB** minimum margin including setup. Only
-the earlier 20.48 s burst was transmitted. These are dated reference
-forecasts, conditional on availability, with no traffic, obstruction
-or rotation model. They do not estimate a field success probability.
+starting 29 December 2026 UTC from Cedar Park to Sherwood, use 50 W,
+0 dBi sites, typical noise, 250 mW reference EIRP and 13 dB reserve.
+The original Auto planner admitted no one-word transfers. The later
+receiver-centered planner admitted **19 of 29 shared passes** for one
+word, fourteen at 12.288 s and five at 147.456 s. Fourteen also admitted
+a five-word 61.44 s train. On the recorded pass it placed 147.456 s of
+DATA 28.672 s after the field opening with 13.2774 dB estimated minimum
+margin including setup.
+
+The broadcast planner above starts with **31 local passes**. Sherwood
+admits 16 one-word reservations, all at 147.456 s, and nine five-word
+61.44 s trains. On the recorded pass the unfiltered 25% offer begins
+57.344 s before the field opening. Its 15.4679 dB reference margin
+does not carry over to Sherwood, which falls below 13 dB at the opening.
+Selecting that receiver skips this pass. Only the field 20.48 s burst
+was transmitted. The two denominators describe different searches.
+These conditional forecasts omit traffic, obstruction and rotation.
+They do not estimate field success probability.
 
 The regular `satellite_transfer` check includes a different orbit and
-an asymmetric 25-mile destination disk. An independent scan of the
-agreed UTC grid finds a viable opening more than 30 s from the centered
-placement, missed by the earlier heuristic. It checks both sides of the
-loss boundary, exact alignment at the last viable opening, stale settings
-and the full reservation. The scheduler uses optimistic downlink bounds
-to skip groups of impossible starts. An endpoint check alone cannot
-admit a candidate.
+an asymmetric 25-mile destination disk. The original directed scan
+found a viable opening over 30 s away from the centered placement.
+The current test scans the fixed public UTC grid at the moving area
+reference, then checks the disk separately. Both endpoints can reject
+an opening. Acceptance requires the full reservation and launch checks.
 
 `matrix_so50_activation` uses the production playback gate and in-memory
 IC-7100. Waiting for a sparse opening before starting activation left

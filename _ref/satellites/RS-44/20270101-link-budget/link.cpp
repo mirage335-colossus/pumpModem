@@ -8,11 +8,14 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <string_view>
 using namespace datapump;
 using namespace datapump::gui::matrix_ui;
 
 int main(int argc,char** argv) {
-    if(argc!=2)throw std::runtime_error("Expected archived OMM file");
+    const std::string_view antenna=argc==3?argv[2]:"flat";
+    if((argc!=2&&argc!=3)||(antenna!="flat"&&antenna!="tx"&&antenna!="rx"&&antenna!="both"))
+        throw std::runtime_error("Expected archived OMM file and optional Auto antenna selection");
     std::ifstream input(argv[1]);
     const auto elements=satellite::parse_gp_kvn(std::string(std::istreambuf_iterator<char>(input),{}));
     satellite::Orbit orbit(elements.at(44909));
@@ -23,6 +26,8 @@ int main(int argc,char** argv) {
     SatelliteSettings settings;
     settings.watts=0; // IC-7100 Auto, 100% mean power on this relay.
     settings.automatic_power=true;
+    settings.automatic_tx_antenna=antenna=="tx"||antenna=="both";
+    settings.automatic_rx_antenna=antenna=="rx"||antenna=="both";
     settings.avoid_fragile=true;
     settings.minimum_word_seconds=480;
     settings.fill_pass=true;

@@ -62,7 +62,7 @@ const Screen& definitions() {
         auto outlook=[](Page page) {
             auto c=readout(Field::tunnel_outlook,page,"Pass outlook");
             c.hide_label=true;
-            c.help="Next 24 hours at Self. Each line shows the local time of highest elevation and how the pass fits the draft. Scroll for more. Only Transmit approves the displayed TX window.";
+            c.help="Next 24 hours at Self. Check peak time, estimated uplink and downlink margins, and how much of the draft can get through. Other can exclude a broadcast without changing its timing. Scroll for more. Only Transmit approves the displayed TX window.";
             return c;
         };
         auto add=[&](Control c,Rect cell) {
@@ -99,7 +99,7 @@ const Screen& definitions() {
         field(Kind::choice,Field::tunnel_power,regular_page,{438,88,128,28},"TX power",
               "Auto requests 50 W PEP throughout the pass. Percentages scale that request before radio limits. Verify output and station attenuation below the first hardware step.");
         field(Kind::choice,Field::tunnel_downlink_loss,regular_page,{574,88,300,28},"Downlink loss",
-              "Estimated outdoor loss from the spacecraft, including antenna and polarization effects. Predicted SONATE-2 simulations calculate loss from geometry.");
+              "Outdoor downlink loss including antenna and polarization effects. The planner uses the larger of this estimate and the predicted path loss. A fixed-duration simulation uses this estimate alone. Predicted SONATE-2 simulations calculate loss from geometry.");
         field(Kind::choice,Field::tunnel_margin,regular_page,{882,88,138,28},"Margin",
               "Planning reserve, 6 dB by default. Use Indoor loss for building attenuation. Changing the reserve leaves simulated signal strength and the Auto pass minimum unchanged.");
         field(Kind::choice,Field::tunnel_indoor,regular_page,{1028,88,164,28},"Indoor loss",
@@ -107,7 +107,7 @@ const Screen& definitions() {
 
         field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,220,28},"Packet callsign",packet_help);
         field(Kind::choice,Field::tunnel_pass_use,regular_page,{228,152,228,28},"Pass use",
-              "Auto schedules at least half of the full pass shared by the two sites, even on a strong link. The span includes replies and planned quiet slots. It counts complete exchanges, not continuous keyed time. Page requires a complete page without the half-pass minimum. A percentage limits the span. Each continuation needs fresh approval.");
+              "Auto schedules complete exchanges across at least half of Self's local pass, including replies and planned quiet slots. Other can rule out a pass but cannot move or shorten the plan. Page requires a complete page without the half-pass minimum. A percentage limits the span. Each continuation needs fresh approval.");
         field(Kind::choice,Field::tunnel_source,regular_page,{464,152,238,28},"Source",
               "Simulation uses a virtual receiving station. Live uses the paired IC-7100. Verify the active service and authorization before sending.");
         field(Kind::choice,Field::tunnel_spread,regular_page,{710,152,216,28},"Sim. spread");

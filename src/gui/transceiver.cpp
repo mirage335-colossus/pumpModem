@@ -330,7 +330,9 @@ const ui::FieldState& Transceiver::field(F id) const {
         state.enabled=state.visible&&editable&&!observing();
         return state;
     case F::transceiver_gain:
-        state=matrix.field(F::satellite_gain);
+        // Legacy accepts a numeric net gain only. Its 0 dBi shadow must
+        // leave the installed vertical model selected in Matrix and Tunnel.
+        state=legacy_satellite()?legacy.field(F::legacy_sat_gain):matrix.field(F::satellite_gain);
         state.visible=satellite();
         state.enabled=state.visible&&editable&&!matrix.satellite_owns(F::satellite_gain);
         return state;
@@ -639,7 +641,7 @@ void Transceiver::select(F id,const std::string& value) {
     case F::transceiver_gain:
         if(value==current.selected)return;
         matrix.set_station_gain(value);
-        legacy.set_station_gain(value);
+        legacy.set_station_gain(value=="auto"?"0":value);
         return;
     case F::transceiver_tuning:offset_edit.reset();force=value;reconcile();break;
     case F::transceiver_radio:

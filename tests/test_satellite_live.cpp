@@ -919,7 +919,31 @@ void scheduled_live_panel() {
     panel.select(F::satellite_target,"mode-0");
     panel.select(F::satellite_operation,"track");
     isolate_rs44(panel,get(F::satellite_list));
-    panel.select(F::satellite_gain,"0");
+    // Book with the actual uncalibrated GUI defaults before switching to
+    // the characterized 0 dBi station used for the timing checks below.
+    panel.poll(armed_at,true,true,false);
+    check(get(F::satellite_gain).selected=="auto"&&get(F::satellite_peer_gain).selected=="same"&&
+          get(F::satellite_power).selected=="auto"&&get(F::satellite_margin).selected=="13",
+          "unexpected RS-44 live station defaults");
+    if(!panel.queue_live(armed_at,1,{},true)||!panel.live_transfer()||keyed())
+        throw std::runtime_error("missing default RS-44 reservation "+panel.notice());
+    const auto& installed=*panel.live_transfer();
+    check(installed.broadcast&&installed.power.automatic()&&installed.min_margin_db>=13.&&
+          installed.link.relay.uplink_station_loss_db>=3.&&installed.link.relay.downlink_station_loss_db>=3.&&
+          !tx_radio->key_entered,"live booking omitted Auto station losses or consumed the reserve");
+    panel.finish_transfer();
+    const auto no_link=[&] {
+        if(panel.queue_live(armed_at,1,{},true)||panel.pending()||keyed()||tx_radio->key_entered||
+           panel.notice().find("No live pass fits")==std::string::npos)
+            throw std::runtime_error("unusable RF path booked or misdiagnosed "+panel.notice());
+    };
+    check(panel.select(F::satellite_power,"0.000001"),"missing weak uplink setting");
+    no_link();
+    check(panel.select(F::satellite_power,"auto")&&panel.select(F::satellite_indoor_loss,"70"),
+          "missing weak downlink setting");
+    no_link();
+    check(panel.select(F::satellite_indoor_loss,"0")&&panel.select(F::satellite_gain,"0"),
+          "missing net-gain live timing reference");
     panel.select(F::satellite_margin,"8");
     check(panel.select(F::satellite_courtesy,"auto"),"Scheduled meter fixture could not select automatic courtesy");
     panel.poll(armed_at,true,true,false);
@@ -927,26 +951,68 @@ void scheduled_live_panel() {
     const auto& rows=get(F::satellite_list).records;
     const auto range=rows.front().cells.at(2).text;
     check(range.starts_with("R "),"fixture needs a nominal coverage radius");
-    // A live message must never fall back to the easy local return when
-    // the intended receivers cannot share the view of this LEO.
+    const auto local_row=rows.front().cells.at(3).text;
+    check(panel.queue_live(armed_at,2,{},true)&&panel.live_transfer()&&!keyed(),
+          "missing unkeyed broadcast reservation without a selected destination");
+    const auto broadcast=*panel.live_transfer();
+    const auto audio=panel.tx_audio_offsets();
+    check(broadcast.broadcast&&broadcast.coverage_fraction==.5&&!broadcast.receiver_margin_db&&
+          broadcast.link.relay.uplink_station_loss_db==0.&&broadcast.link.relay.downlink_station_loss_db==0.&&
+          broadcast.start_utc>armed_at+1200.,
+          "missing independent broadcast quote before applying the receiver filter");
+    panel.finish_transfer();
+    // Place the receiver along the ground track. A scheduler that centers
+    // on shared visibility would move this transfer by many UTC openings.
+    const auto next=orbit.at(epoch+90.,{}).value();
+    const Site tx{point->latitude_deg,point->longitude_deg},rx{next.latitude_deg,next.longitude_deg};
+    const auto self=predict_passes(orbit,tx,armed_at,3600.);
+    const auto shared=predict_common_passes(orbit,tx,rx,armed_at,3600.);
+    check(self.size()==1&&shared.size()==1&&std::abs(self[0].peak_utc-shared[0].peak_utc)>20.&&
+          shared[0].start_utc<broadcast.start_utc&&shared[0].end_utc>broadcast.latest_end_utc,
+          "fixture needs a displaced common peak with full coverage of the original window");
+    const auto same_broadcast=[&] {
+        const auto* plan=panel.live_transfer();
+        check(plan&&plan->broadcast&&plan->receiver_margin_db&&*plan->receiver_margin_db>=8.&&
+              plan->index==broadcast.index&&plan->opening==broadcast.opening&&
+              plan->start_utc==broadcast.start_utc&&plan->end_utc==broadcast.end_utc&&
+              plan->latest_end_utc==broadcast.latest_end_utc&&plan->quiet==broadcast.quiet&&
+              plan->coverage_fraction==broadcast.coverage_fraction&&
+              plan->repeats==broadcast.repeats&&plan->min_margin_db==broadcast.min_margin_db&&
+              plan->power==broadcast.power&&plan->link.effective_watts==broadcast.link.effective_watts&&
+              plan->link.inputs.interruption==broadcast.link.inputs.interruption&&
+              plan->link.plan.profile.tone_samples()==broadcast.link.plan.profile.tone_samples()&&
+              plan->link.plan.profile.copies==broadcast.link.plan.profile.copies&&
+              panel.tx_audio_offsets()==audio&&!keyed()&&!tx_radio->key_entered,
+              "advisory receiver changed the broadcast, power, waveform or launch window");
+    };
     const auto receiver=[&](double lat,double lon) {
         panel.edit_reception(F::satellite_rx_latitude,std::to_string(lat));
         panel.edit_reception(F::satellite_rx_longitude,std::to_string(lon));
         check(panel.activate(C::satellite_apply_rx),"failed to set live RX center");
     };
     receiver(-point->latitude_deg,std::remainder(point->longitude_deg+180.,360.));
-    check(!panel.queue_live(armed_at,2,{},true)&&
+    check(!panel.queue_live(armed_at,2,{},true)&&panel.notice().find("No shared pass")!=std::string::npos&&
           !panel.pending()&&!keyed(),"live schedule ignored the remote receiver");
-    receiver(point->latitude_deg,point->longitude_deg+((point->longitude_deg>0)?-2.:2.));
+    receiver(rx.latitude_deg,rx.longitude_deg);
+    check(panel.queue_live(armed_at,2,{},true),"an advisory point blocked a suitable broadcast");
+    same_broadcast();
+    const double point_margin=*panel.live_transfer()->receiver_margin_db;
+    panel.finish_transfer();
     check(panel.select(F::satellite_rx_radius,"5000"),"missing wide RX area");
     panel.poll(armed_at,true,true,false);
     // The duration is in the pass detail line. A separate activity rating follows it.
     check(rows.front().cells.at(2).text==range&&rows.front().cells.at(3).text.ends_with("10b no path"),
           "reception area altered the reference footprint or missed the duration diagnostic");
-    check(!panel.queue_live(armed_at,2)&&!keyed(),
+    check(!panel.queue_live(armed_at,2,{},true)&&!panel.pending()&&!keyed()&&
+          panel.notice().find("No shared pass")!=std::string::npos,
           "live schedule ignored a reception area larger than the visible Earth cap");
     check(panel.select(F::satellite_rx_radius,"50"),"could not narrow live RX area");
+    panel.poll(armed_at,true,true,false);
+    check(rows.front().cells.at(3).text==local_row,"a rejected RX disk left a stale duration diagnostic");
     check(panel.queue_live(armed_at,2,{},true),"no automatic future live pass");
+    same_broadcast();
+    check(*panel.live_transfer()->receiver_margin_db<point_margin,
+          "adding receiver radius failed to price the outer edge independently of the broadcast");
     check(!panel.select(F::satellite_rx_radius,"100")&&!panel.select(F::satellite_peer,"nearby")&&
           !panel.activate(C::satellite_pick_rx)&&!panel.activate(C::satellite_apply_rx),
           "scheduled live target changed without cancellation");
@@ -1003,6 +1069,8 @@ void scheduled_live_panel() {
           "live pass accepted an early or expired launch");
     panel.poll(armed_at+7,true,true,false);
     check(get(F::satellite_status).text.find("50 mi radius")!=std::string::npos&&
+          get(F::satellite_status).text.find("Broadcast · 50% area reference")!=std::string::npos&&
+          get(F::satellite_status).text.find("Other · min margin")!=std::string::npos&&
           get(F::satellite_status).text.find("Extra RX loss after reserve")!=std::string::npos&&
           get(F::satellite_status).text.find("Required carrier up to")!=std::string::npos&&
           get(F::satellite_status).text.find("TX loss room")!=std::string::npos&&

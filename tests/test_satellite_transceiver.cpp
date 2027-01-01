@@ -719,12 +719,31 @@ void shared_gain(Application& app) {
     };
     check_clock(P::legacy_satellite);
     check(app.control(gain).visible&&app.control(gain).enabled,"Missing Legacy gain control");
-    verify("0");
+    const auto legacy_reference=[&] {
+        const auto& visible=app.field(F::transceiver_gain);
+        check(visible.selected=="0"&&std::ranges::find(visible.options,"auto",&ui::Option::id)==visible.options.end()&&
+              app.field(F::legacy_sat_gain).selected=="0"&&app.field(F::satellite_gain).selected=="auto",
+              "Legacy must retain a numeric reference without disabling the Matrix vertical model");
+    };
+    legacy_reference();
     app.select(gain,"11");
     verify("11");
     app.select(F::fast_mode,"satellite");
     check_clock(P::matrix_satellite);
     verify("11");
+    app.select(gain,"auto");
+    check(app.field(F::transceiver_gain).selected=="auto"&&app.field(F::satellite_gain).selected=="auto"&&
+          app.field(F::legacy_sat_gain).selected=="0",
+          "Auto retained the previous manual antenna gain or leaked a text control into Legacy");
+    app.select(F::fast_mode,"legacy-satellite");
+    // The Legacy page initially observes the pinned Matrix tuner. Hand
+    // tuning back to Legacy before checking its numeric-only gain menu.
+    check(app.field(F::transceiver_tuning).selected=="matrix"&&app.field(F::transceiver_gain).selected=="auto",
+          "Legacy observer lost the Matrix antenna selection");
+    app.preset(row(F::transceiver_tuning),"auto");
+    legacy_reference();
+    app.select(F::fast_mode,"satellite");
+    check(app.field(F::transceiver_gain).selected=="auto","Legacy visit cleared the Auto antenna selection");
     app.select(gain,"-5");
     app.select(gain,"41");
     verify("-5");

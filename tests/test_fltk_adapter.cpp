@@ -112,7 +112,7 @@ void NativeApp::verify_transceiver_bar() {
         require(antenna->visible_r()&&antenna->active_r()&&(*gain)->label->visible_r()&&
                 antenna->x()+antenna->w()<=plot->x()&&antenna->y()>=plot->y()&&
                 antenna->y()+antenna->h()<=plot->y()+plot->h()&&antenna->text()&&
-                std::string_view(antenna->text())=="0 dBi","Antenna gain missing or overlapping the tuning scale");
+                std::string_view(antenna->text())=="Auto","Auto antenna gain missing or overlapping the tuning scale");
         const auto tuning=std::ranges::find_if(bindings,[](const auto& b){
             return b->control->field==F::transceiver_tuning;
         });

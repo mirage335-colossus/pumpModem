@@ -149,6 +149,7 @@ struct RelaySignal {
     double uplink_eirp_dbw;
     Transponder payload;
     double companion_eirp_watts=0; // other explicitly rendered demand, before compression
+    double uplink_station_loss_db=0,downlink_station_loss_db=0;
 };
 struct RelayBudget {
     double cn0_db_hz=-std::numeric_limits<double>::infinity();
@@ -163,6 +164,8 @@ struct RelayBudget {
     double solo_ceiling_eirp_watts=0,solo_ceiling_cn0_db_hz=cn0_db_hz;
     double other_eirp_watts=0,noise_eirp_watts=0; // delivered, same beam as wanted
     double uplink_loss_db=0,downlink_loss_db=0;
+    // Components of the above totals, never an additional margin debit.
+    double uplink_station_loss_db=0,downlink_station_loss_db=0;
     double spacecraft_input_dbm=cn0_db_hz;
     double ground_input_dbm=cn0_db_hz;
     double linear_gain_db=0,compression_db=0;
@@ -219,11 +222,15 @@ inline RelayBudget relay_budget(const Mode& mode,const Position& up,const Positi
          std::isfinite(mode.uplink_hz)&&std::isfinite(mode.downlink_hz)&&
          std::isfinite(signal.uplink_eirp_dbw)&&
          mode.bandwidth_hz>0&&std::isfinite(ground_gain_db)&&
-         std::isfinite(signal.payload.receive_dbi)))return result;
+         std::isfinite(signal.payload.receive_dbi)&&
+         std::isfinite(signal.uplink_station_loss_db)&&signal.uplink_station_loss_db>=0&&
+         std::isfinite(signal.downlink_station_loss_db)&&signal.downlink_station_loss_db>=0))return result;
+    result.uplink_station_loss_db=signal.uplink_station_loss_db;
+    result.downlink_station_loss_db=signal.downlink_station_loss_db;
     result.uplink_loss_db=path_loss_db(mode.uplink_hz,up.range_km,up.elevation_deg)+
-        noise_detail::atmospheric_loss_db(mode.uplink_hz,up.elevation_deg);
+        noise_detail::atmospheric_loss_db(mode.uplink_hz,up.elevation_deg)+result.uplink_station_loss_db;
     result.downlink_loss_db=path_loss_db(mode.downlink_hz,down.range_km,down.elevation_deg)+
-        noise_detail::atmospheric_loss_db(mode.downlink_hz,down.elevation_deg);
+        noise_detail::atmospheric_loss_db(mode.downlink_hz,down.elevation_deg)+result.downlink_station_loss_db;
     const double received=signal.uplink_eirp_dbw+signal.payload.receive_dbi-result.uplink_loss_db;
     result.spacecraft_input_dbm=received+30;
     using noise_detail::inverse_boltzmann;

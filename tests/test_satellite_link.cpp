@@ -5,6 +5,7 @@
 #include "datapump/matrix/message.hpp"
 #include "datapump/matrix/fm.hpp"
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/station_loss.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
 
@@ -379,6 +380,12 @@ void microwave_chain() {
           nominal.inputs.carrier_slew_hz_per_second==.5&&nominal.effective_watts==3&&
           !nominal.plan.requires_automatic_tuning&&radius>1.2&&radius<1.4,
           "QO-100 dish did not fit the ordinary calibrated search and footprint");
+    auto leo_defaults=s;
+    leo_defaults.automatic_tx_antenna=leo_defaults.automatic_rx_antenna=true;
+    const auto dish=satellite_link(geo,p,q,leo_defaults,-150000.);
+    check(dish.cn0_db_hz==nominal.cn0_db_hz&&dish.relay.uplink_station_loss_db==0.&&
+          dish.relay.downlink_station_loss_db==0.&&satellite_coverage_rad(geo,35786,leo_defaults,-150000.)==radius,
+          "LEO installation allowances overwrote the calibrated microwave chain");
     s.qo100->reference=Qo100Reference::tracked;
     auto wider=satellite_link(geo,p,q,s,-150000.);
     check(wider.plan.fits&&wider.plan.carrier_error_hz>250&&wider.plan.carrier_error_hz<251&&
@@ -1145,6 +1152,90 @@ void indoor_receiver() {
               "indoor loss must affect only the LEO receiver before recombining both noise terms");
     }
 }
+void installed_antennas() {
+    using namespace satellite;
+    const auto close=[](double a,double b){return std::abs(a-b)<1.e-8;};
+    // A broadside vertical's power is proportional to cos²(elevation).
+    // The extra uncertainty is separate from the existing polarization term.
+    const auto model=[](double el) {
+        const double c=std::cos(el*std::numbers::pi/180.);
+        return 3.-10.*std::log10(std::max(c*c,std::pow(10.,-1.2)));
+    };
+    for(double el:{0.,5.,37.,60.,75.,76.51,90.})
+        check(close(installed_loss_db(el),model(el)),"incorrect installed vertical projection or null cap");
+
+    const auto up=path(1000.,45.),down=path(1800.,20.);
+    const double tx=model(up.elevation_deg),rx=model(down.elevation_deg);
+    const SatelliteSettings calibrated{40.,0.,13.};
+    auto transmit=calibrated;transmit.automatic_tx_antenna=true;
+    auto receive=calibrated;receive.automatic_rx_antenna=true;
+    auto both=transmit;both.automatic_rx_antenna=true;
+    for(const auto& m:catalog()) {
+        if(m.geostationary()||m.matrix_receive_only())continue;
+        const auto flat=satellite_budget(m,up,down,calibrated);
+        const auto first=satellite_budget(m,up,down,transmit);
+        const auto second=satellite_budget(m,up,down,receive);
+        const auto adjusted=satellite_budget(m,up,down,both);
+        check(std::isfinite(adjusted.cn0_db_hz)&&adjusted.cn0_db_hz<flat.cn0_db_hz&&
+              close(adjusted.uplink_station_loss_db,tx)&&close(adjusted.downlink_station_loss_db,rx)&&
+              close(adjusted.uplink_loss_db-flat.uplink_loss_db,tx)&&
+              close(adjusted.downlink_loss_db-flat.downlink_loss_db,rx)&&
+              close(flat.spacecraft_input_dbm-first.spacecraft_input_dbm,tx)&&
+              close(flat.uplink_cn0_db_hz-adjusted.uplink_cn0_db_hz,tx)&&
+              first.uplink_cn0_db_hz==adjusted.uplink_cn0_db_hz&&
+              second.uplink_cn0_db_hz==flat.uplink_cn0_db_hz&&
+              first.carrier_eirp_dbw==adjusted.carrier_eirp_dbw&&second.carrier_eirp_dbw==flat.carrier_eirp_dbw&&
+              close(first.downlink_cn0_db_hz-adjusted.downlink_cn0_db_hz,rx)&&
+              close(flat.ground_input_dbm-second.ground_input_dbm,rx),
+              "installed loss affected the wrong leg or was charged twice");
+        // Equivalent known net gains must reproduce the RF calculation,
+        // including compression, without changing requested power or noise.
+        auto known=calibrated;known.gain_db=-tx;known.peer_gain_db=-rx;
+        const auto reference=satellite_budget(m,up,down,known);
+        check(close(reference.cn0_db_hz,adjusted.cn0_db_hz)&&
+              close(reference.compression_db,adjusted.compression_db)&&
+              adjusted.noise.ground_system_kelvin==flat.noise.ground_system_kelvin&&
+              satellite_drive_watts(m,up,both)==satellite_drive_watts(m,up,calibrated),
+              "a calibrated station and equivalent Auto path have different budgets");
+        if(!m.matrix_fm()) {
+            check(close(flat.demand_eirp_dbw-adjusted.demand_eirp_dbw,tx)&&
+                  flat.noise_demand_eirp_watts==adjusted.noise_demand_eirp_watts&&
+                  close(adjusted.cn0_db_hz,combine_cn0_db_hz(adjusted.uplink_cn0_db_hz,adjusted.downlink_cn0_db_hz)),
+                  "installed loss bypassed the shared transponder or changed forwarded noise");
+            continue;
+        }
+        check(first.fm_capture_margin_db>0.&&first.cn0_db_hz==flat.cn0_db_hz&&
+              close(flat.fm_capture_margin_db-first.fm_capture_margin_db,tx)&&
+              adjusted.fm_loss_db==flat.fm_loss_db,"captured FM relay inherited linear gain behavior");
+        // Set a calibrated uplink exactly 1 dB above the controlling gate.
+        auto weak=calibrated;
+        weak.watts*=std::pow(10.,(1.-flat.fm_capture_margin_db)/10.);
+        const auto open=satellite_budget(m,up,down,weak);
+        weak.automatic_tx_antenna=true;
+        weak.peer_gain_db=30.;
+        const auto lost=satellite_link(m,up,down,weak);
+        check(close(open.fm_capture_margin_db,1.)&&std::isfinite(open.cn0_db_hz)&&
+              lost.relay.fm_capture_margin_db<0.&&!std::isfinite(lost.cn0_db_hz)&&!lost.plan.fits,
+              "receiver gain rescued an installed uplink below FM capture");
+    }
+    // A distant edge can be lower yet less affected by the zenith null.
+    // Keep the range and highest possible elevation bounds independent.
+    const auto& rs=mode(44909);
+    const auto center=path(1800.,50.);
+    check(upper_elevation_deg(center,0)==50.&&upper_elevation_deg(center,500)>76.,
+          "receiver disk missed the high-angle null");
+    const auto disk=satellite_budget(rs,up,down,both,0.,upper_elevation_deg(center,500));
+    const auto edge=satellite_budget(rs,up,down,both);
+    check(disk.uplink_loss_db==edge.uplink_loss_db&&close(disk.downlink_station_loss_db,15.)&&
+          close(edge.downlink_cn0_db_hz-disk.downlink_cn0_db_hz,15.-rx),
+          "a lower far edge hid the receiver disk's upper elevation loss");
+    for(double bad:{-1.,std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()}) {
+        const auto payload=transponder(rs);
+        check(!std::isfinite(relay_budget(rs,up,down,{10.,payload,0.,bad,0.}).cn0_db_hz)&&
+              !std::isfinite(relay_budget(rs,up,down,{10.,payload,0.,0.,bad}).cn0_db_hz),
+              "invalid station loss yielded a usable link");
+    }
+}
 void relay_rf_reference() {
     const auto reference=path(1500,45);
     bool widened=false,preserved=false;
@@ -1883,6 +1974,23 @@ void coverage() {
         }
     }
     check(partial,"automatic fixture missed the sensitivity-limited outer interval");
+    // A pair of verticals can have an inner hole. A failed overhead
+    // sample must not prune the entire interval out to the horizon.
+    SatelliteSettings installed{40.,0.,13.};
+    installed.automatic_tx_antenna=installed.automatic_rx_antenna=true;
+    installed.shared_cn0_db_hz=27.;
+    const auto reach=satellite_coverage_rad(rs,auto_altitude,installed);
+    check(!coverage_fits(rs,auto_altitude,0.,installed)&&coverage_fits(rs,auto_altitude,.20,installed)&&
+          !coverage_fits(rs,auto_altitude,.31,installed)&&reach>.20&&reach<.31&&
+          coverage_fits(rs,auto_altitude,reach,installed)&&
+          !coverage_fits(rs,auto_altitude,reach+.0001,installed),
+          "installed station map lost the outer usable annulus");
+    installed.automatic_rx_antenna=false;installed.peer_gain_db=20.;
+    check(satellite_coverage_rad(rs,auto_altitude,installed)==reach,
+          "a remote antenna changed the equal-station map ring");
+    installed.shared_cn0_db_hz=28.;
+    check(satellite_coverage_rad(rs,auto_altitude,installed)==0.,
+          "optimistic interval bounds became an actual coverage quote");
 }
 }
 int main() {
@@ -1901,6 +2009,7 @@ int main() {
         occupied_courtesy();
         receiver_settings();
         indoor_receiver();
+        installed_antennas();
         relay_rf_reference();
         thermal();
         highland_return();

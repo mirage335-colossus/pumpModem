@@ -314,7 +314,7 @@ void iss_study(const std::vector<Publication>& data) {
         for(bool recent:{false,true}) {
             struct Counts { unsigned offers=0,consistent=0; };
             Counts counts[4]{};
-            unsigned pairs=0,inside=0;
+            unsigned pairs=0,inside=0,zero_gain_uhf_fm=0;
             double cross=0.,speed=0.;
             for(const auto& parent:data) {
                 const auto& first=parent.orbit;
@@ -348,14 +348,33 @@ void iss_study(const std::vector<Publication>& data) {
                     Settings s;
                     s.live=s.wide_if=s.if_capacity=true;
                     s.site=site;s.target=name;s.sweep_policy=SweepPolicy::page;s.divider=divider;
+                    // The historical timing study assumed sufficient RF.
+                    // Keep that comparison with a tracked 12 dBi station
+                    // while also exercising the 0 dBi UHF FM-D case.
+                    auto ordinary=s;
+                    ordinary.downlink.antenna_gain_db=0.;
+                    const bool uhf_fm=relay.id=="iss-uhf"&&divider==1;
+                    if(uhf_fm&&days<=14&&offer_pass(mission,ordinary,begin,5,false))
+                        ++zero_gain_uhf_fm;
+                    s.downlink.antenna_gain_db=12.;
                     const auto offer=offer_pass(mission,s,begin,5,false);
                     if(!offer)continue;
                     const auto& plan=offer->plan;
                     const double start=plan.window.open,end=offer->end();
                     const auto bound=coverage(s,mission,relay,plan.divider,false,start,end);
                     check(offer->relay_id==name&&plan.train.page&&!plan.sonate_required&&!plan.partial&&
-                          plan.exchanges()>0&&bound.fits()&&bound.receiver_hz==(divider?1500.:450.),
+                          plan.exchanges()>0&&plan.rf&&plan.rf->fits()&&
+                          bound.fits()&&bound.receiver_hz==(divider?1500.:450.),
                           "unexpected ISS packet mode, duration or radio limit");
+                    if(days==14&&uhf_fm) {
+                        // On this exact train the uplink has room at 0 dBi.
+                        // It is the regenerated reply that loses the page.
+                        const auto weak=broadcast_budget(ordinary,mission,relay,plan,5);
+                        check(weak.required==1&&!weak.viable&&weak.uplink_margin_db>0&&
+                              weak.downlink_margin_db<0&&plan.rf->downlink_margin_db>0&&
+                              std::abs(plan.rf->downlink_margin_db-weak.downlink_margin_db-12.)<1.e-6,
+                              "ISS UHF replay failed to isolate the reply budget");
+                    }
                     ++score.offers;
                     bool good=true;
                     for(double t=start;;t=std::min(t+1.,end)) {
@@ -374,11 +393,15 @@ void iss_study(const std::vector<Publication>& data) {
             }
             std::cout<<"ISS "<<(recent?"2023-24":"2020")<<" age "<<days<<" pairs "<<pairs
                      <<" inside "<<inside<<" max cross km "<<cross<<" speed m/s "<<speed*1000
-                     <<" consistent/offered VHF Auto, FM, UHF Auto, FM";
+                     <<" 12 dBi consistent/offered VHF Auto, FM, UHF Auto, FM";
             for(auto score:counts)std::cout<<' '<<score.consistent<<'/'<<score.offers;
+            if(days<=14)std::cout<<" 0 dBi UHF FM offers "<<zero_gain_uhf_fm;
             std::cout<<std::endl;
             check(pairs>0,"ISS replay missing archive coverage");
+            if(days==7)check(zero_gain_uhf_fm>0&&zero_gain_uhf_fm<counts[3].offers,
+                             "ISS UHF RF screening lost useful windows or admitted every weak one");
             if(days==14) {
+                check(!zero_gain_uhf_fm,"ISS admitted a low-elevation UHF page without reply margin");
                 check(inside>0&&inside<pairs,"missing ISS timing misses or in-range controls");
                 for(unsigned band:{1u,3u})
                     check(counts[band].consistent>0&&counts[band].consistent<counts[band].offers,

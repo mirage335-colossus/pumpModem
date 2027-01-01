@@ -137,6 +137,9 @@ public:
     const std::string& tracking_error() const {return link_error_;}
     bool queue_transfer(std::size_t words,std::optional<unsigned> repeats={});
     bool geo_only() const;
+    // The virtual radio uses the same Self as tracking, even before an
+    // explicit edit creates a station choice to share with other modems.
+    std::optional<satellite::Site> radio_site() const {return predictions_.site;}
     std::optional<ScanStation> scan_station() const {
         if(!site_chosen_||!predictions_.site)return {};
         return ScanStation{*predictions_.site,predictions_.radius_miles,*site_chosen_};
@@ -288,7 +291,7 @@ private:
     void model_controls();
     bool eligible(std::size_t index) const;
     std::string leo_target_="auto";
-    const std::string& station_gain(ui::Field override_field) const;
+    std::string station_gain(ui::Field override_field) const;
     SatelliteSettings settings() const;
     satellite::RelayModel relay_model() const;
     void update_relay_model(double utc);
@@ -312,11 +315,18 @@ private:
     void forecast(double utc);
     bool prediction_covers(const SatelliteOpportunity&,double start_utc,double latest_end_utc) const;
     struct Forecast {
-        std::vector<satellite::Pass> local,common;
+        // LEO offers are an unmodified subset of local passes. Only the
+        // attended GEO path uses a shared interval as the scheduling window.
+        std::vector<satellite::Pass> local;
+        // Contiguous prediction segments share a rise time for exclusion.
+        struct Offer { satellite::Pass segment; double rise; };
+        std::vector<Offer> offers;
         std::optional<satellite::Adjustment> reference;
+        double local_from=0;
+        bool offers_valid=false;
         struct Row {
             struct Key {
-                double start_utc,time_bin,offset,launch_slack;
+                double time_bin,offset,launch_slack;
                 unsigned radius_miles;
                 double watts,gain_db,margin_db;
                 satellite::NoiseEnvironment noise;
@@ -334,11 +344,14 @@ private:
                 std::optional<double> gap_seconds;
                 double minimum_word_seconds;
                 bool fill_pass;
+                bool automatic_tx_antenna,automatic_rx_antenna;
                 bool operator==(const Key&) const=default;
             } key;
             std::string duration;
+            bool receiver_rejected=false;
         };
-        std::map<std::size_t,Row> rows;
+        // Multiple rejected passes can precede one offer on each mode.
+        std::map<std::pair<std::size_t,double>,Row> rows;
     };
     std::map<int,Forecast> forecasts_;
     double forecast_utc_=0,last_live_utc_=0,last_observed_utc_=0;

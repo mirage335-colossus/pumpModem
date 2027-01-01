@@ -79,6 +79,7 @@ public:
     bool transmitting() const;
     bool station_armed() const;
     std::optional<std::size_t> scale_index() const;
+    std::optional<satellite::Site> radio_site() const;
     std::optional<ScanStation> scan_station() const;
     std::vector<PassTarget> virtual_pass_targets() const;
     StationDestination station_destination() const;

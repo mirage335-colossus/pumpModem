@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace datapump::gui::matrix_ui {
 
@@ -23,8 +24,10 @@ inline std::optional<Ao7ModeDiversityPlan> plan_ao7_mode_diversity(
     const satellite::Orbit& orbit, SatelliteOpportunity opportunity,
     satellite::Site station, satellite::Site peer, SatelliteSettings settings,
     double utc, std::size_t words, unsigned quiet,
-    double switch_guard_seconds = 20., std::optional<unsigned> repeats = {}) {
+    double switch_guard_seconds = 20., std::optional<unsigned> repeats = {},
+    bool* receiver_rejected = nullptr) {
     using namespace satellite;
+    if (receiver_rejected) *receiver_rejected = false;
     if (orbit.norad() != 7530 || !std::isfinite(utc) || !std::isfinite(switch_guard_seconds) ||
         switch_guard_seconds < 20. || switch_guard_seconds > 120. || !words ||
         opportunity.index >= catalog().size() || catalog()[opportunity.index].norad != 7530 ||
@@ -46,17 +49,9 @@ inline std::optional<Ao7ModeDiversityPlan> plan_ao7_mode_diversity(
     }
     if (!a || !b || *a == *b) return {};
 
-    // The listener switches on *its own* culmination. The peak of
-    // common visibility may be minutes earlier or later on long paths.
-    // Include the full local pass even if the shared interval is clipped.
-    const auto passes = predict_passes(orbit, peer, opportunity.window.peak_utc - 2400.,
-                                       4800., opportunity.correction);
-    const auto rx = std::ranges::find_if(passes, [&](const Pass& pass) {
-        return pass.peak_utc > opportunity.window.start_utc &&
-               pass.peak_utc < opportunity.window.end_utc;
-    });
-    if (rx == passes.end()) return {};
-    const double boundary = rx->peak_utc;
+    // Split the broadcast at the uplink station's peak. A receiver's own
+    // switch time can rule out this pair only after both trains are fixed.
+    const double boundary = opportunity.window.peak_utc;
     const double split = switch_guard_seconds * .5;
     SatelliteOpportunity first = opportunity, second = opportunity;
     first.index = *a;
@@ -78,17 +73,21 @@ inline std::optional<Ao7ModeDiversityPlan> plan_ao7_mode_diversity(
 
     // Reserve the *latest* end of A including launch slack, and the
     // entire RX tail. Five quiet decisions can require more than five
-    // word periods when a wider continuation is still possible. Requote a shorter complete A calendar
-    // when necessary, never shorten quiet or truncate a word.
-    const auto right = plan_transfer(orbit, second, station, peer, settings, utc, words, quiet,
-                                     repeats, SatelliteSchedule::conditional);
+    // word periods when a wider continuation is still possible. Requote a
+    // shorter complete A calendar if necessary. Keep every quiet slot.
+    const auto broadcast = [&](SatelliteOpportunity branch) {
+        branch.check_receiver = false;
+        branch.reception_radius_miles = 0;
+        return plan_transfer(orbit, branch, station, station, settings, utc, words, quiet,
+                             repeats, SatelliteSchedule::conditional);
+    };
+    auto right = broadcast(second);
     if (!right || right->start_utc < second.window.start_utc ||
         right->latest_end_utc > second.window.end_utc) return {};
     const auto earliest = std::max(utc, first.window.start_utc);
     for (unsigned attempt = 0; attempt < 6 && first.window.end_utc > earliest; ++attempt) {
         first.window.peak_utc = .5 * (earliest + first.window.end_utc);
-        const auto left = plan_transfer(orbit, first, station, peer, settings, utc, words, quiet,
-                                        repeats, SatelliteSchedule::conditional);
+        auto left = broadcast(first);
         if (!left || left->latest_end_utc > first.window.end_utc) return {};
         const auto& p = left->link.plan.profile;
         const auto& search = left->link.plan.search;
@@ -102,8 +101,25 @@ inline std::optional<Ao7ModeDiversityPlan> plan_ao7_mode_diversity(
         const double slot = p.max_word_samples();
         const double slip = (p.mfsk_interleave_depth() + slots) * slot * clock / (1. - clock);
         const double hold = (slots * slot + 2. * support + slip) / p.iq_rate_hz();
-        if (left->latest_end_utc + hold + switch_guard_seconds <= right->start_utc)
-            return Ao7ModeDiversityPlan{*left, *right, switch_guard_seconds};
+        if (left->latest_end_utc + hold + switch_guard_seconds <= right->start_utc) {
+            if (opportunity.check_receiver) {
+                // RX tracks A before its own culmination and B after it.
+                // A decoded train holds RX through its scored quiet tail.
+                const auto passes = predict_passes(orbit, peer, left->start_utc,
+                    right->latest_end_utc - left->start_utc, opportunity.correction);
+                const bool switch_fits = std::ranges::any_of(passes, [&](const Pass& pass) {
+                    return left->latest_end_utc + split <= pass.peak_utc &&
+                           pass.peak_utc + split <= right->start_utc;
+                });
+                if (!switch_fits ||
+                    !check_broadcast_receiver(orbit, first, station, peer, settings, *left) ||
+                    !check_broadcast_receiver(orbit, second, station, peer, settings, *right)) {
+                    if (receiver_rejected) *receiver_rejected = true;
+                    return {};
+                }
+            }
+            return Ao7ModeDiversityPlan{std::move(*left), std::move(*right), switch_guard_seconds};
+        }
         first.window.end_utc = earliest + .6 * (first.window.end_utc - earliest);
     }
     return {};
