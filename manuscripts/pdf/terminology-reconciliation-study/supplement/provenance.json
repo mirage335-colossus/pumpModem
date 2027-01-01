@@ -1,0 +1,56 @@
+{
+  "source_revision": "31981c225e62e19e80b8bb227a4e2b067d5ed789",
+  "generation_date": "2027-01-01",
+  "model_label": "Astra-6.3",
+  "requested_model_route": "gpt-6.3-astra",
+  "requested_reasoning_effort": "high",
+  "fork_turns": "none",
+  "runs_per_route": 1,
+  "replay_message_sha256": "b48cc61c651c12193b375a7f28a595573941c4ee66e1678a98dd7f9220dbfd88",
+  "patch_path": "Astra-6.3.patch",
+  "patch_sha256": "4ef1a66e79257214704ff05f30f7e7d0db72d0510ad4dd265265570cca2ef496",
+  "output_sha256": "6a6845e29337df9fd0329a3f425f69d30e0021810bffdd80133975174a10d46b",
+  "output_bytes": 13647,
+  "procedure": "The accepted request used the archived replay template with only the model label substituted. The five other outputs, the evaluation rubric and the author's later guidance were withheld from the fresh context. The rubric preceded this run. The execution environment may differ across collection dates. Effective backend, seed, sampling settings and complete platform instructions were not independently verified.",
+  "measurements": {
+    "original_line_count": 212,
+    "revised_line_count": 212,
+    "edited_original_line_count": 8,
+    "edited_original_lines": [
+      5,
+      93,
+      101,
+      109,
+      113,
+      176,
+      177,
+      185
+    ],
+    "added_or_replacement_revised_lines": [
+      5,
+      93,
+      101,
+      109,
+      113,
+      176,
+      177,
+      185
+    ],
+    "unchanged_original_line_count": 204,
+    "unchanged_original_line_fraction": 0.9622641509433962,
+    "original_word_tokens": 1916,
+    "revised_word_tokens": 1991,
+    "word_tokens_deleted": 63,
+    "word_tokens_inserted": 138,
+    "net_word_token_change": 75,
+    "blank_line_positions_preserved": true,
+    "original_markdown_link_targets": [
+      "matrixModem-FSK.md",
+      "../_ref/algorithms-matrixModem/fsk-reconciliation.md",
+      "https://www.ecfr.gov/current/title-47/section-97.307",
+      "../_ref/algorithms-matrixModem/fsk-reconciliation.md#operating-assumptions"
+    ],
+    "markdown_link_targets_preserved": true,
+    "final_newline_preserved": true
+  }
+}

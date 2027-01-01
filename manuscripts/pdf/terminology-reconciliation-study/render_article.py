@@ -172,7 +172,7 @@ def page_furniture(canvas, document):
     canvas.setFont('Sans', 8)
     canvas.setFillColor(GRAY)
     canvas.drawString(MARGIN, PAGE_HEIGHT - 26, 'Prompt alignment in minimal technical editing')
-    canvas.drawString(MARGIN, 28, 'Exploratory case study | 28 November 2026')
+    canvas.drawString(MARGIN, 28, f'Exploratory case study | {document.study_date}')
     canvas.drawRightString(PAGE_WIDTH - MARGIN, 28, str(document.page))
     canvas.restoreState()
 
@@ -301,8 +301,8 @@ def comparison_block(block, styles):
         ('VALIGN', (0, 0), (-1, -1), 'TOP'),
         ('LEFTPADDING', (0, 0), (-1, -1), 7),
         ('RIGHTPADDING', (0, 0), (-1, -1), 7),
-        ('TOPPADDING', (0, 0), (-1, -1), 8),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+        ('TOPPADDING', (0, 0), (-1, -1), 6),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
     ]))
     caption = Paragraph(block['caption'], styles['caption'])
     caption.keepWithNext = True
@@ -314,7 +314,9 @@ def comparison_block(block, styles):
         f'<p class="comparison-legend">{legend_html}</p><table>'
         '<colgroup><col style="width:16%"><col style="width:42%"><col style="width:42%"></colgroup>'
         f'<thead><tr>{headings}</tr></thead><tbody>{"".join(html_rows)}</tbody></table></div>')
-    return [caption, legend, table, Spacer(1, 10)], html_table
+    # Paired tables share a key on paper. Keep it beside each scrolling HTML table.
+    heading = [caption, legend] if block.get('legend', True) else [caption]
+    return [*heading, table, Spacer(1, 10)], html_table
 
 
 def render(manuscript):
@@ -344,7 +346,8 @@ def render(manuscript):
         str(HERE / 'terminology-reconciliation-study.pdf'), pagesize=A4,
         leftMargin=MARGIN, rightMargin=MARGIN, topMargin=48, bottomMargin=48,
         title=manuscript.TITLE, author='pumpModem research manuscript',
-        subject='Exploratory study of five language-model document revisions')
+        subject=manuscript.SUBTITLE)
+    document.study_date = manuscript.STUDY_DATE
     story = [Paragraph(manuscript.TITLE, styles['title']),
              Paragraph(manuscript.SUBTITLE, styles['subtitle']),
              Paragraph(manuscript.DATE, styles['date'])]
