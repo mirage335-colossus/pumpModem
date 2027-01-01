@@ -135,6 +135,20 @@ contains 212.93 seconds of reception in 64 intervals separated by 63
 half-duplex gaps. Those gaps mark breaks in listening.
 They do not count unanswered uplinks.
 
+The operator later estimated about S5 at the Cedar Park lot and S9 at
+the deck, with matching FM settings and the preamp on. The
+[site comparison and native downlink experiment](../research/sonate-2-site-noise/README.md)
+found much less FM quieting in the deck's gateway-confirmed windows.
+With the recorded per-reply dial and modeled orbital frequency motion,
+Rapid Wide IF missed the page on all three nominal S9 noise draws.
+Lowering the noise by 3 dB yielded two verified pages in two trials.
+An ideal control that removed all geometric Doppler within each reply
+also succeeded on all three S9 draws. This difference is a reason to
+test orbital correction before the raw IF history search. The original
+station IF files cover only the intervals after sending. The meter
+readings cannot identify the interference spectrum or calibrate
+the deck's actual link margin.
+
 The [first-scan IF comparison](../_ref/satellites/SONATE-2/20270101-1105/receiver/README.md#what-happened-during-the-apparent-silences)
 found at least three correct strong lanes in eight of the first 20
 played fields that looked silent in the original FM analysis. Five
