@@ -824,6 +824,10 @@ before processing the recording. Keep transmission disabled and stay
 offline after the file ends until the operator selects **Live receive**.
 Recompute decisions from dated audio with the native receiver. Saved
 results supply no decisions and file end supplies no quiet slots.
+A recorded pass boundary can establish message completion when the
+receiver reaches it on the same uninterrupted tuning generation and
+there was no room for another full 10-bit word on the acquired calendar.
+Replay reports this separately from completion by scored quiet slots.
 An interrupted search may expose its score, cutoff and extent on a miss.
 Only an admitted DATA decision can contribute received bits. A capture
 gap cannot supply quiet slots, join two messages or acknowledge delivery.
@@ -1451,10 +1455,13 @@ belong in the application layer, not separate toolkit-specific modem logic.
 
 In Matrix Console and Satellite **Received signals**, double-click a completed
 text row to copy its full filtered body, even when **Info** or just one page
-of text is showing. Pending, raw-only, **Interrupted** and **Pass ended**
-rows remain selectable without a copy action. A contiguous public satellite
-prefix that decodes as text opens with a visible partial warning after a
-gap or a pass end. **Info** retains its bits. An interrupted prefix cannot
+of text is showing. This includes **Pass ended · message complete** when
+the remaining pass was shorter than the next word. Pending, raw-only,
+**Interrupted** and possibly partial rows remain selectable without a
+copy action. A contiguous public satellite prefix that decodes as text
+opens with a visible partial warning after a gap, or at a pass end where
+another word could have fit. **Info** retains its bits and the reason
+for the boundary decision. An interrupted prefix cannot
 start private decoding, offer an attachment or count as a completed
 message. Clear or deletion still suppresses it. In Satellite Tunnel **Received
 messages**, double-clicking copies only signature-verified text. Neither

@@ -116,13 +116,16 @@ local-evidence/wide-source/build_raw --held-if \
 build/dev/test_matrix_capture_replay --rs44 local-evidence/wide-source/held 0 0 0 word
 ```
 
-This mode uses the same clock, source and RF center. It calls the
-[GUI placement code](../../../../../src/gui/matrix/satellite_if_plan.hpp)
-every 50 ms or at the next orbit knot, with a constant ±3000 Hz uncertainty.
-It assumes instantaneous successful retuning. A centered 257-tap Hann-windowed
-complex FIR selects positive frequencies in the intersection of the requested
-web USB window and modeled 3500–18800 Hz IF window. A phase-continuous
-oscillator translates this analytic signal to the new dial's real 12 kHz IF.
+This mode preserves the placement arithmetic used in the original
+2027-01-01 experiment as a historical fixture. Its local snapshot selects
+the whole search and 1000 Hz grid within the modeled 3500–18800 Hz shoulders,
+using a 500 Hz edge guard and ±3000 Hz uncertainty. The formula is retained
+in `build_raw.cpp` so this research capture remains reproducible while the
+live GUI planner evolves. It assumes instantaneous successful retuning.
+A centered 257-tap Hann-windowed complex FIR selects positive frequencies in
+the intersection of the requested web USB window and modeled IF window. A
+phase-continuous oscillator translates this analytic signal to the dial's
+real 12 kHz IF.
 This is a front-end model. It cannot restore signal missing from the original
 recording or reproduce actual AGC, switching transients, frequency reference
 errors or filter shape. The usable edge assumption comes from the
@@ -135,6 +138,72 @@ placements. The timing of each step depends on when listening began and on
 the uncertainty. The [dated output](held-provenance.txt) records the actual
 placement calls. The ordinary converter removes the modeled Doppler and
 dial changes. It still has to find the unknown residual carrier.
+
+## Comparison using Doppler-tracked downlink tuning
+
+The `--tracking-if` mode follows the predicted RS-44 downlink with the same
+production `MatrixIfPlan::tune` method used by the GUI. Its plan has a
+±3000 Hz center search, 1000 Hz grid half-span and zero additional center
+prior. It asks for whole-Hz radio dial values and records the continuous
+predicted model separately from the radio's rounded dial.
+
+The recorded 435.622 MHz USB stream is translated to the IC-7100's 12 kHz
+IF by the prediction-following LO. Every simulated 50 ms setting update
+and 1 Hz orbit knot starts a dated mixer segment. The five public receiver
+calendars retain the same UTC, waveform and error-search metadata. No
+receiver-specific trim or signal-selected dial correction is supplied.
+
+The input real audio first passes through a centered 257-tap analytic USB
+filter covering 90–23000 Hz. This suppresses the negative-frequency image
+before mixing. The phase-continuous mixer then translates the predicted
+satellite downlink to baseband. An actual residual remains as an offset
+from DC. A centered 4097-tap complex FIR applies the measured IF response
+to that offset. Finally a four-state oscillator remodulates it to the real
+12 kHz IC-7100 IF. The measured filter is designed once in the radio's
+translated IF coordinates, so it stays fixed as the dial follows Doppler.
+The construction assumes instantaneous acknowledgements and no physical
+retune transient. The RF source, analytic input, filter, translation and
+timestamps are generated before the ordinary GUI receiver sees the saved
+pass.
+
+```sh
+original=_ref/satellites/RS-44/20270101-0125/pass
+response=_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/if/IF-response.csv
+local-evidence/wide-source/build_raw --check-tracking-if "$response" "$original" \
+  > local-evidence/wide-source/tracked-tones.txt
+local-evidence/wide-source/build_raw --tracking-if "$response" 0 \
+  "$original" local-evidence/wide-source/tracked
+local-evidence/wide-source/build_raw --tracking-if "$response" 2500 \
+  "$original" local-evidence/wide-source/tracked-plus2500
+local-evidence/wide-source/build_raw --tracking-if "$response" -2500 \
+  "$original" local-evidence/wide-source/tracked-minus2500
+build/dev/test_matrix_gui_replay --recorded \
+  local-evidence/wide-source/tracked/capture.tsv
+```
+
+The measured filter and 50 ms translation model are a discrete-time
+reconstruction. They approximate the actual controller polling and serial
+acknowledgement cadence. A physical VFO can respond between these updates.
+Synthetic tones at the beginning, middle and end of the capture check
+response gain and RF image rejection through the same analytic, mixing,
+filtering and remodulation path before the saved audio is written.
+This path preserves the old held-dial experiment above as a separately
+reproducible historical case.
+
+The signed RF-reference shifts displace the captured signal, noise and
+interference relative to the same predicted whole-Hz dial plan. The plan is
+unchanged, and no shift or residual hint is added to receiver metadata. The
+builder represents this constant displacement in its phase-continuous mixer
+before the measured IF response. The source and its original predicted RF
+metadata remain unchanged. The GUI must recover the remaining frequency
+error itself. Zero, ±2500 and ±3000 Hz have byte-identical capture maps and
+session manifests. The [40 synthetic tone measurements](tracked-tones.txt)
+at the beginning, middle and end matched the measured gain within 0.0041 dB.
+Across the 18 in-band image checks the mirror was at least 62.8 dB below
+the wanted tone in finite-window correlations. These checks validate the
+modeled conversion. The radio's actual UHF filter and retune transients
+remain unmeasured. The 167 MB projections are temporary. Their
+[hashes and reproduction details](tracked-provenance.txt) are retained.
 
 ## Comparison using the measured relative IF response
 

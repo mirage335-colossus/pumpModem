@@ -86,6 +86,10 @@ void writer_contract() {
     receipt.first_sample=16;receipt.word_end_sample=100;receipt.scored_through=100;
     receipt.missing_suffix_samples=12;receipt.score=10.6f;receipt.cutoff=9.8f;
     update.receipts.push_back(receipt);update.capture_tuning_generation=23;
+    matrix::Receipt pass_end;
+    pass_end.decision=matrix::Decision::complete;pass_end.satellite_pass_end=true;
+    pass_end.satellite_pass_no_room=true;pass_end.ordinal=878279206;
+    update.receipts.push_back(pass_end);
     update.processing.input_gaps=1;
     update.processing.carrier_acquisition=matrix::CarrierAcquisition{1000.,2417.1875,true};
     update.processing.interrupted_search=matrix::InterruptedSearch{5700,0,9.46,9.83,71064,false};
@@ -123,7 +127,9 @@ void writer_contract() {
         log.find("interrupted_candidates=5700")!=std::string::npos&&
         log.find("missing_blocks=1 missing_samples=2")!=std::string::npos,
         "Recorded search/drop diagnostics were lost");
-    require(std::count(log.begin(),log.end(),'\n')==6,"Unchanged diagnostics generated repeated log rows");
+    require(log.find("pass_end=1 pass_end_no_room=1")!=std::string::npos&&
+        std::count(log.begin(),log.end(),'\n')==7,
+        "Boundary completion reason was lost from recorded diagnostics");
     const auto manifest=read(path/"session.txt");
     require(manifest.find("maximum_samples=86400000\n")!=std::string::npos,
         "Pass recording cap no longer covers the full guarded RS-44 pass");

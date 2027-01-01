@@ -3617,8 +3617,15 @@ void require_satellite_if() {
             const auto tuned=plan.tune(m.downlink_hz+.375,{},[&](std::string_view,double hz) {
                 sampled=hz;return 54.25;
             },{});
-            if(sampled!=center+bias||tuned.radio_hz!=std::round(center+bias-54.25)||
-               tuned.model_hz!=center-54.25)
+            // On a shoulder, rounding to the nearest Hz can place the
+            // top of the 500 Hz guard just outside the usable IF.
+            const double ideal=center+bias-54.25;
+            const double nearest=std::round(ideal);
+            const double upper=center-54.25+band.high+band.half_span+500.;
+            const double expected=upper-nearest>6800.?nearest+1.:nearest;
+            if(sampled!=center+bias||tuned.radio_hz!=expected||
+               tuned.model_hz!=center-54.25||
+               !satellite::IfAcquisition::covers(band,tuned.model_hz-tuned.radio_hz))
                 throw std::runtime_error("IF dial bias leaked into the tracked RF center");
             const bool so50=m.norad==27607;
             if(bias<0||band.high+band.half_span+500-bias>6800||
@@ -3823,9 +3830,10 @@ void require_satellite_pass_boundary() {
     Search search;
     search.compute=Compute::cpu;search.workers=2;search.carrier_radius_hz=0;
     search.quiet_slots=satellite_quiet_slots;search.spread=false;search.keep_detector=false;
-    const double boundary=epoch+(captured.size()-rate/2.)/rate;
-    for(unsigned mode=0;mode<3;++mode) {
-        unsigned words=0,physical=0,ended=0;
+    for(unsigned mode=0;mode<4;++mode) {
+        const double boundary=mode==3 ? epoch+(prefix+pcm.size()*1.5)/rate :
+                                        epoch+(captured.size()-rate/2.)/rate;
+        unsigned words=0,physical=0,ended=0,no_room=0;
         const audio::ReceiveTuning tune=[&](double utc)->std::optional<audio::TuningSegment> {
             audio::TuningSegment segment{0.,0.,utc+.1,1};
             if(mode)segment.satellite_pass_end_utc=boundary;
@@ -3838,12 +3846,13 @@ void require_satellite_pass_boundary() {
                 if(receipt.decision==Decision::data&&receipt.payload==word)++words;
                 if(receipt.decision==Decision::complete)
                     receipt.satellite_pass_end?++ended:++physical;
+                if(receipt.satellite_pass_no_room)++no_room;
             }
         },{},{},{},{},false,tune);
         if(mode==0&&(words!=1||physical||ended))
             throw std::runtime_error("Finite satellite audio synthesized pass or quiet completion");
-        if(mode==1&&(words!=1||physical||ended!=1))
-            throw std::runtime_error("Dated one-pass boundary failed to close the assigned DATA episode");
+        if((mode==1||mode==3)&&(words!=1||physical||ended!=1||no_room!=(mode==3)))
+            throw std::runtime_error("Dated boundary lost the distinction between a short and a full quiet interval");
         if(mode==2&&(words||physical||ended))
             throw std::runtime_error("Satellite boundary combined a discontinuous DATA word");
     }
@@ -5029,6 +5038,7 @@ int main(int argc, char* argv[]) {
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--interrupted-satellite-data") {
+            require_satellite_pass_boundary();
             require_interrupted_satellite_data();
             std::cout << "Matrix interrupted satellite DATA passed.\n";
             return 0;

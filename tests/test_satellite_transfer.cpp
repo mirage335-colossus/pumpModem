@@ -2030,6 +2030,7 @@ void geo_transfer() {
 #include "matrix_so131_sparse.hpp"
 #include "matrix_ao7_diversity.hpp"
 int main(int argc, char** argv) try {
+    if(argc==2&&std::string_view(argv[1])=="--pass-bank"){check_matrix_pass_bank();return 0;}
     if(argc==2&&std::string_view(argv[1])=="--so131-passes"){so131_passes(false);return 0;}
     if(argc==2&&std::string_view(argv[1])=="--so131-replay"){so131_passes(true);return 0;}
     if(argc==6&&std::string_view(argv[1])=="--so131-coverage"){

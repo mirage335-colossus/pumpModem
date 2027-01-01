@@ -219,7 +219,7 @@ void interrupted_satellite_history() {
     history.set_capture_key(Crypto::amateur(),satellite_quiet_slots);
     std::uint64_t generation=1,ordinal=878279066;
     const auto receive=[&](Decision decision,std::optional<std::uint16_t> word={},
-                           std::uint64_t missing=0,bool pass_end=false) {
+                           std::uint64_t missing=0,bool pass_end=false,bool no_room=false) {
         Receipt receipt;
         receipt.address_mode=AddressMode::utc;
         receipt.address_step=140;
@@ -229,6 +229,7 @@ void interrupted_satellite_history() {
         receipt.acquired=decision==Decision::data;
         receipt.missing_suffix_samples=missing;
         receipt.satellite_pass_end=pass_end;
+        receipt.satellite_pass_no_room=no_room;
         receipt.scored_through=receipt.word_end_sample=2'293'760-missing;
         // Exercise the lightweight record retained when the scope rolls off.
         history.accept(History::Observation(receipt),signals,detail,generation,8000);
@@ -296,6 +297,39 @@ void interrupted_satellite_history() {
     check(detail.text.starts_with("Possible text\nBits: 1111101100\nUTC addresses ")&&
           detail.text.find("Reception may be partial")!=std::string::npos,
           "Satellite pass-end text did not retain its exact bits and warning in Info");
+
+    history.reset_history(signals,detail);
+    receive(Decision::data,1004);
+    receive(Decision::quiet);
+    // Fail closed if a contradictory native boundary arrives after a
+    // scored quiet interval, even if its no-room bit was set.
+    receive(Decision::complete,{},0,true,true);
+    check(history.take_completion()==History::Completion::pass_end&&
+          detail.display_text=="Pass ended · possibly partial text"&&
+          history.clipboard_text(signals.selected).empty(),
+          "A quiet interval with room for another scheduled word closed a pass-end message");
+
+    history.reset_history(signals,detail);
+    receive(Decision::data,1004);
+    receive(Decision::complete,{},0,true,true);
+    check(history.take_completion()==History::Completion::pass_end_complete&&
+          detail.display_text=="Pass ended · message complete"&&detail.text=="ab3pi"&&
+          signals.records.back().activatable&&history.clipboard_text(signals.selected)=="ab3pi",
+          "A boundary with no room for another full word did not close and release valid text");
+    history.toggle_text(signals,detail);
+    check(detail.text.starts_with("Possible text\nBits: 1111101100\nUTC addresses ")&&
+          detail.text.find("No full 10-bit interval remained")!=std::string::npos,
+          "Boundary-complete Info omitted its inferred completion reason");
+
+    // A known invalid DATA word retains the receiver integrity failure even
+    // when the satellite boundary proves there was no room for continuation.
+    history.reset_history(signals,detail);
+    receive(Decision::data,0x1004);
+    receive(Decision::complete,{},0,true,true);
+    check(history.take_completion()==History::Completion::pass_end&&
+          !signals.records.back().activatable&&history.clipboard_text(signals.selected).empty()&&
+          detail.display_text=="",
+          "A pass boundary released invalid DATA as a complete message");
 
     history.reset_history(signals,detail);
     const auto words=encode_message(MessageKind::text,Bytes{'<','A','>','\n','B'});

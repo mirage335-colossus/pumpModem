@@ -209,22 +209,40 @@ void recorded_rs44_contract(const std::filesystem::path& capture) {
     while(std::chrono::steady_clock::now()<deadline) {
         controller.poll();
         const auto& status=controller.field(F::matrix_status).text;
-        if(status.starts_with("Recorded pass ended")||status.starts_with("Recorded pass replay failed"))break;
+        if(status.starts_with("Recorded pass ended")||status.starts_with("Message complete at recorded pass end")||
+           status.starts_with("Recorded pass replay failed"))break;
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     const auto& status=controller.field(F::matrix_status).text;
     const auto& signals=controller.field(F::matrix_signals);
     const auto& detail=controller.field(F::matrix_signal_detail);
     std::cout<<status<<'\n'<<detail.display_text<<'\n'<<detail.text<<'\n';
-    require(status=="Recorded pass ended without scored message completion · replay only",
-        "Archived RS-44 GUI replay did not retain its incomplete physical closure");
+    require(status=="Message complete at recorded pass end · replay only",
+        "Archived RS-44 GUI replay did not apply the no-room boundary rule");
     require(signals.records.size()==1&&!signals.records.front().cells.empty()&&
         signals.records.front().cells.front().text=="878304252"&&detail.text=="ab3pi"&&
-        detail.display_text=="Pass ended · possibly partial text",
-        "Archived RS-44 GUI replay did not recover the exact pass-ended message");
+        detail.display_text=="Pass ended · message complete"&&signals.records.front().activatable&&
+        controller.clipboard_text(signals.selected)=="ab3pi",
+        "Archived RS-44 GUI replay did not publish its boundary-complete message");
     require(controller.processing().received>6'000'000,"Archived RS-44 GUI replay stopped before its expected DATA extent");
     require(acquisitions==0&&discoveries==0&&!controller.using_device()&&!controller.clock_change_safe(),
         "Archived GUI replay changed live equipment or clock ownership");
+    Scratch quiet;
+    const auto empty=fixture(quiet);
+    controller.activate(C::matrix_replay_pass); // Leave the first replay.
+    controller.activate(C::matrix_replay_pass); // Choose the next recording.
+    const auto next=request(controller);
+    controller.complete_service({next.id,false,(empty/"capture.tsv").string(),{},true});
+    const auto empty_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+    while(std::chrono::steady_clock::now()<empty_deadline) {
+        controller.poll();
+        const auto& next_status=controller.field(F::matrix_status).text;
+        if(next_status.starts_with("Recorded pass ended")||next_status.starts_with("Recorded pass replay failed"))break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    require(controller.field(F::matrix_status).text==
+                "Recorded pass ended without scored message completion · replay only",
+            "A second empty replay inherited the prior pass-end completion");
     controller.close();
 }
 }

@@ -592,7 +592,7 @@ public:
     struct Item {
         std::vector<Sample> iq;
         bool discontinuity = false;
-        bool satellite_pass_end = false;
+        std::optional<double> satellite_pass_end_utc;
         std::optional<UtcTime> utc;
         CaptureUtcSource utc_source = CaptureUtcSource::unavailable;
         std::optional<double> uncertainty_seconds{};
@@ -647,8 +647,8 @@ public:
         // more input. Leave gaps and renewed UTC anchors for the next take so
         // the receiver applies each at its corresponding sample boundary.
         constexpr std::size_t push_chunk_samples = 16384;
-        if (!item.discontinuity && !item.satellite_pass_end && item.iq.size() < push_chunk_samples &&
-            !stop.stop_requested() && !items_.empty() && !items_.front().discontinuity && !items_.front().satellite_pass_end && !items_.front().utc &&
+        if (!item.discontinuity && !item.satellite_pass_end_utc && item.iq.size() < push_chunk_samples &&
+            !stop.stop_requested() && !items_.empty() && !items_.front().discontinuity && !items_.front().satellite_pass_end_utc && !items_.front().utc &&
             items_.front().iq.size() <= push_chunk_samples - item.iq.size()) {
             lock.unlock();
             item.iq.reserve(push_chunk_samples);
@@ -656,7 +656,7 @@ public:
 
             std::size_t taken_packets = 1;
             while (!stop.stop_requested() && taken_packets < iq_queue_packet_limit &&
-                   !items_.empty() && !items_.front().discontinuity && !items_.front().satellite_pass_end && !items_.front().utc) {
+                   !items_.empty() && !items_.front().discontinuity && !items_.front().satellite_pass_end_utc && !items_.front().utc) {
                 const auto next_size = items_.front().iq.size();
                 if (next_size > push_chunk_samples - item.iq.size()) break;
                 item.iq.insert(item.iq.end(), items_.front().iq.begin(), items_.front().iq.end());
@@ -1285,11 +1285,11 @@ void ReceiveBank::discontinuity() {
     ++b.input_gaps;
 }
 
-std::optional<Receipt> ReceiveBank::finish_satellite_pass() {
+std::optional<Receipt> ReceiveBank::finish_satellite_pass(std::optional<double> end_utc) {
     auto& b=*impl_;
-    if(b.receivers.size()==1)return b.receivers.front()->finish_satellite_pass();
+    if(b.receivers.size()==1)return b.receivers.front()->finish_satellite_pass(end_utc);
     auto source=b.active;
-    auto result=source?b.receivers[*source]->finish_satellite_pass():std::optional<Receipt>{};
+    auto result=source?b.receivers[*source]->finish_satellite_pass(end_utc):std::optional<Receipt>{};
     // The pass boundary cannot let another calendar append DATA to it.
     const auto gaps=b.input_gaps;
     discontinuity();
@@ -1708,12 +1708,12 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             };
             while (auto item = iq_queue.take(stop)) {
                 if (stop.stop_requested()) break;
-                if(item->satellite_pass_end) {
+                if(item->satellite_pass_end_utc) {
                     // Score the final observed prefix before a multi-calendar
                     // bank discards it. Only an already open stream can close.
                     close_interval(true);
                     if(stop.stop_requested()||queue.overflowed()||iq_queue.overflowed())continue;
-                    if(auto receipt=receiver.finish_satellite_pass())publish({std::move(*receipt)});
+                    if(auto receipt=receiver.finish_satellite_pass(item->satellite_pass_end_utc))publish({std::move(*receipt)});
                     capture_generation.reset();
                     samples_since_update=0;
                     continue;
@@ -1933,7 +1933,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                             // packet, distinct from cancellation or a gap.
                             converter.drain_if(deliver_iq,stop);
                             IqQueue::Item end;
-                            end.satellite_pass_end=true;
+                            end.satellite_pass_end_utc=pass_end;
                             if(!iq_queue.put(std::move(end),capture_may_block.load(),stop)&&!stop.stop_requested())
                                 throw CaptureOverflow("Matrix pass-end queue overflowed");
                             closed_pass_end=*pass_end;

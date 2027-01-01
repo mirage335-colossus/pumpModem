@@ -95,11 +95,12 @@ void float_le(std::ofstream& out, float value) {
     out.write(bytes, 4);
 }
 
-// A controlled comparison with the *same* source samples. Use the actual
-// GUI placement function. Limit the positive-frequency USB signal to the
-// intersection of the two receiver windows, then translate it to real IF.
-// The centered FIR reads real samples on both sides of the excerpt, so
-// it adds neither an onset hint nor a group-delay correction to the clock.
+// Reproduction of the held-dial method used by the committed RS-44 study.
+// Keep this historical formula local so future production tuning can evolve
+// without changing the archived fixture. Tracking comparisons use the live
+// production planner separately.
+// Limit positive USB audio to both assumed receiver windows, then translate
+// it to real IF. The centered FIR has no delay correction in capture UTC.
 class HeldIf {
     static constexpr int radius=128;
     static constexpr double tau=2*std::numbers::pi;
@@ -109,8 +110,14 @@ class HeldIf {
 public:
     double dial_hz() const { return dial.value(); }
     double place(double utc,double rf) {
-        const datapump::gui::matrix_ui::MatrixIfPlan plan{0.,{-3000.,3000.,0.,1000.}};
-        const double next=plan.receive_dial(rf,dial);
+        constexpr double half_span=1000., guard=500.;
+        constexpr double lower=-8500.,upper=6800.;
+        constexpr double search_low=-3000.,search_high=3000.;
+        const double minimum=lower-search_low+half_span+guard;
+        const double maximum=upper-search_high-half_span-guard;
+        const auto next=dial&&rf-*dial>=minimum&&rf-*dial<=maximum?*dial:
+            std::ceil(rf-maximum)+std::min(100.,std::floor(
+                (std::floor(rf-minimum)-std::ceil(rf-maximum))/2.));
         if(!dial||next!=*dial) {
             dial=next;
             const double translate=receiver_dial+12000.-next;
@@ -300,6 +307,232 @@ public:
     }
 };
 
+// Model prediction-following VFO updates with the actual Matrix planner.
+// First form analytic positive-frequency USB audio, then translate by the
+// time-varying predicted dial to baseband. A fixed response FIR models the
+// radio IF, followed by exact 12 kHz remodulation. The input analytic filter
+// rejects the real-audio image before the signal enters IF coordinates.
+class TrackedIf {
+    using Complex=std::complex<float>;
+    static constexpr std::size_t radius=2048,design_size=32768,block_size=16384;
+    static constexpr std::size_t valid_size=block_size-2*radius;
+    static constexpr double tau=2*std::numbers::pi;
+    static constexpr std::size_t analytic_radius=128;
+    struct Segment {
+        std::uint64_t first=0;
+        double utc=0, radio=0, model=0, rate=0, phase=0;
+        double phase_step=0;
+    };
+    MeasuredResponse response;
+    datapump::gui::matrix_ui::MatrixIfPlan plan{0.,{-3000.,3000.,0.,1000.}};
+    datapump::modem::detail::search_fft::FloatPlan fft_plan{design_size};
+    std::vector<Complex> transfer=std::vector<Complex>(block_size);
+    std::vector<Complex> buffer=std::vector<Complex>(block_size);
+    std::vector<Segment> segments;
+    std::optional<std::size_t> cache_first;
+    std::array<Complex,2*analytic_radius+1> analytic{};
+    double rf_shift=0.;
+
+    const Segment& segment(std::uint64_t frame) const {
+        auto it=std::upper_bound(segments.begin(),segments.end(),frame,
+            [](std::uint64_t f,const Segment& s){return f<s.first;});
+        if(it==segments.begin())throw std::runtime_error("tracked IF phase precedes the dial model");
+        return *std::prev(it);
+    }
+
+    void build_filter() {
+        std::vector<Complex> spectrum(design_size);
+        for(std::size_t j=0;j<design_size;++j) {
+            const auto signed_bin=j<=design_size/2?static_cast<std::ptrdiff_t>(j):
+                static_cast<std::ptrdiff_t>(j)-static_cast<std::ptrdiff_t>(design_size);
+            const double offset=rate*double(signed_bin)/design_size;
+            spectrum[j]=float(response.voltage(offset));
+        }
+        datapump::modem::detail::search_fft::fft(spectrum,true,fft_plan);
+        for(std::size_t j=0;j<2*radius+1;++j) {
+            const auto k=static_cast<std::ptrdiff_t>(j)-static_cast<std::ptrdiff_t>(radius);
+            const auto index=k>=0?static_cast<std::size_t>(k):
+                design_size-static_cast<std::size_t>(-k);
+            const double window=.5+.5*std::cos(std::numbers::pi*double(k)/radius);
+            buffer[j]=spectrum[index]*float(window);
+        }
+        std::fill(transfer.begin(),transfer.end(),Complex{});
+        std::copy_n(buffer.begin(),2*radius+1,transfer.begin());
+        datapump::modem::detail::search_fft::fft(transfer,false,fft_plan);
+    }
+
+    void make_analytic_input_filter() {
+        const double low=90./rate,high=23000./rate;
+        for(std::ptrdiff_t k=-static_cast<std::ptrdiff_t>(analytic_radius);
+            k<=static_cast<std::ptrdiff_t>(analytic_radius);++k) {
+            const double position=double(k)/analytic_radius;
+            const double window=.5+.5*std::cos(std::numbers::pi*position);
+            const double a=k?2.*std::sin(std::numbers::pi*(high-low)*double(k))/
+                                  (std::numbers::pi*double(k)):2.*(high-low);
+            analytic[std::size_t(k+analytic_radius)]=
+                float(a*window)*std::polar(1.f,float(std::numbers::pi*(high+low)*double(k)));
+        }
+    }
+
+    template<class Input>
+    float sample_with(const std::vector<std::int16_t>& pcm,std::uint64_t frame,Input input) {
+        if(!cache_first||frame<*cache_first||frame>=*cache_first+valid_size) {
+            if(frame<radius||frame-radius+block_size>pcm.size())
+                throw std::runtime_error("missing tracked IF FIR context");
+            const auto first=frame-radius;
+            const auto& start=segment(first);
+            double phase=std::remainder(start.phase+start.phase_step*double(first-start.first),tau);
+            std::size_t si=std::size_t(&start-segments.data());
+            Complex oscillator=std::polar(1.f,float(phase));
+            Complex oscillator_step=std::polar(1.f,float(start.phase_step));
+            for(std::size_t j=0;j<block_size;++j) {
+                const auto at=first+j;
+                while(si+1<segments.size()&&segments[si+1].first<=at) {
+                    ++si;
+                    oscillator=std::polar(1.f,float(std::remainder(
+                        segments[si].phase+segments[si].phase_step*double(at-segments[si].first),tau)));
+                    oscillator_step=std::polar(1.f,float(segments[si].phase_step));
+                }
+                Complex analytic_input{};
+                for(std::ptrdiff_t k=-static_cast<std::ptrdiff_t>(analytic_radius);
+                    k<=static_cast<std::ptrdiff_t>(analytic_radius);++k) {
+                    const auto source=static_cast<std::ptrdiff_t>(at)-k;
+                    if(source<0||std::uint64_t(source)>=pcm.size())
+                        throw std::runtime_error("missing web-audio analytic FIR context");
+                    analytic_input+=analytic[std::size_t(k+analytic_radius)]*input(pcm,std::uint64_t(source));
+                }
+                buffer[j]=analytic_input*oscillator;
+                oscillator*=oscillator_step;
+            }
+            datapump::modem::detail::search_fft::fft(buffer,false,fft_plan);
+            for(std::size_t j=0;j<block_size;++j)buffer[j]*=transfer[j];
+            datapump::modem::detail::search_fft::fft(buffer,true,fft_plan);
+            cache_first=frame;
+        }
+        const auto offset=2*radius+frame-*cache_first;
+        // 48 ksample/s contains exactly four samples per 12 kHz IF cycle.
+        static constexpr Complex carrier[4]={{1.f,0.f},{0.f,1.f},{-1.f,0.f},{0.f,-1.f}};
+        return float((buffer[offset]*carrier[frame%4]).real());
+    }
+
+public:
+    TrackedIf(const fs::path& file,const std::vector<Point>& orbit_points,
+              const Clock& timeline,std::uint64_t first,std::uint64_t last,double shift)
+        :response(file),rf_shift(shift) {
+        if(first<radius+analytic_radius||last<=first||last-first<48000)
+            throw std::runtime_error("tracked IF excerpt needs FIR context and at least one second");
+        const auto begin=first-radius;
+        const auto end=last+radius;
+        const double first_utc=timeline.origin+double(first)/rate;
+        const auto [first_rf,first_slope]=model(orbit_points,first_utc);
+        const auto first_tuning=plan.tune(first_rf,{}, {},"");
+        const double first_step=tau*(receiver_dial+shift-first_tuning.radio_hz)/rate;
+        // Filter history before the saved window uses its first commanded
+        // dial. This avoids inventing an earlier retune or changing its data.
+        segments.push_back({begin,first_utc,first_tuning.radio_hz,
+            first_tuning.model_hz,first_slope,0.,first_step});
+        for(auto frame=first;frame<end;) {
+            const double utc=timeline.origin+double(frame)/rate;
+            const auto [rf,slope]=model(orbit_points,utc);
+            const auto tuning=plan.tune(rf,{},{},"");
+            const auto until_knot=std::uint64_t(std::max(1.,std::ceil(
+                (std::floor(utc)+1.-utc)*rate)));
+            const auto count=std::min({std::uint64_t{2400},end-frame,until_knot});
+            const auto& previous=segments.back();
+            const double phase=previous.phase+
+                previous.phase_step*double(frame-previous.first);
+            const double mixer_shift=receiver_dial+shift-tuning.radio_hz;
+            Segment item{frame,utc,tuning.radio_hz,tuning.model_hz,slope,phase,
+                         tau*mixer_shift/rate};
+            segments.push_back(item);
+            frame+=count;
+        }
+        make_analytic_input_filter();
+        build_filter();
+        double low_dial=std::numeric_limits<double>::infinity(),high_dial=0.;
+        double low_center=std::numeric_limits<double>::infinity(),high_center=0.;
+        unsigned writes=0;
+        for(std::size_t i=0;i<segments.size();++i) {
+            const auto& s=segments[i];
+            low_dial=std::min(low_dial,s.radio);high_dial=std::max(high_dial,s.radio);
+            const double center=12000.+s.model-s.radio;
+            low_center=std::min(low_center,center);high_center=std::max(high_center,center);
+            if(!i||s.radio!=segments[i-1].radio)++writes;
+        }
+        std::cout<<std::setprecision(12)
+            <<"tracked_segments="<<segments.size()<<" predicted_radio_writes="<<writes
+            <<" dial_min_hz="<<low_dial<<" dial_max_hz="<<high_dial
+            <<" modeled_if_center_min_hz="<<low_center<<" modeled_if_center_max_hz="<<high_center<<'\n';
+    }
+
+    double center(std::uint64_t frame) const {
+        const auto& s=segment(frame);
+        return 12000.+s.model-s.radio;
+    }
+
+    float sample(const std::vector<std::int16_t>& pcm,std::uint64_t frame) {
+        return sample_with(pcm,frame,[](const auto& input,std::uint64_t at) {
+            return float(input[at]/32768.);
+        });
+    }
+
+    void verify_synthetic(const std::vector<std::int16_t>& pcm,
+                          std::uint64_t first,std::uint64_t last) {
+        constexpr auto half_second_frames=static_cast<std::uint64_t>(rate)/2;
+        const std::array<std::uint64_t,3> frames{
+            first+half_second_frames, first+(last-first)/2, last-half_second_frames};
+        const std::array<double,3> offsets{-3000.,0.,3000.};
+        for(const auto output_first:frames)for(const auto source_offset:offsets) {
+            const auto& placement=segment(output_first);
+            const double input_hz=placement.radio-receiver_dial+source_offset;
+            const double output_offset=source_offset+rf_shift;
+            if(input_hz<1000.||input_hz>22000.||response.voltage(output_offset)<.01)
+                continue;
+            const double image_offset=-2.*(placement.radio-receiver_dial)-source_offset+rf_shift;
+            constexpr std::size_t count=9600;
+            std::array<double,2> re{},im{};
+            const std::array<double,2> test_offsets{output_offset,image_offset};
+            cache_first.reset();
+            for(std::size_t i=0;i<count;++i) {
+                const auto frame=output_first+i;
+                auto tone=[&](const std::vector<std::int16_t>&,std::uint64_t at) {
+                    const auto& s=segment(at);
+                    const double mixer=s.phase+s.phase_step*double(at-s.first);
+                    // The test tone is referenced to the unshifted source;
+                    // the RF displacement is represented by the mixer offset.
+                    return float(.25*std::cos(-mixer+tau*output_offset*double(at)/rate));
+                };
+                const double y=sample_with(pcm,frame,tone);
+                for(std::size_t j=0;j<2;++j) {
+                    const double angle=tau*(12000.+test_offsets[j])*double(frame)/rate;
+                    re[j]+=2.*y*std::cos(angle)/count;
+                    im[j]-=2.*y*std::sin(angle)/count;
+                }
+            }
+            const double gain=std::hypot(re[0],im[0])/.25;
+            const double expected=response.voltage(output_offset);
+            const double error=20.*std::log10(gain/expected);
+            if(!std::isfinite(error)||std::abs(error)>.03)
+                throw std::runtime_error("tracked synthetic tone disagrees with measured IF response");
+            const double utc=placement.utc+double(output_first-placement.first)/rate;
+            std::cout<<std::setprecision(17)<<"tracked_tone_utc="<<utc
+                <<" rf_shift_hz="<<rf_shift<<" source_residual_hz="<<source_offset
+                <<" modeled_IF_offset_hz="<<output_offset
+                <<" response_error_db="<<error;
+            if(std::abs(image_offset)<=10200.) {
+                const double image=std::hypot(re[1],im[1])/.25;
+                const double image_db=20.*std::log10(std::max(image/expected,1.e-12));
+                if(image_db>-45.)
+                    throw std::runtime_error("tracked IF retained a negative-frequency image");
+                std::cout<<" image_offset_hz="<<image_offset
+                         <<" rejection_relative_to_signal_db="<<image_db;
+            }
+            std::cout<<'\n';
+        }
+        cache_first.reset();
+    }
+};
+
 void geometry(const fs::path& original, double first, double last, double uncertainty) {
     if (!std::isfinite(first) || !std::isfinite(last) || first >= last ||
         !std::isfinite(uncertainty) || uncertainty < 0 || uncertainty > 10000)
@@ -365,10 +598,14 @@ int main(int argc, char** argv) try {
     }
     int first_arg=1;
     bool held=false;
+    const bool check_tracking=argc==4&&std::string_view(argv[1])=="--check-tracking-if";
+    bool tracking=false;
     std::optional<fs::path> measured_csv;
     double rf_shift=0.;
     if(argc>1&&std::string_view(argv[1])=="--held-if") {held=true;++first_arg;}
-    else if(argc>2&&std::string_view(argv[1])=="--measured-if") {
+    else if(argc>2&&(check_tracking||std::string_view(argv[1])=="--tracking-if"||
+                     std::string_view(argv[1])=="--measured-if")) {
+        tracking=std::string_view(argv[1])!="--measured-if";
         measured_csv=argv[2];first_arg=3;
         if(argc-first_arg==3||argc-first_arg==5) {
             rf_shift=std::stod(argv[first_arg++]);
@@ -377,18 +614,20 @@ int main(int argc, char** argv) try {
         }
     }
     const auto remaining=argc-first_arg;
-    if (remaining != 2 && remaining != 4)
+    if (!check_tracking && remaining != 2 && remaining != 4)
         throw std::runtime_error("Usage: build_raw [--held-if] ORIGINAL_PASS_DIRECTORY OUTPUT_DIRECTORY [START_UTC END_UTC]\n"
             "       build_raw --measured-if CSV [RF_REFERENCE_SHIFT_HZ] ORIGINAL_PASS_DIRECTORY OUTPUT_DIRECTORY [START_UTC END_UTC]\n"
+            "       build_raw --tracking-if CSV [RF_REFERENCE_SHIFT_HZ] ORIGINAL_PASS_DIRECTORY OUTPUT_DIRECTORY [START_UTC END_UTC]\n"
             "       build_raw --check-measured-if CSV ORIGINAL_PASS_DIRECTORY OUTPUT.csv\n"
+            "       build_raw --check-tracking-if CSV ORIGINAL_PASS_DIRECTORY\n"
             "       build_raw --geometry ORIGINAL_PASS_DIRECTORY START_UTC END_UTC UNCERTAINTY_HZ");
-    const fs::path original = argv[first_arg], output = argv[first_arg+1];
+    const fs::path original = argv[first_arg], output = check_tracking ? fs::path{} : fs::path(argv[first_arg+1]);
     const double requested_start = remaining == 4 ? std::stod(argv[first_arg+2]) : 1798766980.;
     const double requested_end = remaining == 4 ? std::stod(argv[first_arg+3]) : 1798767850.;
     if (!std::isfinite(requested_start) || !std::isfinite(requested_end) ||
         requested_end <= requested_start || requested_end - requested_start > 1800)
         throw std::runtime_error("invalid requested interval");
-    if (fs::exists(output)) throw std::runtime_error("output already exists");
+    if (!check_tracking && fs::exists(output)) throw std::runtime_error("output already exists");
     const auto timeline = clock(original / "LV-RS44-1.tsv");
     if (timeline.last_byte != fs::file_size(original / "LV-RS44-1.adpcm"))
         throw std::runtime_error("packet cursor does not cover the complete original file");
@@ -400,9 +639,22 @@ int main(int argc, char** argv) try {
     const auto last = static_cast<std::uint64_t>(std::floor((requested_end - timeline.origin) * rate));
     if (last <= first || last > pcm.size())
         throw std::runtime_error("requested interval exceeds original PCM");
+    if(check_tracking) {
+        for(double shift:{-3000.,-2500.,0.,2500.,3000.}) {
+            TrackedIf trial(*measured_csv,points,timeline,first,last,shift);
+            trial.verify_synthetic(pcm,first,last);
+        }
+        return 0;
+    }
     fs::create_directories(output);
     std::unique_ptr<MeasuredIf> measured;
-    if(measured_csv)measured=std::make_unique<MeasuredIf>(*measured_csv,output/"realized-response.csv",rf_shift);
+    if(measured_csv&&!tracking)
+        measured=std::make_unique<MeasuredIf>(*measured_csv,output/"realized-response.csv",rf_shift);
+    std::unique_ptr<TrackedIf> tracked;
+    if(tracking) {
+        tracked=std::make_unique<TrackedIf>(*measured_csv,points,timeline,first,last,rf_shift);
+        tracked->verify_synthetic(pcm,first,last);
+    }
     manifest(output / "session.txt");
     std::ofstream audio(output / "capture.f32le", std::ios::binary);
     std::ofstream map(output / "capture.tsv");
@@ -422,7 +674,8 @@ int main(int argc, char** argv) try {
         const auto until_knot = static_cast<std::uint64_t>(std::max(1., std::ceil((std::floor(utc) + 1. - utc) * rate)));
         const auto count = std::min({std::uint64_t{2400}, last - frame, until_knot});
         const auto [rf, slew] = model(points, utc);
-        const double center = measured ? measured->place(utc,rf) : held ? radio.place(utc,rf) : rf - receiver_dial;
+        const double center = tracked ? tracked->center(frame) :
+            measured ? measured->place(utc,rf) : held ? radio.place(utc,rf) : rf - receiver_dial;
         minimum = std::min(minimum, center);
         maximum = std::max(maximum, center);
         const auto offset = frame - first;
@@ -432,7 +685,9 @@ int main(int argc, char** argv) try {
             << "\t0\t1\t0\t-3000\t3000\t0\t1000\t0\t" << pass_end
             << "\t0\t0\t0\t" << center << '\n';
         for (std::uint64_t i = 0; i < count; ++i)
-            float_le(audio,measured ? measured->sample(pcm,frame+i) : held ? radio.sample(pcm,frame+i) : pcm[frame+i]/32768.f);
+            float_le(audio,tracked ? tracked->sample(pcm,frame+i) :
+                measured ? measured->sample(pcm,frame+i) :
+                held ? radio.sample(pcm,frame+i) : pcm[frame+i]/32768.f);
         frame += count;
     }
     map << sequence << '\t' << last << "\t-\t" << 1. / rate << "\t0\t-\t0\t1\t"
@@ -447,8 +702,8 @@ int main(int argc, char** argv) try {
         << "\nfirst_sample_utc=" << timeline.origin + first / rate
         << "\nlast_sample_exclusive_utc=" << timeline.origin + last / rate
         << "\noutput_samples=" << last - first
-        << (held||measured ? "\nminimum_predicted_if_hz=" : "\nminimum_predicted_usb_hz=") << minimum
-        << (held||measured ? "\nmaximum_predicted_if_hz=" : "\nmaximum_predicted_usb_hz=") << maximum
+        << (held||measured||tracked ? "\nminimum_predicted_if_hz=" : "\nminimum_predicted_usb_hz=") << minimum
+        << (held||measured||tracked ? "\nmaximum_predicted_if_hz=" : "\nmaximum_predicted_usb_hz=") << maximum
         << "\nmodeled_rf_reference_shift_hz="<<rf_shift
         << "\nassumed_packet_latency_s=0\nfitted_clock_correction_s=0\nfitted_frequency_correction_hz=0\n";
 } catch (const std::exception& error) {

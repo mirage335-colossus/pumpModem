@@ -68,6 +68,8 @@ void rs44_archived_transmit() {
         std::atomic<unsigned> checkpoint{},confirmed{};
         std::array<double,4> check_at{0.,160.,300.,480.};
         std::array<double,4> watts{};
+        std::array<double,4> rx_dial{},tx_dial{};
+        std::optional<std::size_t> keyed_commands;
         std::size_t next_checkpoint=0;
     } evidence;
     tx_radio=std::make_shared<FakeRadio>();
@@ -135,6 +137,12 @@ void rs44_archived_transmit() {
             std::lock_guard lock(tx_radio->mutex);
             check(tx_radio->split==1&&tx_radio->mode[1]==FakeRadio::Bytes{0,1,1},
                   "Historical PCM escaped the verified LSB-D split");
+            if(evidence.keyed_commands)for(auto j=*evidence.keyed_commands;j<tx_radio->commands.size();++j) {
+                const auto& command=tx_radio->commands[j];
+                check(command[0]!=7&&(command[0]!=0x0f||command.size()==1),
+                      "Keyed Doppler tracking switched VFO ownership or split state");
+            }
+            evidence.keyed_commands=tx_radio->commands.size();
         }
         for(std::size_t i=0;i<tones.size();++i) {
             const auto middle=std::size_t(std::llround((tones[i].start+tones[i].end)*.5*matrix::audio_rate));
@@ -183,8 +191,30 @@ void rs44_archived_transmit() {
             const double watts=satellite_drive_watts(catalog()[0],pos,expected,4000.);
             const auto percent=ic7100_power_percent(catalog()[0].uplink_hz,watts);
             const unsigned level=(unsigned(percent)*255+50)/100;
-            if(hardware->monitor->rf_power_level()==level&&hardware->monitor->power_ready(0,watts)) {
+            // Read the actual command-25 VFO bytes. These independent RF
+            // relations include the RS-44 catalog correction and the
+            // observed 1531 Hz LSB audio center. TX targets the middle
+            // of its 0.2 s command interval, as it does at the station.
+            const auto hz=[](const FakeRadio::Bytes& encoded) {
+                check(encoded.size()==5,"Invalid historical VFO readback length");
+                double value=0.,scale=1.;
+                for(const auto b:encoded) {
+                    check((b&15)<10&&(b>>4)<10,"Invalid historical VFO BCD");
+                    value+=scale*((b&15)+10*(b>>4));scale*=100.;
+                }
+                return value;
+            };
+            double rx=0.,tx=0.;
+            {std::lock_guard lock(tx_radio->mutex);rx=hz(tx_radio->frequency[0]);tx=hz(tx_radio->frequency[1]);}
+            const double q=1.-pos.range_rate_km_s/299792.458;
+            const auto mid=orbit.at(clock->utc()+.1,site).value();
+            const double mid_q=1.-mid.range_rate_km_s/299792.458;
+            const double wanted_rx=std::round(435633400.*q-1650.);
+            const double wanted_tx=std::round(145969000./mid_q+1531.);
+            if(hardware->monitor->rf_power_level()==level&&hardware->monitor->power_ready(0,watts)&&
+               std::abs(rx-wanted_rx)<=1.&&std::abs(tx-wanted_tx)<=1.) {
                 evidence.watts[checkpoint-1]=watts;
+                evidence.rx_dial[checkpoint-1]=rx;evidence.tx_dial[checkpoint-1]=tx;
                 evidence.confirmed=checkpoint;
             }
         }
@@ -195,6 +225,9 @@ void rs44_archived_transmit() {
              "Dated RS-44 message did not finish GUI playback");
     check(evidence.confirmed==4&&output_attempts==outputs+1&&nonzero_blocks&&full_drive_block&&
           last_tx_gain==1.&&!keyed(),"Historical GUI TX lost full drive, control or one-shot completion");
+    check(evidence.rx_dial.front()-evidence.rx_dial.back()>5000.&&
+          evidence.tx_dial.back()-evidence.tx_dial.front()>1500.,
+          "Historical split failed to follow both downlink and uplink Doppler");
     double minimum_coherence=1.,minimum_amplitude=1.,maximum_amplitude=0.;
     for(std::size_t i=0;i<tones.size();++i) {
         check(evidence.count[i]==scored_frames,"GUI skipped an archived tone placement");
@@ -230,6 +263,8 @@ void rs44_archived_transmit() {
              <<" amplitude_range="<<minimum_amplitude<<".."<<maximum_amplitude
              <<" drive_checkpoints="<<evidence.confirmed.load()<<" watts=";
     for(const auto watts:evidence.watts)std::cout<<watts<<' ';
+    std::cout<<" rx_dials=";for(const auto hz:evidence.rx_dial)std::cout<<hz<<' ';
+    std::cout<<" tx_dials=";for(const auto hz:evidence.tx_dial)std::cout<<hz<<' ';
     std::cout<<'\n';
 }
 #endif

@@ -532,7 +532,7 @@ public:
     // or supplies quiet. Call discontinuity() before a new interval.
     std::optional<Receipt> interrupted_data(std::stop_token stop = {});
     void discontinuity();
-    std::optional<Receipt> finish_satellite_pass();
+    std::optional<Receipt> finish_satellite_pass(std::optional<double> end_utc = {});
     Processing processing() const;
     // Per-calendar progress for diagnosing a slow search. After admission,
     // only the winning calendar advances until the quiet boundary.

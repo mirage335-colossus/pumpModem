@@ -1,0 +1,93 @@
+RS-44 predicted-dial tracking reconstruction
+============================================
+
+Input archive and builder
+-------------------------
+Original archive under _ref/satellites/RS-44/20270101-0125/pass
+LV-RS44-1.adpcm SHA256 98db35cf2f31fc7c23ab7d78df65452bc35c8abf23d8ba616d318de00ca44197
+LV-RS44-1.tsv SHA256 f5cd2b42033f16c54156c8768ba68d252ea30c9a292586ece7a639f6882e377f
+LV.orbit SHA256 206e4acaa26c5e58655cd3f0e555445af95578416f743a9ffb581ea3d28ec5c1
+Measured 2026-12-29 IF response SHA256 3bbedc96419cc8659c0727c63217c6a8eb62de06211970ca0c8a37f0c2cd5fc1
+Current builder SHA256 7323c89f3d3b67f4672e6618bf4130f3769b3e75963adb92cb8816e57de1acb8
+
+The production planner is MatrixIfPlan::tune, with a ±3000 Hz center-search
+plan, 1000 Hz grid half-span and no center prior, timing correction or
+receiver-learned trim. The predicted RF input is LV.orbit column three, which
+already includes the archive's normal −2600 Hz correction. Whole-Hz radio
+placements are planned at 50 ms intervals and every whole-second orbit knot.
+The optional signed RF-reference shift displaces the captured signal, noise
+and interference relative to this same dial plan before the measured IF
+response. It does not change planned radio dial values and is not supplied in
+receiver metadata. The phase-continuous mixing representation is equivalent
+to shifting the recorded source relative to the unshifted predicted dial.
+The model treats acknowledgements as instantaneous and adds no hardware
+retune transient. All output audio is from the same 435.622 MHz OpenWebRX USB
+source (48 ksample/s, 90–23000 Hz requested audio filter). The measured
+magnitude profile comes from Cedar Park HF measurements. Its use at UHF is
+an engineering approximation. Actual UHF response and absolute receiver
+sensitivity remain unmeasured.
+
+Audio conversion uses a 257-tap analytic USB filter before a continuous
+phase mixer. A fixed 4097-tap complex response FIR acts on the translated
+residual around DC. Four-state remodulation produces real 12 kHz IF samples.
+The FIR is prepared once. Synthetic input tones exercise this complete path
+at the beginning, middle and end. Tones outside
+the original web-audio domain are skipped. Response error is relative to the
+measured response at that tone. Image rejection is reported only when the
+negative-frequency image lies in measured response support.
+
+The date-derived packet cursor yields origin 1798766474.8585835 UTC and
+0.0939998627 s P99-minus-P01 spread across 27403 packets. Assumed packet
+latency and fitted timing/frequency corrections are zero. Each fixture covers
+1798766980 through the exclusive 1798767850 UTC boundary (41759999 samples).
+There are 17400 mixer update intervals inside the saved excerpt, plus two
+filter-context segments, for 17402 internal segments total. The planned dial
+sequence is invariant under all five shifts with 9546 whole-Hz radio placements
+including its initial setting. The orbit model's IF center at the update
+instants ranges from 11999.500069975853 to 12000.499905526638 Hz. It can slew
+between updates.
+
+Temporary fixture identities
+----------------------------
+The reproducible outputs under local-evidence/track-fixture/ are temporary.
+Retire them after the corresponding receiver and checksum comparisons.
+Each has 41759999 float samples, 27403 source packet rows, the same
+five public receiver calendars and byte-identical metadata maps/manifests.
+The map SHA256 is 1d7e44f1581ba8600fd747e2d1d4723f31bc63ce36f8aaa24d2fd484447d3d2d
+and session SHA256 is 9fb7297be0b4c0513a677d2628f89acf9c22addd4af856677cf38c43a88625e6
+for each row.
+
+RF shift   Output folder                              Audio SHA256
+0          tracked-final                              edaaa79165fbc9771e9628b68c0a0380242b25d8f040a08c7268796dc7209b56
++2500      tracked-plus2500                           ed8bf81e9eeb3a8b5e69819f7c221ef70262a57169592c7e26d63c88dfe0b084
+-2500      tracked-minus2500                          a89f559af939a9120956e422c0de2809731ea232bbb698a34d0f3d149204c381
+-3000      tracked-edge--3000                         513538b48becd678037a3ccd7f950608cc34e753acf36c300f716d92348eb739
++3000      tracked-edge-3000                          8ff02ee8ec8741ccf96e79869548d96b6caea2f8ca2f8ad958347fa6234411a4
+
+Synthetic checks
+----------------
+Run the native --check-tracking-if command in README.md to reproduce
+tracked-tones.txt. The current builder prints exact window starts and
+checks all five shifts. An earlier diagnostic labeled 48000 frames as
+half a second and printed coarse UTC values. Those correlation windows
+started a second from the edges. This correction places the edge checks
+half a second from each end and leaves recorded samples and dates intact.
+The nominal middle and end starts round down to the preceding sample.
+
+Each 9600-sample correlation uses a synthetic tone with no payload or
+address hint. Omit synthetic inputs outside 1–22 kHz or with expected
+voltage gain below 0.01. At the last site time this excludes the −3000 Hz
+source residual. Only images inside the measured response are checked.
+The rejection figures include finite-window leakage. They test the modeled
+conversion and do not measure physical receiver sensitivity.
+
+Historical held-dial reproduction
+---------------------------------
+The former complete builder, before the production tracked mode was added,
+has SHA256 f7093ab23bccda9a489c741ace5fbcbcc231e28832da7e9284bedd779c711286
+(revision b8a00390). Its historical held fixture identities remain recorded
+in source-sha256.txt and held-provenance.txt. The current builder includes a
+local snapshot of that old receive_dial placement arithmetic under
+--held-if, so the held capture remains reproducible while the default GUI
+planner changes. This historical builder hash is not the hash of the current
+tracked builder above.

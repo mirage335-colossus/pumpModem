@@ -1329,6 +1329,7 @@ struct Controller::Impl {
     std::vector<datapump::matrix::ReceiveAlternative> live_calendars;
     std::size_t display_calendar=0;
     std::size_t completed_messages=0;
+    std::size_t pass_end_completed_messages=0;
     struct PendingRadioReport {
         datapump::matrix::RadioPower power;
         datapump::matrix::RadioDriveReport report;
@@ -4030,8 +4031,12 @@ struct Controller::Impl {
                     <<" ppm · drift "<<std::setprecision(6)<<receipt.drift_hz_per_second
                     <<" Hz/s"<<std::noshowpos;
         } else if(receipt.decision==datapump::matrix::Decision::complete) {
-            if(completion==MessageHistory::Completion::received)++completed_messages;
-            line<<(receipt.satellite_pass_end?"PASS ENDED · reception may be partial":
+            if(completion==MessageHistory::Completion::received||
+               completion==MessageHistory::Completion::pass_end_complete)++completed_messages;
+            if(completion==MessageHistory::Completion::pass_end_complete)++pass_end_completed_messages;
+            line<<(completion==MessageHistory::Completion::pass_end_complete?
+                    "MESSAGE COMPLETE · no room for another 10-bit interval at pass end":
+                  receipt.satellite_pass_end?"PASS ENDED · reception may be partial":
                   completion==MessageHistory::Completion::received?"MESSAGE COMPLETE":
                   completion==MessageHistory::Completion::incomplete?"MESSAGE INCOMPLETE":"Quiet interval ended");
             if(open_message_ordinal)line<<" · "<<address_label<<*open_message_ordinal;
@@ -4075,7 +4080,9 @@ struct Controller::Impl {
             else open_message_ordinal=decision.ordinal;
         }
         if(decision.decision==datapump::matrix::Decision::complete) {
-            if(completion==MessageHistory::Completion::received)++completed_messages;
+            if(completion==MessageHistory::Completion::received||
+               completion==MessageHistory::Completion::pass_end_complete)++completed_messages;
+            if(completion==MessageHistory::Completion::pass_end_complete)++pass_end_completed_messages;
             open_message_ordinal.reset();
         }
     }
@@ -4135,7 +4142,7 @@ struct Controller::Impl {
         captured_through=0;
         refresh_processing();
         open_message_ordinal.reset();
-        completed_messages=0;
+        completed_messages=pass_end_completed_messages=0;
         result_events.clear();
         simulation_outcome.clear();
         applied_simulation_description.clear();
@@ -4177,7 +4184,7 @@ struct Controller::Impl {
         result_events.clear();
         ++receive_generation;
         open_message_ordinal.reset();
-        completed_messages=0;
+        completed_messages=pass_end_completed_messages=0;
         fields[index(Field::matrix_results)].text="No recovered words or completion receipts";
         messages.reset_history(signals(),signal_detail());
         ++bitmap_revision;
@@ -4240,7 +4247,9 @@ struct Controller::Impl {
         if(ended) {
             replay_playing=false;
             if(fields[index(Field::matrix_status)].text.starts_with("Simulation replay "))
-                fields[index(Field::matrix_status)].text=completed_messages?
+                fields[index(Field::matrix_status)].text=pass_end_completed_messages?
+                    "Simulation replay ended after message completion at satellite pass end":
+                    completed_messages?
                     "Simulation replay ended after scored Matrix message completion":
                     "Simulation replay ended without Matrix message completion";
             if(computed_receipts.empty())waterfall.set_search_observation(computed_search_observation);
@@ -5750,12 +5759,15 @@ void Controller::poll(bool satellite_visible) {
             impl_->fields[index(Field::matrix_status)].text="Simulation failed: "+terminal;
         else if(impl_->pass_replay_mode)
             impl_->fields[index(Field::matrix_status)].text=terminal=="Matrix operation completed"?
-                (impl_->completed_messages?"Recorded pass ended after scored message completion · replay only":
+                (impl_->pass_end_completed_messages?"Message complete at recorded pass end · replay only":
+                 impl_->completed_messages?"Recorded pass ended after scored message completion · replay only":
                  "Recorded pass ended without scored message completion · replay only"):
                 terminal=="Cancelled"?"Recorded pass replay cancelled · replay only":
                 "Recorded pass replay failed · "+terminal;
         else if(terminal=="Matrix operation completed")
-            impl_->fields[index(Field::matrix_status)].text=impl_->completed_messages?
+            impl_->fields[index(Field::matrix_status)].text=impl_->pass_end_completed_messages?
+                "Capture ended after message completion at satellite pass end":
+                impl_->completed_messages?
                 "Capture ended after scored Matrix message completion":"Capture ended without Matrix message completion";
         else if(terminal=="Cancelled")
             impl_->fields[index(Field::matrix_status)].text="Capture cancelled; message completion not inferred";
@@ -5967,7 +5979,7 @@ void Controller::start_saved_pass() {
     p.terminal_status.clear();
     p.simulation_run=p.preview_run=false;
     p.clear_replay();
-    p.completed_messages=0;
+    p.completed_messages=p.pass_end_completed_messages=0;
     p.pending.clear();
     p.pending_capture.clear();
     p.result_events.clear();
@@ -7543,7 +7555,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
                 profile.utc_uniform_calendar()&&!profile.utc_exact_calendar()?1u:0u;
         }
         if(!impl_->preserve_history_next_start) {
-            impl_->completed_messages=0;
+            impl_->completed_messages=impl_->pass_end_completed_messages=0;
             impl_->pending.clear();
             impl_->fields[index(Field::matrix_results)].text="No recovered words or completion receipts";
         }

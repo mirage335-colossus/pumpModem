@@ -33,7 +33,7 @@ public:
     static constexpr std::size_t maximum_records = 64;
     // received means the native episode closed without a receiver-side
     // integrity failure; it does not authenticate arbitrary raw/text payloads.
-    enum class Completion { none, received, incomplete, pass_end };
+    enum class Completion { none, received, incomplete, pass_end, pass_end_complete };
 
     Completion take_completion() {
         return std::exchange(last_completion_, Completion::none);
@@ -140,7 +140,7 @@ public:
     struct Observation {
         datapump::matrix::Decision decision;
         std::optional<std::uint16_t> payload;
-        bool acquired, measured, satellite_pass_end;
+        bool acquired, measured, satellite_pass_end, satellite_pass_no_room;
         datapump::matrix::AddressMode address_mode;
         std::uint64_t ordinal, address_step, first_sample, word_end_sample, scored_through, missing_suffix_samples;
         std::uint64_t first, end, last_data_sample;
@@ -148,6 +148,7 @@ public:
         explicit Observation(const datapump::matrix::Receipt& receipt)
             : decision(receipt.decision), payload(receipt.payload), acquired(receipt.acquired),
               measured(!receipt.detector.empty()), satellite_pass_end(receipt.satellite_pass_end),
+              satellite_pass_no_room(receipt.satellite_pass_no_room),
               address_mode(receipt.address_mode),
               ordinal(receipt.ordinal), address_step(receipt.address_step), first_sample(receipt.first_sample),
               word_end_sample(receipt.word_end_sample), scored_through(receipt.scored_through),
@@ -248,7 +249,9 @@ public:
         case datapump::matrix::Decision::complete:
             if (active_) {
                 observe(receipt);
-                finish(receipt.ordinal,receipt.satellite_pass_end);
+                const bool pass_end_complete=receipt.satellite_pass_end&&receipt.satellite_pass_no_room&&
+                    utc_addressed&&!invalid_&&!suppressed_&&!quiet_seen_;
+                finish(receipt.ordinal,receipt.satellite_pass_end,pass_end_complete);
             }
             quiet_seen_ = false;
             break;
@@ -396,7 +399,7 @@ private:
         std::uint64_t first_ordinal = 0, last_ordinal = 0;
         std::uint64_t first_sample = 0, data_end_sample = 0;
         double iq_rate = datapump::matrix::sample_rate;
-        bool utc_addressed = false, auxiliary = false, pass_end = false, interrupted = false;
+        bool utc_addressed = false, auxiliary = false, pass_end = false, pass_end_complete = false, interrupted = false;
         std::optional<Anchor> latest_data;
         std::deque<Event> events;
         std::string label, detail, last_callsign, compact_text;
@@ -405,9 +408,9 @@ private:
         std::optional<std::size_t> original_size;
 
         bool copyable() const {
-            // A pass-end or interrupted candidate can still be a valid
-            // prefix of a longer message.
-            return !pass_end && !interrupted && (!compact_text.empty() ||
+            // Only a boundary that left no room for another complete word
+            // releases the text for ordinary copy operations.
+            return (!pass_end || pass_end_complete) && !interrupted && (!compact_text.empty() ||
                 (decoded && decoded->filename.empty() && !decoded->text.empty()));
         }
     };
@@ -633,8 +636,9 @@ private:
         reset_episode();
     }
 
-    void finish(std::uint64_t closing_ordinal,bool pass_end=false) {
-        last_completion_ = pass_end ? Completion::pass_end : invalid_ ? Completion::incomplete : Completion::received;
+    void finish(std::uint64_t closing_ordinal,bool pass_end=false,bool pass_end_complete=false) {
+        last_completion_ = pass_end ? (pass_end_complete ? Completion::pass_end_complete : Completion::pass_end) :
+            invalid_ ? Completion::incomplete : Completion::received;
         if (!suppressed_) {
             if (auto row = find(active_id_); row != records_.end()) {
                 row->last_ordinal = closing_ordinal;
@@ -669,7 +673,10 @@ private:
                         }
                         present_decoded(*row);
                     } else if (!compact && private_key_ && datapump::matrix::private_message_prefix(words_)) {
-                        if(!pass_end)last_completion_=Completion::incomplete;
+                        if(!pass_end||pass_end_complete) {
+                            last_completion_=Completion::incomplete;
+                            row->pass_end_complete=false;
+                        }
                         row->label = "Corrupted · attachment";
                         row->detail = "Corrupted · invalid attachment marker or padding. Attachment discarded.";
                     } else {
@@ -690,6 +697,7 @@ private:
                 // Keep the qualification across deferred file checks and
                 // changes of text presentation, both of which rebuild labels.
                 row->pass_end=pass_end;
+                row->pass_end_complete=pass_end_complete&&last_completion_==Completion::pass_end_complete;
             }
         }
         trim_records();
@@ -725,7 +733,9 @@ private:
     std::string describe(const Published& row) const {
         std::ostringstream text;
         text << row.detail;
-        if(row.pass_end)text<<"\nSatellite pass ended. Reception may be partial. The remote operator must confirm the message.";
+        if(row.pass_end_complete)
+            text<<"\nMessage complete at pass end. No full 10-bit interval remained. Completion follows from the predicted boundary.";
+        else if(row.pass_end)text<<"\nSatellite pass ended. Reception may be partial. The remote operator must confirm the message.";
         if (!row.auxiliary && row.data_end_sample <= row.first_sample) return text.str();
         text << std::fixed << std::setprecision(3);
         if (row.auxiliary) text << "\nObservation at ";
@@ -748,7 +758,7 @@ private:
             signals.records.push_back({record.id,
                 {{ordinal.str(), 5, 1, 90, 26, 12},
                  {time_cell(record), 102, 1, 82, 26, 12},
-                 {record.pass_end?"Pass ended · "+record.label:record.label, 190, 1, -8, 26, 12}}, true, record.copyable()});
+                 {record.pass_end?(record.pass_end_complete?"Pass ended · complete · ":"Pass ended · ")+record.label:record.label, 190, 1, -8, 26, 12}}, true, record.copyable()});
         }
         project_selection(signals, detail);
     }
@@ -775,6 +785,7 @@ private:
             detail.text = found == records_.end() ? std::string{} : describe(*found);
         } else {
             detail.display_text = found->interrupted ? "Interrupted · possibly partial text" :
+                found->pass_end_complete ? "Pass ended · message complete" :
                 found->pass_end ? "Pass ended · possibly partial text" : "Possible text";
             if (pages_ > 1) detail.display_text += " " + std::to_string(page_ + 1) + "/" + std::to_string(pages_);
             if (compact) {

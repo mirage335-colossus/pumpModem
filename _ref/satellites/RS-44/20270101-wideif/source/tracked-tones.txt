@@ -1,0 +1,45 @@
+tracked_segments=17402 predicted_radio_writes=9546 dial_min_hz=435625020 dial_max_hz=435639261 modeled_if_center_min_hz=11999.50007 modeled_if_center_max_hz=12000.4999055
+tracked_tone_utc=1798766980.5 rf_shift_hz=-3000 source_residual_hz=-3000 modeled_IF_offset_hz=-6000 response_error_db=0.0016905669191169975
+tracked_tone_utc=1798766980.5 rf_shift_hz=-3000 source_residual_hz=0 modeled_IF_offset_hz=-3000 response_error_db=-0.002385761989478795
+tracked_tone_utc=1798766980.5 rf_shift_hz=-3000 source_residual_hz=3000 modeled_IF_offset_hz=0 response_error_db=-0.0019522630015875336
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=-3000 source_residual_hz=-3000 modeled_IF_offset_hz=-6000 response_error_db=0.0022425098402805762 image_offset_hz=-8612 rejection_relative_to_signal_db=-62.819611715378784
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=-3000 source_residual_hz=0 modeled_IF_offset_hz=-3000 response_error_db=-0.0021750693738270344
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=-3000 source_residual_hz=3000 modeled_IF_offset_hz=0 response_error_db=-0.0016868186826193231
+tracked_tone_utc=1798767849.4999793 rf_shift_hz=-3000 source_residual_hz=0 modeled_IF_offset_hz=-3000 response_error_db=-0.0023661644331134193 image_offset_hz=-9052 rejection_relative_to_signal_db=-77.211019154957057
+tracked_tone_utc=1798767849.4999793 rf_shift_hz=-3000 source_residual_hz=3000 modeled_IF_offset_hz=0 response_error_db=-0.0019181767733977841
+tracked_segments=17402 predicted_radio_writes=9546 dial_min_hz=435625020 dial_max_hz=435639261 modeled_if_center_min_hz=11999.50007 modeled_if_center_max_hz=12000.4999055
+tracked_tone_utc=1798766980.5 rf_shift_hz=-2500 source_residual_hz=-3000 modeled_IF_offset_hz=-5500 response_error_db=-0.00087887488490593713
+tracked_tone_utc=1798766980.5 rf_shift_hz=-2500 source_residual_hz=0 modeled_IF_offset_hz=-2500 response_error_db=-0.0029082435365408764
+tracked_tone_utc=1798766980.5 rf_shift_hz=-2500 source_residual_hz=3000 modeled_IF_offset_hz=500 response_error_db=-0.0028395731960929038
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=-2500 source_residual_hz=-3000 modeled_IF_offset_hz=-5500 response_error_db=-0.00046668989124806776 image_offset_hz=-8112 rejection_relative_to_signal_db=-67.559777733200463
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=-2500 source_residual_hz=0 modeled_IF_offset_hz=-2500 response_error_db=-0.0028397175365686015
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=-2500 source_residual_hz=3000 modeled_IF_offset_hz=500 response_error_db=-0.0027155904966207176
+tracked_tone_utc=1798767849.4999793 rf_shift_hz=-2500 source_residual_hz=0 modeled_IF_offset_hz=-2500 response_error_db=-0.0030034632946816459 image_offset_hz=-8552 rejection_relative_to_signal_db=-69.476298376027415
+tracked_tone_utc=1798767849.4999793 rf_shift_hz=-2500 source_residual_hz=3000 modeled_IF_offset_hz=500 response_error_db=-0.0029210018947641641
+tracked_segments=17402 predicted_radio_writes=9546 dial_min_hz=435625020 dial_max_hz=435639261 modeled_if_center_min_hz=11999.50007 modeled_if_center_max_hz=12000.4999055
+tracked_tone_utc=1798766980.5 rf_shift_hz=0 source_residual_hz=-3000 modeled_IF_offset_hz=-3000 response_error_db=-0.0023733977830559584
+tracked_tone_utc=1798766980.5 rf_shift_hz=0 source_residual_hz=0 modeled_IF_offset_hz=0 response_error_db=-0.0018863400806333358
+tracked_tone_utc=1798766980.5 rf_shift_hz=0 source_residual_hz=3000 modeled_IF_offset_hz=3000 response_error_db=-0.00041004226216682238
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=0 source_residual_hz=-3000 modeled_IF_offset_hz=-3000 response_error_db=-0.0019522192001591152 image_offset_hz=-5612 rejection_relative_to_signal_db=-66.664286137658053
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=0 source_residual_hz=0 modeled_IF_offset_hz=0 response_error_db=-0.0018060971914346982 image_offset_hz=-8612 rejection_relative_to_signal_db=-73.173957122882143
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=0 source_residual_hz=3000 modeled_IF_offset_hz=3000 response_error_db=-0.00027582528473810386
+tracked_tone_utc=1798767849.4999793 rf_shift_hz=0 source_residual_hz=0 modeled_IF_offset_hz=0 response_error_db=-0.0016783443182323355 image_offset_hz=-6052 rejection_relative_to_signal_db=-71.182789127503426
+tracked_tone_utc=1798767849.4999793 rf_shift_hz=0 source_residual_hz=3000 modeled_IF_offset_hz=3000 response_error_db=-0.00018910880337330287 image_offset_hz=-9052 rejection_relative_to_signal_db=-72.312813874287016
+tracked_segments=17402 predicted_radio_writes=9546 dial_min_hz=435625020 dial_max_hz=435639261 modeled_if_center_min_hz=11999.50007 modeled_if_center_max_hz=12000.4999055
+tracked_tone_utc=1798766980.5 rf_shift_hz=2500 source_residual_hz=-3000 modeled_IF_offset_hz=-500 response_error_db=0.0038457996758411426
+tracked_tone_utc=1798766980.5 rf_shift_hz=2500 source_residual_hz=0 modeled_IF_offset_hz=2500 response_error_db=-0.00054579648170896154
+tracked_tone_utc=1798766980.5 rf_shift_hz=2500 source_residual_hz=3000 modeled_IF_offset_hz=5500 response_error_db=-0.00016345777918565249
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=2500 source_residual_hz=-3000 modeled_IF_offset_hz=-500 response_error_db=0.0040433292414513329 image_offset_hz=-3112 rejection_relative_to_signal_db=-65.427231007746414
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=2500 source_residual_hz=0 modeled_IF_offset_hz=2500 response_error_db=-0.00068727853371458863 image_offset_hz=-6112 rejection_relative_to_signal_db=-75.542258029205385
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=2500 source_residual_hz=3000 modeled_IF_offset_hz=5500 response_error_db=-0.00025162094435383789 image_offset_hz=-9112 rejection_relative_to_signal_db=-73.032625055328722
+tracked_tone_utc=1798767849.4999793 rf_shift_hz=2500 source_residual_hz=0 modeled_IF_offset_hz=2500 response_error_db=-0.00064791697519285866 image_offset_hz=-3552 rejection_relative_to_signal_db=-72.646649075432947
+tracked_tone_utc=1798767849.4999793 rf_shift_hz=2500 source_residual_hz=3000 modeled_IF_offset_hz=5500 response_error_db=-0.00025180030720860116 image_offset_hz=-6552 rejection_relative_to_signal_db=-72.457088725942342
+tracked_segments=17402 predicted_radio_writes=9546 dial_min_hz=435625020 dial_max_hz=435639261 modeled_if_center_min_hz=11999.50007 modeled_if_center_max_hz=12000.4999055
+tracked_tone_utc=1798766980.5 rf_shift_hz=3000 source_residual_hz=-3000 modeled_IF_offset_hz=0 response_error_db=-0.0020253751581421901
+tracked_tone_utc=1798766980.5 rf_shift_hz=3000 source_residual_hz=0 modeled_IF_offset_hz=3000 response_error_db=-0.00049585027486085797
+tracked_tone_utc=1798766980.5 rf_shift_hz=3000 source_residual_hz=3000 modeled_IF_offset_hz=6000 response_error_db=0.0003055797331527186
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=3000 source_residual_hz=-3000 modeled_IF_offset_hz=0 response_error_db=-0.0015048130896578532 image_offset_hz=-2612 rejection_relative_to_signal_db=-64.251214444858121
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=3000 source_residual_hz=0 modeled_IF_offset_hz=3000 response_error_db=-0.00031609029845101796 image_offset_hz=-5612 rejection_relative_to_signal_db=-71.023111105740597
+tracked_tone_utc=1798767414.9999793 rf_shift_hz=3000 source_residual_hz=3000 modeled_IF_offset_hz=6000 response_error_db=0.00053960839815561895 image_offset_hz=-8612 rejection_relative_to_signal_db=-81.216825677300633
+tracked_tone_utc=1798767849.4999793 rf_shift_hz=3000 source_residual_hz=0 modeled_IF_offset_hz=3000 response_error_db=-0.0002504993807838959 image_offset_hz=-3052 rejection_relative_to_signal_db=-69.048425013241427
+tracked_tone_utc=1798767849.4999793 rf_shift_hz=3000 source_residual_hz=3000 modeled_IF_offset_hz=6000 response_error_db=0.00056469168650753179 image_offset_hz=-6052 rejection_relative_to_signal_db=-80.057413816664479

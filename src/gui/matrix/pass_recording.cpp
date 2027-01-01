@@ -370,7 +370,8 @@ void PassRecording::update(const matrix::SessionUpdate& update) noexcept {
                 <<" scored_through="<<receipt.scored_through<<" ordinal="<<receipt.ordinal
                 <<" score="<<receipt.score<<" cutoff="<<receipt.cutoff
                 <<" missing_suffix_samples="<<receipt.missing_suffix_samples
-                <<" pass_end="<<receipt.satellite_pass_end;
+                <<" pass_end="<<receipt.satellite_pass_end
+                <<" pass_end_no_room="<<receipt.satellite_pass_no_room;
             if(update.capture_tuning_generation)row<<" tuning_generation="<<*update.capture_tuning_generation;
             if(update.receive_calendar)row<<" calendar="<<*update.receive_calendar;
             impl_->event(row.str());

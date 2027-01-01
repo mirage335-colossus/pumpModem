@@ -5,6 +5,113 @@ Cedar Park transmission heard by the Loveland web receiver. This follow-up
 asks whether the current app can schedule the same public word and recover
 it without being handed the measured frequency offset.
 
+## Follow-up with Doppler tracking on both VFOs
+
+The original experiments below used the earlier pass-end warning and
+held the receive dial between IF placements. Their results remain useful
+as controls. The current receiver moves the dial with predicted Doppler.
+Its mixer removes the difference between the continuous RF prediction
+and the most recent confirmed physical dial at each sample time. It
+uses the same one wide IF scout and the same five public calendars.
+An unknown transponder offset is left for the scout. It does not drive
+the radio around in search of a signal.
+
+At Loveland the modeled whole-Hz dial falls from 435,635,356 to
+435,625,241 Hz across DATA. This keeps roughly 12 kHz at IF with room
+for the ±3 kHz acquisition interval, ±1 kHz tones and a 500 Hz guard.
+The [station rehearsal](TX.md#doppler-readbacks-during-keyed-playback)
+independently checks both split VFOs at Cedar Park. The two locations,
+and the split AF and receive-only IF modes, have different dial values.
+Simplex operation still precludes local reception while keyed.
+
+The [pass-end decision](../../../../docs/matrix-satellite.md#completion-at-pass-end)
+uses the calendar that recovered DATA, even when Auto has shorter options.
+The address grid is 2.048 s and one 160-look word advances 240 addresses.
+
+| Event | UTC on 1 January 2027 |
+|---|---|
+| DATA starts at 878304252 | 01:31:48.096 |
+| Word 1004 ends at 878304492 | 01:39:59.616 |
+| Recorded local boundary including the setting allowance | 01:44:07.305536 |
+| Earliest end of a second full word | 01:48:11.136 |
+
+With 247.689536 s remaining, another 491.52 s word cannot fit. The intact
+word can therefore be shown as **Pass ended · message complete**.
+The unmodified Loveland samples scored 12.891069 against 8.850935 on
+the native 160-look replay. Word 1004 at 878304252 was the only DATA
+decision. The dated boundary closed that word without any fabricated
+quiet decisions. A full interval ending exactly at set would be enough
+room to keep the partial warning. Gaps and ordinary EOF cannot supply
+the boundary. This inference is local and cannot establish what a
+transmitter beyond the receiver's horizon did.
+
+### Moving IF and displaced signals
+
+The [desktop replay](desktop/README.md) first used the original fixed-dial
+web audio. It displayed [the complete text](desktop/raw-complete-gui.png)
+and [the reason for completion](desktop/raw-complete-info.png) with five
+public calendars. A fresh five-calendar desktop run also displayed
+[the same text](desktop/tracked-complete-gui.png) and
+[completion reason](desktop/tracked-complete-info.png) on the modeled IF.
+The [moving IF model](source/README.md#comparison-using-doppler-tracked-downlink-tuning)
+then projects that same audio through a moving LO and the measured HF
+FM FIL1 response. This is an engineering model of a UHF front end.
+The original recording's own residual remains in place. All five
+RF displacements use identical tuning metadata and public calendars.
+The following native trials each ran just the 160-look receiver with
+two workers and cutoff 8.850935. No added noise or time shift was used.
+
+| Added RF shift before filtering | Added first-mixer offset | Peak score | DATA | Wall s | User CPU s | System CPU s |
+|---:|---:|---:|---|---:|---:|---:|
+| −3000 Hz | 0 | 9.909707 | 1004 | 73.17 | 85.75 | 0.85 |
+| −2500 Hz | 0 | 12.037506 | 1004 | 60.11 | 72.66 | 0.69 |
+| 0 | 0 | 11.939351 | 1004 | 75.98 | 89.01 | 0.93 |
+| +2500 Hz | 0 | 11.245338 | 1004 | 78.04 | 91.14 | 1.03 |
+| +3000 Hz | 0 | 10.129011 | 1004 | 73.37 | 85.73 | 0.84 |
+| 0 | +6000 Hz | 4.799002 | None | 79.43 | 99.72 | 1.15 |
+
+Each positive run returned one word at 878304252 and a single pass
+closure at 878304492 with no room for another word. The native scout
+selected −2812.5, −328.125 and +2179.6875 Hz for the middle three
+displacements around IQ sample 1,207,000. At +3000 Hz it selected
++2671.875 Hz. At −3000 Hz it reached its −3000 Hz limit at sample
+1,387,400. The fine search still recovered the word with a carrier
+estimate of −312.5 Hz relative to that edge. This illustrates how the
+ordinary fine search can accommodate the recording's additional residual
+without another historical pass search. The last row misplaces the receiver
+beyond its ±3 kHz search. It produced neither DATA nor completion.
+The five positive runs had 1,962,802 IQ samples of peak backlog.
+The negative control had 60,416. All six reported one input gap
+including the post-boundary stream reset. These unpaced replays
+overlapped other work on a Ryzen 5 PRO 5650U. The timings are not
+measurements of maximum service rate.
+
+The [source identities and tone checks](source/tracked-provenance.txt)
+cover 41,759,999 real samples at 48 kHz per projection. The two additional
+edge cases used identical maps and manifests. Their float audio SHA-256
+digests were `513538b48becd678037a3ccd7f950608cc34e753acf36c300f716d92348eb739`
+at −3000 Hz and `8ff02ee8ec8741ccf96e79869548d96b6caea2f8ca2f8ad958347fa6234411a4`
+at +3000 Hz. Across 16 accessible synthetic tones the largest absolute
+response error was under 0.0024 dB. The seven in-band mirror checks
+were at least 62.8 dB below the wanted tone. A preliminary
+builder mixed real USB audio directly into the wrong filter coordinates.
+It was discarded before receiver scoring. The checked path suppresses
+the negative mirror before conversion, filters at baseband and returns
+to the 12 kHz IF exactly once. The analog magnitude approximation
+colors recorded interference and noise along with the signal. It
+does not model physical retune transients, serial latency or the
+IC-7100's own UHF noise. Scores are detector statistics. They cannot
+be interpreted as link margins in dB.
+The tested points establish acquisition on this recording, without
+establishing a probability of success across a continuous frequency range.
+
+The [reproduction commands](../../../../docs/building.md#rs-44-recorded-receive-checks)
+use the Linux Release build based on `b8a00390`. The native capture
+test SHA-256 was `0996fe6aa69a3a703fb98a0dfe473afb12e766274e383f02b6ffec5c6a2bc562`.
+The dated TX test SHA-256 was `2992a36aeb5824c6b4579a0869804f9df8022d3f44c058cf45b0d829d5104a67`.
+The original archived web recording and the reproducible builder supply
+the data. Retire projected audio once verified against the recorded hashes.
+
 ## Keep the measurements separate
 
 * [TX control and PCM](TX.md) use the production GUI controller with a private
@@ -23,8 +130,8 @@ it without being handed the measured frequency offset.
 
 Success means one DATA decision for word 1004, bits `1111101100`, at UTC
 address 878304252, subsequently displayed as `ab3pi`. The archive ends
-too soon to establish five quiet slots. The geometric pass boundary
-permits **Pass ended · possibly partial text**. There is no invented tail,
+too soon to establish five quiet slots. The earlier GUI therefore
+showed **Pass ended · possibly partial text**. There is no invented tail,
 and neither file EOF nor PTT proves complete delivery. The original station
 could not monitor its own downlink while keyed.
 
@@ -46,8 +153,8 @@ when printing both physical dial bounds. The
 include it. The required bandwidth,
 available travel and production GUI placement are unchanged.
 
-Track therefore holds a receive-only VFO while the whole guarded search fits.
-It follows the orbit digitally, independent of VFO movement. The continuous
+In this earlier comparison Track held a receive-only VFO while the whole
+guarded search fit. It followed the orbit digitally. The continuous
 model and the timestamped acknowledged dial feed one mixer and one coarse
 IF scout. The scout keeps 2.048 s of complex samples and up to 65.536 s of
 long-tone peak history here. Its output goes to the same five public schedules.

@@ -407,7 +407,7 @@ void rs44_capture(const std::string& directory, double shift, double date_shift,
             put(block);
         },stop);
     };
-    unsigned data=0,complete=0,pass_end=0;
+    unsigned data=0,complete=0,pass_end=0,no_room=0;
     Processing last;
     double offset=std::numeric_limits<double>::infinity();
     bool correct=true;
@@ -423,7 +423,9 @@ void rs44_capture(const std::string& directory, double shift, double date_shift,
                 ++data;
                 correct &= r.payload==1004 && r.ordinal==878304252 && r.score>=r.cutoff;
             }
-            if(r.decision==Decision::complete) {++complete;pass_end+=r.satellite_pass_end;}
+            if(r.decision==Decision::complete) {
+                ++complete;pass_end+=r.satellite_pass_end;no_room+=r.satellite_pass_no_room;
+            }
         }
         last=std::move(update.processing);
         if (last.carrier_acquisition && last.carrier_acquisition->offset_hz!=offset) {
@@ -434,7 +436,7 @@ void rs44_capture(const std::string& directory, double shift, double date_shift,
     },{}, {}, {}, {},false,{},audio::ChannelMode::left_mono,{},alternatives, {}, {}, &source);
     std::cout<<"SUMMARY shift="<<shift<<" date_shift="<<date_shift<<" noise_rms="<<noise_rms
         <<" DATA="<<data<<" complete="<<complete
-        <<" pass_end="<<pass_end<<" gaps="<<last.input_gaps
+        <<" pass_end="<<pass_end<<" no_room="<<no_room<<" gaps="<<last.input_gaps
         <<" maximum="<<last.energy_maximum.value_or(0)
         <<" cutoff="<<last.energy_maximum_cutoff.value_or(0)<<" workers="<<last.workers
         <<" peak_backlog="<<last.peak_backlog_samples
@@ -442,8 +444,8 @@ void rs44_capture(const std::string& directory, double shift, double date_shift,
     require(correct,"Recorded acquisition admitted an incorrect payload or address");
     if(std::abs(date_shift)>12.||expectation=="none")require(data==0,"Negative control admitted recorded DATA");
     else if(expectation=="word"||(date_shift==0. && !noise_rms && (shift==0. || shift==320.)))
-        require(data==1&&complete==1&&pass_end==1,
-                "RS-44 replay did not recover its one word and close at the observed pass end");
+        require(data==1&&complete==1&&pass_end==1&&no_room==1,
+                "RS-44 replay did not recover its word and establish completion at pass end");
 }
 }
 

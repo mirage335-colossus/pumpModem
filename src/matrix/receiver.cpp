@@ -929,6 +929,7 @@ struct Receiver::Impl {
     std::optional<ShortAcquisition> short_acquisition;
     double tracked_clock_ppm = 0;
     unsigned quiet = 0;
+    bool intact_data_run = false;
 
     Impl(Profile p, const Crypto& k, Search s, bool shared_input)
         : profile(p), key(k), frequency_scale(p.iq_rate_hz() / sample_rate),
@@ -1061,6 +1062,35 @@ struct Receiver::Impl {
         const auto word = std::uint64_t(profile.utc_slot().count());
         if (range.first > max_utc_ns - word) throw Error("Matrix UTC continuation exceeds the time range.");
         return {range.first + word, std::min(max_utc_ns, range.last + word)};
+    }
+
+    bool no_room_for_next_word(double end_utc) const {
+        if (!std::isfinite(end_utc) || end_utc <= 0 || !intact_data_run ||
+            quiet || lane || received < next) return false;
+        // After the final logical lane, ordinal and next refer to the
+        // first opportunity following DATA. Never use the UTC search
+        // tick or a shorter idle calendar as the duration of that word.
+        const auto duration = std::uint64_t(profile.word_samples(ordinal)) * profile.iq_sample_period_ns();
+        std::uint64_t start_ns;
+        if (exact_calendar) {
+            const auto start = profile.packed() ? utc_opening_time(ordinal, profile) :
+                                                   utc_address_time(ordinal, key_quantum);
+            start_ns = start.time_since_epoch().count();
+        } else if (transmit_time) {
+            // A compact key bucket admits more than one onset. A full
+            // word fitting at even the earliest onset precludes inference.
+            start_ns = transmit_time->first;
+        } else {
+            // Standard UTC addresses need not name exact onsets. Use
+            // the fitted physical boundary in the observed capture.
+            if (!capture_utc) return false;
+            start_ns = capture_time(next, capture_anchor(next)).time_since_epoch().count();
+        }
+        if (duration > max_utc_ns - start_ns) return false;
+        // Round the two UTC endpoints to the same resolution as the
+        // pass clock. A word ending exactly at set still fits.
+        const auto seconds = [](std::uint64_t ns) { return static_cast<double>(ns / 1.e9L); };
+        return end_utc >= seconds(start_ns) && end_utc < seconds(start_ns + duration);
     }
 
     void commit_bucket_address(Receipt& receipt) {
@@ -5938,6 +5968,7 @@ struct Receiver::Impl {
             }
             receipt.decision = Decision::data;
             receipt.payload = static_cast<std::uint16_t>(peak.word ^ schedule.word_mask);
+            intact_data_run = !open || (intact_data_run && !quiet);
             aligned = open = true;
             tracked_clock_ppm = peak.affine.clock_ppm;
             quiet = 0;
@@ -5945,6 +5976,7 @@ struct Receiver::Impl {
             // A missing lane in an admitted block overlaps the other lanes.
             // It cannot certify a physically quiet interval.
             receipt.decision = Decision::uncertain;
+            intact_data_run = false;
             quiet = 0;
         } else if (open && ++quiet == search.quiet_slots) {
             receipt.decision = Decision::complete;
@@ -6825,7 +6857,7 @@ void Receiver::discontinuity() {
     impl_->gap();
 }
 
-std::optional<Receipt> Receiver::finish_satellite_pass() {
+std::optional<Receipt> Receiver::finish_satellite_pass(std::optional<double> end_utc) {
     auto& s=*impl_;
     if(!s.profile.satellite_channel ||
        !s.profile.satellite_channel->text().ends_with("/scheduled") ||
@@ -6836,6 +6868,7 @@ std::optional<Receipt> Receiver::finish_satellite_pass() {
     Receipt receipt;
     receipt.decision=Decision::complete;
     receipt.satellite_pass_end=true;
+    receipt.satellite_pass_no_room=end_utc && s.no_room_for_next_word(*end_utc);
     receipt.ordinal=s.ordinal;
     receipt.address_step=s.address_stride;
     receipt.address_mode=s.profile.address_mode;

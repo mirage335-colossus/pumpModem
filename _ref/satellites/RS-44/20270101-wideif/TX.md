@@ -10,6 +10,30 @@ The independent scoring side loads the [original 192-tone reference](../20270101
 
 This test reconstructs software output and radio commands. The actual historical hardware timing and received RF remain represented by the original station observations and web-radio captures. The new default can select other bookings when scheduled at another time. This reconstruction clicks during the historical window and checks the exact native opening chosen by the current default path.
 
+## Doppler readbacks during keyed playback
+
+The follow-up rehearsal checked the addressed CI-V frequency registers
+on the simulated radio while the 48 kHz PCM sink was running. Each
+checkpoint waited for both dials to agree within 1 Hz of separately
+computed RF targets and for the requested power to be confirmed.
+The fixture decoded each five-byte BCD register. It rejected changes
+of VFO selection or split state during keyed audio.
+
+| Nominal elapsed DATA time (s) | Cedar Park RX VFO (Hz) | TX VFO (Hz) | Nominal W |
+|---:|---:|---:|---:|
+| 0 | 435638659 | 145968216 | 33 |
+| 160 | 435635097 | 145969411 | 41 |
+| 300 | 435629509 | 145971283 | 50 |
+| 480 | 435625045 | 145972778 | 35 |
+
+The checkpoints occur at the first playback block reaching each time.
+The downlink target is 435633400 × q − 1650 Hz. The inverting uplink
+uses 145969000 / q + 1531 Hz at the midpoint of each 0.2 s step.
+Here q is the one-way Doppler factor at the corresponding station time.
+These are split-mode dials at the transmitter. The moving IF replay
+uses a separate Loveland prediction and the 12 kHz IF path.
+All 192 tone interiors again matched. No physical CI-V port was used.
+
 From a Linux development build, run the focused selector after rebuilding its target.
 
 ```sh

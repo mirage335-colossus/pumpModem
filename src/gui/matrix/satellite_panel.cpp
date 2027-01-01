@@ -1086,7 +1086,6 @@ void SatellitePanel::release(bool restore) {
         receive_pass_end_->norad=0;
     }
     if_split_.reset();
-    held_if_dial_.reset();
     if_pep_mod_.reset();
     acquisition_.reset();
     // stop() serializes RX verification ahead of restoration. An unverified
@@ -3069,7 +3068,6 @@ bool SatellitePanel::advance_ao7(double utc) {
     auto& context=*live_context_;
     const auto i=transfer_->index;
     context.offset=offset(i);
-    context.held_rx.reset();
     context.uplink={};
     const auto budget=settings();
     if(budget.automatic_power&&automatic_ptt()&&field(F::matrix_radio_mode).selected!="calibrated")
@@ -3765,8 +3763,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             if((catalog()[t.index].norad==27607||catalog()[t.index].norad==101101)&&
                t.link.plan.profile.mfsk_sparse_utc) {
                 const auto slots=t.link.plan.profile.receive_tail_slots(t.payload_words,t.quiet);
-                s<<"Peer RX · keep listening for "<<number(t.link.plan.word_seconds*slots,1)
-                 <<" s after DATA · "<<slots<<" quiet slots\n";
+                s<<"Peer RX · listen for up to "<<number(t.link.plan.word_seconds*slots,1)
+                 <<" s after DATA · "<<slots<<" quiet slots or pass end\n";
             }
             if(catalog()[t.index].matrix_fm()) {
                 s<<"Single-user repeater · requires capture and active access\n";
@@ -3798,8 +3796,10 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     s<<previous.depth<<" + ";
                 }
                 const auto slots=profile.receive_tail_slots(words,transfer_->quiet);
-                s<<last.depth<<" words · keep listening for "
-                 <<number(profile.mean_word_seconds()*slots,1)<<" s after DATA\n";
+                s<<last.depth<<" words · listen for "
+                 <<number(profile.mean_word_seconds()*slots,1)<<" s after DATA";
+                if(!catalog()[transfer_->index].geostationary())s<<" or until pass end";
+                s<<'\n';
             }
         }
         if(const auto* t=live_transfer()) {
@@ -4123,11 +4123,6 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     acquisition=matrix_if_plan(m,thermal,allowance,
                                                configured.rx_hz.has_value()||learned.has_value()||virtual_relay);
                     if_tuning=acquisition.tune(predicted+satellite_audio_hz(up),learned,receiver_shift_,receiver_serial_);
-                    if(!m.geostationary()) {
-                        std::optional<double> previous;
-                        if(held_if_dial_&&held_if_dial_->mode==i)previous=held_if_dial_->hz;
-                        if_tuning->radio_hz=acquisition.receive_dial(if_tuning->model_hz,previous);
-                    }
                 }
                 rx_shift=*matrix_dial-predicted;
                 plan.rx_dial_hz=tuned.radio;
@@ -4141,12 +4136,6 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     } else if(!path.audio_offsets_hz.empty())
                         plan.tx_dial_hz=stepped_tx_dial(path,orbits_.at(m.norad),context.site,
                             context.correction,m,x,budget,utc,plan.tx_dial_hz);
-                    // Avoid spending CI-V time retuning the inactive VFO
-                    // on this half-duplex radio. Resume RX on release.
-                    if(transmitting_watts_&&!path.audio_offsets_hz.empty()&&context.held_rx) {
-                        plan.rx_dial_hz=*context.held_rx;
-                        matrix_dial.reset();
-                    } else context.held_rx=plan.rx_dial_hz;
                 }
             } else acquisition_.reset();
             const bool arm=operation=="so50-tone";
@@ -4178,7 +4167,10 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     learned?"Auto · multi-pass ":"Auto · ")<<number(rx_trim)<<" Hz";
                 if(std::abs(rx_shift)>=.05)s<<" · local LO correction "<<number(rx_shift,1)<<" Hz";
                 if(window.count>1)s<<" · window "<<number(window.offset_hz)<<" Hz";
-                if(hold_rx)s<<" · waiting for DATA or five quiet slots";
+                if(hold_rx) {
+                    s<<" · waiting for DATA or five quiet slots";
+                    if(!m.geostationary())s<<" or pass end";
+                }
                 else if(window.holding)s<<" · holding DATA";
                 if(configured.tx_hz)s<<" · TX trim "<<compact(configured.tx_hz)<<" Hz";
                 s<<'\n';
@@ -4587,14 +4579,12 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 const double slope=before&&after?-down*(after->range_rate_km_s-before->range_rate_km_s)/c:0;
                 if(controlled)radio_was_set_=true;
                 if_split_.reset();
-                held_if_dial_.reset();
                 if(if_tuning) {
                     // A single receive VFO cannot authorize PTT. Preserve the
                     // separate AF plan for fresh split verification at launch.
                     if_split_=IfSplit{i,plan,slope};
                     plan=RigPlan{if_tuning->radio_hz,0,false,true,{},RigProfile::tunnel_if};
                     plan.if_band=acquisition.band;
-                    held_if_dial_=ReceiveDial{i,if_tuning->radio_hz};
                     matrix_dial=if_tuning->model_hz;
                 }
                 monitor_->tune(i,plan,scan?scan_slope_:0,controlled,scan?0:slope,device_,

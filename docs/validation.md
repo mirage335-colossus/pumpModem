@@ -272,6 +272,74 @@ Linux Release build from the working tree based on `7f413c2e`, SHA-256
 
 ## RS-44 receive and transmit evidence, 1 January 2027 UTC
 
+### Doppler tracking and pass-end completion
+
+The [current reconstruction](../_ref/satellites/RS-44/20270101-wideif/README.md#follow-up-with-doppler-tracking-on-both-vfos)
+uses the same orbit, audio and on-air word as the earlier comparisons
+below. The earlier partial warning and held-dial placements describe
+those runs. The current GUI follows predicted Doppler on the radio and
+uses the dated, acknowledged dial in the digital mixer. A tracking test
+covered 2.2 kHz of motion in 200 s, a further 1.2 kHz step, delayed
+samples, uncommanded moves and stale predictions. The test held a single
+receiver generation through the expected steps.
+
+In the [keyed playback rehearsal](../_ref/satellites/RS-44/20270101-wideif/TX.md#doppler-readbacks-during-keyed-playback),
+all 192 tone interiors matched. Both simulated VFOs followed their
+independent predictions at all four power checkpoints, without exchanging
+roles. The test used the GUI controller and in-memory CI-V and PCM
+providers. It establishes software behavior, with no RF or physical
+latency measurement.
+
+After the 491.52 s RS-44 word, only 247.69 s remained to the qualified
+Loveland boundary. The original 435.622 MHz USB sample replay returned
+1004 at 878304252 with score 12.891069 against 8.850935. The calibrated
+GUI replay displayed **Pass ended · message complete** and allowed
+copying `ab3pi`. A second empty recording on the same controller did
+not inherit that completion. The first version of this test omitted
+the GUI transition back through **Live receive** before opening the
+second selector. Exercising both button actions resolved the test error.
+
+The Auto bank tests cover a longer, two-word interleaved calendar while
+a shorter one is available. With one sample less than a full next word
+the receiver inferred completion. At equality or one sample beyond it
+the receiver kept the partial warning. The same checks retain ordinary
+five-quiet completion, undated closure, EOF, interference and gap controls.
+The 31 December AO-73 Fort Worth archive independently completed
+`ab3pi` at 878279066 on the 286.72 s profile. Its 8.883 s cut still
+produced an interrupted word only. The +31 s and shorter controls
+rejected DATA. No test inserts quiet samples to finish a recording.
+
+The Linux Release desktop executable (working tree based on `b8a00390`,
+SHA-256 `912dde4317e7bbb2ff5abd64362646d89bcd6b49bdf9e0dbf6fd4258f5f7746e`)
+also [replayed the original web audio](../_ref/satellites/RS-44/20270101-wideif/desktop/raw-complete-gui.png)
+with all five public calendars. The [Info view](../_ref/satellites/RS-44/20270101-wideif/desktop/raw-complete-info.png)
+identifies the predicted boundary as the reason for completion. The
+private display had no access to station equipment. A second replay in
+the same desktop session was interrupted by SIGTERM before the result
+was available. A fresh [desktop run with the modeled moving dial](../_ref/satellites/RS-44/20270101-wideif/desktop/tracked-complete-gui.png)
+recovered the same text and address on the same five public calendars.
+
+The [moving-dial trials](../_ref/satellites/RS-44/20270101-wideif/README.md#moving-if-and-displaced-signals)
+used the same dated tuning metadata with the signal and recorded background
+shifted by −3000, −2500, 0, +2500 and +3000 Hz before IF filtering. Every
+single-calendar run recovered the same word and boundary. The −3000 Hz
+case reached the scout's lower edge and used −312.5 Hz of fine correction.
+A +6000 Hz first-mixer error admitted no DATA. These results describe
+sampled offsets under a measured HF magnitude response applied to the UHF
+recording. They do not measure the IC-7100's UHF response or tuning transients.
+
+The Matrix GUI, native GUI policy, saved-pass recording, capture and
+GUI replay, satellite monitor, radio panel, satellite transfer, live
+controller, FM, archived RS-44 TX and Matrix satellite IF checks passed.
+The previous IF test expected nearest-Hz rounding even when that put
+part of the 500 Hz guard outside the measured shoulder. It now verifies
+the nearest usable integer and the full guarded interval across the
+catalog. A direct radio panel invocation picked up newer cached elements
+and rejected the historical FO-29 case. CTest supplies isolated station
+data. A loaded panel run and a transfer run exceeded their existing
+deadlines. Both passed under lighter load without changing either limit.
+These checks do not qualify sustained real-time service under contention.
+
 ### Auto reconstruction and fixed-dial reception
 
 The [follow-up experiment](../_ref/satellites/RS-44/20270101-wideif/README.md)
@@ -325,7 +393,7 @@ The Linux Release checks passed for `satellite_rs44_archive`,
 `matrix_satellite_if`, `matrix_capture_replay` and `matrix_gui_replay`.
 Two attempts at `satellite_panel` exceeded the simulated train's deadline
 under concurrent replay load. It passed separately with the same deadline.
-The monitor regression follows a held dial through 2.2 kHz of changing
+The earlier monitor regression followed a held dial through 2.2 kHz of changing
 Doppler over 200 s. Updating the AF detector for each slope change had
 introduced a spurious settling gap. The IF path now uses the dated model
 directly. [Additional recorded controls](../_ref/satellites/RS-44/20270101-wideif/README.md#other-receiver-checks-and-limits)

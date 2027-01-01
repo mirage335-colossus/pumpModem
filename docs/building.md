@@ -1340,26 +1340,31 @@ The optional fourth adds deterministic Gaussian noise of the specified
 RMS to normalized PCM before conversion. The fifth, `word` or `none`,
 asserts an exact DATA recovery with pass-end closure or no DATA.
 The 60 s wrong-UTC control must produce no DATA. The positive controls
-require the expected word and address followed by pass-end closure. The
-last command uses the five public Auto calendars from the station record
+require the expected word and address followed by a qualified pass end
+with no room for another 491.52 s word. The GUI test also opens a short
+empty recording and checks that the earlier completion does not carry
+over. The last command uses the five public Auto calendars from the station record
 in place of the single recorded 160-look calendar.
 See [the evidence and limits](validation.md#rs-44-receive-and-transmit-evidence-1-january-2027-utc).
 
 For the [original fixed USB recording](../_ref/satellites/RS-44/20270101-wideif/source/README.md),
 build the temporary sources below. Use the full real path in **Satellite
 Matrix → Replay pass**. Select `raw/capture.tsv` for the unchanged Loveland
-audio. The second source applies the GUI's held dial to a modeled filter.
-The measured cases use the 29 December FM FIL1 response, with an incoming
-RF displacement applied before filtering. No displacement is fed back to
-the tuning model.
+audio. The `tracked` source follows the predicted downlink with the
+current Matrix IF planner. The historical `held` and `measured` cases
+reproduce the earlier fixed-placement comparison. Both measured-response
+models use the 29 December FM FIL1 curve. An injected RF displacement
+acts before IF filtering and is withheld from the tracking model.
 The [private desktop procedure](../_ref/satellites/RS-44/20270101-wideif/desktop/README.md)
 uses the normal executable. The Linux TX regression uses the production
 GUI controller with a private clock and memory-only radio and PCM providers.
 
 ```sh
 cmake --build build/dev --target datapump-gui test_satellite_monitor test_satellite_live \
-    test_matrix_capture_replay test_matrix_gui_replay
-build/dev/test_satellite_monitor --matrix-if-hold
+    test_matrix_capture_replay test_matrix_gui_replay test_matrix_audio test_satellite_transfer
+build/dev/test_satellite_monitor --matrix-if-track
+build/dev/test_satellite_transfer --pass-bank
+build/dev/test_matrix_audio --interrupted-satellite-data
 build/dev/test_satellite_live --rs44-archive
 w=local-evidence/wide-source
 pass=_ref/satellites/RS-44/20270101-0125/pass
@@ -1371,6 +1376,12 @@ c++ -std=c++20 -O3 -Itests -Iinclude -Isrc \
 build/dev/test_matrix_gui_replay --recorded "$w/raw/capture.tsv"
 build/dev/test_matrix_capture_replay --rs44 "$w/held" 0 0 0 word
 curve=_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/if/IF-response.csv
+for shift in 0 -2500 2500 -3000 3000; do
+    "$w/build_raw" --tracking-if "$curve" "$shift" "$pass" "$w/tracked-$shift"
+    build/dev/test_matrix_capture_replay --rs44 "$w/tracked-$shift" 0 0 0 word
+done
+build/dev/test_matrix_capture_replay --rs44 "$w/tracked-0" 6000 0 0 none
+build/dev/test_matrix_gui_replay --recorded "$w/tracked-0/capture.tsv"
 for shift in -2500 0 2500; do
     case "$shift" in
         -2500) out=measured-minus2500 ;;

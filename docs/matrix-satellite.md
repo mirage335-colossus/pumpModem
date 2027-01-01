@@ -43,8 +43,8 @@ target selector or enter Auto scheduling. Each offers one shared channel
 with no user-set frequency offset or hopping. The on-air data remains
 keyed Matrix FSK. The automatic plan targets about 25 seconds
 of DATA, subject to complete word groups, the link reserve and the pass.
-Both ends must enable the same repeater. Five scored quiet slots close a
-satellite message.
+Both ends must enable the same repeater. Five scored quiet slots or a
+[qualified pass end](#completion-at-pass-end) can close a satellite message.
 
 | Repeater | Uplink MHz | Downlink MHz | Setup and checks |
 |---|---:|---:|---|
@@ -273,8 +273,9 @@ only 10.56 dB margin. Selecting Sherwood therefore skips the pass.
 
 **Keep listening after DATA.** Five scored quiet slots take 61.440 s
 on the 12.288 s grid or 737.280 s on the 147.456 s grid. PTT is off
-during closure. A long reception can finish below the horizon, so
-leave the paired receiver running. The scheduler protects the whole
+during closure. Leave the paired receiver running until the decision.
+A [qualified pass end](#completion-at-pass-end) can finish reception
+sooner. The scheduler protects the whole
 local SO-50 pass from survey retunes. The [reference week and replay
 checks](validation.md#so-50-automatic-sensitivity) distinguish predicted
 reserve from demonstrated reception.
@@ -1060,9 +1061,10 @@ FEC channels still share the amplifier and can interfere.
 **Shortest** restores local link-based selection. With this setting, agree
 on an explicit Shared C/N₀ or check the exact waveform at both ends.
 Turning Relay gaps Off also disables automatic extension. The quiet
-interval follows DATA and can last longer than the pass. A 480 s word
-needs at least 40 minutes of physical quiet for completion. Keep the
-receiver running. Quiet time does not hold PTT.
+interval follows DATA and can last longer than the pass. For a 480 s
+word, five quiet slots span 40 minutes. A qualified pass end can resolve
+the message sooner. Keep receiving until the decision. Quiet time does
+not hold PTT.
 
 ### Relay gaps
 
@@ -1075,9 +1077,10 @@ reserve. **Pass and radio** shows the word length, tone loss allowance and
 margins with and without the interruption. A longer message may require
 a different pass. The scheduled end marks the last DATA word.
 
-Matrix Satellite waits for **five consecutively scored quiet slots** before
-closing a message. The Console retains its own one- or two-slot setting.
-Leave the receiver running after the pass. A 20.48 s word needs another
+Within a pass Matrix Satellite waits for **five consecutively scored quiet
+slots** before closing a message. The Console retains its own one- or
+two-slot setting. Leave the receiver running through the decision.
+A 20.48 s word needs another
 102.4 s of quiet observations. With [balanced groups](matrix-modem.md#cross-word-interleaving-for-coded-mfsk)
 on a seven-lane profile, the receiver can need up to 184.32 s of capture
 after DATA to rule out a continuation hidden by four erased words. Auto holds
@@ -1117,6 +1120,8 @@ LEO scheduling can reserve the next opening after the remaining wait. For
 an attended GEO contact, let the interval finish before clicking Transmit.
 The receive decisions never trigger a reply, retry or power change.
 
+### Completion at pass end
+
 In automatic satellite tracking the receiver can also close an active
 episode at the end of its own noncontinuous pass. It holds the same relay
 and tuning generation through the predicted zero-degree setting, the
@@ -1124,9 +1129,31 @@ estimated uncertainty of that **setting** and three seconds of signal
 tails. This route requires a finite setting bound of at most 180 seconds.
 Without one, ordinary reception rules continue. The five-degree planning
 edge, a gap, a clock jump, a retune and end of input cannot establish this
-boundary. The receiver drains real samples and labels the result **Pass
-ended**. No quiet samples are synthesized. A valid prefix may be partial,
-especially in raw bits or possible text. File checks still apply.
+boundary. The receiver drains the real samples and finishes pending DATA
+decisions in order. It then uses the calendar that acquired the message,
+even when Auto was also searching shorter word durations.
+
+* **Pass ended · message complete** means the intact DATA run left less
+  than one more complete 10-bit interval before the qualified boundary.
+  The rest of the pass cannot carry another full word of this format.
+  The receiver infers termination and lets you copy the decoded text.
+* **Pass ended · possibly partial text** means another full interval
+  could have fit, including one ending exactly at the boundary, or that
+  the receiver could not establish the timing. An interval that went
+  quiet during the pass could have contained a lost word. Five quiet
+  decisions already scored before set still complete a message normally.
+
+For the 1 January RS-44 recording, the 491.52 s word ended at
+01:39:59.616 UTC. The recorded pass boundary was 01:44:07.306 UTC.
+Only 247.69 s remained. The next word would have ended at 01:48:11.136.
+An intact `ab3pi` therefore completes at the boundary. The 2.048 s
+address grid does not set the length of a word.
+
+No quiet samples or detector decisions are synthesized. This is a local
+reception rule. Another ground station can have different visibility.
+An earlier input gap, an unresolved interleaved lane, DATA resuming
+after quiet, or a cut through DATA still leaves an incomplete reception.
+Ordinary text interpretation and attachment checks still apply.
 
 If the audio drops out, a valid public satellite word already in
 **Received signals** stays visible as **Interrupted**. A valid text
@@ -2866,32 +2893,32 @@ about 5 dB. These measurements used repeated sweeps at both 5 MHz and
 The placement limits below allow attenuated signals near the edges.
 
 The receiver examines ±7.5 kHz around its **digital** search center.
-For controlled low-orbit Matrix reception in **Track**, Data Pump holds
-the radio dial as long as the complete search, outer tones and a 500 Hz
-guard on each side fit between 3.5 and 18.8 kHz in the IF. The host
-capture must still pass 19.5 kHz. Changing the predicted position or
-the search uncertainty rechecks that fit. Data Pump does not retune the
-radio to follow individual tones or the coarse frequency estimate.
+In **Track**, the receive VFO follows predicted downlink Doppler as
+the pass progresses. The uplink follows the transmit plan with its own
+Doppler correction. During a stepped split transmission, both VFOs
+receive frequency updates without exchanging their roles. The IC-7100
+still operates simplex and cannot receive its own return while keyed.
 
-At entry or when the search would cross an edge, the new whole-Hz
-dial places the signal near the upper end of the available interval.
-It leaves up to 100 Hz for small reversals or a growing uncertainty.
-The usual falling Doppler can then use the remaining width. For RS-44
-at ±3 kHz uncertainty the guarded grid spans 9 kHz. Its center starts
-near 14.2 kHz and can fall to 8 kHz before another radio step. The
-full ±6 kHz search with a ±1 kHz grid occupies 15 kHz including guards,
-leaving only 300 Hz of center travel. The compact ±500 Hz grid with
-±6.5 kHz uncertainty leaves the same room.
+The receive planner places the center near 12 kHz and reserves the
+whole satellite error search, outer tones and a 500 Hz guard on each
+side within 3.5–18.8 kHz. The host capture must still pass 19.5 kHz.
+At ±3 kHz uncertainty, the RS-44 grid including guards spans 9 kHz.
+The predicted downlink can move by more than 10 kHz during DATA and
+the radio follows it. For a ±6 kHz search with a ±1 kHz grid the
+15 kHz guarded window needs a +700 Hz dial offset. The compact ±500 Hz
+grid with ±6.5 kHz uncertainty needs the same offset. Whole-Hz rounding
+stays inside the permitted interval.
 
-The digital center follows the timestamped orbit even when the VFO
-doesn't move. At a planned step, the first mixer switches from the old
-acknowledged dial to the new one at the CI-V acknowledgement. The
-hardware can switch slightly earlier. A continuous model preserves
-interleaved evidence through an intentional reposition. Unexplained
-changes, stale predictions and missing acknowledgements retain their
-gap checks. The initial placement and tracking stay separate from the
-TX split, the nominal channel and the number of decoder trials. The
-virtual transceiver receives the same dial commands.
+For every dated audio segment the first mixer corrects the difference
+between the continuous predicted frequency and the **acknowledged**
+radio dial. Each CI-V acknowledgement changes the dial used for new
+samples. Delayed samples retain the earlier dial. Hardware can switch
+slightly before acknowledgement. The shared frequency scout searches
+for residual satellite error digitally and does not steer the radio
+toward individual tones. Normal Doppler updates preserve interleaved
+evidence. Unexplained changes, stale predictions and missing
+acknowledgements retain their gap checks. The virtual transceiver
+receives the same dial commands.
 
 These are initial engineering ranges **after** the normal RX trim and
 Doppler correction. The prediction allowance expands the search up to
@@ -2918,8 +2945,8 @@ report](https://mail.amsat.org/archives/pipermail/amsat-bb/2014-June/049513.html
 and [436.800 MHz alternate](https://amsat-uk.org/beginners/how-to-work-fm-satellites/).
 The receiver starts at the nominal 436.795 MHz carrier and searches the
 whole range simultaneously. The +900 Hz upper sideband reference, −1000 Hz
-search displacement and initial +800 Hz IF placement put the VFO about
-700 Hz above the Doppler-corrected carrier on entry before local oscillator
+search displacement and +700 Hz IF placement put the VFO about
+600 Hz above the Doppler-corrected carrier before local oscillator
 correction and rounding. The tuning needle stays at the +900 Hz reference. A numeric
 trim replaces the −1000 Hz displacement and centers the same 13 kHz
 window on the trimmed reference. The former −10 to −7.5 kHz portion of
@@ -2928,8 +2955,8 @@ the automatic search now requires such a trim. The uplink is unchanged.
 LASARsat has no Matrix channel. Beacon and FT surveys keep their own
 receive profiles. The programmed VFO can differ from the nominal
 downlink shown by the tuning needle. For instance, AO-73's initial
-search center is +5300 Hz. With no extra prediction allowance the new dial
-starts about 600 Hz higher. One window covers the warm return and most
+search center is +5300 Hz. With no extra prediction allowance the dial
+tracks about 500 Hz higher. One window covers the warm return and most
 of the thermally shifted returns still reachable by the agreed uplink. The
 +1000 Hz cooling estimate biases only the initial digital mixer. It
 does not exclude zero or move the uplink into other traffic.
@@ -3353,8 +3380,12 @@ For the 1 January 2027 UTC pass, see the
 It uses the original 435.622 MHz web receiver audio and the recorded
 orbit. The center traversed 10.115 kHz during DATA. That exceeds the
 IC-7100's estimated 6.3 kHz of travel with the full ±3 kHz search.
-The broader web receiver could stay on one dial. The IC-7100 model
-needs more than one placement. The [replay checks](building.md#rs-44-recorded-receive-checks)
+The broader web receiver could stay on one dial. The IC-7100 follows
+the predicted downlink from 435.635356 to 435.625241 MHz at Loveland,
+keeping the modeled IF center near 12 kHz. During a split transmission,
+both VFOs follow their respective Doppler predictions. A simplex
+transceiver still cannot receive the return while keyed.
+The [replay checks](building.md#rs-44-recorded-receive-checks)
 keep the known tone reference on the scoring side.
 
 The [26 December capture](../_ref/satellite/Astra-6.3/measurements/rs44-matrix-20261226/README.md)
@@ -3833,7 +3864,8 @@ reception. One receiver can miss another overlapping pass. Longer
 protected intervals leave less time for background observations.
 
 After DATA, the receiver can retain the channel through the bounded pass
-tail while waiting for five scored quiet slots. Survey audio and elapsed
+tail while waiting for five scored quiet slots or a
+[qualified pass end](#completion-at-pass-end). Survey audio and elapsed
 time cannot supply these observations. The transmit reservation stays
 unchanged and takes priority starting 30 seconds before launch. Physical
 playback preparation can take the receiver off the air up to ten seconds

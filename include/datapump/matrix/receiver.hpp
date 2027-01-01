@@ -305,6 +305,10 @@ struct CoherentOpeningEvidence {
 struct Receipt {
     Decision decision = Decision::quiet;
     bool satellite_pass_end = false;
+    // Only on a dated pass-end receipt for an intact DATA run. The
+    // admitted calendar had no time left for a full next 10-bit word.
+    // This establishes termination, without adding scored observations.
+    bool satellite_pass_no_room = false;
     std::optional<std::uint16_t> payload;
     // DATA reports its decoded address. Quiet uses the earliest tracked address.
     std::uint64_t ordinal = 0;
@@ -608,7 +612,8 @@ public:
     // Close an admitted scheduled-satellite episode at its independently
     // established visibility boundary. No samples or quiet slots are invented.
     // The caller must first drain real input from that same continuous pass.
-    std::optional<Receipt> finish_satellite_pass();
+    // An undated boundary still closes the episode as possibly partial.
+    std::optional<Receipt> finish_satellite_pass(std::optional<double> end_utc = {});
     // Advance across one physical gap of this many unavailable IQ samples.
     // UTC reception must date the next observed sample before consuming it.
     // For an agreed MFSK span, an initial gap leaving at least one

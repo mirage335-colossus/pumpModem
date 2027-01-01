@@ -144,3 +144,81 @@ same symlink path through the ordinary file chooser. It displayed **Recorded
 pass replay failed · Invalid Matrix capture: symlink in capture path** within
 two seconds. The [unmodified error screenshot](open-error-gui.png) records the
 visible result. A subsequent real-path held replay opened normally.
+
+## Follow-up completion check
+
+After revision `b8a00390`, the receiver distinguishes a predicted pass boundary
+that leaves no room for another full 10-bit interval from a potentially partial
+message. The earlier partial-message screenshots above retain the behavior of
+the earlier tested executables. They are unchanged historical evidence.
+
+The follow-up used the ordinary executable with SHA-256
+`912dde4317e7bbb2ff5abd64362646d89bcd6b49bdf9e0dbf6fd4258f5f7746e`.
+The retained `replay.sh` was executed with private display `:4264` and
+`local-evidence/track-fixture/raw/capture.tsv`. The index and manifest hashes
+match the original fixed-dial raw fixture identified above. All five public
+calendars were restored through the GUI file selector, with GPU off and the
+public Amateur key. No message text, payload or address hint was entered.
+Recorded UTC supplied the public RS-44 date to the receiver. The private
+desktop used the actual host clock for its map display.
+
+The full replay recovered `ab3pi` at UTC address `878304252`. The ordinary GUI
+displayed **Pass ended · message complete**, with application status **Message
+complete at recorded pass end · replay only**. Its Info view explained
+**Message complete at pass end. No full 10-bit interval remained. Completion
+follows from the predicted boundary.** This is the boundary-based completion
+case. It does not assert that the capture contains five scored quiet slots.
+
+The unmodified [completed text screenshot](raw-complete-gui.png) and
+[Info explanation screenshot](raw-complete-info.png) record the observed
+result. These files supplement the earlier screenshots. The same private
+Xvfb/Bubblewrap restrictions kept station devices, network and user settings
+outside the replay.
+
+### Tracked-run interruption
+
+After the successful raw replay, the same GUI process opened
+`local-evidence/track-fixture/tracked-final/capture.tsv`. The received list
+and text cleared before new samples were processed. The launcher later exited
+with status 143, consistent with SIGTERM. The last inspected progress was
+468 of 869 seconds scored. The final tracked result was not observed, so that
+attempt supplies no reception outcome. The inspected application log contained
+absent-device diagnostics and no application exception. The cause of the
+signal was not established. The next check used a fresh desktop.
+
+### Doppler-tracked downlink and measured IF response
+
+The successful second check uses
+`local-evidence/track-fixture/tracked-final/capture.tsv`. It reconstructs the
+original Loveland stream with the production prediction-following dial and
+the measured relative IF magnitude response described in the
+[tracked comparison](../source/README.md#comparison-using-doppler-tracked-downlink-tuning).
+The modeled receiver uses the whole ±3000 Hz residual center interval and a
+1000 Hz grid half-span. No receiver-specific frequency trim, fitted time
+correction, payload or address hint was supplied. The HF response remains a
+conditional model for UHF. Instantaneous successful tuning is assumed, with
+physical switching transients and actual UHF response outside this check.
+
+The tested fixture has float-audio SHA-256
+`edaaa79165fbc9771e9628b68c0a0380242b25d8f040a08c7268796dc7209b56`,
+index SHA-256
+`1d7e44f1581ba8600fd747e2d1d4723f31bc63ce36f8aaa24d2fd484447d3d2d`
+and the five-calendar manifest SHA-256
+`9fb7297be0b4c0513a677d2628f89acf9c22addd4af856677cf38c43a88625e6`.
+All three identities were checked before and after the successful run. The
+earlier `tracked-knots` preparation was rejected and is not the input used
+for this result.
+
+A fresh private desktop ran the same executable identified in the completion
+check above. Its ordinary file selector opened the tracked fixture with all
+five public calendars, GPU off and the public Amateur key. The full replay
+recovered `ab3pi` at UTC address `878304252`, displayed **Pass ended · message
+complete** and ended with **Message complete at recorded pass end · replay
+only**. The unmodified [tracked result screenshot](tracked-complete-gui.png)
+and [tracked Info screenshot](tracked-complete-info.png) show the word and the
+predicted-boundary completion explanation. This confirms the saved-pass GUI
+receive path for that reconstructed input. It is an offline reception check,
+with no physical radio transmission or real-time capacity claim.
+
+The fresh private application and Xvfb were closed after saving the result.
+Only the temporary directories owned by these desktop checks were cleaned.

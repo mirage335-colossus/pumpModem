@@ -613,7 +613,7 @@ Ao73Outcome receive_ao73(const LinkPlan& plan, std::span<const Sample> iq, doubl
         const auto end=datapump::gui::matrix_ui::matrix_receive_pass_end(
             *orbit,fort_worth,start_utc,5);
         const double observed_end=start_utc+static_cast<double>(iq.size())/plan.profile.iq_rate();
-        if(end && observed_end>=*end)out.pass_end=receiver.finish_satellite_pass();
+        if(end && observed_end>=*end)out.pass_end=receiver.finish_satellite_pass(end);
     }
     return out;
 }
@@ -636,7 +636,7 @@ void ao73_20261231(const fs::path& archive) {
     if(completed.data.size()!=1 || completed.data.front().payload!=1004 ||
        completed.data.front().ordinal!=878279066 || completed.data.front().missing_suffix_samples ||
        completed.quiet || completed.complete || !completed.pass_end ||
-       completed.pass_end->decision!=Decision::complete)
+       completed.pass_end->decision!=Decision::complete || !completed.pass_end->satellite_pass_no_room)
         throw std::runtime_error("Full AO-73 native capture did not close one verified word at the local pass end");
     const std::array<std::uint16_t,1> word{completed.data.front().payload.value()};
     const auto decoded=decode_message(MessageKind::text,word);

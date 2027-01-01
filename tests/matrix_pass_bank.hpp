@@ -164,12 +164,33 @@ void check_matrix_pass_bank() {
                     require(decoded == words.size() && !completed, "A competing calendar supplied physical quiet");
                     ++quiet;
                 } else if (r.decision == matrix::Decision::complete) {
-                    require(decoded == words.size() && quiet + 1 == matrix::satellite_quiet_slots,
+                    require(decoded == words.size() && quiet + 1 == matrix::satellite_quiet_slots &&
+                            !r.satellite_pass_end && !r.satellite_pass_no_room,
                             "Satellite RX bank closed before five physical quiet slots");
                     ++completed;
                 }
             }
         };
+        if (winner == 1 && gap) {
+            // The longer calendar owns these two interleaved words. A
+            // shorter Auto alternative would still fit before the setting.
+            const auto next_end = opening + 3 * send.utc_slot();
+            for (const int delta : {-int(block/4), -1, 0, 1, int(block/2)}) {
+                matrix::ReceiveBank dated(primary, key, search, alternatives, monitor);
+                dated.set_capture_utc(opening - 20ms);
+                const auto count = prefix + 3 * block + delta;
+                const auto observations = dated.push(std::span(iq).first(count));
+                require(dated.active_index() == winner &&
+                        std::ranges::count(observations, matrix::Decision::data, &matrix::Receipt::decision) == 2,
+                        "Pass-end fixture did not recover both interleaved words on the longer calendar");
+                const auto end = next_end + std::chrono::nanoseconds(std::int64_t(delta) * send.iq_sample_period_ns());
+                const auto boundary = dated.finish_satellite_pass(
+                    std::chrono::duration<double>(end.time_since_epoch()).count());
+                require(boundary && boundary->satellite_pass_end && boundary->satellite_pass_no_room == (delta < 0) &&
+                        boundary->scored_through == count && !dated.active_index() && !dated.finish_satellite_pass(),
+                        "Pass end used the wrong continuation interval or invented a quiet observation");
+            }
+        }
         const auto partial = prefix + (words.size() + matrix::satellite_quiet_slots - 1) * block + block / 2;
         feed(std::span(iq).first(prefix + block / 2));
         require(!bank.active_index() && !decoded, "Partial opening selected a satellite calendar");
@@ -267,6 +288,7 @@ void check_matrix_pass_bank() {
                 "Delayed IQ changed the sample count or advanced a suspended calendar");
         const auto boundary=stream.finish_satellite_pass();
         require(boundary&&boundary->decision==matrix::Decision::complete&&boundary->satellite_pass_end&&
+                !boundary->satellite_pass_no_room&&
                 boundary->address_mode==matrix::AddressMode::utc&&
                 boundary->scored_through==iq.size()&&stream.processing().received==iq.size(),
                 "Explicit satellite boundary lost the admitted message or synthesized input");
