@@ -592,6 +592,62 @@ void tunnel_if_receive_only() {
     check(!rejected_rig.tune(if_plan).empty()&&!rejected->keyed,
           "IF output readback failure was accepted");
 }
+void tunnel_echo_if_split() {
+    auto transport=std::make_unique<FakeCiv>();auto* f=transport.get();Rig rig(std::move(transport));
+    f->audio[0x84]={0};f->audio[0x85]={0,0x40};f->audio[0x86]={0,0x50};
+    const auto saved_audio=f->audio;
+    const auto saved_mode=f->mode;
+    const auto saved_freq=f->freq;
+    const auto saved_power=f->power;
+    RigPlan plan{145825000,145825000,false,false,2.,RigProfile::tunnel_fm_data};
+    plan.tunnel_echo_if=true;
+    check(rig.tune(plan).empty()&&f->split==1&&f->mode[0]==Bytes({5,0,1})&&
+          f->mode[1]==Bytes({5,1,1})&&f->freq[0]==frequency_bytes(plan.rx_dial_hz)&&
+          f->freq[1]==frequency_bytes(plan.tx_dial_hz)&&f->audio[0x84]==Bytes{1}&&
+          f->audio[0x91]==Bytes{3}&&f->keyed==0,
+          "Tunnel echo IF did not configure FM IF receive with independent FM-D USB transmit");
+    const auto output_select_writes=[&] {
+        return std::count_if(f->commands.begin(),f->commands.end(),[](const Bytes& c) {
+            return c.size()==5&&c[0]==0x1a&&c[1]==0x05&&c[2]==0&&c[3]==0x84;
+        });
+    };
+    const auto configured_selects=output_select_writes();
+    auto illegal=plan;illegal.receive_only=true;illegal.tx_dial_hz=0;
+    check(!rig.tune(illegal).empty()&&!f->keyed,"Tunnel echo IF accepted receive-only split");
+    illegal=plan;illegal.operator_ptt=true;
+    check(!rig.tune(illegal).empty()&&!f->keyed,"Tunnel echo IF accepted external PTT");
+    illegal=plan;illegal.wide_rx=true;
+    check(!rig.tune(illegal).empty()&&!f->keyed,"Tunnel echo IF accepted USB-D receive");
+    illegal=plan;illegal.tone_tenths_hz=670;
+    check(!rig.tune(illegal).empty()&&!f->keyed,"Tunnel echo IF accepted repeater tone");
+    illegal=plan;illegal.legacy_if_hz=435826000;
+    check(!rig.tune(illegal).empty()&&!f->keyed,"Tunnel echo IF accepted Legacy IF");
+    illegal=plan;illegal.profile=RigProfile::data;
+    check(!rig.tune(illegal).empty()&&!f->keyed,"Non-Tunnel profile accepted Tunnel echo IF");
+    const auto before_step=output_select_writes();
+    for(int offset:{100,2000,5500,-2000,-5500}) {
+        auto stepped=plan;stepped.rx_dial_hz+=offset;
+        check(rig.tune(stepped).empty()&&f->freq[0]==frequency_bytes(stepped.rx_dial_hz)&&
+              f->freq[1]==frequency_bytes(plan.tx_dial_hz)&&
+              f->mode[0]==Bytes({5,0,1})&&f->mode[1]==Bytes({5,1,1})&&
+              f->audio[0x84]==Bytes{1}&&output_select_writes()==before_step,
+              "Tunnel echo correction changed the uplink, IF output or FM-D split");
+    }
+    check(rig.key_transmit([]{return true;}).empty()&&f->keyed==1&&
+          output_select_writes()==configured_selects,
+          "Tunnel echo IF reconfigured the shared audio output at PTT");
+    check(rig.finish_transmit().empty()&&!f->keyed&&output_select_writes()==configured_selects,
+          "Tunnel echo IF did not return to receive without a mode transition");
+    check(rig.release().empty()&&f->audio==saved_audio&&f->mode==saved_mode&&
+          f->freq==saved_freq&&f->power==saved_power&&!f->keyed,
+          "Tunnel echo IF did not restore the independently saved radio settings");
+
+    auto rejected_transport=std::make_unique<FakeCiv>();auto* rejected=rejected_transport.get();
+    rejected->audio[0x84]={0};rejected->ignore_if_select=true;
+    Rig rejected_rig(std::move(rejected_transport));
+    check(!rejected_rig.tune(plan).empty()&&!rejected->keyed,
+          "Tunnel echo IF output selection readback failure was accepted");
+}
 void legacy_satellite_if() {
     auto transport=std::make_unique<FakeCiv>();auto* f=transport.get();Rig rig(std::move(transport));
     f->audio[0x84]={0};f->audio[0x85]={0,0x42};f->audio[0x86]={0,0x55};
@@ -1273,7 +1329,7 @@ int main() {
     try {
         handoff();voice_profiles();matrix_fm_profile();console_profiles();
         tracked_power();
-        blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();time_receive_only();tunnel_if_receive_only();legacy_satellite_if();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
+        blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();time_receive_only();tunnel_if_receive_only();tunnel_echo_if_split();legacy_satellite_if();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
         {
             auto transport = std::make_unique<FakeCiv>();
             auto* fake = transport.get();

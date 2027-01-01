@@ -539,7 +539,17 @@ and checks the monitor counters when the page reaches the inbox. The test
 prints that guest's local metadata. Run timing checks separately from heavy
 jobs when comparing performance. The separate
 IF exercise uses `DATAPUMP_TEST_TUNNEL_IF=1 XDG_DATA_HOME="$PWD/build/dev/virtual-tests/tunnel/if-data" build/dev/virtual-tests/tunnel/test_virtual_tunnel`.
-Add `DATAPUMP_TEST_TUNNEL_DATED=1` to that command to measure Auto at
+For the separate Wide IF echo case, run
+`DATAPUMP_TEST_TUNNEL_ECHO=1 XDG_DATA_HOME="$PWD/build/dev/virtual-tests/tunnel/echo-data" build/dev/virtual-tests/tunnel/test_virtual_tunnel`.
+The host keeps FM-D as its passive preset. It must play 64 Rapid fields,
+capture raw IF after PTT and independently verify the simulated relay's
+reply. The guest listens normally. Each recording must close without
+missing rows and verify once in fresh GUI Auto replay. This test uses
+the virtual clock and cannot qualify physical turnaround. Set
+`DATAPUMP_TEST_TUNNEL_ECHO=1x` instead of `1` for normal virtual speed.
+
+Add `DATAPUMP_TEST_TUNNEL_DATED=1` to the separate
+`DATAPUMP_TEST_TUNNEL_IF=1` command to measure Auto at
 the reference site on the pass around 31 December 2026 10:51:37 UTC.
 This optional diagnostic requires a catalog covering that pass. It prints
 both local metadata reports. Check the guest's explicit decode or
@@ -685,13 +695,21 @@ The `tunnel_sonate_if_recording` test writes temporary `capture.f32le` and
 replays them through the GUI's normal `replay_pass` entry point and native
 scheduled receiver. The default run checks both stations and repeats
 Alamogordo with its carrier band suppressed and separately with +14 dB
-added noise (seeds 7112 and 7501) and +15 dB (7501). Each trial supplies all 384
-seconds. The input has no stored decisions, page bytes or externally
+added noise (seeds 7112 and 7501) and +15 dB (7501). These trials supply
+all 384 seconds. The additional `echo-geometry` case keeps only 213.12 s
+from that same timeline, with gaps for the modeled transmitting station.
+The separate `echo-service` timing check feeds the same intervals to the
+Rapid receiver in up to 20 ms blocks, clean and with +15 dB added noise
+(seed 7501). It fails on a missed preparation deadline. Run it separately
+from heavy jobs. It measures native DSP without the radio, USB or GUI.
+The input has no stored decisions, page bytes or externally
 demodulated waveform. No radio or transmit path is involved. After building
 the `tunnel` group, use these commands to run individual cases.
 
 ```sh
 build/dev/test_tunnel_sonate_if_recording nm
+build/dev/test_tunnel_sonate_if_recording echo-geometry
+build/dev/test_tunnel_sonate_if_recording echo-service
 build/dev/test_tunnel_sonate_if_recording fw
 build/dev/test_tunnel_sonate_if_recording nm-cut
 build/dev/test_tunnel_sonate_if_recording nm9

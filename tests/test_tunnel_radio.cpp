@@ -34,6 +34,7 @@ std::atomic<unsigned> capture_passband_hz=20000;
 unsigned playback_opens=0,keyed_frames=0;
 double expected_power_watts=10.;
 bool expected_ssb_rx=false;
+bool expected_echo_if=false;
 std::atomic<bool> gap=false,capture_error=false,overflow=false;
 std::atomic<unsigned> serial_delay_ms=0;
 thread_local bool filling_audio=false;
@@ -172,13 +173,16 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     format({rate,48000,3900,4096});
     {
         std::lock_guard lock(rig->mutex);
-        check(!active_transport||active_transport->output_select()==0,
-              "Transmit started with IC-7100 IF output selected");
-        check(rig->keyed&&rig->split==1&&
-              rig->mode[0]==(expected_ssb_rx?Fake::Bytes{1,1,1}:Fake::Bytes{5,1,1})&&
-              rig->mode[1]==Fake::Bytes{5,1,1}&&
-              rig->filter_width==(expected_ssb_rx?0x40:0x34),
-              "Tunnel did not retain USB-D receive and FM-D transmit split");
+        check(!active_transport||active_transport->output_select()==(expected_echo_if?1:0),
+              "Transmit did not retain the selected receive audio output");
+        check(rig->keyed,"Tunnel playback opened without verified PTT");
+        check(rig->split==1,"Tunnel did not retain split operation");
+        const auto expected_rx_mode=expected_echo_if?Fake::Bytes{5,0,1}:
+            expected_ssb_rx?Fake::Bytes{1,1,1}:Fake::Bytes{5,1,1};
+        check(rig->mode[0]==expected_rx_mode,
+              "Tunnel did not retain the expected receive mode");
+        check(rig->mode[1]==Fake::Bytes{5,1,1},"Tunnel did not retain FM-D transmit mode");
+        check(rig->filter_width==(expected_ssb_rx?0x40:0x34),"Tunnel did not retain the expected FM-D filter");
         const auto requested=datapump::satellite::ic7100_drive_watts(
             hz(rig->frequency[1]),expected_power_watts);
         const auto limit=datapump::satellite::ic7100_power_scale_watts(hz(rig->frequency[1]));
@@ -302,7 +306,8 @@ void recording_roundtrip() {
     const auto overflow_dir=dir.string()+"-overflow";
     {
         PassRecording events_only(overflow_dir);
-        for(unsigned i=0;i<2050;++i)events_only.event(1798714094.5,"operator event");
+        static_assert(PassRecording::event_limit>=4096);
+        for(unsigned i=0;i<PassRecording::event_limit+2;++i)events_only.event(1798714094.5,"operator event");
         check(events_only.finish().find("2 event rows missing")!=std::string::npos,
               "Pass recording event ceiling did not expose overflow");
     }
@@ -487,17 +492,53 @@ int main() try {
               "Tunnel did not restore borrowed radio controls");
     }
     {
+        tunnel_ui::Radio narrow_capture(hardware,[]{auto result=std::make_unique<Transport>();active_transport=result.get();return result;});
+        auto narrow_dials=tunnel_ui::RadioTuning{145825000,145825000,false,true};
+        narrow_dials.echo_if=true;
+        const auto unchanged=key_count();
+        capture_passband_hz=3900;
+        rejects([&]{narrow_capture.transmit(narrow_dials,10,pcm,true);},"18 kHz");
+        check(key_count()==unchanged&&active_transport->output_select()==0,
+              "Narrow capture changed IF output or reached PTT");
+        narrow_capture.stop();
+        capture_passband_hz=20000;
+    }
+    {
         tunnel_ui::Radio scheduled(hardware,[]{auto result=std::make_unique<Transport>();active_transport=result.get();return result;});
-        const tunnel_ui::RadioTuning field_dials{145825000,145825000,false,true};
+        auto field_dials=tunnel_ui::RadioTuning{145825000,145825000,false,true};
+        field_dials.echo_if=true;
         auto quiet_field=field_dials;quiet_field.allow_drive=false;
+        const auto unchanged=key_count();
+        auto non_scheduled=quiet_field;non_scheduled.scheduled_fm=false;
+        rejects([&]{scheduled.transmit(non_scheduled,10,pcm,true);},"Wide IF echo capture");
+        check(key_count()==unchanged,"Invalid Wide IF echo route reached PTT");
+        expected_echo_if=true;
         const auto up=tunnel::transmit("AB3PI","DP0SNX",tunnel::sonate::field(0,166));
         expected_field_pcm=up;
         scheduled.transmit(quiet_field,10,up,true,{},[&]{return quiet_field;});
         expected_field_pcm={};
+        unkeyed();
+        check(active_transport->output_select()==1,
+              "Echo IF output was changed to audio at the PTT edge");
+        const auto echo=scheduled.receive_if(145825000,480);
+        check(echo.discontinuity&&echo.rx_hz==145825000&&echo.pcm.front()==.125f&&
+              active_transport->output_select()==1,
+              "Scheduled Wide IF echo did not preserve the powered split and raw IF");
+        check(!scheduled.receive_if(145825000,480).discontinuity,
+              "Unchanged Wide IF echo polling lost capture continuity");
+        rejects([&]{scheduled.receive(145825000,480);},"use receive_if");
+        check(active_transport->output_select()==1,
+              "Non-IF receive path touched a selected Wide IF echo stream");
         const auto after_scheduled=key_count();
-        rejects([&]{scheduled.transmit(dials,10,pcm,true);},"profile changed");
+        rejects([&]{scheduled.transmit(quiet_field,10,pcm,true,{},[&]{
+            auto changed=quiet_field;changed.ssb_rx=true;return changed;
+        });},"profile");
+        check(key_count()==after_scheduled,"Doppler callback changed the receive profile before PTT");
+        rejects([&]{auto changed=quiet_field;changed.echo_if=false;
+                    scheduled.transmit(changed,10,pcm,true);},"profile changed");
         check(key_count()==after_scheduled,"Changed scheduled FM-D profile reached PTT");
         scheduled.stop();
+        expected_echo_if=false;
     }
     {
         auto unknown=hardware;

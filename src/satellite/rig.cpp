@@ -565,7 +565,8 @@ struct Rig::Impl {
         const bool tunnel = requested == RigProfile::tunnel_fm_data;
         const bool matrix_fm_data = requested == RigProfile::matrix_fm_data;
         const bool satellite_fm_data = tunnel || matrix_fm_data;
-        const bool if_output = requested == RigProfile::tunnel_if || plan.legacy_if_hz > 0;
+        const bool if_output = requested == RigProfile::tunnel_if ||
+            (tunnel && plan.tunnel_echo_if) || plan.legacy_if_hz > 0;
         const bool data = requested == RigProfile::data || console_data(requested) || satellite_fm_data;
         const bool time = requested == RigProfile::time_usb || requested == RigProfile::time_am;
         const bool playback = !plan.receive_only && (split || console_data(requested));
@@ -980,6 +981,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const bool tunnel = plan.profile == RigProfile::tunnel_fm_data;
     const bool matrix_fm_data = plan.profile == RigProfile::matrix_fm_data;
     const bool tunnel_if = plan.profile == RigProfile::tunnel_if;
+    const bool tunnel_echo_if = plan.tunnel_echo_if;
     const bool legacy_if = plan.legacy_if_hz != 0;
     const bool console = console_profile(plan.profile);
     const bool simplex_data = console_data(plan.profile);
@@ -994,6 +996,10 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     if (!data && !rx_data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
     if (tunnel_if && (!plan.receive_only || plan.tx_dial_hz != 0 || plan.tx_power_watts))
         return "IC-7100 12 kHz IF is receive-only";
+    if (tunnel_echo_if && (!tunnel || plan.receive_only || plan.operator_ptt || plan.wide_rx ||
+        plan.tone_tenths_hz || plan.legacy_if_hz || !plan.tx_power_watts ||
+        !std::isfinite(*plan.tx_power_watts) || *plan.tx_power_watts <= 0))
+        return "Tunnel echo IF requires a powered, controlled FM-D split";
     if (!plan.valid_if_owner() || (legacy_if && ((plan.profile != RigProfile::data && !simplex_data) ||
         !civ_dial_hz(plan.legacy_if_hz))))
         return "IC-7100 IF requires a valid controlled DATA plan";
@@ -1085,7 +1091,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const auto rx = frequency_bytes(std::llround(legacy_if ? plan.legacy_if_hz : plan.rx_dial_hz));
     const auto tx = plan.receive_only ? Bytes{} : frequency_bytes(std::llround(plan.tx_dial_hz));
     const std::uint8_t split = plan.receive_only || (console && !legacy_if) ? 0 : 1;
-    const bool if_output = tunnel_if || legacy_if;
+    const bool if_output = tunnel_if || legacy_if || (tunnel && tunnel_echo_if);
     const Bytes rx_mode{std::uint8_t(if_output ? 5 : plan.wide_rx ? 1 : fm ? 5 : am ? 2 : plan.profile == RigProfile::console_lsb ? 0 : 1),
                         std::uint8_t(!if_output && (data || rx_data)), 1};
     // FM-D FIL2 requests narrow deviation for the compact Matrix exciter.

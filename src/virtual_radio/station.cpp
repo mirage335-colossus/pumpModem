@@ -503,7 +503,8 @@ public:
         dial.tunnel_norad=p.tunnel_norad;
         dial.rx_hz=p.legacy_if_hz>0?p.legacy_if_hz:p.rx_dial_hz;
         dial.tx_hz=p.tx_dial_hz>0?p.tx_dial_hz:p.rx_dial_hz;
-        dial.rx_mode=p.legacy_if_hz>0 || profile==P::tunnel_if?Mode::if12:
+        dial.rx_mode=p.legacy_if_hz>0 || profile==P::tunnel_if ||
+            (profile==P::tunnel_fm_data&&p.tunnel_echo_if)?Mode::if12:
             profile==P::console_lsb?Mode::lsb:
             profile==P::console_am || profile==P::time_am?Mode::am:
             profile==P::console_fm || profile==P::quiet || profile==P::fm_voice ||

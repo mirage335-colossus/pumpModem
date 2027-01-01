@@ -71,6 +71,9 @@ double physical_rx(const RigPlan& p) {
     return std::round(p.legacy_if_hz?p.legacy_if_hz:p.rx_dial_hz);
 }
 bool valid(RigPlan p,bool automatic) {
+    // This split-output profile belongs to the owned Satellite Tunnel
+    // session, not the shared passive radio monitor.
+    if(p.tunnel_echo_if)return false;
     // A manually tuned station may monitor the actual 10 GHz downlink.
     const auto dial=[automatic](double hz) {
         return automatic?civ_dial_hz(hz):std::isfinite(hz)&&hz>0&&hz<=1e11;
@@ -86,6 +89,7 @@ bool valid(RigPlan p,bool automatic) {
 }
 bool same(RigPlan a,RigPlan b) {
     return a.profile==b.profile&&a.operator_ptt==b.operator_ptt&&a.track_tx_power==b.track_tx_power&&
+        a.tunnel_echo_if==b.tunnel_echo_if&&
         std::round(a.legacy_if_hz)==std::round(b.legacy_if_hz)&&
         a.tone_tenths_hz==b.tone_tenths_hz&&a.wide_rx==b.wide_rx&&
         std::round(a.rx_dial_hz)==std::round(b.rx_dial_hz)&&

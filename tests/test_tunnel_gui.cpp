@@ -1893,8 +1893,12 @@ void run(bool all) {
               !panel.field(F::tunnel_monitor_echo).checked,
               "Ordinary Satellite page did not expose opt-in live echo decoding");
         panel.toggle(F::tunnel_monitor_echo,true);
-        check(panel.field(F::tunnel_monitor_echo).checked,"Live echo decoding could not be enabled");
+        check(panel.field(F::tunnel_monitor_echo).checked&&
+              panel.field(F::tunnel_rate).text.find("TX FM-D · echo decode IF 12 kHz")!=std::string::npos,
+              "Live echo decoding preview did not update to Wide IF");
         panel.toggle(F::tunnel_monitor_echo,false);
+        check(panel.field(F::tunnel_rate).text.find("TX FM-D · echo decode off")!=std::string::npos,
+              "Turning off echo decoding left a stale receive preview");
         check(panel.field(F::tunnel_record_pass).visible&&panel.field(F::tunnel_record_pass).enabled,
               "Bounded pass recording was unavailable for live SONATE-2");
         panel.toggle(F::tunnel_record_pass,true);
@@ -1918,9 +1922,16 @@ void run(bool all) {
         panel.select(F::tunnel_acquisition,"sonate-fm");
         check(panel.field(F::tunnel_acquisition).selected=="sonate-fm"&&
               panel.field(F::tunnel_rate).text.find("Listen IF")==std::string::npos&&
-              panel.field(F::tunnel_rate).text.find("FM-D")!=std::string::npos&&
+              panel.field(F::tunnel_rate).text.find("Listen FM-D · TX FM-D · echo decode off")!=std::string::npos&&
               !panel.field(F::tunnel_probes).enabled,
               "SONATE-2 FM-D scan was treated as wide IF or enabled incompatible probes");
+        panel.toggle(F::tunnel_monitor_echo,true);
+        check(panel.field(F::tunnel_rate).text.find("Listen FM-D · TX FM-D · echo decode IF 12 kHz")!=std::string::npos,
+              "Echo decoding incorrectly followed the demodulated listening scan");
+        panel.select(F::tunnel_acquisition,"inv");
+        check(panel.field(F::tunnel_rate).text.find("echo decode IF inverted")!=std::string::npos,
+              "Echo decoding preview omitted IF spectral inversion");
+        panel.toggle(F::tunnel_monitor_echo,false);
         panel.select(F::tunnel_acquisition,"if");
         check(!panel.field(F::tunnel_prior_quiet).checked&&!panel.field(F::tunnel_prior_quiet).enabled,
               "Prior silence confirmation was not opt-in");

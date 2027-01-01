@@ -26,7 +26,7 @@ double dial(double hz) {
     return std::round(hz);
 }
 RadioTuning tuning(RadioTuning value) {
-    return {dial(value.rx_hz),dial(value.tx_hz),value.ssb_rx,value.scheduled_fm,value.allow_drive};
+    return {dial(value.rx_hz),dial(value.tx_hz),value.ssb_rx,value.scheduled_fm,value.allow_drive,value.echo_if};
 }
 double utc_now() {
     return virtual_radio::utc_now();
@@ -60,6 +60,7 @@ struct Radio::Impl {
     bool capture_ready=false,capture_finished=false,suppress=false,pending_gap=true;
     double capture_dial=0;
     double capture_passband_hz=0;
+    std::optional<bool> scheduled_echo_if;
 
     Impl(matrix_ui::SatelliteHardware hw,TransportFactory tf,matrix_ui::Ic7100Usb expected)
         :hardware(std::move(hw)),transport(std::move(tf)),usb(std::move(expected)) {
@@ -103,8 +104,10 @@ struct Radio::Impl {
         // Resetting the decoder at every correction would make a long
         // divided-rate block impossible to collect across a pass.
         const bool changed=!configured||next.profile!=plan.profile||next.wide_rx!=plan.wide_rx||
+            next.tunnel_echo_if!=plan.tunnel_echo_if||
             next.tunnel_norad!=plan.tunnel_norad||
             ((next.wide_rx||next.profile==satellite::RigProfile::tunnel_if||
+              next.tunnel_echo_if||
               next.profile==satellite::RigProfile::time_usb)&&
              next.rx_dial_hz!=plan.rx_dial_hz)||
             std::abs(next.rx_dial_hz-plan.rx_dial_hz)>=1000.;
@@ -272,6 +275,7 @@ struct Radio::Impl {
         }
         configured=false;manual_device.clear();capture_channel=audio::ChannelMode::left_mono;
         scheduled_fm.reset();
+        scheduled_echo_if.reset();
         verified_playback.reset();
         prepared_usb_mod.reset();
         {
@@ -297,9 +301,13 @@ void Radio::track_packet(unsigned norad,bool passive_page) {
     impl_->passive_page=passive_page;
 }
 RadioBlock Radio::receive(double hz,std::size_t count,std::stop_token stop) {
+    if(impl_->configured&&impl_->plan.tunnel_echo_if)
+        throw std::runtime_error("Wide IF echo capture is selected; use receive_if for this radio session");
     return impl_->receive(hz,count,stop,satellite::RigProfile::tunnel_fm_data);
 }
 RadioBlock Radio::receive_ssb(double hz,std::size_t count,std::stop_token stop) {
+    if(impl_->configured&&impl_->plan.tunnel_echo_if)
+        throw std::runtime_error("Wide IF echo capture is selected; use receive_if for this radio session");
     return impl_->receive(hz,count,stop,satellite::RigProfile::tunnel_fm_data,true);
 }
 RadioBlock Radio::receive_usb(double hz,std::size_t count,std::stop_token stop) {
@@ -312,7 +320,13 @@ RadioBlock Radio::receive_time(double hz,std::size_t count,std::stop_token stop)
 }
 RadioBlock Radio::receive_if(double hz,std::size_t count,std::stop_token stop) {
     if(!std::isfinite(hz)||hz<ic7100.direct_rx_floor_hz)throw std::runtime_error("IC-7100 IF receive dial is below its 30 kHz coverage");
-    return impl_->receive(hz,count,stop,satellite::RigProfile::tunnel_if);
+    // Continue using the scheduled FM-D split after PTT. The
+    // IF is selected by its persisted receive-output setting, so a normal
+    // echo poll needs only a same-profile Doppler retune and raw IF read.
+    const auto profile=impl_->configured&&impl_->plan.profile==satellite::RigProfile::tunnel_fm_data&&
+        impl_->plan.tunnel_echo_if?satellite::RigProfile::tunnel_fm_data:
+                                  satellite::RigProfile::tunnel_if;
+    return impl_->receive(hz,count,stop,profile);
 }
 RadioBlock Radio::receive_manual(const std::string& device,std::string_view channels,
                                  bool if_rx,std::size_t count,std::stop_token stop) {
@@ -345,26 +359,38 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
     requested=tuning(requested);
     if(!std::isfinite(requested_power_watts)||requested_power_watts<=0)
         throw std::runtime_error("Satellite Tunnel RF power must be positive finite watts");
+    auto& s=*impl_;
     if(requested.scheduled_fm&&requested.ssb_rx)
-        throw std::runtime_error("Scheduled SONATE-2 fields require FM-D receive and transmit");
+        throw std::runtime_error("Scheduled SONATE-2 fields require FM-D transmit");
+    if(requested.echo_if&&(!requested.scheduled_fm||requested.ssb_rx))
+        throw std::runtime_error("Wide IF echo capture requires the scheduled FM-D split");
+    if(requested.scheduled_fm&&s.scheduled_echo_if&&*s.scheduled_echo_if!=requested.echo_if)
+        throw std::runtime_error("Satellite Tunnel echo profile changed during the scheduled pass");
     if(pcm.empty()||pcm.size()>radio_max_transmit_samples||
        std::ranges::any_of(pcm,[](float value){return !std::isfinite(value)||std::abs(value)>1;}))
         throw std::runtime_error("Invalid Satellite Tunnel 48 kHz transmit PCM block");
-    auto& s=*impl_;
-    const auto station=s.usb.port==virtual_radio::device_id?virtual_radio::endpoint():nullptr;
-    const auto epoch=station?station->epoch():0;
     if(s.scheduled_fm&&*s.scheduled_fm!=requested.scheduled_fm)
         throw std::runtime_error("Satellite Tunnel transmission profile changed during the scheduled pass");
+    // Prove the paired capture device can carry the 12 kHz IF before changing
+    // the shared ACC/USB output selection or starting the approved keying path.
+    if(requested.echo_if) {
+        s.paired();
+        s.ensure_capture(token,true);
+    }
+    if(requested.scheduled_fm&&!s.scheduled_echo_if)s.scheduled_echo_if=requested.echo_if;
+    const auto station=s.usb.port==virtual_radio::device_id?virtual_radio::endpoint():nullptr;
+    const auto epoch=station?station->epoch():0;
     if(!s.scheduled_fm)s.scheduled_fm=requested.scheduled_fm;
     satellite::RigPlan plan;
     plan.profile=satellite::RigProfile::tunnel_fm_data;
     plan.wide_rx=requested.ssb_rx;
+    plan.tunnel_echo_if=requested.echo_if;
     plan.rx_dial_hz=requested.rx_hz;plan.tx_dial_hz=requested.tx_hz;
     plan.tx_power_watts=satellite::ic7100_drive_watts(requested.tx_hz,requested_power_watts);
     // Construct the full split/power once. It remains in RX after this send,
     // so the delayed echo does not pay another mode/power setup or audio open.
     s.tune(plan,token);
-    s.ensure_capture(token);
+    s.ensure_capture(token,requested.echo_if);
     s.discard(true);
     std::exception_ptr failure;
     std::string release_error;
@@ -428,7 +454,8 @@ void Radio::transmit(RadioTuning requested,double requested_power_watts,std::spa
             if(doppler) {
                 const auto corrected=tuning(doppler());
                 if(corrected.scheduled_fm!=requested.scheduled_fm||
-                   corrected.allow_drive!=requested.allow_drive)
+                   corrected.ssb_rx!=requested.ssb_rx||
+                   corrected.allow_drive!=requested.allow_drive||corrected.echo_if!=requested.echo_if)
                     throw std::runtime_error("Satellite Tunnel Doppler callback changed the scheduled transmission profile");
                 if(satellite::ic7100_power_group(corrected.rx_hz)!=satellite::ic7100_power_group(requested.rx_hz)||
                    satellite::ic7100_power_group(corrected.tx_hz)!=satellite::ic7100_power_group(requested.tx_hz))

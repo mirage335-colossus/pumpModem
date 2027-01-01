@@ -141,6 +141,9 @@ void rf_front_ends() {
           "USB RF multipath dropped propagation or filter tails");
     config.rf_offset_hz=1501;
     rejected([&]{simulate_downlink(input,config);},"RF model accepted an out-of-range carrier offset");
+    config.front_end=FrontEnd::if12;
+    config.rf_offset_hz=6001;
+    rejected([&]{simulate_downlink(input,config);},"IF model accepted a carrier beyond the filter edge");
     config.rf_offset_hz=550;config.rf_drift_hz_s=201;
     rejected([&]{simulate_downlink(input,config);},"RF model accepted an out-of-range drift");
     config.rf_drift_hz_s=0;config.front_end=static_cast<FrontEnd>(99);

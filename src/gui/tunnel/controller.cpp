@@ -618,7 +618,7 @@ struct Controller::Impl {
         if(armed_relay.empty())outlook.clear();
         preview_radio.mode.clear();preview_radio.dial.clear();
         invalidate_offers();
-        std::string_view modes;
+        std::string modes;
         try {
             const auto s=settings();
             preview_noise_db=s.practice_noise_db;
@@ -819,11 +819,15 @@ struct Controller::Impl {
                 }
                 label=line.str();
                 if(tx.sonate_required&&!s.live)modes=s.sonate_fm?" · simulated FM receiver":" · simulated USB-D receiver";
-                else if(tx.sonate_required&&s.live&&s.wide_if)
-                    modes=s.if_inverted?" · Listen IF inverted · scheduled TX/echo FM-D":
-                                        " · Listen IF 12 kHz · scheduled TX/echo FM-D";
-                else if(tx.sonate_required)modes=s.sonate_fm?" · Listen FM-D · scheduled TX/echo FM-D":
-                                                            " · Listen USB-D · scheduled TX/echo FM-D";
+                else if(tx.sonate_required&&s.live) {
+                    modes=s.sonate_fm?" · Listen FM-D":
+                          s.if_inverted?" · Listen IF inverted":
+                          s.wide_if?" · Listen IF 12 kHz":" · Listen USB-D";
+                    modes+=s.echo?
+                        (s.if_inverted?" · TX FM-D · echo decode IF inverted":
+                                       " · TX FM-D · echo decode IF 12 kHz"):
+                        " · TX FM-D · echo decode off";
+                }
                 else if(!tunnel::sideband_reception(tx.divider))modes=" · RX/TX FM-D";
                 else if(s.live&&s.wide_if)
                     modes=s.if_inverted?" · Listen IF inverted · TX FM-D":" · Listen IF 12 kHz · TX FM-D";
@@ -1918,7 +1922,7 @@ void Controller::toggle(F id,bool value) {
     }
     p.f(id).checked=value;
     p.refresh();
-    if(id==F::tunnel_probes&&p.configurable())p.preview();
+    if((id==F::tunnel_probes||id==F::tunnel_monitor_echo)&&p.configurable())p.preview();
     if(id==F::tunnel_multipass||id==F::tunnel_record_pass) {
         p.status(id==F::tunnel_record_pass?
             (value?"Bounded pass recording enabled for the next live SONATE-2 receive session.":

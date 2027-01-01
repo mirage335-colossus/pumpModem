@@ -14,7 +14,9 @@ struct PacketCarrierMeasurement {
     double modulation_span_hz = 0;
 };
 
-enum class PacketCarrierPurpose { learn_orbit, measurement_only };
+// Scheduled echoes can already have a local RX bias applied to their
+// physical dial. Search about that dial, never submit it as orbit data.
+enum class PacketCarrierPurpose { learn_orbit, measurement_only, echo };
 
 // Numeric receive-only center estimator for ordinary regenerated FM/AFSK
 // packet downlinks. Input is the untouched 48 kHz USB-D capture, before the
@@ -47,6 +49,9 @@ public:
                     PacketCarrierPurpose purpose = PacketCarrierPurpose::learn_orbit);
     // Last modulation-qualified numeric estimate, for acquisition diagnostics.
     std::optional<PacketCarrierMeasurement> last_measurement() const;
+    // Echo only. A line in the outer IF skirt may guide a temporary
+    // acquisition window, never a field projection or an orbit fit.
+    std::optional<PacketCarrierMeasurement> echo_edge() const;
 
 private:
     struct Impl;

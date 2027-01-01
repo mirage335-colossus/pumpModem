@@ -113,6 +113,38 @@ prediction provenance, not received carrier accuracy. Keep corrected mixer
 center, local phase, filter response, sideband and packet timing as separate
 possible explanations when an IF replay misses a decode.
 
+### Scheduled echo reception
+
+On 1 January, the local FM-D transmitter recording produced zero strong
+positions at Round Rock. The sender's 64 played keys place median
+application playback completion at about key + 1.201 s and receive
+resumption at +1.249 s. A nominal reply field near +1.50 s would leave
+about 250 ms. The timing estimate combines different stations and
+clocks. It does not establish when RF, USB audio or the receiver settled.
+
+The [scheduled Wide IF echo path](satellite-tunnel.md#wide-if-echoes-on-a-scheduled-sonate-2-send)
+keeps IF output selected across PTT. For a reproducible timing check, the
+[native recording test](../tests/test_tunnel_sonate_if_recording.cpp)
+retains the original Alamogordo IF from key + 1.25 to +2.58 s on each of
+64 active Rapid keys. At each of the 32 quiet keys, capture continues
+uninterrupted for another four seconds through that key + 2.58 s.
+The 213.12 s retained have 63 explicit gaps between listening intervals.
+At the archive's original alignment the Auto replay verified the unsigned
+`ab3pi` page once in Rapid with **110 strong positions**. The intact
+Alamogordo capture produced 118 in the reference replay. Moving the
+sample window 1.10 s late during fixture development missed the page.
+See the [timing and tracking checks](validation.md#scheduled-wide-if-echoes)
+for the live receiver workload and the limits of this model.
+
+This isolates one effect of half-duplex timing on a known decodable
+remote signal. There is no corresponding local IF capture from that
+pass. The result cannot establish how the IC-7100 would have performed
+at either location. To qualify the physical setup, preserve the paired
+capture and journal from a supervised send, check first-sample UTC after
+each played key, inspect dial corrections and missed keys, then replay
+the raw capture with the original channel and key. A verified page is
+stronger evidence than a count of candidate positions.
+
 ## Receiver improvements and evidence limits
 
 The IF follow-up isolated three effects. The GUI's

@@ -19,6 +19,9 @@ namespace datapump::gui::tunnel_ui {
 // Disk writes happen on the owned worker, never on the receiver or PTT path.
 class PassRecording {
 public:
+    // A full Rapid echo pass can report thousands of scheduled, fitted
+    // and control decisions in addition to the transmission journal.
+    static constexpr std::size_t event_limit=16'384;
     // An explicit path is created as a new run directory for tests/operators.
     // An empty path chooses an exclusive directory under the normal user data.
     explicit PassRecording(std::filesystem::path directory={});

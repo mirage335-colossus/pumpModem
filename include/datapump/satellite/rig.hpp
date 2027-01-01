@@ -73,6 +73,10 @@ struct RigPlan {
     bool operator_console_if = false;
     // Local virtual propagation metadata. Never serialized to CI-V.
     unsigned tunnel_norad = 0;
+    // Keep pre-demodulator 12 kHz IF on VFO A during an explicitly
+    // scheduled FM-D Tunnel split transmit. This is independent of USB-D
+    // wide_rx and applies only to tunnel_fm_data plans.
+    bool tunnel_echo_if = false;
     bool valid_if_owner() const {
         if(operator_console_if)return operator_ptt&&profile==RigProfile::data&&legacy_if_hz>0;
         return !legacy_if_hz||!operator_ptt;

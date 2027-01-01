@@ -1912,6 +1912,127 @@ with 7501, even with 22 replies in the latter case. Neither variant
 was retained. These are perturbations of one recording with unknown
 RF C/N₀. No additional live or recorded sensitivity margin is claimed.
 
+#### Scheduled Wide IF echoes
+
+On the 1 January 2027 pass, the transmitting IC-7100 at Round Rock
+recorded FM-D audio with zero strong positions. Independent raw IF at
+Alamogordo and Fort Worth verified the unchanged Rapid page. The
+[field record and timing limits](satellite-tunnel-reception.md#scheduled-echo-reception)
+motivate a separate RX output and TX input, without an output-mode change
+after each PTT release. The [operating guide](satellite-tunnel.md#wide-if-echoes-on-a-scheduled-sonate-2-send)
+describes the opt-in split, guard bands, recording and correction limits.
+The tests below are offline, based on the receiver at `4e3a815b` and
+the Wide IF echo changes. No additional pass or physical RF test occurred.
+
+**Half-duplex replay.** A fresh GUI Auto replay of 10,229,760 original
+Alamogordo IF samples with 63 explicit gaps verified the unsigned
+`ab3pi` once in Rapid (110 strong, Sensitive 53 and Balanced 2 without
+delivery). The 64 active intervals were +1.25 to +2.58 s. Each quiet
+key extended listening by four seconds. A first model that clipped every
+interval separately also delivered with 110 strong and 95 gaps. An
+accidental 1.10 s time displacement during development missed. The
+full-duration replays retained 118 and 104 Rapid strong positions at
+Alamogordo and Fort Worth. Alamogordo with the carrier suppressed gave
+82. Separate +14 dB noise trials gave 49 and 50 (seeds 7112 and 7501),
+and +15 dB gave 24 (7501). Each verified one Rapid page.
+
+**Timing.** The separate `echo-service` check on a Ryzen 5 PRO 5650U
+charged native Rapid consumption against each block's end time without
+banking idle time. It reviewed all 96 keys, stopped admitting optional
+work at the next active key minus 1.15 s and checked that all 63 results
+preceding another transmission were ready by that key minus 0.95 s.
+With the clipped recording above, peak lag was 0.133 s and minimum slack
+0.347 s. With +15 dB added noise relative to the full recording RMS
+(7501), lag was 0.104 s and slack 0.379 s. Both delivered once (110 and
+25 strong respectively). These single runs exclude audio I/O, control
+traffic, the auxiliary carrier estimator and alternate live projections.
+Different control intervals and decisions can change counts. The added
+noise figures are perturbations of one recording, not RF sensitivity.
+
+**Frequency evidence.** Regenerated Rapid replies with a 0.47 s delay,
+clipped to +1.25 through +2.58 s, recovered all four correct lanes as
+the prediction error grew through 3750, 3900, 4050 and 4200 Hz for both
+signs and both IF orientations. The initially uncorrected +4200 Hz case
+had exposed a false center near +1964 Hz from an in-band sideband, even
+with strong data. Checking out to ±6 kHz in the same spectrum now vetoes
+such feedback, including a stale measurement from earlier in the burst.
+Simulated dropouts, inconsistent observations and an unmodulated carrier
+exercised hold, expiry and rejection.
+
+**Initial large displacement.** The native IF simulator accepts carriers
+up to 6 kHz off center while retaining the original 6 kHz low-pass filter
+and clipping. Initially displaced ±4200 and ±5500 Hz carriers in both IF
+orientations produced two independent edge measurements, then two
+ordinary four-lane strong replies on a temporary ±2000 Hz receive shift.
+The receiver adopted the true correction only after both replies.
+A trial with no confirmation reopened the nominal window and rejected
+the same failed estimate. Opposite edge directions did not qualify.
+Discarding a missed key's prepared state preserved both real opportunities.
+With both VFOs initially at 145.825 MHz the CI-V emulator kept TX there
+while RX stepped through +100, ±2000 and ±5500 Hz, retaining IF output
+through PTT and restoring borrowed settings. This avoids a blind sweep and a wider
+digital search for sidebands already filtered out. The ±6000 Hz bound
+is not a demonstrated acquisition range. These cases had 0.002 RMS
+added Gaussian noise, no spread and a nominal unit complex carrier.
+
+On the first 18 played keys from one virtual 1× capture, seven strong
+fields provided a measured IF center. None passed the independent
+carrier check. Wideband noise drove the measured phase span beyond
+6500 Hz even on distinct lines with over 20 dB contrast. The echo-only
+check now accepts such a line when the same 1200 or 2200 Hz tone has
+excess power in both sidebands. Each ±85 Hz band must reach 1.8 times
+the mean of its neighboring bands and the product of those ratios must
+reach 6.25. On those same 18 keys, four of seven strong fields also
+passed carrier agreement. This comparison used the recorded dial,
+without feedback, and was used for development. A separate simulated
+1800 Hz offset with Gaussian noise (standard deviation 1.25, seed 31)
+confirmed both IF orientations with all four lanes correct. A noisy
+carrier plus one unrelated sideband failed qualification. No independent
+false-alarm rate or calibrated fading limit follows from these cases.
+
+**Scheduling and recording.** Early accelerated virtual runs dropped
+1,551 event records and, after increasing the event budget, 63 audio
+blocks (60,478 samples). Short callbacks could fill the old queue in
+1.28 s. The [bounded recording queues](satellite-tunnel.md#wide-if-echoes-on-a-scheduled-sonate-2-send)
+now account for sample and block counts separately. A 1× run played all
+64 active keys but five of 32 adjacent preparations began over 3.05 s
+after the preceding key by journal wall time. Two earlier fields could
+force a full history search at the end of the train. The receiver now
+archives pre-window evidence separately and retains deferred pilot work
+on the original slot until a quiet interval or close, without another
+receiver or a retry on the next pass.
+
+The next 1× run played 64 active and 32 quiet keys. All 32 adjacent
+preparations began by +2.877 s and all 64 active decisions by +2.928 s
+using log times relative to the first playback callback for each key.
+The host recorded 14 accepted carrier observations and applied corrections
+from −34 to −71 Hz before returning to zero. The host and guest both
+delivered live. Fresh Auto replays verified once each, with 124 and 66
+Rapid strong positions respectively. The final sender-report assertion
+incorrectly required adjacent fields where backlog counters intervene.
+The corrected check inspects the fields on the same line. This run
+preceded the noisy-sideband extension. Virtual time can pause under
+load. These observations do not establish physical turnaround.
+
+At 60× the test harness originally cancelled the session while closing
+the capture because five simulated seconds could elapse before analysis
+completed. Both replays could still verify, masking the interruption.
+The harness now rejects interrupted captures and waits for final analysis
+under the wall-clock limit. Playback still uses its original UTC gates.
+The corrected run with the additional sideband check delivered live on
+both stations, played 64 fields and verified once each on fresh Auto
+replay (109 host and 71 guest Rapid strong positions). The guest stops
+on delivery, so its recording can be shorter. These virtual runs have
+different oscillator draws and do not measure a sensitivity change.
+
+The final 60× run with edge acquisition enabled also delivered live at
+both endpoints and verified once on each fresh replay (99 host and 69
+guest Rapid strong positions). It recorded 19 ordinary carrier
+observations, no edge observations and no reported recording loss.
+The initial large-offset checks above used regenerated fields, not this
+nominal virtual pass. The [build guide](building.md) gives the opt-in
+two-station and archived-recording commands.
+
 #### Unified Rapid IF acquisition
 
 The [operating search](satellite-tunnel.md#unified-rapid-if-search)

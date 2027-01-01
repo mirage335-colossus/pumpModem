@@ -29,6 +29,9 @@ struct RadioTuning {
     // Set by the session for Auto packets, probes and noise as well as
     // scheduled fields. A bare manual request does not borrow the mixer.
     bool allow_drive=scheduled_fm;
+    // Keep pre-demodulator Wide IF on the receive side of the scheduled FM-D
+    // split, including the immediate post-PTT echo window.
+    bool echo_if=false;
 };
 
 // The UTC slot expired at the final pre-PTT authorization check. No audio

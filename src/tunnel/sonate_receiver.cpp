@@ -267,6 +267,7 @@ struct Stored {
     bool interrupted=false;
     bool alternate_ready=false;
     bool usb_scale=false;
+    bool pilot_pending=false;
     double carrier_hz=0;
     // Only Rapid raw IF retains this extra, bounded, independent trial.
     std::vector<float> history_input,history_control;
@@ -310,6 +311,7 @@ std::vector<float> control_audio(const Stored& w) {
 struct PageReceiver::ProjectionCache {
     const Pressure& pressure;
     bool shared=false;
+    PilotWork pilots_when=PilotWork::immediate;
     std::array<PilotReuse,3> pilots;
     double first=-1;
     Input input=Input::fm;
@@ -657,10 +659,10 @@ struct PageReceiver::Impl {
     // One cold acquisition per public field, sharing the same translated
     // IF. Quiet keys supply only controls. Never rescan the complete pass
     // for a second marker family at a boundary.
-    void prepare_pilots(Stored& w,const Pressure& pressure) {
+    bool prepare_pilots(Stored& w,const Pressure& pressure) {
         if(w.history_input.empty()||w.usb_scale||!w.carrier_hz||verified_segment||
-           (!use_view(Match::extended)&&!use_view(Match::adaptive)))return;
-        if(pressure&&pressure()){limited();return;}
+           (!use_view(Match::extended)&&!use_view(Match::adaptive)))return true;
+        if(pressure&&pressure()){limited();return false;}
         const auto side=complex_if(w.history_input,w.input==Input::if12_inverted,w.carrier_hz);
         detail::search_tasks<2>(views.size(),[&](unsigned lane,unsigned stride) {
             for(unsigned k=lane;k<views.size();k+=stride) {
@@ -671,6 +673,16 @@ struct PageReceiver::Impl {
                     v.marker=Detector{}.rapid_marker(w.slot.pilot,v.pcm,w.origin);
             }
         });
+        return true;
+    }
+
+    // A pending bit belongs to the original slot, not a new copy of
+    // the waveform. Never queue work across pass archival or rebase.
+    void prepare_pending(const Pressure& pressure) {
+        for(auto& w:saved)if(w.pilot_pending) {
+            if(!prepare_pilots(w,pressure))return;
+            w.pilot_pending=false;
+        }
     }
 
     using Clocks=std::array<common::ClockFit,2>;
@@ -798,6 +810,7 @@ struct PageReceiver::Impl {
         // verified segments. No direct waveform work remains for them.
         if(verified_segment||(!isolated_match()&&trials!=IfTrials::automatic))return {};
         checkpoint(pressure);
+        prepare_pending(pressure);
         const auto mode=select_clock(timing,pressure);
         return refine_matched(timing,mode,pressure);
     } catch(const QueueBusy&) {
@@ -1221,8 +1234,18 @@ struct PageReceiver::Impl {
         }
         gap();
         auto result=accept(slot,decisions,std::move(previous_result));
-        prepare_pilots(out,cache.pressure);
-        if(!out.history_input.empty())advance_pilots(cache.pressure);
+        if(field.active&&out.view==Stored::View::measured&&
+           (input==Input::if12||input==Input::if12_inverted)&&
+           std::any_of(decisions.begin(),decisions.begin()+lanes,[](const Decision& d){return d.strong();}))
+            result.if_offset_hz=(out.carrier_hz-12000.)*(input==Input::if12_inverted?-1.:1.);
+        if(!out.history_input.empty()) {
+            if(cache.pilots_when==PilotWork::defer)out.pilot_pending=true;
+            else {
+                prepare_pending(cache.pressure);
+                prepare_pilots(out,cache.pressure);
+                advance_pilots(cache.pressure);
+            }
+        }
         for(unsigned i=0;i<history.size();++i)if(new_history[i]&&!result.message) {
             search(result,history[i].segment.evidence,earlier[i]);
             if(result.message)report(slot,i?"verified-coherent":"verified-history",4,{});
@@ -1311,8 +1334,10 @@ Reception PageReceiver::observe_rapid(double key,const std::array<Decision,4>& d
 }
 
 std::optional<Reception> PageReceiver::consume(double utc,std::span<const float> block,bool gap,Input input,
-                                                const AlternateProjection& alternate,const Pressure& pressure) {
+                                                const AlternateProjection& alternate,const Pressure& pressure,
+                                                PilotWork pilots_when) {
     ProjectionCache cache{pressure};
+    cache.pilots_when=pilots_when;
     return consume_block(utc,block,gap,input,alternate,cache);
 }
 std::optional<Reception> PageReceiver::consume_block(double utc,std::span<const float> block,bool gap,

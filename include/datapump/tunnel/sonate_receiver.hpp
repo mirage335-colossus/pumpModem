@@ -52,6 +52,9 @@ struct Reception {
     Decision second{};
     Decision third{},fourth{};
     bool paired=false,quiet=false;
+    // Signed RF offset from the actual dial. Only a strong, active field
+    // on the measured raw IF view can supply receive tuning evidence.
+    std::optional<double> if_offset_hz;
 };
 
 // Totals cover one pass, independently of the 96-pilot history buffer.
@@ -86,8 +89,12 @@ public:
     ~PageReceiver();
     PageReceiver(const PageReceiver&)=delete;
     PageReceiver& operator=(const PageReceiver&)=delete;
+    // Near a scheduled TX, score this field normally but leave optional
+    // Rapid pilot work on its retained slot until there is time before PTT.
+    enum class PilotWork { immediate, defer };
     std::optional<Reception> consume(double utc,std::span<const float>,bool gap,Input,
-                                     const AlternateProjection& alternate={},const Pressure& pressure={});
+                                     const AlternateProjection& alternate={},const Pressure& pressure={},
+                                     PilotWork=PilotWork::immediate);
     void discontinuity(CaptureLoss reason=CaptureLoss::discontinuity); // drop incomplete PCM only
     void rebase(double utc); // also discard future evidence after a clock rewind
     std::optional<Reception> finish_pass(const Pressure& pressure={});

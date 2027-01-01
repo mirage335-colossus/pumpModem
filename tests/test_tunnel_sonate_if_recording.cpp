@@ -68,6 +68,105 @@ void save_pair(const fs::path& directory,std::span<const std::int16_t> input,
     require(bool(raw)&&bool(map),"short temporary IF pair write");
 }
 
+// A half-duplex station listens from +1.25 to +2.58 s on active keys.
+// Before a quiet key it can continue listening all the way through
+// quiet +2.58. Keep original IF and timestamps, with no padded holes.
+template<class F> void echo_blocks(F consume) {
+    std::uint64_t packed=0,sequence=0;
+    double previous_end=0;
+    unsigned explicit_gaps=0,active=0,quiet=0;
+    for(unsigned k=0;k<96;++k) {
+        const double nominal_key=opening+4.*k;
+        const auto slot=sn::slot_at(nominal_key);
+        const bool is_active=sn::field_plan(slot,sn::Profile::rapid).active;
+        is_active?++active:++quiet;
+        const std::size_t base=std::size_t(k)*4*rate;
+        const std::size_t end=base+std::size_t(2.58*rate);
+        require(is_active||k,"quiet key would precede the archive");
+        const std::size_t first=is_active?base+rate*5/4:end-4*rate;
+        for(std::size_t offset=first;offset<end;) {
+            // Exact boundaries can make the last active block shorter than 20 ms.
+            const auto count=std::min(block_samples,end-offset);
+            const double utc=opening+double(offset)/rate;
+            const bool discontinuity=!sequence||utc-previous_end>sn::capture_gap_seconds;
+            if(discontinuity&&sequence)++explicit_gaps;
+            const bool adjacent=k+1<sn::slots&&
+                sn::field_plan(sn::slot_at(nominal_key+sn::spacing),sn::Profile::rapid).active;
+            consume(sequence++,utc,discontinuity,packed,offset,count,adjacent);
+            offset+=count;packed+=count;
+            previous_end=opening+double(offset)/rate;
+        }
+    }
+    require(active==64&&quiet==32&&explicit_gaps==63&&packed==10'229'760,
+            "echo-geometry recording did not preserve the expected slots, gaps and samples");
+    std::cout<<"echo geometry active "<<active<<" quiet "<<quiet<<" captured-samples "<<packed
+             <<" explicit-gaps "<<explicit_gaps<<" sample-time-shift-s 0\n";
+}
+
+void save_echo_geometry(const fs::path& directory,std::span<const std::int16_t> input,
+                        double dial) {
+    require(input.size()==pass_samples,"wrong full-pass PCM sample count");
+    auto pcm=prepare(input,clean,7112,false);
+    little_endian(std::span(pcm));
+    std::ofstream raw(directory/"capture.f32le",std::ios::binary);
+    std::ofstream map(directory/"capture.tsv");
+    require(raw&&map,"cannot create the temporary echo-geometry capture pair");
+    map<<"seq\tutc\tdial_hz\tmode\tdiscontinuity\tsample_offset\tsamples\n"<<std::setprecision(17);
+    echo_blocks([&](auto sequence,double utc,bool discontinuity,auto packed,auto offset,auto count,bool) {
+        map<<sequence<<'\t'<<utc<<'\t'<<dial<<"\tIF\t"<<discontinuity<<'\t'<<packed<<'\t'<<count<<'\n';
+        raw.write(reinterpret_cast<const char*>(pcm.data()+offset),std::streamsize(count*sizeof(float)));
+    });
+    raw.close();map.close();
+    require(bool(raw)&&bool(map),"short echo-geometry capture write");
+}
+
+// DSP timing only. Charge actual consume calls to a 20 ms input timeline.
+// Do not bank idle time. A deadline miss invalidates a timing claim even
+// if the decoder recovers from a recording that contains every field.
+void echo_service() {
+    using Clock=std::chrono::steady_clock;
+    using Work=sn::PageReceiver::PilotWork;
+    const auto original=input_pcm("nm");
+    for(const auto db:{clean,15.}) {
+        const auto pcm=prepare(original,db,7501,false);
+        sn::PageReceiver rx({},"0",{},false,{},sn::Profile::rapid);
+        double available=0.,slowest=0.,least_slack=4.;
+        unsigned keys=0,due=0,late=0,delivered=0;
+        const auto check_page=[&](const sn::Reception& r) {
+            if(!r.message)return;
+            const auto& m=*r.message;
+            require(!delivered++&&m.bytes==Bytes{'a','b','3','p','i'}&&m.utc==message_utc&&
+                    !m.file&&!m.authenticated&&!m.save_allowed(),"unexpected echo service page");
+        };
+        echo_blocks([&](auto,double utc,bool gap,auto,auto at,auto count,bool adjacent) {
+            const auto start=Clock::now();
+            const auto elapsed=[&]{return std::chrono::duration<double>(Clock::now()-start).count();};
+            const double end=utc+double(count)/rate;
+            available=std::max(available,end);
+            const double next=sn::slot_at(utc).utc+sn::spacing;
+            const auto result=rx.consume(utc,std::span(pcm).subspan(at,count),gap,sn::Input::if12,{},
+                [&]{return available-end+elapsed()>=radio_refinement_limit||
+                           (adjacent&&available+elapsed()>=next-1.15);},
+                adjacent?Work::defer:Work::immediate);
+            available+=elapsed();
+            if(!result)return;
+            require(result->slot.utc==opening+4.*keys++,"echo receiver lost a key");
+            check_page(*result);
+            if(!adjacent)return;
+            ++due;
+            slowest=std::max(slowest,available-end);
+            least_slack=std::min(least_slack,next-.95-available);
+            late+=available>next-.95;
+        });
+        if(const auto r=rx.finish_pass())check_page(*r);
+        require(keys==96&&due==63&&(db!=clean||delivered==1),"echo service lost the schedule or clean page");
+        std::cout<<"Rapid echo 1x DSP db "<<db<<" seed 7501 reviewed "<<keys<<" before-key "<<due
+                 <<" peak-lag-s "<<slowest<<" min-slack-s "<<least_slack<<" late "<<late
+                 <<" verified "<<delivered<<" strong "<<rx.last_pass_strong()<<std::endl;
+        require(!late,"echo DSP missed a transmit preparation deadline");
+    }
+}
+
 unsigned run_replay(const fs::path& directory,bool expect_page) {
     Settings settings;
     settings.sonate_auto=true;
@@ -91,6 +190,12 @@ unsigned run_replay(const fs::path& directory,bool expect_page) {
     else
         require(deliveries==0,"negative IF control delivered a page");
     return deliveries;
+}
+
+void echo_geometry() {
+    TemporaryDirectory output;
+    save_echo_geometry(output.path,input_pcm("nm"),145815200.);
+    (void)run_replay(output.path,true);
 }
 
 void case_replay(std::string_view mode,std::string_view site,bool expect_page,unsigned seed=7112) {
@@ -481,6 +586,7 @@ void compare(std::string_view mode,double db,unsigned seed,sn::IfTrials trial) {
 int main(int argc,char** argv)try {
     if(argc==1) {
         case_replay("nm","nm",true);
+        echo_geometry();
         case_replay("fw","fw",true);
         case_replay("nm-cut","nm",true);
         case_replay("nm14","nm",true);
@@ -514,7 +620,7 @@ int main(int argc,char** argv)try {
         case_replay(argv[1],"nm",true,std::stoul(argv[2]));
         return 0;
     }
-    require(argc==2,"usage: test_tunnel_sonate_if_recording [nm|fw|nm-cut|nm9|nm14 [SEED]|nm15 [SEED]|nm-late|split|cost|cost-weak|boundaries] "
+    require(argc==2,"usage: test_tunnel_sonate_if_recording [nm|fw|nm-cut|nm9|nm14 [SEED]|nm15 [SEED]|nm-late|echo-geometry|echo-service|split|cost|cost-weak|boundaries] "
             "or compare|match|extended|adaptive|integrated nm|fw|half|quarter|intermittent|whole|cut|noise|late DB SEED");
     const std::string_view mode=argv[1];
     if(mode=="nm")case_replay(mode,"nm",true);
@@ -523,6 +629,8 @@ int main(int argc,char** argv)try {
     else if(mode=="nm9"||mode=="nm14")case_replay(mode,"nm",true);
     else if(mode=="nm15")case_replay(mode,"nm",true,7501);
     else if(mode=="nm-late")case_replay(mode,"nm",false);
+    else if(mode=="echo-geometry")echo_geometry();
+    else if(mode=="echo-service")echo_service();
     else if(mode=="split")matched_continuation();
     else if(mode=="boundaries")boundaries();
     else if(mode=="cost"||mode=="cost-weak")cost(mode=="cost-weak");

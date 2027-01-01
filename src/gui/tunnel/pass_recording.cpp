@@ -25,10 +25,14 @@
 namespace datapump::gui::tunnel_ui {
 namespace {
 using Clock=std::chrono::system_clock;
-constexpr std::size_t audio_queue_limit=64, event_limit=2048;
 constexpr std::size_t max_samples=48'000;
+// Retain the previous 64 one-second blocks' PCM budget. A 20 ms USB or
+// virtual callback must not exhaust it after only 1.28 s. Cap metadata
+// separately, including the case of one-sample blocks.
+constexpr std::size_t queued_sample_limit=64*max_samples,queued_block_limit=1024;
 constexpr std::uint64_t max_total_samples=48'000ULL*900;
 constexpr std::size_t max_line=2048;
+constexpr std::size_t queued_text_limit=2048*max_line;
 static_assert(sizeof(float)==4&&std::numeric_limits<float>::is_iec559);
 
 std::string clean(std::string_view s,std::size_t max) {
@@ -94,7 +98,7 @@ struct PassRecording::Impl {
     std::deque<Item> queue;
     std::thread writer;
     std::uint64_t next_sequence=0,dropped_audio=0,dropped_events=0,samples_submitted=0,
-                  events_submitted=0,queued_audio=0;
+                  events_submitted=0,queued_blocks=0,queued_samples=0,queued_text=0;
     std::atomic_uint64_t samples_written{0};
     std::uint64_t dropped_samples=0;
     double first_drop_utc=0,last_drop_utc=0;
@@ -187,7 +191,10 @@ struct PassRecording::Impl {
                         break;
                     }
                     item=std::move(queue.front());queue.pop_front();
-                    if(std::holds_alternative<Audio>(item))--queued_audio;
+                    if(const auto* block=std::get_if<Audio>(&item)) {
+                        --queued_blocks;
+                        queued_samples-=block->samples.size();
+                    } else queued_text-=std::get<Event>(item).text.size();
                 }
                 std::visit([&](auto&& x){write_item(audio,map,events,std::move(x));},std::move(item));
             }
@@ -219,18 +226,20 @@ struct PassRecording::Impl {
             block.correction=correction;block.view=view;
             block.samples.assign(pcm.begin(),pcm.end());
             std::unique_lock lock(mutex);
-            if(closing||failed||queued_audio>=audio_queue_limit||
+            if(closing||failed||queued_blocks>=queued_block_limit||
+               queued_samples+pcm.size()>queued_sample_limit||
                samples_submitted+pcm.size()>max_total_samples) {
                 ++dropped_audio;force_gap=true;
                 if(!dropped_samples)first_drop_utc=utc;
                 last_drop_utc=utc;dropped_samples+=pcm.size();return;
             }
-            samples_submitted+=pcm.size();
-            ++queued_audio;
             block.sequence=next_sequence++;
             const bool prior_loss=std::exchange(force_gap,false);
             block.discontinuity=gap||prior_loss;
             queue.emplace_back(std::move(block));
+            samples_submitted+=pcm.size();
+            queued_samples+=pcm.size();
+            ++queued_blocks;
             lock.unlock();ready.notify_one();
         } catch(...) {std::lock_guard lock(mutex);++dropped_audio;force_gap=true;
             if(!dropped_samples)first_drop_utc=utc;
@@ -240,11 +249,13 @@ struct PassRecording::Impl {
         try {
             Event e;e.utc=utc;e.text.assign(s.substr(0,max_line));
             std::unique_lock lock(mutex);
-            if(closing||failed||events_submitted>=event_limit||!std::isfinite(utc)) {
+            if(closing||failed||events_submitted>=event_limit||!std::isfinite(utc)||
+               e.text.size()>queued_text_limit-queued_text) {
                 ++dropped_events;return;
             }
-            ++events_submitted;
             e.sequence=next_sequence++;queue.emplace_back(std::move(e));
+            queued_text+=std::get<Event>(queue.back()).text.size();
+            ++events_submitted;
             lock.unlock();ready.notify_one();
         } catch(...) {std::lock_guard lock(mutex);++dropped_events;}
     }

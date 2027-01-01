@@ -95,8 +95,67 @@ PTT, send probes, collect orbital measurements or scan for time codes.
 With **Rate divider → Auto**, **SONATE-2 FM-D** remains an optional scan of the
 145.825 MHz analog audio. IF 12 kHz is the default controlled IC-7100 scan and
 can receive scheduled fields. USB-D remains available for demodulated audio.
-Scheduled uplinks use paired FM-D and leave the receive VFO on the
-Doppler-adjusted FM-D return dial. Echo decoding remains opt-in.
+Scheduled uplinks use FM-D. Turn on **Decode echoes** for local Wide IF
+reception on that same radio. The passive scan selection stays independent.
+With echo decoding off, the scheduled return dial stays in FM-D.
+
+### Wide IF echoes on a scheduled SONATE-2 send
+
+Enable **Decode echoes** before arming. The preview shows the listening,
+transmit and echo modes separately. Even with a USB-D or FM-D listening
+preset, the sender takes original IF samples at 48 kHz and follows the
+approved field profile. **IF inverted** reverses the spectrum and the
+frequency correction together. **Record pass** is a separate choice.
+
+The IC-7100 keeps the receive VFO in FM FIL1 with **ACC/USB Output Select**
+set to IF (12 kHz), and the transmit VFO in FM-D FIL1 with **DATA MOD**
+set to USB. The [IC-7100 manual, Connectors](https://icomuk.co.uk/files/icom/pdf/productmanual/ic-7100_eng_paper_0.pdf#page=90)
+describes the two controls separately. The app requires a paired USB
+capture path reporting usable bandwidth through 18 kHz. A failed check
+stops preparation. It cannot silently substitute demodulated audio.
+The radio is half-duplex. Capture excludes PTT, then resumes on the dial
+prepared for the delayed reply without an output switch or audio reopen.
+The station releases the borrowed radio settings at session end.
+
+Each field searches ±4 kHz around its physical receive center. A strong
+scheduled decision from the measured IF view must agree within 100 Hz
+with a modulation-qualified carrier from the same reply. The receiver
+checks the spectrum out to ±6 kHz to avoid following a sideband of a
+stronger carrier outside ±4 kHz. Such a carrier vetoes a tuning estimate
+without discarding the raw samples. When broadband noise obscures the
+modulation, both sidebands of the same Bell 202 tone can confirm the
+carrier. This check uses the existing spectrum. The receiver subtracts
+predicted downlink RF at the measurement time from measured RF.
+Two different active keys agreeing within 250 Hz allow the next receive
+dial to follow this residual, up to ±6 kHz from prediction. A single
+missing reply preserves the correction. Two missed or unconfirmed
+opportunities, a gap over 16 seconds, a backward time step, a receiver
+clear or a new send retire it. Quiet keys do not count as misses.
+The next field still searches the full range around its new dial.
+
+If the satellite first appears between 4 and 6 kHz off center, its
+sidebands can be clipped. With no existing lock, two matching modulated
+carriers on the same side of the dial allow a temporary 2 kHz receive
+shift in that direction. This brings the signal farther inside the
+physical passband. Only two played replies use the trial setting.
+Missed transmissions do not consume them. Without two ordinary strong
+field confirmations the receiver returns to prediction and suppresses
+another trial on the same failed estimate. This is conditional on
+detecting the carrier. A large jump or clipping can still defeat it.
+An unrelated edge signal could temporarily reduce coverage on the
+opposite side of the dial. Tracking never adjusts the transmitted frequency,
+prediction history, pass selection, UTC keys or retransmission policy.
+
+Only genuine capture intervals enter the scheduled receiver. It can
+decode a field ending at key + 2.56 s even when PTT hid its leading
+samples. The next active key can also interrupt a delayed control window.
+Real quiet keys supply additional controls. The receiver archives
+qualified observations from before the scheduled window so that all 96 slots fit.
+When the next key is active, extra pilot searches can wait for a
+quiet interval or pass close. Only the original slot retains that work.
+The receiver stops starting optional refinements within 1.15 s of the next active key or under
+capture pressure. Physical turnaround and hardware timing still need a
+supervised check. See the [echo evidence and limits](satellite-tunnel-reception.md#scheduled-echo-reception).
 
 ### SONATE field profile and reply planning
 
@@ -196,8 +255,15 @@ change. A session records one pass, with at most 900 seconds of audio.
   locate a field. The first TX audio callback and playback drain bound
   application playback, without measuring RF. Scheduled and quiet decisions,
   wide and narrow fits, controls, rejections and per-profile pass summaries are separate
-  records. The journal admits 2,048 events independently of its 64-block
-  audio queue. Losses appear in status and a final loss record when writable.
+  records. A played echo key adds `echo_if` with key UTC, physical RX dial,
+  applied correction in Hz, profile and trial or normal status.
+  `echo_edge` records a possible edge carrier separately. `echo_carrier` records accepted
+  evidence with key UTC, observation UTC, absolute RF and the signed field
+  offset. A single observation does not move the dial. The journal admits
+  16,384 events with at most 4 MiB of queued event text. The independent
+  recording queue holds at most 64 s of audio and 1,024 blocks, whichever
+  fills first. Losses appear in status and a final loss
+  record when writable.
 
 Check the saved path, gaps, missing rows and disk errors before relying on
 a capture. The capture is not a replayed processing result
@@ -683,7 +749,7 @@ See the [paired drive checks](matrix-satellite.md#transmitting-under-direct-cont
    audio. Auto and 5× through 100× default to IF 12 kHz and offer USB-D.
    The 1× through
    3× profiles listen in FM-D. Scheduled SONATE-2 fields use FM-D uplink
-   and leave the return receive dial ready after each simplex transmission.
+   and prepare the return dial before each simplex transmission.
    All supported uplinks use FM-D. Doppler
    tracking sets the transmit and receive dials independently, including
    for a relay using the same nominal frequency both ways. Auto scheduling
@@ -1118,7 +1184,8 @@ orbit checks before it can improve a prediction.
 
 Direct beacons and
 auxiliary FM centers use a fixed slice centered on 1,500 Hz in the software
-detector. Scheduled SONATE-2 sends switch to FM-D for both legs.
+detector. Scheduled SONATE-2 sends keep FM-D on TX and use
+[Wide IF on RX when decoding echoes](#wide-if-echoes-on-a-scheduled-sonate-2-send).
 
 A wide spectral peak is only a candidate. For a displaced stale FM signal
 the receiver tests a local timing displacement within ±180 seconds, holds

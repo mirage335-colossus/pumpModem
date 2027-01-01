@@ -78,8 +78,10 @@ void validate(const DownlinkConfig& config) {
        config.front_end!=FrontEnd::fm&&config.front_end!=FrontEnd::if12)
         throw std::invalid_argument("Tunnel front end must be audio, USB-D, FM or 12 kHz IF");
     finite_range(config.deviation_hz,100,10000,"FM deviation");
-    finite_range(config.rf_offset_hz,config.front_end==FrontEnd::if12?-4500.:-1500.,
-                 config.front_end==FrontEnd::if12?4500.:1500.,"RF carrier offset");
+    // Permit the IF carrier all the way to the modeled filter edge.
+    // The same 6 kHz low-pass still clips displaced modulation.
+    const double range=config.front_end==FrontEnd::if12?6000.:1500.;
+    finite_range(config.rf_offset_hz,-range,range,"RF carrier offset");
     finite_range(config.rf_drift_hz_s,-200,200,"RF drift");
     finite_range(config.reply_field_seconds,0,120,"reply field interval");
     for(double sample:config.reply_field)finite_range(sample,-10,10,"reply field");

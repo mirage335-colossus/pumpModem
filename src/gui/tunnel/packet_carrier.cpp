@@ -75,8 +75,33 @@ struct WindowMeasurement {
     bool valid = false;
 };
 
+// On weak IF replies, broadband noise can dominate the instantaneous
+// phase even when the carrier and its Bell 202 sidebands are resolved.
+// Require the same tone on *both* sides of the line, each above its
+// own neighboring bands. Only for echo feedback, never orbit learning.
+bool paired_sidebands(std::span<const std::complex<float>> spectrum,std::size_t peak) {
+    constexpr double step=double(rate)/fft_size;
+    const auto ratio=[&](int tone) {
+        const auto at=static_cast<int>(peak)+int(std::round(tone/step));
+        // Echo peaks lie within 6..18 kHz. Even the outer comparison
+        // bands remain strictly within the positive-frequency half.
+        double inner=0.,outer=0.;
+        constexpr int width=int(85./step);
+        for(int k=-width;k<=width;++k) {
+            inner+=std::norm(spectrum[at+k]);
+            outer+=std::norm(spectrum[at+k-3*width])+std::norm(spectrum[at+k+3*width]);
+        }
+        return 2.*inner/std::max(1e-30,outer);
+    };
+    for(int tone:{1200,2200}) {
+        const double lo=ratio(-tone),hi=ratio(tone);
+        if(std::min(lo,hi)>=1.8&&lo*hi>=6.25)return true;
+    }
+    return false;
+}
+
 WindowMeasurement measure(std::span<const float> pcm, double expected_audio_hz,
-                          bool if12 = false) {
+                          bool if12, bool echo) {
     // Convert the real USB capture to an analytic signal. The fixed 63-tap
     // Hilbert transform is paired in the inner loop and its startup/endpoint
     // transients are excluded below. This path retains the physical carrier;
@@ -96,9 +121,13 @@ WindowMeasurement measure(std::span<const float> pcm, double expected_audio_hz,
     static const modem::detail::search_fft::FloatPlan plan(fft_size);
     modem::detail::search_fft::fft(spectrum, false, plan);
     const double bin_hz = static_cast<double>(rate) / fft_size;
-    const double lower_bound = if12 ? 7500. : minimum_audio_hz;
-    const double upper_bound = if12 ? 16500. : maximum_audio_hz;
-    const double search_half_width = if12 ? 4000. : 700.;
+    // A carrier just outside the field search can leave a very strong
+    // in-band sideband. Inspect the guard region in this same FFT before
+    // allowing a line to steer later receive dials. An out-of-range peak
+    // vetoes feedback only; the raw field still goes to the decoder.
+    const double lower_bound = echo ? 6000. : if12 ? 7500. : minimum_audio_hz;
+    const double upper_bound = echo ? 18000. : if12 ? 16500. : maximum_audio_hz;
+    const double search_half_width = echo ? 6000. : if12 ? 4000. : 700.;
     const double search_low = std::max(lower_bound, expected_audio_hz - search_half_width);
     const double search_high = std::min(upper_bound, expected_audio_hz + search_half_width);
     if(search_low >= search_high)return {};
@@ -185,7 +214,8 @@ WindowMeasurement measure(std::span<const float> pcm, double expected_audio_hz,
     const double span = high - low;
     // Bell 202 packets are FM with substantial mark/space sidebands. A line,
     // ordinary carrier drift or a packet-free channel fails this numeric test.
-    if(!std::isfinite(span) || span < minimum_modulation_span_hz || span > maximum_modulation_span_hz)
+    if(!std::isfinite(span) || span < minimum_modulation_span_hz ||
+       (span > maximum_modulation_span_hz && !(echo&&paired_sidebands(spectrum,peak))))
         return {};
     const double p0 = std::log(std::max(1e-30, double(std::norm(spectrum[peak-1]))));
     const double p1 = std::log(std::max(1e-30, double(std::norm(spectrum[peak]))));
@@ -254,7 +284,7 @@ struct PacketCarrier::Impl {
     std::optional<double> next_utc;
     double buffer_utc = 0;
     std::vector<float> pcm;
-    std::optional<PacketCarrierMeasurement> last;
+    std::optional<PacketCarrierMeasurement> last,edge;
 
     void clear() {
         mission = nullptr;
@@ -267,6 +297,7 @@ struct PacketCarrier::Impl {
         buffer_utc = 0;
         pcm.clear();
         last.reset();
+        edge.reset();
     }
 
     void analyze(tunnel::Mission& m, const tunnel::Relay& relay, double dial,
@@ -288,16 +319,26 @@ struct PacketCarrier::Impl {
             (predicted_offset < minimum_audio_hz || predicted_offset > maximum_audio_hz ||
              (std::abs(predicted_offset-550.)>700. &&
               (!m.reference_current(relay.norad,window_utc,window_utc+.5)||orbit->disagreement_km_day()>0.)));
-        const double expected_audio = if12 ? 12000. + (inverted ? -predicted_offset : predicted_offset)
+        const double expected_audio = if12 && purpose==PacketCarrierPurpose::echo ? 12000. :
+            if12 ? 12000. + (inverted ? -predicted_offset : predicted_offset)
             : usb_tile_prior ? 550. : predicted_offset;
-        const auto observation = measure(window, expected_audio, if12);
+        const auto observation = measure(window,expected_audio,if12,purpose==PacketCarrierPurpose::echo);
         if(!observation.valid)return;
         const double center_utc = window_utc + .25;
         const double measured_offset = if12 ? observation.audio_hz - 12000. : observation.audio_hz;
         const double rf = dial + (inverted ? -measured_offset : measured_offset);
         if(!std::isfinite(rf) || rf <= 0)return;
-        last = PacketCarrierMeasurement{center_utc, rf, measured_offset,
-                                        observation.modulation_span_hz};
+        const PacketCarrierMeasurement point{center_utc, rf, measured_offset,
+                                             observation.modulation_span_hz};
+        if(purpose==PacketCarrierPurpose::echo&&std::abs(measured_offset)>4000.) {
+            // A qualified guard peak contradicts an older in-band estimate
+            // from this burst. Ordinary trailing noise has no such veto.
+            last.reset();
+            edge=point;
+            return;
+        }
+        edge.reset();
+        last=point;
         // Relay ID, measured absolute RF, physical audio center and timestamp
         // are the only passed values. No AX.25 or message state exists here.
         if(purpose==PacketCarrierPurpose::learn_orbit)
@@ -312,6 +353,9 @@ void PacketCarrier::reset() { impl_->clear(); }
 
 std::optional<PacketCarrierMeasurement> PacketCarrier::last_measurement() const {
     return impl_->last;
+}
+std::optional<PacketCarrierMeasurement> PacketCarrier::echo_edge() const {
+    return impl_->edge;
 }
 
 struct IfAudioProjector::Impl {

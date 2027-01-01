@@ -14,11 +14,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -39,6 +41,11 @@ constexpr std::string_view message_text = "ab3pi";
 bool adverse() { return std::getenv("DATAPUMP_TEST_TUNNEL_AGED")!=nullptr; }
 bool dated() { return std::getenv("DATAPUMP_TEST_TUNNEL_DATED")!=nullptr; }
 bool paired() { return std::getenv("DATAPUMP_TEST_TUNNEL_PAIRED")!=nullptr; }
+std::string_view echo_mode() {
+    const auto* value=std::getenv("DATAPUMP_TEST_TUNNEL_ECHO");
+    return value?value:"";
+}
+bool echo_if() {return echo_mode()=="1"||echo_mode()=="1x";}
 
 std::size_t occurrences(std::string_view report,std::string_view label) {
     std::size_t count=0;
@@ -52,7 +59,8 @@ void check_capture(std::string_view status,bool host) {
     namespace fs=std::filesystem;
     constexpr std::string_view saved="Pass recording saved · ";
     const auto at=status.find(saved);
-    check(at!=status.npos&&status.find(" missing")==status.npos,
+    check(at!=status.npos&&status.find(" missing")==status.npos&&
+          status.find("Interrupted session")==status.npos,
           "Session did not save a complete virtual pass recording");
     status.remove_prefix(at+saved.size());
     const auto dir=fs::path(status.substr(0,status.find(" · ")));
@@ -67,15 +75,62 @@ void check_capture(std::string_view status,bool host) {
           "Incomplete virtual pass journal");
     if(host) {
         const auto played=occurrences(journal,"\tplayed\\t");
+        // A calendar row has four fields after "quiet". The individual
+        // receive controls share its label and carry many more columns.
+        std::size_t quiet_keys=0;
+        std::istringstream rows(journal);
+        for(std::string line;std::getline(rows,line);)
+            if(line.find("\tquiet\\t")!=line.npos&&occurrences(line,"\\t")==4)++quiet_keys;
         check(played>0&&played+occurrences(journal,"\tmissed_key\\t")==64&&
-              occurrences(journal,"\tquiet\\t")==32&&journal.find("\tpass_end\\t")!=journal.npos,
+              quiet_keys==32&&journal.find("\tpass_end\\t")!=journal.npos,
               "Session recording lost a transmission, quiet key or pass summary");
-    } else {
+        if(echo_if()) {
+            const auto* relay=datapump::tunnel::relay("sonate-2");
+            check(relay&&played==64&&occurrences(journal,"\techo_if\\t")==played,
+                  "Wide IF echo processing missed a scheduled key or its journal row");
+            check(occurrences(journal,"\techo_carrier\\t")>=2,
+                  "No independent carrier confirmation in the played echo train");
+            std::istringstream log(journal);
+            std::string row;
+            while(std::getline(log,row)) {
+                const auto pos=row.find("\techo_if\\t");
+                if(pos==row.npos)continue;
+                auto detail=row.substr(pos+1);
+                for(auto i=detail.find("\\t");i!=row.npos;i=detail.find("\\t",i+1))detail.replace(i,2," ");
+                std::istringstream fields(detail);
+                std::string event,profile;
+                double key,dial,bias;
+                check((fields>>event>>key>>dial>>bias>>profile)&&key>0.&&profile=="Rapid"&&
+                      std::abs(dial-relay->downlink_hz)<=10000.&&std::abs(bias)<=6000.,
+                      "Echo journal lost the UTC key, IF center, RX correction or Rapid profile");
+            }
+            std::ifstream map(dir/"capture.tsv");
+            check(bool(std::getline(map,row)),"Missing raw echo IF index");
+            unsigned gaps=0;
+            double prior=0.;
+            while(std::getline(map,row)) {
+                std::istringstream fields(row);
+                unsigned seq,count,offset;
+                double utc,dial;
+                std::string mode;
+                bool gap;
+                check((fields>>seq>>utc>>dial>>mode>>gap>>offset>>count)&&mode=="IF"&&utc>prior&&
+                      std::abs(dial-relay->downlink_hz)<=10000.&&count&&count<=48000,
+                      "Scheduled echoes lost raw IF, sample UTC, RF dial or bounded audio");
+                prior=utc;
+                gaps+=gap;
+            }
+            check(gaps>=played,"Scheduled echo recording omitted a PTT gap");
+        }
+    }
+    if(!host||echo_if()) {
         check(journal.find("\tverified\\t")!=journal.npos&&
               occurrences(journal,"\tscheduled\\t")>=54,
               "Receive journal lacks scheduled decisions or verified delivery");
-        // Reopen only the receiver's real capture with an empty Auto
-        // listener. No live observations or sender data enter replay.
+        if(echo_if())check(journal.find("profile\\tRapid")!=journal.npos,
+                           "Echo guest recording did not retain its Rapid receive profile");
+        // Reopen only the receiver's real capture with an empty listener.
+        // No live observations or sender data enter replay.
         tunnel_ui::Settings replay;
         replay.sonate_auto=true;
         tunnel_ui::Events sink;
@@ -86,9 +141,9 @@ void check_capture(std::string_view status,bool host) {
             ++pages;
         };
         const auto result=tunnel_ui::replay_pass(dir/"capture.tsv",replay,sink,{});
-        std::cout<<result<<std::endl;
-        check(pages==1&&result.find("Balanced ")!=result.npos,
-              "Fresh Auto replay did not recover the recorded guest page exactly once");
+        std::cout<<(host?"Host ":"Guest ")<<result<<std::endl;
+        check(pages==1&&result.find(echo_if()?"Rapid ":"Balanced ")!=result.npos,
+              "Fresh Auto replay did not recover the recorded page exactly once");
     }
     events.close();
     for(const char* file:{"capture.f32le","capture.tsv","events.log"})fs::remove(dir/file);
@@ -140,8 +195,14 @@ tunnel_ui::Settings base_settings() {
     settings.target = "sonate-2";
     settings.callsign = "AB3PI";
     settings.wide_if = std::getenv("DATAPUMP_TEST_TUNNEL_IF")!=nullptr;
+    if(echo_if())settings.wide_if=true;
     settings.if_capacity = settings.wide_if;
     settings.sonate_fm = !settings.wide_if;
+    if(echo_if()) {
+        settings.sonate_profile=datapump::tunnel::sonate::Profile::rapid;
+        settings.echo=true;
+        settings.record_pass=true;
+    }
     return settings;
 }
 
@@ -191,7 +252,7 @@ int receiver_guest() {
         };
         tunnel_ui::run({settings, tunnel_ui::Action::monitor, {}, false}, memory, {}, events,
                        stop.get_token());
-        if(paired())check_capture(saved,false);
+        if(paired()||echo_if())check_capture(saved,false);
         const auto report=vr::bug_report();
         const auto decision=report.find(" Tunnel strong CPU ");
         check(decision!=report.npos,"No strong guest decision in the local report");
@@ -225,7 +286,10 @@ int receiver_guest() {
               "Delivered page lacked verified position evidence");
         if(settings.wide_if) {
             const auto received=memory.model(settings).observation_count("sonate-2");
-            check(received>0&&!memory.mission.observation_count("sonate-2"),
+            // The dedicated passive IF test also requires a private fit.
+            // The Rapid guest stops at page delivery, which can precede
+            // the first independent motion-qualified RF observation.
+            check((echo_if()||received>0)&&!memory.mission.observation_count("sonate-2"),
                   "Expected private RF measurements only in the listening guest's practice history");
             std::cout<<"Guest private carrier observations "<<received<<std::endl;
         }
@@ -442,7 +506,7 @@ void run_host_case() {
     vr::stop();
 
     const auto pass=test_pass();
-    if(!adverse()&&!dated()&&!std::getenv("DATAPUMP_TEST_TUNNEL_IF")) {
+    if(!echo_if()&&!adverse()&&!dated()&&!std::getenv("DATAPUMP_TEST_TUNNEL_IF")) {
         check_sender_controls(pass.start_utc-120.,false);
         check_sender_controls(pass.start_utc-120.,true);
     }
@@ -462,6 +526,13 @@ void run_host_case() {
     vr::configure(station_radio());
 
     auto settings = base_settings();
+    if(echo_if()) {
+        // Keep the host's passive preset on FM-D. Echo reception must select
+        // Wide IF from the scheduled echo path itself.
+        settings.wide_if=false;
+        settings.if_capacity=false;
+        settings.sonate_fm=true;
+    }
     if(paired()) {
         settings.sonate_profile=datapump::tunnel::sonate::Profile::balanced;
         settings.record_pass=true;
@@ -516,6 +587,7 @@ void run_host_case() {
     std::this_thread::sleep_for(250ms);
 
     std::atomic_bool armed = false, sender_done = false;
+    std::atomic_bool local_echo_delivered = false;
     std::mutex error_lock;
     std::string send_error;
     std::jthread sender([&](std::stop_token stop) {
@@ -527,10 +599,23 @@ void run_host_case() {
                 if (text.find("armed ") != std::string::npos) armed = true;
                 std::cout << text << std::endl;
             };
+            events.received = [&](const datapump::tunnel::Message& message) {
+                check(message.bytes==std::vector<std::uint8_t>(message_text.begin(),message_text.end())&&
+                      !message.file&&!message.authenticated&&!message.save_allowed(),
+                      "Wide IF echo decoder exposed a nonmatching or trusted message");
+                local_echo_delivered=true;
+            };
             tunnel_ui::Memory memory;
             tunnel_ui::run({settings, tunnel_ui::Action::send, payload, false, approval},
                            memory, {}, events, stop);
-            if(paired())check_capture(saved,true);
+            if(paired()||echo_if())check_capture(saved,true);
+            if(echo_if()) {
+                check(local_echo_delivered,
+                      "Scheduled FM-D transmission was not independently decoded from its Wide IF echo");
+                check(!memory.model(settings).observation_count("sonate-2")&&
+                      !memory.mission.observation_count("sonate-2"),
+                      "Local echoes trained the orbit of the virtual or physical station");
+            }
             check(!memory.tx.pending()&&memory.tx.records.empty(),
                   "Completed local playback locked the next message behind a retry");
         } catch (const std::exception& error) {
@@ -548,25 +633,29 @@ void run_host_case() {
         throw std::runtime_error("Tunnel sender did not arm the approved page. "+send_error);
     }
 
-    // Exercise a skip while the scheduled send is armed, then accelerate the
-    // same pass through its absolute SONATE key. Both stations share this clock.
+    // Skip while the scheduled send is armed. Both stations share this clock.
     const datapump::gui::PassTarget target{59112,*orbit,practice_site,{},5.,true};
     const auto rise=datapump::gui::next_enabled_pass_start(std::span(&target,1),now);
     check(rise&&std::abs(*rise-pass.start_utc)<.1,"Skip did not select the intended rise");
     const double skip_time=*rise;
     check(skip_time > host->utc() + .05, "approved SONATE key is too close for an armed skip fixture");
-    vr::set_speed(60);
+    const auto speed=echo_mode()=="1x"?1u:60u;
+    vr::set_speed(speed);
     check(vr::skip_to(skip_time), "host rejected the armed skip to the approved pass");
     const auto jump_deadline = std::chrono::steady_clock::now() + 2s;
-    while ((host->utc() < skip_time || host->speed() != 60) && std::chrono::steady_clock::now() < jump_deadline)
+    while ((host->utc() < skip_time || host->speed() != speed) && std::chrono::steady_clock::now() < jump_deadline)
         std::this_thread::sleep_for(2ms);
-    check(host->utc() >= skip_time && host->speed() == 60,
-          "virtual host did not reach the accelerated pass after skip");
+    check(host->utc() >= skip_time && host->speed() == speed,
+          "virtual host did not reach the requested pass speed after skip");
 
-    const auto send_deadline = std::chrono::steady_clock::now() + (settings.wide_if?420s:100s);
+    const auto send_deadline = std::chrono::steady_clock::now() +
+        (speed==1?650s:(settings.wide_if||echo_if())?420s:100s);
     while (!sender_done && std::chrono::steady_clock::now() < send_deadline && !vr::disconnected()) {
         std::this_thread::sleep_for(10ms);
-        if (host->utc() > approval->end() + 5.) break;
+        // The approved UTC window still controls every playback in the
+        // session. At 60x the post-stop echo search can easily outlast
+        // five simulated seconds. Bound that work by wall time above.
+        if (!echo_if()&&host->utc() > approval->end() + 5.) break;
     }
     if (!sender_done) sender.request_stop();
     if (sender.joinable()) sender.join();
@@ -574,9 +663,10 @@ void run_host_case() {
         std::lock_guard lock(error_lock);
         check(send_error.empty(), send_error.empty() ? "Tunnel send did not complete" : send_error.c_str());
     }
-    // Only the opt-in paired guest runs a second full receiver on disk
+    // The opt-in recording cases run a second full receiver on disk
     // after closing capture. Keep the live playback deadline unchanged.
-    const auto reap_deadline = std::chrono::steady_clock::now() + (paired()?120s:dated()?90s:adverse()?12s:3s);
+    const auto reap_deadline = std::chrono::steady_clock::now() +
+        ((paired()||echo_if())?120s:dated()?90s:adverse()?12s:3s);
     while (vr::guests() && std::chrono::steady_clock::now() < reap_deadline)
         std::this_thread::sleep_for(2ms);
     check(vr::guests() == 0, "Tunnel receiver guest did not finish");
@@ -590,17 +680,24 @@ void run_host_case() {
     const auto missed=occurrences(report," Tunnel missed-key ");
     check(windows+missed==approval->plan.active_fields&&occurrences(report,"x relay ")==2*windows,
           "Host did not account for every scheduled key, relay outcome and RF window");
-    // While armed, the host still listens locally until the first uplink.
-    // During the simplex train only the guest can observe the downlink.
+    // Only the echo option permits local votes during the simplex train.
     const auto first_relay=report.find("x relay ");
+    if(echo_if()) {
+        const auto decision=report.find(" Tunnel strong CPU ");
+        check(decision!=report.npos,"No strong echo decision in the sender report");
+        const auto line=std::string_view(report).substr(decision,report.find('\n',decision)-decision);
+        check(line.find(" sat=59112 p=")!=line.npos&&line.find(" profile=Rapid")!=line.npos&&
+              line.find(" vote=")!=line.npos&&line.find(" peak_backlog_samples=")!=line.npos,
+              "Sender echo report lost field, vote or backlog information");
+    }
     check(report.find("Tunnel TX-played CPU n10=4")!=std::string::npos&&
           report.find("relay relayed CPU sat=59112")!=std::string::npos&&
           report.find(" uplink_dBm=")!=report.npos&&report.find(" drive_pct=100")!=report.npos&&
           report.find(" RF-window CPU sat=59112 p=")!=report.npos&&
           report.find(" modeled_CN0_dBHz~")!=report.npos&&first_relay!=report.npos&&
-          report.find(" vote=",first_relay)==report.npos&&
+          (echo_if()||report.find(" vote=",first_relay)==report.npos)&&
           report.find(message_text)==std::string::npos&&report.find("AB3PI")==std::string::npos&&
-          report.find(" correct=")==std::string::npos,
+          (echo_if()||report.find(" correct=")==std::string::npos),
           "Sender report lost local transmission or included remote, personal or payload data");
     std::cout<<"Local relay emissions "<<occurrences(report," relay relayed ")<<'\n';
     vr::stop();
@@ -610,6 +707,7 @@ void run_host_case() {
 int main(int argc, char** argv) try {
     if (argc == 2 && std::string_view(argv[1]) == "--virtual-guest") return receiver_guest();
     check(argc == 1, "usage: test_virtual_tunnel [--virtual-guest]");
+    check(!echo_if()||(!paired()&&!adverse()&&!dated()),"Select only one virtual Tunnel fixture");
     run_host_case();
     std::cout << (dated()?"virtual Satellite Tunnel dated measurement finished\n":
                   adverse()?"virtual Satellite Tunnel adverse pass finished\n":
