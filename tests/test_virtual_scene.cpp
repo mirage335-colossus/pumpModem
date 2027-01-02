@@ -830,6 +830,31 @@ void linear_satellite_rf_window_is_anonymous_and_bounded() {
     stop();
     check(bug_report().empty(),"linear satellite window survived its virtual station");
 
+    // A long integration can have a nonpositive sensitivity in dB-Hz.
+    // Check the mixer's signal and floor *before* noise is superposed.
+    // The report quantizes both readings separately to 3 dB.
+    for(const int threshold:{0,-3}) {
+        start_host(start+12.);
+        Scene calibrated(session);
+        stations[1].radio.link_budget(10.+threshold,10.);
+        for(int block=0;block<20;++block) {
+            const auto utc=start+12.+block*.02;
+            const auto path=translated.path(tx.radio,stations[1].radio,utc);
+            check(path.has_value(),"missing signed sensitivity test path");
+            stations[1].radio.rx_hz=path->carrier_hz;
+            calibrated.mix(stations,outputs,utc);
+        }
+        calibrated.idle(start+12.4);
+        const auto readings=bug_report();
+        const std::string key="modeled_CN0_dBHz~";
+        const auto index=readings.find(key);
+        check(index!=std::string::npos&&
+              std::abs(std::stoi(readings.substr(index+key.size()))-(threshold+2))<=4,
+              "nonpositive Matrix sensitivity treated as an absent link budget");
+        stop();
+    }
+    stations[1]=rx;
+
     start_host(start+20.);
     Scene no_listener(session);
     // Two overlapping spacecraft must close independently. An arbitrary
@@ -940,8 +965,7 @@ void known_cn0_calibration_uses_the_replay_noise_floor() {
     tx.id = 30; tx.transmitting = 1; tx.radio.tx_hz = 28000000;
     rx.id = 31; rx.listening = 1; rx.radio.rx_hz = 28000000;
     rx.radio.noise_db = -60;
-    rx.radio.margin_db = 12;
-    rx.radio.required_cn0_db = 40;
+    rx.radio.link_budget(52.,12.);
     std::array<Input,2> stations{tx,rx};
     std::array<Output,2> outputs{};
     double phase = 0;

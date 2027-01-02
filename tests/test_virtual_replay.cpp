@@ -341,30 +341,77 @@ void same_band_noise_relocation() {
             "distant tune does not select an unrelated preset recording");
     require(amplitude(out.samples,2700.)<.01,"distant preset content is rejected");
 }
-void native_generated_decode() {
+// Project on the actual encoded waveform, since most of the 24 kHz
+// background is outside the 2.5 kHz S/N reference and the other station
+// can be stronger than the caller under test.
+double generated_snr(double slot_start,bool second=false,double shift=0.) {
     Replay replay(false);
     Input input;
-    input.radio.rx_hz=14074000.;
+    input.radio.rx_hz=14074000.+shift;
+    input.radio.rx_mode=Mode::usb;
+    const auto reference=datapump::legacy::ftx_baseband(datapump::legacy::Mode::ft8,
+        second?"W9XYZ K1ABC -10":"K1ABC W9XYZ EN50");
+    const double hz=(second?2500.:1500.)-shift;
+    Output out;
+    double xy=0.,xx=0.;
+    for(unsigned block=0;block<100;++block) {
+        replay.render(input,slot_start+2.+double(block)*block_size/sample_rate,out);
+        require(out.source==Source::generated,"generated FT practice missing during active slot");
+        for(std::size_t i=0;i<block_size;++i) {
+            const auto n=block*block_size+i;
+            const auto z=reference[12000+n/6]; // 2 s into a slot with a 0.5 s lead
+            const auto phase=2.*std::numbers::pi*hz*n/sample_rate;
+            const double x=z.real()*std::cos(phase)-z.imag()*std::sin(phase);
+            xy+=x*out.samples[i];
+            xx+=x*x;
+        }
+    }
+    const double rms=xy/xx/std::numbers::sqrt2;
+    return 20.*std::log10(rms/(reference_noise_rms*std::sqrt(2500./24000.)));
+}
+double slot_with_index(unsigned index,double period) {
+    const double cycle=16*period;
+    return std::floor(1700000000./cycle)*cycle+index*period;
+}
+using FtMode=datapump::legacy::Mode;
+bool generated_slot_decodes(FtMode mode,double slot_start) {
+    Replay replay(false);
+    Input input;
+    input.radio.rx_hz=mode==FtMode::ft8?14074000.:14080000.;
     input.radio.rx_mode=Mode::if12;
     input.radio.bandwidth_hz=3000;
     Output out;
-    constexpr double start_utc=std::floor(1700000000./15.)*15.;
-    replay.render(input,start_utc,out);
     bool decoded=false;
-    datapump::legacy::FtxBrowser browser(false,[&](datapump::legacy::Config,
+    datapump::legacy::FtxBrowser browser(false,[&](datapump::legacy::Config config,
                                                     std::string_view message) {
-        if(message=="K1ABC W9XYZ EN50")decoded=true;
+        if(config.mode==mode&&message=="K1ABC W9XYZ EN50")decoded=true;
     });
+    const std::size_t blocks=static_cast<std::size_t>(
+        std::ceil((mode==FtMode::ft8?15.:7.5)*sample_rate/block_size));
     const std::array<int,1> offsets{0};
     datapump::audio::IfProjector<6> projector(offsets,0.,0.);
-    constexpr std::size_t blocks=760;
     for(std::size_t block=0;block<blocks&&!decoded;++block) {
-        const double utc=start_utc+static_cast<double>(block)*block_size/sample_rate;
-        replay.render(input,utc,out);
+        replay.render(input,slot_start+double(block)*block_size/sample_rate,out);
         projector.process(out.samples,0.,0.);
         browser.push(projector.audio(0));
     }
-    require(decoded,"native FT8 receiver decodes generated scheduled waveform");
+    return decoded;
+}
+void ordinary_and_weak_generated_levels_reach_the_native_ft_decoder() {
+    const auto start=slot_with_index(0,15.);
+    const auto ordinary=generated_snr(start),strong=generated_snr(slot_with_index(8,15.));
+    const auto other=generated_snr(start,true),retuned=generated_snr(start,false,1000.);
+    std::cout<<"FT8 projected dB/2500 Hz "<<ordinary<<", "<<strong
+             <<", second "<<other<<", retuned "<<retuned<<'\n';
+    require(std::abs(ordinary+5.)<1.5&&std::abs(strong-20.)<.5&&
+            std::abs(other-8.)<1.&&std::abs(retuned+5.)<1.5,
+            "generated FT8 levels do not follow caller, UTC and tuning");
+    require(generated_slot_decodes(FtMode::ft8,start),
+            "native FT8 receiver did not decode the representative ordinary generated slot");
+    require(generated_slot_decodes(FtMode::ft4,slot_with_index(0,7.5)),
+            "native FT4 receiver did not decode the representative ordinary generated slot");
+    require(!generated_slot_decodes(FtMode::ft8,slot_with_index(12,15.)),
+            "native FT8 receiver accepted the deliberately weak -30 dB slot");
 }
 }
 
@@ -392,7 +439,7 @@ int main(int argc,char** argv) {
         analog_replay();
         archived_ft8_decode();
         same_band_noise_relocation();
-        native_generated_decode();
+        ordinary_and_weak_generated_levels_reach_the_native_ft_decoder();
         std::cout<<"virtual replay checks passed\n";
     } catch(const std::exception& e) {
         std::cerr<<"virtual replay: "<<e.what()<<'\n';

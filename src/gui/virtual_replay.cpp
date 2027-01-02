@@ -4,6 +4,7 @@
 #include "datapump/background_noise.hpp"
 #include "datapump/virtual_radio/archive.hpp"
 #include "datapump/virtual_radio/flac.hpp"
+#include "../virtual_radio/practice.hpp"
 
 #include <algorithm>
 #include <array>
@@ -94,14 +95,14 @@ struct Generated {
     double audio_hz=1500.;
     double slot_s{};
     double offset_s{};
-    float scale=1.f;
+    unsigned level_offset=0;
     std::vector<std::complex<float>> samples;
 };
 Generated make_generated(double center, legacy::Mode mode, std::string_view text,
-                         double slot, double offset, float scale,double audio_hz=1500.) {
+                         double slot, double offset, unsigned level_offset=0,double audio_hz=1500.) {
     Generated g;
     g.center_hz=center;g.audio_hz=audio_hz;
-    g.slot_s=slot;g.offset_s=offset;g.scale=scale;
+    g.slot_s=slot;g.offset_s=offset;g.level_offset=level_offset;
     g.samples=legacy::ftx_baseband(mode,text);
     return g;
 }
@@ -138,11 +139,11 @@ struct Replay::Impl {
         }
         try {
             generated[0]=make_generated(14074000.,legacy::Mode::ft8,
-                "K1ABC W9XYZ EN50",15.,0.5,0.13f);
+                "K1ABC W9XYZ EN50",15.,0.5);
             generated[1]=make_generated(14074000.,legacy::Mode::ft8,
-                "W9XYZ K1ABC -10",15.,0.5,0.075f,2500.);
+                "W9XYZ K1ABC -10",15.,0.5,5,2500.);
             generated[2]=make_generated(14080000.,legacy::Mode::ft4,
-                "K1ABC W9XYZ EN50",7.5,0.452,0.11f);
+                "K1ABC W9XYZ EN50",7.5,0.452);
         } catch(...) { generated={}; invalid=true; }
         try {
             noise=std::make_unique<background_noise::Generator>(
@@ -392,7 +393,12 @@ struct Replay::Impl {
             bool active=false;
             if(generated_available(in))for(const auto& g:generated) {
                 if(g.samples.empty())continue;
-                const double slot_start=std::floor(utc/g.slot_s)*g.slot_s;
+                const auto slot=static_cast<std::int64_t>(std::floor(utc/g.slot_s));
+                const double slot_start=slot*g.slot_s;
+                // The native analytic envelope has unit peak. Its real
+                // projection has half the power, excluding the key ramps.
+                const float scale=static_cast<float>(std::numbers::sqrt2*
+                    practice::from_snr(practice::level(slot,g.level_offset)));
                 const auto first=static_cast<std::int64_t>(
                     std::llround((utc-slot_start-g.offset_s)*8000.));
                 for(std::size_t i=0;i<block_size;++i) {
@@ -411,7 +417,7 @@ struct Replay::Impl {
                     const auto clock_sample=absolute_sample+static_cast<std::int64_t>(i);
                     const auto z=g.samples[sample];
                     const double angle=oscillator_phase(rel,clock_sample);
-                    out.samples[i]+=g.scale*(z.real()*static_cast<float>(std::cos(angle))-
+                    out.samples[i]+=scale*(z.real()*static_cast<float>(std::cos(angle))-
                                              z.imag()*static_cast<float>(std::sin(angle)));
                 }
             }

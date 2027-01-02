@@ -1113,7 +1113,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     add_executable(virtual_starter EXCLUDE_FROM_ALL tools/virtual_starter.cpp)
     target_link_libraries(virtual_starter PRIVATE datapump_gui_application datapump)
     set_target_properties(virtual_starter PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/starter")
-    foreach(_case audio archive flac gui matrix_gui operating pass recording replay rig sample_clock satellite scene speaker transport)
+    foreach(_case audio archive flac gui matrix_gui operating pass practice recording replay rig sample_clock satellite scene speaker transport)
       add_executable(test_virtual_${_case} tests/test_virtual_${_case}.cpp)
       target_compile_options(test_virtual_${_case} PRIVATE -UNDEBUG)
       target_link_libraries(test_virtual_${_case} PRIVATE datapump_gui_application
@@ -1149,9 +1149,10 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
       FAIL_REGULAR_EXPRESSION "Virtual GUI Tunnel failure")
     # These checks require specific historical passes and Doppler misses.
     target_sources(test_virtual_scene PRIVATE tests/virtual_satellite_elements.cpp)
+    target_sources(test_virtual_practice PRIVATE tests/virtual_satellite_elements.cpp)
     set_tests_properties(virtual_operating PROPERTIES FAIL_REGULAR_EXPRESSION "virtual guest test failed")
     target_sources(test_virtual_satellite PRIVATE tests/virtual_satellite_elements.cpp)
-    set_tests_properties(virtual_satellite virtual_scene PROPERTIES
+    set_tests_properties(virtual_satellite virtual_scene virtual_practice PROPERTIES
       ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/satellite/data")
     add_executable(test_virtual_tunnel tests/test_virtual_tunnel.cpp)
     target_include_directories(test_virtual_tunnel PRIVATE src)

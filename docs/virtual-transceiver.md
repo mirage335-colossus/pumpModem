@@ -27,8 +27,9 @@ have delivered the message.
    a guest leaves the host on its current frequency. Simulation-only
    launches have different device restrictions.
 2. Choose [FT8 20 m](legacy-frequencies.md#wspr-ft8-and-ft4) at 14.074 MHz
-   USB. Leave **Acc** at 1× and **Noise** at −60 dB. Allow a complete FT8
-   slot to pass after tuning. Without a matching recording, the program
+   USB. Leave **Acc** at 1× and **Noise** at −60 dB. Listen for several
+   complete FT8 slots. [Signal levels vary](#legacy-practice-levels), and
+   some callers may be too weak to decode. Without a matching recording, the program
    generates overlapping practice signals from the native encoder. There is
    also FT4 practice at 14.080 MHz. The normal decoder works from the audio.
 3. Try tuning up 1 kHz. An RF tone at 14.0755 MHz moves from 1,500 Hz to
@@ -437,14 +438,57 @@ Editing the draft discards that continuation.
 
 Live virtual transmissions use each station’s radio mode, power and
 tuning. The mixer applies passband filtering, propagation delay from the
-selected sites, and signal tails. Where a receiver supplies a link estimate,
-the model aims for about 2 dB of usable margin. This applies to an accepted
-Matrix link budget and to Fast's Generous SSB or FM admission reserve when
-available. It assumes a flat reference noise density over the 24 kHz
-Nyquist band and attenuates only when the link has surplus margin. It
-holds the gain through fades. A new terrestrial transmission can apply
-an updated budget. This is a stress target, with no guarantee
-of a decode or an absolute sensitivity calibration for every modem.
+selected sites, and signal tails. **The receiving modem determines the
+level policy.** For example, Matrix Console through Legacy Satellite uses
+Legacy's tracking, site and antenna with Matrix's accepted sensitivity
+estimate. A Legacy receiver keeps its practice levels under Matrix tracking.
+
+Matrix Console and Matrix Satellite aim for about 2 dB above the estimated
+threshold when the accepted budget has more than 2 dB to spare. A threshold
+of zero or less in dB-Hz is valid. Fast uses its own Generous SSB or FM
+admission reserve when available. The mixer can only attenuate and holds
+that adjustment through fades. A new terrestrial transmission can apply
+an updated budget. Interference and added **Noise** can prevent decoding.
+
+### Legacy practice levels
+
+The generated HF callers and live Legacy SSB links use a range of signal
+strengths. A strong trace, a caller heard mainly through decoder integration
+and a completely missed call are all possible. The waterfall and decoder
+receive the same signal. Changing the receive profile cannot make an
+existing FT8 caller louder.
+
+HF levels use [S/N in 2,500 Hz](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf#page=5).
+At the reference noise floor, a −5 dB signal has real RMS about 0.000082.
+The [16 practice levels](../src/virtual_radio/practice.hpp) span −22 to
++20 dB plus one artificial −30 dB opportunity. They are based on the
+range of [successful 40 m FT8 decodes](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/analysis/ft8-jt9.txt).
+This is a repeatable practice sequence. One site cannot establish the
+probability of a decode, missed traffic or propagation on another band.
+
+* Generated 20 m FT8 and FT4 callers advance one level per simulated
+  UTC slot. The two FT8 callers are five entries apart. All radios hear
+  the same nominal callers, even after retuning.
+* For a live terrestrial pair, the level depends on both station numbers
+  and simulated UTC. It holds for 90 seconds and changes smoothly over
+  the next 30 seconds. At 10 W and full drive, FT8 and FT4 use the base
+  level. For BPSK and QPSK at 31, 63 and 125 baud the assumed offsets are
+  +5, +8 and +11 dB. Olivia and Contestia use +1 dB for 125–250 Hz, +4 dB
+  for 500–1,000 Hz and +7 dB for 2,000 Hz. Keyed Morse uses +12 dB.
+  These offsets are practice assumptions. Actual keying, drive, power,
+  selected spread and interference still affect reception.
+* Live SSB through a linear satellite uses the two-leg relay budget.
+  Uplink power, each antenna, obstructions, spacecraft state, compression
+  and receiver noise determine the available carrier-to-noise density.
+  The mixer converts it to audio gain at nominal waveform drive and caps
+  the result at the available path gain. A better downlink cannot repair
+  a missing uplink. Independently generated satellite callers retain
+  their own traffic model. AM, FM and packet relays keep their own paths.
+
+See the [native receiver checks and evidence limits](validation.md#virtual-legacy-practice-levels).
+
+### Recorded levels and background noise
+
 Stored PCM stays exact. A DPVTR range row supplies representative
 background with unknown recorder gain. All virtual receivers use the
 same conversion, including Matrix, Satellite Tunnel, Fast and Legacy.
@@ -462,6 +506,8 @@ This is an assumed reference. The archive cannot establish absolute RF
 noise power, and persistent interference can bias the estimate. Keep
 recorder gain consistent when appending to the same playlist. A gain
 change between clips looks like a real change in conditions.
+
+### Satellite geometry and fading
 
 For an analog satellite link, select the same catalogued spacecraft on
 both stations and use its uplink and downlink during a common pass.

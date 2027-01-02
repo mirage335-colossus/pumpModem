@@ -8,13 +8,16 @@
 #include "datapump/virtual_radio/station.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 using namespace datapump::satellite;
 using namespace datapump::gui;
+namespace vr=datapump::virtual_radio;
 
 void check(bool value,const char* message) {
     if(!value)throw std::runtime_error(message);
@@ -77,6 +80,11 @@ void matrix_relay_identity() {
             radio.tx_longitude==radio.longitude&&radio.tx_altitude_m==radio.altitude_m;
     };
     matrix.selected(true);
+    const auto accepted_matrix_link=matrix.virtual_link_budget();
+    check(accepted_matrix_link&&accepted_matrix_link->second>2.,
+          "Matrix console did not expose its accepted receiver budget");
+    std::cout<<"Matrix console C/N0 "<<accepted_matrix_link->first<<" dB-Hz, margin "
+             <<accepted_matrix_link->second<<" dB\n";
     matrix.satellite_page(true);
     check(matrix.field(F::satellite_margin).selected=="6"&&tunnel.field(F::tunnel_margin).selected=="13",
           "Virtual Matrix satellite reserve inherited the explicit Tunnel setting");
@@ -120,6 +128,7 @@ void matrix_relay_identity() {
     matrix.select(F::satellite_operation,"preview");
     matrix.select(F::satellite_target,"auto");
     check(!matrix.radio_index()&&!relay(),"Auto retained a stale relay with no active tuning");
+    matrix.satellite_page(false);
     matrix.selected(false);
     legacy.selected(true);
     legacy.satellite_page(true);
@@ -128,6 +137,32 @@ void matrix_relay_identity() {
     legacy.set_station_gain("6");
     legacy.set_satellite_tracking(true);
     check(legacy.satellite_tracking(),"Legacy satellite tracking did not start");
+    const auto combined=virtual_settings(legacy,matrix,fast,tunnel,"matrix",true,false);
+    check(combined.site_valid&&combined.tx_site_valid&&
+          combined.latitude==local_station.site.latitude_deg&&combined.longitude==local_station.site.longitude_deg&&
+          combined.antenna_gain_dbi==6.&&combined.cn0_valid&&combined.margin_db==accepted_matrix_link->second&&
+          std::abs(combined.required_cn0_db-(accepted_matrix_link->first-accepted_matrix_link->second))<1e-9,
+          "Matrix console lost its own sensitivity budget under Legacy satellite tracking");
+    for(const auto& [profile,expected]:std::array{
+            std::pair{"ft8",vr::Practice::ft8},
+            std::pair{"ft4",vr::Practice::ft4},
+            std::pair{"bpsk31",vr::Practice::psk31},
+            std::pair{"qpsk63",vr::Practice::psk63},
+            std::pair{"bpsk125",vr::Practice::psk125},
+            std::pair{"olivia8-250",vr::Practice::mfsk_narrow},
+            std::pair{"contestia16-500",vr::Practice::mfsk_medium},
+            std::pair{"olivia4-2000",vr::Practice::mfsk_wide},
+            std::pair{"morse",vr::Practice::morse}}) {
+        legacy.select(F::legacy_profile,profile);
+        const auto received=virtual_settings(legacy,matrix,fast,tunnel,"legacy",true,false);
+        check(received.practice==expected&&!received.cn0_valid&&received.margin_db==0.&&received.required_cn0_db==0.,
+              "Legacy profile did not select its ordinary-radio practice class independently");
+    }
+    legacy.select(F::legacy_profile,"ft8");
+    const auto legacy_with_matrix_tracker=virtual_settings(legacy,matrix,fast,tunnel,"legacy",true,true);
+    check(legacy_with_matrix_tracker.margin_db==0.&&legacy_with_matrix_tracker.required_cn0_db==0.&&
+          legacy_with_matrix_tracker.practice==vr::Practice::ft8,
+          "Matrix satellite tracking calibrated a Legacy receiver");
     for(const auto modem:{"legacy","fast"}) {
         const auto radio=virtual_settings(legacy,matrix,fast,tunnel,modem,true,false);
         check(radio.site_valid&&radio.tx_site_valid&&radio.latitude==local_station.site.latitude_deg&&
@@ -140,7 +175,6 @@ void matrix_relay_identity() {
     }
     legacy.satellite_page(false);
     legacy.selected(false);
-    namespace vr=datapump::virtual_radio;
     vr::start_host();
     struct Stop {~Stop(){vr::stop();}} stop;
     Transceiver station(fast,legacy,matrix,false,true,true);

@@ -8,6 +8,7 @@
 #include "datapump/satellite/traffic.hpp"
 #include "datapump/satellite/transponder.hpp"
 #include "datapump/satellite/vertical.hpp"
+#include "practice.hpp"
 
 #include <algorithm>
 #include <array>
@@ -123,9 +124,10 @@ double installed_site_loss_db(Site site,const Position& p) {
 }
 
 namespace {
-double antenna_field(const satellite::Mode& m,const Site& tx,const Position& up,
-                     const Site& rx,const Position& down,double utc,
-                     const Radio* sender,const Radio& listener) {
+satellite::VerticalAttitude::Fields antenna_fields(
+        const satellite::Mode& m,const Site& tx,const Position& up,
+        const Site& rx,const Position& down,double utc,
+        const Radio* sender,const Radio& listener) {
     const auto seed=mix(static_cast<std::uint64_t>(static_cast<unsigned>(m.norad))^0x5654524144494fULL);
     satellite::VerticalAttitude attitude(seed,m.uplink_hz,m.downlink_hz,0.,0.);
     // GEO and the independent synthetic caller retain their original
@@ -139,10 +141,11 @@ double antenna_field(const satellite::Mode& m,const Site& tx,const Position& up,
         return Antenna{vertical,gain-(vertical?satellite::installation_allowance_db:0.)};
     };
     const auto uplink=antenna(sender),downlink=antenna(&listener);
-    const auto fields=attitude.fields(tx,up,rx,down,m.norad==44909?utc/83.:0.,5.,
-                                      uplink.vertical,downlink.vertical);
-    const double shadows=installed_site_loss_db(tx,up)+installed_site_loss_db(rx,down);
-    return fields.uplink*fields.downlink*std::pow(10.,(uplink.gain_db+downlink.gain_db-shadows)/20.);
+    auto fields=attitude.fields(tx,up,rx,down,m.norad==44909?utc/83.:0.,5.,
+                                uplink.vertical,downlink.vertical);
+    fields.uplink*=std::pow(10.,(uplink.gain_db-installed_site_loss_db(tx,up))/20.);
+    fields.downlink*=std::pow(10.,(downlink.gain_db-installed_site_loss_db(rx,down))/20.);
+    return fields;
 }
 
 // Traffic renders real 8 kHz USB. Interpolate only the positive sideband
@@ -388,10 +391,22 @@ std::optional<SatelliteLink> SatellitePaths::path(const Radio& tx,const Radio& r
         satellite::free_space_loss_db(m.uplink_hz,1000.);
     const double downlink_loss=satellite::path_loss_db(m.downlink_hz,down->range_km,down->elevation_deg)-
         satellite::free_space_loss_db(m.downlink_hz,1000.);
-    const double signed_field=antenna_field(m,tx_site,*up,rx_site,*down,utc,&tx,rx);
+    const auto fields=antenna_fields(m,tx_site,*up,rx_site,*down,utc,&tx,rx);
+    const double signed_field=fields.uplink*fields.downlink;
     double gain=std::sqrt(tx.power_w/10.)*std::abs(signed_field)*
         std::pow(10.,-(uplink_loss+downlink_loss-state.fade_db)/20.);
     if(!std::isfinite(gain))return {};
+    if(!m.fm_only && gain>0 && practice::ordinary(tx,rx)) {
+        // Put each antenna field on its own leg: a better RX antenna
+        // cannot repair a missing uplink. The relay budget already includes
+        // range, noise, compression and spacecraft fading. Convert its C/N0
+        // directly to a PCM gain, without multiplying those losses again.
+        const double eirp=10.*std::log10(tx.power_w)+20.*std::log10(std::abs(fields.uplink));
+        const auto budget=satellite::relay_budget(m,*up,*down,{eirp,satellite::transponder(m)},
+            20.*std::log10(std::abs(fields.downlink)),satellite::NoiseEnvironment::typical,state);
+        gain=std::isfinite(budget.cn0_db_hz) ?
+            std::min(gain,practice::from_cn0(budget.cn0_db_hz)/practice::nominal_rms(tx.practice)) : 0.;
+    }
     const double delay_s=(up->range_km+down->range_km)/c_km_s;
     const double phase=signed_field<0?std::numbers::pi:0.;
     return SatelliteLink{carrier,delay_s,gain,phase,m.inverting,clipped};
@@ -449,7 +464,8 @@ bool SatellitePaths::listen(const Radio& rx,double utc,Samples& out,std::uint32_
     state->traffic.render(frame,audio);
     state->next=first+static_cast<std::int64_t>(audio.size());
     // Match Traffic's 0.06 RMS over 4 kHz to the generated 48 kHz floor.
-    const double gain=.00045/(.06*std::sqrt(6.))*antenna_field(m,caller.site,*up,site,*down,utc,nullptr,rx);
+    const auto fields=antenna_fields(m,caller.site,*up,site,*down,utc,nullptr,rx);
+    const double gain=reference_noise_rms/(.06*std::sqrt(6.))*fields.uplink*fields.downlink;
     return state->mix(audio,dial-rx.rx_hz+(rx.rx_mode==Mode::if12?12000.:0.),gain,out);
 }
 

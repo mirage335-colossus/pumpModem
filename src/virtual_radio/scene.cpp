@@ -7,6 +7,7 @@
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/tunnel/sonate_page.hpp"
 #include "packet_relay.hpp"
+#include "practice.hpp"
 #include "datapump/tuning.hpp"
 #include "../gui/spread_presets.hpp"
 #include "../channel_random_process.hpp"
@@ -274,6 +275,7 @@ struct Scene::Impl {
         std::optional<channel_model::detail::FixedGaussianRay> spread_echo_ray;
         double calibrated_margin_db = std::numeric_limits<double>::quiet_NaN();
         double calibrated_requirement = 0;
+        bool calibrated_cn0_valid = false;
         double calibrated_margin_gain = 1;
         double last_calibration_utc = 0;
         double calibration_latitude = 0, calibration_longitude = 0;
@@ -367,9 +369,10 @@ struct Scene::Impl {
                 transmitter.tx_mode != calibration_tx_mode ||
                 receiver.bandwidth_hz != calibration_bandwidth;
             const bool time_reset = utc < last_calibration_utc - 1.;
-            if (margin_calibrated && !geometry_changed && !time_reset &&
+            if (margin_calibrated && calibrated_cn0_valid==receiver.cn0_valid &&
+                !geometry_changed && !time_reset &&
                 utc - last_calibration_utc < 1800.) return true;
-            if (receiver.margin_db > 2. && receiver.required_cn0_db > 0) {
+            if (receiver.margin_db > 2. && receiver.cn0_valid) {
                 if (!(signal_rms > 1e-12) || !(background_rms > 1e-12) ||
                     !(channel_gain > 0)) return false;
                 const double target_rms = background_rms * std::sqrt(
@@ -385,6 +388,7 @@ struct Scene::Impl {
             }
             calibrated_margin_db = receiver.margin_db;
             calibrated_requirement = receiver.required_cn0_db;
+            calibrated_cn0_valid = receiver.cn0_valid;
             calibration_latitude = receiver.latitude;
             calibration_longitude = receiver.longitude;
             calibration_tx_latitude = transmitter.latitude;
@@ -552,6 +556,7 @@ struct Scene::Impl {
             clamp_finite(input.radio.longitude, -180., 180., "virtual longitude is invalid");
             clamp_finite(input.radio.altitude_m, -1000., 100000., "virtual altitude is invalid");
             if (input.radio.rx_mode > Mode::if12 || input.radio.tx_mode > Mode::fm ||
+                input.radio.practice > Practice::morse || input.radio.cn0_valid > 1 ||
                 input.radio.bandwidth_hz < 100 || input.radio.bandwidth_hz > 24000 ||
                 input.radio.spread >= gui::fast_spread_presets().size() ||
                 input.transmitting > 1 || input.listening > 1 ||
@@ -693,6 +698,8 @@ struct Scene::Impl {
                         continue;
                     }
                     if (invert) tx_lower = !tx_lower;
+                } else if (practice::ordinary(transmitter.radio,receiver.radio)) {
+                    block_gain=practice::hf_gain(transmitter,receiver,utc);
                 }
                 // The supported real audio interface represents a single
                 // Nyquist interval around the station carrier.
@@ -714,7 +721,13 @@ struct Scene::Impl {
                 double channel_gain = link.gain;
                 if (!packet_link && !satellite_path)
                     channel_gain *= std::sqrt(transmitter.radio.power_w / 10.);
-                if (!packet_link && block_gain > 0)
+                // The practice path already includes its nominal drive
+                // and propagation. Never reuse a previous receiver's
+                // sensitivity trim, nor recalibrate a draining tail.
+                if (!draining && receiver.radio.practice!=Practice::off) {
+                    link.calibrated_margin_gain=1.;
+                    link.margin_calibrated=false;
+                } else if (!draining && !packet_link && block_gain > 0)
                     (void)link.calibrate_margin(transmitter.radio, receiver.radio, utc,
                         tx_rms[t], replay_rms, channel_gain);
                 if (transmitter.transmitting && path_live && block_gain > 0)

@@ -1,4 +1,5 @@
 #include "datapump/virtual_radio/satellite.hpp"
+#include "datapump/virtual_radio/replay.hpp"
 #include "datapump/satellite/health.hpp"
 #include "datapump/satellite/orbit.hpp"
 #include "datapump/satellite/observed.hpp"
@@ -190,6 +191,65 @@ bool independent_antennas(SatellitePaths& paths,const datapump::satellite::Orbit
     }
     return false;
 }
+
+bool legacy_practice_receive_calibration(SatellitePaths& paths,Radio tx,Radio rx,
+                                         double start) {
+    // The ordinary Legacy receiver practice level is a reception policy. A
+    // different local transmitter declaration cannot change this receiver.
+    rx.link_budget(52.,12.); // Matrix-style admitted budget
+    double weakest_snr=std::numeric_limits<double>::infinity(),strongest_snr=-weakest_snr;
+    bool more_gain_helped=false,more_power_helped=false;
+    unsigned observed=0;
+    for(int i=0;i<=74;++i) {
+        const double utc=start+10.*i;
+        rx.practice=Practice::off;
+        tx.practice=Practice::off;
+        const auto plain=paths.path(tx,rx,utc);
+        tx.practice=Practice::ft4;
+        const auto matrix=paths.path(tx,rx,utc);
+        rx.practice=Practice::ft4;
+        const auto legacy=paths.path(tx,rx,utc);
+        if(!plain) {
+            if(matrix||legacy)return false;
+            continue;
+        }
+        if(!matrix||matrix->gain!=plain->gain||!legacy||!(legacy->gain>0)||
+           legacy->gain>matrix->gain*.01||
+           legacy->carrier_hz!=matrix->carrier_hz||legacy->delay_s!=matrix->delay_s||
+           legacy->phase_rad!=matrix->phase_rad||legacy->inverted!=matrix->inverted||
+           legacy->clipped_band!=matrix->clipped_band)
+            return false;
+        // A calibrated gain is allowed to spend link strength, but does not
+        // replace signed propagation, oscillator geometry or antenna fields.
+        auto stronger=tx;stronger.antenna_gain_dbi+=3.; // remains a vertical
+        const auto increased=paths.path(stronger,rx,utc);
+        if(!increased||!std::isfinite(increased->gain))return false;
+        more_gain_helped|=increased->gain>legacy->gain*1.05;
+        auto higher_power=tx;higher_power.power_w*=4.;
+        const auto powered=paths.path(higher_power,rx,utc);
+        // Shared transponder limits may reduce the fourfold requested
+        // ground power. Even before that limit, received field cannot grow
+        // by more than its square root.
+        if(!powered||!std::isfinite(powered->gain)||!(powered->gain>0.)||
+           powered->gain>legacy->gain*2.001)return false;
+        more_power_helped|=powered->gain>legacy->gain*1.05;
+        const auto tx_power_zero=[&] {
+            auto silent=tx;silent.power_w=0.;
+            return paths.path(silent,rx,utc);
+        }();
+        if(!tx_power_zero||tx_power_zero->gain!=0.)return false;
+        const double noise_2500=reference_noise_rms*std::sqrt(2500./(sample_rate/2.));
+        const double signal_rms=legacy->gain*.8/std::sqrt(2.);
+        const double snr=20.*std::log10(signal_rms/noise_2500);
+        if(!std::isfinite(snr))return false;
+        weakest_snr=std::min(weakest_snr,snr);
+        strongest_snr=std::max(strongest_snr,snr);
+        ++observed;
+    }
+    std::cout<<"Legacy FT4 satellite received SNR2500="<<weakest_snr<<".."
+             <<strongest_snr<<" dB over "<<observed<<" modeled pass positions\n";
+    return observed>=20&&strongest_snr-weakest_snr>1.&&more_gain_helped&&more_power_helped;
+}
 }
 
 int main() {
@@ -230,6 +290,10 @@ int main() {
        !(found->delay_s>0&&found->delay_s<.1)||!(found->gain>0&&found->gain<10)||!found->inverted) {
         std::cerr<<"catalogued two-site satellite path unavailable or malformed\n";
         return 1;
+    }
+    if(!legacy_practice_receive_calibration(paths,tx,rx,start)) {
+        std::cerr<<"Legacy practice calibration changed Matrix receiver conditions or lost satellite link behavior\n";
+        return 27;
     }
     if(path_samples<20||!(strongest>weakest*1.05)) {
         std::cerr<<"RS-44 pass did not exercise changing geometric and fade attenuation\n";

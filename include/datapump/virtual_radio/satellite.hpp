@@ -39,8 +39,9 @@ RadioBand radio_band(Mode mode,std::uint32_t bandwidth_hz);
 double installed_site_loss_db(satellite::Site,const satellite::Position&);
 
 // An analog path from one ground station through a catalogued spacecraft.
-// gain is a linear field-amplitude ratio relative to the model's 1,000 km
-// per-leg reference, including transmit power once. delay_s is positive.
+// gain includes transmit power once. The relative reference is 1,000 km
+// per leg. For ordinary Legacy SSB listening, the relay C/N0 at nominal
+// drive also bounds the received amplitude. delay_s is positive.
 // phase_rad carries the signed antenna projection only. The scene applies
 // delay and carrier translation, so propagation phase is deliberately absent.
 struct SatelliteLink {

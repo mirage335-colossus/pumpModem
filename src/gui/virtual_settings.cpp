@@ -38,14 +38,19 @@ std::optional<std::size_t> selected_matrix_mode(std::string_view id) {
     if(parsed.ec!=std::errc{}||parsed.ptr!=id.data()+id.size()||index>=satellite::catalog().size())return {};
     return index;
 }
-void fast_settings(const fast_ui::Controller& fast,Radio& out) {
-    // A forced satellite owner can supply the tuning and site, but its
-    // waveform's sensitivity does not describe the Fast receiver.
-    out.margin_db=out.required_cn0_db=0;
-    if(const auto link=fast.virtual_link_budget()) {
-        out.margin_db=link->second;
-        out.required_cn0_db=link->first-link->second;
-    }
+virtual_radio::Practice legacy_practice(std::string_view profile) {
+    using P=virtual_radio::Practice;
+    if(profile=="ft8")return P::ft8;
+    if(profile=="ft4")return P::ft4;
+    if(profile=="morse")return P::morse;
+    if(profile=="bpsk31"||profile=="qpsk31")return P::psk31;
+    if(profile=="bpsk63"||profile=="qpsk63")return P::psk63;
+    if(profile=="bpsk125"||profile=="qpsk125")return P::psk125;
+    if(profile.ends_with("-125")||profile.ends_with("-250"))
+        return P::mfsk_narrow;
+    if(profile.ends_with("-500")||profile.ends_with("-1000"))return P::mfsk_medium;
+    if(profile.ends_with("-2000"))return P::mfsk_wide;
+    return P::general;
 }
 void fixed_power(std::string_view selection,Radio& out) {
     if(const auto p=ui::satellite_power_selection(selection);p&&!p->automatic()&&
@@ -70,10 +75,6 @@ void matrix_settings(const matrix_ui::Controller& matrix,Radio& out,bool satelli
         const auto index=target=="auto"||target=="ao7-pair"?
             matrix.radio_index():selected_matrix_mode(target);
         if(index)out.norad=static_cast<std::uint32_t>(satellite::catalog()[*index].norad);
-    }
-    if(const auto link=matrix.virtual_link_budget()) {
-        out.margin_db=link->second;
-        out.required_cn0_db=link->first-link->second;
     }
     if(satellite_active)fixed_power(matrix.field(F::satellite_power).selected,out);
 }
@@ -110,7 +111,11 @@ virtual_radio::Radio virtual_settings(const legacy_ui::Controller& legacy,
     else if(matrix_satellite||(!satellite&&modem=="matrix"))
         matrix_settings(matrix,result,matrix_satellite);
     else legacy_settings(legacy,result,satellite&&legacy.satellite_tracking());
-    if(modem=="fast")fast_settings(fast,result);
+    // A tuner supplies the site and rig plan, never another modem's budget.
+    if(modem=="matrix"||modem=="fast") {
+        const auto link=modem=="matrix"?matrix.virtual_link_budget():fast.virtual_link_budget();
+        if(link)result.link_budget(link->first,link->second);
+    } else if(modem=="legacy")result.practice=legacy_practice(legacy.field(F::legacy_profile).selected);
     return result;
 }
 }

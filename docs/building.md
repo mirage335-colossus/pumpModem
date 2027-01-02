@@ -455,6 +455,9 @@ should create a library, fetch recordings or publish them.
 
 The GUI test group includes `virtual_*` checks for process lifecycle, tuned
 audio, real FT decode, recording consent, archive validation and propagation.
+The [practice checks](validation.md#virtual-legacy-practice-levels) include
+`virtual_practice` for live HF and RS-44, and `virtual_replay` for generated
+callers and recorded levels.
 The native virtual GUI test sets a private ALSA configuration with only
 a null output. It checks monitor switching without using a real speaker.
 The test executables have separate directories to avoid opening an

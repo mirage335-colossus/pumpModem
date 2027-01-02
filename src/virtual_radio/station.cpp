@@ -25,7 +25,7 @@ namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 constexpr double interval = double(block_size) / sample_rate;
-constexpr std::uint32_t version = 0x44505604;
+constexpr std::uint32_t version = 0x44505605;
 constexpr int noise_levels[] = {0,3,6,10,20,30,-3,-10,-30,-60};
 constexpr unsigned rates[] = {1,2,6,60,1440};
 bool valid_rate(unsigned rate) { return std::ranges::find(rates,rate)!=std::end(rates); }
@@ -78,6 +78,7 @@ bool valid(const Input& input) {
        (b.complete&&input.transmitting))return false;
     return input.listening<=1 && input.transmitting<=1 && r.rx_hz>=1 && r.rx_hz<=1e11 &&
         r.tx_hz>=1 && r.tx_hz<=1e11 && r.rx_mode<=Mode::if12 && r.tx_mode<=Mode::fm &&
+        r.practice<=Practice::morse && r.cn0_valid<=1 &&
         r.antenna_gain_dbi>=-12 && r.antenna_gain_dbi<=40 &&
         r.indoor_loss_db>=0 && r.indoor_loss_db<=23 && r.downlink_loss_db>=100 && r.downlink_loss_db<=200 &&
         r.power_w>=0 && r.power_w<=1e6 && std::abs(r.margin_db)<=300 &&

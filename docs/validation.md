@@ -816,6 +816,58 @@ was involved.
 
 ## Virtual transceiver
 
+### Virtual Legacy practice levels
+
+The former fixed FT amplitudes implied about +51 to +56 dB S/N against
+the synthetic floor in 2,500 Hz. A live terrestrial pair had unity gain
+at 10 W. The [practice model](virtual-transceiver.md#legacy-practice-levels)
+uses the real-audio noise density from 0.00045 RMS over 24 kHz. For an
+S/N of S dB in 2,500 Hz, the nominal signal RMS is
+`0.00045 × sqrt(2500 / 24000) × 10^(S / 20)`. The −5 dB example
+corresponds to about 76.8 dB attenuation of a full-drive 0.8 peak FT
+waveform. This conversion describes digital levels. Actual RF path loss
+depends on the stations and propagation.
+
+The [Cedar Park 40 m FT8 log](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/analysis/ft8-jt9.txt)
+contains 76 decodes from −22 to +20 dB with median −5 dB. The
+[RS-44 FT4 comparison](../_ref/satellite/Astra-6.3/rs44-highland-reception.md)
+has 91 successful decodes from −19 to +3 dB with median −6 dB.
+Both samples exclude missed calls. The latter is a separate satellite
+reference and does not set either endpoint of a simulated pass. The
+synthetic weak tail and the PSK, MFSK and Morse offsets remain assumptions.
+
+* [Replay](../tests/test_virtual_replay.cpp) projected the generated FT8
+  carriers near −5 and +8 dB in one slot and +20 dB in a later slot.
+  Retuning preserved the first level. The native browser recovered
+  ordinary FT8 and FT4 and missed the −30 dB FT8 caller.
+* [Live practice](../tests/test_virtual_practice.cpp) measured about
+  −5 dB nominal, −11 dB at half drive and +1 dB at 40 W. Native BPSK31,
+  Olivia 8/250 and Morse recovered the exact phrase. On 26 December 2026
+  at 13:40 UTC a 10 W FT4 transmission through RS-44 with 12 dBi tracking
+  antennas at both sites decoded using public orbit corrections. Adding
+  +30 dB noise prevented exact recovery of both BPSK31 and satellite FT4.
+  The [separate pass sweep](../tests/test_virtual_satellite.cpp) with
+  0 dBi verticals at the same sites gave modeled levels from −84.2 to
+  −12.8 dB across 75 positions at 10 s spacing. These are nominal levels
+  before local interference. The sweep makes no claim about decode rate.
+* The [controller check](../tests/test_virtual_pass.cpp) exposed a
+  near-zero negative Matrix Console threshold that previously selected
+  the missing-estimate fallback. The receiver now declares validity
+  separately and retains its own budget under Legacy satellite tracking.
+  The [scene check](../tests/test_virtual_scene.cpp) exercises 0 and
+  −3 dB-Hz thresholds against the modeled signal and floor. The separate
+  [two-process Matrix checks](#virtual-matrix-satellite-exchange) still
+  recovered the ordinary short exchange and rejected the noisy one.
+
+The Linux Release FLTK build passed all 20 `virtual_*` cases across
+focused runs, including the Tunnel GUI exchange and aged-pass rejection.
+Replay and live practice each passed three consecutive runs. A first
+weak-input check left the previous full-drive waveform in the transmitter
+filter. After unkeying and draining before the next transmission, the
+Matrix receiver left the weak carrier near −4.6 dB while attenuating a
+stronger one to about +8 dB for a 40 dB-Hz threshold. These were virtual
+checks with the short Matrix profile. No physical radio was used.
+
 ### Virtual pass diagnostics
 
 #### Two-process GUI reproduction, 31 December 2026
