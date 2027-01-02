@@ -1,0 +1,50 @@
+2027-01-02T01:44:55,335618385+00:00
+ 0 [Generic        ]: HDA-Intel - HD-Audio Generic
+                      HD-Audio Generic at 0xfd5c8000 irq 93
+ 1 [Generic_1      ]: HDA-Intel - HD-Audio Generic
+                      HD-Audio Generic at 0xfd5c0000 irq 94
+ 2 [CODEC          ]: USB-Audio - USB Audio CODEC
+                      Burr-Brown from TI USB Audio CODEC at usb-0000:07:00.4-2.2, full speed
+total 0
+lrwxrwxrwx 1 root root 12 Jan  1 19:37 usb-Burr-Brown_from_TI_USB_Audio_CODEC-00 -> ../controlC2
+1402220
+/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui
+1402222
+/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui
+1402263
+/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui
+lrwx------ 1 user user 64 Jan  1 19:44 7 -> /dev/snd/pcmC2D0c
+lrwx------ 1 user user 64 Jan  1 19:44 8 -> /dev/ttyUSB0
+1402264
+/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui
+closed
+state: RUNNING
+owner_pid   : 1402448
+trigger_time: 2099666.780262926
+tstamp      : 0.000000000
+delay       : 672
+avail       : 672
+avail_max   : 1056
+-----
+hw_ptr      : 14036544
+appl_ptr    : 14035872
+Simple mixer control 'PCM',0
+  Capabilities: pvolume pswitch pswitch-joined
+  Playback channels: Front Left - Front Right
+  Limits: Playback 0 - 128
+  Mono:
+  Front Left: Playback 105 [82%] [-23.00dB] [on]
+  Front Right: Playback 105 [82%] [-23.00dB] [on]
+       Server: 74.50.48.56 (0.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: CC093677
+    Precision: 1us (-24)
+Root distance: 34.629ms (max: 5s)
+       Offset: -51.318ms
+        Delay: 24.098ms
+       Jitter: 90.849ms
+ Packet count: 1913
+    Frequency: +8.677ppm

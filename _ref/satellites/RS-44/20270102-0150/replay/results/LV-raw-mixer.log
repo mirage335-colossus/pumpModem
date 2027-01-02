@@ -1,0 +1,5 @@
+fixture=LV-raw mixer_shift=6000 utc_shift=0 RMS=0 expectation=none
+calendars=1 looks=160
+Selected audio device cannot pass both Matrix band edges and the configured search guard
+real=0.121 user=0.061 system=0.026
+exit=1

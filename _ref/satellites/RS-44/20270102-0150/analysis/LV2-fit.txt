@@ -1,0 +1,36 @@
+input=local-evidence/rs44-20270102/analysis/frozen/LV2/LV-RS44-1.adpcm
+analyzed_prefix_bytes=22655077
+decoded_samples=44950906
+first_sample_utc=1798854518.24
+assumed_lag_s=0.17
+packet_origin_p99_minus_p01_s=0.110333442688
+frames=4412
+window_s=0.25
+step_s=0.125
+signal_aperture_hz=20
+Hann_ENBW_hz=6
+noise_reference=4 bands per side at +-64,88,112,136 Hz, each 20 Hz
+even_fit_delta=0.125
+even_fit_offset=-352
+even_log_ratio=2.49739150111
+odd_holdout_log_ratio=2.43377146863
+odd_fit_delta=0
+odd_fit_offset=-352
+odd_log_ratio=2.45462341074
+even_holdout_log_ratio=2.45816045069
+alignment_consistent=1
+track_mid=30 even_offset=-360 odd_offset=-360 even_holdout=2.49063260156 odd_holdout=2.45379047856 accepted=1
+track_mid=90 even_offset=-352 odd_offset=-352 even_holdout=3.01211287351 odd_holdout=3.08806329678 accepted=1
+track_mid=150 even_offset=-348 odd_offset=-352 even_holdout=1.99736182062 odd_holdout=1.91537354437 accepted=1
+track_mid=210 even_offset=-348 odd_offset=-344 even_holdout=2.07128347359 odd_holdout=2.14718407608 accepted=1
+track_mid=270 even_offset=-344 odd_offset=-344 even_holdout=2.25650097839 odd_holdout=2.28390497258 accepted=1
+track_mid=330 even_offset=-344 odd_offset=-340 even_holdout=3.19655507555 odd_holdout=3.023735043 accepted=1
+track_mid=390 even_offset=-344 odd_offset=-340 even_holdout=1.72873918703 odd_holdout=1.44177078068 accepted=1
+track_mid=450 even_offset=-336 odd_offset=-336 even_holdout=1.13079853695 odd_holdout=1.14070305567 accepted=1
+display_delta=0.0625
+display_offset=-352
+qualification=known-template cross-checked diagnostic; untouched_late uses frozen fit and physical reception checks remain required
+untouched_late_utc_boundary=1798855122.54
+untouched_late_windows=2111
+untouched_late_frozen_mean_log_ratio=1.40615866602
+untouched_late_wrong_pattern_log_ratio=-0.144759344492

@@ -1,0 +1,12 @@
+noise_bandwidth_hz=20 carrier_shift_hz=0 injected_snr_db=-999 raw=-0.0790343 measured=nan
+noise_bandwidth_hz=20 carrier_shift_hz=0 injected_snr_db=-3 raw=1.68553 measured=-3.24049
+noise_bandwidth_hz=20 carrier_shift_hz=0 injected_snr_db=0 raw=2.9773 measured=-0.0662457
+noise_bandwidth_hz=20 carrier_shift_hz=0 injected_snr_db=12 raw=12.3276 measured=12.0657
+noise_bandwidth_hz=48 carrier_shift_hz=0 injected_snr_db=-999 raw=-0.0212791 measured=nan
+noise_bandwidth_hz=48 carrier_shift_hz=0 injected_snr_db=-3 raw=1.80277 measured=-2.88592
+noise_bandwidth_hz=48 carrier_shift_hz=0 injected_snr_db=0 raw=2.99898 measured=-0.0226639
+noise_bandwidth_hz=48 carrier_shift_hz=0 injected_snr_db=12 raw=12.2108 measured=11.9416
+noise_bandwidth_hz=48 carrier_shift_hz=8 injected_snr_db=-999 raw=0.0530211 measured=-19.1068
+noise_bandwidth_hz=48 carrier_shift_hz=8 injected_snr_db=-3 raw=1.88822 measured=-2.63906
+noise_bandwidth_hz=48 carrier_shift_hz=8 injected_snr_db=0 raw=3.12183 measured=0.220264
+noise_bandwidth_hz=48 carrier_shift_hz=8 injected_snr_db=12 raw=12.3084 measured=12.0454

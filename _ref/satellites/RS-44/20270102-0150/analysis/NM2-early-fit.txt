@@ -1,0 +1,12 @@
+input=early/NM2/LV-RS44-1.adpcm
+analyzed_prefix_bytes=2809056
+decoded_samples=5573568
+first_sample_utc=1798854850.61
+assumed_lag_s=0.17
+packet_origin_p99_minus_p01_s=1.24150013924
+frames=578
+window_s=0.25
+step_s=0.125
+signal_aperture_hz=20
+Hann_ENBW_hz=6
+noise_reference=4 bands per side at +-64,88,112,136 Hz, each 20 Hz

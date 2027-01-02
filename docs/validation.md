@@ -270,6 +270,48 @@ Linux Release build from the working tree based on `7f413c2e`, SHA-256
 | `build/dev/datapump-gui` | `904f5ccbcdf3074c7f50f215a258f0fc44d3ab6a83313d1876885e55c3a06feb` |
 | `build/dev/virtual-tests/gui/test_virtual_gui` | `c99f03679af5dbd1a0912fa707a6b8943967903da41bfb8e57e9f74a9367c312` |
 
+## RS-44 live Matrix FSK and Wide IF, 2 January 2027 UTC
+
+The [pass record](../_ref/satellites/RS-44/20270102-0150/README.md) ties
+the operator's scheduled `ab3pi` to public address 878347131. The normal
+GUI committed 01:55:24.288 UTC, one 2.048 s opening after the window began.
+The USB trigger mapped to 01:55:24.288392 on the same host clock. ALSA
+accepted 23,592,960 stereo frames at 48 kHz. The fresh CelesTrak elements
+checked the reservation and supplied all receiver geometry. The running
+GUI's element epoch was unverified. The older local orbit differed by at
+most 0.266 Hz at Cedar Park during the reservation. The shared cache was
+updated after the pass.
+
+The [independent recordings](../_ref/satellites/RS-44/20270102-0150/web/README.md)
+from Loveland and NG5P each yielded DATA 1004 at the correct address and
+completed at the qualified local pass end. Neither site had room for a
+second 491.52 s word. New York and West Virginia missed. New Mexico had
+gaps. Full-word [excess SNR in 20 Hz](../_ref/satellites/RS-44/20270102-0150/analysis/README.md)
+was +10.57 and +12.07 dB at the two successful sites. The keyed analysis
+was separate from receiver acquisition.
+
+The [same desktop executable](../_ref/satellites/RS-44/20270102-0150/desktop/README.md)
+displayed the correct text, address and message completion on three
+private desktops. It decoded the original Loveland audio, the tracked
+−2640 Hz displacement (approximately −3 kHz total), and the tracked
++3000 Hz displacement with 0.26 RMS added Gaussian noise before a common
+×0.25 gain. All five public calendars were restored. For the latter case,
+[measured input SNR](../_ref/satellites/RS-44/20270102-0150/analysis/if-snr/measurement.txt)
+fell from +10.66 to +6.83 dB in 20 Hz. Public receiver scores are a
+separate statistic. [Native 160-look tests](../_ref/satellites/RS-44/20270102-0150/replay/README.md)
+recovered both near-edge projections at approximately ±3 kHz total error.
+The original −3000 Hz addition gave about −3352 Hz total and missed.
+A +60 s time error, a +6000 Hz tracked mixer error and stronger raw noise
+controls also missed. These are paired results from one recorded pass,
+with an HF response model for the tracking cases. They do not establish
+physical UHF filter response, receiver sensitivity thresholds or RF watts.
+
+The on-air GUI could show a prior handoff warning during verified playback.
+The panel now puts current monitor errors or verified status first and
+explicitly labels earlier history. The separate `test_satellite_live`
+executable passed with the memory-only IC-7100, including history before,
+during and after Auto TX. The display change postdates the on-air binary.
+
 ## RS-44 receive and transmit evidence, 1 January 2027 UTC
 
 ### Doppler tracking and pass-end completion

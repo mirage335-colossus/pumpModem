@@ -600,7 +600,17 @@ void SatellitePanel::commit_link(std::optional<double> accepted,std::string erro
     dirty_=true;
 }
 std::string SatellitePanel::console_notice() const {
-    if(!handoff_warning_.empty())return handoff_warning_;
+    if(!handoff_warning_.empty()) {
+        // A previous release can have failed even though the new DATA
+        // split passed verification. Never let that history mask a live
+        // fault or the current monitor's actual PTT state.
+        if(monitoring_&&transmitting_watts_&&monitor_) {
+            auto current=monitor_->transmit_error();
+            if(current.empty()&&monitor_->transmit_ready())current=monitor_->status();
+            if(!current.empty())return current+" · Previous handoff · "+handoff_warning_;
+        }
+        return handoff_warning_;
+    }
     if(!link_error_.empty())return link_error_;
     if(monitoring_) {
         const auto& operation=field(F::satellite_operation).selected;
@@ -3935,7 +3945,10 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             s<<(live?"AO-7 · A before peak, B after · two live trains · verify both paths":
                      "AO-7 · simulation follows the modeled active mode")<<'\n';
         if(!notice_.empty())s<<notice_<<'\n';
-        if(!handoff_warning_.empty())s<<handoff_warning_<<'\n';
+        if(!handoff_warning_.empty()) {
+            if(monitoring_&&transmitting_watts_)s<<"Previous handoff · ";
+            s<<handoff_warning_<<'\n';
+        }
         if(!link_error_.empty())s<<link_error_<<'\n';
         if(operation=="track"&&field(F::satellite_target).selected!="auto"&&!active_) {
             for(std::size_t i=0;i<entries_.size();++i)

@@ -1,0 +1,27 @@
+tracked_segments=17702 predicted_radio_writes=9668 dial_min_hz=435625034 dial_max_hz=435639275 modeled_if_center_min_hz=11999.500036 modeled_if_center_max_hz=12000.4999931
+tracked_tone_utc=1798854800.5 rf_shift_hz=-2640 source_residual_hz=-3000 modeled_IF_offset_hz=-5640 response_error_db=0.0018584143454985214
+tracked_tone_utc=1798854800.5 rf_shift_hz=-2640 source_residual_hz=0 modeled_IF_offset_hz=-2640 response_error_db=-0.0011626537849784352
+tracked_tone_utc=1798854800.5 rf_shift_hz=-2640 source_residual_hz=3000 modeled_IF_offset_hz=360 response_error_db=-0.003562377687901486
+tracked_tone_utc=1798855242.4999793 rf_shift_hz=-2640 source_residual_hz=-3000 modeled_IF_offset_hz=-5640 response_error_db=0.0019057504337933529 image_offset_hz=-8264 rejection_relative_to_signal_db=-68.688198677023436
+tracked_tone_utc=1798855242.4999793 rf_shift_hz=-2640 source_residual_hz=0 modeled_IF_offset_hz=-2640 response_error_db=-0.0012862164719358803
+tracked_tone_utc=1798855242.4999793 rf_shift_hz=-2640 source_residual_hz=3000 modeled_IF_offset_hz=360 response_error_db=-0.003654830455921583
+tracked_tone_utc=1798855684.4999793 rf_shift_hz=-2640 source_residual_hz=0 modeled_IF_offset_hz=-2640 response_error_db=-0.0010880393656424344 image_offset_hz=-8728 rejection_relative_to_signal_db=-68.378940445891516
+tracked_tone_utc=1798855684.4999793 rf_shift_hz=-2640 source_residual_hz=3000 modeled_IF_offset_hz=360 response_error_db=-0.003524126204335861
+receipt_origin_p01=1798854518.4115834
+receipt_origin_p99_minus_p01_s=0.1744999885559082
+packet_rows=19781
+source_samples=56711900
+first_source_frame=13516244
+last_source_frame_exclusive=55996243
+first_sample_utc=1798854800
+last_sample_exclusive_utc=1798855684.9999793
+output_samples=42479999
+minimum_predicted_if_hz=11999.500036001205
+maximum_predicted_if_hz=12000.499993145466
+modeled_rf_reference_shift_hz=-2640
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+9fb7297be0b4c0513a677d2628f89acf9c22addd4af856677cf38c43a88625e6  session.txt
+784bb8144b472e3375fb6af108f2687c537a4ab4ff8a38e2d054fc95ccbb942f  capture.tsv
+8fc308d0d589ab5d1548d20ebf4533461755f120e82ce410d2b412235561aa6a  capture.f32le

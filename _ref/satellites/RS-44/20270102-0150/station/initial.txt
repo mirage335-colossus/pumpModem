@@ -1,0 +1,19 @@
+2027-01-02T01:42:43,542346079+00:00
+912dde4317e7bbb2ff5abd64362646d89bcd6b49bdf9e0dbf6fd4258f5f7746e  /proc/1402220/exe
+912dde4317e7bbb2ff5abd64362646d89bcd6b49bdf9e0dbf6fd4258f5f7746e  /proc/1402222/exe
+912dde4317e7bbb2ff5abd64362646d89bcd6b49bdf9e0dbf6fd4258f5f7746e  /proc/1402263/exe
+912dde4317e7bbb2ff5abd64362646d89bcd6b49bdf9e0dbf6fd4258f5f7746e  /proc/1402264/exe
+912dde4317e7bbb2ff5abd64362646d89bcd6b49bdf9e0dbf6fd4258f5f7746e  ../../../build/dev/datapump-gui
+       Server: 74.50.48.56 (0.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: CC093677
+    Precision: 1us (-24)
+Root distance: 34.629ms (max: 5s)
+       Offset: -51.318ms
+        Delay: 24.098ms
+       Jitter: 90.849ms
+ Packet count: 1913
+    Frequency: +8.677ppm

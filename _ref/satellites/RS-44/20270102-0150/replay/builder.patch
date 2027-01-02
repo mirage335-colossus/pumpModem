@@ -1,0 +1,19 @@
+--- a/build_raw.cpp
++++ b/build_raw.cpp
+@@ -3,6 +3,7 @@
+ #include "search_fft.hpp"
+ 
+ #include <array>
++#include <cstdlib>
+ #include <bit>
+ #include <complex>
+ #include <numbers>
+@@ -17,7 +18,7 @@
+ namespace fs = std::filesystem;
+ constexpr double rate = 48000.;
+ constexpr double receiver_dial = 435622000.;
+-constexpr double pass_end = 1798767847.3055358;
++double pass_end = [] { const auto* value=std::getenv("RS44_PASS_END_UTC"); return value ? std::stod(value) : 1798767847.3055358; }();
+ struct Point { double utc, rf, elevation, range_rate; };
+ 
+ std::vector<Point> orbit(const fs::path& file) {

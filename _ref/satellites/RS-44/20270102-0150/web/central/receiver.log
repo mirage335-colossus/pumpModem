@@ -1,0 +1,26 @@
+Public OpenWebRX receiver: NG5P / Arkansas
+Endpoint: wss://owrxp.ng5p.com/ws/
+Receiver location reported by server: 34.81, -92.21
+Recording permission: allow_audio_recording=true
+Observed initial client count: 2 (the counter later varied between 2 and 3)
+
+Observed setup sequence (UTC, from Node Date.now() in capture stdout):
+2027-01-02T01:45:48.407Z connection started
+2027-01-02T01:45:48.971Z initial profile rtlsdr-a / 14.1 MHz, 2.56 MHz sample rate
+2027-01-02T01:45:49.194Z selected independent receiver 6ff59c6b-9ecc-4cc5-ad9d-d782b459ba69|442a0813-3e51-4947-8228-f2f0b5bc8c2f, "RTL-SDR v3 70cm Satellites"
+2027-01-02T01:45:50.506Z selected profile center 436.500 MHz, sample rate 2.400 MHz, ADPCM, recording permitted
+2027-01-02T01:45:50.696Z audio capture started; requested USB dial 435.622 MHz, 90–23000 Hz audio passband, 48 ksample/s
+
+Capture files:
+AR-RS44-20270102-1.adpcm — raw OpenWebRX ADPCM payload bytes, with each packet's one-byte message marker removed
+AR-RS44-20270102-1.tsv — UTC packet-arrival milliseconds, cumulative payload bytes, commanded dial Hz
+
+Last observed packet: 2027-01-02T02:18:27.074Z, cumulative payload 47,325,182 bytes, dial 435,622,000 Hz.
+The client was stopped by the capture operator after the requested 02:18Z coverage. The tool session ended without a receiver-side close message; the payload and packet map were present on disk and no longer growing at the final stat.
+
+Earlier central candidates:
+- Fort Worth (sdr2.hamencounters.com, GPS 32.821796,-97.319701) allowed recording but exposed no UHF profile, so no audio was recorded.
+- North Texas (openweb.kwolf.us, GPS 33.651711,-97.376757) exposed only a 70cm repeater profile and could not cover 435.622 MHz.
+- Highland, Wisconsin archive identified wm9h.asuscomm.com (GPS 43.0004,-88.025), previously at its 3-client limit; profiles observed in archived probe did not cover 435.622 MHz. No live connection or profile switch was attempted there.
+
+This log records observed receiver setup and capture facts. It does not establish decoded payload or prove that a satellite signal was present throughout the recording.

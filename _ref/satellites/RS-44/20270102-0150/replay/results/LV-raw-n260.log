@@ -1,0 +1,15 @@
+fixture=LV-raw mixer_shift=0 utc_shift=0 RMS=.26 expectation=none
+calendars=1 looks=160
+scout sample=2200 offset=0 supported=0
+scout sample=1368600 offset=-468.75 supported=1
+scout sample=3509000 offset=0 supported=1
+scout sample=3613000 offset=-421.875 supported=1
+scout sample=3735000 offset=-820.3125 supported=1
+scout sample=3801400 offset=-328.125 supported=1
+receipt=0 ordinal=878347131 score=11.9796552658 cutoff=8.8509349823 carrier=125 payload=1004
+receipt=3 ordinal=878347371 score=0 cutoff=0 carrier=0
+scout sample=6956386 offset=0 supported=0
+SUMMARY shift=0 date_shift=0 noise_rms=0.26 DATA=1 complete=1 pass_end=1 no_room=1 gaps=1 maximum=11.9796552658 cutoff=8.8509349823 workers=2 peak_backlog=1999118 seconds=87.219358199
+Negative control admitted recorded DATA
+real=87.325 user=92.454 system=1.132
+exit=1

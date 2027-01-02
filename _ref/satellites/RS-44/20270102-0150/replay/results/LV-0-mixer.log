@@ -1,0 +1,6 @@
+fixture=LV-0 mixer_shift=6000 utc_shift=0 RMS=0 expectation=none
+calendars=1 looks=160
+scout sample=2200 offset=0 supported=0
+SUMMARY shift=6000 date_shift=0 noise_rms=0 DATA=0 complete=0 pass_end=0 no_room=0 gaps=1 maximum=5.19357299805 cutoff=8.8509349823 workers=2 peak_backlog=138062 seconds=84.597635308
+real=84.657 user=101.127 system=1.082
+exit=0

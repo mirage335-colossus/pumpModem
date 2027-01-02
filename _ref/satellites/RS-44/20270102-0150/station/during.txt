@@ -1,0 +1,16 @@
+2027-01-02T01:55:57,052813516+00:00
+lrwx------ 1 user user 64 Jan  1 19:54 15 -> /dev/snd/pcmC2D0p
+lrwx------ 1 user user 64 Jan  1 19:54 16 -> /dev/snd/controlC2
+lrwx------ 1 user user 64 Jan  1 19:44 8 -> /dev/ttyUSB0
+state: RUNNING
+owner_pid   : 1446754
+trigger_time: 2100588.137169451
+tstamp      : 0.000000000
+delay       : 5280
+avail       : 240
+avail_max   : 1200
+-----
+hw_ptr      : 1573680
+appl_ptr    : 1578240
+    PID     TID COMMAND
+1402263 1446754 datapump-gui

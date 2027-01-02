@@ -1,0 +1,6 @@
+fixture=WV-raw mixer_shift=0 utc_shift=0 RMS=0 expectation=word
+calendars=1 looks=160
+scout sample=2200 offset=0 supported=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 pass_end=0 no_room=0 gaps=1 maximum=5.4060883522 cutoff=8.8509349823 workers=2 peak_backlog=133262 seconds=82.369986147
+RS-44 replay did not recover exactly one DATA word
+real=82.485 user=88.079 system=1.072

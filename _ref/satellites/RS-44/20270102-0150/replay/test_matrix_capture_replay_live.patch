@@ -1,0 +1,51 @@
+--- a/tests/test_matrix_capture_replay.cpp
++++ b/tests/test_matrix_capture_replay.cpp
+@@ -349,7 +349,8 @@
+ }
+ 
+ void rs44_capture(const std::string& directory, double shift, double date_shift, bool automatic,
+-                  double noise_rms, std::string_view expectation) {
++                  double noise_rms, std::string_view expectation, std::uint64_t expected_ordinal,
++                  std::uint16_t expected_payload) {
+     require(std::isfinite(shift) && std::abs(shift)<=7500.,"Invalid replay mixer shift");
+     require(std::isfinite(date_shift)&&std::abs(date_shift)<=120.,"Invalid replay UTC shift");
+     require(std::isfinite(noise_rms)&&noise_rms>=0.&&noise_rms<=1.,"Invalid added noise RMS");
+@@ -421,7 +422,7 @@
+             std::cout<<'\n';
+             if(r.decision==Decision::data) {
+                 ++data;
+-                correct &= r.payload==1004 && r.ordinal==878304252 && r.score>=r.cutoff;
++                correct &= r.payload==expected_payload && r.ordinal==expected_ordinal && r.score>=r.cutoff;
+             }
+             if(r.decision==Decision::complete) {
+                 ++complete;pass_end+=r.satellite_pass_end;no_room+=r.satellite_pass_no_room;
+@@ -443,20 +444,24 @@
+         <<" seconds="<<std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count()<<'\n';
+     require(correct,"Recorded acquisition admitted an incorrect payload or address");
+     if(std::abs(date_shift)>12.||expectation=="none")require(data==0,"Negative control admitted recorded DATA");
+-    else if(expectation=="word"||(date_shift==0. && !noise_rms && (shift==0. || shift==320.)))
++    else if(expectation=="word")
++        require(data==1,"RS-44 replay did not recover exactly one DATA word");
++    else if(date_shift==0. && !noise_rms && (shift==0. || shift==320.))
+         require(data==1&&complete==1&&pass_end==1&&no_room==1,
+-                "RS-44 replay did not recover its word and establish completion at pass end");
++                "Historical RS-44 replay did not recover its word and establish completion at pass end");
+ }
+ }
+ 
+ int main(int argc,char** argv) try {
+     std::cout<<std::setprecision(12);
+-    if (argc>=3 && argc<=7 && (std::string_view(argv[1])=="--rs44"||std::string_view(argv[1])=="--rs44-auto")) {
++    if (argc>=3 && argc<=9 && (std::string_view(argv[1])=="--rs44"||std::string_view(argv[1])=="--rs44-auto")) {
+         rs44_capture(argv[2],argc>=4?std::stod(argv[3]):0.,argc>=5?std::stod(argv[4]):0.,
+-                     std::string_view(argv[1])=="--rs44-auto",argc>=6?std::stod(argv[5]):0.,argc>=7?argv[6]:"");
++                     std::string_view(argv[1])=="--rs44-auto",argc>=6?std::stod(argv[5]):0.,
++                     argc>=7?argv[6]:"",argc>=8?std::stoull(argv[7]):878304252,
++                     argc>=9?std::stoul(argv[8]):1004);
+         return 0;
+     }
+-    require(argc==1,"usage: test_matrix_capture_replay [--rs44|--rs44-auto capture-directory [mixer-shift-hz [utc-shift-seconds [noise-rms [word|none]]]]]");
++    require(argc==1,"usage: test_matrix_capture_replay_live [--rs44|--rs44-auto capture-directory [mixer-shift-hz [utc-shift-seconds [noise-rms [word|none [expected-ordinal [expected-payload]]]]]]]");
+     exact_capture();
+     dated_capture_origin();
+     clock_loss();

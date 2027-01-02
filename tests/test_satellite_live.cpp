@@ -27,6 +27,14 @@
 #include <string>
 #include <thread>
 
+namespace datapump::gui::matrix_ui {
+struct SatellitePanelTestAccess {
+    static void set_handoff_warning(SatellitePanel& panel,std::string warning) {
+        panel.handoff_warning_=std::move(warning);
+    }
+};
+}
+
 namespace {
 using namespace std::chrono_literals;
 namespace ui=datapump::gui::ui;
@@ -1270,6 +1278,10 @@ void controlled_playback() {
         check(tx_radio->key_entered==!denied&&(nonzero_blocks>0)==!denied,"failed open keyed or good playback emitted no PCM");
     }
     wait_for_if(5.);
+    const std::string prior_handoff="Satellite control released · Radio state unknown, verify dials and split";
+    datapump::gui::matrix_ui::SatellitePanelTestAccess::set_handoff_warning(panel,prior_handoff);
+    check(panel.console_notice()==prior_handoff,
+          "inactive panel hid the unresolved prior radio handoff warning");
     // Move the fixture clock across the descending 65–60° Matrix ramp
     // while a single CI-V transmit lease holds the VHF uplink.
     using Bytes=FakeRadio::Bytes;
@@ -1278,6 +1290,11 @@ void controlled_playback() {
     auto drive=panel.transmit_power();
     check(drive.ready&&drive.ready({})&&drive.heartbeat&&drive.heartbeat()&&keyed()&&
           owner->rf_power_level()==255,"Auto ramp did not start with a keyed, verified 50 W split");
+    const auto current_status=owner->status();
+    const auto active_notice=panel.console_notice();
+    check(!current_status.empty()&&
+          active_notice.starts_with(current_status+" · Previous handoff · "+prior_handoff),
+          "verified live TX was obscured by the prior handoff warning");
     Bytes rx_power;
     {
         std::lock_guard lock(tx_radio->mutex);
@@ -1307,6 +1324,8 @@ void controlled_playback() {
     }
     drive.finish();
     check(panel.end_transmit().empty()&&!keyed(),"Matrix ramp did not release PTT");
+    check(panel.console_notice()==prior_handoff,
+          "prior handoff warning disappeared after current verified TX ended");
     wait_for_if(offset+1.);
     {
         std::lock_guard lock(tx_radio->mutex);

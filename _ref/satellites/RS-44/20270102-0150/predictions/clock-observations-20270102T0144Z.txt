@@ -1,0 +1,10 @@
+Read-only UTC synchronization observations for the armed RS-44 pass
+
+Host clock sample: 2027-01-02T01:44:55.993604644Z (`date -u -Ins`).
+Independent direct UDP NTP probes were made to time.google.com, time.cloudflare.com, and pool.ntp.org around 2027-01-02T01:43:36Z (six exchanges). Offsets relative to host were +17.25, -0.87, +13.11, +2.03, +3.28, and -4.30 ms; RTTs 35-101 ms; median offset about +2.66 ms. Each exchange was bounded by its measured RTT. Parent reports systemd-timesyncd status offset -51 ms and jitter 90 ms; that status was not independently re-read in this agent's environment. No clock settings were changed.
+
+Fresh official CelesTrak HTTPS GP OMM responses for NORAD 44909 (individual query and Amateur group query) both contain epoch 2027-01-01T13:58:34.695264 UTC, mean motion 12.79751124 rev/day, inclination 82.5193 deg, node 207.8689 deg, eccentricity 0.0218132. Files: 44909-OMM.kvn and amateur-OMM.kvn. CelesTrak response's CREATION_DATE and ORIGINATOR fields are blank; epoch is the useful freshness marker.
+
+The newest cached RS-44 OMM found in /home/user/.local/share/datapump/satellites-predictions is 2027-01-01-01_15-OMM.kvn, epoch 2026-12-31T13:35:04.507296085 UTC. Fresh CelesTrak epoch is 24h 23m 30.187968s newer. The newest overall cache filename (2027-01-01-23_06-OMM.kvn) has no RS-44 entry. This establishes a newer orbit source is available, not which element set the already armed GUI loaded. No GUI cache, active schedule, clock, radio, or device was changed.
+
+A bounded local forecast used the application's C++ Orbit/predict_passes code at host UTC 2027-01-02T01:46:51Z, 5-degree rise/set threshold, Cedar Park site (30.5129 N, -97.8187 E, 286 m). Both fresh and cached OMMs gave next rise 01:50:43Z, peak 01:59:35Z at about 47.1 degrees, set 02:09:05Z. Fresh versus cached differed by about 0.01 s at rise/peak and <0.02 s at set for this pass. The armed 01:55:22–02:03:33Z interval lies within this predicted pass. This is geometric forecast comparison, not proof of which data the GUI loaded or of frequency tracking correctness.

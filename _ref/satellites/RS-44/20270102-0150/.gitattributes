@@ -1,0 +1,12 @@
+# Preserve the raw OpenWebRX payloads and original CelesTrak HTTP body bytes.
+web/**/*.adpcm binary
+predictions/*-OMM.kvn -text
+predictions/44909-OMM.kvn -diff
+predictions/amateur-OMM.kvn -diff
+# The reference CSV writer uses CRLF. Preserve measurement and patch bytes.
+analysis/*.csv -text whitespace=cr-at-eol
+replay/*.patch -text whitespace=-blank-at-eol
+# Preserve empty final telemetry fields, CSV writer CRLF and OMM terminator.
+station/alsa.tsv -text whitespace=-blank-at-eol
+desktop/status.tsv -text whitespace=cr-at-eol
+predictions/2027-01-02-02_11-OMM.kvn -text whitespace=-blank-at-eof

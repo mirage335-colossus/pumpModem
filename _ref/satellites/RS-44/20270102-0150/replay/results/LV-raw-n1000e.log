@@ -1,0 +1,7 @@
+fixture=LV-raw-n1000e mixer_shift=0 utc_shift=0 RMS=0 expectation=word
+calendars=1 looks=160
+scout sample=2200 offset=0 supported=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 pass_end=0 no_room=0 gaps=1 maximum=5.50890636444 cutoff=8.8509349823 workers=2 peak_backlog=138062 seconds=79.478123647
+RS-44 replay did not recover exactly one DATA word
+real=79.559 user=94.665 system=0.855
+exit=1

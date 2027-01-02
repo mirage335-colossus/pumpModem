@@ -1,0 +1,165 @@
+1798854617631 NM ws://www.kd5oh.net:8073/ws/ USB 435622000 90-23000 Hz 48000 sps, stop 2027-01-02T02:11:00.000Z
+1798854618057 NM clients 1
+1798854618208 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798854618208 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798854618697 NM config 99500000 3200000 adpcm true rtlsdr FM Broadcast M3 {"lat":32.74884,"lon":-105.9776}
+1798854621914 NM UHF [{"id":"rtlsdr|433 MHZ ISM","name":"RTL-SDR 433 MHZ ISM"},{"id":"rtlsdr|428-430 UHF","name":"RTL-SDR 428-430 UHF"},{"id":"rtlsdr|430-432 UHF","name":"RTL-SDR 430-432 UHF"},{"id":"rtlsdr|432-434 UHF","name":"RTL-SDR 432-434 UHF"},{"id":"rtlsdr|434-436 UHF","name":"RTL-SDR 434-436 UHF"},{"id":"rtlsdr|438-440 UHF","name":"RTL-SDR 438-440 UHF"},{"id":"rtl2|433 MHZ ISM","name":"RTL-2 433 MHZ ISM"},{"id":"rtl2|428-430 UHF","name":"RTL-2 428-430 UHF"},{"id":"rtl2|430-432 UHF","name":"RTL-2 430-432 UHF"},{"id":"rtl2|432-434 UHF","name":"RTL-2 432-434 UHF"},{"id":"rtl2|434-436 UHF","name":"RTL-2 434-436 UHF"},{"id":"rtl2|438-440 UHF","name":"RTL-2 438-440 UHF"},{"id":"sdrplay|ism433","name":"SDRPlay 433MHz ISM"}]
+1798854621914 NM select rtl2|434-436 UHF RTL-2 434-436 UHF
+1798854622352 NM config null null adpcm true rtlsdr null {"lat":32.74884,"lon":-105.9776}
+1798854623061 NM config 435000000 2048000 adpcm true rtl2 434-436 UHF {"lat":32.74884,"lon":-105.9776}
+1798854623165 NM NM3-RS44-1 start 435000000 435622000
+1798854625814 NM NM3-RS44-1 audio 1466
+1798854640824 NM NM3-RS44-1 audio 362830
+1798854656055 NM NM3-RS44-1 audio 706050
+1798854671353 NM NM3-RS44-1 audio 1058342
+1798854686396 NM NM3-RS44-1 audio 1446422
+1798854701703 NM NM3-RS44-1 audio 1811318
+1798854716741 NM NM3-RS44-1 audio 2183262
+1798854731967 NM NM3-RS44-1 audio 2546142
+1798854745082 NM NM3-RS44-1 closed 1006 2788062
+1798854754545 NM clients 1
+1798854754673 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798854754673 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798854755204 NM config 99500000 3200000 adpcm true rtlsdr FM Broadcast M3 {"lat":32.74884,"lon":-105.9776}
+1798854758608 NM UHF [{"id":"rtlsdr|433 MHZ ISM","name":"RTL-SDR 433 MHZ ISM"},{"id":"rtlsdr|428-430 UHF","name":"RTL-SDR 428-430 UHF"},{"id":"rtlsdr|430-432 UHF","name":"RTL-SDR 430-432 UHF"},{"id":"rtlsdr|432-434 UHF","name":"RTL-SDR 432-434 UHF"},{"id":"rtlsdr|434-436 UHF","name":"RTL-SDR 434-436 UHF"},{"id":"rtlsdr|438-440 UHF","name":"RTL-SDR 438-440 UHF"},{"id":"rtl2|433 MHZ ISM","name":"RTL-2 433 MHZ ISM"},{"id":"rtl2|428-430 UHF","name":"RTL-2 428-430 UHF"},{"id":"rtl2|430-432 UHF","name":"RTL-2 430-432 UHF"},{"id":"rtl2|432-434 UHF","name":"RTL-2 432-434 UHF"},{"id":"rtl2|434-436 UHF","name":"RTL-2 434-436 UHF"},{"id":"rtl2|438-440 UHF","name":"RTL-2 438-440 UHF"},{"id":"sdrplay|ism433","name":"SDRPlay 433MHz ISM"}]
+1798854758611 NM select rtl2|434-436 UHF RTL-2 434-436 UHF
+1798854759087 NM config null null adpcm true rtlsdr null {"lat":32.74884,"lon":-105.9776}
+1798854759687 NM config 435000000 2048000 adpcm true rtl2 434-436 UHF {"lat":32.74884,"lon":-105.9776}
+1798854759863 NM NM3-RS44-2 start 435000000 435622000
+1798854762530 NM NM3-RS44-2 audio 1466
+1798854777866 NM NM3-RS44-2 audio 335614
+1798854792962 NM NM3-RS44-2 audio 724194
+1798854807985 NM NM3-RS44-2 audio 1088582
+1798854822990 NM NM3-RS44-2 audio 1448438
+1798854833406 NM NM3-RS44-2 closed 1006 1700438
+1798854842925 NM clients 1
+1798854843050 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798854843051 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798854843914 NM config 99500000 3200000 adpcm true rtlsdr FM Broadcast M3 {"lat":32.74884,"lon":-105.9776}
+1798854846994 NM UHF [{"id":"rtlsdr|433 MHZ ISM","name":"RTL-SDR 433 MHZ ISM"},{"id":"rtlsdr|428-430 UHF","name":"RTL-SDR 428-430 UHF"},{"id":"rtlsdr|430-432 UHF","name":"RTL-SDR 430-432 UHF"},{"id":"rtlsdr|432-434 UHF","name":"RTL-SDR 432-434 UHF"},{"id":"rtlsdr|434-436 UHF","name":"RTL-SDR 434-436 UHF"},{"id":"rtlsdr|438-440 UHF","name":"RTL-SDR 438-440 UHF"},{"id":"rtl2|433 MHZ ISM","name":"RTL-2 433 MHZ ISM"},{"id":"rtl2|428-430 UHF","name":"RTL-2 428-430 UHF"},{"id":"rtl2|430-432 UHF","name":"RTL-2 430-432 UHF"},{"id":"rtl2|432-434 UHF","name":"RTL-2 432-434 UHF"},{"id":"rtl2|434-436 UHF","name":"RTL-2 434-436 UHF"},{"id":"rtl2|438-440 UHF","name":"RTL-2 438-440 UHF"},{"id":"sdrplay|ism433","name":"SDRPlay 433MHz ISM"}]
+1798854846995 NM select rtl2|434-436 UHF RTL-2 434-436 UHF
+1798854847433 NM config null null adpcm true rtlsdr null {"lat":32.74884,"lon":-105.9776}
+1798854848052 NM config 435000000 2048000 adpcm true rtl2 434-436 UHF {"lat":32.74884,"lon":-105.9776}
+1798854848254 NM NM3-RS44-3 start 435000000 435622000
+1798854850895 NM NM3-RS44-3 audio 1466
+1798854865898 NM NM3-RS44-3 audio 361322
+1798854880899 NM NM3-RS44-3 audio 718146
+1798854895908 NM NM3-RS44-3 audio 1065906
+1798854911047 NM NM3-RS44-3 audio 1425762
+1798854917426 NM clients 2
+1798854923412 NM clients 1
+1798854926202 NM NM3-RS44-3 audio 1796198
+1798854941270 NM NM3-RS44-3 audio 2163610
+1798854956333 NM NM3-RS44-3 audio 2529006
+1798854971435 NM NM3-RS44-3 audio 2892386
+1798854986467 NM NM3-RS44-3 audio 3259798
+1798855000532 NM NM3-RS44-3 closed 1006 3569754
+1798855009969 NM clients 1
+1798855010097 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798855010097 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798855010636 NM config 99500000 3200000 adpcm true rtlsdr FM Broadcast M3 {"lat":32.74884,"lon":-105.9776}
+1798855013834 NM UHF [{"id":"rtlsdr|433 MHZ ISM","name":"RTL-SDR 433 MHZ ISM"},{"id":"rtlsdr|428-430 UHF","name":"RTL-SDR 428-430 UHF"},{"id":"rtlsdr|430-432 UHF","name":"RTL-SDR 430-432 UHF"},{"id":"rtlsdr|432-434 UHF","name":"RTL-SDR 432-434 UHF"},{"id":"rtlsdr|434-436 UHF","name":"RTL-SDR 434-436 UHF"},{"id":"rtlsdr|438-440 UHF","name":"RTL-SDR 438-440 UHF"},{"id":"rtl2|433 MHZ ISM","name":"RTL-2 433 MHZ ISM"},{"id":"rtl2|428-430 UHF","name":"RTL-2 428-430 UHF"},{"id":"rtl2|430-432 UHF","name":"RTL-2 430-432 UHF"},{"id":"rtl2|432-434 UHF","name":"RTL-2 432-434 UHF"},{"id":"rtl2|434-436 UHF","name":"RTL-2 434-436 UHF"},{"id":"rtl2|438-440 UHF","name":"RTL-2 438-440 UHF"},{"id":"sdrplay|ism433","name":"SDRPlay 433MHz ISM"}]
+1798855013835 NM select rtl2|434-436 UHF RTL-2 434-436 UHF
+1798855014290 NM config null null adpcm true rtlsdr null {"lat":32.74884,"lon":-105.9776}
+1798855014906 NM config 435000000 2048000 adpcm true rtl2 434-436 UHF {"lat":32.74884,"lon":-105.9776}
+1798855015086 NM NM3-RS44-4 start 435000000 435622000
+1798855017750 NM NM3-RS44-4 audio 1466
+1798855032787 NM NM3-RS44-4 audio 365354
+1798855047837 NM NM3-RS44-4 audio 729742
+1798855062864 NM NM3-RS44-4 audio 1093122
+1798855077927 NM NM3-RS44-4 audio 1445414
+1798855092512 NM clients 2
+1798855093179 NM NM3-RS44-4 audio 1815850
+1798855097357 NM clients 1
+1798855108224 NM NM3-RS44-4 audio 2178730
+1798855123285 NM NM3-RS44-4 audio 2543118
+1798855138363 NM NM3-RS44-4 audio 2905998
+1798855153403 NM NM3-RS44-4 audio 3272902
+1798855168406 NM NM3-RS44-4 audio 3628726
+1798855183448 NM NM3-RS44-4 audio 3998654
+1798855189517 NM NM3-RS44-4 closed 1006 4112558
+1798855199388 NM clients 1
+1798855199526 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798855199526 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798855200038 NM config 99500000 3200000 adpcm true rtlsdr FM Broadcast M3 {"lat":32.74884,"lon":-105.9776}
+1798855203388 NM UHF [{"id":"rtlsdr|433 MHZ ISM","name":"RTL-SDR 433 MHZ ISM"},{"id":"rtlsdr|428-430 UHF","name":"RTL-SDR 428-430 UHF"},{"id":"rtlsdr|430-432 UHF","name":"RTL-SDR 430-432 UHF"},{"id":"rtlsdr|432-434 UHF","name":"RTL-SDR 432-434 UHF"},{"id":"rtlsdr|434-436 UHF","name":"RTL-SDR 434-436 UHF"},{"id":"rtlsdr|438-440 UHF","name":"RTL-SDR 438-440 UHF"},{"id":"rtl2|433 MHZ ISM","name":"RTL-2 433 MHZ ISM"},{"id":"rtl2|428-430 UHF","name":"RTL-2 428-430 UHF"},{"id":"rtl2|430-432 UHF","name":"RTL-2 430-432 UHF"},{"id":"rtl2|432-434 UHF","name":"RTL-2 432-434 UHF"},{"id":"rtl2|434-436 UHF","name":"RTL-2 434-436 UHF"},{"id":"rtl2|438-440 UHF","name":"RTL-2 438-440 UHF"},{"id":"sdrplay|ism433","name":"SDRPlay 433MHz ISM"}]
+1798855203389 NM select rtl2|434-436 UHF RTL-2 434-436 UHF
+1798855203850 NM config null null adpcm true rtlsdr null {"lat":32.74884,"lon":-105.9776}
+1798855204470 NM config 435000000 2048000 adpcm true rtl2 434-436 UHF {"lat":32.74884,"lon":-105.9776}
+1798855204641 NM NM3-RS44-5 start 435000000 435622000
+1798855207373 NM NM3-RS44-5 audio 1466
+1798855222385 NM NM3-RS44-5 audio 362330
+1798855237462 NM NM3-RS44-5 audio 716638
+1798855252508 NM NM3-RS44-5 audio 1081026
+1798855267583 NM NM3-RS44-5 audio 1443906
+1798855282679 NM NM3-RS44-5 audio 1811318
+1798855297789 NM NM3-RS44-5 audio 2153022
+1798855312858 NM NM3-RS44-5 audio 2541602
+1798855328076 NM NM3-RS44-5 audio 2898434
+1798855343209 NM NM3-RS44-5 audio 3274918
+1798855358279 NM NM3-RS44-5 audio 3642330
+1798855373430 NM NM3-RS44-5 audio 4009742
+1798855388445 NM NM3-RS44-5 audio 4366574
+1798855403529 NM NM3-RS44-5 audio 4732478
+1798855419038 NM NM3-RS44-5 audio 5102914
+1798855434136 NM NM3-RS44-5 audio 5473350
+1798855449367 NM NM3-RS44-5 audio 5842278
+1798855464654 NM NM3-RS44-5 audio 6182474
+1798855465805 NM NM3-RS44-5 closed 1006 6227834
+1798855475222 NM clients 2
+1798855475357 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798855475358 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798855475907 NM config 99500000 3200000 adpcm true rtlsdr FM Broadcast M3 {"lat":32.74884,"lon":-105.9776}
+1798855479841 NM UHF [{"id":"rtlsdr|433 MHZ ISM","name":"RTL-SDR 433 MHZ ISM"},{"id":"rtlsdr|428-430 UHF","name":"RTL-SDR 428-430 UHF"},{"id":"rtlsdr|430-432 UHF","name":"RTL-SDR 430-432 UHF"},{"id":"rtlsdr|432-434 UHF","name":"RTL-SDR 432-434 UHF"},{"id":"rtlsdr|434-436 UHF","name":"RTL-SDR 434-436 UHF"},{"id":"rtlsdr|438-440 UHF","name":"RTL-SDR 438-440 UHF"},{"id":"rtl2|433 MHZ ISM","name":"RTL-2 433 MHZ ISM"},{"id":"rtl2|428-430 UHF","name":"RTL-2 428-430 UHF"},{"id":"rtl2|430-432 UHF","name":"RTL-2 430-432 UHF"},{"id":"rtl2|432-434 UHF","name":"RTL-2 432-434 UHF"},{"id":"rtl2|434-436 UHF","name":"RTL-2 434-436 UHF"},{"id":"rtl2|438-440 UHF","name":"RTL-2 438-440 UHF"},{"id":"sdrplay|ism433","name":"SDRPlay 433MHz ISM"}]
+1798855479842 NM select rtl2|434-436 UHF RTL-2 434-436 UHF
+1798855480509 NM config null null adpcm true rtlsdr null {"lat":32.74884,"lon":-105.9776}
+1798855481043 NM config 435000000 2048000 adpcm true rtl2 434-436 UHF {"lat":32.74884,"lon":-105.9776}
+1798855481093 NM NM3-RS44-6 start 435000000 435622000
+1798855483900 NM clients 1
+1798855484130 NM NM3-RS44-6 audio 1466
+1798855499142 NM NM3-RS44-6 audio 365354
+1798855514157 NM NM3-RS44-6 audio 728734
+1798855529168 NM NM3-RS44-6 audio 1079510
+1798855544430 NM NM3-RS44-6 audio 1446930
+1798855559463 NM NM3-RS44-6 audio 1815350
+1798855574583 NM NM3-RS44-6 audio 2181754
+1798855589608 NM NM3-RS44-6 audio 2550174
+1798855604658 NM NM3-RS44-6 audio 2908514
+1798855619859 NM NM3-RS44-6 audio 3262822
+1798855634998 NM NM3-RS44-6 audio 3637798
+1798855650035 NM NM3-RS44-6 audio 3996138
+1798855665107 NM NM3-RS44-6 audio 4363550
+1798855680367 NM NM3-RS44-6 audio 4730962
+1798855695476 NM NM3-RS44-6 audio 5102914
+1798855710605 NM NM3-RS44-6 audio 5459746
+1798855712006 NM NM3-RS44-6 closed 1006 5496034
+1798855722374 NM clients 1
+1798855722504 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798855722507 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798855723032 NM config 99500000 3200000 adpcm true rtlsdr FM Broadcast M3 {"lat":32.74884,"lon":-105.9776}
+1798855726399 NM UHF [{"id":"rtlsdr|433 MHZ ISM","name":"RTL-SDR 433 MHZ ISM"},{"id":"rtlsdr|428-430 UHF","name":"RTL-SDR 428-430 UHF"},{"id":"rtlsdr|430-432 UHF","name":"RTL-SDR 430-432 UHF"},{"id":"rtlsdr|432-434 UHF","name":"RTL-SDR 432-434 UHF"},{"id":"rtlsdr|434-436 UHF","name":"RTL-SDR 434-436 UHF"},{"id":"rtlsdr|438-440 UHF","name":"RTL-SDR 438-440 UHF"},{"id":"rtl2|433 MHZ ISM","name":"RTL-2 433 MHZ ISM"},{"id":"rtl2|428-430 UHF","name":"RTL-2 428-430 UHF"},{"id":"rtl2|430-432 UHF","name":"RTL-2 430-432 UHF"},{"id":"rtl2|432-434 UHF","name":"RTL-2 432-434 UHF"},{"id":"rtl2|434-436 UHF","name":"RTL-2 434-436 UHF"},{"id":"rtl2|438-440 UHF","name":"RTL-2 438-440 UHF"},{"id":"sdrplay|ism433","name":"SDRPlay 433MHz ISM"}]
+1798855726400 NM select rtl2|434-436 UHF RTL-2 434-436 UHF
+1798855726859 NM config null null adpcm true rtlsdr null {"lat":32.74884,"lon":-105.9776}
+1798855727479 NM config 435000000 2048000 adpcm true rtl2 434-436 UHF {"lat":32.74884,"lon":-105.9776}
+1798855727673 NM NM3-RS44-7 start 435000000 435622000
+1798855757155 NM NM3-RS44-7 no-audio 0
+1798855757250 NM restore rtlsdr|FM Broadcast M3
+1798855758522 NM NM3-RS44-7 closed 1006 0
+1798855768562 NM clients 1
+1798855768676 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798855768676 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798855769173 NM config 99500000 3200000 adpcm true rtlsdr FM Broadcast M3 {"lat":32.74884,"lon":-105.9776}
+1798855772441 NM UHF [{"id":"rtlsdr|433 MHZ ISM","name":"RTL-SDR 433 MHZ ISM"},{"id":"rtlsdr|428-430 UHF","name":"RTL-SDR 428-430 UHF"},{"id":"rtlsdr|430-432 UHF","name":"RTL-SDR 430-432 UHF"},{"id":"rtlsdr|432-434 UHF","name":"RTL-SDR 432-434 UHF"},{"id":"rtlsdr|434-436 UHF","name":"RTL-SDR 434-436 UHF"},{"id":"rtlsdr|438-440 UHF","name":"RTL-SDR 438-440 UHF"},{"id":"rtl2|433 MHZ ISM","name":"RTL-2 433 MHZ ISM"},{"id":"rtl2|428-430 UHF","name":"RTL-2 428-430 UHF"},{"id":"rtl2|430-432 UHF","name":"RTL-2 430-432 UHF"},{"id":"rtl2|432-434 UHF","name":"RTL-2 432-434 UHF"},{"id":"rtl2|434-436 UHF","name":"RTL-2 434-436 UHF"},{"id":"rtl2|438-440 UHF","name":"RTL-2 438-440 UHF"},{"id":"sdrplay|ism433","name":"SDRPlay 433MHz ISM"}]
+1798855772444 NM select rtl2|434-436 UHF RTL-2 434-436 UHF
+1798855772902 NM config null null adpcm true rtlsdr null {"lat":32.74884,"lon":-105.9776}
+1798855773520 NM config 435000000 2048000 adpcm true rtl2 434-436 UHF {"lat":32.74884,"lon":-105.9776}
+1798855773705 NM NM3-RS44-8 start 435000000 435622000
+1798855776374 NM NM3-RS44-8 audio 1466
+1798855791437 NM NM3-RS44-8 audio 365354
+1798855806456 NM NM3-RS44-8 audio 729742
+1798855821485 NM NM3-RS44-8 audio 1093122
+1798855836491 NM NM3-RS44-8 audio 1456002
+1798855849118 NM clients 2
+1798855851525 NM NM3-RS44-8 audio 1812826
+1798855860143 NM NM3-RS44-8 capture-end 1973098
+1798855860157 NM NM3-RS44-8 closed 1006 1973098

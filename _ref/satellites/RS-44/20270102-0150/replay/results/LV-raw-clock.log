@@ -1,0 +1,10 @@
+fixture=LV-raw mixer_shift=0 utc_shift=60 RMS=0 expectation=none
+calendars=1 looks=160
+scout sample=2200 offset=0 supported=0
+scout sample=1297000 offset=-539.0625 supported=1
+scout sample=1317400 offset=-445.3125 supported=1
+scout sample=2413800 offset=-304.6875 supported=1
+scout sample=6970386 offset=0 supported=0
+SUMMARY shift=0 date_shift=60 noise_rms=0 DATA=0 complete=0 pass_end=0 no_room=0 gaps=1 maximum=6.08614778519 cutoff=8.8509349823 workers=2 peak_backlog=138062 seconds=91.467265807
+real=91.551 user=108.490 system=1.053
+exit=0
