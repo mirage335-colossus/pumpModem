@@ -1905,6 +1905,17 @@ Reconsider carrier selection when a single-search method also preserves
 the offset, impaired-audio, displaced-control and local desktop results.
 Neither the operating receiver nor the transmit format changed here.
 
+**Reproduction and retention.** The regression sources and pass records
+are in `9b3564a9`. Run the [two focused checks](building.md#satellite-tunnel)
+and the tracked commands above. For independent ranking comparisons
+substitute `match` or `adaptive` for `extended` in the diagnostic command.
+The small logs in `local-evidence/sonate-check-20270102-1207/` preserve
+the failing group, per-ranking scores, frequency choices and associated
+offset and replay controls. In particular, `spectra.log` preserves the 96
+peak choices used for the count above. Retire these logs once a maintained
+comparison reproduces those decisions or a qualified fix resolves the
+ranking failure. The station and web originals remain in their archives.
+
 ### SONATE-2 offline IF comparison, 1 January 2027 recording
 
 The [paired study](../_ref/satellites/SONATE-2/20270101-1105/receiver/README.md)
