@@ -1343,6 +1343,17 @@ void shared_station_ownership() {
     until(ctrl,"lending the fixed dial to another modem",[&]{return ctrl.radio_audio()==pcm;});
     check(ctrl.radio_dial()=="14074000"&&ctrl.radio_mode()=="USB"&&ctrl.operator_audio_tx()&&!requests,
           "Borrowed console opened a second receiver or lost the VFO");
+    // The GUI may switch radios without changing the borrower.
+    ctrl.suspend();
+    check(!ctrl.radio_audio()&&!ctrl.operator_audio_tx(),
+          "Suspending the shared console left its radio route available");
+    ctrl.resume();
+    ctrl.station_role(false,true,false);
+    check(ctrl.radio_audio()==std::optional<std::string>(""),
+          "Resuming did not reserve the shared console for re-verification");
+    until(ctrl,"restoring the shared console after a station switch",[&]{return ctrl.radio_audio()==pcm;});
+    check(ctrl.operator_audio_tx()&&requests==0,
+          "Resuming the shared console did not restore operator audio without opening a second receiver");
     {std::lock_guard lock(rig->mutex);rig->held_ptt=true;rig->keyed=1;}
     until(ctrl,"holding the operator's VFO",[&]{return ctrl.field(F::legacy_rig_status).text.find("PTT held")!=std::string::npos;});
     check(ctrl.radio_audio()==pcm&&ctrl.operator_audio_tx(),"Physical PTT interrupted operator-keyed Console audio");

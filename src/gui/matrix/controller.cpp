@@ -1068,6 +1068,14 @@ struct Controller::Impl {
     std::optional<ConsoleLink> operation_console_link, replay_console_link, transmit_console_link;
     Waveform effective_waveform=Waveform::standard;
     launch_command::MatrixLinkPatch accepted_link_settings;
+    // Acoustic simulations run at baseband. Keep the station tuning apart
+    // from the transient preset menu until the operator returns to live audio.
+    struct AcousticTuning {
+        std::weak_ptr<virtual_radio::Endpoint> station;
+        double dial;
+        std::string baseband,shift;
+    };
+    std::optional<AcousticTuning> acoustic_tuning;
     std::optional<ReplayClock::time_point> channel_restart_at;
     std::optional<ReplayClock::time_point> link_apply_at;
     std::optional<ReplayClock::time_point> link_feedback_until;
@@ -1080,6 +1088,7 @@ struct Controller::Impl {
     TransmitBlock transmit_block=TransmitBlock::none;
     bool resolve_list_on_apply=false;
     void block_transmit(TransmitBlock reason,std::string feedback) {
+        acoustic_tuning.reset();
         transmit_block=reason;
         resolve_list_on_apply=false;
         link_apply_at.reset();
@@ -2758,6 +2767,7 @@ struct Controller::Impl {
     }
     void refresh_link_draft(Field field,bool typing) {
         if(manual_link_geometry(field)) {
+            acoustic_tuning.reset();
             begin_link_feedback();
             applied_link.reset();
             applied_fsk_watts.reset();
@@ -2775,6 +2785,7 @@ struct Controller::Impl {
         }
         if(link_declaration(field)||field==Field::matrix_radio_fsk||
            field==Field::matrix_radio_fsk_unit) {
+            acoustic_tuning.reset();
             begin_link_feedback();
             link_draft_changed=true;
             refresh_link_plan();
@@ -4579,6 +4590,7 @@ void Controller::apply_pending_link(bool immediate,bool keep_receiver) {
     ++impl_->revision;
 }
 void Controller::apply_link_command(std::string_view command) {
+    impl_->acoustic_tuning.reset();
     impl_->begin_link_feedback();
     try {
         load_link_settings(launch_command::parse_matrix_link(command));
@@ -6238,12 +6250,14 @@ void Controller::edit(Field field,std::string value) {
     }
     state.text=std::move(value);++impl_->revision;
     if(field==Field::matrix_fhss_list) {
+        impl_->acoustic_tuning.reset();
         impl_->show_list_feedback(
             "Draft RF Shift list · Apply list to validate and use these frequencies.\n"
             "Enter 2–512 distinct frequencies. Bare numbers are Hz. Use commas, semicolons or newlines.");
         return;
     }
     if(field==Field::matrix_link_command) {
+        impl_->acoustic_tuning.reset();
         impl_->link_command_edited=true;
         return;
     }
@@ -6331,23 +6345,34 @@ void Controller::select(Field field,std::string value) {
         impl_->preset_reset_at=Impl::ReplayClock::now()+std::chrono::seconds(1);
         auto command=std::string(preset->command)+" --fec-channel "+
             impl_->accepted_link_settings.fec_channel.value_or("0");
-        if(preset->id=="acoustic"&&virtual_radio::active()&&impl_->live_selected()&&
-           !impl_->on_satellite&&!impl_->external_satellite) {
+        std::optional<Impl::AcousticTuning> tuning;
+        if(const auto station=virtual_radio::endpoint();
+           station&&preset->id=="acoustic"&&!impl_->on_satellite&&!impl_->external_satellite) {
             // Acoustic describes a zero-shift baseband link. Over a virtual
             // IC-7100 it still needs a real VFO. Plan for the same frequency
             // and oscillator tolerances the two radios will actually use.
-            auto link=launch_command::parse_matrix_link(command);
-            double dial=0;
-            try {
-                dial=launch_command::parse_matrix_rf_shift(impl_->fields[index(Field::matrix_link_rf_shift)].text);
-            } catch(const std::invalid_argument&) {} // an incomplete draft has no usable dial
-            link.shift_hz=satellite::civ_dial_hz(dial)&&dial==std::round(dial)?
-                dial:virtual_radio::default_dial_hz;
-            link.baseband_oscillator=impl_->fields[index(Field::matrix_link_baseband)].selected;
-            link.shift_oscillator=impl_->fields[index(Field::matrix_link_shift_oscillator)].selected;
-            command=launch_command::format_matrix_link(link);
+            tuning=impl_->acoustic_tuning;
+            if(!tuning||tuning->station.lock()!=station) {
+                double dial=0;
+                try {
+                    dial=launch_command::parse_matrix_rf_shift(impl_->fields[index(Field::matrix_link_rf_shift)].text);
+                } catch(const std::invalid_argument&) {} // an incomplete draft has no usable dial
+                tuning=Impl::AcousticTuning{station,
+                    satellite::civ_dial_hz(dial)&&dial==std::round(dial)?dial:virtual_radio::default_dial_hz,
+                    impl_->fields[index(Field::matrix_link_baseband)].selected,
+                    impl_->fields[index(Field::matrix_link_shift_oscillator)].selected};
+            }
+            if(impl_->live_selected()) {
+                auto link=launch_command::parse_matrix_link(command);
+                link.shift_hz=tuning->dial;
+                link.baseband_oscillator=tuning->baseband;
+                link.shift_oscillator=tuning->shift;
+                command=launch_command::format_matrix_link(link);
+            }
         }
         apply_link_command(command);
+        if(!impl_->live_selected()&&impl_->transmit_block==Impl::TransmitBlock::none)
+            impl_->acoustic_tuning=std::move(tuning);
         return;
     }
     if((field==Field::matrix_fhss||field==Field::matrix_fhss_dwell)&&
@@ -6508,6 +6533,18 @@ void Controller::select(Field field,std::string value) {
     convert_radio_unit(Field::matrix_radio_fsk_unit,Field::matrix_radio_fsk,false);
     convert_radio_unit(Field::matrix_radio_cover_unit,Field::matrix_radio_cover,true);
     convert_radio_unit(Field::matrix_radio_reference_unit,Field::matrix_radio_reference,false);
+    if(field==Field::matrix_source&&previous=="simulation"&&impl_->live_selected()) {
+        const auto tuning=std::exchange(impl_->acoustic_tuning,std::nullopt);
+        if(const auto station=virtual_radio::endpoint();
+           tuning&&station&&!impl_->on_satellite&&!impl_->external_satellite&&tuning->station.lock()==station) {
+            // Replan the current draft. Reloading the preset here would
+            // replace later edits, including a partially entered FEC channel.
+            impl_->fields[index(Field::matrix_link_rf_shift)].text=launch_command::format_matrix_rf_shift(tuning->dial);
+            impl_->fields[index(Field::matrix_link_baseband)].selected=tuning->baseband;
+            impl_->fields[index(Field::matrix_link_shift_oscillator)].selected=tuning->shift;
+            impl_->refresh_link_draft(Field::matrix_link_rf_shift,false);
+        }
+    }
     impl_->refresh_link_draft(field,false);
     apply_pending_link();
     if(field==Field::matrix_channel) {

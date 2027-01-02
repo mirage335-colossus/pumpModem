@@ -1830,6 +1830,9 @@ void Controller::resume() {
     auto& p=*impl_;
     if(p.closing||!p.suspended)return;
     p.suspended=false;
+    // A radio change hides both tuners even when Matrix or Fast keeps
+    // borrowing the same one. Reopen its view for the next discovery poll.
+    if(p.borrowed())p.station_owner();
     p.configure_monitor();
     ++p.revision;
 }

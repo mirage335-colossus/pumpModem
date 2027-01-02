@@ -94,7 +94,13 @@ int run(Launch launch) {
         throw std::runtime_error("station did not reach the expected state");
     };
     try {
-        if(!guest) {
+        const bool switch_usb=acoustic&&!guest&&!noisy;
+        if(switch_usb) {
+            // Matrix already borrows the console tuner. Change its endpoint
+            // before the first poll, so no physical radio is ever opened.
+            app.select(F::fast_mode,"matrix");
+            app.select(F::transceiver_radio,"usb");
+        } else if(!guest) {
             if(!acoustic)library.install();
             app.select(F::fast_mode,"legacy");
             app.select(F::transceiver_radio,"virtual-host");
@@ -104,13 +110,42 @@ int run(Launch launch) {
         }
         app.start();
         if(acoustic) {
-            app.select(F::fast_mode,"matrix");
+            if(switch_usb) {
+                check(app.field(F::transceiver_radio).selected=="usb","missing initial USB route");
+                app.select(F::transceiver_radio,"virtual-host");
+                poll([]{return vr::active();},5s);
+            } else app.select(F::fast_mode,"matrix");
             app.toggle(F::matrix_gpu,false);
             const auto dial=noisy?1'855'000u:vr::default_dial_hz;
             if(noisy)app.edit(F::transceiver_rf_shift,std::to_string(dial));
             const auto baseband=app.field(F::transceiver_baseband).selected;
             const auto oscillator=app.field(F::transceiver_shift).selected;
-            app.select(F::matrix_link_preset,"acoustic");
+            const auto& controls=ui::console_screen();
+            const auto preset=std::ranges::find(controls,F::matrix_link_preset,&ui::Control::field);
+            check(preset!=controls.end()&&app.control(*preset).visible&&app.control(*preset).enabled,
+                  "Acoustic preset unavailable on Matrix Console");
+            const bool from_simulation=noisy&&!guest;
+            if(from_simulation) {
+                app.select(F::matrix_source,"simulation");
+                app.select(*preset,"acoustic");
+                app.edit(F::transceiver_rf_shift,"1856000");
+                app.select(F::matrix_source,"live");
+                check(launch_command::parse_matrix_rf_shift(app.field(F::matrix_link_rf_shift).text)==1'856'000,
+                      "Restoring Acoustic overwrote an explicit dial edit");
+                app.select(F::transceiver_shift,oscillator);
+                app.edit(F::transceiver_rf_shift,std::to_string(dial));
+                app.select(F::matrix_source,"simulation");
+            }
+            app.select(*preset,"acoustic");
+            if(from_simulation) {
+                poll([&]{return app.field(F::matrix_link_preset).selected=="select";},4s);
+                check(launch_command::parse_matrix_rf_shift(app.field(F::matrix_link_rf_shift).text)==0,
+                      "Acoustic simulation lost baseband operation");
+                app.select(F::fast_mode,"screensaver");
+                check(app.page()==ui::Page::screensaver,"could not leave the Matrix Console");
+                app.select(F::fast_mode,"matrix");
+                app.select(F::matrix_source,"live");
+            }
             poll([&]{return app.field(F::matrix_link_status).text!="Applying…";},8s);
             check(app.field(F::matrix_link_status).text=="Accepted","Acoustic preset not accepted");
             check(launch_command::parse_matrix_rf_shift(app.field(F::matrix_link_rf_shift).text)==dial&&
@@ -131,12 +166,17 @@ int run(Launch launch) {
                 else check(found!=rows.end()&&found->cells.back().text=="Possible text · test",
                            "guest missed the exact Acoustic message");
             } else {
+                const auto send=std::ranges::find_if(controls,[](const auto& control) {
+                    return control.page==ui::Page::console&&control.command==C::matrix_run_operation;
+                });
+                check(send!=controls.end()&&app.control(*send).visible&&!app.control(*send).enabled,
+                      "Matrix Console should require a message");
                 app.edit(F::matrix_message_text,"test");
                 app.select(F::transceiver_radio,"virtual-guest");
                 poll([]{return vr::guests()==1;},10s);
                 const auto ready=vr::utc_now()+5.;
-                poll([&]{return app.enabled(C::matrix_run_operation)&&vr::utc_now()>=ready;},12s);
-                app.activate(C::matrix_run_operation);
+                poll([&]{return app.control(*send).enabled&&vr::utc_now()>=ready;},12s);
+                app.activate(*send);
                 poll([&]{return app.field(F::matrix_message_text).text.empty();},14s);
                 poll([]{return !vr::guests();},40s);
             }

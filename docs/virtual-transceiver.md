@@ -453,13 +453,19 @@ admission reserve when available. The mixer can only attenuate and holds
 that adjustment through fades. A new terrestrial transmission can apply
 an updated budget. Interference and added **Noise** can prevent decoding.
 
-For **Matrix Console → Acoustic** practice, use live virtual radios on the
-same dial at both ends, then choose the preset on each. The preset keeps
-each station's positive whole-Hz dial and oscillator declarations and
-recomputes the link plan. An invalid dial falls back to 1.853500 MHz.
-The ordinary baseband preset's zero shift cannot tune a simulated IC-7100.
-The power, loss, noise and reserve stay those of the Acoustic preset.
-There is no direct audio connection between stations.
+For **Matrix Console → Acoustic** practice, choose **Live audio** and
+**Acoustic** on both virtual stations, with the same dial and sideband
+(USB or LSB). Enter a message on the sending station and choose **Transmit**.
+You can switch directly from IC-7100 USB to **Virtual (host)** in Matrix.
+Wait for the virtual tuner to connect. **DISABLED** mutes only the speaker.
+
+The live preset keeps each station's positive whole-Hz dial and oscillator
+declarations and recomputes the link plan. An invalid dial falls back to
+1.853500 MHz. **Simulation** uses zero shift for Acoustic. Returning to
+live audio on the same virtual station restores its tuning unless you
+changed the link settings in the meantime. The power, loss, noise and
+reserve stay those of the Acoustic preset. There is no direct audio
+connection between stations.
 
 ### Legacy practice levels
 

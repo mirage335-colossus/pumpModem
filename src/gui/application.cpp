@@ -1447,8 +1447,13 @@ void Application::select(ui::Field field,std::string id) {
     else if(fast_ui::owns(field)) {if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.select(field,std::move(id));}
     else if(matrix_ui::owns(field)) {
         if(!impl_->matrix_selected())return;
+        const bool virtual_source=field==ui::Field::matrix_source&&virtual_radio::active();
+        const auto previous_shift=virtual_source?
+            impl_->matrix_controller.field(ui::Field::matrix_link_rf_shift).text:std::string{};
         impl_->matrix_controller.select(field,std::move(id));
-        if(field==ui::Field::matrix_link_preset)impl_->station.matrix_preset();
+        if(field==ui::Field::matrix_link_preset||
+           (virtual_source&&previous_shift!=impl_->matrix_controller.field(ui::Field::matrix_link_rf_shift).text))
+            impl_->station.matrix_preset();
         if(!page_visible(page()))select_page(ui::Page::console);
     } else if(tunnel_ui::owns(field)) {
         if(field==ui::Field::tunnel_acquisition)return;
