@@ -1,0 +1,13 @@
+876bbe7efe645111843e75d0dc4246f70935af4f5eeba306ebc9b82ffa68af52  local-evidence/jo97-20270102/bin/datapump-gui
+4cdc3e0df2d04f631c17769324f7a3d2a47767a2af1de8e4091f81cd48947360  local-evidence/jo97-20270102/trials/VA-raw/capture.tsv
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  local-evidence/jo97-20270102/trials/VA-raw/session.txt
+332733094e9290e7dc54adc7cf646728a6d0d6626a5a431f2096e6d7352383c2  local-evidence/jo97-20270102/trials/VA-raw/capture.f32le
+4cdc3e0df2d04f631c17769324f7a3d2a47767a2af1de8e4091f81cd48947360  local-evidence/jo97-20270102/trials/VA-raw-n20/capture.tsv
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  local-evidence/jo97-20270102/trials/VA-raw-n20/session.txt
+53ece31d33962a0b4c4a7054b99779095decb603efc183122cdc2ea262a9782d  local-evidence/jo97-20270102/trials/VA-raw-n20/capture.f32le
+cd99dc4670a1909f2bf5da92ee1096658f1c8bfe89e1afebd39f5d1e9aa7abd5  local-evidence/jo97-20270102/trials/VA-0/capture.tsv
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  local-evidence/jo97-20270102/trials/VA-0/session.txt
+ad90fd5ee64c7304ea45e12c9f5dc6aaf1fd54112cc10a149bf3299491a392ec  local-evidence/jo97-20270102/trials/VA-0/capture.f32le
+cd99dc4670a1909f2bf5da92ee1096658f1c8bfe89e1afebd39f5d1e9aa7abd5  local-evidence/jo97-20270102/coherence/VA-flat/capture.tsv
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  local-evidence/jo97-20270102/coherence/VA-flat/session.txt
+d2bb3f261cd3be3bf6e6809d04c3611c8bf2de4cc746562d8710a7627b874292  local-evidence/jo97-20270102/coherence/VA-flat/capture.f32le

@@ -1,0 +1,17 @@
+1798861521 NY users 2
+1798861562 NY users 2
+1798861603 NY users 2
+1798861643 NY users 2
+1798861684 NY users 2
+1798861724 NY users 2
+1798861765 NY users 2
+1798861805 NY users 2
+1798861846 NY users 2
+1798861886 NY users 2
+1798861926 NY users 2
+1798861967 NY users 2
+1798862007 NY users 2
+check-idle.sh: line 19: NY: command not found
+check-idle.sh: line 20: break: only meaningful in a `for', `while', or `until' loop
+check-idle.sh: line 21: syntax error near unexpected token `fi'
+check-idle.sh: line 21: ` fi'

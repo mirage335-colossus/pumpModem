@@ -1,0 +1,15 @@
+FW-raw
+de8a5e494a1385e69212eb1e23855b033d09c9e8749de412a9b5b413f6ad58b8  capture.f32le
+117d2502367aa5da75a12f59a8c26c49792952034b4cda1c80958e3d0e37e122  capture.tsv
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  session.txt
+baseline=FW-raw raw=FW-raw shift_hz=0 accepted_minute_knots=4 source_power_max_abs_difference_db=6.42712525348e-08
+raw whole 20hz windows=1486 mean_C=0.000199014674771 mean_flanks=0.000112266973972 signed_excess=8.67477007995e-05 excess_snr_db=-1.11994044014 noise_rms_equal_flanks=0.36704273425
+raw whole 48hz windows=1486 mean_C=0.000536480950114 mean_flanks=0.000284025954505 signed_excess=0.000252454995609 excess_snr_db=-0.511740590292 noise_rms_equal_flanks=0.376846092261
+raw late 20hz windows=929 mean_C=0.000110571240633 mean_flanks=0.00011342513816 signed_excess=-2.853897527e-06 excess_snr_db=nan noise_rms_equal_flanks=0.368931112529
+raw late 48hz windows=929 mean_C=0.000466907842765 mean_flanks=0.000289968810141 signed_excess=0.000176939032624 excess_snr_db=-2.14527637947 noise_rms_equal_flanks=0.380768177597
+raw adaptive_diagnostic 20hz windows=1486 mean_C=0.000574168115724 mean_flanks=0.000119469422588 signed_excess=0.000454698693135 excess_snr_db=5.80466941293 noise_rms_equal_flanks=0.378633473303
+baseline whole 20hz windows=1486 mean_C=0.000199014674771 mean_flanks=0.000112266973972 signed_excess=8.67477007995e-05 excess_snr_db=-1.11994044014 noise_rms_equal_flanks=0.36704273425
+baseline whole 48hz windows=1486 mean_C=0.000536480950114 mean_flanks=0.000284025954505 signed_excess=0.000252454995609 excess_snr_db=-0.511740590292 noise_rms_equal_flanks=0.376846092261
+baseline late 20hz windows=929 mean_C=0.000110571240633 mean_flanks=0.00011342513816 signed_excess=-2.853897527e-06 excess_snr_db=nan noise_rms_equal_flanks=0.368931112529
+baseline late 48hz windows=929 mean_C=0.000466907842765 mean_flanks=0.000289968810141 signed_excess=0.000176939032624 excess_snr_db=-2.14527637947 noise_rms_equal_flanks=0.380768177597
+baseline adaptive_diagnostic 20hz windows=1486 mean_C=0.000574168115724 mean_flanks=0.000119469422588 signed_excess=0.000454698693135 excess_snr_db=5.80466941293 noise_rms_equal_flanks=0.378633473303

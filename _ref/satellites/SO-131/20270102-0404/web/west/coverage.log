@@ -1,0 +1,15 @@
+2027-01-02 UTC SO-131, fixed USB 436876000 Hz, audio 90 to 23000 Hz.
+Public /status.json checks started at 04:06:24. Requested band with 10 kHz
+guard needs coverage of 436866000 to 436909000 Hz.
+K5NWZ Loveland, https://sdr.k5nwz.com/ has no matching profile. "70cm General"
+is centered 434.5 MHz with 2.4 MS/s and "70cm Mid / 437-445" is actually
+centered 441 MHz at 2.4 MS/s.
+KD5OH Alamogordo, http://www.kd5oh.net:8073/ has no matching profile.
+Both RTL devices offered 435 or 439 MHz at 2.048 MS/s. No 436-438 profile.
+KX4TH Colorado Springs, https://sdr.fomitchev.net/ has PlutoSDR 70cm lower
+at 434 MHz with 6 MS/s. Shared tuner already on FM broadcast with other
+clients, passive standby only unless idle or already covering the band.
+Other sites checked via public https://www.receiverbook.de/map listings
+and their advertised /status.json. See profiles.log. Empty brackets mean
+no profile meeting the frequency condition. The W6MFB Fullerton receiver
+has a suitable 435 MHz 10 MS/s Airspy R2 but was busy on 146 MHz.

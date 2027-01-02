@@ -1,0 +1,60 @@
+trial=FW-raw source=FW-raw expectation=word full_auto=0 shift=0 utc_shift=0 noise=0
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  session.txt
+52fd58d28fef96d2b51374b49707fd6fbc2e32121eda1ffbe9f6cfff84f6cf8d  capture.tsv
+5e83d88a8722b9f6610930812e350d066eb9db9adbffcd081af01fe425d71953  capture.f32le
+manifest_calendars=6 operational_index=0 calendars=1 looks=80 blind=7 rf_shift=435102225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=3100674048
+scout sample=2200 offset=-1700 prior=-1700 supported=0
+scout sample=493800 offset=-2765.625 prior=-1700 supported=1
+scout sample=1001400 offset=-2390.625 prior=-1700 supported=1
+scout sample=1030200 offset=-2718.75 prior=-1700 supported=1
+scout sample=1045800 offset=-2156.25 prior=-1700 supported=1
+scout sample=1069000 offset=-1828.125 prior=-1700 supported=1
+scout sample=1083000 offset=-2320.3125 prior=-1700 supported=1
+scout sample=1163400 offset=-2021.484375 prior=-1700 supported=1
+scout sample=1406200 offset=-1687.5 prior=-1700 supported=1
+scout sample=1508200 offset=-1406.25 prior=-1700 supported=1
+scout sample=1581000 offset=-1148.4375 prior=-1700 supported=1
+scout sample=1632200 offset=-890.625 prior=-1700 supported=1
+scout sample=1662600 offset=-2390.625 prior=-1700 supported=1
+scout sample=1669800 offset=-703.125 prior=-1700 supported=1
+scout sample=1732600 offset=-421.875 prior=-1700 supported=1
+scout sample=1783800 offset=-140.625 prior=-1700 supported=1
+scout sample=1818600 offset=-1640.625 prior=-1700 supported=1
+scout sample=1834600 offset=-1664.0625 prior=-1700 supported=1
+scout sample=1844600 offset=-1476.5625 prior=-1700 supported=1
+scout sample=1857400 offset=398.4375 prior=-1700 supported=1
+scout sample=1866200 offset=-1265.625 prior=-1700 supported=1
+scout sample=1869800 offset=421.875 prior=-1700 supported=1
+scout sample=1904600 offset=-1031.25 prior=-1700 supported=1
+scout sample=1906600 offset=585.9375 prior=-1700 supported=1
+scout sample=1937000 offset=-1898.4375 prior=-1700 supported=1
+scout sample=1939000 offset=750 prior=-1700 supported=1
+scout sample=1952200 offset=-937.5 prior=-1700 supported=1
+scout sample=1954200 offset=-1781.25 prior=-1700 supported=1
+scout sample=1977000 offset=984.375 prior=-1700 supported=1
+scout sample=2019000 offset=1242.1875 prior=-1700 supported=1
+scout sample=2065400 offset=1500 prior=-1700 supported=1
+scout sample=2115800 offset=1781.25 prior=-1700 supported=1
+scout sample=2177000 offset=2062.5 prior=-1700 supported=1
+scout sample=2254600 offset=2390.625 prior=-1700 supported=1
+scout sample=2285800 offset=-2789.0625 prior=-1700 supported=1
+scout sample=2305400 offset=2484.375 prior=-1700 supported=1
+scout sample=2347000 offset=-2765.625 prior=-1700 supported=1
+scout sample=2349000 offset=2718.75 prior=-1700 supported=1
+scout sample=2357400 offset=-2742.1875 prior=-1700 supported=1
+scout sample=2383400 offset=2742.1875 prior=-1700 supported=1
+scout sample=2392200 offset=-2671.875 prior=-1700 supported=1
+scout sample=2398200 offset=2859.375 prior=-1700 supported=1
+scout sample=2423000 offset=-445.3125 prior=-1700 supported=1
+scout sample=2425000 offset=-2226.5625 prior=-1700 supported=1
+scout sample=2449400 offset=2976.5625 prior=-1700 supported=1
+scout sample=2501400 offset=-2015.625 prior=-1700 supported=1
+scout sample=2531400 offset=3058.59375 prior=-1700 supported=1
+scout sample=2540600 offset=3070.3125 prior=-1700 supported=1
+scout sample=2552600 offset=-1968.75 prior=-1700 supported=1
+scout sample=2556200 offset=3117.1875 prior=-1700 supported=1
+scout sample=2675000 offset=3375 prior=-1700 supported=1
+interrupted_search candidates=5700 calendar=0 missing_suffix=273003 score=4.98773860931 cutoff=9.93562030792 admitted=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=1 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=5.47072410583 cutoff=8.94615268707 workers=2 route=CPU received=2711784 scored_through=2703172 peak_backlog=30720 seconds=20.76158876
+JO-97 replay did not recover exactly one DATA word
+exit=1

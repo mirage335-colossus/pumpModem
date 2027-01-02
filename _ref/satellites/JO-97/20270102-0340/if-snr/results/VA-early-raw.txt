@@ -1,0 +1,15 @@
+VA-raw
+0828438183701566e320e59e797bc50e3e548b444fcb9bdbea40882a8c9ca485  capture.f32le
+6321d0a988d38e84dd5f7c4ac927a8648fa8a391e4f02d7fc764b0e6eeeba239  capture.tsv
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  session.txt
+baseline=VA-raw raw=VA-raw shift_hz=0 accepted_minute_knots=3 source_power_max_abs_difference_db=6.7351177093e-08
+raw whole 20hz windows=1583 mean_C=0.000242710607086 mean_flanks=5.70375322998e-05 signed_excess=0.000185673074786 excess_snr_db=5.12588201764 noise_rms_equal_flanks=0.261620027444
+raw whole 48hz windows=1583 mean_C=0.00058056819971 mean_flanks=0.00013623886935 signed_excess=0.000444329330361 excess_snr_db=5.13403951396 noise_rms_equal_flanks=0.260997001276
+raw late 20hz windows=989 mean_C=0.000321846129817 mean_flanks=5.69854028172e-05 signed_excess=0.000264860726999 excess_snr_db=6.67253944231 noise_rms_equal_flanks=0.261500446234
+raw late 48hz windows=989 mean_C=0.000782971121437 mean_flanks=0.00013590534344 signed_excess=0.000647065777996 excess_snr_db=6.77711899086 noise_rms_equal_flanks=0.260677332578
+raw adaptive_diagnostic 20hz windows=1583 mean_C=0.000404637452212 mean_flanks=5.69508315892e-05 signed_excess=0.000347686620623 excess_snr_db=7.85687908882 noise_rms_equal_flanks=0.261421112206
+baseline whole 20hz windows=1583 mean_C=0.000242710607086 mean_flanks=5.70375322998e-05 signed_excess=0.000185673074786 excess_snr_db=5.12588201764 noise_rms_equal_flanks=0.261620027444
+baseline whole 48hz windows=1583 mean_C=0.00058056819971 mean_flanks=0.00013623886935 signed_excess=0.000444329330361 excess_snr_db=5.13403951396 noise_rms_equal_flanks=0.260997001276
+baseline late 20hz windows=989 mean_C=0.000321846129817 mean_flanks=5.69854028172e-05 signed_excess=0.000264860726999 excess_snr_db=6.67253944231 noise_rms_equal_flanks=0.261500446234
+baseline late 48hz windows=989 mean_C=0.000782971121437 mean_flanks=0.00013590534344 signed_excess=0.000647065777996 excess_snr_db=6.77711899086 noise_rms_equal_flanks=0.260677332578
+baseline adaptive_diagnostic 20hz windows=1583 mean_C=0.000404637452212 mean_flanks=5.69508315892e-05 signed_excess=0.000347686620623 excess_snr_db=7.85687908882 noise_rms_equal_flanks=0.261421112206

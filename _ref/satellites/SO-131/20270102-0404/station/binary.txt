@@ -1,0 +1,5 @@
+2027-01-02T04:05:52,681064876+00:00
+876bbe7efe645111843e75d0dc4246f70935af4f5eeba306ebc9b82ffa68af52  /proc/1590660/exe
+876bbe7efe645111843e75d0dc4246f70935af4f5eeba306ebc9b82ffa68af52  local-evidence/jo97-20270102/bin/datapump-gui
+lrwx------ 1 user user 64 Jan  1 22:05 /proc/1590660/fd/15 -> /dev/snd/pcmC2D0c
+lrwx------ 1 user user 64 Jan  1 22:05 /proc/1590660/fd/6 -> /dev/ttyUSB0

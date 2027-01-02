@@ -1,0 +1,226 @@
+2027-01-02T04:09:08,851745818+00:00
+state: RUNNING
+owner_pid   : 1670231
+trigger_time: 2108612.202599981
+tstamp      : 0.000000000
+delay       : 4848
+avail       : 480
+avail_max   : 960
+-----
+hw_ptr      : 24480
+appl_ptr    : 28800
+    PID     TID COMMAND
+1590660 1670231 datapump-gui
+lrwx------ 1 user user 64 Jan  1 22:05 /proc/1590660/fd/15 -> /dev/snd/pcmC2D0p
+lrwx------ 1 user user 64 Jan  1 22:09 /proc/1590660/fd/16 -> /dev/snd/controlC2
+lrwx------ 1 user user 64 Jan  1 22:05 /proc/1590660/fd/6 -> /dev/ttyUSB0
+876bbe7efe645111843e75d0dc4246f70935af4f5eeba306ebc9b82ffa68af52  /proc/1590660/exe
+ 0 [Generic        ]: HDA-Intel - HD-Audio Generic
+                      HD-Audio Generic at 0xfd5c8000 irq 93
+ 1 [Generic_1      ]: HDA-Intel - HD-Audio Generic
+                      HD-Audio Generic at 0xfd5c0000 irq 94
+ 2 [CODEC          ]: USB-Audio - USB Audio CODEC
+                      Burr-Brown from TI USB Audio CODEC at usb-0000:07:00.4-2.2, full speed
+Burr-Brown from TI USB Audio CODEC at usb-0000:07:00.4-2.2, full speed : USB Audio
+
+Playback:
+  Status: Running
+    Interface = 1
+    Altset = 1
+    Packet Size = 192
+    Momentary freq = 48000 Hz (0x30.0000)
+  Interface 1
+    Altset 1
+    Format: S16_LE
+    Channels: 2
+    Endpoint: 0x02 (2 OUT) (ADAPTIVE)
+    Rates: 32000, 44100, 48000
+    Bits: 16
+    Channel map: FL FR
+  Interface 1
+    Altset 2
+    Format: S16_LE
+    Channels: 1
+    Endpoint: 0x02 (2 OUT) (ADAPTIVE)
+    Rates: 32000, 44100, 48000
+    Bits: 16
+    Channel map: MONO
+  Interface 1
+    Altset 3
+    Format: S8
+    Channels: 2
+    Endpoint: 0x02 (2 OUT) (ADAPTIVE)
+    Rates: 32000, 44100, 48000
+    Bits: 8
+    Channel map: FL FR
+  Interface 1
+    Altset 4
+    Format: S8
+    Channels: 1
+    Endpoint: 0x02 (2 OUT) (ADAPTIVE)
+    Rates: 32000, 44100, 48000
+    Bits: 8
+    Channel map: MONO
+  Interface 1
+    Altset 5
+    Format: U8
+    Channels: 2
+    Endpoint: 0x02 (2 OUT) (ADAPTIVE)
+    Rates: 32000, 44100, 48000
+    Bits: 8
+    Channel map: FL FR
+  Interface 1
+    Altset 6
+    Format: U8
+    Channels: 1
+    Endpoint: 0x02 (2 OUT) (ADAPTIVE)
+    Rates: 32000, 44100, 48000
+    Bits: 8
+    Channel map: MONO
+
+Capture:
+  Status: Stop
+  Interface 2
+    Altset 1
+    Format: S16_LE
+    Channels: 2
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 48000
+    Bits: 16
+    Channel map: FL FR
+  Interface 2
+    Altset 2
+    Format: S16_LE
+    Channels: 1
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 48000
+    Bits: 16
+    Channel map: MONO
+  Interface 2
+    Altset 3
+    Format: S16_LE
+    Channels: 2
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 44100
+    Bits: 16
+    Channel map: FL FR
+  Interface 2
+    Altset 4
+    Format: S16_LE
+    Channels: 1
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 44100
+    Bits: 16
+    Channel map: MONO
+  Interface 2
+    Altset 5
+    Format: S16_LE
+    Channels: 2
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 32000
+    Bits: 16
+    Channel map: FL FR
+  Interface 2
+    Altset 6
+    Format: S16_LE
+    Channels: 1
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 32000
+    Bits: 16
+    Channel map: MONO
+  Interface 2
+    Altset 7
+    Format: S16_LE
+    Channels: 2
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 22050
+    Bits: 16
+    Channel map: FL FR
+  Interface 2
+    Altset 8
+    Format: S16_LE
+    Channels: 1
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 22050
+    Bits: 16
+    Channel map: MONO
+  Interface 2
+    Altset 9
+    Format: S16_LE
+    Channels: 2
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 16000
+    Bits: 16
+    Channel map: FL FR
+  Interface 2
+    Altset 10
+    Format: S16_LE
+    Channels: 1
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 16000
+    Bits: 16
+    Channel map: MONO
+  Interface 2
+    Altset 11
+    Format: S8
+    Channels: 2
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 16000
+    Bits: 8
+    Channel map: FL FR
+  Interface 2
+    Altset 12
+    Format: S8
+    Channels: 1
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 16000
+    Bits: 8
+    Channel map: MONO
+  Interface 2
+    Altset 13
+    Format: S8
+    Channels: 2
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 8000
+    Bits: 8
+    Channel map: FL FR
+  Interface 2
+    Altset 14
+    Format: S8
+    Channels: 1
+    Endpoint: 0x84 (4 IN) (ASYNC)
+    Rates: 8000
+    Bits: 8
+    Channel map: MONO
+  Interface 2
+    Altset 15
+    Format: S16_LE
+    Channels: 2
+    Endpoint: 0x84 (4 IN) (SYNC)
+    Rates: 11025
+    Bits: 16
+    Channel map: FL FR
+  Interface 2
+    Altset 16
+    Format: S16_LE
+    Channels: 1
+    Endpoint: 0x84 (4 IN) (SYNC)
+    Rates: 11025
+    Bits: 16
+    Channel map: MONO
+  Interface 2
+    Altset 17
+    Format: S8
+    Channels: 2
+    Endpoint: 0x84 (4 IN) (SYNC)
+    Rates: 11025
+    Bits: 8
+    Channel map: FL FR
+  Interface 2
+    Altset 18
+    Format: S8
+    Channels: 1
+    Endpoint: 0x84 (4 IN) (SYNC)
+    Rates: 11025
+    Bits: 8
+    Channel map: MONO

@@ -1,0 +1,51 @@
+SO-131 central US WebSDRs, 2027-01-02 UTC
+
+NG5P, Sherwood, Arkansas
+wss://owrxp.ng5p.com/ws/
+34.81, −92.21, reported 166 m ASL
+
+Node and ws ran capture.cjs AR AR-SO131. The server reported one client,
+gave explicit audio recording permission and initially showed the RTL-SDR
+v4 NOAA, AIS and Rail profile centered at 161.400 MHz. The client selected
+the separate RTL-SDR v3 70cm Satellites receiver at 436.500 MHz, 2.4 MS/s.
+The client requested a fixed USB dial of 436,876,000 Hz, audio passband
+90–23,000 Hz, squelch −150 dB and mono rate 48,000 samples/s. This places
+the nominal 436,888,000 Hz RF center at 12 kHz in the recorded audio.
+AR.monitor preserves configuration, recording permission and progress.
+
+AR-SO131-1.adpcm preserves the OpenWebRX audio payloads with only the
+single packet type byte removed. The unheaded AR-SO131-1.tsv columns are
+Unix time in milliseconds when the packet reached the client, cumulative
+payload bytes and requested USB dial in Hz. ADPCM blocks start with eight
+header bytes and contain up to 1,001 audio bytes, two samples per byte.
+Packet timing is a host observation. There is no independent calibration
+of receiver latency, passband, AGC or oscillator error.
+
+AR-status.txt records the applicable profiles extracted from the public
+status.json retrieved earlier this UTC date for JO-97. The live SO-131
+connection independently confirmed the selected receiver, center frequency,
+sample rate, coordinates and permission. Texas status extracts were taken
+during this setup. Ham Encounters, Fort Worth, offered no 70 cm profile.
+Nortex RX, Muenster, covered 437.6–440.0 MHz on its repeater profile.
+Neither Texas receiver could cover this transmission.
+
+For timing.tsv the origin estimate is the 1st percentile of packet arrival
+time minus cumulative decoded sample count divided by 48,000. It includes
+unknown receiver and network latency. The 99th minus 1st percentile measures
+variation over the recording. The tx_interval columns use only packets
+received during the logged word. The maximum packet gap during the word
+includes adjacent receipt intervals intersecting the word. These statistics
+check the transport only. Any RF detection and decode require analysis of
+the recorded audio.
+
+The packet timeline brackets 04:09:08.352–04:09:28.832 UTC. The largest
+intersecting interval between arrivals was 216 ms. The origin estimate
+from packets received within that window is 04:06:38.119 UTC with a
+99th minus 1st percentile spread of 89.5 ms.
+
+One interarrival gap of 550 ms ended at 2027-01-02T04:14:40.073Z after the word.
+The final packet arrived at 04:16:00.021 UTC. Its cumulative cursor matched
+all 13,592,726 payload bytes in 16,614 packets. All 13,472 full or partial
+ADPCM blocks had valid SYNC and index bytes. At the planned stop the client
+requested a return to the previous v4 profile while it was the only client.
+The client closed the socket locally without awaiting a profile confirmation.

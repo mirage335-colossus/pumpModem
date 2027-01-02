@@ -1,0 +1,30 @@
+projection=VA-0 blocks=6780
+f=-2700 n=6779 r=0.9999996423 phase_deg=0.0003131216 gain_dB=1.458394 neg_dot=0
+f=-2300 n=6779 r=0.9999999241 phase_deg=-3.249568e-05 gain_dB=1.199287 neg_dot=0
+f=-1900 n=6779 r=0.9999998568 phase_deg=0.0001690022 gain_dB=0.955608 neg_dot=0
+f=-1500 n=6779 r=0.9999997238 phase_deg=0.0002912573 gain_dB=0.6859037 neg_dot=0
+f=-1000 n=6779 r=0.9999992462 phase_deg=-0.001011946 gain_dB=0.3279953 neg_dot=0
+first half, second half and moving-dial blocks at -1900 Hz
+f=-1900 n=3390 r=0.9999998564 phase_deg=0.0003254693 gain_dB=0.9555537 neg_dot=0
+f=-1900 n=3389 r=0.9999998572 phase_deg=1.42735e-05 gain_dB=0.9556617 neg_dot=0
+f=-1900 n=3896 r=0.9999998584 phase_deg=0.0001062311 gain_dB=0.9555655 neg_dot=0
+projection=VA-5350 blocks=6780
+f=-2700 n=6779 r=0.9999992487 phase_deg=0.0003517186 gain_dB=-1.614353 neg_dot=0
+f=-2300 n=6779 r=0.9999969059 phase_deg=0.0007087714 gain_dB=-2.029742 neg_dot=0
+f=-1900 n=6779 r=0.9999970587 phase_deg=0.001034854 gain_dB=-2.496919 neg_dot=0
+f=-1500 n=6779 r=0.9999963075 phase_deg=0.001213964 gain_dB=-2.987476 neg_dot=0
+f=-1000 n=6779 r=0.9999984088 phase_deg=-0.00129062 gain_dB=-3.537948 neg_dot=0
+first half, second half and moving-dial blocks at -1900 Hz
+f=-1900 n=3390 r=0.9999970627 phase_deg=0.001732094 gain_dB=-2.497153 neg_dot=0
+f=-1900 n=3389 r=0.9999970557 phase_deg=0.0003453887 gain_dB=-2.496688 neg_dot=0
+f=-1900 n=3896 r=0.9999971154 phase_deg=0.0005638636 gain_dB=-2.497127 neg_dot=0
+projection=VA--1620 blocks=6780
+f=-2700 n=6779 r=0.9999990697 phase_deg=-0.0003382932 gain_dB=0.8361442 neg_dot=0
+f=-2300 n=6779 r=0.9999993682 phase_deg=-0.0002715313 gain_dB=1.165295 neg_dot=0
+f=-1900 n=6779 r=0.9999984495 phase_deg=-0.0005730011 gain_dB=1.466932 neg_dot=0
+f=-1500 n=6779 r=0.9999999855 phase_deg=-1.132171e-05 gain_dB=1.615715 neg_dot=0
+f=-1000 n=6779 r=0.9999992960 phase_deg=-0.0008230428 gain_dB=1.428941 neg_dot=0
+first half, second half and moving-dial blocks at -1900 Hz
+f=-1900 n=3390 r=0.9999984400 phase_deg=-0.001037602 gain_dB=1.467107 neg_dot=0
+f=-1900 n=3389 r=0.9999984593 phase_deg=-0.0001135379 gain_dB=1.466758 neg_dot=0
+f=-1900 n=3896 r=0.9999984520 phase_deg=-0.000359077 gain_dB=1.467066 neg_dot=0

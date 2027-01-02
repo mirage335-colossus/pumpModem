@@ -1,0 +1,270 @@
+--- paired.cpp
++++ paired.cpp
+@@ -1,4 +1,4 @@
+-// Offline measurement of the two +3000 Hz IF projections of the LV2 recording.
++// JO-97 offline, matched-window SNR at the exact GUI inputs.
+ // The target coordinates are retrospective. No decoder consumes this report.
+ #include <algorithm>
+ #include <array>
+@@ -10,6 +10,8 @@
+ #include <iomanip>
+ #include <iostream>
+ #include <numbers>
++#include <map>
++#include <random>
+ #include <sstream>
+ #include <stdexcept>
+ #include <string>
+@@ -25,8 +27,6 @@
+ namespace fs = std::filesystem;
+ constexpr int nfft = 12000, bins = nfft/2 + 1;
+ constexpr double df = 48000. / nfft;
+-constexpr double lag_adjust = .1716;
+-constexpr double displacement = 3000., frozen = -352., gain = .25;
+ 
+ using Row = std::vector<std::string>;
+ using Spectrum = std::array<float, bins>;
+@@ -50,7 +50,7 @@
+ 
+ struct Block {
+     double utc, seconds_per_frame, center;
+-    std::uint64_t sample_offset, samples;
++    std::uint64_t sample_offset, samples, source;
+     bool operator==(const Block&) const = default;
+ };
+ 
+@@ -60,10 +60,10 @@
+         // first_frame is the original web frame. sample_offset indexes this PCM file.
+         if (row.at(7) == "1" && row.at(9) == "0") return; // terminal marker
+         Block b{std::stod(row.at(2)), std::stod(row.at(3)), std::stod(row.at(26)),
+-                std::stoull(row.at(8)), std::stoull(row.at(9))};
++                std::stoull(row.at(8)), std::stoull(row.at(9)), std::stoull(row.at(1))};
+         if (b.seconds_per_frame != 1./48000. || !b.samples ||
+             b.sample_offset != (map.empty() ? 0 : map.back().sample_offset + map.back().samples) ||
+-            (!map.empty() && b.utc <= map.back().utc))
++            (!map.empty() && (b.utc <= map.back().utc || b.source != map.front().source+b.sample_offset)))
+             throw std::runtime_error("Unexpected sample map");
+         map.push_back(b);
+     });
+@@ -87,7 +87,7 @@
+     std::size_t count = 0;
+     double snr() const {
+         if (!count || !(target > noise && noise > 0))
+-            throw std::runtime_error("No measurable excess");
++            return std::nan("");
+         return 10*std::log10((target-noise)/noise);
+     }
+     void add(const Spectrum& power, double hz, int width, std::initializer_list<double> offsets) {
+@@ -102,37 +102,73 @@
+ struct Window {
+     std::uint64_t first;
+     double hz;
++    bool late;
++    double adaptive_hz;
+ };
+ 
+-std::vector<Window> windows(const fs::path& series, const std::vector<Block>& tracked,
+-                            const std::vector<Block>& raw) {
+-    if (tracked.size() != raw.size()) throw std::runtime_error("Unequal map sizes");
+-    std::vector<Window> result;
+-    read_rows(series, ',', [&](const Row& row) {
+-        if (row.at(22) != "1" || row.at(27) != "1") return; // both frozen apertures valid
+-        if (row.at(15) != "1") throw std::runtime_error("Unqualified source fit");
+-        const double t = std::stod(row.at(0)) + lag_adjust;
+-        auto next = std::upper_bound(tracked.begin(), tracked.end(), t,
+-                                     [](double time, const Block& b) { return time < b.utc; });
+-        if (next == tracked.begin()) throw std::runtime_error("Missing signal at start");
+-        const auto& b = *--next;
+-        const auto& ref = raw.at(next-tracked.begin());
+-        if (b.utc != ref.utc || b.sample_offset != ref.sample_offset || b.samples != ref.samples ||
+-            t >= b.utc + b.samples*b.seconds_per_frame)
+-            throw std::runtime_error("Unpaired source and tracked maps");
+-        const auto mid = std::llround(double(b.sample_offset)+(t-b.utc)/b.seconds_per_frame);
+-        if (mid < nfft/2) throw std::runtime_error("Insufficient window history");
+-        // Remove the adaptive estimate in expected_audio_hz, then apply the frozen
+-        // offset, known test shift and change of dial at the same source sample.
+-        const double hz = std::stod(row.at(4))-std::stod(row.at(5))+frozen+
+-                          displacement+b.center-ref.center;
+-        result.push_back({std::uint64_t(mid-nfft/2), hz});
++struct Measurement { Powers narrow, wide, late_narrow, late_wide, adaptive; };
++
++struct Inputs {
++    std::vector<Window> web, translated;
++    Measurement reference;
++    unsigned accepted=0;
++};
++
++Inputs windows(const std::string& prefix, const std::vector<Block>& tracked,
++               const std::vector<Block>& raw, double displacement) {
++    Inputs result;
++    std::map<std::string,double> fit;
++    std::ifstream f(prefix+"-fit.txt");
++    for (std::string line; std::getline(f,line); ) {
++        auto cut = line.find('=');
++        auto key = line.substr(0,cut);
++        if (key=="track_mid" && line.ends_with(" accepted=1")) ++result.accepted;
++        if (key=="even_fit_offset" || key=="odd_fit_offset" || key=="alignment_consistent")
++            fit.emplace(key,std::stod(line.substr(cut+1)));
++    }
++    if (fit.at("alignment_consistent")!=1.) throw std::runtime_error("Unqualified source fit");
++    if (tracked.size()!=raw.size()) throw std::runtime_error("Unequal map sizes");
++    for (std::size_t i=0; i<raw.size(); ++i) {
++        auto b = tracked[i];
++        b.center=raw[i].center;
++        if (b!=raw[i]) throw std::runtime_error("Unpaired source and tracked maps");
++    }
++
++    read_rows(prefix+"-series.csv", ',', [&](const Row& row) {
++        if (row.at(22)!="1" || row.at(27)!="1") return;
++        if (row.at(15)!="1") throw std::runtime_error("Unqualified source fit");
++        const auto first=std::stoull(row.at(28)), mid=first+nfft/2;
++        if (first<raw.front().source || first+nfft>raw.back().source+raw.back().samples)
++            throw std::runtime_error("Missing original sample window");
++        auto next=std::upper_bound(raw.begin(),raw.end(),mid,
++                    [](std::uint64_t idx,const Block& b){return idx<b.source;});
++        const auto& ref=*--next;
++        const auto& b=tracked.at(next-raw.begin());
++        const auto local=ref.sample_offset+(mid-ref.source)-nfft/2;
++        const int parity=std::stoi(row.at(16));
++        if (parity!=1-std::stoi(row.at(2))%2)
++            throw std::runtime_error("Training parity mismatch");
++        const auto frozen=fit.at(parity?"odd_fit_offset":"even_fit_offset");
++        const double hz=std::stod(row.at(4))-std::stod(row.at(5))+frozen;
++        const bool late=row.at(21)=="untouched_late";
++        const double change=displacement+b.center-ref.center;
++        const double adaptive=(result.accepted && row.at(3)=="1") ?
++                              std::stod(row.at(4)) : std::nan("");
++        result.web.push_back({local,hz,late,adaptive});
++        result.translated.push_back({local,hz+change,late,adaptive+change});
++        auto ref_power=[&](Powers& x,int i,int j) {
++            x.target+=std::pow(10.,std::stod(row.at(i))/10.);
++            x.noise+=std::pow(10.,std::stod(row.at(j))/10.);
++            ++x.count;
++        };
++        ref_power(result.reference.narrow,17,18);
++        ref_power(result.reference.wide,24,25);
++        if (std::isfinite(adaptive)) ref_power(result.reference.adaptive,6,7);
+     });
++    if (result.web.empty()) throw std::runtime_error("No usable frozen windows");
+     return result;
+ }
+ 
+-struct Measurement { Powers narrow, wide; };
+-
+ Measurement measure(const fs::path& pcm, const std::vector<Window>& views) {
+     std::ifstream file(pcm, std::ios::binary);
+     std::array<float, nfft> data{}, hann;
+@@ -158,13 +194,21 @@
+         for (int i=0; i<bins; ++i) power[i] = std::norm(spectrum[i])*scale;
+         m.narrow.add(power, view.hz, 20, {-64,-88,-112,-136,64,88,112,136});
+         m.wide.add(power, view.hz, 48, {-192,-96,96,192});
++        if (std::isfinite(view.adaptive_hz))
++            m.adaptive.add(power,view.adaptive_hz,20,{-64,-88,-112,-136,64,88,112,136});
++        if (view.late) {
++            m.late_narrow.add(power, view.hz, 20, {-64,-88,-112,-136,64,88,112,136});
++            m.late_wide.add(power, view.hz, 48, {-192,-96,96,192});
++        }
+     }
+     return m;
+ }
+ 
+-void report_noise(const fs::path& base, const fs::path& stress) {
++void report_noise(const fs::path& base, const fs::path& stress, float rms, float gain) {
++    std::mt19937 engine(44909);
++    std::normal_distribution<float> gaussian;
+     std::ifstream a(base, std::ios::binary), b(stress, std::ios::binary);
+-    long double signal = 0., noise = 0., composite = 0., cross = 0.;
++    double signal = 0., noise = 0., composite = 0., cross = 0.;
+     float peak = 0.;
+     std::uint64_t frames = 0;
+     std::array<float, 16384> x, y;
+@@ -175,6 +219,9 @@
+             throw std::runtime_error("Pair size mismatch");
+         if (!a.gcount()) break;
+         for (std::size_t i=0; i<std::size_t(a.gcount())/sizeof(float); ++i) {
++            const float expected = (x[i]+rms*gaussian(engine))*gain;
++            if (expected!=y[i] || std::abs(y[i])>1.f)
++                throw std::runtime_error("Mismatched or out-of-range stressed PCM sample");
+             const double s = x[i], c = y[i], n = c/gain-s;
+             signal += s*s;
+             noise += n*n;
+@@ -192,36 +239,54 @@
+               << " noisy_peak=" << peak << '\n';
+ }
+ 
+-void report(int width, const Powers& x, const Powers& y) {
+-    std::cout << "valid_windows_" << width << "hz baseline=" << x.count << " noisy=" << y.count << '\n';
+-    auto describe = [width](const char* name, const Powers& p) {
+-        std::cout << width << "hz " << name << " mean_C=" << p.target/p.count
+-                  << " mean_flanks=" << p.noise/p.count
+-                  << " signed_excess=" << (p.target-p.noise)/p.count
+-                  << " excess_snr_db=" << p.snr() << '\n';
++void report(const char* name, const Measurement& a) {
++    const auto p=[&](int width,const char* phase,const Powers& x) {
++        if (!x.count) return;
++        std::cout<<name<<" "<<phase<<" "<<width<<"hz windows="<<x.count
++                 <<" mean_C="<<x.target/x.count<<" mean_flanks="<<x.noise/x.count
++                 <<" signed_excess="<<(x.target-x.noise)/x.count<<" excess_snr_db="<<x.snr()
++                 <<" noise_rms_equal_flanks="<<std::sqrt((x.noise/x.count)*(24000./width))<<'\n';
+     };
+-    describe("baseline", x);
+-    describe("noisy", y);
+-    std::cout << width << "hz delta_db=" << y.snr()-x.snr() << '\n';
++    p(20,"whole",a.narrow); p(48,"whole",a.wide);
++    p(20,"late",a.late_narrow); p(48,"late",a.late_wide);
++    p(20,"adaptive_diagnostic",a.adaptive);
+ }
+ } // namespace
+ 
+ int main(int argc, char** argv) try {
+-    if (argc != 5) throw std::runtime_error("Usage: paired BASELINE_DIR NOISY_DIR RAW_DIR LV2-SERIES.csv");
+-    const fs::path base = argv[1], stress = argv[2], raw = argv[3];
+-    const auto map = read_map(base);
+-    if (map != read_map(stress)) throw std::runtime_error("Tuning metadata differs");
+-    const auto views = windows(argv[4], map, read_map(raw));
+-    const auto a = base/"capture.f32le", b = stress/"capture.f32le";
+-    const auto x = measure(a, views), y = measure(b, views);
+-    std::cout << std::setprecision(12)
+-              << "method=native FFTW float 12000-sample Hann, 4 Hz-bin power, 250 ms windows at the source LV2 series' valid frozen tone centers\n"
+-              << "window_center_alignment=source series UTC + 0.1716 s (prior tone_snr assumed packet lag 0.170 s; fixture origin has +0.0016 s p01 adjustment)\n"
+-              << "tone_coordinate=expected_audio_hz + (-352 Hz - series residual_hz) + 3000 Hz + stress applied_audio_center_hz - raw applied_audio_center_hz\n";
+-    report(20, x.narrow, y.narrow);
+-    report(48, x.wide, y.wide);
+-    report_noise(a, b);
+-    std::cout << "added_noise_expected_rms=0.26\ninput_assumption=expected tone bins are retrospective only; source GUI/receiver input is unchanged\n";
++    if (argc!=5 && argc!=8) throw std::runtime_error("Usage: paired BASE RAW ANALYSIS_PREFIX SHIFT_HZ [NOISY RMS GAIN]");
++    const fs::path base=argv[1],raw=argv[2];
++    const auto map=read_map(base);
++    const double shift=std::stod(argv[4]);
++    const auto views=windows(argv[3],map,read_map(raw),shift);
++    const auto web=measure(raw/"capture.f32le",views.web);
++    const auto check=[](const Powers& a,const Powers& b) {
++        return std::max(std::abs(10*std::log10(a.target/b.target)),std::abs(10*std::log10(a.noise/b.noise)));
++    };
++    double diff=std::max(check(web.narrow,views.reference.narrow),check(web.wide,views.reference.wide));
++    if (web.adaptive.count) diff=std::max(diff,check(web.adaptive,views.reference.adaptive));
++    if (!(diff<.001)) throw std::runtime_error("Raw powers disagree with archived source windows");
++    const auto a=base/"capture.f32le";
++    const auto x=base==raw&&shift==0?web:measure(a,views.translated);
++    std::cout<<std::setprecision(12)<<"baseline="<<base.filename().string()<<" raw="<<raw.filename().string()
++             <<" shift_hz="<<shift<<" accepted_minute_knots="<<views.accepted<<" source_power_max_abs_difference_db="<<diff<<'\n';
++    report("raw",web);
++    report("baseline",x);
++    if (argc==8) {
++        const fs::path stress=argv[5];
++        const float rms=float(std::stod(argv[6])), gain=std::stof(argv[7]);
++        if (!(rms>0 && rms<=1 && gain>0 && gain<=1) || map!=read_map(stress)) throw std::runtime_error("Invalid gain or unpaired metadata");
++        const auto b=stress/"capture.f32le";
++        const auto y=measure(b,views.translated);
++        report_noise(a,b,rms,gain);
++        std::cout<<"stress="<<stress.filename().string()<<" all_samples_match=1 seed=44909 requested_rms="<<argv[6]<<" gain="<<gain<<'\n';
++        report("noisy",y);
++        std::cout<<"whole_delta_20hz_db="<<y.narrow.snr()-x.narrow.snr()
++                 <<" whole_delta_48hz_db="<<y.wide.snr()-x.wide.snr()
++                 <<" late_delta_20hz_db="<<y.late_narrow.snr()-x.late_narrow.snr()
++                 <<" late_delta_48hz_db="<<y.late_wide.snr()-x.late_wide.snr()
++                 <<" adaptive_diagnostic_delta_20hz_db="<<y.adaptive.snr()-x.adaptive.snr()<<'\n';
++    }
+ } catch (const std::exception& error) {
+     std::cerr << error.what() << '\n';
+     return 1;

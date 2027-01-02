@@ -1,0 +1,2 @@
+capture	bytes	frames	first_recv_utc	last_recv_utc	audio_seconds	arrival_p01_origin_utc	origin_p99_minus_p01_ms	max_interpacket_ms	max_interpacket_during_actual_tx_ms	gaps_over_500ms	spans_actual_tx	valid_adpcm_headers	last_cursor_matches_file	constant_dial_hz	tx_interval_p01_origin_utc	tx_interval_p99_minus_p01_ms	tx_interval_max_minus_p01_ms
+AR-SO131-1.adpcm	13592726	16614	2027-01-02T04:06:38.225Z	2027-01-02T04:16:00.021Z	561.872917	2027-01-02T04:06:38.117Z	83.33	550	216	1	true	13472	true	436876000	2027-01-02T04:06:38.119Z	89.50	201.33

@@ -1,0 +1,50 @@
+a607f404caa231bf3779fb92cae698896175ccd39b5eb96cca2e5e6e623d540e  replay/build_raw_live
+2f90325138cd938f4b877b46dbf52b4fdfb50bbfc50b2dbca7e2c3c5558742f7  replay/prepare.sh
+db60c8d92cb87ddcae3d3b120886854ce1da87b73740798df27dd0812d4e97ac  harness/check.sh
+64b3bb3757d27ae9c578c41df77b9ac91eb6804167e42af2b3b28e5319e93963  harness/test_matrix_capture_replay_jo97
+flat response SHA-256  3bd1e081adc6920cb0eda5ef31031681a7a255479934570a6f7ba885de8a4884  _ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/if/IF-response.csv
+site VA source JO97-20270102-VA-1.adpcm UTC 1798861840 1798862179 through_exclusive 1798862188 packets 11773 bytes 16628798 pass_end_utc 1798862392.96432447 variant 0
+855d9a7659de452b8573eaebc76be1553d80795259186de86a10718329a21857 source.adpcm
+6565aad5da18e4becd8ebfb854385b3187bcc6e89faee56cee5a38735ebfd51f source.tsv
+f06a217d2cc6621191d4998dd26ba4238bb285965da9c5f2a28015017513149b source.orbit
+tracked_segments=6782 predicted_radio_writes=3898 dial_min_hz=145869929 dial_max_hz=145873826 modeled_if_center_min_hz=11999.500105 modeled_if_center_max_hz=12000.4999906
+tracked_tone_utc=1798861840.5 rf_shift_hz=0 source_residual_hz=-3500 modeled_IF_offset_hz=-3500 response_error_db=-2.6221125548282747e-05
+tracked_tone_utc=1798861840.5 rf_shift_hz=0 source_residual_hz=0 modeled_IF_offset_hz=0 response_error_db=-2.8644942415851885e-05
+tracked_tone_utc=1798861840.5 rf_shift_hz=0 source_residual_hz=3500 modeled_IF_offset_hz=3500 response_error_db=-5.7228376403942657e-05
+tracked_tone_utc=1798862009.4999793 rf_shift_hz=0 source_residual_hz=-3500 modeled_IF_offset_hz=-3500 response_error_db=-1.1894980051283196e-05
+tracked_tone_utc=1798862009.4999793 rf_shift_hz=0 source_residual_hz=0 modeled_IF_offset_hz=0 response_error_db=-7.4947942353889433e-06
+tracked_tone_utc=1798862009.4999793 rf_shift_hz=0 source_residual_hz=3500 modeled_IF_offset_hz=3500 response_error_db=-1.6966793766228039e-05
+tracked_tone_utc=1798862178.4999793 rf_shift_hz=0 source_residual_hz=-3500 modeled_IF_offset_hz=-3500 response_error_db=-8.0829269845420173e-05
+tracked_tone_utc=1798862178.4999793 rf_shift_hz=0 source_residual_hz=0 modeled_IF_offset_hz=0 response_error_db=-7.109892315591284e-05
+tracked_tone_utc=1798862178.4999793 rf_shift_hz=0 source_residual_hz=3500 modeled_IF_offset_hz=3500 response_error_db=-7.3675147985919839e-05
+receipt_origin_p01=1798861500.4915833
+receipt_origin_p99_minus_p01_s=0.15750002861022949
+packet_rows=11773
+source_samples=32993900
+first_source_frame=16296404
+last_source_frame_exclusive=32568403
+first_sample_utc=1798861840
+last_sample_exclusive_utc=1798862178.9999793
+output_samples=16271999
+minimum_predicted_if_hz=11999.500105023384
+maximum_predicted_if_hz=12000.499990582466
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4 session.txt
+5c6eac234d2346c93b6aa29eb834f021f6598f54586df66fb3616dca942577f0 capture.tsv
+2ca2f1b9034aa0d2c8710bb7b45bc597f50de52e909bf099b3a3dce66a7654ca capture.f32le
+session.txt: OK
+capture.tsv: OK
+trial=VA-flat source=early/VA-0 expectation=word full_auto=0 shift=0 utc_shift=0 noise=0
+manifest_calendars=6 operational_index=0 calendars=1 looks=80 blind=7 rf_shift=435102225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=3204360192
+scout sample=2200 offset=-1700 prior=-1700 supported=0
+scout sample=1458200 offset=-1898.4375 prior=-1700 supported=1
+scout sample=2111400 offset=-1382.8125 prior=-1700 supported=1
+scout sample=2115800 offset=-1664.0625 prior=-1700 supported=1
+scout sample=2117800 offset=-1781.25 prior=-1700 supported=1
+scout sample=2146200 offset=-1875 prior=-1700 supported=1
+receipt=0 ordinal=878350546 score=10.4342107773 cutoff=8.94615268707 carrier=0 first_sample=623640 word_end_sample=2589917 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 payload=1004
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=1 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=1 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=10.4342107773 cutoff=8.94615268707 workers=2 route=CPU received=2711784 scored_through=2600772 peak_backlog=111012 seconds=24.642000816
+exit=0

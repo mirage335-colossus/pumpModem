@@ -1,0 +1,74 @@
+trial=FW-raw source=FW-raw expectation=word full_auto=0 shift=0 utc_shift=0 noise=0
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  session.txt
+117d2502367aa5da75a12f59a8c26c49792952034b4cda1c80958e3d0e37e122  capture.tsv
+de8a5e494a1385e69212eb1e23855b033d09c9e8749de412a9b5b413f6ad58b8  capture.f32le
+manifest_calendars=6 operational_index=0 calendars=1 looks=80 blind=7 rf_shift=435102225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=2897341440
+scout sample=2200 offset=-1700 prior=-1700 supported=0
+scout sample=505400 offset=-2765.625 prior=-1700 supported=1
+scout sample=1000200 offset=-2390.625 prior=-1700 supported=1
+scout sample=1165800 offset=-2015.625 prior=-1700 supported=1
+scout sample=1423400 offset=-1706.25 prior=-1700 supported=1
+scout sample=1509400 offset=-1429.6875 prior=-1700 supported=1
+scout sample=1567800 offset=-726.5625 prior=-1700 supported=1
+scout sample=1573000 offset=-1195.3125 prior=-1700 supported=1
+scout sample=1626200 offset=-937.5 prior=-1700 supported=1
+scout sample=1689400 offset=-2250 prior=-1700 supported=1
+scout sample=1691800 offset=-632.8125 prior=-1700 supported=1
+scout sample=1737800 offset=-375 prior=-1700 supported=1
+scout sample=1788200 offset=-46.875 prior=-1700 supported=1
+scout sample=1837800 offset=-1664.0625 prior=-1700 supported=1
+scout sample=1846200 offset=-1406.25 prior=-1700 supported=1
+scout sample=1857400 offset=304.6875 prior=-1700 supported=1
+scout sample=1897400 offset=539.0625 prior=-1700 supported=1
+scout sample=1916600 offset=-2320.3125 prior=-1700 supported=1
+scout sample=1936200 offset=750 prior=-1700 supported=1
+scout sample=1979800 offset=984.375 prior=-1700 supported=1
+scout sample=2017400 offset=1242.1875 prior=-1700 supported=1
+scout sample=2062200 offset=1476.5625 prior=-1700 supported=1
+scout sample=2119000 offset=1710.9375 prior=-1700 supported=1
+scout sample=2123000 offset=187.5 prior=-1700 supported=1
+scout sample=2131400 offset=1828.125 prior=-1700 supported=1
+scout sample=2191000 offset=2109.375 prior=-1700 supported=1
+scout sample=2256600 offset=2390.625 prior=-1700 supported=1
+scout sample=2286600 offset=-2789.0625 prior=-1700 supported=1
+scout sample=2293400 offset=2531.25 prior=-1700 supported=1
+scout sample=2309800 offset=-2929.6875 prior=-1700 supported=1
+scout sample=2312200 offset=-2765.625 prior=-1700 supported=1
+scout sample=2314200 offset=2554.6875 prior=-1700 supported=1
+scout sample=2344200 offset=-2765.625 prior=-1700 supported=1
+scout sample=2348200 offset=2648.4375 prior=-1700 supported=1
+scout sample=2358600 offset=-2742.1875 prior=-1700 supported=1
+scout sample=2363000 offset=2695.3125 prior=-1700 supported=1
+scout sample=2365000 offset=-2695.3125 prior=-1700 supported=1
+scout sample=2367000 offset=2765.625 prior=-1700 supported=1
+scout sample=2378600 offset=-2695.3125 prior=-1700 supported=1
+scout sample=2383400 offset=2742.1875 prior=-1700 supported=1
+scout sample=2394200 offset=-2671.875 prior=-1700 supported=1
+scout sample=2396200 offset=2859.375 prior=-1700 supported=1
+scout sample=2417000 offset=2906.25 prior=-1700 supported=1
+scout sample=2424200 offset=-2226.5625 prior=-1700 supported=1
+scout sample=2439400 offset=2906.25 prior=-1700 supported=1
+scout sample=2491400 offset=-2507.8125 prior=-1700 supported=1
+scout sample=2503400 offset=-2015.625 prior=-1700 supported=1
+scout sample=2560200 offset=3105.46875 prior=-1700 supported=1
+scout sample=2562200 offset=-1968.75 prior=-1700 supported=1
+scout sample=2564200 offset=3140.625 prior=-1700 supported=1
+scout sample=2571400 offset=3234.375 prior=-1700 supported=1
+scout sample=2810200 offset=3445.3125 prior=-1700 supported=1
+scout sample=2877800 offset=-1500 prior=-1700 supported=1
+scout sample=2891800 offset=-2789.0625 prior=-1700 supported=1
+scout sample=2907800 offset=3468.75 prior=-1700 supported=1
+scout sample=2921800 offset=-1523.4375 prior=-1700 supported=1
+scout sample=2929800 offset=3468.75 prior=-1700 supported=1
+scout sample=2981400 offset=-1523.4375 prior=-1700 supported=1
+scout sample=3014600 offset=-585.9375 prior=-1700 supported=1
+scout sample=3051400 offset=-1804.6875 prior=-1700 supported=1
+scout sample=3148600 offset=3468.75 prior=-1700 supported=1
+scout sample=3196200 offset=-1757.8125 prior=-1700 supported=1
+scout sample=3265800 offset=3421.875 prior=-1700 supported=1
+scout sample=3464600 offset=-1593.75 prior=-1700 supported=1
+scout sample=4568786 offset=-1700 prior=-1700 supported=0
+interrupted_search candidates=5700 calendar=0 missing_suffix=39982 score=4.88348436356 cutoff=9.93562030792 admitted=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=1 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=1 maximum=5.9298915863 cutoff=8.94615268707 workers=2 route=CPU received=4679570 scored_through=4675374 peak_backlog=107214 seconds=87.637482103
+JO-97 replay did not recover exactly one DATA word
+exit=1

@@ -1,0 +1,7 @@
+               Local time: Fri 2027-01-01 21:43:00 CST
+           Universal time: Sat 2027-01-02 03:43:00 UTC
+                 RTC time: Sat 2027-01-02 03:43:00
+                Time zone: America/Chicago (CST, -0600)
+System clock synchronized: yes
+              NTP service: active
+          RTC in local TZ: no

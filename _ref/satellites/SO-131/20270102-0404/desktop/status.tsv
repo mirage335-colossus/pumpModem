@@ -1,0 +1,4 @@
+case	launch_utc	opening_view_utc	final_screenshot_utc	text	utc_address	message_label	application_status
+AR-raw	2027-01-02T04:11:49.621560473Z	2027-01-02T04:12:02.478348545Z	2027-01-02T04:14:36.868956555Z	ab3pi	878351049	Possible text	Recorded pass ended after scored message completion · replay only
+AR--1100-n32	2027-01-02T04:15:11.125831757Z	2027-01-02T04:15:24.079650826Z	2027-01-02T04:17:25.277297796Z	ab3pi	878351049	Possible text	Recorded pass ended after scored message completion · replay only
+AR-5900	2027-01-02T04:18:39.325427706Z	2027-01-02T04:18:51.999965526Z	2027-01-02T04:19:40.636548212Z	ab3pi	878351049	Possible text	Recorded pass ended after scored message completion · replay only

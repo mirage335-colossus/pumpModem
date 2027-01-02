@@ -1,0 +1,29 @@
+site FL source JO97-20270102-FL-1.adpcm UTC 1798861840 1798862260 through_exclusive 1798862270 packets 12800 bytes 18639742 pass_end_utc 1798862244.20246768 variant raw
+478c5be54c4eabaa3f03d51ae9b8cf46b540813efa1ee15fdc0a0d1e2460eb76 source.adpcm
+9d1a97f53da1eea219c92da86b844d64a5c279a29b96fc1cf5980a16b5add181 source.tsv
+1068cf050a87b39ea412ea82af8a822657f93b462497c0bf3ea6ea6194778bdc source.orbit
+receipt_origin_p01=1798861499.4525833
+receipt_origin_p99_minus_p01_s=0.16149997711181641
+packet_rows=12800
+source_samples=36983900
+first_source_frame=16346277
+last_source_frame_exclusive=36506276
+first_sample_utc=1798861840.0000207
+last_sample_exclusive_utc=1798862260
+output_samples=20159999
+minimum_predicted_usb_hz=8833.337717294693
+maximum_predicted_usb_hz=13944.968824625015
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4 session.txt
+98cc209ce30b2f1b60f913247f303a7df217a0f9500533d0ab802a79c7bcfad9 capture.tsv
+fd307b06eebabd94c98218215f30356af778143e05b2cebe40e7052271727a63 capture.f32le
+offset_hz=-6000.000000 uplink_hz=435104000.000000 downlink_hz=145871000.000000 AF_hz=1775.000000
+calendar=0 waveform=6 looks=80 copies=6 blind=7 page=0 address=1 FEC=0 word_s=245.76 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled
+calendar=1 waveform=6 looks=40 copies=6 blind=8 page=0 address=1 FEC=0 word_s=122.88 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled
+calendar=2 waveform=6 looks=20 copies=6 blind=7 page=0 address=1 FEC=0 word_s=61.44 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled
+calendar=3 waveform=6 looks=10 copies=6 blind=7 page=0 address=1 FEC=0 word_s=30.72 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled
+calendar=4 waveform=6 looks=2 copies=5 blind=6 page=0 address=1 FEC=0 word_s=5.12 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled
+calendar=5 waveform=6 looks=1 copies=5 blind=5 page=0 address=1 FEC=0 word_s=2.56 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled

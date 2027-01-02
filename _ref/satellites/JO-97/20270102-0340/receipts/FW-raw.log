@@ -1,0 +1,29 @@
+site FW source FW-JO97-1.s16 UTC 1798861840 1798862425 through_exclusive 1798862435 packets 17446 bytes 104687800 pass_end_utc 1798862409.11213231 variant raw
+10c44d8ce27615fa88a130c2ffe8853123ba342d40689a54c9ea871e0c3a2aa6 source.s16
+2d33217145239c05b24cb18911fa93a74567bdbea54fbc720a0be617945edcf4 source.tsv
+549e05d6bbd58dcddea740b1472a4540451556a62761940f462cb7ffd057fcbe source.orbit
+receipt_origin_p01=1798861344.4320834
+receipt_origin_p99_minus_p01_s=0.11949992179870605
+packet_rows=17446
+source_samples=52343900
+first_source_frame=23787260
+last_source_frame_exclusive=51867259
+first_sample_utc=1798861840
+last_sample_exclusive_utc=1798862424.9999793
+output_samples=28079999
+minimum_predicted_usb_hz=8521.3561524748802
+maximum_predicted_usb_hz=15429.315510004759
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4 session.txt
+117d2502367aa5da75a12f59a8c26c49792952034b4cda1c80958e3d0e37e122 capture.tsv
+de8a5e494a1385e69212eb1e23855b033d09c9e8749de412a9b5b413f6ad58b8 capture.f32le
+offset_hz=-6000.000000 uplink_hz=435104000.000000 downlink_hz=145871000.000000 AF_hz=1775.000000
+calendar=0 waveform=6 looks=80 copies=6 blind=7 page=0 address=1 FEC=0 word_s=245.76 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled
+calendar=1 waveform=6 looks=40 copies=6 blind=8 page=0 address=1 FEC=0 word_s=122.88 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled
+calendar=2 waveform=6 looks=20 copies=6 blind=7 page=0 address=1 FEC=0 word_s=61.44 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled
+calendar=3 waveform=6 looks=10 copies=6 blind=7 page=0 address=1 FEC=0 word_s=30.72 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled
+calendar=4 waveform=6 looks=2 copies=5 blind=6 page=0 address=1 FEC=0 word_s=5.12 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled
+calendar=5 waveform=6 looks=1 copies=5 blind=5 page=0 address=1 FEC=0 word_s=2.56 rf_shift=4.35102e+08 AF=1775 channel=JO-97/scheduled

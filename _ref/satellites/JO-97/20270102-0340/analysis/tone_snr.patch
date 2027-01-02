@@ -1,0 +1,100 @@
+--- tone_snr.cpp
++++ tone_snr.cpp
+@@ -1,6 +1,8 @@
+ #include "matrix_field_capture.hpp"
+ #include <complex>
+ #include <chrono>
++#include <bit>
++#include <cstdlib>
+ #include <iomanip>
+ #include <iostream>
+ #include <sstream>
+@@ -18,7 +20,9 @@
+ vector<Tone> read_tones(string path){ifstream f(path);string line;vector<Tone>out;while(getline(f,line)){if(line.empty()||line[0]=='#')continue;replace(line.begin(),line.end(),',',' ');istringstream row(line);Tone t{};if(row>>t.a>>t.b>>t.hz>>t.amp){if(t.a<0||t.b<=t.a||t.amp<0)throw runtime_error("invalid reference");out.push_back(t);}}if(out.empty())throw runtime_error("no reference rows");return out;}
+ vector<Eph> read_eph(string path){ifstream f(path);vector<Eph>o;double t,a,rf,el,rr;while(f>>t>>a>>rf>>el>>rr)o.push_back({t,rf,el});if(o.size()<2)throw runtime_error("orbit empty");return o;}
+ double rf_at(const vector<Eph>& e,double t){auto it=lower_bound(e.begin(),e.end(),t,[](const Eph&a,double b){return a.t<b;});if(it==e.begin()||it==e.end())throw runtime_error("audio beyond orbit");auto p=it-1;return lerp(p->rf,it->rf,(t-p->t)/(it->t-p->t));}
+-size_t decoded(unsigned long long b){return (b/1009*1001+(b%1009>8?b%1009-8:0))*2;}
++constexpr double fit_end=90.;
++bool raw_s16=false;
++size_t decoded(unsigned long long b){if(raw_s16)return b/2;return (b/1009*1001+(b%1009>8?b%1009-8:0))*2;}
+ double quantile(vector<double>a,double q){if(a.empty())throw runtime_error("empty quantile");auto i=a.begin()+min(a.size()-1,size_t(q*a.size()));nth_element(a.begin(),i,a.end());return *i;}
+ int tone_at(const vector<Tone>& ref,double t){auto i=upper_bound(ref.begin(),ref.end(),t,[](double a,const Tone&b){return a<b.a;});if(i==ref.begin())return -1;--i;return t>=i->a&&t<i->b?int(i-ref.begin()):-1;}
+ float at(const vector<float>&p,double hz){double j=hz/df;if(j<1||j>=bins-2)return nanf("");int i=int(j);return lerp(p[i],p[i+1],float(j-i));}
+@@ -29,7 +33,7 @@
+ double power_ratio(const Frame& f,double hz){double s=band(f,hz),b=.5*(flank(f,hz,-1)+flank(f,hz,1));return s/max(tiny,b);}
+ struct Fit {double dt=0,offset=0,score=-1e99,validation=nan("");int count=0;};
+ struct Trial {const Frame*f;double hz;int tone;};
+-Fit fit(const vector<Frame>&spec,const vector<Tone>&ref,double start,double min_dt,double max_dt,double min_off,double max_off,int parity,double rel_lo=.3,double rel_hi=180.){
++Fit fit(const vector<Frame>&spec,const vector<Tone>&ref,double start,double min_dt,double max_dt,double min_off,double max_off,int parity,double rel_lo=.3,double rel_hi=fit_end){
+  Fit best;
+  for(double dt=min_dt;dt<=max_dt+1e-9;dt+=.125){vector<Trial>q;
+   for(size_t j=0;j<spec.size();j+=4){const auto&f=spec[j];double rel=f.t-start-dt;if(rel<rel_lo||rel>min(rel_hi,ref.back().b-.3)||!f.valid)continue;int k=tone_at(ref,rel);if(k<0||k%2!=parity||rel-ref[k].a<.3||ref[k].b-rel<.3)continue;q.push_back({&f,f.model+ref[k].hz,k});}
+@@ -64,16 +68,42 @@
+ }
+ int main(int argc,char**argv){try{
+  if(argc==2&&string(argv[1])=="--self-test"){selftest();return 0;}
+- if(argc<8){cerr<<"usage tone_snr audio.adpcm packets.tsv site.orbit reference.tsv start_unix output_prefix [fit|delta_s residual_hz] [lag_s] [dt_min dt_max offset_min offset_max]\nreference columns start_s,end_s,downlink_offset_hz,amplitude\n";return 2;}
++ if(argc<8){cerr<<"usage tone_snr audio.adpcm|audio.s16 packets.tsv site.orbit reference.tsv start_unix output_prefix [fit|delta_s residual_hz] [lag_s] [dt_min dt_max offset_min offset_max]\nreference columns start_s,end_s,downlink_offset_hz,amplitude\n";return 2;}
+  string audio=argv[1],packetfile=argv[2],ephemeris=argv[3],reference=argv[4],prefix=argv[6];double start=stod(argv[5]);bool search=string(argv[7])=="fit";double delta=search?0:stod(argv[7]),offset=search?0:(argc>8?stod(argv[8]):0),lag=argc>(search?8:9)?stod(argv[search?8:9]):.17;
+- auto ref=read_tones(reference);auto eph=read_eph(ephemeris);ifstream packets(packetfile);vector<Packet>pkt;Packet p;while(packets>>p.t>>p.bytes>>p.dial){p.t*=.001;if(!pkt.empty()&&(p.bytes<=pkt.back().bytes||p.t<pkt.back().t))throw runtime_error("nonmonotone packet timeline");pkt.push_back(p);}if(pkt.size()<30)throw runtime_error("too few packets");vector<double>origins;
++ auto ref=read_tones(reference);auto eph=read_eph(ephemeris);
++ raw_s16=filesystem::path(audio).extension()==".s16";
++ if(!raw_s16&&filesystem::path(audio).extension()!=".adpcm")throw runtime_error("unknown audio type");
++ const char* through=getenv("THROUGH_UTC_S");
++ const double cutoff=through?stod(through):numeric_limits<double>::infinity();
++ bool reached=false;
++ ifstream packets(packetfile);vector<Packet>pkt;Packet p;
++ while(packets>>p.t>>p.bytes>>p.dial){
++  p.t*=.001;
++  if(p.t>=cutoff){reached=true;break;}
++  if(p.dial!=145859000.)throw runtime_error("unexpected dial");
++  if(raw_s16&&p.bytes%2)throw runtime_error("unaligned s16 packet");
++  if(!pkt.empty()&&(p.bytes<=pkt.back().bytes||p.t<pkt.back().t))throw runtime_error("nonmonotone packet timeline");
++  pkt.push_back(p);
++ }
++ if(through&&!reached)throw runtime_error("recording did not reach requested cutoff");
++ if(pkt.size()<30)throw runtime_error("too few packets");
++ vector<double>origins;
+  for(auto p:pkt){if(p.t>pkt[0].t+4&&p.t<pkt[0].t+50)origins.push_back(p.t-decoded(p.bytes)/double(rate));}if(origins.size()<30)for(auto p:pkt)origins.push_back(p.t-decoded(p.bytes)/double(rate));double clock=quantile(origins,.01),epoch=clock-lag,spread=quantile(origins,.99)-clock;
+- const size_t bytes=filesystem::file_size(audio)/1009*1009;auto pcm=matrix_field::read_adpcm(audio,bytes);if(pcm.empty())throw runtime_error("empty audio");
++ const size_t bytes=raw_s16?pkt.back().bytes:pkt.back().bytes/1009*1009;
++ if(!bytes||bytes>filesystem::file_size(audio))throw runtime_error("incomplete capture");
++ vector<int16_t> pcm;
++ if(raw_s16){
++  static_assert(endian::native==endian::little);
++  pcm.resize(bytes/2);
++  ifstream in(audio,ios::binary);
++  if(!in.read(reinterpret_cast<char*>(pcm.data()),bytes))throw runtime_error("short s16 read");
++ }else pcm=matrix_field::read_adpcm(audio,bytes);
++ if(pcm.empty())throw runtime_error("empty audio");
+  vector<pair<size_t,size_t>>bad;size_t prev=0;for(auto p:pkt){size_t at=decoded(p.bytes);if(p.t-(clock+at/double(rate))>.8)bad.push_back({prev,at});prev=at;}
+  vector<float>in(nfft),window(nfft);vector<complex<float>>out(bins);double w2=0;for(int i=0;i<nfft;++i){window[i]=.5-.5*cos(2*numbers::pi*(i+.5)/nfft);w2+=window[i]*window[i];}auto plan=fftwf_plan_dft_r2c_1d(nfft,in.data(),out.data(),64);if(!plan)throw runtime_error("FFTW plan failed");vector<Frame>spec;size_t bad_i=0;double fft_scale=2./(nfft*w2);
+- for(size_t a=0;a+nfft<=pcm.size();a+=hop){double t=epoch+(a+nfft*.5)/rate;if(t<start-30||t>start+ref.back().b+30)continue;while(bad_i<bad.size()&&bad[bad_i].second<=a)++bad_i;bool valid=bad_i>=bad.size()||bad[bad_i].first>=a+nfft;int clipped=0;for(int i=0;i<nfft;++i){in[i]=(pcm[a+i]/32768.f)*window[i];clipped+=abs(int(pcm[a+i]))>=32767;}valid&=clipped==0;fftwf_execute(plan);Frame f{t,rf_at(eph,t)-435622000.,a,valid,{},{}};f.p.resize(bins);for(int k=0;k<bins;++k)f.p[k]=norm(out[k])*fft_scale;spec.push_back(move(f));}
++ for(size_t a=0;a+nfft<=pcm.size();a+=hop){double t=epoch+(a+nfft*.5)/rate;if(t<start-30||t>start+ref.back().b+30)continue;while(bad_i<bad.size()&&bad[bad_i].second<=a)++bad_i;bool valid=bad_i>=bad.size()||bad[bad_i].first>=a+nfft;int clipped=0;for(int i=0;i<nfft;++i){in[i]=(pcm[a+i]/32768.f)*window[i];clipped+=abs(int(pcm[a+i]))>=32767;}valid&=clipped==0;fftwf_execute(plan);Frame f{t,rf_at(eph,t)-pkt.front().dial,a,valid,{},{}};f.p.resize(bins);for(int k=0;k<bins;++k)f.p[k]=norm(out[k])*fft_scale;spec.push_back(move(f));}
+  fftwf_destroy_plan(plan);
+- ofstream report(prefix+"-fit.txt");report<<setprecision(12)<<"input="<<audio<<"\nanalyzed_prefix_bytes="<<bytes<<"\ndecoded_samples="<<pcm.size()<<"\nfirst_sample_utc="<<epoch<<"\nassumed_lag_s="<<lag<<"\npacket_origin_p99_minus_p01_s="<<spread<<"\nframes="<<spec.size()<<"\nwindow_s=0.25\nstep_s=0.125\nsignal_aperture_hz=20\nHann_ENBW_hz=6\nnoise_reference=4 bands per side at +-64,88,112,136 Hz, each 20 Hz\n";
++ ofstream report(prefix+"-fit.txt");report<<setprecision(15)<<"input="<<audio<<"\nreceipt_cutoff_exclusive="<<cutoff<<"\nfit_interval_end_s="<<fit_end<<"\nanalyzed_prefix_bytes="<<bytes<<"\ndecoded_samples="<<pcm.size()<<"\npacket_clock_p01="<<clock<<"\nfirst_sample_utc="<<epoch<<"\nassumed_lag_s="<<lag<<"\npacket_origin_p99_minus_p01_s="<<spread<<"\nframes="<<spec.size()<<"\nwindow_s=0.25\nstep_s=0.125\nsignal_aperture_hz=20\nHann_ENBW_hz=6\nnoise_reference=4 bands per side at +-64,88,112,136 Hz, each 20 Hz\n";
+  double dt_lo=-3,dt_hi=18,off_lo=-3000,off_hi=3000;
+  int bounds=search?9:10;
+  if(argc>=bounds+4){dt_lo=stod(argv[bounds]);dt_hi=stod(argv[bounds+1]);off_lo=stod(argv[bounds+2]);off_hi=stod(argv[bounds+3]);}
+@@ -100,8 +130,8 @@
+   auto p=k-1;return lerp(value(*p),value(*k),(rel-p->rel)/(k->rel-p->rel));
+  };
+  report<<"display_delta="<<delta<<"\ndisplay_offset="<<offset<<"\nqualification=known-template cross-checked diagnostic; untouched_late uses frozen fit and physical reception checks remain required\n";
+- ofstream table(prefix+"-series.csv");table<<"utc,relative_s,tone_index,valid,expected_audio_hz,residual_hz,signal_plus_noise_dbfs,noise_20hz_dbfs,contrast_db,snr_20hz_db,snr_2500hz_db,left_right_noise_db,wrong_tone_contrast_db,amplitude,delta_s,alignment_consistent,fit_training_parity,frozen_signal_plus_noise_dbfs,frozen_noise_20hz_dbfs,frozen_contrast_db,frozen_snr_20hz_db,measurement_phase,frozen_valid,frozen_wrong_tone_contrast_db,frozen48_signal_plus_noise_dbfs,frozen48_noise_48hz_dbfs,frozen48_snr_48hz_db,frozen48_valid\n"<<setprecision(12);
+- double late_boundary=start+180+((search||argc>=bounds+4)?dt_hi:delta)+support;
++ ofstream table(prefix+"-series.csv");table<<"utc,relative_s,tone_index,valid,expected_audio_hz,residual_hz,signal_plus_noise_dbfs,noise_20hz_dbfs,contrast_db,snr_20hz_db,snr_2500hz_db,left_right_noise_db,wrong_tone_contrast_db,amplitude,delta_s,alignment_consistent,fit_training_parity,frozen_signal_plus_noise_dbfs,frozen_noise_20hz_dbfs,frozen_contrast_db,frozen_snr_20hz_db,measurement_phase,frozen_valid,frozen_wrong_tone_contrast_db,frozen48_signal_plus_noise_dbfs,frozen48_noise_48hz_dbfs,frozen48_snr_48hz_db,frozen48_valid,raw_window_first_frame\n"<<setprecision(15);
++ double late_boundary=start+fit_end+((search||argc>=bounds+4)?dt_hi:delta)+support;
+  report<<"untouched_late_utc_boundary="<<late_boundary<<'\n';
+  double late_log=0,late_wrong=0;int late_count=0;
+  for(auto&f:spec){
+@@ -118,7 +148,7 @@
+   double frozen_control=control>=0?f.model+ref[control].hz+frozen_offset:nan("");
+   double frozen_wrong=frozen_control>240&&frozen_control<22850?power_ratio(f,frozen_control):nan("");
+   bool frozen_valid=f.valid&&rel-tone.a>=support*.5&&tone.b-rel>=support*.5&&isfinite(frozenC)&&isfinite(frozenB)&&frozenB>0&&frozen_hz>240&&frozen_hz<22850;
+-  if(frozen_valid&&f.t>late_boundary&&isfinite(frozen_ratio)&&isfinite(frozen_wrong)){late_log+=log(clamp(frozen_ratio,.05,25.));late_wrong+=log(clamp(frozen_wrong,.05,25.));++late_count;}table<<f.t<<','<<rel<<','<<k<<','<<valid<<','<<hz<<','<<selected.offset<<','<<10*log10(max(tiny,C))<<','<<10*log10(max(tiny,B))<<','<<raw<<',';if(valid&&C>B)table<<10*log10(C/B-1);table<<',';if(valid&&C>B)table<<10*log10(C/B-1)-10*log10(2500./bandwidth);table<<','<<10*log10(max(tiny,L)/max(tiny,R))<<',';if(isfinite(wrong))table<<10*log10(max(tiny,wrong));table<<','<<tone.amp<<','<<selected.dt<<','<<consistent<<','<<train_parity<<','<<10*log10(max(tiny,frozenC))<<','<<10*log10(max(tiny,frozenB))<<','<<10*log10(max(tiny,frozen_ratio))<<',';if(frozen_valid&&frozen_ratio>1)table<<10*log10(frozen_ratio-1);table<<','<<(f.t>late_boundary?"untouched_late":rel<180?"fit_interval":"guard")<<','<<frozen_valid<<',';if(isfinite(frozen_wrong))table<<10*log10(max(tiny,frozen_wrong));table<<','<<10*log10(max(tiny,C48))<<','<<10*log10(max(tiny,B48))<<',';if(valid48&&C48>B48)table<<10*log10(C48/B48-1);table<<','<<valid48<<'\n';}
++  if(frozen_valid&&f.t>late_boundary&&isfinite(frozen_ratio)&&isfinite(frozen_wrong)){late_log+=log(clamp(frozen_ratio,.05,25.));late_wrong+=log(clamp(frozen_wrong,.05,25.));++late_count;}table<<f.t<<','<<rel<<','<<k<<','<<valid<<','<<hz<<','<<selected.offset<<','<<10*log10(max(tiny,C))<<','<<10*log10(max(tiny,B))<<','<<raw<<',';if(valid&&C>B)table<<10*log10(C/B-1);table<<',';if(valid&&C>B)table<<10*log10(C/B-1)-10*log10(2500./bandwidth);table<<','<<10*log10(max(tiny,L)/max(tiny,R))<<',';if(isfinite(wrong))table<<10*log10(max(tiny,wrong));table<<','<<tone.amp<<','<<selected.dt<<','<<consistent<<','<<train_parity<<','<<10*log10(max(tiny,frozenC))<<','<<10*log10(max(tiny,frozenB))<<','<<10*log10(max(tiny,frozen_ratio))<<',';if(frozen_valid&&frozen_ratio>1)table<<10*log10(frozen_ratio-1);table<<','<<(f.t>late_boundary?"untouched_late":rel<fit_end?"fit_interval":"guard")<<','<<frozen_valid<<',';if(isfinite(frozen_wrong))table<<10*log10(max(tiny,frozen_wrong));table<<','<<10*log10(max(tiny,C48))<<','<<10*log10(max(tiny,B48))<<',';if(valid48&&C48>B48)table<<10*log10(C48/B48-1);table<<','<<valid48<<','<<f.sample<<'\n';}
+  report<<"untouched_late_windows="<<late_count<<"\nuntouched_late_frozen_mean_log_ratio="<<(late_count?late_log/late_count:nan(""))<<"\nuntouched_late_wrong_pattern_log_ratio="<<(late_count?late_wrong/late_count:nan(""))<<'\n';
+- cout<<"measured "<<spec.size()<<" windows epoch "<<setprecision(12)<<epoch<<" lag "<<lag<<" spread "<<spread<<" delta "<<delta<<" residual "<<offset<<" Hz\n";
++ cout<<"measured "<<spec.size()<<" windows epoch "<<setprecision(15)<<epoch<<" lag "<<lag<<" spread "<<spread<<" delta "<<delta<<" residual "<<offset<<" Hz\n";
+  }catch(const exception&e){cerr<<"tone_snr: "<<e.what()<<'\n';return 1;}}

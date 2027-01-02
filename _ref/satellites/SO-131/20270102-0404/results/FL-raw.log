@@ -1,0 +1,9 @@
+trial=FL-raw source=FL-raw expectation=word full_auto=0 shift=0 utc_shift=0 noise=0
+e9a233cc3070662400b2bc65fa4cc4a63e9985f151d2960ecc7020d9d8d85cf4  session.txt
+a32db156d5a9e2e18c684c45ab7e678c54244652bf5fbe55f6051a245010b478  capture.tsv
+a46949b01794e306f42515ce1dcfad29721ab8861b3c6ef73650b718725f4685  capture.f32le
+manifest_calendars=2 operational_index=0 calendars=1 looks=10 blind=2 durations_s=20.48 jump_recovery=1 rf_shift=145923350 audio_center=1650 sample_ppm=0 correction_hz=0 workspace_bytes=3054683136
+scout sample=2372 offset=-500 prior=-500 supported=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=6.52333784103 cutoff=9.0828371048 workers=2 route=CPU received=1311940 scored_through=1310674 peak_backlog=5166 seconds=16.122429717
+SO-131 replay did not recover exactly one DATA word
+exit=1

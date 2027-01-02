@@ -1,0 +1,29 @@
+{
+  "status_url": "http://w2ndg.mynetgear.com:8073/status.json",
+  "queried_utc": "2027-01-02T03:44:36.898103+00:00",
+  "site": {
+    "name": "W2NDG",
+    "gps": {
+      "lat": 41.74308783474001,
+      "lon": -74.02872667382042
+    },
+    "asl": 200,
+    "location": "Highland, NY"
+  },
+  "version": "v1.2.133",
+  "max_clients": 4,
+  "profiles_covering_145849_to_145892_kHz": [
+    {
+      "sdr": "RTL-SDR USB Stick",
+      "name": "2M SSB - CW",
+      "center_freq": 145000000,
+      "sample_rate": 2048000
+    },
+    {
+      "sdr": "RTL-SDR V4",
+      "name": "2 Meter 144 - 146",
+      "center_freq": 145000000,
+      "sample_rate": 2048000
+    }
+  ]
+}

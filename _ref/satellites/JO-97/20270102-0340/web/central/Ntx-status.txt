@@ -1,0 +1,1 @@
+{"name":"Nortex RX","gps":{"lat":33.651711406052094,"lon":-97.37675717638865},"asl":309,"location":"Muenster, Texas","max_clients":20,"profiles":[[{"name":"2m","center_freq":145000000,"sample_rate":2048000}]]}

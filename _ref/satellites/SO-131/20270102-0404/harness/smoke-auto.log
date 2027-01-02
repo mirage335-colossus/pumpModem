@@ -1,0 +1,3 @@
+manifest_calendars=2 operational_index=0 calendars=2 looks=10,2 blind=2,5 durations_s=20.48,6.144 jump_recovery=1 rf_shift=145923350 audio_center=1650 sample_ppm=0 correction_hz=0 workspace_bytes=2881216512
+scout sample=2372 offset=-500 prior=-500 supported=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=5.08372831345 cutoff=9.0828371048 workers=2 route=CPU received=79940 scored_through=79314 peak_backlog=47054 seconds=1.776056801

@@ -1,0 +1,23 @@
+{
+  "status_url": "https://laurelnhardy.ddns.net:8073/status.json",
+  "queried_utc": "2027-01-02T03:44:38.135214+00:00",
+  "site": {
+    "name": "Wellsburg, WV - MW,HF,VHF/UHF",
+    "gps": {
+      "lat": 40.27759435984271,
+      "lon": -80.54064859181572
+    },
+    "asl": 400,
+    "location": "Wellsburg, WV"
+  },
+  "version": "v1.2.134",
+  "max_clients": 5,
+  "profiles_covering_145849_to_145892_kHz": [
+    {
+      "sdr": "VHF-UHF -",
+      "name": "144.0 - 146.0MHz - 2m Ham",
+      "center_freq": 145000000,
+      "sample_rate": 2000000
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+input=AR-raw output=AR-raw-n32 requested_rms=.32 gain=.25 seed=44909
+samples=8879999 input_rms=0.2790954357 added_rms=0.3199129025 gain=0.25 peak=0.544338882 outside_unit_range=0
+AR-raw
+6c69393d69e2158b787b732d9fe672b05685458f1db7a22f5c99e9baa1b6deed  capture.f32le
+1e28c055b0f1cdd5abc319a5013550a2381a279523a7db72ab99172fb2bdd15d  capture.tsv
+e9a233cc3070662400b2bc65fa4cc4a63e9985f151d2960ecc7020d9d8d85cf4  session.txt
+AR-raw-n32
+24babdd65e3d082c20764c808a7e3b8186e0a724063a2a7d53a310cd8e165b69  capture.f32le
+1e28c055b0f1cdd5abc319a5013550a2381a279523a7db72ab99172fb2bdd15d  capture.tsv
+e9a233cc3070662400b2bc65fa4cc4a63e9985f151d2960ecc7020d9d8d85cf4  session.txt

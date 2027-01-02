@@ -1,0 +1,3 @@
+capture	bytes	frames	first_recv_utc	last_recv_utc	audio_seconds	arrival_p01_origin_utc	origin_p99_minus_p01_ms	max_interpacket_ms	max_interpacket_during_actual_tx_ms	gaps_over_500ms	spans_actual_tx	valid_adpcm_headers	last_cursor_matches_file	constant_dial_hz	tx_interval_p01_origin_utc	tx_interval_p99_minus_p01_ms	tx_interval_max_minus_p01_ms
+FW-JO97-1.s16	135899800	22646	2027-01-02T03:42:24.610Z	2027-01-02T04:06:00.057Z	1415.622917	2027-01-02T03:42:24.423Z	126.50	250	250	0	true	n/a	true	145859000	2027-01-02T03:42:24.431Z	141.50	550.50
+Ntx-JO97-1.adpcm	22115802	20140	2027-01-02T03:42:17.961Z	2027-01-02T03:57:32.044Z	914.185417	2027-01-02T03:42:17.815Z	110.83	272	234	0	true	21919	true	145859000	2027-01-02T03:42:17.813Z	88.33	194.50

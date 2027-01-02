@@ -1,0 +1,4 @@
+manifest_calendars=6 operational_index=0 calendars=6 looks=80,40,20,10,2,1 blind=7,8,7,7,6,5 rf_shift=435102225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=3046536192
+scout sample=2200 offset=-1700 prior=-1700 supported=0
+interrupted_search candidates=514 calendar=5 missing_suffix=1808 score=4.99547958374 cutoff=9.58379077911 admitted=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=1 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=3.8322262764 cutoff=8.94615268707 workers=2 route=CPU received=239784 scored_through=235332 peak_backlog=201212 seconds=14.527166

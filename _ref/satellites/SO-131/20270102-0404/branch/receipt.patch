@@ -1,0 +1,12 @@
+--- original.cpp
++++ observed.cpp
+@@ -449,7 +449,8 @@
+                 <<" first_sample="<<r.first_sample<<" word_end_sample="<<r.word_end_sample
+                 <<" missing_prefix="<<r.missing_prefix_samples<<" missing_suffix="<<r.missing_suffix_samples
+                 <<" pass_end="<<r.satellite_pass_end<<" no_room="<<r.satellite_pass_no_room
+-                <<" gui_completion="<<int(result);
++                <<" gui_completion="<<int(result)
++                <<" so131_jumps="<<r.so131_jumps<<" so131_tracks="<<r.so131_tracks;
+             if(update.receive_calendar)std::cout<<" calendar="<<*update.receive_calendar;
+             if(r.payload)std::cout<<" payload="<<*r.payload;
+             std::cout<<'\n';

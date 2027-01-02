@@ -1,0 +1,12 @@
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  local-evidence/jo97-20270102/early/trials/FW-raw/session.txt
+52fd58d28fef96d2b51374b49707fd6fbc2e32121eda1ffbe9f6cfff84f6cf8d  local-evidence/jo97-20270102/early/trials/FW-raw/capture.tsv
+5e83d88a8722b9f6610930812e350d066eb9db9adbffcd081af01fe425d71953  local-evidence/jo97-20270102/early/trials/FW-raw/capture.f32le
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  local-evidence/jo97-20270102/explain/oracle/session.txt
+ab54b9ed9c248ff76193a89c766d509c4f828e5ca58c0788a82a204389d1d99c  local-evidence/jo97-20270102/explain/oracle/capture.tsv
+5e83d88a8722b9f6610930812e350d066eb9db9adbffcd081af01fe425d71953  local-evidence/jo97-20270102/explain/oracle/capture.f32le
+64b3bb3757d27ae9c578c41df77b9ac91eb6804167e42af2b3b28e5319e93963  local-evidence/jo97-20270102/harness/test_matrix_capture_replay_jo97
+manifest_calendars=6 operational_index=0 calendars=1 looks=80 blind=7 rf_shift=435102225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=3597628416
+interrupted_search candidates=5700 calendar=0 missing_suffix=252917 score=5.06430864334 cutoff=9.93562030792 admitted=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=1 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=6.29656028748 cutoff=8.94615268707 workers=2 route=CPU received=2711784 scored_through=2703172 peak_backlog=30720 seconds=40.162477114
+JO-97 replay did not recover exactly one DATA word
+exit=1

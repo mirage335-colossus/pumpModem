@@ -1,0 +1,35 @@
+input=local-evidence/jo97-20270102/east/JO97-20270102-VA-1.adpcm
+receipt_cutoff_exclusive=1798862189
+fit_interval_end_s=90
+analyzed_prefix_bytes=16652536
+decoded_samples=33041008
+packet_clock_p01=1798861500.51258
+first_sample_utc=1798861500.34258
+assumed_lag_s=0.17
+packet_origin_p99_minus_p01_s=0.0733332633972168
+frames=2403
+window_s=0.25
+step_s=0.125
+signal_aperture_hz=20
+Hann_ENBW_hz=6
+noise_reference=4 bands per side at +-64,88,112,136 Hz, each 20 Hz
+even_fit_delta=-0.25
+even_fit_offset=-1868
+even_log_ratio=0.326934105648433
+odd_holdout_log_ratio=0.422506205889335
+odd_fit_delta=-0.125
+odd_fit_offset=-1868
+odd_log_ratio=0.501626079640167
+even_holdout_log_ratio=0.270888879634637
+alignment_consistent=1
+track_mid=30 even_offset=-1888 odd_offset=-1888 even_holdout=0.128990355931121 odd_holdout=0.139477126152444 accepted=0
+track_mid=90 even_offset=-1852 odd_offset=-1860 even_holdout=0.822076166123467 odd_holdout=0.86842715116807 accepted=1
+track_mid=150 even_offset=-1864 odd_offset=-1860 even_holdout=0.402571394082954 odd_holdout=0.329126269157537 accepted=1
+track_mid=210 even_offset=-1880 odd_offset=-1880 even_holdout=2.2309034695734 odd_holdout=2.24784546987896 accepted=1
+display_delta=-0.1875
+display_offset=-1868
+qualification=known-template cross-checked diagnostic; untouched_late uses frozen fit and physical reception checks remain required
+untouched_late_utc_boundary=1798862010.458
+untouched_late_windows=989
+untouched_late_frozen_mean_log_ratio=0.656685194313197
+untouched_late_wrong_pattern_log_ratio=-0.16292120951974

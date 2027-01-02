@@ -1,0 +1,6 @@
+2027-01-02T04:15:23,303697166+00:00
+Saved /home/user/.local/share/datapump/satellites-predictions/2027-01-02-04_15-TLE.tle and /home/user/.local/share/datapump/satellites-predictions/2027-01-02-04_15-OMM.kvn
+EPOCH = 2027-01-01T04:19:19.45459199
+3a0bba8a66b78318680b1e19e1e235a03fb612df02ca137bbbb3b9f0ba871d78  /home/user/.local/share/datapump/satellites-predictions/2027-01-02-04_15-OMM.kvn
+3704a149b7463ac2c8da245bc1972b8348f0b0dc26b03d19992063b9553b68fe  /home/user/.local/share/datapump/satellites-predictions/2027-01-02-04_15-TLE.tle
+Published files match isolated native output byte-for-byte.

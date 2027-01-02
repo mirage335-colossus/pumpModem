@@ -1,0 +1,27 @@
+{
+  "name": "W2NDG",
+  "url": "http://w2ndg.mynetgear.com:8073/",
+  "gps": {
+    "lat": 41.74308783474001,
+    "lon": -74.02872667382042
+  },
+  "asl": 200,
+  "profiles": [
+    [
+      "RTL-SDR USB Stick",
+      {
+        "name": "436 - 438",
+        "center_freq": 437000000,
+        "sample_rate": 2048000
+      }
+    ],
+    [
+      "RTL-SDR V4",
+      {
+        "name": "436 - 438",
+        "center_freq": 437000000,
+        "sample_rate": 2048000
+      }
+    ]
+  ]
+}

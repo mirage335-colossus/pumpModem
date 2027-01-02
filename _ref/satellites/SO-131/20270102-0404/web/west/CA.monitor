@@ -1,0 +1,9 @@
+1798862900858 CA wss://fullerton.w6mfb.com/ws/ USB 436876000 90-23000 Hz 48000 sps, stop 2027-01-02T04:16:00.000Z
+1798862900860 CA standby pending idle through 04:10Z
+1798862901330 CA clients 3
+1798862901330 CA config undefined undefined adpcm true undefined undefined {"lat":33.861090595913474,"lon":-117.88901509985612}
+1798862901330 CA config undefined undefined adpcm true undefined undefined {"lat":33.861090595913474,"lon":-117.88901509985612}
+1798862901442 CA config 146000000 6000000 adpcm true 0d775532-391d-41c8-a0f0-305da154bb50 ca35dba6-4df2-4d0f-bcaa-eb0d5184203e {"lat":33.861090595913474,"lon":-117.88901509985612}
+1798862902132 CA UHF [{"id":"0d775532-391d-41c8-a0f0-305da154bb50|b45f9454-1ad6-40d8-b27b-bdbc64ab1ea9","name":"Airspy R2 70cm (440)"},{"id":"0d775532-391d-41c8-a0f0-305da154bb50|b19b9d46-52b3-419a-b22a-2eefd1f77382","name":"Airspy R2 70cm low (430-440)"}]
+1798862902132 CA CA-SO131-1 busy-no-switch 0
+1798862902133 CA CA-SO131-1 closed 1006 0

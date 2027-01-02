@@ -1,0 +1,4 @@
+utc	provider	ipv4	stratum	leap	rtt_ms	server_minus_host_ms
+2027-01-02T03:50:15.486892+00:00	time.google.com	216.239.35.4	1	0	41.275	-23.800
+2027-01-02T03:50:15.573357+00:00	time.cloudflare.com	162.159.200.1	3	0	51.382	-37.085
+2027-01-02T03:50:15.671031+00:00	pool.ntp.org	216.229.0.50	2	0	54.100	-26.505

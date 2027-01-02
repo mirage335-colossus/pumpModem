@@ -1,0 +1,8 @@
+1798861320695 NM ws://www.kd5oh.net:8073/ws/ USB 145859000 90-23000 Hz 48000 sps, stop 2027-01-02T04:06:00.000Z
+1798861321202 NM clients 1
+1798861321326 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798861321327 NM config undefined undefined adpcm true undefined undefined {"lat":32.74884,"lon":-105.9776}
+1798861321843 NM config 99500000 3200000 adpcm true rtlsdr FM Broadcast M3 {"lat":32.74884,"lon":-105.9776}
+1798861325231 NM VHF [{"id":"rtlsdr|VHF 144-148","name":"RTL-SDR 144-148 VHF"},{"id":"rtl2|VHF 144-148","name":"RTL-2 144-148 VHF"}]
+1798861325232 NM NM-JO97-1 no-matching-profile 0
+1798861325234 NM NM-JO97-1 closed 1006 0

@@ -1,0 +1,10 @@
+Sat Jan  2 03:58:14 UTC 2027
+b31c32807f145caee93b966f5f1c80153ba8e60b
+Linux 7.2.6+deb13-amd64 x86_64 GNU/Linux
+c++ (Debian 14.2.0-19) 14.2.0
+CPU(s):                                  12
+Model name:                              AMD Ryzen 5 PRO 5650U with Radeon Graphics
+518e591703ee146a41b1a1c58be5ed805951fbbbe693f5f8033bca89a0360bdd  local-evidence/jo97-20270102/analysis/FW-fit.txt
+6e26c78c002eee9d0921b07e56368c671e9b3efcac665afc97539ec544a2663d  local-evidence/jo97-20270102/early/results/FW-raw.log
+2f46f3638b2a866aa38a9701aa4946bde92c9069e886c12c23e2a8476027b943  local-evidence/jo97-20270102/explain/known-center.sh
+5ca92cff638fad34ee26eafc101fa8301d2196fa74b8d7f6caf017039c420ce8  local-evidence/jo97-20270102/explain/catalog-prior.sh

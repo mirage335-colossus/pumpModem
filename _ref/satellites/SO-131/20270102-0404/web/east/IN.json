@@ -1,0 +1,10 @@
+{
+  "name": "KG9PN",
+  "url": "http://kg9pn.3utilities.com:8073/",
+  "gps": {
+    "lat": 38.655085,
+    "lon": -87.167389
+  },
+  "asl": 152,
+  "profiles": []
+}

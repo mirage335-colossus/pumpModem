@@ -1,0 +1,25 @@
+site AR source AR-SO131-1.adpcm UTC 1798862900 1798863085 through_exclusive 1798863095 packets 8831 bytes 7180386 pass_end_utc 1798863367.19532442 variant raw
+57c59221310a4dc8177d5de5b9a3fcc400532e67da0009ae2e1e2d8bac068252 source.adpcm
+bcee4375974a941a8fef4f730d46f1b7993097ce36382be3ecf266930d58c8fa source.tsv
+a8d50a155332481108c5b34e0f7891a0fa414b18bfb2292b1dd07fb5f4019a1a source.orbit
+receipt_origin_p01=1798862798.1190834
+receipt_origin_p99_minus_p01_s=0.080333232879638672
+packet_rows=8831
+source_samples=14246900
+first_source_frame=4890284
+last_source_frame_exclusive=13770283
+first_sample_utc=1798862900
+last_sample_exclusive_utc=1798863084.9999793
+output_samples=8879999
+minimum_predicted_usb_hz=4388.3483169674873
+maximum_predicted_usb_hz=21005.686089992523
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+e9a233cc3070662400b2bc65fa4cc4a63e9985f151d2960ecc7020d9d8d85cf4 session.txt
+1e28c055b0f1cdd5abc319a5013550a2381a279523a7db72ab99172fb2bdd15d capture.tsv
+6c69393d69e2158b787b732d9fe672b05685458f1db7a22f5c99e9baa1b6deed capture.f32le
+offset_hz=0.000000 uplink_hz=145925000.000000 downlink_hz=436888000.000000 AF_hz=1650.000000
+calendar=0 waveform=6 looks=10 copies=4 blind=2 page=0 address=1 FEC=0 word_s=20.48 rf_shift=1.45923e+08 AF=1650 channel=SO-131/scheduled
+calendar=1 waveform=6 looks=2 copies=6 blind=5 page=0 address=1 FEC=0 word_s=6.144 rf_shift=1.45923e+08 AF=1650 channel=SO-131/scheduled

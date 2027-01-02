@@ -1,0 +1,8 @@
+trial=AR-7600 source=AR-7600 expectation=none full_auto=0 shift=0 utc_shift=0 noise=0
+e9a233cc3070662400b2bc65fa4cc4a63e9985f151d2960ecc7020d9d8d85cf4  session.txt
+53d911993f1fa0869936d66cc7251ebbe4f1da132790a2e848297f77eb9eae42  capture.tsv
+2f4c2bd572053955d524993834d1d3bb77ee469cc00c349be7411c628551910f  capture.f32le
+manifest_calendars=2 operational_index=0 calendars=1 looks=10 blind=2 durations_s=20.48 jump_recovery=1 rf_shift=145923350 audio_center=1650 sample_ppm=0 correction_hz=0 workspace_bytes=2828611584
+scout sample=2372 offset=-500 prior=-500 supported=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=5.86117839813 cutoff=9.0828371048 workers=2 route=CPU received=1479940 scored_through=1479634 peak_backlog=196078 seconds=19.800236912
+exit=0

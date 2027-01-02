@@ -1,0 +1,5 @@
+case	launch_utc	opening_view_utc	final_screenshot_utc	launch_to_final_screenshot_s	text	utc_address	message_label	application_status
+VA-raw	2027-01-02T04:00:50.662523651Z	2027-01-02T04:01:03.680343272Z	2027-01-02T04:06:06.543495131Z	315.881	ab3pi	878350546	Pass ended · message complete	Message complete at recorded pass end · replay only
+VA-raw-n20	2027-01-02T04:10:31.994507279Z	2027-01-02T04:10:44.733195088Z	2027-01-02T04:14:09.546217801Z	217.552	ab3pi	878350546	Pass ended · message complete	Message complete at recorded pass end · replay only
+VA-0	2027-01-02T04:14:29.537582974Z	2027-01-02T04:14:42.219266202Z	2027-01-02T04:18:44.341541838Z	254.804			No received signals yet	Recorded pass ended without scored message completion · replay only
+VA-flat	2027-01-02T04:19:40.134000723Z	2027-01-02T04:19:52.857077256Z	2027-01-02T04:22:12.709104359Z	152.575	ab3pi	878350546	Pass ended · message complete	Message complete at recorded pass end · replay only

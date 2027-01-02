@@ -1,0 +1,10 @@
+{
+  "name": "Receiver",
+  "url": "https://sdr.surrealservers.net/",
+  "gps": {
+    "lat": 37.39837482690734,
+    "lon": -79.18129126969339
+  },
+  "asl": 630,
+  "profiles": []
+}

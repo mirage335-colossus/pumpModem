@@ -1,0 +1,27 @@
+1798862937.202471
+state: PREPARED
+owner_pid   : 1670231
+trigger_time: 0.000000000
+tstamp      : 0.000000000
+delay       : 0
+avail       : 4800
+avail_max   : 0
+-----
+hw_ptr      : 0
+appl_ptr    : 0
+access: RW_INTERLEAVED
+format: S16_LE
+subformat: STD
+channels: 2
+rate: 48000 (48000/1)
+period_size: 1200
+buffer_size: 4800
+
+tstamp_mode: NONE
+period_step: 1
+avail_min: 1200
+start_threshold: 4800
+stop_threshold: 4800
+silence_threshold: 0
+silence_size: 0
+boundary: 5404319552844595200

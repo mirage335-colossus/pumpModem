@@ -1,0 +1,16 @@
+trial=AR--1650 source=AR--1650 expectation=word full_auto=0 shift=0 utc_shift=0 noise=0
+e9a233cc3070662400b2bc65fa4cc4a63e9985f151d2960ecc7020d9d8d85cf4  session.txt
+53d911993f1fa0869936d66cc7251ebbe4f1da132790a2e848297f77eb9eae42  capture.tsv
+e4ec8665c29f0de4a63db72311cc34c1ee24b5faa390e505df9101aab3623063  capture.f32le
+manifest_calendars=2 operational_index=0 calendars=1 looks=10 blind=2 durations_s=20.48 jump_recovery=1 rf_shift=145923350 audio_center=1650 sample_ppm=0 correction_hz=0 workspace_bytes=3313999872
+scout sample=2372 offset=-500 prior=-500 supported=0
+scout sample=365972 offset=-2933.59375 prior=-500 supported=1
+receipt=0 ordinal=878351049 score=13.1848554611 cutoff=9.0828371048 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=387352 word_end_sample=551192 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 payload=1004
+receipt=1 ordinal=878351059 score=3.9564640522 cutoff=7.15863800049 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=551192 word_end_sample=715032 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0
+receipt=1 ordinal=878351069 score=3.75758814812 cutoff=7.15863800049 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=715032 word_end_sample=878872 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0
+receipt=1 ordinal=878351079 score=4.00520181656 cutoff=7.15863800049 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=878872 word_end_sample=1042712 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0
+receipt=1 ordinal=878351089 score=4.21054935455 cutoff=7.15863800049 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=1042712 word_end_sample=1206552 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0
+scout sample=1223172 offset=-2939.453125 prior=-500 supported=1
+receipt=3 ordinal=878351099 score=3.61203742027 cutoff=7.15863800049 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=1206552 word_end_sample=1370392 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=1
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=1 complete=1 gui_complete=1 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=13.1848554611 cutoff=9.0828371048 workers=2 route=CPU received=1479940 scored_through=1372242 peak_backlog=244590 seconds=11.822090717
+exit=0

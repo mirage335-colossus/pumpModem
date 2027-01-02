@@ -1,0 +1,8 @@
+1798862799374 FL wss://m4.taild22e07.ts.net/ws/ USB 436876000 90-23000 Hz 48000 sps, stop 2027-01-02T04:16:00.000Z
+1798862800047 FL clients 2
+1798862800048 FL config undefined undefined adpcm true undefined undefined {"lat":26.142,"lon":-81.795}
+1798862800058 FL config undefined undefined adpcm true undefined undefined {"lat":26.142,"lon":-81.795}
+1798862800126 FL config 128800000 2400000 adpcm true v4 air4 {"lat":26.142,"lon":-81.795}
+1798862800159 FL UHF [{"id":"v4|70sat","name":" 70cm Satellites"}]
+1798862800159 FL SO131-20270102-FL-1 busy-no-switch 0
+1798862800161 FL SO131-20270102-FL-1 closed 1006 0

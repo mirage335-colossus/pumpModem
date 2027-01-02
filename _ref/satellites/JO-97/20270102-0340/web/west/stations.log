@@ -1,0 +1,4 @@
+site	callsign	latitude_deg	longitude_deg	altitude_m_asl	location	status_url	status_UTC	allow_audio_recording	dial_Hz	sideband	low_cut_Hz	high_cut_Hz	output_sps
+NM	KD5OH	32.74884	-105.9776	1234	Alamogordo, New Mexico	http://www.kd5oh.net:8073/status.json	2027-01-02T03:46:07Z	true	145859000	USB	90	23000	48000
+LV	K5NWZ	40.42	-105.06	1518	Loveland, Colorado	https://sdr.k5nwz.com/status.json	2027-01-02T03:44:00Z	true	145859000	USB	90	23000	48000
+CO	KX4TH	38.943781769843426	-104.74556	2040	Colorado Springs, CO, USA	https://sdr.fomitchev.net/status.json	2027-01-02T03:44:00Z	true	145859000	USB	90	23000	48000

@@ -1,0 +1,1 @@
+{"name":"Ham Encounters WebSDR","gps":{"lat":32.82179606253518,"lon":-97.31970057388764},"asl":13,"location":"Fort Worth, TX","max_clients":20,"profiles":[[{"name":"HE WebSDR #1","center_freq":146500000,"sample_rate":2048000}],[{"name":"HE WebSDR #2","center_freq":146500000,"sample_rate":2048000}]]}

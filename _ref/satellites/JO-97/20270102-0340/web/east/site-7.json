@@ -1,0 +1,35 @@
+{
+  "status_url": "https://sdr.surrealservers.net/status.json",
+  "queried_utc": "2027-01-02T03:44:37.767450+00:00",
+  "site": {
+    "name": "Receiver",
+    "gps": {
+      "lat": 37.39837482690734,
+      "lon": -79.18129126969339
+    },
+    "asl": 630,
+    "location": "Lynchburg"
+  },
+  "version": "v1.2.121",
+  "max_clients": 20,
+  "profiles_covering_145849_to_145892_kHz": [
+    {
+      "sdr": "VHF/UHF 1",
+      "name": "144MHz (2m)",
+      "center_freq": 146750000,
+      "sample_rate": 2400000
+    },
+    {
+      "sdr": "VHF/UHF 1",
+      "name": "APRS",
+      "center_freq": 145300000,
+      "sample_rate": 2400000
+    },
+    {
+      "sdr": "VHF/UHF 2",
+      "name": "144MHz (2m)",
+      "center_freq": 146750000,
+      "sample_rate": 2400000
+    }
+  ]
+}

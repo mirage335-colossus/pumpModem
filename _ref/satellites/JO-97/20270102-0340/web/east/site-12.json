@@ -1,0 +1,29 @@
+{
+  "status_url": "https://m4.taild22e07.ts.net/status.json",
+  "queried_utc": "2027-01-02T03:44:38.451949+00:00",
+  "site": {
+    "name": "RTL-SDR-Naples",
+    "gps": {
+      "lat": 26.142,
+      "lon": -81.795
+    },
+    "asl": 200,
+    "location": "Naples, FL"
+  },
+  "version": "v1.2.133",
+  "max_clients": 3,
+  "profiles_covering_145849_to_145892_kHz": [
+    {
+      "sdr": "",
+      "name": "2m Low",
+      "center_freq": 145000000,
+      "sample_rate": 2400000
+    },
+    {
+      "sdr": "",
+      "name": "2m High",
+      "center_freq": 147000000,
+      "sample_rate": 2400000
+    }
+  ]
+}

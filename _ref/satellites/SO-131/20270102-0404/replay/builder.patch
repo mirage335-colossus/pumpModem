@@ -1,0 +1,170 @@
+--- a/build_raw.cpp
++++ b/build_raw.cpp
+@@ -5,6 +5,7 @@
+ #include <array>
+ #include <bit>
+ #include <complex>
++#include <cstdlib>
+ #include <numbers>
+ #include <iomanip>
+ #include <iostream>
+@@ -16,8 +17,30 @@
+ // The separate --held-if experiment renders a modeled radio front end.
+ namespace fs = std::filesystem;
+ constexpr double rate = 48000.;
+-constexpr double receiver_dial = 435622000.;
+-constexpr double pass_end = 1798767847.3055358;
++constexpr double receiver_dial = 436876000.;
++const auto so131_plan = [] {
++    const auto modes = datapump::satellite::catalog();
++    const auto mode = std::ranges::find(modes, 101101, &datapump::satellite::Mode::norad);
++    if (mode == modes.end() || mode->inverting || mode->matrix_fm_audio() || mode->uplink_hz != 145925000.
++        || mode->downlink_hz != 436888000.) throw std::runtime_error("SO-131 catalog changed");
++    // Reference zero additional orbit error. No receiver trim or learned offset.
++    return datapump::gui::matrix_ui::matrix_if_plan(*mode, 0., 0., false);
++}();
++
++std::vector<std::int16_t> read_s16(const fs::path& file) {
++    const auto bytes=fs::file_size(file);
++    if (bytes%2) throw std::runtime_error("incomplete 16-bit PCM frame");
++    std::vector<std::int16_t> result(bytes/2);
++    std::ifstream in(file,std::ios::binary);
++    if (!in.read(reinterpret_cast<char*>(result.data()), bytes))
++        throw std::runtime_error("short PCM read");
++    if constexpr (std::endian::native != std::endian::little)
++        for (auto& x:result) {
++            const auto bits=static_cast<std::uint16_t>(x);
++            x=std::bit_cast<std::int16_t>(static_cast<std::uint16_t>((bits>>8)|(bits<<8)));
++        }
++    return result;
++}
+ struct Point { double utc, rf, elevation, range_rate; };
+ 
+ std::vector<Point> orbit(const fs::path& file) {
+@@ -44,7 +67,7 @@
+ }
+ 
+ struct Clock { double origin, p99_minus_p01; std::uint64_t packets, last_byte; };
+-Clock clock(const fs::path& file) {
++Clock clock(const fs::path& file,bool s16) {
+     std::ifstream input(file);
+     std::vector<double> origins;
+     double ms, dial, previous_ms = 0;
+@@ -55,7 +78,8 @@
+         // Every independent 1009-byte ADPCM block consists of an 8-byte
+         // reset header and 1001 bytes holding two samples each.
+         const auto remainder = bytes % 1009;
+-        const auto samples = (bytes / 1009 * 1001 + (remainder > 8 ? remainder - 8 : 0)) * 2;
++        if (s16 && bytes%2) throw std::runtime_error("unaligned PCM cursor");
++        const auto samples = s16 ? bytes / 2 : (bytes / 1009 * 1001 + (remainder > 8 ? remainder - 8 : 0)) * 2;
+         origins.push_back(ms * .001 - static_cast<double>(samples) / rate);
+         previous_ms = ms;
+         previous_bytes = bytes;
+@@ -67,27 +91,6 @@
+         origins.size(), previous_bytes};
+ }
+ 
+-void manifest(const fs::path& file) {
+-    std::ofstream out(file);
+-    out << "DATAPUMP-MATRIX-CAPTURE 1\nrate=48000\nchannels=1\nformat=f32le\n"
+-        "key_material=excluded\nreceiver_payloads=excluded\nsatellite_channel=RS-44/scheduled\n"
+-        "sample_correction_ppm=0\nfrequency_correction_hz=0\ncalendar_count=5\n";
+-    // These five public calendars were present in the station's Auto family.
+-    // saved_public_pass reconstructs admission and resource policy itself.
+-    constexpr unsigned lengths[]{160, 80, 40, 20, 10};
+-    constexpr unsigned depths[]{7, 7, 8, 7, 14};
+-    out << std::setprecision(17);
+-    for (unsigned index = 0; index < 5; ++index) {
+-        out << "calendar=" << index << " waveform=6 coded_mfsk=1 copies=6 looks=" << lengths[index]
+-            << " cells_per_tone=1 iq_rate=8000 word_seconds=" << 3.072 * lengths[index]
+-            << " audio_center_hz=1650 nominal_shift_hz=0 position_pool=0 wide_if=0 wide_eme=0"
+-            " fm_compact=0 so131_narrow=0 address_mode=1 fec_channel=0 epoch=0 hopping=0"
+-            " rf_shift_hz=145967350 mfsk_message_words=0 mfsk_blind_limit=" << depths[index]
+-            << " mfsk_page_search=0 mfsk_sparse_utc=0\n";
+-    }
+-    if (!out) throw std::runtime_error("manifest write failed");
+-}
+-
+ void float_le(std::ofstream& out, float value) {
+     const auto bits = std::bit_cast<std::uint32_t>(value);
+     const char bytes[]{static_cast<char>(bits), static_cast<char>(bits >> 8),
+@@ -324,7 +327,7 @@
+         double phase_step=0;
+     };
+     MeasuredResponse response;
+-    datapump::gui::matrix_ui::MatrixIfPlan plan{0.,{-3000.,3000.,0.,1000.}};
++    datapump::gui::matrix_ui::MatrixIfPlan plan=so131_plan;
+     datapump::modem::detail::search_fft::FloatPlan fft_plan{design_size};
+     std::vector<Complex> transfer=std::vector<Complex>(block_size);
+     std::vector<Complex> buffer=std::vector<Complex>(block_size);
+@@ -481,7 +484,7 @@
+         constexpr auto half_second_frames=static_cast<std::uint64_t>(rate)/2;
+         const std::array<std::uint64_t,3> frames{
+             first+half_second_frames, first+(last-first)/2, last-half_second_frames};
+-        const std::array<double,3> offsets{-3000.,0.,3000.};
++        const std::array<double,3> offsets{plan.band.low,0.,plan.band.high};
+         for(const auto output_first:frames)for(const auto source_offset:offsets) {
+             const auto& placement=segment(output_first);
+             const double input_hz=placement.radio-receiver_dial+source_offset;
+@@ -537,7 +540,7 @@
+     if (!std::isfinite(first) || !std::isfinite(last) || first >= last ||
+         !std::isfinite(uncertainty) || uncertainty < 0 || uncertainty > 10000)
+         throw std::runtime_error("invalid geometry interval or uncertainty");
+-    const auto points = orbit(original / "LV.orbit");
++    const auto points = orbit(original / "source.orbit");
+     double low = std::min(model(points, first).first, model(points, last).first);
+     double high = std::max(model(points, first).first, model(points, last).first);
+     for (const auto& point : points) if (point.utc > first && point.utc < last) {
+@@ -574,7 +577,7 @@
+ 
+ int main(int argc, char** argv) try {
+     if(argc==5&&std::string_view(argv[1])=="--check-measured-if") {
+-        const auto points=orbit(fs::path(argv[3])/"LV.orbit");
++        const auto points=orbit(fs::path(argv[3])/"source.orbit");
+         std::ofstream out(argv[4]);
+         if(!out)throw std::runtime_error("cannot create response check output");
+         out<<"utc,dial_hz,rf_reference_shift_hz,if_offset_hz,original_usb_hz,expected_voltage_gain_db,"
+@@ -628,11 +631,18 @@
+         requested_end <= requested_start || requested_end - requested_start > 1800)
+         throw std::runtime_error("invalid requested interval");
+     if (!check_tracking && fs::exists(output)) throw std::runtime_error("output already exists");
+-    const auto timeline = clock(original / "LV-RS44-1.tsv");
+-    if (timeline.last_byte != fs::file_size(original / "LV-RS44-1.adpcm"))
++    const auto boundary = std::getenv("SO131_PASS_END_UTC");
++    if (!boundary) throw std::runtime_error("missing qualified local end");
++    const double pass_end=std::stod(boundary);
++    if (!std::isfinite(pass_end) || pass_end<requested_start || pass_end>requested_start+1800.)
++        throw std::runtime_error("invalid qualified local end");
++    const bool s16=fs::exists(original / "source.s16");
++    const auto source=original / (s16 ? "source.s16" : "source.adpcm");
++    const auto timeline = clock(original / "source.tsv",s16);
++    if (timeline.last_byte != fs::file_size(source))
+         throw std::runtime_error("packet cursor does not cover the complete original file");
+-    const auto points = orbit(original / "LV.orbit");
+-    const auto pcm = matrix_field::read_adpcm(original / "LV-RS44-1.adpcm");
++    const auto points = orbit(original / "source.orbit");
++    const auto pcm = s16 ? read_s16(source) : matrix_field::read_adpcm(source);
+     if (requested_start < timeline.origin || requested_end - timeline.origin > pcm.size() / rate)
+         throw std::runtime_error("requested interval exceeds original PCM");
+     const auto first = static_cast<std::uint64_t>(std::ceil((requested_start - timeline.origin) * rate));
+@@ -655,7 +665,8 @@
+         tracked=std::make_unique<TrackedIf>(*measured_csv,points,timeline,first,last,rf_shift);
+         tracked->verify_synthetic(pcm,first,last);
+     }
+-    manifest(output / "session.txt");
++    // Frozen native pass_receive_plans() output, checked by check_plan.cpp.
++    fs::copy_file(original / "session.txt", output / "session.txt");
+     std::ofstream audio(output / "capture.f32le", std::ios::binary);
+     std::ofstream map(output / "capture.tsv");
+     map << "seq\tfirst_frame\tutc\tseconds_per_frame\tutc_source\tuncertainty_seconds"
+@@ -682,7 +693,9 @@
+         map << sequence++ << '\t' << frame << '\t' << utc << '\t' << 1. / rate
+             << "\t2\t" << timeline.p99_minus_p01 << "\t0\t0\t" << offset << '\t' << count
+             << "\t1\t" << center - 12000. << '\t' << slew << '\t' << utc + count / rate + 1.e-5
+-            << "\t0\t1\t0\t-3000\t3000\t0\t1000\t0\t" << pass_end
++            << "\t0\t1\t0\t" << so131_plan.band.low << '\t' << so131_plan.band.high
++            << '\t' << so131_plan.band.prior << '\t' << so131_plan.band.half_span
++            << "\t0\t" << pass_end
+             << "\t0\t0\t0\t" << center << '\n';
+         for (std::uint64_t i = 0; i < count; ++i)
+             float_le(audio,tracked ? tracked->sample(pcm,frame+i) :

@@ -1,0 +1,5 @@
+site	selection	bw_Hz	valid_windows	distinct_tones	signal_plus_noise	noise	excess_SNR_dB	equiv_2500_dB	equiv_CN0_dBHz
+NM2-restart-fixed	all	20	378	46	0.001592180008	0.000253431683	7.2284	-13.7407	20.2387
+NM2-restart-fixed	all	48	378	46	0.003597323965	0.0005415221691	7.5151	-9.6519	24.3275
+NM2-restart-fixed	untouched_late	20	378	46	0.001592180008	0.000253431683	7.2284	-13.7407	20.2387
+NM2-restart-fixed	untouched_late	48	378	46	0.003597323965	0.0005415221691	7.5151	-9.6519	24.3275

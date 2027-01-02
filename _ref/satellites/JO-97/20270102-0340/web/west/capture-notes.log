@@ -1,0 +1,47 @@
+JO-97 OpenWebRX west, 2027-01-02 UTC
+
+The three sites in stations.log advertised recording permission in the WebSocket
+config. Heights and coordinates come from the sites' public status.json entries.
+Only KD5OH produced audio. The other sites stayed busy on unrelated profiles,
+so no one switched those tuners. The initial NM attempt did not recognize the
+"144-148 VHF" profile label. NM2 recognized it and selected the RTL-2 device
+while alone. NM3 found another client and left. Attempts with suffix 4 used
+the optional standby argument to wait through 03:54 UTC for an idle or
+already tuned device at sites with spare slots. The capture script reflects
+the last invocation. The monitors preserve each attempt, including the first
+profile miss and the Colorado busy exits.
+
+During scheduled TX from 03:51:56 to 03:56:02, NM4-JO97-1 ended unexpectedly
+with socket code 1006 and NM4-JO97-2 resumed on the same RTL-2 VHF profile.
+The last and first packet arrivals surrounding that gap were 03:54:41.824 and
+03:55:05.562. Keep the segments separate and preserve missing time as unknown,
+including in replay. The monitor's explicit stop reasons such as standby-end
+or capture-end also precede code 1006 when the client terminates locally.
+
+Each TSV row gives local packet arrival in Unix ms, cumulative ADPCM bytes,
+and requested USB dial Hz. A packet origin estimate subtracts represented
+sample duration from arrival. For cursor b bytes, count 2*(1001*floor(b/1009)
++ max(0,b%1009-8)) samples at nominal 48000 Hz. For these quantiles sort
+origins and use zero-based index floor(fraction * count). Filtering rows only
+by arrival time in the scheduled TX interval [1798861916000,1798862162000)
+gives the following columns.
+segment         packets   p01_origin_s       p50_origin_s       p99_origin_s       max_arrival_gap_ms
+NM4-JO97-1      1427      1798861734.501083  1798861734.644583  1798861734.926083  686
+NM4-JO97-2      1252      1798862105.435083  1798862105.687083  1798862105.948416  354
+
+The first segment's whole-stream p01 was 1798861734.005583, about half a
+second earlier than the TX subset. Web buffering and sample timing were not
+calibrated. These are transport figures only, with no proof of RF onset,
+sample-clock accuracy, signal presence or decode success.
+
+The scheduled interval above is the original reservation. Applying the same
+packet calculation to the observed GUI TX interval 03:51:58.208 to 03:56:03.968
+UTC [1798861918208,1798862163968) instead gives these results.
+segment         packets   p01_origin_s       p50_origin_s       p99_origin_s       max_arrival_gap_ms
+NM4-JO97-1      1414      1798861734.501083  1798861734.644083  1798861734.925083  686
+NM4-JO97-2      1295      1798862105.435083  1798862105.693583  1798862105.948416  354
+
+The first segment contains 347.122917 nominal seconds. The two TX-subset
+p01 estimates put the end of that segment at 03:54:41.624 and the next origin
+at 03:55:05.435, about 23.811 seconds apart. The whole-stream p01 estimates
+give a gap of 24.321 seconds. Preserve this alignment uncertainty.

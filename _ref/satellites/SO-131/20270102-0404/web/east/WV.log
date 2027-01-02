@@ -1,0 +1,8 @@
+1798862799371 WV wss://laurelnhardy.ddns.net:8073/ws/ USB 436876000 90-23000 Hz 48000 sps, stop 2027-01-02T04:16:00.000Z
+1798862799995 WV clients 2
+1798862800025 WV config undefined undefined adpcm true undefined undefined {"lat":40.27759435984271,"lon":-80.54064859181572}
+1798862800025 WV config undefined undefined adpcm true undefined undefined {"lat":40.27759435984271,"lon":-80.54064859181572}
+1798862800133 WV config 14175000 1000000 adpcm true rtlsdr-a f50bdbc2-a9a7-4437-befd-e5f3a9e6e454 {"lat":40.27759435984271,"lon":-80.54064859181572}
+1798862801165 WV UHF [{"id":"5ddf58ff-0176-4e16-ad09-00014848acea|a08be660-5aac-4d1f-8464-8269cb96ac7d","name":"VHF-UHF - 436.8 - 439.2MHz -  70cm Ham"}]
+1798862801166 WV SO131-20270102-WV-1 busy-no-switch 0
+1798862801171 WV SO131-20270102-WV-1 closed 1006 0

@@ -1,0 +1,77 @@
+JO-97 central US WebSDRs, 2027-01-02 UTC
+
+Recording process
+
+The requested fixed USB dial was 145,859,000 Hz. The requested audio band was
+90–23,000 Hz with squelch at −150 dB and mono audio at 48,000 samples/s.
+The nominal 145,871,000 Hz downlink is at 12,000 Hz in that audio band.
+These are client requests. No calibration of the servers' filters, frequency
+references, latency, antenna patterns or AGC is assumed. No receiver clocks
+or satellite signal strengths can be inferred from packet receipt times alone.
+
+Node and ws ran capture.cjs with FW, Ntx, AR and WI as the first argument
+and the site code followed by -JO97 as the second. AR2-JO97 and AR3-JO97
+were separate checks of the same AR endpoint. The process removed only the
+type byte from OpenWebRX audio packets and required allow_audio_recording
+to be explicitly true. The unheaded tab-separated maps pair each packet's
+host receipt time in Unix milliseconds with its cumulative audio payload
+size in bytes and the requested USB dial in Hz. The .monitor files preserve
+the connections and permission checks. The *-status.txt extracts give
+public receiver metadata and matching 2 m profiles from status.json.
+
+FW  Ham Encounters WebSDR, Fort Worth, Texas
+wss://sdr2.hamencounters.com/ws/
+32.82179606253518, −97.31970057388764, reported 13 m ASL
+Recording allowed. Existing 146.500 MHz, 2.048 MS/s profile covered the
+requested band. The server provided uncompressed signed 16-bit little-endian
+audio, saved as .s16. No profile change was necessary.
+
+Ntx  Nortex RX, Muenster, Texas
+wss://openweb.kwolf.us/ws/
+33.651711406052094, −97.37675717638865, reported 309 m ASL
+Recording allowed. The server showed a single client. The receiver moved
+from 154.400 MHz to the 145.000 MHz, 2.048 MS/s 2 m profile. The .adpcm
+stream contains OpenWebRX SYNC blocks with eight header bytes and up to
+1,001 encoded audio bytes, two samples per encoded byte.
+
+Other stations checked
+
+NG5P in Sherwood, Arkansas (34.81, −92.21, reported 166 m ASL) allowed
+recording. Three checks at 03:42, 03:45 and 03:49 showed 3, 3 and 2
+clients, respectively, and the current band was aviation. We left the
+receiver untouched because a free 2 m tuner could not be confirmed.
+WM9H now lists Milwaukee, Wisconsin (43.0004, −88.025, reported 200 m ASL).
+Three connections closed with code 1005 before a recording permission or
+profile could be established. Neither station contributed any audio.
+
+Timing checks
+
+timing.tsv reports the full capture and the logged 03:51:58.208–03:56:03.968
+interval. For each packet, subtract cumulative sample count divided by
+48,000 from its arrival time. The 1st percentile is an estimate of the
+audio start that still includes unknown receiver and network latency.
+The 99th minus 1st percentile describes variation in that estimate over
+the file. A packet gap describes delivery timing, not missing RF samples.
+A complete packet map and valid ADPCM block headers document the capture
+transport. Only receiver analysis can establish any downlink or decode.
+
+Both packet maps bracket the logged transmission. The largest interval
+between consecutive arrivals intersecting the word was 250 ms at Fort
+Worth and 234 ms at Muenster. At Fort Worth, the estimated arrival origin
+rose transiently by about 0.55 s above the word's 1st percentile, then
+returned to its previous range. Use sample offsets for contiguous audio
+rather than inserting silence for packet jitter. The tx_interval columns
+use only packets received during the logged word, so the timing estimates
+can be compared to the full capture as a check on timing variation.
+
+Capture endings
+
+Muenster's last packet arrived at 03:57:32.044 UTC, 88.076 seconds after
+the logged word ended. A second client had joined and the shared receiver
+moved to 28 MHz. The recorder stopped on the change and did not retune or
+restore the receiver. All 21,919 complete or partial blocks had valid SYNC
+and starting index bytes. The final packet cursor was 22,115,802 bytes,
+matching the audio file.
+
+Fort Worth ran to the requested stop. The last packet arrived at
+04:06:00.057 UTC. Its cursor matched all 135,899,800 PCM bytes.

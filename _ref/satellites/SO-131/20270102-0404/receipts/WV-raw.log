@@ -1,0 +1,25 @@
+site WV source SO131-20270102-WV-1.adpcm UTC 1798862900 1798863085 through_exclusive 1798863095 packets 5912 bytes 5314594 pass_end_utc 1798863392.02584386 variant raw
+e198d9a512c92e2cf83e1ee68c857362427f506d15814958fccfaeaabebbc253 source.adpcm
+9ec7a1e46de837a421d0707a4301141e44561293b613094cbbce3c3cbfc1620c source.tsv
+7d9bcf97d0b150ae3daa9628d70dbe71ca4a2e40d6db0cbd0df742581079aa76 source.orbit
+receipt_origin_p01=1798862875.2515833
+receipt_origin_p99_minus_p01_s=0.099999904632568359
+packet_rows=5912
+source_samples=10544900
+first_source_frame=1187924
+last_source_frame_exclusive=10067923
+first_sample_utc=1798862900
+last_sample_exclusive_utc=1798863084.9999793
+output_samples=8879999
+minimum_predicted_usb_hz=11688.782927393913
+maximum_predicted_usb_hz=19156.485819995403
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+e9a233cc3070662400b2bc65fa4cc4a63e9985f151d2960ecc7020d9d8d85cf4 session.txt
+9bdfea11604dda63d36b1acac961baa0af8ccf242d06227b2c0f6875b190113a capture.tsv
+7c1906639691319d2fef04f1e04a774e9b46db9a18a271e4cced9cb6b0ba4277 capture.f32le
+offset_hz=0.000000 uplink_hz=145925000.000000 downlink_hz=436888000.000000 AF_hz=1650.000000
+calendar=0 waveform=6 looks=10 copies=4 blind=2 page=0 address=1 FEC=0 word_s=20.48 rf_shift=1.45923e+08 AF=1650 channel=SO-131/scheduled
+calendar=1 waveform=6 looks=2 copies=6 blind=5 page=0 address=1 FEC=0 word_s=6.144 rf_shift=1.45923e+08 AF=1650 channel=SO-131/scheduled

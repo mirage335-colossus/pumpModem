@@ -1,0 +1,15 @@
+trial=VA--1620 source=VA--1620 expectation=word full_auto=0 shift=0 utc_shift=0 noise=0
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  session.txt
+cd99dc4670a1909f2bf5da92ee1096658f1c8bfe89e1afebd39f5d1e9aa7abd5  capture.tsv
+0f035cd2cec8430a9bf3e2100e52da73e0b77c78cb3ff18ab1543d76796665ea  capture.f32le
+manifest_calendars=6 operational_index=0 calendars=1 looks=80 blind=7 rf_shift=435102225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=3389801472
+scout sample=2200 offset=-1700 prior=-1700 supported=0
+scout sample=1353400 offset=-3421.875 prior=-1700 supported=1
+scout sample=2090200 offset=-3000 prior=-1700 supported=1
+scout sample=2115800 offset=-3093.75 prior=-1700 supported=1
+scout sample=2117800 offset=-3375 prior=-1700 supported=1
+scout sample=4439586 offset=-1700 prior=-1700 supported=0
+interrupted_search candidates=5700 calendar=0 missing_suffix=90513 score=4.51581001282 cutoff=9.93562030792 admitted=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=1 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=1 maximum=6.29136419296 cutoff=8.94615268707 workers=2 route=CPU received=4543570 scored_through=4535952 peak_backlog=101294 seconds=35.130291592
+JO-97 replay did not recover exactly one DATA word
+exit=1

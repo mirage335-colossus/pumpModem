@@ -1,0 +1,1 @@
+{"name":"NG5P","gps":{"lat":34.81,"lon":-92.21},"asl":166,"location":"Sherwood, Arkansas USA","max_clients":10,"profiles":[[{"name":"2m APRS","center_freq":145450000,"sample_rate":2400000},{"name":"2m High","center_freq":146700000,"sample_rate":2400000}],[{"name":"APRS","center_freq":145500000,"sample_rate":2400000},{"name":"2m","center_freq":146250000,"sample_rate":2400000}]]}

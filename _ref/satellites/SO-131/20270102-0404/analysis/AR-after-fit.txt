@@ -1,0 +1,17 @@
+start=1798862983.352
+cutoff=1798863010
+first_sample=1798862797.95058
+p99_minus_p01=0.0808331966400146
+bytes=5123702
+parity=0 frames=48 dt=0.02 residual_hz=-837.5 log=0.267786275501174 cross=-0.0819290409383202
+parity=1 frames=48 dt=-0.02 residual_hz=-1012.5 log=0.252802811050378 cross=-0.232189845838949
+accepted=0
+late_boundary=1798862999.112
+late=0 width=62.5 count=384 snr=nan pooled_background=0.000223833810663953 expected_log62=-0.154030323774023 wrong_log62=-0.252087759068134
+late=0 width=187.5 count=384 snr=nan pooled_background=0.000896989190114304 expected_log62=-0.154030323774023 wrong_log62=-0.252087759068134
+late=1 width=62.5 count=87 snr=nan pooled_background=0.000278979411076499 expected_log62=-0.25028294161231 wrong_log62=-0.239581321072122
+late=1 width=187.5 count=87 snr=nan pooled_background=0.00115030343987761 expected_log62=-0.25028294161231 wrong_log62=-0.239581321072122
+historical_lag=-0.125 centers=481 full_offset_hz=1637.5 training_offset_hz=1212.5
+ranking=all rank1004=679 score1004=-0.0173499658703804 other=272 score_other=0.128156051039696
+ranking=first96 rank1004=688 score1004=0.00787765346467495 other=272 score_other=0.209944143891335
+ranking=last32_frozen rank1004=517 score1004=-0.161993563175201 other=350 score_other=0.245455667376518

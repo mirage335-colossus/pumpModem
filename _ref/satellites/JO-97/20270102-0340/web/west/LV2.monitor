@@ -1,0 +1,8 @@
+1798861511950 LV wss://sdr.k5nwz.com/ws/ USB 145859000 90-23000 Hz 48000 sps, stop 2027-01-02T04:06:00.000Z
+1798861512336 LV clients 2
+1798861512336 LV config undefined undefined adpcm true undefined undefined {"lat":40.42,"lon":-105.06}
+1798861512391 LV config undefined undefined adpcm true undefined undefined {"lat":40.42,"lon":-105.06}
+1798861515115 LV config 7074000 500000 adpcm true sdrplay 82abd391-11aa-4210-8cf7-6fe6854c9cf2 {"lat":40.42,"lon":-105.06}
+1798861533507 LV VHF [{"id":"rtlsdr|91a7be9f-e4ae-4366-946a-2636b9c6d5f9","name":"VHF/UHF Voice · 2 Meter Calling & Simplex (146.52)"},{"id":"rtlsdr|emcommnet146550","name":"VHF/UHF VHF/UHF - EMCOMM Net 146.550 (simplex)"},{"id":"rtlsdr|11f648e7-8d1b-4f98-a007-afa55836133f","name":"VHF/UHF Data · APRS 2m / 144.390 (Auto Decode)"},{"id":"rtlsdr|fa8e1d5c-4b31-4721-8baf-cfc53b51cb88","name":"VHF/UHF Data · 2 Meter Packet / 145.050"}]
+1798861533508 LV LV2-JO97-1 busy-no-switch 0
+1798861533511 LV LV2-JO97-1 closed 1006 0

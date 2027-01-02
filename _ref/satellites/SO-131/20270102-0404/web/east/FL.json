@@ -1,0 +1,19 @@
+{
+  "name": "RTL-SDR-Naples",
+  "url": "https://m4.taild22e07.ts.net/",
+  "gps": {
+    "lat": 26.142,
+    "lon": -81.795
+  },
+  "asl": 200,
+  "profiles": [
+    [
+      "",
+      {
+        "name": "70cm Satellites",
+        "center_freq": 436500000,
+        "sample_rate": 2400000
+      }
+    ]
+  ]
+}

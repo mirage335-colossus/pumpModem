@@ -1,0 +1,1 @@
+{"name":"Ham Encounters WebSDR","gps":{"lat":32.82179606253518,"lon":-97.31970057388764},"asl":13,"location":"Fort Worth, TX","profiles":[[],[]]}

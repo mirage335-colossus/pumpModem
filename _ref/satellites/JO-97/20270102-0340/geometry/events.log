@@ -1,0 +1,56 @@
+CP 5deg planning pass 1798861799.915..1798862294.078
+CP visible pass 1798861730.283..1798862364.414 peak=1798862045.986 elevation=42.799 local qualified end=1798862373.357 uncertainty=5.943
+CP receiver minimum deg, 1 s grid, point=18.052 5-mile bound=17.194
+CP 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=3.471 Hz; start fresh/old=145874022.399/145874023.063 end fresh/old=145868082.988/145868083.598 Hz
+LV 5deg planning pass 1798861986.701..1798862450.302
+LV visible pass 1798861913.558..1798862524.239 peak=1798862217.532 elevation=26.331 local qualified end=1798862533.406 uncertainty=6.167
+LV receiver minimum deg, 1 s grid, point=0.151 5-mile bound=-1.015
+LV 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=1.880 Hz; start fresh/old=145874314.274/145874314.416 end fresh/old=145872495.021/145872496.902 Hz
+NM2 5deg planning pass 1798861907.405..1798862312.531
+NM2 visible pass 1798861826.466..1798862394.045 peak=1798862109.449 elevation=16.344 local qualified end=1798862403.690 uncertainty=6.645
+NM2 receiver minimum deg, 1 s grid, point=5.577 5-mile bound=5.134
+NM2 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=1.766 Hz; start fresh/old=145873726.561/145873727.102 end fresh/old=145869892.526/145869893.991 Hz
+NY 5deg planning pass 1798862147.436..1798862224.480
+NY visible pass 1798861978.391..1798862395.085 peak=1798862185.929 elevation=5.232 local qualified end=1798862407.826 uncertainty=9.740
+NY receiver minimum deg, 1 s grid, point=-2.537 5-mile bound=-18.199
+NY 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=1.076 Hz; start fresh/old=145873460.200/145873460.565 end fresh/old=145871290.410/145871291.486 Hz
+WV 5deg planning pass 1798861975.914..1798862350.417
+WV visible pass 1798861888.164..1798862439.521 peak=1798862162.378 elevation=13.162 local qualified end=1798862449.641 uncertainty=7.119
+WV receiver minimum deg, 1 s grid, point=1.529 5-mile bound=1.134
+WV 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=1.549 Hz; start fresh/old=145873793.677/145873794.011 end fresh/old=145870988.091/145870989.640 Hz
+NG5P 5deg planning pass 1798861841.688..1798862350.198
+NG5P visible pass 1798861773.330..1798862419.514 peak=1798862094.558 elevation=67.053 local qualified end=1798862428.386 uncertainty=5.871
+NG5P receiver minimum deg, 1 s grid, point=12.597 5-mile bound=11.884
+NG5P 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=4.538 Hz; start fresh/old=145874386.579/145874386.775 end fresh/old=145868400.449/145868401.935 Hz
+AR 5deg planning pass 1798861841.688..1798862350.198
+AR visible pass 1798861773.330..1798862419.514 peak=1798862094.558 elevation=67.053 local qualified end=1798862428.386 uncertainty=5.871
+AR receiver minimum deg, 1 s grid, point=12.597 5-mile bound=11.884
+AR 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=4.538 Hz; start fresh/old=145874386.579/145874386.775 end fresh/old=145868400.449/145868401.935 Hz
+WI 5deg planning pass 1798861974.332..1798862453.170
+WI visible pass 1798861901.888..1798862526.819 peak=1798862212.380 elevation=29.735 local qualified end=1798862535.983 uncertainty=6.164
+WI receiver minimum deg, 1 s grid, point=0.892 5-mile bound=0.499
+WI 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=1.977 Hz; start fresh/old=145874320.854/145874320.956 end fresh/old=145872454.419/145872456.396 Hz
+FL 5deg planning pass 1798861727.716..1798862154.732
+FL visible pass 1798861648.831..1798862234.624 peak=1798861940.425 elevation=18.523 local qualified end=1798862244.202 uncertainty=6.578
+FL receiver minimum deg, 1 s grid, point=4.508 5-mile bound=4.059
+FL 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=1.943 Hz; start fresh/old=145871547.905/145871549.770 end fresh/old=145868086.678/145868087.029 Hz
+VA 5deg planning pass 1798861944.086..1798862288.287
+VA visible pass 1798861851.182..1798862382.553 peak=1798862115.544 elevation=11.359 local qualified end=1798862392.964 uncertainty=7.412
+VA receiver minimum deg, 1 s grid, point=3.462 5-mile bound=3.035
+VA 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=1.449 Hz; start fresh/old=145873468.770/145873469.281 end fresh/old=145870193.757/145870195.099 Hz
+IN 5deg planning pass 1798861906.645..1798862383.278
+IN visible pass 1798861834.091..1798862457.003 peak=1798862143.651 elevation=29.226 local qualified end=1798862466.170 uncertainty=6.167
+IN receiver minimum deg, 1 s grid, point=5.735 5-mile bound=5.223
+IN 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=2.592 Hz; start fresh/old=145874195.457/145874195.676 end fresh/old=145870416.013/145870418.511 Hz
+FW 5deg planning pass 1798861829.333..1798862330.519
+FW visible pass 1798861760.421..1798862400.212 peak=1798862078.771 elevation=51.289 local qualified end=1798862409.112 uncertainty=5.900
+FW receiver minimum deg, 1 s grid, point=14.052 5-mile bound=13.304
+FW 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=3.908 Hz; start fresh/old=145874276.921/145874277.273 end fresh/old=145868317.719/145868318.781 Hz
+Ntx 5deg planning pass 1798861841.531..1798862343.483
+Ntx visible pass 1798861772.714..1798862413.101 peak=1798862091.318 elevation=52.782 local qualified end=1798862421.993 uncertainty=5.893
+Ntx receiver minimum deg, 1 s grid, point=12.496 5-mile bound=11.807
+Ntx 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=3.977 Hz; start fresh/old=145874325.656/145874325.943 end fresh/old=145868500.156/145868501.533 Hz
+CO 5deg planning pass 1798861965.968..1798862425.558
+CO visible pass 1798861892.394..1798862499.899 peak=1798862194.836 elevation=25.342 local qualified end=1798862509.100 uncertainty=6.202
+CO receiver minimum deg, 1 s grid, point=1.493 5-mile bound=1.145
+CO 03:51:56-03:56:02 fresh-vs-older maximum RX Doppler-center delta=2.167 Hz; start fresh/old=145874268.417/145874268.600 end fresh/old=145871910.546/145871912.713 Hz

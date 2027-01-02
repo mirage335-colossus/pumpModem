@@ -1,0 +1,4 @@
+5a6099a014de9ae8abbf4d2bef7dc6d6ec96dcabe8b6ee38ce13447c7b05f7bb  central/capture.cjs
+104a8d0becb4ae85430615c33c54f79b31c055ccbc60809a55ad77873145d609  east/capture.cjs
+5ea47a21dc5512f736b773b22fb33f220fe4e3984af714536f88bb3686492a02  east/check-idle.sh
+9ee6a6c8a8868410b1fb4183bf8b159043ed6cc070703275b0f8d6d4daf1bf89  west/capture.cjs

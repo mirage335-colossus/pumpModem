@@ -1,0 +1,10 @@
+trial=WV-raw source=WV-raw expectation=word full_auto=0 shift=0 utc_shift=0 noise=0
+be80441e1b08ecf5bcfd353852806924d0cfba496b2351ba9908a751ee7d44e4  session.txt
+f422d8d659d094c3269fa442cbcf43cf70c1566a1d35c4704983d9e944d41c73  capture.tsv
+aa9771118be2d1b13f9faf9d6eed27a31450680194572feffca2236c7e1f9088  capture.f32le
+manifest_calendars=6 operational_index=0 calendars=1 looks=80 blind=7 rf_shift=435102225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=2489942016
+scout sample=2200 offset=-1700 prior=-1700 supported=0
+interrupted_search candidates=5700 calendar=0 missing_suffix=71907 score=4.73831653595 cutoff=9.93562030792 admitted=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=1 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=1 maximum=5.38695192337 cutoff=8.94615268707 workers=2 route=CPU received=4999570 scored_through=4989364 peak_backlog=109816 seconds=67.348328895
+JO-97 replay did not recover exactly one DATA word
+exit=1
