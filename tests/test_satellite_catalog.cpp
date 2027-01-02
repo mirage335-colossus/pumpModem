@@ -1,4 +1,5 @@
 #include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/passive_references.hpp"
 #include "datapump/satellite/passes.hpp"
 
 #include <algorithm>
@@ -41,7 +42,8 @@ int main() {
         {"RS-44 V/u",44909}, {"JO-97 U/v",43803}, {"QO-100 NB",43700},
         {"AO-7 A",7530}, {"AO-7 B",7530}, {"AO-73 U/v",39444},
         {"FO-29 V/u",24278}, {"TO-108 U/v",44881}, {"LASARsat CW",62391},
-        {"SO-50 FM",27607}, {"ISS FM",25544}, {"SO-131 / UNNE-1B FM",101101}
+        {"SO-50 FM",27607}, {"ISS FM",25544}, {"SO-131 / UNNE-1B FM",101101},
+        {"SONATE-2",59112}
     };
     const std::map<int, std::pair<double,double>> centers{
         {44909,{145965000,435640000}}, {43803,{435110000,145865000}},
@@ -56,18 +58,19 @@ int main() {
         {"AO-7 B",{50000,145977500}}, {"AO-73 U/v",{20000,145935000}},
         {"FO-29 V/u",{100000,435795000}}, {"TO-108 U/v",{20000,145910000}},
         {"LASARsat CW",{0,436925000}}, {"SO-50 FM",{0,0}}, {"ISS FM",{0,0}},
-        {"SO-131 / UNNE-1B FM",{0,0}}
+        {"SO-131 / UNNE-1B FM",{0,0}}, {"SONATE-2",{0,145840000}}
     };
     std::set<std::string_view> names;
-    // SONATE-2 has only a Tunnel profile. The ISS is shared.
-    std::set<int> used{59112};
+    std::set<int> used;
+    std::map<double,std::set<int>> references;
     for (const auto& m : modes) {
+        visit_references(m,[&](PassiveSource,double hz){references[hz].insert(m.norad);});
         if (m.geostationary() != (m.norad == 43700)) return 12;
         if (!names.insert(m.name).second || !expected.contains(m.name) ||
             expected.at(m.name) != m.norad || !elements.contains(m.norad) ||
             !std::isfinite(m.uplink_hz) || !std::isfinite(m.downlink_hz) ||
             !std::isfinite(m.bandwidth_hz) || m.downlink_hz <= 0 || m.advisory.empty()) return 2;
-        if (m.beacon_only != (m.norad == 62391)) return 2;
+        if (m.beacon_only != (m.norad == 62391 || m.norad == 59112)) return 2;
         if (m.fm_only != (m.norad==27607||m.norad==25544||m.norad==101101)) return 2;
         if (m.fm_only) {
             const double uplink=m.norad==27607?145850000:m.norad==25544?145990000:145925000;
@@ -84,7 +87,7 @@ int main() {
         if (m.bandwidth_hz != width || m.beacon_hz != beacon) return 8;
         const double auxiliary=m.norad==43803?145840000.:m.norad==44881?145890000.:0.;
         if (m.auxiliary_beacon_hz!=auxiliary||m.selected_beacon_hz()!=(beacon>0?beacon:auxiliary))return 13;
-        if (direct_carrier(m)!=(m.norad==44909||m.norad==7530||m.norad==24278||m.norad==62391))
+        if (direct_carrier(m)!=(m.norad==44909||m.norad==7530||m.norad==24278||m.norad==62391||m.norad==59112))
             return 14;
         if (centers.contains(m.norad)) {
             const auto [up, down] = centers.at(m.norad);
@@ -100,6 +103,9 @@ int main() {
         if (m.norad==101101 && m.name!="SO-131 / UNNE-1B FM") return 16;
         used.insert(m.norad);
     }
+    for (const auto& [hz, ids] : references)
+        for (const int a : ids) for (const int b : ids)
+            if (a != b && competing_reference(a,hz) != b) return 17;
     for (const auto& [id, tle] : elements) {
         if (!used.contains(id) || !valid_line(tle.line1,'1',id) ||
             !valid_line(tle.line2,'2',id)) {

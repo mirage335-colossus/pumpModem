@@ -1461,8 +1461,7 @@ int import_elements(Predictions& p, std::string_view text) {
 }
 
 int Predictions::apply_imports(const std::map<int, Elements>& incoming) {
-    // The orbit set includes Tunnel-only objects without adding those
-    // services to the Matrix and Legacy radio mode catalog.
+    // Only update known spacecraft. Imported elements cannot add a radio service.
     const auto supported = builtin_elements();
     int count = 0, matched = 0;
     for (const auto& [id, e] : incoming) {

@@ -103,9 +103,12 @@ int main() try {
           "ARISS frequencies wrong");
     check(relay("sonate-2")->norad == 59112 && relay("sonate-2")->digipeater_path == "DP0SNX", "SONATE profile wrong");
     check(!relay("unsupported-target") && !relay("missing"), "Unsupported target was added to the relay catalog");
-    check(satellite::catalog().size() == before && std::ranges::none_of(satellite::catalog(), [](const auto& m) {
-        return m.norad == 59112;
-    }), "Tunnel targets leaked into shared catalog");
+    const auto modes = satellite::catalog();
+    const auto sonate_mode = std::ranges::find(modes, 59112, &satellite::Mode::norad);
+    check(modes.size() == before && std::ranges::count(modes, 59112, &satellite::Mode::norad) == 1 &&
+          sonate_mode->beacon_only && sonate_mode->beacon_hz == 145840000. &&
+          sonate_mode->matrix_receive_only() && !sonate_mode->uplink_hz,
+          "SONATE-2 must expose only a receive reference outside Tunnel");
 
     const auto zero = doppler_tuning(*relay("iss-vhf"), 0);
     const auto receding = doppler_tuning(*relay("iss-vhf"), 7);

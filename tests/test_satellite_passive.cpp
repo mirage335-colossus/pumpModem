@@ -12,6 +12,7 @@
 #include <numbers>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 using namespace datapump::satellite;
 namespace {
@@ -51,7 +52,7 @@ void survey() {
             check(!m.geostationary()&&w->index==i,"wrong object");
             refs.insert(w->reference_hz);types.insert(w->source);
             if(w->source==PassiveSource::telemetry)check(w->probe==CenterProbe::bpsk,"no BPSK measurement");
-            if(m.fm_only)check(w->probe==CenterProbe::fm,"no FM measurement");
+            if(w->source==PassiveSource::fm)check(w->probe==CenterProbe::fm,"no FM measurement");
         }
         if(m.geostationary()) {check(refs.empty(),"automatic GEO survey");continue;}
         if(m.norad==7530&&sunlight_fraction(p,start)==0)continue;
@@ -61,6 +62,10 @@ void survey() {
         if(m.norad==25544)
             check(refs==std::set<double>{145800000.,145825000.,437550000.,437800000.,437825000.}&&
                   types==std::set{PassiveSource::fm},"incomplete or unsafe ISS survey");
+        if(m.norad==59112)
+            check(refs==std::set<double>{145825000.,145840000.}&&
+                  types==std::set{PassiveSource::cw,PassiveSource::fm},
+                  "SONATE survey omitted a receive reference or added relay traffic");
         if(!m.receive_only())check(types.contains(PassiveSource::ft)&&types.contains(PassiveSource::passband),
                                   "traffic starved when beacon silent");
         check(s.data.adjustments.empty()&&s.data.observations.empty(),"silence generated orbital evidence");
@@ -136,6 +141,233 @@ void source_selection() {
     check(!s.step(start+1,std::array{iss}),"traffic selection lost on survey reset");
     s.scan.sources(SurveySources::all);
     check(s.step(start+2,std::array{iss}).has_value(),"restoring all signals did not resume FM");
+
+    const auto sonate=index_of(59112);
+    const auto& sonate_orbit=s.orbits.at(59112);
+    const auto sonate_start=sonate_orbit.epoch_utc();
+    center=sonate_orbit.at(sonate_start,s.site).value();
+    s.data.site=s.site={center.latitude_deg,center.longitude_deg,0};
+    s.scan.reset();
+    s.scan.sources(SurveySources::direct);
+    w=s.step(sonate_start,std::array{sonate});
+    check(w&&w->source==PassiveSource::cw&&w->reference_hz==145840000.,
+          "direct survey missed SONATE CW beacon");
+    s.scan.sources(SurveySources::traffic);
+    s.scan.reset();
+    check(!s.step(sonate_start+1,std::array{sonate}),
+          "traffic-only survey selected a spacecraft reference");
+    s.scan.sources(SurveySources::all);
+    s.scan.reset();
+    bool sonate_fm=false;
+    for(int elapsed=0;elapsed<100;++elapsed) {
+        w=s.step(sonate_start+2+elapsed,std::array{sonate});
+        if(w&&w->source==PassiveSource::fm) {
+            check(w->reference_hz==145825000.&&w->probe==CenterProbe::fm,
+                  "SONATE packet center used the wrong receive reference");
+            sonate_fm=true;
+        }
+    }
+    check(sonate_fm,"all-signals survey omitted SONATE packet carrier");
+    check(s.data.adjustments.empty()&&s.data.observations.empty(),
+          "silent SONATE channels generated prediction evidence");
+    const double stale=sonate_start+3.*day;
+    const auto subpoint=s.orbits.at(59112).at(stale,s.site).value();
+    s.data.site=s.site={-subpoint.latitude_deg,std::remainder(subpoint.longitude_deg+180.,360.),0};
+    s.scan.reset();
+    const auto blind=s.step(stale,std::array{sonate});
+    check(blind&&blind->blind,"SONATE drag did not widen the search beyond the predicted pass");
+}
+void sonate_reference_attribution() {
+    const auto sonate=index_of(59112);
+    const auto observe=[&](int rival_id,double rival_anomaly,PassiveSource source,
+                           SurveySources selection) {
+        Station s;
+        const auto target=s.orbits.at(59112);
+        const auto gp=target.gp();
+        const double epoch=target.epoch_utc();
+        const auto rival=Orbit::from_observed_elements(rival_id,epoch,
+            {gp.inclination_deg,gp.node_deg,gp.eccentricity,gp.perigee_deg,
+             std::fmod(gp.mean_anomaly_deg+rival_anomaly,360.),gp.revs_per_day},0.);
+        const auto target_position=target.at(epoch+120.,s.site).value();
+        const Site station{target_position.latitude_deg,target_position.longitude_deg,0};
+        s.orbits.insert_or_assign(rival_id,rival);
+        s.site=station;s.data.site=station;
+        s.data.radius_miles=0;
+        s.scan.sources(selection);
+        const std::array allowed{sonate};
+        const double start=epoch+120.;
+        unsigned samples=0;
+        for(int elapsed=1;elapsed<80&&samples<20;++elapsed) {
+            const double utc=start+elapsed;
+            const auto window=s.step(utc,allowed);
+            if(!window||window->index!=sonate||window->source!=source)continue;
+            const auto pos=target.at(utc,station).value();
+            const double reference=source==PassiveSource::cw?145840000.:145825000.;
+            const double rf=reference*(1.-pos.range_rate_km_s/light)-350.;
+            const double dial=std::round((rf-1500.)/500.)*500.;
+            Detection detection{Detection::power,utc,rf-dial,35.};
+            if(source==PassiveSource::fm)detection.center_probe=CenterProbe::fm;
+            s.scan.observe({sonate,dial,std::move(detection),{}},utc);
+            s.step(utc,allowed);
+            ++samples;
+        }
+        check(samples>=20,"SONATE source did not receive a full measurement arc");
+        s.scan.finish(s.data);
+        if(source==PassiveSource::cw)return s.data.observations.contains(59112);
+        check(!s.data.observations.contains(59112),"packet RF entered the CW sample log");
+        return s.scan.status().find("last signal")!=std::string::npos;
+    };
+    // JO-97 shares SONATE's CW reference. An identical visible Doppler
+    // trajectory cannot identify which spacecraft produced the line.
+    check(!observe(43803,0.,PassiveSource::cw,SurveySources::direct),
+          "co-channel JO-97 CW signal trained SONATE prediction");
+    check(observe(43803,180.,PassiveSource::cw,SurveySources::direct),
+          "uncontested SONATE CW motion failed to enter prediction history");
+    check(!observe(25544,0.,PassiveSource::fm,SurveySources::all),
+          "co-channel ISS packet signal was attributed to SONATE");
+    check(observe(25544,180.,PassiveSource::fm,SurveySources::all),
+          "uncontested SONATE packet carrier was ignored");
+}
+void sparse_sonate_packets_without_iss() {
+    constexpr int sonate_id=59112,iss_id=25544;
+    constexpr double reference=145825000.;
+    const auto run=[&](unsigned packet_count,bool fixed_audio,bool reversed_doppler) {
+        Station s;
+        const auto target=s.orbits.at(sonate_id);
+        const double start=target.epoch_utc()+60.;
+        const auto overhead=target.at(start+180.,s.site).value();
+        s.site={overhead.latitude_deg,overhead.longitude_deg,0.};
+        s.data.site=s.site;
+        s.data.elements.erase(iss_id);
+        s.orbits.erase(iss_id);
+        s.scan.sources(SurveySources::all);
+        const std::array allowed{index_of(sonate_id)};
+        double first_packet=0.,last_packet=0.;
+        unsigned received=0;
+        bool tuned=false;
+        // Walk one visible pass, sending only three packet centers, each
+        // separated by two minutes. The survey still owns all tuning and
+        // receive decisions, and the physical RF remains in the observations.
+        for(double utc=start;utc<start+520.&&received<packet_count;utc+=1.) {
+            const auto window=s.step(utc,allowed);
+            const bool ready=tuned;
+            tuned=window&&window->source==PassiveSource::fm;
+            if(!ready||!tuned||(last_packet&&utc-last_packet<120.))continue;
+            const auto position=target.at(utc,s.site).value();
+            const double doppler=reference*(1.-position.range_rate_km_s/light);
+            const double rf=reversed_doppler?reference*(1.+position.range_rate_km_s/light)+35.:
+                            doppler+35.;
+            const double dial=window->plan.rx_dial_hz;
+            const double audio=fixed_audio?1500.:rf-dial;
+            Detection detection{Detection::power,utc,audio,35.};
+            detection.center_probe=CenterProbe::fm;
+            s.scan.observe({window->index,dial,std::move(detection),{}},utc);
+            s.step(utc,allowed);
+            if(!first_packet)first_packet=utc;
+            last_packet=utc;
+            ++received;
+        }
+        check(received==packet_count&&
+              (received<2||last_packet-first_packet>90.),
+              "SONATE packet controls did not span independent bursts");
+        s.scan.finish(s.data);
+        check(s.data.observations.empty()&&s.data.adjustments.empty(),
+              "SONATE FM packets entered the direct-CW sample history");
+        return s.scan.status().find("last signal")!=std::string::npos;
+    };
+    check(!run(2,false,false),
+          "Two sparse SONATE packets supplied enough Doppler evidence");
+    check(run(3,false,false),
+          "Three sparse SONATE packets did not establish SONATE motion without ISS elements");
+    check(!run(3,true,false),
+          "A fixed physical audio tone became a SONATE packet reference");
+    check(!run(3,false,true),
+          "Motion with the wrong Doppler direction became SONATE evidence");
+}
+void sonate_blind_set() {
+    Station s;
+    const auto& target=s.orbits.at(59112);
+    const double peak=target.epoch_utc()+30.*day;
+    const auto overhead=target.at(peak,s.site).value();
+    s.data.site=s.site={overhead.latitude_deg,overhead.longitude_deg,0.};
+    s.data.elements.erase(25544);
+    s.orbits.erase(25544);
+    const std::array allowed{index_of(59112)};
+    double set=peak;
+    while(set<peak+600.&&target.at(set,s.site)->elevation_deg>=0.)set+=1.;
+    // Advance the blind sweep to its falling-Doppler side before the
+    // pass. No observations or knowledge of the true shift aid tuning.
+    unsigned visits=0;
+    for(double t=peak-1600.;t<peak-600.&&visits<4;t+=70.) {
+        const auto w=s.step(t,allowed);
+        if(w&&w->blind&&w->source==PassiveSource::fm)++visits;
+    }
+    check(visits==4,"SONATE blind FM sweep did not reach the falling side");
+    double last=0.;
+    unsigned sent=0;
+    for(double t=set+1.;t<=set+100.;t+=1.) {
+        const auto w=s.step(t,allowed);
+        if(!w||w->source!=PassiveSource::fm||t-last<5.)continue;
+        const auto actual=adjusted_position(target,t,s.site,{-165.,0.,peak});
+        if(!actual||actual->elevation_deg<0.)continue;
+        const double rf=w->reference_hz*(1.-actual->range_rate_km_s/light);
+        const double audio=rf-w->plan.rx_dial_hz;
+        if(audio<180.||audio>3150.)continue;
+        Detection d{Detection::power,t,audio,25.};
+        d.center_probe=CenterProbe::fm;
+        s.scan.observe({w->index,w->plan.rx_dial_hz,d,{}},t);
+        s.step(t,allowed);
+        last=t;
+        ++sent;
+        if(s.scan.status().find("1 usable arcs")!=std::string::npos)break;
+    }
+    check(sent>=3&&s.scan.status().find("1 usable arcs")!=std::string::npos,
+          "SONATE blind survey lost the visible arc beyond nominal set");
+    check(s.data.adjustments.empty()&&!s.scan.receive_orbit(59112,last)&&
+          s.scan.export_summary(s.data,last).empty(),"Blind arc became an operating prediction");
+}
+void shared_reference_ambiguity() {
+    const auto run=[&](int target_id,int rival_id,double reference,double rival_anomaly,
+                       bool expected,bool remove_iss=false) {
+        Station s;
+        const auto target=s.orbits.at(target_id);
+        const auto gp=target.gp();
+        const auto rival=Orbit::from_observed_elements(rival_id,target.epoch_utc(),
+            {gp.inclination_deg,gp.node_deg,gp.eccentricity,gp.perigee_deg,
+             std::fmod(gp.mean_anomaly_deg+rival_anomaly,360.),gp.revs_per_day},0.);
+        const Site rough{30.5,-97.8,275};
+        const double utc=target.epoch_utc()+120.;
+        const auto target_position=target.at(utc,rough).value();
+        const Site station{target_position.latitude_deg,target_position.longitude_deg,0};
+        const auto target_index=index_of(target_id);
+        s.orbits.insert_or_assign(target_id,target);
+        s.orbits.insert_or_assign(rival_id,rival);
+        if(remove_iss) {
+            s.data.elements.erase(25544);
+            s.orbits.erase(25544);
+        }
+        s.data.site=s.site=station;
+        s.data.radius_miles=0;
+        const std::array allowed{target_index};
+        check(s.step(utc,allowed).has_value(),"shared-reference target was not schedulable");
+        const double rf=reference*(1.-target.at(utc,station)->range_rate_km_s/light)-350.;
+        const bool actual=s.scan.ambiguous(s.data,s.orbits,station,target_id,reference,utc,rf);
+        check(actual==expected,"shared-reference ambiguity guard disagreed with orbit overlap");
+        if(!expected)
+            check(rival.at(utc,station)->elevation_deg<0.,
+                  "clear-signal control accidentally left its rival visible");
+    };
+    // Both IDs and both signal references need the same conservative veto.
+    run(59112,43803,145840000.,0.,true);
+    run(43803,59112,145840000.,0.,true);
+    run(59112,25544,145825000.,0.,true);
+    run(25544,59112,145825000.,0.,true);
+    // The veto is specific to a rival that can explain this measured RF.
+    run(59112,43803,145840000.,180.,false);
+    run(59112,25544,145825000.,180.,false);
+    run(59112,25544,145825000.,180.,false,true);
+    // Missing ISS elements have no bearing on the independent CW reference.
+    run(59112,43803,145840000.,180.,false,true);
 }
 void overlap() {
     Station s;
@@ -624,5 +856,5 @@ void reacquire() {
     check(!s.scan.step(s.data,s.orbits,s.site,allowed,t+1201,5,999),"unbound receiver was used");
 }
 }
-int main() try {survey();live_reference();source_selection();reacquire();overlap();silent_predictions();crowded_blind_sweep();full_band();follow_blind_arc();intermittent_reference();eligibility();preempt_blind();provisional_telemetry();provisional_telemetry(true);fm_audio_follow();challenge_checked_orbit();telemetry();clock_transition();}
+int main() try {survey();live_reference();source_selection();sonate_reference_attribution();shared_reference_ambiguity();sparse_sonate_packets_without_iss();sonate_blind_set();reacquire();overlap();silent_predictions();crowded_blind_sweep();full_band();follow_blind_arc();intermittent_reference();eligibility();preempt_blind();provisional_telemetry();provisional_telemetry(true);fm_audio_follow();challenge_checked_orbit();telemetry();clock_transition();}
 catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

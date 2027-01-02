@@ -11,6 +11,7 @@
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/traffic.hpp"
 #include "recovery/initial.hpp"
+#include "../satellite/packet_history.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -61,6 +62,7 @@ struct Evidence {
     BeaconTrack track;
     std::optional<std::pair<Orbit,Adjustment>> reference_model;
     Recovery recovery;
+    std::optional<PacketHistory> packets;
     std::optional<Adjustment> trained_phase;
     double visit=0,blind_visit=0,heard=0,first_sample=0;
     unsigned visits=0,misses=0,wide=0,blind_tiles=0,passband_tiles=0;
@@ -262,7 +264,7 @@ struct PassiveSurvey::Impl {
                     data.validations.erase(id);
                 }
             }
-            e.track.reset();e.recovery.reset();e.trained_phase.reset();e.first_sample=e.heard=0;
+            e.track.reset();e.recovery.reset();e.packets.reset();e.trained_phase.reset();e.first_sample=e.heard=0;
         }
         // Prevent an automatic reload of the same locally dated fit.
         // A time reference change is not evidence against a disk record
@@ -318,11 +320,16 @@ struct PassiveSurvey::Impl {
         if(it==seeds.end()||!observed_seed_current(id,it->second.second,utc))return nullptr;
         return &it->second.first;
     }
-    double age(const Predictions& data,int id,double utc) const {
+    double search_displacement_km(const Predictions& data,int id,double utc) const {
         const auto [o,a]=model(data,id,utc);
         const double anchor=refined(id,utc)?local.at(id).verified:
                             a!=Adjustment{}?a.reference_utc:o.epoch_utc();
-        return std::max(0.,utc-anchor);
+        const double age=std::max(0.,utc-anchor);
+        const double km=forecast_displacement(parents.at(id),age).km;
+        // Use Tunnel's SONATE-2 drag scenario to widen the receive search.
+        // The generic linear scenario alone can miss a displaced pass.
+        const double days=age/day;
+        return id==59112?std::max(km,1.+drift_curvature(id)*days*days):km;
     }
     // A single falling arc may point to the next pass. It must never
     // change the operational map, validation baseline, FT slope model,
@@ -382,6 +389,33 @@ struct PassiveSurvey::Impl {
         (void)data;(void)wait;
 #endif
     }
+    bool ambiguous(const Predictions& data,const Orbits& catalog_orbits,Site station,
+                   int id,double hz,double utc,double rf) const {
+        const int rival=competing_reference(id,hz);
+        if(!rival)return false;
+        const bool packet=sonate_packet(id,hz);
+        const auto it=catalog_orbits.find(rival);
+        if(it==catalog_orbits.end()&&!data.elements.contains(rival))return !packet;
+        const auto base=it==catalog_orbits.end()?data.tracking_orbit(rival):it->second;
+        const bool bound=site==station&&receiver==data.receiver_tag&&radius==data.radius_miles;
+        const auto matches=[&](const Orbit& other,Adjustment phase={}) {
+            if(!packet)return reference_overlap(other,station,utc,hz,rf,phase);
+            if(!catalog_orbits.contains(id))return true;
+            const auto& target=catalog_orbits.at(id);
+            const auto [own,adjustment]=bound&&parents.contains(id)&&parents.at(id).same_propagator(target)?
+                model(data,id,utc):std::pair{target,Adjustment{}};
+            return packet_overlap(own,adjustment,other,phase,station,utc,rf);
+        };
+        if(matches(base))return true;
+        if(!bound||!parents.contains(rival)||!parents.at(rival).same_propagator(base)) {
+            const auto a=data.adjustments.find(rival);
+            return a!=data.adjustments.end()&&a->second.current(utc)&&matches(base,a->second);
+        }
+        const auto [active,phase]=model(data,rival,utc);
+        if((!active.same_propagator(base)||phase!=Adjustment{})&&matches(active,phase))return true;
+        const auto [search,hint]=search_model(data,rival,utc);
+        return (!search.same_propagator(active)||hint!=phase)&&matches(search,hint);
+    }
     void measure(Predictions& data,const Reception& rx) {
         auto& visit=*current;
         const auto i=visit.key.first;
@@ -413,18 +447,24 @@ struct PassiveSurvey::Impl {
         const auto probe=visit.channel.source==Source::telemetry?CenterProbe::bpsk:
                          visit.channel.source==Source::fm?CenterProbe::fm:CenterProbe::off;
         if(d.kind!=Detection::power||d.center_probe!=probe||!std::isfinite(d.snr_db)||
-           !plausible_beacon_sample(m.norad,freq,rf))return;
+           !plausible_beacon_sample(m.norad,freq,rf)||
+           ambiguous(data,parents,*site,m.norad,freq,time,rf))return;
         // An abrupt change can still be inside the normal oscillator
         // window, but hundreds of Hz away from the checked intercept.
         // Try an alternate physical dial before the signal leaves the
         // filter. A lone outlier cannot retire the checked solution.
         const auto known=local.find(m.norad);
+        const bool packet=sonate_packet(m.norad,freq);
+        const auto* checked=known!=local.end()&&usable(m,known->second,time)?&known->second:nullptr;
+        const auto match=packet?sonate_match(orbit,*p,time,rf,radius,checked,fit):PacketMatch::compatible;
+        if(match==PacketMatch::reject)return;
+        const bool search=match==PacketMatch::acquisition;
         const bool displaced=probe!=CenterProbe::off&&known!=local.end()&&
             known->second.key==visit.key&&orbit.same_propagator(known->second.orbit)&&
             std::abs(rf-freq*q-known->second.bias_hz)>150.;
         const bool wide=displaced||visit.blind||visit.held_rf||visit.trial.reference_utc||
                         !beacon_candidate(m.norad,freq,rf,q,false);
-        if(wide&&!beacon_candidate(m.norad,freq,rf,q,true))return;
+        if(!packet&&wide&&!beacon_candidate(m.norad,freq,rf,q,true))return;
         if(visit.trial.reference_utc&&time>visit.trial.reference_utc) {
             // The commanded dial alone can manufacture a falling RF arc
             // from a fixed audio artifact. Require resolved audio motion
@@ -432,7 +472,19 @@ struct PassiveSurvey::Impl {
             if((visit.first_audio-d.audio_hz)*std::copysign(1.,visit.trial_offset())<32.)return;
         }
         double acquisition_rf=freq*q;
-        if(probe!=CenterProbe::off&&wide&&last-time<=5.&&
+        if(packet) {
+            if(!e.packets)e.packets.emplace();
+            e.packets->use_reference(e.track,orbit,fit);
+            if(!search) {
+                const auto trial=e.packets->arc.predict(orbit,*site,time,freq,rf,acquisition_rf,!checked,match);
+                if(!trial)return;
+                if(trial->restart) {
+                    e.track.reset();
+                    e.packets->pending.clear();
+                }
+                acquisition_rf=trial->hz;
+            }
+        } else if(probe!=CenterProbe::off&&wide&&last-time<=5.&&
            (displaced||visit.trial.reference_utc||(orbit.published()&&fit==Adjustment{}))) {
             const auto& base=parents.at(m.norad);
             if(!visit.trial.reference_utc) {
@@ -463,7 +515,26 @@ struct PassiveSurvey::Impl {
             if(e.reference_model)e.track.reset();
             e.reference_model.emplace(orbit,fit);
         }
-        const auto motion=e.track.observe(time,rf,acquisition_rf,wide,d.audio_hz,d.snr_db);
+        auto motion=search?BeaconTrack::Motion::provisional:
+            e.track.observe(time,rf,acquisition_rf,!packet&&wide,d.audio_hz,d.snr_db,packet);
+        std::vector<PacketHistory::Point> early;
+        const double gap=std::max(1800.,.4*orbit.period_seconds());
+        if(packet) {
+            const bool curve=fit==Adjustment{}&&orbit.published()&&
+                !(rejected.contains(m.norad)&&observed_seed_current(m.norad,rejected.at(m.norad),time));
+            early=e.packets->contributors(e.track,motion,{time,rf,rf-acquisition_rf,d.audio_hz},
+                orbit,*site,freq,true,receiver&&radius<=5,curve,match,checked);
+            // At the shoulder the first 16 s tile can end before the
+            // carrier moves 32 Hz. Two consistent, distinct onsets can
+            // extend this listen, without counting as a confirmed arc.
+            const auto& pending=e.packets->pending;
+            if(visit.blind&&e.packets->arc.horizon&&pending.size()>=2&&
+               pending.front().utc>=visit.start&&pending.back().utc==time&&
+               pending.front().rf-rf>=16.&&pending.front().audio&&
+               std::abs(*pending.front().audio-d.audio_hz)>=16.&&
+               std::abs(pending.front().residual-pending.back().residual)<=12.)
+                visit.until=std::max(visit.until,visit.start+65.);
+        }
         if(motion!=BeaconTrack::Motion::moving||e.track.disputed(time))return;
         if(wide&&!visit.trial.reference_utc&&time>=visit.held_at+2.&&time>=last-5.&&
            std::abs(rf-(visit.held_rf?visit.held_rf:rx.dial_hz+1550.))>145.) {
@@ -475,7 +546,7 @@ struct PassiveSurvey::Impl {
         }
         visit.productive=true;e.heard=time;
         visit.until=std::max(visit.until,visit.start+65.);
-        if(auto entry=temporary.find(m.norad);orbit.receive_only()&&entry!=temporary.end()) {
+        if(auto entry=temporary.find(m.norad);!packet&&orbit.receive_only()&&entry!=temporary.end()) {
             auto& t=entry->second;
             if(t.key==visit.key&&time-t.checked>=4.) {
                 t.checked=time;
@@ -488,11 +559,27 @@ struct PassiveSurvey::Impl {
                 }
             }
         }
-        if(auto it=local.find(m.norad);it!=local.end()&&it->second.key==visit.key&&
+        if(auto it=local.find(m.norad);!search&&it!=local.end()&&it->second.key==visit.key&&
            time-it->second.verified>1800.&&usable(m,it->second,time)) {
             auto& model=it->second;
-            const double residual=rf-freq*q-model.bias_hz;
-            const auto outcome=model.check.observe(model.verified,orbit.period_seconds(),time,rf,residual);
+            auto outcome=OrbitCheck::Result::pending;
+            if(packet) {
+                const auto support=e.packets->corroborating_pairs(orbit,*site,freq,model.bias_hz,
+                                                                  model.verified,time,gap);
+                const auto check=[&](double utc,double hz) {
+                    if(utc<=model.verified||outcome!=OrbitCheck::Result::pending)return;
+                    const auto point=orbit.at(utc,*site);
+                    if(!point||point->elevation_deg<0.)return;
+                    const double error=hz-freq*(1.-point->range_rate_km_s/light)-model.bias_hz;
+                    if(std::abs(error)<=packet_check_limit_hz)
+                        outcome=model.check.observe(model.verified,orbit.period_seconds(),utc,hz,error,true,support);
+                };
+                for(const auto& [utc,hz]:early)check(utc,hz);
+                check(time,rf);
+            } else {
+                const double residual=rf-freq*q-model.bias_hz;
+                outcome=model.check.observe(model.verified,orbit.period_seconds(),time,rf,residual);
+            }
             if(outcome==OrbitCheck::Result::retire) {
                 rejected[m.norad]=model.verified;
                 if(exchange)exchange->reject(data,m.norad,model.verified);
@@ -529,28 +616,49 @@ struct PassiveSurvey::Impl {
         } else {
             // Keep each actual RF reference in a separate fit. Never mix
             // telemetry, intermittent carriers or FM centers into a CW file.
-            if(auto start=e.track.onset())e.recovery.seed(parent,*site,freq,start->first,start->second);
-            if(available) {
-                std::optional<Adjustment> prior;
-                if(auto it=auxiliary.find(visit.key);it!=auxiliary.end())prior=it->second;
-                task=e.recovery.prepare(parent,*site,freq,time,rf,prior,std::max(1u,radius));
-            } else e.recovery.seed(parent,*site,freq,time,rf);
+            std::optional<Adjustment> prior;
+            if(auto it=auxiliary.find(visit.key);it!=auxiliary.end())prior=it->second;
+            const auto submit=[&](double utc,double hz) {
+                if(available) {
+                    auto fit=e.recovery.prepare(parent,*site,freq,utc,hz,prior,std::max(1u,radius));
+                    if(fit)task=std::move(fit);
+                } else e.recovery.seed(parent,*site,freq,utc,hz);
+            };
+            if(packet) {
+                for(const auto& [utc,hz]:early)submit(utc,hz);
+            } else if(auto start=e.track.onset())e.recovery.seed(parent,*site,freq,start->first,start->second);
+            submit(time,rf);
         }
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
-        if(!task)return;
+        if(!available||(!task&&!packet))return;
+        auto samples=e.recovery.samples(Recovery::History::complete);
+        std::vector<PacketHistory::Point> supplemented;
+        if(packet&&radius<=5) {
+            const auto recent=PacketHistory::recent(samples,time,gap);
+            if(checked&&!PacketHistory::fresh_holdouts(samples,checked->verified,gap))return;
+            supplemented=e.packets->training(samples,recent,time,gap);
+        }
+        if(!task&&supplemented.empty())return;
         job_key=visit.key;direct=primary;job_revision=revision;job_time=time;previous.reset();
         if(auto old=data.adjustments.find(m.norad);old!=data.adjustments.end())previous=old->second;
-        auto samples=e.recovery.samples(Recovery::History::complete);
         const auto active=refined(m.norad,time);
         std::optional<Orbit> seed;
         if(!active)if(auto prior_orbit=prior(m.norad,time))seed=*prior_orbit;
         job=std::async(std::launch::async,[phase=std::move(task),start=active?*active:parent,seed,
-            station=*site,freq,samples=std::move(samples),precise=radius<=5]() mutable {
+            station=*site,freq,samples=std::move(samples),precise=radius<=5,packet,time,
+            supplemented=std::move(supplemented)]() mutable {
             Result result;
-            result.phase_test=true;
-            result.phase=phase();
-            if(precise)result.updated=gui::recovery_ui::refresh_orbit(start,station,freq,samples,{},
-                seed?&*seed:nullptr,&result.curve);
+            result.phase_test=bool(phase);
+            const auto* initial=seed?&*seed:nullptr;
+            if(phase) {
+                result.phase=phase();
+                const auto mode=packet&&time-start.epoch_utc()>=.5*catalog_span(start)?
+                    fitting::PublicationCheck::packet:fitting::PublicationCheck::none;
+                if(precise)result.updated=fitting::refresh_orbit(start,station,freq,samples,{},
+                    initial,&result.curve,mode);
+            }
+            if(!result.updated&&!supplemented.empty())
+                result.updated=fitting::refresh_packet_orbit(start,station,freq,supplemented,initial);
             return result;
         });
 #endif
@@ -609,8 +717,7 @@ struct PassiveSurvey::Impl {
             const auto [orbit,fit]=search_model(data,m.norad,utc);
             const auto p=adjusted_position(orbit,utc,*site,fit);
             if(!p)continue;
-            const auto& base=parents.at(m.norad);
-            const double km=forecast_displacement(base,age(data,m.norad,utc)).km;
+            const double km=search_displacement_km(data,m.norad,utc);
             const auto [nominal,correction]=model(data,m.norad,utc);
             const bool alternate=fit!=correction||!orbit.same_propagator(nominal);
             const auto original=alternate?adjusted_position(nominal,utc,*site,correction):p;
@@ -682,12 +789,18 @@ struct PassiveSurvey::Impl {
         if(v.between_passes)e.blind_visit=utc;
         else {e.visit=utc;++e.visits;}
         const auto [orbit,fit]=v.nominal?model(data,m.norad,utc):search_model(data,m.norad,utc);
-        const double km=forecast_displacement(parent,age(data,m.norad,utc)).km;
+        const double km=search_displacement_km(data,m.norad,utc);
+        // A provisional packet may be followed by a long silence. Give
+        // its normal Doppler track another visit before stepping away by
+        // a whole search tile. No change to dwell time or survey priority.
+        const bool follow_packet=e.packets&&!v.blind&&!e.packets->arc.shift&&
+            !e.packets->pending.empty()&&e.packets->pending.size()<3&&
+            utc-e.packets->pending.front().utc<=BeaconTrack::packet_window;
         // A stale or silent reference still receives regular nominal visits.
         // Every third unsuccessful visit widens the predicted search. For
         // badly aged elements also take entire fixed-frequency blind arcs.
         const bool lost=km>100.||(v.channel.source==Source::fm&&km>8.);
-        if(!v.nominal&&lost&&e.misses>=2&&e.visits%3==0)v.blind=true;
+        if(!follow_packet&&!v.nominal&&lost&&e.misses>=2&&e.visits%3==0)v.blind=true;
         if(v.channel.source==Source::passband) {
             // Sweep absolute RF once when blind. Advancing separate Doppler
             // and band tiles together can skip entire strips indefinitely.
@@ -706,7 +819,7 @@ struct PassiveSurvey::Impl {
             v.offset=.5*(high+low)+tile(.5*(high-low),e.blind_tiles++,
                 v.channel.source==Source::cw?700.:1350.);
         }
-        else if(!v.nominal&&e.misses>=1&&e.visits%2==0&&
+        else if(!follow_packet&&!v.nominal&&e.misses>=1&&e.visits%2==0&&
                 !(search_hints.contains(m.norad)&&search_hints.at(m.norad)==fit)) {
             const auto u=orbit_error(orbit,*site,utc,hz);
             const double half=std::min(hz*30.e-6,std::max(1400.,u?u->hz:hz*30.e-6));
@@ -715,7 +828,7 @@ struct PassiveSurvey::Impl {
         if(!v.channel.relay()&&!v.blind&&e.visits%4!=0) {
             // Revisit nominal independently. The intercept affects only
             // acquisition, never the absolute RF samples given to the fit.
-            if(auto learned=e.track.stable_bias(utc))v.offset+=*learned;
+            if(auto learned=e.track.stable_bias(utc);learned&&!(e.packets&&e.packets->arc.shift))v.offset+=*learned;
             else if(rs44_beacon(m.norad,hz))v.offset+=rs44_reference_rx_trim_hz;
         }
     }
@@ -809,6 +922,10 @@ const std::map<int,Adjustment>& PassiveSurvey::phases(const Predictions& data) c
     return impl_->phases(data);
 }
 void PassiveSurvey::reset(){impl_->clear();}
+bool PassiveSurvey::ambiguous(const Predictions& data,const Orbits& parents,Site site,
+                              int id,double hz,double utc,double rf) const {
+    return impl_->ambiguous(data,parents,site,id,hz,utc,rf);
+}
 void PassiveSurvey::observe(const Reception& r,double now) {
     auto& d=*impl_;
     if(!d.current||d.incoming.size()>=128||!std::isfinite(now)||!std::isfinite(r.detection.utc)||

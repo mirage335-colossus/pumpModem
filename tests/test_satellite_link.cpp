@@ -1416,7 +1416,7 @@ void amplification() {
     const auto link=satellite_link(rs,p,p,{1});
     const auto& r=link.relay;
     const auto payload=transponder(rs);
-    for(const int id:{62391,27607,25544,101101}) {
+    for(const int id:{62391,59112,27607,25544,101101}) {
         auto beacon=mode(id);
         for(bool nominal_uplink:{false,true}) {
             if(nominal_uplink)beacon.uplink_hz=rs.uplink_hz;
@@ -1681,7 +1681,7 @@ void planning() {
 }
 void receive_only_targets() {
     const auto overhead=path(800,65);
-    for(const int id:{62391,27607,25544,101101}) {
+    for(const int id:{62391,59112,27607,25544,101101}) {
         const auto& beacon=mode(id);
         check(beacon.receive_only(),"target must be receive-only");
         const auto noise=noise_budget(beacon,65.);
@@ -1921,7 +1921,8 @@ void coverage() {
           satellite_coverage_rad(rs,altitude,cfg,NAN)==0,"off-band coverage");
     check(satellite_coverage_rad(rs,0,cfg)==0&&satellite_coverage_rad(rs,NAN,cfg)==0,
           "invalid altitude produced coverage");
-    check(satellite_coverage_rad(mode(62391),altitude,cfg)==0,"receive-only Matrix coverage");
+    for(const int id:{62391,59112})
+        check(satellite_coverage_rad(mode(id),altitude,cfg)==0,"receive-only Matrix coverage");
     auto off=cfg;
     off.health.relay=false;
     check(satellite_coverage_rad(rs,altitude,off)==0,"coverage through an inactive relay");

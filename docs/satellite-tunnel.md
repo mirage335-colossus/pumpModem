@@ -887,6 +887,36 @@ observations even without a Tunnel message. **Active probes** starts off.
 Ordinary listening cannot key the radio. Simulation and Satellite Predictions
 do not claim the receiver. No received message, address or delivery result generates
 a reply.
+
+For a dedicated receive-only survey across all supported LEO targets, use
+Legacy **Maintain predictions · RX only** with **Auto** and **All signals**.
+Tunnel continues to maintain its own predictions. Both receivers check
+SONATE-2's 145.840 MHz CW beacon against JO-97. On 145.825 MHz, packet
+learning does not depend on having an ISS prediction. When an ISS trajectory
+is available, the receiver excludes a burst if the two predicted Doppler
+tracks remain close across it. A plausible frequency by itself does not
+establish which spacecraft produced a burst.
+
+The [packet check](../src/satellite/packet_history.hpp) projects orbit age,
+drag, recent publication disagreement and station radius into frequency.
+The initial receiver allowance is 500 Hz. For a checked packet reference
+it uses the measured frequency offset, 12 Hz tracking tolerance and the
+previous fit error. The combined search radius is capped at 4 kHz. These
+are engineering estimates without a calibrated confidence level.
+Only samples within 30 Hz of the frozen packet prediction can contribute to
+renewal, which has tighter RMS limits. A larger discrepancy inside the
+search range needs a coherent five-burst shape consistent with the frozen
+offset after a phase shift. It cannot count against the checked prediction.
+Any replacement must still pass independent later checks.
+
+For an aging publication, the survey can encounter the real pass just
+outside the predicted rise or set. It tests a visible time shift bounded by
+the estimated displacement at 7.5 km/s and at most 180 seconds. One shift
+must continue to explain the measurements. During a blind visit, two
+consistent moving onsets can extend the current 16-second listen to 65
+seconds. They cannot by themselves confirm motion or change the prediction.
+This search does not change a transmit window.
+
 The preview distinguishes the published orbit, a checked timing correction
 and a checked orbital fit. The live display counts accepted measurements for
 the monitored channel. A count alone does not establish a usable orbit.
@@ -895,9 +925,11 @@ the monitored channel. A count alone does not establish a usable orbit.
   carrier of regenerated FM packet bursts before software Doppler removal.
   It uses the actual receive dial and sample time. The FM-D audio profiles
   cannot recover this RF measurement. Audio gaps, retunes and keyed intervals
-  break the measurement window. Overlapping ISS and SONATE-2 predictions
-  within 1 kHz of a shared 145.825 MHz detection make the identification
-  ambiguous and exclude it from learning.
+  break the measurement window. SONATE-2 packet bursts use a bounded target
+  frequency and Doppler range. If an available ISS trajectory follows the
+  same Doppler shape across the burst, the receiver excludes it as ambiguous.
+  A missing ISS prediction leaves the independent SONATE-2 packet check
+  available.
 * Idle reference visits last up to 24 seconds. On a selected pass lasting at
   least five minutes the first and last 24 seconds can be used for other
   references on that spacecraft. Arming a transmission or detecting payload
@@ -925,7 +957,10 @@ A failed check on either frequency vetoes the candidate. This lets an ISS
 voice carrier and a UHF packet carrier, or SONATE-2 CW and APRS, support
 a common orbit even when neither service alone supplies five passes.
 
-When packet traffic is sparse, [Tunnel](../src/tunnel/packet_history.hpp)
+When packet traffic is sparse, Tunnel and the Legacy and Matrix SONATE-2
+surveys can retain bursts for 365 seconds. Motion confirmation can admit the
+earlier matching measurements with their original times and absolute RF.
+The [shared packet history](../src/satellite/packet_history.hpp)
 can supplement one or two complete training visits with pairs of bursts
 from the same service on other passes. At most 12 visits spanning 42 days
 can contribute. Each missing training pass costs at least two pairs.
@@ -946,6 +981,10 @@ On a steep arc, a few seconds of phase error can spoil a constant-offset
 test. Five spaced bursts with falling RF and distinct physical audio can
 support a bounded ±15-second shape search against the publication.
 Only the measured absolute RF and original measurement times enter fitting.
+A Tunnel restart screens those saved values again, including the fixed
+phase and curved-arc tests. The file has no physical-audio witness. Its
+SONATE-2 packet measurements can seed a fit but cannot renew an orbit
+or establish a live receiver offset on replay.
 A recent rejection disables this shortcut while the rejected seed would
 have been eligible. A short return spread over at least 70 seconds can
 still check a frozen orbit without displacing one of six recent dense
@@ -1242,11 +1281,13 @@ detector. Scheduled SONATE-2 sends keep FM-D on TX and use
 [Wide IF on RX when decoding echoes](#wide-if-echoes-on-a-scheduled-sonate-2-send).
 
 A wide spectral peak is only a candidate. For a displaced stale FM signal
-the receiver tests a local timing displacement within ±180 seconds, holds
-that trial fixed for up to 90 seconds and looks for consistent physical
-motion. Rival predictions on the shared channel, single lines and invalid
-audio cannot supply a checked fit. Trial offsets never move a TX window.
-The learner uses the original RF and capture time.
+the receiver tests a bounded local timing displacement and holds that trial
+fixed while checking physical motion. SONATE-2 packet searches retain sparse
+bursts for up to 365 seconds and require a coherent five-burst shape before
+they can enter separate acquisition evidence. They do not change the checked
+orbit's renewal history. Rival predictions with matching Doppler shape,
+single lines and invalid audio cannot supply a checked fit. Trial offsets
+never move a TX window. The learner uses the original RF and capture time.
 
 ### Inter-pass clock maintenance
 

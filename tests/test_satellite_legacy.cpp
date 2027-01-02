@@ -1122,6 +1122,18 @@ void test_screensaver() {
         });
         check(pass_row!=rows.end(),"LEO Tunnel omitted physical spacecraft NORAD "+std::to_string(norad));
     }
+    {
+        const auto& rows=field(F::legacy_sat_passes).records;
+        const auto prefix="pass-59112-";
+        std::set<std::string> seen;
+        unsigned passes=0;
+        for(const auto& row:rows)if(row.enabled&&row.id.starts_with(prefix)) {
+            ++passes;
+            check(seen.insert(row.id).second,
+                  "LEO Tunnel duplicated the same SONATE-2 pass after adding it to Legacy");
+        }
+        check(passes>0,"LEO Tunnel omitted SONATE-2 passes after adding it to Legacy");
+    }
     for(const auto name:{"ISS ARISS","SONATE-2","RS-44 V/u","JO-97 U/v","SO-50 FM"}) {
         const auto& rows=field(F::legacy_sat_passes).records;
         const auto relay=std::ranges::find_if(rows,[&](const auto& row){
@@ -2718,6 +2730,104 @@ void test_maintain_receive_only() {
           "stopped maintenance kept using radio capture or audio");
     panel.show(false);
 }
+void test_sonate_maintain_receive_only() {
+    // Preview every eligible target before the scheduler chooses a dwell.
+    // An arbitrary previous operating pitch cannot create a split or make
+    // a zero-bandwidth beacon disappear.
+    for(const auto& mode:catalog()) {
+        const auto plan=legacy_ui::radio_plan(mode,{}, "maintain",
+            {legacy::Mode::morse,900}, {},satellite::TxPower{});
+        if(mode.geostationary())check(!plan,"unexpected automatic GEO plan");
+        else check(plan&&plan->receive_only&&plan->wide_rx&&plan->profile==RigProfile::data&&
+                   !plan->tx_dial_hz&&!plan->tx_power_watts,"invalid LEO maintenance preview");
+    }
+    auto radio=std::make_shared<fixture::FakeRadio>();
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
+    auto usb=matrix_ui::Ic7100Usb{"/dev/ttyUSB2","hw:CARD=RIG,DEV=0","paired","1",{}};
+    std::string mixer="fake PCM";
+    matrix_ui::SatelliteHardware hw{monitor,[&](auto,auto){return usb;},
+        [&](auto const&){return matrix_ui::Ic7100Playback{mixer,false};}};
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
+    auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show(true);
+    const auto id=index_of(59112);
+    const auto element=builtin_elements().at(59112);
+    const Orbit orbit(element.line1,element.line2);
+    const Site site{30.503322,-97.801092,300};
+    double utc=orbit.epoch_utc();
+    bool found=false;
+    for(int i=0;i<14400;++i,utc+=30) {
+        const auto p=orbit.at(utc,site);
+        if(p&&p->elevation_deg>20){found=true;break;}
+    }
+    check(found,"fixture lacks elevated SONATE-2 pass");
+    panel.select(F::legacy_sat_minimum,"-5");
+    panel.select(F::legacy_sat_operation,"maintain");
+    check(panel.select(F::legacy_sat_target,std::to_string(id)),"could not pin SONATE-2 for maintenance");
+    legacy::Settings rx,tx;
+    rx.config=tx.config={legacy::Mode::morse,700};
+    bool ready=false;
+    for(int i=0;i<100&&!ready;++i) {
+        panel.poll(utc,{legacy::Mode::morse,700},false);utc+=.26;
+        ready=monitor->tuned(id)&&panel.configure(rx,false);
+        if(!ready)std::this_thread::sleep_for(10ms);
+    }
+    check(ready&&panel.radio_audio()==usb.pcm&&panel.radio_mode()=="USB-D"&&
+          !panel.can_send()&&!panel.configure(tx,true)&&!radio->key_entered,
+          "SONATE-2 maintenance failed to tune safely as a receive-only target: "+
+          field(F::legacy_sat_status).text);
+    bool cw=false,fm=false;
+    for(int i=0;i<160&&!(cw&&fm);++i) {
+        panel.poll(utc,{legacy::Mode::morse,700},false);utc+=1.;
+        const auto& status=field(F::legacy_sat_status).text;
+        cw|=status.find("SONATE-2 · CW beacon")!=std::string::npos;
+        fm|=status.find("SONATE-2 · FM center")!=std::string::npos;
+    }
+    check(cw&&fm&&!radio->key_entered,
+          "SONATE-2 maintenance did not rotate across its independent CW and packet references");
+    // Auto must retain the wider-maintenance behavior when the extra satellite
+    // is enabled. Choose a deterministic interval where only SONATE exceeds
+    // the configured elevation cutoff so the shared receiver has one candidate.
+    panel.select(F::legacy_sat_minimum,"20");
+    panel.select(F::legacy_sat_target,"auto");
+    const auto elements=builtin_elements();
+    std::map<int,Orbit> candidates;
+    for(const auto& entry:catalog())if(!entry.geostationary())
+        candidates.try_emplace(entry.norad,elements.at(entry.norad));
+    bool isolated=false;
+    for(double test_utc=orbit.epoch_utc();test_utc<orbit.epoch_utc()+5*86400.;test_utc+=30.) {
+        const auto own=candidates.at(59112).at(test_utc,site);
+        if(!own||own->elevation_deg<20)continue;
+        bool rival=false;
+        for(const auto& [norad,other]:candidates)if(norad!=59112) {
+            const auto position=other.at(test_utc,site);
+            rival|=position&&position->elevation_deg>=20;
+        }
+        if(!rival){utc=test_utc;isolated=true;break;}
+    }
+    check(isolated,"fixture lacks a SONATE-2-only Auto maintenance interval");
+    bool automatic=false;
+    for(int i=0;i<100&&!automatic;++i) {
+        panel.poll(utc,{legacy::Mode::morse,700},false);utc+=.1;
+        automatic=monitor->tuned(id)&&
+            field(F::legacy_sat_status).text.find("SONATE-2 · ")!=std::string::npos;
+        if(!automatic)std::this_thread::sleep_for(10ms);
+    }
+    check(automatic&&!panel.can_send()&&!radio->key_entered,
+          "Auto maintenance did not survey SONATE-2 on an isolated eligible pass");
+    panel.select(F::legacy_sat_target,std::to_string(id));
+    panel.select(F::legacy_sat_operation,"beacon");
+    bool listening=false;
+    for(int i=0;i<100&&!listening;++i) {
+        panel.poll(utc,{legacy::Mode::morse,700},false);utc+=.1;
+        listening=monitor->tuned(id)&&panel.configure(rx,false);
+        if(!listening)std::this_thread::sleep_for(10ms);
+    }
+    check(listening&&!panel.can_send()&&!panel.configure(tx,true)&&!radio->key_entered,
+          "ordinary Legacy Beacon operation gained a SONATE-2 transmit path");
+    panel.show(false);
+}
 void test_legacy_receive_below_horizon() {
     // Exercise the actual Legacy radio path at a geometrically negative
     // elevation, not just the pure elevation helper. Forecast a real RS-44
@@ -2815,7 +2925,7 @@ int main(int argc,char** argv) {
         test_explicit_prediction_save();
         test_fm_power();test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
         test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_screensaver();test_gnss_station_application();test_pass_list();test_sky();test_globe_scan();test_ft_scan_context();
-        test_ft_radio_hold(false);test_ft_radio_hold(true);test_station();test_maintain_receive_only();test_legacy_receive_below_horizon();test_saved_reference();
+        test_ft_radio_hold(false);test_ft_radio_hold(true);test_station();test_maintain_receive_only();test_sonate_maintain_receive_only();test_legacy_receive_below_horizon();test_saved_reference();
         test_pass_list_expiring_adjustment();test_passive_forecast();
         std::filesystem::remove_all(root);
         test_live_prediction_refresh();

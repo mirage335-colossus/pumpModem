@@ -16,6 +16,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -612,6 +613,56 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
         }
         check(extended && retired, "A strong but inconsistent later pass failed to retire a renewed fit");
     }
+    if (c.target == "sonate-2") {
+        // A competing moving line on the shared channel must not reach
+        // OrbitCheck and withdraw the checked SONATE trajectory. Preserve
+        // the fitted station intercept and add a distinct +90 Hz
+        // carrier on two independent later passes.
+        const auto initial_count=mission.observation_count(c.target);
+        const auto initial_last=mission.last_observation(c.norad);
+        const auto initial_model=mission.tracking_orbit(c.norad,checked_utc);
+        const auto bias=mission.receive_bias(c.target,checked_utc);
+        const auto initial_expiry=mission.forecast(c.relay_a,checked_utc).valid_until_utc;
+        check(used+2<passes.size()&&initial_model&&initial_count>0&&initial_expiry>checked_utc,
+              "No checked packet model before foreign-carrier control");
+        for (std::size_t pass_index=used;pass_index<used+2;++pass_index) {
+            const auto& pass=passes[pass_index];
+            for (double utc=pass.peak_utc-55.;utc<=pass.peak_utc+55.;utc+=5.) {
+                const auto position=initial_model->at(utc,site);
+                check(position&&position->elevation_deg>0.,
+                      "Foreign packet control fell below the horizon");
+                const double rf=c.frequency_hz*(1.-position->range_rate_km_s/c_km_s)+bias+90.;
+                const double dial=std::round((rf-1500.)/1000.)*1000.;
+                const auto result=mission.observe({c.target,utc,rf,rf-dial,-12.});
+                check(result.motion!=satellite::BeaconTrack::Motion::moving,
+                      "Foreign packet motion entered SONATE prediction checks");
+            }
+            mission.finish_learning();
+        }
+        const auto after_foreign=mission.tracking_orbit(c.norad,checked_utc);
+        check(mission.observation_count(c.target)==initial_count&&
+              mission.last_observation(c.norad)==initial_last&&after_foreign&&
+              after_foreign->gp()==initial_model->gp()&&
+              mission.forecast(c.relay_a,checked_utc).valid_until_utc==initial_expiry&&
+              mission.reference_current(c.norad,checked_utc,checked_utc+300.),
+              "Foreign shared-frequency packets changed or withdrew checked SONATE predictions");
+
+        // A valid packet trajectory remains learnable after the alien bursts.
+        const auto& pass=passes[used+2];
+        for (double utc=pass.peak_utc-55.;utc<=pass.peak_utc+55.;utc+=5.) {
+            const auto position=initial_model->at(utc,site);
+            check(position&&position->elevation_deg>0.,
+                  "Compatible packet control fell below the horizon");
+            const double rf=c.frequency_hz*(1.-position->range_rate_km_s/c_km_s)+bias;
+            const double dial=std::round((rf-1500.)/1000.)*1000.;
+            mission.observe({c.target,utc,rf,rf-dial,-12.});
+        }
+        mission.finish_learning();
+        const auto last=mission.last_observation(c.norad);
+        check(last&&*last>=pass.peak_utc-55.&&mission.orbit(c.norad)->gp()==parent->gp()&&
+              mission.reference_current(c.norad,pass.peak_utc+60.,pass.peak_utc+65.),
+              "Compatible SONATE packets were rejected or altered the publication");
+    }
     shared.reject(folder,context,c.norad,checked.at(c.norad).verified,checked_utc+1.);
     restored.reload(folder,checked_utc+2.);
     check(!restored.forecast(c.relay_a,checked_utc+2.).observed,
@@ -634,6 +685,87 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
                                      checked_utc + 8. * 86400. + 300.),
           "Expired local observations remained eligible for offline scheduling");
 }
+
+void sonate_cw_cochannel_attribution(const std::filesystem::path& folder) {
+    using namespace datapump;
+    using namespace datapump::tunnel;
+    constexpr double epoch = 1820000000.;
+    constexpr double reference = 145840000.;
+    constexpr int sonate_id = 59112, jo97_id = 43803;
+    auto publication = satellite::Orbit(satellite::builtin_elements().at(sonate_id)).gp();
+    publication.epoch_utc = epoch;
+    const satellite::Orbit sonate(publication);
+
+    // Give the historical JO-97 telemetry reference an independent local
+    // publication. Exact overlap is the adverse control. Opposite orbital
+    // phase makes it geometrically unavailable during SONATE's pass.
+    for (int scenario = 0; scenario != 4; ++scenario) {
+        const bool separated = scenario != 0;
+        const bool checked_rival = scenario >= 2;
+        const bool mismatched_receiver = scenario == 3;
+        auto rival = publication;
+        rival.norad = jo97_id;
+        if (separated) rival.mean_anomaly_deg = std::fmod(rival.mean_anomaly_deg + 180., 360.);
+        satellite::Predictions shared;
+        shared.elements = satellite::builtin_elements();
+        auto sonate_elements = sonate.tle(sonate_id);
+        sonate_elements.precise = publication;
+        auto rival_elements = satellite::Orbit(rival).tle(jo97_id);
+        rival_elements.precise = rival;
+        shared.elements.insert_or_assign(sonate_id, std::move(sonate_elements));
+        shared.elements.insert_or_assign(jo97_id, std::move(rival_elements));
+        const auto directory = folder / (separated ? "jo97-separated" : "jo97-overlap");
+        satellite::save_predictions(directory, shared, epoch);
+
+        Mission mission;
+        mission.receiver(8100 + static_cast<std::uint64_t>(scenario));
+        mission.reload(directory, epoch, true);
+        const auto parent = mission.orbit(sonate_id);
+        check(parent.has_value(), "Shared SONATE parent was not reloaded");
+        const double peak = epoch + 3600.;
+        const auto overhead = parent->at(peak, {});
+        check(overhead.has_value(), "No SONATE position at attribution control time");
+        mission.station({overhead->latitude_deg, overhead->longitude_deg, 0.});
+        if (checked_rival) {
+            // The publication leaves JO-97 on the opposite side of its orbit,
+            // but a checked in-memory fit for this exact receiver/site says
+            // it is co-located. The rival veto must use that active fit.
+            satellite::Predictions context;
+            context.elements = mission.elements();
+            context.site = mission.station();
+            context.receiver_tag = mission.receiver() + (mismatched_receiver ? 1 : 0);
+            auto exchange = std::make_shared<satellite::ObservationExchange>();
+            auto fitted = satellite::Orbit::from_observed_elements(
+                jo97_id, epoch, sonate.mean_elements(), 0.);
+            exchange->publish(context, jo97_id,
+                {fitted, epoch, reference, 0.});
+            mission.exchange(std::move(exchange));
+            mission.reload(directory, peak, true);
+        }
+        const auto trajectory = *mission.orbit(sonate_id);
+
+        unsigned moving = 0;
+        for (int offset = -60; offset <= 60; offset += 5) {
+            const double utc = peak + offset;
+            const auto p = trajectory.at(utc, mission.station());
+            check(p && p->elevation_deg > 0., "SONATE attribution control fell below horizon");
+            const double rf = reference * (1. - p->range_rate_km_s / c_km_s) + 35.;
+            const auto result = mission.observe({"sonate-cw", utc, rf, 1500., -12.});
+            if (result.motion == satellite::BeaconTrack::Motion::moving) ++moving;
+            if (!separated || (checked_rival && !mismatched_receiver)) {
+                check(result.motion != satellite::BeaconTrack::Motion::moving &&
+                      !mission.last_observation(sonate_id),
+                      "JO-97 co-channel CW generated SONATE prediction evidence");
+            }
+        }
+        if (!separated || (checked_rival && !mismatched_receiver))
+            check(!mission.last_observation(sonate_id),
+                  "Ambiguous JO-97 CW control retained a SONATE observation");
+        else
+            check(moving > 0 && mission.observation_count("sonate-cw") > 0,
+                  "Separated JO-97 control rejected SONATE CW motion");
+    }
+}
 } // namespace
 
 int main() try {
@@ -643,6 +775,7 @@ int main() try {
     early_contradiction(scratch.path / "early");
     alternating_iss();
     displaced_packet_arc(scratch.path);
+    sonate_cw_cochannel_attribution(scratch.path);
     run_case({"iss-vhf", "iss-vhf", 25544, 145825000., false}, scratch.path / "iss");
     run_case({"sonate-cw", "sonate-2", 59112, 145840000., true}, scratch.path / "sonate");
     run_case({"sonate-2", "sonate-2", 59112, 145825000., false}, scratch.path / "sonate-packet");

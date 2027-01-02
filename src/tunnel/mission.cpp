@@ -1,5 +1,5 @@
 #include "datapump/tunnel/mission.hpp"
-#include "packet_history.hpp"
+#include "../satellite/packet_history.hpp"
 
 #include "datapump/satellite/gp.hpp"
 #include "datapump/satellite/fitting.hpp"
@@ -7,6 +7,7 @@
 #include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/orbit_error.hpp"
 #include "datapump/satellite/orbit_check.hpp"
+#include "datapump/satellite/passive_references.hpp"
 #include <future>
 #include <deque>
 #include <set>
@@ -29,6 +30,7 @@
 #include <utility>
 
 namespace datapump::tunnel {
+using satellite::PacketHistory;
 namespace {
 constexpr double light_km_s = 299792.458;
 constexpr std::array relay_catalog{
@@ -115,16 +117,7 @@ bool fm_reference(const AcquisitionTarget& t) {
     return r && r->format == RelayFormat::ax25_afsk1200_fm;
 }
 constexpr double stale_fm_reach = 4000.;
-// Keep the dated 50 km maintenance benchmark and the separate short APRS
-// probe policy. Neither sets the lifetime of an operator's message.
-double catalog_span(const satellite::Orbit& orbit,bool probe=false) {
-    const double budget=probe?99.:49.;
-    const double curvature=satellite::drift_curvature(orbit.gp().norad);
-    double days=std::sqrt(budget/curvature);
-    if(orbit.disagreement_km_day()>0.)
-        days=std::min(days,budget/orbit.disagreement_km_day());
-    return days*86400.;
-}
+using satellite::catalog_span;
 double survey_reach(const satellite::Orbit& orbit, Site site, double utc, double hz) {
     if (!orbit.published()) return 0.;
     const auto p=orbit.at(utc,site);
@@ -155,53 +148,6 @@ bool direct_sample(const AcquisitionTarget& t, const Position& p, double rf, boo
             satellite::downlink_candidate(mode, rf, q, false)) return false;
     return true;
 }
-
-// A wide capture alone cannot associate a burst with an old orbit. For an
-// off-center FM hit, try one local phase displacement at the *first* hit,
-// then hold it fixed while the physical RF and audio must demonstrate
-// motion. Re-solving on every burst would fit stationary interference too.
-// This search cue is never exported, applied to a dial or passed to the fit.
-struct AcquisitionArc {
-    std::optional<double> shift;
-    double since = 0.;
-    struct Prediction { double hz; bool restart; };
-    std::optional<Prediction> predict(const satellite::Orbit& orbit, Site site, double utc,
-                                      double frequency, double rf, double nominal, bool stale) {
-        if (!stale || std::abs(rf - nominal) <= satellite::beacon_search_radius_hz) {
-            const bool restart = shift.has_value();
-            shift.reset();
-            return Prediction{nominal, restart};
-        }
-        const auto displaced = [&](double seconds) {
-            return satellite::adjusted_position(orbit, utc, site, {seconds, 0., utc});
-        };
-        const auto hz = [&](const Position& p) {
-            return frequency * (1. - p.range_rate_km_s / light_km_s);
-        };
-        const bool restart = !shift || utc < since || utc - since > 90.;
-        double trial = shift.value_or(0.);
-        if (restart) {
-            // Downlink Doppler falls through a LEO pass. Limit the trial
-            // to three minutes of phase in either direction.
-            double lo = -packet_phase_limit_s, hi = packet_phase_limit_s;
-            for (int n = 0; n < 14; ++n) {
-                trial = .5 * (lo + hi);
-                const auto p = displaced(trial);
-                if (!p) return {};
-                if (hz(*p) > rf) lo = trial;
-                else hi = trial;
-            }
-        }
-        const auto p = displaced(trial);
-        if (!p || p->elevation_deg < 0 ||
-            std::abs(hz(*p) - rf) > satellite::beacon_search_radius_hz) return {};
-        if (restart) {
-            shift = trial;
-            since = utc;
-        }
-        return Prediction{hz(*p), restart};
-    }
-};
 
 std::optional<std::pair<std::string, unsigned>> learning_key(std::string_view name) {
     if (!name.ends_with(".tunnelobs")) return {};
@@ -262,13 +208,11 @@ std::span<const AcquisitionTarget> acquisition_targets() { return targets; }
 struct Mission::Impl {
     struct Evidence {
         satellite::BeaconTrack track;
-        AcquisitionArc arc;
         satellite::Recovery recovery;
         // Accepted observations only, at most 96 per reference, separated by
         // at least four seconds. Their original UTC and absolute RF survive save.
         std::vector<std::pair<double, double>> samples;
         double last = -1;
-        std::deque<PacketHistory::Hit> pending;
         PacketHistory packets;
         Evidence(int norad, double frequency) : track(norad, frequency) {}
     };
@@ -285,6 +229,13 @@ struct Mission::Impl {
     std::uint64_t receiver_tag = 0;
     std::map<int, Elements> elements = satellite::builtin_elements();
     std::map<int, satellite::Orbit> orbits;
+    // Non-targets can veto a measurement without becoming Tunnel services.
+    struct Rival {
+        satellite::Orbit publication;
+        std::optional<satellite::Adjustment> phase;
+        std::optional<satellite::ObservedOrbit> hint;
+    };
+    std::map<int, Rival> rivals;
     std::map<std::string, Evidence, std::less<>> evidence;
     std::map<int, satellite::Adjustment> corrections;
     std::map<int, satellite::Adjustment> imported;
@@ -440,10 +391,16 @@ struct Mission::Impl {
     }
     Impl() {
         for (const auto& [id, e] : elements) if (known(id)) orbits.emplace(id, satellite::Orbit(e));
+        for (const auto& t : targets) {
+            const int id = satellite::competing_reference(t.norad, t.frequency_hz);
+            if (id && !known(id) && elements.contains(id))
+                rivals.emplace(id, Rival{satellite::Orbit(elements.at(id)), {}, {}});
+        }
     }
     void clear_learning() {
         for (const auto& [id, orbit] : orbits) invalidate(id);
         observed.clear();
+        for (auto& [id, rival] : rivals) { rival.phase.reset(); rival.hint.reset(); }
         seeds.clear();curves.clear();mixed_attempt.clear();phase_pending.clear();rejected_phase.clear();
         imported.clear();
         unpublished.clear();
@@ -548,6 +505,11 @@ int Mission::reload(const std::filesystem::path& directory, double utc, bool for
         if (new_root && !d.disk_directory.empty() && !std::filesystem::exists(directory)) return 0;
         d.disk_directory = directory;
         d.baseline = std::move(*loaded);
+        for (auto& [id, rival] : d.rivals) {
+            const bool staged = pending && pending->contains(id);
+            d.elements.at(id) = staged ? pending->at(id) : d.baseline.elements.at(id);
+            rival.publication = staged ? satellite::Orbit(pending->at(id)) : d.baseline.tracking_orbit(id);
+        }
     }
     d.pending_imports = pending;
     const auto& data = d.baseline;
@@ -587,7 +549,7 @@ int Mission::reload(const std::filesystem::path& directory, double utc, bool for
     if (d.receiver_tag && data.receiver_tag == d.receiver_tag && data.site == d.site &&
         data.radius_miles == d.radius) {
         for (const auto& [id, a] : data.adjustments)
-            if (known(id) && data.elements.contains(id) && d.elements.at(id) == data.elements.at(id))
+            if ((known(id) || d.rivals.contains(id)) && data.elements.contains(id) && d.elements.at(id) == data.elements.at(id))
                 d.imported.emplace(id, a);
     }
     const auto scope = d.context();
@@ -596,6 +558,10 @@ int Mission::reload(const std::filesystem::path& directory, double utc, bool for
             d.exchange->persisted_phase(scope, id, a.reference_utc);
         d.retire_shared_phases(scope);
         d.exchange->overlay_phases(scope, utc, d.imported);
+    }
+    for (auto& [id, rival] : d.rivals) {
+        rival.phase.reset();
+        if (d.imported.contains(id)) rival.phase = d.imported.at(id);
     }
     std::erase_if(d.imported, [&](const auto& entry) {
         const auto [id, a] = entry;
@@ -637,6 +603,11 @@ int Mission::reload(const std::filesystem::path& directory, double utc, bool for
             if (known(id) && verified > d.retirement(id)) d.invalidate(id);
         d.shared_rejections = std::move(retirements);
         d.changed = true;
+    }
+    // Take only scoped, unretired hints after disk and session reconciliation.
+    for (auto& [id, rival] : d.rivals) {
+        rival.hint.reset();
+        if (hints.contains(id) && hints.at(id).verified > d.retirement(id)) rival.hint = hints.at(id);
     }
     const auto ineligible = [&](const auto& item) {
         const auto& [id, fit] = item;
@@ -683,6 +654,7 @@ Mission Mission::snapshot() const {
     v.receiver_tag = impl_->receiver_tag;
     v.elements = impl_->elements;
     v.orbits = impl_->orbits;
+    v.rivals = impl_->rivals;
     v.observed = impl_->observed;
     v.imported = impl_->imported;
     v.unpublished = impl_->unpublished;
@@ -918,30 +890,31 @@ std::vector<Acquisition> Mission::acquisition(double utc, double minimum, double
     return result;
 }
 bool Mission::ambiguous(const AcquisitionTarget& t, double time, double rf) const {
-    if (fm_reference(t)) {
-        // The VHF packet channel is shared. A dial selection is not an
-        // identity measurement. Reject a hit fitting another visible relay.
-        for (const auto& r : relay_catalog) {
-            if (r.norad == t.norad || r.downlink_hz != t.frequency_hz) continue;
-            const auto phase = correction(r.norad, time);
-            // A secondary pointing hint cannot make the original
-            // co-channel ambiguity veto disappear.
-            const auto matches = [&](const satellite::Orbit& other) {
-                const auto rival = satellite::adjusted_position(other, time, impl_->site,
-                    phase.value_or(satellite::Adjustment{}));
-                const bool widened = !phase && !impl_->active(r.norad,time) &&
-                    (impl_->contradicted(r.norad,time) || stale_fm(t, other, impl_->site, time, false));
-                const double radius = widened ? stale_fm_reach : 1000.;
-                return rival && rival->elevation_deg >= 0 && std::abs(rf -
-                    r.downlink_hz * (1. - rival->range_rate_km_s / light_km_s)) <= radius;
-            };
-            const auto other = tracking_orbit(r.norad, time);
-            if (other && matches(*other)) return true;
-            const auto hint = search_orbit(r.norad, time);
-            if (hint && (!other || !hint->same_propagator(*other)) && matches(*hint)) return true;
+    const int id = satellite::competing_reference(t.norad, t.frequency_hz);
+    if (!id) return false;
+    const bool packet = satellite::sonate_packet(t.norad, t.frequency_hz);
+    const auto matches = [&](const satellite::Orbit& other, satellite::Adjustment phase = {}) {
+        if (packet) {
+            const auto own = search_orbit(t.norad, time);
+            return !own || satellite::packet_overlap(*own,
+                correction(t.norad, time).value_or(satellite::Adjustment{}), other, phase, impl_->site, time, rf);
         }
+        return satellite::reference_overlap(other, impl_->site, time, t.frequency_hz, rf, phase,
+            !impl_->active(id, time) && !correction(id, time) && impl_->contradicted(id, time));
+    };
+    if (const auto it = impl_->rivals.find(id); it != impl_->rivals.end()) {
+        const auto& r = it->second;
+        return matches(r.publication) ||
+            (r.phase && r.phase->current(time) && r.phase->reference_utc > impl_->retirement(id) &&
+             matches(r.publication, *r.phase)) ||
+            (r.hint && satellite::observed_seed_current(id, r.hint->verified, time) && matches(r.hint->orbit));
     }
-    return false;
+    const auto publication = orbit(id);
+    if (!publication) return !packet;
+    if (matches(*publication)) return true;
+    if (const auto phase = correction(id, time)) return matches(*publication, *phase);
+    const auto hint = search_orbit(id, time);
+    return hint && !hint->same_propagator(*publication) && matches(*hint);
 }
 MaintenanceResult Mission::observe(const Observation& observation) {
     MaintenanceResult result;
@@ -965,60 +938,51 @@ MaintenanceResult Mission::observe(const Observation& observation) {
     const bool stale = !impl_->active(t->norad,time) && !phase && fm_reference(*t) &&
         (impl_->contradicted(t->norad,time) ||
          stale_fm(*t, impl_->orbits.at(t->norad), impl_->site, time, false));
-    if (!p || p->elevation_deg < 0 || !direct_sample(*t, *p, rf, stale)) return result;
+    const bool sonate = satellite::sonate_packet(t->norad, t->frequency_hz);
+    const auto* active = impl_->active(t->norad, time);
+    if (!p || (!sonate && (p->elevation_deg < 0 || !direct_sample(*t, *p, rf, stale)))) return result;
+    const auto adjustment = phase.value_or(satellite::Adjustment{});
+    const auto match = sonate ? satellite::sonate_match(*o, *p, time, rf, impl_->radius, active, adjustment)
+                              : satellite::PacketMatch::compatible;
+    if (match == satellite::PacketMatch::reject) return result;
     if (ambiguous(*t, time, rf)) return result;
     auto& d = *impl_;
     d.clock_gap.reset();
     auto& e = d.evidence.try_emplace(std::string(t->id), t->norad, t->frequency_hz).first->second;
     if (time <= e.last) return result;
     const double predicted = t->frequency_hz * (1. - p->range_rate_km_s / light_km_s);
-    const auto trial = e.arc.predict(*o, d.site, time, t->frequency_hz, rf, predicted, stale);
-    if (!trial) return result;
-    if (trial->restart) {
-        e.track.reset();
-        e.pending.clear();
+    if (sonate) e.packets.use_reference(e.track, *o, adjustment);
+    const bool packet = fm_reference(*t) && relay(t->id);
+    const bool search = match == satellite::PacketMatch::acquisition;
+    double expected = predicted;
+    if (!search) {
+        const auto trial = e.packets.arc.predict(*o, d.site, time, t->frequency_hz, rf, predicted,
+                                                  sonate ? !active : stale, match);
+        if (!trial) return result;
+        if (trial->restart) {
+            e.track.reset();
+            e.packets.pending.clear();
+        }
+        expected = trial->hz;
+        result.motion = e.track.observe(time, rf, expected, false, observation.physical_audio_hz,
+                                        observation.peak_db, packet);
+        if (!e.packets.arc.shift) result.receive_bias_hz = e.track.bias(time);
     }
     e.last = time;
-    const bool packet = fm_reference(*t) && relay(t->id);
-    result.motion = e.track.observe(time, rf, trial->hz, false, observation.physical_audio_hz,
-                                    observation.peak_db, packet);
-    if (!e.arc.shift) result.receive_bias_hz = e.track.bias(time);
-    const double window=packet?satellite::BeaconTrack::packet_window:90.;
-    while (!e.pending.empty() && (time - e.pending.front().utc > window || e.pending.size() >= 192))
-        e.pending.pop_front();
     const auto& parent = d.orbits.at(t->norad);
     const double gap = std::max(1800., .4 * parent.period_seconds());
-    // Packet measurements use overlapping half-second windows. Keep
-    // at most one onset per four seconds so a long burst cannot consume
-    // both positions in a pair, or invalidate its own second detection.
-    if (result.motion == satellite::BeaconTrack::Motion::provisional &&
-        (!packet || e.pending.empty() || time-e.pending.back().utc>=4.))
-        e.pending.push_back({time, rf, rf - trial->hz, observation.physical_audio_hz});
-    // An early five-burst window can lack motion. Check each new window
-    // and admit only the hits whose shape actually passed the test.
-    if(packet && e.pending.size()>5)e.pending.pop_front();
-    if (packet && d.radius<=5 && d.receiver_tag) {
-        if (result.motion==satellite::BeaconTrack::Motion::provisional &&
-            !e.track.disputed(time) && !e.arc.shift && e.pending.size()==2)
-            e.packets.provisional(e.pending,gap);
-        else e.packets.disqualify(time,gap);
-    }
-    if (e.track.disputed(time) || !d.receiver_tag || d.radius>5) return result;
-    // After a contradictory pass, a small phase shift can disguise a
-    // maneuver. Require normal acquisition until the rejected seed ages out.
-    const auto rejected = d.retirement(t->norad);
-    const bool curved = packet && result.motion==satellite::BeaconTrack::Motion::provisional &&
-        !e.arc.shift && !phase && o->published() && !e.track.recent(time) &&
-        !satellite::observed_seed_current(t->norad,rejected,time) &&
-        !e.pending.empty() && e.pending.back().utc==time &&
-        PacketHistory::moving_arc(e.pending,*o,d.site,t->frequency_hz);
-    if (curved) result.motion=satellite::BeaconTrack::Motion::moving;
-    if (result.motion != satellite::BeaconTrack::Motion::moving) return result;
+    const bool eligible = d.receiver_tag && d.radius <= 5;
+    const bool curve = !phase && o->published() &&
+        !satellite::observed_seed_current(t->norad, d.retirement(t->norad), time);
+    const auto early = e.packets.contributors(e.track, result.motion,
+        {time, rf, rf - expected, observation.physical_audio_hz}, *o, d.site,
+        t->frequency_hz, packet, eligible, curve, match, active);
+    if (!eligible || e.track.disputed(time) || result.motion != satellite::BeaconTrack::Motion::moving)
+        return result;
     // Include early, compatible bursts only after the moving arc is
     // confirmed. In particular, three separated packets need not become
     // just the last sample. Never replace the absolute RF by a centered RF.
     satellite::Recovery::Fit fit;
-    const auto* active = d.active(t->norad, time);
     // A lapse in traffic can outlast the operating lifetime. To regain
     // confidence in a frozen seed require wholly new passes *after*
     // expiry, with its original oscillator intercept and no retuning fit.
@@ -1026,7 +990,7 @@ MaintenanceResult Mission::observe(const Observation& observation) {
         d.prior(t->norad,time) : nullptr);
     const auto check_epoch = active ? active->verified :
         frozen ? satellite::observed_expiry(t->norad,*frozen) : 0.;
-    const bool recheck = frozen && frozen->reference_hz == t->frequency_hz &&
+    const bool recheck = !search && !e.packets.arc.horizon && frozen && frozen->reference_hz == t->frequency_hz &&
                          time - check_epoch > 1800.;
     const auto support = recheck && packet ? e.packets.corroborating_pairs(
         frozen->orbit,d.site,t->frequency_hz,frozen->bias_hz,check_epoch,time,gap) : 0u;
@@ -1039,8 +1003,9 @@ MaintenanceResult Mission::observe(const Observation& observation) {
             // Never use the locally recentered search residual as a vote.
             if (const auto point=frozen->orbit.at(utc,d.site);point && point->elevation_deg>=0.) {
                 const auto error=hz-t->frequency_hz*(1.-point->range_rate_km_s/light_km_s)-frozen->bias_hz;
-                check=d.checks[t->norad].observe(check_epoch,frozen->orbit.period_seconds(),
-                                                 utc,hz,error,fm_reference(*t),support);
+                if (!sonate || std::abs(error) <= satellite::packet_check_limit_hz)
+                    check=d.checks[t->norad].observe(check_epoch,frozen->orbit.period_seconds(),
+                                                     utc,hz,error,fm_reference(*t),support);
             }
         }
         if (packet && e.packets.defer(e.samples,utc,hz,gap)) return;
@@ -1053,17 +1018,7 @@ MaintenanceResult Mission::observe(const Observation& observation) {
         e.packets.staged.clear();
         submit(utc,hz);
     };
-    if (curved || e.track.onset()) {
-        for (const auto& hit : e.pending) {
-            // The tracker's onset marks only the last ten seconds. A
-            // keyed reference can have several silent intervals in the
-            // same confirmed packet arc. Retain its agreeing hits.
-            if (time - hit.utc >= 4. &&
-                (curved || std::abs(hit.residual - (rf - trial->hz)) <= 12.))
-                add(hit.utc, hit.rf);
-        }
-    }
-    e.pending.clear();
+    for (const auto& [utc, hz] : early) add(utc, hz);
     add(time, rf);
     if (recheck) {
         if (check == satellite::OrbitCheck::Result::retire) {
@@ -1131,6 +1086,13 @@ MaintenanceResult Mission::observe(const Observation& observation) {
             std::stable_sort(mixed.begin(),mixed.end(),[](const Reading& a,const Reading& b){return a.utc<b.utc;});
             d.mixed_attempt[t->norad] = time;
         }
+    }
+    if (t->norad==59112) if (const auto* incumbent=d.active(t->norad,time)) {
+        if (sonate && !PacketHistory::fresh_holdouts(arcs,incumbent->verified,gap)) {
+            fit={};
+            supplemented.clear();
+        }
+        if (!PacketHistory::fresh_holdouts(mixed,incumbent->verified,gap)) mixed.clear();
     }
     if (!fit && mixed.empty() && supplemented.empty()) return result;
     result.fit_attempted = true;
@@ -1568,23 +1530,53 @@ std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bo
         }
         // Files are local numeric evidence, not a claim that the physical
         // carrier moved. Reconstruct motion screening before fitting. Mark
-        // the original coherent contributors to each confirmed 90 s arc.
+        // the original coherent contributors to each confirmed arc.
+        const bool packet = satellite::sonate_packet(t->norad, t->frequency_hz);
         satellite::BeaconTrack screen(t->norad, t->frequency_hz);
-        AcquisitionArc arc;
+        PacketHistory history;
+        auto& arc = history.arc;
         std::size_t first = 0;
         std::vector<bool> accepted(samples.size(), false);
         std::vector<double> residual(samples.size(), std::numeric_limits<double>::infinity());
-        const auto& model = impl_->observed.contains(t->norad) ?
-            impl_->observed.at(t->norad).orbit : impl_->orbits.at(t->norad);
+        const auto* checked = impl_->observed.contains(t->norad) ? &impl_->observed.at(t->norad) : nullptr;
+        const auto& model = checked ? checked->orbit : impl_->orbits.at(t->norad);
         for (std::size_t i = 0; i < samples.size(); ++i) {
             const auto [utc, rf] = samples[i];
             const auto phase = correction(t->norad, utc);
-            const auto p = satellite::adjusted_position(model, utc, impl_->site,
-                phase.value_or(satellite::Adjustment{}));
-            const bool stale = stale_fm(*t, model, impl_->site, utc, phase.has_value());
-            if (!p || p->elevation_deg < 0 || !direct_sample(*t, *p, rf, stale) || ambiguous(*t, utc, rf))
-                continue;
+            const auto adjustment = phase.value_or(satellite::Adjustment{});
+            const auto p = satellite::adjusted_position(model, utc, impl_->site, adjustment);
+            if (!p || ambiguous(*t, utc, rf)) continue;
             const double predicted = t->frequency_hz * (1. - p->range_rate_km_s / light_km_s);
+            if (packet) {
+                const auto match = satellite::sonate_match(model, *p, utc, rf, impl_->radius, checked, adjustment);
+                if (match == satellite::PacketMatch::reject) continue;
+                history.use_reference(screen, model, adjustment);
+                auto motion = satellite::BeaconTrack::Motion::provisional;
+                double expected = predicted;
+                if (match != satellite::PacketMatch::acquisition) {
+                    const auto trial = arc.predict(model, impl_->site, utc, t->frequency_hz, rf, predicted, !checked, match);
+                    if (!trial) continue;
+                    if (trial->restart) {
+                        screen.reset();
+                        history.pending.clear();
+                    }
+                    expected = trial->hz;
+                    motion = screen.observe(utc, rf, expected, false, {}, {}, true);
+                }
+                const bool curve = !phase && model.published() &&
+                    !satellite::observed_seed_current(t->norad, impl_->retirement(t->norad), utc);
+                const auto early = history.contributors(screen, motion, {utc,rf,rf-expected,{}},
+                    model, impl_->site, t->frequency_hz, true, true, curve, match, checked,
+                    PacketHistory::Source::saved_rf);
+                if (motion == satellite::BeaconTrack::Motion::moving && !screen.disputed(utc)) {
+                    accepted[i] = true;
+                    for (const auto& point : early)
+                        accepted[std::lower_bound(samples.begin(), samples.end(), point)-samples.begin()] = true;
+                }
+                continue;
+            }
+            const bool stale = stale_fm(*t, model, impl_->site, utc, phase.has_value());
+            if (p->elevation_deg < 0 || !direct_sample(*t, *p, rf, stale)) continue;
             const auto trial = arc.predict(model, impl_->site, utc, t->frequency_hz, rf, predicted, stale);
             if (!trial) continue;
             if (trial->restart) {
@@ -1623,7 +1615,8 @@ std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bo
             const auto phase = correction(t->norad, utc);
             const auto p = satellite::adjusted_position(model, utc, impl_->site,
                 phase.value_or(satellite::Adjustment{}));
-            if (!p || p->elevation_deg < 0) continue;
+            const bool packet = satellite::sonate_packet(t->norad, t->frequency_hz);
+            if (!p || (!packet && p->elevation_deg < 0)) continue;
             // A restart must not present old validation passes again,
             // especially after a shared fit was withdrawn. New live data
             // are needed to qualify a fresh trajectory.
@@ -1632,14 +1625,17 @@ std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bo
             evidence.samples = evidence.recovery.samples();
             evidence.last = utc;
             evidence.packets.last_attempt = evidence.packets.last_motion = utc;
-            const auto trial = evidence.arc.predict(model, impl_->site, utc, t->frequency_hz, rf,
+            ++count;
+            // A saved SONATE arc can seed recovery. It has no live audio
+            // witness for receiver centering or a new validation vote.
+            if (packet) continue;
+            const auto trial = evidence.packets.arc.predict(model, impl_->site, utc, t->frequency_hz, rf,
                 t->frequency_hz * (1. - p->range_rate_km_s / light_km_s),
                 stale_fm(*t, model, impl_->site, utc, phase.has_value()));
             if (trial) {
                 if (trial->restart) evidence.track.reset();
                 evidence.track.observe(utc, rf, trial->hz);
             }
-            ++count;
         }
         evidence.track.recheck_saved_arc();
     }

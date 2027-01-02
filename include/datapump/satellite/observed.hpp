@@ -36,6 +36,16 @@ inline constexpr double drift_curvature(int id) {
     }
 }
 
+// Keep the dated 50 km maintenance benchmark and the separate short APRS
+// probe policy. Neither sets the lifetime of an operator's message.
+inline double catalog_span(const Orbit& orbit,bool probe=false) {
+    const double budget=probe?99.:49.;
+    double days=std::sqrt(budget/drift_curvature(orbit.norad()));
+    if(orbit.disagreement_km_day()>0.)
+        days=std::min(days,budget/orbit.disagreement_km_day());
+    return days*86400.;
+}
+
 inline bool observed_evidence_valid(const ObservedOrbit& f) {
     return (f.tested_span_seconds==0. && f.tested_error_hz==0.) ||
         (f.tested_span_seconds>=1800. && f.tested_span_seconds<=f.verified &&
@@ -68,6 +78,9 @@ inline double seed_horizon(int id) {
 // Both session exchange and persisted observations use these exact gates.
 bool observed_scope(const Predictions&);
 bool observed_reference(int norad,double hz);
+// A second spacecraft could explain this measured RF on a shared channel.
+bool reference_overlap(const Orbit& rival,Site site,double utc,double hz,double rf,
+                       Adjustment phase={},bool contradicted=false);
 // Expired checked fits can still initialize an independent new fit or
 // center receive acquisition within the wider spacecraft search horizon.
 // This does not extend observed_usable() or authorize transmission.

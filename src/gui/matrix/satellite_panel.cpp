@@ -2382,7 +2382,8 @@ void SatellitePanel::observe(double utc) {
         // Compare absolute RF before accepting an orbit measurement. A manual
         // dial is a suggestion, not a CI-V readback. Never train on it.
         const bool compare=power&&raw_reference&&listening_beacon&&automatic&&
-            !(m.beacon_only&&rx_trim&&!scan);
+            !(m.beacon_only&&rx_trim&&!scan)&&
+            !passive_.ambiguous(predictions_,parents_,*predictions_.site,m.norad,reference_hz,d.utc,rf);
         // Switching between two different carriers must not count as
         // spacecraft motion, even when their local offsets happen to agree.
         if(compare)bind_beacon(r.mode_index,d.utc);

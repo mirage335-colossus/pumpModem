@@ -28,6 +28,17 @@ void visit_references(const Mode& m,Visitor visit) {
         else if(m.norad==39444||m.norad==43803)visit(S::telemetry,hz);
         else if(m.norad==44881)visit(S::carrier,hz);
     }
+    // A regenerated packet carrier is a separate FM measurement. Keep
+    // Follow beacon and direct CW sample storage on the primary frequency.
+    if(m.norad==59112)visit(S::fm,145825000.);
+}
+
+// Physical sources remain possible even when a service is disabled or
+// removed from the target catalog. Each shared channel has two known sources.
+inline constexpr int competing_reference(int norad,double hz) {
+    if(hz==145825000.)return norad==59112?25544:norad==25544?59112:0;
+    if(hz==145840000.)return norad==59112?43803:norad==43803?59112:0;
+    return 0;
 }
 
 } // namespace datapump::satellite

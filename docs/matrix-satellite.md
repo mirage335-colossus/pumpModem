@@ -718,9 +718,10 @@ can prevent a complete transfer. The [coverage calculation](../_ref/satellite/As
 explains the reference stations and the separate checks for a real pass.
 
 In **LEO only**, the **Receive only** section stays at the bottom of the
-list with either map filter. Select **LASARsat CW** as the target to follow
-its 436.925 MHz beacon. It can help check reception and Doppler tracking. It
-has no Matrix uplink or message duration. The three FM entries have their own
+list with either map filter. Select **LASARsat CW** for its 436.925 MHz beacon
+or **SONATE-2** for its 145.840 MHz beacon. Both can help check reception
+and Doppler tracking. Neither has a Matrix uplink or message duration.
+The three FM entries have their own
 **FM repeaters** group and require individual opt-in. Passive survey visits
 still use the narrow USB-D path and may show a carrier or parts of modulation;
 that is not FM voice demodulation or proof of Matrix delivery. The separate
@@ -2986,7 +2987,7 @@ trim replaces the −1000 Hz displacement and centers the same 13 kHz
 window on the trimmed reference. The former −10 to −7.5 kHz portion of
 the automatic search now requires such a trim. The uplink is unchanged.
 
-LASARsat has no Matrix channel. Beacon and FT surveys keep their own
+LASARsat and SONATE-2 have no Matrix uplink. Beacon and FT surveys keep their own
 receive profiles. The programmed VFO can differ from the nominal
 downlink shown by the tuning needle. For instance, AO-73's initial
 search center is +5300 Hz. With no extra prediction allowance the dial
@@ -3772,8 +3773,9 @@ supplied eleven, including ISS, SONATE-2 and SO-131. [CelesTrak](https://celestr
 supplied LASARsat (62391), which was absent from the bulletin.
 All twelve retain extra GP digits alongside their TLEs. For example,
 the ISS eccentricity is 0.00064118 and rounds to 0.0006412 in the TLE.
-SONATE-2 has a shared orbit without a Matrix or Legacy radio mode.
-A single local update applies to every user of that orbit.
+SONATE-2 has a receive-only CW reference in the shared Matrix and Legacy
+catalog. Its packet operation remains in Satellite Tunnel. A single local
+orbit update applies to every user of that orbit.
 
 The rotating KVN files used for the built-in 31 December 2026 refresh
 were retrieved at 04:50–04:51 UTC. Their SHA-256 digests were
@@ -4036,8 +4038,9 @@ original measured RF. The search displacement never becomes a saved trim.
 
 | Signals | What can improve |
 | --- | --- |
-| RS-44, AO-7 A and B, FO-29 and LASARsat CW | A moving reference can support a [direct-beacon correction](#passive-recovery) and a local orbit estimate. |
+| RS-44, AO-7 A and B, FO-29, LASARsat and SONATE-2 CW | A moving reference can support a [direct-beacon correction](#passive-recovery) and a local orbit estimate. |
 | AO-73 and historical JO-97 BPSK, TO-108 at 145.910 and 145.890 MHz, ISS and SO-50 FM including SO-50's alternate channel | Each frequency has its own motion history. A stable center can support a local receive estimate. Modulation, intermittent operation and the narrow USB filter can prevent a usable measurement. |
+| SONATE-2 FM packet carrier at 145.825 MHz | A sparse sequence of moving carrier bursts can support its own local receive estimate, even when no ISS prediction is available. If an available ISS orbit explains the same changing Doppler, the shared burst is excluded. A checked SONATE-2 orbit uses a narrow measured-intercept range for renewal. Bursts outside it may start a separate acquisition sequence, but cannot vote against the checked orbit. |
 | FT4 and FT8 on linear relays | The survey revisits the usual calling window and steps across the rest of the passband in overlapping windows. [Independent caller tracks](#learn-from-other-stations-without-a-beacon) can support a local timing correction even if the spacecraft beacon is silent. |
 
 The survey also visits the [ARISS downlinks](https://www.ariss.org/contact-the-iss.html)
@@ -4046,6 +4049,21 @@ at 145.800 MHz for voice, 145.825 and 437.825 MHz for packet, and
 possible sources of moving FM centers. Availability depends on the station's
 operating mode. No packets or images are needed, and the additional receive
 frequencies do not create transmit presets.
+
+The [SONATE-2 operator](https://www.informatik.uni-wuerzburg.de/index.php?id=260207)
+describes sporadic CW operation at 145.840 MHz. This frequency overlaps
+[JO-97's historical BPSK telemetry](https://www.arrl.org/w1awbulletinssatelliteissue?code=ARLS010&issue=2018-12-11).
+A measurement that also fits a visible JO-97 orbit cannot train SONATE-2's
+CW reference. Its CW and 145.825 MHz FM packet-carrier histories remain
+separate. Matrix, Legacy and Satellite Tunnel check the available competing
+geometry before learning. For the packet carrier, a missing ISS orbit does
+not block SONATE-2 learning. When both trajectories are available, the survey
+compares their Doppler motion across the burst instead of rejecting a signal
+from frequency proximity alone. A broad search candidate must first show a
+coherent five-burst shape. It stays separate from the evidence that checks or
+renews an existing prediction. These frequency and motion ranges are
+engineering screening rules. They are not calibrated probabilities of
+spacecraft identity.
 
 The FM and BPSK monitors analyze one second of USB audio at a time.
 They can remove a dominant steady tone before estimating the center.

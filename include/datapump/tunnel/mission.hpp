@@ -54,7 +54,7 @@ double effective_symbol_rate(const Relay&, unsigned divider);
 // Illustrative one-sided FM packet capture, shared by planner and simulated spacecraft.
 inline constexpr double packet_capture_hz=1500.;
 // Maximum local phase search on the FM packet channel, in either direction.
-inline constexpr double packet_phase_limit_s=180.;
+using satellite::packet_phase_limit_s;
 
 struct Tuning {
     double uplink_hz = 0, downlink_hz = 0;

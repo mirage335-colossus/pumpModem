@@ -46,7 +46,7 @@ void describe(PredictionReport& report,const Predictions& disk,const PredictionP
     for(const auto& [id,e]:plan.accepted.elements) {
         // Never display imported free text or receiver identifiers.
         const auto mode=std::ranges::find(modes,id,&Mode::norad);
-        const auto name=id==59112?"SONATE-2":id==7530?"AO-7 A/B":
+        const auto name=id==7530?"AO-7 A/B":
                         id==25544?"ISS":mode!=modes.end()?mode->name:std::string_view{};
         const auto orbit=plan.accepted.tracking_orbit(id);
         const bool changed=!disk.elements.contains(id)||disk.elements.at(id)!=e;

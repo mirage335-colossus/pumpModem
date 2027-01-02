@@ -2,6 +2,7 @@
 #include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/passive_references.hpp"
 #include "datapump/satellite/orbital_files.hpp"
+#include "datapump/satellite/orbit_error.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,15 +29,28 @@ bool observed_scope(const Predictions& data) {
         data.site->altitude_m>=-1000.&&data.site->altitude_m<=100000.;
 }
 bool observed_reference(int id,double hz) {
-    // Tunnel-only spacecraft. Listing a receive reference here does not
-    // enable the corresponding radio mode in another modem.
-    if(id==59112)return hz==145825000.||hz==145840000.;
     return hz>0&&std::ranges::any_of(catalog(),[&](const Mode& mode) {
         if(mode.geostationary()||id!=mode.norad)return false;
         bool found=false;
         visit_references(mode,[&](PassiveSource,double f){found|=f==hz;});
         return found;
     });
+}
+bool reference_overlap(const Orbit& rival,Site site,double utc,double hz,double rf,Adjustment phase,bool contradicted) {
+    const auto p=adjusted_position(rival,utc,site,phase);
+    if(!p)return true;
+    if(p->elevation_deg<0.)return false;
+    // Match the Tunnel co-channel guard. A stale publication can move
+    // a rival well outside the normal 1 kHz intercept allowance.
+    double radius=contradicted?4000.:1000.;
+    if(rival.published()&&phase==Adjustment{}) {
+        const double age=std::abs(utc-rival.epoch_utc()),days=age/86400.;
+        const double km=std::max(forecast_displacement(rival,age).km,
+                                 1.+drift_curvature(rival.norad())*days*days);
+        if(km>=50.||spatial_rate_error_km_s(rival,*p,{km,false,true})*hz/299792.458>700.)
+            radius=4000.;
+    }
+    return std::abs(rf-hz*(1.-p->range_rate_km_s/299792.458))<=radius;
 }
 namespace {
 std::string stamp(double utc) {

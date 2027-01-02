@@ -3551,8 +3551,8 @@ void application() {
         if(!r.enabled)continue;
         check(r.cells.size()==5&&r.cells.back().text.starts_with("FT "),"missing FT rating");
         const auto& text=r.cells[3].text;
-        const auto expected=r.id=="mode-8"?"RX only":
-            r.id=="mode-9"||r.id=="mode-10"||r.id=="mode-11"?"FM · 10b ":"10b ";
+        const auto& mode=catalog()[std::stoul(r.id.substr(5))];
+        const auto expected=mode.matrix_receive_only()?"RX only":mode.matrix_fm()?"FM · 10b ":"10b ";
         check(text.find("High ")!=std::string::npos&&text.find(expected)!=std::string::npos,
               "incomplete prediction row");
     }

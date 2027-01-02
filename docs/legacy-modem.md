@@ -43,7 +43,9 @@ radio and stays in effect until you choose **Start tracking**. The
 **Satellite Matrix** shortcut in the main dropdown opens Matrix instead.
 For a device-free view of the satellites and next 24 hours of passes, choose
 **Screensaver**. Its orbit dropdown filters the map and pass list to **LEO**
-(default), **GEO**, or **LEO Tunnel** (all LEO satellites including Tunnel).
+(default), **GEO**, or **LEO Tunnel**. LEO includes SONATE-2. LEO Tunnel also
+shows the Tunnel packet-service labels for the ISS and SONATE-2. The list
+groups services on the same spacecraft into a single entry per pass.
 Its satellite selections and pass previews are for
 visualization only. Entering Screensaver releases active radio and audio
 control and cancels pending transmissions.
@@ -309,22 +311,35 @@ uses the middle of the audio filter, then tracks the measured line at
 can refine Auto RX for the relay. Numeric Offset or an explicit RX trim
 overrides that automatic relay adjustment.
 
-**Keeping predictions current.** With the paired IC-7100, check your
-station and UTC clock, then choose **Maintain predictions · RX only**
-and start tracking. **Auto** surveys LEO passes, rotating among overlapping
-satellites, their onboard references, FT4/FT8 windows and other parts of
-the linear passbands. Pin a target to concentrate on that plan. A quiet
-channel gives way to other sources. When the forecast becomes uncertain,
-the radio can also search beyond the predicted pass. No transmission is
-available in this operation.
+**Keeping predictions current.** With the paired IC-7100, confirm the
+station and UTC clock. In **Satellite Predictions → Satellite Matrix**, set
+**Signals to survey** to **All signals**. In Legacy, select **Auto** and
+**Maintain predictions · RX only**, then choose **Start tracking**. One radio
+rotates through all supported LEO spacecraft, including overlapping passes.
+It listens for onboard beacons, telemetry, FM centers, FT4/FT8 activity and
+other signals across linear passbands. It can search beyond a predicted pass
+when the forecast becomes uncertain. QO-100 requires manual GEO selection.
+Pin a satellite to concentrate on it, or narrow the survey to **Spacecraft
+references** or **Relay traffic**. Matrix and Satellite Tunnel continue their
+own maintenance during normal operation.
 
-The [maintenance survey](matrix-satellite.md#automatic-observation-between-matrix-windows)
-also checks BPSK and FM centers and both TO-108 reference frequencies.
-It tests motion over multiple passes. A single hit cannot identify the
-satellite or confirm that its transponder works. A checked whole orbit can guide both live schedulers.
+The [survey](matrix-satellite.md#automatic-observation-between-matrix-windows)
+keeps separate histories for SONATE-2's 145.840 MHz CW beacon and 145.825 MHz
+packet carrier. The packet carrier can be learned without an ISS orbit record.
+When a competing orbit is available, overlapping Doppler motion can make a
+burst ambiguous and exclude it. For packet reception, a plausible frequency
+alone is not enough. The survey checks the burst sequence's changing RF and
+audio before allowing it to contribute to a fit. A sequence far from an
+existing checked packet orbit is kept as an acquisition candidate and cannot
+vote against that checked orbit. Both new and renewed predictions still need
+independent later-pass checks. Silence and fixed tones supply no evidence.
+
 **Satellite Predictions → Files → Save predictions** writes matching TLE and precise GP KVN files under
 `observed/` with a separate numeric scope record. The schedules refresh
-automatically as compatible updates arrive. Auxiliary phase estimates and
+automatically as compatible updates arrive. To save automatically, keep
+**Automatic File Saving - Satellite Predictions and Web of Trust** enabled on
+Screensaver before opening Legacy. Otherwise use **Save predictions** from the
+manager. Modems do not download orbital data. Auxiliary phase estimates and
 FT tracking corrections stay local to reception. The [Auto clock
 preference](legacy-clock.md#automatic-satellite-clock-adjustments) on
 Screensaver controls the separate system clock adjustment.
@@ -334,7 +349,9 @@ To concentrate on direct CW timing, leave **Beacon · RX only** tracking with
 specific beacon. **Setup** shows the number of usable beacon passes
 collected for the active reference. The native application can fit a local
 orbital phase and rate from moving direct CW beacons on RS-44, AO-7,
-FO-29 and LASARsat. A valid solution needs at least five separate passes
+FO-29, LASARsat and SONATE-2. SONATE-2's 145.825 MHz packet carrier remains
+a separate passive FM measurement and is not selected by **Beacon**. A valid
+solution needs at least five separate passes
 with a station radius, or four for an exact site. The last two passes
 (one for an exact site) independently check the prediction. A fixed
 frequency offset, FT contacts, FM activity and time spent running alone

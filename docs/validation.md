@@ -6500,6 +6500,64 @@ These native tests use generated signals and simulated audio devices.
 The [new satellite convention](matrix-satellite.md#satellite-logical-channel)
 requires matching software at both ends. No over-the-air result is implied.
 
+## Legacy all-LEO prediction survey
+
+The [Legacy panel test](../tests/test_satellite_legacy.cpp) uses a simulated
+IC-7100 to check Auto and pinned SONATE-2 tracking, separate visits to the
+CW beacon and packet carrier, and receive-only operation. The
+[survey tests](../tests/test_satellite_passive.cpp) exercise the full LEO
+catalog, source filters, silence and overlapping signals. Their SONATE-2
+packet cases check sparse burst screening when the ISS orbit is absent, and
+separately check that a conflicting changing Doppler track is excluded. They
+also keep the CW reference independent. The
+[Tunnel test](../tests/test_tunnel_maintenance.cpp) checks both published
+and station-specific JO-97 predictions against SONATE-2 CW measurements.
+Two passes at a 90 Hz offset from the checked packet trajectory left its
+measurements, orbit and expiry intact. A matching pass still contributed.
+The [SONATE-only fixture](../tests/test_tunnel_sonate_packets.cpp) checks
+that the first two detections remain provisional, a third can confirm them
+and the three measurements survive a numeric save and reload without ISS
+elements. A matching Doppler curve offset by 1,200 Hz from a fresh
+publication contributed no measurements.
+The same fixture recovered five bursts on a curved arc and five on a pass
+displaced 155 seconds beyond nominal set. Both survived numeric replay
+without granting operating validity or a receiver offset.
+The passive survey also captured a pass displaced by 165 seconds using
+its scheduled blind tuning. The original 16-second dwell ended before
+motion confirmation. Extending that listen on two consistent onsets
+allowed it to gather a usable arc without promoting it to an orbit.
+
+In the [exchange test](../tests/test_satellite_exchange.cpp), the simulated
+SONATE-2 orbit leads its published parent by four seconds. The test supplies
+synthetic frequency measurements for one reference at a time, with a
++35 Hz CW or −55 Hz packet offset. Both checked orbits reduced the summed
+absolute Doppler error over the two minutes around a later pass peak.
+The sparse packet variant omits ISS elements, advances the emitting
+spacecraft by 1.5 seconds and supplies bursts at least 35 seconds apart.
+It also improved the later pass. Tunnel used each fit in memory and after
+an explicit save and reload. With an existing packet fit and no ISS orbit,
+a conflicting pass and three sparse matching passes left the original
+verification time intact. A fourth matching pass renewed it.
+The frequency offset stayed with its own reference. This tests attribution,
+estimation and sharing from detections onward. It measures neither signal
+availability nor real-radio acquisition performance.
+
+The 28 shared contract tests passed. Of 35 focused integration tests, 34
+passed consistently. The separate QO-100 simulation in `satellite_panel`
+passed in the first run and reported zero of three DATA words in two
+repeat runs. The final binary passed twice consecutively in isolation.
+This manual GEO test bypasses the automatic LEO survey. The cause remains
+unresolved. Keep `local-evidence/side-{final,verify,isolated}.log` for
+comparison until the intermittent simulation failure is explained.
+
+The broader Tunnel run reproduced the [existing extended IF failure](#matrix-satellite-default-reserve).
+The focused `extended nm -inf 7201` replay failed on both the unmodified
+`3e9cf724` build (the previously recorded `6e5408b4…` binary) and this
+survey build. The ordinary matched and adaptive trials each verified all
+three banks. This diagnostic feeds recorded audio directly to the receiver,
+outside the prediction survey. Keep the two comparison logs
+`local-evidence/legacy-if-{baseline,updated}.log` until that diagnostic is resolved.
+
 ## Legacy satellite wide acquisition
 
 The [native IF fixture](../tests/test_legacy_satellite_if.cpp) sends

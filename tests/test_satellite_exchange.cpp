@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <stdexcept>
 
 using namespace datapump;
@@ -465,8 +466,175 @@ void from_tunnel_to_survey() {
     check(mission.tracking_orbit(iss,now+2.)->published()&&operating.at(iss).published(),
           "Observation withdrawal was masked by session state");
 }
+void renew_sonate_packets() {
+    constexpr int id=59112;
+    constexpr double reference=145825000.,bias=35.;
+    auto data=station();
+    data.elements.erase(iss);
+    const auto parent=data.tracking_orbit(id);
+    const double epoch=parent.epoch_utc();
+    const auto checked=Orbit::from_observed_elements(id,epoch,parent.mean_elements(),0.);
+    const auto modes=catalog();
+    const std::array allowed{std::size_t(std::ranges::find(modes,id,&Mode::norad)-modes.begin())};
+    const std::map<int,Orbit> parents{{id,parent}};
+    auto operating=parents;
+    auto session=std::make_shared<ObservationExchange>();
+    PassiveSurvey survey;
+    survey.exchange(session);
+    session->publish(data,id,{checked,epoch,reference,bias,6.*day,2.});
+    survey.schedule({},data,parents,operating,epoch,false,true);
+    check(!operating.at(id).published(),"Packet renewal fixture did not import its checked orbit");
+    // One strong foreign pass, followed by four genuinely sparse passes.
+    // There is no ISS record and every sample uses the actual survey dial.
+    unsigned complete=0;
+    for(unsigned d=0;d<5;++d) {
+        for(const auto& pass:predict_passes(checked,*data.site,epoch+3600.+d*day,day,{},5.)) {
+            if(pass.end_utc-pass.start_utc<270.)continue;
+            unsigned bursts=0;
+            double last=0.;
+            bool tuned=false;
+            for(double t=pass.start_utc;t<=pass.end_utc;t+=1.) {
+                const auto w=survey.step(data,parents,*data.site,allowed,t,5.,data.receiver_tag);
+                const bool ready=tuned;
+                tuned=w&&w->reference_hz==reference&&w->probe==CenterProbe::fm;
+                if(!ready||!tuned||t-last<(complete?60.:5.)||(complete&&bursts==3))continue;
+                const double rf=reference*(1.-checked.at(t,*data.site)->range_rate_km_s/light)+
+                                bias+(complete?0.:90.);
+                const double audio=rf-w->plan.rx_dial_hz;
+                if(audio<180.||audio>3150.)continue;
+                Detection hit{Detection::power,t,audio,25.};
+                hit.center_probe=CenterProbe::fm;
+                survey.observe({w->index,w->plan.rx_dial_hz,hit,{}},t);
+                ++bursts;
+                last=t;
+            }
+            survey.finish(data);
+            Models active,seeds;
+            session->overlay(data,pass.end_utc,active,seeds);
+            check(active.contains(id)&&active.at(id).orbit.gp()==checked.gp()&&
+                  active.at(id).bias_hz==bias,"Packet evidence withdrew or displaced the frozen orbit");
+            if(!complete)check(bursts>=6,"Foreign packet control too short");
+            if(bursts>=3)++complete;
+            if(complete<5)check(active.at(id).verified==epoch,"A foreign or incomplete pass renewed SONATE");
+            else {
+                check(active.at(id).verified>epoch,"Four sparse packet arcs did not renew SONATE");
+                return;
+            }
+        }
+    }
+    check(false,"Insufficient independent packet passes for renewal");
+}
+void from_sonate_survey_to_tunnel(PassiveSource source,bool sparse=false) {
+    constexpr int sonate=59112;
+    constexpr double beacon=145840000.;
+    const bool cw=source==PassiveSource::cw;
+    const double reference=cw?beacon:145825000.,bias=cw?35.:-55.;
+    Temp temp;
+    auto data=station();
+    const auto parent=data.tracking_orbit(sonate);
+    const double epoch=parent.epoch_utc();
+    const auto modes=catalog();
+    const auto found=std::ranges::find(modes,sonate,&Mode::norad);
+    check(found!=modes.end()&&found->beacon_hz==beacon&&found->beacon_only&&
+          follow_beacon_hz(*found,30.)==beacon,"Missing dedicated SONATE-2 CW beacon");
+    check(observed_reference(sonate,beacon)&&observed_reference(sonate,145825000.),
+          "Tunnel and Legacy do not recognize separate SONATE-2 references");
+    const std::array allowed{std::size_t(found-modes.begin())};
+    std::map<int,Orbit> parents{{sonate,parent},{43803,data.tracking_orbit(43803)}};
+    if(sparse)data.elements.erase(iss);
+    else parents.emplace(iss,data.tracking_orbit(iss));
+    auto operating=parents;
+    auto session=std::make_shared<ObservationExchange>();
+    PassiveSurvey survey;
+    survey.exchange(session);
+    auto actual=parent.gp();
+    actual.mean_anomaly_deg=std::fmod(actual.mean_anomaly_deg+
+        (sparse?1.5:4.)*actual.revs_per_day*360./day,360.);
+    const Orbit truth(actual);
+    const double initial=epoch+3600.;
+    double now=initial,last_peak=0.;
+    unsigned count=0;
+    std::set<double> visited;
+    for(unsigned d=0;d<12&&operating.at(sonate).published();++d) {
+        for(const auto& pass:predict_passes(parent,*data.site,initial+d*day,day,{},5.)) {
+            if(pass.peak_elevation_deg<12.||
+               pass.peak_utc-last_peak<.7*parent.period_seconds())continue;
+            last_peak=pass.peak_utc;
+            ++count;
+            double last_packet=0.;
+            bool tuned=false;
+            for(double t=std::max(pass.start_utc+20.,pass.peak_utc-110.);
+                t<=std::min(pass.end_utc-20.,pass.peak_utc+110.);t+=1.) {
+                const auto window=survey.step(data,parents,*data.site,allowed,t,5.,data.receiver_tag);
+                if(!window)continue;
+                visited.insert(window->reference_hz);
+                const bool ready=tuned;
+                tuned=window->source==source&&window->reference_hz==reference;
+                if(!tuned||(sparse&&(!ready||t-last_packet<35.)))continue;
+                const auto position=truth.at(t,*data.site);
+                if(!position)continue;
+                const double rf=reference*(1.-position->range_rate_km_s/light)+bias;
+                Detection hit{Detection::power,t,rf-window->plan.rx_dial_hz,25.};
+                if(!cw)hit.center_probe=CenterProbe::fm;
+                last_packet=t;
+                survey.observe({window->index,window->plan.rx_dial_hz,hit,{}},t);
+            }
+            survey.finish(data);
+            now=pass.end_utc+1.;
+            survey.schedule(temp.root,data,parents,operating,now,false,true);
+            if(!operating.at(sonate).published())break;
+        }
+    }
+    const auto checked=operating.at(sonate);
+    check(count>=5&&!checked.published()&&checked.gp()!=parent.gp(),
+          "Legacy survey did not independently check a SONATE-2 orbit");
+    check(visited.contains(beacon)&&visited.contains(145825000.),
+          "Legacy survey did not keep SONATE-2 CW and packet references separate");
+    check(fs::is_empty(temp.root),"Session sharing wrote files without user consent");
+    tunnel::Mission reader;
+    reader.exchange(session);
+    reader.station(*data.site);
+    reader.receiver(data.receiver_tag);
+    reader.reload(temp.root,now,true);
+    const auto active=reader.tracking_orbit(sonate,now);
+    check(active&&!active->published()&&active->gp()==checked.gp(),
+          "Tunnel did not use Legacy's checked SONATE-2 orbit");
+    check(std::abs(reader.receive_bias(cw?"sonate-cw":"sonate-2",now)-bias)<10.&&
+          reader.receive_bias(cw?"sonate-2":"sonate-cw",now)==0.,
+          "A receiver offset crossed SONATE-2 frequencies");
+    // Score Doppler on a future pass that supplied no observations. A
+    // changed file or a good fit to the training arcs alone is insufficient.
+    double raw_error=0.,checked_error=0.;
+    for(const auto& pass:predict_passes(truth,*data.site,now+1800.,day,{},5.)) {
+        if(pass.peak_elevation_deg<12.)continue;
+        for(double t=pass.peak_utc-60.;t<=pass.peak_utc+60.;t+=5.) {
+            const double rate=truth.at(t,*data.site).value().range_rate_km_s;
+            raw_error+=std::abs(parent.at(t,*data.site).value().range_rate_km_s-rate);
+            checked_error+=std::abs(active->at(t,*data.site).value().range_rate_km_s-rate);
+        }
+        break;
+    }
+    check(checked_error<raw_error,"SONATE-2 validation did not improve next-pass Doppler");
+    check(!survey.export_checked(temp.root,data,now).empty(),
+          "Legacy could not save the checked SONATE-2 orbit");
+    tunnel::Mission fresh;
+    fresh.station(*data.site);
+    fresh.receiver(data.receiver_tag);
+    fresh.reload(temp.root,now+1.,true);
+    const auto on_disk=fresh.tracking_orbit(sonate,now+1.);
+    check(on_disk&&!on_disk->published()&&on_disk->gp()==checked.gp(),
+          "Tunnel failed to reload Legacy's checked SONATE-2 orbit");
+    const auto observations=data.observations.find(sonate);
+    check(cw?(observations!=data.observations.end()&&!observations->second.empty()&&
+             std::ranges::all_of(observations->second,[&](const BeaconSample& s){return s.beacon_hz==beacon;})):
+             observations==data.observations.end(),"Incorrect SONATE-2 direct CW fit history");
+}
 }
 int main() {
     scope_and_expiry();checked_predictions();checked_disk_precedence();shared_confidence();
     direct_phases();tunnel_phase_retirement();from_tunnel_to_survey();from_survey_to_tunnel();
+    from_sonate_survey_to_tunnel(PassiveSource::cw);
+    from_sonate_survey_to_tunnel(PassiveSource::fm);
+    from_sonate_survey_to_tunnel(PassiveSource::fm,true);
+    renew_sonate_packets();
 }

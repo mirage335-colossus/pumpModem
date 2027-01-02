@@ -224,6 +224,15 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
             return listen;
         }
     }
+    if(op=="maintain") {
+        // A preview must be safe even before the survey chooses the actual
+        // reference and pass segment. Use the same wide USB-D receive path.
+        const double center=m.selected_beacon_hz()>0?m.selected_beacon_hz():m.downlink_hz;
+        RigPlan plan{(center+offset)*q-1550.,0,false,true};
+        if(!civ_dial_hz(plan.rx_dial_hz))return {};
+        plan.wide_rx=true;
+        return plan;
+    }
     if(op=="beacon") {
         // The alternating TO-108 carriers are separate telemetry frequencies.
         // A numeric offset deliberately holds a primary-based manual search.
@@ -243,8 +252,6 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
         // ARISS cross-band voice and SO-50. Their access tones are TX only.
         // SO-131 is monitor-only here: its Matrix-specific SSB/FSK operation
         // must never be inferred from the shared catalog's nonzero uplink.
-        if(op=="maintain")
-            return RigPlan{(m.downlink_hz+offset)*q,0,false,true,{},RigProfile::fm_voice};
         const double up=m.norad==25544?145990000.:m.norad==27607?145850000.:0.;
         if(std::abs(offset)>5000)return {};
         if(!up) {
@@ -578,15 +585,6 @@ void SatellitePanel::reload() {
         if(it==predictions_.elements.end())continue;
         try {parents_.try_emplace(m.norad,predictions_.tracking_orbit(m.norad));}
         catch(const std::exception&) {predictions_.warnings.push_back("Invalid elements for "+std::string(m.name));}
-    }
-    // Keep the read-only Screensaver's Tunnel orbit filter complete. These
-    // IDs share the offline element store but do not become Legacy radio modes.
-    if(screensaver_)for(const auto& relay:tunnel::relays()) {
-        if(parents_.contains(relay.norad))continue;
-        const auto it=predictions_.elements.find(relay.norad);
-        if(it==predictions_.elements.end())continue;
-        try {parents_.try_emplace(relay.norad,predictions_.tracking_orbit(relay.norad));}
-        catch(const std::exception&) {predictions_.warnings.push_back("Invalid elements for "+std::string(relay.name));}
     }
     orbits_=parents_;
 }
@@ -1852,7 +1850,8 @@ void SatellitePanel::update_references(double utc,bool observe,bool sending) {
         const auto p=adjusted_position(parents_.at(m.norad),d.utc,site_,ref.parent);
         if(!p||p->elevation_deg<=0)continue;
         const double q=1-p->range_rate_km_s/299792.458,rf=r.dial_hz+d.audio_hz;
-        if(offset_||(m.beacon_only&&trims_.get(m).rx_hz)||!beacon_candidate(m.norad,m.beacon_hz,rf,q,false))continue;
+        if(offset_||(m.beacon_only&&trims_.get(m).rx_hz)||!beacon_candidate(m.norad,m.beacon_hz,rf,q,false)||
+           survey_.ambiguous(predictions_,parents_,site_,m.norad,m.beacon_hz,d.utc,rf))continue;
         const auto motion=ref.track.observe(d.utc,rf,m.beacon_hz*q,false,d.audio_hz,d.snr_db);
         if(motion!=BeaconTrack::Motion::moving||ref.track.disputed(d.utc))continue;
         try {

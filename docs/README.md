@@ -99,6 +99,9 @@ shows checked fits and saves matching TLE and full-precision GP KVN files.
 work with either file alone or the pair. The **Satellite Predictions** manager shares file and
 maintenance settings across Matrix, Legacy and Satellite Tunnel while preserving each modem’s
 operating controls.
+Legacy's [receive-only maintenance mode](legacy-modem.md#live-satellite-operation)
+surveys all supported LEO satellites, including SONATE-2. Matrix and Satellite
+Tunnel retain their independent maintenance.
 
 ## Virtual transceiver
 

@@ -42,6 +42,9 @@ public:
     const std::map<int,Adjustment>& phases(const Predictions&) const;
     void reset();
     void observe(const Reception&,double now);
+    // Manual Beacon and scheduled survey observations share this veto.
+    bool ambiguous(const Predictions&,const std::map<int,Orbit>& parents,Site,
+                   int norad,double reference_hz,double utc,double rf) const;
     // Radio detections and now are in host time. Apply the estimate only
     // to receive geometry and to the copy used for orbit learning.
     std::optional<PassiveWindow> step(Predictions&,const std::map<int,Orbit>&,

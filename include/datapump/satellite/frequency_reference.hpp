@@ -17,6 +17,10 @@ inline constexpr double rs44_reference_rx_trim_hz=-2600.;
 inline bool rs44_beacon(int norad,double hz) {return norad==44909&&hz==435605000.;}
 inline constexpr double rs44_earlier_rx_trim_hz=-1900.;
 inline constexpr double beacon_search_radius_hz=500.;
+inline constexpr double packet_phase_limit_s=180.;
+inline constexpr bool sonate_packet(int norad,double hz) {
+    return norad==59112&&hz==145825000.;
+}
 inline double beacon_search_low_hz(int norad,double hz) {
     return (rs44_beacon(norad,hz)?rs44_reference_rx_trim_hz:0.)-beacon_search_radius_hz;
 }

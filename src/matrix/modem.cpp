@@ -48,6 +48,7 @@ constexpr SatelliteNames satellite_names[]{
     {27607, "SO-50/console",    "SO-50/scheduled"},
     {25544, "ISS/console",      "ISS/scheduled"},
     {101101,"SO-131/console",   "SO-131/scheduled"}, // UNNE-1B
+    {59112, "SONATE-2/console", "SONATE-2/scheduled"}, // Receive only
 };
 
 const SatelliteNames& satellite_identity(int norad) {

@@ -75,7 +75,7 @@ struct Elements {
 std::span<const Mode> catalog();
 
 // Shared fallback GP records and companion TLEs. A local update may replace
-// any one spacecraft. Tunnel-only spacecraft need no linear-mode entry.
+// any one spacecraft. Receive references do not imply an uplink.
 std::map<int, Elements> builtin_elements();
 
 } // namespace datapump::satellite
