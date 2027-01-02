@@ -165,6 +165,49 @@ displayed the scheduled page and host playback completed. In
 `virtual_tunnel_aged` the guest heard positions without recovering the
 page. These offline checks cover selected tests and include no live RF.
 
+### Matrix coded FSK with missing receive bandwidth
+
+**January 2, 2027.** The [paired CPU study](../_ref/interleaving-matrixModem/20270102-receiver-passband/README.md)
+compares the shared native receiver with `909aeb7712b6`. Removing a flank
+or central band from signal and input noise gave 72/72 completed words
+at matched remaining energy, up from 23/72. The sensitivity change was
+within 2 dB of the calculated loss in 70/72. The 24 unfiltered and 24
+signal-only controls completed in both builds. An initial shifted trial
+lost two compact words to spurious upstream line detection. Both recovered
+after the one-sided noise reference changed. Noise-only and wrong-key
+controls admitted no DATA.
+
+The very broad 450 MHz hopping trial still completed only 5/10 at
+26 dB-Hz retained with one window, compared with 10/10 using the existing
+six windows. Both recovered 10/10 at 44 dB-Hz input. The study preserves
+the [individual decisions](../_ref/interleaving-matrixModem/20270102-receiver-passband/decisions.tsv),
+[offset trials](../_ref/interleaving-matrixModem/20270102-receiver-passband/offsets.tsv)
+and [rejected center taper](../_ref/interleaving-matrixModem/20270102-receiver-passband/aperture.tsv).
+These sampled synthetic channels cannot predict success on every
+satellite, interference level or carrier offset. No accelerated-device
+qualification or complete-receiver throughput claim follows.
+
+The final Linux Release build passed the 13 focused CTest cases for
+interference, SO-131, capture, satellite IF, SO-50 and GUI replay, and
+GUI self-check, plus the 28 shared contract cases. All 24 synthetic
+mixed-interference checks closed with conditioning enabled. The native
+`--fhss` and GUI `--message-history` checks passed. The
+[bounded six-window cost check](../_ref/interleaving-matrixModem/20270102-receiver-passband/README.md#bounded-receiver-cost)
+measured median paired CPU ratios of 0.97 for flat noise, 0.99 for
+low-cut noise and 0.89 for flat weak DATA. Estimated workspace increased
+by 1,560 bytes for that bank.
+
+Replaying the six Virginia inputs on the final receiver reproduced
+the one-calendar decisions and displayed scores below, including the
+misses at −1,620 and +4,350 Hz. The GUI controller recovered `ab3pi`
+on the modeled +5,350 Hz Virginia recording, the full Fort Worth pass
+and the older Arkansas waveform. The new synthetic SO-50 replay also
+passed. Before the final line-reference adjustment, the nominal Virginia
+and cut Fort Worth controller replays respectively completed and showed
+an interrupted preview. Two earlier launches had declined admission
+while compiling. Separate reruns passed with normal memory limits.
+All of this work was offline.
+
 ### Matrix satellite reception with saved passes
 
 **January 2, 2027.** The [receiver study](../_ref/satellites/20270102-satellite-reception/README.md)

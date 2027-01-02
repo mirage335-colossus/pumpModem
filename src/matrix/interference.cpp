@@ -3,6 +3,7 @@
 #include "long_power.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -75,6 +76,129 @@ bool competing_peaks(std::span<const Sample> fft, std::span<float> power, float 
 }
 }
 
+MfskPassband::Update MfskPassband::observe(std::span<const Sample> fft, unsigned edge) {
+    const auto size = unsigned(fft.size());
+    if ((size != 256 && size != 512) || edge >= capacity / 2)
+        throw Error("Invalid Matrix passband dimensions.");
+    if (count == block) {
+        power = {};
+        count = 0;
+    }
+    // Each unit-RMS base look has mean noise power size/2 per FFT bin.
+    // Bound a keyed tone's influence on the noise reference. In sparse
+    // clean spectra round-off and sidelobes cannot establish a noise floor.
+    const auto look = .5f * size;
+    float peak = 0;
+    std::array<float,capacity> current;
+    // A strong tone outside this particular search window can also
+    // dominate the normalization. Its sidelobes are not a passband.
+    for (unsigned k = (edge + 2) & ~1u; k < size - edge; k += 2)
+        peak = std::max(peak, std::norm(fft[k]));
+    for (unsigned i = 0; i <= 2 * edge; ++i) {
+        const auto k = i - edge;
+        const auto p = std::norm(fft[k & (size - 1)]);
+        peak = std::max(peak, p);
+        current[i] = std::min(p, 6.f * look) / look;
+    }
+    if (!(peak > 0) || ++age >= lifetime) {
+        *this = {};
+        return Update::reset;
+    }
+    if (peak > .25f * look * look) return Update::pending;
+    for (unsigned i = 0; i <= 2 * edge; ++i)
+        power[(i-edge) & (capacity-1)] += current[i];
+    if (++count < block) return Update::pending;
+    age = 0;
+    return Update::ready;
+}
+
+std::uint64_t MfskPassband::missing(unsigned positions, unsigned step, int first, unsigned side, Edge* edge) const {
+    // Use the actual aperture, not just its nominal centre. A shifted
+    // tone can still land in the surviving part of a broad search.
+    if (!positions || positions > 64 || side >= capacity / 2)
+        throw Error("Invalid Matrix passband aperture.");
+    std::array<float, 64> level{};
+    for (unsigned i = 0; i < positions; ++i) {
+        const auto begin = unsigned(first) + i * step - side;
+        for (unsigned j = 0; j <= 2 * side; ++j)
+            level[i] += power[(begin + j) & (capacity - 1)];
+    }
+    auto sorted = level;
+    const auto reference = sorted.begin() + positions * 3 / 4;
+    std::nth_element(sorted.begin(), reference, sorted.begin() + positions);
+    // The upper quartile still represents the passband when half the
+    // spectrum is gone. A few bright lines cannot set it on their own.
+    const auto width = 2 * side + 1;
+    if (edge) *edge = {.width=width, .broad=width > positions * step / 2};
+    if (*reference < .02f * block * width) return 0;
+    std::uint64_t mask = 0;
+    for (unsigned i = 0; i < positions; ++i) {
+        if (level[i] * 8.f < *reference) mask |= std::uint64_t{1} << i;
+        else if (edge) {
+            const auto begin = unsigned(first) + i * step - side;
+            for (unsigned j = 0; j < width; ++j)
+                edge->lost[i] += power[(begin+j) & (capacity-1)] * (8.f * width) < *reference;
+            edge->partial += edge->lost[i];
+        }
+    }
+    // Scattered dips between voice or comb peaks are poor evidence for
+    // a filter. Require four neighbouring lost positions, or that much
+    // lost width inside the shoulders of overlapping apertures.
+    const auto adjacent = mask & (mask >> 1);
+    if (!(adjacent & (adjacent >> 2)) && !(edge && edge->partial >= 4 * width)) {
+        if (edge) *edge = {};
+        return 0;
+    }
+    return mask;
+}
+
+bool MfskPassband::neutralize(std::span<float> row, std::uint64_t mask, const Edge* edge) {
+    if (!mask && !(edge && edge->partial)) return false;
+    if (row.size() > 64 || (row.size() < 64 && mask >> row.size()) || (edge && !edge->width))
+        throw Error("Invalid Matrix passband row.");
+    double kept = 0., lost = 0.;
+    for (unsigned i = 0; i < row.size(); ++i)
+        ((mask >> i) & 1 ? lost : kept) += row[i];
+    const auto n = unsigned(std::popcount(mask));
+    if (n >= row.size()) return false;
+    // In a search covering over half the alphabet, a single bright
+    // tone can dominate even the mean of the overlapping apertures.
+    // Do not extrapolate it into the missing shoulders. A fully
+    // erased position still contributes zero after centering.
+    if (n && edge && edge->broad && edge->partial &&
+        *std::max_element(row.begin(), row.end()) * row.size() > 1.75 * (kept + lost))
+        edge = nullptr;
+    const double support = double(row.size() - n) - (edge ? double(edge->partial) / edge->width : 0.);
+    if (!(support > 0.)) return false;
+    const float mean = float(kept / support);
+    // The channel may reopen or a hop may change the passband. Require
+    // current suppression as well as history before discarding evidence.
+    if (n && lost >= .5 * n * mean) return false;
+    // A broad aperture that straddles a filter edge also has a smaller
+    // noise expectation. Supply only the missing share of the common
+    // mean, leaving the measured excess and the actual signal loss intact.
+    if (edge && edge->partial) {
+        const auto bin = mean / edge->width;
+        for (unsigned i = 0; i < row.size(); ++i) row[i] += edge->lost[i] * bin;
+    }
+    while (mask) {
+        row[std::countr_zero(mask)] = mean;
+        mask &= mask - 1;
+    }
+    return true;
+}
+
+void SpectralGuard::set_missing(std::uint64_t mask) {
+    // The old crash scale can be dominated by the stopband. Relearn
+    // just that scale on a substantial change. Keep the independent
+    // evidence for competing lines, even in a fluctuating comb.
+    if (std::popcount(mask ^ missing) >= 4) {
+        count = cursor = 0;
+        typical = 0;
+    }
+    missing = mask;
+}
+
 void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
                            float energy, bool learn) {
     const unsigned size = unsigned(fft.size()), mask = size - 1;
@@ -89,9 +213,11 @@ void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
     const float samples = .5f * size;
     std::array<float, 64> powers;
     float peak = 0.f;
+    unsigned available = 0;
     for (unsigned i = 0; i < cells; ++i) {
-        powers[i] = std::norm(fft[(2 * i - cells) & mask]);
-        peak = std::max(peak, powers[i]);
+        const auto v = std::norm(fft[(2 * i - cells) & mask]);
+        peak = std::max(peak, v);
+        if (!((missing >> i) & 1)) powers[available++] = v;
     }
     // With just one or two looks, a strong keyed hold can have very
     // little diversity against the noise of a wide search. Preserve
@@ -110,8 +236,12 @@ void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
             if (lobe > .58f * samples * samples) return;
         }
     }
-    auto mid = powers.begin() + cells / 2;
-    std::nth_element(powers.begin(), mid, powers.begin() + cells);
+    // Include every frequency in the actual interference check, but
+    // estimate noise on the remaining passband. A median dominated by
+    // stopband bins would otherwise classify usable DATA as a crash.
+    if (!available) return;
+    auto mid = powers.begin() + available / 2;
+    std::nth_element(powers.begin(), mid, powers.begin() + available);
     float reference = *mid * std::numbers::log2e_v<float>; // exponential median to mean
     if (!(reference > peak * 1.e-5f && reference > 1.e-20f)) return;
 
@@ -140,12 +270,14 @@ void SpectralGuard::weight(std::span<Sample> fft, unsigned edge, unsigned looks,
             return std::norm(z-a*sum) / (1.f+2.f*a*a);
         };
         for (unsigned i = 0; i <= 2 * edge; ++i) reduced[i] = power(i-edge);
+        available = 0;
         for (unsigned i = 0; i < cells; ++i) {
+            if ((missing >> i) & 1) continue;
             const auto k = 2*i + edge - cells;
-            powers[i] = k <= 2*edge ? reduced[k] : power(2*i-cells);
+            powers[available++] = k <= 2*edge ? reduced[k] : power(2*i-cells);
         }
-        std::nth_element(powers.begin(),mid,powers.begin()+cells);
-        auto low = powers.begin()+cells/4;
+        std::nth_element(powers.begin(),mid,powers.begin()+available);
+        auto low = powers.begin()+available/4;
         std::nth_element(powers.begin(),low,mid);
         // Blend two exponential-noise scale estimates if the upper
         // half is crowded. The taper is adaptive, so these are robust
@@ -444,7 +576,8 @@ LineGuard::LineGuard(const Profile& p, const Search& s, std::size_t longest_tone
                                                std::numeric_limits<float>::infinity()),
       plan_(fine_), frame_(size_), window_(size_), power_(size_), trend_(size_), sorted_(fine_),
       fine_frame_(fine_), short_frame_(tile_), previous_(tile_), hann_(fine_), magnitudes_(tile_),
-      sub9_(p.sub9()), delay_(history_size(p,longest_tone)), transfer_(transfer_size(p,s)),
+      sub9_(p.sub9()), coded_mfsk_(p.coded_mfsk),
+      delay_(history_size(p,longest_tone)), transfer_(transfer_size(p,s)),
       keep_original_(keep_original || raw_scope(p,s)) {
     for (unsigned i = 0; i < fine_; ++i) hann_[i] = .5f - .5f * std::cos(tau * i / fine_);
     for (unsigned i = 0; i < size_; ++i) window_[i] = .5f - .5f * std::cos(tau * i / size_);
@@ -504,7 +637,24 @@ void LineGuard::analyze(std::stop_token stop) {
     }
     auto middle = sorted_.begin() + edge_;
     std::nth_element(sorted_.begin(), middle, sorted_.begin() + 2 * edge_ + 1);
-    const auto floor = *middle;
+    auto floor = *middle;
+    if (coded_mfsk_ && edge_ >= 2) {
+        // A one-sided cutoff can put the median near the stopband.
+        // Before the shared DATA bank sees the samples this can turn
+        // ordinary noise peaks into confirmed lines. Require both an
+        // unusually large quartile ratio and a strongly asymmetric
+        // distribution of quiet bins. Keep the original floor for combs
+        // spread across both sides and for ordinary broadband noise.
+        auto upper = middle + edge_ / 2;
+        std::nth_element(middle + 1, upper, sorted_.begin() + 2 * edge_ + 1);
+        if (*upper > 4.f * floor) {
+            const auto quiet = *upper / 16.f;
+            int imbalance = 0;
+            for (unsigned i = 1; i <= edge_; ++i)
+                imbalance += (power_[i] < quiet) - (power_[size_ - i] < quiet);
+            if (std::abs(imbalance) >= int(edge_ / 2)) floor = .25f * *upper;
+        }
+    }
     // A phase-noisy line can move its instantaneous maximum to either
     // shoulder. Track the center of the short-term spectrum, requiring
     // fresh power too so one isolated impulse cannot confirm a track.

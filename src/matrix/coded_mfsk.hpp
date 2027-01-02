@@ -81,7 +81,10 @@ class MfskBankData {
     };
     const unsigned positions_, step_, side_bins_, looks_, hop_, phases_, stride_;
     const unsigned low_bins_, local_bins_, edge_bins_, background_bins_;
-    const bool coherent_, fhss_, weight_interference_, center_hold_;
+    const bool coherent_, fhss_, weight_interference_, center_hold_, monitor_passband_;
+    MfskPassband passband_;
+    std::array<std::uint64_t, mfsk_center_hold + 1> missing_{};
+    std::array<MfskPassband::Edge, mfsk_center_hold> partial_{};
     SpectralGuard guard_;
     std::unique_ptr<LongToneGuard> long_guard_;
     std::unique_ptr<MfskSections> sections_;
@@ -146,7 +149,8 @@ class MfskBankData {
         unsigned count = 0;
         float ceiling = 0;
 
-        void observe(const Spectrum& raw, unsigned long_looks, unsigned independent_bins) {
+        void observe(const Spectrum& raw, unsigned long_looks, unsigned independent_bins,
+                     std::uint64_t missing) {
             if (count) {
                 const float rate = 1.f / count;
                 for (unsigned i = 0; i < capacity; ++i)
@@ -155,16 +159,24 @@ class MfskBankData {
             count = std::min(12u, count + 1);
             pending = raw;
             if (count < 4) return;
+            // A missing band cannot define the clipping level for the
+            // surviving tones, even when half the grid is unavailable.
             auto ordered = mean;
-            std::nth_element(ordered.begin(), ordered.begin() + capacity / 2, ordered.end());
-            const auto floor = ordered[capacity / 2];
-            const auto peak = *std::max_element(ordered.begin() + capacity / 2, ordered.end());
+            auto end = ordered.end();
+            if (missing) {
+                end = ordered.begin();
+                for (unsigned i = 0; i < capacity; ++i)
+                    if (!((missing >> i) & 1)) *end++ = mean[i];
+            }
+            const auto mid = ordered.begin() + (end - ordered.begin()) / 2;
+            std::nth_element(ordered.begin(), mid, end);
+            const auto floor = *mid;
+            const auto peak = *std::max_element(mid, end);
             if (long_looks) {
                 // Relative noise scatter falls with integration. Correct
                 // sustained spectral colour before computing row moments.
                 // Keep the gain bounded even at deep filter notches.
-                const auto low = independent_bins>1 ?
-                    *std::min_element(ordered.begin(),ordered.begin()+capacity/2) : floor;
+                const auto low = independent_bins>1 ? *std::min_element(ordered.begin(),mid+1) : floor;
                 ceiling = mfsk_colored_background(low,floor,peak,long_looks,independent_bins) ? 8 * floor : 0;
                 if (ceiling)
                     for (unsigned i = 0; i < capacity; ++i)
@@ -367,10 +379,33 @@ class MfskBankData {
         return coefficients;
     }
 
+    void update_passband(const Transform& coefficients) {
+        constexpr unsigned reference_bins = bins / 8;
+        const auto update = passband_.observe(coefficients, std::max(edge_bins_, reference_bins));
+        if (update == MfskPassband::Update::pending) return;
+        if (update == MfskPassband::Update::reset) {
+            guard_.set_missing(0);
+            missing_ = {};
+            partial_ = {};
+            return;
+        }
+        if (weight_interference_)
+            guard_.set_missing(passband_.missing(reference_bins, 2, -int(reference_bins), 0));
+        const auto first = -int(low_bins_);
+        for (unsigned w = 0; w < windows_; ++w) {
+            const auto side = w ? local_bins_ : side_bins_;
+            missing_[w] = passband_.missing(positions_, step_, first + Search::mfsk_center(side_bins_,w),
+                                            side, side && !coherent_ ? &partial_[w] : nullptr);
+        }
+        if (center_hold_)
+            missing_[mfsk_center_hold] = passband_.missing(positions_,step_,first,0);
+    }
+
     void project(std::span<const Sample> samples, std::stop_token stop, std::span<const Sample> raw = {}) {
         std::optional<Transform> centered;
         LookEnergy energy;
         auto coefficients = transform(samples, stop, {}, raw, windows_ > 1 ? &centered : nullptr, &energy);
+        if (monitor_passband_ && next_ % phases_ == 0) update_passband(coefficients);
         if (jumps_) jumps_->observe(next_,coefficients);
         if (tracks_) tracks_->observe(next_,first_complete_,coefficients);
         if (long_guard_) long_guard_->observe(coefficients, low_bins_, step_, next_, first_complete_);
@@ -388,10 +423,14 @@ class MfskBankData {
         const auto slot = (next_ / stride_) % rows_;
         if (windows_ == 1) {
             Row scratch;
-            accumulate(0, coefficients, publish ? history_[slot] : scratch);
-            if (publish && !phase_history_.empty())
+            const bool corrected = accumulate(0, coefficients, publish ? history_[slot] : scratch);
+            if (publish && !phase_history_.empty()) {
+                // Zero is neutral for the four equiprobable phases.
+                // Retain all positions in the conditional phase bound.
                 for (unsigned i=0; i<positions_; ++i)
-                    phase_history_[slot][i] = Sample(phasors_[next_ % phases_][i]);
+                    phase_history_[slot][i] = corrected && ((missing_[0] >> i) & 1) ?
+                        Sample{} : Sample(phasors_[next_ % phases_][i]);
+            }
         } else {
             auto& out = multi_[slot];
             Row row;
@@ -415,7 +454,7 @@ class MfskBankData {
         ++next_;
     }
 
-    void accumulate(unsigned window, const Transform& coefficients, Row& row) {
+    bool accumulate(unsigned window, const Transform& coefficients, Row& row) {
         // Sub-look onset phases overlap in time. Each running sum uses
         // disjoint looks of one phase, never the intervening projections.
         const auto depth = looks_ * phases_;
@@ -431,6 +470,7 @@ class MfskBankData {
         const bool learn = ((coherent_ && !fhss_ && looks_ <= 10) || slow) &&
                            positions_ == capacity && slot + 1 == depth && next_ >= first_complete_;
         Spectrum observed{};
+        const bool normalized = background_.ceiling != 0;
         const auto* floor = window && satellite_floor_ && satellite_floor_->refill ? satellite_floor_.get() : nullptr;
         double total = 0., squares = 0.;
         for (unsigned i = 0; i < positions_; ++i) {
@@ -470,7 +510,7 @@ class MfskBankData {
             total += power;
             squares += power * power;
         }
-        if (learn) background_.observe(observed, slow ? looks_ : 0, background_bins_);
+        if (learn) background_.observe(observed, slow ? looks_ : 0, background_bins_, missing_[window]);
         // A clean on-grid hold, or a boundary cutting two such holds,
         // can have very high variance. Keep exact centre-bin sums in
         // both cases so partial overlap cannot displace the true onset.
@@ -484,7 +524,20 @@ class MfskBankData {
         // Leave calibrated clean-bin sums on their original power scale.
         const bool sectioned = sections_ && !clean_grid && !refined && (next_ + 1) % stride_ == 0;
         if (sectioned) sections_->combine(row.power, next_);
-        if (refined || sectioned) {
+        // A zero in a removed band would count *against* the correct
+        // word after centering. Give unavailable positions the surviving
+        // mean, then compute the exact moments over the original alphabet.
+        if (center_hold_ && missing_[mfsk_center_hold])
+            MfskPassband::neutralize(std::span(row.power).subspan(positions_,positions_),
+                                     missing_[mfsk_center_hold]);
+        // Peak scores include a fixed positive offset even during refill.
+        // They already use their own per-bin noise normalization. Refined
+        // and sectioned statistics cannot be scaled by a bin count either.
+        const auto* edge = partial_[window].partial && !refined && !sectioned &&
+            !normalized ? &partial_[window] : nullptr;
+        const bool corrected = !floor && !clean_grid && (missing_[window] || edge) &&
+            MfskPassband::neutralize(std::span(row.power).first(positions_),missing_[window],edge);
+        if (refined || sectioned || corrected) {
             total = squares = 0.;
             for (unsigned i = 0; i < positions_; ++i) {
                 total += row.power[i];
@@ -512,6 +565,7 @@ class MfskBankData {
             row.mean *= scale;
             row.variance *= scale * scale;
         }
+        return corrected;
     }
 
     // With a missing opening, the first complete row sits one tone
@@ -622,6 +676,7 @@ public:
           weight_interference_(!coherent_ && side_bins_ && LineGuard::eligible(p, search)),
           center_hold_(!coherent_ && !fhss_ && !search.configured_start && search.mfsk_windows() == 1 && side_bins_ == 1 &&
                        2 * positions_ <= capacity && looks_ >= 2 && looks_ <= 10),
+          monitor_passband_(search.suppress_interference),
           long_guard_(LongToneGuard::eligible(p, search) ? std::make_unique<LongToneGuard>(p) : nullptr),
           sections_(search.mfsk_section_looks(p) ? std::make_unique<MfskSections>(p, search) : nullptr),
           jumps_(So131Jumps::eligible(p,search) ?
@@ -706,6 +761,9 @@ public:
         forget_frequency();
         level_ = {};
         background_ = {};
+        passband_ = {};
+        missing_ = {};
+        partial_ = {};
         guard_ = {};
         if (long_guard_) long_guard_->reset();
         if (sections_) sections_->reset();

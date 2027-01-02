@@ -38,15 +38,39 @@ inline bool mfsk_colored_background(float low,float median,float high,unsigned l
     return high>ratio*median || (bins>1 && low*ratio<median);
 }
 
+// Estimate missing receive bandwidth in physical frequency order before
+// guard weighting or any keyed permutation. All offsets of the same FFT
+// share the observations, but each aperture has its own availability.
+struct MfskPassband {
+    static constexpr unsigned capacity = 256, block = 8, lifetime = 8 * block;
+    std::array<float, capacity> power{};
+    unsigned count{}, age{};
+    struct Edge {
+        std::array<std::uint8_t,64> lost{};
+        unsigned width{}, partial{};
+        bool broad{};
+    };
+
+    // Reject dominant tones as training samples without mistaking one
+    // bright burst for a reopened band. Reset on silence or old history.
+    enum class Update { pending, ready, reset };
+    Update observe(std::span<const Sample> fft, unsigned edge);
+    std::uint64_t missing(unsigned positions, unsigned step, int first, unsigned side, Edge* edge = nullptr) const;
+    static bool neutralize(std::span<float> row, std::uint64_t mask, const Edge* edge = nullptr);
+};
+
 // Weight a normalized, twofold zero-padded DATA spectrum before
 // overlapping placements or multiple search windows share this look.
 struct SpectralGuard {
     static constexpr unsigned capacity=256;
+    // The noise scale may change while the line history stays useful.
+    std::uint64_t missing{};
     std::array<float,capacity> mean{};
     float occupancy{}, competition{}, typical{};
     unsigned count{};
     std::array<float,64> levels{};
     unsigned cursor{};
+    void set_missing(std::uint64_t mask);
     void weight(std::span<Sample> fft, unsigned edge, unsigned looks, float energy, bool learn);
 };
 
@@ -120,7 +144,7 @@ class LineGuard {
     std::vector<Sample> fine_frame_, short_frame_, previous_;
     std::vector<float> hann_, magnitudes_;
     unsigned fine_used_{}, dense_count_{}, credit_{}, pulse_hold_{};
-    const bool sub9_;
+    const bool sub9_, coded_mfsk_;
     bool moving_group_{};
     float pulse_level_{};
     unsigned used_{};

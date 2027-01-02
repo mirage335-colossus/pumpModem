@@ -8,6 +8,7 @@
 #include "matrix_mfsk_phase.hpp"
 #include "matrix_interference_composite.hpp"
 #include "matrix_interference_long.hpp"
+#include "matrix_interference_passband.hpp"
 #include "matrix_interference_terrestrial.hpp"
 
 #include <iostream>
@@ -46,6 +47,64 @@ void satellite_routing() {
     s.mfsk_offset_windows = true;
     p.mfsk_looks = 4;
     require(detail::LineGuard::eligible(p,s), "Disabled short multi-window interference protection");
+}
+void passband_history() {
+    using detail::MfskPassband;
+    using Update=MfskPassband::Update;
+    MfskPassband response;
+    std::array<Sample,512> bins;
+    bins.fill({16,0});
+    // The left half of 64 positions is removed. Check independent
+    // shifted apertures and the 64-bit boundary in both directions.
+    for(int k=-72;k<0;++k) bins[unsigned(k)&511]={.1f,0};
+    for(unsigned i=0;i<MfskPassband::block;++i)
+        require(response.observe(bins,72)==(i+1==MfskPassband::block?Update::ready:Update::pending),
+                "Overlapping or incomplete measurements established band support");
+    require(response.missing(64,2,-64,0)==0xffffffffULL &&
+            response.missing(64,2,-60,0)==0x3fffffffULL &&
+            response.missing(64,2,-64,2)==0x7fffffffULL,
+            "Lost the surviving side of a shifted or partly overlapping aperture");
+    std::array<float,4> row{2,4,6,0};
+    require(MfskPassband::neutralize(row,8)&&row==std::array<float,4>{2,4,6,4},
+            "A deep hole counted against a candidate after centering");
+    row.back()=12;
+    require(!MfskPassband::neutralize(row,8)&&row.back()==12,
+            "Stale history erased a reopened frequency");
+    MfskPassband::Edge edge{.lost={0,0,1,0},.width=3,.partial=1};
+    row={1,3,4,0};
+    require(MfskPassband::neutralize(row,8,&edge)&&row==std::array<float,4>{1,3,5,3},
+            "A partial aperture removed measured signal or changed the surviving mean");
+    edge.broad=true;
+    row={0,0,6,0};
+    require(MfskPassband::neutralize(row,8,&edge)&&row==std::array<float,4>{0,0,6,2},
+            "A bright tone was extrapolated into a broad overlapping aperture");
+    bins.fill({16,0});
+    for(unsigned i=0;i<MfskPassband::block;++i) response.observe(bins,72);
+    require(!response.missing(64,2,-64,0),"Flat spectrum kept an old hole");
+    bins[62]={0,0};
+    for(unsigned i=0;i<MfskPassband::block;++i) response.observe(bins,72);
+    require(!response.missing(64,2,-64,0),"Isolated dip created a false filter cutoff");
+    for(int k=56;k<62;++k) bins[k]={0,0};
+    for(unsigned i=0;i<MfskPassband::block;++i) response.observe(bins,72);
+    require(response.missing(64,2,-64,0)==(15ULL<<60),"Highest MFSK position lost its mask bit");
+    bins[146]={256,0};
+    for(unsigned i=1;i<MfskPassband::lifetime;++i)
+        require(response.observe(bins,72)==Update::pending && !response.count,
+                "Out-of-window carrier trained the passband or revoked a recent observation");
+    require(response.observe(bins,72)==Update::reset && response.age==0,
+            "Unsupported passband observation did not expire");
+    bins.fill({});
+    bins[0]={256,0};
+    for(unsigned i=0;i<MfskPassband::block;++i)
+        require(response.observe(bins,72)==Update::pending,"Clean tone established a false noise floor");
+    bins.fill({});
+    require(response.observe(bins,72)==Update::reset,"Empty input retained a filter estimate");
+    detail::SpectralGuard guard;
+    guard.count=guard.cursor=30;
+    guard.competition=guard.occupancy=.5f;
+    guard.set_missing(0xffff);
+    require(!guard.count && !guard.cursor && guard.competition==.5f && guard.occupancy==.5f,
+            "A new noise reference discarded independent interference history");
 }
 void spectral_history() {
     for (const unsigned size : {256u,512u}) {
@@ -735,6 +794,12 @@ int main(int argc, char** argv) try {
         for (const auto background:{hf_trials::Background::comb_and_ignition,
              hf_trials::Background::sweep_and_crashes,hf_trials::Background::no_page})
             hf_trials::blind_page(background);
+        return 0;
+    }
+    if(option=="--passband"||option=="--passband-study"||option=="--passband-offsets") {
+        passband_history();
+        hf_trials::passband_checks(option!="--passband",option=="--passband-offsets");
+        if (option=="--passband") hf_trials::passband_checks(false,true);
         return 0;
     }
     check_interference_channel();

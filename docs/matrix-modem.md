@@ -4935,6 +4935,29 @@ The [archived inputs and controls](../_ref/interference_distortion-matrixModem/m
 let developers check timing, interference treatment and physical completion
 separately. Preserve the original samples for repeatable comparisons.
 
+#### When the receiver cuts off part of DATA
+
+With interference suppression on, the shared coded FSK receiver learns
+which frequencies are deeply attenuated. A filter can remove the low
+or high end of the signal or leave a gap in the middle. When confident
+that a range is missing, the receiver lets a tone in that range contribute
+zero evidence for or against a message. If a search window overlaps the
+cutoff, it can still use power in the part that remains. This runs before
+the keyed placements are compared. It needs no new search or radio tuning.
+Normal Doppler tracking and the selected frequency range still apply.
+
+Use the fraction of **signal energy** that survives as a first estimate
+of sensitivity loss. For example, losing one quarter costs about 1.25 dB
+and losing half costs about 3.01 dB. Half the displayed bandwidth need
+not contain half the energy. The result depends on the actual tone visits,
+noise and filter. Noise added after the filter can hide the cutoff.
+Wide overlapping windows can also leave too little frequency information
+to distinguish messages. More signal power cannot replace that information.
+See the [paired filter and hopping results](../_ref/interleaving-matrixModem/20270102-receiver-passband/README.md)
+for measured departures from the energy estimate.
+
+#### Interference in spread searches
+
 Eligible noncoherent coded spread searches also weight the energy of
 each physical FFT bin before forming the shared sliding history. A
 lower quintile of up to 64 preceding disjoint spectra provides a reference

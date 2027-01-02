@@ -1181,6 +1181,27 @@ modem benchmarks. Keep maintained outcomes concise in
 current work or a specific raw record is required to interpret it; record its
 provenance, limitations and cleanup reason. Do not accumulate historical runs.
 
+### Matrix coded FSK passband checks
+
+The regular `matrix_interference_passband` case checks loss of either
+flank, an interior notch and a signal-only notch at matched remaining
+energy. It includes noise-only and wrong-key inputs. For the paired
+[sensitivity study](../_ref/interleaving-matrixModem/20270102-receiver-passband/README.md)
+and the strong interference controls, run
+
+```bash
+cmake --build build/dev --target test_matrix_interference
+ctest --test-dir build/dev -R '^matrix_interference_passband$' --output-on-failure
+build/dev/test_matrix_interference --passband-study
+build/dev/test_matrix_interference --passband-offsets
+build/dev/test_matrix_interference --composite
+```
+
+The offsets check moves DATA within each configured search radius
+before filtering. The study prints individual results, including the very wide
+single-window misses. Check the completed counts and local miss/hit
+brackets. A zero exit code alone does not imply universal recovery.
+
 ### Matrix HF recording checks
 
 With `BUILD_TESTING=ON`, CMake offers a separate offline replay target

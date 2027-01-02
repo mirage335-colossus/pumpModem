@@ -126,6 +126,7 @@ set(_aliases
   "matrix_so50_long_if=test_matrix_audio"
   "matrix_vulkan_core_plan=test_matrix_vulkan_core"
   "matrix_interference_compound=test_matrix_interference"
+  "matrix_interference_passband=test_matrix_interference"
   "matrix_long_interleave=test_matrix_interleave"
   "matrix_late_page=test_matrix_interleave"
   "matrix_long_hf_page=test_matrix_interleave"
