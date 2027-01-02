@@ -120,6 +120,32 @@ No achieved SNR margin is assigned to AO-7, TO-108, FO-29 or ISS ARISS.
 The ISS FM study covers the voice repeater only. Preserve those
 historical controls independently of future operating-mode availability.
 
+## From a result to the original recording
+
+For the four January 2 passes, each web inventory lists the original
+streams separately, including reconnects. Use the accompanying packet
+map to recover the receiver dial and arrival times. The inventories
+count nonempty segments. The station records also identify attempts
+that produced no usable samples.
+
+| Satellite | Source data and timing | What to check |
+|---|---|---|
+| RS-44 | [17 web segments](../RS-44/20270102-0150/web/packets.tsv) · [site notes](../RS-44/20270102-0150/web/README.md) | Compare Loveland and Arkansas separately. Preserve the New Mexico discontinuities. |
+| JO-97 | [13 web segments](../JO-97/20270102-0340/web/packets.tsv) · [restore split PCM](../JO-97/20270102-0340/web/README.md) | [63 station views](../JO-97/20270102-0340/station/README.md#displayed-doppler) span preparation, playback and receive tracking. |
+| SO-131 | [Three web segments](../SO-131/20270102-0404/web/packets.tsv) · [site notes](../SO-131/20270102-0404/web/README.md) | [50 station views](../SO-131/20270102-0404/station/README.md) preserve the displayed reference changes. |
+| ISS FM | [Four web segments](../ISS/20270102-0419/web/packets.tsv) · [site notes](../ISS/20270102-0419/web/README.md) | [63 station views and final closeout](../ISS/20270102-0419/station/README.md) identify the live opening. Use the second North Texas connection for DATA. |
+| SO-50 | [16:29 streams and orbits](../SO-50/20261229-1629/recordings/) · [18:07 streams and orbits](../SO-50/20261229-1807/recordings/) | [Replay instructions](../SO-50/20270102-replay/replay/REPRODUCE.md) retain the original, filtered and cancelled cases. |
+| AO-73 | [Morning streams](../../satellite/Astra-6.3/measurements/ao73-matrix-20261228/captures/streams.tsv) · [evening sweep](../../satellite/Astra-6.3/measurements/ao73-power-sweep-20261228/captures/capture-inventory.tsv) | The [December 31 GUI recordings](../AO-73/20261231-1107/remote/README.md) are a different waveform and pass. |
+| SONATE-2 | [Station IF and event log](../SONATE-2/20270101-2343/station/pass-1798847014828474-0/) · [web coverage](../SONATE-2/20270101-2343/web/coverage.tsv) | Match the [96 scheduled keys](../SONATE-2/20270101-2343/field-timeline.tsv) to the [gateway reports](../SONATE-2/20270101-2343/gateway.md). The sensitivity measurements use the station IF. |
+
+For JO-97, SO-131 and ISS, the original screenshots in each `station/`
+directory correspond one for one to the six-digit UTC entries in
+`observation.log`. Together the three passes have 176 timed views,
+20 web segments, 391,122,506 audio bytes and 229,125 packet records.
+Their [common station executable](../JO-97/20270102-0340/station/binary.sha256)
+was also used for the new SO-50 desktop replays. The [RS-44 GUI
+record](../RS-44/20270102-0150/desktop/README.md) identifies its own build.
+
 ## Verification and retention
 
 From this directory run

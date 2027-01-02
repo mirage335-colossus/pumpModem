@@ -63,6 +63,13 @@ The [device snapshot](during.txt) identifies thread 1670231 of process 1590660 a
 
 The [fifty RF shift readings](dials.source) follow the [observer times](observation.log). Each digit was matched against the ten fixed-width glyphs in [the same GUI's earlier screenshots](../../../JO-97/20270102-0340/station/dials.source), independently of orbit expectations. The [comparison](dials.tsv) uses the [fresh site range rate](../geometry/fresh.csv) and `q = 1 − range_rate_km_s / 299792.458` at the integer second of each screenshot request. Reference categories describe which GUI quantity the readings match.
 
+Every row has its original 1920 × 1000 station window. Append `.png` to
+the six-digit UTC stamp in the first column of `dials.source`. The sequence
+includes [early receive tracking](040617.png), [the last seconds of
+playback](040928.png) and [the return to the downlink](040932.png).
+Use these frames to check the displayed digits and the switch between
+references. The screenshot request time has one-second resolution.
+
 | Display reference | Model in Hz | Readings | Mean difference, Hz | Range, Hz |
 |---|---|---:|---:|---:|
 | [12 kHz IF RX](detail-18.png) before preflight and after TX | `436888000 × q` | 23 | −22.50 | −71.47 to +9.72 |

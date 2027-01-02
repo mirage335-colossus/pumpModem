@@ -62,7 +62,14 @@ The samples constrain timing, duration and device ownership. They cannot certify
 
 ## Displayed Doppler
 
-[All 63 screenshot times](observation.log) are represented in [display.tsv](display.tsv). Fifty-eight showed numeric RF shift, including 28 uplink readings during preparation and playback. Five [map](035019.png) views have no field. The transcribed digits were cross-checked against ten distinct fixed-width glyphs. The archive keeps representative screenshots. [Eleven retained TX views](dials.source) also have a [direct comparison](dials.tsv) to the predicted uplink carrier.
+[All 63 screenshot times](observation.log) are represented in [display.tsv](display.tsv). Fifty-eight showed numeric RF shift, including 28 uplink readings during preparation and playback. Five [map](035019.png) views have no field. The transcribed digits were cross-checked against ten distinct fixed-width glyphs. [Eleven selected TX views](dials.source) also have a [direct comparison](dials.tsv) to the predicted uplink carrier.
+
+The original 1920 × 1000 station window is preserved for every row of the
+observer log. Append `.png` to its six-digit UTC stamp to check a transcription,
+the visible mode and the progress of the waterfall. For example, compare
+[earlier receive tracking](034300.png), [playback at 8%](035219.png) and
+[later receive tracking](035719.png). The stamp identifies the screenshot
+request to the second. Use the separate playback record for finer timing.
 
 The RF shift moved from [435096564 Hz](035158.png) to [435114215 Hz](035601.png) over those eleven views, a rise of 17,651 Hz. For each screenshot's integer UTC second, let `q = 1 − range_rate_km_s / 299792.458` from the [Cedar Park calculation](../geometry/fresh.csv). The nominal ground carrier is `435104000 / q`. The [stepped LSB placement](../../../../../src/gui/matrix/satellite_transfer.cpp) adds 1531 Hz to that carrier for the dial. This differs from the 1775 Hz nominal audio reference used in the [receive profile](../analysis/protocol.md).
 
