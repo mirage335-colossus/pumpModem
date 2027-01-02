@@ -1,0 +1,58 @@
+satellite	site	method	case	Hz	baseline_dB	observed_dB	paired_loss_dB	outcome	source
+SONATE-2	Round Rock	Rapid 23 reported bursts	clean	12000	5.977	5.977	0.000	complete	sonate/sensitivity.tsv
+SONATE-2	Round Rock	Rapid 23 reported bursts	6	12000	5.977	-2.713	8.690	complete	sonate/sensitivity.tsv
+SONATE-2	Round Rock	Rapid 23 reported bursts	12	12000	5.977	-8.249	14.226	complete	sonate/sensitivity.tsv
+SONATE-2	Round Rock	Rapid 23 reported bursts	15	12000	5.977	-11.167	17.143	complete	sonate/sensitivity.tsv
+SONATE-2	Round Rock	Rapid 23 reported bursts	18	12000	5.977	-14.124	20.101	miss	sonate/sensitivity.tsv
+ISS FM	Muenster	live supplemental timing	raw	112.5		-0.955		miss	../ISS/20270102-0419/analysis/summary.tsv
+ISS FM	Oregon	synthetic	weaker	112.5		0.696		complete	iss/results.tsv
+ISS FM	Oregon	synthetic	late16	112.5		0.694		miss	iss/results.tsv
+ISS FM	Oregon	synthetic	flat1765	112.5		-0.963		miss	iss/results.tsv
+ISS FM	Oregon	synthetic	late1765	112.5		-0.960		miss	iss/results.tsv
+SO-131	Sherwood	raw Auto	n56	62.5	14.285	8.291	5.993	complete	so131/summary.tsv
+SO-131	Sherwood	raw Auto	n97	62.5	14.285	4.350	9.934	complete	so131/summary.tsv
+SO-131	Sherwood	raw Auto	n155	62.5	14.285	0.668	13.617	complete	so131/summary.tsv
+SO-131	Sherwood	raw Auto	n250	62.5	14.285	-3.090	17.375	miss	so131/summary.tsv
+SO-50	Sherwood	tracked Auto	AR24-n0	112.5	5.968	5.968	0.000	complete	../SO-50/20270102-replay/analysis/summary.tsv
+SO-50	Sherwood	tracked Auto	AR24-n1	112.5	5.968	5.374	0.593	complete	../SO-50/20270102-replay/analysis/summary.tsv
+SO-50	Sherwood	tracked Auto	AR24-n3	112.5	5.968	4.016	1.952	miss	../SO-50/20270102-replay/analysis/summary.tsv
+RS-44	Loveland	tracked +3000 Hz desktop	n260q	20	10.659	6.828	3.831	complete	../RS-44/20270102-0150/analysis/if-snr/measurement.txt
+RS-44	NG5P	raw single calendar	n40	20	12.069	6.725	5.343	complete	rs44/noise/40.snr
+RS-44	NG5P	raw single calendar	n52	20	12.069	5.004	7.065	miss	rs44/noise/52.snr
+RS-44	NG5P	raw single calendar	n95	20	12.069	0.433	11.635	miss	rs44/noise/95.snr
+JO-97	Virginia	raw desktop	n20	20	5.126	3.105	2.021	complete	../JO-97/20270102-0340/if-snr/results/VA-raw-n20.txt
+JO-97	Virginia	raw Auto	n28	20	5.126	1.789	3.336	complete	jo97/n28/paired.txt
+JO-97	Virginia	raw Auto	n46	20	5.126	-0.986	6.112	miss	jo97/n46/paired.txt
+AO-73	NY35	aligned 3.072 s	original	100	6.898	6.898	0.000	complete	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	1.000dB_seed39444	100	6.898	5.279	1.619	complete	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	1.000dB_seed50003	100	6.898	6.023	0.875	complete	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	1.000dB_seed7100	100	6.898	5.778	1.120	complete	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	3.000dB_seed39444	100	6.898	2.752	4.147	complete	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	3.000dB_seed50003	100	6.898	4.111	2.787	complete	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	3.000dB_seed7100	100	6.898	3.724	3.174	miss	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	6.000dB_seed39444	100	6.898	-0.995	7.893	complete	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	6.000dB_seed50003	100	6.898	1.200	5.698	miss	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	6.000dB_seed7100	100	6.898	0.741	6.157	miss	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	9.000dB_seed39444	100	6.898	-5.128	12.027	miss	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	9.000dB_seed50003	100	6.898	-1.623	8.522	miss	ao73-results.txt
+AO-73	NY35	aligned 3.072 s	9.000dB_seed7100	100	6.898	-2.236	9.134	miss	ao73-results.txt
+AO-73	NM8	aligned 3.072 s	original	100	4.830	4.830	0.000	complete	ao73-results.txt
+AO-73	NM8	aligned 3.072 s	1.000dB_seed39444	100	4.830	3.808	1.022	complete	ao73-results.txt
+AO-73	NM8	aligned 3.072 s	1.000dB_seed50003	100	4.830	3.729	1.102	complete	ao73-results.txt
+AO-73	NM8	aligned 3.072 s	1.000dB_seed7100	100	4.830	3.793	1.037	miss	ao73-results.txt
+AO-73	NM8	aligned 3.072 s	3.000dB_seed39444	100	4.830	1.940	2.890	miss	ao73-results.txt
+AO-73	NM8	aligned 3.072 s	3.000dB_seed50003	100	4.830	1.619	3.211	complete	ao73-results.txt
+AO-73	NM8	aligned 3.072 s	3.000dB_seed7100	100	4.830	1.835	2.995	miss	ao73-results.txt
+AO-73	NM8	aligned 3.072 s	6.000dB_seed39444	100	4.830	-0.801	5.631	miss	ao73-results.txt
+AO-73	NM8	aligned 3.072 s	6.000dB_seed50003	100	4.830	-1.696	6.526	miss	ao73-results.txt
+AO-73	NM8	aligned 3.072 s	6.000dB_seed7100	100	4.830	-1.126	5.956	miss	ao73-results.txt
+AO-73	NM35	aligned 3.072 s	original	100	15.143	15.143	0.000	complete	ao73-results.txt
+AO-73	NM35	aligned 3.072 s	6.000dB_seed39444	100	15.143	9.847	5.296	complete	ao73-results.txt
+AO-73	NM35	aligned 3.072 s	6.000dB_seed50003	100	15.143	9.828	5.315	complete	ao73-results.txt
+AO-73	NM35	aligned 3.072 s	6.000dB_seed7100	100	15.143	10.135	5.008	complete	ao73-results.txt
+AO-73	NM35	aligned 3.072 s	9.000dB_seed39444	100	15.143	6.923	8.220	complete	ao73-results.txt
+AO-73	NM35	aligned 3.072 s	9.000dB_seed50003	100	15.143	7.088	8.055	complete	ao73-results.txt
+AO-73	NM35	aligned 3.072 s	9.000dB_seed7100	100	15.143	7.297	7.846	complete	ao73-results.txt
+AO-73	NM35	aligned 3.072 s	12.000dB_seed39444	100	15.143	3.868	11.275	complete	ao73-results.txt
+AO-73	NM35	aligned 3.072 s	12.000dB_seed50003	100	15.143	4.293	10.850	complete	ao73-results.txt
+AO-73	NM35	aligned 3.072 s	12.000dB_seed7100	100	15.143	4.383	10.760	complete	ao73-results.txt

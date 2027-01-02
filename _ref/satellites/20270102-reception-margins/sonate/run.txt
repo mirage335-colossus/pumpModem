@@ -1,0 +1,31 @@
+2027-01-02 UTC. Offline station IF replay. Private comparison link against configured build/dev libraries.
+c++ (Debian 14.2.0-19) 14.2.0
+Python 3.13.5
+6510ac702d3ee5d3ab6c8b741d39d428bf87d5d6f646b763284ccf24f877dff2  compare
+c2395db6c7807a1c2e510daec5781b06b985798acefe6a1c995cd90aff7c28a8  build/dev/libdatapump_fft.a
+37d75889f20fea1eb87da7e5530dd26440ed7dafa7eeb9037c2e447bdb328299  build/dev/libdatapump_gui_application.a
+4cf48c2ee169b90c86dfc1a93d754ffaad6c9236a89adb350b3faec9b686cf95  build/dev/libdatapump_tunnel.a
+5ce09ba643a0a357dbfd8a63de16790ddf79d266c41f7ac3e87c928aba075a68  _ref/satellites/SONATE-2/20270101-1105/receiver/compare.cpp
+a73de6d845d8dc7d0cc206276b0eb84e2a13c2d5c759370e785dd6835a42e619  _ref/satellites/SONATE-2/20270101-1105/receiver/build.py
+
+clean
+delivery 1798847014 authenticated=0 hex=6162337069
+Pass replay complete · 67 gaps · Rapid 114 strong / 1 verified · Sensitive 63 strong / 0 verified · Balanced 1 strong / 0 verified · IF carrier tracking · recorded Doppler on USB audio · alternate IF views 0 restored / 0 unavailable
+
+12
+delivery 1798847014 authenticated=0 hex=6162337069
+Pass replay complete · 67 gaps · Rapid 100 strong / 1 verified · Sensitive 55 strong / 0 verified · Balanced 1 strong / 0 verified · IF carrier tracking · recorded Doppler on USB audio · alternate IF views 0 restored / 0 unavailable
+
+noise
+Pass replay complete · 67 gaps · Sensitive 54 strong / 0 verified · Balanced 0 strong / 0 verified · Rapid 0 strong / 0 verified · IF carrier tracking · recorded Doppler on USB audio · alternate IF views 0 restored / 0 unavailable
+
+6
+delivery 1798847014 authenticated=0 hex=6162337069
+Pass replay complete · 67 gaps · Rapid 115 strong / 1 verified · Sensitive 54 strong / 0 verified · Balanced 0 strong / 0 verified · IF carrier tracking · recorded Doppler on USB audio · alternate IF views 0 restored / 0 unavailable
+
+18
+Pass replay complete · 67 gaps · Sensitive 46 strong / 0 verified · Balanced 0 strong / 0 verified · Rapid 7 strong / 0 verified · IF carrier tracking · recorded Doppler on USB audio · alternate IF views 0 restored / 0 unavailable
+
+15
+delivery 1798847014 authenticated=0 hex=6162337069
+Pass replay complete · 67 gaps · Rapid 66 strong / 1 verified · Sensitive 53 strong / 0 verified · Balanced 2 strong / 0 verified · IF carrier tracking · recorded Doppler on USB audio · alternate IF views 0 restored / 0 unavailable

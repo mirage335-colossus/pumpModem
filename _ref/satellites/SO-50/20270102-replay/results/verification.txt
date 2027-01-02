@@ -1,0 +1,10 @@
+AR-1807A-raw hashes=3 calendars=4 DATA=1 gui_complete=1 exit=0
+AR-1807A-0 hashes=3 calendars=4 DATA=1 gui_complete=1 exit=0
+AR-1807B-raw hashes=3 calendars=4 DATA=0 gui_complete=0 exit=0
+AR24-n0 hashes=3 calendars=4 DATA=1 gui_complete=1 exit=0
+AR24-n1 hashes=3 calendars=4 DATA=1 gui_complete=1 exit=0
+AR24-n3 hashes=3 calendars=4 DATA=0 gui_complete=0 exit=0
+AR-1629A-raw hashes=3 calendars=4 DATA=0 gui_complete=0 exit=1
+AR-1629B-raw hashes=3 calendars=4 DATA=0 gui_complete=0 exit=1
+AR-1807A-0-UTC60 hashes=3 calendars=4 DATA=0 gui_complete=0 exit=0
+NY-1629B-raw hashes=3 calendars=4 DATA=0 gui_complete=0 exit=1

@@ -3382,6 +3382,28 @@ retained its original background estimator. Both needed the offline
 frequency and time alignment. See [thresholds, controls and remaining
 limitations](validation.md#matrix-interference-reception).
 
+### What the recordings establish
+
+The [seven-satellite comparison](../_ref/satellites/20270102-reception-margins/README.md)
+separates the planner's reserve, measured SNR in a stated bandwidth and
+additional SNR loss tolerated on the same recording. Use the whole word
+to account for interleaving. Also check when the energy arrived and
+whether the entire tone grid reached the receiver.
+
+* [SO-50](../_ref/satellites/SO-50/20270102-replay/README.md) decoded in
+  **Replay pass** with the full grid available. A higher SNR measured
+  over a surviving subset of an earlier, filtered word did not predict
+  successful reception.
+* [ISS FM](../_ref/satellites/ISS/20270102-0419/README.md) produced a
+  moving carrier and late tone energy without a GUI message. In the
+  [equal-energy test](../_ref/satellites/20270102-reception-margins/iss/README.md)
+  a steady signal decoded and a late-rising one missed.
+* [SO-131](../_ref/satellites/SO-131/20270102-0404/README.md) recovered
+  through a weak tail. [JO-97](../_ref/satellites/JO-97/20270102-0340/README.md)
+  decoded on original and flat-response audio, then missed with a
+  modeled IF response at similar measured tone SNR. Projected responses
+  leave the actual radio's passband at satellite frequencies unverified.
+
 ### RS-44 acquisition replay
 
 The [2 January 2027 UTC test](../_ref/satellites/RS-44/20270102-0150/README.md)

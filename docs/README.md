@@ -58,6 +58,19 @@ links the original recordings from five sites, [final IC-7100 readouts](../_ref/
 [tone SNR graph](../_ref/satellites/RS-44/20270102-0150/analysis/snr.svg)
 and three ordinary GUI decodes. The [replay results](../_ref/satellites/RS-44/20270102-0150/replay/README.md)
 show where the tracked Wide IF receiver succeeded and missed.
+The same night's [JO-97 Virginia](../_ref/satellites/JO-97/20270102-0340/README.md)
+and [SO-131 Arkansas](../_ref/satellites/SO-131/20270102-0404/README.md)
+studies pair station readouts with independent recordings, per-tone
+measurements and ordinary GUI replays. JO-97 shows a miss with a modeled
+filter even though the original recording decoded. SO-131 shows a
+recovery beyond the initial frequency search.
+The [ISS FM study](../_ref/satellites/ISS/20270102-0419/README.md)
+preserves the live miss and successful synthetic frequency checks.
+The [SO-50 desktop replay](../_ref/satellites/SO-50/20270102-replay/README.md)
+recovers the December 29 Arkansas transmission. Compare
+[measured SNR and replay outcomes for seven satellites](../_ref/satellites/20270102-reception-margins/README.md)
+before interpreting a forecast as spare receive margin.
+
 The [Matrix pass study](../_ref/satellites/20270101-matrix-admission/README.md)
 explains the **6 dB Matrix satellite default** and compares word energy
 and instantaneous reserve over a week of passes.

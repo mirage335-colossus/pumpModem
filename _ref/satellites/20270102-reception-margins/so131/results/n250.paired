@@ -1,0 +1,13 @@
+tracked=0 displacement=0 first_frame=4890284 frames=8879999 peak=0.423859536648 requested_rms=2.5 measured_rms=2.49931960703 gain=0.03125 metadata=identical source=exact noise=exact
+delta_hz=0 width=62.5 last32=0 windows=384 clean=14.2845244651 stress=-3.0903910218 loss=17.3749154869 clean_B=0.000267857170844 stress_B_gain_corrected=0.0166711964831 stress_2500=-19.1109909351
+delta_hz=0 width=62.5 last32=1 windows=96 clean=3.81198826814 stress=-9.5790861881 loss=13.3910744562 clean_B=0.000472528273404 stress_B_gain_corrected=0.0164654116353 stress_2500=-25.5996861014
+delta_hz=0 width=187.5 last32=0 windows=384 clean=13.3806710119 stress=-4.49820483462 loss=17.8788758465 clean_B=0.000772092311122 stress_B_gain_corrected=0.0491924162965 stress_2500=-15.7475922007
+delta_hz=0 width=187.5 last32=1 windows=96 clean=4.43471114662 stress=-19.7993989352 loss=24.2341100818 clean_B=0.0014234383327 stress_B_gain_corrected=0.0486023665957 stress_2500=-31.0487863013
+delta_hz=-12.5 width=62.5 last32=0 windows=384 clean=14.2097991037 stress=-3.37327007798 loss=17.5830691817 clean_B=0.000250898205026 stress_B_gain_corrected=0.0164531903242 stress_2500=-19.3938699913
+delta_hz=-12.5 width=62.5 last32=1 windows=96 clean=5.33309814563 stress=-8.32185152451 loss=13.6549496701 clean_B=0.000404167277786 stress_B_gain_corrected=0.0158978803348 stress_2500=-24.3424514378
+delta_hz=-12.5 width=187.5 last32=0 windows=384 clean=13.6547483172 stress=-4.37642819729 loss=18.0311765145 clean_B=0.000766361193324 stress_B_gain_corrected=0.0491605253923 stress_2500=-15.6258155634
+delta_hz=-12.5 width=187.5 last32=1 windows=96 clean=4.37297956108 stress=-19.6855451194 loss=24.0585246805 clean_B=0.00140418401859 stress_B_gain_corrected=0.0487667672504 stress_2500=-30.9349324855
+delta_hz=12.5 width=62.5 last32=0 windows=384 clean=14.4768335687 stress=-3.04194041139 loss=17.5187739801 clean_B=0.000272544370719 stress_B_gain_corrected=0.0167456978041 stress_2500=-19.0625403247
+delta_hz=12.5 width=62.5 last32=1 windows=96 clean=2.50948227035 stress=-9.10651703963 loss=11.61599931 clean_B=0.000543807562273 stress_B_gain_corrected=0.0165402690007 stress_2500=-25.1271169529
+delta_hz=12.5 width=187.5 last32=0 windows=384 clean=13.0586566142 stress=-4.71822557692 loss=17.7768821911 clean_B=0.000795178727221 stress_B_gain_corrected=0.0493800615553 stress_2500=-15.967612943
+delta_hz=12.5 width=187.5 last32=1 windows=96 clean=3.98452695085 stress=-15.1926590799 loss=19.1771860307 clean_B=0.00147751564002 stress_B_gain_corrected=0.0483145956707 stress_2500=-26.4420464459

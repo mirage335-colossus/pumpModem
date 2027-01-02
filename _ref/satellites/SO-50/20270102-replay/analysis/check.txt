@@ -1,0 +1,9 @@
++1 dB, 112.5 Hz added flank observed 1.5566342e-06 vs expectation 1.5400599e-06, ratio 1.0108
++3 dB, 112.5 Hz added flank observed 5.9834194e-06 vs expectation 5.9197108e-06, ratio 1.0108
++1 dB, 187.5 Hz added flank observed 2.5886587e-06 vs expectation 2.5667665e-06, ratio 1.0085
++3 dB, 187.5 Hz added flank observed 9.9503346e-06 vs expectation 9.8661847e-06, ratio 1.0085
+AR-1807A-raw peak 0.87698364258 rail hits 0
+AR-1629A-raw peak 0.92047119141 rail hits 0
+AR-1629B-raw peak 0.90826416016 rail hits 0
+NY-1629B-raw peak 0.90649414062 rail hits 0
+1728 aggregate rows, 64 full intervals and 80 web segments verified

@@ -1,0 +1,10 @@
+origin_p01=1798561745.5850832 first_frame=20441804 frames=7296000 start=1798562171.4559999 end_exclusive=1798562323.4559999 rows=3353 projection=raw center_low=2389.8620045185089 center_high=2426.9905774593353 dial_low=436796523 dial_high=436801279
+offset_hz=0.000000 uplink_hz=145850000.000000 downlink_hz=436795000.000000 AF_hz=1650.000000
+offset_hz=0.000000 uplink_hz=145850000.000000 downlink_hz=436795000.000000 AF_hz=1650.000000
+calendar=0 waveform=6 looks=2 copies=20 blind=5 page=0 address=1 FEC=0 word_s=20.48 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+calendar=1 waveform=5 looks=1 copies=5 blind=5 page=0 address=1 FEC=0 word_s=5.12 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+calendar=2 waveform=6 looks=4 copies=72 blind=1 page=0 address=1 FEC=0 word_s=147.456 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+calendar=3 waveform=5 looks=2 copies=6 blind=1 page=0 address=1 FEC=0 word_s=12.288 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+832c27b9313b0cf1a58bde90c213d029ed67a7c0ddcae520f173aa80d3720f69  NY-1629B-raw/session.txt
+2cc2c106bd605335be7e9d4dfa598eb6112d0cbc65e81cb93d44e07d23ba0a0f  NY-1629B-raw/capture.tsv
+d6e44e5ce2feeb0d9ab251e45209d88c34eb24487e5f9c731c016fc3330d2916  NY-1629B-raw/capture.f32le

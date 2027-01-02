@@ -1,0 +1,275 @@
+--- a/tests/test_matrix_capture_replay.cpp
++++ b/tests/test_matrix_capture_replay.cpp
+@@ -3,6 +3,10 @@
+ #include "datapump/matrix/session.hpp"
+ #include "datapump/matrix/link_plan.hpp"
+ #include "datapump/matrix/recorded_capture.hpp"
++#include "datapump/matrix/workspace.hpp"
++#include "gui/matrix/saved_pass.hpp"
++#include "gui/matrix/message_history.hpp"
++#include "datapump/matrix/message.hpp"
+ #include "../src/matrix/satellite_if.hpp"
+ #include "../src/search_fft.hpp"
+ 
+@@ -291,7 +295,7 @@
+ }
+ 
+ void held_carrier_controls() {
+-    using Tracker=detail::SatelliteIf;
++    using Tracker=datapump::matrix::detail::SatelliteIf;
+     require(std::abs(Tracker::held_slew_limit_hz_s-6.866455078125)<1.e-10,
+             "Held-tone recurrence limit no longer matches its fine FFT and disjoint history");
+     require(Tracker::held_slew_supported(1.163635f)&&!Tracker::held_slew_supported(7.f)&&
+@@ -348,115 +352,176 @@
+     require(no_train->offset_hz()==0.,"A sweeping carrier alone became a Matrix train");
+ }
+ 
+-void rs44_capture(const std::string& directory, double shift, double date_shift, bool automatic,
+-                  double noise_rms, std::string_view expectation) {
+-    require(std::isfinite(shift) && std::abs(shift)<=7500.,"Invalid replay mixer shift");
++void so50_capture(const std::string& directory, double date_shift, std::string_view expectation,
++                  std::uint64_t expected_ordinal,std::uint64_t expected_payload) {
+     require(std::isfinite(date_shift)&&std::abs(date_shift)<=120.,"Invalid replay UTC shift");
+-    require(std::isfinite(noise_rms)&&noise_rms>=0.&&noise_rms<=1.,"Invalid added noise RMS");
+-    require(expectation.empty()||expectation=="word"||expectation=="none","Invalid replay expectation");
+-    Profile p{.copies=6,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_62,
+-              .audio_carrier_hz=1650.,.rf_shift_hz=145967350.,.coded_mfsk=true,.mfsk_looks=160,
+-              .mfsk_blind_limit=7};
+-    p.fec_channel=FecChannel::parse("0");
+-    p.satellite_channel=SatelliteChannel::scheduled(44909);
+-    p.validate();
+-    LinkInputs link{.shift_hz=145967350.,.shift_oscillator="ic-7100",.spread="hf-best",
+-        .carrier_hz=145969000.,.nominal_rf_shift_hz=145967350.,
+-        .rf_reference_hz=.5*(145969000.+435636000.)};
+-    auto s=plan_search_for_profile(link,p);
+-    s.compute=Compute::cpu;s.workers=2;s.keep_detector=false;
+-    s.quiet_slots=satellite_quiet_slots;
+-    s.reserve_satellite_calendars();
+-    s.satellite_carrier_tracking=true;
+-    std::vector<ReceiveAlternative> alternatives;
+-    if(automatic)for(const auto [looks,limit]:std::array<std::pair<unsigned,unsigned>,4>{{{80,7},{40,8},{20,7},{10,14}}}) {
+-        auto other=p;
+-        other.mfsk_looks=looks;
+-        other.mfsk_blind_limit=limit;
+-        other.validate();
+-        auto search=plan_search_for_profile(link,other);
+-        search.compute=Compute::cpu;search.workers=2;search.keep_detector=false;
+-        search.quiet_slots=satellite_quiet_slots;
+-        search.reserve_satellite_calendars();search.satellite_carrier_tracking=true;
+-        alternatives.push_back({other,search});
+-    }
+-    std::cout<<"calendars="<<1+alternatives.size()<<" looks="<<p.mfsk_looks;
+-    for(const auto& alt:alternatives)std::cout<<','<<alt.profile.mfsk_looks;
+-    std::cout<<'\n';
+-    auto source=recorded_capture_source(directory);
+-    const auto read=source.read;
+-    source.read=[read,shift,date_shift,noise_rms](const RecordCapture& put,std::stop_token stop) {
+-        // Pair exactly the same added noise across displacement trials.
+-        // Apply it to the input, before any IF conversion or peak selection.
+-        std::mt19937 engine(44909);
+-        std::normal_distribution<float> gaussian;
+-        std::vector<float> samples;
+-        read([&](const RecordedCapture& input) {
+-            auto block=input;
+-            if(noise_rms>0.) {
+-                samples.assign(input.pcm.begin(),input.pcm.end());
+-                for(auto& x:samples)x+=float(noise_rms)*gaussian(engine);
+-                block.pcm=samples;
+-            }
+-            if(block.utc_seconds)*block.utc_seconds+=date_shift;
+-            if (block.tuning) {
+-                block.tuning->offset_hz+=shift;
+-                block.tuning->until_utc+=date_shift;
+-                if(block.tuning->satellite_pass_end_utc)*block.tuning->satellite_pass_end_utc+=date_shift;
+-            }
+-            put(block);
+-        },stop);
+-    };
++    require(expectation=="word"||expectation=="none","Invalid replay expectation");
++    require(expected_payload<=1023,"Invalid 10-bit payload");
++    auto saved=gui::matrix_ui::saved_public_pass(directory);
++    auto& calendars=saved.calendars;
++    auto& source=saved.source;
++    const auto modes=satellite::catalog();
++    const auto mode=std::ranges::find(modes,27607,&satellite::Mode::norad);
++    require(mode!=modes.end(),"SO-50 is absent from the catalog");
++    gui::matrix_ui::SatelliteSettings settings;
++    settings.fill_pass=true;
++    settings.automatic_power=true;
++    settings.watts=50.;
++    settings.courtesy=AveragePower::full;
++    const auto plan=gui::matrix_ui::pass_receive_plans(*mode,mode->uplink_hz,settings);
++    constexpr std::array durations{20.48,5.12,147.456,12.288};
++    require(calendars.size()==durations.size()&&calendars.size()==plan.size(),
++            "Expected the four current SO-50 Auto calendars");
++    for(std::size_t i=0;i<calendars.size();++i) {
++        const auto& a=calendars[i].profile;
++        const auto& b=plan[i].profile;
++        require(a.satellite_channel==SatelliteChannel::scheduled(27607) &&
++                a.fm_compact && !a.so131_narrow && a.fec_channel.text()=="0" &&
++                std::abs(a.mean_word_seconds()-durations[i])<1e-7 &&
++                std::abs(b.mean_word_seconds()-durations[i])<1e-7 &&
++                a.waveform==b.waveform && a.copies==b.copies &&
++                a.mfsk_looks==b.mfsk_looks && a.mfsk_blind_limit==b.mfsk_blind_limit &&
++                a.mfsk_page_search==b.mfsk_page_search && a.mfsk_sparse_utc==b.mfsk_sparse_utc &&
++                a.rf_shift_hz==b.rf_shift_hz && a.receive_audio_center_hz()==b.receive_audio_center_hz() &&
++                a.iq_rate()==b.iq_rate() && a.address_mode==b.address_mode &&
++                calendars[i].search.quiet_slots==satellite_quiet_slots,
++                "SO-50 saved profile differs from the current public Auto planner");
++        std::cout<<"profile="<<i<<" seconds="<<a.mean_word_seconds()<<" looks="<<a.mfsk_looks
++                 <<" copies="<<a.copies<<" blind="<<a.mfsk_blind_limit<<" sparse="<<a.mfsk_sparse_utc
++                 <<" page="<<a.mfsk_page_search<<" rf_shift="<<a.rf_shift_hz
++                 <<" audio_center="<<a.receive_audio_center_hz()<<" quiet="<<calendars[i].search.quiet_slots
++                 <<" fec="<<a.fec_channel.text()<<" channel="<<a.satellite_channel->text()<<'\n';
++    }
++    const auto workspace=workspace_budget_bytes();
++    for(auto& cal:calendars) {
++        cal.search.compute=Compute::cpu;
++        cal.search.workers=2;
++        cal.search.workspace_bytes=workspace;
++        cal.search.keep_detector=true;
++        cal.search.keep_tone_scope=true;
++    }
++    const auto& p=calendars.front().profile;
++    const auto& s=calendars.front().search;
++    const auto alternatives=std::span<const ReceiveAlternative>(calendars).subspan(1);
++    std::cout<<"calendars="<<calendars.size()<<" sample_ppm="<<saved.calibration.sample_ppm
++             <<" correction_hz="<<saved.calibration.shift_hz<<" workspace_bytes="<<workspace<<std::endl;
++    if(date_shift!=0.) {
++        const auto read=source.read;
++        source.read=[read,date_shift](const RecordCapture& put,std::stop_token stop) {
++            read([&](const RecordedCapture& input) {
++                auto block=input;
++                if(block.utc_seconds)*block.utc_seconds+=date_shift;
++                if(block.tuning) {
++                    block.tuning->until_utc+=date_shift;
++                    if(block.tuning->satellite_pass_end_utc)*block.tuning->satellite_pass_end_utc+=date_shift;
++                }
++                put(block);
++            },stop);
++        };
++    }
++    unsigned quiet=0,wrong_address=0,wrong_word=0;
++    bool quiet_order=true;
++    std::vector<std::uint16_t> payload;
++    std::uint64_t gaps=0;
++    double peak=0.,peak_cutoff=0.;
+     unsigned data=0,complete=0,pass_end=0,no_room=0;
++    std::optional<InterruptedSearch> interrupted;
++    unsigned interrupted_data=0,gui_complete=0,gui_pass_end_complete=0,gui_partial=0;
++    using History=gui::matrix_ui::MessageHistory;
++    History history;
++    gui::ui::FieldState signals,detail;
++    history.set_capture_key(Crypto::amateur(),s.quiet_slots);
++    history.set_shellcode(false,signals,detail);
+     Processing last;
+     double offset=std::numeric_limits<double>::infinity();
+     bool correct=true;
+     const auto began=std::chrono::steady_clock::now();
+-    listen(p,Crypto::amateur(),s,"recorded-rs44-no-device",[&](SessionUpdate update) {
++    listen(p,Crypto::amateur(),s,{},[&](SessionUpdate update) {
++        if(update.processing.input_gaps>last.input_gaps)history.gap(signals,detail);
++        gaps=std::max(gaps,update.processing.input_gaps);
++        if(update.processing.energy_maximum.value_or(0)>peak) {
++            peak=*update.processing.energy_maximum;
++            peak_cutoff=update.processing.energy_maximum_cutoff.value_or(0);
++        }
+         for (const auto& r:update.receipts) {
++            history.accept(r,signals,detail,1,p.iq_rate());
++            const auto result=history.take_completion();
++            const bool full=result==History::Completion::received || result==History::Completion::pass_end_complete;
++            gui_complete+=full;
++            gui_pass_end_complete+=result==History::Completion::pass_end_complete;
++            gui_partial+=result==History::Completion::pass_end||result==History::Completion::incomplete;
+             std::cout<<"receipt="<<int(r.decision)<<" ordinal="<<r.ordinal
+-                <<" score="<<r.score<<" cutoff="<<r.cutoff<<" carrier="<<r.carrier_hz;
++                <<" score="<<r.score<<" cutoff="<<r.cutoff<<" carrier="<<r.carrier_hz
++                <<" clock_ppm="<<r.clock_ppm<<" drift_hz_s="<<r.drift_hz_per_second
++                <<" first_sample="<<r.first_sample<<" word_end_sample="<<r.word_end_sample
++                <<" missing_prefix="<<r.missing_prefix_samples<<" missing_suffix="<<r.missing_suffix_samples
++                <<" pass_end="<<r.satellite_pass_end<<" no_room="<<r.satellite_pass_no_room
++                <<" gui_completion="<<int(result);
+             if(update.receive_calendar)std::cout<<" calendar="<<*update.receive_calendar;
+             if(r.payload)std::cout<<" payload="<<*r.payload;
+             std::cout<<'\n';
+             if(r.decision==Decision::data) {
+                 ++data;
+-                correct &= r.payload==1004 && r.ordinal==878304252 && r.score>=r.cutoff;
++                wrong_address+=r.ordinal!=expected_ordinal;
++                wrong_word+=r.payload!=expected_payload;
++                if(r.payload)payload.push_back(*r.payload);
++                interrupted_data+=r.missing_suffix_samples!=0;
++                correct &= r.payload==expected_payload && r.ordinal==expected_ordinal && r.score>=r.cutoff;
++            }
++            if(r.decision==Decision::quiet||(r.decision==Decision::complete&&!r.satellite_pass_end)) {
++                ++quiet;
++                quiet_order &= data==1 && !complete && r.ordinal==expected_ordinal+10ULL*quiet &&
++                    ((r.decision==Decision::complete)==(quiet==satellite_quiet_slots));
+             }
+             if(r.decision==Decision::complete) {
+                 ++complete;pass_end+=r.satellite_pass_end;no_room+=r.satellite_pass_no_room;
+             }
+         }
+         last=std::move(update.processing);
++        if(last.interrupted_search)interrupted=last.interrupted_search;
+         if (last.carrier_acquisition && last.carrier_acquisition->offset_hz!=offset) {
+             offset=last.carrier_acquisition->offset_hz;
+             std::cout<<"scout sample="<<last.received<<" offset="<<offset
+-                <<" supported="<<last.carrier_acquisition->supported<<'\n';
++                <<" prior="<<last.carrier_acquisition->prior_hz<<" supported="<<last.carrier_acquisition->supported<<'\n';
+         }
+-    },{}, {}, {}, {},false,{},audio::ChannelMode::left_mono,{},alternatives, {}, {}, &source);
+-    std::cout<<"SUMMARY shift="<<shift<<" date_shift="<<date_shift<<" noise_rms="<<noise_rms
++    },{}, {}, {}, {},false,{},audio::ChannelMode::left_mono,saved.calibration,alternatives, {}, {}, &source);
++    if(interrupted)std::cout<<"interrupted_search candidates="<<interrupted->candidates
++        <<" calendar="<<interrupted->calendar<<" missing_suffix="<<interrupted->missing_suffix_samples
++        <<" score="<<interrupted->score<<" cutoff="<<interrupted->cutoff
++        <<" admitted="<<interrupted->admitted<<'\n';
++    const bool intact=data==1&&correct&&quiet_order&&quiet==satellite_quiet_slots&&complete==1&&
++        !gaps&&!pass_end&&!interrupted_data&&gui_complete==1&&!gui_partial&&!history.awaiting_completion();
++    const bool text_match=intact&&payload.size()==1&&
++        decode_message(MessageKind::text,payload).text==Bytes{'a','b','3','p','i'};
++    std::cout<<"SUMMARY date_shift="<<date_shift<<" wrong_address="<<wrong_address<<" wrong_word="<<wrong_word
++        <<" quiet_slots="<<quiet<<" quiet_order="<<quiet_order<<" intact="<<intact<<" ab3pi="<<text_match
+         <<" DATA="<<data<<" complete="<<complete
+-        <<" pass_end="<<pass_end<<" no_room="<<no_room<<" gaps="<<last.input_gaps
+-        <<" maximum="<<last.energy_maximum.value_or(0)
+-        <<" cutoff="<<last.energy_maximum_cutoff.value_or(0)<<" workers="<<last.workers
++        <<" gui_complete="<<gui_complete<<" gui_pass_end_complete="<<gui_pass_end_complete
++        <<" gui_partial="<<gui_partial<<" gui_pending="<<history.awaiting_completion()
++        <<" interrupted="<<bool(interrupted)<<" interrupted_data="<<interrupted_data
++        <<" interrupted_admitted="<<(interrupted&&interrupted->admitted)
++        <<" pass_end="<<pass_end<<" no_room="<<no_room<<" gaps="<<gaps
++        <<" maximum="<<peak<<" cutoff="<<peak_cutoff<<" workers="<<last.workers
++        <<" route="<<last.route<<" received="<<last.received<<" scored_through="<<last.scored_through
+         <<" peak_backlog="<<last.peak_backlog_samples
+         <<" seconds="<<std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count()<<'\n';
+-    require(correct,"Recorded acquisition admitted an incorrect payload or address");
+-    if(std::abs(date_shift)>12.||expectation=="none")require(data==0,"Negative control admitted recorded DATA");
+-    else if(expectation=="word"||(date_shift==0. && !noise_rms && (shift==0. || shift==320.)))
+-        require(data==1&&complete==1&&pass_end==1&&no_room==1,
+-                "RS-44 replay did not recover its word and establish completion at pass end");
++    require(!gaps,"Recorded input gap");
++    if(expectation=="none")require(!data&&!complete&&!gui_complete,"Negative control admitted DATA or closure");
++    else {
++        require(correct,"Recorded acquisition admitted a wrong payload, address or score");
++        require(data==1,"SO-50 replay did not recover exactly one DATA word");
++        require(intact&&text_match,"SO-50 replay did not establish intact five-quiet completion and ab3pi");
++    }
+ }
+ }
+ 
+ int main(int argc,char** argv) try {
+     std::cout<<std::setprecision(12);
+-    if (argc>=3 && argc<=7 && (std::string_view(argv[1])=="--rs44"||std::string_view(argv[1])=="--rs44-auto")) {
+-        rs44_capture(argv[2],argc>=4?std::stod(argv[3]):0.,argc>=5?std::stod(argv[4]):0.,
+-                     std::string_view(argv[1])=="--rs44-auto",argc>=6?std::stod(argv[5]):0.,argc>=7?argv[6]:"");
++    if (argc==7&&std::string_view(argv[1])=="--so50") {
++        so50_capture(argv[2],std::stod(argv[3]),argv[4],std::stoull(argv[5]),std::stoull(argv[6]));
+         return 0;
+     }
+-    require(argc==1,"usage: test_matrix_capture_replay [--rs44|--rs44-auto capture-directory [mixer-shift-hz [utc-shift-seconds [noise-rms [word|none]]]]]");
++    require(argc==1,"usage: test_matrix_capture_replay_so50 [--so50 DIR UTC_SHIFT_S word|none ORDINAL PAYLOAD]");
+     exact_capture();
+     dated_capture_origin();
+     clock_loss();

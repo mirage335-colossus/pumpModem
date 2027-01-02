@@ -1,0 +1,116 @@
+Sat Jan  2 04:52:47 UTC 2027
+c++ (Debian 14.2.0-19) 14.2.0
+a8f5407e8cd8e0c8008f581ea3494c98d0c527b0c1b72d926dcada0c88ceb8c3  build/dev/libdatapump_matrix.a
+c2395db6c7807a1c2e510daec5781b06b985798acefe6a1c995cd90aff7c28a8  build/dev/libdatapump_fft.a
+1086934a1f306387960722b33ddf517416123ae3daa02aa3974886508a057aa7  tests/test_matrix_satellite_recordings.cpp
+6484a2ca765e0400067728218d6d338ca1c7adc06512c792864bd79a9a2402de  tests/matrix_field_capture.hpp
+6dd4cf876fb5c735b09c7c0063b8eade47444b345f7eca2d1414d9ad3c1ff991  analysis/margin-noise.cpp
+4e092ce8edd048d5cf8143314a485c73e5362bbdb964f6072f12f536f4132301  analysis/margin-morning-replay.cpp
+158af82ac95fa73b4d6127c43c672859bd347e03731299770a327c6b302bb85c  comparison/data-snr.cpp
+478ae566325caa700be515f4e4a58d03d77ff5c5c48f1caf5e42883533081a29  comparison/data-tones.csv
+acb02ba2dc770ffc2fb253f7380b37d278dbce8460e0e1f2a042f1015d955789  comparison/data-ny-tones.csv
+96c8f5cec2f5522a0de2f1d0cb5ed5ccb512970668ddb17dc95c99901f77841e  ao73-margin.cpp
+cfd13b282f2e11deef245d788dc44ef560a65bf6cbad7bdbd8a767f5b62a28b3  ao73-spectrum.cpp
+30ef8ea84ff53ae7352fc08fc2ed22ddecff4b0a1cab9c5bccd2d7d1fe283add  ao73-run.sh
+NY35.cf32: OK
+NM8 start=1798495904.131083250 bytes=20414314 frames=40504900 projected=240000 centre_Hz=1481 dt_s=0.192000000
+NM35 start=1798495904.128916502 bytes=16530522 frames=32798900 projected=248000 centre_Hz=1622 dt_s=0.176000000
+e23df28373885dece3c6a659664f8868d47a392cccaf0fd7163139eda5e258d9  NY35.cf32
+NY35 DATA ordinal=585433792 sample=39512 score=11.885145 cutoff=9.107371 seconds=29.941250 words=1 quiet=5 complete=1
+projected NY35 tones=96 contrast_dB=7.70540 SNR_100_Hz_dB=6.89820 center_sum=94921.73085 flank_sum=16099.99687
+target_noise_rise_dB=1.000 observed_quiet_power_rise_dB=1.001 second_quiet_half_relative_dB=0.010 seed=39444
+NY35 DATA ordinal=585433792 sample=39512 score=11.531218 cutoff=9.107371 seconds=29.941250 words=1 quiet=5 complete=1
+projected NY35 tones=96 contrast_dB=6.40703 SNR_100_Hz_dB=5.27917 center_sum=93912.41113 flank_sum=21479.31269
+target_noise_rise_dB=1.000 observed_quiet_power_rise_dB=0.988 second_quiet_half_relative_dB=0.010 seed=50003
+NY35 DATA ordinal=585433792 sample=39512 score=11.387083 cutoff=9.107371 seconds=29.941250 words=1 quiet=5 complete=1
+projected NY35 tones=96 contrast_dB=6.99154 SNR_100_Hz_dB=6.02289 center_sum=97176.13852 flank_sum=19427.01328
+target_noise_rise_dB=1.000 observed_quiet_power_rise_dB=1.002 second_quiet_half_relative_dB=0.010 seed=7100
+NY35 DATA ordinal=585433792 sample=39512 score=11.422765 cutoff=9.107371 seconds=29.941250 words=1 quiet=5 complete=1
+projected NY35 tones=96 contrast_dB=6.79683 SNR_100_Hz_dB=5.77815 center_sum=102009.49609 flank_sum=21328.34809
+target_noise_rise_dB=3.000 observed_quiet_power_rise_dB=3.001 second_quiet_half_relative_dB=0.010 seed=39444
+NY35 DATA ordinal=585433792 sample=39512 score=11.304329 cutoff=9.107371 seconds=29.941250 words=1 quiet=5 complete=1
+projected NY35 tones=96 contrast_dB=4.60045 SNR_100_Hz_dB=2.75157 center_sum=101139.97673 flank_sum=35065.29973
+target_noise_rise_dB=3.000 observed_quiet_power_rise_dB=2.985 second_quiet_half_relative_dB=0.010 seed=50003
+NY35 DATA ordinal=585433792 sample=39512 score=9.524199 cutoff=9.107371 seconds=29.941250 words=1 quiet=5 complete=1
+projected NY35 tones=96 contrast_dB=5.53524 SNR_100_Hz_dB=4.11122 center_sum=107506.38110 flank_sum=30054.53857
+target_noise_rise_dB=3.000 observed_quiet_power_rise_dB=3.002 second_quiet_half_relative_dB=0.010 seed=7100
+NY35 seconds=29.941250 words=0 quiet=0 complete=0
+projected NY35 tones=96 contrast_dB=5.25998 SNR_100_Hz_dB=3.72425 center_sum=116889.90290 flank_sum=34816.04642
+target_noise_rise_dB=6.000 observed_quiet_power_rise_dB=6.001 second_quiet_half_relative_dB=0.010 seed=39444
+NY35 DATA ordinal=585433792 sample=39512 score=9.497339 cutoff=9.107371 seconds=29.941250 words=1 quiet=5 complete=1
+projected NY35 tones=96 contrast_dB=2.54132 SNR_100_Hz_dB=-0.99481 center_sum=126840.81822 flank_sum=70652.45890
+target_noise_rise_dB=6.000 observed_quiet_power_rise_dB=5.987 second_quiet_half_relative_dB=0.010 seed=50003
+NY35 seconds=29.941250 words=0 quiet=0 complete=0
+projected NY35 tones=96 contrast_dB=3.65147 SNR_100_Hz_dB=1.19974 center_sum=137775.54799 flank_sum=59432.65996
+target_noise_rise_dB=6.000 observed_quiet_power_rise_dB=6.002 second_quiet_half_relative_dB=0.010 seed=7100
+NY35 seconds=29.941250 words=0 quiet=0 complete=0
+projected NY35 tones=96 contrast_dB=3.39677 SNR_100_Hz_dB=0.74134 center_sum=153776.46262 flank_sum=70341.68327
+target_noise_rise_dB=9.000 observed_quiet_power_rise_dB=9.001 second_quiet_half_relative_dB=0.010 seed=39444
+NY35 seconds=29.941250 words=0 quiet=0 complete=0
+projected NY35 tones=96 contrast_dB=1.16280 SNR_100_Hz_dB=-5.12843 center_sum=183874.32419 flank_sum=140682.83452
+target_noise_rise_dB=9.000 observed_quiet_power_rise_dB=8.990 second_quiet_half_relative_dB=0.010 seed=50003
+NY35 seconds=29.941250 words=0 quiet=0 complete=0
+projected NY35 tones=96 contrast_dB=2.27403 SNR_100_Hz_dB=-1.62337 center_sum=200403.52524 flank_sum=118714.15070
+target_noise_rise_dB=9.000 observed_quiet_power_rise_dB=9.001 second_quiet_half_relative_dB=0.010 seed=7100
+NY35 seconds=29.941250 words=0 quiet=0 complete=0
+projected NY35 tones=96 contrast_dB=2.03478 SNR_100_Hz_dB=-2.23563 center_sum=224368.70748 flank_sum=140437.89455
+dc222d6aad187785e6e06d7f330dfe45f54eb2895c19d0ec438143b8b6cf10bf  NM8.cf32
+NM8 DATA ordinal=585448121 sample=44184 score=9.904565 cutoff=9.107371 seconds=30.000000 words=1 quiet=5 complete=1
+projected NM8 tones=96 contrast_dB=6.06480 SNR_100_Hz_dB=4.83005 center_sum=75528.14794 flank_sum=18690.84422
+target_noise_rise_dB=1.000 observed_quiet_power_rise_dB=0.984 second_quiet_half_relative_dB=0.152 seed=39444
+NM8 DATA ordinal=585448121 sample=44184 score=9.498133 cutoff=9.107371 seconds=30.000000 words=1 quiet=5 complete=1
+projected NM8 tones=96 contrast_dB=5.31910 SNR_100_Hz_dB=3.80822 center_sum=79266.54465 flank_sum=23290.56305
+target_noise_rise_dB=1.000 observed_quiet_power_rise_dB=1.019 second_quiet_half_relative_dB=0.152 seed=50003
+NM8 DATA ordinal=585448121 sample=44248 score=10.264796 cutoff=9.107371 seconds=30.000000 words=1 quiet=5 complete=1
+projected NM8 tones=96 contrast_dB=5.26299 SNR_100_Hz_dB=3.72855 center_sum=79553.42806 flank_sum=23678.79672
+target_noise_rise_dB=1.000 observed_quiet_power_rise_dB=1.025 second_quiet_half_relative_dB=0.152 seed=7100
+NM8 seconds=30.000000 words=0 quiet=0 complete=0
+projected NM8 tones=96 contrast_dB=5.30826 SNR_100_Hz_dB=3.79286 center_sum=79320.01410 flank_sum=23364.52334
+target_noise_rise_dB=3.000 observed_quiet_power_rise_dB=2.981 second_quiet_half_relative_dB=0.152 seed=39444
+NM8 seconds=30.000000 words=0 quiet=0 complete=0
+projected NM8 tones=96 contrast_dB=4.08785 SNR_100_Hz_dB=1.94018 center_sum=91846.44882 flank_sum=35832.54600
+target_noise_rise_dB=3.000 observed_quiet_power_rise_dB=3.023 second_quiet_half_relative_dB=0.152 seed=50003
+NM8 DATA ordinal=585448121 sample=44248 score=9.795212 cutoff=9.107371 seconds=30.000000 words=1 quiet=5 complete=1
+projected NM8 tones=96 contrast_dB=3.89481 SNR_100_Hz_dB=1.61900 center_sum=91259.28675 flank_sum=37221.70178
+target_noise_rise_dB=3.000 observed_quiet_power_rise_dB=3.030 second_quiet_half_relative_dB=0.152 seed=7100
+NM8 seconds=30.000000 words=0 quiet=0 complete=0
+projected NM8 tones=96 contrast_dB=4.02386 SNR_100_Hz_dB=1.83476 center_sum=91470.97469 flank_sum=36215.76121
+target_noise_rise_dB=6.000 observed_quiet_power_rise_dB=5.983 second_quiet_half_relative_dB=0.152 seed=39444
+NM8 seconds=30.000000 words=0 quiet=0 complete=0
+projected NM8 tones=96 contrast_dB=2.62812 SNR_100_Hz_dB=-0.80126 center_sum=126971.03500 flank_sum=69325.43084
+target_noise_rise_dB=6.000 observed_quiet_power_rise_dB=6.020 second_quiet_half_relative_dB=0.152 seed=50003
+NM8 seconds=30.000000 words=0 quiet=0 complete=0
+projected NM8 tones=96 contrast_dB=2.24458 SNR_100_Hz_dB=-1.69597 center_sum=122987.60785 flank_sum=73350.53791
+target_noise_rise_dB=6.000 observed_quiet_power_rise_dB=6.026 second_quiet_half_relative_dB=0.152 seed=7100
+NM8 seconds=30.000000 words=0 quiet=0 complete=0
+projected NM8 tones=96 contrast_dB=2.48367 SNR_100_Hz_dB=-1.12605 center_sum=125081.50789 flank_sum=70603.49568
+f9f4adfa9afc055389e4c9e67f3570c5d060a6cd63d31503a789f6d6c7704992  NM35.cf32
+NM35 DATA ordinal=585448091 sample=62680 score=12.349940 cutoff=9.107371 seconds=31.000000 words=1 quiet=5 complete=1
+projected NM35 tones=96 contrast_dB=15.27389 SNR_100_Hz_dB=15.14299 center_sum=608495.46067 flank_sum=18066.27494
+target_noise_rise_dB=6.000 observed_quiet_power_rise_dB=6.000 second_quiet_half_relative_dB=0.215 seed=39444
+NM35 DATA ordinal=585448091 sample=62680 score=14.153671 cutoff=9.107371 seconds=31.000000 words=1 quiet=5 complete=1
+projected NM35 tones=96 contrast_dB=10.27530 SNR_100_Hz_dB=9.84726 center_sum=637894.85945 flank_sum=59871.35070
+target_noise_rise_dB=6.000 observed_quiet_power_rise_dB=5.991 second_quiet_half_relative_dB=0.215 seed=50003
+NM35 DATA ordinal=585448091 sample=62680 score=14.628317 cutoff=9.107371 seconds=31.000000 words=1 quiet=5 complete=1
+projected NM35 tones=96 contrast_dB=10.25785 SNR_100_Hz_dB=9.82800 center_sum=665561.71668 flank_sum=62719.58056
+target_noise_rise_dB=6.000 observed_quiet_power_rise_dB=5.997 second_quiet_half_relative_dB=0.215 seed=7100
+NM35 DATA ordinal=585448091 sample=62680 score=13.868328 cutoff=9.107371 seconds=31.000000 words=1 quiet=5 complete=1
+projected NM35 tones=96 contrast_dB=10.53658 SNR_100_Hz_dB=10.13473 center_sum=654194.59439 flank_sum=57816.14341
+target_noise_rise_dB=9.000 observed_quiet_power_rise_dB=9.000 second_quiet_half_relative_dB=0.215 seed=39444
+NM35 DATA ordinal=585448091 sample=62680 score=11.771835 cutoff=9.107371 seconds=31.000000 words=1 quiet=5 complete=1
+projected NM35 tones=96 contrast_dB=7.72599 SNR_100_Hz_dB=6.92299 center_sum=683325.54618 flank_sum=115352.88949
+target_noise_rise_dB=9.000 observed_quiet_power_rise_dB=8.993 second_quiet_half_relative_dB=0.215 seed=50003
+NM35 DATA ordinal=585448091 sample=62680 score=12.003259 cutoff=9.107371 seconds=31.000000 words=1 quiet=5 complete=1
+projected NM35 tones=96 contrast_dB=7.86352 SNR_100_Hz_dB=7.08792 center_sum=729457.57621 flank_sum=119302.11765
+target_noise_rise_dB=9.000 observed_quiet_power_rise_dB=8.997 second_quiet_half_relative_dB=0.215 seed=7100
+NM35 DATA ordinal=585448091 sample=62680 score=11.610781 cutoff=9.107371 seconds=31.000000 words=1 quiet=5 complete=1
+projected NM35 tones=96 contrast_dB=8.03924 SNR_100_Hz_dB=7.29719 center_sum=710483.24882 flank_sum=111591.15371
+target_noise_rise_dB=12.000 observed_quiet_power_rise_dB=12.000 second_quiet_half_relative_dB=0.215 seed=39444
+NM35 DATA ordinal=585448091 sample=62680 score=9.980075 cutoff=9.107371 seconds=31.000000 words=1 quiet=5 complete=1
+projected NM35 tones=96 contrast_dB=5.36108 SNR_100_Hz_dB=3.86755 center_sum=776695.26861 flank_sum=226017.77821
+target_noise_rise_dB=12.000 observed_quiet_power_rise_dB=11.995 second_quiet_half_relative_dB=0.215 seed=50003
+NM35 DATA ordinal=585448091 sample=62680 score=9.793959 cutoff=9.107371 seconds=31.000000 words=1 quiet=5 complete=1
+projected NM35 tones=96 contrast_dB=5.66713 SNR_100_Hz_dB=4.29323 center_sum=851824.44372 flank_sum=231013.22071
+target_noise_rise_dB=12.000 observed_quiet_power_rise_dB=11.998 second_quiet_half_relative_dB=0.215 seed=7100
+NM35 DATA ordinal=585448091 sample=62680 score=10.136804 cutoff=9.107371 seconds=31.000000 words=1 quiet=5 complete=1
+projected NM35 tones=96 contrast_dB=5.73264 SNR_100_Hz_dB=4.38285 center_sum=820886.38215 flank_sum=219290.36168

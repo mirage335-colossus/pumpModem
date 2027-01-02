@@ -1,0 +1,56 @@
+--- paired.cpp
++++ ar-paired.cpp
+@@ -1,4 +1,4 @@
+-// Offline measurement of the two +3000 Hz IF projections of the LV2 recording.
++// Offline measurement of the raw Arkansas recording before and after added noise.
+ // The target coordinates are retrospective. No decoder consumes this report.
+ #include <algorithm>
+ #include <array>
+@@ -25,8 +25,8 @@
+ namespace fs = std::filesystem;
+ constexpr int nfft = 12000, bins = nfft/2 + 1;
+ constexpr double df = 48000. / nfft;
+-constexpr double lag_adjust = .1716;
+-constexpr double displacement = 3000., frozen = -352., gain = .25;
++constexpr double series_origin = 1798854350.60;  // Within 5 ms, for rounding to 125 ms grid only.
++constexpr double displacement = 0., frozen = -992., gain = .125;
+ 
+ using Row = std::vector<std::string>;
+ using Spectrum = std::array<float, bins>;
+@@ -111,7 +111,8 @@
+     read_rows(series, ',', [&](const Row& row) {
+         if (row.at(22) != "1" || row.at(27) != "1") return; // both frozen apertures valid
+         if (row.at(15) != "1") throw std::runtime_error("Unqualified source fit");
+-        const double t = std::stod(row.at(0)) + lag_adjust;
++        const auto hop = std::llround((std::stod(row.at(0)) - series_origin) * 8.);
++        const double t = 1798854800. + (hop * 6000 - 21562820) / 48000.;
+         auto next = std::upper_bound(tracked.begin(), tracked.end(), t,
+                                      [](double time, const Block& b) { return time < b.utc; });
+         if (next == tracked.begin()) throw std::runtime_error("Missing signal at start");
+@@ -207,7 +208,7 @@
+ } // namespace
+ 
+ int main(int argc, char** argv) try {
+-    if (argc != 5) throw std::runtime_error("Usage: paired BASELINE_DIR NOISY_DIR RAW_DIR LV2-SERIES.csv");
++    if (argc != 5) throw std::runtime_error("Usage: paired BASELINE_DIR NOISY_DIR RAW_DIR AR-SERIES.csv");
+     const fs::path base = argv[1], stress = argv[2], raw = argv[3];
+     const auto map = read_map(base);
+     if (map != read_map(stress)) throw std::runtime_error("Tuning metadata differs");
+@@ -215,13 +216,13 @@
+     const auto a = base/"capture.f32le", b = stress/"capture.f32le";
+     const auto x = measure(a, views), y = measure(b, views);
+     std::cout << std::setprecision(12)
+-              << "method=native FFTW float 12000-sample Hann, 4 Hz-bin power, 250 ms windows at the source LV2 series' valid frozen tone centers\n"
+-              << "window_center_alignment=source series UTC + 0.1716 s (prior tone_snr assumed packet lag 0.170 s; fixture origin has +0.0016 s p01 adjustment)\n"
+-              << "tone_coordinate=expected_audio_hz + (-352 Hz - series residual_hz) + 3000 Hz + stress applied_audio_center_hz - raw applied_audio_center_hz\n";
++              << "method=native FFTW float 12000-sample Hann, 4 Hz-bin power, 250 ms windows at the source AR series' valid frozen tone centers\n"
++              << "window_center_alignment=125 ms series grid mapped by exact original frame, first_source_frame=21562820\n"
++              << "tone_coordinate=expected_audio_hz + (-992 Hz - series residual_hz) + 0 Hz + stress applied_audio_center_hz - raw applied_audio_center_hz\n";
+     report(20, x.narrow, y.narrow);
+     report(48, x.wide, y.wide);
+     report_noise(a, b);
+-    std::cout << "added_noise_expected_rms=0.26\ninput_assumption=expected tone bins are retrospective only; source GUI/receiver input is unchanged\n";
++    std::cout << "input_assumption=expected tone bins are retrospective only; source GUI/receiver input is unchanged\n";
+ } catch (const std::exception& error) {
+     std::cerr << error.what() << '\n';
+     return 1;

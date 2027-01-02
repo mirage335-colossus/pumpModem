@@ -1,0 +1,24 @@
+trial=AR-1807A-0 fixture=AR-1807A-0 expectation=word ordinal=878207044 payload=1004 utc_shift=0
+832c27b9313b0cf1a58bde90c213d029ed67a7c0ddcae520f173aa80d3720f69  session.txt
+9333bdbd6553b541a8934d2c54117bbb32c43ac5ba259c3622831483a7e7d96d  capture.tsv
+748d720382bae1f7eeb1ad738006eb9d982061d54b64482105ae37483b7e6ab4  capture.f32le
+pcm_bytes=29184000
+profile=0 seconds=20.48 looks=2 copies=20 blind=5 sparse=0 page=0 rf_shift=145848350 audio_center=1650 quiet=5 fec=0 channel=SO-50/scheduled
+profile=1 seconds=5.12 looks=1 copies=5 blind=5 sparse=0 page=0 rf_shift=145848350 audio_center=1650 quiet=5 fec=0 channel=SO-50/scheduled
+profile=2 seconds=147.456 looks=4 copies=72 blind=1 sparse=1 page=0 rf_shift=145848350 audio_center=1650 quiet=5 fec=0 channel=SO-50/scheduled
+profile=3 seconds=12.288 looks=2 copies=6 blind=1 sparse=1 page=0 rf_shift=145848350 audio_center=1650 quiet=5 fec=0 channel=SO-50/scheduled
+calendars=4 sample_ppm=0 correction_hz=0 workspace_bytes=2438433792
+scout sample=2356 offset=1000 prior=1000 supported=0
+scout sample=197156 offset=-2203.125 prior=1000 supported=1
+receipt=0 ordinal=878207044 score=11.0124740601 cutoff=9.01508331299 carrier=31.25 clock_ppm=0 drift_hz_s=0 first_sample=192472 word_end_sample=356312 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 calendar=0 payload=1004
+scout sample=479556 offset=-2625 prior=1000 supported=1
+scout sample=511556 offset=-2953.125 prior=1000 supported=1
+receipt=1 ordinal=878207054 score=4.49750518799 cutoff=7.07247447968 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=356312 word_end_sample=520152 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 calendar=0
+scout sample=527556 offset=-2578.125 prior=1000 supported=1
+receipt=1 ordinal=878207064 score=3.83658671379 cutoff=7.07247447968 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=520152 word_end_sample=683992 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 calendar=0
+scout sample=719556 offset=-1171.875 prior=1000 supported=1
+receipt=1 ordinal=878207074 score=3.39706110954 cutoff=7.07247447968 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=683992 word_end_sample=847832 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 calendar=0
+receipt=1 ordinal=878207084 score=3.49971652031 cutoff=7.07247447968 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=847832 word_end_sample=1011672 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 calendar=0
+receipt=3 ordinal=878207094 score=3.8776974678 cutoff=7.07247447968 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=1011672 word_end_sample=1175512 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=1 calendar=0
+SUMMARY date_shift=0 wrong_address=0 wrong_word=0 quiet_slots=5 quiet_order=1 intact=1 ab3pi=1 DATA=1 complete=1 gui_complete=1 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=11.0124740601 cutoff=9.01508331299 workers=2 route=CPU received=1215940 scored_through=1175448 peak_backlog=912275 seconds=23.1929474
+exit=0

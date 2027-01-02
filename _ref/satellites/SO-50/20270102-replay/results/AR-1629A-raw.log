@@ -1,0 +1,16 @@
+trial=AR-1629A-raw fixture=AR-1629A-raw expectation=word ordinal=878204114 payload=1004 utc_shift=0
+832c27b9313b0cf1a58bde90c213d029ed67a7c0ddcae520f173aa80d3720f69  session.txt
+225c4f468757748a66d7498e533a4800009d28e968a386f5c3dfe3cdb828a5dd  capture.tsv
+df23cc0477ad3703797acd8c509f6f40bef995805ee1794ed6145868bb3072c0  capture.f32le
+pcm_bytes=29184000
+profile=0 seconds=20.48 looks=2 copies=20 blind=5 sparse=0 page=0 rf_shift=145848350 audio_center=1650 quiet=5 fec=0 channel=SO-50/scheduled
+profile=1 seconds=5.12 looks=1 copies=5 blind=5 sparse=0 page=0 rf_shift=145848350 audio_center=1650 quiet=5 fec=0 channel=SO-50/scheduled
+profile=2 seconds=147.456 looks=4 copies=72 blind=1 sparse=1 page=0 rf_shift=145848350 audio_center=1650 quiet=5 fec=0 channel=SO-50/scheduled
+profile=3 seconds=12.288 looks=2 copies=6 blind=1 sparse=1 page=0 rf_shift=145848350 audio_center=1650 quiet=5 fec=0 channel=SO-50/scheduled
+calendars=4 sample_ppm=0 correction_hz=0 workspace_bytes=2417089536
+scout sample=2356 offset=1000 prior=1000 supported=0
+scout sample=212756 offset=-2390.625 prior=1000 supported=1
+scout sample=367556 offset=-3000 prior=1000 supported=1
+SUMMARY date_shift=0 wrong_address=0 wrong_word=0 quiet_slots=0 quiet_order=1 intact=0 ab3pi=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=5.97674369812 cutoff=9.01508331299 workers=2 route=CPU received=1215940 scored_through=1215811 peak_backlog=912275 seconds=69.023833371
+SO-50 replay did not recover exactly one DATA word
+exit=1

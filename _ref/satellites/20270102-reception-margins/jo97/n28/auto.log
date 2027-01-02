@@ -1,0 +1,9 @@
+manifest_calendars=6 operational_index=0 calendars=6 looks=80,40,20,10,2,1 blind=7,8,7,7,6,5 rf_shift=435102225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=3269329920
+scout sample=2200 offset=-1700 prior=-1700 supported=0
+scout sample=2175400 offset=-1875 prior=-1700 supported=1
+receipt=0 ordinal=878350546 score=9.39251232147 cutoff=8.94615268707 carrier=0 first_sample=626712 word_end_sample=2592989 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 calendar=0 payload=1004
+receipt=3 ordinal=878350666 score=0 cutoff=0 carrier=0 first_sample=4423500 word_end_sample=4423500 missing_prefix=0 missing_suffix=0 pass_end=1 no_room=1 gui_completion=4 calendar=0
+scout sample=4439586 offset=-1700 prior=-1700 supported=0
+interrupted_search candidates=640 calendar=5 missing_suffix=3122 score=4.67733716965 cutoff=9.60659980774 admitted=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=1 complete=1 gui_complete=1 gui_pass_end_complete=1 gui_partial=0 gui_pending=0 interrupted=1 interrupted_data=0 interrupted_admitted=0 pass_end=1 no_room=1 gaps=1 maximum=9.39251232147 cutoff=8.94615268707 workers=2 route=CPU received=4543570 scored_through=4535952 peak_backlog=3945446 seconds=272.125025143
+exit=0

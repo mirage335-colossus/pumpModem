@@ -1,0 +1,5 @@
+case	kind	launch_utc	opening_view_utc	final_screenshot_utc	expected_utc_address	text	displayed_utc_addresses	message_label	application_status
+AR-1807A-raw	original recording	2027-01-02T04:49:32.925054087Z	2027-01-02T04:49:45.799389737Z	2027-01-02T04:50:51.208910968Z	878207044	ab3pi	878207044–878207094	Possible text	Recorded pass ended after scored message completion · replay only
+AR-1629B-raw	original earlier pass	2027-01-02T04:50:52.001648158Z	2027-01-02T04:51:05.008869692Z	2027-01-02T04:53:15.863594701Z	878204197			No received signals yet	Recorded pass ended without scored message completion · replay only
+AR24-n1	tracked recording with added noise	2027-01-02T04:53:54.728848311Z	2027-01-02T04:54:07.648377225Z	2027-01-02T04:55:07.954216927Z	878207044	ab3pi	878207044–878207094	Possible text	Recorded pass ended after scored message completion · replay only
+AR-1807B-raw	cancelled transmission control	2027-01-02T04:55:08.822658961Z	2027-01-02T04:55:21.645190718Z	2027-01-02T04:56:29.255323319Z	878207117			No received signals yet	Recorded pass ended without scored message completion · replay only

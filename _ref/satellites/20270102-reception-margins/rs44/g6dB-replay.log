@@ -1,0 +1,6 @@
+fixture=NG5P-raw-g6dB mixer_shift=0 utc_shift=0 RMS=0 expectation=word
+calendars=1 looks=160
+receipt=0 ordinal=878347131 score=14.6417360306 cutoff=8.8509349823 carrier=0 payload=1004
+receipt=3 ordinal=878347371 score=0 cutoff=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=1 complete=1 pass_end=1 no_room=1 gaps=1 maximum=14.6417360306 cutoff=8.8509349823 workers=2 peak_backlog=2497792 seconds=72.960910592
+real=73.047 user=86.511 system=1.173

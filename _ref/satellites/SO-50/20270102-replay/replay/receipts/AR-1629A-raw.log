@@ -1,0 +1,10 @@
+origin_p01=1798561804.8735833 first_frame=9436724 frames=7296000 start=1798562001.4719999 end_exclusive=1798562153.4719999 rows=3508 projection=raw center_low=2391.4280042648315 center_high=2429.3600077629089 dial_low=436792326 dial_high=436799907
+offset_hz=0.000000 uplink_hz=145850000.000000 downlink_hz=436795000.000000 AF_hz=1650.000000
+offset_hz=0.000000 uplink_hz=145850000.000000 downlink_hz=436795000.000000 AF_hz=1650.000000
+calendar=0 waveform=6 looks=2 copies=20 blind=5 page=0 address=1 FEC=0 word_s=20.48 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+calendar=1 waveform=5 looks=1 copies=5 blind=5 page=0 address=1 FEC=0 word_s=5.12 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+calendar=2 waveform=6 looks=4 copies=72 blind=1 page=0 address=1 FEC=0 word_s=147.456 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+calendar=3 waveform=5 looks=2 copies=6 blind=1 page=0 address=1 FEC=0 word_s=12.288 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+832c27b9313b0cf1a58bde90c213d029ed67a7c0ddcae520f173aa80d3720f69  AR-1629A-raw/session.txt
+225c4f468757748a66d7498e533a4800009d28e968a386f5c3dfe3cdb828a5dd  AR-1629A-raw/capture.tsv
+df23cc0477ad3703797acd8c509f6f40bef995805ee1794ed6145868bb3072c0  AR-1629A-raw/capture.f32le

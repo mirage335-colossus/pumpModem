@@ -1,0 +1,23 @@
+AR-1629A-raw/session.txt: OK
+AR-1629A-raw/capture.tsv: OK
+AR-1629A-raw/capture.f32le: OK
+AR-1629B-raw/session.txt: OK
+AR-1629B-raw/capture.tsv: OK
+AR-1629B-raw/capture.f32le: OK
+AR-1807A-0/session.txt: OK
+AR-1807A-0/capture.tsv: OK
+AR-1807A-0/capture.f32le: OK
+AR-1807A-raw/session.txt: OK
+AR-1807A-raw/capture.tsv: OK
+AR-1807A-raw/capture.f32le: OK
+AR-1807B-raw/session.txt: OK
+AR-1807B-raw/capture.tsv: OK
+AR-1807B-raw/capture.f32le: OK
+NY-1629B-raw/session.txt: OK
+NY-1629B-raw/capture.tsv: OK
+NY-1629B-raw/capture.f32le: OK
+"AR-1807A-raw" first=11510636 exact_pcm_samples=7296000
+"AR-1807B-raw" first=18686828 exact_pcm_samples=3024000
+"AR-1629A-raw" first=9436724 exact_pcm_samples=7296000
+"AR-1629B-raw" first=17595956 exact_pcm_samples=7296000
+"NY-1629B-raw" first=20441804 exact_pcm_samples=7296000

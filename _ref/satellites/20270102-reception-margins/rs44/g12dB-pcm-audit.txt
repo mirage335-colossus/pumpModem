@@ -1,0 +1,4 @@
+total_samples=45455999 keyed_data_start_sample=5965824 keyed_data_samples=23592960 keyed_data_end_sample=29558784
+data_rms_clean=0.259957149651 data_rms_attenuated=0.0652982817944 data_measured_power_delta_db=-12.0000002532 max_sample_scale_residual=8.09086486697e-09
+complete_nonoverlap_250ms_data_windows=1966 window_delta_db_min=-12.0000002651 window_delta_db_max=-12.0000002416 trailing_partial_data_samples=960
+whole_capture_delta_db=-12.0000002532

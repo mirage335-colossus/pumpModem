@@ -1,0 +1,13 @@
+method=native FFTW float 12000-sample Hann, 4 Hz-bin power, 250 ms windows at the source AR series' valid frozen tone centers
+window_center_alignment=125 ms series grid mapped by exact original frame, first_source_frame=21562820
+tone_coordinate=expected_audio_hz + (-992 Hz - series residual_hz) + 0 Hz + stress applied_audio_center_hz - raw applied_audio_center_hz
+valid_windows_20hz baseline=3446 noisy=3446
+20hz baseline mean_C=0.000937702105589 mean_flanks=5.48334108802e-05 signed_excess=0.000882868694709 excess_snr_db=12.0685085586
+20hz noisy mean_C=1.68529090335e-05 mean_flanks=2.95435652134e-06 signed_excess=1.38985525122e-05 excess_snr_db=6.72506669022
+20hz delta_db=-5.34344186837
+valid_windows_48hz baseline=3446 noisy=3446
+48hz baseline mean_C=0.00189044311532 mean_flanks=0.000130921886986 signed_excess=0.00175952122833 excess_snr_db=11.283822547
+48hz noisy mean_C=3.4701740756e-05 mean_flanks=7.06194056167e-06 signed_excess=2.76398001943e-05 excess_snr_db=5.92610841326
+48hz delta_db=-5.35771413371
+paired PCM samples=45455999 baseline_rms=0.260071487683 reconstructed_added_noise_rms_before_gain=0.399957825048 composite_rms=0.0596360676082 base_noise_correlation=4.82384728521e-05 noisy_peak=0.326045453548
+input_assumption=expected tone bins are retrospective only; source GUI/receiver input is unchanged

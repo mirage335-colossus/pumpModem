@@ -1,0 +1,10 @@
+origin_p01=1798567762.3070834 first_frame=11510636 frames=7296000 start=1798568002.112 end_exclusive=1798568154.112 rows=3040 projection=0 center_low=11292.147998332977 center_high=11299.992002010345 dial_low=436795656 dial_high=436801306
+offset_hz=0.000000 uplink_hz=145850000.000000 downlink_hz=436795000.000000 AF_hz=1650.000000
+offset_hz=0.000000 uplink_hz=145850000.000000 downlink_hz=436795000.000000 AF_hz=1650.000000
+calendar=0 waveform=6 looks=2 copies=20 blind=5 page=0 address=1 FEC=0 word_s=20.48 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+calendar=1 waveform=5 looks=1 copies=5 blind=5 page=0 address=1 FEC=0 word_s=5.12 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+calendar=2 waveform=6 looks=4 copies=72 blind=1 page=0 address=1 FEC=0 word_s=147.456 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+calendar=3 waveform=5 looks=2 copies=6 blind=1 page=0 address=1 FEC=0 word_s=12.288 rf_shift=1.45848e+08 AF=1650 channel=SO-50/scheduled
+832c27b9313b0cf1a58bde90c213d029ed67a7c0ddcae520f173aa80d3720f69  AR-1807A-0/session.txt
+9333bdbd6553b541a8934d2c54117bbb32c43ac5ba259c3622831483a7e7d96d  AR-1807A-0/capture.tsv
+748d720382bae1f7eeb1ad738006eb9d982061d54b64482105ae37483b7e6ab4  AR-1807A-0/capture.f32le

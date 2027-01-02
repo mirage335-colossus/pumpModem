@@ -1,0 +1,9 @@
+trial=n250 auto=1 shift=0 utc_shift=0 second_noise=0 expected_word=1004 ordinal=878351049
+e9a233cc3070662400b2bc65fa4cc4a63e9985f151d2960ecc7020d9d8d85cf4  session.txt
+1e28c055b0f1cdd5abc319a5013550a2381a279523a7db72ab99172fb2bdd15d  capture.tsv
+8e9a8468da7c2fe69f30225e2e9156376da119210d46f43f893c9a3f694a9103  capture.f32le
+manifest_calendars=2 operational_index=0 calendars=2 looks=10,2 blind=2,5 durations_s=20.48,6.144 jump_recovery=1 rf_shift=145923350 audio_center=1650 sample_ppm=0 correction_hz=0 workspace_bytes=2479755264
+scout sample=2372 offset=-500 prior=-500 supported=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=5.91015958786 cutoff=9.0828371048 workers=2 route=CPU received=1479940 scored_through=1479634 peak_backlog=453886 seconds=54.388545033
+SO-131 replay did not recover exactly one DATA word
+exit=1
