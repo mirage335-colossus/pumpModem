@@ -101,9 +101,13 @@ comparisons, not independent estimates of reliability.
 
 At a 0 dB reference both backgrounds returned all 32 stripes and one
 page at **±300 Hz** and **+3000 Hz** with no correction. Both missed
-**−3000 Hz** entirely. Providing the signed ±3000 Hz to the standard
-mixer recovered 32 and one page at each sign. Offset sign means RF minus
-predicted RF. This demonstrates digital recentering when the offset is
+**−3000 Hz** entirely. The simulated packet-to-background levels at
+[+3000 Hz](replay/controls/ARd0_f3000_a0.txt) and
+[−3000 Hz](replay/controls/ARd0_f-3000_a0.txt) were −0.0422 and −0.0419 dB
+before projection. The failed case had slightly more total signal energy.
+Providing the signed ±3000 Hz to the standard mixer recovered 32 and
+one page at each sign. Offset sign means RF minus predicted RF.
+This demonstrates digital recentering when the offset is
 known. It does not establish symmetric blind tolerance, explain which
 spectral lines enabled the positive offset or characterize intermediate
 offsets. The actual front end is a one-sided projection of real IF.
@@ -148,6 +152,42 @@ quiet time, different FM deviations, interference, drifting residuals,
 half-duplex gaps, and overload checks. No signed tolerance range,
 success probability, real-time capacity or extra live dB margin follows
 from these finite tests. The off-air page was never recovered.
+
+### What the running application can correct
+
+The [IF projector](../../../../src/gui/tunnel/packet_carrier.cpp) accepts
+a measured RF displacement up to 4000 Hz in either direction. It mixes
+**before** the narrow filter. The frequency has to be supplied. In
+[Manual ISS reception](../../../../src/gui/tunnel/session.cpp) the app
+uses the default zero displacement. In tracked reception its mixer
+follows the predicted motion relative to the actual dial. The additional
+raw-field search is gated on a scheduled page receiver. The ISS stripe
+receiver lacks that field timing. Enabling IF in Manual does not give
+it the scheduled detector.
+
+There are two separate barriers to using the offline result during a send.
+
+* [Radio control](../../../../src/gui/tunnel/radio.cpp) requires a scheduled
+  FM-D split, paired capture and a bandwidth check for echo IF. The
+  [rig](../../../../src/satellite/rig.cpp) rejects a simultaneous USB-D
+  receive plan and echo IF. The ISS exchange prepares a USB-D reply dial.
+  The scheduled SONATE-2 branch also sets up a grid of fields, a pilot
+  buffer and reply deadlines specific to that waveform. Changing just
+  the echo flag cannot implement the corresponding ISS hardware sequence.
+* Ten seconds of initial audio exceed the live four-second capture queue.
+  A receiver would have to keep draining capture, tolerate changes of
+  dial and gaps under PTT, and preserve usable stripes while it acquired
+  a residual offset. Applying a single median for the whole pass assumes
+  a persistent error and no conflicting carriers. The positive-offset
+  example failed to yield a measurement even on a continuous input.
+  Discarding the early audio lost the message in that example.
+
+The bounded result here is that **the existing mixer can use a known
+correction**. For automatic operation, test offset acquisition on fresh
+captures, changes of sign, silence and unrelated stations before relying
+on it. Keep the residual local to the downlink and keep one stripe
+history. The study changed neither the radio profile nor automatic
+acquisition in the application.
 
 ## Reproduce
 

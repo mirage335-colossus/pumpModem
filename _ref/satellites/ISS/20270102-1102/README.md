@@ -146,6 +146,17 @@ Neither Internet gateway coverage nor delivery is guaranteed. A second
 lookup at FindU could not verify the servers’ TLS certificate chains.
 No result from those servers is counted.
 
+The [SatNOGS Network query](https://network.satnogs.org/api/observations/?format=json&norad_cat_id=25544&start=2027-01-02T10%3A45%3A00&end=2027-01-02T11%3A26%3A00)
+at 11:49:58 UTC returned [ten observations](reports/satnogs.tsv) for
+NORAD 25544. None targeted 437.825 MHz. The closest overlapping
+[observation, 15794252](https://network.satnogs.org/observations/15794252/),
+ran 11:03:15–11:10:02 on 437.800 MHz in FM. Its
+[waterfall](https://s3.eu-central-1.wasabisys.com/satnogs-network/data_obs/2027/1/2/11/15794252/waterfall_15794252_2027-01-02T11-03-15.png)
+ends near +24 kHz, short of the nominal +25 kHz packet carrier.
+The station metadata reports IQ dump disabled. The published material
+cannot supply full-band IF for the missing period. This check establishes
+the limits of the archive as queried, without ruling out other stations.
+
 An independent AX.25 check used the [earlier narrow FM projection](../../SONATE-2/20270101-1105/receiver/frontend.hpp)
 on Doppler-recentered IF, with gain 0.2 before scaling by 26000 to PCM16.
 A unity-gain attempt clipped and was rejected. Debian Dire Wolf

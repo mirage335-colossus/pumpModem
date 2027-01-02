@@ -1,7 +1,7 @@
 # Unmodified desktop receiver
 
 **The normal GUI displayed the five bytes `ab3pi` on the [−18 dB
-centered control](center.png). It displayed [no received message](live.png)
+centered control](single-center.png). It displayed [no received message](single-air.png)
 from the Arkansas pass.** The desktop input was reconstructed IF fed
 through Manual RX. See the [station record](../README.md) for the real
 hardware run. Its receive path during TX was different.
@@ -54,7 +54,8 @@ records host delivery times. They measure how long the writer took to
 supply the data. They do not prove that every sample was processed.
 The input rate and sample ordering in the files remain fixed. Slowing
 delivery tests decoding separately from real-time throughput. Multiple
-GUI processes shared the CPU. This is not a single-station capacity test.
+GUI processes shared the CPU in the first comparisons. The
+[isolated repeats](#one-replay-at-a-time) used normal timing.
 
 ## Transport control
 
@@ -78,7 +79,7 @@ limit. The first corrected attempt ended before the writer finished.
 Several simultaneous GUI instances, varying delivery rates and the
 short-write error confound any inference about normal station capacity.
 
-Center used the successful 9600 byte write size. For the final field and
+Center used the successful 9600 byte write size. For the slower field and
 signed comparisons, each private ALSA file plugin also wrote a copy of
 its captured samples. The [register](feeds.tsv) records where the
 **entire original input** was found in each byte stream, including its
@@ -90,7 +91,7 @@ it extra processing time, about 75 ms for each 50 ms field block and
 frequency scaling. Neither a completed write nor a final screenshot
 alone proves receiver throughput.
 
-## Results
+## First valid comparisons
 
 | Input | GUI result | Interpretation |
 |---|---|---|
@@ -116,3 +117,44 @@ write control. Its evidence is [the feeder trace](center-feed.log)
 and decoded GUI screenshot, without an ALSA readback hash. All 2400
 byte rows are retained only as transport diagnostics. The injected audio stayed
 in the offline experiment.
+
+## One replay at a time
+
+For the `single-` entries in the [register](feeds.tsv), start each
+test with a fresh private desktop after the preceding replay has exited.
+Check the executable hash against the live binary before launch. Write
+4800 bytes at a time with an absolute monotonic deadline of start time
+plus cumulative input bytes divided by 96000. Pad the last short block
+with zero if necessary. Continue sending silence and inspect the receive
+list six and eleven seconds after the end. The readback comparison locates
+the complete source file exactly once in the ALSA copy and compares its
+SHA-256 against the separately recorded input checksum. The byte counts
+include two seconds of leading quiet and exclude padding.
+
+At the same 0 dB reference, the [positive offset](single-higher.png)
+delivered `ab3pi` and the [negative offset](single-lower.png) left the
+list empty. Each trial supplied 82 s in 82.002 s and matched all 7,872,000
+bytes. Neither showed a queue error. The different outcomes persist with
+normal timing and a single replay process.
+
+After the offline measurement and shift, the [−12 dB negative-offset
+input](single-aligned.png) delivered `ab3pi` again in the normal GUI.
+The transfer took 82.001 s and matched all 7,872,000 bytes. This times
+the already corrected input. It excludes measurement and file conversion.
+
+The [centered −18 dB control](single-center.png) again delivered
+`ab3pi` in the ordinary receive list. The transfer matched all 7,872,000
+bytes in 82.001 s. This repeat supplies the full readback check missing
+from the earlier centered test.
+
+Finally, [Arkansas without injection](single-air.png) supplied all
+14,009,548 bytes in 145.942 s. The [waterfall during replay](single-air-input.png)
+showed an active input. No message appeared. The nominal Doppler
+correction and the selected portion of the recording were unchanged.
+
+All five isolated runs reached their final screen without a displayed
+backlog error. The two earlier queue failures did not recur under these
+conditions. The repeated trials changed both concurrency and delivery,
+so they cannot identify a unique cause for those failures. They show
+normal-rate behavior on these specific files. A successful readback
+alone cannot establish CPU headroom or service during IC-7100 keying.
