@@ -692,6 +692,26 @@ bounded UTC pass planning. `tunnel_short_page` keeps the historical sensitivity
 and USB projection measurements on adapters to the production detector. To run
 the relevant SONATE-2 native checks together, use
 `ctest --test-dir build/dev --output-on-failure -R '^tunnel_(sonate_live|sonate_page|sonate_schedule|sonate_recording|short_page|gui|pass_replay|radio)$'`.
+
+To guard the [successful 23:43 UTC SONATE-2 pass](../_ref/satellites/SONATE-2/20270101-2343/README.md#replay-the-local-if),
+run `ctest --test-dir build/dev -V -R '^tunnel_sonate_echo_replay$'`.
+This case is also in the Tunnel and GUI groups. It copies only the
+station IF and index into a temporary directory and exercises the shared
+GUI's **Replay pass** action without a radio. It requires 67 gaps, IF
+carrier tracking, one Rapid verification and the original read-only
+unsigned row with its timestamp. The observed 114 strong candidates are
+diagnostic. They cannot substitute for a verified message. This is a
+different input from the 11:05 web recordings with modeled station gaps.
+
+Run `ctest --test-dir build/dev -V -R '^tunnel_sonate_archive_tx$'` to
+check both Round Rock transmit plans. The evening case checks the 96 UTC
+slots and their byte positions against the station timeline at both the
+archived 6 dB and current default 3 dB margins. Both offline cases also
+check generated AX.25 audio, transmit tuning and gateway information
+fields. The evening comparison uses 23 reports and the earlier one 13.
+Only the transmit comparison needs a recovered record to reproduce
+the original nonce.
+
 The page test covers noisy USB-D at the Balanced and Rapid planning
 references and generated Rapid FM audio with the 25 unevenly spaced
 reply opportunities from 31 December. The pass replay test feeds recorded

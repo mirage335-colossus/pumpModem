@@ -675,8 +675,10 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     TUNNEL_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/forecast-aging.tle"
     SONATE_WINTER="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/sonate-winter.tle"
     SONATE_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/sonate-aging.tle")
+  set(sonate_echo_archive "${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20270101-2343")
   target_compile_definitions(test_tunnel_sonate_archive_tx PRIVATE
-    SONATE_IF_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20270101-1105")
+    SONATE_IF_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20270101-1105"
+    SONATE_ECHO_ARCHIVE="${sonate_echo_archive}")
   target_compile_definitions(test_tunnel_sonate_if_recording PRIVATE
     SONATE_IF_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20270101-1105")
   set_tests_properties(tunnel_sonate_if_recording PROPERTIES TIMEOUT 480 RUN_SERIAL TRUE)
@@ -685,6 +687,9 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   add_test(NAME tunnel_sonate_tracked_if COMMAND test_tunnel_sonate_if_recording
     tracked nm 4000 9 8473)
   set_tests_properties(tunnel_sonate_fixed_if tunnel_sonate_tracked_if PROPERTIES LABELS "gui;tunnel" TIMEOUT 150 RUN_SERIAL TRUE)
+  add_test(NAME tunnel_sonate_echo_replay COMMAND test_tunnel_gui --sonate-echo-if
+    "${sonate_echo_archive}/station/pass-1798847014828474-0/capture.tsv")
+  set_tests_properties(tunnel_sonate_echo_replay PROPERTIES LABELS "gui;tunnel" TIMEOUT 480 RUN_SERIAL TRUE)
   target_compile_definitions(test_tunnel_sonate_recording PRIVATE
     SONATE_RECORDING="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20261229-2255"
     SONATE_DECEMBER31="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20261231-1048"

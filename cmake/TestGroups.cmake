@@ -9,6 +9,7 @@ endforeach()
 set(_aliases
   "tunnel_sonate_fixed_if=test_tunnel_sonate_if_recording"
   "tunnel_sonate_tracked_if=test_tunnel_sonate_if_recording"
+  "tunnel_sonate_echo_replay=test_tunnel_gui"
   "virtual_tunnel_aged=test_virtual_tunnel"
   "virtual_tunnel_gui=test_virtual_gui"
   "virtual_psk_gui=test_virtual_gui"

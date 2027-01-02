@@ -6,6 +6,13 @@ synthetic transmissions** combined with real recorded background. Binary
 test inputs preserve the original field evidence and an independent
 synthetic record. The expected message is never an acquisition input.
 
+All signed offsets and injection levels here apply to **ISS stripes**.
+For SONATE-2, the [scheduled detector](../../../../docs/satellite-tunnel-reception.md#scheduled-echo-reception)
+uses raw IF and public field timing. Its live Round Rock result and
+separate tests with added frequency error have their own evidence.
+No ISS result here changes the SONATE-2 transmit profile or its measured
+replay outcomes.
+
 ## Native field receiver
 
 [The offline driver](../../../../_appraisal/algorithms-matrixModem/iss-tunnel-replay/replay.cpp)

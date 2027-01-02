@@ -323,7 +323,7 @@ was used for this work.
 
 Of 38 Tunnel cases, 33 passed in the initial group run. Four more
 passed on focused reruns after the schedule, archive, offline and GUI
-corrections above. **One independent SONATE-2 diagnostic still fails.**
+corrections above. **One independent SONATE-2 diagnostic failed.**
 `build/dev/test_tunnel_sonate_if_recording extended nm -inf 7201`
 fails the original-audio three-bank verification check. The ordinary
 matched trial and the separate adaptive trial each verified all three
@@ -332,7 +332,8 @@ with the `956edf58` Tunnel header, reusing unchanged objects and
 inspecting the link map gave a byte-identical executable with SHA-256
 `6e5408b4fb046093256918d41aed021ae3f8c700b06d00deffb91c5ef9f8d6cc`.
 The extended failure reproduced independently of the new default.
-Its cause remains unresolved and its check is unchanged.
+The [subsequent controlled comparison](#alamogordo-extended-ranking-check)
+isolated the change in carrier search coverage. The assertion still fails.
 The temporary comparison and failure logs in
 `local-evidence/so50-margin3/` can be retired when that diagnostic
 has been explained or replaced by a reproducible regression case.
@@ -1796,6 +1797,21 @@ nor the reason for missed replies was established in this field test.
 The subsequent passive session's [CI-V timeout](../_ref/satellites/SONATE-2/20270101-2343/station/preclose/README.md)
 left restoration unconfirmed.
 
+On 2 January the [ordinary desktop replay](../_ref/satellites/SONATE-2/20270101-2343/README.md#ordinary-desktop-confirmation-on-2-january)
+again displayed one unsigned `ab3pi` with the original message timestamp,
+114 strong Rapid positions and 67 gaps. The fresh display had access to
+only the two station inputs for this pass. The [GUI regression](building.md#satellite-tunnel)
+checks the Rapid verification, exact row and read-only behavior. Neither
+test supplies a message to the decoder. The [transmit regression](../tests/test_tunnel_sonate_archive_tx.cpp)
+separately reconstructed the 96 UTC keys, pilots, active fields and lane
+positions using the archived orbit. Both the 6 dB approval and the
+3 dB default selected Rapid and required 54 positions. Their forecasts
+were 89 and 101 respectively. These are predictions, separate from the
+observed strong count and from the [ISS UHF test](../_ref/satellites/ISS/20270102-1102/README.md).
+The [evening transmit checks](../_ref/satellites/SONATE-2/20270101-2343/gateway.md#automated-check-of-the-evening-pass)
+passed for all 64 waveforms and 23 gateway reports. The greatest
+discrepancy from a logged TX frequency was 0.491441 Hz.
+
 Retain the raw measurements, maps, control windows, gateway snapshots and
 station evidence as research data. They allow independent checks of the
 first local Wide IF success, turnaround timing and cross-site losses that
@@ -1836,6 +1852,58 @@ while other replays were running. The [input comparison](../_ref/satellites/SONA
 distinguishes the original web-radio IF, external FM demodulation, the
 receiver's native analog processing and the untested tracked hardware path.
 One successful recording cannot establish a universal link threshold.
+
+### Alamogordo extended ranking check
+
+On 2 January, the earlier **11:05 UTC** Alamogordo recording verified
+once in Auto with 118 strong Rapid positions. Fort Worth independently
+verified with 104. The original IF, a carrier notch, two +14 dB noise
+draws and the +15 dB draw all verified in the native replay test.
+The [23:43 UTC local Wide IF replay](#live-wide-if-echo-reception-at-round-rock-1-january-2027)
+uses a different recording. Neither pass uses the ISS stripe detector.
+
+The stricter diagnostic `build/dev/test_tunnel_sonate_if_recording extended nm -inf 7201`
+forces the long pilot reference and requires **each** independent ranking
+to recover the original message. On the same unmodified IF it delivered
+the right page once but failed that three-way assertion. All three
+displaced controls rejected. The regression now reports the per-ranking
+counts before enforcing the same assertion.
+
+| Carrier search and reference power band | Pilots | Positions | Wrong choices, character / half / whole | Wrong in first 54 | Verified rankings |
+| --- | ---: | ---: | --- | --- | ---: |
+| Current ±6 kHz for both | 36 | 106 | 4 / 14 / 39 | 0 / 0 / 2 | 2 of 3 |
+| ±6 kHz search, earlier ±4 kHz reference | 36 | 106 | 4 / 15 / 40 | 0 / 0 / 2 | 2 of 3 |
+| Earlier ±4 kHz for both | 41 | 106 | 4 / 16 / 34 | 0 / 0 / 0 | 3 of 3 |
+
+Temporary native builds changed only the search or averaging bounds in
+[`locate`](../src/tunnel/sonate_projection.cpp) relative to the widened
+scan in `1700e7a7`. For the last row, restore the previous 4,000 Hz
+radius and the first bin strictly above 8 kHz. For the middle row,
+use those bounds only for the sum and denominator of the mean. That
+mean scales the guard penalty and the prominence checks. In the wider
+scan, 15 of 96 peak selections fell beyond +4 kHz. For example, on key
+88 a +5,558 Hz peak outranked a +1,096 Hz candidate. These measurements
+do not identify the origin of either line or assign errors to that key.
+
+The current ordinary matched and adaptive diagnostics both verified all
+three rankings. The Tunnel group passed 38 of 39 tests. The isolated
+extended assertion was the only failure. A focused rerun of both
+`tunnel_sonate_echo_replay` and `tunnel_sonate_archive_tx` passed
+after adding the evening waveform and gateway comparisons.
+
+With [modeled station gaps and Doppler](building.md#reproduce-the-doppler-tracked-wide-if-pass)
+on the 11:05 Alamogordo IF, the current Auto receiver verified with
+both +4 and −4 kHz **injected** error at +9 dB added noise, seed 8473.
+The negative-offset rerun gave 97 strong Rapid positions. The +9.5 kHz
+out-of-band control gave zero Rapid strong positions and no delivery
+on any profile. These controls cannot establish an oscillator error
+on either spacecraft.
+
+Narrowing the operating search would remove supported
+frequency coverage. Retain the full band and the failing diagnostic.
+Reconsider carrier selection when a single-search method also preserves
+the offset, impaired-audio, displaced-control and local desktop results.
+Neither the operating receiver nor the transmit format changed here.
 
 ### SONATE-2 offline IF comparison, 1 January 2027 recording
 

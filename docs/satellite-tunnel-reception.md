@@ -217,7 +217,9 @@ and the median first matching IF block began at +1.239 s. Every active
 key covered at least 1.301 s of the interval from +1.25 to +2.58 s.
 The GUI verified the page live. A fresh [native replay](../_ref/satellites/SONATE-2/20270101-2343/station/offline-replay.txt)
 using only station IF and its time map reproduced the same five bytes,
-timestamp and 114 strong Rapid positions. The 29 paired carrier estimates
+timestamp and 114 strong Rapid positions. A second check with **Replay pass**
+in the [ordinary desktop GUI](../_ref/satellites/SONATE-2/20270101-2343/README.md#ordinary-desktop-confirmation-on-2-january)
+reproduced that result from the same pair. The 29 paired carrier estimates
 were about +102 to +116 Hz relative to their tracked dials. The multi-kHz
 tests above remain separate injected-error experiments. The later success
 cannot quantify the change in sensitivity or reconstruct the earlier local

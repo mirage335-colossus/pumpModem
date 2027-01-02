@@ -10,6 +10,11 @@ the station audio and time map alone recovered the same message.
 [Field notes](PASS.md) · [96-slot table](field-timeline.tsv) · [Column definitions](timeline.md) ·
 [Web receivers](web/README.md) · [Integrity manifest](SHA256SUMS)
 
+This is the **DP0SNX scheduled Rapid** pass. The [ISS ARISS UHF
+attempt](../../ISS/20270102-1102/README.md) the next day used different
+packet timing and a different echo receiver. Its unverified relay and
+Manual IF offset results do not characterize the SONATE-2 detector.
+
 ## What happened
 
 | UTC on 1 January | Evidence |
@@ -96,6 +101,48 @@ journal. It did not run the original process image or drive a GUI window.
 Expect one unsigned delivery, epoch 1798847014, hex `6162337069`. Rapid gave
 114 strong and one verification. Sensitive gave 63 and Balanced one,
 neither verified. Replay reported 67 gaps.
+
+### Ordinary desktop confirmation on 2 January
+
+The [desktop result](station/desktop-replay.png) shows a separate check at
+12:09 UTC in the normal FLTK `build/dev/datapump-gui` executable. Its
+SHA-256 was `b23a13504df7f83ef7d1031a05455d735a87cac4072b210acb28a20cfad76589`.
+This differs from the [original station process](station/binary.sha256).
+The two input hashes matched the manifest. A fresh home on an isolated
+X11 display contained only the two capture files. The application had
+no access to the radio, station profile or network. With the draft empty,
+Auto and channel 0 selected, **Replay pass** displayed one unsigned
+`ab3pi` at **01-01 23:43:34 UTC**, the same profile counts and 67 gaps.
+The screen's Balanced forecast and 3 dB margin belong to a new simulation
+preview. The received page is Rapid. The earlier hardware run used 6 dB.
+
+The [GUI regression](../../../../tests/test_tunnel_gui.cpp) checks that
+the archived pair still produces a single read-only Rapid delivery with
+this text and time. It also checks cancellation, draft preservation and
+the prohibition on exporting replay content. It supplies no saved votes.
+
+### Rechecking the transmit schedule
+
+The [native planner check](../../../../tests/test_tunnel_sonate_archive_tx.cpp)
+imports the [archived orbit](orbit/sonate-amsat.kvn) and asks Auto for the
+same short message from the deck ten minutes before the first key.
+The original **6 dB** reserve forecasts **89** positions. At the current
+**3 dB** default the forecast rises to **101**. Both select Rapid,
+require 54 positions and reproduce the [96 UTC keys](field-timeline.tsv),
+pilots and byte positions from 23:43:38 until 23:50:02. All 64 active
+and 32 quiet choices agree. The receiver counted **114 strong positions**
+from the recorded signal. None of these counts measures received SNR.
+
+The test also recovers the original sealed record from the station
+journal for a separate transmit comparison. It checks the regenerated
+Bell 202 audio and AX.25 framing for all 64 active keys. Predicted
+uplink frequencies at audio midpoints agreed with the station log to
+within 0.492 Hz. All 96 information bytes in each of the [23 gateway
+reports](gateway.md) matched. The same test independently checks 13
+reports from the **earlier 11:05 pass**. No radio is involved. See the
+[test commands](../../../../docs/building.md#satellite-tunnel).
+
+### Reproduce the native handler check
 
 With the [development build](../../../../docs/building.md) configured and
 the Tunnel test libraries built, run from the repository root.

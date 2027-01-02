@@ -19,7 +19,14 @@ The independent branch never verified. The message retained its original
 The [96 scheduled slots](20270101-2343/timeline.md) include 64 played
 fields and 32 quiet slots. Both the [live result](20270101-2343/station/preclose/status.txt)
 and [isolated IF replay](20270101-2343/station/offline-replay.txt) gave
-114 strong Rapid positions and one verified page. A [separate AX.25 packet](20270101-2343/PASS.md#unexpected-reply-in-a-quiet-slot)
+114 strong Rapid positions and one verified page. On 2 January the
+[ordinary desktop replay](20270101-2343/README.md#ordinary-desktop-confirmation-on-2-january)
+repeated the result using the capture pair alone. The [transmit check](20270101-2343/gateway.md#automated-check-of-the-evening-pass)
+matched the information fields in all 23 reports via DP0SNX. The
+[ISS UHF attempt](../ISS/20270102-1102/README.md) used a separate
+stripe receiver and supplies no SONATE-2 performance measurements.
+
+A [separate AX.25 packet](20270101-2343/PASS.md#unexpected-reply-in-a-quiet-slot)
 from W0JW-6 fits the report of an extra reply in a quiet slot. The
 subsequent receive session ended with restoration unconfirmed.
 
@@ -266,6 +273,7 @@ A=_ref/satellites/SONATE-2
 (cd "$A/20270101-1105/web" && sha256sum -c SHA256SUMS)
 (cd "$A/20270101-2343" && sha256sum -c SHA256SUMS)
 ./build.sh test tunnel
+ctest --test-dir build/dev -V -R '^tunnel_sonate_(archive_tx|echo_replay)$'
 python3 "$A/20261231-1048/reproduce.py" decisions
 build/dev/test_tunnel_sonate_recording
 build/dev/test_tunnel_sonate_recording "$A/20261229-2255" 9 731

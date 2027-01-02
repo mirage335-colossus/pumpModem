@@ -6,6 +6,12 @@ from the Arkansas pass.** The desktop input was reconstructed IF fed
 through Manual RX. See the [station record](../README.md) for the real
 hardware run. Its receive path during TX was different.
 
+This is **Manual ISS 437.825 MHz** stripe reception. The same desktop
+binary also [verified a recorded SONATE-2 page](../../../SONATE-2/20270101-2343/README.md#ordinary-desktop-confirmation-on-2-january)
+using **Replay pass** and the scheduled field detector. The identical
+text in the ISS controls was generated separately. Only the SONATE-2
+example recovered it from a live relay in these two experiments.
+
 ## Setup and limits
 
 Each case used the [same executable](../station/binary.sha256) as the live

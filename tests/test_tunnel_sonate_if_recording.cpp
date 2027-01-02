@@ -546,9 +546,6 @@ void compare(std::string_view mode,double db,unsigned seed,sn::IfTrials trial) {
     if(match) {
         constexpr std::array names{"character","half","lane"};
         require(bool(a.delivered)==(verified[0]+verified[1]+verified[2]!=0),"matched verification mismatch");
-        if((mode=="nm"||mode=="fw")&&db==clean)
-            require(verified==std::array<unsigned,3>{1,1,1},
-                    "an independent matched IF trial failed on original audio");
         for(unsigned j=0;j<3;++j) {
             const auto& bank=picks[j];
             if((mode=="nm"||mode=="fw")&&db==clean)
@@ -595,6 +592,11 @@ void compare(std::string_view mode,double db,unsigned seed,sn::IfTrials trial) {
                      <<" off-count "<<control[j].size()<<" off-median "<<quantile(control[j],50)
                      <<" off-p90 "<<quantile(control[j],90)<<" finish-s "<<finish<<'\n';
         }
+        // A successful delivery can mask a loss in one independent ranking.
+        // Preserve all three results and displaced checks in the failure log.
+        if((mode=="nm"||mode=="fw")&&db==clean)
+            require(verified==std::array<unsigned,3>{1,1,1},
+                    "an independent matched IF trial failed on original audio");
         return;
     }
     const auto errors=[&](const sn::Evidence& evidence) {

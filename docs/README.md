@@ -39,6 +39,9 @@ and the [23:26 UTC IC-7100 audio, six web streams and Balanced reception analysi
 The [1 January 23:43 UTC archive](../_ref/satellites/SONATE-2/20270101-2343/README.md)
 preserves the live IC-7100 Wide IF decode, a matching raw replay, the
 quiet-slot packet identification and ten web recordings.
+The separate [ISS ARISS UHF test on 2 January](../_ref/satellites/ISS/20270102-1102/README.md)
+used 50× stripes and USB-D echoes. It yielded no verified relay. Its
+Manual IF controls do not test scheduled SONATE-2 pages.
 The [11:05 UTC Round Rock Rapid archive](../_ref/satellites/SONATE-2/20270101-1105/README.md)
 links the GUI settings, IC-7100 and web recordings, all 96 scheduled slots
 and the original FM-D success and IF failure. See the

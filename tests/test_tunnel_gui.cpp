@@ -1808,11 +1808,22 @@ void sky_pointer_continuity() {
           "Resizing or compact-map painting changed the planetarium toolbar's displayed pitch");
     panel.show(false);
 }
-void pass_recording_replay(const std::filesystem::path& rapid_if={},bool station_windows=false) {
+enum class ReplayInput { balanced, continuous_if, station_windows, round_rock_echo };
+void pass_recording_replay(ReplayInput input=ReplayInput::balanced,const std::filesystem::path& rapid_if={}) {
     Temp temp;
     const auto directory=temp.dir/"session";
-    if(rapid_if.empty())write_balanced_pass(directory);
-    const auto index=(rapid_if.empty()?directory/"capture.tsv":rapid_if).string();
+    auto index=rapid_if;
+    if(input==ReplayInput::balanced) {
+        write_balanced_pass(directory);
+        index=directory/"capture.tsv";
+    } else if(input==ReplayInput::round_rock_echo) {
+        // Give Replay pass only the IC-7100 samples and timing map. Never
+        // place the live journal, message or web observations beside them.
+        std::filesystem::create_directory(directory);
+        index=directory/"capture.tsv";
+        std::filesystem::copy_file(rapid_if,index);
+        std::filesystem::copy_file(rapid_if.parent_path()/"capture.f32le",directory/"capture.f32le");
+    }
     Application app({.simulation_only=true});
     app.start();app.select(F::fast_mode,"tunnel");app.tick();
     const auto& controls=ui::console_screen();
@@ -1831,27 +1842,33 @@ void pass_recording_replay(const std::filesystem::path& rapid_if={},bool station
     wait(app);
     check(rows.empty()&&status.find("Pass replay failed")!=status.npos,
           "Missing recording did not report a replay error · "+status);
-    app.complete_service({request(app,C::tunnel_replay_pass),false,index});
+    app.complete_service({request(app,C::tunnel_replay_pass),false,index.string()});
     check(app.enabled(C::tunnel_cancel)&&!app.enabled(C::tunnel_transmit)&&!app.enabled(C::tunnel_replay_pass),
           "Active replay did not reserve the receiver");
     app.activate(C::tunnel_cancel);wait(app);
     check(rows.empty()&&status.find("Pass replay cancelled")!=status.npos,"Cancelled replay delivered content · "+status);
-    app.complete_service({request(app,C::tunnel_replay_pass),false,index});
-    wait(app,!rapid_if.empty());
+    app.complete_service({request(app,C::tunnel_replay_pass),false,index.string()});
+    wait(app,input!=ReplayInput::balanced);
     check(status.find("Pass replay complete")!=status.npos,"Replay did not complete · "+status);
-    if(rapid_if.empty()) {
+    if(input==ReplayInput::balanced) {
         check(status.find("26 gaps")!=status.npos&&
               status.find("Balanced 54 strong / 1 verified")!=status.npos,
               "Replay did not use Auto reception · "+status);
     } else {
-        const auto rapid=status.find("Rapid ");
-        check(rapid!=status.npos&&status.find(station_windows?"Pass replay complete · 63 gaps":"Pass replay complete · 0 gaps")!=status.npos&&
-              status.find("1 verified",rapid)!=status.npos,"Archived Rapid IF replay failed · "+status);
+        const auto gaps=input==ReplayInput::round_rock_echo?67:input==ReplayInput::station_windows?63:0;
+        const auto rapid=status.find(" · Rapid ");
+        const auto end=rapid==status.npos?status.npos:status.find(" · ",rapid+1);
+        check(status.starts_with("Pass replay complete · "+std::to_string(gaps)+" gaps · ")&&
+              rapid!=status.npos&&std::string_view(status).substr(rapid,end-rapid).ends_with(" strong / 1 verified")&&
+              status.find("IF carrier tracking")!=status.npos,"Archived Rapid IF replay failed · "+status);
         std::cout<<status<<'\n';
     }
     check(!app.field(F::tunnel_simulated_rx).checked&&rows.size()==1&&!rows.front().activatable&&
           rows.front().cells.at(0).text.starts_with("REPLAY · unsigned")&&rows.front().cells.at(1).text=="ab3pi",
           "Verified replay did not produce a distinct, read-only row");
+    if(input==ReplayInput::round_rock_echo)
+        check(rows.front().cells.at(0).text=="REPLAY · unsigned · 01-01 23:43:34 UTC",
+              "Round Rock replay lost the original message timestamp");
     const auto list=std::ranges::find(controls,F::tunnel_received,&ui::Control::field);
     check(list!=controls.end(),"Received messages list missing");
     const auto id=rows.front().id;
@@ -2369,9 +2386,13 @@ void run(bool all) {
 }
 int main(int argc,char** argv) {
     try {
-        if(argc==3&&(std::string_view(argv[1])=="--sonate-if"||std::string_view(argv[1])=="--sonate-station-if")) {
+        if(argc==3) {
             DataHome isolated;
-            pass_recording_replay(argv[2],std::string_view(argv[1])=="--sonate-station-if");
+            const std::string_view mode=argv[1];
+            if(mode=="--sonate-if")pass_recording_replay(ReplayInput::continuous_if,argv[2]);
+            else if(mode=="--sonate-station-if")pass_recording_replay(ReplayInput::station_windows,argv[2]);
+            else if(mode=="--sonate-echo-if")pass_recording_replay(ReplayInput::round_rock_echo,argv[2]);
+            else throw std::runtime_error("Unknown replay option");
         } else run(argc==2&&std::string_view(argv[1])=="--all");
     }
     catch(const std::exception& e){std::cerr<<"Tunnel GUI · "<<e.what()<<'\n';return 1;}

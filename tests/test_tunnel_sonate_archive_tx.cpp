@@ -95,10 +95,18 @@ void check_pcm(std::span<const float> audio,std::span<const std::uint8_t> expect
 
 // Exercise the live IC-7100 planner without connecting to a device. Pin
 // the AMSAT record from the actual transmitter, even on newer catalogs.
-datapump::gui::tunnel_ui::ApprovedPass archived_offer(std::span<const std::uint8_t> message) {
+struct Approval {
+    const char* elements;
+    double open,epoch;
+};
+constexpr Approval morning{SONATE_IF_ARCHIVE "/orbit/59112.amsat.kvn",1798801514.,1798713815.3421121};
+constexpr Approval evening{SONATE_ECHO_ARCHIVE "/orbit/sonate-amsat.kvn",1798847018.,1798784853.4255681};
+
+datapump::gui::tunnel_ui::ApprovedPass archived_offer(std::span<const std::uint8_t> message,
+                                                     Approval approval,bool use_default_margin=false) {
     using namespace datapump;
     namespace ui=gui::tunnel_ui;
-    std::ifstream in(std::string(SONATE_IF_ARCHIVE)+"/orbit/59112.amsat.kvn");
+    std::ifstream in(approval.elements);
     std::ostringstream kvn;
     kvn<<in.rdbuf();
     satellite::Predictions elements;
@@ -108,29 +116,133 @@ datapump::gui::tunnel_ui::ApprovedPass archived_offer(std::span<const std::uint8
     ui::Settings s;
     s.site={30.510399,-97.677470,0.};
     s.callsign="AB3PI";
-    // Reproduce the archived approval's original operator reserve explicitly.
-    s.downlink.margin_db=6.;
+    // Both archived approvals used 6 dB. Also check the current default separately.
+    if(!use_default_margin)s.downlink.margin_db=6.;
     s.live=s.echo=s.record_pass=s.wide_if=s.if_capacity=s.sonate_auto=true;
     s.select_gain(std::nullopt);
     tunnel::Mission mission;
     mission.station(s.site);
     mission.radius_miles(s.radius_miles);
     mission.exchange(exchange);
-    mission.reload("absent-tunnel-replay-directory",1798800914.);
-    auto offer=ui::offer_pass(mission,s,1798800914.,ui::planning_bytes(s,message,false),false);
+    const auto now=approval.open-600.;
+    mission.reload("absent-tunnel-replay-directory",now);
+    auto offer=ui::offer_pass(mission,s,now,ui::planning_bytes(s,message,false),false);
     require(offer&&offer->relay_id=="sonate-2","physical Auto did not propose SONATE-2");
     const auto& plan=offer->plan;
-    std::cout<<"Auto "<<sonate::profile_name(plan.sonate_profile)<<" start delta "
-             <<plan.window.open-1798801514.<<" s, slots "<<plan.exchanges()
-             <<" end delta "<<offer->end()-1798801898.<<" epoch delta "
-             <<offer->orbit.epoch_utc()-1798713815.3421121<<" K "<<plan.sonate_required
+    std::cout<<approval.elements<<" margin "<<s.downlink.margin_db<<" dB Auto "
+             <<sonate::profile_name(plan.sonate_profile)<<" start delta "
+             <<plan.window.open-approval.open<<" s, slots "<<plan.exchanges()
+             <<" end delta "<<offer->end()-(approval.open+384.)<<" epoch delta "
+             <<offer->orbit.epoch_utc()-approval.epoch<<" K "<<plan.sonate_required
              <<" active "<<plan.active_fields<<" expected "<<plan.expected_positions<<'\n';
-    require(std::abs(offer->orbit.epoch_utc()-1798713815.3421121)<.00001&&
+    // Lowering the reserve changes the modeled usable positions, even
+    // when the selected transmission calendar stays exactly the same.
+    if(use_default_margin)
+        require(s.downlink.margin_db==3.&&plan.expected_positions==101,
+                "unexpected default-margin forecast for the evening pass");
+    else require(plan.expected_positions==89,"forecast differs from archived 6 dB approval");
+    require(std::abs(offer->orbit.epoch_utc()-approval.epoch)<.00001&&
             plan.sonate_profile==sonate::Profile::rapid&&plan.sonate_required==54&&
-            plan.window.open==1798801514.&&offer->end()==1798801898.&&
-            plan.exchanges()==96&&plan.active_fields==64&&plan.expected_positions==89,
+            plan.window.open==approval.open&&offer->end()==approval.open+384.&&
+            plan.exchanges()==96&&plan.active_fields==64,
             "normal IC-7100 Auto proposal differs from archived approval");
     return *offer;
+}
+
+std::string lane_positions(const auto& plan) {
+    std::string positions;
+    for(unsigned lane=0;lane<plan.count;++lane) {
+        if(lane)positions+=',';
+        positions+=std::to_string(plan.positions[lane]);
+    }
+    return positions;
+}
+
+// Reconstruct the exact nonce-bearing record for TX comparison only.
+// The GUI replay runs separately, without this journal or the reports.
+auto evening_codeword(std::span<const std::uint8_t> message) {
+    std::ifstream journal(SONATE_ECHO_ARCHIVE "/station/pass-1798847014828474-0/events.log");
+    sonate::Observations observed;
+    for(std::string line;std::getline(journal,line);) {
+        for(auto i=line.find("\\t");i!=line.npos;i=line.find("\\t",i+1))line.replace(i,2,"\t");
+        const auto c=columns(line);
+        if(c.size()!=19||c[18]!="Rapid"||c[13]!="1")continue;
+        if(c[2]!="scheduled"&&c[2]!="fit-34ms"&&c[2]!="fit-12ms"&&c[2]!="fit-clock")continue;
+        const auto pos=std::stoul(c[6]),value=std::stoul(c[7]);
+        require(pos<sonate::coordinates&&value<256,"invalid station observation");
+        auto& byte=observed.at[pos];
+        require(!byte||*byte==value,"conflicting strong station observations");
+        byte=static_cast<std::uint8_t>(value);
+    }
+    const auto recovered=sonate::recover(observed,{},"0",sonate::source_count);
+    require(observed.count()==114&&recovered&&recovered->message.utc==1798847014&&
+            std::ranges::equal(recovered->message.bytes,message)&&!recovered->message.authenticated&&
+            !recovered->message.save_allowed(),"evening station observations failed verification");
+    return sonate::encode(recovered->record);
+}
+
+// Match the exact serialization of this archived SpaceAPRS snapshot.
+// The printable Rapid alphabet has one JSON escape in this fixture.
+void check_report(std::string_view snapshot,const std::string& id,std::span<const std::uint8_t> field) {
+    const auto start=snapshot.find("{\"id\":"+id+",");
+    require(start!=snapshot.npos&&field.size()==sonate::field_size,"missing evening packet");
+    const auto packet=snapshot.substr(start,snapshot.find("},{\"id\":",start)-start);
+    std::string expected="\"sourceCall\":\"AB3PI\",\"destination\":\"APZDP1\","
+                         "\"path\":\"DP0SNX*,qAR,W0JW-6\",\"infoField\":\"";
+    for(const auto ch:field) {
+        if(ch=='<')expected+="\\u003C";
+        else expected+=static_cast<char>(ch);
+    }
+    expected+='"';
+    require(packet.find(expected)!=packet.npos,"evening Rapid field differs from gateway packet");
+}
+
+void check_echo_schedule(std::span<const std::uint8_t> message,const tunnel::Relay& relay) {
+    const auto approval=archived_offer(message,evening);
+    const auto current=archived_offer(message,evening,true);
+    const auto word=evening_codeword(message);
+    std::ifstream reports(SONATE_ECHO_ARCHIVE "/postpass-reports.json");
+    std::ostringstream snapshot;
+    snapshot<<reports.rdbuf();
+    std::ifstream timeline(SONATE_ECHO_ARCHIVE "/field-timeline.tsv");
+    std::string line;
+    require(bool(std::getline(timeline,line)),"missing Wide IF timeline");
+    unsigned count=0,played=0,matched=0;
+    double max_error=0.;
+    while(std::getline(timeline,line)) {
+        const auto c=columns(line);
+        require(c.size()>=19&&count<approval.plan.exchanges(),"invalid Wide IF timeline");
+        const auto utc=std::stod(c[2]);
+        const auto key=sonate::slot_at(utc);
+        const auto plan=sonate::field_plan(key,approval.plan.sonate_profile);
+        require(utc==approval.plan.exchange_start(count)&&utc==current.plan.exchange_start(count)&&
+                key.pilot==std::stoul(c[3]),"Wide IF UTC key or pilot changed");
+        if(plan.active) {
+            require(c[4]=="played"&&c[5]=="yes"&&plan.count==4&&c[6]==lane_positions(plan),
+                    "Wide IF active field changed");
+            std::array<unsigned,4> values{};
+            for(unsigned lane=0;lane<values.size();++lane)values[lane]=word[plan.positions[lane]];
+            const auto field=sonate::rapid_field(key.pilot,values);
+            const auto audio=tunnel::transmit("AB3PI",relay.digipeater_path,field);
+            check_pcm(audio,field);
+            const auto position=current.orbit.at(utc+.5*audio.size()/48000.,current.site);
+            require(bool(position),"missing evening TX geometry");
+            const auto hz=tunnel::doppler_tuning(relay,position->range_rate_km_s).uplink_hz;
+            const auto error=std::abs(hz-std::stod(c[9]));
+            require(std::isfinite(error),"invalid evening TX frequency");
+            max_error=std::max(max_error,error);
+            if(c[18]!="-") {
+                check_report(snapshot.view(),c[18],field);
+                ++matched;
+            }
+            ++played;
+        } else require(c[4]=="quiet"&&c[5]=="no"&&c[6]=="-","Wide IF quiet slot changed");
+        ++count;
+    }
+    std::cout<<"evening TX midpoint maximum disagreement "<<max_error
+             <<" Hz, archived gateway matches "<<matched<<'\n';
+    require(count==96&&played==64&&matched==23,"incomplete Wide IF calendar or gateway set");
+    require(max_error<1.,"evening TX midpoint differs by at least one Hz");
 }
 
 void run() {
@@ -170,7 +282,8 @@ void run() {
             relay->digipeater_path == "DP0SNX" && tunnel::available(*relay, 1),
             "SONATE-2 no longer selects the archived AX.25 AFSK1200 uplink format");
 
-    const auto offer=archived_offer(message);
+    check_echo_schedule(message,*relay);
+    const auto offer=archived_offer(message,morning);
     std::ifstream journal(std::string(SONATE_IF_ARCHIVE)+"/station/pass-1798801510807815-0/events.log");
     std::ifstream capture(std::string(SONATE_IF_ARCHIVE)+
         "/station/pass-1798801510807815-0/capture.tsv");
@@ -208,12 +321,7 @@ void run() {
         }
         require(c[4] == "played" && plan.active && plan.count == 4,
                 "archived played key disagrees with native Rapid schedule");
-        std::string planned;
-        for (unsigned lane = 0; lane < plan.count; ++lane) {
-            if (lane) planned += ',';
-            planned += std::to_string(plan.positions[lane]);
-        }
-        require(c[5] == planned, "archived public positions disagree with native Rapid plan");
+        require(c[5] == lane_positions(plan), "archived public positions disagree with native Rapid plan");
         std::array<unsigned, 4> values{};
         for (unsigned lane = 0; lane < values.size(); ++lane) {
             const auto pos=plan.positions[lane];

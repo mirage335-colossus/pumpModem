@@ -39,6 +39,22 @@ packets with destination APZDP1 and path `DP0SNX*,qAR,W0JW-6`.
    also had local strong evidence in the four listed stages. Seven more
    keys had such evidence without a corresponding gateway report.
 
+### Automated check of the evening pass
+
+The [native transmit regression](../../../../tests/test_tunnel_sonate_archive_tx.cpp)
+now repeats the comparison directly against the 23 report IDs in the
+timeline. All strong rows for each of the 114 distinct coordinates in
+the four stages agree on the byte. The test checks that agreement and
+recovers the original record from those bytes before opening the gateway
+snapshot. It compares the exact serialized source, destination, relay
+path and information field within each report, including the snapshot's
+literal `\u003C` escape for `<`. The test also regenerates the 64
+uplinks, checks their Bell 202 audio, AX.25 framing and frame checksums,
+and compares the predicted uplink frequency at each audio midpoint
+with the station log. The largest difference was 0.491441 Hz.
+This is a software tuning check. The [desktop receive replay](README.md#ordinary-desktop-confirmation-on-2-january)
+has no journal or gateway input.
+
 Gateway timestamps include transport delay. The matches support the
 transmitted information fields on those 23 keys. They cannot establish
 antenna power, exact RF times, the fate of the remaining uplinks or an

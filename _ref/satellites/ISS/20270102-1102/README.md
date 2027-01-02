@@ -9,6 +9,14 @@ coverage and the last keying check all matter to that conclusion.
 [Active station](station/status.png) · [Final station display](station/result.png) ·
 [Receiver experiment](REPLAY.md) · [Measurements and checksums](SHA256SUMS)
 
+**Scope.** This record covers the ARISS UHF 50× stripe attempt only.
+The [previous evening's SONATE-2 page](../../SONATE-2/20270101-2343/README.md)
+used DP0SNX at 145.825 MHz, a scheduled Rapid field detector and local
+Wide IF during the send. The station verified that page live and again
+in [desktop replay](../../SONATE-2/20270101-2343/README.md#ordinary-desktop-confirmation-on-2-january).
+The ISS cancellation and the negative-offset miss below give no evidence
+of a failure in that SONATE-2 path.
+
 ## Station and schedule
 
 The operator had already started and armed the normal IC-7100 GUI when

@@ -119,8 +119,17 @@ noise. A downlink noise test does not measure the uplink power needed
 for capture.
 
 No achieved SNR margin is assigned to AO-7, TO-108, FO-29 or ISS ARISS.
-The ISS FM study covers the voice repeater only. Preserve those
-historical controls independently of future operating-mode availability.
+The ISS FM study above covers the voice repeater only.
+
+### Separate ISS ARISS packet attempt
+
+The [11:02 UTC ARISS UHF pass](../ISS/20270102-1102/README.md) on
+2 January supplied no verified Tunnel relay to degrade. It therefore
+has no row in the noise-loss table. The [Manual IF controls](../ISS/20270102-1102/desktop/README.md#one-replay-at-a-time)
+used new synthetic stripes in recorded background. The −18 dB centered
+success is an injection level. It cannot be compared as spare margin
+with the [SONATE-2 noise study](sonate.md), which added noise to an
+actual decoded Rapid page on the local IC-7100.
 
 ## From a result to the original recording
 

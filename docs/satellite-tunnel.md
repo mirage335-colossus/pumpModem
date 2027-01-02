@@ -317,9 +317,12 @@ opens directly in Replay pass. Its [six web streams](../_ref/satellites/SONATE-2
 required conversion and independent timing estimates.
 
 The [1 January 23:43 UTC station recording](../_ref/satellites/SONATE-2/20270101-2343/README.md#replay-the-local-if)
-opens directly with channel 0 and **AMATEUR zeros**. A replay of the
-two files alone reproduced the live result of 114 strong Rapid positions
-and one verified unsigned message.
+opens directly with channel 0, **AMATEUR zeros** and **Auto**. The
+[ordinary desktop replay](../_ref/satellites/SONATE-2/20270101-2343/station/desktop-replay.png)
+using just those two files reproduced the live result of 114 strong Rapid
+positions and one verified unsigned message, `ab3pi` at 23:43:34 UTC.
+The 67 capture gaps are part of this recording. The planner preview below
+the replay status describes a separate new draft.
 
 In the [1 January 11:05 UTC Round Rock comparison](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#normal-application)
 the original GUI verified a Rapid message from Alamogordo FM-D audio
@@ -810,14 +813,24 @@ can lose the entire transmission.
 | [ISS ARISS](https://www.ariss.org/contact-the-iss.html) | 145.825 or 437.825 MHz | ARISS path. Verify which service is actually active. Both entries share one orbit. |
 | [SONATE-2](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/) | 145.825 MHz | DP0SNX path. The operators announce individual half-duplex activation windows. |
 
-On an **ISS 50× send**, Decode echoes listens in Doppler-tracked USB-D.
-The scheduled Wide IF echo and pass recorder described above apply to
-SONATE-2. For an independent ISS Wide IF recording, arrange a second
+**Choose the relay by spacecraft and packet route.** Both VHF services
+use 145.825 MHz. The scheduled SONATE-2 page uses **DP0SNX**, with
+FM-D uplink and Doppler-tracked Wide IF replies when **Decode echoes**
+is enabled. For the [successful Round Rock setup](../_ref/satellites/SONATE-2/20270101-2343/README.md#what-happened),
+enable **Record pass** as well. The live page used Rapid with 64 active
+and 32 quiet slots. Auto can select a different profile on another pass.
+
+On an **ISS 50× send**, the path is **ARISS** and Decode echoes listens
+in Doppler-tracked USB-D. The scheduled SONATE-2 field receiver and its
+recorder do not run on ISS stripes. For independent ISS Wide IF, arrange a second
 receiver before the pass and check its horizon, moving carrier and both
 sidebands. The [2 January UHF field test](../_ref/satellites/ISS/20270102-1102/README.md)
-had operator-observed RF but no verified relay. The [controlled replays](../_ref/satellites/ISS/20270102-1102/REPLAY.md)
-show why counting candidate stripes or reading the planning margin cannot
-establish a received message or a measured link margin. Retain those raw
+had operator-observed RF but no verified relay. The [ISS Manual IF controls](../_ref/satellites/ISS/20270102-1102/desktop/README.md#one-replay-at-a-time)
+used synthetic stripes in recorded background. Their different results at
+±3 kHz apply to that receiver and input. See the independent
+[SONATE-2 field and offset evidence](satellite-tunnel-reception.md#scheduled-echo-reception)
+for scheduled pages. Neither the planning margin nor a count of candidates
+measures spare link margin. Retain the ISS raw
 captures and timing maps for the unresolved relay and frequency-offset
 comparisons. Regenerate derived audio as needed and remove duplicate
 working copies after verification.
