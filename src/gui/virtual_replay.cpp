@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,9 @@ constexpr std::size_t filter_radius=63;
 constexpr std::size_t hilbert_radius=31;
 constexpr std::size_t replay_halo=filter_radius+hilbert_radius;
 constexpr std::size_t noise_samples=1u<<17;
+// One signed PCM count in a 250 ms recorder window. A missing or
+// sub-resolution estimate cannot set the gain of an entire playlist.
+const float minimum_indexed_rms=1.f/(32768.f*std::sqrt(12000.f));
 bool centered(Mode mode) {return mode==Mode::if12||mode==Mode::am||mode==Mode::fm;}
 const auto hilbert=[] {
     std::array<double,2*hilbert_radius+1> taps{};
@@ -123,7 +127,7 @@ struct Replay::Impl {
         std::size_t index=std::numeric_limits<std::size_t>::max();
         struct Segment { std::size_t index; std::uint64_t end; };
         std::vector<Segment> segments;
-        float background_scale=1.f;
+        std::optional<float> recording_scale;
         auto segment(std::uint64_t offset) const {
             return std::upper_bound(segments.begin(),segments.end(),offset,
                 [](auto sample,const Segment& part){return sample<part.end;});
@@ -214,7 +218,7 @@ struct Replay::Impl {
         // Repeated captures with identical RF geometry form one timeline.
         // Use the first capture's epoch, including after retuning.
         std::uint64_t end=0;
-        float floor=first.noise_rms;
+        float floor=std::numeric_limits<float>::infinity();
         for(std::size_t i=choice.index;i<clips.size();++i) {
             const auto& c=clips[i];
             if(c.entry.frequency_hz!=first.entry.frequency_hz||c.entry.low_hz!=first.entry.low_hz||
@@ -222,18 +226,15 @@ struct Replay::Impl {
                c.low_offset_hz!=first.low_offset_hz||c.high_offset_hz!=first.high_offset_hz)continue;
             end+=c.samples;
             choice.segments.push_back({i,end});
-            floor=std::min(floor,c.noise_rms);
+            if(c.noise_rms>=minimum_indexed_rms)floor=std::min(floor,c.noise_rms);
         }
-        if(first.entry.low_hz!=first.entry.high_hz&&floor>=1.f/(32768.f*std::sqrt(12000.f))) {
-            // Range rows supply representative noise, in recorder PCM
-            // units with unknown gain. Use one conversion for the entire
-            // timeline, including louder clips, tones and uncovered bins.
-            // Never estimate gain from the current block or a relay return.
+        if(std::isfinite(floor)) {
+            // Both exact presets and range backgrounds are in recorder
+            // units. Use the full captured width, never the overlapping
+            // slice or the current block. Stronger intervals stay stronger.
             const float bandwidth=first.high_offset_hz-first.low_offset_hz;
             const float target=reference_noise_rms*std::sqrt(bandwidth/(sample_rate/2.f));
-            // The smallest nonzero recorder estimate is one PCM count
-            // in a 250 ms window. Don't amplify untrusted subnormal values.
-            choice.background_scale=target/floor;
+            choice.recording_scale=target/floor;
         }
     }
     bool read_samples(const Selection& choice,std::uint64_t offset,std::span<float> out) {
@@ -310,8 +311,9 @@ struct Replay::Impl {
             const auto& c=archive->clips()[choice.segment(start)->index];
             // Stored RMS covers only the indexed RF bandwidth. Match its
             // power per Hz when synthesizing a full-Nyquist white floor.
-            if(c.noise_rms>0)rms=c.noise_rms*std::sqrt(float(sample_rate/2)/
-                static_cast<float>(c.high_offset_hz-c.low_offset_hz));
+            if(c.noise_rms>0&&(c.noise_rms>=minimum_indexed_rms||!choice.recording_scale))
+                rms=c.noise_rms*choice.recording_scale.value_or(1.f)*std::sqrt(float(sample_rate/2)/
+                    static_cast<float>(c.high_offset_hz-c.low_offset_hz));
             std::array<float,block_size+2*replay_halo> padded{};
             const auto padded_start=(start+length-replay_halo%length)%length;
             if(read_samples(choice,padded_start,padded)) {
@@ -385,6 +387,10 @@ struct Replay::Impl {
                                 (invert?1.f:-1.f)*static_cast<float>(quadrature*std::sin(phase));
                         }
                     }
+                    // Only recorded PCM needs converting here. Flat fill
+                    // and added noise use the converted density above.
+                    if(choice.recording_scale)
+                        for(auto& sample:out.samples)sample*=*choice.recording_scale;
                     out.source=c.entry.low_hz==c.entry.high_hz?Source::recording:Source::noise;
                     recorded=true;
                 } else out.source=Source::quiet;
@@ -437,12 +443,6 @@ struct Replay::Impl {
         } else {
             for(std::size_t i=0;i<block_size;++i)
                 if(have_noise)out.samples[i]+=rms*noise_at(sample_time+i);
-        }
-        if(out.source==Source::noise) {
-            // Every receiver shares the same reference. Convert both the
-            // composite background and its density before mixing live RF.
-            for(auto& sample:out.samples)sample*=choice.background_scale;
-            rms*=choice.background_scale;
         }
         return rms;
     }

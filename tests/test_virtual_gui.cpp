@@ -45,6 +45,56 @@ void check_default_dial(Application& app) {
           app.field(F::matrix_link_rf_shift).text=="1853500",
           "New virtual station did not share the 1.853500 MHz dial across modems");
 }
+int psk_exchange(Application& app) {
+    using C=ui::Command;
+    const bool guest=vr::guest();
+    constexpr auto phrase="CQ de N0CALL test 123";
+    try {
+        if(!guest) {
+            app.select(F::fast_mode,"legacy");
+            app.select(F::transceiver_radio,"virtual-host");
+            // Start at an ordinary +4 dB practice opportunity.
+            vr::stop();
+            vr::start_host(1.8e9+1320.);
+        }
+        app.start();
+        app.select(F::fast_mode,"legacy");
+        app.select(F::legacy_profile,"bpsk31");
+        check_default_dial(app);
+        if(guest) {
+            // Force automatic discovery away from the tuned RX carrier.
+            app.edit(F::legacy_carrier,"1000");
+            auto next=std::chrono::steady_clock::now();
+            pump(app,[&] {
+                const auto now=std::chrono::steady_clock::now();
+                if(now<next)return false;
+                next=now+150ms;
+                app.activate(C::legacy_read_labels);
+                const auto& labels=app.field(F::legacy_labels);
+                const bool found=labels.text.find(phrase)!=std::string::npos;
+                app.activate(C::legacy_read_labels);
+                return found;
+            },25s);
+            check(app.field(F::legacy_carrier).text=="1000","waterfall retuned the guest");
+        } else {
+            app.edit(F::legacy_text,phrase);
+            app.select(F::transceiver_radio,"virtual-guest");
+            pump(app,[]{return vr::guests()==1;},10s);
+            const auto ready=vr::utc_now()+3.;
+            pump(app,[&]{return app.enabled(C::legacy_transmit)&&vr::utc_now()>ready;},10s);
+            app.activate(C::legacy_transmit);
+            pump(app,[&]{return app.field(F::legacy_text).text.empty();},20s);
+            pump(app,[]{return !vr::guests();},30s);
+        }
+        app.close();
+        pump(app,[&]{return app.finished();},10s);
+        std::cerr<<(guest?"PSK31 guest waterfall copied\n":"PSK31 host played\n")<<std::flush;
+        return 0;
+    } catch(const std::exception& e) {
+        std::cerr<<"PSK31 GUI failure: "<<e.what()<<'\n'<<vr::bug_report()<<std::flush;
+        throw;
+    }
+}
 // Exercise the production application loop in both processes. In particular
 // do not prime the station with a hand-built Radio, selected site or rig plan.
 int tunnel_pass(Application& app) {
@@ -215,6 +265,11 @@ int exercise(Launch launch) {
         return matrix_ui::Ic7100Usb{};
     };
     Application app(launch,hardware);
+    if(std::getenv("DATAPUMP_TEST_GUI_PSK31")) {
+        const int result=psk_exchange(app);
+        check(!physical_opens,"PSK31 GUI failure: physical discovery attempted");
+        return result;
+    }
     if(std::getenv("DATAPUMP_TEST_GUI_TUNNEL")) {
         const int result=tunnel_pass(app);
         if(physical_opens)throw std::runtime_error("Virtual GUI Tunnel failure: physical discovery attempted");

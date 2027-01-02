@@ -4505,6 +4505,12 @@ workers the faster profile took about 0.77 s/s. One worker on one core took
 150.4 MiB reference workspace. These replay timings characterize the scoped
 CPU allocation and blind quiet search.
 
+On [live virtual radios](virtual-transceiver.md#what-the-propagation-model-covers)
+the Console **Acoustic** preset keeps the station dial and oscillator
+declarations when planning the link. Tune both stations to the same
+frequency. The zero-shift baseband case below applies to the standalone
+simulation.
+
 The Console **Acoustic** preset leaves the waveform on **Auto** and sets
 **None** spread and a 60 dB reserve. Auto selects 62.5 Hz rate and spacing
 for the preset's declared budget. One DATA word and

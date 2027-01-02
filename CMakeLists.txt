@@ -1113,7 +1113,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     add_executable(virtual_starter EXCLUDE_FROM_ALL tools/virtual_starter.cpp)
     target_link_libraries(virtual_starter PRIVATE datapump_gui_application datapump)
     set_target_properties(virtual_starter PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/starter")
-    foreach(_case audio archive flac gui matrix_gui operating pass practice recording replay rig sample_clock satellite scene speaker transport)
+    foreach(_case audio archive flac gui legacy matrix_gui operating pass practice recording replay rig sample_clock satellite scene speaker transport)
       add_executable(test_virtual_${_case} tests/test_virtual_${_case}.cpp)
       target_compile_options(test_virtual_${_case} PRIVATE -UNDEBUG)
       target_link_libraries(test_virtual_${_case} PRIVATE datapump_gui_application
@@ -1123,18 +1123,29 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
       add_test(NAME virtual_${_case} COMMAND test_virtual_${_case})
       set_tests_properties(virtual_${_case} PROPERTIES LABELS "gui" TIMEOUT 35 SKIP_RETURN_CODE 77)
     endforeach()
+    set_tests_properties(virtual_legacy PROPERTIES TIMEOUT 120
+      PASS_REGULAR_EXPRESSION "Legacy guest psk31 decoded.*Legacy guest noise rejected.*Legacy guest ft8 decoded.*Legacy guest ft4 decoded.*Legacy host played"
+      FAIL_REGULAR_EXPRESSION "Legacy virtual failure")
     target_sources(test_virtual_matrix_gui PRIVATE tests/virtual_satellite_elements.cpp)
     add_test(NAME virtual_matrix_gui_noise COMMAND test_virtual_matrix_gui)
-    set_tests_properties(virtual_matrix_gui virtual_matrix_gui_noise PROPERTIES
+    add_test(NAME virtual_matrix_acoustic COMMAND test_virtual_matrix_gui)
+    add_test(NAME virtual_matrix_acoustic_noise COMMAND test_virtual_matrix_gui)
+    set(_virtual_matrix_tests virtual_matrix_gui virtual_matrix_gui_noise
+                              virtual_matrix_acoustic virtual_matrix_acoustic_noise)
+    set_tests_properties(${_virtual_matrix_tests} PROPERTIES
       LABELS "gui;matrix" TIMEOUT 360 RUN_SERIAL TRUE SKIP_RETURN_CODE 77
       ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/matrix_gui/data"
       FAIL_REGULAR_EXPRESSION "Matrix virtual failure")
-    set_property(TEST virtual_matrix_gui_noise APPEND PROPERTY ENVIRONMENT "DATAPUMP_TEST_MATRIX_NOISE=1")
+    set_tests_properties(virtual_matrix_acoustic virtual_matrix_acoustic_noise PROPERTIES TIMEOUT 90)
+    set_property(TEST virtual_matrix_acoustic virtual_matrix_acoustic_noise APPEND PROPERTY
+      ENVIRONMENT "DATAPUMP_TEST_MATRIX_ACOUSTIC=1")
+    set_property(TEST virtual_matrix_gui_noise virtual_matrix_acoustic_noise APPEND PROPERTY
+      ENVIRONMENT "DATAPUMP_TEST_MATRIX_NOISE=1")
     # The opt-in Auto profile includes a 491.52 s word and the rest of its pass.
     set_tests_properties(virtual_matrix_gui PROPERTIES TIMEOUT 750)
-    foreach(_case virtual_matrix_gui virtual_matrix_gui_noise)
+    foreach(_case IN LISTS _virtual_matrix_tests)
       set(_expected "Matrix virtual guest decoded")
-      if(_case STREQUAL "virtual_matrix_gui_noise")
+      if(_case MATCHES "_noise$")
         set(_expected "Matrix virtual guest rejected")
       endif()
       set_tests_properties(${_case} PROPERTIES PASS_REGULAR_EXPRESSION
@@ -1142,6 +1153,11 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     endforeach()
     target_compile_definitions(test_virtual_gui PRIVATE
       SONATE_IF_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20270101-1105")
+    add_test(NAME virtual_psk_gui COMMAND test_virtual_gui)
+    set_tests_properties(virtual_psk_gui PROPERTIES LABELS "gui;legacy" TIMEOUT 75 RUN_SERIAL TRUE
+      ENVIRONMENT "DATAPUMP_TEST_GUI_PSK31=1;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/gui/psk-data"
+      PASS_REGULAR_EXPRESSION "PSK31 guest waterfall copied.*PSK31 host played"
+      FAIL_REGULAR_EXPRESSION "PSK31 GUI failure")
     add_test(NAME virtual_tunnel_gui COMMAND test_virtual_gui)
     set_tests_properties(virtual_tunnel_gui PROPERTIES LABELS "gui;tunnel" TIMEOUT 480 RUN_SERIAL TRUE
       ENVIRONMENT "DATAPUMP_TEST_GUI_TUNNEL=1;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/gui/tunnel-data"

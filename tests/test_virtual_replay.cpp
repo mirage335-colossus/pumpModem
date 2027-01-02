@@ -36,6 +36,9 @@ double amplitude(const Samples& samples,double hz) {
     }
     return 2.*std::abs(sum)/samples.size();
 }
+double preset_gain(float indexed_rms,int indexed_bandwidth) {
+    return reference_noise_rms*std::sqrt(indexed_bandwidth/(sample_rate/2.))/indexed_rms;
+}
 void install_fixture_without_touching_existing(bool& created) {
     const auto path=executable_directory()/"datapump.dpvtr";
     require(!std::filesystem::exists(path),"refusing to modify an existing test-directory archive");
@@ -52,10 +55,14 @@ void install_fixture_without_touching_existing(bool& created) {
     created=true;
     for(std::size_t i=sample_rate/10;i<9*sample_rate/10;++i) {
         const double t=static_cast<double>(i)/sample_rate;
-        pcm[i]=static_cast<std::int16_t>(std::lround(.18*32767.*std::cos(2.*std::numbers::pi*14000.*t)));
+        pcm[i]=static_cast<std::int16_t>(std::lround(.36*32767.*std::cos(2.*std::numbers::pi*14000.*t)));
     }
     archive.append(Clip{{14074000,14074000,14074000},1700000025.,12000,-4000,3000,
-                        .001f,sample_rate},pcm);
+                        .004f,sample_rate},pcm);
+    // Missing metadata in one take must not disable the conversion for
+    // the entire playlist or change the gain on otherwise identical PCM.
+    archive.append(Clip{{14074000,14074000,14074000},1700000050.,12000,-4000,3000,
+                        0.f,sample_rate},pcm);
     const auto baseband=datapump::legacy::ftx_baseband(datapump::legacy::Mode::ft8,
                                                        "K1ABC W9XYZ EN50");
     std::vector<std::int16_t> ft_pcm(15u*sample_rate);
@@ -103,6 +110,15 @@ void install_fixture_without_touching_existing(bool& created) {
         archive.append(Clip{{dial,dial-2500,dial+2500},1700000000.,12000,-2500,2500,
                             floor,sample_rate},noise_pcm);
     }
+    // No trustworthy spectrum estimate: preserve this exact preset's
+    // original captured component rather than inventing a gain from zero.
+    for(std::size_t i=0;i<noise_pcm.size();++i) {
+        const double t=static_cast<double>(i)/sample_rate;
+        noise_pcm[i]=static_cast<std::int16_t>(std::lround(
+            .12*std::cos(2.*std::numbers::pi*14500.*t)*32767.));
+    }
+    archive.append(Clip{{32000000,32000000,32000000},1700000000.,12000,-6000,6000,
+                        0.f,sample_rate},noise_pcm);
     for(const auto mode:{Mode::am,Mode::fm}) {
         const std::int64_t dial=mode==Mode::am?5000000:146520000;
         for(std::size_t i=0;i<pcm.size();++i) {
@@ -138,7 +154,11 @@ void analog_replay() {
         input.radio.rx_hz=mode==Mode::am?5000000:146520000;
         input.radio.bandwidth_hz=mode==Mode::am?6000:12000;
         for(unsigned n=0;n<5;++n)scene.mix({&input,1},{&out,1},1700000000.+.02*n);
-        require(out.source==Source::recording&&amplitude(out.samples,800.)>.25,
+        const auto gain=preset_gain(.001f,12000);
+        // AM removes the carrier and divides by the 0.45 modulation
+        // depth. FM discriminator output is deviation / 2500 Hz.
+        const double expected=mode==Mode::am?.18*gain/.45:1.25*800./2500.;
+        require(out.source==Source::recording&&std::abs(amplitude(out.samples,800.)-expected)<.02,
                 "recorded IF did not reach the common AM/FM detector");
     }
 }
@@ -158,7 +178,8 @@ void matching_noise_density() {
             filled+=std::pow(amplitude(out.samples,16000+50*k),2);
         }
     }
-    require(covered>.001&&filled>.75*covered&&filled<1.25*covered,
+    const auto expected=4.*40*20*reference_noise_rms*reference_noise_rms/block_size;
+    require(covered>.9*expected&&covered<1.1*expected&&filled>.75*covered&&filled<1.25*covered,
             "adjacent equal-width noise bands do not have matching spectral density");
 }
 void range_background_calibration() {
@@ -232,8 +253,11 @@ void range_background_calibration() {
             "changing recorder gain changed the modeled interference ratio");
     in.radio.rx_hz=146520000.;
     level=replay.render(in,1700000000.2,adjusted);
-    require(adjusted.source==Source::recording&&level>.001&&amplitude(adjusted.samples,12000.)>.1,
-            "range conversion reached an exact-frequency preset");
+    const auto fm_gain=preset_gain(.001f,12000);
+    require(adjusted.source==Source::recording&&
+            std::abs(level-reference_noise_rms)<1e-9&&
+            std::abs(amplitude(adjusted.samples,12000.)-.5*std::cyl_bessel_j(0.,1.25)*fm_gain)<.005,
+            "exact FM preset did not receive its fixed density conversion");
     in.radio.rx_hz=30000000.;
     in.radio.tunnel_norad=0;
     in.radio.norad=0;
@@ -247,6 +271,11 @@ void range_background_calibration() {
     require(adjusted.source==Source::noise&&std::abs(level-sub_pcm)<1e-9&&
             amplitude(adjusted.samples,12800.)>.11,
             "sub-PCM RMS estimate was amplified");
+    in.radio.rx_hz=32000000.;
+    level=replay.render(in,1700000000.2,adjusted);
+    require(adjusted.source==Source::recording&&std::abs(level-reference_noise_rms)<1e-9&&
+            amplitude(adjusted.samples,14500.)>.11,
+            "missing preset RMS estimate forced sample gain or lost the reference fallback");
 }
 void no_library_noise_baseline() {
     Replay replay(false);
@@ -264,34 +293,46 @@ void archive_replay() {
     Output out;
     replay.render(input,1700000000.,out);
     require(out.source==Source::recording,"read-only installed archive selected");
-    require(amplitude(out.samples,1500.)>.12,"recorded +1500 Hz signal preserved");
+    const auto gain=preset_gain(.001f,7000);
+    require(std::abs(amplitude(out.samples,1500.)-.18*gain)<.0007,
+            "recorded +1500 Hz signal did not get one fixed preset gain");
     require(amplitude(out.samples,4000.)<.002,"component beyond indexed coverage rejected");
 
     input.radio.rx_hz=14075000.;
     replay.render(input,1700000000.,out);
     require(out.source==Source::recording,"one-kilohertz retune keeps archive signal");
     const auto moved=amplitude(out.samples,500.);
-    require(moved>.12,"absolute RF moves from 1500 Hz to 500 Hz");
+    require(moved>.15*gain&&moved<.19*gain,"absolute RF moves from 1500 Hz to 500 Hz");
     require(amplitude(out.samples,3000.)<.002,"out-of-coverage carrier remains rejected");
 
     input.radio.rx_hz=14074000.;
     replay.render(input,1700000000.,out);
-    require(amplitude(out.samples,1500.)>.12,"retuning back restores recorded spectrum");
+    require(std::abs(amplitude(out.samples,1500.)-.18*gain)<.0007,
+            "retuning back restores the same calibrated recording");
     Samples returned=out.samples;
     replay.render(input,1700000000.,out);
     require(out.samples==returned,"same-time retune reuses identical background samples");
-    replay.render(input,1700000001.5,out);
-    require(amplitude(out.samples,2000.)>.14,"duplicate preset capture became unreachable");
+    const auto louder=replay.render(input,1700000001.5,out);
+    require(std::abs(amplitude(out.samples,2000.)-.36*gain)<.0007&&
+            std::abs(louder-4*reference_noise_rms)<1e-9,
+            "duplicate playlist's louder captured interval did not retain fixed gain");
+    const auto missing=replay.render(input,1700000002.5,out);
+    require(std::abs(amplitude(out.samples,2000.)-.36*gain)<.0007&&
+            missing==reference_noise_rms,"missing estimate changed playlist gain or flat-fill fallback");
     input.radio.rx_hz=14075000.;
     replay.render(input,1700000001.5,out);
-    require(amplitude(out.samples,1000.)>.14,"retune restarted the capture playlist");
+    require(std::abs(amplitude(out.samples,1000.)-.36*gain)<.0007,
+            "retune restarted or renormalized the capture playlist");
     input.radio.rx_hz=14074000.5;
     replay.render(input,1700000000.99,out);
-    require(amplitude(out.samples,1499.5)>.14,"fractional RF translation lost phase across UTC second");
+    require(std::abs(amplitude(out.samples,1499.5)-.18*gain)<.0007,
+            "fractional RF translation lost fixed gain or phase across UTC second");
     input.radio.rx_hz=14082000.;
     input.radio.rx_mode=Mode::lsb;
     replay.render(input,1700000000.5,out);
-    require(out.source==Source::recording&&amplitude(out.samples,2000.)>.12,
+    // This slice overlaps the 14.076 MHz playlist's +4 kHz carrier.
+    require(out.source==Source::recording&&
+            std::abs(amplitude(out.samples,2000.)-.45*preset_gain(.001f,10000))<.001,
             "an LSB passband overlapping a recording was missed when the dial lay outside it");
 }
 void archived_ft8_decode() {

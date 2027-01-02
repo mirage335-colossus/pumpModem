@@ -1,4 +1,5 @@
 #include "application.hpp"
+#include "launch_command.hpp"
 #include "matrix/ic7100_hardware.hpp"
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/virtual_radio/archive.hpp"
@@ -73,6 +74,7 @@ int run(Launch launch) {
     const bool guest=vr::guest();
     const bool noisy=std::getenv("DATAPUMP_TEST_MATRIX_NOISE")!=nullptr;
     const bool automatic=std::getenv("DATAPUMP_TEST_MATRIX_AUTO")!=nullptr;
+    const bool acoustic=std::getenv("DATAPUMP_TEST_MATRIX_ACOUSTIC")!=nullptr;
     std::atomic_uint physical=0;
     matrix_ui::SatelliteHardware hardware;
     hardware.discover=[&](auto,auto) {
@@ -93,7 +95,7 @@ int run(Launch launch) {
     };
     try {
         if(!guest) {
-            library.install();
+            if(!acoustic)library.install();
             app.select(F::fast_mode,"legacy");
             app.select(F::transceiver_radio,"virtual-host");
             check(vr::active(),"no virtual host");
@@ -101,6 +103,50 @@ int run(Launch launch) {
             vr::start_host(peak-(automatic?330.:52.));
         }
         app.start();
+        if(acoustic) {
+            app.select(F::fast_mode,"matrix");
+            app.toggle(F::matrix_gpu,false);
+            const auto dial=noisy?1'855'000u:vr::default_dial_hz;
+            if(noisy)app.edit(F::transceiver_rf_shift,std::to_string(dial));
+            const auto baseband=app.field(F::transceiver_baseband).selected;
+            const auto oscillator=app.field(F::transceiver_shift).selected;
+            app.select(F::matrix_link_preset,"acoustic");
+            poll([&]{return app.field(F::matrix_link_status).text!="Applying…";},8s);
+            check(app.field(F::matrix_link_status).text=="Accepted","Acoustic preset not accepted");
+            check(launch_command::parse_matrix_rf_shift(app.field(F::matrix_link_rf_shift).text)==dial&&
+                  app.field(F::legacy_dial).text==std::to_string(dial)&&
+                  app.field(F::matrix_link_baseband).selected==baseband&&
+                  app.field(F::matrix_link_shift_oscillator).selected==oscillator,
+                  "Acoustic changed the virtual dial or oscillators");
+            if(guest) {
+                if(noisy)app.select(F::transceiver_added_noise,"30");
+                const auto& rows=app.field(F::matrix_signals).records;
+                const auto start=vr::utc_now();
+                poll([&]{return std::ranges::any_of(rows,[](const auto& row){return row.activatable;})||
+                                   vr::utc_now()>start+22.;},35s);
+                const auto score=scoring(app);
+                check(score.seconds>7.&&score.gaps==0,"Acoustic receiver did not score continuous audio");
+                const auto found=std::ranges::find_if(rows,[](const auto& row){return row.activatable;});
+                if(noisy)check(found==rows.end(),"noise closed an Acoustic message");
+                else check(found!=rows.end()&&found->cells.back().text=="Possible text · test",
+                           "guest missed the exact Acoustic message");
+            } else {
+                app.edit(F::matrix_message_text,"test");
+                app.select(F::transceiver_radio,"virtual-guest");
+                poll([]{return vr::guests()==1;},10s);
+                const auto ready=vr::utc_now()+5.;
+                poll([&]{return app.enabled(C::matrix_run_operation)&&vr::utc_now()>=ready;},12s);
+                app.activate(C::matrix_run_operation);
+                poll([&]{return app.field(F::matrix_message_text).text.empty();},14s);
+                poll([]{return !vr::guests();},40s);
+            }
+            app.close();
+            poll([&]{return app.finished();},10s);
+            check(!physical,"attempted hardware discovery for Acoustic");
+            std::cerr<<(!guest?"Matrix virtual host played\n":noisy?
+                        "Matrix virtual guest rejected\n":"Matrix virtual guest decoded\n")<<std::flush;
+            return 0;
+        }
         app.select(F::fast_mode,"satellite");
         check(app.page()==ui::Page::matrix_satellite,"no Matrix Satellite page");
         app.tick();
@@ -222,6 +268,6 @@ int run(Launch launch) {
 int main(int argc,char** argv) {
     const auto sink=std::filesystem::path(__FILE__).parent_path()/"fixtures/virtual-null.conf";
     if(!std::filesystem::is_regular_file(sink)||setenv("ALSA_CONFIG_PATH",sink.c_str(),1))return 1;
-    if(!vr::flac_available())return 77;
+    if(!std::getenv("DATAPUMP_TEST_MATRIX_ACOUSTIC")&&!vr::flac_available())return 77;
     return gui_main(argc,argv,"virtual-test",run);
 }

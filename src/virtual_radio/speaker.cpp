@@ -81,21 +81,30 @@ private:
 class AudioDecimator {
 public:
     unsigned rate = 0;
-    void configure(unsigned factor) {
-        if (rate == factor) return;
+    unsigned passband_hz = 0;
+    void configure(unsigned factor, unsigned bandwidth_hz) {
+        if (rate == factor && passband_hz == bandwidth_hz) return;
         rate = factor;
+        passband_hz = bandwidth_hz;
         double sum = 0;
-        const double cutoff = 0.48 / static_cast<double>(factor);
+        // The decimator FIR also acts as the local receiver's speaker
+        // passband. For USB/LSB audio, frequencies above the selected
+        // receiver bandwidth are out of band and should not reach the AGC.
+        // Keep the existing anti-alias cutoff for unfiltered routes.
+        const double high = bandwidth_hz ?
+            std::min(0.48 / static_cast<double>(factor),
+                     static_cast<double>(std::clamp(bandwidth_hz,200u,6000u)) / sample_rate) :
+            0.48 / static_cast<double>(factor);
         for (std::size_t i = 0; i < coefficients_.size(); ++i) {
             const auto displacement = static_cast<double>(i) - static_cast<double>(coefficients_.size() / 2);
-            const double argument = 2 * cutoff * displacement;
+            const double argument = 2 * high * displacement;
             const double sinc = std::abs(argument) < 1e-12 ? 1.0 :
                 std::sin(std::numbers::pi * argument) / (std::numbers::pi * argument);
             const double window = 0.42 - 0.5 * std::cos(2 * std::numbers::pi * static_cast<double>(i) /
                                 static_cast<double>(coefficients_.size() - 1)) +
                                   0.08 * std::cos(4 * std::numbers::pi * static_cast<double>(i) /
                                 static_cast<double>(coefficients_.size() - 1));
-            coefficients_[i] = 2 * cutoff * sinc * window;
+            coefficients_[i] = 2 * high * sinc * window;
             sum += coefficients_[i];
         }
         if (std::abs(sum) > 1e-12)
@@ -249,6 +258,7 @@ struct Speaker::Impl {
     struct Block {
         Samples samples;
         bool transmit,wide_if;
+        unsigned bandwidth_hz;
     };
     std::string device;
     std::mutex mutex;
@@ -287,7 +297,9 @@ struct Speaker::Impl {
             queue.pop_front();
             ++playback_stats.dropped;
         }
-        queue.push_back({input,!radio,radio&&radio->rx_mode==Mode::if12});
+        const bool ssb=radio&&(radio->rx_mode==Mode::usb||radio->rx_mode==Mode::lsb);
+        queue.push_back({input,!radio,radio&&radio->rx_mode==Mode::if12,
+                         ssb?radio->bandwidth_hz:0});
         ready.notify_one();
     }
     void reset() {
@@ -309,6 +321,7 @@ struct Speaker::Impl {
         float previous=0;
         bool priming=false;
         bool transmitting=false,wide_if=false;
+        unsigned bandwidth_hz=0;
         std::uint64_t active_generation=~std::uint64_t{};
         const auto count = [&](std::span<float> out) -> std::size_t {
             using namespace std::chrono;
@@ -381,13 +394,15 @@ struct Speaker::Impl {
                 auto block=std::move(queue.front());queue.pop_front();
                 const auto factor=speed;
                 lock.unlock();
-                if(transmitting!=block.transmit||wide_if!=block.wide_if) {
+                if(transmitting!=block.transmit||wide_if!=block.wide_if||
+                   bandwidth_hz!=block.bandwidth_hz) {
                     transmitting=block.transmit;wide_if=block.wide_if;
+                    bandwidth_hz=block.bandwidth_hz;
                     demodulator.reset();decimator.reset();
                     previous=0;fraction=0;
                 }
                 if(wide_if)block.samples=demodulator.process(block.samples);
-                decimator.configure(factor);
+                decimator.configure(factor,block.transmit?0:bandwidth_hz);
                 cursor=end=0;
                 for(std::size_t i=0;i<block_size;i+=factor) {
                     for(unsigned n=0;n<factor;++n)decimator.push(block.samples[i+n]);

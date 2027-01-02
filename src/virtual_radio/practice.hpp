@@ -23,6 +23,11 @@ inline double from_snr(double db_2500) {
 // 40 m FT8 sample. The -30 dB opportunity is a synthetic missed caller.
 // These are scenarios, not probabilities inferred from decoded messages.
 inline constexpr std::array<int,16> levels{-5,-12,1,-22,-8,8,-3,-11,20,-6,-16,0,-30,4,-4,-9};
+// Live PSK is an ongoing conversation. A missed FT slot can be retried
+// with the next caller, while minutes under water can stall both ends of
+// a conversation. Keep an ordinary readable range and two weaker cases
+// for the automatic browser. These PSK31 levels are practice assumptions.
+inline constexpr std::array<int,16> psk_levels{0,4,9,-5,3,13,6,1,20,5,2,8,-12,11,7,3};
 inline int level(std::int64_t slot, unsigned offset) {
     return levels[(static_cast<std::uint64_t>(slot) + offset) % levels.size()];
 }
@@ -44,9 +49,8 @@ inline double nominal_rms(Practice waveform) {
 // wider PSK and MFSK signals roughly 3 dB stronger per bandwidth step.
 inline int hf_offset_db(Practice waveform) {
     switch(waveform) {
-    case Practice::psk31: return 5;
-    case Practice::psk63: return 8;
-    case Practice::psk125: return 11;
+    case Practice::psk63: return 3;
+    case Practice::psk125: return 6;
     case Practice::mfsk_narrow: return 1;
     case Practice::mfsk_medium: return 4;
     case Practice::mfsk_wide: return 7;
@@ -61,11 +65,17 @@ inline bool ordinary(const Radio& tx,const Radio& rx) {
 
 inline double hf_gain(const Input& tx,const Input& rx,double utc) {
     // Reciprocal slow changes follow station IDs and simulated time.
-    // Hold 90 s, then glide over 30 s, including through intervening silence.
+    // Hold for three quarters of each interval, then glide to the next
+    // level. Silence and retuning never restart or rescue a weak path.
     const auto offset=std::min(tx.id,rx.id)+5u*std::max(tx.id,rx.id);
-    const auto epoch=static_cast<std::int64_t>(std::floor(utc/120.));
-    const auto t=std::clamp((utc-120.*epoch-90.)/30.,0.,1.);
-    const double snr=std::lerp(level(epoch,offset),level(epoch+1,offset),t*t*(3.-2.*t));
+    const auto waveform=tx.radio.practice;
+    const bool psk=waveform==Practice::psk31||waveform==Practice::psk63||waveform==Practice::psk125;
+    const auto& sequence=psk?psk_levels:levels;
+    const auto interval=psk?30.:120.;
+    const auto epoch=static_cast<std::int64_t>(std::floor(utc/interval));
+    const auto index=(static_cast<std::uint64_t>(epoch)+offset)%sequence.size();
+    const auto t=std::clamp(4.*(utc/interval-epoch)-3.,0.,1.);
+    const double snr=std::lerp(sequence[index],sequence[(index+1)%sequence.size()],t*t*(3.-2.*t));
     return from_snr(snr+hf_offset_db(tx.radio.practice))/nominal_rms(tx.radio.practice);
 }
 

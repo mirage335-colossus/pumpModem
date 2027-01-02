@@ -456,8 +456,22 @@ should create a library, fetch recordings or publish them.
 The GUI test group includes `virtual_*` checks for process lifecycle, tuned
 audio, real FT decode, recording consent, archive validation and propagation.
 The [practice checks](validation.md#virtual-legacy-practice-levels) include
-`virtual_practice` for live HF and RS-44, and `virtual_replay` for generated
-callers and recorded levels.
+`virtual_practice` for live HF and RS-44, `virtual_replay` for generated
+callers and recorded levels, and `virtual_legacy` for pipe-connected PSK31,
+FT8 and FT4. `virtual_psk_gui` checks the guest's waterfall labels.
+`virtual_matrix_acoustic` and `virtual_matrix_acoustic_noise` exercise
+both applications with the live Acoustic preset.
+
+For a manual survey, run `build/dev/virtual-tests/practice/test_virtual_practice --sweep`
+without a recording. For the recorded comparison, copy that executable
+and `build/dev/virtual-tests/legacy/test_virtual_legacy` into a private
+temporary directory alongside a copy of the operator's `datapump.dpvtr`.
+Run `./test_virtual_practice --sweep-archive` and
+`DATAPUMP_TEST_LEGACY_ARCHIVE=1 ./test_virtual_legacy` there. These assume
+no coverage at 1.853500 MHz and recorded spectrum at 7.070, 7.074, 10.140
+and 10.142 MHz. Check each guest result including the added-noise cases.
+Remove the temporary copies after the comparison.
+
 The native virtual GUI test sets a private ALSA configuration with only
 a null output. It checks monitor switching without using a real speaker.
 The test executables have separate directories to avoid opening an

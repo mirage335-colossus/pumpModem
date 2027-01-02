@@ -1,3 +1,4 @@
+#include "datapump/legacy/browser.hpp"
 #include "datapump/legacy/modem.hpp"
 #include "datapump/resampler.hpp"
 #include "datapump/satellite/orbit.hpp"
@@ -10,9 +11,11 @@
 #include <cmath>
 #include <complex>
 #include <iostream>
+#include <map>
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -112,6 +115,59 @@ std::vector<float> convert(std::span<const float> input,unsigned from,unsigned t
     return result;
 }
 
+// Exercise discovery on the same streamed PCM as the waterfall. Never
+// hand it a tuned frequency, candidate or end-of-transmission hint.
+bool waterfall(double dial,int index,bool recorded,bool noisy=false) {
+    const std::string message="CQ de N0CALL test 123";
+    const legacy::Config config{legacy::Mode::bpsk31,1500.};
+    legacy::Transmitter sender(config,message);
+    std::vector<float> baseband(legacy::transmit_samples(config,message));
+    check(sender.read(baseband)==baseband.size(),"incomplete waterfall waveform");
+    auto pcm=convert(baseband,legacy::sample_rate,sample_rate);
+    pcm.resize((pcm.size()+block_size-1)/block_size*block_size);
+    Pair pair(Practice::psk31);
+    auto& tx=pair.stations[0];
+    auto& rx=pair.stations[1];
+    rx.radio.rx_hz=dial;
+    tx.radio.tx_hz=dial+7.25;
+    if(noisy)rx.radio.noise_db=30;
+    // Start in the steady part of each 30-second interval at stations
+    // 0 and 1. Keep genuine background before and after the keyed samples.
+    const auto utc=1.8e9+1290.+30.*index;
+    std::vector<float> samples;
+    for(int i=-100;i<int(pcm.size()/block_size)+100;++i) {
+        tx.transmitting=i>=0&&i<int(pcm.size()/block_size);
+        if(tx.transmitting)std::copy_n(pcm.data()+i*block_size,block_size,tx.samples.begin());
+        else tx.samples.fill(0);
+        const auto& audio=pair.receive(utc+.02*i);
+        check(pair.out[1].source==(recorded?Source::recording:Source::quiet),
+              "waterfall fixture did not receive its intended background");
+        samples.insert(samples.end(),audio.begin(),audio.end());
+    }
+    const auto capture=convert(samples,sample_rate,legacy::sample_rate);
+    std::map<double,std::string> tracks;
+    legacy::SignalBrowser browser(1,{},[&](legacy::Config c,std::string_view text,std::uint64_t) {
+        if(c.mode==config.mode&&std::abs(c.carrier_hz-1507.25)<10.)tracks[c.carrier_hz]+=text;
+    });
+    for(std::size_t offset=0;offset<capture.size();offset+=160)
+        browser.push(std::span(capture).subspan(offset,160));
+    const bool copied=std::ranges::any_of(tracks,[&](const auto& track) {
+        return track.second.find(message)!=std::string::npos;
+    });
+    std::cout<<"PSK31 waterfall "<<int(dial)<<" Hz index "<<index<<" noise "<<rx.radio.noise_db
+             <<" tracks "<<tracks.size()<<" exact "<<copied<<std::endl;
+    return copied;
+}
+
+void survey(bool recorded) {
+    for(const auto dial:{double(default_dial_hz),7070000.,10142000.}) {
+        int count=0;
+        for(int i=0;i<16;++i)
+            count+=waterfall(dial,i,recorded&&dial!=default_dial_hz);
+        std::cout<<"Waterfall copies "<<int(dial)<<" Hz "<<count<<"/16\n";
+    }
+}
+
 void track_rs44(Pair& pair,double utc) {
     static const datapump::satellite::Orbit orbit(datapump::satellite::builtin_elements().at(44909));
     auto& tx=pair.stations[0].radio;
@@ -168,8 +224,18 @@ void exchange(legacy::Mode mode,Practice waveform,bool noisy=false) {
     check(heard!=noisy,"unexpected native practice reception");
 }
 }
-int main() {
+int main(int argc,char** argv) {
     try {
+        if(argc==2) {
+            const std::string_view arg=argv[1];
+            check(arg=="--sweep"||arg=="--sweep-archive","invalid practice survey");
+            survey(arg=="--sweep-archive");
+            return 0;
+        }
+        check(argc==1,"invalid practice arguments");
+        check(waterfall(default_dial_hz,1,false),"ordinary PSK31 missing from the waterfall");
+        check(!waterfall(default_dial_hz,12,false),"deep PSK31 fade unexpectedly copied");
+        check(!waterfall(default_dial_hz,1,false,true),"overwhelmed PSK31 copied on the waterfall");
         live_levels();
         exchange(legacy::Mode::bpsk31,Practice::psk31);
         exchange(legacy::Mode::bpsk31,Practice::psk31,true);

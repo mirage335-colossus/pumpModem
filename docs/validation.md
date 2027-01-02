@@ -816,6 +816,69 @@ was involved.
 
 ## Virtual transceiver
 
+### Virtual PSK31 waterfall and Matrix Acoustic
+
+Two different conditions made live PSK31 difficult to copy. At the
+default 1.853500 MHz dial the test library supplied no recording. The
+previous live level cycle could hold a very weak signal for 90 seconds.
+At 7.070 MHz the receiver also overlapped a 16.9 kHz recording with
+about 0.01803 indexed RMS. Its original recorder scale put the estimated
+floor about 33.6 dB above the virtual reference. The fixed playlist gain
+in this example is about 0.02094. Full-band RMS is an approximate noise
+estimate and can include persistent signals.
+
+The [waterfall survey](../tests/test_virtual_practice.cpp) sent
+`CQ de N0CALL test 123` at 10 W, 1,500 Hz plus an undisclosed 7.25 Hz
+offset through the 48 kHz scene. It counted full copies on one automatic
+8 kHz browser track, with two seconds of background on either side and
+no forced decoder flush. Each row samples the steady part of 16 intervals
+once, at −60 dB added noise with no spread.
+
+| Live BPSK31 conditions | Synthetic floor | 7.070 MHz recording | 10.142 MHz recording |
+| --- | ---: | ---: | ---: |
+| Previous levels and recorder gain | 11/16 | 0/16 | 1/16 |
+| Same schedule with fixed recording gain | 11/16 | 9/16 | 12/16 |
+| Fixed gain and conversational PSK sequence | 14/16 | 14/16 | 15/16 |
+
+The synthetic control used 14.070 MHz in the first two runs and the
+reported 1.853500 MHz in the last. The last row also uses a shorter
+cycle, so it samples different points in the recordings. The −12 dB
+interval failed on all three dials. These are individual observations
+with fresh noise, not a reception probability or a measured distribution
+for PSK. The [manual procedure](building.md#virtual-radio-on-native-linux)
+uses a private executable directory. The operator's library was unchanged.
+
+* The [two-process exchange](../tests/test_virtual_legacy.cpp) recovered
+  PSK31 on 1.853500 MHz, FT8 on 7.074 MHz and FT4 on 10.140 MHz using
+  automatic discovery and independently drawn station clocks. A staged
+  library run also recovered PSK31 on 7.070 MHz. At +30 dB added noise,
+  each of those four transmissions failed to give an exact copy. An
+  initial test set a radio field superseded by the station noise setting
+  and still decoded. The test now uses the station control.
+* In the [Legacy GUI exchange](../tests/test_virtual_gui.cpp), the guest's
+  **Read labels** snapshot showed the exact 1,500 Hz BPSK31 phrase while
+  its tuned carrier remained at 1,000 Hz. The [speaker test](../tests/test_virtual_speaker.cpp)
+  retained 700 Hz on USB and LSB and rejected 4.5 kHz at 3 kHz bandwidth
+  relative to a 6 kHz control. This measured output samples, not listener
+  preference.
+* Initially both [Matrix applications](../tests/test_virtual_matrix_gui.cpp)
+  reported an accepted Acoustic plan at 0 kHz. The radio route waited for
+  USB audio and scored no samples. With the live VFO and station clock
+  declarations retained, the guest displayed the exact text `test` at
+  1.853500 MHz. A second exchange retained a manually entered 1.855 MHz
+  and produced no completed message with +30 dB noise. Both cases required
+  continuous receiver scoring and completed host playback. The sensitivity
+  adjustment is unchanged.
+
+The Linux Release FLTK build passed 15 focused Legacy, virtual radio and
+GUI checks and five host/guest GUI exchanges, including the short RS-44
+success and noisy rejection. The standalone Matrix link preset check
+and all 28 shared contract tests passed. Early replay test expectations
+used the wrong overlapping LSB playlist and placed a synthetic missing-RMS
+preset over the sub-resolution test. The corrected fixtures check both
+cases separately, plus mixed valid and missing estimates in one playlist.
+No physical radio, live satellite or listening panel was involved.
+
 ### Virtual Legacy practice levels
 
 The former fixed FT amplitudes implied about +51 to +56 dB S/N against
@@ -899,7 +962,8 @@ from the recorder gain to dBm. After applying one fixed conversion to
 the range playlist and its filled spectrum the guest displayed the
 message and the host completed playback. The [replay tests](../tests/test_virtual_replay.cpp)
 check recorder gain, retuning, loud appended intervals and a preserved
-interferer. Exact presets keep their original scale. No original archive
+interferer. The [later preset checks](#virtual-psk31-waterfall-and-matrix-acoustic)
+extend this conversion to exact-frequency playlists. No original archive
 is required by the regression. Neither the historical guest report nor
 these replays establish which conditions applied in the original session.
 

@@ -3,6 +3,7 @@
 #include "datapump/virtual_radio/diagnostics.hpp"
 #include "datapump/capture_observer.hpp"
 #include "datapump/matrix/console_if.hpp"
+#include "datapump/satellite/uplink.hpp"
 
 #include "../audio_controls.hpp"
 #include "../if_browser.hpp"
@@ -6322,8 +6323,25 @@ void Controller::select(Field field,std::string value) {
         if(preset==std::end(link_presets))return;
         selection=std::move(value);
         impl_->preset_reset_at=Impl::ReplayClock::now()+std::chrono::seconds(1);
-        apply_link_command(std::string(preset->command)+" --fec-channel "+
-            impl_->accepted_link_settings.fec_channel.value_or("0"));
+        auto command=std::string(preset->command)+" --fec-channel "+
+            impl_->accepted_link_settings.fec_channel.value_or("0");
+        if(preset->id=="acoustic"&&virtual_radio::active()&&impl_->live_selected()&&
+           !impl_->on_satellite&&!impl_->external_satellite) {
+            // Acoustic describes a zero-shift baseband link. Over a virtual
+            // IC-7100 it still needs a real VFO. Plan for the same frequency
+            // and oscillator tolerances the two radios will actually use.
+            auto link=launch_command::parse_matrix_link(command);
+            double dial=0;
+            try {
+                dial=launch_command::parse_matrix_rf_shift(impl_->fields[index(Field::matrix_link_rf_shift)].text);
+            } catch(const std::invalid_argument&) {} // an incomplete draft has no usable dial
+            link.shift_hz=satellite::civ_dial_hz(dial)&&dial==std::round(dial)?
+                dial:virtual_radio::default_dial_hz;
+            link.baseband_oscillator=impl_->fields[index(Field::matrix_link_baseband)].selected;
+            link.shift_oscillator=impl_->fields[index(Field::matrix_link_shift_oscillator)].selected;
+            command=launch_command::format_matrix_link(link);
+        }
+        apply_link_command(command);
         return;
     }
     if((field==Field::matrix_fhss||field==Field::matrix_fhss_dwell)&&

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cmath>
+#include <complex>
 #include <future>
 #include <iostream>
 #include <mutex>
@@ -31,6 +32,8 @@ void wait_for_close(std::stop_token stop) {
 struct MonitorEvent {
     Samples samples{};
     bool transmit=false,reset=false;
+    Mode mode=Mode::usb;
+    unsigned bandwidth_hz=3000;
 };
 double rms(const Samples& samples) {
     double energy=0;
@@ -120,6 +123,8 @@ std::vector<Samples> monitor_sequence(const std::vector<MonitorEvent>& events) {
             speaker.reset();
             continue;
         }
+        radio.rx_mode=event.mode;
+        radio.bandwidth_hz=event.bandwidth_hz;
         if(event.transmit)speaker.push_transmit(event.samples,1);
         else speaker.push(event.samples,radio,1);
         std::unique_lock lock(mutex);
@@ -133,6 +138,51 @@ std::vector<Samples> monitor_sequence(const std::vector<MonitorEvent>& events) {
     }
     if(speaker.failed())throw std::runtime_error("injected monitor worker failed during AGC sequence");
     return heard;
+}
+Samples test_spectrum(double low_hz,double high_hz) {
+    Samples samples{};
+    for(std::size_t i=0;i<samples.size();++i) {
+        const double t=double(i)/sample_rate;
+        samples[i]=static_cast<float>(.05*std::sin(2*std::numbers::pi*low_hz*t)+
+                                      .05*std::sin(2*std::numbers::pi*high_hz*t));
+    }
+    return samples;
+}
+double component_rms(const std::vector<Samples>& blocks,std::size_t first,double hz) {
+    std::complex<double> projection{};
+    std::size_t count=0;
+    for(std::size_t b=first;b<blocks.size();++b) {
+        for(std::size_t i=0;i<blocks[b].size();++i,++count)
+            projection+=double(blocks[b][i])*std::polar(1.,-2*std::numbers::pi*hz*count/sample_rate);
+    }
+    return std::numbers::sqrt2*std::abs(projection)/count;
+}
+void check_receive_bandwidth_monitoring() {
+    const auto source=test_spectrum(700.,4500.);
+    const auto capture=[&](Mode mode,unsigned bandwidth) {
+        std::vector<MonitorEvent> events;
+        for(unsigned i=0;i<12;++i)
+            events.push_back({source,false,false,mode,bandwidth});
+        return monitor_sequence(events);
+    };
+    const auto narrow=capture(Mode::usb,3000);
+    const auto wide=capture(Mode::usb,6000);
+    const auto lower=capture(Mode::lsb,3000);
+    const auto narrow_low=component_rms(narrow,3,700.);
+    const auto narrow_high=component_rms(narrow,3,4500.);
+    const auto wide_high=component_rms(wide,3,4500.);
+    const auto lower_high=component_rms(lower,3,4500.);
+    std::cout<<"speaker RX passband low tone "<<narrow_low<<", 4.5 kHz narrow USB "
+             <<narrow_high<<" wide USB "<<wide_high
+             <<" LSB "<<lower_high<<'\n';
+    if(narrow_low<.04||wide_high<.04||narrow_high>wide_high*.08||
+       lower_high>wide_high*.08)
+        throw std::runtime_error("speaker monitor ignored USB/LSB receiver bandwidth");
+    for(std::size_t i=4;i<narrow.size();++i) {
+        const auto level=component_rms({narrow[i]},0,700.);
+        if(level<narrow_low*.9||level>narrow_low*1.1)
+            throw std::runtime_error("speaker receiver filter is discontinuous across blocks");
+    }
 }
 void check_monitor_agc() {
     std::vector<MonitorEvent> receive;
@@ -607,6 +657,7 @@ int main() {
                 throw std::runtime_error("received USB IF was not projected to audible baseband");
         }
 
+        check_receive_bandwidth_monitoring();
         check_monitor_agc();
         check_accelerated_buffer();
         check_playback_stats();

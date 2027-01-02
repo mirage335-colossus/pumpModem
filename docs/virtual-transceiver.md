@@ -59,6 +59,9 @@ onboard PCI audio outputs. While enabled, the monitor plays the tuned
 receiver even between modem capture sessions. While keyed you hear
 your own transmission. The radio remains simplex.
 
+For USB and LSB reception, the speaker filter cuts off at the selected
+receiver bandwidth before automatic gain control. This keeps high-frequency
+noise outside the listening band from driving the gain down.
 Automatic gain control brings up quiet Morse and reduces gain for strong
 signals. It holds gain across short keying gaps. Reception and your own
 sidetone have independent gain histories. This affects only local
@@ -450,6 +453,14 @@ admission reserve when available. The mixer can only attenuate and holds
 that adjustment through fades. A new terrestrial transmission can apply
 an updated budget. Interference and added **Noise** can prevent decoding.
 
+For **Matrix Console → Acoustic** practice, use live virtual radios on the
+same dial at both ends, then choose the preset on each. The preset keeps
+each station's positive whole-Hz dial and oscillator declarations and
+recomputes the link plan. An invalid dial falls back to 1.853500 MHz.
+The ordinary baseband preset's zero shift cannot tune a simulated IC-7100.
+The power, loss, noise and reserve stay those of the Acoustic preset.
+There is no direct audio connection between stations.
+
 ### Legacy practice levels
 
 The generated HF callers and live Legacy SSB links use a range of signal
@@ -460,7 +471,7 @@ existing FT8 caller louder.
 
 HF levels use [S/N in 2,500 Hz](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf#page=5).
 At the reference noise floor, a −5 dB signal has real RMS about 0.000082.
-The [16 practice levels](../src/virtual_radio/practice.hpp) span −22 to
+The [16 FT practice levels](../src/virtual_radio/practice.hpp) span −22 to
 +20 dB plus one artificial −30 dB opportunity. They are based on the
 range of [successful 40 m FT8 decodes](../_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261228/analysis/ft8-jt9.txt).
 This is a repeatable practice sequence. One site cannot establish the
@@ -469,14 +480,20 @@ probability of a decode, missed traffic or propagation on another band.
 * Generated 20 m FT8 and FT4 callers advance one level per simulated
   UTC slot. The two FT8 callers are five entries apart. All radios hear
   the same nominal callers, even after retuning.
-* For a live terrestrial pair, the level depends on both station numbers
-  and simulated UTC. It holds for 90 seconds and changes smoothly over
-  the next 30 seconds. At 10 W and full drive, FT8 and FT4 use the base
-  level. For BPSK and QPSK at 31, 63 and 125 baud the assumed offsets are
-  +5, +8 and +11 dB. Olivia and Contestia use +1 dB for 125–250 Hz, +4 dB
-  for 500–1,000 Hz and +7 dB for 2,000 Hz. Keyed Morse uses +12 dB.
-  These offsets are practice assumptions. Actual keying, drive, power,
-  selected spread and interference still affect reception.
+* Live terrestrial levels depend on both station numbers and simulated
+  UTC. For BPSK31 and QPSK31 at 10 W and full drive, 14 of 16 intervals
+  start between 0 and +20 dB. Two start at −5 and −12 dB. Each holds for
+  22.5 seconds and changes smoothly to the next over 7.5 seconds. PSK63
+  and PSK125 use the same sequence with +3 and +6 dB respectively.
+  This practice mix favors conversation while keeping weak periods short.
+  Retuning and keying again do not restart it. If a PSK31 call is hard to
+  copy at the default 1.853500 MHz dial, try again in 30 simulated seconds.
+* Other live terrestrial modes hold for 90 seconds and change over the
+  next 30 seconds. FT8 and FT4 use the FT sequence. Relative to it, Olivia
+  and Contestia use +1 dB for 125–250 Hz, +4 dB for 500–1,000 Hz and +7 dB
+  for 2,000 Hz. Keyed Morse uses +12 dB. The offsets and the PSK sequence
+  are practice assumptions. Actual keying, drive, power, selected spread
+  and interference still affect reception.
 * Live SSB through a linear satellite uses the two-leg relay budget.
   Uplink power, each antenna, obstructions, spacecraft state, compression
   and receiver noise determine the available carrier-to-noise density.
@@ -489,19 +506,21 @@ See the [native receiver checks and evidence limits](validation.md#virtual-legac
 
 ### Recorded levels and background noise
 
-Stored PCM stays exact. A DPVTR range row supplies representative
-background with unknown recorder gain. All virtual receivers use the
-same conversion, including Matrix, Satellite Tunnel, Fast and Legacy.
-One fixed gain maps the quietest indexed RMS of that playlist to the
-modeled noise density, using its recorded bandwidth. For example, the
+Stored FLAC and decoded PCM stay exact. Both exact-frequency presets and
+representative range recordings have unknown recorder gain. All virtual
+receivers use the same conversion, including Matrix, Satellite Tunnel,
+Fast and Legacy. One fixed playback gain maps the quietest usable indexed
+RMS in each playlist to the modeled noise density. The calculation uses
+the full recorded bandwidth even for a partial overlap. For example, the
 reference RMS over 24 kHz is 0.00045. A 2.4 kHz recording therefore has
 a reference RMS of about 0.000142. Recorded samples and flat fill use
 the same factor before mixing. A louder interval stays louder across
 retuning, repeats and appended clips. This conversion precedes AM/FM
 detection and leaves live transmissions and generated callers alone.
-**Noise** uses the converted background level. Exact-frequency presets
-retain their recorded levels even when the dial only partially overlaps.
-An absent or unusable RMS estimate leaves the original scale in place.
+**Noise** uses the converted background level. A take with an absent or
+sub-resolution estimate uses its playlist's gain and the reference floor
+for fill. If no estimate reaches one PCM count in a 250 ms window, the
+recording plays at its original scale.
 This is an assumed reference. The archive cannot establish absolute RF
 noise power, and persistent interference can bias the estimate. Keep
 recorder gain consistent when appending to the same playlist. A gain
