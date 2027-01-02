@@ -1,0 +1,11 @@
+1798863713111 CA wss://fullerton.w6mfb.com/ws/ USB 437788000 90-23000 Hz 48000 sps, stop 2027-01-02T04:40:00.000Z
+1798863713116 CA standby pending idle through 04:32Z
+1798863713548 CA clients 3
+1798863713549 CA config undefined undefined adpcm true undefined undefined {"lat":33.861090595913474,"lon":-117.88901509985612}
+1798863713550 CA config undefined undefined adpcm true undefined undefined {"lat":33.861090595913474,"lon":-117.88901509985612}
+1798863713680 CA config 146000000 6000000 adpcm true 0d775532-391d-41c8-a0f0-305da154bb50 ca35dba6-4df2-4d0f-bcaa-eb0d5184203e {"lat":33.861090595913474,"lon":-117.88901509985612}
+1798863714402 CA UHF [{"id":"0d775532-391d-41c8-a0f0-305da154bb50|b45f9454-1ad6-40d8-b27b-bdbc64ab1ea9","name":"Airspy R2 70cm (440)"},{"id":"0d775532-391d-41c8-a0f0-305da154bb50|b19b9d46-52b3-419a-b22a-2eefd1f77382","name":"Airspy R2 70cm low (430-440)"}]
+1798863714402 CA busy-no-switch, passively waiting 3
+1798863722594 CA clients 4
+1798863722656 CA CA-ISS-1 standby-end 0
+1798863722658 CA CA-ISS-1 closed 1006 0

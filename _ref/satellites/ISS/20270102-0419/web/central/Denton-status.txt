@@ -1,0 +1,3 @@
+The public page at https://sdr.merle.io/ currently identifies a radio
+in Denton, Texas. /status.json returned HTTP 404 at 04:22:46 UTC. No
+compatible public recording status or suitable coverage was established.

@@ -1,0 +1,15 @@
+source=early/trials/Ntx-raw pilot=cross
+fa87e737ebcca23c9e0a8a8708619b52c7622dae20b07e0ca75e61b70181d199  session.txt
+b0352aeff419d724d4a73eaec5538905d99235ced427b87a952c4b48b58294aa  capture.tsv
+563df599608904051795c35846799f5dcfcab59529a5b4e8ffdfe1871fbc0c41  capture.f32le
+mode=cross frames=4319999 center=1650 rf_half_hz=1800 voice_center_hz=900 voice_half_hz=620 RMS=0.00140503 peak=0.0135921 utc_correction=0 rf_correction=0
+fa87e737ebcca23c9e0a8a8708619b52c7622dae20b07e0ca75e61b70181d199  session.txt
+286460b2a3648e4c48780469c803cc11097d69d3e1c6cce12c7fcf346d4fc7df  capture.tsv
+6e057f7f6f396d1600315828fc36aa204aacfb78f4c0435125aecac3efe1d5cf  capture.f32le
+offset_hz=0.000000 uplink_hz=145990000.000000 downlink_hz=437800000.000000 AF_hz=1650.000000
+calendar=0 waveform=6 looks=2 copies=20 blind=5 page=0 address=1 FEC=0 word_s=20.48 rf_shift=1.45988e+08 AF=1650 channel=ISS/scheduled
+calendar=1 waveform=5 looks=1 copies=5 blind=5 page=0 address=1 FEC=0 word_s=5.12 rf_shift=1.45988e+08 AF=1650 channel=ISS/scheduled
+manifest_calendars=2 operational_index=0 calendars=1 looks=2 blind=5 durations_s=20.48 fm_compact=1 tracking=1 rf_shift=145988350 audio_center=1650 sample_ppm=0 correction_hz=0 workspace_bytes=2958360576
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_ab3pi=0 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=5.19164991379 cutoff=9.01508331299 workers=2 route=CPU received=719784 scored_through=719683 peak_backlog=240573 seconds=16.291002125
+ISS FM replay did not recover exactly one DATA word
+exit=1

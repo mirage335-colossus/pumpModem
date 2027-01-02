@@ -1,0 +1,11 @@
+manifest_calendars=2 operational_index=0 calendars=2 looks=2,1 blind=5,5 durations_s=20.48,5.12 fm_compact=1 tracking=1 rf_shift=145988350 audio_center=1650 sample_ppm=0 correction_hz=0 workspace_bytes=3065628672
+scout sample=2200 offset=0 prior=0 supported=0
+receipt=0 ordinal=878351611 score=10.6616687775 cutoff=9.01508331299 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=154648 word_end_sample=318488 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 calendar=0 payload=1004
+receipt=1 ordinal=878351621 score=3.29568576813 cutoff=7.07247447968 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=318488 word_end_sample=482328 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 calendar=0
+receipt=1 ordinal=878351631 score=3.8222413063 cutoff=7.07247447968 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=482328 word_end_sample=646168 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 calendar=0
+receipt=1 ordinal=878351641 score=4.00940132141 cutoff=7.07247447968 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=646168 word_end_sample=810008 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 calendar=0
+receipt=1 ordinal=878351651 score=3.47233963013 cutoff=7.07247447968 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=810008 word_end_sample=973848 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 calendar=0
+receipt=3 ordinal=878351661 score=3.63521051407 cutoff=7.07247447968 carrier=0 clock_ppm=0 drift_hz_s=0 first_sample=973848 word_end_sample=1137688 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=1 calendar=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=1 complete=1 gui_complete=1 gui_pass_end_complete=0 gui_ab3pi=1 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=10.6616687775 cutoff=9.01508331299 workers=2 route=CPU received=1327784 scored_through=1327643 peak_backlog=918317 seconds=11.852587063
+Negative control admitted recorded DATA
+exit=1

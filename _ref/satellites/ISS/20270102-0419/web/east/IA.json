@@ -1,0 +1,19 @@
+{
+  "name": "troyBORG",
+  "url": "https://openwebrx.taild7742.ts.net/",
+  "gps": {
+    "lat": 41.81791988716215,
+    "lon": -90.53626338563126
+  },
+  "asl": 217,
+  "profiles": [
+    [
+      "Nooelec RTL-SDR v5",
+      {
+        "name": "ISS Downlink",
+        "center_freq": 437700000,
+        "sample_rate": 1000000
+      }
+    ]
+  ]
+}

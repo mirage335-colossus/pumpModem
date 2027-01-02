@@ -1,0 +1,19 @@
+{
+  "name": "Working on it.",
+  "url": "http://304.hopto.org:8073/",
+  "gps": {
+    "lat": 38.868278558891454,
+    "lon": -82.12183627908131
+  },
+  "asl": 200,
+  "profiles": [
+    [
+      "RTL-SDR",
+      {
+        "name": "70cm Repeaters",
+        "center_freq": 438800000,
+        "sample_rate": 2400000
+      }
+    ]
+  ]
+}

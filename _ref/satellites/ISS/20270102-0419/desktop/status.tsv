@@ -1,0 +1,5 @@
+case	kind	launch_utc	opening_view_utc	final_screenshot_utc	expected_utc_address	text	displayed_utc_addresses	message_label	application_status
+sim-minus	synthetic	2027-01-02T04:34:32.580571727Z	2027-01-02T04:34:45.356427691Z	2027-01-02T04:35:26.782214697Z	878351611	ab3pi	878351611–878351661	Possible text	Recorded pass ended after scored message completion · replay only
+Ntx-raw	recorded live pass	2027-01-02T04:35:41.380681168Z	2027-01-02T04:35:54.336427698Z	2027-01-02T04:37:38.836229840Z	878351737			No received signals yet	Recorded pass ended without scored message completion · replay only
+sim-plus	synthetic	2027-01-02T04:38:02.161664041Z	2027-01-02T04:38:15.013793647Z	2027-01-02T04:39:01.237717048Z	878351611	ab3pi	878351611–878351661	Possible text	Recorded pass ended after scored message completion · replay only
+sim-weaker	synthetic	2027-01-02T04:39:59.075421556Z	2027-01-02T04:40:11.891705340Z	2027-01-02T04:41:00.805891844Z	878351611	ab3pi	878351611–878351661	Possible text	Recorded pass ended after scored message completion · replay only

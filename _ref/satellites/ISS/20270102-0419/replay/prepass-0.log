@@ -1,0 +1,29 @@
+site Ntx source Ntx-ISS-1.adpcm UTC 1798863790 1798863800 through_exclusive 1798863810 packets 2593 bytes 2656514 pass_end_utc 1798864743.26387072 variant 0
+efdfddcf7ddf185e36b682a04699f18faa51aa946474ad1d1d5730df97e70ae1 source.adpcm
+3d839a24a906430ee44ab5fb3107402475e490d714e0cd5fedeaddeafdee6de3 source.tsv
+08327dd66d700eac3806f1f89978c78b3ef4e6fde714c94fb27a80ff6f0c8729 source.orbit
+tracked_segments=202 predicted_radio_writes=17 dial_min_hz=437810627 dial_max_hz=437810643 modeled_if_center_min_hz=11999.5075591 modeled_if_center_max_hz=12000.4971198
+tracked_tone_utc=1798863790.5000207 rf_shift_hz=0 source_residual_hz=-2500 modeled_IF_offset_hz=-2500 response_error_db=-0.0029676322673868986
+tracked_tone_utc=1798863795 rf_shift_hz=0 source_residual_hz=-2500 modeled_IF_offset_hz=-2500 response_error_db=-0.0029890142576311386
+tracked_tone_utc=1798863799.5 rf_shift_hz=0 source_residual_hz=-2500 modeled_IF_offset_hz=-2500 response_error_db=-0.0028701189580419575
+receiver_dial_hz=437788000
+receipt_origin_p01=1798863700.1365833
+receipt_origin_p99_minus_p01_s=0.29483318328857422
+packet_rows=2593
+source_samples=5270900
+first_source_frame=4313445
+last_source_frame_exclusive=4793444
+first_sample_utc=1798863790.0000207
+last_sample_exclusive_utc=1798863800
+output_samples=479999
+minimum_predicted_if_hz=11999.50755906105
+maximum_predicted_if_hz=12000.497119784355
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+fa87e737ebcca23c9e0a8a8708619b52c7622dae20b07e0ca75e61b70181d199 session.txt
+91bf14fd73d484c6404ba490c926961e9b5e5f492b8a90f25b27ed524a5c94d8 capture.tsv
+bd5a8df7d10e241947eb8ccbce726d2cbe7626db378573b4fc846133876d9364 capture.f32le
+calendar=0 waveform=6 looks=2 copies=20 blind=5 page=0 address=1 FEC=0 word_s=20.48 rf_shift=1.45988e+08 AF=1650 channel=ISS/scheduled
+calendar=1 waveform=5 looks=1 copies=5 blind=5 page=0 address=1 FEC=0 word_s=5.12 rf_shift=1.45988e+08 AF=1650 channel=ISS/scheduled

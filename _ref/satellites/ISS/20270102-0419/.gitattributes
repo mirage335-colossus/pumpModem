@@ -1,0 +1,9 @@
+web/**/*.adpcm binary
+web/**/*.s16.* binary
+predictions/*-OMM.kvn -text -diff whitespace=-blank-at-eof
+**/*.csv -text whitespace=cr-at-eol
+**/*.tsv -text whitespace=cr-at-eol,-blank-at-eol
+**/*.patch -text whitespace=-blank-at-eol
+
+predictions/**/*.headers -text -diff
+predictions/**/*.kvn -text whitespace=-blank-at-eol,-blank-at-eof

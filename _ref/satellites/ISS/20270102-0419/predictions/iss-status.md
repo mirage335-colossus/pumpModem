@@ -1,0 +1,9 @@
+# ISS FM availability before the January 2, 2027 pass
+
+The [AMSAT live status page](https://status.amsat.org/) returned HTTP 200 at 04:22:57 UTC. From 04:23 UTC January 1 through 04:22 UTC January 2 inclusive, all 25 ISS FM reports available then indicated reception. The most recent four were at 03:29, 03:04, 02:55 and 02:27 UTC on January 2. No negative FM reports remained for that period after excluding entries marked as superseded. The figures count reports, not distinct stations or passes.
+
+AMSAT lists separate modes for data. In the same interval the UHF digipeater had ten positive reports, most recently at 03:26 UTC January 2, and telemetry-only reports at 03:17 and 01:44 UTC. The VHF digipeater had one negative report at 05:15 UTC January 1. SSTV was heard at 04:14 UTC January 2. None of those modes independently verifies the FM repeater.
+
+The [ARISS station status](https://www.ariss.org/current-status-of-iss-stations.html) returned HTTP 200 at 04:22:58 UTC. The notice itself was dated December 22, 2026. It listed the Columbus voice repeater at 145.990 MHz uplink with 67 Hz PL and 437.800 MHz downlink, and the separate Zvezda APRS service at 437.825 MHz. It anticipated EVA shutdowns on December 22 at 17:20 and 17:25 UTC respectively with no restart time stated. Its date and the subsequent FM reception reports weigh against inferring a continuing shutdown from that notice. No operating guarantee follows for the scheduled 04:32 UTC experiment. The latest positive FM report was just over an hour before the planned slot.
+
+Only report counts, selected times and source fingerprints were retained from those live pages. Body SHA-256 values were `5c4c44cc329473ae0760bf83b75ca0260c8c887706550c13567e23fa15411181` (AMSAT) and `56922d7f16d6bb5498be56527c321d8425d56fcd06b91a73d5b067bdd3fde777` (ARISS).

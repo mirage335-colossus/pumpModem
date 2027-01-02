@@ -1,0 +1,36 @@
+site OR source OR-ISS-1.adpcm UTC 1798864300 1798864495 through_exclusive 1798864505 packets 11413 bytes 16033078 pass_end_utc 1798864467.34680367 variant 0
+17e5182688b180cc2b55f3a47c51005b605e8ce77d6b96c7ad7fe515250ef136 source.adpcm
+1330af6afa2a4ba13504633616bbcd9deb2bf5f8330f761519ac45787addcbd3 source.tsv
+e13184ddb2562fefe29bafe0dbb01bbea4d0862e2b76cf98530ff8df2650ea17 source.orbit
+tracked_segments=3902 predicted_radio_writes=3901 dial_min_hz=437796272 dial_max_hz=437802011 modeled_if_center_min_hz=11999.5000919 modeled_if_center_max_hz=12000.49933
+tracked_tone_utc=1798864300.5 rf_shift_hz=0 source_residual_hz=-2500 modeled_IF_offset_hz=-2500 response_error_db=-0.0029310218786954795
+tracked_tone_utc=1798864300.5 rf_shift_hz=0 source_residual_hz=0 modeled_IF_offset_hz=0 response_error_db=-0.0019284553881747594
+tracked_tone_utc=1798864300.5 rf_shift_hz=0 source_residual_hz=2500 modeled_IF_offset_hz=2500 response_error_db=-0.0005492142237462415
+tracked_tone_utc=1798864397.4999793 rf_shift_hz=0 source_residual_hz=-2500 modeled_IF_offset_hz=-2500 response_error_db=-0.002920510519458101
+tracked_tone_utc=1798864397.4999793 rf_shift_hz=0 source_residual_hz=0 modeled_IF_offset_hz=0 response_error_db=-0.0019273745822544145
+tracked_tone_utc=1798864397.4999793 rf_shift_hz=0 source_residual_hz=2500 modeled_IF_offset_hz=2500 response_error_db=-0.00054232237581132957
+tracked_tone_utc=1798864494.4999793 rf_shift_hz=0 source_residual_hz=-2500 modeled_IF_offset_hz=-2500 response_error_db=-0.0029145271093668147
+tracked_tone_utc=1798864494.4999793 rf_shift_hz=0 source_residual_hz=0 modeled_IF_offset_hz=0 response_error_db=-0.0019225602671893794
+tracked_tone_utc=1798864494.4999793 rf_shift_hz=0 source_residual_hz=2500 modeled_IF_offset_hz=2500 response_error_db=-0.00053761563499028894
+receiver_dial_hz=437788000
+receipt_origin_p01=1798863842.1715834
+receipt_origin_p99_minus_p01_s=0.11233329772949219
+packet_rows=11413
+source_samples=31811900
+first_source_frame=21975764
+last_source_frame_exclusive=31335763
+first_sample_utc=1798864300
+last_sample_exclusive_utc=1798864494.9999793
+output_samples=9359999
+minimum_predicted_if_hz=11999.500091910362
+maximum_predicted_if_hz=12000.499329984188
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+fa87e737ebcca23c9e0a8a8708619b52c7622dae20b07e0ca75e61b70181d199 session.txt
+c26aa4d8f64498d6f15a10cfc1ff51784a4002592b3ae6b112f5a397536cfa4d capture.tsv
+9ddc28f2180a9429d9f905b268afefa69b63a880a0ad7911253aa61ecc29dbbe capture.f32le
+offset_hz=0.000000 uplink_hz=145990000.000000 downlink_hz=437800000.000000 AF_hz=1650.000000
+calendar=0 waveform=6 looks=2 copies=20 blind=5 page=0 address=1 FEC=0 word_s=20.48 rf_shift=1.45988e+08 AF=1650 channel=ISS/scheduled
+calendar=1 waveform=5 looks=1 copies=5 blind=5 page=0 address=1 FEC=0 word_s=5.12 rf_shift=1.45988e+08 AF=1650 channel=ISS/scheduled

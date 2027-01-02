@@ -1,0 +1,8 @@
+306
+38.943781769843426 -104.74556 https://sdr.fomitchev.net/ [ 'OpenWebRX' ] KX4TH
+34.81 -92.21 https://owrxp.ng5p.com/ [ 'OpenWebRX' ] NG5P
+41.81791988716215 -90.53626338563126 https://openwebrx.taild7742.ts.net/ [ 'OpenWebRX' ] troyBORG
+43.0004 -88.025 http://wm9h.asuscomm.com/ [ 'OpenWebRX' ] WM9H - AM/FM, Airband, Weather, Ham, GMRS
+38.868278558891454 -82.12183627908131 http://304.hopto.org:8073/ [ 'OpenWebRX' ] Working on it.
+38.655085 -87.167389 http://kg9pn.3utilities.com:8073/ [ 'OpenWebRX' ] KG9PN
+33.651711406052094 -97.37675717638865 https://openweb.kwolf.us/ [ 'OpenWebRX' ] Nortex RX

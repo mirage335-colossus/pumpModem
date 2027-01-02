@@ -1,0 +1,7 @@
+https://sdr.k5nwz.com {'lat': 40.42, 'lon': -105.06} 1518 5 []
+https://sdr.fomitchev.net {'lat': 38.943781769843426, 'lon': -104.74556} 2040 20 []
+https://sdr.we6k.com {'lat': 37.75596313629044, 'lon': -122.43365147910762} 100 10 []
+https://sdr.n7rix.com {'lat': 40.17169881641947, 'lon': -111.62630783081055} 1402 20 [('NESDR SMArt RTL-SDR v5', {'name': '70cm', 'center_freq': 438800000, 'sample_rate': 2400000})]
+http://www.kd5oh.net:8073 {'lat': 32.74884, 'lon': -105.9776} 1234 5 []
+https://fullerton.w6mfb.com {'lat': 33.861090595913474, 'lon': -117.88901509985612} 68 25 [('Airspy R2', {'name': '70cm low (430-440)', 'center_freq': 435000000, 'sample_rate': 10000000})]
+https://sdr01.ionic1k.net {'lat': 37.8260434864678, 'lon': -122.00551673038895} 14 50 []

@@ -1,0 +1,8 @@
+2027-01-02T04:23:57,029002110+00:00
+876bbe7efe645111843e75d0dc4246f70935af4f5eeba306ebc9b82ffa68af52  /proc/1590660/exe
+876bbe7efe645111843e75d0dc4246f70935af4f5eeba306ebc9b82ffa68af52  local-evidence/jo97-20270102/bin/datapump-gui
+lrwx------ 1 user user 64 Jan  1 22:23 /proc/1590660/fd/15 -> /dev/snd/pcmC2D0c
+lrwx------ 1 user user 64 Jan  1 22:23 /proc/1590660/fd/6 -> /dev/ttyUSB0
+WM_NAME(STRING) = "Data Pump"
+_NET_WM_PID(CARDINAL) = 1590660
+_NET_WM_STATE(ATOM) = _NET_WM_STATE_MAXIMIZED_VERT, _NET_WM_STATE_MAXIMIZED_HORZ, _NET_WM_STATE_FOCUSED

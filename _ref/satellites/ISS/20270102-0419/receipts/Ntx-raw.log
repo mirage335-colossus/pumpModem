@@ -1,0 +1,26 @@
+site Ntx source Ntx2-ISS-1.adpcm UTC 1798864300 1798864495 through_exclusive 1798864505 packets 8250 bytes 8826434 pass_end_utc 1798864743.26387072 variant raw
+07323a834263461bc003421009e979733799eec129f9f64669726da7314dddd8 source.adpcm
+0b97e531825ae7c86bd848e2e1eadc999a6db9e7048f6dfcae64ae0e6e5e9b42 source.tsv
+08327dd66d700eac3806f1f89978c78b3ef4e6fde714c94fb27a80ff6f0c8729 source.orbit
+receiver_dial_hz=437788000
+receipt_origin_p01=1798864140.0600834
+receipt_origin_p99_minus_p01_s=0.082000017166137695
+packet_rows=8250
+source_samples=17512900
+first_source_frame=7677116
+last_source_frame_exclusive=17037115
+first_sample_utc=1798864300
+last_sample_exclusive_utc=1798864494.9999793
+output_samples=9359999
+minimum_predicted_usb_hz=5331.1948119997978
+maximum_predicted_usb_hz=21345.912159979343
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+fa87e737ebcca23c9e0a8a8708619b52c7622dae20b07e0ca75e61b70181d199 session.txt
+8f031d56f875db6be1c6f1bdba3be5fec4996608beb1d8f6b5497e3528be1d18 capture.tsv
+4df39a46853d16748cbc609ce8293c704f873f854f50f2426bf3dde72e8fc30e capture.f32le
+offset_hz=0.000000 uplink_hz=145990000.000000 downlink_hz=437800000.000000 AF_hz=1650.000000
+calendar=0 waveform=6 looks=2 copies=20 blind=5 page=0 address=1 FEC=0 word_s=20.48 rf_shift=1.45988e+08 AF=1650 channel=ISS/scheduled
+calendar=1 waveform=5 looks=1 copies=5 blind=5 page=0 address=1 FEC=0 word_s=5.12 rf_shift=1.45988e+08 AF=1650 channel=ISS/scheduled

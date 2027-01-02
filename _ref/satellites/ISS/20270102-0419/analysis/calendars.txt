@@ -1,0 +1,2 @@
+calendar fits=1 seconds=20.48 audio=1650 shift=1.45988e+08 fm=1 depth=5 spacing=62.5 looks=2 positions=16 tones=640 hold=0.032
+calendar fits=1 seconds=5.12 audio=1650 shift=1.45988e+08 fm=1 depth=5 spacing=31.25 looks=1 positions=16 tones=160 hold=0.032

@@ -1,0 +1,8 @@
+trial=OR2-raw source=OR2-raw expectation=none full_auto=1 shift=0 utc_shift=0 noise=0
+fa87e737ebcca23c9e0a8a8708619b52c7622dae20b07e0ca75e61b70181d199  session.txt
+7e104660f9a15a7294da42efd07aebae9ab2fe7f283b79a97322927a1d1fad23  capture.tsv
+c51a67baeea0867bafd5bd3dc96b0d20e1bba282aa725f7a6701d74fdb692db2  capture.f32le
+manifest_calendars=2 operational_index=0 calendars=2 looks=2,1 blind=5,5 durations_s=20.48,5.12 fm_compact=1 tracking=1 rf_shift=145988350 audio_center=1650 sample_ppm=0 correction_hz=0 workspace_bytes=2821165056
+scout sample=2200 offset=0 prior=0 supported=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_ab3pi=0 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=1 maximum=5.96311616898 cutoff=9.01508331299 workers=2 route=CPU received=1559570 scored_through=1559493 peak_backlog=912061 seconds=109.743798429
+exit=0

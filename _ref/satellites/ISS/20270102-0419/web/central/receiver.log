@@ -1,0 +1,93 @@
+ISS central US WebSDRs, 2027-01-02 UTC
+
+The requested fixed USB dial was 437,788,000 Hz, with a 90–23,000 Hz
+audio passband at 48,000 samples/s mono and squelch at −150 dB. The nominal
+437,800,000 Hz FM carrier would fall at 12 kHz. The retained wide audio
+precedes FM demodulation. Doppler, oscillator error and modulation sidebands
+can push energy past a band edge. The actual filter, receiver gain, latency
+and oscillator were not calibrated.
+
+Node and ws ran capture.cjs. The monitor logs preserve permission and
+receiver configuration. The site metadata extracts use the public
+status.json from earlier on this UTC date. Live connections independently
+reported coordinates and configuration. The recording client required
+allow_audio_recording to be true. It removed only the OpenWebRX audio
+packet type byte. The three unheaded tab-separated fields are host receipt
+in Unix milliseconds, cumulative payload bytes and requested USB dial in Hz.
+ADPCM blocks start with eight header bytes and carry up to 1,001 encoded
+bytes at two samples per byte.
+
+Nortex RX, Muenster, Texas
+wss://openweb.kwolf.us/ws/
+33.651711406052094, −97.37675717638865, reported 309 m ASL
+The sole client selected the 438.8 MHz, 2.4 MS/s 70cm Repeaters profile
+from the initial 131 MHz aviation profile. The first packet arrived at
+04:21:40.235 UTC. The public profile includes 437.6–440.0 MHz.
+
+NG5P, Sherwood, Arkansas
+wss://owrxp.ng5p.com/ws/
+34.81, −92.21, reported 166 m ASL
+The initial 04:21:38 check found two clients and an active aviation
+profile at 131 MHz. No retuning was requested while shared.
+
+Additional coverage checks
+
+https://www.receiverbook.de/map?band=70cm on 2027-01-02 at 04:24 UTC
+listed 306 receivers worldwide. directory.txt retains that count and the
+listed sites from 25 to 44 degrees north and 105 to 82 degrees west.
+The other listed sites fell within the east and west search areas. No
+additional listing was found for the central states of Texas, Oklahoma,
+Kansas, Arkansas, Louisiana, Missouri, Mississippi, Alabama or Tennessee.
+The Dallas ZT09 server reported only 145 and 147 MHz receiver centers.
+Denton had no usable public status response. The directory is incomplete
+by nature. These checks cover only the listed candidates. Other stations may have
+been operating.
+
+The public Nortex use policy gave no explicit approval for a parallel
+listener. Only the original USB demodulator was used. The initial planned
+04:46 UTC cutoff was shortened to 04:42 UTC via stop.utc during capture.
+The original collection invocation was node capture.cjs Ntx Ntx-ISS.
+Spaced subsequent checks for Arkansas used capture-high.cjs, a 437,798,000
+Hz fixed dial chosen for the higher predicted downlink during the word.
+
+Nortex timing and reacquisition
+
+Ntx-ISS-1 ended at 04:28:16.060 UTC after another client joined and the
+receiver changed to 1090 MHz. This segment ends before DATA. The client
+closed without resetting the shared profile. At 04:28:57 the recorder
+connected again using node capture-wait.cjs Ntx Ntx2-ISS. The server
+reported one client continuously for at least 1.8 seconds, then the client
+selected the 70cm Repeaters profile. The new segment Ntx2-ISS-1 began
+at 04:29:00.202 UTC, with the original 437,788,000 Hz dial unchanged.
+Keep the two files separate. The 44.142 s gap between the two packet
+timelines is outside the expected word.
+
+The same waiting client at NG5P used node capture-wait.cjs AR AR5-ISS with
+a 437,798,000 Hz USB dial. It started on 131 MHz with another user present.
+It only selects a profile after 1.8 s at one client, or uses an already
+suitable active profile without retuning.
+
+Packet audit
+
+The 1st percentile of receipt time minus cumulative sample count divided
+by 48,000 estimates the audio start including unknown receiver and network
+latency. The 99th minus 1st percentile describes variation in the estimate.
+The tx_interval fields are computed from packet receipts in the word only.
+The largest gap during DATA includes consecutive packet arrivals whose
+interval intersects DATA. Timing statistics document the transport only.
+
+Ntx2-ISS-1 brackets the full logged 04:32:37.376–04:32:57.856 UTC DATA
+interval. The maximum packet-arrival gap intersecting that interval was
+141 ms. Within that interval, the origin estimate is 04:29:00.061 UTC and
+the spread is 78.33 ms. These arrival estimates still include unknown receiver and transport latency.
+
+The four later attempts at NG5P stayed on the shared aviation profile
+without changing it. The final waiting client closed at 04:33 UTC after
+the word. There is no Arkansas ISS recording.
+
+Ntx2-ISS-1 ended as planned with its last packet at 04:42:00.099 UTC.
+The client requested restoration of the prior 1090 MHz profile as the
+sole client and closed locally without waiting for confirmation. The
+final cumulative cursors matched the 9,576,886 and 18,869,566 byte audio
+files. The respective 9,492 and 18,702 complete or partial ADPCM blocks
+had valid SYNC markers and starting step indexes.

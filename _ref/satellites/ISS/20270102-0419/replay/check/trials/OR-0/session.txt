@@ -1,0 +1,12 @@
+DATAPUMP-MATRIX-CAPTURE 1
+rate=48000
+channels=1
+format=f32le
+key_material=excluded
+receiver_payloads=excluded
+satellite_channel=ISS/scheduled
+sample_correction_ppm=0
+frequency_correction_hz=0
+calendar_count=2
+calendar=0 waveform=6 coded_mfsk=1 copies=20 looks=2 cells_per_tone=1 iq_rate=8000 word_seconds=20.48 audio_center_hz=1650 nominal_shift_hz=0 position_pool=0 wide_if=0 wide_eme=0 fm_compact=1 so131_narrow=0 address_mode=1 fec_channel=0 epoch=0 hopping=0 rf_shift_hz=145988350 mfsk_message_words=0 mfsk_blind_limit=5 mfsk_page_search=0 mfsk_sparse_utc=0
+calendar=1 waveform=5 coded_mfsk=1 copies=5 looks=1 cells_per_tone=1 iq_rate=8000 word_seconds=5.1200000000000001 audio_center_hz=1650 nominal_shift_hz=0 position_pool=0 wide_if=0 wide_eme=0 fm_compact=1 so131_narrow=0 address_mode=1 fec_channel=0 epoch=0 hopping=0 rf_shift_hz=145988350 mfsk_message_words=0 mfsk_blind_limit=5 mfsk_page_search=0 mfsk_sparse_utc=0

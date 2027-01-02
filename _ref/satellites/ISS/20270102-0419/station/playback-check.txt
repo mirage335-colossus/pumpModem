@@ -1,0 +1,9 @@
+Transitions UTC Unix seconds [('1798863837.167519', 'closed'), ('1798864346.643340', 'PREPARED'), ('1798864357.389975', 'RUNNING'), ('1798864377.791746', 'DRAINING'), ('1798864377.905512', 'closed')]
+Increasing hw_ptr observations 366 audio thread 1710561
+Wall minus monotonic range, ms 0.016
+ALSA trigger mapped to UTC 1798864357.378371 nearest 2.048 s opening 878351737 at 1798864357.376
+UTC minus hw_ptr/48000 min, median, max 1798864357.342033 1798864357.367041 1798864357.369667
+Submitted frames at drain 983040 duration at 48 kHz 20.48 s
+Final observed hw_ptr 980400 delay 3264
+Running left-channel mixer reads 20 ['116 [91%] [-12.00dB] [on]']
+First and last sampled PCM levels 105 [82%] [-23.00dB] [on] 105 [82%] [-23.00dB] [on]

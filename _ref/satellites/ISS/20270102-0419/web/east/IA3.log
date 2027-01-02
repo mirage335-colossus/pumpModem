@@ -1,0 +1,7 @@
+1798864263874 IA wss://openwebrx.taild7742.ts.net/ws/ USB 437798000 90-23000 Hz 48000 sps, stop 2027-01-02T04:45:00.000Z
+1798864264432 IA clients 2
+1798864264443 IA config undefined undefined adpcm true undefined undefined {"lat":41.81791988716215,"lon":-90.53626338563126}
+1798864264475 IA config undefined undefined adpcm true undefined undefined {"lat":41.81791988716215,"lon":-90.53626338563126}
+1798864265438 IA config 10000000 1000000 adpcm true rtlsdr 22879625-c204-4906-bab4-18d8d33e5b0d {"lat":41.81791988716215,"lon":-90.53626338563126}
+1798864275162 IA ISS-20270102-IAQ-1 current-profile-out-of-band 0
+1798864275164 IA ISS-20270102-IAQ-1 closed 1006 0

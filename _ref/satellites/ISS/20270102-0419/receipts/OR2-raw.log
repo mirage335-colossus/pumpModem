@@ -1,0 +1,26 @@
+site OR2 source OR2-ISS-1.adpcm UTC 1798864300 1798864495 through_exclusive 1798864505 packets 12040 bytes 16592510 pass_end_utc 1798864474.63516760 variant raw
+fe274b3e0b9680083aaa9564f6d4bf8130647385d470aefdbb7f71ef69366bbd source.adpcm
+f37367d09c5c69272bce577fe4c4f8d59dafa35697a3264a1420ab6e1cd4f259 source.tsv
+4f07de4047700a8341ad167d66baff77b893750505a58341c2e68da41127e673 source.orbit
+receiver_dial_hz=437788000
+receipt_origin_p01=1798863819.0960834
+receipt_origin_p99_minus_p01_s=0.049833297729492188
+packet_rows=12040
+source_samples=32921900
+first_source_frame=23083388
+last_source_frame_exclusive=32443387
+first_sample_utc=1798864300
+last_sample_exclusive_utc=1798864494.9999793
+output_samples=9359999
+minimum_predicted_usb_hz=8493.21057087183
+maximum_predicted_usb_hz=14296.748799979687
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+fa87e737ebcca23c9e0a8a8708619b52c7622dae20b07e0ca75e61b70181d199 session.txt
+7e104660f9a15a7294da42efd07aebae9ab2fe7f283b79a97322927a1d1fad23 capture.tsv
+c51a67baeea0867bafd5bd3dc96b0d20e1bba282aa725f7a6701d74fdb692db2 capture.f32le
+offset_hz=0.000000 uplink_hz=145990000.000000 downlink_hz=437800000.000000 AF_hz=1650.000000
+calendar=0 waveform=6 looks=2 copies=20 blind=5 page=0 address=1 FEC=0 word_s=20.48 rf_shift=1.45988e+08 AF=1650 channel=ISS/scheduled
+calendar=1 waveform=5 looks=1 copies=5 blind=5 page=0 address=1 FEC=0 word_s=5.12 rf_shift=1.45988e+08 AF=1650 channel=ISS/scheduled

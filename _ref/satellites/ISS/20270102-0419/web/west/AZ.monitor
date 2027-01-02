@@ -1,0 +1,10 @@
+1798863903135 AZ ws://openincident.com:7380/ws/ USB 437788000 90-23000 Hz 48000 sps, stop 2027-01-02T04:42:00.000Z
+1798863903139 AZ standby pending idle through 04:34Z
+1798863903450 AZ clients 3
+1798863903533 AZ config undefined undefined adpcm true undefined undefined {"lat":33.454386466943106,"lon":-112.09375953674315}
+1798863903534 AZ config undefined undefined adpcm true undefined undefined {"lat":33.454386466943106,"lon":-112.09375953674315}
+1798863903652 AZ config 145000000 2048000 adpcm true rtlsdr 2m {"lat":33.454386466943106,"lon":-112.09375953674315}
+1798863905163 AZ UHF [{"id":"sdrplay|be6114bd-1de6-4ae6-b70f-82b3e5b0f1c4","name":"SDRplay RSP1B 440mhz lora"}]
+1798863905163 AZ busy-no-switch, passively waiting 3
+1798864440153 AZ AZ-ISS-1 standby-end 0
+1798864440184 AZ AZ-ISS-1 closed 1006 0

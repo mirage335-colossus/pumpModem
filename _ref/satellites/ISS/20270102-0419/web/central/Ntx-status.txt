@@ -1,0 +1,1 @@
+{"name":"Nortex RX","gps":{"lat":33.651711406052094,"lon":-97.37675717638865},"asl":309,"location":"Muenster, Texas","profiles":[[{"name":"70cm Repeaters","center_freq":438800000,"sample_rate":2400000}]]}

@@ -1,0 +1,1 @@
+SYNTHETIC_INJECTION_ONLY source="local-evidence/iss-20270102/injection/trials/OR-0" ordinal=878351611 payload=1004 start_utc=1798864099.328 first_sample=927743 duration_s=20.48 pass_end_utc=1798864467.346804 offset_hz=0 uplink_cn0_db_hz=65 seed=25544 requested_db=-8 bg_rms=0.1640250719478903 injected_rms=0.06823166125056547 realized_db=-7.618485833213486 peak=0.9639021754264832

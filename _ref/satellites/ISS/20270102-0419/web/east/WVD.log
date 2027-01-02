@@ -1,0 +1,7 @@
+1798863715508 WVD ws://304.hopto.org:8073/ws/ USB 437788000 90-23000 Hz 48000 sps, stop 2027-01-02T04:45:00.000Z
+1798863715943 WVD config undefined undefined adpcm false undefined undefined {"lat":38.868278558891454,"lon":-82.12183627908131}
+1798863715943 WVD clients 3
+1798863715944 WVD config undefined undefined adpcm false undefined undefined {"lat":38.868278558891454,"lon":-82.12183627908131}
+1798863716233 WVD config 130000000 2000000 adpcm false rtlsdr e338e4f3-d784-4240-81f8-fc0937e4aa98 {"lat":38.868278558891454,"lon":-82.12183627908131}
+1798863716281 WVD ISS-20270102-WVD-1 no-recording-permission 0
+1798863716283 WVD ISS-20270102-WVD-1 closed 1006 0

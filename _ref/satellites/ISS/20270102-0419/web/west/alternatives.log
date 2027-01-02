@@ -1,0 +1,10 @@
+https://sdr.zikerfy.online {'lat': 16.8078354, 'lon': -96.7592941} 1479 4 []
+http://xe3jac-openweb.zapto.org:8073 {'lat': 19.08069956130074, 'lon': -98.26422124919387} 2141 3 []
+https://sdr.autumnishere.dev {'lat': 43.598685, 'lon': -116.187425} 824 20 []
+http://k7oli.ddns.net:8073 {'lat': 44.9967, 'lon': -122.9743} 60 5 [('RTL-SDR USB B', {'name': '70cm SATCOM', 'center_freq': 437000000, 'sample_rate': 2400000})]
+http://k7kib.asuscomm.com:8073 {'lat': 45.03410910438994, 'lon': -123.39963310640591} 140 6 []
+https://sdr.dwestgate.us {'lat': 45.483178856090866, 'lon': -122.60469157415571} 77 20 [('SDRPlay', {'name': 'Ham 432-440 (70cm)', 'center_freq': 436000000, 'sample_rate': 8000000})]
+curl: (28) Connection timed out after 8001 milliseconds
+http://han.kg7oow.com:8074 None None None []
+https://openincident.com:7380 None None None []
+http://openincident.com:7380 {'lat': 33.454386466943106, 'lon': -112.09375953674315} 200 12 [('SDRplay RSP1B', {'name': '440mhz lora', 'center_freq': 433000000, 'sample_rate': 10000000})] 

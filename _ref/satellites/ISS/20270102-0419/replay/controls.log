@@ -1,0 +1,7 @@
+Rejected as expected: invalid packet map
+Rejected as expected: invalid packet map
+Pure silence, S16LE 437798000, variant raw frames 192000 first/last center 12625.897520005703 12632.10287708044
+Synthetic IF tones checked 9 max_abs_error_db 0.005520459140947266
+Pure silence, S16LE 437798000, variant -2000 frames 192000 first/last center 11999.897520005703 12000.10287708044
+Synthetic IF tones checked 9 max_abs_error_db 0.003972937019685538
+Pure silence, S16LE 437798000, variant +2000 frames 192000 first/last center 11999.897520005703 12000.10287708044

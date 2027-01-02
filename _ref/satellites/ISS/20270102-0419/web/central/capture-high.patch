@@ -1,0 +1,5 @@
+--- a/central/capture.cjs
++++ b/central/capture-high.cjs
+@@ -5 +5 @@
+-let end=Date.parse('2027-01-02T04:46:00Z'); const dial=437788000;
++let end=Date.parse('2027-01-02T04:42:00Z'); const dial=437798000;

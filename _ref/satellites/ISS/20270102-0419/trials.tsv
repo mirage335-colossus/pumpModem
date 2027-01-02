@@ -1,0 +1,7 @@
+record	fixture	calendars	shift_Hz	clock_s	harness_noise	expectation	exit	maximum	cutoff	DATA	ordinal	payload	quiet_receipts	physical_close	gui_complete	gui_partial	pending	pass_end	no_room	gaps	pcm_sha256
+early/results/Ntx-raw.log	Ntx-raw	1	0	0	0	word	1	6.40412282944	9.01508331299	0			0	0	0	0	0	0	0	0	563df599608904051795c35846799f5dcfcab59529a5b4e8ffdfe1871fbc0c41
+results/Ntx-0.log	Ntx-0	2	0	0	0	word	1	6.25503015518	9.01508331299	0			0	0	0	0	0	0	0	0	c4edc5acdb5b797fc06ddb82464623ce96e159108603ad58acdb54b25bc53a46
+results/Ntx-raw-UTC60.log	Ntx-raw	2	0	60	0	none	0	5.84472608566	9.01508331299	0			0	0	0	0	0	0	0	0	4df39a46853d16748cbc609ce8293c704f873f854f50f2426bf3dde72e8fc30e
+results/Ntx-raw.log	Ntx-raw	2	0	0	0	word	1	5.88919878006	9.01508331299	0			0	0	0	0	0	0	0	0	4df39a46853d16748cbc609ce8293c704f873f854f50f2426bf3dde72e8fc30e
+results/OR-raw.log	OR-raw	2	0	0	0	none	0	6.00502729416	9.01508331299	0			0	0	0	0	0	0	0	1	96b8cc6ce56ff71d6bb6ab04719aa5360073b4d69a65187b07f2970ed79f90f5
+results/OR2-raw.log	OR2-raw	2	0	0	0	none	0	5.96311616898	9.01508331299	0			0	0	0	0	0	0	0	1	c51a67baeea0867bafd5bd3dc96b0d20e1bba282aa725f7a6701d74fdb692db2

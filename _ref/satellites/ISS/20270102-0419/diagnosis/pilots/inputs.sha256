@@ -1,0 +1,7 @@
+fa87e737ebcca23c9e0a8a8708619b52c7622dae20b07e0ca75e61b70181d199  local-evidence/iss-20270102/early/trials/Ntx-raw/session.txt
+b0352aeff419d724d4a73eaec5538905d99235ced427b87a952c4b48b58294aa  local-evidence/iss-20270102/early/trials/Ntx-raw/capture.tsv
+563df599608904051795c35846799f5dcfcab59529a5b4e8ffdfe1871fbc0c41  local-evidence/iss-20270102/early/trials/Ntx-raw/capture.f32le
+fa87e737ebcca23c9e0a8a8708619b52c7622dae20b07e0ca75e61b70181d199  local-evidence/iss-20270102/diagnosis/pilots/no-steering/session.txt
+635d266225cb954348485e852c80ff17129261b3c2fb38521bacbd0d52d24cf4  local-evidence/iss-20270102/diagnosis/pilots/no-steering/capture.tsv
+563df599608904051795c35846799f5dcfcab59529a5b4e8ffdfe1871fbc0c41  local-evidence/iss-20270102/diagnosis/pilots/no-steering/capture.f32le
+bc949965831b320f7d54d7a0194b08db9eb33c1e5e416c8526d17c27365806af  local-evidence/iss-20270102/harness/test_matrix_capture_replay_iss

@@ -1,0 +1,41 @@
+--- a/prepare.sh
++++ b/prepare.sh
+@@ -11,8 +11,8 @@
+     sys.exit('Usage: prepare.sh SITE SOURCE.{s16,adpcm} START_UNIX END_UNIX CUT_EXCLUSIVE_UNIX raw|SHIFT_HZ')
+ _, here, site, source, start, end, cutoff, variant = sys.argv
+ here, source = Path(here), Path(source)
+-out = Path(os.environ.get('SO131_WORK', 'local-evidence/so131-20270102'))
+-geometry = Path(os.environ.get('SO131_GEOMETRY', here.parent / 'geometry'))
++out = Path(os.environ.get('ISS_WORK', 'local-evidence/iss-20270102'))
++geometry = Path(os.environ.get('ISS_GEOMETRY', here.parent / 'geometry'))
+ response = Path('_ref/interference_distortion-matrixModem/measurements/cedar-park-hf-20261229/if/IF-response.csv')
+ if not re.fullmatch('[A-Za-z0-9_-]+',site) or source.suffix not in ('.s16','.adpcm'):
+     sys.exit('invalid site or source format')
+@@ -39,6 +39,7 @@
+     if row is None or not math.isfinite(float(row['boundary_UTC'])):
+         sys.exit('missing qualified local end')
+     (work/'source.orbit').write_bytes(orbit.read_bytes())
++    first_dial=None
+     last=packets=0
+     stop_ms=float(cutoff)*1000
+     with source.with_suffix('.tsv').open('rb') as table, (work/'source.tsv').open('wb') as selected:
+@@ -46,7 +47,9 @@
+             ms,cursor,dial=map(int,line.split())
+             if ms>=stop_ms:
+                 break
+-            if cursor<=last or dial!=436876000 or (source.suffix=='.s16' and cursor%2):
++            if first_dial is None:
++                first_dial=dial
++            if cursor<=last or dial not in (437788000,437798000) or first_dial!=dial or (source.suffix=='.s16' and cursor%2):
+                 sys.exit('invalid packet map')
+             last=cursor
+             packets+=1
+@@ -70,7 +73,7 @@
+         digest(path)
+     flags=[] if variant=='raw' else ['--tracking-if', response, variant]
+     subprocess.run([here/'build_raw_live',*flags,work,work/'output',start,end],
+-                   env=dict(os.environ,SO131_PASS_END_UTC=row['boundary_UTC']),check=True)
++                   env=dict(os.environ,ISS_PASS_END_UTC=row['boundary_UTC']),check=True)
+     for name in ('session.txt','capture.tsv','capture.f32le'):
+         digest(work/'output'/name)
+     (work/'output').rename(dest)

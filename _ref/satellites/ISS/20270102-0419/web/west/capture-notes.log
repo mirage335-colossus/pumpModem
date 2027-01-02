@@ -1,0 +1,52 @@
+ISS west monitoring, 2027-01-02 UTC
+
+The requested dial was 437788000 Hz USB with 90 to 23000 Hz positive audio
+and 48000 samples/s. The ADPCM network stream and TSVs preserve original
+packets. Each row gives packet arrival Unix ms, cumulative bytes, USB dial Hz.
+The receiver must explicitly allow recording, and profile selection requires
+a solo client. The scripts stop on a band or recording permission change.
+A client-generated socket close after standby-end or capture-end can log
+1006. Keep failed/occupied monitors for context. The last script revision
+adds the AZ receiver and reflects the 04:42 UTC capture stop target.
+Earlier CA and UT attempts ended while waiting, before any profile change.
+The gap between DSP start request and first arriving audio varies by site.
+Local packet times do not identify calibrated RF onset.
+
+Profiles were checked against public /status.json endpoints at the base
+URLs in profiles.log and alternatives.log, looking for the entire interval
+437778000..437821000 Hz including 10 kHz edge guards. An empty list with
+coordinates means no matching profile. Missing coordinates indicate the
+status could not be obtained. The AL7BX Utah endpoint timed out. The Phoenix
+listing's TLS endpoint failed with curl (35) "wrong version number". Its
+public HTTP endpoint provided a valid status. The service listing sources
+were https://www.receiverbook.de/map and, for the Phoenix candidate,
+https://web-sdr.ru/s-amerika/ssha/phoenix. No Phoenix credentials were used.
+
+OR  K7OLI, Willamette Valley, 44.9967 -122.9743, 60 m ASL
+    RTL-SDR USB B 70cm SATCOM at 437 MHz and 2.4 MS/s.
+OR2 Westy RX, 45.483178856090866 -122.60469157415571, 77 m ASL
+    SDRPlay Ham 432-440 (70cm) at 436 MHz and 8 MS/s.
+The Oregon sites only have roughly 1.1 to 1.3 degrees of geometric elevation
+during the originally forecast TX, before local horizon obstructions.
+UT  N7RIX, 40.17169881641947 -111.62630783081055, 1402 m ASL.
+CA  W6MFB Fullerton, 33.861090595913474 -117.88901509985612, 68 m ASL.
+AZ  Phoenix, 33.454386466943106 -112.09375953674315, 200 m ASL.
+
+OR and OR2 covered the forecast TX interval. UT, CA and AZ remained occupied
+on unrelated bands. They were left untouched and standby ended at 04:34 UTC.
+The following timing check selects packet arrivals during the forecast window
+[04:32:35,04:32:58) UTC or [1798864355000,1798864378000) ms. For packet cursor
+b bytes, nominal represented samples equal 2*(1001*floor(b/1009)+max(0,b%1009-8)).
+Subtract samples/48000 from the arrival time in seconds. Sort those estimates
+and use zero-based floor(fraction*count) as the quantile index.
+site packets p01_origin_s       p50_origin_s       p99_origin_s       max_arrival_gap_ms
+OR   403     1798863842.175083  1798863842.226083  1798863842.279917  184
+OR2  408     1798863819.101583  1798863819.114083  1798863819.163083  237
+This calculation uses the forecast, independent of actual TX timing or RF.
+
+Repeating the same calculation on packet arrivals restricted to the observed
+word [04:32:37.376,04:32:57.856) UTC or [1798864357376,1798864377856) ms gives
+the following results.
+site packets p01_origin_s       p50_origin_s       p99_origin_s       max_arrival_gap_ms
+OR   360     1798863842.175083  1798863842.226083  1798863842.282917  184
+OR2  365     1798863819.101583  1798863819.114583  1798863819.222083  237

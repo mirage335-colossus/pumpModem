@@ -1,0 +1,88 @@
+--- a/build_raw.cpp
++++ b/build_raw.cpp
+@@ -17,12 +17,12 @@
+ // The separate --held-if experiment renders a modeled radio front end.
+ namespace fs = std::filesystem;
+ constexpr double rate = 48000.;
+-constexpr double receiver_dial = 436876000.;
+-const auto so131_plan = [] {
++double receiver_dial = 0.; // Read once from the first packet, require a constant dial.
++const auto iss_plan = [] {
+     const auto modes = datapump::satellite::catalog();
+-    const auto mode = std::ranges::find(modes, 101101, &datapump::satellite::Mode::norad);
+-    if (mode == modes.end() || mode->inverting || mode->matrix_fm_audio() || mode->uplink_hz != 145925000.
+-        || mode->downlink_hz != 436888000.) throw std::runtime_error("SO-131 catalog changed");
++    const auto mode = std::ranges::find(modes, 25544, &datapump::satellite::Mode::norad);
++    if (mode == modes.end() || mode->inverting || !mode->matrix_fm_audio() || mode->uplink_hz != 145990000.
++        || mode->downlink_hz != 437800000.) throw std::runtime_error("ISS FM catalog changed");
+     // Reference zero additional orbit error. No receiver trim or learned offset.
+     return datapump::gui::matrix_ui::matrix_if_plan(*mode, 0., 0., false);
+ }();
+@@ -48,6 +48,9 @@
+     std::vector<Point> result;
+     double utc, beacon, data, elevation, range_rate;
+     while (input >> utc >> beacon >> data >> elevation >> range_rate) {
++        // Column 2 is the FM carrier. Column 3 is the upper-sideband data reference.
++        if (!std::isfinite(data) || !std::isfinite(beacon) || std::abs(data-beacon-900.)>.001)
++            throw std::runtime_error("invalid ISS FM search center");
+         if (!result.empty() && utc <= result.back().utc)
+             throw std::runtime_error("nonmonotone orbit");
+         result.push_back({utc, data, elevation, range_rate});
+@@ -73,7 +76,8 @@
+     double ms, dial, previous_ms = 0;
+     std::uint64_t bytes, previous_bytes = 0;
+     while (input >> ms >> bytes >> dial) {
+-        if (dial != receiver_dial || bytes <= previous_bytes || ms < previous_ms)
++        if (origins.empty() && (dial==437788000. || dial==437798000.)) receiver_dial=dial;
++        if (!receiver_dial || dial != receiver_dial || bytes <= previous_bytes || ms < previous_ms)
+             throw std::runtime_error("changed dial or nonmonotone packet timeline");
+         // Every independent 1009-byte ADPCM block consists of an 8-byte
+         // reset header and 1001 bytes holding two samples each.
+@@ -327,7 +331,7 @@
+         double phase_step=0;
+     };
+     MeasuredResponse response;
+-    datapump::gui::matrix_ui::MatrixIfPlan plan=so131_plan;
++    datapump::gui::matrix_ui::MatrixIfPlan plan=iss_plan;
+     datapump::modem::detail::search_fft::FloatPlan fft_plan{design_size};
+     std::vector<Complex> transfer=std::vector<Complex>(block_size);
+     std::vector<Complex> buffer=std::vector<Complex>(block_size);
+@@ -576,6 +580,10 @@
+ }
+ 
+ int main(int argc, char** argv) try {
++    // Only the two public ISS preparation variants use the per-source dial.
++    if (!((argc==5 && !std::string_view(argv[1]).starts_with("--")) ||
++          (argc==8 && std::string_view(argv[1])=="--tracking-if")))
++        throw std::runtime_error("use ISS prepare.sh for raw or modeled tracking");
+     if(argc==5&&std::string_view(argv[1])=="--check-measured-if") {
+         const auto points=orbit(fs::path(argv[3])/"source.orbit");
+         std::ofstream out(argv[4]);
+@@ -631,7 +639,7 @@
+         requested_end <= requested_start || requested_end - requested_start > 1800)
+         throw std::runtime_error("invalid requested interval");
+     if (!check_tracking && fs::exists(output)) throw std::runtime_error("output already exists");
+-    const auto boundary = std::getenv("SO131_PASS_END_UTC");
++    const auto boundary = std::getenv("ISS_PASS_END_UTC");
+     if (!boundary) throw std::runtime_error("missing qualified local end");
+     const double pass_end=std::stod(boundary);
+     if (!std::isfinite(pass_end) || pass_end<requested_start || pass_end>requested_start+1800.)
+@@ -693,8 +701,8 @@
+         map << sequence++ << '\t' << frame << '\t' << utc << '\t' << 1. / rate
+             << "\t2\t" << timeline.p99_minus_p01 << "\t0\t0\t" << offset << '\t' << count
+             << "\t1\t" << center - 12000. << '\t' << slew << '\t' << utc + count / rate + 1.e-5
+-            << "\t0\t1\t0\t" << so131_plan.band.low << '\t' << so131_plan.band.high
+-            << '\t' << so131_plan.band.prior << '\t' << so131_plan.band.half_span
++            << "\t0\t1\t0\t" << iss_plan.band.low << '\t' << iss_plan.band.high
++            << '\t' << iss_plan.band.prior << '\t' << iss_plan.band.half_span
+             << "\t0\t" << pass_end
+             << "\t0\t0\t0\t" << center << '\n';
+         for (std::uint64_t i = 0; i < count; ++i)
+@@ -708,6 +716,7 @@
+     audio.close(); map.close();
+     if (!audio || !map) throw std::runtime_error("capture write failed");
+     std::cout << std::setprecision(17)
++        << "receiver_dial_hz=" << receiver_dial << '\n'
+         << "receipt_origin_p01=" << timeline.origin << '\n'
+         << "receipt_origin_p99_minus_p01_s=" << timeline.p99_minus_p01 << '\n'
+         << "packet_rows=" << timeline.packets << "\nsource_samples=" << pcm.size()

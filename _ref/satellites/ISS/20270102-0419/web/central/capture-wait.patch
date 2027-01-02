@@ -1,0 +1,17 @@
+--- a/central/capture.cjs
++++ b/central/capture-wait.cjs
+@@ -5 +5 @@
+-let end=Date.parse('2027-01-02T04:46:00Z'); const dial=437788000;
++let end=Date.parse('2027-01-02T04:42:00Z'); const dial=site==="AR"?437798000:437788000;
+@@ -14 +14 @@
+- let c={},profiles=[],n,sel,restore,fd,ts,bytes=0,closing=false,done=false,at=Date.now(),last=0;
++ let lastUsers=Date.now(),busy=false,c={},profiles=[],n,sel,restore,fd,ts,bytes=0,closing=false,done=false,at=Date.now(),last=0;
+@@ -26 +26,2 @@
+-   if(now-at>35000)return stop('no-audio',fd===undefined);
++   if(fd===undefined&&now>=Date.parse('2027-01-02T04:33:00Z'))return stop('word-expired');
++   if(now-at>35000&&(fd!==undefined||!c.center_freq||!c.samp_rate||sel))return stop('no-audio',fd===undefined);
+@@ -32,0 +34 @@
++     if(n!==1||now-lastUsers<1800){if(!busy)log('wait-for-idle',n);busy=true;return;}
+@@ -57 +59 @@
+-   if(j.type==='clients'){n=+v;log('clients',n)}
++   if(j.type==='clients'){n=+v;lastUsers=Date.now();log('clients',n)}

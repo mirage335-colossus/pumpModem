@@ -1,0 +1,83 @@
+--- a/central/capture.cjs
++++ b/central/capture.cjs
+@@ -5 +5 @@
+-const end=Date.parse('2027-01-02T04:06:00Z'), dial=145859000;
++let end=Date.parse('2027-01-02T04:46:00Z'); const dial=437788000;
+@@ -23 +23 @@
+-   const now=Date.now();
++   const now=Date.now(); if(fs.existsSync('stop.utc')){const requested=Date.parse(fs.readFileSync('stop.utc','utf8').trim());if(Number.isFinite(requested)&&requested!==end){end=requested;log('stop-updated',new Date(end).toISOString());}}
+@@ -33,3 +33,3 @@
+-     const choices=profiles.filter(v=>/144|145|\b2\s*m\b/i.test(v.name));
+-     log('VHF',JSON.stringify(choices));
+-     const p=choices.find(v=>/satellites?|145\.8/i.test(v.name))||choices[0];
++     const choices=profiles.filter(v=>/436|437|\b70\s*cm\b/i.test(v.name));
++     log('UHF',JSON.stringify(choices));
++     const p=choices.find(v=>site==='AR'&&/ISS 437|70cm Lower/i.test(v.name))||choices.find(v=>/70cm Repeaters|ISS 437|70cm Lower/i.test(v.name))||choices[0];
+--- a/east/capture.cjs
++++ b/east/capture.cjs
+@@ -3,3 +3,4 @@
+-const [site,tag]=process.argv.slice(2);
+-const url={IN:'ws://kg9pn.3utilities.com:8073/ws/',VA:'wss://sdr.surrealservers.net/ws/',FL:'wss://m4.taild22e07.ts.net/ws/',LV:'wss://sdr.k5nwz.com/ws/',CO:'wss://sdr.fomitchev.net/ws/',FW:'wss://sdr2.hamencounters.com/ws/',NM:'ws://www.kd5oh.net:8073/ws/',WV:'wss://laurelnhardy.ddns.net:8073/ws/',Ntx:'wss://openweb.kwolf.us/ws/',NY:'ws://w2ndg.mynetgear.com:8073/ws/'}[site];
+-const end=Date.parse('2027-01-02T04:06:00Z'), dial=145859000;
++const [site,tag,option]=process.argv.slice(2);
++const currentOnly=option==='--current-only';
++const url={IA:"wss://openwebrx.taild7742.ts.net/ws/",WVD:"ws://304.hopto.org:8073/ws/",IN:'ws://kg9pn.3utilities.com:8073/ws/',VA:'wss://sdr.surrealservers.net/ws/',FL:'wss://m4.taild22e07.ts.net/ws/',LV:'wss://sdr.k5nwz.com/ws/',CO:'wss://sdr.fomitchev.net/ws/',FW:'wss://sdr2.hamencounters.com/ws/',NM:'ws://www.kd5oh.net:8073/ws/',WV:'wss://laurelnhardy.ddns.net:8073/ws/',Ntx:'wss://openweb.kwolf.us/ws/',NY:'ws://w2ndg.mynetgear.com:8073/ws/'}[site];
++const end=Date.parse('2027-01-02T04:45:00Z'), dial=437798000;
+@@ -7,0 +9 @@
++if(site==='NY'){log('below-horizon-skip');process.exit(0);}
+@@ -25 +27 @@
+-   if(now>=end)return stop('capture-end');
++   if(now>=end||now>=Date.parse(fs.readFileSync('end-utc.txt','utf8').trim()))return stop('capture-end');
+@@ -33,3 +35,4 @@
+-     const choices=profiles.filter(v=>/\b14[45](?:\.\d+)?\s*(?:MHz|[-–])|\b2\s*m(?:etre|eter)?s?\b/i.test(v.name));
+-     log('VHF',JSON.stringify(profiles.filter(v=>/14[4-8]|\b2\s*m|\bvhf\b/i.test(v.name))));
+-     const pattern={NY:/RTL-SDR V4 2 Meter 144 - 146/,WV:/144.0 - 146.0MHz - 2m Ham/,IN:/2m HAM/,VA:/144MHz .2m./,FL:/2m Low/}[site];
++     if(currentOnly)return stop('current-profile-out-of-band');
++     const pattern={IA:/ISS Downlink/,WVD:/70cm Repeaters/,NY:/436 - 438/,WV:/436.8 - 439.2MHz/,FL:/70cm Satellites/}[site];
++     const choices=profiles.filter(v=>pattern.test(v.name));
++     log('UHF',JSON.stringify(choices));
+@@ -61 +64 @@
+- s.on('close',code=>{clearInterval(timer);if(fd!==undefined){fs.closeSync(fd);fs.closeSync(ts)}log(id,'closed',code,bytes); if(!done&&Date.now()<end-20000&&trial<5)setTimeout(connect,9000);});
++ s.on('close',code=>{clearInterval(timer);if(fd!==undefined){fs.closeSync(fd);fs.closeSync(ts)}log(id,'closed',code,bytes); if(!currentOnly&&!done&&Date.now()<end-20000&&trial<5)setTimeout(connect,9000);});
+--- a/east/check-idle.sh
++++ b/east/check-idle.sh
+@@ -5 +5 @@
+- IN) url=http://kg9pn.3utilities.com:8073/metrics.json ;;
++ IA) url=https://openwebrx.taild7742.ts.net/metrics.json ;;
+@@ -10,2 +10,2 @@
+-for attempt in {1..13}; do
+- if [[ $(date -u +%s) -gt $(date -u --date='2027-01-02T03:54:00Z' +%s) ]]; then break; fi
++for attempt in {1..30}; do
++ if [[ $(date -u +%s) -gt $(date -u --date='2027-01-02T04:35:00Z' +%s) ]]; then break; fi
+@@ -15 +15 @@
+-   node capture.cjs "$site" "JO97-20270102-${site}${2:-}"
++   node capture.cjs "$site" "ISS-20270102-${site}${2:-}"
+@@ -18 +18 @@
+- sleep 40
++ sleep 25
+--- a/west/capture.cjs
++++ b/west/capture.cjs
+@@ -4 +4 @@
+-const url={LV:'wss://sdr.k5nwz.com/ws/',CO:'wss://sdr.fomitchev.net/ws/',NM:'ws://www.kd5oh.net:8073/ws/'}[site];
++const url={AZ:'ws://openincident.com:7380/ws/',UT:'wss://sdr.n7rix.com/ws/',CA:'wss://fullerton.w6mfb.com/ws/',OR:'ws://k7oli.ddns.net:8073/ws/',OR2:'wss://sdr.dwestgate.us/ws/'}[site];
+@@ -6 +6 @@
+-const end=Date.parse('2027-01-02T04:06:00Z'), dial=145859000;
++const end=Date.parse('2027-01-02T04:42:00Z'), dial=437788000;
+@@ -10 +10 @@
+-if(standby)log('standby pending idle through 03:54Z');
++if(standby)log('standby pending idle through 04:34Z');
+@@ -28 +28 @@
+-   if(waiting && (now>=Date.parse('2027-01-02T03:54:00Z') || n>(site==='CO'?10:2))) return stop('standby-end');
++   if(waiting && (now>=Date.parse('2027-01-02T04:34:00Z') || n>(site==='OR'?2:site==='AZ'?6:10))) return stop('standby-end');
+@@ -36,5 +36,3 @@
+-     const vhf=profiles.filter(v=>/14[4567]|\b2\s*m\b/i.test(v.name));
+-     if(!waiting)log('VHF',JSON.stringify(vhf));
+-     const choices=vhf.filter(v=>/144\s*[-–]\s*14[68]|145(?:\.|\s*MHz)|2\s*m\s*(General|lower|satellite)|\b2\s*m\b(?!.*(?:APRS|repeaters|upper|weak|144\.))/i.test(v.name));
+-     if(site==='LV')choices.unshift(...vhf.filter(v=>/2 Meter Calling & Simplex/.test(v.name)));
+-     if(site==='NM')choices.sort((a,b)=>Number(b.id.startsWith('rtl2|'))-Number(a.id.startsWith('rtl2|')));
++     const uhf=profiles.filter(v=>/440mhz lora|43[45678]|70\s*cm/i.test(v.name));
++     if(!waiting)log('UHF',JSON.stringify(uhf));
++     const choices=uhf.filter(v=>site==='AZ'?/440mhz lora/i.test(v.name):site==='UT'?/70cm$/i.test(v.name):site==='CA'?/70cm low/i.test(v.name):site==='OR'?/70cm SATCOM/i.test(v.name):/432-440.*70cm/i.test(v.name));
+@@ -42 +40 @@
+-     if(!p&&choices.length&&standby&&n>1&&n<=(site==='CO'?10:2)&&now<Date.parse('2027-01-02T03:54:00Z')){
++     if(!p&&choices.length&&standby&&n>1&&n<=(site==='OR'?2:site==='AZ'?6:10)&&now<Date.parse('2027-01-02T04:34:00Z')){

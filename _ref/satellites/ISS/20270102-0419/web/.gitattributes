@@ -1,0 +1,2 @@
+# Preserve the terminal space in the captured western profile response.
+west/alternatives.log -text whitespace=-blank-at-eol

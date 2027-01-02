@@ -1,0 +1,25 @@
+--- a/check_plan.cpp
++++ b/check_plan.cpp
+@@ -6,7 +6,7 @@
+ int main(int argc,char** argv) {
+     if(argc>2)return 2;
+     const auto modes=satellite::catalog();
+-    const auto mode=std::ranges::find(modes,101101,&satellite::Mode::norad);
++    const auto mode=std::ranges::find(modes,25544,&satellite::Mode::norad);
+     if(mode==modes.end())return 2;
+     const auto offset=matrix_channel(*mode).offset_hz;
+     const auto carrier=mode->uplink_hz+offset;
+@@ -15,10 +15,10 @@
+     SatelliteSettings settings;
+     settings.fill_pass=true;
+     const auto plans=pass_receive_plans(*mode,carrier,settings);
+-    if (plans.empty() || offset!=0. || carrier!=145925000. || mode->inverting ||
+-        mode->downlink_hz+offset!=436888000. || satellite_audio_hz(carrier)!=1650.)return 1;
++    if (plans.size()!=2 || offset!=0. || carrier!=145990000. || mode->inverting ||
++        mode->downlink_hz+offset!=437800000. || satellite_audio_hz(carrier)!=1650.)return 1;
+     for(const auto& x:plans)
+-        if(!x.profile.so131_narrow || x.profile.fm_compact || x.profile.rf_shift_hz!=145923350. ||
++        if(x.profile.so131_narrow || !x.profile.fm_compact || x.profile.rf_shift_hz!=145988350. ||
+             x.profile.receive_audio_center_hz()!=1650.)return 1;
+     if(argc==1) {
+         std::cout<<std::setprecision(17)<<"DATAPUMP-MATRIX-CAPTURE 1\nrate=48000\nchannels=1\nformat=f32le\n"

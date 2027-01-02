@@ -1,0 +1,29 @@
+--- a/inventory.py
++++ b/inventory.py
+@@ -1,2 +1,2 @@
+-"""Validate JO-97 transport framing and summarize packet clocks. No audio decoding."""
++"""Validate ISS transport framing and summarize packet clocks. No audio decoding."""
+ from datetime import datetime, timezone
+@@ -5,3 +5,3 @@
+ 
+-START_MS, END_MS = 1798861918208, 1798862163968
++START_MS, END_MS = map(int, sys.argv[2:4])
+ 
+@@ -43,3 +43,6 @@
+                 ms, cursor, dial = map(int, row.split())
+-                if ms < last_ms or cursor <= last_bytes or dial != 145859000:
++                if not last_bytes:
++                    first_dial = dial
++                if (ms <= 0 or ms < last_ms or cursor <= last_bytes or dial != first_dial
++                        or dial not in (437788000, 437798000)):
+                     raise ValueError(f'Bad packet time, cursor or dial at {ms} in {path}')
+@@ -66,3 +69,3 @@
+         low, high = origins[len(origins) // 100], origins[99 * len(origins) // 100]
+-        yield (path.relative_to(root), len(origins), last_bytes, utc(first), utc(last_ms),
++        yield (path.relative_to(root), first_dial, len(origins), last_bytes, utc(first), utc(last_ms),
+                max_gap, tx_gap if first <= START_MS and last_ms >= END_MS else '-',
+@@ -72,3 +75,3 @@
+ if __name__ == '__main__':
+-    print('audio', 'packets', 'bytes', 'first_arrival_UTC', 'last_arrival_UTC',
++    print('audio', 'dial_Hz', 'packets', 'bytes', 'first_arrival_UTC', 'last_arrival_UTC',
+           'max_arrival_gap_ms', 'tx_bracket_max_gap_ms', 'p01_origin_unix_s',
