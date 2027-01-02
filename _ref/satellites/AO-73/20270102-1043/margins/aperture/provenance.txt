@@ -1,0 +1,19 @@
+AO-73 Fort Worth aperture sweep provenance
+
+Probe source: local-evidence/ao73-margin/replay/bin/paired.cpp
+Probe source SHA-256: 2c132c90064a1a880d6697a1e1e504db5dbc6e0adac04ed076b3dae42f926cac
+Generated aperture C++ SHA-256: 72ba93e97d418ae7e1f135ad5d313406d088ff86b7da52b73e4ffee496da0b44
+Built probe SHA-256: a836ba22ba48ba496793bd74c2a2df89a9c9a1e140f5d842d43f3445013e668a
+Raw capture SHA-256: 74728e4abd4ef1437f5c5b95eac2118e9a96cf7095031d8e78d0381c2771e426
+Raw map SHA-256: 1f99fc738b9430c5abf71b034c09f546917b6bed1da45ac4f1a2989ce48a0852
+
+The build script recreates the generated probe from the tracked RS-44,
+JO-97 and AO-73 patches, then asserts the exact base source hash above.
+It compiles with C++20, -O2, -fno-fast-math, -ffp-contract=off and FFTW3f.
+The active prefix is strength/fine/FW-drift. The negative-control prefix
+is strength/fine/late31-fw-drift. Both use the same read-only FW-raw
+recording. Active rows have 1,290 matched windows; control rows have 1,289.
+
+`summary.tsv` is generated from the two native output logs with
+`summarize.py`. Logs, compilation products and the read-only received
+recording are temporary local-evidence artifacts, not duplicated here.

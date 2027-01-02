@@ -1,0 +1,49 @@
+--- a/paired.cpp
++++ b/paired.cpp
+@@ -106,7 +106,11 @@
+     double adaptive_hz;
+ };
+ 
+-struct Measurement { Powers narrow, wide, late_narrow, late_wide, adaptive; };
++constexpr std::array<int,8> registered_widths{12,20,32,48,64,80,96,128};
++struct Measurement {
++    Powers narrow, wide, late_narrow, late_wide, adaptive;
++    std::array<Powers,8> side160, side240;
++};
+ 
+ struct Inputs {
+     std::vector<Window> web, translated;
+@@ -185,6 +189,10 @@
+         m.wide.add(power, view.hz, 48, {-192,-96,96,192});
+         if (std::isfinite(view.adaptive_hz))
+             m.adaptive.add(power,view.adaptive_hz,20,{-64,-88,-112,-136,64,88,112,136});
++        for (std::size_t k=0;k<registered_widths.size();++k) {
++            m.side160[k].add(power,view.hz,registered_widths[k],{-320,-160,160,320});
++            m.side240[k].add(power,view.hz,registered_widths[k],{-400,-240,240,400});
++        }
+         if (view.late) {
+             m.late_narrow.add(power, view.hz, 20, {-64,-88,-112,-136,64,88,112,136});
+             m.late_wide.add(power, view.hz, 48, {-192,-96,96,192});
+@@ -239,7 +247,22 @@
+     p(20,"whole",a.narrow); p(48,"whole",a.wide);
+     p(20,"late",a.late_narrow); p(48,"late",a.late_wide);
+     p(20,"adaptive_diagnostic",a.adaptive);
++    for (std::size_t k=0;k<registered_widths.size();++k) {
++        for (auto item : {std::pair<const char*,const Powers&>{"side160",a.side160[k]},
++                          std::pair<const char*,const Powers&>{"side240",a.side240[k]}}) {
++            const auto& x=item.second;
++            if (!x.count) continue;
++            const double snr=x.snr();
++            std::cout<<name<<" width_sweep side="<<item.first
++                     <<" width_hz="<<registered_widths[k]<<" windows="<<x.count
++                     <<" mean_C="<<x.target/x.count<<" mean_flanks="<<x.noise/x.count
++                     <<" signed_excess="<<(x.target-x.noise)/x.count
++                     <<" snr_db="<<snr
++                     <<" apparent_cn0_dbhz="<<snr+10*std::log10(registered_widths[k])
++                     <<" equivalent_2500hz_db="<<snr-10*std::log10(2500./registered_widths[k])<<'\n';
++        }
++    }
+ }
+ } // namespace
+ 
+ int main(int argc, char** argv) try {

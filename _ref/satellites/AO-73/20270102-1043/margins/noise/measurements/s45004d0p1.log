@@ -1,0 +1,24 @@
+label=s45004d0p1 target=0.1 seed=45004 rms=0.04290587562
+samples=26687999 input_rms=0.2607449418 added_rms=0.04289934309 gain=0.125 peak=0.1214446425 outside_unit_range=0
+track=FW-drift
+baseline=FW-raw raw=FW-raw shift_hz=0 method=opposite_parity_drift source_power_max_abs_difference_db=6.71088001308e-08
+raw whole 20hz windows=1290 mean_C=0.0001575194653 mean_flanks=6.58608012796e-05 signed_excess=9.16586640202e-05 excess_snr_db=1.43546512706 noise_rms_equal_flanks=0.281128016276
+raw whole 48hz windows=1290 mean_C=0.000311895890108 mean_flanks=0.000159119846501 signed_excess=0.000152776043607 excess_snr_db=-0.176690921152 noise_rms_equal_flanks=0.282063686515
+baseline whole 20hz windows=1290 mean_C=0.0001575194653 mean_flanks=6.58608012796e-05 signed_excess=9.16586640202e-05 excess_snr_db=1.43546512706 noise_rms_equal_flanks=0.281128016276
+baseline whole 48hz windows=1290 mean_C=0.000311895890108 mean_flanks=0.000159119846501 signed_excess=0.000152776043607 excess_snr_db=-0.176690921152 noise_rms_equal_flanks=0.282063686515
+paired PCM samples=26687999 baseline_rms=0.260744941753 reconstructed_added_noise_rms_before_gain=0.0428993430868 composite_rms=0.0330324863646 base_noise_correlation=0.000224019122451 noisy_peak=0.121444642544
+stress=s45004d0p1 all_samples_match=1 seed=45004 requested_rms=0.04290587562 gain=0.125
+noisy whole 20hz windows=1290 mean_C=2.48675819762e-06 mean_flanks=1.05450773196e-06 signed_excess=1.43225046566e-06 excess_snr_db=1.3296920366 noise_rms_equal_flanks=0.0355725916732
+noisy whole 48hz windows=1290 mean_C=4.92279602313e-06 mean_flanks=2.54420689996e-06 signed_excess=2.37858912317e-06 excess_snr_db=-0.292329974957 noise_rms_equal_flanks=0.0356665592675
+whole_delta_20hz_db=-0.105773090455 whole_delta_48hz_db=-0.115639053806
+track=fine/FW-drift
+baseline=FW-raw raw=FW-raw shift_hz=0 method=opposite_parity_drift source_power_max_abs_difference_db=6.04902392391e-08
+raw whole 20hz windows=1290 mean_C=0.00023537258729 mean_flanks=6.39687632949e-05 signed_excess=0.000171403823995 excess_snr_db=4.28052552139 noise_rms_equal_flanks=0.277060491507
+raw whole 48hz windows=1290 mean_C=0.000384845850674 mean_flanks=0.000153851623283 signed_excess=0.000230994227391 excess_snr_db=1.76499044057 noise_rms_equal_flanks=0.277355028152
+baseline whole 20hz windows=1290 mean_C=0.00023537258729 mean_flanks=6.39687632949e-05 signed_excess=0.000171403823995 excess_snr_db=4.28052552139 noise_rms_equal_flanks=0.277060491507
+baseline whole 48hz windows=1290 mean_C=0.000384845850674 mean_flanks=0.000153851623283 signed_excess=0.000230994227391 excess_snr_db=1.76499044057 noise_rms_equal_flanks=0.277355028152
+paired PCM samples=26687999 baseline_rms=0.260744941753 reconstructed_added_noise_rms_before_gain=0.0428993430868 composite_rms=0.0330324863646 base_noise_correlation=0.000224019122451 noisy_peak=0.121444642544
+stress=s45004d0p1 all_samples_match=1 seed=45004 requested_rms=0.04290587562 gain=0.125
+noisy whole 20hz windows=1290 mean_C=3.70175704785e-06 mean_flanks=1.02433293416e-06 signed_excess=2.6774241137e-06 excess_snr_db=4.17276034164 noise_rms_equal_flanks=0.0350599418281
+noisy whole 48hz windows=1290 mean_C=6.07174665437e-06 mean_flanks=2.45962673471e-06 signed_excess=3.61211991966e-06 excess_snr_db=1.66892955204 noise_rms_equal_flanks=0.0350686949765
+whole_delta_20hz_db=-0.107765179753 whole_delta_48hz_db=-0.096060888532

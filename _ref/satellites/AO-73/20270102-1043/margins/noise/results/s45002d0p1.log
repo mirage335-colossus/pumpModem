@@ -1,0 +1,13 @@
+trial=s45002d0p1 source=s45002d0p1 expectation=word full_auto=0 shift=0 utc_shift=0 noise=0 expected_ordinal=878362836 expected_payload=1004
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+1f99fc738b9430c5abf71b034c09f546917b6bed1da45ac4f1a2989ce48a0852  capture.tsv
+2a8b4ff8998ef512ed8c13b8c847fc3fdf0c5eec53db727205848f34f712bc5b  capture.f32le
+manifest_calendars=5 operational_index=0 calendars=1 looks=80 blind=7 rf_shift=435140225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=8499296256
+scout sample=2200 offset=-4300 prior=-4300 supported=0
+scout sample=1148200 offset=-3187.5 prior=-4300 supported=1
+scout sample=1965800 offset=-2812.5 prior=-4300 supported=1
+scout sample=4377586 offset=-4300 prior=-4300 supported=0
+interrupted_search candidates=5760 calendar=0 missing_suffix=306122 score=4.96940898895 cutoff=9.90275478363 admitted=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=1 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=1 maximum=6.01802301407 cutoff=8.90846252441 workers=2 route=CPU received=4447570 scored_through=4442928 peak_backlog=95856 seconds=72.593317666
+AO-73 replay did not recover exactly one DATA word
+exit=1

@@ -3394,6 +3394,20 @@ and receiver differences when comparing a broadcast forecast to a
 specific recording. The 6.7 dB forecast on this pass did not establish
 that amount of extra noise tolerance at the web receiver.
 
+The [AO-73 margin study](../_ref/satellites/AO-73/20270102-1043/margins/README.md)
+repeated the full Fort Worth word with six new noise sequences. Native
+replay completed 4/6 at 0.10 dB target loss, 3/6 at 0.25 dB and 0/6 at
+both 1 and 3 dB. The ordinary five-calendar GUI completed a selected
+0.254 dB measured case. Treat this as evidence of very little repeatable
+headroom on one capture. A narrower power measurement also missed some
+tone energy. Widening it from 20 Hz to 96–128 Hz raised apparent C/N₀ by
+about 1.4 dB, still about 8.5 dB below the assumed Fort Worth model.
+The remote antenna assumptions materially changed rise/set comparisons.
+Retain separate estimates for the whole word, receiver acquisition and
+local fade depth. Raw radio SWR codes and shared spacecraft PA samples
+cannot assign a link shortfall to either leg or calibrate a fleet-wide
+correction.
+
 ### Interference in recorded Matrix passes
 
 In the [JO-97 comparison](../_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/interference.md),
