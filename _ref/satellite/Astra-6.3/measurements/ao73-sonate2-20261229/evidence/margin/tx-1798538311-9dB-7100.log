@@ -1,0 +1,4 @@
+target_rise_db=9.000 measured_quiet_rise_db=8.966 seed=7100 quiet=23-27s band=+-1400Hz
+profile=B word=3.072 residual_hz=0.000 capture_utc=1798538306.784 samples=224000
+seconds=28.000 data=0 complete=0 input_gaps=0
+noise_rc=0 receiver_rc=3

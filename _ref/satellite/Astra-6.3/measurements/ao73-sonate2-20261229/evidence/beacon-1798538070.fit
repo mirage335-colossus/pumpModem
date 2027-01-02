@@ -1,0 +1,4 @@
+start_utc_unix,count_first,count_last,fit_first_residual_hz,fit_last_residual_hz,fit_first_slope_hz_s,fit_last_slope_hz_s,first_fit_ratio,last_fit_ratio,first_applied_to_last_ratio,last_applied_to_first_ratio
+1798538070,60,60,-337.0000,-339.0000,2.2000,2.4000,6.8349,6.7931,6.7093,2.5926
+1798538100,60,60,-263.0000,-263.0000,2.7000,2.9000,6.6744,6.0955,4.8980,4.9360
+1798538130,60,60,-171.0000,-165.0000,3.0000,3.0000,4.9699,2.9359,0.8837,1.1670

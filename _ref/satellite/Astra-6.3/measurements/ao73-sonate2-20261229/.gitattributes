@@ -1,0 +1,15 @@
+# Stable checkout bytes for the pass manifest and native replay.
+* text eol=lf
+*.adpcm binary
+*.zst.part-* binary
+*.grid binary
+*.fft binary
+*.cf32 binary
+*.f32le binary
+# CelesTrak returned CRLF, empty fields and a final record separator.
+*.kvn -text whitespace=-blank-at-eof,-blank-at-eol
+# Preserve blank final fields and the original replay log separators.
+*.packets.tsv -text whitespace=-blank-at-eol
+*.smeter.tsv -text whitespace=-blank-at-eol
+evidence/fixed-report.log -text whitespace=-blank-at-eol
+evidence/mix/report.log -text whitespace=-blank-at-eol

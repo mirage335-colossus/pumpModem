@@ -1,0 +1,5 @@
+Tue Dec 29 09:59:42 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=14 dial=145949987 8s mean peak-to-median 6.3 dB max 8.0 @8328 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=63 dial=145953447 8s mean peak-to-median 6.2 dB max 8.0 @8448 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=166558 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=41 dial=145954432 8s mean peak-to-median 6.2 dB max 8.2 @408 Hz clipping 0

@@ -1,0 +1,7 @@
+NY ['receiver', 'max_clients', 'version', 'sdrs'] None {'lat': 41.74308783474001, 'lon': -74.02872667382042}
+NY {'name': 'RTL-SDR USB Stick', 'type': 'RtlSdrSource'} [{'name': '2M SSB - CW', 'center_freq': 145000000, 'sample_rate': 2048000}]
+NY {'name': 'RTL-SDR V4', 'type': 'RtlSdrSource'} [{'name': '2 Meter 144 - 146', 'center_freq': 145000000, 'sample_rate': 2048000}]
+TN HTTP Error 503: Service Unavailable
+WV ['receiver', 'max_clients', 'version', 'sdrs'] None {'lat': 40.27759435984271, 'lon': -80.54064859181572}
+WV {'name': 'MW-HF -', 'type': 'RtlSdrSource'} []
+WV {'name': 'VHF-UHF -', 'type': 'RtlTcpSource'} [{'name': '144.0 - 146.0MHz - 2m Ham', 'center_freq': 145000000, 'sample_rate': 2000000}, {'name': '146.0 - 148.0MHz - 2m Ham', 'center_freq': 147000000, 'sample_rate': 2100000}]

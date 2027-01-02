@@ -1,0 +1,23 @@
+OFFLINE SIMULATION. No physical radio access. Stop with SIGINT/SIGTERM.
+STATUS Simulation · SONATE-2 DP0SNX · 1/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 2/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 3/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 4/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 5/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 6/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 7/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 8/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 9/20 · 25× · simplex
+RECEIVED exact test payload, bytes=5
+STATUS Simulation · SONATE-2 DP0SNX · 10/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 11/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 12/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 13/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 14/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 15/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 16/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 17/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 18/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 19/20 · 25× · simplex
+STATUS Simulation · SONATE-2 DP0SNX · 20/20 · 25× · simplex
+STATUS Simulation complete · peer decoded · 25× · 20 exchanges · 15 stripes observed · SONATE-2 losses · 1 greeting, 2 busy, 2 weak uplink, 0 below horizon · reply C/N₀ 48 to 52 dB-Hz

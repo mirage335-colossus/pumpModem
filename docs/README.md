@@ -22,7 +22,9 @@ settings, Auto selection, airtime, channel limits and worked radio examples.
 For LEO broadcasts, see [Matrix reception areas](matrix-satellite.md#set-a-reception-area)
 and [Satellite Tunnel scheduling](satellite-tunnel.md#automatic-target-schedule).
 Both pick a window using the uplink station and can skip a pass that
-misses the selected receiver.
+misses the selected receiver. The [AO-73 recordings and link-planning lessons](../_ref/satellites/AO-73/README.md)
+show how the same transmission can give very different margins at different
+web receivers.
 
 [Satellite Tunnel](satellite-tunnel.md) covers one-way group messaging through
 digital relays, the raw audio receiver, local simulation, operator-approved

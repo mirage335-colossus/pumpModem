@@ -1,0 +1,8 @@
+1798537506989 NY NY-AO endpoint ws://w2ndg.mynetgear.com:8073/ws/ nominal_dial_hz 145957450 USB_Hz 90 5500 requested_audio_rate 12000 capture_end_utc 2026-12-29T10:03:10.000Z
+1798537507746 NY NY-AO clients 1
+1798537507831 NY NY-AO config {"waterfall_scheme":"TeejeezWaterfall","fft_size":4096,"allow_chat":true,"waterfall_auto_min_range":50,"receiver_gps":{"lat":41.74308783474001,"lon":-74.02872667382042},"fft_compression":"adpcm","allow_audio_recording":true,"ui_theme":"default","waterfall_auto_levels":{"min":3,"max":10},"allow_center_freq_changes":false,"flight_url":"https://flightaware.com/live/flight/{}","callsign_url":"https://www.qrzcq.com/call/{}","audio_compression":"adpcm","modes_url":"https://flightaware.com/live/modes/{}/redirect","tuning_precision":2,"vessel_url":"https://www.vesselfinder.com/vessels/details/{}","max_clients":4,"waterfall_colors":[0,255,65535,65280,16776960,16711680,16711935,16777215]}
+1798537507832 NY NY-AO config {"waterfall_auto_level_default_mode":false,"squelch_auto_margin":10,"waterfall_levels":{"min":-88,"max":-20}}
+1798537508515 NY NY-AO config {"start_mod":"wfm","sdr_id":"rtlsdr","start_freq":88,"tuning_step":10000,"center_freq":89000000,"samp_rate":2048000,"profile_id":"8c6720ce-08fa-4c6f-9da4-77bea466c76b","start_offset_freq":-88999912}
+1798537511821 NY NY-AO vhf-profiles [{"id":"rtlsdr|2m","name":"RTL-SDR USB Stick 2m"},{"id":"rtlsdr|58697624-2408-4964-ad58-0da7677dd0ab","name":"RTL-SDR USB Stick 2M SSB - CW"},{"id":"rtlsdr|07e4ee8d-08b0-49e7-b49a-a478fcf944e9","name":"RTL-SDR USB Stick 12m"}]
+1798537511845 NY NY-AO no-safe-profile
+1798537511849 NY NY-AO closed 1006 bytes 0

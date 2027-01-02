@@ -1,0 +1,33 @@
+--- a/project.cpp
++++ b/project.cpp
+@@ -1,13 +1 @@
+-#include "audio.hpp"
+-#include <cmath>
+-#include <complex>
+-#include <iomanip>
+-#include <iostream>
+-#include <numbers>
+-#include <string>
+-#include <utility>
+-#include <algorithm>
+-#include <array>
+-#include <numeric>
+-#include <map>
+-#include <sstream>
++#include "../ao73-20261228-1000/audio.hpp"
+@@ -15 +2,0 @@
+-constexpr double pi = std::numbers::pi;
+@@ -17 +4 @@
+-constexpr double nominal_downlink = 145925000.;
++constexpr double nominal_downlink = 145958000.;
+@@ -37,2 +24,2 @@
+-    if(station!="NM"&&station!="FW"&&station!="NTX"&&station!="FW-high"&&station!="FW-low"&&station!="FW-bottom"&&station!="NM-beacon")throw std::runtime_error("bad station");
+-    const auto name = station.find("-")!=std::string::npos?station:station+"-wide";
++    if(station!="FW"&&station!="NTX"&&station!="NY2"&&station!="WV2"&&station!="NY3")throw std::runtime_error("bad station");
++    const auto name = station.find("-")!=std::string::npos?station:station+"-AO";
+@@ -43 +30 @@
+-    capture.sample_rate = 48000;
++    capture.sample_rate = (station=="FW"||station=="NTX"||station=="NY3")?48000:12000; if(station.starts_with("NY")||station.starts_with("WV"))station.resize(2);
+@@ -90 +77 @@
+-    std::ifstream orbit(directory / (station + ".orbit.tsv"));
++    std::ifstream orbit(directory / (station + "39444.orbit.tsv"));

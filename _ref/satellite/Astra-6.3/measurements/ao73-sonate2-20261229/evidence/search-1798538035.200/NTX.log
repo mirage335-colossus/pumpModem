@@ -1,0 +1,2 @@
+NTX rate=48000 first_utc=1798537508.7201 last_utc=1798538165.0305 p50_minus_p01_s=0.0480 p99_minus_p01_s=0.6510 max_gap_ms=1943.0000 packets=15264 input_frames=31502900
+offset=2200 start=1798538030.2000 duration=24.0000 prefix=search-1798538035.200/NTX-2200.cf32

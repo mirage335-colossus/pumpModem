@@ -1,0 +1,2 @@
+NY rate=12000 first_utc=1798537690.3358 last_utc=1798538565.8900 p50_minus_p01_s=0.0695 p99_minus_p01_s=0.1415 max_gap_ms=315.0000 packets=13763 input_frames=10506650
+offset=2200 start=1798538537.0800 duration=28.0000 prefix=search-1798538542.080/NY2-2200.cf32

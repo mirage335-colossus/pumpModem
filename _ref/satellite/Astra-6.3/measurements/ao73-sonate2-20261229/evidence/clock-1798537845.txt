@@ -1,0 +1,5 @@
+2026-12-29T09:50:45.652081+00:00 time.cloudflare.com 162.159.200.123 offset_ms=1.667 rtt_ms=35.271
+2026-12-29T09:50:45.652164+00:00 time.google.com 216.239.35.4 offset_ms=3.334 rtt_ms=35.482
+2026-12-29T09:50:45.655124+00:00 74.50.48.56 74.50.48.56 offset_ms=13.177 rtt_ms=43.288
+2026-12-29T09:50:45.676440+00:00 time.windows.com 168.61.215.74 offset_ms=2.316 rtt_ms=57.779
+time.nist.gov timed out

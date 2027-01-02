@@ -1,0 +1,100 @@
+Tue Dec 29 09:53:57 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=102 dial=145956071 8s mean peak-to-median 6.5 dB max 7.8 @6428 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=32 dial=145956014 8s mean peak-to-median 6.7 dB max 9.1 @6868 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=27 dial=145952984 8s mean peak-to-median 6.4 dB max 8.4 @12148 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=71 dial=145960522 8s mean peak-to-median 6.7 dB max 12.6 @528 Hz clipping 0
+Tue Dec 29 09:54:22 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=83 dial=145955939 8s mean peak-to-median 6.1 dB max 8.7 @7508 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=69 dial=145955966 8s mean peak-to-median 6.5 dB max 8.6 @6908 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=61 dial=145952934 8s mean peak-to-median 6.1 dB max 7.7 @12688 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=69 dial=145960389 8s mean peak-to-median 6.7 dB max 9.2 @628 Hz clipping 0
+Tue Dec 29 09:54:48 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=76 dial=145955766 8s mean peak-to-median 6.4 dB max 8.1 @8808 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=64 dial=145955914 8s mean peak-to-median 6.3 dB max 7.5 @7068 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=399 dial=145952870 8s mean peak-to-median 6.4 dB max 7.5 @9068 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=61 dial=145960199 8s mean peak-to-median 6.3 dB max 7.8 @428 Hz clipping 0
+Tue Dec 29 09:55:13 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=64 dial=145955485 8s mean peak-to-median 6.2 dB max 7.4 @6888 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=26 dial=145955849 8s mean peak-to-median 6.2 dB max 7.8 @8868 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=14 dial=145952803 8s mean peak-to-median 6.3 dB max 8.3 @10808 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=33 dial=145959935 8s mean peak-to-median 6.6 dB max 8.3 @1108 Hz clipping 0
+Tue Dec 29 09:55:38 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=65 dial=145955107 8s mean peak-to-median 6.3 dB max 8.7 @7288 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=54 dial=145955773 8s mean peak-to-median 6.1 dB max 7.3 @6288 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=42 dial=145952709 8s mean peak-to-median 6.2 dB max 8.3 @9928 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=85 dial=145959557 8s mean peak-to-median 6.4 dB max 9.6 @3608 Hz clipping 0
+Tue Dec 29 09:56:04 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=114 dial=145954577 8s mean peak-to-median 6.3 dB max 8.0 @8808 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=31 dial=145955679 8s mean peak-to-median 6.4 dB max 7.8 @5888 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=15 dial=145952603 8s mean peak-to-median 6.5 dB max 8.2 @8888 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=10 dial=145959003 8s mean peak-to-median 6.6 dB max 9.5 @1948 Hz clipping 0
+Tue Dec 29 09:56:29 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=81 dial=145953847 8s mean peak-to-median 6.2 dB max 7.4 @7068 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=60 dial=145955553 8s mean peak-to-median 6.5 dB max 8.5 @7308 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=125 dial=145952467 8s mean peak-to-median 6.4 dB max 8.0 @10508 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=104 dial=145958297 8s mean peak-to-median 6.5 dB max 10.8 @2508 Hz clipping 0
+Tue Dec 29 09:56:54 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=86 dial=145953021 8s mean peak-to-median 8.1 dB max 20.9 @6708 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=52 dial=145955410 8s mean peak-to-median 6.4 dB max 8.6 @5488 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=50 dial=145952308 8s mean peak-to-median 6.3 dB max 7.4 @8048 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=40 dial=145957471 8s mean peak-to-median 6.6 dB max 9.6 @3408 Hz clipping 0
+Tue Dec 29 09:57:19 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=34 dial=145952190 8s mean peak-to-median 6.5 dB max 8.1 @7108 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=39 dial=145955244 8s mean peak-to-median 6.5 dB max 7.4 @7628 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=24363 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=50 dial=145956609 8s mean peak-to-median 6.5 dB max 8.0 @628 Hz clipping 0
+Tue Dec 29 09:57:45 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=31 dial=145951452 8s mean peak-to-median 6.1 dB max 7.8 @10108 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=25 dial=145955026 8s mean peak-to-median 6.3 dB max 7.3 @5748 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=49738 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=110 dial=145955902 8s mean peak-to-median 6.4 dB max 8.4 @4988 Hz clipping 0
+Tue Dec 29 09:58:10 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=80 dial=145950914 8s mean peak-to-median 6.3 dB max 9.1 @5608 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=37 dial=145954763 8s mean peak-to-median 6.3 dB max 8.0 @8048 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=75159 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=43 dial=145955345 8s mean peak-to-median 6.4 dB max 8.2 @2528 Hz clipping 0
+Tue Dec 29 09:58:36 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=88 dial=145950516 8s mean peak-to-median 9.0 dB max 21.1 @7688 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=56 dial=145954450 8s mean peak-to-median 6.5 dB max 10.8 @8408 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=100599 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=48 dial=145954966 8s mean peak-to-median 6.5 dB max 8.2 @2968 Hz clipping 0
+Tue Dec 29 09:59:01 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=18 dial=145950251 8s mean peak-to-median 6.1 dB max 7.9 @10748 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=46 dial=145954103 8s mean peak-to-median 6.5 dB max 8.1 @8148 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=125987 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=20 dial=145954710 8s mean peak-to-median 6.5 dB max 7.5 @528 Hz clipping 0
+Tue Dec 29 09:59:26 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=19 dial=145950072 8s mean peak-to-median 6.4 dB max 7.9 @10228 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=54 dial=145953713 8s mean peak-to-median 6.2 dB max 7.3 @10648 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=151394 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=68 dial=145954516 8s mean peak-to-median 6.7 dB max 9.8 @728 Hz clipping 0
+Tue Dec 29 09:59:52 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=108 dial=145949931 8s mean peak-to-median 6.2 dB max 8.0 @9548 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=11 dial=145953277 8s mean peak-to-median 6.6 dB max 9.2 @9568 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=176828 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=27 dial=145954389 8s mean peak-to-median 6.6 dB max 8.5 @868 Hz clipping 0
+Tue Dec 29 10:00:17 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=18 dial=145949841 8s mean peak-to-median 6.4 dB max 7.7 @10188 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=33 dial=145952843 8s mean peak-to-median 6.3 dB max 8.3 @10028 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=202284 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=13 dial=145954285 8s mean peak-to-median 6.4 dB max 8.6 @3648 Hz clipping 0
+Tue Dec 29 10:00:43 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=11 dial=145949778 8s mean peak-to-median 6.3 dB max 7.6 @8548 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=32 dial=145952400 8s mean peak-to-median 6.3 dB max 7.6 @10308 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=227766 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=4 dial=145954223 8s mean peak-to-median 6.6 dB max 10.1 @888 Hz clipping 0
+Tue Dec 29 10:01:08 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=67 dial=145949727 8s mean peak-to-median 6.2 dB max 8.1 @10608 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=42 dial=145952000 8s mean peak-to-median 6.3 dB max 7.3 @10828 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=253227 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=64 dial=145954174 8s mean peak-to-median 6.6 dB max 8.5 @1068 Hz clipping 0
+Tue Dec 29 10:01:34 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=35 dial=145949690 8s mean peak-to-median 6.2 dB max 8.3 @6388 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=39 dial=145951624 8s mean peak-to-median 6.4 dB max 7.7 @6788 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=278714 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=70 dial=145954137 8s mean peak-to-median 6.3 dB max 7.9 @3808 Hz clipping 0
+Tue Dec 29 10:01:59 UTC 2026
+NY3-AO-1.adpcm last_packet_age_ms=59 dial=145949666 8s mean peak-to-median 6.2 dB max 7.6 @5308 Hz clipping 0
+FW-AO-1.s16 last_packet_age_ms=76 dial=145951320 8s mean peak-to-median 6.3 dB max 8.2 @10868 Hz clipping 0
+NTX-AO-1.adpcm last_packet_age_ms=304183 dial= 8s mean peak-to-median 6.2 dB max 7.7 @12008 Hz clipping 0
+NY2-AO-1.adpcm last_packet_age_ms=3 dial=145954113 8s mean peak-to-median 6.7 dB max 9.3 @1128 Hz clipping 0

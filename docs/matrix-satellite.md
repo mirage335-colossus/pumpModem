@@ -3417,6 +3417,16 @@ for the difference. Preserve site identity when using recorded margins.
 Alamogordo lacked usable measurements on 58 January visits, so its
 stronger tones cannot establish full-word reception.
 
+The [AO-73 archive](../_ref/satellites/AO-73/README.md) places the weak
+Fort Worth result in context. Its comparatively weak receive path is
+the leading explanation for the repeated gap with Alamogordo. In the
+[frequency and elevation checks](../_ref/satellites/AO-73/downlink-analysis/README.md),
+Alamogordo still led by 11.55 dB on 85 January visits below 50° at
+Fort Worth and more than 1 kHz from a previously seen local line.
+Use the full Fort Worth recording to qualify that receiver's decoding
+margin. Applying the site difference to every uplink or adding it to the
+8.5 dB forecast shortfall would overstate what these data establish.
+
 ### Interference in recorded Matrix passes
 
 In the [JO-97 comparison](../_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/interference.md),

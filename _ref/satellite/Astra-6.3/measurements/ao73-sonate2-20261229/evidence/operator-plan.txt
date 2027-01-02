@@ -1,0 +1,28 @@
+# Cedar Park satellite observations, 29 December 2026
+
+The station location is approximated by 30.5052° N, 97.8203° W, 240 m. Times below are UTC. Subtract six hours for Cedar Park. Each site has a separate native SGP4 orbit and Doppler timeline. The first prediction used the [AMSAT feed](https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.kvn) at 09:42 UTC. Newer CelesTrak data fetched at 09:43 UTC superseded it for actual operation.
+
+| Satellite | CelesTrak epoch, Dec 28 UTC | Rise | Over 10° | Peak | Set |
+|---|---|---|---|---|---|
+| [AO-73](https://celestrak.org/NORAD/elements/gp.php?CATNR=39444&FORMAT=KVN) | 22:13:27.930 | 09:55:33 | 09:58:26–10:03:02 | 15.18° at 10:00:45 | 10:05:52 |
+| [SONATE-2](https://celestrak.org/NORAD/elements/gp.php?CATNR=59112&FORMAT=KVN) | 17:26:16.650 | 10:12:53 | 10:15:18–10:18:24 | 14.39° at 10:16:51 | 10:20:52 |
+
+## AO-73
+
+The [FUNcube operating notes](https://funcube.org.uk/overview/) describe the eclipse transponder and possible displacement. This pass is in eclipse. The primary nominal RF pair is 435.142 MHz LSB-D up, 145.958 MHz USB down, with both legs independently Doppler corrected. Search positive downlink error through 15 kHz at the wide receivers. The alternate pair is 435.146/145.954 MHz. Monitor 145.935 MHz separately. A narrow line observed in Fort Worth before rise must be treated as a control for terrestrial interference.
+
+The native transmitter at e397705f selects channel 0, public amateur key, a single 10-bit word 1004 for ab3pi, 32 tones spaced 62.5 Hz, 31.25 baud, 3 copies, 3.072 s of DATA plus Morse identification. The schedule uses current spacecraft-based waveform addressing. Older nominal-frequency recordings have a different address. RF power uses the current Matrix Auto curve and the full waveform envelope. The test harness uses the previously measured USB MOD 44 and paired PCM −8 dB drive, including below 35 W. Meter values are uncalibrated. The plan files show candidates only. Require a radio log before treating an opening as transmitted.
+
+## SONATE-2
+
+The [operator's service information](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/) specifies a half-duplex 145.825 MHz AX.25 digipeater and DP0SNX routing. Listen for 1,200-baud AFSK in FM and retain wide captures. Check repeated-path flags and timing separately from local uplinks. [SpaceAPRS](https://spaceaprs.com/platform/sonate-2) can corroborate reception, subject to volunteer coverage. A standalone AX.25 frame is only a link test. A complete Satellite Tunnel delivery requires the native page decoder.
+
+## Evidence
+
+Use capture logs, per-packet time, orbit and tuning tables together. Network arrival is later than RF reception. The Morse contrast search is a diagnostic. Keep raw captures for reception and interference analysis until the observations, controls, source identity and reproducible findings have been distilled.
+
+## Run closed
+
+The four AO-73 openings and one SONATE-2 sweep are complete. The radio was released, the original mixer restored, and the remote listeners closed. The STOP file prevents another run. The generated transmit executables were retired. Preserve the raw receive streams, clock and dial logs for the remaining capture-timing and reply-length questions described in the [field record](../../_ref/satellite/Astra-6.3/measurements/ao73-sonate2-20261229/README.md). Remove redundant local artifacts once those questions are resolved.
+
+For AO-73, the 8 kHz clips in search-*/ for the four openings have a fixed +2200 Hz center. From this directory, bash fixed-search.sh and bash mix/run.sh replay the saved clips. The native ranker can be rebuilt for diagnostic comparisons with bash prep.sh rank. Full unmodified CW, DATA, Po and timing summaries are retained separately. For SONATE-2, use final-aprs.log, cycle-results.csv, sn-AB3PI.json, aprs/NY-final.log and tunrx/README.md. The full receiver callback stream includes simple RX discontinuities and requires its matching events.tsv. Use the production IF projector on wide captures. Do not count the deliberately miscentered replay as a received packet.

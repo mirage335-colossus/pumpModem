@@ -1,5 +1,10 @@
 # Cedar Park satellite field observations, December 29, 2026 UTC
 
+The [web-radio inventory](captures/inventory.tsv) and [replay archive](evidence/README.md)
+preserve the recordings and timing data from both morning passes.
+See also the [AO-73 receiver comparison](../../../../satellites/AO-73/README.md)
+for the later analysis of Fort Worth’s weaker reception.
+
 ## AO-73
 
 **Two of four single-word transmissions produced complete `ab3pi` messages
@@ -222,10 +227,10 @@ projecting its 12 kHz carrier produced 11 low-score indications that
 did not match reply timing. That geometry cannot support a reception
 claim.
 
-Keep the 48 kHz captures, packet timestamps, dial logs, native replay
-inputs and gateway record for the unresolved shortening and timing
-questions. The per-cycle table is `cycle-results.csv` in the local
-investigation directory. The original timestamps and category labels
+The [48 kHz captures](captures/README.md), packet timestamps, dial logs,
+native replay inputs and gateway record support the unresolved shortening
+and timing questions. The [per-cycle measurements](evidence/cycle-results.csv)
+use Unix seconds. The original timestamps and category labels
 are also preserved in the [cycle table](sonate-cycles.csv).
 
 ## Prediction and evidence
@@ -244,12 +249,11 @@ transmission and within 5 ms at 10:18:21 UTC. No manual step was made.
 
 Native application revision `e397705f244ad417a52ad910b9b6741442e3ab80`.
 The current waveform uses the satellite identifier for addressing.
-The temporary captures, projection tools, packet clocks, per-slot and
-per-seed logs in `local-evidence/ao73-sonate-20261229/` support
-reproduction of acquisition and timing limits. Retain the inputs for
-those questions until they are resolved or superseded. No application
-source change is needed to replay the aligned inputs with the native
-receiver.
+The [archive verifier](evidence/verify.py) checks the original local input
+hashes below. The [replay notes](evidence/README.md) explain how to restore
+the streams, reproduce the projections and locate the per-slot and per-seed
+observations. These inputs remain necessary to distinguish alignment
+failures from low signal and to compare future receiver changes.
 
 | Local input | SHA-256 |
 |---|---|

@@ -1,0 +1,11 @@
+target_rise_db=1.000 measured_quiet_rise_db=1.038 seed=39444 quiet=23-27s band=+-1400Hz
+profile=B word=3.072 residual_hz=0.000 capture_utc=1798538396.001 samples=224000
+1798538400.772 DATA addr=585461719 score=9.676 cutoff=9.107 carrier_hz=343.750 payload=1004
+1798538403.844 QUIET addr=585461720 score=4.326 cutoff=7.190 carrier_hz=0.000
+1798538406.916 QUIET addr=585461721 score=4.500 cutoff=7.190 carrier_hz=0.000
+1798538409.988 QUIET addr=585461722 score=3.903 cutoff=7.190 carrier_hz=0.000
+1798538413.060 QUIET addr=585461723 score=4.509 cutoff=7.190 carrier_hz=0.000
+1798538416.132 COMPLETE addr=585461724 score=3.910 cutoff=7.190 carrier_hz=0.000
+rendered: ab3pi
+seconds=28.000 data=1 complete=1 input_gaps=0
+noise_rc=0 receiver_rc=0

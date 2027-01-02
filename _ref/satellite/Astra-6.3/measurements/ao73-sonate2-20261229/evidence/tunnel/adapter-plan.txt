@@ -1,0 +1,6 @@
+NORAD 59112, SONATE-2 DP0SNX
+Elements epoch UTC 1798478776.650
+Pass UTC 1798539249.970 to 1798539573.134, peak 1798539411.220 at 14.388 degrees
+10-bit message, AB3PI, channel 0, nominal 145.825 MHz FM-D, divider 25
+Central scheduled UTC 1798539330.431 to 1798539464.031, exchanges 20, repetitions 1, each 6.680 seconds, edge elevation >=10.909 degrees
+Plan only. No radio, receive stream, PTT or control action was opened.

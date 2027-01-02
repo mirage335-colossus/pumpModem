@@ -1,0 +1,2 @@
+FW rate=48000 first_utc=1798537521.1771 last_utc=1798538165.0500 p50_minus_p01_s=0.0565 p99_minus_p01_s=0.1100 max_gap_ms=556.0000 packets=10297 input_frames=30905900
+offset=2200 start=1798538030.2000 duration=24.0000 prefix=search-1798538035.200/FW-2200.cf32

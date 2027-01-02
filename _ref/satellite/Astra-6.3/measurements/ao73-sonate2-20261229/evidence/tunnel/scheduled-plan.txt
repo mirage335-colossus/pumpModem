@@ -1,0 +1,5 @@
+station_prediction_directory="/home/user/.local/share/datapump/satellites-predictions"
+orbit_match=true epoch_utc=1798478776.650
+ready_utc=1798539240.000 current_pass=0 next_pass=1 5deg_pass=1798539249.974..1798539573.131 peak=1798539411.220
+central_window=1798539330.430..1798539464.030 exchanges=20 divider=25 minimum_edge_elevation_deg=10.909 fixed_station_window_match=1
+station reload was read-only; no radio, PTT or audio was opened.

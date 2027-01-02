@@ -1,0 +1,27 @@
+mix=-1515.625
+profile=B word=3.072 residual_hz=-1515.625 capture_utc=1798538199.264 samples=224000
+seconds=28.000 data=0 complete=0 input_gaps=0
+mix=-1015.625
+profile=B word=3.072 residual_hz=-1015.625 capture_utc=1798538199.264 samples=224000
+seconds=28.000 data=0 complete=0 input_gaps=0
+mix=-765.625
+profile=B word=3.072 residual_hz=-765.625 capture_utc=1798538199.264 samples=224000
+seconds=28.000 data=0 complete=0 input_gaps=0
+mix=-515.625
+profile=B word=3.072 residual_hz=-515.625 capture_utc=1798538199.264 samples=224000
+seconds=28.000 data=0 complete=0 input_gaps=0
+mix=-265.625
+profile=B word=3.072 residual_hz=-265.625 capture_utc=1798538199.264 samples=224000
+seconds=28.000 data=0 complete=0 input_gaps=0
+mix=-15.625
+profile=B word=3.072 residual_hz=-15.625 capture_utc=1798538199.264 samples=224000
+seconds=28.000 data=0 complete=0 input_gaps=0
+mix=234.375
+profile=B word=3.072 residual_hz=234.375 capture_utc=1798538199.264 samples=224000
+seconds=28.000 data=0 complete=0 input_gaps=0
+mix=484.375
+profile=B word=3.072 residual_hz=484.375 capture_utc=1798538199.264 samples=224000
+seconds=28.000 data=0 complete=0 input_gaps=0
+mix=984.375
+profile=B word=3.072 residual_hz=984.375 capture_utc=1798538199.264 samples=224000
+seconds=28.000 data=0 complete=0 input_gaps=0

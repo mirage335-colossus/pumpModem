@@ -1,0 +1,9 @@
+profile=B word=3.072 residual_hz=0.000 capture_utc=1798538306.780 samples=224000
+1798538311.679 DATA addr=585461690 score=9.494 cutoff=9.107 carrier_hz=-62.500 payload=1004
+1798538314.751 QUIET addr=585461691 score=4.084 cutoff=7.190 carrier_hz=0.000
+1798538317.823 QUIET addr=585461692 score=4.244 cutoff=7.190 carrier_hz=0.000
+1798538320.895 QUIET addr=585461693 score=4.939 cutoff=7.190 carrier_hz=0.000
+1798538323.967 QUIET addr=585461694 score=4.328 cutoff=7.190 carrier_hz=0.000
+1798538327.039 COMPLETE addr=585461695 score=4.120 cutoff=7.190 carrier_hz=0.000
+rendered: ab3pi
+seconds=28.000 data=1 complete=1 input_gaps=0
