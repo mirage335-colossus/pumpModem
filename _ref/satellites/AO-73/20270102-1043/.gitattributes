@@ -1,0 +1,9 @@
+# Keep packet bytes, archived scripts and checksummed source inputs byte-exact.
+* -text
+*.md text eol=lf
+*.png binary
+*.s16.* binary
+*.adpcm binary
+# ALSA preserves empty final fields. Unified diffs retain space-only context.
+station/alsa.tsv whitespace=-blank-at-eol
+*.patch whitespace=-blank-at-eol

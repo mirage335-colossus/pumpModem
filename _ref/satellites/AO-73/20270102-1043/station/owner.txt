@@ -1,0 +1,10 @@
+Sat Jan  2 10:52:03 UTC 2027
+Name:	datapump-gui
+Tgid:	113815
+Pid:	135464
+lrwx------ 1 user user 64 Jan  2 04:52 10 -> /dev/snd/controlC2
+lrwx------ 1 user user 64 Jan  2 04:48 6 -> /dev/ttyUSB0
+lrwx------ 1 user user 64 Jan  2 04:48 8 -> /dev/snd/pcmC2D0p
+/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui
+b23a13504df7f83ef7d1031a05455d735a87cac4072b210acb28a20cfad76589  /proc/113815/exe
+ | local metadata v3 | build revision 8a6ca4855e65 (working tree modified)

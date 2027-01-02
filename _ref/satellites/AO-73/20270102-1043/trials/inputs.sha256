@@ -1,0 +1,7 @@
+19ef9a4205505f1bf658c5169e64dc8f48f6ff1a56556dc63ef0bcd6708a3d38  _ref/satellites/JO-97/20270102-0340/if-snr/paired.sh
+12062ec3fa0f9477cab1eac6997db5a429a3acde40b1afe05a352387289b181d  _ref/satellites/JO-97/20270102-0340/if-snr/paired.patch
+022849461ff18cd4964dd1defc259ddcc669ee1700f21cac860d96e40a705eb7  _ref/satellites/JO-97/20270102-0340/if-snr/noise.sh
+7d1c8c132c2d6e823dbcbbd8580af5e02d5e4d0fecde69af588616c7e482b00c  _ref/satellites/JO-97/20270102-0340/harness/test_matrix_capture_replay_jo97.patch
+f8afd012046c7135d2007bfc853a6bdecaf9be6c78ad969e5a61dd5d4c73e7f4  _ref/satellites/RS-44/20270102-0150/analysis/if-snr/paired.cpp
+fe4f69af5fac2dc0b5dcea3e1aa4130dac6531a977a539bdcbcaa266d9cc1137  _ref/satellites/RS-44/20270102-0150/replay/noise.cpp
+72dfd77421302cb21beba8f1dc3fe1a531711a8a0990038482d3d3ba74590618  tests/test_matrix_capture_replay.cpp

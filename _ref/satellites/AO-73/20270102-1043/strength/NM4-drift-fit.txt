@@ -1,0 +1,84 @@
+input=local-evidence/ao73-20270102/west/NM-AO73-4.adpcm
+receipt_cutoff_exclusive=1798887245
+analyzed_prefix_bytes=1482221
+first_sample_utc=1798887182.94158
+assumed_lag_s=0.17
+packet_origin_p99_minus_p01_s=1.20300006866455
+train_parity=0
+mid=3.84 n=0 offset=3048
+mid=11.52 n=0 offset=3048
+mid=19.2 n=0 offset=3048
+mid=26.88 n=0 offset=3048
+mid=34.56 n=0 offset=3048
+mid=42.24 n=0 offset=3048
+mid=49.92 n=0 offset=3048
+mid=57.6 n=0 offset=3048
+mid=65.28 n=0 offset=3048
+mid=72.96 n=0 offset=3048
+mid=80.64 n=0 offset=3048
+mid=88.32 n=0 offset=3048
+mid=96 n=12 offset=3048
+mid=103.68 n=18 offset=3088
+mid=111.36 n=12 offset=3128
+mid=119.04 n=18 offset=3168
+mid=126.72 n=15 offset=3208
+mid=134.4 n=14 offset=3248
+mid=142.08 n=11 offset=3288
+mid=149.76 n=12 offset=3328
+mid=157.44 n=6 offset=3360
+mid=165.12 n=0 offset=3360
+mid=172.8 n=0 offset=3360
+mid=180.48 n=0 offset=3360
+mid=188.16 n=0 offset=3360
+mid=195.84 n=0 offset=3360
+mid=203.52 n=0 offset=3360
+mid=211.2 n=0 offset=3360
+mid=218.88 n=0 offset=3360
+mid=226.56 n=0 offset=3360
+mid=234.24 n=0 offset=3360
+mid=241.92 n=0 offset=3360
+mid=249.6 n=0 offset=3360
+mid=257.28 n=0 offset=3360
+mid=264.96 n=0 offset=3360
+mid=272.64 n=0 offset=3360
+mid=280.32 n=0 offset=3360
+mid=288 n=0 offset=3360
+train_parity=1
+mid=3.84 n=0 offset=3052
+mid=11.52 n=0 offset=3052
+mid=19.2 n=0 offset=3052
+mid=26.88 n=0 offset=3052
+mid=34.56 n=0 offset=3052
+mid=42.24 n=0 offset=3052
+mid=49.92 n=0 offset=3052
+mid=57.6 n=0 offset=3052
+mid=65.28 n=0 offset=3052
+mid=72.96 n=0 offset=3052
+mid=80.64 n=0 offset=3052
+mid=88.32 n=0 offset=3052
+mid=96 n=11 offset=3052
+mid=103.68 n=17 offset=3092
+mid=111.36 n=6 offset=3132
+mid=119.04 n=15 offset=3172
+mid=126.72 n=17 offset=3212
+mid=134.4 n=12 offset=3252
+mid=142.08 n=6 offset=3292
+mid=149.76 n=12 offset=3332
+mid=157.44 n=6 offset=3356
+mid=165.12 n=0 offset=3356
+mid=172.8 n=0 offset=3356
+mid=180.48 n=0 offset=3356
+mid=188.16 n=0 offset=3356
+mid=195.84 n=0 offset=3356
+mid=203.52 n=0 offset=3356
+mid=211.2 n=0 offset=3356
+mid=218.88 n=0 offset=3356
+mid=226.56 n=0 offset=3356
+mid=234.24 n=0 offset=3356
+mid=241.92 n=0 offset=3356
+mid=249.6 n=0 offset=3356
+mid=257.28 n=0 offset=3356
+mid=264.96 n=0 offset=3356
+mid=272.64 n=0 offset=3356
+mid=280.32 n=0 offset=3356
+mid=288 n=0 offset=3356

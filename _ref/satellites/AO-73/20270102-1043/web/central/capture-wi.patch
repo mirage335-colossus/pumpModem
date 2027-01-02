@@ -1,0 +1,5 @@
+--- a/central/capture.cjs
++++ b/central/capture-wi.cjs
+@@ -37 +37 @@
+-     const p=choices.find(v=>/satellites?|145\.8/i.test(v.name))||choices[0];
++     const p=choices.find(v=>v.name.includes("Ham 144-146MHz"))||choices.find(v=>/satellites?|145\.8/i.test(v.name))||choices[0];

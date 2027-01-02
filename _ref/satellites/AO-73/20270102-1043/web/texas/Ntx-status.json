@@ -1,0 +1,91 @@
+{
+  "receiver": {
+    "name": "Nortex RX",
+    "gps": {
+      "lat": 33.651711406052094,
+      "lon": -97.37675717638865
+    },
+    "asl": 309,
+    "location": "Muenster, Texas"
+  },
+  "max_clients": 20,
+  "version": "v1.2.128",
+  "sdrs": [
+    {
+      "name": "RTL-SDR",
+      "type": "RtlSdrSource",
+      "profiles": [
+        {
+          "name": "70cm Repeaters",
+          "center_freq": 438800000,
+          "sample_rate": 2400000
+        },
+        {
+          "name": "2m",
+          "center_freq": 145000000,
+          "sample_rate": 2048000
+        },
+        {
+          "name": "10m + CB",
+          "center_freq": 28000000,
+          "sample_rate": 2048000
+        },
+        {
+          "name": "40m",
+          "center_freq": 7500000,
+          "sample_rate": 1024000
+        },
+        {
+          "name": "80m",
+          "center_freq": 3500000,
+          "sample_rate": 1024000
+        },
+        {
+          "name": "160m",
+          "center_freq": 1500000,
+          "sample_rate": 1024000
+        },
+        {
+          "name": "AM Broadcast",
+          "center_freq": 1000000,
+          "sample_rate": 1024000
+        },
+        {
+          "name": "1090MHz ADSB",
+          "center_freq": 1090000000,
+          "sample_rate": 2400000
+        },
+        {
+          "name": "FM Broadcast",
+          "center_freq": 92300000,
+          "sample_rate": 2400000
+        },
+        {
+          "name": "Rail Road & NOAH",
+          "center_freq": 161500000,
+          "sample_rate": 2400000
+        },
+        {
+          "name": "SSTV 20m",
+          "center_freq": 14230000,
+          "sample_rate": 2400000
+        },
+        {
+          "name": "Mesh 906",
+          "center_freq": 906875000,
+          "sample_rate": 2400000
+        },
+        {
+          "name": "VHF Business",
+          "center_freq": 154400000,
+          "sample_rate": 2400000
+        },
+        {
+          "name": "ACARS",
+          "center_freq": 131000000,
+          "sample_rate": 2400000
+        }
+      ]
+    }
+  ]
+}

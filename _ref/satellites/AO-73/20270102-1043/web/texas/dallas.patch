@@ -1,0 +1,11 @@
+--- capture.cjs
++++ dallas.cjs
+@@ -1,7 +1,7 @@
+ 'use strict';
+ const fs=require('fs'), path=require('path'), WS=require('ws');
+ const [site,tag]=process.argv.slice(2);
+-const url={WI:'ws://wm9h.asuscomm.com/ws/',LV:'wss://sdr.k5nwz.com/ws/',CO:'wss://sdr.fomitchev.net/ws/',FW:'wss://sdr2.hamencounters.com/ws/',NM:'ws://www.kd5oh.net:8073/ws/',WV:'wss://laurelnhardy.ddns.net:8073/ws/',Ntx:'wss://openweb.kwolf.us/ws/',AR:'wss://owrxp.ng5p.com/ws/',NY:'ws://w2ndg.mynetgear.com:8073/ws/'}[site];
++const url={Dallas:'wss://radio.considerablespec.com/ws/',WI:'ws://wm9h.asuscomm.com/ws/',LV:'wss://sdr.k5nwz.com/ws/',CO:'wss://sdr.fomitchev.net/ws/',FW:'wss://sdr2.hamencounters.com/ws/',NM:'ws://www.kd5oh.net:8073/ws/',WV:'wss://laurelnhardy.ddns.net:8073/ws/',Ntx:'wss://openweb.kwolf.us/ws/',AR:'wss://owrxp.ng5p.com/ws/',NY:'ws://w2ndg.mynetgear.com:8073/ws/'}[site];
+ const end=Date.parse('2027-01-02T11:04:00Z'), dial=145947000;
+ if(!url||!/^[A-Za-z0-9_-]+$/.test(tag)) throw Error('site or tag');
+ const log=(...v)=>console.log(Date.now(),site,...v);

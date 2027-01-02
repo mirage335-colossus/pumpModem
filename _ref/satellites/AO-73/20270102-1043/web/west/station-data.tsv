@@ -1,0 +1,7 @@
+code	ws_url	name	lat	lon	asl_m	max_clients	location
+LV	wss://sdr.k5nwz.com/ws/	K5NWZ	40.42	-105.06	1518	5	Loveland, Colorado
+CO	wss://sdr.fomitchev.net/ws/	KX4TH	38.943781769843426	-104.74556	2040	20	Colorado Springs, CO, USA
+NM	ws://www.kd5oh.net:8073/ws/	KD5OH	32.74884	-105.9776	1234	5	Alamogordo, New Mexico
+AZ	ws://openincident.com:7380/ws/	N7NMD	33.454386466943106	-112.09375953674315	200	12	Phoenix, Arizona USA
+UT	wss://sdr.n7rix.com/ws/	N7RIX	40.17169881641947	-111.62630783081055	1402	20	Springville, Utah
+CA	wss://fullerton.w6mfb.com/ws/	W6MFB/FULLERTON	33.861090595913474	-117.88901509985612	68	25	North Orange County, California, United States of America

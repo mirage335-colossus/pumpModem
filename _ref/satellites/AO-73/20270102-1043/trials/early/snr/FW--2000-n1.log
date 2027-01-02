@@ -1,0 +1,22 @@
+FW--2000
+416d760ccf1011dd4f74335cdf4a8feef14ee4eae46c3828ef3e58ac4cbb5563  capture.f32le
+4ed78b803438388c5e5175fc4deee4ee6434bca85b5a53ad81f3ce3dcbabb82d  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+FW-raw
+f540ec6a1fb1493c8aa4f9ca32b58700cb1bdd646965a14ead1a781177bfa3fa  capture.f32le
+eb50b0472d9e1b04ca6f161cee3fe536db2ed887ec4e4fb1b91b00a8d64f4504  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+FW--2000-n1
+123e74588536023940d000c379ac3757cbf20c86086637007423b2cbc8a38931  capture.f32le
+4ed78b803438388c5e5175fc4deee4ee6434bca85b5a53ad81f3ce3dcbabb82d  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+baseline=FW--2000 raw=FW-raw shift_hz=-2000 method=opposite_parity_drift source_power_max_abs_difference_db=6.71088001308e-08
+raw whole 20hz windows=1290 mean_C=0.0001575194653 mean_flanks=6.58608012796e-05 signed_excess=9.16586640202e-05 excess_snr_db=1.43546512706 noise_rms_equal_flanks=0.281128016276
+raw whole 48hz windows=1290 mean_C=0.000311895890108 mean_flanks=0.000159119846501 signed_excess=0.000152776043607 excess_snr_db=-0.176690921152 noise_rms_equal_flanks=0.282063686515
+baseline whole 20hz windows=1290 mean_C=0.000144869303798 mean_flanks=5.99166624951e-05 signed_excess=8.49526413026e-05 excess_snr_db=1.51629272171 noise_rms_equal_flanks=0.268141744222
+baseline whole 48hz windows=1290 mean_C=0.000283833203054 mean_flanks=0.000144337135021 signed_excess=0.000139496068032 excess_snr_db=-0.148161142953 noise_rms_equal_flanks=0.268642080677
+paired PCM samples=17519999 baseline_rms=0.173091244747 reconstructed_added_noise_rms_before_gain=0.1364376203 composite_rms=0.0275518782394 base_noise_correlation=0.000147788817469 noisy_peak=0.155911326408
+stress=FW--2000-n1 all_samples_match=1 seed=44909 requested_rms=0.1364431596 gain=0.125
+noisy whole 20hz windows=1290 mean_C=2.50142326524e-06 mean_flanks=1.17740269971e-06 signed_excess=1.32402056553e-06 excess_snr_db=0.509697036094 noise_rms_equal_flanks=0.0375883391446
+noisy whole 48hz windows=1290 mean_C=4.99828140915e-06 mean_flanks=2.83324920395e-06 signed_excess=2.1650322052e-06 excess_snr_db=-1.16820414481 noise_rms_equal_flanks=0.0376380738345
+whole_delta_20hz_db=-1.00659568562 whole_delta_48hz_db=-1.02004300185

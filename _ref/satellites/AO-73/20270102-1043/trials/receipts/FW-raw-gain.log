@@ -1,0 +1,4 @@
+samples=26687999 input_rms=0.2607449418 added_rms=0 gain=0.125 peak=0.1249961853 outside_unit_range=0
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+1f99fc738b9430c5abf71b034c09f546917b6bed1da45ac4f1a2989ce48a0852  capture.tsv
+00c8b0ba7c5a9ec4ff51cb58230890c6aa905a8ba13e53ff39ee635b68191022  capture.f32le

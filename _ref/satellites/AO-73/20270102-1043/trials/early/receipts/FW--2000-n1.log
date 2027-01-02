@@ -1,0 +1,10 @@
+input=FW--2000 output=FW--2000-n1 requested_rms=0.1364431596 gain=0.125 seed=44909
+samples=17519999 input_rms=0.1730912447 added_rms=0.1364376203 gain=0.125 peak=0.1559113264 outside_unit_range=0
+FW--2000
+416d760ccf1011dd4f74335cdf4a8feef14ee4eae46c3828ef3e58ac4cbb5563  capture.f32le
+4ed78b803438388c5e5175fc4deee4ee6434bca85b5a53ad81f3ce3dcbabb82d  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+FW--2000-n1
+123e74588536023940d000c379ac3757cbf20c86086637007423b2cbc8a38931  capture.f32le
+4ed78b803438388c5e5175fc4deee4ee6434bca85b5a53ad81f3ce3dcbabb82d  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt

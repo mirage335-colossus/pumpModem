@@ -1,0 +1,18 @@
+FW-raw
+74728e4abd4ef1437f5c5b95eac2118e9a96cf7095031d8e78d0381c2771e426  capture.f32le
+1f99fc738b9430c5abf71b034c09f546917b6bed1da45ac4f1a2989ce48a0852  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+FW-raw-gain
+00c8b0ba7c5a9ec4ff51cb58230890c6aa905a8ba13e53ff39ee635b68191022  capture.f32le
+1f99fc738b9430c5abf71b034c09f546917b6bed1da45ac4f1a2989ce48a0852  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+baseline=FW-raw raw=FW-raw shift_hz=0 method=opposite_parity_drift source_power_max_abs_difference_db=6.71088001308e-08
+raw whole 20hz windows=1290 mean_C=0.0001575194653 mean_flanks=6.58608012796e-05 signed_excess=9.16586640202e-05 excess_snr_db=1.43546512706 noise_rms_equal_flanks=0.281128016276
+raw whole 48hz windows=1290 mean_C=0.000311895890108 mean_flanks=0.000159119846501 signed_excess=0.000152776043607 excess_snr_db=-0.176690921152 noise_rms_equal_flanks=0.282063686515
+baseline whole 20hz windows=1290 mean_C=0.0001575194653 mean_flanks=6.58608012796e-05 signed_excess=9.16586640202e-05 excess_snr_db=1.43546512706 noise_rms_equal_flanks=0.281128016276
+baseline whole 48hz windows=1290 mean_C=0.000311895890108 mean_flanks=0.000159119846501 signed_excess=0.000152776043607 excess_snr_db=-0.176690921152 noise_rms_equal_flanks=0.282063686515
+paired PCM samples=26687999 baseline_rms=0.260744941753 reconstructed_added_noise_rms_before_gain=0 composite_rms=0.0325931177191 base_noise_correlation=nan noisy_peak=0.124996185303
+stress=FW-raw-gain all_samples_match=1 seed=44909 requested_rms=0 gain=0.125
+noisy whole 20hz windows=1290 mean_C=2.46124164531e-06 mean_flanks=1.02907501999e-06 signed_excess=1.43216662532e-06 excess_snr_db=1.43546512706 noise_rms_equal_flanks=0.0351410020346
+noisy whole 48hz windows=1290 mean_C=4.87337328293e-06 mean_flanks=2.48624760158e-06 signed_excess=2.38712568135e-06 excess_snr_db=-0.176690921152 noise_rms_equal_flanks=0.0352579608144
+whole_delta_20hz_db=0 whole_delta_48hz_db=0

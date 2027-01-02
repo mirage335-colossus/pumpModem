@@ -1,0 +1,51 @@
+--- jo97.cpp
++++ ao73.cpp
+@@ -351,7 +351,7 @@
+     require(no_train->offset_hz()==0.,"A sweeping carrier alone became a Matrix train");
+ }
+ 
+-void jo97_capture(const std::string& directory, double shift, double date_shift, bool automatic,
++void ao73_capture(const std::string& directory, double shift, double date_shift, bool automatic,
+                   double noise_rms, std::string_view expectation,
+                   std::uint64_t expected_ordinal,unsigned expected_payload) {
+     require(std::isfinite(shift) && std::abs(shift)<=7500.,"Invalid replay mixer shift");
+@@ -366,11 +366,11 @@
+         return item.profile.mfsk_looks==80;
+     });
+     require(operational!=calendars.end() &&
+-            operational->profile.satellite_channel==SatelliteChannel::scheduled(43803) &&
+-            std::abs(operational->profile.mean_word_seconds()-245.76)<1e-7 &&
+-            std::abs(operational->profile.rf_shift_hz-435102225.)<1e-6 &&
++            operational->profile.satellite_channel==SatelliteChannel::scheduled(39444) &&
++            std::abs(operational->profile.mean_word_seconds()-286.72)<1e-7 &&
++            std::abs(operational->profile.rf_shift_hz-435140225.)<1e-6 &&
+             std::abs(operational->profile.receive_audio_center_hz()-1775.)<1e-6,
+-            "Expected JO-97 245.76 s calendar at 435104000 Hz");
++            "Expected AO-73 286.72 s calendar at 435142000 Hz");
+     std::cout<<"manifest_calendars="<<calendars.size()<<" operational_index="
+              <<std::distance(calendars.begin(),operational)<<" ";
+     if(!automatic) {
+@@ -485,19 +485,19 @@
+     if(expectation=="none")require(data==0,"Negative control admitted recorded DATA");
+     else {
+         require(correct,"Recorded acquisition admitted an incorrect payload, address or score");
+-        require(data==1,"JO-97 replay did not recover exactly one DATA word");
++        require(data==1,"AO-73 replay did not recover exactly one DATA word");
+     }
+ }
+ }
+ 
+ int main(int argc,char** argv) try {
+     std::cout<<std::setprecision(12);
+-    if (argc==9 && (std::string_view(argv[1])=="--jo97"||std::string_view(argv[1])=="--jo97-auto")) {
+-        jo97_capture(argv[2],std::stod(argv[3]),std::stod(argv[4]),std::string_view(argv[1])=="--jo97-auto",
++    if (argc==9 && (std::string_view(argv[1])=="--ao73"||std::string_view(argv[1])=="--ao73-auto")) {
++        ao73_capture(argv[2],std::stod(argv[3]),std::stod(argv[4]),std::string_view(argv[1])=="--ao73-auto",
+                      std::stod(argv[5]),argv[6],std::stoull(argv[7]),std::stoul(argv[8]));
+         return 0;
+     }
+-    require(argc==1,"usage: test_matrix_capture_replay_jo97 [--jo97|--jo97-auto DIR MIXER_HZ UTC_SHIFT_S NOISE_RMS word|none ORDINAL PAYLOAD]");
++    require(argc==1,"usage: test_matrix_capture_replay_ao73 [--ao73|--ao73-auto DIR MIXER_HZ UTC_SHIFT_S NOISE_RMS word|none ORDINAL PAYLOAD]");
+     exact_capture();
+     dated_capture_origin();
+     clock_loss();

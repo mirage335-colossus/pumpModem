@@ -1,0 +1,13 @@
+FW-flat
+dbe26a5da600e83de7a0a68df6d294d66d725cbd98fc12d16c20e8c68bb96e2f  capture.f32le
+276c3e7d5459e6fac11a1a11c8efe56263ad3b2d887933ba7e2e493f9c804a7f  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+FW-raw
+74728e4abd4ef1437f5c5b95eac2118e9a96cf7095031d8e78d0381c2771e426  capture.f32le
+1f99fc738b9430c5abf71b034c09f546917b6bed1da45ac4f1a2989ce48a0852  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+baseline=FW-flat raw=FW-raw shift_hz=0 method=opposite_parity_drift source_power_max_abs_difference_db=6.71088001308e-08
+raw whole 20hz windows=1290 mean_C=0.0001575194653 mean_flanks=6.58608012796e-05 signed_excess=9.16586640202e-05 excess_snr_db=1.43546512706 noise_rms_equal_flanks=0.281128016276
+raw whole 48hz windows=1290 mean_C=0.000311895890108 mean_flanks=0.000159119846501 signed_excess=0.000152776043607 excess_snr_db=-0.176690921152 noise_rms_equal_flanks=0.282063686515
+baseline whole 20hz windows=1290 mean_C=0.00015763168325 mean_flanks=6.5874601279e-05 signed_excess=9.17570819707e-05 excess_snr_db=1.43921594256 noise_rms_equal_flanks=0.281157467507
+baseline whole 48hz windows=1290 mean_C=0.000311875757723 mean_flanks=0.00015904672912 signed_excess=0.000152829028603 excess_snr_db=-0.173188893381 noise_rms_equal_flanks=0.281998873331

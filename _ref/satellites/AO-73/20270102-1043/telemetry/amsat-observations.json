@@ -1,0 +1,163 @@
+{
+  "url": "https://status.amsat.org/api/v1/sat_info.php?name=AO-73_%5BU%2Fv%5D&hours=48",
+  "fetched_utc": "2027-01-02T10:47:18+00:00",
+  "server_date": "Sat, 02 Jan 2027 10:47:18 GMT",
+  "status": 200,
+  "credit": "Satellite status data: AMSAT, https://status.amsat.org",
+  "reports": [
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-02T08:47:34Z",
+      "report": "Heard",
+      "grid_field": "OL"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-02T07:05:00Z",
+      "report": "Heard",
+      "grid_field": "PL"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-02T03:40:00Z",
+      "report": "Heard",
+      "grid_field": "RE"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-01T21:39:54Z",
+      "report": "Heard",
+      "grid_field": "FM"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-01T21:39:00Z",
+      "report": "Heard",
+      "grid_field": "EN"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-01T15:29:27Z",
+      "report": "Heard",
+      "grid_field": "JO"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-01T15:21:00Z",
+      "report": "Heard",
+      "grid_field": "JN"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-01T15:20:00Z",
+      "report": "Heard",
+      "grid_field": "JN"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-01T13:49:00Z",
+      "report": "Heard",
+      "grid_field": "JN"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-01T10:59:00Z",
+      "report": "Heard",
+      "grid_field": "EM"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-01T07:20:00Z",
+      "report": "Heard",
+      "grid_field": "PM"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-01T05:48:00Z",
+      "report": "Heard",
+      "grid_field": "PM"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2027-01-01T03:54:00Z",
+      "report": "Heard",
+      "grid_field": "RE"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2026-12-31T20:19:52Z",
+      "report": "Heard",
+      "grid_field": "EN"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2026-12-31T20:18:46Z",
+      "report": "Heard",
+      "grid_field": "FM"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2026-12-31T20:16:00Z",
+      "report": "Heard",
+      "grid_field": "FM"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2026-12-31T20:13:00Z",
+      "report": "Heard",
+      "grid_field": "FN"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2026-12-31T15:39:00Z",
+      "report": "Heard",
+      "grid_field": "JN"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2026-12-31T15:33:00Z",
+      "report": "Heard",
+      "grid_field": "JN"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2026-12-31T15:31:27Z",
+      "report": "Heard",
+      "grid_field": "NJ"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2026-12-31T15:30:00Z",
+      "report": "Heard",
+      "grid_field": "JN"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2026-12-31T13:59:00Z",
+      "report": "Heard",
+      "grid_field": "JO"
+    },
+    {
+      "name": "AO-73_[U/v]",
+      "reported_time": "2026-12-31T13:57:00Z",
+      "report": "Heard",
+      "grid_field": "JN"
+    }
+  ],
+  "recheck": {
+    "url": "https://status.amsat.org/api/v1/sat_info.php?name=AO-73_%5BU%2Fv%5D&hours=3",
+    "request_utc": "2027-01-02T10:58:48Z",
+    "reports": [
+      {
+        "name": "AO-73_[U/v]",
+        "reported_time": "2027-01-02T10:46:00Z",
+        "report": "Heard"
+      },
+      {
+        "name": "AO-73_[U/v]",
+        "reported_time": "2027-01-02T08:47:34Z",
+        "report": "Heard"
+      }
+    ]
+  }
+}

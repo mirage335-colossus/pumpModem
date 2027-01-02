@@ -3382,6 +3382,18 @@ them after comparing the hashes. The earlier TX eligibility warning
 cleared without a bypass. Its cause remains separate from the observed
 receive survey interruption.
 
+The [2 January AO-73 field record](../_ref/satellites/AO-73/20270102-1043/README.md)
+adds a complete 286.72 s word on a near-overhead pass. The ordinary GUI
+decoded the Fort Worth web audio while the observed frequency residual
+rose from roughly +1.9 to +3.2 kHz. It completed at the predicted local
+boundary. In the [tracking IF comparison](../_ref/satellites/AO-73/20270102-1043/desktop/README.md)
+the unchanged tuning journal succeeded with flat gain and missed with
+an earlier HF filter response. That response is a proxy for the VHF IF.
+Small additions of broadband noise also caused misses. Allow for site
+and receiver differences when comparing a broadcast forecast to a
+specific recording. The 6.7 dB forecast on this pass did not establish
+that amount of extra noise tolerance at the web receiver.
+
 ### Interference in recorded Matrix passes
 
 In the [JO-97 comparison](../_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/interference.md),

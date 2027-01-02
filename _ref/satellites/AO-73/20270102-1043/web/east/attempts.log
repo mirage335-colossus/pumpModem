@@ -1,0 +1,87 @@
+1798886774474 VA wss://sdr.surrealservers.net/ws/ USB 145947000 90-23000 Hz 48000 sps, stop 2027-01-02T10:57:25.000Z
+1798886774476 VA planned-start 2027-01-02T10:48:22Z
+1798886905554 VA AO73-20270102-VA-1 Unexpected server response: 502
+1798886905562 VA AO73-20270102-VA-1 closed 1006 0
+1798886917934 VA AO73-20270102-VA-2 Unexpected server response: 502
+1798886917934 VA AO73-20270102-VA-2 closed 1006 0
+1798886927263 VA AO73-20270102-VA-3 Unexpected server response: 502
+1798886927263 VA AO73-20270102-VA-3 closed 1006 0
+1798886936611 VA AO73-20270102-VA-4 Unexpected server response: 502
+1798886936611 VA AO73-20270102-VA-4 closed 1006 0
+1798886945934 VA AO73-20270102-VA-5 Unexpected server response: 502
+1798886945934 VA AO73-20270102-VA-5 closed 1006 0
+1798886774472 WV wss://laurelnhardy.ddns.net:8073/ws/ USB 145947000 90-23000 Hz 48000 sps, stop 2027-01-02T10:57:25.000Z
+1798886774475 WV planned-start 2027-01-02T10:48:22Z
+1798886902823 WV clients 2
+1798886902949 WV config 1115000 1180000 adpcm true rtlsdr-a am {"lat":40.27759435984271,"lon":-80.54064859181572}
+1798886903202 WV AO73-20270102-WV-1 busy-no-switch 0
+1798886903204 WV AO73-20270102-WV-1 closed 1006 0
+1798886774470 IN ws://kg9pn.3utilities.com:8073/ws/ USB 145947000 90-23000 Hz 48000 sps, stop 2027-01-02T10:58:20.000Z
+1798886774473 IN planned-start 2027-01-02T10:48:22Z
+1798886902467 IN clients 2
+1798886902703 IN config 9650000 1000000 adpcm true sdrplay 31m {"lat":38.655085,"lon":-87.167389}
+1798886902937 IN AO73-20270102-IN-1 busy-no-switch 0
+1798886902938 IN AO73-20270102-IN-1 closed 1006 0
+1798886774468 FL wss://m4.taild22e07.ts.net/ws/ USB 145947000 90-23000 Hz 48000 sps, stop 2027-01-02T10:59:55.000Z
+1798886774471 FL planned-start 2027-01-02T10:48:22Z
+1798886902805 FL clients 2
+1798886902864 FL config 128800000 2400000 adpcm true v4 air4 {"lat":26.142,"lon":-81.795}
+1798886902952 FL AO73-20270102-FL-1 busy-no-switch 0
+1798886902954 FL AO73-20270102-FL-1 closed 1006 0
+1798886849863 IA wss://openwebrx.taild7742.ts.net/ws/ USB 145947000 90-23000 Hz 48000 sps, stop 2027-01-02T10:58:10.000Z
+1798886849865 IA planned-start 2027-01-02T10:48:22Z
+1798886902771 IA clients 3
+1798886903814 IA config 14150000 1000000 adpcm true rtlsdr 09dc8584-fa5a-4943-aac8-26860fc75ff7 {"lat":41.81791988716215,"lon":-90.53626338563126}
+1798886904133 IA AO73-20270102-IA-1 busy-no-switch 0
+1798886904135 IA AO73-20270102-IA-1 closed 1006 0
+1798887003650 NY clients  2
+1798887003908 WV clients  1
+1798887004407 NY config sdr_id,center_freq,profile_id,start_mod,start_freq,tuning_step,samp_rate,start_offset_freq  137000000
+2027-01-02T10:52:52Z final VA availability check
+curl: (22) The requested URL returned error: 502
+502
+curl: (56) OpenSSL SSL_read: OpenSSL/3.5.10: error:0A000126:SSL routines::unexpected eof while reading, errno 0
+2027-01-02T10:48:37Z WV users=1
+curl: (56) OpenSSL SSL_read: OpenSSL/3.5.10: error:0A000126:SSL routines::unexpected eof while reading, errno 0
+2027-01-02T10:49:12Z WV users=1
+curl: (56) OpenSSL SSL_read: OpenSSL/3.5.10: error:0A000126:SSL routines::unexpected eof while reading, errno 0
+2027-01-02T10:49:46Z WV users=1
+curl: (56) OpenSSL SSL_read: OpenSSL/3.5.10: error:0A000126:SSL routines::unexpected eof while reading, errno 0
+2027-01-02T10:50:20Z WV users=1
+curl: (56) OpenSSL SSL_read: OpenSSL/3.5.10: error:0A000126:SSL routines::unexpected eof while reading, errno 0
+2027-01-02T10:50:55Z WV users=1
+curl: (56) OpenSSL SSL_read: OpenSSL/3.5.10: error:0A000126:SSL routines::unexpected eof while reading, errno 0
+2027-01-02T10:51:29Z WV users=1
+curl: (56) OpenSSL SSL_read: OpenSSL/3.5.10: error:0A000126:SSL routines::unexpected eof while reading, errno 0
+2027-01-02T10:52:04Z WV users=1
+curl: (56) OpenSSL SSL_read: OpenSSL/3.5.10: error:0A000126:SSL routines::unexpected eof while reading, errno 0
+2027-01-02T10:52:38Z WV users=1
+curl: (56) OpenSSL SSL_read: OpenSSL/3.5.10: error:0A000126:SSL routines::unexpected eof while reading, errno 0
+2027-01-02T10:53:13Z WV users=1
+2027-01-02T10:48:37Z IN users=1
+2027-01-02T10:49:11Z IN users=1
+2027-01-02T10:49:45Z IN users=1
+2027-01-02T10:50:20Z IN users=1
+2027-01-02T10:50:54Z IN users=1
+2027-01-02T10:51:28Z IN users=1
+2027-01-02T10:52:02Z IN users=1
+2027-01-02T10:52:36Z IN users=1
+2027-01-02T10:53:11Z IN users=1
+2027-01-02T10:48:37Z FL users=1
+2027-01-02T10:49:12Z FL users=1
+2027-01-02T10:49:46Z FL users=1
+2027-01-02T10:50:21Z FL users=1
+2027-01-02T10:50:55Z FL users=1
+2027-01-02T10:51:30Z FL users=1
+2027-01-02T10:52:04Z FL users=1
+2027-01-02T10:52:39Z FL users=1
+2027-01-02T10:53:13Z FL users=1
+2027-01-02T10:48:37Z IA users=2
+2027-01-02T10:49:12Z IA users=2
+2027-01-02T10:49:46Z IA users=2
+2027-01-02T10:50:21Z IA users=2
+2027-01-02T10:50:55Z IA users=2
+2027-01-02T10:51:30Z IA users=2
+2027-01-02T10:52:04Z IA users=2
+2027-01-02T10:52:39Z IA users=2
+2027-01-02T10:53:14Z IA users=2

@@ -1,0 +1,29 @@
+site FW source AO73FW-1.s16 UTC 1798887015 1798887380 through_exclusive 1798887386 packets 11089 bytes 66545800 pass_end_utc 1798887560.18855143 variant raw
+fee4948ed0694fa3c3dc092b29cfca295e6fbe9373d4b4616098ccaaee842d28 source.s16
+5f8a1a389c2b9c951eebda1c8f37cc3577aa9355220bc79fc11e357b7eabb0ca source.tsv
+38dc1bca29a8500398b112704a32a0040b67a7d61899e9f8e367a69f9ac25a3d source.orbit
+89ad1869f5b020a633e3d910ac28d045335b5c07d6ffcb8899644eebad66f745 source.acquisition
+receipt_origin_p01=1798886692.6850834
+receipt_origin_p99_minus_p01_s=0.10399985313415527
+packet_rows=11089
+source_samples=33272900
+first_source_frame=15471116
+last_source_frame_exclusive=32991115
+first_sample_utc=1798887015
+last_sample_exclusive_utc=1798887379.9999793
+output_samples=17519999
+minimum_predicted_usb_hz=12996.995347857475
+maximum_predicted_usb_hz=19609.213800013065
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69 session.txt
+eb50b0472d9e1b04ca6f161cee3fe536db2ed887ec4e4fb1b91b00a8d64f4504 capture.tsv
+f540ec6a1fb1493c8aa4f9ca32b58700cb1bdd646965a14ead1a781177bfa3fa capture.f32le
+calendar=0 waveform=6 looks=80 copies=7 blind=7 page=0 address=1 FEC=0 word_s=286.72 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=1 waveform=6 looks=40 copies=6 blind=8 page=0 address=1 FEC=0 word_s=122.88 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=2 waveform=6 looks=20 copies=6 blind=7 page=0 address=1 FEC=0 word_s=61.44 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=3 waveform=6 looks=10 copies=6 blind=7 page=0 address=1 FEC=0 word_s=30.72 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=4 waveform=6 looks=2 copies=3 blind=5 page=0 address=1 FEC=0 word_s=3.072 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+callback_rows=7300 samples=17519999 exact_source_samples=17519999 max_time_grid_error_s=2.38418579102e-07 min_search_radius_hz=5805.72406091 max_search_radius_hz=5866.83918236 audio_end_minus_qualified_end_s=-180.188572168

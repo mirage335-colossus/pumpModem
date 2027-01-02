@@ -1,0 +1,9 @@
+LV-raw
+7e521571f4bd6e9f601e549cc87477f4c022c31b0cde29dbaa02e62df7634263  capture.f32le
+156e8470f0de5c41ac4f70c0821fdc2ef166d74dd372991f19e1862f8f6835da  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+baseline=LV-raw raw=LV-raw shift_hz=0 method=opposite_parity_drift source_power_max_abs_difference_db=6.46697960642e-08
+raw whole 20hz windows=1284 mean_C=0.000159755383323 mean_flanks=5.8204369025e-05 signed_excess=0.000101551014298 excess_snr_db=2.41728679977 noise_rms_equal_flanks=0.264282505721
+raw whole 48hz windows=1284 mean_C=0.000286262169304 mean_flanks=0.000138946471889 signed_excess=0.000147315697415 excess_snr_db=0.254015024165 noise_rms_equal_flanks=0.263577760717
+baseline whole 20hz windows=1284 mean_C=0.000159755383323 mean_flanks=5.8204369025e-05 signed_excess=0.000101551014298 excess_snr_db=2.41728679977 noise_rms_equal_flanks=0.264282505721
+baseline whole 48hz windows=1284 mean_C=0.000286262169304 mean_flanks=0.000138946471889 signed_excess=0.000147315697415 excess_snr_db=0.254015024165 noise_rms_equal_flanks=0.263577760717

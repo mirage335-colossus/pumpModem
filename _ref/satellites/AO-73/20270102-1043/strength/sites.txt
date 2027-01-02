@@ -1,0 +1,11 @@
+FW FW texas/AO73FW-1.s16 .100
+DAL DAL texas/AO73Dallas-1.adpcm .170
+LV LV west/LV-AO73-1.adpcm .170
+AZ AZ west/AZ-AO73-1.adpcm .170
+CA CA west/CA-AO73-1.adpcm .170
+NM3 NM west/NM-AO73-3.adpcm .170 1798887160
+MB MB central/MB-AO73-1.s16 .170
+WI WI central/WI3-AO73-1.adpcm .170
+WVC WV east/AO73-20270102-WVC-1.adpcm .170
+NM4 NM west/NM-AO73-4.adpcm .170 1798887245
+NM5 NM west/NM-AO73-5.adpcm .170

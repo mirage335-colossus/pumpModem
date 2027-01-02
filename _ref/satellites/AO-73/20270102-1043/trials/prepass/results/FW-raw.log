@@ -1,0 +1,8 @@
+trial=FW-raw source=FW-raw expectation=none full_auto=0 shift=0 utc_shift=0 noise=0 expected_ordinal=878362836 expected_payload=1004
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+84e5d30ad58641fb95b32ae0f69b68837a9c927ef51497ecd1343f1163a6cc77  capture.tsv
+59c20ef5f957d86509f83bd9f8ddefee42e9a71428781a1c8db3e48bc36960bc  capture.f32le
+manifest_calendars=5 operational_index=0 calendars=1 looks=80 blind=7 rf_shift=435140225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=8831907840
+scout sample=2200 offset=-4300 prior=-4300 supported=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=4.08831548691 cutoff=8.90846252441 workers=2 route=CPU received=239784 scored_through=235234 peak_backlog=30720 seconds=1.45807907
+exit=0

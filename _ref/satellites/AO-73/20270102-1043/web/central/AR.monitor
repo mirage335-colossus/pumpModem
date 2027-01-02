@@ -1,0 +1,13 @@
+1798886745636 AR wss://owrxp.ng5p.com/ws/ USB 145947000 90-23000 Hz 48000 sps, stop 2027-01-02T11:01:00.000Z
+1798886745947 AR clients 2
+1798886745948 AR config undefined undefined adpcm true undefined undefined {"lat":34.81,"lon":-92.21}
+1798886745955 AR config undefined undefined adpcm true undefined undefined {"lat":34.81,"lon":-92.21}
+1798886746125 AR config 14100000 2560000 adpcm true rtlsdr-a 4ea4064d-ad9c-4b10-b5b6-dbf28d6b28a9 {"lat":34.81,"lon":-92.21}
+1798886746162 AR profiles ["RTL-SDR v4 2m APRS","RTL-SDR v4 2m High","RTL-SDR v4 70cm Satellites","RTL-SDR v4 70cm Lower","RTL-SDR v4 70cm Low","RTL-SDR v4 70cm Mid","RTL-SDR v4 6mL","RTL-SDR v4 NOAA / AIS / Rail","RTL-SDR v4 Aviation - 118","RTL-SDR v4 Aviation - LIT Tower","RTL-SDR v4 Aviation - NLR Unicom","RTL-SDR v4 Aviation - 125","RTL-SDR v4 Aviation - ACARS","RTL-SDR v4 Aviation - 133","RTL-SDR v4 Aviation - Memphis Center","RTL-SDR v4 Aviation - 135","RTL-SDR v4 VHF Business","RTL-SDR v4 GMRS","RTL-SDR v4 FRS","RTL-SDR v4 ISS 437","RTL-SDR v4 Mesh 906","RTL-SDR v4 854","RTL-SDR v4 NWS Sondes","RTL-SDR v4 978 - UAT","RTL-SDR v4 1090 - ADSB","RTL-SDR v4 20m","RTL-SDR v4 Meteor","RTL-SDR v4 Meshtastic 906","RTL-SDR v4 ISM","RTL-SDR v4 70cm HAB","RTL-SDR v4 70cm HAB","RTL-SDR v3 Aviation - LIT","RTL-SDR v3 Aviation - Memphis Center","RTL-SDR v3 APRS","RTL-SDR v3 2m","RTL-SDR v3 FEC","RTL-SDR v3 NOAA / AIS / Rail","RTL-SDR v3 NWS Sondes","RTL-SDR v3 433 ISM","RTL-SDR v3 PiStar","RTL-SDR v3 70cm Satellites","RTL-SDR v3 70cm Mid","RTL-SDR v3 UHF Business Low","RTL-SDR v3 JKS","RTL-SDR v3 FM Broadcast 94","RTL-SDR v3 10m","RTL-SDR v3 978 - UAT","RTL-SDR v3 1090 - ADSB","RTL-SDR v3 20m","RTL-SDR v3 Meteor","RTL-SDR v3 6m","RTL-SDR v3 6m Business","RTL-SDR v3 8m","RTL-SDR v3 Meshtastic 906","RTL-SDR v3 FM 93"]
+1798886746411 AR wait-for-idle 2
+1798887337777 AR clients 3
+1798887338136 AR clients 2
+1798887369192 AR clients 3
+1798887369509 AR clients 2
+1798887373024 AR AR-AO73-1 word-expired 0
+1798887373046 AR AR-AO73-1 closed 1006 0

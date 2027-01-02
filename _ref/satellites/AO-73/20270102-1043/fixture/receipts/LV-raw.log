@@ -1,0 +1,30 @@
+site LV source LV-AO73-1.adpcm UTC 1798887015 1798887448 through_exclusive 1798887453 packets 10023 bytes 14533182 pass_end_utc 1798887437.86241889 variant raw
+58c39269a568af14a37337dc3f06c6d01da41ab10925400e5aefbdb8546ec6a2 source.adpcm
+541ba8db97f0a1f81413e911f95fb48b83424f2bf43a8466f1d4a4ffcd4d645f source.tsv
+7313315fb5a06acc82263419aa75362f3b53191111cd0733947f9ce9014bd99a source.orbit
+fb3dec68e61a81ea918275257b655e1f83398962dafa810f2353879552f1a4a2 source.acquisition
+receipt_origin_p01=1798886852.1735833
+receipt_origin_p99_minus_p01_s=0.1054999828338623
+packet_rows=10023
+source_samples=28835900
+first_source_frame=7815669
+last_source_frame_exclusive=28599668
+first_sample_utc=1798887015.0000207
+last_sample_exclusive_utc=1798887448
+output_samples=20783999
+minimum_predicted_usb_hz=13087.244855433702
+maximum_predicted_usb_hz=18018.465330958366
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69 session.txt
+156e8470f0de5c41ac4f70c0821fdc2ef166d74dd372991f19e1862f8f6835da capture.tsv
+7e521571f4bd6e9f601e549cc87477f4c022c31b0cde29dbaa02e62df7634263 capture.f32le
+offset_hz=2000.000000 uplink_hz=435142000.000000 downlink_hz=145958000.000000 AF_hz=1775.000000
+calendar=0 waveform=6 looks=80 copies=7 blind=7 page=0 address=1 FEC=0 word_s=286.72 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=1 waveform=6 looks=40 copies=6 blind=8 page=0 address=1 FEC=0 word_s=122.88 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=2 waveform=6 looks=20 copies=6 blind=7 page=0 address=1 FEC=0 word_s=61.44 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=3 waveform=6 looks=10 copies=6 blind=7 page=0 address=1 FEC=0 word_s=30.72 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=4 waveform=6 looks=2 copies=3 blind=5 page=0 address=1 FEC=0 word_s=3.072 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+callback_rows=8660 samples=20783999 exact_source_samples=20783999 max_time_grid_error_s=2.38418579102e-07 min_search_radius_hz=5805.95743833 max_search_radius_hz=5833.95309775 audio_end_minus_qualified_end_s=10.13758111

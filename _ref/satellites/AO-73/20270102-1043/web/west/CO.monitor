@@ -1,0 +1,10 @@
+1798886840349 CO wss://sdr.fomitchev.net/ws/ USB 145947000 90-23000 Hz 48000 sps, stop 2027-01-02T10:59:00.000Z
+1798886840352 CO standby pending idle through 10:52Z
+1798886840853 CO clients 3
+1798886840866 CO config undefined undefined adpcm true undefined undefined {"lat":38.943781769843426,"lon":-104.74556}
+1798886840870 CO config undefined undefined adpcm true undefined undefined {"lat":38.943781769843426,"lon":-104.74556}
+1798886841436 CO config 107000000 1000000 adpcm true 7a006a27-bc8b-40df-9e7d-be976540b422 b3d79f23-54a8-41fa-976d-456070f85edd {"lat":38.943781769843426,"lon":-104.74556}
+1798886841628 CO VHF [{"id":"7a006a27-bc8b-40df-9e7d-be976540b422|2eed1fcc-f4fc-4ca0-9a14-c85058726b1f","name":"PlutoSDR 2m"},{"id":"7a006a27-bc8b-40df-9e7d-be976540b422|0bf781df-7a41-4233-aec0-8cbb4a7565d1","name":"PlutoSDR 2m packet"},{"id":"2de69a55-afcf-4f6d-aa1a-d4be71c698d6|220ec1e1-4cf8-404a-9227-6242fa723340","name":"RSPdx 2m"}]
+1798886841628 CO busy-no-switch, passively waiting 3
+1798887120019 CO CO-AO73-1 standby-end 0
+1798887120052 CO CO-AO73-1 closed 1006 0

@@ -1,0 +1,1 @@
+{"name": "WM9H - AM/FM, Airband, Weather, Ham, GMRS", "gps": {"lat": 43.0004, "lon": -88.025}, "asl": 200, "location": "Milwaukee, WI", "max_clients": 3, "version": "v1.2.133", "profiles": [[{"name": "Ham 144-146MHz", "center_freq": 145000000, "sample_rate": 2048000}]]}

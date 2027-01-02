@@ -1,0 +1,10 @@
+1798886840347 UT wss://sdr.n7rix.com/ws/ USB 145947000 90-23000 Hz 48000 sps, stop 2027-01-02T10:58:00.000Z
+1798886840351 UT standby pending idle through 10:52Z
+1798886841841 UT config undefined undefined adpcm true undefined undefined {"lat":40.17169881641947,"lon":-111.62630783081055}
+1798886841892 UT clients 2
+1798886841892 UT config undefined undefined adpcm true undefined undefined {"lat":40.17169881641947,"lon":-111.62630783081055}
+1798886842137 UT config 14175000 1024000 adpcm true 77669445-1071-4c3b-beee-83b0e096aac8 cb032cc7-acd6-4a00-95c3-d0e87306d2f2 {"lat":40.17169881641947,"lon":-111.62630783081055}
+1798886842377 UT VHF [{"id":"77669445-1071-4c3b-beee-83b0e096aac8|07d8c201-1b2b-4fe2-abcf-fe40d36cc20e","name":"NESDR SMArt RTL-SDR v5 2m-upper"},{"id":"77669445-1071-4c3b-beee-83b0e096aac8|1fcce6ad-51ce-4cc7-a31a-14ce4e0bfbb8","name":"NESDR SMArt RTL-SDR v5 2m-lower"}]
+1798886842377 UT busy-no-switch, passively waiting 2
+1798887120065 UT UT-AO73-1 standby-end 0
+1798887120102 UT UT-AO73-1 closed 1006 0

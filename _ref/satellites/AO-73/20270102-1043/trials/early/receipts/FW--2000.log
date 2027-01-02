@@ -1,0 +1,37 @@
+site FW source AO73FW-1.s16 UTC 1798887015 1798887380 through_exclusive 1798887386 packets 11089 bytes 66545800 pass_end_utc 1798887560.18855143 variant -2000
+fee4948ed0694fa3c3dc092b29cfca295e6fbe9373d4b4616098ccaaee842d28 source.s16
+5f8a1a389c2b9c951eebda1c8f37cc3577aa9355220bc79fc11e357b7eabb0ca source.tsv
+38dc1bca29a8500398b112704a32a0040b67a7d61899e9f8e367a69f9ac25a3d source.orbit
+89ad1869f5b020a633e3d910ac28d045335b5c07d6ffcb8899644eebad66f745 source.acquisition
+tracked_segments=7302 predicted_radio_writes=4461 dial_min_hz=145960503 dial_max_hz=145967115 modeled_if_center_min_hz=11432.1739774 modeled_if_center_max_hz=11494.2138
+tracked_tone_utc=1798887015.5 rf_shift_hz=-2000 source_residual_hz=-5805.7240609099999 modeled_IF_offset_hz=-7805.7240609099999 response_error_db=-0.0013337634726908732
+tracked_tone_utc=1798887015.5 rf_shift_hz=-2000 source_residual_hz=0 modeled_IF_offset_hz=-2000 response_error_db=-0.0053119357994363828
+tracked_tone_utc=1798887197.4999793 rf_shift_hz=-2000 source_residual_hz=-5805.7240609099999 modeled_IF_offset_hz=-7805.7240609099999 response_error_db=-0.0023198416146937291
+tracked_tone_utc=1798887197.4999793 rf_shift_hz=-2000 source_residual_hz=0 modeled_IF_offset_hz=-2000 response_error_db=-0.0052860298365129468
+tracked_tone_utc=1798887379.4999793 rf_shift_hz=-2000 source_residual_hz=-5805.7240609099999 modeled_IF_offset_hz=-7805.7240609099999 response_error_db=-0.0032538256456654661
+tracked_tone_utc=1798887379.4999793 rf_shift_hz=-2000 source_residual_hz=0 modeled_IF_offset_hz=-2000 response_error_db=-0.0051113616285065029
+tracked_tone_utc=1798887379.4999793 rf_shift_hz=-2000 source_residual_hz=5805.7240609099999 modeled_IF_offset_hz=3805.7240609099999 response_error_db=-0.0020281990649044894
+receipt_origin_p01=1798886692.6850834
+receipt_origin_p99_minus_p01_s=0.10399985313415527
+packet_rows=11089
+source_samples=33272900
+first_source_frame=15471116
+last_source_frame_exclusive=32991115
+first_sample_utc=1798887015
+last_sample_exclusive_utc=1798887379.9999793
+output_samples=17519999
+minimum_predicted_if_hz=11432.173977375031
+maximum_predicted_if_hz=11494.213800013065
+modeled_rf_reference_shift_hz=-2000
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69 session.txt
+4ed78b803438388c5e5175fc4deee4ee6434bca85b5a53ad81f3ce3dcbabb82d capture.tsv
+416d760ccf1011dd4f74335cdf4a8feef14ee4eae46c3828ef3e58ac4cbb5563 capture.f32le
+calendar=0 waveform=6 looks=80 copies=7 blind=7 page=0 address=1 FEC=0 word_s=286.72 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=1 waveform=6 looks=40 copies=6 blind=8 page=0 address=1 FEC=0 word_s=122.88 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=2 waveform=6 looks=20 copies=6 blind=7 page=0 address=1 FEC=0 word_s=61.44 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=3 waveform=6 looks=10 copies=6 blind=7 page=0 address=1 FEC=0 word_s=30.72 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=4 waveform=6 looks=2 copies=3 blind=5 page=0 address=1 FEC=0 word_s=3.072 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+callback_rows=7300 samples=17519999 exact_source_samples=0 max_time_grid_error_s=2.38418579102e-07 min_search_radius_hz=5805.72406091 max_search_radius_hz=5866.83918236 audio_end_minus_qualified_end_s=-180.188572168

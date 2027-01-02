@@ -58,6 +58,27 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## AO-73 live Matrix FSK, 2 January 2027 UTC
+
+The [station evidence](../_ref/satellites/AO-73/20270102-1043/station/README.md)
+ties verified CI-V PTT, 13,762,560 submitted frames at 48 kHz and
+opening 878362836 to the operator's GUI. The executable carried revision
+`8a6ca4855e65` with a modified tree. Its SHA-256, rather than that
+revision alone, identifies the tested file. It does not certify a release.
+
+In [ordinary five-calendar replay](../_ref/satellites/AO-73/20270102-1043/desktop/README.md)
+the original Fort Worth web samples, the flat tracking IF projection and
+the −2 kHz measured-response projection each displayed `ab3pi`,
+`1111101100` and completion at the recorded pass end. At zero added
+shift the measured HF response missed. Fort Worth also missed with
+0.112 and 0.269 dB measured additional noise penalties. The
+[one-calendar checks](../_ref/satellites/AO-73/20270102-1043/trials/README.md)
+include scale, UTC and displacement controls. The [downlink measurements](../_ref/satellites/AO-73/20270102-1043/strength/README.md)
+used the transmitted pattern only for retrospective analysis. These
+results demonstrate a particular changing frequency error and a weak
+signal decode. They do not calibrate transmitter watts, qualify the VHF
+IF response, establish positive spare margin or measure live throughput.
+
 ## IC-7100 serial access, 2 January 2027 UTC
 
 On Debian 13, the [native connection check](matrix-satellite.md#linux-ic-7100-usb-access)

@@ -1,0 +1,14 @@
+trial=FW--2000 source=FW--2000 expectation=word full_auto=0 shift=0 utc_shift=0 noise=0 expected_ordinal=878362836 expected_payload=1004
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+4ed78b803438388c5e5175fc4deee4ee6434bca85b5a53ad81f3ce3dcbabb82d  capture.tsv
+416d760ccf1011dd4f74335cdf4a8feef14ee4eae46c3828ef3e58ac4cbb5563  capture.f32le
+manifest_calendars=5 operational_index=0 calendars=1 looks=80 blind=7 rf_shift=435140225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=9071751168
+scout sample=2200 offset=-4300 prior=-4300 supported=0
+scout sample=1072600 offset=-5273.4375 prior=-4300 supported=1
+scout sample=1148600 offset=-5156.25 prior=-4300 supported=1
+scout sample=1397000 offset=-4945.3125 prior=-4300 supported=1
+scout sample=1556200 offset=-4851.5625 prior=-4300 supported=1
+scout sample=2347000 offset=-4453.125 prior=-4300 supported=1
+receipt=0 ordinal=878362836 score=10.4347114563 cutoff=8.90846252441 carrier=156.25 first_sample=585752 word_end_sample=2879512 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 payload=1004
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=1 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=1 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=0 maximum=10.4347114563 cutoff=8.90846252441 workers=2 route=CPU received=2919784 scored_through=2897634 peak_backlog=30720 seconds=13.545718392
+exit=0

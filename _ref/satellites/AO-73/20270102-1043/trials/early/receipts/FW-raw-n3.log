@@ -1,0 +1,10 @@
+input=FW-raw output=FW-raw-n3 requested_rms=0.2804612776 gain=0.125 seed=44909
+samples=17519999 input_rms=0.2606442285 added_rms=0.2804499089 gain=0.125 peak=0.2527102828 outside_unit_range=0
+FW-raw
+f540ec6a1fb1493c8aa4f9ca32b58700cb1bdd646965a14ead1a781177bfa3fa  capture.f32le
+eb50b0472d9e1b04ca6f161cee3fe536db2ed887ec4e4fb1b91b00a8d64f4504  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+FW-raw-n3
+bda8048f8fb6f4a508c1ed006c844eb38e3db96f34e77040c37c7f9001ee66ef  capture.f32le
+eb50b0472d9e1b04ca6f161cee3fe536db2ed887ec4e4fb1b91b00a8d64f4504  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt

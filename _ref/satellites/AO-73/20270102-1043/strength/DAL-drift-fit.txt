@@ -1,0 +1,84 @@
+input=local-evidence/ao73-20270102/texas/AO73Dallas-1.adpcm
+receipt_cutoff_exclusive=1798887385
+analyzed_prefix_bytes=12372358
+first_sample_utc=1798886873.30942
+assumed_lag_s=0.17
+packet_origin_p99_minus_p01_s=0.118499994277954
+train_parity=0
+mid=3.84 n=18 offset=6456
+mid=11.52 n=16 offset=6464
+mid=19.2 n=17 offset=6452
+mid=26.88 n=16 offset=6444
+mid=34.56 n=17 offset=6436
+mid=42.24 n=18 offset=6432
+mid=49.92 n=18 offset=6424
+mid=57.6 n=18 offset=6412
+mid=65.28 n=18 offset=6404
+mid=72.96 n=17 offset=6392
+mid=80.64 n=16 offset=6392
+mid=88.32 n=17 offset=6380
+mid=96 n=16 offset=6384
+mid=103.68 n=18 offset=6384
+mid=111.36 n=18 offset=6392
+mid=119.04 n=18 offset=6384
+mid=126.72 n=18 offset=6404
+mid=134.4 n=17 offset=6384
+mid=142.08 n=17 offset=6388
+mid=149.76 n=16 offset=6376
+mid=157.44 n=17 offset=6376
+mid=165.12 n=17 offset=6376
+mid=172.8 n=18 offset=6364
+mid=180.48 n=18 offset=6368
+mid=188.16 n=18 offset=6376
+mid=195.84 n=18 offset=6388
+mid=203.52 n=16 offset=6384
+mid=211.2 n=17 offset=6396
+mid=218.88 n=16 offset=6384
+mid=226.56 n=17 offset=6392
+mid=234.24 n=18 offset=6392
+mid=241.92 n=18 offset=6392
+mid=249.6 n=18 offset=6392
+mid=257.28 n=18 offset=6400
+mid=264.96 n=17 offset=6388
+mid=272.64 n=16 offset=6368
+mid=280.32 n=17 offset=6360
+mid=288 n=5 offset=6368
+train_parity=1
+mid=3.84 n=17 offset=3992
+mid=11.52 n=18 offset=3984
+mid=19.2 n=18 offset=3996
+mid=26.88 n=18 offset=3992
+mid=34.56 n=18 offset=3976
+mid=42.24 n=16 offset=3980
+mid=49.92 n=17 offset=3972
+mid=57.6 n=16 offset=3960
+mid=65.28 n=17 offset=3944
+mid=72.96 n=18 offset=3924
+mid=80.64 n=18 offset=3920
+mid=88.32 n=18 offset=3900
+mid=96 n=18 offset=3880
+mid=103.68 n=17 offset=3872
+mid=111.36 n=16 offset=3876
+mid=119.04 n=17 offset=3896
+mid=126.72 n=16 offset=3892
+mid=134.4 n=18 offset=3920
+mid=142.08 n=18 offset=3924
+mid=149.76 n=18 offset=3932
+mid=157.44 n=18 offset=3956
+mid=165.12 n=17 offset=3968
+mid=172.8 n=17 offset=3972
+mid=180.48 n=16 offset=3960
+mid=188.16 n=17 offset=3972
+mid=195.84 n=17 offset=3984
+mid=203.52 n=18 offset=3980
+mid=211.2 n=18 offset=3980
+mid=218.88 n=18 offset=3976
+mid=226.56 n=18 offset=3992
+mid=234.24 n=16 offset=4008
+mid=241.92 n=17 offset=4004
+mid=249.6 n=16 offset=4012
+mid=257.28 n=17 offset=4016
+mid=264.96 n=18 offset=4016
+mid=272.64 n=18 offset=3996
+mid=280.32 n=18 offset=3988
+mid=288 n=6 offset=3984

@@ -1,0 +1,2 @@
+audio	packets	bytes	first_arrival_UTC	last_arrival_UTC	max_arrival_gap_ms	playback_window_max_gap_ms	p01_origin_unix_s	p99_minus_p01_s	represented_s
+AO73-20270102-WVC-1.adpcm	10819	10319274	2027-01-02T10:50:18.543Z	2027-01-02T10:57:24.999Z	249	247	1798887018.381417	0.118500	426.560417

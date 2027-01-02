@@ -1,0 +1,12 @@
+site	valid_visits	unmeasured_visits	nonpositive_48Hz_excess	positive_48Hz_excess	over_0dB_48Hz_excess	visits_rx_above_horizon	distinct_symbols_measured	symbols_positive_excess	strongest_visit_excess_48_dB
+FW	224	0	64	160	73	224	32	32	10.863
+DAL	224	0	121	103	0	224	32	32	-4.017
+LV	224	0	38	186	71	224	32	32	8.93
+AZ	224	0	118	106	0	224	32	31	-1.223
+CA	224	0	106	118	0	224	32	32	-1.028
+NM3	42	182	12	30	22	224	27	21	20.373
+MB	224	0	78	146	65	159	32	32	11.088
+WI	224	0	157	67	14	218	32	27	21.084
+WVC	224	0	122	102	1	202	32	32	0.154
+NM4	42	182	0	42	41	224	25	25	19.23
+NM5	82	142	1	81	71	224	31	31	26.051

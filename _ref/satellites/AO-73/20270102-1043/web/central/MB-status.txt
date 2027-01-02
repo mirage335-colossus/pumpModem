@@ -1,0 +1,1 @@
+{"name": "VE4CA | Listening Post", "gps": {"lat": 49.6012, "lon": -96.6971}, "asl": 268, "location": "Blumenort, Manitoba, Canada", "max_clients": 4, "version": "v1.2.135", "profiles": [[{"name": "2m Ham", "center_freq": 145980000, "sample_rate": 3200000}]]}

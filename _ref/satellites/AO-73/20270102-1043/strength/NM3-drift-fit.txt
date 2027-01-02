@@ -1,0 +1,84 @@
+input=local-evidence/ao73-20270102/west/NM-AO73-3.adpcm
+receipt_cutoff_exclusive=1798887160
+analyzed_prefix_bytes=1585139
+first_sample_utc=1798887093.58608
+assumed_lag_s=0.17
+packet_origin_p99_minus_p01_s=0.941500186920166
+train_parity=0
+mid=3.84 n=5 offset=2728
+mid=11.52 n=11 offset=2720
+mid=19.2 n=11 offset=2712
+mid=26.88 n=18 offset=2712
+mid=34.56 n=12 offset=2752
+mid=42.24 n=9 offset=2788
+mid=49.92 n=8 offset=2828
+mid=57.6 n=11 offset=2868
+mid=65.28 n=0 offset=2856
+mid=72.96 n=6 offset=2844
+mid=80.64 n=0 offset=2844
+mid=88.32 n=0 offset=2844
+mid=96 n=0 offset=2844
+mid=103.68 n=0 offset=2844
+mid=111.36 n=0 offset=2844
+mid=119.04 n=0 offset=2844
+mid=126.72 n=0 offset=2844
+mid=134.4 n=0 offset=2844
+mid=142.08 n=0 offset=2844
+mid=149.76 n=0 offset=2844
+mid=157.44 n=0 offset=2844
+mid=165.12 n=0 offset=2844
+mid=172.8 n=0 offset=2844
+mid=180.48 n=0 offset=2844
+mid=188.16 n=0 offset=2844
+mid=195.84 n=0 offset=2844
+mid=203.52 n=0 offset=2844
+mid=211.2 n=0 offset=2844
+mid=218.88 n=0 offset=2844
+mid=226.56 n=0 offset=2844
+mid=234.24 n=0 offset=2844
+mid=241.92 n=0 offset=2844
+mid=249.6 n=0 offset=2844
+mid=257.28 n=0 offset=2844
+mid=264.96 n=0 offset=2844
+mid=272.64 n=0 offset=2844
+mid=280.32 n=0 offset=2844
+mid=288 n=0 offset=2844
+train_parity=1
+mid=3.84 n=6 offset=2764
+mid=11.52 n=12 offset=2748
+mid=19.2 n=14 offset=2740
+mid=26.88 n=7 offset=2736
+mid=34.56 n=11 offset=2768
+mid=42.24 n=12 offset=2808
+mid=49.92 n=18 offset=2848
+mid=57.6 n=17 offset=2888
+mid=65.28 n=0 offset=2904
+mid=72.96 n=2 offset=2920
+mid=80.64 n=0 offset=2920
+mid=88.32 n=0 offset=2920
+mid=96 n=0 offset=2920
+mid=103.68 n=0 offset=2920
+mid=111.36 n=0 offset=2920
+mid=119.04 n=0 offset=2920
+mid=126.72 n=0 offset=2920
+mid=134.4 n=0 offset=2920
+mid=142.08 n=0 offset=2920
+mid=149.76 n=0 offset=2920
+mid=157.44 n=0 offset=2920
+mid=165.12 n=0 offset=2920
+mid=172.8 n=0 offset=2920
+mid=180.48 n=0 offset=2920
+mid=188.16 n=0 offset=2920
+mid=195.84 n=0 offset=2920
+mid=203.52 n=0 offset=2920
+mid=211.2 n=0 offset=2920
+mid=218.88 n=0 offset=2920
+mid=226.56 n=0 offset=2920
+mid=234.24 n=0 offset=2920
+mid=241.92 n=0 offset=2920
+mid=249.6 n=0 offset=2920
+mid=257.28 n=0 offset=2920
+mid=264.96 n=0 offset=2920
+mid=272.64 n=0 offset=2920
+mid=280.32 n=0 offset=2920
+mid=288 n=0 offset=2920

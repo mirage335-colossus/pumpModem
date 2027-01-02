@@ -1,0 +1,15 @@
+trial=FW-raw-UTC60 source=FW-raw expectation=none full_auto=0 shift=0 utc_shift=60 noise=0 expected_ordinal=878362836 expected_payload=1004
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+1f99fc738b9430c5abf71b034c09f546917b6bed1da45ac4f1a2989ce48a0852  capture.tsv
+74728e4abd4ef1437f5c5b95eac2118e9a96cf7095031d8e78d0381c2771e426  capture.f32le
+manifest_calendars=5 operational_index=0 calendars=1 looks=80 blind=7 rf_shift=435140225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=8633229312
+scout sample=2200 offset=-4300 prior=-4300 supported=0
+scout sample=1075800 offset=-3281.25 prior=-4300 supported=1
+scout sample=1148200 offset=-3187.5 prior=-4300 supported=1
+scout sample=1890600 offset=-2835.9375 prior=-4300 supported=1
+scout sample=2407000 offset=-2578.125 prior=-4300 supported=1
+scout sample=2458600 offset=-2484.375 prior=-4300 supported=1
+scout sample=4377586 offset=-4300 prior=-4300 supported=0
+interrupted_search candidates=5760 calendar=0 missing_suffix=308399 score=5.09828329086 cutoff=9.90275478363 admitted=0
+SUMMARY shift=0 date_shift=60 noise_rms=0 DATA=0 complete=0 gui_complete=0 gui_pass_end_complete=0 gui_partial=0 gui_pending=0 interrupted=1 interrupted_data=0 interrupted_admitted=0 pass_end=0 no_room=0 gaps=1 maximum=6.00147533417 cutoff=8.90846252441 workers=2 route=CPU received=4447570 scored_through=4442928 peak_backlog=95856 seconds=67.535551018
+exit=0

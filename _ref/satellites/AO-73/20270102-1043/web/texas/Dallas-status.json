@@ -1,0 +1,37 @@
+{
+  "receiver": {
+    "name": "ZT09 (40-20m, 2m)",
+    "gps": {
+      "lat": 32.67,
+      "lon": -96.95
+    },
+    "asl": 200,
+    "location": "Dallas, TX"
+  },
+  "max_clients": 5,
+  "version": "v1.2.134",
+  "sdrs": [
+    {
+      "name": "RTL-SDR",
+      "type": "RtlSdrSource",
+      "profiles": [
+        {
+          "name": "146-148MHz",
+          "center_freq": 147000000,
+          "sample_rate": 2048000
+        }
+      ]
+    },
+    {
+      "name": "Another RTL-SDR",
+      "type": "RtlSdrSource",
+      "profiles": [
+        {
+          "name": "144MHz",
+          "center_freq": 145000000,
+          "sample_rate": 2048000
+        }
+      ]
+    }
+  ]
+}

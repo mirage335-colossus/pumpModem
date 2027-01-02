@@ -1,0 +1,5 @@
+--- a/central/capture.cjs
++++ b/central/capture-mb.cjs
+@@ -4 +4 @@
+-const url={WI:'ws://wm9h.asuscomm.com/ws/',AR:'wss://owrxp.ng5p.com/ws/'}[site];
++const url={MB:'ws://prairiesky.ddns.net:8073/ws/',WI:'ws://wm9h.asuscomm.com/ws/',AR:'wss://owrxp.ng5p.com/ws/'}[site];

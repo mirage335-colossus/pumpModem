@@ -1,0 +1,18 @@
+FW-raw
+74728e4abd4ef1437f5c5b95eac2118e9a96cf7095031d8e78d0381c2771e426  capture.f32le
+1f99fc738b9430c5abf71b034c09f546917b6bed1da45ac4f1a2989ce48a0852  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+FW-raw-n0.1
+0920f6106180428b298e59069828f6317200d8ab171a467f7acf7b6444d3c8b5  capture.f32le
+1f99fc738b9430c5abf71b034c09f546917b6bed1da45ac4f1a2989ce48a0852  capture.tsv
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+baseline=FW-raw raw=FW-raw shift_hz=0 method=opposite_parity_drift source_power_max_abs_difference_db=6.71088001308e-08
+raw whole 20hz windows=1290 mean_C=0.0001575194653 mean_flanks=6.58608012796e-05 signed_excess=9.16586640202e-05 excess_snr_db=1.43546512706 noise_rms_equal_flanks=0.281128016276
+raw whole 48hz windows=1290 mean_C=0.000311895890108 mean_flanks=0.000159119846501 signed_excess=0.000152776043607 excess_snr_db=-0.176690921152 noise_rms_equal_flanks=0.282063686515
+baseline whole 20hz windows=1290 mean_C=0.0001575194653 mean_flanks=6.58608012796e-05 signed_excess=9.16586640202e-05 excess_snr_db=1.43546512706 noise_rms_equal_flanks=0.281128016276
+baseline whole 48hz windows=1290 mean_C=0.000311895890108 mean_flanks=0.000159119846501 signed_excess=0.000152776043607 excess_snr_db=-0.176690921152 noise_rms_equal_flanks=0.282063686515
+paired PCM samples=26687999 baseline_rms=0.260744941753 reconstructed_added_noise_rms_before_gain=0.0429045277692 composite_rms=0.0330312871179 base_noise_correlation=-2.25132939e-05 noisy_peak=0.134225964546
+stress=FW-raw-n0.1 all_samples_match=1 seed=44909 requested_rms=0.04290587562 gain=0.125
+noisy whole 20hz windows=1290 mean_C=2.48043565416e-06 mean_flanks=1.05264343511e-06 signed_excess=1.42779221905e-06 excess_snr_db=1.32383724585 noise_rms_equal_flanks=0.03554113282
+noisy whole 48hz windows=1290 mean_C=4.92565354033e-06 mean_flanks=2.54490370588e-06 signed_excess=2.38074983445e-06 excess_snr_db=-0.289575913377 noise_rms_equal_flanks=0.0356714431014
+whole_delta_20hz_db=-0.111627881211 whole_delta_48hz_db=-0.112884992225

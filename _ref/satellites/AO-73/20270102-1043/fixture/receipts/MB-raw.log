@@ -1,0 +1,30 @@
+site MB source MB-AO73-1.s16 UTC 1798887015 1798887571 through_exclusive 1798887576 packets 9972 bytes 59831800 pass_end_utc 1798887299.49673510 variant raw
+f8550905fc0502005ec8cca71d36893b6365ede41a9988269dcd134c74dc14a2 source.s16
+4320f0a31c7b904d0b688e3661a80640d52decd541f1a8bede2f1a933f93b985 source.tsv
+891fb1aa8dc21b1d658c866a7fadb22e477680b1a4442c46256abea722704d52 source.orbit
+36c02c11697a22c21830e268f4cd33e7701ec0189059ba3c0e2f7562b3d1fdde source.acquisition
+receipt_origin_p01=1798886952.5670834
+receipt_origin_p99_minus_p01_s=0.18300008773803711
+packet_rows=9972
+source_samples=29915900
+first_source_frame=2996780
+last_source_frame_exclusive=29684779
+first_sample_utc=1798887015
+last_sample_exclusive_utc=1798887570.9999793
+output_samples=26687999
+minimum_predicted_usb_hz=12903.721340000629
+maximum_predicted_usb_hz=14059.349779993296
+modeled_rf_reference_shift_hz=0
+assumed_packet_latency_s=0
+fitted_clock_correction_s=0
+fitted_frequency_correction_hz=0
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69 session.txt
+1016661ab07e576d697c22d23580d827c30bb98444b5c230b778bded8191d09d capture.tsv
+c9c94d16909d03ec0732148d73606124607be2e8982f2c9c0316e293e628bb49 capture.f32le
+offset_hz=2000.000000 uplink_hz=435142000.000000 downlink_hz=145958000.000000 AF_hz=1775.000000
+calendar=0 waveform=6 looks=80 copies=7 blind=7 page=0 address=1 FEC=0 word_s=286.72 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=1 waveform=6 looks=40 copies=6 blind=8 page=0 address=1 FEC=0 word_s=122.88 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=2 waveform=6 looks=20 copies=6 blind=7 page=0 address=1 FEC=0 word_s=61.44 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=3 waveform=6 looks=10 copies=6 blind=7 page=0 address=1 FEC=0 word_s=30.72 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+calendar=4 waveform=6 looks=2 copies=3 blind=5 page=0 address=1 FEC=0 word_s=3.072 rf_shift=4.3514e+08 AF=1775 channel=AO-73/scheduled
+callback_rows=11120 samples=26687999 exact_source_samples=26687999 max_time_grid_error_s=2.38418579102e-07 min_search_radius_hz=5802.46654974 max_search_radius_hz=5829.54370241 audio_end_minus_qualified_end_s=271.503244162

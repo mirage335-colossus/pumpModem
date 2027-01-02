@@ -1,0 +1,84 @@
+input=local-evidence/ao73-20270102/west/CA-AO73-1.adpcm
+receipt_cutoff_exclusive=1798887385
+analyzed_prefix_bytes=12057550
+first_sample_utc=1798886886.30808
+assumed_lag_s=0.17
+packet_origin_p99_minus_p01_s=0.105000019073486
+train_parity=0
+mid=3.84 n=18 offset=6684
+mid=11.52 n=16 offset=6684
+mid=19.2 n=17 offset=6696
+mid=26.88 n=16 offset=6716
+mid=34.56 n=17 offset=6704
+mid=42.24 n=18 offset=6724
+mid=49.92 n=18 offset=6724
+mid=57.6 n=18 offset=6752
+mid=65.28 n=18 offset=6748
+mid=72.96 n=17 offset=6744
+mid=80.64 n=16 offset=6728
+mid=88.32 n=17 offset=6748
+mid=96 n=16 offset=6760
+mid=103.68 n=18 offset=6752
+mid=111.36 n=18 offset=6760
+mid=119.04 n=18 offset=6780
+mid=126.72 n=18 offset=6796
+mid=134.4 n=17 offset=6784
+mid=142.08 n=17 offset=6792
+mid=149.76 n=16 offset=6788
+mid=157.44 n=17 offset=6788
+mid=165.12 n=17 offset=6780
+mid=172.8 n=18 offset=6788
+mid=180.48 n=18 offset=6792
+mid=188.16 n=18 offset=6808
+mid=195.84 n=18 offset=6812
+mid=203.52 n=16 offset=6796
+mid=211.2 n=17 offset=6780
+mid=218.88 n=16 offset=6776
+mid=226.56 n=17 offset=6776
+mid=234.24 n=18 offset=6780
+mid=241.92 n=18 offset=6776
+mid=249.6 n=18 offset=6772
+mid=257.28 n=18 offset=6772
+mid=264.96 n=17 offset=6744
+mid=272.64 n=16 offset=6732
+mid=280.32 n=17 offset=6728
+mid=288 n=5 offset=6740
+train_parity=1
+mid=3.84 n=17 offset=1200
+mid=11.52 n=18 offset=1208
+mid=19.2 n=18 offset=1212
+mid=26.88 n=18 offset=1200
+mid=34.56 n=18 offset=1188
+mid=42.24 n=16 offset=1184
+mid=49.92 n=17 offset=1188
+mid=57.6 n=16 offset=1208
+mid=65.28 n=17 offset=1208
+mid=72.96 n=18 offset=1208
+mid=80.64 n=18 offset=1212
+mid=88.32 n=18 offset=1224
+mid=96 n=18 offset=1208
+mid=103.68 n=17 offset=1208
+mid=111.36 n=16 offset=1196
+mid=119.04 n=17 offset=1196
+mid=126.72 n=16 offset=1204
+mid=134.4 n=18 offset=1184
+mid=142.08 n=18 offset=1180
+mid=149.76 n=18 offset=1176
+mid=157.44 n=18 offset=1184
+mid=165.12 n=17 offset=1168
+mid=172.8 n=17 offset=1164
+mid=180.48 n=16 offset=1168
+mid=188.16 n=17 offset=1164
+mid=195.84 n=17 offset=1180
+mid=203.52 n=18 offset=1176
+mid=211.2 n=18 offset=1164
+mid=218.88 n=18 offset=1176
+mid=226.56 n=18 offset=1172
+mid=234.24 n=16 offset=1168
+mid=241.92 n=17 offset=1176
+mid=249.6 n=16 offset=1184
+mid=257.28 n=17 offset=1196
+mid=264.96 n=18 offset=1188
+mid=272.64 n=18 offset=1188
+mid=280.32 n=18 offset=1192
+mid=288 n=6 offset=1180

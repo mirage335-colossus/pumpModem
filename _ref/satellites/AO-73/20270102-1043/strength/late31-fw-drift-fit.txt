@@ -1,0 +1,84 @@
+input=local-evidence/ao73-20270102/texas/AO73FW-1.s16
+receipt_cutoff_exclusive=1798887410
+analyzed_prefix_bytes=68855800
+first_sample_utc=1798886692.59058
+assumed_lag_s=0.1
+packet_origin_p99_minus_p01_s=0.0995001792907715
+train_parity=0
+mid=3.84 n=17 offset=3024
+mid=11.52 n=18 offset=3016
+mid=19.2 n=18 offset=3028
+mid=26.88 n=18 offset=3036
+mid=34.56 n=18 offset=3048
+mid=42.24 n=17 offset=3056
+mid=49.92 n=16 offset=3064
+mid=57.6 n=17 offset=3084
+mid=65.28 n=16 offset=3100
+mid=72.96 n=18 offset=3076
+mid=80.64 n=18 offset=3052
+mid=88.32 n=18 offset=3032
+mid=96 n=18 offset=3036
+mid=103.68 n=17 offset=3032
+mid=111.36 n=17 offset=3020
+mid=119.04 n=16 offset=3016
+mid=126.72 n=16 offset=3040
+mid=134.4 n=17 offset=3048
+mid=142.08 n=18 offset=3064
+mid=149.76 n=18 offset=3068
+mid=157.44 n=18 offset=3072
+mid=165.12 n=18 offset=3064
+mid=172.8 n=16 offset=3068
+mid=180.48 n=17 offset=3060
+mid=188.16 n=16 offset=3064
+mid=195.84 n=17 offset=3072
+mid=203.52 n=18 offset=3084
+mid=211.2 n=18 offset=3108
+mid=218.88 n=18 offset=3128
+mid=226.56 n=18 offset=3152
+mid=234.24 n=17 offset=3156
+mid=241.92 n=16 offset=3184
+mid=249.6 n=17 offset=3180
+mid=257.28 n=16 offset=3172
+mid=264.96 n=18 offset=3172
+mid=272.64 n=18 offset=3192
+mid=280.32 n=18 offset=3196
+mid=288 n=6 offset=3188
+train_parity=1
+mid=3.84 n=18 offset=2272
+mid=11.52 n=16 offset=2288
+mid=19.2 n=17 offset=2272
+mid=26.88 n=16 offset=2264
+mid=34.56 n=17 offset=2264
+mid=42.24 n=18 offset=2276
+mid=49.92 n=18 offset=2252
+mid=57.6 n=18 offset=2248
+mid=65.28 n=18 offset=2252
+mid=72.96 n=17 offset=2260
+mid=80.64 n=16 offset=2276
+mid=88.32 n=17 offset=2288
+mid=96 n=16 offset=2292
+mid=103.68 n=18 offset=2300
+mid=111.36 n=18 offset=2304
+mid=119.04 n=18 offset=2296
+mid=126.72 n=18 offset=2304
+mid=134.4 n=17 offset=2312
+mid=142.08 n=17 offset=2332
+mid=149.76 n=16 offset=2352
+mid=157.44 n=17 offset=2352
+mid=165.12 n=17 offset=2360
+mid=172.8 n=18 offset=2328
+mid=180.48 n=18 offset=2304
+mid=188.16 n=18 offset=2304
+mid=195.84 n=18 offset=2292
+mid=203.52 n=16 offset=2296
+mid=211.2 n=17 offset=2292
+mid=218.88 n=16 offset=2276
+mid=226.56 n=17 offset=2288
+mid=234.24 n=18 offset=2304
+mid=241.92 n=18 offset=2308
+mid=249.6 n=18 offset=2304
+mid=257.28 n=18 offset=2304
+mid=264.96 n=17 offset=2300
+mid=272.64 n=16 offset=2312
+mid=280.32 n=17 offset=2316
+mid=288 n=5 offset=2300

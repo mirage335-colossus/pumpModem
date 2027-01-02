@@ -1,0 +1,15 @@
+DATAPUMP-MATRIX-CAPTURE 1
+rate=48000
+channels=1
+format=f32le
+key_material=excluded
+receiver_payloads=excluded
+satellite_channel=AO-73/scheduled
+sample_correction_ppm=0
+frequency_correction_hz=0
+calendar_count=5
+calendar=0 waveform=6 coded_mfsk=1 copies=7 looks=80 cells_per_tone=1 iq_rate=8000 word_seconds=286.72000000000003 audio_center_hz=1775 nominal_shift_hz=0 position_pool=0 wide_if=0 wide_eme=0 fm_compact=0 so131_narrow=0 address_mode=1 fec_channel=0 epoch=0 hopping=0 rf_shift_hz=435140225 mfsk_message_words=0 mfsk_blind_limit=7 mfsk_page_search=0 mfsk_sparse_utc=0
+calendar=1 waveform=6 coded_mfsk=1 copies=6 looks=40 cells_per_tone=1 iq_rate=8000 word_seconds=122.88 audio_center_hz=1775 nominal_shift_hz=0 position_pool=0 wide_if=0 wide_eme=0 fm_compact=0 so131_narrow=0 address_mode=1 fec_channel=0 epoch=0 hopping=0 rf_shift_hz=435140225 mfsk_message_words=0 mfsk_blind_limit=8 mfsk_page_search=0 mfsk_sparse_utc=0
+calendar=2 waveform=6 coded_mfsk=1 copies=6 looks=20 cells_per_tone=1 iq_rate=8000 word_seconds=61.439999999999998 audio_center_hz=1775 nominal_shift_hz=0 position_pool=0 wide_if=0 wide_eme=0 fm_compact=0 so131_narrow=0 address_mode=1 fec_channel=0 epoch=0 hopping=0 rf_shift_hz=435140225 mfsk_message_words=0 mfsk_blind_limit=7 mfsk_page_search=0 mfsk_sparse_utc=0
+calendar=3 waveform=6 coded_mfsk=1 copies=6 looks=10 cells_per_tone=1 iq_rate=8000 word_seconds=30.719999999999999 audio_center_hz=1775 nominal_shift_hz=0 position_pool=0 wide_if=0 wide_eme=0 fm_compact=0 so131_narrow=0 address_mode=1 fec_channel=0 epoch=0 hopping=0 rf_shift_hz=435140225 mfsk_message_words=0 mfsk_blind_limit=7 mfsk_page_search=0 mfsk_sparse_utc=0
+calendar=4 waveform=6 coded_mfsk=1 copies=3 looks=2 cells_per_tone=1 iq_rate=8000 word_seconds=3.0720000000000001 audio_center_hz=1775 nominal_shift_hz=0 position_pool=0 wide_if=0 wide_eme=0 fm_compact=0 so131_narrow=0 address_mode=1 fec_channel=0 epoch=0 hopping=0 rf_shift_hz=435140225 mfsk_message_words=0 mfsk_blind_limit=5 mfsk_page_search=0 mfsk_sparse_utc=0

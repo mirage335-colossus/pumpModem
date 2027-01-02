@@ -1,0 +1,95 @@
+AO-73 central receivers, 2027-01-02 UTC
+
+The nominal 145.958 MHz downlink falls at 11 kHz in the requested fixed USB
+recording. Each client asked for a 145,947,000 Hz dial, 90–23,000 Hz audio
+passband, –150 dB squelch and 48,000 samples/s mono. These are requests.
+Actual filter response, gain control, oscillator error and network delay
+remain uncalibrated. Coverage of the time interval establishes transport
+only. In particular, the satellite set before the word ended at both sites.
+
+Each OpenWebRX connection required allow_audio_recording=true for audio.
+The recording client removed the packet type byte and concatenated the
+remaining original audio bytes. The matching headerless .tsv rows give
+host arrival time in Unix ms, cumulative bytes and USB dial Hz. Raw .s16
+is mono signed little-endian PCM. Concatenate .s16.00 and .s16.01 in that
+order before decoding. OpenWebRX .adpcm has 8-byte SYNC headers and up to
+1,001 encoded bytes per block, with two samples per encoded byte. Capture
+logs contain host Unix ms. Public status.json extracts retain the advertised
+site, software and matching profiles. The host clock is not a receiver
+sample clock. Avoid inserting silence merely for packet arrival jitter.
+
+The original client was Node 20.19.2 with ws 8.18.1. To reconstruct the
+acquisition source, apply capture-ao73.patch to central/capture.cjs from
+_ref/satellites/JO-97/20270102-0340/web. The AR, WI and WI2 logs used this
+version. The MB and WI3 runs each applied their own additional patch to
+that common base. The first argument identified the site, the second
+specified a file prefix of the log stem followed by -AO73, and the final
+numeric suffix indicates connection attempt. The client selected another
+profile only when alone. A logged restore is a request sent to the server.
+
+MB   VE4CA, Blumenort, Manitoba
+ws://prairiesky.ddns.net:8073/ws/
+49.6012, −96.6971, advertised 268 m ASL
+The sole client switched from 7 MHz to the 2m Ham profile with a center
+of 145.98 MHz and sample rate of 3.2 MS/s. Predicted elevation peaked
+before this capture, fell through 10° near 10:52:44 and reached the
+geometric horizon near 10:54:52. About 83 seconds of the word followed
+that crossing. Later audio can serve as a noise or interference control.
+
+WI   WM9H, Milwaukee, Wisconsin
+ws://wm9h.asuscomm.com/ws/
+43.0004, −88.025, advertised 200 m ASL
+The first session found the receiver occupied at 129 MHz, then closed
+without audio. Two reconnects also closed. Trailing spaces on the two
+empty error messages in WI.monitor were trimmed. Public metrics subsequently
+showed zero users. The sole WI2 client initially selected 142–144 MHz by
+matching the upper band edge in the name. The frequency bounds check
+prevented recording there. WI2 timed out and requested the previous profile.
+WI3 explicitly preferred the Ham 144–146MHz profile with a 145 MHz
+center and 2.048 MS/s. The nominal downlink is just 66 kHz below the
+digital upper band edge. The tuner response there was not measured.
+Elevation fell through 10° near 10:54:00, and predicted set near 10:56:07
+preceded the word end by about eight seconds.
+
+AR   NG5P, Sherwood, Arkansas
+wss://owrxp.ng5p.com/ws/
+34.81, −92.21, advertised 166 m ASL
+The initial profile was centered on 14.1 MHz and a second client was
+present. The remote user count was global. An unused second tuner could
+not be established from that count.
+The site never reported us alone. The client stopped at its original
+10:56:13 deadline without changing profile or capturing audio. This was
+1.848 seconds before the end of the observed playback window.
+
+Timing conventions
+
+The GUI playback window used for packet bracketing is 10:51:28.128 to
+10:56:14.848 UTC. For each stream, p01_origin_unix_s is the first
+percentile of host receipt time minus cumulative sample duration at
+48 kHz. The p99 minus p01 spread characterizes arrival timing and sample
+clock variation together. tx_bracket_max_gap_ms is the longest interpacket
+arrival gap intersecting the word, provided the capture brackets it.
+A dash means there was no complete time bracket. Elevations use the
+AO-73 station predictions in this experiment, with no terrain adjustment.
+
+The Manitoba and Wisconsin maps bracket the full observed playback
+interval. Maximum arrival gaps intersecting this interval were 227 ms
+and 224 ms respectively. Both monitors contain the end-of-pass tail
+to distinguish a possible observed signal from the local noise floor.
+A remote receiver finding no signal after its geometric set would be
+expected even while this transmitter remained visible to AO-73.
+
+Capture endings and checks
+
+Both clients reached the 11:01 UTC stop. Manitoba requested restoration
+of the original 7 MHz profile. Milwaukee had another user and the client
+left the shared profile unchanged. Both local teardowns follow the logged
+capture-end events. The final packet cursors match both original byte
+counts. The Milwaukee stream contains 14,949 full blocks and a nine-byte
+partial block, all with a valid SYNC prefix and ADPCM index. The two
+Manitoba parts concatenate byte-for-byte to the original. SHA256SUMS
+covers the individual archive files. The original streams have these
+SHA-256 digests before splitting.
+
+e028beaca0e59e9a1acf56e3c96dd23f1ed3b72e74c37663836f577bf6561571  MB-AO73-1.s16
+3af1fe753c9751fd5ee721498b6f4e490870c28a62cbcef9cfb6f0590d36a100  WI3-AO73-1.adpcm

@@ -1,0 +1,30 @@
+{
+  "receiver": {
+    "name": "Wellsburg, WV - MW,HF,VHF/UHF",
+    "gps": {
+      "lat": 40.27759435984271,
+      "lon": -80.54064859181572
+    },
+    "asl": 400,
+    "location": "Wellsburg, WV"
+  },
+  "version": "v1.2.134",
+  "profiles": [
+    [
+      "VHF-UHF -",
+      {
+        "name": "144.0 - 146.0MHz - 2m Ham",
+        "center_freq": 145000000,
+        "sample_rate": 2000000
+      }
+    ],
+    [
+      "VHF-UHF -",
+      {
+        "name": "146.0 - 148.0MHz - 2m Ham",
+        "center_freq": 147000000,
+        "sample_rate": 2100000
+      }
+    ]
+  ]
+}

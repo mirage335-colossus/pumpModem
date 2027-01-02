@@ -1,0 +1,17 @@
+trial=FW-flat source=FW-flat expectation=word full_auto=0 shift=0 utc_shift=0 noise=0 expected_ordinal=878362836 expected_payload=1004
+8966ee853a137d4c4b1d5b68ff30ccadf95b0f66f0d0461a76b1bd682ec77d69  session.txt
+276c3e7d5459e6fac11a1a11c8efe56263ad3b2d887933ba7e2e493f9c804a7f  capture.tsv
+dbe26a5da600e83de7a0a68df6d294d66d725cbd98fc12d16c20e8c68bb96e2f  capture.f32le
+manifest_calendars=5 operational_index=0 calendars=1 looks=80 blind=7 rf_shift=435140225 audio_center=1775 sample_ppm=0 correction_hz=0 workspace_bytes=8613752832
+scout sample=2200 offset=-4300 prior=-4300 supported=0
+scout sample=1073000 offset=-3281.25 prior=-4300 supported=1
+scout sample=1149800 offset=-3187.5 prior=-4300 supported=1
+scout sample=1399000 offset=-2906.25 prior=-4300 supported=1
+scout sample=1964600 offset=-2765.625 prior=-4300 supported=1
+scout sample=2407800 offset=-2578.125 prior=-4300 supported=1
+scout sample=2460600 offset=-2484.375 prior=-4300 supported=1
+receipt=0 ordinal=878362836 score=10.2927541733 cutoff=8.90846252441 carrier=156.25 first_sample=585752 word_end_sample=2879741 missing_prefix=0 missing_suffix=0 pass_end=0 no_room=0 gui_completion=0 payload=1004
+receipt=3 ordinal=878362976 score=0 cutoff=0 carrier=0 first_sample=4361294 word_end_sample=4361294 missing_prefix=0 missing_suffix=0 pass_end=1 no_room=1 gui_completion=4
+scout sample=4363586 offset=-4300 prior=-4300 supported=0
+SUMMARY shift=0 date_shift=0 noise_rms=0 DATA=1 complete=1 gui_complete=1 gui_pass_end_complete=1 gui_partial=0 gui_pending=0 interrupted=0 interrupted_data=0 interrupted_admitted=0 pass_end=1 no_room=1 gaps=1 maximum=10.2927541733 cutoff=8.90846252441 workers=2 route=CPU received=4447570 scored_through=4442928 peak_backlog=1463660 seconds=51.388224369
+exit=0
