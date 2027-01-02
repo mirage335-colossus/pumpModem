@@ -1334,6 +1334,14 @@ recordings in `_ref/`. None of these checks needs a connected radio.
 
 #### RS-44 recorded receive checks
 
+For the **2 January 2027 UTC** pass, use the [dated replay instructions](../_ref/satellites/RS-44/20270102-0150/replay/README.md#reproduce-offline)
+and [desktop evidence](../_ref/satellites/RS-44/20270102-0150/desktop/README.md).
+The [study harness](../_ref/satellites/RS-44/20270102-0150/replay/harness.md)
+checks DATA at address 878347131. Its `word` assertion checks payload,
+address and cutoff. Verify `complete=1 pass_end=1 no_room=1` separately
+in each positive result. The commands below use the **1 January** address
+and a different capture.
+
 The regular Matrix group checks the capture reader, replay transport,
 GUI file service, recorder end reasons, TX logging and receiver tracking.
 For the [archived Colorado field recording](../_ref/satellites/RS-44/20270101-0125/README.md),

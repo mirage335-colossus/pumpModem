@@ -30,6 +30,22 @@ An early check used receipts before Unix second 1798854968, a timing range of �
 
 Run [measure.sh](measure.sh) with Bash from the repository root for the four continuous sources, then compare the generated series and buckets. The native estimator's [synthetic checks](snr-self-test.txt) cover noise-only and injected tones. To regenerate the expected pattern, use the same C++ options and libraries as the [native harness](../replay/harness.md), replacing its test source with [generate_reference.cpp](../../20270101-0125/pass/reference/generate_reference.cpp) and choosing a separate output executable. Run that executable with argument `1798854924.288`. This reproduced the stored reference byte for byte. Run `python3 summarize.py` and `python3 plot.py` in this directory to reproduce the statistics and figure.
 
+### Early observations and interrupted recordings
+
+The archive audit regenerated the following 1,251 rows from the original early packet prefixes. All five fit reports matched the saved field results except for the input path. These tables show what the approximately 44 s prefix supported before the full recording existed. They overlap later analyses of the same signal. A rejected alignment cannot supply a reception estimate, even if individual windows contain energy.
+
+| Site and recording | Per-window table | Early fit |
+|---|---:|---|
+| Loveland LV2 | [339 rows](LV-early-series.csv) | [−360 Hz](LV-early-fit.txt), accepted |
+| Arkansas NG5P | [336 rows](NG5P-early-series.csv) | [−994 Hz](NG5P-early-fit.txt), accepted |
+| New York | [292 rows](NY-early-series.csv) | [Rejected](NY-early-fit.txt) |
+| West Virginia | [284 rows](WV-early-series.csv) | [Rejected](WV-early-fit.txt) |
+| New Mexico NM3 segment 3 | No series | [Insufficient windows](NM2-early-fit.txt) |
+
+To reproduce the early estimates, use the site-to-recording mapping in [measure.sh](measure.sh), with NM2 mapped to [NM3 segment 3](../web/west/NM3-RS44-3.adpcm). Use [excerpt.py](../replay/excerpt.py) with cutoff `1798854968` for each site. Give the native estimator the resulting audio, map and orbit, the same reference and UTC opening as in the main analysis, and arguments `fit .17 -1 2 -3000 3000`.
+
+For the two longer New Mexico checks, pass each original ADPCM and corresponding TSV directly to the estimator with [NM2.orbit](../geometry/NM2.orbit), the same reference, opening and fit arguments. The rerun reproduced [segment 3's failure](NM3-3.run), [segment 4's rejected fit](NM3-4-fit.txt) and its [diagnostic series](NM3-4-series.csv). The receiver-site name NM2 and the recorder connection prefix NM3 identify different aspects of this observation.
+
 ## Sensitivity of the desktop replay
 
 The [native paired evaluator](if-snr/paired.cpp) compares the +3000 Hz tracked input before and after adding noise. The [measurement](if-snr/measurement.txt) contains 3,535 matched windows. With the same time samples and fixed residual, SNR in 20 Hz fell from +10.66 to **+6.83 dB** and in 48 Hz from +8.00 to **+4.17 dB**. The decrease was 3.83 dB in both apertures. The first estimate for the noisy input corresponds to about −14.14 dB in 2.5 kHz if noise is flat and signal energy is conserved. This is a successful single realization. It cannot locate a receiver threshold or show general reliability.

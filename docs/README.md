@@ -53,6 +53,11 @@ preserves the 15 web-radio recordings, Matrix tone and SNR measurements,
 scheduled IC-7100 transmit observations, GUI replay evidence and reception
 limits from a near-zenith pass. The [Auto link comparison](../_ref/satellites/RS-44/20270101-link-budget/AUTO.md)
 checks the original reservation and each web receiver's measured word.
+The [2 January RS-44 pass](../_ref/satellites/RS-44/20270102-0150/README.md)
+links the original recordings from five sites, [final IC-7100 readouts](../_ref/satellites/RS-44/20270102-0150/station/closeout/README.md),
+[tone SNR graph](../_ref/satellites/RS-44/20270102-0150/analysis/snr.svg)
+and three ordinary GUI decodes. The [replay results](../_ref/satellites/RS-44/20270102-0150/replay/README.md)
+show where the tracked Wide IF receiver succeeded and missed.
 The [Matrix pass study](../_ref/satellites/20270101-matrix-admission/README.md)
 explains the **6 dB Matrix satellite default** and compares word energy
 and instantaneous reserve over a week of passes.

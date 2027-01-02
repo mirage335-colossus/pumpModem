@@ -282,6 +282,14 @@ GUI's element epoch was unverified. The older local orbit differed by at
 most 0.266 Hz at Cedar Park during the reservation. The shared cache was
 updated after the pass.
 
+The [54 station display readings](../_ref/satellites/RS-44/20270102-0150/station/README.md#displayed-doppler-during-the-pass)
+show the transmit dial moving 4098 Hz during playback. The 38 TX-side
+samples including preparation agreed with the integer-second orbit model
+within 10 Hz. These are displayed settings. The [final window](../_ref/satellites/RS-44/20270102-0150/station/closeout/README.md)
+retained the four meter summaries and DATA address with no TX scheduled.
+The [trial table](../_ref/satellites/RS-44/20270102-0150/replay/native-trials.tsv)
+preserves the original expectations and outcomes for all 21 native attempts.
+
 The [independent recordings](../_ref/satellites/RS-44/20270102-0150/web/README.md)
 from Loveland and NG5P each yielded DATA 1004 at the correct address and
 completed at the qualified local pass end. Neither site had room for a

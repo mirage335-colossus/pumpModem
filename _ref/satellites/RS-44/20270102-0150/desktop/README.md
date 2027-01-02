@@ -24,6 +24,8 @@ The executable was the private locked copy
 `912dde4317e7bbb2ff5abd64362646d89bcd6b49bdf9e0dbf6fd4258f5f7746e`.
 No shared build or application source was changed for these checks.
 
+The [final station process](../station/closeout/identity.txt) had the same digest. The Linux executable embeds `local metadata v3 | build revision b8a00390a29b (working tree modified)`. Its GNU build ID is `8f7a7a4695aa5f072af185b8d3c763524ccabf53` and its ELF compiler comment identifies GCC 14.2.0 (Debian 14.2.0-19). The [preceding RS-44 replay](../../20270101-wideif/desktop/README.md) also identifies this binary. The working tree included changes after the named base revision. A clean build at that revision has not been shown to reproduce the executable.
+
 All three runs used the ordinary Satellite Matrix page and **Replay pass** action,
 the native file chooser, public Amateur key, FEC 0 and GPU off. The saved-pass
 service restored all five public calendars, with DATA durations of 491.520,
@@ -138,9 +140,14 @@ RS44_REPLAY_DISPLAY=:4266 bash \
   "$PWD/local-evidence/rs44-20270102/trials/LV-raw/capture.tsv"
 ```
 
-Use a fresh private run for each input. The locked executable and generated
-captures serve the current replay investigation. The original recordings,
-builders and input identities provide their reconstruction provenance.
+Use a fresh private run for each input. The launcher requires the original
+hash-matched executable, retained locally outside Git. It opens the file,
+saves the opening view and waits for the application to exit. The final
+GUI and Info views were captured separately. A different build can use
+**Replay pass** with the same regenerated `capture.tsv`. Record that
+build's digest and compare its results with [the original cases](status.tsv).
+The [input reconstruction](../replay/README.md#what-the-repository-reproduces)
+works without the original executable.
 Temporary desktop settings, intermediate screenshots and private runtime files
 were removed after the results were retained here. The six final screenshots
 remain unmodified. [Evidence checksums](evidence.sha256) identify the retained

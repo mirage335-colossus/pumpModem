@@ -2,6 +2,14 @@
 
 The [ordinary GUI replays](../desktop/README.md) test the application. The separate [native test](harness.md) runs just the public 160-look calendar so the same noisy pass can be compared across sites and displacements. All decisions use the compiled receiver. The expected text, ordinal, tone list and measured offsets are absent from the replay input. The test compares decoded DATA against ordinal 878347131 and payload 1004 after acquisition. The [plan](../plan.md) predates transmission.
 
+## Trial index
+
+The [21 native trials](native-trials.tsv) include **13 exact completions**, **seven scored misses** and **one rejection before scoring**. Each row links by filename to its [original log](results/). These trials reuse the same recordings. The counts cannot estimate a delivery rate. The [three ordinary GUI outcomes](../desktop/status.tsv) are a separate check.
+
+The original `word` or `none` assertions disagreed with six scored outcomes. Five `word` runs missed (New York, West Virginia, −3000 Hz added and raw noise at 0.52 and 1.0 RMS). The 0.26 RMS raw run returned the exact word despite its `none` assertion. The raw +6000 Hz mixer rejection has no detector score. `NA` means unavailable or inapplicable.
+
+The table distinguishes a modeled RF displacement before filtering from a first-mixer change at the receiver. Added noise RMS precedes the common gain. The PCM hash identifies the **file** the harness opened. A noise test reusing a clean file adds noise inside the harness. A fixture with a noise suffix already contains the noise, so its log reports zero further addition. `receiver_s` comes from the native summary and `elapsed_s` from the timed command. Peak backlog and gap counts are the original receiver counters.
+
 ## Recorded downlink
 
 | Original 435.622 MHz USB recording | Maximum detector score | Result |
@@ -49,6 +57,12 @@ Noise uses seed 44909, one realization per setting. RMS is on the original float
 | [+3000 Hz, ×0.25](../desktop/LV-3000-n260q-gui.png) | 0.26 | GUI | `ab3pi`, complete |
 
 For the [unscaled +3000 Hz float case](results/LV-3000-n260.build) 44,281 samples exceeded unit magnitude. [Half scale](results/LV-3000-n260half.build) still left two. The GUI used [quarter scale](results/LV-3000-n260q.build) with peak 0.579499 and no clipping. The [paired input measurement](../analysis/README.md#sensitivity-of-the-desktop-replay) found a 3.83 dB loss of tone SNR in both apertures. The [60 s clock error](results/LV-raw-clock.log) gave 6.0861 and no DATA. The [raw +6000 Hz first-mixer control](results/LV-raw-mixer.log) failed the physical band-edge guard before scoring. With a [centered tracked input](results/LV-0-mixer.log) the same mixer control reached the detector and scored 5.1936 with no DATA.
+
+## What the repository reproduces
+
+An offline check used a clean Git export from `554b829dabf07c90eb4d2bb0cf51d22284c10235` containing the original archive and closeout. The [repository input hashes](inputs-from-repository.sha256) cover the earlier recording tools, IF measurement, patches' base sources, local builder headers and related inputs outside this study directory. Check them from the repository root with `sha256sum -c _ref/satellites/RS-44/20270102-0150/replay/inputs-from-repository.sha256`. If a dependency later changes, the cited revision identifies its bytes. These are source and data identities, separate from the historical [built tools](tools.sha256).
+
+Using the exported files and local C++ compiler, FFTW and Python, the check reproduced the packet inventory, ALSA report, all 13 analysis CSVs present at that revision, SNR summary, graph and matched IF report byte for byte. The audit also recovered [four early diagnostic series](../analysis/README.md#early-observations-and-interrupted-recordings). The three desktop cases matched all nine recorded hashes for the PCM files, tuning maps and public manifests. Both source patches yielded the recorded C++ source hashes. This checked the reconstruction from the saved orbit tables and keyed reference. It did not repeat the on-air event, rebuild the historical GUI or rerun the receiver decisions. The [desktop record](../desktop/README.md#receiver-and-isolation) explains the original executable requirement.
 
 ## Reproduce offline
 

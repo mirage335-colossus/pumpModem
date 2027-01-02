@@ -2076,6 +2076,15 @@ reference, and available raw PO, ALC, SWR and Vd observations. Unavailable
 readings are marked. A preflight without observed keying is identified
 separately. Check the paired codec before arming.
 
+For a field test, enable [**Log TX**](#log-a-scheduled-transmission)
+before arming if you need the meter timeline. After the pass, capture
+the entire scrollable **Pass and radio** pane before closing the window
+or starting another transmission. The [2 January example](../_ref/satellites/RS-44/20270102-0150/station/closeout/README.md)
+retained the opening setting and peaks after the radio disappeared.
+The earlier [mixer restoration reading](../_ref/satellites/RS-44/20270102-0150/station/README.md#clock-and-audio)
+was no longer on screen. Keep independent downlink recordings for a
+simplex station. Playback completion alone cannot confirm delivery.
+
 On 31 December 2026 at Cedar Park, the normal GUI
 confirmed CI-V PTT and started playback with both PCM channels at
 −23 dB. The operator saw almost no Po. Raising both to −12 dB during
@@ -3374,6 +3383,18 @@ frequency and time alignment. See [thresholds, controls and remaining
 limitations](validation.md#matrix-interference-reception).
 
 ### RS-44 acquisition replay
+
+The [2 January 2027 UTC test](../_ref/satellites/RS-44/20270102-0150/README.md)
+shows why **total residual error** matters. After Doppler and the RS-44
+trim, Loveland still measured about −352 Hz and Arkansas about −992 Hz.
+In the tracked Loveland replay, adding −3000 Hz put the signal about
+352 Hz beyond the −3000 Hz search edge. That trial missed. Adding
+−2640 Hz instead placed it near the edge and the [ordinary GUI](../_ref/satellites/RS-44/20270102-0150/desktop/README.md)
+recovered the word. The same GUI recovered a +3000 Hz displacement
+with [3.83 dB of added SNR loss](../_ref/satellites/RS-44/20270102-0150/analysis/README.md#sensitivity-of-the-desktop-replay).
+These are individual trials on real web audio with modeled tuning and an
+HF filter measurement. Keep site-specific errors separate from any
+common satellite correction.
 
 For the 1 January 2027 UTC pass, see the
 [fixed-dial Loveland replay and TX reconstruction](../_ref/satellites/RS-44/20270101-wideif/README.md).
