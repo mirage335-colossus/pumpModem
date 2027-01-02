@@ -16,6 +16,32 @@ The [192-tone reference](observed-tones.tsv) uses the actual opening observed at
 
 The two sites see different residuals. They include receiver frequency errors as well as any spacecraft and station terms. Relative received strength mixes both legs with terrain, antennas, spacecraft gain, SDR filtering, AGC, local interference and noise. The observations cannot assign an absolute path loss to either leg. The bandwidth conversion assumes locally flat noise and the same captured signal energy. The 48 Hz check shows why that is only an approximation, especially for drifting tones.
 
+## Web receiver margins
+
+The two successful web receivers both cleared the **6 dB planning reserve** on a comparison of whole-word energy. Loveland's noise trials suggest less usable decoding margin than this calculation implies.
+
+| Receiver | Estimated whole-word C/N₀ | Margin above modeled requirement | Surplus after 6 dB reserve |
+|---|---:|---:|---:|
+| Loveland, Colorado | 23.58 dB-Hz | +9.92 dB | **+3.92 dB** |
+| NG5P, Arkansas | 25.08 dB-Hz | +11.43 dB | **+5.43 dB** |
+
+Use the [full-word 20 Hz rows](summary.tsv) with linear power pooled across valid windows. Add `10 log₁₀(20)` to the excess SNR in dB to estimate C/N₀ in dB-Hz. Subtract the [13.651 dB-Hz reference requirement](../../20270101-link-budget/README.md#what-the-operator-saw) for the same 491.52 s RS-44 word, including its 10 s fade allowance. Subtract 6 dB once more for surplus. The table uses unrounded inputs. The [scheduler](../../../20270101-matrix-admission/README.md#calculating-the-word-margin) also considers the distribution of energy across interleaved placements and possible launch times. The table compares the recorded word to the reference requirement without reconstructing those scheduling decisions.
+
+NG5P had **1.50 dB** more estimated C/N₀ than Loveland in 20 Hz. There was no corresponding Arkansas noise sweep. New York and West Virginia yielded no DATA and failed the independent tone checks. The interrupted New Mexico recordings gave no reliable whole-word estimate. A miss alone cannot quantify the shortfall.
+
+### How much additional noise could the receiver tolerate?
+
+| Loveland input | Added noise RMS before gain | SNR decrease | Outcome |
+|---|---:|---:|---|
+| [Original USB](../replay/results/LV-raw-n260.log) | 0.26 | 2.95 dB estimated | Decoded |
+| [Original USB](../replay/results/LV-raw-n520e.log) | 0.52 | 6.89 dB estimated | No DATA |
+| [Original USB](../replay/results/LV-raw-n1000e.log) | 1.00 | 11.87 dB estimated | No DATA |
+| [Tracked IF, +3000 Hz added](#sensitivity-of-the-desktop-replay) | 0.26 | 3.83 dB measured | GUI decoded |
+
+For the original USB cases the expected decrease is `10 log₁₀(1 + σ² × 20 / (24000 × N))` dB. Here σ is the added white-noise RMS, 24,000 Hz is the one-sided bandwidth at 48 ksample/s and `N = 5.794590389 × 10⁻⁵` is the original mean 20 Hz flank power on the same PCM scale. The two stronger trials applied a common ×0.125 gain to signal and noise. The tracked IF trial has its own filtered baseline. Its measured decrease compares the shifted input with and without noise.
+
+**About 3–7 dB** is a provisional range for Loveland's practical decoding margin on this recording. It spans the last raw success and first raw miss with one noise seed. It gives neither a confidence interval nor a guaranteed threshold. The receiver score and cutoff are unitless. Acquisition, interference and the timing of fades can consume several decibels of the estimated energy margin. This pass supports retaining the 6 dB reserve and checking for optimistic predictions on more recordings before applying a fixed correction to either leg or other satellites.
+
 ## SNR and independence checks
 
 The [native estimator](../../20270101-0125/pass/snr/tone_snr.cpp) uses 250 ms Hann windows every 125 ms, excludes tone transitions, clipping and severely late packet regions, and compares each expected 20 Hz aperture with eight equal flank apertures. The 48 Hz variant uses four other bands. Overlapping windows are correlated. A positive individual estimate can arise from noise.

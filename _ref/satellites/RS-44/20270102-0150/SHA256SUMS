@@ -1,5 +1,5 @@
 91feac1cfd3f8732562a6b55ae1284a7a33f169dd356c9c338b84df988728d83  ./.gitattributes
-ddd4dde83acb17b7fa03e022b13cdb3dafe187deb38633103bf8c897b87828d8  ./README.md
+cce8abd861fd89ce143e986c0d2873ec53d1b7721ac6f855c1bf51d8d66645da  ./README.md
 0a335901094234ce79439ec0c7172506449aa6dce6a194c83aff6adb4ff3e59d  ./analysis/AR-1s-frozen20.csv
 bd9694af2df25f80fd55d2a6a6bf769e898e3f4d0b267830f23f430ab0c6ba8f  ./analysis/AR-1s-frozen48.csv
 0dc27c9888d949d252db61080bfca6f9b712df0d70e6373f463d812316f12650  ./analysis/AR-fit.txt
@@ -24,7 +24,7 @@ a7007afaa4b649870b8f32de8bc609322ac4a0a4bb2776962fc7d187453d6f50  ./analysis/NY-
 4aa33b1c0de079b8109cae5554e5d88fc447c106761d841c4598129ac9032c6f  ./analysis/NY-early-series.csv
 2e26e2b3eac2804838c21e402abbcaf7e4f8c69130aff7464953d55fdcaa8bc1  ./analysis/NY-fit.txt
 f252703d82bb44c2e140f375c2ddce6cd0f193bbe5469fa4a27bf571c4c052a0  ./analysis/NY-series.csv
-608e92b5d46a9f572ba30c446dc80fcef1c286885042d4b7f33075e447db6d80  ./analysis/README.md
+080cb92126f3c79781b2bbe5b672a56574fcfb86c4abfcf2b15d7c94b2102b5c  ./analysis/README.md
 f2dca2f5a821f9c6794723bd859346ee31ce56cc3f5485f656961f15a511d463  ./analysis/WV-1s-frozen20.csv
 3b9c19a5381be5e1326d49b4829ed0ea7526d8eeaa67940967ce50043e790de8  ./analysis/WV-1s-frozen48.csv
 c25a65fdbf3bb31027e210aa93741126dadb04fcdef3685f3090a6f5ca681cb3  ./analysis/WV-early-fit.txt

@@ -11,6 +11,7 @@
 | [Desktop evidence](desktop/README.md) | The normal GUI displays [the raw result](desktop/LV-raw-gui.png), [the negative edge](desktop/LV--2640-gui.png) and [the shifted, noisy result](desktop/LV-3000-n260q-gui.png) |
 | [Replay matrix](replay/README.md) and [native trial table](replay/native-trials.tsv) | Exact decisions, displaced signals, noise levels, failures and reproduction commands |
 | [Relative power by second](analysis/README.md) | Cross-checked tone fits, linear-power averages, valid and missing observations, late checks and wrong-tone controls |
+| [Web receiver margins](analysis/README.md#web-receiver-margins) | Whole-word estimates above the 6 dB reserve and the smaller observed tolerance to added noise at Loveland |
 
 ## Clock, orbit and transmission
 
