@@ -28,6 +28,9 @@ public:
     struct Hooks {
         std::function<void(const std::function<std::size_t(std::span<float>)>&,
                            std::stop_token)> playback;
+        // Fraction of the selected speed used for a complete device pull.
+        // Runs on the sink thread, before that pull returns.
+        std::function<void(double)> playback_ratio;
     };
     explicit Speaker(std::string device, Hooks hooks={});
     ~Speaker();

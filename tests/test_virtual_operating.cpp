@@ -415,21 +415,31 @@ void process_audio_round_trip() {
 
     monitor_discontinuities(host);
     vr::set_speed(6);
-    // Listen to the same guest used by the native FT8 decoder. Only the
-    // local monitor should hear this 500 Hz translated probe at 3 kHz.
-    std::atomic_bool heard_probe=false;
+    const auto probe_deadline=std::chrono::steady_clock::now()+2s;
+    while(host->speed()!=6&&std::chrono::steady_clock::now()<probe_deadline)
+        std::this_thread::sleep_for(1ms);
+    check(host->speed()==6,"probe started before the host applied 6x");
+    // Listen to the same guest used by the native FT8 decoder. Its 500 Hz
+    // probe reaches 3 kHz at full speed. Under load the monitor adapts
+    // to the sustained radio rate. Test the exact bin for each full pull.
+    double ratio=0.,peak_correlation=0.,peak_hz=0.;
     CloseMonitor close;
     vr::monitor("default",{[&](const auto& next,std::stop_token stop) {
         vr::Samples block{};
         auto due=std::chrono::steady_clock::now();
         while(!stop.stop_requested()&&next(block)==block.size()) {
-            if(!heard_probe&&tone_correlation(block,3'000,vr::sample_rate)>.4)heard_probe=true;
+            if(ratio>0.&&ratio<=1.&&peak_correlation<=.4) {
+                const auto hz=3'000*ratio;
+                const auto score=tone_correlation(block,hz,vr::sample_rate);
+                if(score>peak_correlation){peak_correlation=score;peak_hz=hz;}
+            }
+            ratio=0.;
             // The sink consumes 960 frames every 20 ms, including while
             // the accelerated radio is preparing the next group of packets.
             due+=20ms;
             std::this_thread::sleep_until(due);
         }
-    }});
+    },[&](double step){ratio=step;}});
     vr::launch_guest(true);
     check(vr::guests() == 1, "host did not register its separate guest process");
 
@@ -450,7 +460,8 @@ void process_audio_round_trip() {
         });
 
     vr::monitor("disabled");
-    check(heard_probe,"speaker missed the pitch-shifted guest probe after satellite skips");
+    std::cout<<"guest probe "<<peak_hz<<" Hz, correlation "<<peak_correlation<<'\n';
+    check(peak_correlation>.4,"speaker missed the pitch-shifted guest probe after satellite skips");
     check(blocking_contract, "virtual capture did not publish its bounded backpressure contract");
     check(received.size() == frames, "host did not receive a complete guest audio interval");
     check(std::all_of(received.begin(), received.end(), [](float x) { return std::isfinite(x); }),

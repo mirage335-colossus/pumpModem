@@ -244,15 +244,16 @@ bool relay_packet(auto& scene,std::array<Input,3>& stations,const RelayFixture& 
     return generated_during_key;
 }
 
+unsigned occurrences(std::string_view text,std::string_view term) {
+    unsigned count=0;
+    for(auto p=text.find(term);p!=text.npos;p=text.find(term,p+term.size()))++count;
+    return count;
+}
+
 void relay_diagnostics_explain_one_outcome_per_attempt() {
     if(!supported())return;
     const auto fixture=relay_fixture();
     struct Stop {~Stop(){stop();}} stop_on_exit;
-    const auto occurrences=[](std::string_view text,std::string_view term) {
-        unsigned count=0;
-        for(auto p=text.find(term);p!=text.npos;p=text.find(term,p+term.size()))++count;
-        return count;
-    };
     for(unsigned test=0;test<5;++test) {
         start_host(fixture.start);
         auto stations=relay_stations(fixture);
@@ -784,6 +785,102 @@ void independent_dials_hear_one_satellite_translator() {
           "out-of-band uplink leaked through the relay into USB or wide IF");
 }
 
+void linear_satellite_rf_window_is_anonymous_and_bounded() {
+    if(!supported())return;
+    constexpr RelayTranslation session{44909};
+    const double start = std::chrono::duration<double>(
+        std::chrono::sys_days(std::chrono::year{2026}/12/26).time_since_epoch()).count() +
+        13 * 3600 + 40 * 60;
+    start_host(start);
+    struct Stop { ~Stop(){stop();} } stop_on_exit;
+    Scene scene(session);
+    SatellitePaths translated(session);
+    Input tx,rx;
+    tx.id=30;tx.transmitting=1;
+    tx.radio=Radio{.tx_hz=145965000.,.latitude=30.5052,.longitude=-97.8203,
+                   .site_valid=1,.norad=44909,.tx_mode=Mode::lsb};
+    rx.id=31;rx.listening=1;
+    rx.radio=Radio{.rx_hz=435640000.,.latitude=32.74884,.longitude=-105.9776,
+                   .site_valid=1,.norad=44909};
+    for(std::size_t n=0;n<block_size;++n)
+        tx.samples[n]=float(.5*std::cos(2*std::numbers::pi*1500*n/sample_rate));
+    std::array<Input,2> stations{tx,rx};
+    std::array<Output,2> outputs{};
+    for(unsigned block=0;block<501;++block) {
+        const double utc=start+block*.02;
+        const auto path=translated.path(stations[0].radio,stations[1].radio,utc);
+        check(path.has_value(),"missing public RS-44 diagnostic fixture path");
+        stations[1].radio.rx_hz=path->carrier_hz;
+        scene.mix(stations,outputs,utc);
+    }
+    const auto report=bug_report();
+    check(occurrences(report,"relay RF-window")==1&&
+          report.find("sat=44909")!=std::string::npos&&
+          report.find("RF=present")!=std::string::npos&&
+          report.find("signal_dBFS=")!=std::string::npos&&
+          report.find("floor_dBFS=")!=std::string::npos,
+          "linear satellite window omitted anonymous modeled signal and background");
+    check(report.find("435640000")==std::string::npos&&
+          report.find("30.5052")==std::string::npos&&
+          report.find("-97.8203")==std::string::npos,
+          "linear satellite window exposed dials or site coordinates");
+    scene.idle(start+10.02);
+    check(occurrences(bug_report(),"relay RF-window")==2,
+          "unkey did not close the remaining partial window");
+    stop();
+    check(bug_report().empty(),"linear satellite window survived its virtual station");
+
+    start_host(start+20.);
+    Scene no_listener(session);
+    // Two overlapping spacecraft must close independently. An arbitrary
+    // station-supplied number cannot create an event in the shared report.
+    auto other=tx;
+    other.id=tx.id+1;
+    other.radio.norad=43803;
+    no_listener.mix(std::array{tx,other},outputs,start+20.);
+    other.radio.norad=1234567;
+    no_listener.mix(std::array{tx,other},outputs,start+20.02);
+    const auto first_close=bug_report();
+    check(occurrences(first_close,"relay RF-window")==1&&
+          first_close.find("sat=43803 RF=no-listener")!=std::string::npos,
+          "overlapping transmissions closed the wrong satellite window");
+    no_listener.idle(start+20.04);
+    const auto both=bug_report();
+    check(occurrences(both,"relay RF-window")==2&&
+          both.find("sat=44909 RF=no-listener")!=std::string::npos,
+          "unexpected anonymous satellite window count on unkey");
+    stop();
+
+    start_host(start+40.);
+    Scene missing_site(session);
+    stations[0].radio.site_valid=0;
+    stations[1].listening=1;
+    const double missing_start=start+40.;
+    missing_site.mix(stations,outputs,missing_start);
+    missing_site.idle(missing_start+10.02);
+    const auto missing=bug_report();
+    check(missing.find("missing-site")!=std::string::npos&&
+          missing.find("RF=absent")!=std::string::npos,
+          "linear satellite window hid a missing transmitter site or modeled path");
+    stop();
+
+    start_host(start+60.);
+    Scene empty_audio(session);
+    stations[0].radio.site_valid=1;
+    stations[0].samples.fill(0.f);
+    const double quiet_start=start+60.;
+    const auto quiet_path=translated.path(stations[0].radio,stations[1].radio,quiet_start);
+    check(quiet_path.has_value(),"missing quiet-signal fixture path");
+    stations[1].radio.rx_hz=quiet_path->carrier_hz;
+    empty_audio.mix(stations,outputs,quiet_start);
+    empty_audio.idle(quiet_start+10.02);
+    const auto quiet=bug_report();
+    check(quiet.find("RF=absent")!=std::string::npos&&
+          quiet.find("signal_dBFS=")==std::string::npos,
+          "zero transmitter audio was reported as a received satellite signal");
+    stop();
+}
+
 double noise_power(int db) {
     Scene scene;
     Input rx;
@@ -1037,6 +1134,7 @@ int main() {
         retune_and_receive_interruptions_discard_old_tails();
         if_output_preserves_rf_sideband_placement();
         independent_dials_hear_one_satellite_translator();
+        linear_satellite_rf_window_is_anonymous_and_bounded();
         added_noise_is_independent_and_scaled_to_the_replay_floor();
         near_threshold_calibration_stays_fixed_during_the_link();
         known_cn0_calibration_uses_the_replay_noise_floor();

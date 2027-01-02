@@ -736,8 +736,15 @@ selected Default after a time jump and received no speaker samples with
 modem capture closed. It now receives samples between capture sessions,
 across another jump and after returning from muted speeds. It exercises
 both a transient device error and reselection after persistent failure.
-At 6× a guest's translated 500 Hz probe reaches the monitor at 3 kHz.
-The modem receives the 500 Hz probe and decodes the guest's FT8 message.
+At a sustained 6× a guest's translated 500 Hz probe reaches the monitor
+at 3 kHz. With 6× requested under load, two runs missed the fixed 3 kHz
+check. A further run reproduced the miss after waiting for the station
+to apply the speed change. One measured pull correlated
+at 0.704 near 2,600 Hz, with zero monitor drops or underruns. The check
+now uses the exact resampling step for each complete pull and retains
+the same correlation threshold. The modem must independently receive
+the 500 Hz probe and decode the guest's FT8 message. The monitor's
+playback algorithm is unchanged.
 
 The [speaker test](../tests/test_virtual_speaker.cpp) uses a 700 Hz tone
 with peak amplitude 0.0008. Measured output RMS was 0.0721, about
@@ -835,6 +842,62 @@ check recorder gain, retuning, loud appended intervals and a preserved
 interferer. Exact presets keep their original scale. No original archive
 is required by the regression. Neither the historical guest report nor
 these replays establish which conditions applied in the original session.
+
+#### Virtual Matrix satellite exchange
+
+The [two-process Matrix check](../tests/test_virtual_matrix_gui.cpp)
+uses the [30 December elements](../tests/virtual_satellite_elements.cpp)
+for RS-44 near 01:35:58 UTC on 1 January 2027. Starting on a virtual
+radio exposed an ordering error. The first poll used to discard the
+new Track Matrix selection as it released the previous source. The
+source is now reconciled before applying the requested operation.
+Neither application reselects Track to rescue the test.
+
+The host keeps the unedited Self site. The guest applies a separate
+Round Rock site. Both use 18 dBi tracking antennas, Shortest and an
+agreed 45 dB-Hz Shared C/N₀. The native CPU receiver runs with the
+ordinary independent clocks, pass model and public quiet checks. The
+host requests 6× and schedules one ten-bit word. A two-second synthetic
+FLAC range clip has an indexed RMS of 0.095 over 24 kHz, about 46.5 dB
+above the model reference before conversion. With Noise at −60 dB the
+guest displayed `t` and the exact bits `1100001111`. With Noise at +30 dB
+it advanced at least 140 scored seconds across DATA and the five quiet
+slots without an additional input gap or a closed message. The check
+compares the gap count with its value before DATA, since the initial
+tune can itself cause a gap. The rounded modeled floors were −66 and
+−36 dBFS. Both hosts reported a
+satellite return and played the transmission. Neither receives guest
+decisions. Auxiliary reception can add separate history rows.
+
+An earlier exploratory run with installed verticals, Shortest and
+independent link estimates played a 261.1 s word without guest closure.
+The live estimates and scheduled word durations differed. Shortest alone
+does not ensure compatible profiles. The run did not isolate the effect
+of profile selection from fading.
+The [RF scene tests](../tests/test_virtual_scene.cpp) separately cover
+missing sites, zero input, overlapping spacecraft and unkeying.
+
+**Accelerated Auto.** The [longer run](building.md#virtual-matrix-satellite-checks)
+leaves both antennas, Shared C/N₀ and Pass use on Auto. On the same pass
+the sender booked a 491.52 s word. Before pacing, the guest left the
+channel without closure at a scored position of 2,661,188 samples with
+4,861,508 samples of backlog. At 8 kHz that is about 608 s of queued
+and unscored input combined. The count includes acquisition support and
+cannot by itself measure processor delay. The live virtual converter now
+waits when at least one 16,384-sample batch is queued for the scorer.
+The threshold applies to the queue alone. A packet can cross it, and
+the scorer can hold its own batch and full observation history. Real
+audio and saved-pass replay retain their previous queue policy.
+
+In the first paced run the guest closed a ten-bit episode at pass end,
+showed the intended text and reported zero remaining backlog. The test
+expected the bits view to open by default. A qualified pass end opens
+the text first, so the longer check now explicitly selects Info. The
+repeat passed with the exact text and bits and the no-room qualification.
+It took about 429 wall seconds at a requested 6× on a busy machine.
+The two runs used independent oscillator draws. This is a regression
+check, not a controlled measurement of the effect size or a guarantee
+for other passes, spacecraft or real radios.
 
 #### Virtual Bug reports
 
@@ -1012,8 +1075,10 @@ change samples used by the decoder.
 The [paced speaker test](../tests/test_virtual_speaker.cpp) initially
 counted 23,185 silent samples and no recovered pulls at 6× requested and
 2× supplied. The operating probe also missed its 3 kHz tone with an
-unpaced sink. The revised test consumes each 960-frame buffer over
-20 ms and retains the same pitch requirement. The first clock and plot
+unpaced sink. The first correction paced each 960-frame buffer over
+20 ms and retained the 3 kHz requirement. The later
+[adaptive pitch check](#moving-a-split-satellite-pair-and-monitoring-virtual-audio)
+accounts for sustained rates below 6×. The first clock and plot
 checks still expected a 1× reset and a 512-sample FM display. They now
 exercise a separate reset and a complete 1,024-sample row across the
 turn. The initial partial-send check jumped to the earliest rise even

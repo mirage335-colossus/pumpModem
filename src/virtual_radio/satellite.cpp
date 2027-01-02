@@ -30,7 +30,6 @@ using satellite::Orbit;
 using satellite::Position;
 using satellite::Site;
 constexpr double c_km_s=299792.458;
-constexpr double default_lat=30.503322, default_lon=-97.801092;
 
 // The simulator's regenerative spacecraft has one hidden, immutable truth
 // trajectory. It is reconstructed from the publication when the local
@@ -72,12 +71,11 @@ Orbit regenerative_truth(const Orbit& publication) {
     return Orbit(gp);
 }
 
-bool finite_site(const Radio& r) {
-    return std::isfinite(r.latitude)&&std::isfinite(r.longitude)&&std::isfinite(r.altitude_m)&&
+bool valid_site(const Radio& r) {
+    return r.site_valid&&std::isfinite(r.latitude)&&std::isfinite(r.longitude)&&std::isfinite(r.altitude_m)&&
         std::abs(r.latitude)<=90&&std::abs(r.longitude)<=180&&std::abs(r.altitude_m)<100000;
 }
 Site site_of(const Radio& r) {
-    if(!r.site_valid)return {default_lat,default_lon,0};
     return {r.latitude,r.longitude,r.altitude_m};
 }
 double wrap_delta(double a,double b) {
@@ -319,7 +317,7 @@ std::optional<satellite::Orbit> SatellitePaths::regenerative_orbit(std::uint32_t
 
 std::optional<SatelliteLink> SatellitePaths::path(const Radio& tx,const Radio& rx,double utc) {
     if(!impl_||!std::isfinite(utc)||!std::isfinite(tx.tx_hz)||!std::isfinite(rx.rx_hz)||
-       !finite_site(tx)||!finite_site(rx)||!std::isfinite(tx.power_w)||tx.power_w<0||tx.power_w>5000)return {};
+       !valid_site(tx)||!valid_site(rx)||!std::isfinite(tx.power_w)||tx.power_w<0||tx.power_w>5000)return {};
     impl_->refresh();
     const Impl::Entry* chosen=nullptr;
     double tx_offset=0;
@@ -400,7 +398,7 @@ std::optional<SatelliteLink> SatellitePaths::path(const Radio& tx,const Radio& r
 }
 
 bool SatellitePaths::listen(const Radio& rx,double utc,Samples& out,std::uint32_t id) {
-    if(!impl_||id>=max_stations||!(utc>0&&utc<1e11)||!finite_site(rx)||
+    if(!impl_||id>=max_stations||!(utc>0&&utc<1e11)||!valid_site(rx)||
        !std::isfinite(rx.rx_hz)||rx.rx_mode==Mode::fm||rx.rx_mode==Mode::am)return false;
     // Only modes with contemporary FT4 slots in satellite::Traffic.
     if(rx.norad!=44909&&rx.norad!=43803&&rx.norad!=39444&&rx.norad!=43700)return false;

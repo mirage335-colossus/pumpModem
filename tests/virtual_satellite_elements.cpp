@@ -5,7 +5,7 @@
 
 namespace datapump::satellite {
 std::map<int, Elements> builtin_elements() {
-    return {
+    std::map<int, Elements> dated{
         {25544, {"1 25544U 98067A   26364.53800415  .00009054  00000-0  16600-3 0  9991",
             "2 25544  51.6326  48.2203 0006412 184.6044 175.4887 15.50065009602193",
             GeneralPerturbations{25544, 1.79863528355856e+09, 51.6326, 48.2203, 0.00064118,
@@ -23,5 +23,11 @@ std::map<int, Elements> builtin_elements() {
             GeneralPerturbations{59112, 1.79862637063824e+09, 97.5595, 170.0011, 0.00034798,
                 192.6177, 167.5005, 15.81817391, 0.00061617846, 0.00125261, 0}}},
     };
+    // The GUI initializes every catalog entry, including unrelated modes.
+    // Keep the dated orbits above even when the packaged predictions change.
+    dated.merge(std::map<int, Elements>{
+#include "../src/satellite/elements.inc"
+    });
+    return dated;
 }
 } // namespace datapump::satellite

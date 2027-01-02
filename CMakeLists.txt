@@ -1113,7 +1113,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     add_executable(virtual_starter EXCLUDE_FROM_ALL tools/virtual_starter.cpp)
     target_link_libraries(virtual_starter PRIVATE datapump_gui_application datapump)
     set_target_properties(virtual_starter PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/starter")
-    foreach(_case audio archive flac gui operating pass recording replay rig sample_clock satellite scene speaker transport)
+    foreach(_case audio archive flac gui matrix_gui operating pass recording replay rig sample_clock satellite scene speaker transport)
       add_executable(test_virtual_${_case} tests/test_virtual_${_case}.cpp)
       target_compile_options(test_virtual_${_case} PRIVATE -UNDEBUG)
       target_link_libraries(test_virtual_${_case} PRIVATE datapump_gui_application
@@ -1122,6 +1122,23 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/${_case}")
       add_test(NAME virtual_${_case} COMMAND test_virtual_${_case})
       set_tests_properties(virtual_${_case} PROPERTIES LABELS "gui" TIMEOUT 35 SKIP_RETURN_CODE 77)
+    endforeach()
+    target_sources(test_virtual_matrix_gui PRIVATE tests/virtual_satellite_elements.cpp)
+    add_test(NAME virtual_matrix_gui_noise COMMAND test_virtual_matrix_gui)
+    set_tests_properties(virtual_matrix_gui virtual_matrix_gui_noise PROPERTIES
+      LABELS "gui;matrix" TIMEOUT 360 RUN_SERIAL TRUE SKIP_RETURN_CODE 77
+      ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/virtual-tests/matrix_gui/data"
+      FAIL_REGULAR_EXPRESSION "Matrix virtual failure")
+    set_property(TEST virtual_matrix_gui_noise APPEND PROPERTY ENVIRONMENT "DATAPUMP_TEST_MATRIX_NOISE=1")
+    # The opt-in Auto profile includes a 491.52 s word and the rest of its pass.
+    set_tests_properties(virtual_matrix_gui PROPERTIES TIMEOUT 750)
+    foreach(_case virtual_matrix_gui virtual_matrix_gui_noise)
+      set(_expected "Matrix virtual guest decoded")
+      if(_case STREQUAL "virtual_matrix_gui_noise")
+        set(_expected "Matrix virtual guest rejected")
+      endif()
+      set_tests_properties(${_case} PROPERTIES PASS_REGULAR_EXPRESSION
+        "${_expected}.*Matrix virtual host played|Matrix virtual host played.*${_expected}")
     endforeach()
     target_compile_definitions(test_virtual_gui PRIVATE
       SONATE_IF_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellites/SONATE-2/20270101-1105")

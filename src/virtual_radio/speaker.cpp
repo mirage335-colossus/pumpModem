@@ -395,6 +395,7 @@ struct Speaker::Impl {
                 }
                 (transmitting?tx:rx).apply(std::span(current).first(end));
             }
+            if(hooks.playback_ratio)hooks.playback_ratio(step);
             return produced;
         };
         audio::Options options;

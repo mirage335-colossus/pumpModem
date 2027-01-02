@@ -108,7 +108,11 @@ host stations. See the [runtime requirements](building.md#virtual-radio-on-nativ
   2 s/1 s (2×), 6 s/1 s (6×), 1 h/1 min (60×), or 1 day/1 min (1,440×).
   These are upper limits. The host advances in 960-sample intervals at
   48 kHz and waits for each station. A slow decoder or an active transmitter
-  waiting for its next samples slows the group. The 1,440× setting asks for
+  waiting for its next samples slows the group. A live Matrix satellite
+  listener asks the source to wait when its converter already has 16,384
+  IQ samples queued for scoring. This keeps an accelerated pass from
+  running far ahead of the receiver. The receiver still retains the full
+  observation history needed to acquire long words. The 1,440× setting asks for
   as much acceleration as the current work permits, up to that limit.
   See the [measured single-station example](validation.md#virtual-transceiver).
   Choosing **1×** continues from the current simulated time at normal
@@ -194,7 +198,12 @@ identify activity to someone who already knows about the experiment.
   `n10` rounds the local length up in ten-bit units. Packed lengths can
   differ from editor byte counts. `CPU_s` is cumulative process CPU time
   since attachment, summed across threads. Matrix includes CPU and GPU
-  assignment counts, workers and sample backlog where measured. A
+  assignment counts, workers and sample backlog where measured. Its
+  `samples` count is the scored position in the current capture. Check
+  `input_gaps` before interpreting that position as continuous reception.
+  A satellite `RX-observation` means the listener stopped after scoring
+  input without reporting a message. It cannot tell whether anyone sent
+  one. A capture error can produce `RX-failed` even with no DATA. An
   `RX-closed` event marks receiver closure before deferred attachment
   checks. Legacy observations can be individual characters. An unmeasured
   backend gives no evidence of accelerator use. Reports omit hardware
@@ -210,19 +219,30 @@ identify activity to someone who already knows about the experiment.
   approximate peak elevation and `screened` opportunities. For a
   scheduled Tunnel page, `headroom_dB` reports the smaller of the
   uplink and downlink planning margins across active keys. The downlink
-  margin already includes the requested reserve. The header shows current settings, which
-  may have changed since transmission. Compare each `p` with the
+  margin already includes the requested reserve. For Matrix satellite,
+  `headroom_dB` is the planned minimum receive margin left after the
+  requested reserve. The header shows current settings, which may
+  have changed since transmission. Compare each `p` with the
   corresponding relay emission or rejection and its reason.
   `uplink_residual_Hz` and `downlink_residual_Hz` show the largest signed
   deviations in magnitude from the predicted tuning, rounded to 25 Hz.
 * Host `RF-window` rows describe the simulator's RF mix across eligible
-  listeners. They do not identify an individual guest. Wait for the
-  four-second position to close before copying the last summary.
+  listeners. They do not identify an individual guest. SONATE-2 uses
+  four-second public positions. For Matrix and other analog satellite
+  transmissions, a window closes after ten simulated seconds or when
+  the transmitter unkeys. Match the public satellite number with the
+  guest's local receiver events. Wait for the window to close before
+  copying the last summary.
   `no-listener` means no eligible receiver was listening during that
   window. `absent` means listeners were present but the model provided
   no return to them. A `missed-key` has no transmitted field to measure.
-  The levels are
-  equivalent real RMS in dBFS, rounded to 3 dB, before receive filtering.
+  `range-noise` marks a representative recording and `preset` marks
+  overlapping recorded spectrum. The levels are equivalent real RMS
+  in dBFS, rounded to 3 dB. Analog windows average the sum of individual
+  link powers over listener blocks carrying a signal. This includes the
+  modeled path and per-link filters. It precedes the shared AM/FM receive
+  filter and detector. Overlapping signals can interfere even at high
+  summed power.
   `modeled_CN0_dBHz` compares the carrier with the reference noise in a
   24 kHz band, including added noise. It cannot measure interference inside
   a recording. A return in the mix never establishes a decode.
@@ -426,22 +446,30 @@ holds the gain through fades. A new terrestrial transmission can apply
 an updated budget. This is a stress target, with no guarantee
 of a decode or an absolute sensitivity calibration for every modem.
 Stored PCM stays exact. A DPVTR range row supplies representative
-background with unknown recorder gain. For the packet satellite receiver,
-one fixed gain maps the quietest indexed RMS of that playlist to the
+background with unknown recorder gain. All virtual receivers use the
+same conversion, including Matrix, Satellite Tunnel, Fast and Legacy.
+One fixed gain maps the quietest indexed RMS of that playlist to the
 modeled noise density, using its recorded bandwidth. For example, the
 reference RMS over 24 kHz is 0.00045. A 2.4 kHz recording therefore has
 a reference RMS of about 0.000142. Recorded samples and flat fill use
 the same factor before mixing. A louder interval stays louder across
-retuning, repeats and appended clips. The satellite signal is independent
-of this conversion. Exact-frequency presets retain their recorded levels.
+retuning, repeats and appended clips. This conversion precedes AM/FM
+detection and leaves live transmissions and generated callers alone.
+**Noise** uses the converted background level. Exact-frequency presets
+retain their recorded levels even when the dial only partially overlaps.
 An absent or unusable RMS estimate leaves the original scale in place.
 This is an assumed reference. The archive cannot establish absolute RF
-noise power, and persistent interference can bias the estimate.
+noise power, and persistent interference can bias the estimate. Keep
+recorder gain consistent when appending to the same playlist. A gain
+change between clips looks like a real change in conditions.
 
 For an analog satellite link, select the same catalogued spacecraft on
 both stations and use its uplink and downlink during a common pass.
-Each Matrix radio transmits and listens at its own **Self** site, including
-an unedited default or saved location. [Matrix](matrix-satellite.md#set-a-reception-area)
+Each radio transmits and listens at its own **Self** site, including
+an unedited default or saved location. Without a valid applied site
+the model supplies no live satellite path or synthetic satellite caller.
+Fast follows the site and antenna of the active satellite tuning owner.
+[Matrix](matrix-satellite.md#set-a-reception-area)
 and [Satellite Tunnel](satellite-tunnel.md#automatic-target-schedule) use
 their normal broadcast scheduling rules in virtual sessions. **Other**
 can exclude a pass but cannot move the broadcast or either radio.
@@ -451,8 +479,16 @@ applies to both planners. **Auto** means 0 dBi. All gains through 5 dBi
 use the installed vertical. Above 5 dBi the planner assumes a tracking
 directional antenna.
 
-For a Matrix LEO transmission, each radio's own **Gain (dBi)** determines
-its field on its leg. The sender's **Peer RX gain** is a planning input
+For Matrix, check that both stations show **Track Matrix** and agree
+on the satellite, channel and pass settings. Leave **Pass use** on
+**Auto** for the public receive calendars. With **Shortest** in
+Developer mode, agree on **Shared C/N₀** or verify the exact waveform
+on both radios. Independent link estimates can pick different word
+durations even on the same pass. See the
+[two-station RS-44 check](validation.md#virtual-matrix-satellite-exchange).
+
+For Matrix and Legacy LEO tracking, each radio's own **Gain (dBi)**
+determines its field on its leg. The sender's **Peer RX gain** is a planning input
 only. A vertical keeps its declared gain, pays the 3 dB installation
 allowance once and uses the signed antenna projection. Near zenith
 the simulated null can exceed the planner's 12 dB pattern limit.

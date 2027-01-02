@@ -121,6 +121,25 @@ void matrix_relay_identity() {
     matrix.select(F::satellite_target,"auto");
     check(!matrix.radio_index()&&!relay(),"Auto retained a stale relay with no active tuning");
     matrix.selected(false);
+    legacy.selected(true);
+    legacy.satellite_page(true);
+    const ScanStation local_station{{32.74884,-105.9776,1100},5,std::chrono::steady_clock::now()};
+    legacy.adopt_station(local_station);
+    legacy.set_station_gain("6");
+    legacy.set_satellite_tracking(true);
+    check(legacy.satellite_tracking(),"Legacy satellite tracking did not start");
+    for(const auto modem:{"legacy","fast"}) {
+        const auto radio=virtual_settings(legacy,matrix,fast,tunnel,modem,true,false);
+        check(radio.site_valid&&radio.tx_site_valid&&radio.latitude==local_station.site.latitude_deg&&
+              radio.longitude==local_station.site.longitude_deg&&radio.altitude_m==local_station.site.altitude_m&&
+              radio.tx_latitude==radio.latitude&&radio.tx_longitude==radio.longitude&&
+              radio.tx_altitude_m==radio.altitude_m&&radio.antenna_gain_dbi==6.,
+              "Legacy tracking did not supply its local site and gain to the virtual radio");
+        check(virtual_settings(legacy,matrix,fast,tunnel,modem,false,false).antenna_gain_dbi==0.,
+              "Legacy satellite antenna gain leaked into terrestrial operation");
+    }
+    legacy.satellite_page(false);
+    legacy.selected(false);
     namespace vr=datapump::virtual_radio;
     vr::start_host();
     struct Stop {~Stop(){vr::stop();}} stop;

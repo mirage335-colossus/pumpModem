@@ -1217,8 +1217,17 @@ struct Controller::Impl {
     bool live_listener=false, live_start_pending=false, live_ready=false;
     std::shared_ptr<datapump::virtual_radio::Endpoint> virtual_rx_endpoint;
     std::uint64_t virtual_rx_words=0,virtual_rx_cpu_seen=0,virtual_rx_gpu_seen=0;
+    unsigned virtual_rx_norad=0;
+    bool virtual_rx_satellite=false,virtual_rx_reported=false;
     void begin_virtual_rx_evidence() {
-        virtual_rx_endpoint=live_listener?datapump::virtual_radio::endpoint():nullptr;
+        virtual_rx_endpoint=live_listener&&!survey_listener?datapump::virtual_radio::endpoint():nullptr;
+        // A pending receipt may outlive the tuning that captured it.
+        virtual_rx_satellite=on_satellite;
+        virtual_rx_reported=false;
+        virtual_rx_norad=0;
+        if(virtual_rx_endpoint&&virtual_rx_satellite)
+            if(const auto target=satellites.radio_index())
+                virtual_rx_norad=satellite::catalog()[*target].norad;
         virtual_rx_words=0;
         virtual_rx_cpu_seen=processing.cpu_assignments();
         virtual_rx_gpu_seen=processing.gpu_assignments();
@@ -1232,11 +1241,29 @@ struct Controller::Impl {
         virtual_rx_cpu_seen=cpu;virtual_rx_gpu_seen=gpu;
         const auto backend=cpu_delta&&gpu_delta?Backend::mixed:
             gpu_delta?Backend::gpu:cpu_delta?Backend::cpu:Backend::unknown;
-        record(virtual_rx_endpoint,{.modem=on_satellite?Modem::matrix_satellite:Modem::matrix,
+        record(virtual_rx_endpoint,{.modem=virtual_rx_satellite?Modem::matrix_satellite:Modem::matrix,
             .outcome=outcome,.bits=virtual_rx_words*10,.backend=backend,
-            .cpu_jobs=cpu_delta,.gpu_jobs=gpu_delta,.workers=processing.workers,
-            .backlog_samples=processing.backlog_samples,.peak_backlog_samples=processing.peak_backlog_samples});
+            .cpu_jobs=cpu_delta,.gpu_jobs=gpu_delta,.norad=virtual_rx_norad,.workers=processing.workers,
+            .backlog_samples=processing.backlog_samples,.peak_backlog_samples=processing.peak_backlog_samples,
+            .samples=static_cast<unsigned>(std::min<std::uint64_t>(
+                processing.scored_through,std::numeric_limits<unsigned>::max())),
+            .stream_breaks=processing.input_gaps});
+        virtual_rx_reported=true;
         virtual_rx_words=0;
+    }
+    void finish_virtual_rx_evidence(std::string_view terminal) {
+        if(!virtual_rx_endpoint)return;
+        using datapump::virtual_radio::Outcome;
+        // Consume the category while the terminal result and all final
+        // receipts still belong to this capture. Never retain driver text.
+        const bool cancelled=terminal=="Cancelled";
+        if(!cancelled&&terminal!="Matrix operation completed"&&terminal!="Satellite input ended")
+            record_virtual_rx(Outcome::rx_failed);
+        else if(virtual_rx_words)
+            record_virtual_rx(cancelled?Outcome::cancelled:Outcome::incomplete);
+        else if(virtual_rx_satellite&&!virtual_rx_reported&&processing.scored_through)
+            record_virtual_rx(Outcome::observation);
+        virtual_rx_endpoint.reset();
     }
     bool survey_listener=false;
     bool survey_selected() const {
@@ -5651,10 +5678,12 @@ void Controller::poll(bool satellite_visible) {
         if(impl_->scheduled_tx) {
             const bool cancelled=result.cancelled||impl_->scheduled_tx->cancel_requested;
             const bool played=waveform_played;
+            const auto* leg=impl_->satellites.live_transfer();
             virtual_radio::record(impl_->scheduled_tx->station,
-                {virtual_radio::Modem::matrix_satellite,
-                 played?virtual_radio::Outcome::played:cancelled?virtual_radio::Outcome::cancelled:
-                     virtual_radio::Outcome::tx_failed,impl_->scheduled_tx->bits,virtual_radio::Backend::cpu});
+                {.modem=virtual_radio::Modem::matrix_satellite,
+                 .outcome=played?virtual_radio::Outcome::played:cancelled?virtual_radio::Outcome::cancelled:
+                     virtual_radio::Outcome::tx_failed,.bits=impl_->scheduled_tx->bits,.backend=virtual_radio::Backend::cpu,
+                 .norad=leg?unsigned(satellite::catalog()[leg->index].norad):0u});
             const bool paired=impl_->satellites.paired_next();
             if(played&&!cancelled&&paired&&impl_->satellites.advance_ao7(impl_->satellite_clock())) {
                 // Only an explicitly queued pair can reach this transition.
@@ -5721,6 +5750,7 @@ void Controller::poll(bool satellite_visible) {
     }
     if(!impl_->terminal_status.empty()) {
         const auto terminal=std::move(impl_->terminal_status);
+        impl_->finish_virtual_rx_evidence(terminal);
         if(impl_->survey_listener&&terminal!="Cancelled") {
             impl_->satellites.error("Satellite input · "+terminal);
             if(impl_->selected&&impl_->live_selected()&&!impl_->closing) {
@@ -5850,17 +5880,6 @@ void Controller::poll(bool satellite_visible) {
                 impl_->messages.reset_pending(impl_->signals(),impl_->signal_detail());
                 impl_->open_message_ordinal.reset();
                 ++impl_->revision;
-            }
-            if(impl_->virtual_rx_endpoint&&
-               (impl_->virtual_rx_words>0||(!impl_->terminal_status.empty()&&
-                impl_->terminal_status!="Cancelled"&&impl_->terminal_status!="Satellite input ended"))) {
-                const auto outcome=impl_->terminal_status=="Cancelled"?
-                    datapump::virtual_radio::Outcome::cancelled:
-                    impl_->terminal_status.empty()||impl_->terminal_status=="Satellite input ended"?
-                    datapump::virtual_radio::Outcome::incomplete:
-                    datapump::virtual_radio::Outcome::rx_failed;
-                impl_->record_virtual_rx(outcome);
-                impl_->virtual_rx_endpoint.reset();
             }
             impl_->waterfall.interrupt();
             ++impl_->bitmap_revision;
@@ -6776,6 +6795,14 @@ void Controller::activate_impl(Command command,bool scheduled) {
                     p.scheduled_tx.emplace(Impl::ScheduledTx{*key,std::move(device),now,now+10.});
                     p.scheduled_tx->station=virtual_radio::endpoint();
                     p.scheduled_tx->bits=payload.size()*10;
+                    if(p.scheduled_tx->station) {
+                        if(const auto* leg=p.satellites.live_transfer())
+                            virtual_radio::record(p.scheduled_tx->station,{
+                                .modem=virtual_radio::Modem::matrix_satellite,.outcome=virtual_radio::Outcome::scheduled,
+                                .bits=p.scheduled_tx->bits,.norad=unsigned(satellite::catalog()[leg->index].norad),
+                                .reserve_db=leg->min_margin_db-leg->link.inputs.reserve_db,
+                                .planned_watts=leg->link.effective_watts});
+                    }
                     p.scheduled_data_receipt.clear();
                     if(!p.scheduled_tx->station)
                         p.scheduled_tx->launch_authorized=std::make_shared<std::atomic<bool>>(false);

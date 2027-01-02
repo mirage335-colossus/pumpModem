@@ -1146,6 +1146,7 @@ void SatellitePanel::source_changed() {
     // Neither a simulated tune request nor its diagnostic marks can cross
     // the boundary to the real serial port or prediction history.
     stop();
+    virtual_source_=virtual_radio::active();
     reset_observations();
     clear_diagnostics();
     live_spots_cleared_utc_.reset();
@@ -1702,6 +1703,9 @@ void SatellitePanel::model_controls() {
         field(f).visible=show&&!geo_only();
 }
 bool SatellitePanel::select(F f,std::string_view id) {
+    // Entering Satellite requests Track before the first poll. Retire
+    // the old radio's state first, or that poll cancels the new choice.
+    if(f==F::satellite_operation&&virtual_source_!=virtual_radio::active())source_changed();
     const bool leo_budget=f==F::satellite_shared_cn0||f==F::satellite_indoor_loss||
         f==F::satellite_relay_gaps||f==F::satellite_pass_use;
     if(leo_budget&&geo_only())return false;
@@ -3527,10 +3531,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                           std::optional<double> matrix_radius_hz,double receiving_word_seconds,
                           const matrix::Profile* applied_profile,bool completing_rx) {
     const bool virtual_source=virtual_radio::active();
-    if(virtual_source_!=virtual_source) {
-        source_changed();
-        virtual_source_=virtual_source;
-    }
+    if(virtual_source_!=virtual_source)source_changed();
     collect_fit();
     const auto& operation=field(F::satellite_operation).selected;
     const bool preview=operation=="preview";

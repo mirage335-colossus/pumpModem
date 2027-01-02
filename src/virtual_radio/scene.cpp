@@ -4,6 +4,7 @@
 #include "datapump/virtual_radio/replay.hpp"
 #include "datapump/virtual_radio/diagnostics.hpp"
 #include "datapump/virtual_radio/satellite.hpp"
+#include "datapump/satellite/catalog.hpp"
 #include "datapump/tunnel/sonate_page.hpp"
 #include "packet_relay.hpp"
 #include "datapump/tuning.hpp"
@@ -428,20 +429,21 @@ struct Scene::Impl {
     Replay replay;
     SatellitePaths satellites;
 
-    // One local host summary for a public SONATE-2 exchange. It combines
-    // anonymous receiver blocks without retaining station identities, sites,
-    // dials, modulation choices or samples. No summary enters an Output.
+    // A local host summary for a public satellite transmission window. It
+    // combines anonymous receiver blocks without retaining station identities,
+    // sites, dials, modulation choices or samples. No summary enters an Output.
     struct RfWindow {
-        Diagnostic event{.modem=Modem::relay,.outcome=Outcome::rf_window,.norad=59112};
-        bool active=false;
+        Diagnostic event{.modem=Modem::relay,.outcome=Outcome::rf_window};
+        bool active() const {return event.norad!=0;}
+        bool transmitter_site_missing=false;
         unsigned carrier_blocks=0;
-        double packet_energy=0,background_power=0,carrier_background_power=0;
+        double signal_energy=0,background_power=0,carrier_background_power=0;
 
         void finish() {
-            if(!active)return;
+            if(!active())return;
             if(event.rf_blocks) {
                 if(carrier_blocks) {
-                    const double real_power=packet_energy/(2.*block_size*carrier_blocks);
+                    const double real_power=signal_energy/(2.*block_size*carrier_blocks);
                     if(real_power>0)event.modeled_signal_dbfs=10.*std::log10(real_power);
                 }
                 const double floor=carrier_blocks?carrier_background_power/carrier_blocks:
@@ -451,25 +453,8 @@ struct Scene::Impl {
             record(event);
             *this={};
         }
-        void begin(std::span<const Input> stations,double utc) {
-            if(active&&utc<event.utc) {*this={};}
-            if(active&&utc>=event.utc+tunnel::sonate::spacing)finish();
-            if(active||!(utc>=0&&utc<=253402300799.))return;
-            for(const auto& input:stations) {
-                if(input.radio.tunnel_norad!=59112||!input.transmitting||!input.relay.start)continue;
-                const auto slot=tunnel::sonate::slot_at(utc);
-                // Match the relay's public coordinate for the actual first
-                // PCM block. The rig checks its deadline before PTT, so
-                // that deadline is not a bound on arrival in the mixer.
-                event.utc=slot.utc;
-                event.position=int(slot.position);
-                active=true;
-                return;
-            }
-        }
-        void observe(const Input& input,Source source,double rms,
-                     const std::optional<PacketRelay::Ray>& ray,double energy) {
-            if(!active||input.radio.tunnel_norad!=59112)return;
+        void observe(const Input& input,Source source,double rms,bool present,double energy,
+                     double offset=unmeasured) {
             ++event.rf_blocks;
             switch(source) {
             case Source::quiet:++event.rf_flat_blocks;break;
@@ -480,17 +465,63 @@ struct Scene::Impl {
             }
             const double power=rms*rms*(1.+std::pow(10.,input.radio.noise_db/10.));
             background_power+=power;
-            if(!input.radio.site_valid)++event.rf_missing_site_blocks;
-            else if(!ray)++event.rf_no_carrier_blocks;
-            if(!ray)return;
+            if(!input.radio.site_valid||transmitter_site_missing)++event.rf_missing_site_blocks;
+            else if(!present)++event.rf_no_carrier_blocks;
+            if(!present)return;
             ++carrier_blocks;
-            packet_energy+=energy;
+            signal_energy+=energy;
             carrier_background_power+=power;
-            if(!std::isfinite(event.modeled_offset_hz)||
-               std::abs(ray->offset_hz)>std::abs(event.modeled_offset_hz))
-                event.modeled_offset_hz=ray->offset_hz;
+            if(std::isfinite(offset)&&(!std::isfinite(event.modeled_offset_hz)||
+               std::abs(offset)>std::abs(event.modeled_offset_hz)))
+                event.modeled_offset_hz=offset;
         }
     } rf_window;
+    // At most one distinct spacecraft per keyed station, even when several
+    // independent passes overlap. No allocation or per-station RF history.
+    std::array<RfWindow,max_stations> analog_windows{};
+    RfWindow* analog_window(unsigned norad) {
+        for(auto& window:analog_windows)if(window.event.norad==norad)return &window;
+        return nullptr;
+    }
+    void update_windows(std::span<const Input> stations,double utc) {
+        if(rf_window.active()&&utc<rf_window.event.utc)rf_window={};
+        if(rf_window.active()&&utc>=rf_window.event.utc+tunnel::sonate::spacing)rf_window.finish();
+        for(auto& window:analog_windows)if(window.active()) {
+            if(utc<window.event.utc) {window={};continue;}
+            // Analog relays have no field clock. Close at unkey or ten seconds.
+            if(utc>=window.event.utc+10.||std::ranges::none_of(stations,[&](const Input& input) {
+                return input.transmitting&&!input.radio.tunnel_norad&&input.radio.norad==window.event.norad;
+            }))window.finish();
+            else window.transmitter_site_missing=true;
+        }
+        if(!(utc>=0&&utc<=253402300799.))return;
+        for(const auto& input:stations) {
+            if(!input.transmitting)continue;
+            if(input.radio.tunnel_norad) {
+                if(rf_window.active()||input.radio.tunnel_norad!=59112||!input.relay.start)continue;
+                // Use the actual first PCM block, not the PTT deadline.
+                const auto slot=tunnel::sonate::slot_at(utc);
+                rf_window.event.norad=59112;
+                rf_window.event.utc=slot.utc;
+                rf_window.event.position=int(slot.position);
+                continue;
+            }
+            const auto id=input.radio.norad;
+            if(!id)continue;
+            auto* window=analog_window(id);
+            if(!window) {
+                if(std::ranges::none_of(satellite::catalog(),[&](const auto& m) {
+                    return m.norad==static_cast<int>(id);
+                }))continue;
+                window=analog_window(0);
+                if(!window)continue;
+                window->event.norad=id;
+                window->event.utc=utc;
+                window->transmitter_site_missing=true;
+            }
+            if(input.radio.site_valid)window->transmitter_site_missing=false;
+        }
+    }
 
     static double light_delay(const Radio& a, const Radio& b) {
         if (!a.site_valid || !b.site_valid) return 0;
@@ -562,7 +593,7 @@ struct Scene::Impl {
         }
         sonate.advance(stations,utc,satellites);
         iss.advance(stations,utc,satellites);
-        rf_window.begin(stations,utc);
+        update_windows(stations,utc);
         for (std::size_t r = 0; r < stations.size(); ++r) {
             const auto& receiver = stations[r];
             auto& out = outputs[r];
@@ -579,6 +610,7 @@ struct Scene::Impl {
             std::array<std::complex<float>, block_size> rf{};
             const float replay_rms = nonlinear ? replay.render(receiver, utc, out, rf) :
                                                  replay.render(receiver, utc, out);
+            const auto replay_source=out.source;
             if (!nonlinear && receiver.radio.norad && !receiver.radio.tunnel_norad &&
                 (out.source == Source::quiet || out.source == Source::noise) &&
                 satellites.listen(receiver.radio, utc, out.samples, receiver.id))
@@ -587,6 +619,9 @@ struct Scene::Impl {
                 if (!std::isfinite(out.samples[n])) out.samples[n] = 0;
 
             const auto ray=(receiver.radio.tunnel_norad==59112?sonate:iss).downlink(receiver.radio,utc);
+            auto* window=receiver.radio.norad&&!receiver.radio.tunnel_norad?
+                analog_window(receiver.radio.norad):nullptr;
+            double signal_energy=0;
             for (std::size_t t = 0; t < stations.size(); ++t) {
                 const auto& transmitter = stations[t];
                 if (transmitter.id == receiver.id) continue;
@@ -690,6 +725,7 @@ struct Scene::Impl {
                 if (filter_link) link.band.configure(receiver.radio, link.last_clipped_band);
                 else if (link.band.filter_bandwidth) link.band = {};
                 const double path_gain = packet_link?channel_gain:channel_gain*link.calibrated_margin_gain;
+                const bool measure=window&&satellite_path&&transmitter.radio.norad==receiver.radio.norad;
                 for (std::size_t n = 0; n < block_size; ++n) {
                     Complex signal = path_live && block_gain > 0 ?
                         analytic_complex[t][n] : Complex{};
@@ -701,6 +737,7 @@ struct Scene::Impl {
                     link.carrier_phase = std::remainder(link.carrier_phase + dphi, tau);
                     signal *= std::polar(path_gain, link.carrier_phase + link.phase_offset);
                     if (filter_link) signal = link.band.filter_sample(signal);
+                    if(measure)signal_energy+=std::norm(signal);
                     if (nonlinear) {
                         // FM capture and AM beating depend on the vector sum
                         // at the antenna, before a single receiver detector.
@@ -717,13 +754,16 @@ struct Scene::Impl {
                 }
             }
             auto& front_end = receivers[receiver.id];
-            double packet_energy=0;
-            const bool measure_packet=rf_window.active&&receiver.radio.tunnel_norad==59112;
+            double relay_energy=0;
+            const bool measure_packet=rf_window.active()&&receiver.radio.tunnel_norad==59112;
             const bool packet=ray&&front_end.packet(receiver.radio,*ray,utc,rf,out.samples,
-                                                    measure_packet?&packet_energy:nullptr);
+                                                    measure_packet?&relay_energy:nullptr);
             const double ref = std::max(1e-9f, replay_rms);
             const double added = ref * std::pow(10., receiver.radio.noise_db / 20.);
-            rf_window.observe(receiver,out.source,ref,ray,packet_energy);
+            if(measure_packet)rf_window.observe(receiver,replay_source,ref,ray.has_value(),relay_energy,
+                                                ray?ray->offset_hz:unmeasured);
+            if(window)window->observe(receiver,replay_source,ref,
+                signal_energy>0&&std::isfinite(signal_energy),signal_energy);
             if (nonlinear) {
                 const bool recorded = out.source == Source::recording || out.source == Source::noise;
                 front_end.detect(receiver.radio, rf, recorded, ref, added, out.samples);
@@ -745,6 +785,6 @@ void Scene::mix(std::span<const Input> stations, std::span<Output> receivers, do
     impl_->mix(stations, receivers, utc);
 }
 void Scene::idle(double utc) {
-    if(impl_->rf_window.active)impl_->rf_window.begin({},utc);
+    impl_->update_windows({},utc);
 }
 } // namespace datapump::virtual_radio

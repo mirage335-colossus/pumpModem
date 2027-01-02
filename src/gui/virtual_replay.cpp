@@ -122,7 +122,7 @@ struct Replay::Impl {
         std::size_t index=std::numeric_limits<std::size_t>::max();
         struct Segment { std::size_t index; std::uint64_t end; };
         std::vector<Segment> segments;
-        float packet_scale=1.f;
+        float background_scale=1.f;
         auto segment(std::uint64_t offset) const {
             return std::upper_bound(segments.begin(),segments.end(),offset,
                 [](auto sample,const Segment& part){return sample<part.end;});
@@ -232,7 +232,7 @@ struct Replay::Impl {
             const float target=reference_noise_rms*std::sqrt(bandwidth/(sample_rate/2.f));
             // The smallest nonzero recorder estimate is one PCM count
             // in a 250 ms window. Don't amplify untrusted subnormal values.
-            choice.packet_scale=target/floor;
+            choice.background_scale=target/floor;
         }
     }
     bool read_samples(const Selection& choice,std::uint64_t offset,std::span<float> out) {
@@ -432,9 +432,11 @@ struct Replay::Impl {
             for(std::size_t i=0;i<block_size;++i)
                 if(have_noise)out.samples[i]+=rms*noise_at(sample_time+i);
         }
-        if(in.radio.tunnel_norad&&out.source==Source::noise) {
-            for(auto& sample:out.samples)sample*=choice.packet_scale;
-            rms*=choice.packet_scale;
+        if(out.source==Source::noise) {
+            // Every receiver shares the same reference. Convert both the
+            // composite background and its density before mixing live RF.
+            for(auto& sample:out.samples)sample*=choice.background_scale;
+            rms*=choice.background_scale;
         }
         return rms;
     }

@@ -4,6 +4,7 @@
 #include "matrix/controller.hpp"
 #include "fast/controller.hpp"
 #include "tunnel/controller.hpp"
+#include "scan_station.hpp"
 #include "satellite_power.hpp"
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/tunnel/mission.hpp"
@@ -22,8 +23,7 @@ using Radio=virtual_radio::Radio;
 // A virtual station's simplex radio stays at Self. A planned receiving
 // site belongs to the scheduler. A guest supplies its own radio location.
 void set_site(satellite::Site site,Radio& out) {
-    if(!std::isfinite(site.latitude_deg)||!std::isfinite(site.longitude_deg)||
-       !std::isfinite(site.altitude_m)||std::abs(site.latitude_deg)>90||std::abs(site.longitude_deg)>180)return;
+    if(!valid_map_site(site))return;
     out.tx_latitude=out.latitude=site.latitude_deg;
     out.tx_longitude=out.longitude=site.longitude_deg;
     out.tx_altitude_m=out.altitude_m=site.altitude_m;
@@ -78,15 +78,12 @@ void matrix_settings(const matrix_ui::Controller& matrix,Radio& out,bool satelli
     if(satellite_active)fixed_power(matrix.field(F::satellite_power).selected,out);
 }
 void legacy_settings(const legacy_ui::Controller& legacy,Radio& out,bool satellite_active) {
-    if(satellite_active)if(const auto n=legacy.satellite_norad();n&&*n>0)
-        out.norad=static_cast<std::uint32_t>(*n);
-    if(const auto s=legacy.satellite_site()) {
-        out.latitude=s->latitude_deg;out.longitude=s->longitude_deg;out.altitude_m=s->altitude_m;
-        out.site_valid=1;
-        out.tx_latitude=s->latitude_deg;out.tx_longitude=s->longitude_deg;out.tx_altitude_m=s->altitude_m;
-        out.tx_site_valid=1;
-    }
-    if(satellite_active)fixed_power(legacy.field(F::legacy_sat_power).selected,out);
+    if(const auto site=legacy.satellite_site())set_site(*site,out);
+    if(!satellite_active)return;
+    if(const auto n=legacy.satellite_norad();n&&*n>0)out.norad=static_cast<std::uint32_t>(*n);
+    if(legacy.field(F::legacy_sat_orbit).selected!="geo")
+        out.antenna_gain_dbi=parse_db(legacy.field(F::legacy_sat_gain).selected,0.);
+    fixed_power(legacy.field(F::legacy_sat_power).selected,out);
 }
 void tunnel_settings(const tunnel_ui::Controller& tunnel,Radio& out) {
     if(const auto site=tunnel.radio_site())set_site(*site,out);

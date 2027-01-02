@@ -588,6 +588,7 @@ private:
 };
 
 class IqQueue {
+    static constexpr std::size_t push_chunk_samples = 16384;
 public:
     struct Item {
         std::vector<Sample> iq;
@@ -611,16 +612,21 @@ public:
             throw Error("Matrix satellite handoff queue size overflow.");
         return samples * sizeof(Sample) + extra_packets(samples) * metadata;
     }
-    explicit IqQueue(double iq_rate, std::size_t extra = 0)
+    explicit IqQueue(double iq_rate, std::size_t extra = 0, bool pace_satellite = false)
         : sample_limit_(std::size_t(std::ceil(iq_rate * iq_queue_seconds)) + extra),
-          packet_limit_(iq_queue_packet_limit + extra_packets(extra)) {}
+          packet_limit_(iq_queue_packet_limit + extra_packets(extra)), pace_satellite_(pace_satellite) {}
     bool put(Item item, bool may_block, std::stop_token stop) {
         std::unique_lock lock(mutex_);
         const auto room = [&] { return items_.size() < packet_limit_ &&
             item.iq.size() <= sample_limit_ - queued_samples_; };
-        if (may_block && item.iq.size() <= sample_limit_)
-            while (!closed_ && !stop.stop_requested() && !room())
+        if (may_block && item.iq.size() <= sample_limit_) {
+            // A virtual pass can advance by minutes while an Auto calendar
+            // is busy. Pace the source at one ready scorer batch. Never
+            // count the receiver's own acquisition history as queued work.
+            const auto ahead = [&] { return pace_satellite_ && queued_samples_ >= push_chunk_samples; };
+            while (!closed_ && !stop.stop_requested() && (ahead() || !room()))
                 space_.wait_for(lock, std::chrono::milliseconds(50));
+        }
         if (closed_ || stop.stop_requested()) return false;
         if (!room()) {
             overflow_ = true;
@@ -646,7 +652,6 @@ public:
         // Expose a ready contiguous prefix to its lookahead without waiting for
         // more input. Leave gaps and renewed UTC anchors for the next take so
         // the receiver applies each at its corresponding sample boundary.
-        constexpr std::size_t push_chunk_samples = 16384;
         if (!item.discontinuity && !item.satellite_pass_end_utc && item.iq.size() < push_chunk_samples &&
             !stop.stop_requested() && !items_.empty() && !items_.front().discontinuity && !items_.front().satellite_pass_end_utc && !items_.front().utc &&
             items_.front().iq.size() <= push_chunk_samples - item.iq.size()) {
@@ -691,6 +696,7 @@ public:
     }
 private:
     const std::size_t sample_limit_, packet_limit_;
+    const bool pace_satellite_;
     mutable execution::Mutex mutex_;
     execution::Condition ready_, space_;
     std::deque<Item> items_;
@@ -1603,7 +1609,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     };
     const auto iq_rate = profile.iq_rate_hz();
     AudioQueue queue;
-    IqQueue iq_queue(iq_rate, handoff);
+    const bool virtual_satellite = !replay && profile.satellite_channel && device == virtual_radio::device_id;
+    IqQueue iq_queue(iq_rate, handoff, virtual_satellite);
     ObservationQueue observation_queue(iq_rate);
     std::exception_ptr converter_failure, scorer_failure;
     // Called from a worker catch block. Explicit stop checks (including

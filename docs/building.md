@@ -505,6 +505,23 @@ component checks described below. The [retirement record](robust-retirement.md)
 maps surviving test coverage. Historical Robust results retain their original
 source and device scope.
 
+#### Virtual Matrix satellite checks
+
+The Linux `virtual_matrix_gui` and `virtual_matrix_gui_noise` cases run a
+native Matrix Satellite host and a separate guest on a dated RS-44 pass.
+They need the FLAC runtime and use a null speaker. Each run creates a
+temporary synthetic range archive beside the isolated test executable
+and refuses to overwrite an existing archive. The normal case requires
+exact guest text and bits. The high-noise case requires scoring without
+message closure. Both require host playback through the modeled RF path.
+For a focused run, build `test_virtual_matrix_gui` and run
+`ctest --test-dir build/dev --output-on-failure -R '^virtual_matrix_gui'`.
+To exercise the longer Auto calendar with both antennas left on Auto,
+run `DATAPUMP_TEST_MATRIX_AUTO=1 ctest --test-dir build/dev -V -R '^virtual_matrix_gui$'`
+separately. Allow several minutes. The test waits for the geometric pass
+boundary, opens Info and checks the exact bits and the no-room decision.
+See the [scope of the exchange](validation.md#virtual-matrix-satellite-exchange).
+
 ### Satellite Tunnel
 
 Use `./build.sh test tunnel` for native payload, receiver, security, interrupted
@@ -519,6 +536,7 @@ scores against a later publication. It needs no radio or network access.
 On Linux, `virtual_satellite` checks the host's separate flight path and
 `virtual_scene` tests ISS packet capture on each band, including missed
 uplinks in aged windows.
+
 On Linux, `virtual_tunnel` launches the same native test executable as
 a separate pipe guest with an isolated catalog and a simulated radio.
 It requires an ordinary guest decode on FM-D after an armed skip, plus

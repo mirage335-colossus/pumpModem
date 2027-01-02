@@ -268,6 +268,8 @@ std::string DiagnosticLog::report(bool guest,double utc,std::uint64_t epoch,unsi
         }
         if(e.missing!=Missing::none)out<<" missing="<<name(e.missing);
         if(e.samples)out<<" samples="<<e.samples;
+        if((e.modem==Modem::matrix||e.modem==Modem::matrix_satellite)&&(e.samples||e.stream_breaks))
+            out<<" input_gaps="<<e.stream_breaks;
         if(e.tracking>=0)out<<" vote="<<e.vote<<" ratio="<<std::setprecision(2)<<e.ratio
            <<" delay_s="<<e.timing_s<<" search_s="<<e.processing_s<<" tracked="<<e.tracking
            <<" cleared_blocks="<<e.cleared_blocks<<" stream_breaks="<<e.stream_breaks<<std::setprecision(1);

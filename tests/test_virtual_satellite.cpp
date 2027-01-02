@@ -236,6 +236,12 @@ int main() {
         return 10;
     }
     const auto nominal=reference.path(tx,rx,found_utc);
+    auto missing_tx=tx,missing_rx=rx;
+    missing_tx.site_valid=missing_rx.site_valid=0;
+    if(paths.path(missing_tx,rx,found_utc)||paths.path(tx,missing_rx,found_utc)) {
+        std::cerr<<"Missing site acquired a substitute satellite path\n";
+        return 26;
+    }
     const auto reset=SatellitePaths(session).path(tx,rx,found_utc);
     if(!nominal||!reset||found->gain!=nominal->gain||found->delay_s!=nominal->delay_s||
        reset->carrier_hz!=found->carrier_hz)return 17;
@@ -273,7 +279,7 @@ int main() {
     }
     // SONATE-2 is an APRS decoder/repeater path. No waveform-only analog
     // forwarding is present, so this must not invent a ground-to-ground reply.
-    Radio sonate_tx,sonate_rx;
+    Radio sonate_tx=tx,sonate_rx=rx;
     sonate_tx.norad=sonate_rx.norad=59112;
     sonate_tx.tx_hz=sonate_rx.rx_hz=145825000.;
     if(paths.path(sonate_tx,sonate_rx,start)) {
@@ -331,6 +337,13 @@ int main() {
         rx.rx_hz=435611250.*(1.-down->range_rate_km_s/299792.458);
         Samples audio{};
         if(!paths.listen(rx,t,audio))continue;
+        auto missing=rx;
+        missing.site_valid=0;
+        Samples silent{};
+        if(paths.listen(missing,t,silent)||silent!=Samples{}) {
+            std::cerr<<"Missing site heard a generated satellite caller\n";
+            return 27;
+        }
         heard=std::ranges::any_of(audio,[](float x){return std::abs(x)>1e-9;});
         if(!heard||!std::ranges::all_of(audio,[](float x){return std::isfinite(x);}))return 13;
         // In the nominal scene a receiver displaced by minus the shared

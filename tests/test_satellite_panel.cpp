@@ -2797,12 +2797,15 @@ void panel_fm_schedule() {
             panel.poll(utc,true,true,false,290.,1.,&applied);
             const auto wide=panel.scale_windows().matrix;
             const double predicted=436795000.*(1.-orbit.at(utc,site)->range_rate_km_s/299792.458);
+            // The uppermost tone plus its 500 Hz guard meets the +6800 Hz
+            // IF shoulder here. Rounding down would clip that guard.
+            const double expected_dial=std::ceil(predicted+900.-1000.+6500.+500.+500.-6800.);
             check(wide&&!wide->forecast&&wide->center_hz==436794900.&&wide->radius_hz==6500.&&
-                  panel.radio_dial()==std::round(predicted+600.)&&panel.scale_hz()==436795900.&&
+                  panel.radio_dial()==expected_dial&&panel.scale_hz()==436795900.&&
                   panel.channel()==145850000.&&!radio->key_entered,
                   "SO-50 controlled WideIF placement failed, search "+(wide?std::to_string(wide->center_hz)+
                   " / "+std::to_string(wide->radius_hz)+" forecast "+std::to_string(wide->forecast):"missing")+
-                  " dial "+std::to_string(panel.radio_dial())+" expected "+std::to_string(std::round(predicted+600.))+
+                  " dial "+std::to_string(panel.radio_dial())+" expected "+std::to_string(expected_dial)+
                   " needle "+std::to_string(panel.scale_hz())+" "+get(F::satellite_status).text);
         }
         panel.stop();

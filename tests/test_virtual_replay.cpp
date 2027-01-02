@@ -91,6 +91,18 @@ void install_fixture_without_touching_existing(bool& created) {
         archive.append(Clip{{dial,dial-10000,dial+10000},1700000000.,12000,-1200,1200,
                             gain*.03f,sample_rate},noise_pcm);
     }
+    // RMS values below the documented one-count/250 ms floor retain their
+    // recorded scale. These use an otherwise unclassified 30 MHz range.
+    for(const auto& [dial,floor]:{std::pair{30000000,0.f},
+                                   std::pair{30010000,1e-7f}}) {
+        for(std::size_t i=0;i<noise_pcm.size();++i) {
+            const double t=static_cast<double>(i)/sample_rate;
+            noise_pcm[i]=static_cast<std::int16_t>(std::lround(
+                .12*std::cos(2.*std::numbers::pi*12800.*t)*32767.));
+        }
+        archive.append(Clip{{dial,dial-2500,dial+2500},1700000000.,12000,-2500,2500,
+                            floor,sample_rate},noise_pcm);
+    }
     for(const auto mode:{Mode::am,Mode::fm}) {
         const std::int64_t dial=mode==Mode::am?5000000:146520000;
         for(std::size_t i=0;i<pcm.size();++i) {
@@ -149,23 +161,65 @@ void matching_noise_density() {
     require(covered>.001&&filled>.75*covered&&filled<1.25*covered,
             "adjacent equal-width noise bands do not have matching spectral density");
 }
-void packet_background_units() {
+void range_background_calibration() {
     Replay replay;
     Input in;
     in.radio.rx_mode=Mode::if12;
     in.radio.bandwidth_hz=12000;
     in.radio.rx_hz=145825000.;
-    Output raw,adjusted;
-    const auto floor=replay.render(in,1700000000.2,raw);
-    require(raw.source==Source::noise&&floor>.09,"expected a loud surrogate background");
-    in.radio.tunnel_norad=59112;
+    Output adjusted;
+    // Independent expected value from the fixture's indexed RMS and width.
+    const float expected_rms=reference_noise_rms;
+    const float recorded_rms=.03f*std::sqrt(float(sample_rate/2)/2400.f);
+    const float fixed_gain=expected_rms/recorded_rms;
     auto level=replay.render(in,1700000000.2,adjusted);
-    require(std::abs(level-reference_noise_rms)<1e-9,"packet reference is in recorder units");
+    require(adjusted.source==Source::noise&&std::abs(level-expected_rms)<1e-9,
+            "ordinary virtual radio range noise was not calibrated");
+    const auto ordinary=adjusted.samples;
+    in.radio.norad=43803;
+    in.id=1;
+    level=replay.render(in,1700000000.2,adjusted);
+    require(adjusted.source==Source::noise&&std::abs(level-expected_rms)<1e-9,
+            "Matrix satellite range noise used recorder units");
     for(std::size_t i=0;i<block_size;++i)
-        require(std::abs(adjusted.samples[i]-raw.samples[i]*level/floor)<1e-8,
-                "the recording and missing spectrum used different scales");
+        require(std::abs(adjusted.samples[i]-ordinary[i])<1e-8,
+                "Matrix and ordinary station replay diverged");
+    in.radio.norad=59112;
+    in.radio.tunnel_norad=59112;
+    in.id=2;
+    level=replay.render(in,1700000000.2,adjusted);
+    require(std::abs(level-expected_rms)<1e-9,"Tunnel range noise changed its reference");
+    for(std::size_t i=0;i<block_size;++i)
+        require(std::abs(adjusted.samples[i]-ordinary[i])<1e-8,
+                "Tunnel and ordinary station replay diverged");
     const auto tone=amplitude(adjusted.samples,12600.);
-    require(tone>.00055,"packet conversion suppressed an in-band interferer");
+    // The finite passband tapers near the edge. Allow for that and
+    // the small amount of flat fill leaking into this bin.
+    const auto expected_tone=(4800./32768.)*fixed_gain;
+    require(std::abs(tone/expected_tone-1)<.12,
+            "recorded interference did not use the independently expected gain");
+    in.radio.norad=in.radio.tunnel_norad=0;
+    for(const auto mode:{Mode::am,Mode::fm}) {
+        in.radio.rx_mode=mode;
+        std::array<std::complex<float>,block_size> rf{};
+        level=replay.render(in,1700000000.2,adjusted,rf);
+        require(adjusted.source==Source::noise&&std::abs(level-expected_rms)<1e-9,
+                "AM/FM replay reference changed");
+        for(std::size_t i=0;i<block_size;++i)
+            require(std::abs(std::abs(rf[i])-2*std::abs(ordinary[i]))<1e-8,
+                    "range noise was not converted before AM/FM downconversion");
+    }
+    in.radio.rx_mode=Mode::if12;
+    double filled_power=0.;
+    for(int n=0;n<12;++n) {
+        replay.render(in,1700000000.2+.02*n,adjusted);
+        for(int k=0;k<80;++k)filled_power+=std::pow(amplitude(adjusted.samples,15000+50*k),2);
+    }
+    const double expected_power=4.*80*12*expected_rms*expected_rms/block_size;
+    require(filled_power>.75*expected_power&&filled_power<1.25*expected_power,
+            "uncovered spectrum lost its calibrated noise density");
+    in.id=1;
+    in.radio.norad=43803;
     in.radio.rx_hz+=2500.;
     level=replay.render(in,1700000001.2,adjusted);
     require(std::abs(level/reference_noise_rms-2)<1e-5&&
@@ -179,7 +233,29 @@ void packet_background_units() {
     in.radio.rx_hz=146520000.;
     level=replay.render(in,1700000000.2,adjusted);
     require(adjusted.source==Source::recording&&level>.001&&amplitude(adjusted.samples,12000.)>.1,
-            "packet reference conversion reached an exact-frequency preset");
+            "range conversion reached an exact-frequency preset");
+    in.radio.rx_hz=30000000.;
+    in.radio.tunnel_norad=0;
+    in.radio.norad=0;
+    level=replay.render(in,1700000000.2,adjusted);
+    require(adjusted.source==Source::noise&&std::abs(level-reference_noise_rms)<1e-9&&
+            amplitude(adjusted.samples,12800.)>.11,
+            "zero RMS estimate did not preserve its fallback scale");
+    in.radio.rx_hz=30010000.;
+    level=replay.render(in,1700000000.2,adjusted);
+    const float sub_pcm=1e-7f*std::sqrt(float(sample_rate/2)/5000.f);
+    require(adjusted.source==Source::noise&&std::abs(level-sub_pcm)<1e-9&&
+            amplitude(adjusted.samples,12800.)>.11,
+            "sub-PCM RMS estimate was amplified");
+}
+void no_library_noise_baseline() {
+    Replay replay(false);
+    Input input;
+    input.radio.rx_hz=145825000.;
+    Output out;
+    const auto rms=replay.render(input,1700000000.,out);
+    require(out.source==Source::quiet&&std::abs(rms-reference_noise_rms)<1e-9,
+            "no-library reference noise baseline changed");
 }
 void archive_replay() {
     Replay replay;
@@ -250,11 +326,14 @@ void same_band_noise_relocation() {
     Output out;
     replay.render(input,1700000000.,out);
     require(out.source==Source::noise,"off-preset tune selects same-band noise");
-    require(amplitude(out.samples,2700.)>.08,"noise recording translates to the tuned RF");
+    const double gain=reference_noise_rms*std::sqrt(5000./(sample_rate/2))/.001;
+    const auto lsb=amplitude(out.samples,2700.);
+    require(lsb>.08*gain&&lsb<.13*gain,"noise recording translates to the tuned RF");
     input.radio.rx_hz=7200000.;
     input.radio.rx_mode=Mode::usb;
     replay.render(input,1700000000.,out);
-    require(out.source==Source::noise&&amplitude(out.samples,800.)>.08,
+    const auto usb=amplitude(out.samples,800.);
+    require(out.source==Source::noise&&usb>.08*gain&&usb<.13*gain,
             "disjoint same-band frequency must reuse representative background");
     input.radio.rx_hz=100000000.;
     replay.render(input,1700000000.,out);
@@ -308,7 +387,8 @@ int main(int argc,char** argv) {
         install_fixture_without_touching_existing(cleanup.created);
         archive_replay();
         matching_noise_density();
-        packet_background_units();
+        range_background_calibration();
+        no_library_noise_baseline();
         analog_replay();
         archived_ft8_decode();
         same_band_noise_relocation();
