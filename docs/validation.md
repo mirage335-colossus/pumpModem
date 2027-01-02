@@ -165,6 +165,47 @@ displayed the scheduled page and host playback completed. In
 `virtual_tunnel_aged` the guest heard positions without recovering the
 page. These offline checks cover selected tests and include no live RF.
 
+### Matrix satellite reception with saved passes
+
+**January 2, 2027.** The [receiver study](../_ref/satellites/20270102-satellite-reception/README.md)
+and [replay commands](../_ref/satellites/20270102-satellite-reception/reproduce.md)
+use the existing Virginia, Fort Worth and Arkansas recordings. The Linux
+Release development build passed the 28 shared contract cases and 15
+focused CTest cases covering interference, capture and replay, satellite
+IF, SO-50 activation and three IF durations, link and transfer planning,
+sparse timing, recording, GUI replay and GUI self-check. The full
+`gui_matrix` case also passed. After switching the offline producers
+to writer progress checks, the recording, replay and GUI self-check
+cases passed again. Rebuilding the two Fort Worth fixtures reproduced
+all six files byte for byte with zero missing audio blocks. The separate
+`test_gui_matrix --message-history` check covered an incomplete row after
+a successful message, the opposite ordering, clipboard restrictions and
+recording boundaries.
+
+* JO-97's measured-response projection at zero added displacement
+  scored 10.1628 versus 5.7566 on the single public 80-look calendar.
+  The DATA cutoff stayed at 8.9462. The six-calendar GUI controller
+  recovered the original, nominal projection and +5350 Hz projection.
+  Adding noise for a measured 6.112 dB loss yielded no GUI row. Native
+  −1620 and +4350 Hz projections still missed. These are spot checks
+  using an HF filter curve. They leave continuous frequency coverage
+  and actual satellite-band filter response unqualified.
+* AO-73's five-calendar GUI replay completed the word at setting.
+  The identical prefix ending 20.83 seconds before setting showed
+  interrupted text with no export. The independent native 290 s cutoff,
+  wrong-UTC and short-input controls passed. The RS-44 Colorado
+  one-calendar saved pass retained its complete result.
+* SO-50's archived four-profile manifest reopened with its original
+  20.48 s word. The earlier filtered pass and cancelled slot gave no
+  rows. The first assertion incorrectly expected text to be the initial
+  view after quiet. The test now opens **Text** from the bits view and
+  verifies the address, decoded body and copy action. A separate
+  synthetic 24.576 s waveform traverses the native FM relay, recorder
+  and four current GUI calendars. It remains unverified on air.
+
+These checks use the GUI controller's saved-pass command. They make
+no live station, GPU throughput, new field margin or release claim.
+
 ### Matrix satellite default reserve
 
 **January 2, 2027.** Both Matrix satellite and Satellite Tunnel now

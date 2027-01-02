@@ -645,6 +645,8 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_matrix_gui_replay PRIVATE datapump_gui_application datapump_matrix datapump)
   add_test(NAME matrix_gui_replay COMMAND test_matrix_gui_replay)
   set_tests_properties(matrix_gui_replay PROPERTIES LABELS "matrix;gui" TIMEOUT 30)
+  add_test(NAME matrix_gui_so50_replay COMMAND test_matrix_gui_replay --so50)
+  set_tests_properties(matrix_gui_so50_replay PROPERTIES LABELS "matrix;gui" TIMEOUT 180)
   # The family replays check a wall-clock deadline. Do not compete with
   # another complete Matrix simulation during this check.
   set_tests_properties(gui_matrix PROPERTIES RUN_SERIAL TRUE)

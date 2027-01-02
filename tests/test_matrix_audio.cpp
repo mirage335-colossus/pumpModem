@@ -17,6 +17,7 @@
 #include "../src/search_fft.hpp"
 #include "../src/gui/matrix/satellite_if_plan.hpp"
 #include "../src/gui/matrix/satellite_link.hpp"
+#include "matrix_so50_if.hpp"
 #include "datapump/matrix/console_if.hpp"
 #include "../src/matrix/satellite_if.hpp"
 #include "../src/matrix/capture_dating.hpp"
@@ -3346,60 +3347,16 @@ void require_so50_sparse_if(double word_seconds,double residual,double cn0,
     const auto key=Crypto::amateur();
     constexpr std::uint16_t word=1004; // ab3pi
     const auto start=utc_data_start_at_or_after(UtcTime{seconds{1'798'568'050}},p);
-    constexpr auto lead=rate/4;
-    const auto origin=start-milliseconds(250);
-    const auto epoch=duration<double>(origin.time_since_epoch()).count();
-    const AudioWaveform tx(p,expected_utc_schedule(p,key,start,0),word);
-    const auto frames=tx.size_samples();
-    const auto expected_frames=std::size_t(std::llround(word_seconds*rate));
-    if(frames!=expected_frames)throw std::runtime_error("SO-50 sparse word duration changed");
-    const auto count=lead+(1+satellite_quiet_slots)*frames+4*rate;
-    const auto plan=matrix_if_plan(*mode,0,0,false);
-    const double center=mode->downlink_hz+fm::sideband_center_hz;
-    constexpr double slope=-23.5, tau=2*std::numbers::pi;
-    constexpr std::size_t hold=rate/5;
-    const auto dial=[&](std::size_t frame) {
-        const auto held=frame/hold*hold;
-        return plan.tune(center+slope*held/rate,{},{},{}).radio_hz;
-    };
-    audio::ReceiveTuning tuning=[&](double utc) {
-        const auto frame=std::size_t(std::max(0LL,std::llround((utc-epoch)*rate)));
-        const auto until=(frame/hold+1)*hold;
-        const auto model=plan.tune(center+slope*frame/rate,{},{},{}).model_hz;
-        // ceil() in the converter assigns the first sample at the
-        // acknowledged radio step to the new segment.
-        return audio::TuningSegment{model-dial(frame),slope,epoch+(until-.25)/rate,1,0,true,plan.band};
-    };
-    // Total RF level before the sampled repeater's sideband loss. A
-    // real tone has power A²/2 and a white floor of 2 sigma²/Fs.
-    constexpr double peak=.012;
-    std::mt19937 rng(27607);
-    std::normal_distribution<float> noise(0,peak*std::sqrt(rate/(4*std::pow(10.,cn0/10))));
-    matrix::detail::FmRepeater relay(FmRelay{.uplink_cn0_db_hz=68.,.uplink_error_hz=100.},p,27607);
-    matrix::detail::FmExciter exciter;
+    test::So50SyntheticIf fixture_if(p,start,cn0,residual,one_second_fade,signal_present);
+    const auto count=fixture_if.frames();
+    if(fixture_if.data_frames()!=std::size_t(std::llround(word_seconds*rate)))
+        throw std::runtime_error("SO-50 sparse word duration changed");
+    audio::ReceiveTuning tuning=[&](double utc){return fixture_if.tuning(utc);};
     const auto saved_rate=std::exchange(fixture_iq_rate,0u);
     const auto saved_passband=std::exchange(capture_passband,22000.);
-    capture_segments={{0,origin}};
-    double phase=0;
+    capture_segments={{0,fixture_if.origin()}};
     streaming_capture=StreamingCaptureFixture{count,[&](std::span<float> out,std::size_t first) {
-        std::fill(out.begin(),out.end(),0.f);
-        const auto begin=std::max(first,std::size_t(lead)),end=std::min(first+out.size(),lead+frames);
-        if(end>begin) {
-            auto block=out.subspan(begin-first,end-begin);
-            if(exciter.render(tx,block,begin-lead,fm::playback_amplitude)!=block.size())
-                throw std::runtime_error("Truncated SO-50 DATA");
-            for(std::size_t j=0;j<block.size();++j) {
-                const auto frame=begin+j;
-                relay.push(block[j]);
-                const auto data_frame=frame-lead;
-                const bool faded=one_second_fade&&data_frame>=frames/2&&data_frame<frames/2+rate;
-                block[j]=signal_present&&!faded?
-                    float(peak)*std::real(relay.sample()*std::polar(1.f,float(phase))):0.f;
-                const double hz=12000.+center+residual+slope*(frame+.5)/rate-dial(frame);
-                phase=std::remainder(phase+tau*hz/rate,tau);
-            }
-        }
-        for(auto& sample:out)sample+=noise(rng);
+        fixture_if.fill(out,first);
     }};
     const auto wall=steady_clock::now();
     unsigned decoded=0,quiet=0,complete=0;

@@ -21,6 +21,18 @@ void require(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
 }
 void satellite_routing() {
+    // JO-97's 80-look, 15-bin half-width uses the existing position
+    // background even when only the lower skirt crosses the trigger.
+    using detail::mfsk_colored_background;
+    require(mfsk_colored_background(.86f,1.f,1.14f,80,15) &&
+            mfsk_colored_background(.79f,1.f,1.05f,80,15) &&
+            mfsk_colored_background(.98f,1.f,1.14f,80,15) &&
+            mfsk_colored_background(.98f,1.f,1.50f,80,1) &&
+            !mfsk_colored_background(.96f,1.f,1.03f,80,15) &&
+            !mfsk_colored_background(.79f,1.f,1.14f,80,1) &&
+            !mfsk_colored_background(0.f,0.f,1.f,80,15) &&
+            !mfsk_colored_background(0.f,1.e-6f,1.f,80,15),
+            "Long-hold filter correction lost a skirt or amplified an empty background");
     Profile p{.copies=1,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=20};
     Search s;
     s.satellite_carrier_tracking = true;

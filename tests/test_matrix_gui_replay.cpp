@@ -3,12 +3,17 @@
 #include "gui/matrix/pass_recording.hpp"
 #include "gui/matrix/saved_pass.hpp"
 #include "gui/matrix/screen.hpp"
+#include "matrix_recording_fixture.hpp"
+#include "matrix_so50_if.hpp"
 
 #include <array>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <ranges>
 #include <stdexcept>
 #include <thread>
 
@@ -156,6 +161,109 @@ void ordinary_gui_contract() {
     require(controller.field(F::matrix_signals).records.empty(),"Replay history crossed into live reception");
     controller.close();
 }
+void show_compact_text(mu::Controller& controller) {
+    // Ordinary quiet completion opens the bits and UTC addresses first.
+    require(controller.enabled(C::matrix_toggle_signal_text)&&
+            controller.command_label(C::matrix_toggle_signal_text)=="Text",
+            "Scored SO-50 word offered no text view");
+    controller.activate(C::matrix_toggle_signal_text);
+}
+void so50_normal_gui() {
+    using namespace std::chrono;
+    Scratch scratch;
+    const auto modes=satellite::catalog();
+    const auto mode=std::ranges::find(modes,27607,&satellite::Mode::norad);
+    require(mode!=modes.end(),"Missing SO-50 public GUI profile");
+    mu::SatelliteSettings settings;
+    settings.fill_pass=true;
+    settings.watts=0.;
+    settings.automatic_power=true;
+    auto bank=mu::pass_receive_plans(*mode,mode->uplink_hz,settings);
+    require(bank.size()==4&&std::abs(bank.front().word_seconds-24.576)<1e-6&&
+            bank.front().profile.mfsk_sparse_utc&&bank.front().profile.fm_compact,
+            "The normal GUI did not build the current four-calendar SO-50 Auto bank");
+    for(auto& entry:bank) {
+        entry.profile.fec_channel=matrix::FecChannel::parse("0");
+        entry.search.compute=matrix::Compute::cpu;
+        entry.search.workers=2;
+        entry.search.keep_detector=false;
+        entry.search.quiet_slots=matrix::satellite_quiet_slots;
+    }
+    std::vector<matrix::ReceiveAlternative> alternatives;
+    for(std::size_t i=1;i<bank.size();++i)
+        alternatives.push_back({bank[i].profile,bank[i].search});
+    const auto start=matrix::utc_data_start_at_or_after(matrix::UtcTime{seconds{1'798'568'050}},
+                                                         bank.front().profile);
+    test::So50SyntheticIf source(bank.front().profile,start,30.66,-3187.5,true,true);
+    const auto path=scratch.root/"so50-current-auto";
+    mu::PassRecording recording(bank.front().profile,bank.front().search,path,
+                                {.alternatives=alternatives});
+    test::FixtureAudioWriter writer(recording);
+    constexpr std::size_t chunk=test::So50SyntheticIf::rate/5;
+    std::vector<float> block(chunk);
+    for(std::size_t first=0;first<source.frames();first+=chunk) {
+        const auto size=std::min(chunk,source.frames()-first);
+        auto pcm=std::span<float>(block).first(size);
+        source.fill(pcm,first);
+        const double utc=duration<double>(source.origin().time_since_epoch()).count()+
+                         double(first)/test::So50SyntheticIf::rate;
+        writer.audio({.pcm=pcm,.first_frame=first,.utc_seconds=utc,
+            .utc_source=matrix::CaptureUtcSource::provider_timestamp,.uncertainty_seconds=.01,
+            .tuning=source.tuning(utc),.applied_audio_center_hz=bank.front().profile.receive_audio_center_hz()});
+    }
+    recording.audio({.first_frame=source.frames(),.ended=true});
+    recording.ending(mu::ReceiveEndReason::completed);
+    const auto recording_result=recording.finish();
+    require(recording_result.starts_with("Pass recording saved")&&
+            recording_result.find("blocks missing")==std::string::npos,
+            "The new SO-50 multi-calendar recording was not saved completely");
+    const auto saved=mu::saved_public_pass(path);
+    require(saved.calendars.size()==4&&
+            std::ranges::equal(saved.calendars,bank,[](const auto& a,const auto& b) {
+                return a.profile.satellite_channel==b.profile.satellite_channel&&
+                       a.profile.waveform==b.profile.waveform&&a.profile.fm_compact==b.profile.fm_compact&&
+                       a.profile.mfsk_sparse_utc==b.profile.mfsk_sparse_utc&&
+                       a.profile.copies==b.profile.copies&&a.profile.mfsk_looks==b.profile.mfsk_looks&&
+                       a.profile.mfsk_blind_limit==b.profile.mfsk_blind_limit&&
+                       std::abs(a.profile.mean_word_seconds()-b.word_seconds)<1e-8;
+            }),"Saved SO-50 replay did not restore the complete public calendar bank");
+
+    unsigned acquisitions=0,discoveries=0;
+    mu::Controller controller([&]{++acquisitions;return false;},[]{return std::optional{Crypto::amateur()};},
+        false,{}, {},hardware(discoveries));
+    controller.toggle(F::matrix_gpu,false);
+    prepare(controller);
+    const auto selected=request(controller);
+    controller.complete_service({selected.id,false,(path/"capture.tsv").string(),{},true});
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
+    while(std::chrono::steady_clock::now()<deadline) {
+        controller.poll();
+        const auto& status=controller.field(F::matrix_status).text;
+        if(status.starts_with("Recorded pass ended")||status.starts_with("Message complete at recorded pass end")||
+           status.starts_with("Recorded pass replay failed"))break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    show_compact_text(controller);
+    const auto& signals=controller.field(F::matrix_signals);
+    const auto& detail=controller.field(F::matrix_signal_detail);
+    require(controller.field(F::matrix_status).text==
+                "Recorded pass ended after scored message completion · replay only"&&
+            detail.display_text=="Possible text"&&detail.text=="ab3pi"&&
+            signals.records.size()==1&&!signals.records.front().cells.empty()&&
+            signals.records.front().cells.front().text==std::to_string(
+                matrix::utc_transmit_word_address(bank.front().profile,start,0))&&
+            signals.records.front().cells.back().text.starts_with("Possible text · ab3pi")&&
+            signals.records.front().activatable&&
+            controller.clipboard_text(signals.selected)=="ab3pi",
+            "Ordinary GUI failed the new SO-50 Auto WideIF word or its recorded UTC address");
+    require(!controller.processing().input_gaps&&
+            controller.processing().received+16'000>=source.frames()/6&&
+            !controller.using_device()&&!controller.radio_audio()&&!controller.clock_change_safe()&&
+            !acquisitions&&!discoveries&&!controller.enabled(C::matrix_transmit),
+            "SO-50 replay touched live hardware, lost its continuous capture or enabled TX");
+    std::cout<<controller.field(F::matrix_status).text<<'\n'<<detail.text<<'\n';
+    controller.close();
+}
 void opening_failure_contract() {
     Scratch scratch;const auto path=fixture(scratch);
     replace(path/"session.txt","calendar_count=1","calendar_count=2");
@@ -194,9 +302,34 @@ void cancellation_contract() {
     require(acquisitions==0&&discoveries==0,"Cancelling replay touched the station");
     controller.close();
 }
-void recorded_rs44_contract(const std::filesystem::path& capture) {
-    const auto calendars=mu::saved_public_pass(capture.parent_path()).calendars.size();
-    require(calendars==1||calendars==5,"Expected the recorded or full Auto RS-44 calendar set");
+struct RecordedCase {
+    std::string_view option;
+    unsigned norad, calendars;
+    std::string_view address;
+    std::size_t minimum_samples;
+};
+constexpr RecordedCase archived[]={
+    {"--recorded",44909,5,"878304252",6'000'000},
+    {"--ao73",39444,5,"878279066",2'300'000},
+    {"--ao73-cut",39444,5,"878279066",2'300'000},
+    {"--jo97",43803,6,"878350546",2'500'000},
+    {"--jo97-miss",43803,6,{},2'500'000},
+    {"--so50-recorded",27607,4,"878207044",1'100'000},
+    {"--so50-recorded-miss",27607,4,{},470'000}
+};
+void recorded_contract(const std::filesystem::path& capture,const RecordedCase& expected) {
+    const auto trial=expected.option;
+    const bool cut=trial.ends_with("-cut");
+    const bool miss=trial.ends_with("-miss");
+    const bool quiet=expected.norad==27607;
+    const auto manifest=mu::saved_public_pass(capture.parent_path());
+    const auto calendars=manifest.calendars.size();
+    require((calendars==expected.calendars||(trial=="--recorded"&&calendars==1))&&
+        std::ranges::all_of(manifest.calendars,[&](const auto& cal) {
+            return cal.profile.satellite_channel==matrix::SatelliteChannel::scheduled(expected.norad);
+        }),"Unexpected satellite or public calendar bank");
+    if(quiet) require(std::abs(manifest.calendars.front().profile.mean_word_seconds()-20.48)<1e-6,
+                      "Historical SO-50 DATA was replaced with the new transmit profile");
     unsigned acquisitions=0,discoveries=0;
     mu::Controller controller([&]{++acquisitions;return false;},[]{return std::optional{Crypto::amateur()};},
         false,{}, {},hardware(discoveries));
@@ -205,7 +338,7 @@ void recorded_rs44_contract(const std::filesystem::path& capture) {
     controller.complete_service({selected.id,false,capture.string(),{},true});
     // Preserve the original single-calendar bound. Allow the full Auto
     // bank up to the duration of the 870 s fixed-dial recording.
-    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(calendars==5?870:120);
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(calendars==1?120:870);
     while(std::chrono::steady_clock::now()<deadline) {
         controller.poll();
         const auto& status=controller.field(F::matrix_status).text;
@@ -213,22 +346,36 @@ void recorded_rs44_contract(const std::filesystem::path& capture) {
            status.starts_with("Recorded pass replay failed"))break;
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    if(quiet&&!miss)show_compact_text(controller);
     const auto& status=controller.field(F::matrix_status).text;
     const auto& signals=controller.field(F::matrix_signals);
     const auto& detail=controller.field(F::matrix_signal_detail);
     std::cout<<status<<'\n'<<detail.display_text<<'\n'<<detail.text<<'\n';
-    require(status=="Message complete at recorded pass end · replay only",
-        "Archived RS-44 GUI replay did not apply the no-room boundary rule");
-    require(signals.records.size()==1&&!signals.records.front().cells.empty()&&
-        signals.records.front().cells.front().text=="878304252"&&detail.text=="ab3pi"&&
-        detail.display_text=="Pass ended · message complete"&&signals.records.front().activatable&&
-        controller.clipboard_text(signals.selected)=="ab3pi",
-        "Archived RS-44 GUI replay did not publish its boundary-complete message");
-    require(controller.processing().received>6'000'000,"Archived RS-44 GUI replay stopped before its expected DATA extent");
+    std::cout<<"received="<<controller.processing().received<<" input_gaps="<<controller.processing().input_gaps
+             <<" rows="<<signals.records.size()<<" calendars="<<calendars<<'\n';
+    // Only the oracle knows which message was sent. Never provide the
+    // receiver with its first address, calendar index, bits or end time.
+    if(miss) {
+        require(status=="Recorded pass ended without scored message completion · replay only"&&signals.records.empty(),
+                "Negative control emitted DATA or failed to run");
+    } else {
+        require(status==(quiet?"Recorded pass ended after scored message completion · replay only":
+                         cut?"Recorded pass ended with possibly partial DATA · replay only":
+                             "Message complete at recorded pass end · replay only"),
+                "Archived GUI replay misclassified the end of DATA");
+        require(signals.records.size()==1&&!signals.records.front().cells.empty()&&
+            signals.records.front().cells.front().text==expected.address&&
+            detail.text=="ab3pi"&&detail.display_text==(quiet?"Possible text":
+                cut?"Interrupted · possibly partial text":"Pass ended · message complete")&&
+            signals.records.front().activatable==!cut&&controller.clipboard_text(signals.selected)==(cut?"":"ab3pi"),
+            "Archived GUI replay lost the text, address or export restriction");
+    }
+    require(controller.processing().received>expected.minimum_samples,
+        "Archived GUI replay stopped before its expected DATA extent");
     require(acquisitions==0&&discoveries==0&&!controller.using_device()&&!controller.clock_change_safe(),
         "Archived GUI replay changed live equipment or clock ownership");
-    Scratch quiet;
-    const auto empty=fixture(quiet);
+    Scratch next_pass;
+    const auto empty=fixture(next_pass);
     controller.activate(C::matrix_replay_pass); // Leave the first replay.
     controller.activate(C::matrix_replay_pass); // Choose the next recording.
     const auto next=request(controller);
@@ -247,12 +394,18 @@ void recorded_rs44_contract(const std::filesystem::path& capture) {
 }
 }
 int main(int argc,char** argv) try {
-    if(argc==3&&std::string_view(argv[1])=="--recorded") {
-        recorded_rs44_contract(argv[2]);
-        std::cout<<"Archived RS-44 ordinary GUI replay passed\n";
+    if(argc==2&&std::string_view(argv[1])=="--so50") {
+        so50_normal_gui();
         return 0;
     }
-    require(argc==1,"Usage: test_matrix_gui_replay [--recorded CAPTURE.tsv]");
+    const std::string_view trial=argc>1?argv[1]:"";
+    const auto expected=std::ranges::find(archived,trial,&RecordedCase::option);
+    if(argc==3&&expected!=std::end(archived)) {
+        recorded_contract(argv[2],*expected);
+        std::cout<<"Archived ordinary GUI replay passed ("<<trial<<")\n";
+        return 0;
+    }
+    require(argc==1,"Usage: test_matrix_gui_replay [--so50 | --recorded|--jo97[-miss]|--ao73[-cut]|--so50-recorded[-miss] CAPTURE.tsv]");
     profile_contract();ordinary_gui_contract();opening_failure_contract();cancellation_contract();
     std::cout<<"Matrix GUI saved pass replay passed\n";
     return 0;

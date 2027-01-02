@@ -177,6 +177,9 @@ includes both [web-radio recordings](../_ref/satellites/AO-73/20261231-1107/remo
 the scheduled IC-7100 transmission, the Fort Worth `ab3pi` receipt in the
 ordinary GUI, and [replay instructions and controls](../_ref/satellites/AO-73/20261231-1107/REPRODUCE.md)
 for missing audio, a lost signal tail and inconsistent tracking.
+The [three-satellite replay study](../_ref/satellites/20270102-satellite-reception/README.md)
+compares JO-97 filter correction, AO-73 completion at setting and SO-50
+reception with both archived and synthetic inputs.
 
 The [Satellite tab guide](matrix-satellite.md) covers local orbital files,
 single-radio tracking, passive searches and satellite Auto power and courtesy.

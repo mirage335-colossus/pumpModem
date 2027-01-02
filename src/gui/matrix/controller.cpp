@@ -5788,14 +5788,20 @@ void Controller::poll(bool satellite_visible) {
             impl_->fields[index(Field::matrix_status)].text="Simulation cancelled; message completion not inferred";
         else if(impl_->simulation_run)
             impl_->fields[index(Field::matrix_status)].text="Simulation failed: "+terminal;
-        else if(impl_->pass_replay_mode)
+        else if(impl_->pass_replay_mode) {
+            // All accepted samples, including any real pass-end event,
+            // have been drained. EOF alone leaves an unconfirmed prefix.
+            const bool partial=impl_->messages.end_replay(impl_->signals(),impl_->signal_detail(),
+                                                           impl_->receive_generation);
+            impl_->open_message_ordinal.reset();
             impl_->fields[index(Field::matrix_status)].text=terminal=="Matrix operation completed"?
-                (impl_->pass_end_completed_messages?"Message complete at recorded pass end · replay only":
+                (partial?"Recorded pass ended with possibly partial DATA · replay only":
+                 impl_->pass_end_completed_messages?"Message complete at recorded pass end · replay only":
                  impl_->completed_messages?"Recorded pass ended after scored message completion · replay only":
                  "Recorded pass ended without scored message completion · replay only"):
                 terminal=="Cancelled"?"Recorded pass replay cancelled · replay only":
                 "Recorded pass replay failed · "+terminal;
-        else if(terminal=="Matrix operation completed")
+        } else if(terminal=="Matrix operation completed")
             impl_->fields[index(Field::matrix_status)].text=impl_->pass_end_completed_messages?
                 "Capture ended after message completion at satellite pass end":
                 impl_->completed_messages?

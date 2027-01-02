@@ -533,8 +533,13 @@ The native receiver uses the saved sample times, tuning, calibration,
 gaps and public calendars. It rebuilds its search and scores the audio
 again without reading `events.tsv`, a known message or an expected DATA
 address. Results can differ across receiver versions. A gap, the
-30-minute limit and the end of the file supply no quiet slots. A decoded
-word can still leave a partial message.
+30-minute limit and the end of the file supply no quiet slots. Keep
+listening while the row says **Incoming**. A recorded, qualified pass
+end can complete the message. If playback runs out of audio while a
+public word still awaits confirmation, the row changes to **Interrupted**.
+You can inspect possible text and bits, but copying and opening
+attachments remain disabled. A previously completed message in the same
+recording does not hide that warning.
 
 ### Log a scheduled transmission
 
@@ -3400,6 +3405,17 @@ whether the entire tone grid reached the receiver.
   decoded on original and flat-response audio, then missed with a
   modeled IF response at similar measured tone SNR. Projected responses
   leave the actual radio's passband at satellite frequencies unverified.
+
+The [follow-up replay](../_ref/satellites/20270102-satellite-reception/README.md)
+examines that JO-97 miss alongside the Fort Worth AO-73 recording and a
+synthetic SO-50 pass. Long, spread tones on a tracked linear transponder
+can accumulate a small bias across the filter passband. The single-window
+receiver compares the high and low background power at physical tone
+positions with the median. Wider tone measurements have less noise
+scatter, so a smaller persistent difference can trigger correction.
+Earlier observations supply the bounded weights. This uses the same
+Doppler track, frequency search and DATA cutoff. It cannot restore
+information removed by a deep notch or an out-of-band signal.
 
 ### RS-44 acquisition replay
 

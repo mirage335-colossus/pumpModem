@@ -430,6 +430,7 @@ void PassRecording::request_finish() noexcept {
     {std::lock_guard lock(impl_->mutex);impl_->closing=true;}
     impl_->ready.notify_all();
 }
+std::uint64_t PassRecording::written_samples() const noexcept {return impl_->written.load();}
 std::string PassRecording::status() const {return impl_->summary();}
 std::string PassRecording::finish() {return impl_->close();}
 const std::filesystem::path& PassRecording::directory() const noexcept {return impl_->directory;}

@@ -48,6 +48,8 @@ public:
     void ending(ReceiveEndReason,matrix::ReceiveStage stage=matrix::ReceiveStage::unknown) noexcept;
     // Nonblocking. The writer drains its queue and publishes the final state.
     void request_finish() noexcept;
+    // Progress of the writer. Only finish() confirms a saved recording.
+    [[nodiscard]] std::uint64_t written_samples() const noexcept;
     [[nodiscard]] std::string status() const;
     [[nodiscard]] std::string finish();
     [[nodiscard]] const std::filesystem::path& directory() const noexcept;

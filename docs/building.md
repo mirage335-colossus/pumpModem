@@ -1364,6 +1364,14 @@ and a different capture.
 
 The regular Matrix group checks the capture reader, replay transport,
 GUI file service, recorder end reasons, TX logging and receiver tracking.
+It includes `matrix_gui_so50_replay`, which records synthetic two-opening
+SO-50 DATA and five quiet slots, reopens the four public calendars and
+checks the result through the GUI controller. Run it alone with
+`ctest --test-dir build/dev -R '^matrix_gui_so50_replay$' --output-on-failure`
+after building `test_matrix_gui_replay`. For the optional JO-97 filter,
+AO-73 pass-end and early EOF cases, use the
+[recording recipes](../_ref/satellites/20270102-satellite-reception/README.md).
+
 For the [archived Colorado field recording](../_ref/satellites/RS-44/20270101-0125/README.md),
 run the following optional checks from the repository root. Keep the
 four PCM parts in place. The first replay uses the GUI controller and

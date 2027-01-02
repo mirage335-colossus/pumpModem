@@ -259,14 +259,23 @@ void interrupted_satellite_history() {
     check(signals.records.size()==2&&signals.records.front().id==id&&
           signals.records.front().cells.back().text=="Interrupted · possible text · ab3pi"&&
           detail.text.starts_with("Matrix message not decoded: incomplete · input gap\nReceived bits: 1100001111\n")&&
-          !history.has_text()&&history.take_completion()==History::Completion::incomplete,
+          !history.has_text()&&history.take_completion()==History::Completion::incomplete&&
+          history.end_replay(signals,detail,generation),
           "A post-cut fragment joined the interrupted word or became an independent verified message");
 
     history.reset_history(signals,detail);
     receive(Decision::data,1004);
     check(history.awaiting_completion()&&!history.has_text()&&detail.text.starts_with(
-              "Incoming · 10 bits\nReceived bits: 1111101100\n"),
+              "Incoming · 10 bits\nReceived bits: 1111101100\nKeep listening"),
           "Pending satellite DATA showed a text interpretation before interruption or quiet");
+    check(history.end_replay(signals,detail,generation),"Recording EOF left DATA pending");
+    interrupted();
+    history.toggle_text(signals,detail);
+    check(detail.text.find("Recording stopped before message completion.")!=std::string::npos&&
+          !history.end_replay(signals,detail,generation+1),
+          "Recording EOF lost its reason or qualified another capture");
+    history.reset_history(signals,detail);
+    receive(Decision::data,1004);
     history.gap(signals,detail);
     interrupted();
     history.reset_pending(signals,detail);
@@ -314,12 +323,29 @@ void interrupted_satellite_history() {
     receive(Decision::complete,{},0,true,true);
     check(history.take_completion()==History::Completion::pass_end_complete&&
           detail.display_text=="Pass ended · message complete"&&detail.text=="ab3pi"&&
-          signals.records.back().activatable&&history.clipboard_text(signals.selected)=="ab3pi",
+          signals.records.back().activatable&&history.clipboard_text(signals.selected)=="ab3pi"&&
+          !history.end_replay(signals,detail,generation)&&history.clipboard_text(signals.selected)=="ab3pi",
           "A boundary with no room for another full word did not close and release valid text");
     history.toggle_text(signals,detail);
     check(detail.text.starts_with("Possible text\nBits: 1111101100\nUTC addresses ")&&
           detail.text.find("No full 10-bit interval remained")!=std::string::npos,
           "Boundary-complete Info omitted its inferred completion reason");
+
+    // Only the last visible episode of this recording determines the
+    // terminal warning, even if a prior row is complete or incomplete.
+    history.reset_history(signals,detail);
+    receive(Decision::data,1004);
+    receive(Decision::complete);
+    receive(Decision::data,1004);
+    receive(Decision::uncertain);
+    check(history.end_replay(signals,detail,generation)&&signals.records.size()==2&&
+          !signals.records.back().activatable&&history.clipboard_text(signals.selected).empty(),
+          "Earlier quiet completion masked an uncertain final episode at file end");
+    receive(Decision::data,1004);
+    receive(Decision::complete);
+    check(!history.end_replay(signals,detail,generation)&&signals.records.size()==3&&
+          history.clipboard_text(signals.selected)=="ab3pi",
+          "Earlier incomplete episode masked later confirmed DATA");
 
     // A known invalid DATA word retains the receiver integrity failure even
     // when the satellite boundary proves there was no room for continuation.

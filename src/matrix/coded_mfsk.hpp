@@ -80,7 +80,7 @@ class MfskBankData {
         float mean{}, variance{};
     };
     const unsigned positions_, step_, side_bins_, looks_, hop_, phases_, stride_;
-    const unsigned low_bins_, local_bins_, edge_bins_;
+    const unsigned low_bins_, local_bins_, edge_bins_, background_bins_;
     const bool coherent_, fhss_, weight_interference_, center_hold_;
     SpectralGuard guard_;
     std::unique_ptr<LongToneGuard> long_guard_;
@@ -146,7 +146,7 @@ class MfskBankData {
         unsigned count = 0;
         float ceiling = 0;
 
-        void observe(const Spectrum& raw, unsigned long_looks) {
+        void observe(const Spectrum& raw, unsigned long_looks, unsigned independent_bins) {
             if (count) {
                 const float rate = 1.f / count;
                 for (unsigned i = 0; i < capacity; ++i)
@@ -163,8 +163,9 @@ class MfskBankData {
                 // Relative noise scatter falls with integration. Correct
                 // sustained spectral colour before computing row moments.
                 // Keep the gain bounded even at deep filter notches.
-                const float threshold = 1.f + 4.f / std::sqrt(float(long_looks));
-                ceiling = floor > 0 && peak > threshold * floor && peak < 1.e5f * floor ? 8 * floor : 0;
+                const auto low = independent_bins>1 ?
+                    *std::min_element(ordered.begin(),ordered.begin()+capacity/2) : floor;
+                ceiling = mfsk_colored_background(low,floor,peak,long_looks,independent_bins) ? 8 * floor : 0;
                 if (ceiling)
                     for (unsigned i = 0; i < capacity; ++i)
                         weight[i] = std::clamp(floor / std::max(mean[i], .5f * floor), .01f, 2.f);
@@ -469,7 +470,7 @@ class MfskBankData {
             total += power;
             squares += power * power;
         }
-        if (learn) background_.observe(observed, slow ? looks_ : 0);
+        if (learn) background_.observe(observed, slow ? looks_ : 0, background_bins_);
         // A clean on-grid hold, or a boundary cutting two such holds,
         // can have very high variance. Keep exact centre-bin sums in
         // both cases so partial overlap cannot displace the true onset.
@@ -614,6 +615,8 @@ public:
           low_bins_(unsigned(-p.position_hz(p.position_begin()) / frequency_bin)),
           local_bins_(Search::mfsk_local_bins(p)),
           edge_bins_(low_bins_ + search.mfsk_edge_bins(p)),
+          background_bins_(p.satellite_channel && search.satellite_carrier_tracking &&
+                           !p.fm_compact && !p.so131_narrow ? std::max(1u,side_bins_) : 1u),
           coherent_(search.mfsk_coherent_symbol),
           fhss_(p.fhss.enabled()),
           weight_interference_(!coherent_ && side_bins_ && LineGuard::eligible(p, search)),

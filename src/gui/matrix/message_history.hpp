@@ -305,7 +305,8 @@ public:
 
     // Keep the observed bits and mark the episode incomplete across an input gap.
     void gap(ui::FieldState& signals, ui::FieldState& detail) {
-        if (active_ && !interrupt_satellite()) invalidate("incomplete · input gap");
+        if (active_ && !interrupt_satellite(0,"Input gap before message completion."))
+            invalidate("incomplete · input gap");
         quiet_seen_ = false;
         project(signals, detail);
     }
@@ -318,6 +319,20 @@ public:
             project(signals, detail);
         }
         after_interruption_ = false;
+    }
+
+    // A saved source can run out after a complete DATA word but before
+    // quiet or setting. Retire the pending row, just as when live input
+    // stops, without manufacturing a receipt or enabling export.
+    bool end_replay(ui::FieldState& signals,ui::FieldState& detail,std::uint64_t generation) {
+        if (interrupt_satellite(0,"Recording stopped before message completion."))
+            project(signals,detail);
+        reset_pending(signals,detail);
+        for (auto it=records_.rbegin();it!=records_.rend();++it) {
+            if (it->generation!=generation || it->auxiliary) continue;
+            return it->interrupted || it->incomplete || (it->pass_end && !it->pass_end_complete);
+        }
+        return false;
     }
 
     void reset_history(ui::FieldState& signals, ui::FieldState& detail) {
@@ -399,7 +414,8 @@ private:
         std::uint64_t first_ordinal = 0, last_ordinal = 0;
         std::uint64_t first_sample = 0, data_end_sample = 0;
         double iq_rate = datapump::matrix::sample_rate;
-        bool utc_addressed = false, auxiliary = false, pass_end = false, pass_end_complete = false, interrupted = false;
+        bool utc_addressed = false, auxiliary = false, pass_end = false, pass_end_complete = false;
+        bool interrupted = false, incomplete = false;
         std::optional<Anchor> latest_data;
         std::deque<Event> events;
         std::string label, detail, last_callsign, compact_text;
@@ -557,6 +573,8 @@ private:
             row->detail = row->label;
         else row->detail = row->label + "\nReceived bits: " + accumulated_bits();
         if (!suffix.empty()) row->detail += "\n" + std::string(suffix);
+        else if (!invalid_ && row->utc_addressed && quiet_target_==datapump::matrix::satellite_quiet_slots)
+            row->detail += "\nKeep listening for quiet slots or the end of the tracked pass.";
     }
 
     std::optional<std::string> possible_text() const {
@@ -587,6 +605,7 @@ private:
     }
 
     void publish_incomplete(Published& row) const {
+        row.incomplete = true;
         row.label = invalid_reason_.empty() ? "incomplete message" : invalid_reason_;
         row.detail = "Matrix message not decoded: " + row.label + "\nReceived bits: " + accumulated_bits();
     }
@@ -608,7 +627,8 @@ private:
     // Retain only a contiguous, bounded public prefix. The terminal DATA
     // score and a later loss of capture both leave message closure unknown.
     // Never invoke the private message or attachment decoder here.
-    bool interrupt_satellite(std::uint64_t missing = 0) {
+    bool interrupt_satellite(std::uint64_t missing = 0,
+                             std::string_view reason = "Capture stopped before message completion.") {
         if (!active_ || suppressed_ || invalid_ || private_key_ || words_.empty() ||
             quiet_target_ != datapump::matrix::satellite_quiet_slots) return false;
         auto row = find(active_id_);
@@ -617,6 +637,7 @@ private:
         row->label = "Interrupted";
         row->detail = "Interrupted · incomplete reception\nReceived bits: " + accumulated_bits();
         if (missing) row->detail += "\nMissing DATA tail · " + std::to_string(missing) + " IQ samples";
+        else row->detail += "\n" + std::string(reason);
         if (auto safe = possible_text(); safe && !safe->empty()) {
             row->compact_text = std::move(*safe);
             row->label += " · possible text · " + received_row_text(row->compact_text);

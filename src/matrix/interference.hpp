@@ -4,6 +4,7 @@
 #include "search_fft.hpp"
 
 #include <array>
+#include <cmath>
 #include <functional>
 #include <vector>
 
@@ -23,6 +24,18 @@ inline bool valid_matrix_iq(Sample z) {
 inline bool uses_satellite_floor(const Profile& p, const Search& s) {
     return p.coded_mfsk && s.satellite_carrier_tracking && !p.fhss.enabled() &&
            !s.mfsk_coherent_symbol && s.mfsk_windows() > 1 && p.mfsk_looks >= 20;
+}
+
+// Long, noncoherent holds use the delayed background of each physical
+// position. A wide linear satellite search sums 2*side+1 bins of a
+// twofold-padded FFT. Count only the disjoint, unpadded subset on one
+// aperture (at least side bins), never *positions* whose apertures overlap.
+// This is a noise-scatter scale for deciding when to normalize, not the
+// admission threshold or a claim that filtered noise is independent.
+inline bool mfsk_colored_background(float low,float median,float high,unsigned looks,unsigned bins) {
+    if (!(median>0 && high<1.e5f*median)) return false;
+    const float ratio=1.f+4.f/std::sqrt(float(looks)*bins);
+    return high>ratio*median || (bins>1 && low*ratio<median);
 }
 
 // Weight a normalized, twofold zero-padded DATA spectrum before
