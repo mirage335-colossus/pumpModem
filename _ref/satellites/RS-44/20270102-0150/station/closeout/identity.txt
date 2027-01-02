@@ -1,0 +1,13 @@
+2027-01-02T02:41:28,374144601+00:00
+    PID                  STARTED COMMAND
+1402263 Fri Jan  1 19:39:47 2027 datapump-gui
+912dde4317e7bbb2ff5abd64362646d89bcd6b49bdf9e0dbf6fd4258f5f7746e  /proc/1402263/exe
+/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui (deleted)
+WM_NAME(STRING) = "Data Pump"
+_NET_WM_NAME(UTF8_STRING) = "Data Pump"
+_NET_WM_PID(CARDINAL) = 1402263
+_NET_WM_STATE(ATOM) =
+WM_CLASS(STRING) = "FLTK", "FLTK"
+  Width: 1244
+  Height: 836
+  Map State: IsViewable
