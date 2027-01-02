@@ -113,8 +113,8 @@ void check_so131_sparse() {
     run(1,0.f,31.,true);
     run(1,0.f,31.,false,true);
 
-    // One overhead path fits the ordinary 20.48 s word at 6 dB. At the
-    // stricter 13 dB reserve it needs the coordinated sensitivity calendar.
+    // A smaller reserve can widen the broadcast and change its time.
+    // Check the receiver veto separately from that public decision.
     const Orbit orbit(builtin_elements().at(mode->norad));
     const double epoch=orbit.epoch_utc();
     const auto subpoint=orbit.at(epoch,{}).value();
@@ -127,13 +127,26 @@ void check_so131_sparse() {
     budget.fill_pass=true;
     const auto peak=orbit.at(op.window.peak_utc,site).value();
     budget.indoor_loss_db=satellite_budget(*mode,peak,peak,budget).cn0_db_hz-35.;
+    op.check_receiver=false;
     const auto fresh=plan_transfer(orbit,op,site,site,budget,epoch-600.,1,
                                   satellite_quiet_slots,{},SatelliteSchedule::conditional);
-    require(fresh&&fresh->link.inputs.reserve_db==6.&&fresh->min_margin_db>=6.&&
-            fresh->min_margin_db<13.&&!fresh->link.plan.profile.mfsk_sparse_utc&&
+    require(fresh&&fresh->link.inputs.reserve_db==3.&&fresh->min_margin_db>=3.&&
+            fresh->min_margin_db<6.&&fresh->coverage_fraction==.25&&!fresh->link.plan.profile.mfsk_sparse_utc&&
             std::abs(fresh->link.plan.word_seconds-20.48)<.001&&
             live_path_fits(orbit,*fresh,{},site,site,0,budget,fresh->start_utc),
             "SO-131 missed the ordinary calendar at the default reserve");
+    op.check_receiver=true;
+    bool veto=false;
+    require(!plan_transfer(orbit,op,site,site,budget,epoch-600.,1,satellite_quiet_slots,{},
+                           SatelliteSchedule::conditional,&veto)&&veto,
+            "SO-131 rescheduled a rejected 3 dB broadcast for an explicit receiver");
+    budget.margin_db=6.;
+    const auto narrow=plan_transfer(orbit,op,site,site,budget,epoch-600.,1,
+                                   satellite_quiet_slots,{},SatelliteSchedule::conditional);
+    require(narrow&&narrow->coverage_fraction==.0625&&narrow->min_margin_db>=6.&&
+            narrow->link.plan.word_seconds==20.48&&
+            live_path_fits(orbit,*narrow,{},site,site,0,budget,narrow->start_utc),
+            "SO-131 lost the historical 6 dB reservation");
     budget.margin_db=13.;
     const auto automatic=plan_transfer(orbit,op,site,site,budget,epoch-600.,1,
                                       satellite_quiet_slots,{},SatelliteSchedule::conditional);

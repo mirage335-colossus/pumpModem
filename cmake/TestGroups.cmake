@@ -121,6 +121,7 @@ set(_aliases
   "matrix_satellite_if=test_matrix_audio"
   "matrix_so50_activation=test_matrix_audio"
   "matrix_so50_brief_if=test_matrix_audio"
+  "matrix_so50_standard_if=test_matrix_audio"
   "matrix_so50_long_if=test_matrix_audio"
   "matrix_vulkan_core_plan=test_matrix_vulkan_core"
   "matrix_interference_compound=test_matrix_interference"

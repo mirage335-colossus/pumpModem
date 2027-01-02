@@ -2406,7 +2406,7 @@ void matrix_pass_use_controls() {
                   plan.profile.absolute_carrier_hz==panel.channel()&&plan.search.quiet_slots==matrix::satellite_quiet_slots;
           }),"LEO Auto did not expose its public UTC calendars for live tracking");
     check(panel.queue_live(utc,1,0,true)&&panel.pending()->pass_target_seconds>0&&
-          panel.pending()->link.inputs.reserve_db==6.&&panel.receive_plans().empty(),
+          panel.pending()->link.inputs.reserve_db==3.&&panel.receive_plans().empty(),
           "Scheduling did not reserve a single Auto waveform");
     poll();
     const auto& scheduled=panel.pending()->link.plan.profile;

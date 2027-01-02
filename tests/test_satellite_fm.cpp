@@ -310,27 +310,36 @@ void pass_replay() {
         settings.orbit_scenario=OrbitScenario::exact;
         std::cout<<found->name<<std::flush;
         if(id==27607) {
-            const auto omni=plan_transfer(orbit,op,site,site,settings,now,page.size(),
-                matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
-            check(omni&&omni->coverage_fraction==.125&&omni->payload_words==page.size()&&
-                  omni->link.plan.profile.fm_half_khz()&&omni->link.plan.profile.mfsk_sparse_utc&&
-                  std::abs(omni->end_utc-omni->start_utc-61.44)<1.e-5&&
-                  omni->link.relay.fm_loss_db==matrix::fm::half_khz_loss_db&&
-                  omni->link.plan.margin_db>=settings.margin_db,
-                  "SO-50 overhead 0 dBi RX lost the full page or its requested reserve");
-            std::cout<<" · 0 dBi RX "<<omni->link.cn0_db_hz<<" dB-Hz · "
-                     <<omni->end_utc-omni->start_utc<<" s · testing +6 dBi";
-            auto weak=flat_path();
-            apply_transfer(weak,*omni);
-            const auto received=decode(omni->link.plan,weak);
-            check(!received.premature&&received.completed==1&&std::ranges::equal(received.decoded,page),
-                  "Admitted SO-50 omnidirectional page did not decode");
+            // At 13 dB Auto reaches twice the area with two openings per
+            // word. Keep the one-opening reference on its original path.
+            for(const double floor:{0.,12.288}) {
+                auto budget=settings;
+                budget.minimum_word_seconds=floor;
+                const auto omni=plan_transfer(orbit,op,site,site,budget,now,page.size(),
+                    matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
+                const double duration=floor?61.44:122.88;
+                check(omni&&omni->coverage_fraction==(floor?.125:.25)&&omni->payload_words==page.size()&&
+                      omni->link.plan.profile.fm_half_khz()&&omni->link.plan.profile.mfsk_sparse_utc&&
+                      std::abs(omni->end_utc-omni->start_utc-duration)<1.e-5&&
+                      omni->link.relay.fm_loss_db==matrix::fm::half_khz_loss_db&&
+                      omni->link.plan.margin_db>=budget.margin_db&&omni->min_margin_db>=budget.margin_db&&
+                      omni->receiver_margin_db&&*omni->receiver_margin_db>=budget.margin_db,
+                      "SO-50 overhead 0 dBi RX lost the full page or its requested reserve");
+                std::cout<<" · 0 dBi RX "<<omni->link.cn0_db_hz<<" dB-Hz · "<<duration<<" s"<<std::flush;
+                auto weak=flat_path();
+                apply_transfer(weak,*omni);
+                const auto received=decode(omni->link.plan,weak);
+                check(!received.premature&&!received.wrong_address&&received.completed==1&&
+                      std::ranges::equal(received.decoded,page),
+                      "Admitted SO-50 omnidirectional page did not decode");
+            }
+            std::cout<<" · testing +6 dBi";
             settings.peer_gain_db=6.;
         }
         const auto t=plan_transfer(orbit,op,site,site,settings,now,page.size(),
             matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
         // The full page may span multiple interleaving groups. SO-50's
-        // additional RX gain buys a wider footprint on the same grid.
+        // additional RX gain buys a wider footprint with shorter words.
         const auto depth=id==25544?5u:id==27607?1u:2u;
         const double duration=id==25544?25.6:id==27607?61.44:102.4;
         check(t&&t->broadcast&&t->coverage_fraction==(id==101101?.25:.5)&&

@@ -45,7 +45,7 @@ enum class SatelliteBands { amateur, extended, microwave };
 bool satellite_in_bands(const satellite::Mode&,SatelliteBands);
 
 struct SatelliteSettings {
-    static constexpr int default_margin_db=6;
+    static constexpr int default_margin_db=3;
     double watts=40,gain_db=0,margin_db=default_margin_db; // Zero watts selects the Auto profile.
     satellite::NoiseEnvironment noise=satellite::NoiseEnvironment::typical;
     bool automatic_power=false; // IC-7100 USB control, including fixed PEP selections.
@@ -110,6 +110,10 @@ matrix::LinkPlan satellite_profile_plan(const matrix::LinkInputs&,const matrix::
 // The 24 s floor selects a 24.576 s sparse SO-131 calendar. The integer
 // setting uses the existing persisted seconds-per-word field.
 inline constexpr double so131_sensitive_floor=24.;
+// Two public openings of useful SO-50 DATA, summed over the real payload.
+// Activation, launch slack and the receiver's quiet slots do not count.
+inline constexpr double so50_auto_minimum_seconds=
+    std::chrono::duration<double>(2*matrix::Profile::sparse_opening_period).count();
 inline constexpr std::array pass_word_floors{2,5,10,15,20,24,30,45,60,90,120,150,180,225,270,300,360,420,480,540,600,750,900};
 matrix::LinkPlan pass_word_plan(matrix::SatelliteChannel,double carrier_hz,matrix::Interruption,unsigned minimum_depth=1,
                                 bool fm_compact=false);

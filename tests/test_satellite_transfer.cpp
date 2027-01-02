@@ -1348,6 +1348,12 @@ void fm_transfer() {
                 transfer->pass_target_seconds==pass_data_target(*found)&&
                 transfer->pass_target_seconds>=20.&&transfer->pass_target_seconds<=30.,
                 "FM plan did not reserve its brief, published Matrix exposure window");
+        if(id==27607) {
+            require(!plan_transfer(orbit,op,station,station,choice,now,1,
+                                   matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional),
+                    "SO-50 used a short fallback without enough time for UTC alignment");
+            op.launch_slack_seconds=so50_launch_slack_seconds;
+        }
         const auto live=plan_transfer(orbit,op,station,station,choice,now,1,
             matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional);
         require(live&&live->pass_target_seconds==transfer->pass_target_seconds&&
@@ -1358,10 +1364,7 @@ void fm_transfer() {
             expired_timer.latest_end_utc=expired_timer.start_utc+so50_timer_seconds+1.;
             require(!live_path_fits(orbit,expired_timer,{},station,station,0,choice,expired_timer.start_utc),
                     "SO-50 live train outlasted a newly activated ten-minute timer");
-            auto setup=op;setup.launch_slack_seconds=so50_launch_slack_seconds;
-            const auto prepared=plan_transfer(orbit,setup,station,station,choice,now,1,
-                matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional);
-            require(prepared&&std::abs(prepared->latest_end_utc-prepared->end_utc-so50_launch_slack_seconds)<.001,
+            require(std::abs(live->latest_end_utc-live->end_utc-so50_launch_slack_seconds)<.001,
                     "SO-50 preparation allowance was absent from the full pass reservation");
         }
         const auto spectrum=matrix_courtesy_spectrum(*found,0.,choice,live->link.plan.profile);

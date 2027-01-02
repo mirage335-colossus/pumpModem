@@ -108,6 +108,8 @@ datapump::gui::tunnel_ui::ApprovedPass archived_offer(std::span<const std::uint8
     ui::Settings s;
     s.site={30.510399,-97.677470,0.};
     s.callsign="AB3PI";
+    // Reproduce the archived approval's original operator reserve explicitly.
+    s.downlink.margin_db=6.;
     s.live=s.echo=s.record_pass=s.wide_if=s.if_capacity=s.sonate_auto=true;
     s.select_gain(std::nullopt);
     tunnel::Mission mission;

@@ -71,9 +71,11 @@ recovers the December 29 Arkansas transmission. Compare
 [measured SNR and replay outcomes for seven satellites](../_ref/satellites/20270102-reception-margins/README.md)
 before interpreting a forecast as spare receive margin.
 
+The [SO-50 airtime study](../_ref/satellites/20270102-so50-airtime/README.md)
+explains the **3 dB Matrix satellite and Satellite Tunnel defaults**,
+the 24.576 s Auto minimum and the measured limits of the field evidence.
 The [Matrix pass study](../_ref/satellites/20270101-matrix-admission/README.md)
-explains the **6 dB Matrix satellite default** and compares word energy
-and instantaneous reserve over a week of passes.
+compares word energy and instantaneous reserve over a week of passes.
 It checks the forecast against recordings from RS-44, JO-97, AO-73,
 SO-50 and SO-131 and tests controlled fades in the native receiver.
 The [ISS VHF and UHF](../_ref/satellite/Astra-6.3/iss-aging.md) and

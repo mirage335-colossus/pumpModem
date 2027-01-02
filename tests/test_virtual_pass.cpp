@@ -42,7 +42,7 @@ void matrix_relay_identity() {
     const Site initial{30.503322,-97.801092,225.};
     tunnel.show(true,initial);
     const auto local=radio_plan();
-    check(local.margin_db==6.&&local.required_cn0_db==0.,
+    check(local.margin_db==3.&&local.required_cn0_db==0.,
           "Tunnel reserve was lost or applied as receiver gain");
     tunnel.select(F::tunnel_margin,"13");
     const auto reserved=radio_plan();
@@ -86,7 +86,7 @@ void matrix_relay_identity() {
     std::cout<<"Matrix console C/N0 "<<accepted_matrix_link->first<<" dB-Hz, margin "
              <<accepted_matrix_link->second<<" dB\n";
     matrix.satellite_page(true);
-    check(matrix.field(F::satellite_margin).selected=="6"&&tunnel.field(F::tunnel_margin).selected=="13",
+    check(matrix.field(F::satellite_margin).selected=="3"&&tunnel.field(F::tunnel_margin).selected=="13",
           "Virtual Matrix satellite reserve inherited the explicit Tunnel setting");
     matrix.select(F::satellite_rig,"manual");
     matrix.select(F::satellite_operation,"listen");

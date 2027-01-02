@@ -77,10 +77,10 @@ void approved_offer_is_concrete_and_frozen() {
     settings.callsign="AB3PI";
     settings.target="auto";
     const auto link=tunnel::link_budget(budget(settings,*sonate));
-    check(settings.downlink.loss_db==145&&settings.downlink.margin_db==6&&
+    check(settings.downlink.loss_db==145&&settings.downlink.margin_db==3&&
           settings.downlink.indoor_loss_db==0&&settings.downlink.antenna_gain_db==0&&
-          std::abs(link.cn0_db_hz-46)<.02&&std::abs(link.planning_cn0_db_hz-40)<.02&&
-          std::abs(link.planning_cn0_db_hz-tunnel::sonate::planning_cn0-16)<.02,
+          std::abs(link.cn0_db_hz-46)<.02&&std::abs(link.planning_cn0_db_hz-43)<.02&&
+          std::abs(link.planning_cn0_db_hz-tunnel::sonate::planning_cn0-19)<.02,
           "typical SONATE-2 budget lost its independent operator reserve or scheduling headroom");
     using tunnel::sonate::Profile;
     for(const auto profile:{Profile::balanced,Profile::extended,Profile::alternating}) {
@@ -89,7 +89,7 @@ void approved_offer_is_concrete_and_frozen() {
         check(tunnel::sonate::planning_threshold(profile)==32.&&
               offer_pass(mission,paired,epoch,5,false).has_value(),
               "default live budget should still admit the narrower paired USB estimate");
-        paired.downlink.loss_db=153; // 31.99 dB-Hz with the default reserve.
+        paired.downlink.loss_db=156; // 31.99 dB-Hz with the active 3 dB default.
         check(!offer_pass(mission,paired,epoch,5,false),
               "paired planning assumed only the energy-per-bit penalty");
         paired.sonate_profile=Profile::sensitive;
@@ -351,6 +351,9 @@ void automatic_profile() {
     Settings s;
     s.live=true;
     s.antenna=Antenna::reference; // No orbit in this scalar threshold fixture.
+    // Preserve the historical profile-boundary example independently of the
+    // new fresh-GUI reserve.
+    s.downlink.margin_db=6;
     s.sonate_auto=true;
     const std::vector<Pass> full{{1001,1600,1300,35}};
     const auto plan=[&](const Outgoing* prior=nullptr) {
@@ -385,7 +388,7 @@ void automatic_profile() {
           fewer.window.open==balanced.window.open&&s.downlink.margin_db==6,
           "reply losses changed the waveform or spent the operator's downlink reserve");
     s.usable_reply_percent=50;
-    s.downlink.loss_db=153; // 31.99 dB-Hz after the operator margin.
+    s.downlink.loss_db=153; // 31.99 dB-Hz after the explicit 6 dB reserve.
     const auto sensitive=plan();
     check(sensitive.sonate_profile==Profile::sensitive&&sensitive.train.minimum_stripes==58&&
           sensitive.active_fields==96&&sensitive.expected_positions==48,
@@ -530,7 +533,7 @@ void checks() {
         const auto yield=schedule_sonate(s,*relay,one,1000,5,nullptr,nullptr,one);
         check(yield.expected_positions==2*(64*percent/100)&&yield.reply_risk&&
               yield.window.open==actual.window.open&&yield.active_fields==actual.active_fields&&
-              s.downlink.margin_db==6,
+              s.downlink.margin_db==3,
               "reply percentage changed the downlink margin or the approved calendar");
     }
     s.usable_reply_percent=80;

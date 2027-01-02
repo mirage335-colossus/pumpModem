@@ -141,8 +141,8 @@ found **10.81 dB** usable headroom at Loveland over the eight possible
 UTC openings. This compares with 8.00 dB at the weakest instant and
 about 10.19 dB from the pooled field observation. The model allows
 negative SNR in a 2.5 kHz reference bandwidth. The 13 dB reserve used
-in that check exceeded the usable margin by 2.19 dB. The 6 dB default
-leaves 4.81 dB spare. The result does not identify the weakest decodable signal.
+in that check exceeded the usable margin by 2.19 dB. Selecting 6 dB
+leaves 4.81 dB spare. At 3 dB the same fixed waveform leaves 7.81 dB. The result does not identify the weakest decodable signal.
 
 The native SONATE-2 exchange, virtual packet relay and virtual Auto
 practice calculation all use the declared gain before obstructions.
@@ -167,7 +167,51 @@ page. These offline checks cover selected tests and include no live RF.
 
 ### Matrix satellite default reserve
 
-The [6 dB operating choice](../_ref/satellites/20270101-matrix-admission/README.md#why-the-operating-default-is-6-db)
+**January 2, 2027.** Both Matrix satellite and Satellite Tunnel now
+start at 3 dB, including the virtual station. The reserve governs
+admission. It leaves RF loss, selected power, receiver thresholds and
+the separate 13 dB public Matrix waveform reference unchanged. The
+[SO-50 comparison](../_ref/satellites/20270102-so50-airtime/README.md)
+relates the choice to the [seven field studies](../_ref/satellites/20270102-reception-margins/README.md).
+The matched earlier linear study offered 79 of 110 local broadcasts
+at 3 dB and 78 at 6 dB. The half-footprint count rose from 50 to 69.
+
+The initial panel, transfer, virtual station and Tunnel checks exposed
+assumptions about the old budget and availability of short SO-50 words.
+The RS-44 map fixture now checks the same 4.3 dB vertical quote at both
+3 dB and 6 dB. In the SO-131 fixture the 3 dB broadcast reaches the
+25% area reference with 3.01 dB and a specified local receiver vetoes
+it. At 6 dB the narrower 6.25% reference gives 7.41 dB and the local
+receiver accepts the train. Lowering the reserve can change the chosen
+opening. It does not guarantee a superset of point-to-point contacts.
+
+The SONATE-2 GUI fixture with 10 dB indoor loss now selects Balanced
+at 33 dB-Hz and restores Sensitive at an explicit 6 dB reserve.
+At 13 dB the same 23 dB-Hz scalar budget fails. The archived Rapid
+approval, ISS orbit-aging screen, marginal rate and receiver-veto
+fixtures retain their original reserves. The updated application,
+transfer, link, live fake-radio, pass views, virtual station, original
+SO-50 recording and [new WideIF tests](#so-50-automatic-sensitivity)
+passed offline. All 28 shared contract tests passed. No live radio
+was used for this work.
+
+Of 38 Tunnel cases, 33 passed in the initial group run. Four more
+passed on focused reruns after the schedule, archive, offline and GUI
+corrections above. **One independent SONATE-2 diagnostic still fails.**
+`build/dev/test_tunnel_sonate_if_recording extended nm -inf 7201`
+fails the original-audio three-bank verification check. The ordinary
+matched trial and the separate adaptive trial each verified all three
+banks. Recompiling both affected linked units (test and pass replay)
+with the `956edf58` Tunnel header, reusing unchanged objects and
+inspecting the link map gave a byte-identical executable with SHA-256
+`6e5408b4fb046093256918d41aed021ae3f8c700b06d00deffb91c5ef9f8d6cc`.
+The extended failure reproduced independently of the new default.
+Its cause remains unresolved and its check is unchanged.
+The temporary comparison and failure logs in
+`local-evidence/so50-margin3/` can be retired when that diagnostic
+has been explained or replaced by a reproducible regression case.
+
+**Earlier 6 dB comparison.** The [6 dB operating choice](../_ref/satellites/20270101-matrix-admission/README.md#why-the-operating-default-is-6-db)
 changes the initial physical margin. Public Auto waveforms retain their
 13 dB design reference. All six native study tables reproduced byte for
 byte with the new default. The original RS-44 calculation now requests
@@ -3450,7 +3494,7 @@ Eight of ten focused CTest cases passed initially. The radio expectation
 above failed, and [tunnel_pass](../tests/test_tunnel_pass.cpp) timed out
 at 150.13 s during concurrent receiver runs. Its fixed PCM workload passed
 in 82.02 s when run separately under the same limit. The updated radio
-case passed in 13.90 s. With the 6 dB default the two-process virtual GUI
+case passed in 13.90 s. With the then-default 6 dB the two-process virtual GUI
 again displayed `ab3pi` and finished host playback. A separate virtual
 session delivered a page with 60 strong positions, while an aged-orbit
 control had eight and delivered none. These are simulated passes.
@@ -6552,9 +6596,26 @@ UHF tracking, RF deviation, or the state of the spacecraft timer.
 
 ### SO-50 automatic sensitivity
 
-The [four-schedule receiver](matrix-satellite.md#so-50-sensitivity-and-airtime)
-adds 147.456 s and 12.288 s words to the original 20.480 s and 5.120 s
-choices. At the default one-second gap, their predicted total downlink
+The [current four schedules](matrix-satellite.md#so-50-sensitivity-and-airtime)
+use 24.576, 5.120, 147.456 and 12.288 s words. The new primary
+uses 12 copies of 32 holds on the 500 Hz grid. Two 12.288 s opening
+periods give the minimum public Auto DATA per message. The scheduler
+and live preflight both enforce this floor. A short-window control
+fits one 12.288 s word plus setup and rejects that word under Auto.
+The fixed-calendar retry must keep the initial interleaving depth.
+A mismatched depth previously let the explicit SO-50 comparison retry
+on an invalid UTC grid. The fake radio test allows the actual setup
+budget because the 12.288 s wait alone can exceed 12 seconds.
+
+The [January 1 reference week](../_ref/satellites/20270102-so50-airtime/README.md)
+gave 21 of 31 local one-word opportunities at or above 4 dB using
+installed verticals and the default overlap screen. All 31 met that
+goal with 100% selected. The planner's 26.66 dB-Hz total requirement
+for the new word already includes 6.5 dB of FM loss. The 3 dB operating
+reserve applies separately. No field offset was fitted.
+
+The earlier four schedules added 147.456 s and 12.288 s words to the
+original 20.480 s and 5.120 s choices. At the default one-second gap, their predicted total downlink
 floors including FM loss are 26.35 and 29.67 dB-Hz respectively. Automatic
 admission now compares the unrounded physical C/N₀ with each waveform's
 requirement. The displayed equivalent loss is still rounded up. The sender
@@ -6578,9 +6639,28 @@ a five-word 61.44 s train. On the recorded pass it placed 147.456 s of
 DATA 28.672 s after the field opening with 13.2774 dB estimated minimum
 margin including setup.
 
-The broadcast planner above starts with **31 local passes**. Sherwood
-admits 16 one-word reservations, all at 147.456 s, and nine five-word
-61.44 s trains. On the recorded pass the unfiltered 25% offer begins
+With **31 local passes**, the two-opening planner booked 16 singles
+at 24.576 s and 16 five-word pages at 122.880 s on those flat 13 dB
+inputs. The unfiltered 25% offer on the recorded pass starts 4.096 s
+after the field opening at 15.1686 dB. Sherwood vetoes it.
+This stricter five-word comparison illustrates the airtime cost
+of prioritizing broad coverage even on a short-message relay.
+
+The separate overhead `satellite_fm` replay first failed because it
+expected the former one-opening choice at 0 dBi receive gain. With a
+13 dB reserve, Auto picks 122.880 s for five words over 25% of the
+footprint, with 15.68 dB modeled margin. The original 61.440 s
+reference still qualifies over 12.5% at 15.11 dB. Adding 6 dB of
+receive gain gives 50% at 14.70 dB with the shorter train. The
+regression checks both 0 dBi choices and the stronger receiver. All
+three recovered the complete five-word page on the native FM rerun.
+The SO-131 edge, relay interruption, virtual scene and virtual GUI
+checks also passed. The final serial CTest run passed both
+`satellite_fm` and the full `gui_matrix` test.
+
+The previous broadcast planner admitted 16 one-word reservations,
+all at 147.456 s, and nine five-word 61.44 s trains. On the recorded
+pass its unfiltered 25% offer began
 57.344 s before the field opening. Its 15.4679 dB reference margin
 does not carry over to Sherwood, which falls below 13 dB at the opening.
 Selecting that receiver skips this pass. Only the field 20.48 s burst
@@ -6599,8 +6679,8 @@ an opening. Acceptance requires the full reservation and launch checks.
 IC-7100. Waiting for a sparse opening before starting activation left
 less than the 15.65 s serial budget. Starting the DATA key immediately
 after wake could instead exhaust the three-second heartbeat lease. The
-serial owner now waits in RX, preserving both deadlines. Both new
-waveforms reached the next opening with the 67 Hz encoder active, two
+serial owner now waits in RX, preserving both deadlines. All three
+sparse waveforms reached the next opening with the 67 Hz encoder active, two
 key events and verified cleanup. Every sample sent to the test device
 matched the FM exciter for the post-activation UTC address within
 10⁻⁶. `satellite_monitor` also cancels during the RX wait.
@@ -6627,8 +6707,15 @@ after five quiet observations with no input gaps.
 | 12.288 | +5000 Hz | 29.70 dB-Hz | 14.29 | 8.93 |
 | 12.288 | −3187.5 Hz | 32.52 dB-Hz | 16.30 | 8.93 |
 | 147.456 | −3187.5 Hz | 26.50 dB-Hz | 21.36 | 8.73 |
+| 24.576 with 1 s erasure | −3187.5 Hz | 30.66 dB-Hz | 16.22 | 8.93 |
 
-The second case initially failed. A half-width train plus an intermittent
+The last row uses the new four calendars. Its matched noise-only control
+produced no DATA or quiet receipts. The three earlier rows give the
+original scores. Their reception and closure also passed with the new
+bank. The full 457.748 s Arkansas replay still recovered the historical
+20.480 s word using the four recorded profiles, with no gaps.
+
+The second case in the table initially failed. A half-width train plus an intermittent
 carrier won a false full-width fit for 7.424 s. Requiring more than one
 cell's maximum vote in each outer third fixed the displacement. A
 separate 4.096 s grid comparison enables weaker acquisition. Rejecting

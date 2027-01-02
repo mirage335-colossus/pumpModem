@@ -27,17 +27,16 @@ void check_so50_auto(bool replay=false,const char* archive=nullptr) {
     defaults.watts=0.;
     defaults.automatic_power=defaults.fill_pass=true;
     defaults.orbit_scenario=OrbitScenario::exact;
-    unsigned brief=0,deep=0,pages=0,singles=0;
+    unsigned standard=0,deep=0,pages=0,singles=0,brief_pages=0;
     const auto week=predict_passes(orbit,tx,from,7*86400.);
-    bool brief_half_area=false;
-    // At 13 dB the single uses a deeper calendar to cover more area.
-    // Also exercise a brief single at half area with a 6 dBi RX antenna.
+    bool half_area=false;
+    // Check a second receiver gain at the same 13 dB operating reserve.
     struct Trial {unsigned words;bool directional;};
     for(auto pass:week) {
         SatelliteOpportunity op{std::size_t(mode-catalog().begin()),pass,0.,{}};
         op.launch_slack_seconds=so50_launch_slack_seconds;
         for(auto [words,directional]:{Trial{1,false},Trial{5,false},Trial{1,true}}) {
-            if(directional&&brief_half_area)continue;
+            if(directional&&half_area)continue;
             auto settings=defaults;
             if(directional)settings.peer_gain_db=6.;
             bool veto=false;
@@ -77,14 +76,15 @@ void check_so50_auto(bool replay=false,const char* archive=nullptr) {
             const auto& p=t.link.plan.profile;
             if(!p.mfsk_sparse_utc)continue;
             if(directional) {
-                brief_half_area=p.fm_half_khz()&&t.coverage_fraction==.5;
+                half_area=p.fm_half_khz()&&t.coverage_fraction==.5;
                 continue;
             }
             if(words==1) {
-                if(p.fm_half_khz())++brief;
+                if(p.fm_half_khz())++standard;
                 else ++deep;
             } else if(p.fm_half_khz()) {
                 ++pages;
+                if(p.address_step()==1)++brief_pages;
                 if(!replay)continue;
                 const auto simulated=plan_transfer(orbit,op,tx,rx,settings,from,words,
                     matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
@@ -101,11 +101,63 @@ void check_so50_auto(bool replay=false,const char* archive=nullptr) {
             }
         }
     }
-    require(brief_half_area&&deep&&pages&&!replay,
+    require(half_area&&standard&&pages&&!replay,
             "SO-50 Auto missed a public sensitivity class or a five-word page");
     if(archive)
         std::cout<<"SO-50 reference week, local="<<week.size()<<" singles="<<singles
-                 <<" brief="<<brief<<" deep="<<deep<<" brief_pages="<<pages<<'\n';
+                 <<" standard="<<standard<<" deep="<<deep<<" brief_pages="<<brief_pages<<" standard_pages="<<pages-brief_pages
+                 <<" auto_floor_s="<<so50_auto_minimum_seconds<<'\n';
+    // Keep the fresh-default result separate from the historical 13 dB
+    // comparison. Apply the installed vertical pattern on both legs.
+    SatelliteSettings automatic;
+    automatic.watts=0.;
+    automatic.automatic_power=true;
+    automatic.fill_pass=true;
+    automatic.automatic_tx_antenna=automatic.automatic_rx_antenna=true;
+    automatic.orbit_scenario=OrbitScenario::exact;
+    bool single=false,pair=false,long_word=false,short_window=false;
+    for(const auto& pass:week) {
+        SatelliteOpportunity op{std::size_t(mode-catalog().begin()),pass,0.,{}};
+        op.launch_slack_seconds=so50_launch_slack_seconds;
+        op.check_receiver=false;
+        const auto offer=[&](unsigned words,double floor=0.) {
+            auto s=automatic;
+            s.minimum_word_seconds=floor;
+            auto t=plan_transfer(orbit,op,tx,tx,s,from,words,matrix::satellite_quiet_slots,
+                                 {},SatelliteSchedule::conditional);
+            if(t)require(t->min_margin_db>=s.margin_db&&live_path_fits(orbit,*t,{},tx,tx,0,s,t->start_utc),
+                         "SO-50 lost the requested reserve or live recheck");
+            return t;
+        };
+        for(unsigned words:{1u,2u}) {
+            const auto t=offer(words);
+            if(!t)continue;
+            const auto data=t->end_utc-t->start_utc;
+            require(data>=so50_auto_minimum_seconds-1e-6,"SO-50 Auto offered too little DATA");
+            if(t->coverage_fraction==.5&&t->min_margin_db>=4.&&
+               std::abs(data-24.576)<1e-6&&t->link.plan.profile.address_step()==(words==1?2:1))
+                (words==1?single:pair)=true;
+        }
+        if(!long_word)if(auto t=offer(1,147.456))
+            long_word=t->link.plan.word_seconds==147.456;
+        // An entire one-opening word fits on this shortened pass. Its
+        // activation allowance must not count toward the Auto DATA floor.
+        if(!short_window) {
+            if(pass.peak_utc-pass.start_utc<23.||pass.end_utc-pass.peak_utc<23.)continue;
+            op.window.start_utc=pass.peak_utc-23.;
+            op.window.end_utc=pass.peak_utc+23.;
+            if(auto brief=offer(1,12.288)) {
+                brief->pass_target_seconds=pass_data_target(*mode);
+                require(!live_path_fits(orbit,*brief,{},tx,tx,0,automatic,brief->start_utc),
+                        "Live preflight accepted a short word relabeled Auto");
+                require(!offer(1),"SO-50 squeezed a short Auto word in beside setup");
+                short_window=true;
+            }
+        }
+        if(single&&pair&&long_word&&short_window)break;
+    }
+    require(single&&pair&&long_word&&short_window,
+            "SO-50 missed a two-opening train, deep fallback or short-window control");
 }
 
 void check_so50_placement() {

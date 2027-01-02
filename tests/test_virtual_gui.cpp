@@ -176,7 +176,7 @@ int tunnel_pass(Application& app) {
             app.toggle(F::tunnel_monitor_echo,true);
             check(app.field(F::tunnel_sonate_profile).selected=="rapid"&&
                   app.field(F::tunnel_divider).selected=="auto"&&app.field(F::tunnel_power).selected=="auto"&&
-                  app.field(F::tunnel_downlink_loss).selected=="145"&&app.field(F::tunnel_margin).selected=="6"&&
+                  app.field(F::tunnel_downlink_loss).selected=="145"&&app.field(F::tunnel_margin).selected=="3"&&
                   app.field(F::tunnel_indoor).selected=="0"&&app.field(F::tunnel_pass_use).selected=="auto"&&
                   app.field(F::tunnel_reply_yield).selected=="50"&&
                   app.field(F::tunnel_record_pass).checked&&app.field(F::tunnel_monitor_echo).checked,

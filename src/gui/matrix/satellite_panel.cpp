@@ -3501,6 +3501,7 @@ std::string SatellitePanel::channel_summary(SatellitePlacement placement) {
             if(m.norad==27607)
                 info<<"SO-50 timer · scheduled Auto/CI-V sends 74.4 Hz for 2 s, then 67 Hz DATA.\n"
                     <<"Auto · match Pass use, Shared C/N₀ and Relay gaps at both stations.\n"
+                    <<"Public Auto · at least "<<so50_auto_minimum_seconds<<" s of DATA per message.\n"
                     <<"Check DATA duration · a weak path can take 147.456 s per word.\n"
                     <<"Manual station · activate its ten-minute timer before DATA.\n"
                     <<"250 mW nominal TX · attitude fades and vertical antenna nulls can interrupt a pass.\n";

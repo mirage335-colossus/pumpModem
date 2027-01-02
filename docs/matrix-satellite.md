@@ -123,7 +123,7 @@ IC-7100 control and **PTT → Auto** or **CI-V**, then schedule the message.
 On both ends leave **Pass use**, **Shared C/N₀**, **Relay gaps** and
 **RX trim** on **Auto** for the [four public waveforms](#so-50-sensitivity-and-airtime).
 Keep the same key, satellite address and FEC channel. The sender can
-leave **Margin** at its 6 dB default. Check the displayed duration before scheduling.
+leave **Margin** at its 3 dB default. Check the displayed duration before scheduling.
 The displayed opening begins the launch window. The scheduler reserves at
 least 25 s for setup and selection of a public UTC opening. It rejects a
 train whose reservation would exceed the ten-minute timer. Each new
@@ -217,68 +217,65 @@ as conditional on how the repeater handles sustained tones.
 
 ### SO-50 sensitivity and airtime
 
-With **Auto** at both ends the receiver searches four UTC schedules
-on one wide IF capture. No message length, power setting, pass selection
-or predicted start is sent to the receiver. Older versions can still
-hear the original 32 ms placements. Upgrade both ends for the 64 ms
-placements.
+**Use the same version at both ends.** With **Pass use**, **Shared C/N₀**
+and **Relay gaps** on **Auto**, allow at least **24.576 s of DATA per
+message**. The automatic two-second activation brings minimum keyed
+time to **26.576 s**. The 25 s launch allowance includes the activation,
+return to RX and wait for the next opening. The total reservation
+for that train is 49.576 s plus the pass guards. Check the displayed
+duration before arming, particularly for longer messages on this
+shared FM channel.
 
-| DATA per ten-bit word | Tone interval | Grid | Purpose |
+The receiver searches four public schedules on one WideIF capture.
+It needs no draft length, peer wattage, pass choice or predicted start.
+The new two-opening word replaces the 20.480 s word in live Auto.
+[Saved recordings](../_ref/satellites/20270102-so50-airtime/README.md)
+retain their original public settings.
+
+| DATA per ten-bit word | Tone interval | Grid | Typical use |
 |---:|---:|---:|---|
-| 20.480 s | 32 ms | 1 kHz | Original longer word |
-| 5.120 s | 32 ms | 500 Hz | Original short word, including a 25.6 s five-word page |
-| 12.288 s | 64 ms | 500 Hz | Six copies per word for a stronger pass |
-| 147.456 s | 64 ms | 1 kHz | 72 copies when the shorter choices miss the reserve |
+| 24.576 s | 64 ms | 500 Hz | One word, 12 copies across two openings |
+| 12.288 s | 64 ms | 500 Hz | Two words in 24.576 s, six copies each |
+| 5.120 s | 32 ms | 500 Hz | Five interleaved words in 25.600 s on a strong path |
+| 147.456 s | 64 ms | 1 kHz | 72 copies when shorter choices miss the reserve |
 
-The last two schedules start on multiples of 12.288 s from the Unix
-epoch. This is longer than the entire ±6 s arrival search. Each uses
-one interleaving lane, with successive words one or twelve openings
-apart. This limits the number of candidate addresses and permits the
-longer integration alongside the original schedules. Extra payload
-words do not add energy to the preceding word.
+The 64 ms schedules start on multiples of 12.288 s from the Unix epoch.
+This period exceeds the entire ±6 s arrival search. Each uses a single
+lane with successive words one, two or twelve openings apart. The
+minimum applies to the complete train. Additional words do not increase
+the energy available to decode a preceding word. The transmitter sends
+only actual payload words.
 
-At the default **6 dB Margin**, the model requires about **35.67**
-and **32.35 dB-Hz** of total downlink C/N₀ for the 12.288 s and
-147.456 s words respectively. Selecting 13 dB raises the requirements to
-42.67 and 39.35 dB-Hz. Both comparisons use the default one-second gap and assume
-uplink capture. Within each [broadcast area reference](#set-a-reception-area)
-the scheduler tries complete trains closest to the 25 s target first.
-If preferred placements fail, it checks the remaining eligible UTC
-starts for each public waveform. A longer word can win by meeting the
-reserve over a wider area. The scheduler checks any selected RX area
-over that same reservation including setup. A weak pass may support
-only one word or none. **Shared C/N₀**, an explicit word minimum,
-**Shortest**, and **Relay gaps → Off** keep their separate meanings.
+At the default **3 dB Margin**, a 24.576 s word requires about
+**29.66 dB-Hz** total downlink C/N₀, assuming uplink capture and the
+default one-second gap. A 12.288 s word needs **32.67 dB-Hz** and a
+147.456 s word needs **29.35 dB-Hz**. The long option buys only about
+0.31 dB over the two-opening word in this model. At each
+[broadcast area](#set-a-reception-area) the scheduler tries eligible
+trains nearest 25 seconds first. Check the displayed plan because a
+stricter reserve or wider area may require substantially more airtime.
+An optional receiver can veto the frozen plan. Explicit **Shared C/N₀**,
+a specified word minimum, **Shortest** and **Relay gaps → Off** retain
+their separate behavior. A larger gap setting can also lengthen a
+transmission. At **20 s** the only public Auto choice is **147.456 s
+per word**, since each word must span at least twice the gap.
 
-**Cedar Park to Sherwood, Arkansas.** In the [planning check](../tests/matrix_so50_placement.hpp)
-for the week starting 29 December 2026 UTC, Auto admitted a single word
-on **16 of 31 local passes**. All 16 used 147.456 s. A separate request
-for five words admitted nine brief 61.440 s pages. This regression uses
-flat 0 dBi test inputs at both sites, Typical noise, 250 mW reference
-EIRP and 13 dB reserve. The GUI's **0 dBi** setting includes
-[vertical antenna losses](#antenna-gain-and-station-loss).
-The [older forecasts](validation.md#so-50-automatic-sensitivity)
-counted **29 shared passes**. The original two schedules admitted no
-singles. With four schedules and openings chosen around the receiver,
-19 qualified, including 14 brief and five long singles. Fourteen brief
-five-word pages also qualified. These counts describe planning choices
-with different pass definitions. They give no measured decode rate.
+In the [Cedar Park forecast](../_ref/satellites/20270102-so50-airtime/README.md),
+one-word Auto met the **4 dB sizing goal** over the half-footprint
+reference on **21 of 31** local passes. All 21 used 24.576 s. The same
+week with 100% selected admitted 31. The difference came from overlap
+screening. Sherwood, Arkansas, retained 19 and 28 offers respectively.
+The 4 dB goal guided waveform selection. Set **Margin** to 4 dB if
+each booking must meet that value. These are modeled results.
+The [December field transmission](../_ref/satellites/SO-50/20270102-replay/README.md)
+used the earlier 20.480 s waveform.
 
-On [attempt A](../_ref/satellites/SO-50/20261229-1807/README.md#observed-radio-operation)
-the station sent 20.480 s at 18:13:46.112 UTC. The flat-gain forecast
-for that pass starts 57.344 s earlier, at 18:12:48.768 UTC. Its 25% area
-reference has 15.47 dB minimum margin over 172.456 s including 25 s
-launch allowance. Sherwood sees 12.02° elevation at the opening but
-only 10.56 dB margin. Selecting Sherwood therefore skips the pass.
-
-**Keep listening after DATA.** Five scored quiet slots take 61.440 s
-on the 12.288 s grid or 737.280 s on the 147.456 s grid. PTT is off
-during closure. Leave the paired receiver running until the decision.
-A [qualified pass end](#completion-at-pass-end) can finish reception
-sooner. The scheduler protects the whole
-local SO-50 pass from survey retunes. The [reference week and replay
-checks](validation.md#so-50-automatic-sensitivity) distinguish predicted
-reserve from demonstrated reception.
+**Keep listening after DATA.** Five quiet observations take another
+122.880 s for a 24.576 s word. PTT stays off. A
+[qualified pass end](#completion-at-pass-end) can finish reception
+sooner. The scheduler protects the whole local SO-50 pass from survey
+retunes. See the [reference week and replay checks](validation.md#so-50-automatic-sensitivity)
+for the historical comparisons and receiver tests.
 
 ### SO-131 scheduled FSK
 
@@ -1595,7 +1592,7 @@ the modeled path to one receiver. The planner tries enabled modes or
 just the pinned one. An excellent local pass is not required.
 For a vertical antenna example, use Cedar Park,
 **Default · no RX target**, **RS-44**, **IC-7100 USB** in Simulation,
-**Gain (dBi) → Auto** and the default 6 dB reserve. This can exclude passes that
+**Gain (dBi) → Auto** and the default 3 dB reserve. This can exclude passes that
 fit earlier flat 0 dBi tests. It runs without opening a serial port. The separate high-gain
 simulation uses **Radio control → Manual**, **40 W**, **18 dB** gain and **8 dB**
 reserve. Neither example prescribes an on-air power setting.
@@ -2177,7 +2174,7 @@ the idle radio. Remove the rule before reassigning the UID.
 ### Antenna gain and station loss
 
 For LEO, **Gain (dBi)** and **TX power** both default to **Auto**.
-**Margin** starts at **6 dB**. Check **Vertical** in **Pass and
+**Margin** starts at **3 dB**. Check **Vertical** in **Pass and
 radio** to see which legs use the model. **Station loss** shows the
 TX and RX penalties already included in the displayed budget.
 
@@ -2243,7 +2240,7 @@ sample calculation admitted 14, 58 and 74 respectively. A point receiver
 at Loveland retained 7, 21 and 23 of the new bookings. **Other** can
 exclude the chosen broadcast. It cannot move or reshape it.
 
-The **6 dB** Matrix satellite default asks for about four times the
+The **3 dB** Matrix satellite default asks for about twice the
 modeled threshold power after the station losses. Select **13 dB**
 for a more conservative requirement of about twenty times the threshold.
 Neither value predicts a success rate. The [five-relay comparison](../_ref/satellites/20270101-matrix-admission/README.md#checks-against-field-experiments)

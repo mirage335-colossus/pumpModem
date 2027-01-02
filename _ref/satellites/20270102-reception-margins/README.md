@@ -81,8 +81,10 @@ estimated pass-success probability or spacecraft ranking.
 ## Link planning and distortion
 
 A planning reserve, a received tone SNR and additional noise tolerance
-answer different questions. The Matrix 6 dB default is a requested
-reserve. The [SO-50 historical Auto reconstruction](../20270101-matrix-admission/fm.md)
+answer different questions. The 6 dB Matrix default at the time of the
+study was a requested reserve. The [SO-50 airtime study](../20270102-so50-airtime/README.md)
+explains the later 3 dB default and its relationship to these measurements.
+The [SO-50 historical Auto reconstruction](../20270101-matrix-admission/fm.md)
 estimated −0.16 dB usable word margin for the successful Arkansas
 recording. January 2 GUI estimates were 9.5 dB for JO-97, 8.4 dB for
 SO-131 and 14 dB for ISS FM. They used planning stations and assumptions

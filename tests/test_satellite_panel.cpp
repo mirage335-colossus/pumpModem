@@ -666,11 +666,14 @@ void model() {
           "nominal Matrix channel or frequency choice missing from idle display");
     panel.poll(utc+1,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"tuned before Matrix accepted the link");
-    // This near-zenith path is downlink limited. The two 15 dB allowances
-    // cost almost 30 dB through the linear relay, leaving the public
-    // calendar below reserve even though the IC-7100 is at full drive.
+    // Both 15 dB station allowances still apply. The 4.3 dB zenith
+    // quote fits at 3 dB and fails at 6 dB with exactly the same C/N0.
     const auto installed=panel.cn0();
-    check(installed&&panel.effective_watts()==50.&&!panel.scale_windows().matrix&&
+    check(installed&&panel.scale_windows().matrix&&status.find("margin 4.3 dB")!=status.npos,
+          "the 3 dB reserve lost a usable zenith quote "+status);
+    check(panel.select(F::satellite_margin,"6"),"missing 6 dB reference reserve");
+    panel.poll(utc+1,true,true,false);
+    check(panel.cn0()==installed&&panel.effective_watts()==50.&&!panel.scale_windows().matrix&&
           status.find("Matrix limit · Pass duration profile falls below the requested reserve")!=status.npos,
           "an uncalibrated vertical claimed a fitted zenith profile "+status);
     // A 6 dBi directional on each leg also contributes 12 dB of gain.
@@ -1201,13 +1204,13 @@ void receiver_controls() {
     check(panel.select(F::satellite_shared_cn0,"35"),"live shared waveform selection rejected");
     panel.poll(utc,true,false,false);
     check(panel.effective_watts()==power&&panel.cn0()==physical_cn0&&
-          status().find("Shared C/N₀ 35 dB-Hz · Margin 6 dB · RS-44")!=status().npos&&
+          status().find("Shared C/N₀ 35 dB-Hz · Margin 3 dB · RS-44")!=status().npos&&
           status().find("Match satellite, shared C/N₀ and Margin at both stations")!=status().npos,
           "shared waveform changed physical power or omitted coordination settings");
     check(panel.select(F::satellite_indoor_loss,"15"),"receiver loss setting rejected");
     panel.poll(utc,true,false,false);
     check(panel.cn0()&&physical_cn0&&*panel.cn0()<*physical_cn0-10&&panel.effective_watts()==power&&
-          tx_line()==expected_tx&&get(F::satellite_shared_cn0).selected=="35"&&get(F::satellite_margin).selected=="6"&&
+          tx_line()==expected_tx&&get(F::satellite_shared_cn0).selected=="35"&&get(F::satellite_margin).selected=="3"&&
           status().find("Peer indoor loss 15 dB")!=status().npos,
           "building loss failed to reach the peer or changed the transmitting station");
     check(panel.select(F::satellite_indoor_loss,"0"),"could not restore unobstructed receiver");
@@ -2850,20 +2853,20 @@ void panel_fm_schedule() {
         const auto receive=panel.receive_plans();
         check(panel.queue_live(utc+.2,1,{},true),"Could not reserve live SO-50 activation");
         const auto* transfer=panel.live_transfer();
-        // Broad coverage needs SO-50's deep public word on this pass.
-        // It occupies twelve openings while retaining the 12.288 s grid.
+        // The two-opening half-grid meets the same 13 dB requirement.
         check(transfer&&transfer->link.plan.profile.fm_compact&&
               transfer->link.plan.profile.mfsk_sparse_utc&&
               transfer->link.plan.profile.utc_opening_period()==std::chrono::milliseconds(12288)&&
-              std::abs(transfer->link.plan.word_seconds-147.456)<.001&&
+              transfer->link.plan.profile.fm_half_khz()&&transfer->link.plan.profile.address_step()==2&&
+              std::abs(transfer->link.plan.word_seconds-24.576)<.001&&
               transfer->broadcast&&transfer->coverage_fraction==.25&&
               transfer->min_margin_db>=13.&&transfer->receiver_margin_db&&*transfer->receiver_margin_db>=13.&&
               transfer->latest_end_utc-transfer->end_utc>=so50_launch_slack_seconds-.001&&
               transfer->latest_end_utc-transfer->start_utc<=so50_timer_seconds&&
-              std::abs(transfer->end_utc-transfer->start_utc-147.456)<.001&&
+              std::abs(transfer->end_utc-transfer->start_utc-24.576)<.001&&
               get(F::satellite_tx_plan).text.find("74.4 Hz for 2 s")!=std::string::npos&&
               get(F::satellite_tx_plan).text.find("DATA after activation")!=std::string::npos&&
-              get(F::satellite_tx_plan).text.find("duration 147.5 s")!=std::string::npos,
+              get(F::satellite_tx_plan).text.find("duration 24.6 s")!=std::string::npos,
               "Live SO-50 plan missed the 13 dB calendar or its activation allowance: "+get(F::satellite_tx_plan).text);
         check(std::ranges::any_of(receive,[&](const matrix::LinkPlan& plan) {
                   const auto& sent=transfer->link.plan.profile;
@@ -3716,7 +3719,7 @@ void application() {
     for(auto f:{F::satellite_power,F::satellite_margin,F::satellite_noise,F::satellite_courtesy})
         check(control(f).kind==ui::Kind::choice&&!app.field(f).options.empty(),"missing satellite dropdown");
     check(app.field(F::satellite_gain).selected=="auto"&&app.field(F::satellite_power).selected=="auto"&&
-          app.field(F::satellite_margin).selected=="6"&&app.field(F::satellite_noise).selected=="typical",
+          app.field(F::satellite_margin).selected=="3"&&app.field(F::satellite_noise).selected=="typical",
           "wrong satellite link defaults");
     const auto& courtesy=app.field(F::satellite_courtesy);
     check(courtesy.selected=="avoid"&&courtesy.options.size()==5&&
@@ -3751,7 +3754,7 @@ void application() {
     check(carrier!="Auto"&&std::stod(carrier)==145969000.,"no nominal channel: "+carrier+" "+app.field(F::satellite_status).text);
     check(app.field(F::matrix_link_spread).selected=="hf-best","wrong spread");
     check(std::stod(app.field(F::matrix_radio_fsk).text)==50&&app.field(F::matrix_radio_fsk_unit).selected=="w"&&
-          std::stod(app.field(F::matrix_link_loss).text)!=old_loss&&std::stod(app.field(F::matrix_link_reserve).text)==6,
+          std::stod(app.field(F::matrix_link_loss).text)!=old_loss&&std::stod(app.field(F::matrix_link_reserve).text)==3,
           "satellite defaults not transferred to Matrix");
     const double sat_loss=std::stod(app.field(F::matrix_link_loss).text);
     app.select(control(F::satellite_noise),"noisy");

@@ -205,15 +205,23 @@ int main(int argc, char** argv) try {
     const auto words = encode_message(MessageKind::text, Bytes{'a','b','3','p','i'});
     require(words.size() == 1 && words[0] == 1004, "ab3pi compression changed");
 
-    SatelliteSettings settings;
-    settings.fill_pass = true;
-    settings.automatic_power = true;
-    settings.watts = 50.;
-    settings.courtesy = AveragePower::full;
-    auto bank = pass_receive_plans(*mode, mode->uplink_hz, settings);
+    // Rebuild the dated capture's published calendars directly. Auto may
+    // evolve its simultaneous receiver bank, while an archived transmission
+    // still identifies the public waveform that was on air at capture time.
+    // These four quotes use the same canonical planner as the live GUI.
+    auto gap = matrix_interruption(*mode);
+    auto bank = std::vector<matrix::LinkPlan>{};
+    for (const double floor : {20., 5., 147.456, 12.288}) {
+        gap.minimum_word_seconds = floor;
+        auto plan = pass_word_plan(SatelliteChannel::scheduled(mode->norad), mode->uplink_hz,
+                                   gap, satellite_page_depth, true);
+        require(plan.fits, "Cannot reconstruct a historical SO-50 receive calendar");
+        plan.search.quiet_slots = satellite_quiet_slots;
+        bank.push_back(std::move(plan));
+    }
     require(bank.size() == 4 && bank[0].word_seconds == 20.48 && bank[1].word_seconds == 5.12 &&
             bank[2].word_seconds == 147.456 && bank[3].word_seconds == 12.288,
-            "SO-50 receive plan bank is incomplete");
+            "SO-50 historical receive plan bank is incomplete");
     for (auto& link : bank) {
         link.profile.fec_channel = FecChannel::parse("0");
         link.profile.validate();

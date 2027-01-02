@@ -67,8 +67,9 @@ void check(bool ok,const char* message) {
     if(!ok)throw std::runtime_error(message);
 }
 template<class Predicate>
-void wait_for(datapump::gui::matrix_ui::Controller& controller,Predicate predicate,const char* message) {
-    const auto deadline=std::chrono::steady_clock::now()+12s;
+void wait_for(datapump::gui::matrix_ui::Controller& controller,Predicate predicate,const char* message,
+              std::chrono::seconds timeout=12s) {
+    const auto deadline=std::chrono::steady_clock::now()+timeout;
     while(std::chrono::steady_clock::now()<deadline) {
         controller.poll(true);
         if(predicate())return;
@@ -759,10 +760,14 @@ void one_click_live_message(ClickStart start,std::size_t index=0) {
         hold_playback=false;
     }
     const auto expected=start==ClickStart::listening?"listen":"track";
+    // The fake device still waits on the real UTC grid. After activation
+    // the next sparse opening alone can be 12.288 seconds away.
+    const auto timeout=mode.norad==27607?std::chrono::ceil<std::chrono::seconds>(
+        std::chrono::duration<double>(satellite::so50_launch_slack_seconds)):12s;
     wait_for(controller,[&] {
         return tx_radio->key_entered.load()&&!controller.transmitting()&&
                controller.field(F::satellite_operation).selected==expected;
-    },"One-click transmission did not complete");
+    },"One-click transmission did not complete",timeout);
     require(output_attempts==initial_outputs+1&&nonzero_blocks>0&&!keyed(),
             "One-click message did not play once and return to RX");
     wait_for(controller,[&] {
@@ -934,13 +939,13 @@ void scheduled_live_panel() {
     // Auto and explicit 0 dBi must book the same vertical station.
     panel.poll(armed_at,true,true,false);
     check(get(F::satellite_gain).selected=="auto"&&get(F::satellite_peer_gain).selected=="same"&&
-          get(F::satellite_power).selected=="auto"&&get(F::satellite_margin).selected=="6",
+          get(F::satellite_power).selected=="auto"&&get(F::satellite_margin).selected=="3",
           "unexpected RS-44 live station defaults");
     if(!panel.queue_live(armed_at,1,{},true)||!panel.live_transfer()||keyed())
         throw std::runtime_error("missing default RS-44 reservation "+panel.notice());
     const auto installed=*panel.live_transfer();
-    check(installed.broadcast&&installed.power.automatic()&&installed.link.inputs.reserve_db==6.&&
-          installed.min_margin_db>=6.&&
+    check(installed.broadcast&&installed.power.automatic()&&installed.link.inputs.reserve_db==3.&&
+          installed.min_margin_db>=3.&&
           installed.link.relay.uplink_station_loss_db>=3.&&installed.link.relay.downlink_station_loss_db>=3.&&
           !tx_radio->key_entered,"live booking omitted Auto station losses or consumed the reserve");
     panel.finish_transfer();

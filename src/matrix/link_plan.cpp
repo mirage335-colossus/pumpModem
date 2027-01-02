@@ -2232,6 +2232,11 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
         const auto lengths = waveform == Waveform::mid_15_31 ?
             std::span<const unsigned>(Profile::mfsk_dense_lengths) : std::span<const unsigned>(Profile::mfsk_lengths);
         for (const auto length : lengths) {
+            // The shared SO-50 WideIF tracker supports at most 64 ms
+            // holds. A single longer alternative disables it for the
+            // entire bank. Price only calendars it can actually follow.
+            if (original.mfsk_sparse_utc && p.fm_compact &&
+                length * p.mfsk_base_look_samples() > 512) continue;
             // Bridge the last coherent holds when 80 looks exceed the
             // blind search budget but 160 exceed the carrier tolerance.
             if ((length == 100 || length == 120) && !p.mfsk_page_search) continue;

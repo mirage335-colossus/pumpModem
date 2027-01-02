@@ -218,7 +218,7 @@ The armed transmitter's echo receiver follows its resolved profile.
 To use Extended quiet or Alternating, select the same profile at both ends.
 A receiver built before Rapid support needs updating to decode Rapid.
 
-**Usable replies** is separate from the 6 dB default margin. Live Auto
+**Usable replies** is separate from the 3 dB default margin. Live Auto
 first removes quiet keys and RF failures. For example, if all 64 Balanced
 uplinks are viable, selecting 50% (default), 25% or 10% leaves 32, 16 or 6
 whole replies, worth 64, 32 or 12 positions. Partial replies can do worse.
@@ -693,7 +693,7 @@ See the [paired drive checks](matrix-satellite.md#transmitting-under-direct-cont
    estimates outdoor loss *from* the spacecraft, including propagation,
    antenna pattern and polarization effects. The planner uses the larger
    of this estimate and the geometric downlink loss including the selected
-   antenna model. **Margin** defaults to **6 dB** for uncertainty in the
+   antenna model. **Margin** defaults to **3 dB** for uncertainty in the
    receiving conditions. The 13 dB option remains available. The reserve
    affects planning only and does not change the minimum Auto duration.
    **Indoor loss** starts at **0 dB** and attenuates the modeled signal as
@@ -730,11 +730,12 @@ See the [paired drive checks](matrix-satellite.md#transmitting-under-direct-cont
    C/N₀ for Sensitive, 32 dB-Hz for a pair or 38 dB-Hz for Rapid after
    the requested reserve. The scheduled preview shows
    this comparison. With 0 dBi and 145 dB outdoor loss, the
-   **scalar reference** of about 46 dB-Hz before the 6 dB reserve leaves
-   **40 dB-Hz after margin**, about **16 dB** above the Sensitive threshold,
-   **8 dB** above the paired threshold and **2 dB** above Rapid.
+   **scalar reference** of about 46 dB-Hz before the 3 dB reserve leaves
+   **43 dB-Hz after margin**, about **19 dB** above the Sensitive threshold,
+   **11 dB** above the paired threshold and **5 dB** above Rapid.
    Selecting 10 dB of indoor loss
-   leaves about 30 dB-Hz, so only Sensitive meets this reference.
+   leaves about 33 dB-Hz, enough for Sensitive and paired profiles at this
+   scalar reference. Rapid still needs about 5 dB more.
    The [pass forecast](#prediction-confidence) can admit fewer positions
    once it checks both paths, including each vertical's elevation loss. The
    [antenna and propagation model](../_ref/satellite/Astra-6.3/sonate-vertical-coverage.md)

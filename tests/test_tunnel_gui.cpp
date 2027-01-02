@@ -530,8 +530,8 @@ void offline_transmit_schedule() {
           })&&ready.find("Auto → Rapid")!=std::string::npos&&
           ready.find("≥14 clean, nonoverlapping replies")!=std::string::npos&&
           ready.find("expected distinct positions at 50%")!=std::string::npos&&
-          panel.field(F::tunnel_margin).selected=="6"&&
-          ready.find("40.0 dB-Hz after margin (38.0 dB-Hz required for live TX)")!=std::string::npos,
+          panel.field(F::tunnel_margin).selected=="3"&&
+          ready.find("43.0 dB-Hz after margin (38.0 dB-Hz required for live TX)")!=std::string::npos,
           "Typical downlink, Auto vertical forecast or scheduled SONATE-2 budget missing · "+ready);
     panel.select(F::tunnel_power,"0.000001");
     check(!panel.enabled(C::tunnel_transmit)&&
@@ -541,9 +541,14 @@ void offline_transmit_schedule() {
     panel.select(F::tunnel_power,ui::satellite_auto_power_id);
     panel.select(F::tunnel_indoor,"10");
     check(panel.enabled(C::tunnel_transmit)&&
+          panel.field(F::tunnel_rate).text.find("Auto → Balanced")!=std::string::npos&&
+          panel.field(F::tunnel_rate).text.find("33.0 dB-Hz after margin (32.0 dB-Hz required")!=std::string::npos,
+          "Incorrect SONATE-2 profile after 10 dB indoor loss · "+panel.field(F::tunnel_rate).text);
+    panel.select(F::tunnel_margin,"6");
+    check(panel.enabled(C::tunnel_transmit)&&
           panel.field(F::tunnel_rate).text.find("Auto → Sensitive")!=std::string::npos&&
           panel.field(F::tunnel_rate).text.find("30.0 dB-Hz after margin")!=std::string::npos,
-          "A 10 dB indoor loss did not trigger Sensitive with the default reserve");
+          "The explicit 6 dB reserve did not restore Sensitive with 10 dB indoor loss");
     panel.select(F::tunnel_margin,"13");
     check(!panel.enabled(C::tunnel_transmit)&&
           panel.field(F::tunnel_rate).text.starts_with("TX · Next SONATE-2")&&
@@ -938,7 +943,11 @@ void remote_link_veto(const tunnel::Mission& mission,const tunnel::Relay& relay,
     if(sonate) {
         s.sweep_policy=SweepPolicy::pass_budget;s.pass_percent=75;
         s.downlink.margin_db=15;
-    } else s.downlink.indoor_loss_db=23;
+    } else {
+        // Preserve the marginal ISS geometry that isolates the downlink veto.
+        s.downlink.margin_db=6;
+        s.downlink.indoor_loss_db=23;
+    }
     const auto plan=[&] {
         return schedule(s,relay,{&pass,1},epoch+preparation_seconds(s,relay),5,false,nullptr,false,&mission);
     };
@@ -1296,11 +1305,13 @@ void pass_planning() {
           "Auto padded an already approved bulk tail");
     check(!schedule(s,relay,passes,0,17,false).window.repetitions&&
           !schedule(s,relay,passes,0,1,true).window.repetitions,"Auto shortened bulk or chose a fast divider");
-    s.downlink.loss_db=164; // 100x meets the 6 dB reserve, 50x does not
+    s.downlink.margin_db=6;
+    s.downlink.loss_db=164; // 100x meets the 6 dB test reserve, 50x does not
     const auto marginal=schedule(s,relay,obstructed,0,16,false);
     check(marginal.divider==100&&marginal.limited_repair&&marginal.window.close<=415&&
           marginal.window.repetitions,"Lost the only usable rate on an early marginal pass");
     check(schedule(s,relay,passes,0,16,false).window.open>=1500,"Dropped the requested reserve for an early pass");
+    s.downlink.margin_db=tunnel::DownlinkConfig::default_margin_db;
     s.downlink.loss_db=140;
     s.divider=1;
     check(schedule(s,relay,passes,0,16,false).divider==1,"Overrode a manual high-speed link");
@@ -2020,7 +2031,7 @@ void run(bool all) {
               return option.id=="auto"&&option.label=="Auto";
           })&&
           app.field(F::tunnel_downlink_loss).selected=="145"&&app.field(F::tunnel_indoor).selected=="0"&&
-          app.field(F::tunnel_margin).selected=="6"&&app.field(F::tunnel_spread).selected=="hf"&&
+          app.field(F::tunnel_margin).selected=="3"&&app.field(F::tunnel_spread).selected=="hf"&&
           app.field(F::tunnel_sim_pass).selected=="0"&&!app.field(F::tunnel_simulated_rx).checked,
           "Bad defaults");
     check(app.field(F::tunnel_sonate_profile).selected=="auto"&&
@@ -2112,7 +2123,7 @@ void run(bool all) {
           "Geometric simulation displayed the manual downlink estimate");
     app.select(F::tunnel_sim_pass,"400");
     check(app.field(F::tunnel_downlink_loss).enabled&&app.field(F::tunnel_downlink_loss).selected=="150"&&
-          app.field(F::tunnel_rate).text.find("35.0 dB-Hz after margin")!=std::string::npos,
+          app.field(F::tunnel_rate).text.find("38.0 dB-Hz after margin")!=std::string::npos,
           "Fixed-duration simulation did not restore the operator's downlink setting");
     app.select(F::tunnel_downlink_loss,"145");
     app.select(F::tunnel_sim_pass,"0");

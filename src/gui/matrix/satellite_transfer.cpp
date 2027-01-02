@@ -763,7 +763,9 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,ForecastWi
         gap.minimum_word_seconds=settings.minimum_word_seconds;
         const auto channel=matrix::SatelliteChannel::scheduled(mode.norad);
         const double carrier=mode.uplink_hz+op.offset;
-        const unsigned depth=mode.norad==101101&&settings.fill_pass?satellite_page_depth:1;
+        // Match satellite_link() even for an explicitly selected calendar.
+        // A different depth can change the UTC grid for the retry.
+        const unsigned depth=settings.fill_pass?satellite_page_depth:1;
         return search(settings.shared_cn0_db_hz?
             shared_satellite_plan(channel,carrier,*settings.shared_cn0_db_hz,settings.margin_db,gap,
                                   depth,mode.matrix_fm_audio()):
@@ -848,6 +850,11 @@ double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site stat
     return p?satellite_drive_watts(mode,*p,settings,op.offset):0.;
 }
 namespace {
+bool sufficient_auto_data(const Mode& mode,const SatelliteSettings& settings,
+                          const matrix::LinkPlan& plan,std::size_t words) {
+    return mode.norad!=27607||settings.shared_cn0_db_hz||
+           plan.word_seconds*words>=so50_auto_minimum_seconds;
+}
 std::optional<SatelliteTransfer> forecast_area(const Orbit& orbit,ForecastWindow op,
     Site station,Site peer,SatelliteSettings settings,double utc,std::size_t words,
     unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule) {
@@ -871,6 +878,7 @@ std::optional<SatelliteTransfer> forecast_area(const Orbit& orbit,ForecastWindow
             (schedule==SatelliteSchedule::conditional?op.launch_slack_seconds:0.);
         std::vector<std::size_t> order;
         for(std::size_t i=0;i<plans.size();++i) {
+            if(!sufficient_auto_data(mode,settings,plans[i],words))continue;
             const auto& profile=plans[i].profile;
             if(profile.mfsk_sparse_utc) {
                 if(!profile.fm_compact&&!profile.so131_narrow&&words>profile.mfsk_interleave_depth())continue;
@@ -1070,7 +1078,8 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
             pass_word_plan(channel,carrier,expected,satellite_page_depth,mode.matrix_fm_audio());
         const auto& tx=transfer.link.plan.profile;
         const auto& rx=peer.profile;
-        if(!peer.fits||tx.satellite_channel!=rx.satellite_channel||!tx.coded_mfsk||tx.mfsk_message_words||tx.fm_compact!=rx.fm_compact||tx.so131_narrow!=rx.so131_narrow||tx.waveform!=rx.waveform||
+        if(!peer.fits||!sufficient_auto_data(mode,budget,peer,transfer.payload_words)||
+           tx.satellite_channel!=rx.satellite_channel||!tx.coded_mfsk||tx.mfsk_message_words||tx.fm_compact!=rx.fm_compact||tx.so131_narrow!=rx.so131_narrow||tx.waveform!=rx.waveform||
            tx.mfsk_sparse_utc!=rx.mfsk_sparse_utc||
            (tx.mfsk_sparse_utc&&!tx.fm_compact&&!tx.so131_narrow&&
             transfer.payload_words>rx.mfsk_interleave_depth())||

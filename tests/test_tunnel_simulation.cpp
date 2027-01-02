@@ -59,7 +59,7 @@ void link_budget_and_noise() {
     check(a.samples==again.samples,"seeded simulation was not repeatable");
     const auto budget=link_budget(config);
     check(budget.received_power_dbm==-110&&budget.cn0_db_hz==54&&
-          config.margin_db==6&&budget.planning_cn0_db_hz==48,"downlink budget or planning reserve was wrong");
+          config.margin_db==3&&budget.planning_cn0_db_hz==51,"downlink budget or planning reserve was wrong");
     const double expected=.245*24000*std::pow(10.,-5.4);
     check(std::abs(a.telemetry.noise_variance/expected-1)<1e-6,
           "real PCM noise variance used the wrong reference bandwidth");

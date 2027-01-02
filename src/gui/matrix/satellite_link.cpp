@@ -409,7 +409,8 @@ matrix::LinkPlan pass_word_plan(matrix::SatelliteChannel channel,double carrier,
     const bool intermittent=interruption.period_seconds>0.;
     if(channel==matrix::SatelliteChannel::scheduled(27607)&&fm_compact&&
        minimum_depth==satellite_page_depth&&!intermittent&&interruption.gap_seconds>0.&&
-       (interruption.minimum_word_seconds==so50_deep||interruption.minimum_word_seconds==so50_brief)) {
+       (interruption.minimum_word_seconds==so50_auto_minimum_seconds||
+        interruption.minimum_word_seconds==so50_deep||interruption.minimum_word_seconds==so50_brief)) {
         // One searchable width per additional calendar. The physical word
         // spans an integer number of openings, so subsequent words can use
         // the same grid without a message length or a private RX hint.
@@ -523,9 +524,10 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
     // many-word messages before filling in intermediate lengths. Both
     // peers do this from public geometry without knowing the draft.
     if(mode.norad==27607&&!settings.shared_cn0_db_hz) {
-        // Keep both original short calendars. Spend the remaining work on
-        // long integration first and a faster half-width grid second.
-        // Neither the local budget nor the sender's message selects the bank.
+        // Spend the old dense single-word allocation on two UTC openings
+        // at half bandwidth. Keep the fast interleaved page, deep search
+        // and one-opening words for short multiword trains. The whole
+        // bank must fit even when the receiver knows nothing about TX.
         std::vector<Calendar> accepted;
         double remaining=1.;
         const auto admit=[&](Calendar entry) {
@@ -535,9 +537,15 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
             entry.plan.search.quiet_slots=matrix::satellite_quiet_slots;
             accepted.push_back(std::move(entry));
         };
-        if(!calendars.empty())admit(std::move(calendars.front()));
-        for(std::size_t i=calendars.size();i>1&&accepted.size()<2;--i)
-            admit(std::move(calendars[i-1]));
+        if(so50_auto_minimum_seconds>=2.*interruption.gap_seconds) {
+            interruption.minimum_word_seconds=so50_auto_minimum_seconds;
+            admit({so50_auto_minimum_seconds,pass_word_plan(channel,carrier,interruption,satellite_page_depth,true)});
+        }
+        for(auto it=calendars.rbegin();it!=calendars.rend();++it) {
+            const auto before=accepted.size();
+            admit(std::move(*it));
+            if(accepted.size()>before)break;
+        }
         for(double floor:{so50_deep,so50_brief}) {
             if(floor<2.*interruption.gap_seconds)continue;
             interruption.minimum_word_seconds=floor;

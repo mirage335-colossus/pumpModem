@@ -1338,12 +1338,15 @@ replay without an acquisition window.
 For [wide IF reception](matrix-satellite.md#checking-the-wide-receiver),
 the regular Matrix group includes `matrix_satellite_if` and `matrix_so131`.
 SO-50 also has `matrix_so50_activation` for simulated CI-V keying,
-`matrix_so50_brief_if` and `matrix_so50_long_if` for four-calendar IF
+`matrix_so50_brief_if`, `matrix_so50_standard_if` and `matrix_so50_long_if` for four-calendar IF
 acquisition through physical closure, and `satellite_so50_sparse` for
 five-word FM replay. The [archived pass check](validation.md#so-50-automatic-sensitivity)
 uses the same scheduler with a fixed element set. The separate
 [SO-50 field replay](../_ref/satellites/SO-50/README.md#offline-verification)
 uses the versioned OpenWebRX recordings and single-precision FFTW.
+The [two-opening comparison](../_ref/satellites/20270102-so50-airtime/README.md)
+includes a matched noise control, the historical four-profile replay and
+the conditional one-week planner sweep.
 The optional contrast counts displacement estimates at the public
 calendars' fine-search radii. The longer AO-7 A check streams one
 573.44 s word and five quiet slots. The archive replay uses local

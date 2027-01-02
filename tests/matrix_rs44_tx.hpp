@@ -92,7 +92,7 @@ void rs44_archived_transmit() {
     controller.select(F::satellite_operation,"track");
     controller.edit(F::matrix_fec_channel,"0");
     controller.edit(F::matrix_message_text,"ab3pi");
-    check(controller.field(F::satellite_margin).selected=="6"&&
+    check(controller.field(F::satellite_margin).selected=="3"&&
           controller.field(F::satellite_gain).selected=="auto"&&
           controller.field(F::satellite_power).selected=="auto"&&
           controller.field(F::satellite_courtesy).selected=="avoid",

@@ -3178,9 +3178,9 @@ void require_so50_sparse_activation() {
     settings.fill_pass=true;
     const auto bank=pass_receive_plans(*mode,mode->uplink_hz,settings);
     const auto previous=std::exchange(playback_schedule_lead,0.);
-    for(bool brief:{true,false}) {
+    for(double seconds:{12.288,24.576,147.456}) {
         const auto plan=std::ranges::find_if(bank,[&](const auto& link) {
-            return link.profile.mfsk_sparse_utc&&link.profile.fm_half_khz()==brief;
+            return link.profile.mfsk_sparse_utc&&link.word_seconds==seconds;
         });
         if(plan==bank.end())throw std::runtime_error("Missing SO-50 activation calendar");
         const auto& p=plan->profile;
@@ -3312,7 +3312,8 @@ void require_so50_wideif_reacquisition(const datapump::satellite::Mode& mode,boo
 // Optional full-duration sensitivity check. The 12 kHz real IF observes
 // only the relay's USB projection. All calendars receive the same noisy
 // stream and the nominal orbit, without a hint about the DATA offset.
-void require_so50_sparse_if(bool brief,double residual,double cn0) {
+void require_so50_sparse_if(double word_seconds,double residual,double cn0,
+                            bool one_second_fade=false,bool signal_present=true) {
     using namespace datapump;
     using namespace datapump::matrix;
     using namespace datapump::gui::matrix_ui;
@@ -3327,9 +3328,9 @@ void require_so50_sparse_if(bool brief,double residual,double cn0) {
     auto bank=pass_receive_plans(*mode,mode->uplink_hz,settings);
     auto target=std::ranges::find_if(bank,[&](const auto& link) {
         const auto& p=link.profile;
-        return p.mfsk_sparse_utc && p.fm_half_khz()==brief;
+        return p.mfsk_sparse_utc&&std::abs(link.word_seconds-word_seconds)<.001;
     });
-    if(target==bank.end()||bank.size()<4||target->profile.mfsk_interleave_depth()!=1)
+    if(target==bank.end()||bank.size()!=4||target->profile.mfsk_interleave_depth()!=1)
         throw std::runtime_error("Missing automatic SO-50 sparse calendar");
     for(auto& link:bank) {
         link.search.workers=2;
@@ -3350,7 +3351,8 @@ void require_so50_sparse_if(bool brief,double residual,double cn0) {
     const auto epoch=duration<double>(origin.time_since_epoch()).count();
     const AudioWaveform tx(p,expected_utc_schedule(p,key,start,0),word);
     const auto frames=tx.size_samples();
-    if(frames!=(brief?589'824:7'077'888))throw std::runtime_error("SO-50 sparse word duration changed");
+    const auto expected_frames=std::size_t(std::llround(word_seconds*rate));
+    if(frames!=expected_frames)throw std::runtime_error("SO-50 sparse word duration changed");
     const auto count=lead+(1+satellite_quiet_slots)*frames+4*rate;
     const auto plan=matrix_if_plan(*mode,0,0,false);
     const double center=mode->downlink_hz+fm::sideband_center_hz;
@@ -3389,7 +3391,10 @@ void require_so50_sparse_if(bool brief,double residual,double cn0) {
             for(std::size_t j=0;j<block.size();++j) {
                 const auto frame=begin+j;
                 relay.push(block[j]);
-                block[j]=float(peak)*std::real(relay.sample()*std::polar(1.f,float(phase)));
+                const auto data_frame=frame-lead;
+                const bool faded=one_second_fade&&data_frame>=frames/2&&data_frame<frames/2+rate;
+                block[j]=signal_present&&!faded?
+                    float(peak)*std::real(relay.sample()*std::polar(1.f,float(phase))):0.f;
                 const double hz=12000.+center+residual+slope*(frame+.5)/rate-dial(frame);
                 phase=std::remainder(phase+tau*hz/rate,tau);
             }
@@ -3409,7 +3414,7 @@ void require_so50_sparse_if(bool brief,double residual,double cn0) {
                          <<" DATA score "<<r.score<<" cutoff "<<r.cutoff<<std::endl;
             } else if(r.decision==Decision::quiet||r.decision==Decision::complete) {
                 ++quiet;
-                if(!decoded||complete||update.receive_calendar!=calendar||r.scored_through>count/6||
+                if((signal_present&&!decoded)||complete||update.receive_calendar!=calendar||r.scored_through>count/6||
                    r.ordinal!=utc_transmit_word_address(p,start,quiet)||
                    (r.decision==Decision::complete)!=(quiet==satellite_quiet_slots))
                     throw std::runtime_error("SO-50 sparse IF quiet or closure error");
@@ -3424,8 +3429,12 @@ void require_so50_sparse_if(bool brief,double residual,double cn0) {
     std::cout<<"SO-50 IF "<<residual<<" Hz, "<<cn0<<" dB-Hz, "<<count/double(rate)<<" s input, "
              <<duration<double>(steady_clock::now()-wall).count()<<" s elapsed, DATA "<<decoded
              <<", quiet "<<quiet<<", complete "<<complete<<std::endl;
-    if(decoded!=1||complete!=1||quiet!=satellite_quiet_slots)
-        throw std::runtime_error("Incomplete SO-50 sparse IF reception");
+    if(signal_present) {
+        if(decoded!=1||complete!=1||quiet!=satellite_quiet_slots)
+            throw std::runtime_error("Incomplete SO-50 sparse IF reception");
+    } else if(decoded||complete||quiet) {
+        throw std::runtime_error("SO-50 silent control emitted DATA or opened a receive episode");
+    }
 }
 
 // A synthetic compact train, with a weak mirror, a sweeping stronger
@@ -4973,15 +4982,20 @@ int main(int argc, char* argv[]) {
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--so50-long-if") {
-            // About 13 dB below the recorded pass's modeled RF link.
-            require_so50_sparse_if(false,-3187.5,26.5);
+            // Original and deep sparse calendars retain their existing IF limits.
+            require_so50_sparse_if(147.456,-3187.5,26.5);
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--so50-brief-if") {
-            // Near the brief profile's quoted floor and a stronger
-            // case where the wide grid can win on a narrow return.
-            require_so50_sparse_if(true,5000.,29.7);
-            require_so50_sparse_if(true,-3187.5,32.52);
+            require_so50_sparse_if(12.288,5000.,29.7);
+            require_so50_sparse_if(12.288,-3187.5,32.52);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--so50-standard-if") {
+            // 30.66 dB-Hz is four dB above the 24.576 s link requirement,
+            // including the 6.5 dB half-grid projection allowance.
+            require_so50_sparse_if(24.576,-3187.5,30.66,true);
+            require_so50_sparse_if(24.576,-3187.5,30.66,false,false);
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--satellite-if") {

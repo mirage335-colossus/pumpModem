@@ -348,6 +348,9 @@ void iss_study(const std::vector<Publication>& data) {
                     Settings s;
                     s.live=s.wide_if=s.if_capacity=true;
                     s.site=site;s.target=name;s.sweep_policy=SweepPolicy::page;s.divider=divider;
+                    // Preserve this historical reference sweep's original 6 dB
+                    // acceptance margin after the production default changed.
+                    s.downlink.margin_db=6.;
                     // The historical timing study assumed sufficient RF.
                     // Keep that comparison with a tracked 12 dBi station
                     // while also exercising the 0 dBi UHF FM-D case.
