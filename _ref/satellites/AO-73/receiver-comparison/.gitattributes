@@ -1,0 +1,4 @@
+# Preserve exact native measurement and patch bytes, including unified diff context.
+*.patch -text whitespace=-blank-at-eol
+*.csv -text
+*.tsv -text

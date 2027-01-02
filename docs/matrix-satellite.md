@@ -3408,6 +3408,15 @@ local fade depth. Raw radio SWR codes and shared spacecraft PA samples
 cannot assign a link shortfall to either leg or calibrate a fleet-wide
 correction.
 
+The [matched AO-73 receiver comparison](../_ref/satellites/AO-73/receiver-comparison/README.md)
+found Alamogordo ahead of Fort Worth by 11.52 dB on the 28 December
+evening 35 W word and 12.03 dB on 166 shared tone visits on 2 January.
+Alamogordo was farther from the spacecraft on every one of those January
+visits. These simultaneous comparisons favor a receive-path explanation
+for the difference. Preserve site identity when using recorded margins.
+Alamogordo lacked usable measurements on 58 January visits, so its
+stronger tones cannot establish full-word reception.
+
 ### Interference in recorded Matrix passes
 
 In the [JO-97 comparison](../_ref/satellite/Astra-6.3/measurements/cedar-park-matrix-20261228/interference.md),
