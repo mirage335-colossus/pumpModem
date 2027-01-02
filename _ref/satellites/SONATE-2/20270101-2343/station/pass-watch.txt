@@ -1,0 +1,311 @@
+2027-01-01T23:41:00+00:00
+FW-SNfm-1.s16 0.00s 2.44MB 145828569Hz (-10), el -2.8
+FW-SNif-1.s16 0.02s 22.18MB 145816572Hz (-7), el -2.8
+NM-SNif-1.adpcm 37.13s 4.66MB 145816492Hz (-7), el -6.1
+NM-SNif-2.adpcm 0.09s 0.56MB 145816500Hz (+3), el -4.3
+UT-SNfm-1.adpcm 0.04s 0.62MB 145827840Hz (+10), el 1.0
+UT-SNif-1.adpcm -0.00s 5.77MB 145815830Hz (+0), el 1.0
+2027-01-01T23:41:30+00:00
+FW-SNfm-1.s16 0.08s 3.16MB 145828569Hz (-9), el -1.0
+FW-SNif-1.s16 0.08s 25.06MB 145816572Hz (-6), el -1.0
+NM-SNif-2.adpcm -0.00s 1.29MB 145816500Hz (+11), el -2.6
+UT-SNfm-1.adpcm 0.02s 0.80MB 145827657Hz (+0), el 2.7
+UT-SNif-1.adpcm 0.03s 6.50MB 145815656Hz (+0), el 2.7
+2027-01-01T23:42:00+00:00
+FW-SNfm-1.s16 0.02s 3.88MB 145828569Hz (-2), el 0.9
+FW-SNif-1.s16 0.01s 27.95MB 145816572Hz (+1), el 0.9
+NM-SNif-2.adpcm 0.01s 2.01MB 145816476Hz (+2), el -0.9
+UT-SNfm-1.adpcm 0.02s 0.99MB 145827425Hz (+0), el 4.4
+UT-SNif-1.adpcm 0.03s 7.22MB 145815425Hz (+0), el 4.4
+2027-01-01T23:42:30+00:00
+FW-SNfm-1.s16 0.00s 4.61MB 145828557Hz (+1), el 3.1
+FW-SNif-1.s16 0.02s 30.83MB 145816560Hz (+4), el 3.1
+NM-SNif-2.adpcm 0.14s 2.74MB 145816452Hz (+5), el 1.0
+UT-SNfm-1.adpcm 0.03s 1.17MB 145827118Hz (+0), el 6.1
+UT-SNif-1.adpcm -0.01s 7.95MB 145815118Hz (+0), el 6.1
+2027-01-01T23:43:01+00:00
+FW-SNfm-1.s16 0.09s 5.33MB 145828533Hz (+4), el 5.7
+FW-SNif-1.s16 0.04s 33.73MB 145816536Hz (+8), el 5.8
+NM-SNif-2.adpcm 0.51s 3.45MB 145816414Hz (+8), el 3.2
+UT-SNfm-1.adpcm -0.01s 1.35MB 145826702Hz (+0), el 7.8
+UT-SNif-1.adpcm 0.02s 8.68MB 145814717Hz (+15), el 7.8
+2027-01-01T23:43:29+00:00
+FW-SNfm-1.s16 0.04s 6.01MB 145828496Hz (+11), el 8.6
+FW-SNif-1.s16 0.01s 36.43MB 145816486Hz (+2), el 8.6
+NM-SNif-2.adpcm 25.40s 3.53MB 145816402Hz (+2), el 3.4
+UT-SNfm-1.adpcm 0.02s 1.52MB 145826229Hz (+0), el 9.1
+UT-SNif-1.adpcm 0.06s 9.36MB 145814248Hz (+19), el 9.1
+2027-01-01T23:43:31+00:00
+FW-SNfm-1.s16 0.03s 6.07MB 145828483Hz (+2), el 8.8
+FW-SNif-1.s16 0.04s 36.68MB 145816486Hz (+6), el 8.8
+NM-SNif-2.adpcm 28.01s 3.53MB 145816402Hz (+2), el 3.4
+UT-SNfm-1.adpcm 0.03s 1.54MB 145826192Hz (+0), el 9.2
+UT-SNif-1.adpcm -0.01s 9.43MB 145814192Hz (+0), el 9.2
+2027-01-01T23:43:39+00:00
+FW-SNfm-1.s16 0.05s 6.26MB 145828470Hz (+7), el 9.8
+FW-SNif-1.s16 0.04s 37.46MB 145816462Hz (+0), el 9.8
+NM-SNif-2.adpcm 36.09s 3.53MB 145816402Hz (+2), el 3.4
+UT-SNfm-1.adpcm 0.04s 1.59MB 145826039Hz (+0), el 9.5
+UT-SNif-1.adpcm 0.00s 9.62MB 145814039Hz (+0), el 9.5
+pass-1798847014828474-0 events.log=15 capture.tsv=136 capture.f32le=128640
+Counter()
+distinct strong trace positions observed 0 recent events []
+2027-01-01T23:43:47+00:00
+FW-SNfm-1.s16 0.03s 6.46MB 145828445Hz (+3), el 10.8
+FW-SNif-1.s16 0.02s 38.24MB 145816450Hz (+8), el 10.8
+NM-SNif-2.adpcm 44.15s 3.53MB 145816402Hz (+2), el 3.4
+UT-SNfm-1.adpcm 0.04s 1.63MB 145825880Hz (+0), el 9.7
+UT-SNif-1.adpcm 0.01s 9.82MB 145813880Hz (+0), el 9.7
+pass-1798847014828474-0 events.log=15 capture.tsv=24743 capture.f32le=1166400
+Counter()
+distinct strong trace positions observed 0 recent events []
+capture Counter({'IF': 249}) samples 238176 most recent utc/dial ['1798847026.8645082', '145828507'] age 1.121s
+2027-01-01T23:43:56+00:00
+FW-SNfm-1.s16 0.00s 6.65MB 145828421Hz (+4), el 11.8
+FW-SNif-1.s16 0.00s 39.01MB 145816424Hz (+7), el 11.8
+NM-SNif-2.adpcm 52.23s 3.53MB 145816402Hz (+2), el 3.4
+UT-SNfm-1.adpcm 0.01s 1.68MB 145825715Hz (+0), el 9.9
+UT-SNif-1.adpcm 0.03s 10.01MB 145813715Hz (+0), el 9.9
+pass-1798847014828474-0 events.log=8209 capture.tsv=41134 capture.f32le=1688064
+Counter({'trace_history': 12, 'trace_coherent': 9, 'trace_scheduled': 8, 'gap': 6, 'trace_quiet-history': 4, 'trace_quiet-coherent': 4, 'trace_quiet': 4, 'scheduled': 3, 'tx_audio': 3, 'played': 3, 'echo_if': 3, 'start': 1, 'window': 1, 'quiet': 1})
+distinct strong trace positions observed 0 recent events [('echo_if', ['1798847018', '145828513', '0', 'Rapid']), ('echo_if', ['1798847022', '145828507', '0', 'Rapid']), ('echo_if', ['1798847030', '145828494', '0', 'Rapid'])]
+capture Counter({'IF': 414}) samples 395616 most recent utc/dial ['1798847035.4826074', '145828487'] age 0.580s
+2027-01-01T23:44:04+00:00
+FW-SNfm-1.s16 0.06s 6.84MB 145828393Hz (+8), el 13.1
+FW-SNif-1.s16 -0.00s 39.79MB 145816396Hz (+11), el 13.1
+UT-SNfm-1.adpcm 0.03s 1.73MB 145825545Hz (+22), el 10.1
+UT-SNif-1.adpcm 0.03s 10.21MB 145813545Hz (+22), el 10.1
+pass-1798847014828474-0 events.log=8209 capture.tsv=65721 capture.f32le=2731584
+Counter({'trace_history': 12, 'trace_coherent': 9, 'trace_scheduled': 8, 'gap': 6, 'trace_quiet-history': 4, 'trace_quiet-coherent': 4, 'trace_quiet': 4, 'scheduled': 3, 'tx_audio': 3, 'played': 3, 'echo_if': 3, 'start': 1, 'window': 1, 'quiet': 1})
+distinct strong trace positions observed 0 recent events [('echo_if', ['1798847018', '145828513', '0', 'Rapid']), ('echo_if', ['1798847022', '145828507', '0', 'Rapid']), ('echo_if', ['1798847030', '145828494', '0', 'Rapid'])]
+capture Counter({'IF': 662}) samples 629376 most recent utc/dial ['1798847040.3526735', '145828487'] age 3.791s
+2027-01-01T23:44:12+00:00
+FW-SNfm-1.s16 0.08s 7.04MB 145828355Hz (+4), el 14.4
+FW-SNif-1.s16 0.02s 40.57MB 145816355Hz (+5), el 14.4
+UT-SNfm-1.adpcm -0.01s 1.78MB 145825349Hz (+0), el 10.3
+UT-SNif-1.adpcm -0.00s 10.41MB 145813349Hz (+0), el 10.3
+pass-1798847014828474-0 events.log=16429 capture.tsv=98509 capture.f32le=3788544
+Counter({'trace_history': 20, 'trace_coherent': 20, 'trace_scheduled': 20, 'gap': 11, 'trace_quiet-history': 8, 'trace_quiet-coherent': 8, 'trace_quiet': 8, 'scheduled': 6, 'tx_audio': 6, 'played': 6, 'echo_if': 5, 'quiet': 2, 'start': 1, 'window': 1})
+distinct strong trace positions observed 0 recent events [('echo_if', ['1798847030', '145828494', '0', 'Rapid']), ('echo_if', ['1798847034', '145828487', '0', 'Rapid']), ('echo_if', ['1798847042', '145828471', '0', 'Rapid'])]
+capture Counter({'IF': 992}) samples 937440 most recent utc/dial ['1798847052.0898101', '145828462'] age 0.201s
+2027-01-01T23:44:20+00:00
+FW-SNfm-1.s16 0.04s 7.24MB 145828310Hz (+0), el 15.7
+FW-SNif-1.s16 0.06s 41.35MB 145816310Hz (+0), el 15.7
+NM-SNif-r2-1.adpcm 0.01s 0.19MB 145816136Hz (+0), el 10.6
+UT-SNfm-1.adpcm 0.02s 1.83MB 145825173Hz (+0), el 10.3
+UT-SNif-1.adpcm 0.03s 10.60MB 145813173Hz (+0), el 10.3
+pass-1798847014828474-0 events.log=16429 capture.tsv=106702 capture.f32le=4322304
+Counter({'trace_history': 20, 'trace_coherent': 20, 'trace_scheduled': 20, 'gap': 11, 'trace_quiet-history': 8, 'trace_quiet-coherent': 8, 'trace_quiet': 8, 'scheduled': 6, 'tx_audio': 6, 'played': 6, 'echo_if': 5, 'quiet': 2, 'start': 1, 'window': 1})
+distinct strong trace positions observed 0 recent events [('echo_if', ['1798847030', '145828494', '0', 'Rapid']), ('echo_if', ['1798847034', '145828487', '0', 'Rapid']), ('echo_if', ['1798847042', '145828471', '0', 'Rapid'])]
+capture Counter({'IF': 1074}) samples 1016160 most recent utc/dial ['1798847056.3924341', '145828443'] age 4.056s
+2027-01-01T23:44:28+00:00
+FW-SNfm-1.s16 0.05s 7.43MB 145828268Hz (+6), el 17.2
+FW-SNif-1.s16 0.01s 42.13MB 145816268Hz (+7), el 17.2
+NM-SNif-r2-1.adpcm 0.08s 0.39MB 145816085Hz (+0), el 11.5
+UT-SNfm-1.adpcm 0.03s 1.88MB 145824995Hz (+0), el 10.3
+UT-SNif-1.adpcm 0.05s 10.80MB 145812995Hz (+0), el 10.3
+pass-1798847014828474-0 events.log=24671 capture.tsv=139519 capture.f32le=5363328
+Counter({'trace_history': 32, 'trace_coherent': 32, 'trace_scheduled': 28, 'gap': 16, 'trace_quiet-history': 12, 'trace_quiet-coherent': 12, 'trace_quiet': 12, 'scheduled': 8, 'tx_audio': 8, 'played': 8, 'echo_if': 8, 'quiet': 3, 'start': 1, 'window': 1})
+distinct strong trace positions observed 0 recent events [('echo_if', ['1798847046', '145828462', '0', 'Rapid']), ('echo_if', ['1798847054', '145828443', '0', 'Rapid']), ('echo_if', ['1798847058', '145828431', '0', 'Rapid'])]
+capture Counter({'IF': 1399}) samples 1323216 most recent utc/dial ['1798847068.1121202', '145828407'] age 0.414s
+2027-01-01T23:44:32+00:00
+FW-SNfm-1.s16 0.05s 7.53MB 145828241Hz (+7), el 18.0
+FW-SNif-1.s16 0.03s 42.52MB 145816241Hz (+7), el 18.0
+NM-SNif-r2-1.adpcm 0.04s 0.49MB 145816057Hz (+0), el 12.0
+UT-SNfm-1.adpcm 0.04s 1.90MB 145824906Hz (+0), el 10.3
+UT-SNif-1.adpcm -0.01s 10.90MB 145812906Hz (+0), el 10.3
+pass-1798847014828474-0 events.log=24671 capture.tsv=147713 capture.f32le=5629440
+Counter({'trace_history': 32, 'trace_coherent': 32, 'trace_scheduled': 28, 'gap': 16, 'trace_quiet-history': 12, 'trace_quiet-coherent': 12, 'trace_quiet': 12, 'scheduled': 8, 'tx_audio': 8, 'played': 8, 'echo_if': 8, 'quiet': 3, 'start': 1, 'window': 1})
+distinct strong trace positions observed 0 recent events [('echo_if', ['1798847046', '145828462', '0', 'Rapid']), ('echo_if', ['1798847054', '145828443', '0', 'Rapid']), ('echo_if', ['1798847058', '145828431', '0', 'Rapid'])]
+capture Counter({'IF': 1480}) samples 1399632 most recent utc/dial ['1798847072.3628561', '145828393'] age 0.236s
+2027-01-01T23:44:44+00:00
+FW-SNfm-1.s16 0.01s 7.82MB 145828143Hz (+9), el 20.5
+FW-SNif-1.s16 0.01s 43.70MB 145816143Hz (+10), el 20.5
+NM-SNif-r2-1.adpcm -0.01s 0.79MB 145815959Hz (+0), el 13.6
+UT-SNfm-1.adpcm 0.04s 1.98MB 145824640Hz (+0), el 10.2
+UT-SNif-1.adpcm 0.01s 11.20MB 145812640Hz (+0), el 10.2
+pass-1798847014828474-0 events.log=32981 capture.tsv=180500 capture.f32le=6901248
+Counter({'trace_history': 40, 'trace_coherent': 40, 'trace_scheduled': 40, 'gap': 20, 'trace_quiet-history': 20, 'trace_quiet-coherent': 16, 'trace_quiet': 16, 'scheduled': 10, 'tx_audio': 10, 'played': 10, 'echo_if': 10, 'quiet': 5, 'start': 1, 'window': 1})
+distinct strong trace positions observed 0 recent events [('echo_if', ['1798847058', '145828431', '0', 'Rapid']), ('echo_if', ['1798847066', '145828407', '0', 'Rapid']), ('echo_if', ['1798847070', '145828393', '0', 'Rapid'])]
+capture Counter({'IF': 1806}) samples 1707888 most recent utc/dial ['1798847084.1290083', '145828344'] age 0.845s
+2027-01-01T23:45:05+00:00
+FW-SNfm-1.s16 0.01s 8.31MB 145827884Hz (+0), el 25.8
+FW-SNif-1.s16 0.01s 45.64MB 145815884Hz (+0), el 25.8
+NM-SNif-r2-1.adpcm 0.05s 1.27MB 145815742Hz (+0), el 16.4
+UT-SNfm-1.adpcm 0.01s 2.10MB 145824212Hz (+0), el 9.8
+UT-SNif-1.adpcm 0.02s 11.68MB 145812212Hz (+0), el 9.8
+pass-1798847014828474-0 events.log=49427 capture.tsv=237870 capture.f32le=9206592
+Counter({'trace_history': 60, 'trace_coherent': 57, 'trace_scheduled': 56, 'gap': 30, 'trace_quiet-history': 28, 'trace_quiet-coherent': 28, 'trace_quiet': 28, 'scheduled': 15, 'tx_audio': 15, 'played': 15, 'echo_if': 15, 'quiet': 7, 'start': 1, 'window': 1})
+distinct strong trace positions observed 1 recent events [('echo_if', ['1798847090', '145828304', '0', 'Rapid']), ('echo_if', ['1798847094', '145828281', '0', 'Rapid']), ('echo_if', ['1798847102', '145828230', '0', 'Rapid'])]
+capture Counter({'IF': 2375}) samples 2242848 most recent utc/dial ['1798847103.2982154', '145828230'] age 1.771s
+2027-01-01T23:45:25+00:00
+FW-SNfm-1.s16 0.08s 8.79MB 145827463Hz (+0), el 32.5
+FW-SNif-1.s16 0.04s 47.56MB 145815463Hz (+28), el 32.9
+NM-SNif-r2-1.adpcm 0.02s 1.76MB 145815429Hz (+18), el 19.8
+UT-SNfm-1.adpcm 0.07s 2.22MB 145823816Hz (+0), el 9.1
+UT-SNif-1.adpcm 0.03s 12.17MB 145811816Hz (+19), el 9.1
+pass-1798847014828474-0 events.log=57665 capture.tsv=303439 capture.f32le=11509632
+Counter({'trace_history': 68, 'trace_coherent': 68, 'trace_scheduled': 66, 'gap': 34, 'trace_quiet-history': 32, 'trace_quiet-coherent': 32, 'trace_quiet': 32, 'scheduled': 17, 'tx_audio': 17, 'played': 17, 'echo_if': 17, 'quiet': 8, 'start': 1, 'window': 1})
+distinct strong trace positions observed 9 recent events [('echo_if', ['1798847102', '145828230', '0', 'Rapid']), ('echo_if', ['1798847106', '145828200', '0', 'Rapid']), ('echo_if', ['1798847114', '145828133', '0', 'Rapid'])]
+capture Counter({'IF': 3027}) samples 2859072 most recent utc/dial ['1798847124.1419601', '145828094'] age 0.997s
+2027-01-01T23:45:45+00:00
+FW-SNfm-1.s16 0.01s 9.27MB 145826754Hz (+45), el 40.9
+FW-SNif-1.s16 0.00s 49.49MB 145814709Hz (+0), el 40.9
+NM-SNif-r2-1.adpcm 0.07s 2.24MB 145814981Hz (+27), el 23.3
+UT-SNfm-1.adpcm 0.01s 2.34MB 145823446Hz (+0), el 8.2
+UT-SNif-1.adpcm 0.02s 12.65MB 145811462Hz (+16), el 8.2
+pass-1798847014828474-0 events.log=74128 capture.tsv=352612 capture.f32le=13315392
+Counter({'trace_history': 84, 'trace_coherent': 84, 'trace_scheduled': 84, 'gap': 44, 'trace_quiet-history': 40, 'trace_quiet-coherent': 40, 'trace_quiet': 40, 'scheduled': 22, 'tx_audio': 22, 'played': 22, 'echo_if': 22, 'quiet': 10, 'echo_center': 5, 'echo_carrier': 5, 'start': 1, 'window': 1})
+distinct strong trace positions observed 25 recent events [('echo_center', ['1798847138', '145827832', '111.328125']), ('echo_carrier', ['1798847138', '1798847139.979692', '145827940.74453259', '111.328125']), ('echo_if', ['1798847142', '145827762', '0', 'Rapid'])]
+capture Counter({'IF': 3517}) samples 3324048 most recent utc/dial ['1798847144.4139006', '145827762'] age 0.777s
+2027-01-01T23:46:05+00:00
+FW-SNfm-1.s16 0.07s 9.75MB 145825671Hz (+63), el 47.3
+FW-SNif-1.s16 0.04s 51.41MB 145813608Hz (+0), el 47.3
+NM-SNif-r2-1.adpcm 0.15s 2.71MB 145814359Hz (+36), el 26.5
+UT-SNfm-1.adpcm 0.04s 2.46MB 145823141Hz (+0), el 7.1
+UT-SNif-1.adpcm 0.02s 13.14MB 145811141Hz (+0), el 7.1
+pass-1798847014828474-0 events.log=82323 capture.tsv=410002 capture.f32le=15642624
+Counter({'trace_history': 95, 'trace_coherent': 92, 'trace_scheduled': 92, 'gap': 48, 'trace_quiet-history': 44, 'trace_quiet-coherent': 44, 'trace_quiet': 44, 'scheduled': 24, 'tx_audio': 24, 'played': 24, 'echo_if': 24, 'quiet': 11, 'echo_center': 7, 'echo_carrier': 7, 'start': 1, 'window': 1})
+distinct strong trace positions observed 36 recent events [('echo_center', ['1798847150', '145827598', '108.3984375']), ('echo_carrier', ['1798847150', '1798847151.995753', '145827706.15918866', '108.3984375']), ('echo_if', ['1798847154', '145827503', '0', 'Rapid'])]
+capture Counter({'IF': 4089}) samples 3863376 most recent utc/dial ['1798847163.6051357', '145827281'] age 1.650s
+2027-01-01T23:46:25+00:00
+FW-SNfm-1.s16 0.02s 10.23MB 145824317Hz (+0), el 47.0
+FW-SNif-1.s16 0.01s 53.34MB 145812317Hz (+0), el 47.0
+NM-SNif-r2-1.adpcm 0.02s 3.20MB 145813524Hz (+0), el 28.6
+UT-SNfm-1.adpcm 0.04s 2.59MB 145822882Hz (+0), el 6.0
+UT-SNif-1.adpcm 0.02s 13.62MB 145810882Hz (+0), el 6.0
+pass-1798847014828474-0 events.log=98836 capture.tsv=475574 capture.f32le=17957952
+Counter({'trace_history': 112, 'trace_coherent': 112, 'trace_scheduled': 111, 'gap': 56, 'trace_quiet-history': 52, 'trace_quiet-coherent': 52, 'trace_quiet': 52, 'scheduled': 28, 'tx_audio': 28, 'played': 28, 'echo_if': 28, 'quiet': 13, 'echo_center': 10, 'echo_carrier': 10, 'start': 1, 'window': 1})
+distinct strong trace positions observed 45 recent events [('echo_carrier', ['1798847166', '1798847168.2413476', '145827254.40498087', '108.3984375']), ('echo_if', ['1798847174', '145826855', '0', 'Rapid']), ('echo_if', ['1798847178', '145826684', '0', 'Rapid'])]
+capture Counter({'IF': 4742}) samples 4483728 most recent utc/dial ['1798847184.4043055', '145826684'] age 0.893s
+2027-01-01T23:46:45+00:00
+FW-SNfm-1.s16 0.06s 10.71MB 145823237Hz (+0), el 40.2
+FW-SNif-1.s16 -0.00s 55.26MB 145811237Hz (+0), el 40.2
+NM-SNif-r2-1.adpcm 0.03s 3.68MB 145812641Hz (+0), el 28.8
+UT-SNfm-1.adpcm 0.04s 2.71MB 145822675Hz (+10), el 4.8
+UT-SNif-1.adpcm 0.04s 14.11MB 145810675Hz (+10), el 4.8
+pass-1798847014828474-0 events.log=107124 capture.tsv=524755 capture.f32le=19867968
+Counter({'trace_history': 120, 'trace_coherent': 120, 'trace_scheduled': 120, 'gap': 61, 'trace_quiet-history': 57, 'trace_quiet-coherent': 56, 'trace_quiet': 56, 'scheduled': 30, 'tx_audio': 30, 'played': 30, 'echo_if': 30, 'quiet': 15, 'echo_center': 12, 'echo_carrier': 12, 'start': 1, 'window': 1})
+distinct strong trace positions observed 53 recent events [('echo_if', ['1798847190', '145826087', '0', 'Rapid']), ('echo_center', ['1798847190', '145826087', '96.6796875']), ('echo_carrier', ['1798847190', '1798847191.9856288', '145826189.72218394', '96.6796875'])]
+capture Counter({'IF': 5234}) samples 4950576 most recent utc/dial ['1798847204.9608059', '145825380'] age 0.386s
+2027-01-01T23:47:05+00:00
+FW-SNfm-1.s16 0.05s 11.19MB 145822531Hz (+0), el 32.3
+FW-SNif-1.s16 0.02s 57.19MB 145810531Hz (+0), el 32.3
+NM-SNif-r2-1.adpcm 0.10s 4.17MB 145811816Hz (+0), el 27.0
+UT-SNfm-1.adpcm 0.02s 2.83MB 145822493Hz (+8), el 3.7
+UT-SNif-1.adpcm 0.04s 14.59MB 145810494Hz (+9), el 3.7
+pass-1798847014828474-0 events.log=123599 capture.tsv=573942 capture.f32le=21974784
+Counter({'trace_history': 136, 'trace_coherent': 136, 'trace_scheduled': 136, 'gap': 71, 'trace_quiet-history': 68, 'trace_quiet-coherent': 66, 'trace_quiet': 64, 'scheduled': 34, 'tx_audio': 34, 'played': 34, 'echo_if': 34, 'quiet': 17, 'echo_center': 16, 'echo_carrier': 16, 'start': 1, 'window': 1, 'verified': 1})
+distinct strong trace positions observed 69 recent events [('echo_if', ['1798847214', '145824628', '0', 'Rapid']), ('echo_center', ['1798847214', '145824628', '114.2578125']), ('echo_carrier', ['1798847214', '1798847215.9777546', '145824732.17385337', '114.2578125'])]
+capture Counter({'IF': 5726}) samples 5418432 most recent utc/dial ['1798847220.3124878', '145824426'] age 5.086s
+2027-01-01T23:47:25+00:00
+FW-SNfm-1.s16 0.01s 11.68MB 145822113Hz (+0), el 25.6
+FW-SNif-1.s16 0.06s 59.11MB 145810113Hz (+0), el 25.6
+NM-SNif-r2-1.adpcm 0.04s 4.65MB 145811150Hz (+0), el 23.8
+UT-SNfm-1.adpcm 0.04s 2.95MB 145822343Hz (+7), el 2.5
+UT-SNif-1.adpcm -0.02s 15.08MB 145810343Hz (+7), el 2.5
+pass-1798847014828474-0 events.log=140136 capture.tsv=639502 capture.f32le=24244032
+Counter({'trace_history': 152, 'trace_coherent': 152, 'trace_scheduled': 152, 'gap': 80, 'trace_quiet-history': 76, 'trace_quiet-coherent': 76, 'trace_quiet': 76, 'scheduled': 38, 'tx_audio': 38, 'played': 38, 'echo_if': 38, 'echo_center': 20, 'echo_carrier': 20, 'quiet': 19, 'start': 1, 'window': 1, 'verified': 1})
+distinct strong trace positions observed 85 recent events [('echo_if', ['1798847238', '145823321', '0', 'Rapid']), ('echo_center', ['1798847238', '145823321', '105.46875']), ('echo_carrier', ['1798847238', '1798847239.979378', '145823430.59082624', '105.46875'])]
+capture Counter({'IF': 6380}) samples 6037536 most recent utc/dial ['1798847244.0317338', '145823321'] age 1.446s
+2027-01-01T23:47:45+00:00
+FW-SNfm-1.s16 0.03s 12.16MB 145821874Hz (+10), el 20.3
+FW-SNif-1.s16 0.04s 61.04MB 145809874Hz (+10), el 20.3
+NM-SNif-r2-1.adpcm 0.12s 5.14MB 145810662Hz (+0), el 20.3
+UT-SNfm-1.adpcm 0.04s 3.07MB 145822213Hz (+0), el 1.4
+UT-SNif-1.adpcm 0.00s 15.57MB 145810213Hz (+0), el 1.4
+pass-1798847014828474-0 events.log=148362 capture.tsv=688662 capture.f32le=26242176
+Counter({'trace_history': 161, 'trace_coherent': 160, 'trace_scheduled': 160, 'gap': 86, 'trace_quiet-history': 80, 'trace_quiet-coherent': 80, 'trace_quiet': 80, 'scheduled': 41, 'tx_audio': 41, 'played': 41, 'echo_if': 41, 'echo_center': 21, 'echo_carrier': 21, 'quiet': 20, 'start': 1, 'window': 1, 'verified': 1})
+distinct strong trace positions observed 90 recent events [('echo_center', ['1798847250', '145822852', '114.2578125']), ('echo_carrier', ['1798847250', '1798847251.9784927', '145822961.76452538', '114.2578125']), ('echo_if', ['1798847258', '145822606', '0', 'Rapid'])]
+capture Counter({'IF': 6870}) samples 6495264 most recent utc/dial ['1798847264.2443888', '145822500'] age 1.371s
+2027-01-01T23:48:05+00:00
+FW-SNfm-1.s16 0.02s 12.64MB 145821717Hz (+6), el 16.2
+FW-SNif-1.s16 0.02s 62.98MB 145809718Hz (+6), el 16.2
+NM-SNif-r2-1.adpcm 6.09s 5.48MB 145810409Hz (+0), el 18.0
+UT-SNfm-1.adpcm 0.00s 3.19MB 145822121Hz (+9), el 0.3
+UT-SNif-1.adpcm 0.02s 16.05MB 145810121Hz (+9), el 0.3
+pass-1798847014828474-0 events.log=164933 capture.tsv=746042 capture.f32le=28340736
+Counter({'trace_history': 180, 'trace_coherent': 179, 'trace_scheduled': 176, 'gap': 94, 'trace_quiet-history': 88, 'trace_quiet-coherent': 88, 'trace_quiet': 88, 'scheduled': 45, 'tx_audio': 45, 'played': 45, 'echo_if': 45, 'echo_center': 25, 'echo_carrier': 25, 'quiet': 22, 'start': 1, 'window': 1, 'verified': 1})
+distinct strong trace positions observed 109 recent events [('echo_center', ['1798847274', '145822240', '117.1875']), ('echo_carrier', ['1798847274', '1798847276.2292342', '145822352.84710237', '117.1875']), ('echo_if', ['1798847282', '145822107', '0', 'Rapid'])]
+capture Counter({'IF': 7440}) samples 7033008 most recent utc/dial ['1798847283.4244242', '145822107'] age 2.327s
+2027-01-01T23:48:25+00:00
+FW-SNfm-1.s16 0.03s 13.13MB 145821618Hz (+4), el 12.9
+FW-SNif-1.s16 0.05s 64.91MB 145809622Hz (+8), el 12.9
+NM-SNif-r2-1.adpcm 26.22s 5.48MB 145810409Hz (+0), el 18.0
+NM-SNif-r2-2.adpcm 0.24s 0.03MB 145810082Hz (+0), el 14.0
+UT-SNfm-1.adpcm -0.01s 3.31MB 145822028Hz (+0), el -0.8
+UT-SNif-1.adpcm -0.02s 16.54MB 145810032Hz (+4), el -0.8
+pass-1798847014828474-0 events.log=173231 capture.tsv=811634 capture.f32le=30642048
+Counter({'trace_history': 188, 'trace_coherent': 188, 'trace_scheduled': 187, 'gap': 98, 'trace_quiet-history': 92, 'trace_quiet-coherent': 92, 'trace_quiet': 92, 'scheduled': 47, 'tx_audio': 47, 'played': 47, 'echo_if': 47, 'echo_center': 27, 'echo_carrier': 27, 'quiet': 23, 'start': 1, 'window': 1, 'verified': 1})
+distinct strong trace positions observed 113 recent events [('echo_center', ['1798847286', '145822049', '120.1171875']), ('echo_carrier', ['1798847286', '1798847287.9777794', '145822165.42922407', '120.1171875']), ('echo_if', ['1798847294', '145821950', '0', 'Rapid'])]
+capture Counter({'IF': 8093}) samples 7646880 most recent utc/dial ['1798847304.2310934', '145821907'] age 1.651s
+2027-01-01T23:48:45+00:00
+FW-SNfm-1.s16 0.06s 13.61MB 145821554Hz (+5), el 10.2
+FW-SNif-1.s16 -0.01s 66.85MB 145809557Hz (+8), el 10.2
+NM-SNif-r2-1.adpcm 46.33s 5.48MB 145810409Hz (+0), el 18.0
+NM-SNif-r2-2.adpcm 12.85s 0.15MB 145810008Hz (+0), el 12.9
+UT-SNfm-1.adpcm 0.04s 3.44MB 145821958Hz (+0), el -1.9
+UT-SNif-1.adpcm 0.01s 17.03MB 145809962Hz (+3), el -1.9
+pass-1798847014828474-0 events.log=181424 capture.tsv=860828 capture.f32le=32716992
+Counter({'trace_history': 200, 'trace_coherent': 197, 'trace_scheduled': 196, 'gap': 104, 'trace_quiet-history': 96, 'trace_quiet-coherent': 96, 'trace_quiet': 96, 'scheduled': 50, 'tx_audio': 50, 'played': 50, 'echo_if': 50, 'echo_center': 27, 'echo_carrier': 27, 'quiet': 24, 'start': 1, 'window': 1, 'verified': 1})
+distinct strong trace positions observed 113 recent events [('echo_if', ['1798847298', '145821907', '0', 'Rapid']), ('echo_if', ['1798847306', '145821833', '0', 'Rapid']), ('echo_if', ['1798847310', '145821801', '0', 'Rapid'])]
+capture Counter({'IF': 8582}) samples 8107680 most recent utc/dial ['1798847324.497052', '145821719'] age 1.491s
+2027-01-01T23:49:06+00:00
+FW-SNfm-1.s16 0.05s 14.09MB 145821516Hz (+11), el 7.8
+FW-SNif-1.s16 0.01s 68.77MB 145809507Hz (+4), el 7.7
+NM-SNif-r2-2.adpcm 32.96s 0.15MB 145810008Hz (+0), el 12.9
+NM-SNif-r2-3.adpcm -0.01s 0.38MB 145809797Hz (+5), el 9.0
+UT-SNfm-1.adpcm 0.04s 3.56MB 145821906Hz (+5), el -2.9
+UT-SNif-1.adpcm -0.00s 17.51MB 145809909Hz (+10), el -2.9
+pass-1798847014828474-0 events.log=197959 capture.tsv=918199 capture.f32le=34737600
+Counter({'trace_history': 216, 'trace_coherent': 216, 'trace_scheduled': 216, 'gap': 112, 'trace_quiet-history': 108, 'trace_quiet-coherent': 107, 'trace_quiet': 104, 'scheduled': 54, 'tx_audio': 54, 'played': 54, 'echo_if': 54, 'echo_center': 28, 'echo_carrier': 28, 'quiet': 27, 'start': 1, 'window': 1, 'verified': 1})
+distinct strong trace positions observed 115 recent events [('echo_center', ['1798847330', '145821676', '114.2578125']), ('echo_carrier', ['1798847330', '1798847331.7335284', '145821789.61909938', '114.2578125']), ('echo_if', ['1798847334', '145821657', '0', 'Rapid'])]
+capture Counter({'IF': 9147}) samples 8640816 most recent utc/dial ['1798847343.6121757', '145821623'] age 2.484s
+2027-01-01T23:49:26+00:00
+FW-SNfm-1.s16 0.03s 14.57MB 145821478Hz (+5), el 5.7
+FW-SNif-1.s16 0.03s 70.71MB 145809483Hz (+9), el 5.7
+NM-SNif-r2-2.adpcm 53.08s 0.15MB 145810008Hz (+0), el 12.9
+NM-SNif-r2-3.adpcm -0.00s 0.87MB 145809715Hz (+7), el 7.0
+UT-SNfm-1.adpcm -0.03s 3.68MB 145821856Hz (+5), el -3.9
+UT-SNif-1.adpcm -0.01s 18.00MB 145809860Hz (+8), el -3.9
+pass-1798847014828474-0 events.log=206155 capture.tsv=983766 capture.f32le=37036992
+Counter({'trace_history': 224, 'trace_coherent': 224, 'trace_scheduled': 224, 'gap': 116, 'trace_quiet-history': 112, 'trace_quiet-coherent': 112, 'trace_quiet': 112, 'scheduled': 56, 'tx_audio': 56, 'played': 56, 'echo_if': 56, 'echo_center': 29, 'echo_carrier': 29, 'quiet': 28, 'start': 1, 'window': 1, 'verified': 1})
+distinct strong trace positions observed 115 recent events [('echo_center', ['1798847342', '145821623', '114.2578125']), ('echo_carrier', ['1798847342', '1798847343.9939685', '145821735.54837108', '114.2578125']), ('echo_if', ['1798847346', '145821607', '0', 'Rapid'])]
+capture Counter({'IF': 9791}) samples 9247584 most recent utc/dial ['1798847364.2863076', '145821569'] age 1.931s
+2027-01-01T23:49:46+00:00
+FW-SNfm-1.s16 0.01s 15.06MB 145821454Hz (+1), el 4.0
+FW-SNif-1.s16 0.01s 72.64MB 145809459Hz (+6), el 4.0
+NM-SNif-r2-3.adpcm 0.43s 1.35MB 145809649Hz (+0), el 5.3
+UT-SNfm-1.adpcm -0.02s 3.80MB 145821818Hz (+6), el -4.9
+UT-SNif-1.adpcm -0.02s 18.49MB 145809822Hz (+9), el -4.9
+pass-1798847014828474-0 events.log=222638 capture.tsv=1041158 capture.f32le=39190272
+Counter({'trace_history': 244, 'trace_coherent': 244, 'trace_scheduled': 243, 'gap': 126, 'trace_quiet-history': 120, 'trace_quiet-coherent': 120, 'trace_quiet': 120, 'scheduled': 61, 'tx_audio': 61, 'played': 61, 'echo_if': 61, 'quiet': 30, 'echo_center': 29, 'echo_carrier': 29, 'start': 1, 'window': 1, 'verified': 1})
+distinct strong trace positions observed 115 recent events [('echo_if', ['1798847366', '145821547', '0', 'Rapid']), ('echo_if', ['1798847370', '145821538', '0', 'Rapid']), ('echo_if', ['1798847378', '145821521', '0', 'Rapid'])]
+capture Counter({'IF': 10353}) samples 9783888 most recent utc/dial ['1798847386.1249022', '145821513'] age 0.285s
+2027-01-01T23:50:06+00:00
+FW-SNfm-1.s16 0.04s 15.54MB 145821442Hz (+4), el 2.4
+FW-SNif-1.s16 0.03s 74.57MB 145809447Hz (+8), el 2.4
+NM-SNif-r2-3.adpcm 0.04s 1.84MB 145809611Hz (+11), el 3.5
+UT-SNfm-1.adpcm 0.00s 3.92MB 145821780Hz (+0), el -5.8
+UT-SNif-1.adpcm -0.01s 18.98MB 145809785Hz (+4), el -5.8
+pass-1798847014828474-0 events.log=571845 capture.tsv=1088990 capture.f32le=40883328
+Counter({'trace_history': 256, 'trace_coherent': 256, 'trace_scheduled': 256, 'trace_fit-34ms': 256, 'trace_fit-12ms': 256, 'trace_fit-clock': 140, 'gap': 133, 'trace_quiet-history': 128, 'trace_quiet-coherent': 128, 'trace_quiet': 128, 'trace_control-34ms': 128, 'trace_control-12ms': 128, 'trace_control-clock': 128, 'trace_control-history': 128, 'trace_control-coherent': 128, 'trace_marker-rejected': 116, 'trace_fit-history': 108, 'trace_fit-coherent': 96, 'scheduled': 64, 'tx_audio': 64, 'played': 64, 'echo_if': 64, 'quiet': 32, 'echo_center': 29, 'echo_carrier': 29, 'trace_background-rejected': 6, 'start': 1, 'window': 1, 'verified': 1, 'pass_end': 1})
+distinct strong trace positions observed 115 recent events [('echo_if', ['1798847390', '145821499', '0', 'Rapid']), ('echo_if', ['1798847394', '145821493', '0', 'Rapid']), ('pass_end', ['64', '114', '32', '128'])]
+capture Counter({'IF': 10820}) samples 10220832 most recent utc/dial ['1798847400.5558887', '145821493'] age 5.976s
+pass-1798847404545608-1 events.log=15 capture.tsv=136 capture.f32le=276672
+Counter()
+distinct strong trace positions observed 0 recent events []
+2027-01-01T23:50:09+00:00
+FW-SNfm-1.s16 0.03s 15.62MB 145821442Hz (+5), el 2.2
+FW-SNif-1.s16 0.06s 74.87MB 145809447Hz (+10), el 2.2
+NM-SNif-r2-3.adpcm -0.00s 1.92MB 145809598Hz (+3), el 3.3
+UT-SNfm-1.adpcm 0.03s 3.94MB 145821780Hz (+4), el -6.0
+UT-SNif-1.adpcm -0.02s 19.05MB 145809785Hz (+9), el -6.0
+pass-1798847014828474-0 events.log=571845 capture.tsv=1088990 capture.f32le=40883328
+Counter({'trace_history': 256, 'trace_coherent': 256, 'trace_scheduled': 256, 'trace_fit-34ms': 256, 'trace_fit-12ms': 256, 'trace_fit-clock': 140, 'gap': 133, 'trace_quiet-history': 128, 'trace_quiet-coherent': 128, 'trace_quiet': 128, 'trace_control-34ms': 128, 'trace_control-12ms': 128, 'trace_control-clock': 128, 'trace_control-history': 128, 'trace_control-coherent': 128, 'trace_marker-rejected': 116, 'trace_fit-history': 108, 'trace_fit-coherent': 96, 'scheduled': 64, 'tx_audio': 64, 'played': 64, 'echo_if': 64, 'quiet': 32, 'echo_center': 29, 'echo_carrier': 29, 'trace_background-rejected': 6, 'start': 1, 'window': 1, 'verified': 1, 'pass_end': 1})
+distinct strong trace positions observed 115 recent events [('echo_if', ['1798847390', '145821499', '0', 'Rapid']), ('echo_if', ['1798847394', '145821493', '0', 'Rapid']), ('pass_end', ['64', '114', '32', '128'])]
+capture Counter({'IF': 10820}) samples 10220832 most recent utc/dial ['1798847400.5558887', '145821493'] age 9.099s
+pass-1798847404545608-1 events.log=2925 capture.tsv=17550 capture.f32le=659712
+Counter({'trace_scheduled': 7, 'trace_history': 4, 'trace_coherent': 4, 'pass_end': 3, 'gap': 2, 'start': 1})
+distinct strong trace positions observed 0 recent events [('pass_end', ['1', '0', '0', '0']), ('pass_end', ['1', '0', '0', '0']), ('pass_end', ['1', '0', '0', '0'])]
+capture Counter({'IF': 178}) samples 164928 most recent utc/dial ['1798847408.5564539', '145821481'] age 1.098s

@@ -1,0 +1,2 @@
+2027-01-01T23:06:26+00:00 aidev systemd[968]: Started datapump-sonate-20270101-2306.service - [systemd-run] /home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui --color.
+2027-01-01T23:08:02+00:00 aidev datapump-gui[1230448]: ALSA lib pcm_dsnoop.c:567:(snd_pcm_dsnoop_open) unable to open slave

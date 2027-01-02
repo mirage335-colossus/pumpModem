@@ -1,5 +1,12 @@
 # Could the Round Rock deck hear SONATE-2 on Wide IF?
 
+**Later field result.** On [1 January at 23:43 UTC](../../_ref/satellites/SONATE-2/20270101-2343/README.md)
+the IC-7100 at the deck supplied a whole verified Rapid message live,
+reproduced from the original local IF recording. This establishes that
+reception there was possible on that pass. No simultaneous calibrated
+noise measurement links it to an S9 trial. The estimate below concerns
+the earlier 11:05 UTC pass and retains its original assumptions.
+
 **Partial reception of Rapid data looks plausible. I would not count on
 a whole message at S9.** With the IC-7100 dial held through each reply, lowering
 the modeled noise by 3 dB changed the outcome. The IC-7100 saved only FM-D

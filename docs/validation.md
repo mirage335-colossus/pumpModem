@@ -1366,9 +1366,49 @@ The rebuilt GUI with wider Satellite labels and revised help was
 Both use the same Rapid modem and planning logic. The running process
 was left in place to preserve the operator's station settings.
 
+### Live Wide IF echo reception at Round Rock, 1 January 2027
+
+The [23:43 UTC field archive](../_ref/satellites/SONATE-2/20270101-2343/README.md)
+preserves a single-pass Rapid success at the library parking deck. The
+ordinary IC-7100 GUI verified the five-byte public unsigned page `ab3pi`
+at 23:46:44.621 UTC. The message timestamp was 23:43:34. The
+[96-slot timeline](../_ref/satellites/SONATE-2/20270101-2343/timeline.md)
+covers 64 played fields, 64 Doppler-tracked IF returns to listening and
+32 planned quiet keys. Each active key had at least 1.301 s of recorded
+IF in the +1.25 to +2.58 s diagnostic interval on the requested dial.
+The final GUI result was **114 strong Rapid positions and one verification**,
+with zero strong hits on 128 controls. The 115 distinct positions flagged
+at some stage include provisional decisions.
+
+The [isolated native replay](../_ref/satellites/SONATE-2/20270101-2343/station/offline-replay.txt)
+with only `capture.tsv` and `capture.f32le` reproduced the page, timestamp
+and final Rapid result using the GUI replay handler. The
+[quiet-slot clips](../_ref/satellites/SONATE-2/20270101-2343/PASS.md#unexpected-reply-in-a-quiet-slot)
+identify a separate W0JW-6 packet via DP0SNX* with valid FCS. These are
+two projections of one reception. The [web capture log](../_ref/satellites/SONATE-2/20270101-2343/web/README.md)
+records Fort Worth and Hyde Park endpoint coverage, Alamogordo's gaps
+and North Texas's unavailable receiver. No web data supplied the local
+verification. [All 23 reported gateway fields](../_ref/satellites/SONATE-2/20270101-2343/gateway.md)
+matched all 96 information bytes after independent local recovery.
+Neither calibrated sensitivity, multi-kHz residual error
+nor the reason for missed replies was established in this field test.
+The subsequent passive session's [CI-V timeout](../_ref/satellites/SONATE-2/20270101-2343/station/preclose/README.md)
+left restoration unconfirmed.
+
+Retain the raw measurements, maps, control windows, gateway snapshots and
+station evidence as research data. They allow independent checks of the
+first local Wide IF success, turnaround timing and cross-site losses that
+a summary cannot reproduce. The [inventory](../_ref/satellites/SONATE-2/20270101-2343/source-inventory.tsv)
+distinguishes these from temporary acquisition tools and superseded staging
+receipts. The exact running ELF had been replaced on disk. Its restricted
+local copy remains outside Git only until the tested build's provenance
+is resolved or the image is otherwise retained. Remove temporary export
+and replay copies after archive verification. Neither a later build nor
+the checkout used for offline replay identifies the original process.
+
 ### Round Rock Rapid field reception, 1 January 2027 UTC
 
-The [field record](../_ref/satellites/SONATE-2/20270101-1105/README.md)
+The [11:05 UTC field record](../_ref/satellites/SONATE-2/20270101-1105/README.md)
 shows 64 played fields and 32 planned quiet keys. The IC-7100 heard no
 strong Rapid positions. Thirteen gateway reports confirm relays during
 covered local receive windows. In the normal GUI, Alamogordo alone yielded
@@ -2048,7 +2088,7 @@ echo feedback. The [current receiver](#doppler-tracked-wide-if-on-the-round-rock
 tracks orbital motion only. The results below preserve how the earlier
 alternatives behaved.
 
-On the 1 January 2027 pass, the transmitting IC-7100 at Round Rock
+On the 1 January 2027 11:05 UTC pass, the transmitting IC-7100 at Round Rock
 recorded FM-D audio with zero strong positions. Independent raw IF at
 Alamogordo and Fort Worth verified the unchanged Rapid page. The
 [field record and timing limits](satellite-tunnel-reception.md#scheduled-echo-reception)

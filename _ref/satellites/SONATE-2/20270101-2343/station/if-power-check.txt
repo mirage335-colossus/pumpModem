@@ -1,0 +1,2 @@
+/home/user/.local/share/datapump/tunnel-passes/pass-1798801510807815-0 FM-D 512-point Hann windows=4000 below4kHz=99.9999% 6-18kHz=0.0001% centroid=751.7Hz
+/home/user/.local/share/datapump/tunnel-passes/pass-1798847014828474-0 IF 512-point Hann windows=4000 below4kHz=1.8601% 6-18kHz=85.0039% centroid=11114.4Hz

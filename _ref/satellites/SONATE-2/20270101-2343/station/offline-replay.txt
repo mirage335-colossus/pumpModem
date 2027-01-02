@@ -1,0 +1,2 @@
+delivery 1798847014 authenticated=0 hex=6162337069
+Pass replay complete · 67 gaps · Rapid 114 strong / 1 verified · Sensitive 63 strong / 0 verified · Balanced 1 strong / 0 verified · IF carrier tracking · recorded Doppler on USB audio · alternate IF views 0 restored / 0 unavailable

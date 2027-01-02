@@ -1,0 +1,17 @@
+# Preserve field measurements byte for byte, including server line endings.
+* -text
+*.md text eol=lf
+SHA256SUMS text eol=lf
+*.f32le binary
+*.s16 binary
+*.adpcm binary
+*.wav binary
+*.png binary
+*.fft binary
+*.part[0-9][0-9] binary
+orbit/*.headers whitespace=cr-at-eol,-blank-at-eof,-blank-at-eol
+*.log whitespace=-blank-at-eol,-blank-at-eof
+*.tsv whitespace=-blank-at-eol
+# Preserve native X11 and process-map output, including terminal spaces.
+station/preclose/instance.txt whitespace=-blank-at-eol
+station/preclose/mapped-code.txt whitespace=-blank-at-eol

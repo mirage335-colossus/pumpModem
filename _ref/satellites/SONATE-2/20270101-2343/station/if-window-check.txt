@@ -1,0 +1,7 @@
+2027-01-01T23:55:21+00:00
+TX audio 64 played 64 echo_if 64 missed 0 quiet 32 verified 1
+capture mode Counter({'IF': 10820}) samples 10220832 raw bytes 40883328 contiguous file offsets True
+evaluated [1.25, 2.58] s, same-dial IF windows 64 above 1.30 s 64 min/max secs 1.3014 1.3247 other-dial blocks 0 shortest [(1.3014, 1798847102), (1.3018, 1798847354), (1.3024, 1798847090)]
+distinct positions flagged strong on played keys 115 keys 31 centers 29 carriers 29
+['verified', '1798847202', '0', '0', '0', 'Rapid']
+['pass_end', '64', '114', '32', '128', '0', '6', 'Rapid']

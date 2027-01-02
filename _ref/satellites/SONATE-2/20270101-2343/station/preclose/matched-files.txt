@@ -1,0 +1,6 @@
+station/pass-1798847014828474-0/capture.f32le 40883328
+station/pass-1798847014828474-0/capture.tsv 1088990
+station/pass-1798847014828474-0/events.log 571845
+station/pass-1798847404545608-1/capture.f32le 659712
+station/pass-1798847404545608-1/capture.tsv 17550
+station/pass-1798847404545608-1/events.log 2925

@@ -11,13 +11,14 @@ summary does not replace those records.
 
 ## What the receiver can do
 
-**The ordinary desktop GUI verified the 1 January Rapid message from
-each of two recorded Wide IF streams independently.** The local IC-7100
-recorded FM-D during the send and did not decode it. These results answer
-different questions.
+**On 1 January at 23:43 UTC, the ordinary GUI verified a Rapid message
+live from the transmitting IC-7100's own Wide IF audio.** Earlier that
+day at 11:05 UTC, local FM-D audio yielded no page. The GUI subsequently
+verified that earlier message from each of two remote IF recordings.
 
 | Question | Evidence | What remains uncertain |
 |---|---|---|
+| Can the sending station decode its own echoes in one pass? | [Live GUI and isolated replay](../_ref/satellites/SONATE-2/20270101-2343/README.md) each verified `ab3pi` with 114 strong Rapid positions at 23:43 UTC. | The local noise spectrum, RF levels and reliability on other passes. |
 | Did the satellite relay the uplink? | [13 reported packets](../_ref/satellites/SONATE-2/20270101-1105/README.md#evidence-by-scheduled-time) matched all 96 information characters after independent page recovery. | The number of unreported returns and why individual replies were missed. |
 | Can the GUI recover the page from those web radios? | [Desktop screenshots and inputs](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#later-desktop-replays-of-wide-if) show 118 strong Rapid positions at Alamogordo and 104 at Fort Worth, one verification per site. | Live network latency, interference and the local signal at Round Rock. |
 | Can it tolerate frequency error in addition to Doppler? | [Tracked replays](validation.md#doppler-tracked-wide-if-on-the-round-rock-pass) verified both signs of 4 kHz added error with added noise and local listening times. The +9.5 kHz control failed. | The actual IC-7100 transfer function and the error at which a particular pass will fail. |
@@ -55,8 +56,9 @@ population trials.
 | 31 Dec, 10:48 UTC, Cedar Park | Normal GUI retained 53 strong positions. Four web captures contributed 26 more strong choices. All 26 were wrong in the eventual offline reference. A weak local choice and a shifted-audio control also completed the unsigned page in retrospective analysis. | A strong count or eventual page alone cannot establish the provenance of a marginal final byte. The [pass record](../_ref/satellites/SONATE-2/20261231-1048/README.md) documents the ambiguity. |
 | 31 Dec, 23:26 UTC, Cedar Park | Of 62 played fields, 25 yielded two strong local positions. The GUI replay also reported 50 strong positions and no verified page. Alamogordo added four, leaving 54 distinct strong choices against 56 correct positions needed. | Weaker alternatives did not produce a page. This is a field failure, not a receiver sensitivity threshold. |
 | 1 Jan 2027, 11:05 UTC, Round Rock Public Library parking garage | The GUI was armed for a 52.1° modeled peak. Its station clock reported synchronized. The IC-7100 live echo path produced no strong position. Gateway records later showed 13 relays, and all 13 local receive windows covered their expected reply interval. The operator reported more local RF noise than at Cedar Park. | There were no internal breaks in those covered windows, but this cannot identify whether interference, propagation, antenna, receiver, or another cause prevented local decoding. Gateway reports are incomplete and cannot establish a spacecraft duty limit. See the [station timeline](../_ref/satellites/SONATE-2/20270101-1105/README.md#station-and-pass). |
+| 1 Jan 2027, 23:43 UTC, same deck | The [live GUI](../_ref/satellites/SONATE-2/20270101-2343/station/station-result.png) verified the message about 187 s into the 384 s window. All 64 played keys had tracked IF capture. No strong hits appeared in 128 controls. | A separate AX.25 packet from W0JW-6 fits the report of an extra burst on a quiet key. The [recording](../_ref/satellites/SONATE-2/20270101-2343/PASS.md#unexpected-reply-in-a-quiet-slot) cannot explain earlier misses. |
 
-On the same 1 January pass, the Alamogordo KD5OH RTL-2 Wide USB stream yielded
+On the 11:05 UTC pass, the Alamogordo KD5OH RTL-2 Wide USB stream yielded
 98 strong Rapid positions and the normal GUI Replay pass handler verified
 `ab3pi` from FM-demodulated audio alone. Fort Worth yielded 47 strong
 positions but no page. Muenster and Hyde Park yielded none. The position
@@ -103,7 +105,7 @@ and its [matched-timing follow-up](../_ref/satellites/SONATE-2/20270101-1105/rec
 
 ## Timing, gaps and local setup
 
-The 1 January Round Rock record preserves pre-pass synchronization status,
+The 1 January 11:05 UTC Round Rock record preserves pre-pass synchronization status,
 estimated site coordinates, a five-mile GUI location uncertainty, and the
 operator's parking-garage location. These support reproducibility of that
 run's prediction and replay alignment, not a measurement of remote SDR
@@ -128,7 +130,7 @@ answered. Three durations describe the middle interruption on that pass.
   the strong run ending at 10:52:54 and included one missed transmit
   key. No local audio was recorded on that pass.
 
-At Round Rock the operator reported a clear view for transmitting and
+At Round Rock for the 11:05 pass the operator reported a clear view for transmitting and
 more RF noise than at Cedar Park. The journal shows 64 active fields
 played, 32 scheduled quiet keys and no missed key. The local FM-D file
 contains 212.93 seconds of reception in 64 intervals separated by 63
@@ -144,8 +146,8 @@ Rapid Wide IF missed the page on all three nominal S9 noise draws.
 Lowering the noise by 3 dB yielded two verified pages in two trials.
 An ideal control that removed all geometric Doppler within each reply
 also succeeded on all three S9 draws. This difference is a reason to
-test orbital correction before the raw IF history search. The original
-station IF files cover only the intervals after sending. The meter
+test orbital correction before the raw IF history search. The station IF
+files in that study cover only the intervals after sending. The meter
 readings cannot identify the interference spectrum or calibrate
 the deck's actual link margin.
 
@@ -167,7 +169,7 @@ possible explanations when an IF replay misses a decode.
 
 ### Scheduled echo reception
 
-On 1 January, the local FM-D transmitter recording produced zero strong
+On 1 January at 11:05 UTC, the local FM-D transmitter recording produced zero strong
 positions at Round Rock. The sender's 64 played keys place median
 application playback completion at about key + 1.201 s and receive
 resumption at +1.249 s. A nominal reply field near +1.50 s would leave
@@ -206,14 +208,20 @@ pass-level recovery. Some replies move entirely outside the filter.
 See the [GUI, timing and noise results](validation.md#fixed-wide-if-on-the-round-rock-pass)
 and [reproduction commands](building.md#reproduce-the-fixed-wide-if-pass).
 
-These comparisons apply half-duplex timing to a known decodable remote
-signal. There is no corresponding local IF capture during the send.
-The result cannot establish how the IC-7100 would have performed
-at either location. To qualify the physical setup, preserve the paired
-capture and journal from a supervised send, check first-sample UTC after
-each played key, check for RX dial changes and missed keys, then replay
-the raw capture with the original channel and key. A verified page is
-stronger evidence than a count of candidate positions.
+These comparisons use remote IF with the earlier pass's half-duplex
+timing. There is no corresponding local IF capture during the 11:05 send.
+
+**The [23:43 pass](../_ref/satellites/SONATE-2/20270101-2343/README.md#what-the-recording-establishes)
+supplies a physical check.** Median playback completion was key +1.190 s
+and the median first matching IF block began at +1.239 s. Every active
+key covered at least 1.301 s of the interval from +1.25 to +2.58 s.
+The GUI verified the page live. A fresh [native replay](../_ref/satellites/SONATE-2/20270101-2343/station/offline-replay.txt)
+using only station IF and its time map reproduced the same five bytes,
+timestamp and 114 strong Rapid positions. The 29 paired carrier estimates
+were about +102 to +116 Hz relative to their tracked dials. The multi-kHz
+tests above remain separate injected-error experiments. The later success
+cannot quantify the change in sensitivity or reconstruct the earlier local
+signal. No calibrated S9 condition was established for this send.
 
 ## Receiver improvements and evidence limits
 
@@ -317,7 +325,8 @@ The source-of-record archive is the dated pass material, not this summary.
 Start with the records below.
 
 * [All field-pass chronology and interpretations](../_ref/satellites/SONATE-2/README.md)
-* [Round Rock 1 January station and gateway timeline](../_ref/satellites/SONATE-2/20270101-1105/README.md)
+* [Round Rock 1 January 23:43 UTC local Wide IF and web archive](../_ref/satellites/SONATE-2/20270101-2343/README.md)
+* [Round Rock 1 January 11:05 UTC station and gateway timeline](../_ref/satellites/SONATE-2/20270101-1105/README.md)
 * [Normal GUI FM/IF replay and paced receiver results](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md)
 * [IF receiver branch study and matched comparisons](../_ref/satellites/SONATE-2/20270101-1105/receiver/README.md)
 * [Native test commands](building.md#satellite-tunnel)

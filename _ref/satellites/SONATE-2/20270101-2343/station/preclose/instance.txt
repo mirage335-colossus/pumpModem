@@ -1,0 +1,22 @@
+2027-01-02T00:12:37+00:00
+MainPID=1230448
+ExecMainStartTimestamp=Fri 2027-01-01 17:06:26 CST
+ExecStart={ path=/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui ; argv[]=/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui --color ; ignore_errors=no ; start_time=[Fri 2027-01-01 17:06:26 CST] ; stop_time=[n/a] ; pid=1230448 ; code=(null) ; status=0/0 }
+WorkingDirectory=/home/user/___quick/p/_cur/dataPump/pumpModem
+ActiveState=active
+SubState=running
+ActiveEnterTimestamp=Fri 2027-01-01 17:06:26 CST
+           0x2400005 "Data Pump": ("FLTK" "FLTK")  1244x956+0+0  +675+79
+_NET_WM_PID(CARDINAL) = 1230448
+WM_NAME(STRING) = "Data Pump"
+_NET_WM_STATE(ATOM) = 
+WM_STATE(WM_STATE):
+		window state: Normal
+		icon window: 0x0
+  Width: 1244
+  Height: 956
+  Map State: IsViewable
+/home/user/___quick/p/_cur/dataPump/pumpModem/build/dev/datapump-gui (deleted)
+/home/user/___quick/p/_cur/dataPump/pumpModem
+a01545b45083ca972c2747aedde2866342c8303e2303542f6fc413879e1a9bb7  /proc/1230448/exe
+912dde4317e7bbb2ff5abd64362646d89bcd6b49bdf9e0dbf6fd4258f5f7746e  build/dev/datapump-gui

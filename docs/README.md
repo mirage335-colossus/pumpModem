@@ -29,14 +29,17 @@ digital relays, the raw audio receiver, local simulation, operator-approved
 simplex tests and [shared offline orbit maintenance](satellite-tunnel.md#offline-prediction-maintenance).
 The [waveform and payload findings](satellite-tunnel-waveforms.md) compare
 APRS regeneration, tone concentration and matched waveform reception.
-The [receiver evidence](satellite-tunnel-reception.md) follows the six
+The [receiver evidence](satellite-tunnel-reception.md) follows the seven
 passes from field observations to controlled FM and IF replays and the
 [unified receiver checks](validation.md#unified-rapid-if-acquisition).
 The [SONATE-2 recordings and maintenance notes](../_ref/satellites/SONATE-2/README.md)
-connect six live passes to native receiver replays. The 31 December archives
+connect seven live passes to native receiver replays. The 31 December archives
 preserve the [10:48 UTC web recordings and GUI decisions](../_ref/satellites/SONATE-2/20261231-1048/README.md)
 and the [23:26 UTC IC-7100 audio, six web streams and Balanced reception analysis](../_ref/satellites/SONATE-2/20261231-2326/README.md).
-The [1 January Round Rock Rapid archive](../_ref/satellites/SONATE-2/20270101-1105/README.md)
+The [1 January 23:43 UTC archive](../_ref/satellites/SONATE-2/20270101-2343/README.md)
+preserves the live IC-7100 Wide IF decode, a matching raw replay, the
+quiet-slot packet identification and ten web recordings.
+The [11:05 UTC Round Rock Rapid archive](../_ref/satellites/SONATE-2/20270101-1105/README.md)
 links the GUI settings, IC-7100 and web recordings, all 96 scheduled slots
 and the original FM-D success and IF failure. See the
 [later Wide IF desktop results](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#later-desktop-replays-of-wide-if)

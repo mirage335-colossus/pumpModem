@@ -1,0 +1,7 @@
+2027-01-02T00:15:59+00:00
+Station GUI still open. Matching descriptors:
+No serial, PCM or pass descriptors found.
+lrwxrwxrwx 1 root root 13 Jan  1 17:22 /dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_IC-7100_22004011_A-if00-port0 -> ../../ttyUSB0
+lrwxrwxrwx 1 root root 13 Jan  1 17:22 /dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_IC-7100_22004011_B-if00-port0 -> ../../ttyUSB1
+ 2 [CODEC          ]: USB-Audio - USB Audio CODEC
+                      Burr-Brown from TI USB Audio CODEC at usb-0000:07:00.4-2.2, full speed

@@ -1,0 +1,43 @@
+Fri Jan  1 23:27:57 UTC 2027
+Unit=sonate-20270101-2343-fw.service
+NextElapseUSecRealtime=Fri 2027-01-01 17:37:00 CST
+ActiveState=active
+SubState=waiting
+RuntimeMaxUSec=20min
+ExecStart={ path=/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20270101-2305/web/record-fw.sh ; argv[]=/home/user/___quick/p
+WorkingDirectory=/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20270101-2305/web/fw
+Id=sonate-20270101-2343-fw.service
+LoadState=loaded
+fw launcher and output directory OK
+Unit=sonate-20270101-2343-nm.service
+NextElapseUSecRealtime=Fri 2027-01-01 17:37:00 CST
+ActiveState=active
+SubState=waiting
+RuntimeMaxUSec=20min
+ExecStart={ path=/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20270101-2305/web/record-nm.sh ; argv[]=/home/user/___quick/p
+WorkingDirectory=/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20270101-2305/web/nm
+Id=sonate-20270101-2343-nm.service
+LoadState=loaded
+nm launcher and output directory OK
+Unit=sonate-20270101-2343-ntx.service
+NextElapseUSecRealtime=Fri 2027-01-01 17:37:00 CST
+ActiveState=active
+SubState=waiting
+RuntimeMaxUSec=20min
+ExecStart={ path=/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20270101-2305/web/record-ntx.sh ; argv[]=/home/user/___quick/
+WorkingDirectory=/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20270101-2305/web/ntx
+Id=sonate-20270101-2343-ntx.service
+LoadState=loaded
+ntx launcher and output directory OK
+Unit=sonate-20270101-2343-ut.service
+NextElapseUSecRealtime=Fri 2027-01-01 17:37:00 CST
+ActiveState=active
+SubState=waiting
+RuntimeMaxUSec=20min
+ExecStart={ path=/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20270101-2305/web/record-ut.sh ; argv[]=/home/user/___quick/p
+WorkingDirectory=/home/user/___quick/p/_cur/dataPump/pumpModem/local-evidence/sonate-20270101-2305/web/ut
+Id=sonate-20270101-2343-ut.service
+LoadState=loaded
+ut launcher and output directory OK
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p3  171G  154G   11G  94% /

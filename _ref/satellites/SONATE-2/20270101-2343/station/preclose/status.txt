@@ -1,0 +1,14 @@
+Data Pump, Satellite Tunnel, 2027-01-02 00:12:37–00:15:29 UTC
+Read-only transcription. Soft wraps joined. The first output describes the scheduled send. The next output describes a later receive session.
+
+Transmission complete · 64 scheduled 96-character fields · 32 quiet slots · Wide IF echoes · RX Doppler tracking · 114 strong positions (candidates) · 0/128 strong off-time or quiet controls · 150 distinct coordinates transmitted · Pass recording saved · /home/user/.local/share/datapump/tunnel-passes/pass-1798847014828474-0 · 10220832 samples (212.9 s)
+CI-V reply timed out or disconnected · Check IC-7100. Satellite Tunnel cleanup: radio restoration unconfirmed: Radio state unknown, verify dials and split · Interrupted session · Pass recording saved · /home/user/.local/share/datapump/tunnel-passes/pass-1798847404545608-1 · 164928 samples (3.4 s)
+
+TX · Check radio release and choose Retry RX.
+
+Received messages
+PUBLIC · UNSIGNED · 5 B · 01-01 23:43:34 UTC
+ab3pi
+
+Received files
+No received files

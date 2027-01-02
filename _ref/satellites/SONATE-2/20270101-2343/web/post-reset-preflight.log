@@ -1,0 +1,10 @@
+2027-01-01T23:25:57.206Z FW center 146500000 rate 2048000 codec none allowRecording true users 1 profiles []
+2027-01-01T23:25:57.211Z UT center 146000000 rate 6000000 codec adpcm allowRecording true users 2 profiles []
+2027-01-01T23:25:57.212Z NTX center 131000000 rate 2400000 codec adpcm allowRecording true users 2 profiles [ 'RTL-SDR 2m' ]
+2027-01-01T23:25:57.214Z NM center 102500000 rate 3200000 codec adpcm allowRecording true users 1 profiles [
+  'RTL-SDR 144-148 VHF',
+  'RTL-2 144-148 VHF',
+  'SDRPlay 12m',
+  'SDRPlay 22m Broadcast',
+  'SDRHF-2 12M'
+]

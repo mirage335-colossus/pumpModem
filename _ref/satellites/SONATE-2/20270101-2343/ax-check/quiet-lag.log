@@ -1,0 +1,22 @@
+Demodulator profile set to "E+"
+12000 samples per second.  16 bits per sample.  1 audio channels.
+43200 audio bytes in file.  Duration = 1.8 seconds.
+Fix Bits level = 0
+Channel 0: 1200 baud, AFSK 1200 & 2200 Hz, E+, 12000 sample rate.
+
+DECODED[1] 0:01.010 Digipeater DP0SNX audio level = 0(0/0)     ___|_____
+[0.3] W0JW-6>CQ,DP0SNX*:=/9]=Y6gd``  B  SATGATE EN31 73
+------
+U frame UI: p/f=0, No layer 3 protocol implemented., length = 54
+ dest    CQ      0 c/r=1 res=3 last=0
+ source  W0JW    6 c/r=0 res=3 last=0
+ digi 1  DP0SNX  0   h=1 res=3 last=1
+  000:  86 a2 40 40 40 40 e0 ae 60 94 ae 40 40 6c 88 a0  ..@@@@..`..@@l..
+  010:  60 a6 9c b0 e1 03 f0 3d 2f 39 5d 3d 59 36 67 64  `......=/9]=Y6gd
+  020:  60 60 20 20 42 20 20 53 41 54 47 41 54 45 20 45  ``  B  SATGATE E
+  030:  4e 33 31 20 37 33                                N31 73
+------
+
+
+1 from quiet-lag.wav
+1 packets decoded in 0.005 seconds.  380.9 x realtime

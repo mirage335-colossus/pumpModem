@@ -115,7 +115,9 @@ capture path reporting usable bandwidth through 18 kHz. A failed check
 stops preparation. It cannot silently substitute demodulated audio.
 The radio is half-duplex. Capture excludes PTT, then resumes on the dial
 prepared for the delayed reply without an output switch or audio reopen.
-The station releases the borrowed radio settings at session end.
+The station attempts to restore the borrowed settings at session end.
+If the GUI reports unconfirmed restoration after a CI-V interruption,
+verify PTT, both dials and split on the radio before retrying.
 
 Controlled Wide IF follows predicted downlink Doppler around
 [145.825 MHz](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/).
@@ -163,8 +165,11 @@ qualified observations from before the scheduled window so that all 96 slots fit
 When the next key is active, extra pilot searches can wait for a
 quiet interval or pass close. Only the original slot retains that work.
 The receiver stops starting optional refinements within 1.15 s of the next active key or under
-capture pressure. Physical turnaround and hardware timing still need a
-supervised check. See the [echo evidence and limits](satellite-tunnel-reception.md#scheduled-echo-reception).
+capture pressure. During the [23:43 UTC Round Rock pass](../_ref/satellites/SONATE-2/20270101-2343/README.md)
+the normal GUI verified the page from the IC-7100 while sending. The
+operator heard returns with FM above FM-D on the display. Check the
+recorded IF and the USB output selection separately from those VFO
+labels. See the [echo evidence and limits](satellite-tunnel-reception.md#scheduled-echo-reception).
 
 ### SONATE field profile and reply planning
 
@@ -311,7 +316,12 @@ The [23:26 UTC IC-7100 recording](../_ref/satellites/SONATE-2/20261231-2326/READ
 opens directly in Replay pass. Its [six web streams](../_ref/satellites/SONATE-2/20261231-2326/replay/README.md)
 required conversion and independent timing estimates.
 
-In the [1 January Round Rock comparison](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#normal-application)
+The [1 January 23:43 UTC station recording](../_ref/satellites/SONATE-2/20270101-2343/README.md#replay-the-local-if)
+opens directly with channel 0 and **AMATEUR zeros**. A replay of the
+two files alone reproduced the live result of 114 strong Rapid positions
+and one verified unsigned message.
+
+In the [1 January 11:05 UTC Round Rock comparison](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#normal-application)
 the original GUI verified a Rapid message from Alamogordo FM-D audio
 alone. The nominal 12 kHz IF replay failed in that build. The
 [later GUI replays](../_ref/satellites/SONATE-2/20270101-1105/replay/README.md#later-desktop-replays-of-wide-if)

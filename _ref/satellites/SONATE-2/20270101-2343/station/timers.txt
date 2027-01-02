@@ -1,0 +1,8 @@
+NEXT                         LEFT LAST PASSED UNIT                           ACTIVATES
+Fri 2027-01-01 17:37:00 CST 23min -         - sonate-20270101-2343-fw.timer  sonate-20270101-2343-fw.service
+Fri 2027-01-01 17:37:00 CST 23min -         - sonate-20270101-2343-nm.timer  sonate-20270101-2343-nm.service
+Fri 2027-01-01 17:37:00 CST 23min -         - sonate-20270101-2343-ntx.timer sonate-20270101-2343-ntx.service
+Fri 2027-01-01 17:37:00 CST 23min -         - sonate-20270101-2343-ut.timer  sonate-20270101-2343-ut.service
+
+4 timers listed.
+Pass --all to see loaded but inactive timers, too.

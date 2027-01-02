@@ -14,6 +14,15 @@ The independent branch never verified. The message retained its original
 
 ## Round Rock, 1 January 2027
 
+**At [23:43 UTC](20270101-2343/README.md), the ordinary GUI verified
+`ab3pi` live from the transmitting IC-7100's own Wide IF capture.**
+The [96 scheduled slots](20270101-2343/timeline.md) include 64 played
+fields and 32 quiet slots. Both the [live result](20270101-2343/station/preclose/status.txt)
+and [isolated IF replay](20270101-2343/station/offline-replay.txt) gave
+114 strong Rapid positions and one verified page. A [separate AX.25 packet](20270101-2343/PASS.md#unexpected-reply-in-a-quiet-slot)
+from W0JW-6 fits the report of an extra reply in a quiet slot. The
+subsequent receive session ended with restoration unconfirmed.
+
 The [11:05 UTC Rapid pass](20270101-1105/README.md) delivered `ab3pi`
 from Alamogordo alone in the normal GUI's [FM-D replay](20270101-1105/replay/gui-fm-result.png).
 The receiver also verified it during [paced Manual reception](20270101-1105/replay/manual-fm-1x.log).
@@ -164,7 +173,13 @@ and the final radio release independently.
 
 ## Recording inventory
 
-For 1 January, the [Round Rock station](20270101-1105/station/pass-1798801510807815-0/capture.tsv)
+On 1 January at 23:43 UTC, the [station](20270101-2343/station/pass-1798847014828474-0/capture.tsv)
+recorded 212.934 seconds of Wide IF during the send. A separate
+3.436 seconds came from later listening. The [ten web files](20270101-2343/web/README.md)
+contain 179,535,033 original audio bytes from Fort Worth, Hyde Park
+and Alamogordo. Only the first two sites covered the full window.
+
+At 11:05 UTC, the [Round Rock station](20270101-1105/station/pass-1798801510807815-0/capture.tsv)
 recorded 212.93 seconds of FM-D across 64 listening intervals. Preserve
 the [separate passive IF tail](20270101-1105/station/pass-1798801897954974-1/capture.tsv).
 The [four web receivers](20270101-1105/web/README.md) supplied six
@@ -223,9 +238,11 @@ alone do not form a continuous UTC timeline.
 
 ## Replay from the repository
 
-For 1 January, open the station's `capture.tsv` directly in Replay pass.
-The [Alamogordo instructions](20270101-1105/replay/README.md#reproduce-the-inputs)
-regenerate all four GUI input pairs with known digests. Check the
+For both 1 January passes, open the station's `capture.tsv` directly in
+Replay pass. The [23:43 replay instructions](20270101-2343/README.md#replay-the-local-if)
+give the settings and expected verification. For 11:05 UTC, use the
+[Alamogordo instructions](20270101-1105/replay/README.md#reproduce-the-inputs)
+to regenerate all four GUI input pairs with known digests. Check the
 [original web streams](20270101-1105/web/README.md#integrity) before
 conversion. Only the Fort Worth PCM requires reassembly on that date.
 
@@ -247,6 +264,7 @@ A=_ref/satellites/SONATE-2
 (cd "$A/20261231-2326" && sha256sum -c SHA256SUMS)
 (cd "$A/20270101-1105" && sha256sum -c SHA256SUMS)
 (cd "$A/20270101-1105/web" && sha256sum -c SHA256SUMS)
+(cd "$A/20270101-2343" && sha256sum -c SHA256SUMS)
 ./build.sh test tunnel
 python3 "$A/20261231-1048/reproduce.py" decisions
 build/dev/test_tunnel_sonate_recording
