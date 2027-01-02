@@ -1,0 +1,96 @@
+FEED orbit/2027-01-02-04_38-OMM.kvn epoch=2027-01-01 19:04:00
+SITE HOME
+PASS 2027-01-02 11:02:13 to 2027-01-02 11:09:23 peak=2027-01-02 11:05:49 elev=18.5756
+DIAL 2027-01-02 11:02:13 az=338.888 el=4.99978 range_km=1859.83 rate_km_s=-5.71733 rx_hz=437833350
+DIAL 2027-01-02 11:03:13 az=348 el=9 range_km=1535 rate_km_s=-5 rx_hz=437832346
+DIAL 2027-01-02 11:04:13 az=2 el=14 range_km=1268 rate_km_s=-4 rx_hz=437830502
+DIAL 2027-01-02 11:05:13 az=23 el=18 range_km=1101 rate_km_s=-2 rx_hz=437827395
+DIAL 2027-01-02 11:06:13 az=47 el=18 range_km=1084 rate_km_s=1 rx_hz=437823416
+DIAL 2027-01-02 11:07:13 az=69 el=15 range_km=1222 rate_km_s=3 rx_hz=437820036
+DIAL 2027-01-02 11:08:13 az=84 el=10 range_km=1473 rate_km_s=5 rx_hz=437817942
+DIAL 2027-01-02 11:09:13 az=94 el=6 range_km=1789 rate_km_s=6 rx_hz=437816790
+SITE AR-NG5P
+PASS 2027-01-02 11:01:52 to 2027-01-02 11:10:15 peak=2027-01-02 11:06:05 elev=57
+DIAL 2027-01-02 11:01:52 az=318 el=5 range_km=1861 rate_km_s=-7 rx_hz=437834923
+DIAL 2027-01-02 11:02:52 az=321 el=11 range_km=1457 rate_km_s=-7 rx_hz=437834724
+DIAL 2027-01-02 11:03:52 az=326 el=19 range_km=1067 rate_km_s=-6 rx_hz=437834191
+DIAL 2027-01-02 11:04:52 az=337 el=33 range_km=716 rate_km_s=-5 rx_hz=437832531
+DIAL 2027-01-02 11:05:52 az=21 el=55 range_km=502 rate_km_s=-1 rx_hz=437826914
+DIAL 2027-01-02 11:06:52 az=92 el=42 range_km=596 rate_km_s=4 rx_hz=437819163
+DIAL 2027-01-02 11:07:52 az=112 el=24 range_km=907 rate_km_s=6 rx_hz=437816284
+DIAL 2027-01-02 11:08:52 az=119 el=13 range_km=1286 rate_km_s=7 rx_hz=437815432
+DIAL 2027-01-02 11:09:52 az=122 el=7 range_km=1687 rate_km_s=7 rx_hz=437815125
+SITE NTX
+PASS 2027-01-02 11:01:24 to 2027-01-02 11:09:18 peak=2027-01-02 11:05:22 elev=29
+DIAL 2027-01-02 11:01:24 az=328 el=5 range_km=1861 rate_km_s=-6 rx_hz=437834270
+DIAL 2027-01-02 11:02:24 az=334 el=10 range_km=1491 rate_km_s=-6 rx_hz=437833710
+DIAL 2027-01-02 11:03:24 az=345 el=17 range_km=1154 rate_km_s=-5 rx_hz=437832496
+DIAL 2027-01-02 11:04:24 az=5 el=24 range_km=895 rate_km_s=-3 rx_hz=437829785
+DIAL 2027-01-02 11:05:24 az=38 el=29 range_km=793 rate_km_s=0 rx_hz=437824861
+DIAL 2027-01-02 11:06:24 az=70 el=24 range_km=905 rate_km_s=3 rx_hz=437820021
+DIAL 2027-01-02 11:07:24 az=90 el=16 range_km=1170 rate_km_s=5 rx_hz=437817406
+DIAL 2027-01-02 11:08:24 az=100 el=10 range_km=1510 rate_km_s=6 rx_hz=437816233
+FEED orbit/ISS-CelesTrak.kvn epoch=2027-01-01 19:04:00
+SITE HOME
+PASS 2027-01-02 11:02:13 to 2027-01-02 11:09:23 peak=2027-01-02 11:05:49 elev=19
+DIAL 2027-01-02 11:02:13 az=339 el=5 range_km=1860 rate_km_s=-6 rx_hz=437833350
+DIAL 2027-01-02 11:03:13 az=348 el=9 range_km=1535 rate_km_s=-5 rx_hz=437832346
+DIAL 2027-01-02 11:04:13 az=2 el=14 range_km=1268 rate_km_s=-4 rx_hz=437830502
+DIAL 2027-01-02 11:05:13 az=23 el=18 range_km=1101 rate_km_s=-2 rx_hz=437827395
+DIAL 2027-01-02 11:06:13 az=47 el=18 range_km=1084 rate_km_s=1 rx_hz=437823416
+DIAL 2027-01-02 11:07:13 az=69 el=15 range_km=1222 rate_km_s=3 rx_hz=437820036
+DIAL 2027-01-02 11:08:13 az=84 el=10 range_km=1473 rate_km_s=5 rx_hz=437817942
+DIAL 2027-01-02 11:09:13 az=94 el=6 range_km=1789 rate_km_s=6 rx_hz=437816790
+SITE AR-NG5P
+PASS 2027-01-02 11:01:52 to 2027-01-02 11:10:15 peak=2027-01-02 11:06:05 elev=57
+DIAL 2027-01-02 11:01:52 az=318 el=5 range_km=1861 rate_km_s=-7 rx_hz=437834923
+DIAL 2027-01-02 11:02:52 az=321 el=11 range_km=1457 rate_km_s=-7 rx_hz=437834724
+DIAL 2027-01-02 11:03:52 az=326 el=19 range_km=1067 rate_km_s=-6 rx_hz=437834191
+DIAL 2027-01-02 11:04:52 az=337 el=33 range_km=716 rate_km_s=-5 rx_hz=437832531
+DIAL 2027-01-02 11:05:52 az=21 el=55 range_km=502 rate_km_s=-1 rx_hz=437826914
+DIAL 2027-01-02 11:06:52 az=92 el=42 range_km=596 rate_km_s=4 rx_hz=437819163
+DIAL 2027-01-02 11:07:52 az=112 el=24 range_km=907 rate_km_s=6 rx_hz=437816284
+DIAL 2027-01-02 11:08:52 az=119 el=13 range_km=1286 rate_km_s=7 rx_hz=437815432
+DIAL 2027-01-02 11:09:52 az=122 el=7 range_km=1687 rate_km_s=7 rx_hz=437815125
+SITE NTX
+PASS 2027-01-02 11:01:24 to 2027-01-02 11:09:18 peak=2027-01-02 11:05:22 elev=29
+DIAL 2027-01-02 11:01:24 az=328 el=5 range_km=1861 rate_km_s=-6 rx_hz=437834270
+DIAL 2027-01-02 11:02:24 az=334 el=10 range_km=1491 rate_km_s=-6 rx_hz=437833710
+DIAL 2027-01-02 11:03:24 az=345 el=17 range_km=1154 rate_km_s=-5 rx_hz=437832496
+DIAL 2027-01-02 11:04:24 az=5 el=24 range_km=895 rate_km_s=-3 rx_hz=437829785
+DIAL 2027-01-02 11:05:24 az=38 el=29 range_km=793 rate_km_s=0 rx_hz=437824861
+DIAL 2027-01-02 11:06:24 az=70 el=24 range_km=905 rate_km_s=3 rx_hz=437820021
+DIAL 2027-01-02 11:07:24 az=90 el=16 range_km=1170 rate_km_s=5 rx_hz=437817406
+DIAL 2027-01-02 11:08:24 az=100 el=10 range_km=1510 rate_km_s=6 rx_hz=437816233
+FEED orbit/ISS-AMSAT.kvn epoch=2027-01-01 12:52:40
+SITE HOME
+PASS 2027-01-02 11:02:13 to 2027-01-02 11:09:23 peak=2027-01-02 11:05:49 elev=19
+DIAL 2027-01-02 11:02:13 az=339 el=5 range_km=1860 rate_km_s=-6 rx_hz=437833350
+DIAL 2027-01-02 11:03:13 az=348 el=9 range_km=1535 rate_km_s=-5 rx_hz=437832346
+DIAL 2027-01-02 11:04:13 az=2 el=14 range_km=1268 rate_km_s=-4 rx_hz=437830502
+DIAL 2027-01-02 11:05:13 az=23 el=18 range_km=1101 rate_km_s=-2 rx_hz=437827396
+DIAL 2027-01-02 11:06:13 az=47 el=18 range_km=1084 rate_km_s=1 rx_hz=437823416
+DIAL 2027-01-02 11:07:13 az=69 el=15 range_km=1222 rate_km_s=3 rx_hz=437820036
+DIAL 2027-01-02 11:08:13 az=84 el=10 range_km=1473 rate_km_s=5 rx_hz=437817942
+DIAL 2027-01-02 11:09:13 az=94 el=6 range_km=1789 rate_km_s=6 rx_hz=437816790
+SITE AR-NG5P
+PASS 2027-01-02 11:01:52 to 2027-01-02 11:10:15 peak=2027-01-02 11:06:05 elev=57
+DIAL 2027-01-02 11:01:52 az=318 el=5 range_km=1861 rate_km_s=-7 rx_hz=437834924
+DIAL 2027-01-02 11:02:52 az=321 el=11 range_km=1457 rate_km_s=-7 rx_hz=437834724
+DIAL 2027-01-02 11:03:52 az=326 el=19 range_km=1067 rate_km_s=-6 rx_hz=437834191
+DIAL 2027-01-02 11:04:52 az=337 el=33 range_km=716 rate_km_s=-5 rx_hz=437832531
+DIAL 2027-01-02 11:05:52 az=21 el=55 range_km=502 rate_km_s=-1 rx_hz=437826914
+DIAL 2027-01-02 11:06:52 az=92 el=42 range_km=596 rate_km_s=4 rx_hz=437819162
+DIAL 2027-01-02 11:07:52 az=112 el=24 range_km=907 rate_km_s=6 rx_hz=437816284
+DIAL 2027-01-02 11:08:52 az=119 el=13 range_km=1286 rate_km_s=7 rx_hz=437815431
+DIAL 2027-01-02 11:09:52 az=122 el=7 range_km=1687 rate_km_s=7 rx_hz=437815125
+SITE NTX
+PASS 2027-01-02 11:01:24 to 2027-01-02 11:09:19 peak=2027-01-02 11:05:22 elev=29
+DIAL 2027-01-02 11:01:24 az=328 el=5 range_km=1861 rate_km_s=-6 rx_hz=437834271
+DIAL 2027-01-02 11:02:24 az=334 el=10 range_km=1491 rate_km_s=-6 rx_hz=437833711
+DIAL 2027-01-02 11:03:24 az=345 el=17 range_km=1154 rate_km_s=-5 rx_hz=437832496
+DIAL 2027-01-02 11:04:24 az=5 el=24 range_km=895 rate_km_s=-3 rx_hz=437829785
+DIAL 2027-01-02 11:05:24 az=38 el=29 range_km=793 rate_km_s=0 rx_hz=437824861
+DIAL 2027-01-02 11:06:24 az=70 el=24 range_km=905 rate_km_s=3 rx_hz=437820021
+DIAL 2027-01-02 11:07:24 az=90 el=16 range_km=1170 rate_km_s=5 rx_hz=437817406
+DIAL 2027-01-02 11:08:24 az=100 el=10 range_km=1509 rate_km_s=6 rx_hz=437816233

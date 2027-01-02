@@ -1,0 +1,8 @@
+estimates=0
+first_10s_only_correction=0 omitted=480000
+delivery iss-uhf/50/page at=51.76 utc=1798887741 authenticated=0 size=5 hex=6162337069
+iss-uhf/100/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/100/page stripes=0 attempts=0 dropped=0
+iss-uhf/50/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/50/page stripes=29 attempts=60 dropped=0
+deliveries=1

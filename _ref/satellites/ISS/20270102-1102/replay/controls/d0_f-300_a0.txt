@@ -1,0 +1,8 @@
+site=OR-K7OLI first=1798887995.752 anchor=1798887995.6091 lag=0 packets=2707 max_interarrival=0.33599996566772 seconds=160.37291666667 dial=437811000 expected_audio_start=4187.1871256828 expected_audio_end=4320.3692401648
+delivery iss-uhf/50/page at=39.76 utc=1798887741 authenticated=0 size=5 hex=6162337069
+iss-uhf/100/bulk stripes=2 attempts=0 dropped=0
+iss-uhf/100/page stripes=2 attempts=0 dropped=0
+iss-uhf/50/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/50/page stripes=32 attempts=19 dropped=0
+deliveries=1
+control reference_db=0 residual=-300 correction=0 fields=32 background_rms=0.23186109965021 level_during_packet_db=1.7508776889848e-05 exact_50_page=32 observed_50_page=32 messages=1

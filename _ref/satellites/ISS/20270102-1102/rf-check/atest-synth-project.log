@@ -1,0 +1,14 @@
+Divide audio sample rate by 4
+Divide audio sample rate by 4
+Demodulator profile set to "E+"
+48000 samples per second.  16 bits per sample.  1 audio channels.
+47560 audio bytes in file.  Duration = 0.5 seconds.
+Fix Bits level = 0
+Channel 0: 1200 baud, AFSK 1200 & 2200 Hz, E+, 48000 sample rate / 4.
+
+DECODED[1] 0:00.490 AB3PI audio level = 47(14/12)     _|||||___
+[0.3] AB3PI>APZDP1:synthetic check<0x0a>
+
+
+1 from rf-check/synth-fm-through-projector.wav
+1 packets decoded in 0.003 seconds.  153.6 x realtime

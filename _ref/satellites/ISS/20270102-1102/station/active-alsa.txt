@@ -1,0 +1,17 @@
+state: RUNNING
+owner_pid   : 153461
+trigger_time: 4963.792705842
+tstamp      : 0.000000000
+delay       : 816
+avail       : 768
+avail_max   : 2544
+-----
+hw_ptr      : 10750944
+appl_ptr    : 10750176
+access: RW_INTERLEAVED
+format: S16_LE
+subformat: STD
+channels: 1
+rate: 48000 (48000/1)
+period_size: 1200
+buffer_size: 4800

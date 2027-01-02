@@ -1,0 +1,14 @@
+Receive-only OpenWebRX session monitor, UTC 2027-01-02
+Site: OR, k7oli.ddns.net
+Receiver position: 44.9967 N, 122.9743 W
+Session: OR-live-ISS-1
+Endpoint: ws://k7oli.ddns.net:8073/ws/
+Request: USB, dial 437811000 Hz, low cut 90 Hz, high cut 23000 Hz, squelch -150 dB, requested output 48000 samples/s.
+Server config: recording allowed=true; audio codec=ADPCM; center=437000000 Hz; sample rate=2400000 Hz; clients=1; SDR id=34e35c76-f412-49ea-97b6-dd5bc5ec1401; final profile id=f90bffdf-9066-4060-bd5c-99d344a62e18.
+Profile transition: selected idle "RTL-SDR USB B 70cm SATCOM" while sole client; server emitted intermediate 441250000 Hz config, then final 437000000 Hz config before capture start.
+Start record: 1798887995477 Unix ms (2027-01-02T11:06:35.477Z), center 437000000 Hz, dial 437811000 Hz.
+First audio record: 1798887995752 Unix ms, cumulative payload bytes 1466.
+Last audio record: 1798888156038 Unix ms, cumulative payload bytes 3879718.
+End record: 1798888156091 Unix ms (2027-01-02T11:09:16.091Z), capture-end, payload bytes 3879718.
+Restore: requested original profile rtlsdr|5c0ff7a6-2398-475a-a95f-d1c332a1b73b at 1798888156094 Unix ms while client count was 1. Server-side completion of restoration was not observed.
+Socket close: code 1006 at 1798888157210 Unix ms after deliberate local close.

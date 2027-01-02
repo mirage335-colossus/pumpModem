@@ -1,0 +1,8 @@
+* -text
+*.adpcm binary
+*.png binary
+*.bin binary
+*.kvn binary
+*.tle binary
+*.headers binary
+*.md text eol=lf

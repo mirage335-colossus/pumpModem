@@ -1,0 +1,8 @@
+site=AR-NG5P first=1798888026.118 anchor=1798888026.0166 lag=0 packets=8854 max_interarrival=0.98199987411499 seconds=308.93541666667 dial=437813000 expected_audio_start=5160.9406163692 expected_audio_end=1975.5976080298
+input=0 offset=-3000 gain=0.4 peak=1.5133061408997 secs=82
+before_finish=0
+iss-uhf/100/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/100/page stripes=1 attempts=0 dropped=0
+iss-uhf/50/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/50/page stripes=13 attempts=0 dropped=0
+deliveries=0

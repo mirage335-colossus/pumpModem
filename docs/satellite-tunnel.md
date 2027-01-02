@@ -810,6 +810,18 @@ can lose the entire transmission.
 | [ISS ARISS](https://www.ariss.org/contact-the-iss.html) | 145.825 or 437.825 MHz | ARISS path. Verify which service is actually active. Both entries share one orbit. |
 | [SONATE-2](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/) | 145.825 MHz | DP0SNX path. The operators announce individual half-duplex activation windows. |
 
+On an **ISS 50× send**, Decode echoes listens in Doppler-tracked USB-D.
+The scheduled Wide IF echo and pass recorder described above apply to
+SONATE-2. For an independent ISS Wide IF recording, arrange a second
+receiver before the pass and check its horizon, moving carrier and both
+sidebands. The [2 January UHF field test](../_ref/satellites/ISS/20270102-1102/README.md)
+had operator-observed RF but no verified relay. The [controlled replays](../_ref/satellites/ISS/20270102-1102/REPLAY.md)
+show why counting candidate stripes or reading the planning margin cannot
+establish a received message or a measured link margin. Retain those raw
+captures and timing maps for the unresolved relay and frequency-offset
+comparisons. Regenerate derived audio as needed and remove duplicate
+working copies after verification.
+
 [AMSAT lists the ISS and SONATE-2 packet services as 1k2 AFSK](https://www.amsat.org/live-digipeater-satellites/).
 [The SONATE-2 operator specifies F2D on both legs](https://www.informatik.uni-wuerzburg.de/index.php?id=260207).
 The 1,200 and 2,200 Hz tones modulate an FM carrier. Sending them directly

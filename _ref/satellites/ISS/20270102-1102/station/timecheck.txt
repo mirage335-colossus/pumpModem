@@ -1,0 +1,4 @@
+2027-01-02 11:03:26.461578+00:00
+time.cloudflare.com stratum 3 server-minus-system +31.513 ms RTT 37.517 ms
+time.google.com stratum 1 server-minus-system +27.665 ms RTT 33.051 ms
+time.nist.gov timed out

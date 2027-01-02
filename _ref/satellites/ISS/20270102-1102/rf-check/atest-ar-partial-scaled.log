@@ -1,0 +1,11 @@
+Divide audio sample rate by 4
+Divide audio sample rate by 4
+Demodulator profile set to "E+"
+48000 samples per second.  16 bits per sample.  1 audio channels.
+557548 audio bytes in file.  Duration = 5.8 seconds.
+Fix Bits level = 0
+Channel 0: 1200 baud, AFSK 1200 & 2200 Hz, E+, 48000 sample rate / 4.
+
+
+0 from rf-check/ar-partial-scaled.wav
+0 packets decoded in 0.037 seconds.  158.2 x realtime

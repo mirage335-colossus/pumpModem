@@ -1,0 +1,20 @@
+measurement sec=3.25 offset_hz=-3000 span=8916.86
+measurement sec=3.5 offset_hz=-3000.02 span=8785.21
+measurement sec=3.75 offset_hz=-2999.95 span=8885.52
+measurement sec=4 offset_hz=-3000.04 span=8778.01
+measurement sec=5.75 offset_hz=-2999.99 span=8854.04
+measurement sec=6 offset_hz=-3000 span=8829.73
+measurement sec=6.25 offset_hz=-3000 span=8995.55
+measurement sec=6.5 offset_hz=-2999.95 span=8751.41
+measurement sec=8 offset_hz=-2999.98 span=8905.95
+measurement sec=8.25 offset_hz=-3000 span=9008.63
+measurement sec=9 offset_hz=-3000.01 span=8662.47
+estimates=11
+upper_median_hz=-2999.99930297
+first_10s_only_correction=-2999.99930297 omitted=0
+delivery iss-uhf/50/page at=41.76 utc=1798887741 authenticated=0 size=5 hex=6162337069
+iss-uhf/100/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/100/page stripes=13 attempts=0 dropped=0
+iss-uhf/50/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/50/page stripes=32 attempts=19 dropped=0
+deliveries=1

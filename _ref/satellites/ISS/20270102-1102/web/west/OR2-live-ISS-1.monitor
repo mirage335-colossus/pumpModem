@@ -1,0 +1,14 @@
+Receive-only OpenWebRX session monitor, UTC 2027-01-02
+Site: OR2, sdr.dwestgate.us
+Receiver position: 45.483178856090866 N, 122.60469157415571 W
+Session: OR2-live-ISS-1
+Endpoint: wss://sdr.dwestgate.us/ws/
+Request: USB, dial 437811000 Hz, low cut 90 Hz, high cut 23000 Hz, squelch -150 dB, requested output 48000 samples/s.
+Server config: recording allowed=true; audio codec=ADPCM; center=436000000 Hz; sample rate=8000000 Hz; clients=1; SDR id=075d2747-8eee-47ce-a139-a2f9a61bece9; final profile id=uuid-432.
+Profile transition: selected idle "SDRPlay Ham 432-440 (70cm)" while sole client; server then emitted center=436000000 Hz before capture start.
+Start record: 1798887987081 Unix ms (2027-01-02T11:06:27.081Z), center 436000000 Hz, dial 437811000 Hz.
+First audio record: 1798887987253 Unix ms, cumulative payload bytes 1466.
+Last audio record: 1798888156150 Unix ms, cumulative payload bytes 4080810.
+End record: 1798888156170 Unix ms (2027-01-02T11:09:16.170Z), capture-end, payload bytes 4080810.
+Restore: requested original profile 075d2747-8eee-47ce-a139-a2f9a61bece9|5a9e4ec6-70e4-4d43-8165-a6cd13f91d4d at 1798888156176 Unix ms while client count was 1. Server-side completion of restoration was not observed.
+Socket close: code 1006 at 1798888157298 Unix ms after deliberate local close.

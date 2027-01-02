@@ -1,0 +1,13 @@
+packet carrier worst center error=0.0172239 Hz at 2 kHz FM deviation
+drift 0 Hz/s · 7/7 · worst 0.0496173 Hz · accepted 7
+drift -20 Hz/s · 7/7 · worst 0.240253 Hz · accepted 7
+drift -70 Hz/s · 7/7 · worst 0.755953 Hz · accepted 7
+drift -200 Hz/s · 7/7 · worst 1.94899 Hz · accepted 7
+IF -3850 Hz, inverted 0, projections 1, strong 1, service 0.199743 s
+IF 3750 Hz, inverted 0, projections 2, strong 2, service 0.394992 s
+IF -3850 Hz, inverted 1, projections 3, strong 3, service 0.589315 s
+IF 3750 Hz, inverted 1, projections 4, strong 4, service 0.740878 s
+IF -3850 Hz, inverted 0, projections 1, strong 1, service 0.191458 s
+IF 3750 Hz, inverted 0, projections 2, strong 2, service 0.387378 s
+IF -3850 Hz, inverted 1, projections 3, strong 3, service 0.576414 s
+IF 3750 Hz, inverted 1, projections 4, strong 4, service 0.730276 s

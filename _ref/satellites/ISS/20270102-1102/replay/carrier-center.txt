@@ -1,0 +1,2 @@
+measurement sec=29.75 offset_hz=-0.247771 span=7635.52
+estimates=1

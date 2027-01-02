@@ -1,0 +1,9 @@
+1798887987374 Ntx wss://openweb.kwolf.us/ws/ USB 437813000 90-23000 Hz 48000 sps, stop 2027-01-02T11:11:30.000Z
+1798887987771 Ntx clients 2
+1798887987772 Ntx config undefined undefined adpcm true undefined undefined {"lat":33.651711406052094,"lon":-97.37675717638865}
+1798887987772 Ntx config undefined undefined adpcm true undefined undefined {"lat":33.651711406052094,"lon":-97.37675717638865}
+1798887987983 Ntx config 131000000 2400000 adpcm true rtlsdr cc133ff5-26ab-4d0a-9509-89694c5e4a07 {"lat":33.651711406052094,"lon":-97.37675717638865}
+1798887988061 Ntx profiles ["RTL-SDR 70cm Repeaters","RTL-SDR 2m","RTL-SDR 10m + CB","RTL-SDR 40m","RTL-SDR 80m","RTL-SDR 160m","RTL-SDR AM Broadcast","RTL-SDR 1090MHz ADSB","RTL-SDR FM Broadcast","RTL-SDR Rail Road & NOAH","RTL-SDR SSTV 20m","RTL-SDR Mesh 906","RTL-SDR VHF Business","RTL-SDR ACARS"]
+1798887988184 Ntx wait-for-idle 2
+1798888155234 Ntx Ntx-retry-1 word-expired 0
+1798888155263 Ntx Ntx-retry-1 closed 1006 0

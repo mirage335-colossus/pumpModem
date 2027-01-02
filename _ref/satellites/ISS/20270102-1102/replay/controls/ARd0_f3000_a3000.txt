@@ -1,0 +1,8 @@
+site=AR-NG5P first=1798888026.118 anchor=1798888026.0166 lag=0 packets=8854 max_interarrival=0.98199987411499 seconds=308.93541666667 dial=437813000 expected_audio_start=5160.9406163692 expected_audio_end=1975.5976080298
+delivery iss-uhf/50/page at=39.76 utc=1798887741 authenticated=0 size=5 hex=6162337069
+iss-uhf/100/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/100/page stripes=0 attempts=0 dropped=0
+iss-uhf/50/bulk stripes=1 attempts=0 dropped=0
+iss-uhf/50/page stripes=32 attempts=19 dropped=0
+deliveries=1
+control reference_db=0 residual=3000 correction=3000 fields=32 background_rms=0.2585882797253 level_during_packet_db=-0.042202585579725 exact_50_page=32 observed_50_page=32 messages=1

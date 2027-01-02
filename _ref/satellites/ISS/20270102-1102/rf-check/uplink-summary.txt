@@ -1,0 +1,11 @@
+Divide audio sample rate by 4
+Divide audio sample rate by 4
+Demodulator profile set to "E+"
+48000 samples per second.  16 bits per sample.  1 audio channels.
+14548800 audio bytes in file.  Duration = 151.6 seconds.
+Fix Bits level = 0
+Channel 0: 1200 baud, AFSK 1200 & 2200 Hz, E+, 48000 sample rate / 4.
+
+62 from uplink.wav
+62 packets decoded in 0.481 seconds.  315.2 x realtime
+SHA256 c19db9db5099b9949f414897158d3fd3556c11758c2ba09acc3df04e001d62e7  uplink.wav

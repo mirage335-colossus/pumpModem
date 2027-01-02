@@ -1,0 +1,7 @@
+estimates=0
+first_10s_only_correction=0 omitted=480000
+iss-uhf/100/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/100/page stripes=0 attempts=0 dropped=0
+iss-uhf/50/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/50/page stripes=17 attempts=2 dropped=0
+deliveries=0

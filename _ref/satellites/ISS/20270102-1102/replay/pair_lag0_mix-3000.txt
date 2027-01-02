@@ -1,0 +1,9 @@
+site=AR-NG5P first=1798887993.352 anchor=1798887993.2521 lag=0 packets=161 max_interarrival=0.10999989509583 seconds=5.8104166666667 dial=437813000 expected_audio_start=8130.7207517624 expected_audio_end=7464.3832499981
+site=AR-NG5P first=1798888026.118 anchor=1798888026.0176 lag=0 packets=4131 max_interarrival=0.5220000743866 seconds=143.93541666667 dial=437813000 expected_audio_start=5160.8773419261 expected_audio_end=2207.8897057176
+hit 1798888040.64667 ord 29 freq 399.80078 confidence 0.71322 data 3eb60abb support 0.21916 0.21916 0.22046 0.22046 record 126 127 128 129
+hit 1798888059.54633 ord 23 freq -1.43604 confidence 0.83837 data 80ecab67 support 0.10255 0.10255 0.10822 0.10822 record 22 23 110 111
+iss-uhf/100/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/100/page stripes=0 attempts=0 dropped=0
+iss-uhf/50/bulk stripes=0 attempts=0 dropped=0
+iss-uhf/50/page stripes=2 attempts=0 dropped=0
+deliveries=0

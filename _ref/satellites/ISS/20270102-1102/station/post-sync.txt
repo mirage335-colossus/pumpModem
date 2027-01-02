@@ -1,0 +1,13 @@
+       Server: 2607:b500:410:7700::1 (2.debian.pool.ntp.org)
+Poll interval: 17min 4s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 3
+    Reference: C862C4D4
+    Precision: 1us (-24)
+Root distance: 60.706ms (max: 5s)
+       Offset: +32.057ms
+        Delay: 83.104ms
+       Jitter: 81.567ms
+ Packet count: 47
+    Frequency: -35.235ppm
