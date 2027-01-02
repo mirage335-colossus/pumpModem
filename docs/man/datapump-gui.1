@@ -383,6 +383,13 @@ level. Choices are +3dB, \-3dB, \-20dB, 40W, 4W, 100mW and 2mW.
 disables this override.
 .SS Diagnostics
 .TP
+.BR \-\-check\-ic7100 " [ /dev/ttyUSBn ]"
+On Linux, discover a paired IC-7100, check serial permissions and query
+receive status once, then close the port. Specify its A port when several
+radios are connected. Disable RTS/DTR keying first. The check sends no
+tuning or PTT command. A denied open uses the same automatic access
+request as normal operation. The desktop may ask you to authorize setfacl.
+.TP
 .B \-\-self\-check
 Check shared GUI controls, the Matrix draft editors and QR rendering.
 No display or audio hardware is required.

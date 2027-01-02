@@ -168,6 +168,7 @@ struct Monitor::Impl {
     bool key_requested=false, key_actions=false, keyed=false, manual_key=false, manual_checked=false, tx_fault=false, finish_requested=false;
     std::uint64_t key_ticket=0, key_done=0, finish_ticket=0, finish_done=0;
     std::stop_token key_stop;
+    std::stop_source radio_open_stop;
     std::function<bool()> current_pass;
     std::optional<So50Activation> activation;
     Steady::time_point lease{}, manual_deadline{}, next_key_check{};
@@ -207,7 +208,7 @@ struct Monitor::Impl {
         }
     }
     ~Impl() {
-        {std::lock_guard lock(mutex);closing=true;}
+        {std::lock_guard lock(mutex);closing=true;radio_open_stop.request_stop();}
         wake.notify_all();
         if(dsp.joinable())dsp.join();
         if(radio.joinable())radio.join();
@@ -242,6 +243,9 @@ struct Monitor::Impl {
         return plan;
     }
     void boundary(bool keep_display=false) {
+        // An authorization dialog can outlive this plan. Invalidate the
+        // pending open before it can configure a dial the operator left.
+        radio_open_stop.request_stop();
         ++connection_epoch;
         ++window;
         clear_audio(keep_display);
@@ -533,6 +537,7 @@ struct Monitor::Impl {
                 const auto plan=tuning_plan();
                 const bool unchanged=rig&&ready&&same(plan,applied);
                 if(!unchanged||arming||now>=next_check) {
+                    if(radio_open_stop.stop_requested())radio_open_stop=std::stop_source{};
                     open_device=device;
                     const auto rate=dial_slope;
                     const auto this_window=window;
@@ -542,7 +547,7 @@ struct Monitor::Impl {
                         matrix.changing(utc_now(),physical_rx(plan));
                     lock.unlock();
                     if(!rig)rig=transport_factory?std::make_unique<Rig>(transport_factory()):std::make_unique<Rig>(open_device);
-                    auto error=rig->tune(plan,arming,logical_tx);
+                    auto error=rig->tune(plan,arming,logical_tx,radio_open_stop.get_token());
                     acknowledged|=error.empty();
                     watch_ptt=error.empty()&&(plan.operator_ptt||plan.profile!=RigProfile::data||plan.receive_only);
                     if(watch_ptt)next_ptt=Steady::now()+std::chrono::milliseconds(200);

@@ -12,6 +12,11 @@
 #include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/passive.hpp"
 #include "local_access.hpp"
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#include "matrix/ic7100_usb.hpp"
+#include "datapump/satellite/rig.hpp"
+#include <unistd.h>
+#endif
 #include "controller.hpp"
 #include "fast/clock_command.hpp"
 #include "fast/clock_control.hpp"
@@ -2869,6 +2874,28 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
 #endif
     bool self_check_requested=false;
     try {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        if(argc>1&&std::string_view(argv[1])=="--check-ic7100") {
+            if(argc>3||(argc==3&&local_access::detail::usb_index(argv[2])<0))
+                throw Error("Usage: --check-ic7100 [/dev/ttyUSBn]");
+            const auto usb=matrix_ui::ic7100_usb(argc==3?argv[2]:"");
+            if(!usb)throw Error(usb.error);
+            const auto companion=local_access::radio_companion(usb.port);
+            const auto report=[&](const char* stage) {
+                for(const auto& port:{usb.port,companion})if(!port.empty())
+                    std::cout<<stage<<" "<<port<<" · "<<(::access(port.c_str(),R_OK|W_OK)==0?
+                               "read/write":"no read/write access")<<std::endl;
+            };
+            std::cout<<usb.serial<<" · checking CI-V receive status on "<<usb.port<<'\n';
+            report("Before");
+            const auto error=satellite::Rig(usb.port).check_receive();
+            report("After");
+            if(!error.empty())throw Error(error);
+            if(matrix_ui::ic7100_usb(usb.port)!=usb)throw Error("IC-7100 changed during connection check");
+            std::cout<<"IC-7100 confirmed RX over CI-V. Port closed.\n";
+            return 0;
+        }
+#endif
         Launch launch;bool audio_device_option=false;
         launch.separate_windows=std::string_view(program_name)!="datapump-tui";
         if((argc==2||(argc==3&&std::string_view(argv[2])=="--default-monitor"))&&
@@ -2909,6 +2936,9 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"Developer trace: --verbose [--verbose-file NEW-PATH]\n"
                     <<"  --virtual-speaker DEVICE  Set a virtual host's initial local monitor output.\n"
                     <<"Physical audio instrument: --audio-timing-test 5..300 [--audio-test-device DEVICE]\n"
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+                    <<"Radio: --check-ic7100 [/dev/ttyUSBn]  Check USB access and query RX without tuning.\n"
+#endif
                     <<"Smoke controls: --smoke-hold SECONDS --smoke-view NAME --smoke-scroll 0..1\n";
                 return 0;
             }

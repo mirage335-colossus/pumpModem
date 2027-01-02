@@ -1324,10 +1324,53 @@ void handoff() {
     check(!rig.tune(next).empty() && !rig.tune(next).empty() && fake->reads_only(),
           "tracking or retry overwrote manual retune");
 }
+void receive_probe() {
+    {
+        auto transport=std::make_unique<FakeCiv>();auto* fake=transport.get();Rig rig(std::move(transport));
+        const auto frequency=fake->freq,mode=fake->mode;const auto split=fake->split;
+        check(rig.check_receive().empty(),"idle receive probe failed");
+        check(fake->commands==std::vector<Bytes>{{0x1c,0}},"receive probe sent more than the RX-state query");
+        check(!fake->opened&&fake->freq==frequency&&fake->mode==mode&&fake->split==split&&!fake->keyed,
+              "receive probe did not close cleanly or changed radio state");
+        check(rig.check_receive().empty()&&fake->commands.size()==2,
+              "idle probe could not be repeated after closing its transport");
+    }
+    {
+        auto transport=std::make_unique<FakeCiv>();auto* fake=transport.get();Rig rig(std::move(transport));
+        fake->keyed=1;
+        check(rig.check_receive().find("Cannot verify radio is in RX")!=std::string::npos,
+              "receive probe accepted an already-keyed radio");
+        check(!fake->opened&&fake->keyed==1&&fake->commands==std::vector<Bytes>{{0x1c,0}},
+              "failed receive verification changed radio state or left transport open");
+    }
+    {
+        auto transport=std::make_unique<FakeCiv>();auto* fake=transport.get();Rig rig(std::move(transport));
+        fake->lose_on_read=true;
+        check(rig.check_receive().find("timed out or disconnected")!=std::string::npos,
+              "receive probe hid a missing CI-V reply");
+        check(!fake->opened&&fake->commands==std::vector<Bytes>{{0x1c,0}},
+              "failed CI-V read did not close after one query");
+    }
+    {
+        auto transport=std::make_unique<FakeCiv>();auto* fake=transport.get();Rig rig(std::move(transport));
+        std::stop_source cancelled;cancelled.request_stop();
+        const auto error=rig.tune(RigPlan{145950000,0,false,true},false,false,cancelled.get_token());
+        check(error=="Radio connection cancelled"&&fake->commands.empty()&&!fake->opened,
+              "cancelled serial open proceeded to CI-V traffic");
+    }
+    {
+        auto transport=std::make_unique<FakeCiv>();auto* fake=transport.get();Rig rig(std::move(transport));
+        check(rig.tune(RigPlan{145950000,0,false,true}).empty(),"probe idle-guard setup failed");
+        fake->commands.clear();
+        check(rig.check_receive().find("idle physical IC-7100")!=std::string::npos&&fake->commands.empty(),
+              "receive probe acted on an already-configured rig");
+        rig.release(false);
+    }
+}
 }
 int main() {
     try {
-        handoff();voice_profiles();matrix_fm_profile();console_profiles();
+        handoff();voice_profiles();matrix_fm_profile();console_profiles();receive_probe();
         tracked_power();
         blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();time_receive_only();tunnel_if_receive_only();tunnel_echo_if_split();legacy_satellite_if();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
         {

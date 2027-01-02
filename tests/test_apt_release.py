@@ -160,6 +160,24 @@ class DesktopEntryTests(unittest.TestCase):
                 self.assertNotIn('Utility', categories)
                 self.assertEqual(mode, 0o644)
 
+    def test_linux_radio_recovery_tools_are_recommended_but_not_required(self):
+        # ACL command-line tools and the polkit launcher support automatic
+        # recovery from serial access denial in an active desktop session.
+        # Keep them recommendations so headless/manual installs remain valid.
+        metadata = release.make_metadata(source_sha='a' * 40, run_id='1', run_attempt='1',
+            cmake_version='0.7.2', version='v001_00', experiment=True, schema=3,
+            now=datetime.now(timezone.utc).replace(microsecond=0))
+        for backend in apt.BACKENDS:
+            for architecture in apt.ARCHES:
+                with self.subTest(backend=backend, architecture=architecture):
+                    fields = dict(line.split(': ', 1) for line in
+                                  apt.control(metadata, architecture, backend, 1).splitlines()
+                                  if ': ' in line)
+                    self.assertIn('acl', fields['Recommends'].split(', '))
+                    self.assertIn('pkexec | policykit-1', fields['Recommends'])
+                    self.assertNotIn('acl', fields['Depends'])
+                    self.assertNotIn('pkexec', fields['Depends'])
+
 
 @unittest.skipUnless(all(shutil.which(name) for name in ('dpkg-deb', 'gpg', 'gpgv', 'apt-get')), 'Linux Debian packaging tools required')
 class AptReleaseTests(unittest.TestCase):

@@ -70,7 +70,9 @@ public:
     explicit Serial(std::string device) : device_(std::move(device)) {}
     ~Serial() override { close(); }
     bool disconnected() const noexcept override { return lost_; }
-    bool open(std::string& error) override {
+    bool open(std::string& error) override { return open(error, {}); }
+    bool open(std::string& error, std::stop_token stop) override {
+        if (stop.stop_requested()) { error = "Radio connection cancelled"; return false; }
         if (virtual_radio::active()) {
             error = "Physical IC-7100 is unavailable during virtual radio operation";
             return false;
@@ -111,8 +113,9 @@ public:
         fd_ = ::open(device_.c_str(), flags);
 #if defined(__linux__)
         if (fd_ < 0 && (errno == EACCES || errno == EPERM)) {
-            error = gui::local_access::radio_permission(device_);
+            error = gui::local_access::radio_permission(device_, stop);
             if (!error.empty()) return false;
+            if (stop.stop_requested()) { error = "Radio connection cancelled"; return false; }
             fd_ = ::open(device_.c_str(), flags);
         }
 #endif
@@ -976,7 +979,18 @@ std::string Rig::release(bool restore) {
     return error;
 }
 
-std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
+std::string Rig::check_receive() {
+    auto& r = *impl_;
+    if (virtual_radio::active() || !r.transport || r.opened || r.configured || r.uncertain)
+        return "Check requires an idle physical IC-7100";
+    std::string error;
+    if (!r.transport->open(error)) return error.empty() ? "Cannot open serial port" : error;
+    r.receiving(Clock::now() + std::chrono::seconds(2), error);
+    r.disconnect();
+    return error;
+}
+
+std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting, std::stop_token open_stop) {
     const bool quiet = plan.profile == RigProfile::quiet;
     const bool tunnel = plan.profile == RigProfile::tunnel_fm_data;
     const bool matrix_fm_data = plan.profile == RigProfile::matrix_fm_data;
@@ -1059,7 +1073,8 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     std::string error;
     const bool reopening = !r.opened;
     if (reopening) {
-        if (!r.transport->open(error)) { r.disconnect(); return error.empty() ? "Cannot open serial port" : error; }
+        if (!r.transport->open(error, open_stop)) { r.disconnect(); return error.empty() ? "Cannot open serial port" : error; }
+        if (open_stop.stop_requested()) { r.disconnect(); return "Radio connection cancelled"; }
         r.opened = true;
     }
     auto fail = [&]() {

@@ -223,6 +223,12 @@ need the same device. Explicit `hw:` or `plughw:` endpoints can reserve a device
 for one client. The bundle's private libraries do not provide an audio server
 or change the host's device-sharing policy.
 
+For [IC-7100 USB control on Linux](matrix-satellite.md#linux-ic-7100-usb-access),
+the host supplies serial permissions. Automatic repair uses `setfacl` from
+`acl` and either authorized noninteractive sudo or `pkexec` with a desktop
+authentication agent. The Debian packages recommend the ACL tools and
+polkit launcher. A portable copy uses the host's installed tools.
+
 ## Verify a copied installation
 
 `bin/datapump-gui --self-check` runs native application checks without opening a

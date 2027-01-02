@@ -211,6 +211,9 @@ def control(metadata, arch, backend, installed_size):
     return (f'Package: datapump-{backend}\nVersion: {debian_version(metadata)}\nArchitecture: {arch}\n'
             'Maintainer: DataPump maintainers <noreply@github.com>\nSection: sound\nPriority: optional\n'
             f'Installed-Size: {installed_size}\nDepends: libc6 (>= {floor}), libasound2-plugins, fonts-dejavu-core, fontconfig-config, libgl1, libopengl0, libgl1-mesa-dri, libglx-mesa0{browser_dependency}\n'
+            # Linux radio access can use ACL tooling and the desktop polkit
+            # prompt. Keep both optional so portable/manual installs stay light.
+            'Recommends: acl, pkexec | policykit-1\n'
             'Homepage: https://github.com/mirage335-colossus/pumpModem\n'
             f'Description: DataPump audio modem with the {backend.upper()} GUI\n'
             ' Contains the portable CLI and GUI with private bundled libraries.\n'

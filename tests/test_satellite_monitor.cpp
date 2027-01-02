@@ -34,6 +34,37 @@ template<class Test> void await(Test test,const char* message,int limit=250) {
     }
     check(false,message);
 }
+struct OpenCancellation {
+    std::atomic<bool> waiting=false;
+    std::atomic<unsigned> opens=0;
+    std::atomic<bool> stale_command=false;
+};
+class CancellationOpenRadio final:public CivTransport {
+    LocalRadio radio_;
+    std::shared_ptr<OpenCancellation> state_;
+public:
+    CancellationOpenRadio(std::shared_ptr<FakeRadio> radio,std::shared_ptr<OpenCancellation> state)
+        :radio_(std::move(radio)),state_(std::move(state)) {}
+    bool open(std::string& error) override {return open(error,{});}
+    bool open(std::string& error,std::stop_token stop) override {
+        if(state_->opens.fetch_add(1)==0) {
+            state_->waiting=true;
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+            while(!stop.stop_requested()&&std::chrono::steady_clock::now()<deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if(!stop.stop_requested()) {error="test permission wait expired";return false;}
+            // Authorization completed concurrently with cancellation.
+            // Even a successful open must not apply the abandoned plan.
+        }
+        return radio_.open(error);
+    }
+    void close() noexcept override {radio_.close();}
+    bool write(std::span<const std::uint8_t> frame,Deadline end) override {
+        if(state_->opens.load()==1)state_->stale_command=true;
+        return radio_.write(frame,end);
+    }
+    bool read(std::uint8_t& byte,Deadline end) override {return radio_.read(byte,end);}
+};
 // Fail only restoration writes after the initial tune. All other CI-V
 // traffic remains available, so this exercises the actual restore path.
 class RestoreFailureRadio final:public CivTransport {
@@ -1626,6 +1657,26 @@ void stepped_dial() {
     }
     check(second_step,"stepped dial physical frequency mapping");
 }
+void cancel_permission_open(bool change_window) {
+    auto radio=std::make_shared<FakeRadio>();
+    auto state=std::make_shared<OpenCancellation>();
+    Monitor monitor([radio,state]{return std::make_unique<CancellationOpenRadio>(radio,state);});
+    const RigPlan plan{436795000,145850000,false,false,1.};
+    monitor.tune(0,plan,0,true,0,"fake-local");
+    await([&]{return state->waiting.load();},"serial open did not enter the permission wait");
+    auto next=plan;
+    if(change_window)next.rx_dial_hz+=5000;
+    else {
+        const auto began=std::chrono::steady_clock::now();
+        monitor.stop(false);
+        check(std::chrono::steady_clock::now()-began<std::chrono::seconds(1),
+              "stop waited for an abandoned permission prompt");
+    }
+    monitor.tune(0,next,0,true,0,"fake-local");
+    await([&]{return monitor.tuned(0);},"fresh radio open did not recover after prompt cancellation");
+    check(state->opens.load()>=2&&!state->stale_command,"cancelled open applied a stale plan");
+    monitor.stop(false);
+}
 }
 int main(int argc,char**argv) {
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
@@ -1724,6 +1775,8 @@ int main(int argc,char**argv) {
         adjacent_capture_blocks();
         stepped_dial();
         ft_dial_history();
+        cancel_permission_open(false);
+        cancel_permission_open(true);
         matrix_tuning_history();matrix_tracking_if_history();matrix_tuning_monitor();
         matrix_tracking_if_monitor();matrix_if_monitor();legacy_if_monitor();
         legacy_if_passive_tone();

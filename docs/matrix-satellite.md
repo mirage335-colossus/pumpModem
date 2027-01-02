@@ -2147,15 +2147,38 @@ the inactive RX dial can stay still to reduce serial work. The
 explains the filter assumption and remaining timing error. These
 adjustments leave calibrated, manual and Console playback alone.
 
-On a Linux serial permission denial Data Pump automatically attempts
-`sudo -n` with `setfacl` for the current user's access to the verified
-IC-7100 A port, then retries the open. There is no password dialog. This
-requires local administrator policy to allow the command, both executables
-and ACLs to be available, and a launch context that allows elevation. If
-the session already has `no_new_privs`, even authorized sudo cannot
-elevate. Run from a normal local desktop or grant access to the current
-device in an authorized terminal. Reconnection can replace the node.
+### Linux IC-7100 USB access
+
+Start Data Pump as your regular desktop user. When a live connection to
+the IC-7100 A port is denied, Data Pump requests read/write access for
+your account and retries the open. It includes an inaccessible B port
+only when the radio serial and USB hub match A. It never sends CI-V on B.
+If USB reconnection creates new device nodes, Data Pump can request
+access again on the next connection. No background script is needed.
+
+The first attempt uses `sudo -n`. If it needs authorization, look for a
+system dialog for `/usr/bin/setfacl`. Approve it through your desktop
+agent. After declining or letting the dialog expire, restart Data Pump
+to try again. Automatic setup needs Linux ACL support, `setfacl` (the
+`acl` package), and either authorized noninteractive sudo or `pkexec`
+with a desktop authentication agent. If the launcher sets `no_new_privs`,
+use a normal desktop launch or have an administrator provision access.
 See [offline startup and local permissions](security.md#offline-native-operation).
+
+To check a connected radio, release other controllers, disable RTS/DTR
+keying and leave the radio in receive at CI-V address 88h and 19,200 baud.
+Run the following from the build directory, without sudo.
+
+```sh
+./datapump-gui --check-ic7100
+```
+
+With several radios, append the desired A port, such as `/dev/ttyUSB0`.
+The check discovers paired USB audio, reports serial access before and
+after the normal open, queries RX status once and closes. It sends no
+tuning or PTT command. A serial driver may change control lines on open.
+If access succeeds but the query times out, check the radio power,
+address and baud rate.
 
 For access after reconnection, the optional [Linux setup tool](../tools/ic7100_usb_access.py)
 can install a [udev rule](https://www.freedesktop.org/software/systemd/man/latest/udev.html)

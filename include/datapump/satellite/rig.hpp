@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 
 namespace datapump::satellite {
@@ -93,6 +94,8 @@ public:
     using Deadline = std::chrono::steady_clock::time_point;
     virtual ~CivTransport() = default;
     virtual bool open(std::string& error) = 0;
+    // A physical port may need the operator to authorize local access.
+    virtual bool open(std::string& error, std::stop_token) { return open(error); }
     virtual void close() noexcept = 0;
     virtual bool write(std::span<const std::uint8_t>, Deadline) = 0;
     virtual bool read(std::uint8_t&, Deadline) = 0;
@@ -117,7 +120,11 @@ public:
     // unchanged plan. During TX only same-band frequency corrections and
     // explicitly opted-in power steps are allowed. The controller uses
     // periodic checks to detect front-panel changes.
-    std::string tune(RigPlan, bool force_check = false, bool transmitting = false);
+    std::string tune(RigPlan, bool force_check = false, bool transmitting = false,
+                     std::stop_token open_stop = {});
+    // Standalone connection check. Open an idle transport, query RX and
+    // close without changing the radio configuration or sending a PTT command.
+    std::string check_receive();
     // Explicit data playback action. Requires a verified satellite split or
     // a verified Console simplex dial, RX and VOX off. A failed or
     // uncertain key attempt is never retried.

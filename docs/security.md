@@ -214,15 +214,23 @@ authorized clock operation, including satellite Auto clock. Before setting irrev
 the GUI starts an unprivileged [local helper](../src/gui/local_access.cpp)
 on anonymous pipes. This child discards other descriptors. It accepts
 fixed operations and numeric fields, never an operator command, path,
-arbitrary UID or shell. On a permission error the serial operation verifies
-the character device and IC-7100 A USB identity, pins the inode, and invokes
-`sudo -n` with the system `setfacl` for the invoking UID only. It rechecks
-identity, limits repeated failures and leaves sudo policy unchanged.
-It grants no permission on other USB devices. An inherited Linux
-`no_new_privs` restriction precludes this route. No credential is requested
-or stored by Data Pump.
+arbitrary UID or shell. On a denied serial open it pins the IC-7100 A
+character device and checks the USB vendor, product, serial and hub in
+sysfs. It can include the same station's inaccessible B port, also pinned,
+in one [ACL request](../src/gui/radio_access.hpp). Only A carries CI-V.
+The broker runs the system `setfacl` with the invoking UID and pinned
+descriptor paths. Access applies to all processes of that UID on those
+device nodes. It rechecks identity and A access before the serial retry.
 
-The local helper and system sudo policy evaluation are outside the GUI's
+The broker first tries `sudo -n`. For serial access only, if sudo is missing
+or refuses, [pkexec](https://polkit.pages.freedesktop.org/polkit/pkexec.1.html)
+can request authorization from the desktop agent. Data Pump never handles
+credentials, installs authorization exceptions or changes group membership.
+Dismissal, refusal or a two-minute dialog timeout suppresses further prompts
+until restart. Inherited Linux `no_new_privs` precludes both launchers.
+See the [connection check](matrix-satellite.md#linux-ic-7100-usb-access).
+
+The local helper and system authorization services are outside the GUI's
 kernel filter. Neither helper protocol supplies a network destination.
 Use local-only authentication and logging, a local display/audio server
 and local storage on an isolated station. Administrator-configured remote

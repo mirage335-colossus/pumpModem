@@ -1,4 +1,5 @@
 #include "local_access.hpp"
+#include "radio_access.hpp"
 #include "fast/clock_command.hpp"
 #include "datapump/types.hpp"
 
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <map>
 #include <thread>
 #include <vector>
@@ -106,18 +108,51 @@ std::string attribute(const std::filesystem::path& path) {
     if(!std::getline(in,value)||value.size()>100)return {};
     return value;
 }
-bool radio_identity(int index,int fd) {
+std::optional<detail::RadioIdentity> radio_identity(int index,int fd,char interface_id) {
     struct stat pinned{},named{};
-    const auto device="/dev/ttyUSB"+std::to_string(index);
-    if(fstat(fd,&pinned)!=0||lstat(device.c_str(),&named)!=0||!S_ISCHR(pinned.st_mode)||
+    const auto name="ttyUSB"+std::to_string(index);
+    if(fstat(fd,&pinned)!=0||lstat(("/dev/"+name).c_str(),&named)!=0||!S_ISCHR(pinned.st_mode)||
        !S_ISCHR(named.st_mode)||major(pinned.st_rdev)!=188||pinned.st_dev!=named.st_dev||
-       pinned.st_ino!=named.st_ino||pinned.st_rdev!=named.st_rdev)return false;
+       pinned.st_ino!=named.st_ino||pinned.st_rdev!=named.st_rdev)return {};
     std::error_code ec;
-    auto node=std::filesystem::canonical("/sys/dev/char/"+std::to_string(major(pinned.st_rdev))+":"+
-                                         std::to_string(minor(pinned.st_rdev)),ec);
-    if(ec||!node.string().starts_with("/sys/devices/"))return false;
-    for(int i=0;i<9&&!node.empty()&&node!="/sys/devices";++i,node=node.parent_path())
-        if(detail::ic7100_identity(attribute(node/"idVendor"),attribute(node/"idProduct"),attribute(node/"serial")))return true;
+    const auto dev="188:"+std::to_string(minor(pinned.st_rdev));
+    const auto node=std::filesystem::canonical("/sys/dev/char/"+dev,ec);
+    if(ec||!node.string().starts_with("/sys/devices/")||node.filename()!=name||attribute(node/"dev")!=dev)
+        return {};
+    // The direct USB parent is the same CP2102 that station discovery uses.
+    const auto usb=node.parent_path().parent_path().parent_path().parent_path();
+    auto serial=attribute(usb/"serial");
+    const auto generation=attribute(usb/"devnum");
+    if(generation.empty()||!detail::ic7100_identity(attribute(usb/"idVendor"),attribute(usb/"idProduct"),
+                                                   serial,interface_id))return {};
+    std::replace(serial.begin(),serial.end(),' ','_');
+    return detail::RadioIdentity{usb.parent_path(),serial,generation};
+}
+struct RadioPort {
+    int index=-1;
+    Descriptor pin;
+    std::optional<detail::RadioIdentity> identity;
+    bool inspect(int number,char role) {
+        if(pin.fd>=0)::close(pin.fd);
+        index=number;
+        const auto path="/dev/ttyUSB"+std::to_string(index);
+        pin.fd=::open(path.c_str(),O_PATH|O_NOFOLLOW|O_CLOEXEC);
+        identity=radio_identity(index,pin.fd,role);
+        return identity.has_value();
+    }
+    bool accessible() const {
+        return ::faccessat(pin.fd,"",R_OK|W_OK,AT_EMPTY_PATH)==0;
+    }
+};
+// The B UART has its own USB device number. It is never a CI-V target.
+// Only pair it when both the radio serial and the physical hub agree.
+bool find_companion(const RadioPort& station,RadioPort& companion) {
+    std::error_code ec;
+    for(std::filesystem::directory_iterator it("/sys/class/tty",ec),end;!ec&&it!=end;it.increment(ec)) {
+        const int index=detail::usb_index("/dev/"+it->path().filename().string());
+        if(index>=0&&index!=station.index&&companion.inspect(index,'B')&&
+           station.identity->paired_with(*companion.identity))return true;
+    }
     return false;
 }
 bool valid_request(const Request& r) {
@@ -143,20 +178,67 @@ void kill_command(pid_t pid) {
     (void)::kill(-pid,SIGKILL);
     while(waitpid(pid,&status,0)<0&&errno==EINTR){}
 }
+detail::CommandResult run_command(int channel,const Request& request,std::vector<std::string>& args,
+                                  std::chrono::seconds timeout) {
+    std::vector<char*> argv;
+    for(auto& item:args)argv.push_back(item.data());argv.push_back(nullptr);
+    // Keep configured locale and identity lookups outside the app. The helper
+    // has no caller-supplied shell, executable, destination or environment.
+    char path_env[]="PATH=/usr/bin:/bin",locale_env[]="LC_ALL=C";
+    char* environment[]{path_env,locale_env,nullptr};
+    posix_spawn_file_actions_t files;
+    if(posix_spawn_file_actions_init(&files)!=0)return {-1,"Cannot prepare the local permission command"};
+    if(posix_spawn_file_actions_addchdir_np(&files,"/")!=0) {
+        posix_spawn_file_actions_destroy(&files);return {-1,"Cannot isolate the local permission command directory"};
+    }
+    posix_spawnattr_t attributes;
+    if(posix_spawnattr_init(&attributes)!=0) {
+        posix_spawn_file_actions_destroy(&files);return {-1,"Cannot initialize local permission command attributes"};
+    }
+    int code=posix_spawnattr_setpgroup(&attributes,0);
+    if(!code)code=posix_spawnattr_setflags(&attributes,POSIX_SPAWN_SETPGROUP);
+    pid_t child=-1;
+    if(!code)code=posix_spawn(&child,args.front().c_str(),&files,&attributes,argv.data(),environment);
+    posix_spawnattr_destroy(&attributes);posix_spawn_file_actions_destroy(&files);
+    if(code)return {-1,"Cannot start the local permission command"};
+    const auto deadline=Time::now()+timeout;
+    for(;;) {
+        int status=0;
+        const auto done=waitpid(child,&status,WNOHANG);
+        if(done==child)return {WIFEXITED(status)?WEXITSTATUS(status):-1,{}};
+        if(done<0&&errno!=EINTR) {
+            if(errno!=ECHILD)kill_command(child);
+            return {-1,"Cannot wait for the local permission command"};
+        }
+        pollfd p{channel,POLLIN,0};
+        const auto polled=::poll(&p,1,10);
+        if(polled>0) {
+            Request next;
+            const auto count=::read(channel,&next,sizeof(next));
+            const bool cancel=count==sizeof(next)&&valid_request(next)&&next.operation==Operation::cancel&&
+                              next.sequence==request.sequence;
+            kill_command(child);
+            return {-1,cancel?"Local permission request was cancelled":"Local permission request channel closed"};
+        }
+        if(Time::now()>=deadline) {kill_command(child);return {-ETIMEDOUT,"Local permission request timed out"};}
+    }
+}
 std::string run(int channel,const Request& request,uid_t uid) {
-    if(!trusted_program("/usr/bin/sudo"))return "sudo -n is unavailable for local device and clock access";
-    Descriptor port;
-    std::vector<std::string> args{"/usr/bin/sudo","-n","-u","root","--"};
     if(request.operation==Operation::radio) {
-        const auto path="/dev/ttyUSB"+std::to_string(request.index);
-        port.fd=::open(path.c_str(),O_PATH|O_NOFOLLOW|O_CLOEXEC);
-        if(port.fd<0||!radio_identity(request.index,port.fd))
+        RadioPort port,companion;
+        if(!port.inspect(request.index,'A'))
             return "Automatic permissions require a directly connected IC-7100 interface A";
-        if(!trusted_program("/usr/bin/setfacl"))return "setfacl is unavailable for IC-7100 USB access";
-        // Pin the verified inode across sudo startup and a possible replug.
-        args.insert(args.end(),{"/usr/bin/setfacl","-m","u:"+std::to_string(uid)+":rw","--",
-            "/proc/"+std::to_string(getpid())+"/fd/"+std::to_string(port.fd)});
-    } else {
+        const bool paired=find_companion(port,companion)&&!companion.accessible();
+        static bool declined=false; // Private to this single-threaded broker process.
+        return detail::grant_radio(uid,getpid(),port.pin.fd,paired?companion.pin.fd:-1,declined,trusted_program,
+            [&](auto& args,auto timeout) {return run_command(channel,request,args,timeout);},
+            [&] {return radio_identity(port.index,port.pin.fd,'A')==port.identity&&
+                       (!paired||radio_identity(companion.index,companion.pin.fd,'B')==companion.identity);},
+            [&] {return port.accessible();});
+    }
+    if(!trusted_program("/usr/bin/sudo"))return "sudo -n is unavailable for local clock access";
+    std::vector<std::string> args{"/usr/bin/sudo","-n","-u","root","--"};
+    {
         struct stat st{};
         const auto executable="/proc/"+std::to_string(getpid())+"/exe";
         Descriptor image{::open(executable.c_str(),O_RDONLY|O_CLOEXEC)};
@@ -172,57 +254,13 @@ std::string run(int channel,const Request& request,uid_t uid) {
             args.push_back(std::to_string(request.target));args.push_back(std::to_string(request.reference));
         }
     }
-    std::vector<char*> argv;
-    for(auto& item:args)argv.push_back(item.data());argv.push_back(nullptr);
-    // Keep configured locale and identity lookups outside the app. The helper
-    // has no caller-supplied shell, executable, destination or environment.
-    char path_env[]="PATH=/usr/bin:/bin",locale_env[]="LC_ALL=C";
-    char* environment[]{path_env,locale_env,nullptr};
-    posix_spawn_file_actions_t files;
-    if(posix_spawn_file_actions_init(&files)!=0)return "Cannot prepare the local permission command";
-    if(posix_spawn_file_actions_addchdir_np(&files,"/")!=0) {
-        posix_spawn_file_actions_destroy(&files);return "Cannot isolate the local permission command directory";
-    }
-    posix_spawnattr_t attributes;
-    if(posix_spawnattr_init(&attributes)!=0) {
-        posix_spawn_file_actions_destroy(&files);return "Cannot initialize local permission command attributes";
-    }
-    int code=posix_spawnattr_setpgroup(&attributes,0);
-    if(!code)code=posix_spawnattr_setflags(&attributes,POSIX_SPAWN_SETPGROUP);
-    pid_t child=-1;
-    if(!code)code=posix_spawn(&child,"/usr/bin/sudo",&files,&attributes,argv.data(),environment);
-    posix_spawnattr_destroy(&attributes);posix_spawn_file_actions_destroy(&files);
-    if(code)return "Cannot start sudo -n for the local permission request";
-    const auto deadline=Time::now()+8s;
-    for(;;) {
-        int status=0;
-        const auto done=waitpid(child,&status,WNOHANG);
-        if(done==child) {
-            if(WIFEXITED(status)&&WEXITSTATUS(status)==0) {
-                if(port.fd>=0&&!radio_identity(request.index,port.fd))return "IC-7100 device changed during permission setup";
-                return {};
-            }
-            if(WIFEXITED(status)&&WEXITSTATUS(status)==fast_ui::clock_permission_denied)
-                return "sudo -n started Data Pump without the required clock privilege";
-            return "sudo -n could not grant local access (exit "+
-                (WIFEXITED(status)?std::to_string(WEXITSTATUS(status)):std::string("signal"))+")";
-        }
-        if(done<0&&errno!=EINTR) {
-            if(errno!=ECHILD)kill_command(child);
-            return "Cannot wait for the local permission command";
-        }
-        pollfd p{channel,POLLIN,0};
-        const auto polled=::poll(&p,1,10);
-        if(polled>0) {
-            Request next;
-            const auto count=::read(channel,&next,sizeof(next));
-            const bool cancel=count==sizeof(next)&&valid_request(next)&&next.operation==Operation::cancel&&
-                              next.sequence==request.sequence;
-            kill_command(child);
-            return cancel?"Local permission request was cancelled":"Local permission request channel closed";
-        }
-        if(Time::now()>=deadline) {kill_command(child);return "sudo -n local permission request timed out";}
-    }
+    const auto result=run_command(channel,request,args,8s);
+    if(!result.error.empty())return result.error;
+    if(!result.status)return {};
+    if(result.status==fast_ui::clock_permission_denied)
+        return "sudo -n started Data Pump without the required clock privilege";
+    return "sudo -n could not grant local access (exit "+
+        (result.status>=0?std::to_string(result.status):std::string("signal"))+")";
 }
 void isolate_broker(int commands,int responses) {
     // Inherited connections, audio descriptors and terminal input have no role
@@ -279,7 +317,7 @@ void begin(Executor executor,bool fixture,bool inherited_nnp) {
     if(started)return;
     started=true;
     if(inherited_nnp||(!fixture&&prctl(PR_GET_NO_NEW_PRIVS,0,0,0,0)!=0)) {
-        unavailable="Automatic local access is unavailable because no_new_privs prevents sudo -n. Grant access in a separate terminal";
+        unavailable="This launch inherited no_new_privs. Start Data Pump from your normal desktop or ask an administrator for access";
         return;
     }
     if(!fixture&&(getuid()!=geteuid()||geteuid()==0)) {
@@ -335,7 +373,7 @@ std::string request(Request r,std::stop_token stop) {
         const auto error=std::string(std::strerror(errno));
         disconnect();return "Local permission request channel failed ("+error+")";
     }
-    const auto deadline=Time::now()+9s;
+    const auto deadline=Time::now()+9s+(r.operation==Operation::radio?detail::prompt_timeout:0s);
     bool cancelled=false;
     for(;;) {
         if(stop.stop_requested()&&!cancelled) {
@@ -367,6 +405,12 @@ std::string execute_fixture(int,const Request& r,uid_t) {
 void start(){begin(run,false,false);}
 void shutdown() noexcept {
     try {std::lock_guard lock(mutex);disconnect();}catch(...){}
+}
+std::string radio_companion(std::string_view device) {
+    const int index=detail::usb_index(device);
+    RadioPort station,companion;
+    if(index<0||!station.inspect(index,'A')||!find_companion(station,companion))return {};
+    return "/dev/ttyUSB"+std::to_string(companion.index);
 }
 std::string radio_permission(std::string_view device,std::stop_token stop) {
     const auto index=detail::usb_index(device);

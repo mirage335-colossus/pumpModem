@@ -113,7 +113,7 @@ struct Radio::Impl {
             std::abs(next.rx_dial_hz-plan.rx_dial_hz)>=1000.;
         if(changed)discard(true);
         try {
-            const auto error=rig->tune(next);
+            const auto error=rig->tune(next,false,false,token);
             if(!error.empty())throw std::runtime_error(error);
             plan=next;configured=true;
             std::lock_guard lock(mutex);

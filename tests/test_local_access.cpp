@@ -1,4 +1,5 @@
 #include "../src/gui/local_access.hpp"
+#include "../src/gui/radio_access.hpp"
 #include "datapump/types.hpp"
 
 #include <atomic>
@@ -77,6 +78,87 @@ void broker() {
             "inherited privilege restriction was hidden");
     shutdown();
 }
+
+using detail::CommandResult;
+using Args=std::vector<std::string>;
+void grant_radio_policy() {
+    constexpr unsigned uid=1000;
+    constexpr int pid=4321,port=7;
+    const auto sudo=Args{"/usr/bin/sudo","-n","-u","root","--","/usr/bin/setfacl","-m","u:1000:rw","--",
+                         "/proc/4321/fd/7","/proc/4321/fd/9"};
+    const auto pkexec=Args{"/usr/bin/pkexec","--disable-internal-agent","/usr/bin/setfacl","-m","u:1000:rw","--",
+                           "/proc/4321/fd/7","/proc/4321/fd/9"};
+    struct Fixture {
+        bool same=true,access=false,declined=false;
+        bool have_sudo=true,have_pkexec=true,have_acl=true;
+        bool unplug=false;
+        CommandResult first{1,{}},second{0,{}};
+        bool effective=true;
+        std::vector<Args> calls;
+        std::string grant(int other=9) {
+            const auto trusted=[&](std::string_view path) {
+                return path=="/usr/bin/sudo"?have_sudo:path=="/usr/bin/pkexec"?have_pkexec:
+                       path=="/usr/bin/setfacl"&&have_acl;
+            };
+            const auto invoke=[&](const Args& args,auto timeout) {
+                calls.push_back(args);
+                const bool prompt=args.front()=="/usr/bin/pkexec";
+                require(timeout==(prompt?120s:8s),"incorrect authorization deadline");
+                const auto result=prompt?second:first;
+                if(unplug)same=false;
+                if(effective&&result.status==0)access=true;
+                return result;
+            };
+            return detail::grant_radio(uid,pid,port,other,declined,trusted,invoke,
+                                       [&]{return same;},[&]{return access;});
+        }
+    };
+    Fixture allowed;
+    allowed.access=true;
+    require(allowed.grant().empty()&&allowed.calls.empty(),"existing access prompted");
+    Fixture fast;fast.first.status=0;
+    require(fast.grant().empty()&&fast.calls==std::vector<Args>{sudo},"unexpected sudo arguments or prompt");
+    Fixture desktop;
+    require(desktop.grant().empty()&&desktop.calls==std::vector<Args>{sudo,pkexec},
+            "desktop fallback did not receive both pinned descriptors");
+    Fixture single;single.have_sudo=false;
+    auto one=pkexec;one.pop_back();
+    require(single.grant(-1).empty()&&single.calls==std::vector<Args>{one},
+            "missing sudo or absent companion prevented single-port authorization");
+    Fixture no_acl;no_acl.have_acl=false;
+    require(no_acl.grant().find("acl package")!=std::string::npos&&no_acl.calls.empty(),"missing setfacl was invoked");
+    Fixture no_agent;no_agent.have_pkexec=false;
+    require(no_agent.grant().find("Install pkexec")!=std::string::npos&&no_agent.calls.size()==1,"missing pkexec was invoked");
+    for(const auto& [code,reason]:{std::pair{126,"dismissed"},std::pair{127,"not authorized"},std::pair{-ETIMEDOUT,"timed out"}}) {
+        Fixture denied;denied.second={code,code<0?"timeout":""};
+        require(denied.grant().find(reason)!=std::string::npos&&denied.declined&&
+                !denied.grant().empty()&&denied.calls.size()==2,"refused dialog repeated or misreported");
+    }
+    Fixture cancelled;cancelled.first={-1,"cancelled"};
+    require(cancelled.grant()=="cancelled"&&cancelled.calls.size()==1,"cancelled command fell through to prompt");
+    Fixture swapped;swapped.same=false;
+    require(!swapped.grant().empty()&&swapped.calls.empty(),"stale device reached elevation");
+    swapped.same=true;swapped.unplug=true;swapped.first.status=0;
+    require(swapped.grant().find("device changed")!=std::string::npos&&swapped.calls.size()==1,
+            "replacement device accepted a stale permission result");
+    Fixture ineffective;ineffective.first.status=0;ineffective.effective=false;
+    require(ineffective.grant().find("still denied")!=std::string::npos&&ineffective.calls.size()==1,
+            "command exit without effective access was accepted");
+}
+
+void paired_radio_identity() {
+    const detail::RadioIdentity a{"/sys/devices/usb3/3-2","IC-7100_12345678_A","8"};
+    const detail::RadioIdentity b{"/sys/devices/usb3/3-2","IC-7100_12345678_B","9"};
+    require(a.paired_with(b),"same IC-7100 USB hub interfaces were not paired");
+    require(!b.paired_with(a),"B interface was accepted as the ACL anchor");
+    require(!a.paired_with(detail::RadioIdentity{"/sys/devices/usb3/3-3","IC-7100_12345678_B","9"}),
+            "interfaces on separate USB hubs were paired");
+    require(!a.paired_with(detail::RadioIdentity{"/sys/devices/usb3/3-2","IC-7100_12345679_B","9"}),
+            "interfaces from separate radios were paired");
+    require(detail::ic7100_identity("10c4","ea60","IC-7100 12345678 B",'B')&&
+            !detail::ic7100_identity("10c4","ea60","IC-7100 12345678 B"),
+            "default ACL identity unexpectedly accepted interface B");
+}
 #endif
 void identity() {
     require(detail::ic7100_identity("10c4","ea60","IC-7100 12345678 A"),"raw USB serial identity rejected");
@@ -98,6 +180,8 @@ int main() {
         identity();
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
         broker();
+        grant_radio_policy();
+        paired_radio_identity();
 #endif
         std::cout<<"Fixed local permission protocol, cancellation and IC-7100 identity checks passed\n";
         return 0;

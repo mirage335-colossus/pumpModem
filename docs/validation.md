@@ -58,6 +58,27 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## IC-7100 serial access, 2 January 2027 UTC
+
+On Debian 13, the [native connection check](matrix-satellite.md#linux-ic-7100-usb-access)
+found an IC-7100 with its two CP2102 interfaces and paired USB audio.
+Both serial nodes initially belonged to root and dialout with mode 0660.
+The test runner inherited `no_new_privs` and correctly reported that
+authorization was unavailable. The operator ran the rebuilt
+`datapump-gui --check-ic7100` from a normal terminal. It reported no
+read/write access to either port before opening A, read/write access to
+both afterward, and CI-V RX confirmation. Independent ACL inspection
+found the invoking UID's `rw-` entry on both nodes. A repeat check from
+the restricted runner verified RX again with unchanged ACLs and inode
+change times. The probe requests no tuning, playback or keying.
+
+The live output does not identify which authorization method succeeded.
+The [permission fixture](../tests/test_local_access.cpp) covers command
+selection, refusal, replacement and cancellation. [USB discovery](../tests/test_satellite_usb.cpp)
+exercises renumbering without a physical unplug. The
+[rig fixture](../tests/test_satellite_rig.cpp) checks the single RX query
+and closure on failure. No persistent device rule was installed.
+
 ## LEO broadcast scheduling, 1 January 2027 UTC
 
 [Matrix](matrix-satellite.md#set-a-reception-area) and
